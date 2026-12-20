@@ -1,6 +1,12 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { JSX, PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
+  ClipboardEvent as ReactClipboardEvent,
+  DragEvent as ReactDragEvent,
+  JSX,
+  PointerEvent as ReactPointerEvent
+} from 'react'
+import type {
+  ChatAttachment,
   ChatQuote,
   ChatQuoteCell,
   PiChatMessage,
@@ -219,6 +225,135 @@ function ThinkIcon(): JSX.Element {
   )
 }
 
+function AttachIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
+      <path
+        d="M11.6 4.7 6.3 10a1.65 1.65 0 1 1-2.33-2.33l5.7-5.7a2.85 2.85 0 0 1 4.03 4.03l-6 6a4.05 4.05 0 0 1-5.73-5.73l5.15-5.15"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function VideoPlayIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+      <path d="M5.2 3.4 12.6 8l-7.4 4.6V3.4Z" fill="currentColor" />
+    </svg>
+  )
+}
+
+function formatAttachmentSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    const mb = bytes / (1024 * 1024)
+    return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`
+  }
+  if (bytes >= 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  }
+  return `${bytes} B`
+}
+
+function hasMediaDragPayload(event: ReactDragEvent): boolean {
+  const types = event.dataTransfer?.types
+  if (!types) return false
+  return types.includes('Files') || types.includes('text/x-piframe-entry')
+}
+
+function ComposerAttachments({
+  attachments,
+  supportsImages,
+  supportsVideos,
+  onRemove
+}: {
+  attachments: ChatAttachment[]
+  supportsImages: boolean
+  supportsVideos: boolean
+  onRemove: (attachment: ChatAttachment) => void
+}): JSX.Element | null {
+  if (attachments.length === 0) return null
+  return (
+    <div className="sidechat-attachments" aria-label="Attached media">
+      {attachments.map((att) => {
+        const unsupported =
+          (att.kind === 'image' && !supportsImages) ||
+          (att.kind === 'video' && !supportsVideos)
+        return (
+          <div
+            key={att.id}
+            className={`sidechat-attachment-chip ${att.kind}${unsupported ? ' unsupported' : ''}`}
+            title={`${att.name} (${formatAttachmentSize(att.size)})`}
+          >
+            {att.kind === 'image' ? (
+              <img className="sidechat-attachment-thumb" src={att.url} alt={att.name} />
+            ) : (
+              <div className="sidechat-attachment-video-thumb">
+                <video src={att.url} muted playsInline preload="metadata" />
+                <span className="sidechat-attachment-play" aria-hidden="true">
+                  <VideoPlayIcon />
+                </span>
+              </div>
+            )}
+            <div className="sidechat-attachment-meta">
+              <span className="sidechat-attachment-name">{att.name}</span>
+              <span className="sidechat-attachment-sub">
+                {unsupported ? 'Unsupported by model' : formatAttachmentSize(att.size)}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="sidechat-attachment-remove"
+              title={`Remove ${att.name}`}
+              aria-label={`Remove ${att.name}`}
+              onClick={() => onRemove(att)}
+            >
+              ✕
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function MessageAttachments({
+  attachments,
+  onOpenImage
+}: {
+  attachments: ChatAttachment[]
+  onOpenImage: (attachment: ChatAttachment) => void
+}): JSX.Element | null {
+  if (attachments.length === 0) return null
+  return (
+    <div className="chat-message-attachments">
+      {attachments.map((att) =>
+        att.kind === 'image' ? (
+          <button
+            key={att.id}
+            type="button"
+            className="chat-attachment-image-btn"
+            title={att.name}
+            aria-label={`View image ${att.name}`}
+            onClick={() => onOpenImage(att)}
+          >
+            <img src={att.url} alt={att.name} loading="lazy" />
+          </button>
+        ) : (
+          <figure key={att.id} className="chat-attachment-video">
+            <video src={att.url} controls playsInline preload="metadata" aria-label={att.name} />
+            <figcaption>{att.name}</figcaption>
+          </figure>
+        )
+      )}
+    </div>
+  )
+}
+
 const AssistantMarkdown = memo(function AssistantMarkdown({ source }: { source: string }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const html = useMemo(() => renderMarkdown(source), [source])
@@ -352,23 +487,22 @@ function MessageMeta({
   if (!short && generationParts.length === 0) return null
   return (
     <div className="chat-message-meta" data-ask="none">
-      {short && (
-        <Tooltip label={full}>
-          <time dateTime={new Date(message.timestamp).toISOString()} aria-label={full}>
-            {short}
-          </time>
-        </Tooltip>
-      )}
-      {generationParts.length > 0 && (
-        <span className="chat-generation">
-          {generationParts.map((part, idx) => (
-            <Fragment key={`${idx}-${part}`}>
-              {(short || idx > 0) && <span aria-hidden="true">·</span>}
-              <span>{part}</span>
-            </Fragment>
-          ))}
-        </span>
-      )}
+      <div className="chat-message-meta-list">
+        {short && (
+          <span className="chat-message-meta-item">
+            <Tooltip label={full}>
+              <time dateTime={new Date(message.timestamp).toISOString()} aria-label={full}>
+                {short}
+              </time>
+            </Tooltip>
+          </span>
+        )}
+        {generationParts.map((part, idx) => (
+          <span key={`${idx}-${part}`} className="chat-message-meta-item chat-generation-part">
+            {part}
+          </span>
+        ))}
+      </div>
     </div>
   )
 }
@@ -376,20 +510,27 @@ function MessageMeta({
 const ChatTurn = memo(function ChatTurn({
   message,
   providerLabel,
-  fresh
+  fresh,
+  onOpenImage
 }: {
   message: PiChatMessage
   providerLabel?: string
   fresh: boolean
+  onOpenImage: (attachment: ChatAttachment) => void
 }): JSX.Element | null {
   if (message.role === 'toolResult') return null
 
   if (message.role === 'user') {
+    const hasAttachments = Boolean(message.attachments && message.attachments.length > 0)
+    const hasText = message.text.trim().length > 0
     return (
       <div className={`chat-turn user${fresh ? ' enter' : ''}`}>
         <div className="chat-bubble">
           {message.quote && <QuoteCard quote={message.quote} />}
-          <div className="chat-body">{message.text}</div>
+          {hasAttachments && (
+            <MessageAttachments attachments={message.attachments!} onOpenImage={onOpenImage} />
+          )}
+          {hasText && <div className="chat-body">{message.text}</div>}
         </div>
         <MessageMeta message={message} />
       </div>
@@ -525,6 +666,11 @@ export default function SideChatPanel({
   const [view, setView] = useState<SideChatView>('chat')
   const [confirmDelete, setConfirmDelete] = useState<PiSessionSummary | null>(null)
   const [answerOffer, setAnswerOffer] = useState<AnswerOffer | null>(null)
+  const [attachmentsBySession, setAttachmentsBySession] = useState<Record<string, ChatAttachment[]>>({})
+  const [stagingMedia, setStagingMedia] = useState(false)
+  const [mediaNotice, setMediaNotice] = useState<string | null>(null)
+  const [dragActive, setDragActive] = useState(false)
+  const [lightboxImage, setLightboxImage] = useState<ChatAttachment | null>(null)
 
   const paneRef = useRef<HTMLElement | null>(null)
   const voiceBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -532,10 +678,32 @@ export default function SideChatPanel({
   const field = useRef<HTMLTextAreaElement | null>(null)
   const twin = useRef<HTMLTextAreaElement | null>(null)
   const transcriptRef = useRef<HTMLDivElement | null>(null)
+  const dragDepthRef = useRef(0)
   const submittingRef = useRef(false)
   const lastModelByProviderRef = useRef<Map<string, string>>(new Map())
 
   useAutoGrow(field, twin, draft, textScale)
+
+  useEffect(() => {
+    setAttachmentsBySession({})
+    setMediaNotice(null)
+    setDragActive(false)
+    dragDepthRef.current = 0
+  }, [vaultPath])
+
+  useEffect(() => {
+    if (!lightboxImage) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setLightboxImage(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [lightboxImage])
+
+  const pendingAttachments = useMemo(
+    () => (chat.activeId ? attachmentsBySession[chat.activeId] ?? [] : []),
+    [attachmentsBySession, chat.activeId]
+  )
 
   const answering = chat.streaming || (chat.activeId !== null && chat.busy.has(chat.activeId))
   const hasPendingQuestions = Boolean(chat.pendingQuestions)
@@ -646,6 +814,7 @@ export default function SideChatPanel({
         chat.activeId,
         chat.messages.length,
         chat.messages.at(-1)?.text.length ?? 0,
+        chat.messages.at(-1)?.attachments?.length ?? 0,
         chat.streamingText?.length ?? 0,
         visibleLiveTools.length,
         chat.pendingQuestions?.batch.id ?? null,
@@ -720,24 +889,234 @@ export default function SideChatPanel({
     [onWidthChange]
   )
 
+  const activeSession = chat.activeSession
+  const currentModelId = activeSession?.modelId ?? null
+  const currentProviderId = activeSession?.provider ?? null
+  const currentThinking: PiThinkingLevel = activeSession?.thinkingLevel ?? 'medium'
+
+  useEffect(() => {
+    if (currentProviderId && currentModelId) {
+      lastModelByProviderRef.current.set(currentProviderId, currentModelId)
+    }
+  }, [currentProviderId, currentModelId])
+
+  const currentModelInfo = useMemo<PiModelInfo | undefined>(
+    () =>
+      chat.models.find(
+        (m) => m.id === currentModelId && (!currentProviderId || m.provider === currentProviderId)
+      ),
+    [chat.models, currentModelId, currentProviderId]
+  )
+
+  const modelSupportsImages = currentModelInfo ? currentModelInfo.input.includes('image') : true
+  const modelSupportsVideos = currentModelInfo ? currentModelInfo.input.includes('video') : false
+
+  const unsupportedMediaMessage = useMemo(() => {
+    if (pendingAttachments.length === 0 || !currentModelInfo) return null
+    const hasImages = pendingAttachments.some((att) => att.kind === 'image')
+    const hasVideos = pendingAttachments.some((att) => att.kind === 'video')
+    const unsupportedImage = hasImages && !modelSupportsImages
+    const unsupportedVideo = hasVideos && !modelSupportsVideos
+    if (!unsupportedImage && !unsupportedVideo) return null
+    const modelLabel = currentModelInfo.name || currentModelInfo.id
+    if (unsupportedImage && unsupportedVideo) {
+      return `${modelLabel} does not support image or video inputs. Switch models or remove them to send.`
+    }
+    if (unsupportedImage) {
+      return `${modelLabel} does not support image inputs. Switch to a vision-capable model or remove the image.`
+    }
+    return `${modelLabel} does not support video inputs. Switch to a video-capable model or remove the video.`
+  }, [pendingAttachments, currentModelInfo, modelSupportsImages, modelSupportsVideos])
+
+  const appendStagedMedia = useCallback(
+    (sessionKey: string, staged: ChatAttachment[], rejected: Array<{ name: string; reason: string }>) => {
+      if (staged.length > 0) {
+        setAttachmentsBySession((current) => ({
+          ...current,
+          [sessionKey]: [...(current[sessionKey] ?? []), ...staged]
+        }))
+      }
+      if (rejected.length > 0) {
+        const first = rejected[0]!
+        const summary =
+          rejected.length === 1
+            ? `${first.name}: ${first.reason}`
+            : `${rejected.length} files skipped (${first.name}: ${first.reason})`
+        setMediaNotice(summary)
+      } else if (staged.length > 0) {
+        setMediaNotice(null)
+      }
+    },
+    []
+  )
+
+  const stageFiles = useCallback(
+    async (files: File[]): Promise<void> => {
+      const sessionKey = chat.activeId
+      if (!sessionKey || files.length === 0) return
+      const stager = window.piframe?.pi?.stageMedia
+      if (typeof stager !== 'function') return
+      setStagingMedia(true)
+      setMediaNotice(null)
+      try {
+        const result = await stager(files)
+        appendStagedMedia(sessionKey, result.attachments, result.rejected)
+      } catch (err) {
+        setMediaNotice((err as Error).message)
+      } finally {
+        setStagingMedia(false)
+      }
+    },
+    [chat.activeId, appendStagedMedia]
+  )
+
+  const stageVaultEntry = useCallback(
+    async (relPath: string): Promise<void> => {
+      const sessionKey = chat.activeId
+      if (!sessionKey || !relPath.trim()) return
+      const stager = window.piframe?.pi?.stageVaultMedia
+      if (typeof stager !== 'function') return
+      setStagingMedia(true)
+      setMediaNotice(null)
+      try {
+        const result = await stager(relPath)
+        appendStagedMedia(sessionKey, result.attachments, result.rejected)
+      } catch (err) {
+        setMediaNotice((err as Error).message)
+      } finally {
+        setStagingMedia(false)
+      }
+    },
+    [chat.activeId, appendStagedMedia]
+  )
+
+  const removeAttachment = useCallback(
+    (attachment: ChatAttachment): void => {
+      const sessionKey = chat.activeId
+      if (!sessionKey) return
+      setAttachmentsBySession((current) => {
+        const existing = current[sessionKey] ?? []
+        const next = existing.filter((item) => item.id !== attachment.id)
+        if (next.length === existing.length) return current
+        return { ...current, [sessionKey]: next }
+      })
+      void window.piframe?.pi?.discardMedia?.(attachment.storageName).catch(() => undefined)
+    },
+    [chat.activeId]
+  )
+
+  const canAcceptMediaDrop = visible && view === 'chat' && voice.mode === 'idle' && hasConfiguredProvider
+
+  const handlePaneDragEnter = useCallback(
+    (event: ReactDragEvent<HTMLElement>): void => {
+      if (!canAcceptMediaDrop || !hasMediaDragPayload(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+      dragDepthRef.current += 1
+      setDragActive(true)
+    },
+    [canAcceptMediaDrop]
+  )
+
+  const handlePaneDragOver = useCallback(
+    (event: ReactDragEvent<HTMLElement>): void => {
+      if (!canAcceptMediaDrop || !hasMediaDragPayload(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+      event.dataTransfer.dropEffect = 'copy'
+      if (!dragActive) setDragActive(true)
+    },
+    [canAcceptMediaDrop, dragActive]
+  )
+
+  const handlePaneDragLeave = useCallback((event: ReactDragEvent<HTMLElement>): void => {
+    if (dragDepthRef.current === 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) {
+      setDragActive(false)
+    }
+  }, [])
+
+  const handlePaneDrop = useCallback(
+    (event: ReactDragEvent<HTMLElement>): void => {
+      dragDepthRef.current = 0
+      setDragActive(false)
+      if (!canAcceptMediaDrop || !hasMediaDragPayload(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+
+      const files = Array.from(event.dataTransfer?.files ?? [])
+      if (files.length > 0) {
+        void stageFiles(files)
+        return
+      }
+      const vaultRelPath = event.dataTransfer?.getData('text/x-piframe-entry') ?? ''
+      if (vaultRelPath) {
+        void stageVaultEntry(vaultRelPath)
+      }
+    },
+    [canAcceptMediaDrop, stageFiles, stageVaultEntry]
+  )
+
+  const handleComposerPaste = useCallback(
+    (event: ReactClipboardEvent<HTMLTextAreaElement>): void => {
+      if (!hasConfiguredProvider || voice.mode !== 'idle') return
+      const directFiles = Array.from(event.clipboardData?.files ?? [])
+      const itemFiles = Array.from(event.clipboardData?.items ?? [])
+        .filter((item) => item.kind === 'file')
+        .map((item) => item.getAsFile())
+        .filter((file): file is File => file !== null)
+      const candidates = directFiles.length > 0 ? directFiles : itemFiles
+      const mediaFiles = candidates.filter(
+        (file) => file.type.startsWith('image/') || file.type.startsWith('video/')
+      )
+      if (mediaFiles.length === 0) return
+      event.preventDefault()
+      void stageFiles(mediaFiles)
+    },
+    [hasConfiguredProvider, voice.mode, stageFiles]
+  )
+
   const submit = useCallback(async (): Promise<void> => {
     if (dictation.locked()) return
     const text = draft.trim()
+    const attachedMedia = pendingAttachments
+    const sessionKey = chat.activeId
     if (
       !hasConfiguredProvider ||
-      !text ||
+      !sessionKey ||
+      (!text && attachedMedia.length === 0) ||
+      stagingMedia ||
+      Boolean(unsupportedMediaMessage) ||
       (answering && !hasPendingQuestions) ||
       submittingRef.current
     ) {
       return
     }
-    const attached = quote ?? undefined
+    const attachedQuote = quote ?? undefined
     submittingRef.current = true
     setDraft('')
+    setMediaNotice(null)
+    if (attachedMedia.length > 0) {
+      setAttachmentsBySession((current) => ({ ...current, [sessionKey]: [] }))
+    }
     try {
-      const ok = await chat.send(text, attached)
-      if (ok && attached) onQuoteClear()
-      else if (!ok) setDraft((current) => current || text)
+      const ok =
+        attachedMedia.length > 0
+          ? await chat.send(text, attachedQuote, attachedMedia)
+          : await chat.send(text, attachedQuote)
+      if (ok && attachedQuote) onQuoteClear()
+      else if (!ok) {
+        setDraft((current) => current || text)
+        if (attachedMedia.length > 0) {
+          setAttachmentsBySession((current) => ({
+            ...current,
+            [sessionKey]: current[sessionKey]?.length ? current[sessionKey] : attachedMedia
+          }))
+        }
+      }
     } finally {
       submittingRef.current = false
     }
@@ -745,6 +1124,9 @@ export default function SideChatPanel({
     dictation,
     hasConfiguredProvider,
     draft,
+    pendingAttachments,
+    stagingMedia,
+    unsupportedMediaMessage,
     answering,
     hasPendingQuestions,
     quote,
@@ -779,25 +1161,6 @@ export default function SideChatPanel({
     const list = chat.models.filter((m) => m.available || configuredProviders.has(m.provider))
     return list
   }, [chat.models, configuredProviders])
-
-  const activeSession = chat.activeSession
-  const currentModelId = activeSession?.modelId ?? null
-  const currentProviderId = activeSession?.provider ?? null
-  const currentThinking: PiThinkingLevel = activeSession?.thinkingLevel ?? 'medium'
-
-  useEffect(() => {
-    if (currentProviderId && currentModelId) {
-      lastModelByProviderRef.current.set(currentProviderId, currentModelId)
-    }
-  }, [currentProviderId, currentModelId])
-
-  const currentModelInfo = useMemo<PiModelInfo | undefined>(
-    () =>
-      chat.models.find(
-        (m) => m.id === currentModelId && (!currentProviderId || m.provider === currentProviderId)
-      ),
-    [chat.models, currentModelId, currentProviderId]
-  )
 
   const modelsByProvider = useMemo(() => {
     const map = new Map<string, PiModelInfo[]>()
@@ -876,8 +1239,10 @@ export default function SideChatPanel({
       }
     : null
 
+  const hasComposerContent = draft.trim().length > 0 || pendingAttachments.length > 0
+
   const showVoiceButton =
-    draft.trim().length === 0 && !answering && dictation.phase === 'idle' && voiceAvailable
+    !hasComposerContent && !answering && dictation.phase === 'idle' && voiceAvailable
 
   const sidechatClass = `sidechat${
     voice.mode === 'entering'
@@ -885,10 +1250,25 @@ export default function SideChatPanel({
       : voice.mode === 'active'
         ? ' sidechat-voice-active'
         : ''
-  }`
+  }${dragActive ? ' sidechat-drag-active' : ''}`
+
+  const dropOverlayHint =
+    modelSupportsImages && modelSupportsVideos
+      ? 'Drop images or videos to attach'
+      : modelSupportsImages
+        ? 'Drop images to attach (videos require a video-capable model)'
+        : 'Drop images or videos (switch to a multimodal model to send)'
 
   return (
-    <aside ref={paneRef} className={sidechatClass} style={{ width, flex: '0 1 auto' }}>
+    <aside
+      ref={paneRef}
+      className={sidechatClass}
+      style={{ width, flex: '0 1 auto' }}
+      onDragEnter={handlePaneDragEnter}
+      onDragOver={handlePaneDragOver}
+      onDragLeave={handlePaneDragLeave}
+      onDrop={handlePaneDrop}
+    >
       <div
         className="sidechat-grip"
         onPointerDown={startWidthDrag}
@@ -977,6 +1357,7 @@ export default function SideChatPanel({
                     : undefined
                 }
                 fresh={settled?.id === chat.activeId && index >= settled.count}
+                onOpenImage={setLightboxImage}
               />
             ))}
 
@@ -1074,6 +1455,24 @@ export default function SideChatPanel({
             {dictation.notice}
           </div>
         )}
+        {(unsupportedMediaMessage || mediaNotice) && (
+          <div
+            className={`sidechat-media-notice${unsupportedMediaMessage ? ' warn' : ''}`}
+            role="alert"
+          >
+            <span>{unsupportedMediaMessage ?? mediaNotice}</span>
+            {!unsupportedMediaMessage && mediaNotice && (
+              <button
+                type="button"
+                className="ghost"
+                aria-label="Dismiss attachment notice"
+                onClick={() => setMediaNotice(null)}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        )}
         <div
           className={`sidechat-box${!hasConfiguredProvider ? ' disabled' : ''}`}
           data-dictation={dictation.phase}
@@ -1081,12 +1480,24 @@ export default function SideChatPanel({
           aria-disabled={!hasConfiguredProvider || undefined}
           onMouseDown={(event) => {
             if (!hasConfiguredProvider) return
-            if ((event.target as HTMLElement).closest('button, textarea, blockquote, [role=menu], [tabindex]')) return
+            if (
+              (event.target as HTMLElement).closest(
+                'button, textarea, blockquote, video, .sidechat-attachments, [role=menu], [tabindex]'
+              )
+            ) {
+              return
+            }
             event.preventDefault()
             field.current?.focus()
           }}
         >
           {quote && <QuoteCard quote={quote} onRemove={onQuoteClear} />}
+          <ComposerAttachments
+            attachments={pendingAttachments}
+            supportsImages={modelSupportsImages}
+            supportsVideos={modelSupportsVideos}
+            onRemove={removeAttachment}
+          />
 
           <div className="sidechat-field">
             <textarea
@@ -1096,11 +1507,18 @@ export default function SideChatPanel({
               rows={1}
               disabled={!hasConfiguredProvider}
               readOnly={dictation.phase !== 'idle'}
-              placeholder={quote ? 'Ask about the highlighted passage…' : 'Ask pi about your context…'}
+              placeholder={
+                quote
+                  ? 'Ask about the highlighted passage…'
+                  : pendingAttachments.length > 0
+                    ? 'Ask about the attached media…'
+                    : 'Ask pi about your context…'
+              }
               onChange={(event) => {
                 if (dictation.notice) dictation.clearNotice()
                 setDraft(event.target.value)
               }}
+              onPaste={handleComposerPaste}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault()
@@ -1224,7 +1642,7 @@ export default function SideChatPanel({
               </button>
             )}
 
-            {answering && !(hasPendingQuestions && draft.trim().length > 0) ? (
+            {answering && !(hasPendingQuestions && hasComposerContent) ? (
               <button
                 key="stop"
                 type="button"
@@ -1257,8 +1675,10 @@ export default function SideChatPanel({
                 aria-label="Send"
                 disabled={
                   !hasConfiguredProvider ||
-                  !draft.trim() ||
+                  !hasComposerContent ||
                   !chat.activeId ||
+                  stagingMedia ||
+                  Boolean(unsupportedMediaMessage) ||
                   dictation.phase !== 'idle'
                 }
                 onClick={() => void submit()}
@@ -1316,6 +1736,40 @@ export default function SideChatPanel({
             onToggleMute={voice.toggleMute}
             onHangUp={handleHangUp}
           />
+        </div>
+      )}
+
+      {dragActive && canAcceptMediaDrop && (
+        <div className="sidechat-drop-overlay" aria-live="polite">
+          <div className="sidechat-drop-card">
+            <AttachIcon />
+            <span>{dropOverlayHint}</span>
+          </div>
+        </div>
+      )}
+
+      {lightboxImage && (
+        <div
+          className="sidechat-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxImage.name}
+          onClick={() => setLightboxImage(null)}
+        >
+          <div className="sidechat-lightbox-frame" onClick={(event) => event.stopPropagation()}>
+            <img src={lightboxImage.url} alt={lightboxImage.name} />
+            <div className="sidechat-lightbox-bar">
+              <span>{lightboxImage.name}</span>
+              <button
+                type="button"
+                className="ghost"
+                aria-label="Close image preview"
+                onClick={() => setLightboxImage(null)}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

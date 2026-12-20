@@ -728,6 +728,15 @@ export class StyleBook {
     const style: SpreadsheetCellStyle = {}
     let hasAny = false
 
+    const fill = this.parsedFills[xf.fillId]
+    if (fill !== undefined && xf.applyFill !== false && fill.patternType !== 'none') {
+      const fillHex = fill.fgColor ?? fill.bgColor
+      if (fillHex !== undefined) {
+        style.fill = fillHex
+        hasAny = true
+      }
+    }
+
     const font = this.parsedFonts[xf.fontId]
     if (font !== undefined && xf.applyFont !== false) {
       if (font.bold) {
@@ -742,18 +751,14 @@ export class StyleBook {
         style.underline = true
         hasAny = true
       }
-      // Skip default workbook dark1 theme color on fontId 0 so unstyled cells stay clean.
-      if (font.color !== undefined && !(xf.fontId === 0 && font.isDefaultThemeColor)) {
+      // On unfilled cells, treat automatic dark1 theme (`theme="1"`) and default black
+      // (`#000000` exported by Google Sheets / LibreOffice / Excel) as theme-default text
+      // so cells render white in Bond (dark) and black in Panda (light). Preserve explicit
+      // black text when a cell has a custom background fill so contrast is maintained.
+      const isDefaultUnfilledBlack =
+        style.fill === undefined && (font.isDefaultThemeColor || font.color === '#000000')
+      if (font.color !== undefined && !isDefaultUnfilledBlack) {
         style.color = font.color
-        hasAny = true
-      }
-    }
-
-    const fill = this.parsedFills[xf.fillId]
-    if (fill !== undefined && xf.applyFill !== false && fill.patternType !== 'none') {
-      const fillHex = fill.fgColor ?? fill.bgColor
-      if (fillHex !== undefined) {
-        style.fill = fillHex
         hasAny = true
       }
     }

@@ -4,6 +4,7 @@
  */
 
 import { readFile, stat } from 'node:fs/promises'
+import { stripVideoMarkers } from './media-attachments'
 import { parseSessionEntries, type SessionEntry, SessionManager } from '@earendil-works/pi-coding-agent'
 import type {
   PiSessionSearchMatch,
@@ -58,7 +59,7 @@ function indexBranchMessages(branch: SessionEntry[]): {
     if (entry.type !== 'message') continue
     const raw = entry.message as unknown as Record<string, unknown>
     if (raw.role !== 'user' && raw.role !== 'assistant') continue
-    const collapsed = extractMessageText(raw.content).replace(/\s+/g, ' ').trim()
+    const collapsed = stripVideoMarkers(extractMessageText(raw.content)).replace(/\s+/g, ' ').trim()
     if (!collapsed) continue
     messages.push({
       text: collapsed,

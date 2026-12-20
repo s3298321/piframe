@@ -367,9 +367,257 @@
   .project-tool-activity.running,
   .chat-typing i,
   .sidechat-quote,
+  .sidechat-attachment-chip,
   .sidechat-session-spinner,
   .ask-question-page {
     animation: none;
   }
   .ask-option-mark::after { transition: none; }
+}
+
+/* Chat image & video drag-and-drop attachments */
+.sidechat-drop-overlay {
+  position: absolute;
+  inset: 0.45rem;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  border-radius: 12px;
+  border: 2px dashed var(--accent);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+.sidechat-drop-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.95rem;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  font-size: 0.82rem;
+  font-weight: 500;
+  box-shadow: 0 8px 24px rgb(var(--shadow-rgb) / 0.16);
+}
+
+.sidechat-media-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin-bottom: 0.4rem;
+  padding: 0.38rem 0.6rem;
+  border-radius: 8px;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  background: var(--err-bg);
+  color: var(--err);
+  border: 1px solid var(--err-border);
+}
+.sidechat-media-notice .ghost {
+  padding: 0 0.2rem;
+  line-height: 1;
+  color: currentColor;
+  flex: none;
+}
+
+.sidechat-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0.4rem;
+  margin: 0.45rem 0.45rem 0;
+  padding: 0 0.1rem;
+  max-height: calc(3 * (38px + 0.5rem + 2px) + 2 * 0.4rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sidechat-attachment-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 0 0 auto;
+  max-width: 100%;
+  padding: 0.25rem 0.35rem 0.25rem 0.25rem;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
+  cursor: default;
+  animation: chat-rise 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sidechat-attachment-chip.unsupported {
+  border-color: var(--err-border);
+  background: var(--err-bg);
+}
+.sidechat-attachment-thumb,
+.sidechat-attachment-video-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  flex: none;
+  overflow: hidden;
+  background: var(--code-bg);
+}
+.sidechat-attachment-thumb {
+  object-fit: cover;
+  display: block;
+}
+.sidechat-attachment-video-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.sidechat-attachment-video-thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.sidechat-attachment-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: rgb(0 0 0 / 0.38);
+}
+.sidechat-attachment-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 150px;
+}
+.sidechat-attachment-name {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidechat-attachment-sub {
+  font-size: 0.66rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sidechat-attachment-chip.unsupported .sidechat-attachment-sub {
+  color: var(--err);
+  font-weight: 500;
+}
+.sidechat-attachment-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1;
+  flex: none;
+  cursor: pointer;
+}
+.sidechat-attachment-remove:hover {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg);
+}
+
+.chat-message-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-bottom: 0.4rem;
+}
+.chat-message-attachments:last-child {
+  margin-bottom: 0;
+}
+.chat-attachment-image-btn {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--code-bg);
+  cursor: zoom-in;
+  max-width: 100%;
+}
+.chat-attachment-image-btn img {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.chat-attachment-video {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.chat-attachment-video video {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #000;
+}
+.chat-attachment-video figcaption {
+  font-size: 0.7rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidechat-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 2rem;
+  background: rgb(0 0 0 / 0.72);
+  backdrop-filter: blur(6px);
+}
+.sidechat-lightbox-frame {
+  display: flex;
+  flex-direction: column;
+  max-width: min(92vw, 960px);
+  max-height: 90vh;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: 0 20px 48px rgb(0 0 0 / 0.45);
+}
+.sidechat-lightbox-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(90vh - 42px);
+  object-fit: contain;
+  background: var(--code-bg);
+}
+.sidechat-lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+.sidechat-lightbox-bar span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

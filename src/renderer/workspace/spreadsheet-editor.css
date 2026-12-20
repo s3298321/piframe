@@ -1,6 +1,7 @@
 /* Virtualized Spreadsheet Editor styles — Bond (dark) & Panda (light) themed. */
 
 .sheet-editor {
+  --sheet-default-fg: #ffffff;
   position: relative;
   flex: 1;
   min-width: 0;
@@ -11,6 +12,11 @@
   color: var(--fg);
   overflow: hidden;
   user-select: none;
+}
+
+:root[data-appearance='light'] .sheet-editor,
+:root[data-theme='panda'] .sheet-editor {
+  --sheet-default-fg: #000000;
 }
 
 /* ---------- info / fidelity warning strip ---------- */
@@ -167,7 +173,7 @@
   width: 14px;
   height: 3px;
   border-radius: 1px;
-  background: var(--fg);
+  background: var(--sheet-default-fg);
   border: 1px solid var(--border);
 }
 
@@ -468,7 +474,7 @@
   border-right: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
   background: var(--bg);
-  color: var(--fg);
+  color: var(--sheet-default-fg);
   font-size: 12.5px;
   line-height: 1.3;
   overflow: hidden;
@@ -546,7 +552,7 @@
   border: 2px solid var(--accent);
   border-radius: 0;
   background: var(--bg);
-  color: var(--fg);
+  color: var(--sheet-default-fg);
   font-family: var(--font-ui);
   font-size: 12.5px;
   box-shadow: 0 4px 14px rgb(var(--shadow-rgb, 0 0 0) / 0.25);

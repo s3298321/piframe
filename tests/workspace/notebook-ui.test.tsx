@@ -746,11 +746,25 @@ describe('NotebookView UI & Venv gate', () => {
     })
     await flushReact()
 
-    // Markdown cell starts in rendered preview mode with KaTeX MathML.
+    // Code cell shows its `py` badge to the right of the execution count.
+    const codeHeaderStart = container.querySelector('[data-cell-id="cell-code-1"] .nb-cell-header-start')!
+    expect(Array.from(codeHeaderStart.children).map((el) => el.className)).toEqual([
+      'nb-cell-run-btn',
+      'nb-cell-count',
+      'nb-cell-type-badge'
+    ])
+    expect(codeHeaderStart.querySelector('.nb-cell-type-badge')?.textContent).toBe('py')
+
+    // Markdown cell starts in rendered preview mode with KaTeX MathML, edit action, and no run button or `md` badge.
     const mdPreview = container.querySelector('[data-cell-id="cell-md-1"] [data-testid="markdown-preview"]')
     expect(mdPreview).not.toBeNull()
     expect(mdPreview!.querySelector('h1')?.textContent).toBe('Heading')
     expect(mdPreview!.querySelector('math')).not.toBeNull()
+    expect(container.querySelector('[data-cell-id="cell-md-1"] .nb-cell-run-btn')).toBeNull()
+    expect(container.querySelector('[data-cell-id="cell-md-1"] .nb-cell-type-badge')).toBeNull()
+    expect(
+      container.querySelector('[data-cell-id="cell-md-1"] .nb-cell-actions button[aria-label="Edit markdown"]')
+    ).not.toBeNull()
 
     // Double-click switches markdown cell to CodeMirror editor.
     await act(async () => {
@@ -761,9 +775,23 @@ describe('NotebookView UI & Venv gate', () => {
     const mdEditor = container.querySelector('[data-cell-id="cell-md-1"] .cm-content')
     expect(mdEditor).not.toBeNull()
 
-    // The header's render button returns to the rendered preview.
+    // In editing mode, the run button appears to the left of the `md` badge and the edit/check action is hidden.
+    const mdHeaderStart = container.querySelector('[data-cell-id="cell-md-1"] .nb-cell-header-start')!
+    expect(Array.from(mdHeaderStart.children).map((el) => el.className)).toEqual([
+      'nb-cell-run-btn',
+      'nb-cell-type-badge'
+    ])
+    expect(mdHeaderStart.querySelector('.nb-cell-type-badge')?.textContent).toBe('md')
+    expect(
+      container.querySelector('[data-cell-id="cell-md-1"] .nb-cell-actions button[aria-label="Edit markdown"]')
+    ).toBeNull()
+    expect(
+      container.querySelector('[data-cell-id="cell-md-1"] .nb-cell-actions button[aria-label="Render markdown"]')
+    ).toBeNull()
+
+    // The header's run button returns to the rendered preview.
     const renderBtn = container.querySelector(
-      '[data-cell-id="cell-md-1"] button[aria-label="Render markdown"]'
+      '[data-cell-id="cell-md-1"] .nb-cell-header-start button.nb-cell-run-btn[aria-label="Render markdown"]'
     ) as HTMLButtonElement
     expect(renderBtn).not.toBeNull()
     await act(async () => {
@@ -771,6 +799,8 @@ describe('NotebookView UI & Venv gate', () => {
     })
     await flushReact()
     expect(container.querySelector('[data-cell-id="cell-md-1"] [data-testid="markdown-preview"]')).not.toBeNull()
+    expect(container.querySelector('[data-cell-id="cell-md-1"] .nb-cell-run-btn')).toBeNull()
+    expect(container.querySelector('[data-cell-id="cell-md-1"] .nb-cell-type-badge')).toBeNull()
 
     // Move markdown cell up (now index 0).
     const moveUpBtn = container.querySelector(

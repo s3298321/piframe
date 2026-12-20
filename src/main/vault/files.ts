@@ -65,8 +65,16 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
 
 const VIDEO_MIME_BY_EXT: Record<string, string> = {
   mp4: 'video/mp4',
+  m4v: 'video/mp4',
   webm: 'video/webm',
-  mov: 'video/quicktime'
+  mov: 'video/quicktime',
+  mpeg: 'video/mpeg',
+  mpg: 'video/mpeg',
+  avi: 'video/x-msvideo',
+  mkv: 'video/x-matroska',
+  flv: 'video/x-flv',
+  wmv: 'video/x-ms-wmv',
+  '3gp': 'video/3gpp'
 }
 
 const LANGUAGE_BY_EXT: Record<string, string> = {

@@ -28,10 +28,12 @@ import type {
 import {
   deleteCustomProvider,
   discoverEndpointModels,
+  getCustomModelVideoSupportMap,
   getCustomProviderIds,
   listCustomProviders,
   saveCustomProvider
 } from './custom-providers'
+import { getModelInputModalities } from './media-attachments'
 import {
   createPiframeLlamaProvider,
   credentialLlamaServerUrl,
@@ -194,19 +196,34 @@ export class PiAuthManager {
       .filter((info): info is PiProviderInfo => info !== null)
   }
 
+  getExplicitVideoSupport(providerId: string, modelId: string): boolean | undefined {
+    if (providerId === LLAMA_PROVIDER_ID) {
+      return this.llamaController.modelSupportsVideo(modelId)
+    }
+    const customMap = getCustomModelVideoSupportMap(this.modelsPath)
+    return customMap.get(`${providerId}/${modelId}`)
+  }
+
   async listModels(providerId?: string): Promise<PiModelInfo[]> {
     const rt = await this.getRuntime()
+    const customVideoMap = getCustomModelVideoSupportMap(this.modelsPath)
     const models = rt.getModels(providerId)
-    return models.map((model) => ({
-      provider: model.provider,
-      id: model.id,
-      name: model.name,
-      reasoning: Boolean(model.reasoning),
-      input: [...model.input],
-      contextWindow: model.contextWindow,
-      maxTokens: model.maxTokens,
-      available: rt.hasConfiguredAuth(model.provider)
-    }))
+    return models.map((model) => {
+      const explicitVideo =
+        model.provider === LLAMA_PROVIDER_ID
+          ? this.llamaController.modelSupportsVideo(model.id)
+          : customVideoMap.get(`${model.provider}/${model.id}`)
+      return {
+        provider: model.provider,
+        id: model.id,
+        name: model.name,
+        reasoning: Boolean(model.reasoning),
+        input: getModelInputModalities(model, explicitVideo),
+        contextWindow: model.contextWindow,
+        maxTokens: model.maxTokens,
+        available: rt.hasConfiguredAuth(model.provider)
+      }
+    })
   }
 
   async setApiKey(providerId: string, apiKey: string): Promise<PiProviderInfo> {

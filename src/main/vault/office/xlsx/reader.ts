@@ -15,6 +15,7 @@ import type {
 import {
   type XmlElement,
   ZipArchive,
+  childElements,
   getLocalName,
   getText,
   parseXml
@@ -107,6 +108,20 @@ function parseXmlIfPresent(zip: ZipArchive, entryPath: string): XmlElement | nul
   return parseXml(xmlText)
 }
 
+function hasNonEmptyDrawingContent(zip: ZipArchive, entryPath: string): boolean {
+  const xmlText = zip.readText(entryPath)
+  if (xmlText === null || xmlText.trim().length === 0) {
+    return false
+  }
+  try {
+    const root = parseXml(xmlText)
+    // Google Sheets / Excel exports often include an empty `<xdr:wsDr/>` placeholder with no shapes or images.
+    return childElements(root).length > 0
+  } catch {
+    return true
+  }
+}
+
 function detectArchiveWarnings(
   zip: ZipArchive,
   addWarning: (code: string, message: string) => void
@@ -119,7 +134,17 @@ function detectArchiveWarnings(
       addWarning('pivots', 'Workbook contains PivotTables that are not editable.')
     } else if (lower === 'xl/vbaproject.bin') {
       addWarning('macros', 'Workbook contains VBA macros.')
-    } else if (lower.startsWith('xl/drawings/') || lower.startsWith('xl/media/')) {
+    } else if (lower.startsWith('xl/media/')) {
+      addWarning(
+        'drawings',
+        'Workbook contains drawings or images that are not shown in the editor.'
+      )
+    } else if (
+      lower.startsWith('xl/drawings/') &&
+      !lower.includes('/_rels/') &&
+      lower.endsWith('.xml') &&
+      hasNonEmptyDrawingContent(zip, fileName)
+    ) {
       addWarning(
         'drawings',
         'Workbook contains drawings or images that are not shown in the editor.'

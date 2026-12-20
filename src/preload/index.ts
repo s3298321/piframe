@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CHANNELS, type PiframeApi } from '../shared/ipc'
 import type {
+  ChatAttachment,
   ChatQuote,
   ContextScopeState,
   CustomProviderApi,
@@ -26,6 +27,7 @@ import type {
 
 interface SerializedDroppedFile {
   name: string
+  mimeType?: string
   sourcePath?: string
   bytes?: Uint8Array
 }
@@ -41,6 +43,7 @@ function subscribe<T>(channel: string, handler: (payload: T) => void): () => voi
 }
 
 async function serializeDroppedFile(file: File): Promise<SerializedDroppedFile> {
+  const mimeType = file.type || undefined
   let sourcePath = ''
   try {
     sourcePath = webUtils.getPathForFile(file)
@@ -49,12 +52,13 @@ async function serializeDroppedFile(file: File): Promise<SerializedDroppedFile> 
   }
 
   if (sourcePath.length > 0) {
-    return { name: file.name, sourcePath }
+    return { name: file.name, ...(mimeType ? { mimeType } : {}), sourcePath }
   }
 
   const buffer = await file.arrayBuffer()
   return {
     name: file.name,
+    ...(mimeType ? { mimeType } : {}),
     bytes: new Uint8Array(buffer)
   }
 }
@@ -160,8 +164,20 @@ const api: PiframeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.pi.searchSessions, query),
     setViewedSession: (sessionId: string | null) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.setViewedSession, sessionId),
-    sendMessage: (sessionId: string, text: string, quote?: ChatQuote) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.sendMessage, sessionId, text, quote),
+    stageMedia: async (files: File[]) => {
+      const serialized = await Promise.all(files.map(serializeDroppedFile))
+      return ipcRenderer.invoke(IPC_CHANNELS.pi.stageMedia, serialized)
+    },
+    stageVaultMedia: (relPath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.stageVaultMedia, relPath),
+    discardMedia: (storageName: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.discardMedia, storageName),
+    sendMessage: (
+      sessionId: string,
+      text: string,
+      quote?: ChatQuote,
+      attachments?: ChatAttachment[]
+    ) => ipcRenderer.invoke(IPC_CHANNELS.pi.sendMessage, sessionId, text, quote, attachments),
     abort: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.abort, sessionId),
     getPendingQuestions: (sessionId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.getPendingQuestions, sessionId),

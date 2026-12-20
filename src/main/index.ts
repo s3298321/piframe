@@ -16,6 +16,7 @@ import {
 } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
+  ChatAttachment,
   ChatQuote,
   CustomProviderApi,
   CustomProviderConfig,
@@ -76,6 +77,7 @@ function loadAppIcon(): Electron.NativeImage | undefined {
 
 interface DroppedFilePayload {
   name?: string
+  mimeType?: string
   sourcePath?: string
   bytes?: Uint8Array | ArrayBuffer
 }
@@ -216,10 +218,64 @@ function requireNotebookService(): NotebookService {
   return notebookService
 }
 
+const NATIVE_PASSTHROUGH_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp'
+])
+const MAX_INLINE_IMAGE_BASE64_BYTES = 4.5 * 1024 * 1024
+const MAX_INLINE_IMAGE_DIMENSION = 2000
+
+function normalizeImageWithElectron(
+  bytes: Uint8Array,
+  mimeType: string
+): { bytes: Uint8Array; mimeType: string } | null {
+  const baseMime = mimeType.split(';')[0]?.trim().toLowerCase() ?? ''
+  const approxBase64Bytes = Math.ceil(bytes.byteLength / 3) * 4
+  if (
+    NATIVE_PASSTHROUGH_IMAGE_MIMES.has(baseMime) &&
+    approxBase64Bytes <= MAX_INLINE_IMAGE_BASE64_BYTES
+  ) {
+    return null
+  }
+  try {
+    let img = nativeImage.createFromBuffer(Buffer.from(bytes))
+    if (img.isEmpty()) return null
+    const size = img.getSize()
+    if (size.width > MAX_INLINE_IMAGE_DIMENSION || size.height > MAX_INLINE_IMAGE_DIMENSION) {
+      const scale = Math.min(
+        MAX_INLINE_IMAGE_DIMENSION / size.width,
+        MAX_INLINE_IMAGE_DIMENSION / size.height
+      )
+      img = img.resize({
+        width: Math.max(1, Math.round(size.width * scale)),
+        height: Math.max(1, Math.round(size.height * scale)),
+        quality: 'good'
+      })
+    }
+    const pngBuf = img.toPNG()
+    if (Math.ceil(pngBuf.byteLength / 3) * 4 <= MAX_INLINE_IMAGE_BASE64_BYTES) {
+      return { bytes: new Uint8Array(pngBuf), mimeType: 'image/png' }
+    }
+    for (const quality of [85, 70, 55]) {
+      const jpegBuf = img.toJPEG(quality)
+      if (Math.ceil(jpegBuf.byteLength / 3) * 4 <= MAX_INLINE_IMAGE_BASE64_BYTES) {
+        return { bytes: new Uint8Array(jpegBuf), mimeType: 'image/jpeg' }
+      }
+    }
+    const fallback = img.toJPEG(50)
+    return { bytes: new Uint8Array(fallback), mimeType: 'image/jpeg' }
+  } catch {
+    return null
+  }
+}
+
 function createPiService(vm: VaultManager): PiHarnessService {
   const service = new PiHarnessService(vm, {
     browserBackend: new ElectronBrowserBackend(BrowserWindow),
-    openExternal: openValidatedExternalUrl
+    openExternal: openValidatedExternalUrl,
+    normalizeImage: normalizeImageWithElectron
   })
   unsubPiEvents = service.onEvent((event) => {
     sendToMainWindow(IPC_CHANNELS.pi.onEvent, event)
@@ -709,9 +765,28 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle(
+    IPC_CHANNELS.pi.stageMedia,
+    async (_event, entries: DroppedFilePayload[]) =>
+      ensurePiService().stageChatMedia(Array.isArray(entries) ? entries : [])
+  )
+
+  ipcMain.handle(IPC_CHANNELS.pi.stageVaultMedia, async (_event, relPath: string) =>
+    ensurePiService().stageVaultChatMedia(relPath)
+  )
+
+  ipcMain.handle(IPC_CHANNELS.pi.discardMedia, async (_event, storageName: string) =>
+    ensurePiService().discardChatMedia(storageName)
+  )
+
+  ipcMain.handle(
     IPC_CHANNELS.pi.sendMessage,
-    async (_event, sessionId: string, text: string, quote?: ChatQuote) =>
-      ensurePiService().sendMessage(sessionId, text, quote)
+    async (
+      _event,
+      sessionId: string,
+      text: string,
+      quote?: ChatQuote,
+      attachments?: ChatAttachment[]
+    ) => ensurePiService().sendMessage(sessionId, text, quote, attachments)
   )
 
   ipcMain.handle(IPC_CHANNELS.pi.abort, async (_event, sessionId: string) =>

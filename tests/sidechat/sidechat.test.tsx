@@ -439,16 +439,17 @@ describe('SideChatPanel tool-call presentation', () => {
 
     const firstMeta = metas[0]!
     expect(firstMeta.querySelector('time')?.textContent?.trim()).toBeTruthy()
-    const firstGen = Array.from(firstMeta.querySelectorAll('.chat-generation > span:not([aria-hidden])')).map(
-      (el) => el.textContent
-    )
+    const firstItems = Array.from(firstMeta.querySelectorAll('.chat-message-meta-list > .chat-message-meta-item'))
+    expect(firstItems).toHaveLength(4)
+    expect(firstItems[0]?.querySelector('time')?.textContent?.trim()).toBeTruthy()
+    const firstGen = Array.from(firstMeta.querySelectorAll('.chat-generation-part')).map((el) => el.textContent)
     expect(firstGen).toEqual(['Anthropic', 'claude-sonnet-4-5', 'High thinking'])
-    expect(firstMeta.textContent).toMatch(/.+·Anthropic·claude-sonnet-4-5·High thinking/)
+    expect(firstMeta.textContent).not.toContain('·')
 
     const secondMeta = metas[1]!
-    const secondGen = Array.from(secondMeta.querySelectorAll('.chat-generation > span:not([aria-hidden])')).map(
-      (el) => el.textContent
-    )
+    const secondItems = Array.from(secondMeta.querySelectorAll('.chat-message-meta-list > .chat-message-meta-item'))
+    expect(secondItems).toHaveLength(4)
+    const secondGen = Array.from(secondMeta.querySelectorAll('.chat-generation-part')).map((el) => el.textContent)
     expect(secondGen).toEqual(['openai-codex', 'gpt-6.2-sol', 'Thinking off'])
   })
 

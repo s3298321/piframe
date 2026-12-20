@@ -35,6 +35,30 @@ export {
   createIsolationExtensionFactory,
   globToRegExp
 } from './isolated-tools'
+export {
+  discardChatMedia,
+  formatVideoMarker,
+  getModelInputModalities,
+  injectVideosIntoProviderPayload,
+  MAX_BEDROCK_INLINE_VIDEO_BYTES,
+  MAX_CHAT_IMAGE_BYTES,
+  MAX_CHAT_VIDEO_BYTES,
+  MAX_GOOGLE_INLINE_VIDEO_BYTES,
+  type MediaStagingInput,
+  modelSupportsImages,
+  normalizeGoogleVideoMimeType,
+  readChatImageContent,
+  readChatMediaBytes,
+  resolveVideoTransport,
+  stageChatMediaEntries,
+  stageVaultChatMedia,
+  stripVideoMarkers,
+  toBedrockVideoFormat,
+  validateAttachmentsForModel,
+  VIDEO_MISSING_PLACEHOLDER,
+  VIDEO_OMITTED_PLACEHOLDER,
+  type VideoPayloadTransport
+} from './media-attachments'
 export { formatNotebookForModel, isNotebookPath } from './notebook-format'
 export { createNotebookTools } from './notebook-tools'
 export { type DiscoveredPlugins, PluginLoader } from './plugins'

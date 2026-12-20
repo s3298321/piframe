@@ -9,6 +9,7 @@ import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core'
 import type {
   AssistantMessage,
   Context as AiContext,
+  ImageContent,
   JsonValue,
   ThinkingLevel as AiReasoningLevel,
   ToolResultMessage,
@@ -28,6 +29,7 @@ import {
 } from '@earendil-works/pi-coding-agent'
 import { DEFAULT_CHAT_SYSTEM_PROMPT, DEFAULT_TITLE_SYSTEM_PROMPT } from '../../shared/prompts'
 import type {
+  ChatAttachment,
   ChatQuote,
   CustomProviderApi,
   CustomProviderConfig,
@@ -44,6 +46,7 @@ import type {
   PiThinkingLevel,
   PiToolActivity,
   PiframePluginManifest,
+  StagedChatMediaResult,
   UserQuestionAnswers,
   UserQuestionBatch,
   UserQuestionProgress,
@@ -52,9 +55,22 @@ import type {
   VoiceDelegationResult,
   VoiceTurnCommit
 } from '../../shared/types'
+import { isValidChatMediaFileName, toChatMediaUrl } from '../vault/paths'
 import { PiAuthManager } from './auth'
 import { type BrowserBackend, createBrowserTools } from './browser-tools'
 import { createIsolatedBuiltinTools, createIsolationExtensionFactory } from './isolated-tools'
+import {
+  discardChatMedia,
+  formatVideoMarker,
+  injectVideosIntoProviderPayload,
+  type MediaStagingInput,
+  readChatImageContent,
+  readChatMediaBytes,
+  stageChatMediaEntries,
+  stageVaultChatMedia,
+  stripVideoMarkers,
+  validateAttachmentsForModel
+} from './media-attachments'
 import { createNotebookTools } from './notebook-tools'
 import { PluginLoader } from './plugins'
 import {
@@ -128,30 +144,117 @@ export function formatUserPromptWithQuote(
 
 /** Custom session entry that records how a quoted prompt looked in the composer; never sent to the model. */
 const QUOTE_DISPLAY_ENTRY = 'piframe.quote-display'
+/** Custom session entry recording user prompt text, optional quote, and media attachments; never sent to the model. */
+const MESSAGE_MEDIA_ENTRY = 'piframe.message-media'
 
-/** A quoted prompt as the model receives it (`prompt`) and as the user wrote it (`text` plus `quote`). */
-interface QuoteDisplay {
+/** A user prompt as the model receives it (`prompt`) and as the user composed it (`text`, `quote`, `attachments`). */
+interface MessageDisplayRecord {
   prompt: string
   text: string
-  quote: ChatQuote
+  quote?: ChatQuote
+  attachments?: ChatAttachment[]
 }
 
-/** Shows the user message whose text is the recorded prompt as the user wrote it: their text and the attached passage. */
-function applyQuoteDisplay(message: PiChatMessage, display: QuoteDisplay | null): PiChatMessage {
-  if (!display || message.role !== 'user' || message.text !== display.prompt) return message
-  return { ...message, text: display.text, quote: display.quote }
+function matchesDisplayPrompt(messageText: string, recordedPrompt: string): boolean {
+  if (messageText === recordedPrompt) return true
+  // AgentSession._normalizePromptImages appends `\n\n[Image ...]` resize/conversion hints after the prompt.
+  if (recordedPrompt.length === 0) {
+    return messageText.trimStart().startsWith('[Image ')
+  }
+  return messageText.startsWith(`${recordedPrompt}\n\n[Image `)
 }
 
-/** Reads a recorded quoted prompt from a session entry; session files are input, so the shape is checked. */
-function parseQuoteDisplay(data: unknown): QuoteDisplay | null {
+/** Shows the user message as the user composed it: their clean text, optional quote, and media attachments. */
+function applyMessageDisplay(
+  message: PiChatMessage,
+  display: MessageDisplayRecord | null
+): PiChatMessage {
+  if (message.role !== 'user') return message
+  if (display && matchesDisplayPrompt(message.text, display.prompt)) {
+    return {
+      ...message,
+      text: display.text,
+      ...(display.quote ? { quote: display.quote } : {}),
+      ...(display.attachments && display.attachments.length > 0
+        ? { attachments: display.attachments }
+        : {})
+    }
+  }
+  const cleanedText = stripVideoMarkers(message.text)
+  return cleanedText === message.text ? message : { ...message, text: cleanedText }
+}
+
+function parseChatAttachment(raw: unknown): ChatAttachment | null {
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
+  if (
+    typeof obj.id !== 'string' ||
+    !obj.id.trim() ||
+    (obj.kind !== 'image' && obj.kind !== 'video') ||
+    typeof obj.name !== 'string' ||
+    typeof obj.mimeType !== 'string' ||
+    typeof obj.size !== 'number' ||
+    !Number.isFinite(obj.size) ||
+    typeof obj.storageName !== 'string' ||
+    !isValidChatMediaFileName(obj.storageName)
+  ) {
+    return null
+  }
+  return {
+    id: obj.id,
+    kind: obj.kind,
+    name: obj.name,
+    mimeType: obj.mimeType,
+    size: obj.size,
+    storageName: obj.storageName,
+    url: toChatMediaUrl(obj.storageName)
+  }
+}
+
+/** Reads a recorded prompt display entry (`piframe.quote-display` or `piframe.message-media`). */
+function parseMessageDisplay(data: unknown): MessageDisplayRecord | null {
   if (!data || typeof data !== 'object') return null
   const raw = data as Record<string, unknown>
-  const quote = raw.quote
   if (typeof raw.prompt !== 'string' || typeof raw.text !== 'string') return null
-  if (!quote || typeof quote !== 'object') return null
-  const rawQuote = quote as Record<string, unknown>
-  if (typeof rawQuote.text !== 'string' || typeof rawQuote.isPrivateFile !== 'boolean') return null
-  return data as QuoteDisplay
+
+  let quote: ChatQuote | undefined
+  if (raw.quote !== undefined) {
+    if (!raw.quote || typeof raw.quote !== 'object') return null
+    const rawQuote = raw.quote as Record<string, unknown>
+    if (typeof rawQuote.text !== 'string' || typeof rawQuote.isPrivateFile !== 'boolean') return null
+    quote = raw.quote as ChatQuote
+  }
+
+  let attachments: ChatAttachment[] | undefined
+  if (Array.isArray(raw.attachments)) {
+    const parsed = raw.attachments
+      .map(parseChatAttachment)
+      .filter((item): item is ChatAttachment => item !== null)
+    if (parsed.length > 0) attachments = parsed
+  }
+
+  if (!quote && !attachments) return null
+  return {
+    prompt: raw.prompt,
+    text: raw.text,
+    ...(quote ? { quote } : {}),
+    ...(attachments ? { attachments } : {})
+  }
+}
+
+function collectAttachmentsFromBranch(
+  branch: readonly Array<{ type: string; customType?: string; data?: unknown }>[number][]
+): Map<string, ChatAttachment> {
+  const map = new Map<string, ChatAttachment>()
+  for (const entry of branch) {
+    if (entry.type !== 'custom' || entry.customType !== MESSAGE_MEDIA_ENTRY) continue
+    const display = parseMessageDisplay(entry.data)
+    if (!display?.attachments) continue
+    for (const att of display.attachments) {
+      map.set(att.id, att)
+    }
+  }
+  return map
 }
 
 /**
@@ -209,8 +312,10 @@ interface ManagedSession {
   activeTools: Map<string, PiToolActivity>
   messageSeq: number
   activeMessageId: string | null
-  /** The quoted prompt sent last, so its live user message shows as the user wrote it. */
-  quoteDisplay: QuoteDisplay | null
+  /** The display record for the last sent user prompt (quote and/or media attachments). */
+  messageDisplay: MessageDisplayRecord | null
+  /** Index of media attachments referenced in this session, used for provider video payload injection. */
+  attachmentsById: Map<string, ChatAttachment>
 }
 
 export interface PiVoiceContext {
@@ -258,6 +363,11 @@ export interface PiHarnessServiceOptions {
   browserBackend?: BrowserBackend
   openExternal?: (url: string) => Promise<void> | void
   fetchImpl?: typeof fetch
+  /** Optional host image normalizer (e.g. Electron nativeImage) to convert BMP/oversized images. */
+  normalizeImage?: (
+    bytes: Uint8Array,
+    mimeType: string
+  ) => { bytes: Uint8Array; mimeType: string } | null
 }
 
 function extractTextFromContent(content: unknown): string {
@@ -385,6 +495,38 @@ function parseThinkingLevel(value: unknown): PiThinkingLevel | undefined {
     : undefined
 }
 
+function extractFallbackImageAttachments(
+  content: unknown,
+  messageId: string
+): ChatAttachment[] | undefined {
+  if (!Array.isArray(content)) return undefined
+  const attachments: ChatAttachment[] = []
+  let idx = 0
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue
+    const typed = block as { type?: unknown; data?: unknown; mimeType?: unknown }
+    if (
+      typed.type === 'image' &&
+      typeof typed.data === 'string' &&
+      typed.data.length > 0 &&
+      typeof typed.mimeType === 'string'
+    ) {
+      idx += 1
+      const ext = typed.mimeType.split('/')[1]?.split(';')[0]?.replace(/[^a-z0-9]/gi, '') || 'png'
+      attachments.push({
+        id: `${messageId}-img-${idx}`,
+        kind: 'image',
+        name: `image-${idx}.${ext}`,
+        mimeType: typed.mimeType,
+        size: Math.floor((typed.data.length * 3) / 4),
+        storageName: `inline-${idx}.${ext}`,
+        url: `data:${typed.mimeType};base64,${typed.data}`
+      })
+    }
+  }
+  return attachments.length > 0 ? attachments : undefined
+}
+
 function convertAgentMessageToChatMessage(
   msg: AgentMessage,
   fallbackId: string,
@@ -395,10 +537,12 @@ function convertAgentMessageToChatMessage(
   const timestamp = typeof raw.timestamp === 'number' ? raw.timestamp : Date.now()
 
   if (role === 'user') {
+    const fallbackAttachments = extractFallbackImageAttachments(raw.content, fallbackId)
     return {
       id: fallbackId,
       role: 'user',
       text: extractTextFromContent(raw.content),
+      ...(fallbackAttachments ? { attachments: fallbackAttachments } : {}),
       timestamp
     }
   }
@@ -434,8 +578,8 @@ function convertAgentMessageToChatMessage(
 }
 
 function buildChatMessagesFromBranch(branch: SessionEntry[]): PiChatMessage[] {
-  // A quote display entry describes the user message after it; any other user message drops it.
-  let quoteDisplay: QuoteDisplay | null = null
+  // A display entry describes the user message after it; any other user message drops it.
+  let messageDisplay: MessageDisplayRecord | null = null
   // First pass: index toolResult entries by toolCallId so assistant toolCalls carry outputs and childTools.
   const toolResultsByCallId = new Map<string, PairedToolResult>()
   for (const entry of branch) {
@@ -486,7 +630,9 @@ function buildChatMessagesFromBranch(branch: SessionEntry[]): PiChatMessage[] {
       continue
     }
     if (entry.type === 'custom') {
-      if (entry.customType === QUOTE_DISPLAY_ENTRY) quoteDisplay = parseQuoteDisplay(entry.data)
+      if (entry.customType === QUOTE_DISPLAY_ENTRY || entry.customType === MESSAGE_MEDIA_ENTRY) {
+        messageDisplay = parseMessageDisplay(entry.data)
+      }
       continue
     }
     if (entry.type !== 'message') continue
@@ -496,8 +642,8 @@ function buildChatMessagesFromBranch(branch: SessionEntry[]): PiChatMessage[] {
 
     if (converted.role === 'user') {
       flushPending()
-      messages.push(applyQuoteDisplay(converted, quoteDisplay))
-      quoteDisplay = null
+      messages.push(applyMessageDisplay(converted, messageDisplay))
+      messageDisplay = null
       continue
     }
 
@@ -800,7 +946,7 @@ export class PiHarnessService {
   }
 
   async deleteSession(sessionId: string): Promise<void> {
-    await this.ensureVaultContext()
+    const { vaultPath } = await this.ensureVaultContext()
     this.cancelTitleGeneration(sessionId)
     if (this.viewedSessionId === sessionId) {
       this.viewedSessionId = null
@@ -810,10 +956,26 @@ export class PiHarnessService {
     this.searchIndex.invalidate(sessionId)
     const existing = this.vault.listSessionMeta().find((m) => m.id === sessionId)
     const live = this.sessions.get(sessionId)
+
+    // Collect any staged chat media files referenced by this session for cleanup.
+    const mediaToCleanup = new Set<string>()
     if (live) {
+      for (const att of live.attachmentsById.values()) {
+        mediaToCleanup.add(att.storageName)
+      }
       live.unsubscribe()
       this.sessions.delete(sessionId)
+    } else if (existing?.sessionFile && existsSync(existing.sessionFile)) {
+      try {
+        const entries = parseSessionEntries(readFileSync(existing.sessionFile, 'utf-8'))
+        for (const att of collectAttachmentsFromBranch(entries).values()) {
+          mediaToCleanup.add(att.storageName)
+        }
+      } catch {
+        // Ignore malformed session files during deletion.
+      }
     }
+
     this.vault.deleteSessionMeta(sessionId)
     this.cancelPendingQuestions(sessionId, 'Session deleted')
     await this.cancelVoiceDelegation(sessionId)
@@ -829,6 +991,9 @@ export class PiHarnessService {
     const sessionFile = live?.sessionFile ?? existing?.sessionFile
     if (sessionFile && existsSync(sessionFile)) {
       rmSync(sessionFile, { force: true })
+    }
+    for (const storageName of mediaToCleanup) {
+      discardChatMedia(vaultPath, storageName)
     }
   }
 
@@ -951,21 +1116,86 @@ export class PiHarnessService {
     return true
   }
 
-  async sendMessage(sessionId: string, text: string, quote?: ChatQuote): Promise<void> {
+  async stageChatMedia(entries: readonly MediaStagingInput[]): Promise<StagedChatMediaResult> {
+    const { vaultPath } = await this.ensureVaultContext()
+    return stageChatMediaEntries(vaultPath, entries)
+  }
+
+  async stageVaultChatMedia(relPath: string): Promise<StagedChatMediaResult> {
+    const { vaultPath } = await this.ensureVaultContext()
+    return stageVaultChatMedia(vaultPath, relPath)
+  }
+
+  async discardChatMedia(storageName: string): Promise<void> {
+    if (this.vault.getVaultPath() === null) return
+    const { vaultPath } = await this.ensureVaultContext()
+    discardChatMedia(vaultPath, storageName)
+  }
+
+  async sendMessage(
+    sessionId: string,
+    text: string,
+    quote?: ChatQuote,
+    attachments?: ChatAttachment[]
+  ): Promise<void> {
+    const { vaultPath, auth } = await this.ensureVaultContext()
     const managed = await this.getOrLoadSession(sessionId)
+
+    const validAttachments = (attachments ?? [])
+      .map((item) => parseChatAttachment(item))
+      .filter((item): item is ChatAttachment => item !== null)
+
+    if (validAttachments.length > 0) {
+      const activeModel = managed.session.model
+      const explicitVideo = activeModel
+        ? auth.getExplicitVideoSupport(activeModel.provider, activeModel.id)
+        : undefined
+      validateAttachmentsForModel(activeModel, validAttachments, explicitVideo)
+    }
+
+    const imageAttachments = validAttachments.filter((att) => att.kind === 'image')
+    const videoAttachments = validAttachments.filter((att) => att.kind === 'video')
+
+    const imageContents: ImageContent[] = imageAttachments.map((att) =>
+      readChatImageContent(vaultPath, att, this.options.normalizeImage)
+    )
+    for (const video of videoAttachments) {
+      const bytes = readChatMediaBytes(vaultPath, video.storageName)
+      if (!bytes || bytes.byteLength === 0) {
+        throw new Error(`Attached video "${video.name}" is no longer available.`)
+      }
+    }
+
     const formatted = formatUserPromptWithQuote(text, quote, (p) => this.vault.isPathInContext(p))
-    // The model gets the quote inside the prompt; the transcript shows it as the user attached it, also after a
-    // reload. A private file's path stays out of the session file (its label does not use it).
-    const display: QuoteDisplay | null =
+    const videoMarkers = videoAttachments.map((att) => formatVideoMarker(att.id)).join('\n')
+    const promptForModel = [formatted, videoMarkers].filter((part) => part.length > 0).join('\n\n')
+
+    // The model gets the quote and/or video markers inside the prompt (plus native image blocks);
+    // the transcript shows the user's clean text, quote card, and rich media attachments, also after reload.
+    const sanitizedQuote =
       quote && formatted !== text
+        ? { ...quote, filePath: quote.isPrivateFile ? undefined : quote.filePath }
+        : undefined
+    const display: MessageDisplayRecord | null =
+      sanitizedQuote || validAttachments.length > 0
         ? {
-            prompt: formatted,
+            prompt: promptForModel,
             text,
-            quote: { ...quote, filePath: quote.isPrivateFile ? undefined : quote.filePath }
+            ...(sanitizedQuote ? { quote: sanitizedQuote } : {}),
+            ...(validAttachments.length > 0 ? { attachments: validAttachments } : {})
           }
         : null
-    if (display) managed.sessionManager.appendCustomEntry(QUOTE_DISPLAY_ENTRY, display)
-    managed.quoteDisplay = display
+
+    if (display) {
+      for (const att of validAttachments) {
+        managed.attachmentsById.set(att.id, att)
+      }
+      managed.sessionManager.appendCustomEntry(
+        validAttachments.length > 0 ? MESSAGE_MEDIA_ENTRY : QUOTE_DISPLAY_ENTRY,
+        display
+      )
+    }
+    managed.messageDisplay = display
 
     // A normal chat message supersedes any pending ask_questions form: preserve confirmed partial
     // answers, queue the user's message via steer() so it lands right after toolResult, and resume.
@@ -978,7 +1208,11 @@ export class PiHarnessService {
       const toolText = partial
         ? `${partial.text}\n\nThe user sent a chat message instead of completing the remaining questions.`
         : 'The user sent a chat message instead of answering these questions.'
-      await managed.session.steer(formatted)
+      if (imageContents.length > 0) {
+        await managed.session.steer(promptForModel, imageContents)
+      } else {
+        await managed.session.steer(promptForModel)
+      }
       this.pendingQuestions.delete(sessionId)
       pending.cleanupSignal()
       this.awaitingInputSessions.delete(sessionId)
@@ -1000,7 +1234,9 @@ export class PiHarnessService {
       .getBranch()
       .some((entry) => entry.type === 'message')
     if (!hasMessages && (!existingMeta || existingMeta.title === 'New chat')) {
-      const seedText = [quote?.text?.trim(), text.trim()].filter(Boolean).join('\n\n')
+      const seedText =
+        [quote?.text?.trim(), text.trim()].filter(Boolean).join('\n\n') ||
+        validAttachments.map((att) => att.name).join(', ')
       void this.generateAndApplySessionTitle(
         managed,
         seedText,
@@ -1009,7 +1245,11 @@ export class PiHarnessService {
     }
 
     try {
-      await managed.session.prompt(formatted)
+      if (imageContents.length > 0) {
+        await managed.session.prompt(promptForModel, { images: imageContents })
+      } else {
+        await managed.session.prompt(promptForModel)
+      }
     } catch (error: unknown) {
       if (managed.busy || this.awaitingInputSessions.has(sessionId)) {
         managed.busy = false
@@ -1186,7 +1426,7 @@ export class PiHarnessService {
     for (const msg of rawMessages) {
       const raw = msg as unknown as Record<string, unknown>
       if (raw.role !== 'user' && raw.role !== 'assistant') continue
-      const text = extractTextFromContent(raw.content).trim()
+      const text = stripVideoMarkers(extractTextFromContent(raw.content), '[attached video]').trim()
       if (!text) continue
       extracted.push({ role: raw.role, text })
     }
@@ -1698,14 +1938,33 @@ export class PiHarnessService {
     const settingsManager = SettingsManager.inMemory({
       defaultProvider: settings.defaultProvider ?? undefined,
       defaultModel: settings.defaultModel ?? undefined,
-      defaultThinkingLevel: settings.defaultThinkingLevel as ThinkingLevel
+      defaultThinkingLevel: settings.defaultThinkingLevel as ThinkingLevel,
+      // Disable photon-based WASM resizing in Electron where photon-node is not bundled;
+      // otherwise pi-coding-agent silently omits attached images when loadPhoton() returns null.
+      images: { autoResize: false }
     })
 
-    // Sync already-open sessions with updated vault system prompt settings on each run.
+    const attachmentsById = collectAttachmentsFromBranch(sessionManager.getBranch())
+
+    // Sync already-open sessions with updated vault system prompt settings on each run,
+    // and inject staged video attachments into provider-native request payloads.
     const dynamicPromptExtensionFactory: ExtensionFactory = (pi) => {
       pi.on('before_agent_start', (event) => {
         event.systemPromptOptions.customPrompt = buildPiframeSystemPrompt(
           this.vault.getSettings().systemPrompts.chat
+        )
+      })
+      pi.on('before_provider_request', (event, ctx) => {
+        const model = ctx.model
+        const explicitVideo = model
+          ? auth.getExplicitVideoSupport(model.provider, model.id)
+          : undefined
+        return injectVideosIntoProviderPayload(
+          event.payload,
+          model,
+          (id) => attachmentsById.get(id),
+          (storageName) => readChatMediaBytes(vaultPath, storageName),
+          explicitVideo
         )
       })
     }
@@ -1767,7 +2026,8 @@ export class PiHarnessService {
       activeTools: new Map(),
       messageSeq: 0,
       activeMessageId: null,
-      quoteDisplay: null
+      messageDisplay: null,
+      attachmentsById
     }
 
     managed.unsubscribe = session.subscribe((event: AgentSessionEvent) => {
@@ -1833,7 +2093,7 @@ export class PiHarnessService {
         managed.activeMessageId = id
         const thinkingLevel = parseThinkingLevel(managed.session.thinkingLevel)
         const converted = convertAgentMessageToChatMessage(event.message, id, thinkingLevel)
-        const msg = converted && applyQuoteDisplay(converted, managed.quoteDisplay)
+        const msg = converted && applyMessageDisplay(converted, managed.messageDisplay)
         if (msg) {
           this.emit({ sessionId, type: 'message_start', message: msg })
           if (msg.role === 'user') {
@@ -1858,7 +2118,7 @@ export class PiHarnessService {
         managed.activeMessageId = null
         const thinkingLevel = parseThinkingLevel(managed.session.thinkingLevel)
         const converted = convertAgentMessageToChatMessage(event.message, id, thinkingLevel)
-        const msg = converted && applyQuoteDisplay(converted, managed.quoteDisplay)
+        const msg = converted && applyMessageDisplay(converted, managed.messageDisplay)
         if (msg) {
           this.emit({ sessionId, type: 'message_end', message: msg })
           if (msg.role === 'user') {

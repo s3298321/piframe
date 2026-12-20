@@ -27,7 +27,7 @@ async function flush(): Promise<void> {
   })
 }
 
-describe('SettingsModal Local Models UI', () => {
+describe('SettingsModal inline llama.cpp & Custom server cards', () => {
   let container: HTMLDivElement
   let root: Root
 
@@ -46,7 +46,7 @@ describe('SettingsModal Local Models UI', () => {
     delete (window as unknown as { piframe?: unknown }).piframe
   })
 
-  it('connects to llama.cpp router, toggles model load, and adds/fetches/removes a compatible local server', async () => {
+  it('has no Local Models tab, expands llama.cpp inline, adds a Custom server while keeping the Custom card, and removes it', async () => {
     const customServers: CustomProviderConfig[] = []
     let llamaState: LlamaRouterState = {
       connected: false,
@@ -111,12 +111,29 @@ describe('SettingsModal Local Models UI', () => {
       const saved = { ...config, apiKey: config.apiKey || config.id }
       if (idx >= 0) customServers[idx] = saved
       else customServers.push(saved)
+
+      const providerIdx = providers.findIndex((p) => p.id === config.id)
+      const providerInfo: PiProviderInfo = {
+        id: config.id,
+        name: config.name || config.id,
+        configured: true,
+        usingOAuth: false,
+        supportsOAuth: false,
+        supportsApiKey: true,
+        isCustom: true,
+        isLocal: true
+      }
+      if (providerIdx >= 0) providers[providerIdx] = providerInfo
+      else providers.push(providerInfo)
+
       return saved
     })
 
     const deleteCustomProvider = vi.fn(async (providerId: string) => {
       const idx = customServers.findIndex((s) => s.id === providerId)
       if (idx >= 0) customServers.splice(idx, 1)
+      const pIdx = providers.findIndex((p) => p.id === providerId)
+      if (pIdx >= 0) providers.splice(pIdx, 1)
     })
 
     const onProvidersChanged = vi.fn()
@@ -141,6 +158,7 @@ describe('SettingsModal Local Models UI', () => {
             routerAutoload: false,
             models: []
           }
+          providers[0] = { ...providers[0], configured: false }
           return llamaState
         }),
         loadLlamaModel,
@@ -174,9 +192,15 @@ describe('SettingsModal Local Models UI', () => {
     })
     await flush()
 
-    // Providers & Auth shows "Configure" for llama.cpp, clicking it opens Local Models tab.
-    const configureBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Configure')
+    // Local Models tab is removed from the sidebar nav.
+    const tabs = Array.from(document.body.querySelectorAll('[role="tab"]')).map((el) =>
+      el.textContent?.trim()
+    )
+    expect(tabs).not.toContain('Local Models')
+
+    // 1. Expand llama.cpp inline via Configure, connect, and load discovered GGUF model.
+    const configureBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Configure'
     )
     expect(configureBtn).toBeDefined()
     await act(async () => {
@@ -184,10 +208,6 @@ describe('SettingsModal Local Models UI', () => {
     })
     await flush()
 
-    expect(document.body.textContent).toContain('llama.cpp Router')
-    expect(document.body.textContent).toContain('Compatible Local Servers')
-
-    // 1. Connect to llama.cpp router and load the discovered GGUF model.
     const connectBtn = Array.from(document.body.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Connect'
     )
@@ -213,9 +233,9 @@ describe('SettingsModal Local Models UI', () => {
     await flush()
     expect(loadLlamaModel).toHaveBeenCalledWith('ggml-org/gemma-4:Q4_K_M')
 
-    // 2. Add an Ollama compatible server, fetch models, add discovered model, save, and remove.
-    const addServerBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Add server')
+    // 2. Expand Custom card inline via Add server, configure, fetch models, and save.
+    const addServerBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Add server'
     )
     expect(addServerBtn).toBeDefined()
     await act(async () => {
@@ -223,7 +243,25 @@ describe('SettingsModal Local Models UI', () => {
     })
     await flush()
 
-    // Default preset is Ollama; fetch models from running server.
+    const providerIdInput = document.body.querySelector(
+      'input[aria-label="Provider ID"]'
+    ) as HTMLInputElement
+    const displayNameInput = document.body.querySelector(
+      'input[aria-label="Display name"]'
+    ) as HTMLInputElement
+    const baseUrlInput = document.body.querySelector(
+      'input[aria-label="Base URL"]'
+    ) as HTMLInputElement
+    expect(providerIdInput).not.toBeNull()
+    expect(displayNameInput).not.toBeNull()
+    expect(baseUrlInput).not.toBeNull()
+
+    await act(async () => {
+      setInputValue(providerIdInput, 'ollama')
+      setInputValue(displayNameInput, 'My Ollama')
+      setInputValue(baseUrlInput, 'http://localhost:11434/v1')
+    })
+
     const fetchBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Fetch models')
     )
@@ -235,26 +273,23 @@ describe('SettingsModal Local Models UI', () => {
     expect(discoverEndpointModels).toHaveBeenCalledWith({
       baseUrl: 'http://localhost:11434/v1',
       api: 'openai-completions',
-      apiKey: 'ollama'
+      apiKey: undefined
     })
 
-    // Click discovered model chip to add llama3.2:latest alongside the preset model.
-    const chip = Array.from(document.body.querySelectorAll('button')).find((b) =>
+    // Click discovered model chips to populate models.
+    const chip1 = Array.from(document.body.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('qwen2.5-coder:7b')
+    )
+    const chip2 = Array.from(document.body.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('llama3.2:latest')
     )
-    expect(chip).toBeDefined()
+    expect(chip1).toBeDefined()
+    expect(chip2).toBeDefined()
     await act(async () => {
-      chip!.click()
+      chip1!.click()
+      chip2!.click()
     })
     await flush()
-
-    const displayNameInput = document.body.querySelector(
-      'input[aria-label="Display name"]'
-    ) as HTMLInputElement
-    expect(displayNameInput).not.toBeNull()
-    await act(async () => {
-      setInputValue(displayNameInput, 'My Ollama')
-    })
 
     const saveServerBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Save server')
@@ -270,13 +305,19 @@ describe('SettingsModal Local Models UI', () => {
       name: 'My Ollama',
       baseUrl: 'http://localhost:11434/v1',
       api: 'openai-completions',
-      apiKey: 'ollama',
+      apiKey: undefined,
       models: [{ id: 'qwen2.5-coder:7b' }, { id: 'llama3.2:latest' }]
     })
     expect(document.body.textContent).toContain('My Ollama')
     expect(onProvidersChanged).toHaveBeenCalled()
 
-    // Remove the configured custom server.
+    // The Custom card remains available to add more servers.
+    const addServerBtnAfterSave = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Add server'
+    )
+    expect(addServerBtnAfterSave).toBeDefined()
+
+    // Remove the configured custom server from its inline card.
     const removeBtn = Array.from(document.body.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Remove'
     )
@@ -286,5 +327,12 @@ describe('SettingsModal Local Models UI', () => {
     })
     await flush()
     expect(deleteCustomProvider).toHaveBeenCalledWith('ollama')
+    expect(document.body.textContent).not.toContain('My Ollama')
+    // Custom card is still present.
+    expect(
+      Array.from(document.body.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Add server'
+      )
+    ).toBeDefined()
   })
 })

@@ -7,7 +7,14 @@ import { createReadStream, statSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import * as electron from 'electron'
 import { getFileExtension, getMediaMimeType } from './files'
-import { fromAssetUrl, PIFRAME_ASSET_SCHEME, resolveVaultPath, VaultPathError } from './paths'
+import {
+  fromAssetUrl,
+  fromChatMediaUrl,
+  PIFRAME_ASSET_SCHEME,
+  PIFRAME_CHAT_MEDIA_DIR,
+  resolveVaultPath,
+  VaultPathError
+} from './paths'
 
 export const PIFRAME_ASSET_SCHEME_PRIVILEGE = {
   scheme: PIFRAME_ASSET_SCHEME,
@@ -86,14 +93,21 @@ export function createPiframeAssetHandler(
       return new Response('No active vault', { status: 404, headers: CORS_HEADERS })
     }
 
-    const relPath = fromAssetUrl(request.url)
+    const chatMediaFileName = fromChatMediaUrl(request.url)
+    const relPath =
+      chatMediaFileName !== null
+        ? `${PIFRAME_CHAT_MEDIA_DIR}/${chatMediaFileName}`
+        : fromAssetUrl(request.url)
     if (relPath === null) {
       return new Response('Forbidden asset URL', { status: 403, headers: CORS_HEADERS })
     }
 
     let absPath: string
     try {
-      absPath = resolveVaultPath(vaultPath, relPath, { mustExist: true })
+      absPath = resolveVaultPath(vaultPath, relPath, {
+        mustExist: true,
+        allowPiframe: chatMediaFileName !== null
+      })
     } catch (err: unknown) {
       if (err instanceof VaultPathError && err.code === 'ENOENT') {
         return new Response('Not found', { status: 404, headers: CORS_HEADERS })

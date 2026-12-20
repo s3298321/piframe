@@ -7,8 +7,12 @@ import { lstatSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 
 export const PIFRAME_DIR = '.piframe'
+export const PIFRAME_CHAT_MEDIA_DIR = '.piframe/chat-media'
 export const PIFRAME_ASSET_SCHEME = 'piframe-asset'
 export const PIFRAME_ASSET_HOST = 'vault'
+export const PIFRAME_CHAT_MEDIA_HOST = 'chat-media'
+
+const CHAT_MEDIA_FILENAME_RE = /^[a-zA-Z0-9_-]+\.[a-z0-9]{2,6}$/
 
 const SYSTEM_HIDDEN_SEGMENTS = new Set<string>(['.piframe', '.DS_Store', '.git'])
 
@@ -330,6 +334,70 @@ export function toAssetUrl(relPath: string): string {
     .map((segment) => encodeURIComponent(segment))
     .join('/')
   return `${PIFRAME_ASSET_SCHEME}://${PIFRAME_ASSET_HOST}/${encoded}`
+}
+
+/** Returns true iff `fileName` is a safe single-segment chat-media filename (`<id>.<ext>`). */
+export function isValidChatMediaFileName(fileName: string): boolean {
+  return typeof fileName === 'string' && CHAT_MEDIA_FILENAME_RE.test(fileName)
+}
+
+/** Builds a `piframe-asset://chat-media/<fileName>` URL for a chat attachment stored in `.piframe/chat-media/`. */
+export function toChatMediaUrl(fileName: string): string {
+  if (!isValidChatMediaFileName(fileName)) {
+    throw new VaultPathError('EINVAL', `Invalid chat media filename: ${fileName}`)
+  }
+  return `${PIFRAME_ASSET_SCHEME}://${PIFRAME_CHAT_MEDIA_HOST}/${encodeURIComponent(fileName)}`
+}
+
+/**
+ * Parses a `piframe-asset://chat-media/<fileName>` URL back to a validated single-segment filename.
+ * Returns null if malformed, wrong scheme/host, or containing path separators/traversal.
+ */
+export function fromChatMediaUrl(rawUrl: string): string | null {
+  // Check raw path segments BEFORE WHATWG URL collapses `..` / `%2e%2e` dot-segments.
+  const schemePrefix = `${PIFRAME_ASSET_SCHEME}://${PIFRAME_CHAT_MEDIA_HOST}/`
+  if (rawUrl.toLowerCase().startsWith(schemePrefix)) {
+    const rawAfterHost = rawUrl.slice(schemePrefix.length).split(/[?#]/)[0] ?? ''
+    if (rawAfterHost.length === 0 || rawAfterHost.includes('/')) {
+      return null
+    }
+    let decodedRaw: string
+    try {
+      decodedRaw = decodeURIComponent(rawAfterHost)
+    } catch {
+      return null
+    }
+    if (
+      decodedRaw === '..' ||
+      decodedRaw === '.' ||
+      decodedRaw.includes('/') ||
+      decodedRaw.includes('\\') ||
+      decodedRaw.includes('\0')
+    ) {
+      return null
+    }
+  }
+
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== `${PIFRAME_ASSET_SCHEME}:` || parsed.hostname !== PIFRAME_CHAT_MEDIA_HOST) {
+    return null
+  }
+  const rawPathname = parsed.pathname.replace(/^\/+/, '')
+  if (rawPathname.length === 0 || rawPathname.includes('/')) {
+    return null
+  }
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(rawPathname)
+  } catch {
+    return null
+  }
+  return isValidChatMediaFileName(decoded) ? decoded : null
 }
 
 /**

@@ -529,12 +529,36 @@ export interface UserQuestionRecord {
   saved?: UserQuestionAnswers
 }
 
+export type ChatAttachmentKind = 'image' | 'video'
+
+export interface ChatAttachment {
+  /** Unique attachment ID (also filename stem in `.piframe/chat-media/`). */
+  id: string
+  kind: ChatAttachmentKind
+  /** Display filename shown in composer previews and sent messages. */
+  name: string
+  /** Normalized MIME type (e.g. "image/png", "video/mp4"). */
+  mimeType: string
+  /** File size in bytes. */
+  size: number
+  /** Stored filename inside `.piframe/chat-media/` (e.g. "<uuid>.mp4"). */
+  storageName: string
+  /** `piframe-asset://chat-media/<storageName>` URL (or data URL fallback) for UI display. */
+  url: string
+}
+
+export interface StagedChatMediaResult {
+  attachments: ChatAttachment[]
+  rejected: Array<{ name: string; reason: string }>
+}
+
 export interface PiChatMessage {
   id: string
   role: 'user' | 'assistant' | 'toolResult'
   text: string
   thinking?: string
   quote?: ChatQuote
+  attachments?: ChatAttachment[]
   toolCalls?: PiToolActivity[]
   questions?: UserQuestionRecord[]
   provider?: string
@@ -589,11 +613,13 @@ export type CustomProviderApi =
   | 'anthropic-messages'
   | 'google-generative-ai'
 
+export type PiModelInputModality = 'text' | 'image' | 'video'
+
 export interface CustomModelConfig {
   id: string
   name?: string
   reasoning?: boolean
-  input?: Array<'text' | 'image'>
+  input?: PiModelInputModality[]
   contextWindow?: number
   maxTokens?: number
 }
@@ -625,6 +651,7 @@ export interface LlamaRouterModelInfo {
   failed?: boolean
   contextWindow: number
   vision: boolean
+  video?: boolean
   selectable: boolean
 }
 
@@ -643,7 +670,7 @@ export interface PiModelInfo {
   id: string
   name: string
   reasoning: boolean
-  input: Array<'text' | 'image'>
+  input: PiModelInputModality[]
   contextWindow: number
   maxTokens: number
   available: boolean

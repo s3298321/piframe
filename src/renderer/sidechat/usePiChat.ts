@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
+  ChatAttachment,
   ChatQuote,
   PendingUserQuestions,
   PiChatMessage,
@@ -53,7 +54,7 @@ export interface PiChatState {
   startNew: () => void
   renameSession: (id: string, title: string) => Promise<void>
   deleteSession: (id: string) => Promise<void>
-  send: (text: string, quote?: ChatQuote) => Promise<boolean>
+  send: (text: string, quote?: ChatQuote, attachments?: ChatAttachment[]) => Promise<boolean>
   abort: () => Promise<void>
   advanceQuestion: (step: UserQuestionStep) => Promise<UserQuestionProgress>
   submitQuestions: (response: UserQuestionAnswers, revision: number) => Promise<boolean>
@@ -629,10 +630,16 @@ export function usePiChat(
   )
 
   const send = useCallback(
-    async (text: string, quote?: ChatQuote): Promise<boolean> => {
+    async (text: string, quote?: ChatQuote, attachments?: ChatAttachment[]): Promise<boolean> => {
       const trimmed = text.trim()
+      const attachedMedia = attachments && attachments.length > 0 ? attachments : undefined
       const supersedingQuestions = activeId !== null && pendingQuestionsBySession.current.has(activeId)
-      if (!activeId || !trimmed || sendingRef.current || (busy.has(activeId) && !supersedingQuestions)) {
+      if (
+        !activeId ||
+        (!trimmed && !attachedMedia) ||
+        sendingRef.current ||
+        (busy.has(activeId) && !supersedingQuestions)
+      ) {
         return false
       }
       sendingRef.current = true
@@ -654,6 +661,7 @@ export function usePiChat(
           role: 'user',
           text: trimmed,
           quote,
+          ...(attachedMedia ? { attachments: attachedMedia } : {}),
           timestamp: sentAt
         }
         setMessagesBySession((current) => {
@@ -682,7 +690,11 @@ export function usePiChat(
           }
         }
 
-        await window.piframe.pi.sendMessage(targetId, trimmed, quote)
+        if (attachedMedia) {
+          await window.piframe.pi.sendMessage(targetId, trimmed, quote, attachedMedia)
+        } else {
+          await window.piframe.pi.sendMessage(targetId, trimmed, quote)
+        }
         return true
       } catch (err) {
         setError((err as Error).message)

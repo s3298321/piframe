@@ -130,22 +130,41 @@ export function NotebookCell({
               <span className="nb-cell-count" data-testid="cell-execution-count">
                 {formatExecutionCount(cell.execution_count, running, queued)}
               </span>
+              <span className="nb-cell-type-badge">py</span>
             </>
+          ) : isMarkdown ? (
+            editingMarkdown && (
+              <>
+                <button
+                  type="button"
+                  className="nb-cell-run-btn"
+                  aria-label="Render markdown"
+                  title="Render markdown (Shift+Enter)"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onFinishEditMarkdown(false)
+                  }}
+                >
+                  <Icon name="play" />
+                </button>
+                <span className="nb-cell-type-badge">md</span>
+              </>
+            )
           ) : (
-            <span className="nb-cell-type-badge">{isMarkdown ? 'MD' : 'RAW'}</span>
+            <span className="nb-cell-type-badge">raw</span>
           )}
         </div>
 
         <div className="nb-cell-actions" onClick={(event) => event.stopPropagation()}>
-          {isMarkdown && (
+          {isMarkdown && !editingMarkdown && (
             <button
               type="button"
               className="nb-cell-icon-btn"
-              aria-label={editingMarkdown ? 'Render markdown' : 'Edit markdown'}
-              title={editingMarkdown ? 'Done editing (Shift+Enter)' : 'Edit markdown'}
-              onClick={() => (editingMarkdown ? onFinishEditMarkdown(false) : onStartEditMarkdown())}
+              aria-label="Edit markdown"
+              title="Edit markdown"
+              onClick={onStartEditMarkdown}
             >
-              <Icon name={editingMarkdown ? 'check' : 'edit'} />
+              <Icon name="edit" />
             </button>
           )}
           <button

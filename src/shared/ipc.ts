@@ -4,6 +4,7 @@
 
 import type {
   BundledPythonStatus,
+  ChatAttachment,
   ChatQuote,
   ContextScopeState,
   CustomProviderApi,
@@ -32,6 +33,7 @@ import type {
   SketchColors,
   SketchData,
   SpreadsheetWorkbookData,
+  StagedChatMediaResult,
   ThemeId,
   ThemeState,
   UserQuestionAnswers,
@@ -107,6 +109,9 @@ export const IPC_CHANNELS = {
     renameSession: 'pi:renameSession',
     searchSessions: 'pi:searchSessions',
     setViewedSession: 'pi:setViewedSession',
+    stageMedia: 'pi:stageMedia',
+    stageVaultMedia: 'pi:stageVaultMedia',
+    discardMedia: 'pi:discardMedia',
     sendMessage: 'pi:sendMessage',
     abort: 'pi:abort',
     getPendingQuestions: 'pi:getPendingQuestions',
@@ -246,7 +251,15 @@ export interface PiframeApi {
     renameSession: (sessionId: string, title: string) => Promise<PiSessionSummary>
     searchSessions: (query: string) => Promise<PiSessionSearchMatch[]>
     setViewedSession: (sessionId: string | null) => Promise<void>
-    sendMessage: (sessionId: string, text: string, quote?: ChatQuote) => Promise<void>
+    stageMedia: (files: File[]) => Promise<StagedChatMediaResult>
+    stageVaultMedia: (relPath: string) => Promise<StagedChatMediaResult>
+    discardMedia: (storageName: string) => Promise<void>
+    sendMessage: (
+      sessionId: string,
+      text: string,
+      quote?: ChatQuote,
+      attachments?: ChatAttachment[]
+    ) => Promise<void>
     abort: (sessionId: string) => Promise<void>
     getPendingQuestions: (sessionId: string) => Promise<PendingUserQuestions | null>
     advanceQuestion: (sessionId: string, step: UserQuestionStep) => Promise<UserQuestionProgress>

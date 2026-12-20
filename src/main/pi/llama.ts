@@ -294,6 +294,7 @@ export function toLlamaRouterModelInfos(
       failed: Boolean(model.status.failed),
       contextWindow: contextWindowOf(model),
       vision: model.architecture?.input_modalities?.includes('image') === true,
+      video: model.architecture?.input_modalities?.includes('video') === true,
       selectable: modelIsSelectable(model, routerAutoload)
     }))
     .sort((a, b) => {
@@ -445,6 +446,7 @@ export class LlamaRouterClient {
 export interface PiframeLlamaProviderController {
   provider: Provider<'openai-completions'>
   getLastRouterSnapshot(): { catalog: readonly LlamaModelInfo[]; routerAutoload: boolean } | null
+  modelSupportsVideo(modelId: string): boolean
   clearSnapshot(): void
 }
 
@@ -453,6 +455,7 @@ export function createPiframeLlamaProvider(
 ): PiframeLlamaProviderController {
   let models: readonly Model<'openai-completions'>[] = []
   let lastSnapshot: { catalog: readonly LlamaModelInfo[]; routerAutoload: boolean } | null = null
+  const videoModels = new Set<string>()
 
   const resolveServerUrl = async (
     ctx: AuthContext,
@@ -496,6 +499,7 @@ export function createPiframeLlamaProvider(
           update: () => {
             models = []
             lastSnapshot = null
+            videoModels.clear()
           }
         })
         return
@@ -562,6 +566,12 @@ export function createPiframeLlamaProvider(
         update: () => {
           models = refreshed
           lastSnapshot = { catalog, routerAutoload }
+          videoModels.clear()
+          for (const entry of catalog) {
+            if (entry.architecture?.input_modalities?.includes('video')) {
+              videoModels.add(entry.id)
+            }
+          }
         }
       })
     },
@@ -573,9 +583,11 @@ export function createPiframeLlamaProvider(
   return {
     provider,
     getLastRouterSnapshot: () => lastSnapshot,
+    modelSupportsVideo: (modelId: string) => videoModels.has(modelId),
     clearSnapshot: () => {
       models = []
       lastSnapshot = null
+      videoModels.clear()
     }
   }
 }

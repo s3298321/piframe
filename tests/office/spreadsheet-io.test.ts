@@ -401,7 +401,8 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
         'xl/charts/chart1.xml': '<chartSpace/>',
         'xl/pivotTables/pivotTable1.xml': '<pivotTableDefinition/>',
         'xl/vbaProject.bin': Buffer.from([0x01, 0x02, 0x03]),
-        'xl/drawings/drawing1.xml': '<wsDr/>'
+        'xl/drawings/drawing1.xml':
+          '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><xdr:twoCellAnchor/></xdr:wsDr>'
       }
     })
 
@@ -1010,5 +1011,72 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
     expect(copy.relPath).toBe('finance/rev (copy).xlsx')
     expect(existsSync(path.join(vault, copy.relPath))).toBe(true)
     expect(readFileSync(path.join(vault, copy.relPath)).byteLength).toBeGreaterThan(500)
+  })
+
+  it('ignores empty placeholder wsDr drawings and omits default black text on unfilled cells', async () => {
+    const stylesXml = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 3 }, [
+        el('font', null, [
+          el('sz', { val: 10 }),
+          el('color', { rgb: 'FF000000' }),
+          el('name', { val: 'Arial' })
+        ]),
+        el('font', null, [el('color', { theme: 1 }), el('name', { val: 'Arial' })]),
+        el('font', null, [el('b'), el('color', { rgb: 'FF000000' }), el('name', { val: 'Arial' })])
+      ]),
+      el('fills', { count: 3 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })]),
+        el('fill', null, [
+          el('patternFill', { patternType: 'solid' }, [el('fgColor', { rgb: 'FFFEF3C7' })])
+        ])
+      ]),
+      el('borders', { count: 1 }, [el('border')]),
+      el('cellXfs', { count: 4 }, [
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 }),
+        el('xf', { numFmtId: 0, fontId: 1, fillId: 0, borderId: 0, xfId: 0, applyFont: 1 }),
+        el('xf', { numFmtId: 0, fontId: 2, fillId: 0, borderId: 0, xfId: 0, applyFont: 1 }),
+        el('xf', {
+          numFmtId: 0,
+          fontId: 0,
+          fillId: 2,
+          borderId: 0,
+          xfId: 0,
+          applyFont: 1,
+          applyFill: 1
+        })
+      ])
+    ])
+
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [
+        el('row', { r: 1 }, [
+          el('c', { r: 'A1', s: 0 }, [el('v', null, '10')]),
+          el('c', { r: 'B1', s: 1 }, [el('v', null, '20')]),
+          el('c', { r: 'C1', s: 2 }, [el('v', null, '30')]),
+          el('c', { r: 'D1', s: 3 }, [el('v', null, '40')])
+        ])
+      ])
+    ])
+
+    const rawBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Sheet1', xml: sheetXml }],
+      styles: stylesXml,
+      extraEntries: {
+        'xl/drawings/drawing1.xml':
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"/>',
+        'xl/drawings/_rels/drawing1.xml.rels':
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>'
+      }
+    })
+
+    const { workbook, warnings } = await readXlsxBuffer(rawBuf)
+    expect(warnings.map((w) => w.code)).not.toContain('drawings')
+
+    const sheet = workbook.sheets[0]!
+    expect(sheet.cells.A1?.style).toBeUndefined()
+    expect(sheet.cells.B1?.style).toBeUndefined()
+    expect(sheet.cells.C1?.style).toEqual({ bold: true })
+    expect(sheet.cells.D1?.style).toEqual({ color: '#000000', fill: '#FEF3C7' })
   })
 })

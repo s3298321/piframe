@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { JSX } from 'react'
 import type {
+  CustomProviderConfig,
   DictationModel,
+  LlamaRouterState,
   PiAuthFlowEvent,
   PiModelInfo,
   PiProviderInfo,
@@ -14,10 +16,10 @@ import type {
 import { createPortal } from 'react-dom'
 import ActionButton, { Icon } from '../components/ActionButton'
 import { ProviderLogo } from '../components/ProviderLogo'
-import LocalModelsTab from './LocalModelsTab'
+import { CustomServerEditor, LlamaRouterPanel } from './LocalProviderPanels'
 import SystemPromptsTab from './SystemPromptsTab'
 
-export type SettingsTab = 'providers' | 'local' | 'models' | 'prompts' | 'vault' | 'plugins'
+export type SettingsTab = 'providers' | 'models' | 'prompts' | 'vault' | 'plugins'
 
 const THINKING_LEVEL_OPTIONS: ReadonlyArray<{ value: PiThinkingLevel; label: string }> = [
   { value: 'off', label: 'Off' },
@@ -82,6 +84,7 @@ export default function SettingsModal({
 }: SettingsModalProps): JSX.Element {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
   const [providers, setProviders] = useState<PiProviderInfo[]>([])
+  const [customProviders, setCustomProviders] = useState<CustomProviderConfig[]>([])
   const [models, setModels] = useState<PiModelInfo[]>([])
   const [voiceProviders, setVoiceProviders] = useState<VoiceProviderInfo[]>([])
   const [plugins, setPlugins] = useState<PiframePluginManifest[]>([])
@@ -90,6 +93,11 @@ export default function SettingsModal({
   const [busyProvider, setBusyProvider] = useState<string | null>(null)
   const [apiKeyOpenFor, setApiKeyOpenFor] = useState<string | null>(null)
   const [apiKeyValue, setApiKeyValue] = useState('')
+  const [llamaConfigOpen, setLlamaConfigOpen] = useState(false)
+  const [llamaRefreshToken, setLlamaRefreshToken] = useState(0)
+  const [llamaState, setLlamaState] = useState<LlamaRouterState | null>(null)
+  const [editingCustomId, setEditingCustomId] = useState<string | null>(null)
+  const [addCustomOpen, setAddCustomOpen] = useState(false)
   const [authFlow, setAuthFlow] = useState<ActiveAuthFlow | null>(null)
   const [promptInput, setPromptInput] = useState('')
   const [copiedCode, setCopiedCode] = useState(false)
@@ -115,16 +123,20 @@ export default function SettingsModal({
   const loadProviders = useCallback(async (): Promise<void> => {
     setLoadingProviders(true)
     try {
-      const [list, modelList, voiceList] = await Promise.all([
+      const [list, modelList, voiceList, customList] = await Promise.all([
         window.piframe.pi.listProviders(),
         window.piframe.pi.listModels(),
         window.piframe.voice?.listProviders
           ? window.piframe.voice.listProviders().catch(() => [] as VoiceProviderInfo[])
-          : Promise.resolve([] as VoiceProviderInfo[])
+          : Promise.resolve([] as VoiceProviderInfo[]),
+        window.piframe.pi.listCustomProviders
+          ? window.piframe.pi.listCustomProviders().catch(() => [] as CustomProviderConfig[])
+          : Promise.resolve([] as CustomProviderConfig[])
       ])
       setProviders(list)
       setModels(modelList)
       setVoiceProviders(voiceList)
+      setCustomProviders(customList)
     } catch (err) {
       setProviderError((err as Error).message)
     } finally {
@@ -278,6 +290,27 @@ export default function SettingsModal({
       if (refreshedModels) setModels(refreshedModels)
       if (refreshedVoice) setVoiceProviders(refreshedVoice)
       if (authFlow?.providerId === providerId) setAuthFlow(null)
+      if (providerId === 'llama.cpp') {
+        setLlamaState(null)
+        setLlamaRefreshToken((n) => n + 1)
+      }
+      onProvidersChanged()
+    } catch (err) {
+      setProviderError((err as Error).message)
+    } finally {
+      setBusyProvider(null)
+    }
+  }
+
+  const removeCustomProvider = async (providerId: string): Promise<void> => {
+    setProviderError(null)
+    setBusyProvider(providerId)
+    try {
+      await window.piframe.pi.deleteCustomProvider(providerId)
+      if (editingCustomId === providerId) {
+        setEditingCustomId(null)
+      }
+      await loadProviders()
       onProvidersChanged()
     } catch (err) {
       setProviderError((err as Error).message)
@@ -333,6 +366,11 @@ export default function SettingsModal({
     }))
   }, [modelsByProvider, providers])
 
+  const customProviderById = useMemo(
+    () => new Map(customProviders.map((provider) => [provider.id, provider])),
+    [customProviders]
+  )
+
   const normalizedProviderQuery = providerQuery.trim().toLowerCase()
   const filteredProviders = normalizedProviderQuery
     ? providers.filter(
@@ -341,6 +379,12 @@ export default function SettingsModal({
           provider.id.toLowerCase().includes(normalizedProviderQuery)
       )
     : providers
+
+  const showCustomCard =
+    !normalizedProviderQuery ||
+    'custom local server compatible ollama lm studio lmstudio vllm sglang openai anthropic'.includes(
+      normalizedProviderQuery
+    )
 
   return createPortal(
     <div
@@ -372,16 +416,6 @@ export default function SettingsModal({
             >
               <Icon name="key" />
               <span>Providers & Auth</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'local'}
-              className="settings-modal-tab"
-              onClick={() => setTab('local')}
-            >
-              <Icon name="server" />
-              <span>Local Models</span>
             </button>
             <button
               type="button"
@@ -430,7 +464,7 @@ export default function SettingsModal({
               <div>
                 <h3>Providers & Authentication</h3>
                 <p className="settings-modal-lead">
-                  Connect your pi providers via OAuth or API keys. Credentials stay in pi’s local auth store and never leave the main process.
+                  Connect your pi providers via OAuth, API keys, llama.cpp, or custom compatible servers. Credentials stay in pi’s local auth store and never leave the main process.
                 </p>
 
                 {providerError && (
@@ -469,7 +503,7 @@ export default function SettingsModal({
 
                 {loadingProviders ? (
                   <p className="meta">Loading providers…</p>
-                ) : filteredProviders.length === 0 ? (
+                ) : filteredProviders.length === 0 && !showCustomCard ? (
                   <div className="settings-card">
                     <p className="meta" style={{ margin: 0 }}>
                       {normalizedProviderQuery
@@ -480,9 +514,20 @@ export default function SettingsModal({
                 ) : (
                   <div className="provider-list">
                     {filteredProviders.map((provider) => {
-                      const status = authStatusLabel(provider)
+                      const isLlama = provider.id === 'llama.cpp'
+                      const customConfig = provider.isCustom ? customProviderById.get(provider.id) : undefined
+                      const status = isLlama && llamaState
+                        ? llamaState.connected
+                          ? { text: 'Connected', connected: true }
+                          : llamaState.authSource !== 'none'
+                            ? { text: 'Unreachable', connected: false }
+                            : { text: 'Not connected', connected: false }
+                        : customConfig
+                          ? { text: customConfig.api, connected: true }
+                          : authStatusLabel(provider)
                       const isFlowTarget = authFlow?.providerId === provider.id
                       const isKeyOpen = apiKeyOpenFor === provider.id
+                      const isCustomOpen = Boolean(provider.isCustom && editingCustomId === provider.id)
                       const busy = busyProvider === provider.id
                       return (
                         <div
@@ -497,18 +542,47 @@ export default function SettingsModal({
                                   {status.text}
                                 </span>
                               </div>
-                              <span className="meta">{provider.id}</span>
+                              <span
+                                className="meta"
+                                style={customConfig ? { fontFamily: 'var(--font-mono)' } : undefined}
+                              >
+                                {customConfig ? `${provider.id} · ${customConfig.baseUrl}` : provider.id}
+                              </span>
                             </div>
                             <div className="provider-row-actions">
-                              {provider.isLocal && (
+                              {isLlama && (
                                 <ActionButton
                                   icon="server"
                                   className="secondary"
                                   disabled={busy}
-                                  onClick={() => setTab('local')}
+                                  onClick={() => setLlamaConfigOpen((open) => !open)}
                                 >
                                   Configure
                                 </ActionButton>
+                              )}
+                              {provider.isCustom && (
+                                <>
+                                  <ActionButton
+                                    icon="server"
+                                    className="secondary"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      setEditingCustomId((current) =>
+                                        current === provider.id ? null : provider.id
+                                      )
+                                    }
+                                  >
+                                    Configure
+                                  </ActionButton>
+                                  <ActionButton
+                                    icon="trash"
+                                    className="ghost"
+                                    disabled={busy}
+                                    onClick={() => void removeCustomProvider(provider.id)}
+                                  >
+                                    Remove
+                                  </ActionButton>
+                                </>
                               )}
                               {provider.supportsOAuth && (
                                 <ActionButton
@@ -547,6 +621,38 @@ export default function SettingsModal({
                                 )}
                             </div>
                           </div>
+
+                          {provider.isCustom && !isCustomOpen && customConfig && customConfig.models.length > 0 && (
+                            <div className="plugin-chips">
+                              {customConfig.models.map((model) => (
+                                <span key={model.id} className="plugin-chip">
+                                  {model.id}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {isLlama && llamaConfigOpen && (
+                            <LlamaRouterPanel
+                              vaultPath={vaultPath}
+                              refreshToken={llamaRefreshToken}
+                              onCatalogChanged={handleLocalCatalogChanged}
+                              onStateChange={setLlamaState}
+                            />
+                          )}
+
+                          {isCustomOpen && customConfig && (
+                            <CustomServerEditor
+                              key={customConfig.id}
+                              vaultPath={vaultPath}
+                              initialConfig={customConfig}
+                              onSaved={async () => {
+                                setEditingCustomId(null)
+                                await handleLocalCatalogChanged()
+                              }}
+                              onCancel={() => setEditingCustomId(null)}
+                            />
+                          )}
 
                           {isKeyOpen && (
                             <form
@@ -696,16 +802,42 @@ export default function SettingsModal({
                         </div>
                       )
                     })}
+
+                    {showCustomCard && (
+                      <div className="provider-row">
+                        <div className="provider-row-head">
+                          <div className="provider-row-info">
+                            <div className="provider-row-name">
+                              <span>Custom</span>
+                            </div>
+                            <span className="meta">OpenAI-, Anthropic-, or Google-compatible server</span>
+                          </div>
+                          <div className="provider-row-actions">
+                            <ActionButton
+                              icon="plus"
+                              className="secondary"
+                              onClick={() => setAddCustomOpen((open) => !open)}
+                            >
+                              Add server
+                            </ActionButton>
+                          </div>
+                        </div>
+
+                        {addCustomOpen && (
+                          <CustomServerEditor
+                            vaultPath={vaultPath}
+                            onSaved={async () => {
+                              setAddCustomOpen(false)
+                              await handleLocalCatalogChanged()
+                            }}
+                            onCancel={() => setAddCustomOpen(false)}
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            )}
-
-            {tab === 'local' && (
-              <LocalModelsTab
-                vaultPath={vaultPath}
-                onCatalogChanged={handleLocalCatalogChanged}
-              />
             )}
 
             {tab === 'models' && (

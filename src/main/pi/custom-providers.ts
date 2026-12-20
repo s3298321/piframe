@@ -10,7 +10,8 @@ import type {
   CustomModelConfig,
   CustomProviderApi,
   CustomProviderConfig,
-  DiscoveredEndpointModel
+  DiscoveredEndpointModel,
+  PiModelInputModality
 } from '../../shared/types'
 import { LLAMA_PROVIDER_ID } from './llama'
 
@@ -76,9 +77,19 @@ function isSupportedApi(value: unknown): value is CustomProviderApi {
   return typeof value === 'string' && SUPPORTED_CUSTOM_APIS.has(value as CustomProviderApi)
 }
 
-function parseInputModalities(value: unknown): Array<'text' | 'image'> | undefined {
-  if (!Array.isArray(value)) return undefined
-  const valid = value.filter((item): item is 'text' | 'image' => item === 'text' || item === 'image')
+function parseInputModalities(value: unknown, videoFlag?: unknown): PiModelInputModality[] | undefined {
+  const valid: PiModelInputModality[] = []
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if ((item === 'text' || item === 'image' || item === 'video') && !valid.includes(item)) {
+        valid.push(item)
+      }
+    }
+  }
+  if (videoFlag === true && !valid.includes('video')) {
+    if (!valid.includes('text')) valid.unshift('text')
+    valid.push('video')
+  }
   return valid.length > 0 ? valid : undefined
 }
 
@@ -90,7 +101,7 @@ function parseCustomModel(raw: unknown): CustomModelConfig | null {
   const model: CustomModelConfig = { id: raw.id.trim() }
   if (typeof raw.name === 'string' && raw.name.trim()) model.name = raw.name.trim()
   if (typeof raw.reasoning === 'boolean') model.reasoning = raw.reasoning
-  const input = parseInputModalities(raw.input)
+  const input = parseInputModalities(raw.input, raw.video)
   if (input) model.input = input
   if (typeof raw.contextWindow === 'number' && Number.isFinite(raw.contextWindow) && raw.contextWindow > 0) {
     model.contextWindow = Math.round(raw.contextWindow)
@@ -144,6 +155,26 @@ export function getCustomProviderIds(modelsPath: string): Set<string> {
   return new Set(listCustomProviders(modelsPath).map((p) => p.id))
 }
 
+/**
+ * Returns explicit video-input capability flags (`"providerId/modelId" -> boolean`)
+ * configured on custom models in `<vault>/.piframe/models.json`.
+ */
+export function getCustomModelVideoSupportMap(modelsPath: string): Map<string, boolean> {
+  const map = new Map<string, boolean>()
+  const doc = readRawModelsFile(modelsPath)
+  if (!isRecord(doc.providers)) return map
+  for (const [providerId, rawProvider] of Object.entries(doc.providers)) {
+    if (!isRecord(rawProvider) || !Array.isArray(rawProvider.models)) continue
+    for (const rawModel of rawProvider.models) {
+      if (!isRecord(rawModel) || typeof rawModel.id !== 'string' || !rawModel.id.trim()) continue
+      if (typeof rawModel.video === 'boolean') {
+        map.set(`${providerId}/${rawModel.id.trim()}`, rawModel.video)
+      }
+    }
+  }
+  return map
+}
+
 function normalizeModelInput(raw: CustomModelConfig): CustomModelConfig {
   const id = raw.id.trim()
   if (!id) {
@@ -154,7 +185,11 @@ function normalizeModelInput(raw: CustomModelConfig): CustomModelConfig {
   if (raw.reasoning !== undefined) normalized.reasoning = Boolean(raw.reasoning)
   if (raw.input && raw.input.length > 0) {
     const modalities = Array.from(
-      new Set(raw.input.filter((m): m is 'text' | 'image' => m === 'text' || m === 'image'))
+      new Set(
+        raw.input.filter(
+          (m): m is PiModelInputModality => m === 'text' || m === 'image' || m === 'video'
+        )
+      )
     )
     if (modalities.length > 0) normalized.input = modalities
   }
@@ -238,8 +273,17 @@ export function saveCustomProvider(
       else delete next.name
       if (model.reasoning !== undefined) next.reasoning = model.reasoning
       else delete next.reasoning
-      if (model.input) next.input = model.input
-      else delete next.input
+      if (model.input) {
+        // Keep `input` restricted to pi-coding-agent's schema ("text" | "image") and persist video separately.
+        const piInput = model.input.filter((m): m is 'text' | 'image' => m === 'text' || m === 'image')
+        if (piInput.length > 0) next.input = piInput
+        else delete next.input
+        if (model.input.includes('video')) next.video = true
+        else delete next.video
+      } else {
+        delete next.input
+        delete next.video
+      }
       if (model.contextWindow !== undefined) next.contextWindow = model.contextWindow
       else delete next.contextWindow
       if (model.maxTokens !== undefined) next.maxTokens = model.maxTokens
