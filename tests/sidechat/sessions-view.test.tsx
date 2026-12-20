@@ -1,0 +1,957 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type {
+  PiSessionSearchMatch,
+  PiSessionSummary,
+  PiStreamEvent
+} from '../../src/shared/types'
+import SideChatPanel from '../../src/renderer/sidechat/SideChatPanel'
+import {
+  formatSessionRelativeTime,
+  groupSessionsByDate
+} from '../../src/renderer/sidechat/sessionListUtils'
+import { usePiChat, type PiChatState } from '../../src/renderer/sidechat/usePiChat'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 3_600_000
+const DAY_MS = 86_400_000
+
+function makeSession(overrides: Partial<PiSessionSummary> = {}): PiSessionSummary {
+  return {
+    id: 'session-1',
+    sessionFile: '/tmp/session-1.jsonl',
+    title: 'Test chat',
+    createdAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_000,
+    lastUserMessageAt: 1_700_000_000_000,
+    messageCount: 2,
+    provider: 'anthropic',
+    modelId: 'claude-sonnet-4-5',
+    thinkingLevel: 'medium',
+    status: 'idle',
+    ...overrides
+  }
+}
+
+function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
+  const sessions = overrides.sessions ?? [makeSession()]
+  const activeSession =
+    overrides.activeSession !== undefined ? overrides.activeSession : sessions[0] ?? null
+  const activeId = overrides.activeId !== undefined ? overrides.activeId : activeSession?.id ?? null
+  const busy = overrides.busy ?? new Set<string>()
+  return {
+    sessions,
+    activeId,
+    activeSession,
+    messages: [],
+    streamingText: null,
+    streamingThinking: null,
+    liveTools: [],
+    pendingQuestions: null,
+    busy,
+    streaming: overrides.streaming ?? (activeId !== null && busy.has(activeId)),
+    providers: [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        configured: true,
+        usingOAuth: false,
+        supportsOAuth: true,
+        supportsApiKey: true
+      }
+    ],
+    models: [
+      {
+        provider: 'anthropic',
+        id: 'claude-sonnet-4-5',
+        name: 'Claude Sonnet 4.5',
+        reasoning: true,
+        input: ['text'],
+        contextWindow: 200000,
+        maxTokens: 8192,
+        available: true
+      }
+    ],
+    voiceProviders: [],
+    loading: false,
+    error: null,
+    openSession: vi.fn(),
+    startNew: vi.fn(),
+    renameSession: vi.fn(async () => undefined),
+    deleteSession: vi.fn(async () => undefined),
+    send: vi.fn(async () => true),
+    abort: vi.fn(async () => undefined),
+    advanceQuestion: vi.fn(async () => ({ revision: 1, answers: [] })),
+    submitQuestions: vi.fn(async () => true),
+    setModel: vi.fn(async () => undefined),
+    setThinkingLevel: vi.fn(async () => undefined),
+    ensureMaterialized: vi.fn(async () => activeSession ?? makeSession()),
+    syncSessionMessages: vi.fn(),
+    refreshSessions: vi.fn(async () => sessions),
+    searchSessions: vi.fn(async () => []),
+    setViewedSession: vi.fn(async () => undefined),
+    refreshCatalog: vi.fn(async () => undefined),
+    clearError: vi.fn(),
+    ...overrides
+  }
+}
+
+function setInputValue(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  setter?.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+describe('sessionListUtils', () => {
+  it('formats relative time under 1 month and exact date at or over 1 month', () => {
+    const now = new Date(2026, 4, 15, 14, 30, 0).getTime()
+
+    expect(formatSessionRelativeTime(now - 10_000, now).short).toBe('Just now')
+    expect(formatSessionRelativeTime(now - 59_999, now).short).toBe('Just now')
+    expect(formatSessionRelativeTime(now - MINUTE_MS, now).short).toBe('1m ago')
+    expect(formatSessionRelativeTime(now - 42 * MINUTE_MS, now).short).toBe('42m ago')
+    expect(formatSessionRelativeTime(now - HOUR_MS, now).short).toBe('1h ago')
+    expect(formatSessionRelativeTime(now - 11 * HOUR_MS, now).short).toBe('11h ago')
+    expect(formatSessionRelativeTime(now - DAY_MS, now).short).toBe('1d ago')
+    expect(formatSessionRelativeTime(now - 29 * DAY_MS, now).short).toBe('29d ago')
+
+    const oldTs = new Date(2026, 0, 10, 9, 0, 0).getTime()
+    const formatted = formatSessionRelativeTime(oldTs, now)
+    expect(formatted.short).not.toContain('ago')
+    expect(formatted.short).not.toBe('Just now')
+    expect(formatted.short).toContain('2026')
+    expect(formatted.full).toBeTruthy()
+
+    expect(formatSessionRelativeTime(null, now)).toEqual({ short: '', full: '' })
+  })
+
+  it('orders sessions by lastUserMessageAt descending and groups into Today, This week, This month, Earlier', () => {
+    const now = new Date(2026, 4, 15, 14, 0, 0).getTime()
+    const todayRecent = makeSession({
+      id: 'today-recent',
+      title: 'Today recent',
+      createdAt: now - 10 * DAY_MS,
+      updatedAt: now - 20 * DAY_MS,
+      lastUserMessageAt: now - 30_000
+    })
+    const todayEmpty = makeSession({
+      id: 'today-empty',
+      title: 'Today empty',
+      createdAt: now - 5 * MINUTE_MS,
+      updatedAt: now - 5 * MINUTE_MS,
+      lastUserMessageAt: null
+    })
+    const thisWeek = makeSession({
+      id: 'this-week',
+      title: 'Three days ago',
+      createdAt: now - 3 * DAY_MS,
+      updatedAt: now, // updatedAt should NOT override lastUserMessageAt
+      lastUserMessageAt: now - 3 * DAY_MS
+    })
+    const thisMonth = makeSession({
+      id: 'this-month',
+      title: 'Two weeks ago',
+      createdAt: now - 14 * DAY_MS,
+      updatedAt: now - 14 * DAY_MS,
+      lastUserMessageAt: now - 14 * DAY_MS
+    })
+    const earlier = makeSession({
+      id: 'earlier',
+      title: 'Long ago',
+      createdAt: now - 60 * DAY_MS,
+      updatedAt: now - 60 * DAY_MS,
+      lastUserMessageAt: now - 60 * DAY_MS
+    })
+
+    const groups = groupSessionsByDate(
+      [earlier, thisMonth, todayEmpty, thisWeek, todayRecent],
+      now
+    )
+
+    expect(groups.map((g) => g.label)).toEqual(['Today', 'This week', 'This month', 'Earlier'])
+    expect(groups[0]!.sessions.map((s) => s.id)).toEqual(['today-recent', 'today-empty'])
+    expect(groups[1]!.sessions.map((s) => s.id)).toEqual(['this-week'])
+    expect(groups[2]!.sessions.map((s) => s.id)).toEqual(['this-month'])
+    expect(groups[3]!.sessions.map((s) => s.id)).toEqual(['earlier'])
+
+    // Empty date buckets are omitted.
+    const onlyEarlier = groupSessionsByDate([earlier], now)
+    expect(onlyEarlier.map((g) => g.label)).toEqual(['Earlier'])
+  })
+})
+
+describe('SideChatPanel sessions view and navigation', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      }
+    )
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => {
+      root.unmount()
+    })
+    container.remove()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('renders back arrow, active chat title, and new session button with no tabs or history UI', () => {
+    const session = makeSession({ id: 'session-1', title: 'Quarterly roadmap discussion' })
+    const chat = makeChatState({ sessions: [session], activeId: session.id, activeSession: session })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    expect(container.querySelector('.sidechat-history-toggle')).toBeNull()
+    expect(container.querySelector('.sidechat-history')).toBeNull()
+    expect(container.querySelector('.sidechat-tabs')).toBeNull()
+    expect(container.querySelector('.sidechat-tab')).toBeNull()
+    expect(container.querySelector('.sidechat-tab-close')).toBeNull()
+
+    const header = container.querySelector('.sidechat-header')
+    expect(header).not.toBeNull()
+    const children = Array.from(header!.children)
+    expect(children).toHaveLength(3)
+
+    const backBtn = children[0] as HTMLButtonElement
+    const titleEl = children[1] as HTMLSpanElement
+    const newBtn = children[2] as HTMLButtonElement
+
+    expect(backBtn.classList.contains('sidechat-back')).toBe(true)
+    expect(backBtn.getAttribute('aria-label')).toBe('All sessions')
+    expect(titleEl.classList.contains('sidechat-title')).toBe(true)
+    expect(titleEl.textContent).toBe('Quarterly roadmap discussion')
+    expect(titleEl.getAttribute('title')).toBe('Quarterly roadmap discussion')
+    expect(newBtn.classList.contains('sidechat-new')).toBe(true)
+    expect(newBtn.getAttribute('aria-label')).toBe('Start new chat session')
+    expect(chat.setViewedSession).toHaveBeenCalledWith('session-1')
+
+    // Clicking "+" starts a new chat directly from the header.
+    act(() => {
+      newBtn.click()
+    })
+    expect(chat.startNew).toHaveBeenCalledTimes(1)
+
+    // Clicking back opens Sessions view, refreshes sessions, and clears viewed session.
+    act(() => {
+      backBtn.click()
+    })
+
+    expect(container.querySelector('.sidechat-sessions')).not.toBeNull()
+    expect(container.querySelector('.sidechat-header')).toBeNull()
+    expect(chat.refreshSessions).toHaveBeenCalledTimes(1)
+    expect(chat.setViewedSession).toHaveBeenLastCalledWith(null)
+  })
+
+  it('renders date groups, status indicators, relative times, and no inline edit/delete buttons', () => {
+    const now = Date.now()
+    const sessions: PiSessionSummary[] = [
+      makeSession({
+        id: 's-working',
+        title: 'Working session',
+        lastUserMessageAt: now - 15_000,
+        status: 'working'
+      }),
+      makeSession({
+        id: 's-awaiting',
+        title: 'Needs input',
+        lastUserMessageAt: now - 5 * MINUTE_MS,
+        status: 'awaiting_input'
+      }),
+      makeSession({
+        id: 's-idle-recent',
+        title: 'Recent idle',
+        lastUserMessageAt: now - 10 * MINUTE_MS,
+        status: 'idle'
+      }),
+      makeSession({
+        id: 's-unread',
+        title: 'Unread reply',
+        lastUserMessageAt: now - 2 * DAY_MS,
+        status: 'unread'
+      }),
+      makeSession({
+        id: 's-idle-old',
+        title: 'Old archive',
+        lastUserMessageAt: now - 45 * DAY_MS,
+        status: 'idle'
+      })
+    ]
+    const chat = makeChatState({ sessions, activeId: 's-working', activeSession: sessions[0]! })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    act(() => {
+      ;(container.querySelector('.sidechat-back') as HTMLButtonElement).click()
+    })
+
+    const groupTitles = Array.from(
+      container.querySelectorAll('.sidechat-sessions-group-title')
+    ).map((el) => el.textContent)
+    expect(groupTitles).toEqual(['Today', 'This week', 'Earlier'])
+
+    const rows = Array.from(container.querySelectorAll('.sidechat-session-row'))
+    expect(rows).toHaveLength(5)
+
+    // No inline edit/delete buttons and no leading status slot preceding the title.
+    expect(container.querySelectorAll('.sidechat-session-row button')).toHaveLength(0)
+    expect(container.querySelector('.sidechat-session-status-slot')).toBeNull()
+    for (const row of rows) {
+      const top = row.firstElementChild
+      expect(top?.classList.contains('sidechat-session-top')).toBe(true)
+      expect(top?.firstElementChild?.classList.contains('sidechat-session-title')).toBe(true)
+    }
+
+    // Row 0: working loader on the right replaces time/date
+    expect(rows[0]!.querySelector('.sidechat-session-title')?.textContent).toBe('Working session')
+    expect(rows[0]!.querySelector('.sidechat-session-spinner')).not.toBeNull()
+    expect(rows[0]!.querySelector('[aria-label="Working"]')).not.toBeNull()
+    expect(rows[0]!.querySelector('.sidechat-session-time')).toBeNull()
+    expect(rows[0]!.querySelector('.sidechat-session-top')?.lastElementChild?.querySelector('.sidechat-session-spinner')).not.toBeNull()
+
+    // Row 1: awaiting input on the right replaces time/date
+    expect(rows[1]!.querySelector('.sidechat-session-dot.awaiting')).not.toBeNull()
+    expect(rows[1]!.querySelector('[aria-label="Awaiting user input"]')).not.toBeNull()
+    expect(rows[1]!.querySelector('.sidechat-session-time')).toBeNull()
+
+    // Row 2: recent idle -> relative time on the right, no status indicator
+    expect(rows[2]!.querySelector('.sidechat-session-status')).toBeNull()
+    expect(rows[2]!.querySelector('.sidechat-session-time')?.textContent).toBe('10m ago')
+
+    // Row 3: unread on the right replaces time/date
+    expect(rows[3]!.querySelector('.sidechat-session-dot.unread')).not.toBeNull()
+    expect(rows[3]!.querySelector('[aria-label="Unread"]')).not.toBeNull()
+    expect(rows[3]!.querySelector('.sidechat-session-time')).toBeNull()
+
+    // Row 4: old idle -> exact date on the right, no status indicator
+    expect(rows[4]!.querySelector('.sidechat-session-status')).toBeNull()
+    const exactDate = rows[4]!.querySelector('.sidechat-session-time')?.textContent ?? ''
+    expect(exactDate).not.toContain('ago')
+    expect(exactDate).not.toBe('Just now')
+
+    // Clicking a session opens it and returns to Chat view.
+    act(() => {
+      ;(rows[3] as HTMLButtonElement).click()
+    })
+    expect(chat.openSession).toHaveBeenCalledWith('s-unread')
+    expect(container.querySelector('.sidechat-sessions')).toBeNull()
+    expect(container.querySelector('.sidechat-header')).not.toBeNull()
+  })
+
+  it('supports right-click context menu for inline Rename and confirmed Delete', async () => {
+    const now = Date.now()
+    const session = makeSession({
+      id: 's-1',
+      title: 'Original title',
+      lastUserMessageAt: now - 10_000,
+      status: 'idle'
+    })
+    const chat = makeChatState({ sessions: [session], activeId: session.id, activeSession: session })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    act(() => {
+      ;(container.querySelector('.sidechat-back') as HTMLButtonElement).click()
+    })
+
+    const row = container.querySelector('.sidechat-session-row') as HTMLButtonElement
+    act(() => {
+      row.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 140 })
+      )
+    })
+
+    const menuItems = Array.from(document.body.querySelectorAll('[role="menuitem"]'))
+    expect(menuItems.map((el) => el.textContent?.trim())).toEqual(['Rename', 'Delete'])
+
+    // Rename flow
+    act(() => {
+      ;(menuItems[0] as HTMLButtonElement).click()
+    })
+
+    const renameInput = container.querySelector(
+      'input.sidechat-session-rename-input'
+    ) as HTMLInputElement | null
+    expect(renameInput).not.toBeNull()
+    expect(renameInput?.value).toBe('Original title')
+
+    await act(async () => {
+      setInputValue(renameInput!, 'Renamed chat')
+      renameInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(chat.renameSession).toHaveBeenCalledTimes(1)
+    expect(chat.renameSession).toHaveBeenCalledWith('s-1', 'Renamed chat')
+
+    // Re-open context menu and choose Delete -> opens ConfirmDialog -> confirms delete.
+    const rowAfter = container.querySelector('.sidechat-session-row') as HTMLButtonElement
+    act(() => {
+      rowAfter.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 140 })
+      )
+    })
+
+    const deleteItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(
+      (el) => el.textContent?.trim() === 'Delete'
+    ) as HTMLButtonElement
+    act(() => {
+      deleteItem.click()
+    })
+
+    const confirmBtn = document.body.querySelector('.dialog-confirm') as HTMLButtonElement | null
+    expect(confirmBtn).not.toBeNull()
+    act(() => {
+      confirmBtn!.click()
+    })
+
+    expect(chat.deleteSession).toHaveBeenCalledWith('s-1')
+    // User stays in Sessions view after deleting from Sessions view.
+    expect(container.querySelector('.sidechat-sessions')).not.toBeNull()
+  })
+
+  it('searches session titles and contents via backend searchSessions and renders snippets', async () => {
+    vi.useFakeTimers()
+    const now = Date.now()
+    const s1 = makeSession({
+      id: 's-1',
+      title: 'Project plan',
+      lastUserMessageAt: now - 60_000
+    })
+    const s2 = makeSession({
+      id: 's-2',
+      title: 'Random notes',
+      lastUserMessageAt: now - 120_000
+    })
+    const searchSessions = vi.fn(async (query: string): Promise<PiSessionSearchMatch[]> => {
+      if (query === 'quantum') {
+        return [{ sessionId: 's-2', matchedIn: 'content', snippet: '…explaining quantum tunneling in detail…' }]
+      }
+      return []
+    })
+    const chat = makeChatState({
+      sessions: [s1, s2],
+      activeId: s1.id,
+      activeSession: s1,
+      searchSessions
+    })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    act(() => {
+      ;(container.querySelector('.sidechat-back') as HTMLButtonElement).click()
+    })
+
+    const searchInput = container.querySelector(
+      'input[aria-label="Search sessions"]'
+    ) as HTMLInputElement
+    expect(searchInput).not.toBeNull()
+
+    act(() => {
+      setInputValue(searchInput, 'quantum')
+    })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+    })
+
+    expect(searchSessions).toHaveBeenCalledWith('quantum')
+    const rows = container.querySelectorAll('.sidechat-session-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.querySelector('.sidechat-session-title')?.textContent).toBe('Random notes')
+    expect(rows[0]!.querySelector('.sidechat-session-snippet')?.textContent).toContain(
+      'quantum tunneling'
+    )
+
+    // Non-matching query displays empty search state.
+    act(() => {
+      setInputValue(searchInput, 'nonexistent-xyz')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(container.querySelectorAll('.sidechat-session-row')).toHaveLength(0)
+    expect(container.querySelector('.sidechat-sessions-empty')?.textContent).toContain(
+      'nonexistent-xyz'
+    )
+
+    // Clear button restores full session list.
+    const clearBtn = container.querySelector(
+      'button[aria-label="Clear search"]'
+    ) as HTMLButtonElement
+    act(() => {
+      clearBtn.click()
+    })
+    expect(container.querySelectorAll('.sidechat-session-row')).toHaveLength(2)
+
+    // Escape clears a non-empty query first, then a second Escape exits back to Chat view.
+    act(() => {
+      setInputValue(searchInput, 'abc')
+    })
+    act(() => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(searchInput.value).toBe('')
+    expect(container.querySelector('.sidechat-sessions')).not.toBeNull()
+
+    act(() => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(container.querySelector('.sidechat-sessions')).toBeNull()
+    expect(container.querySelector('.sidechat-header')).not.toBeNull()
+  })
+
+  it('re-runs active search on live title/message updates without re-searching on status-only changes', async () => {
+    vi.useFakeTimers()
+    const now = Date.now()
+    const s1 = makeSession({
+      id: 's-1',
+      title: 'Draft title',
+      messageCount: 1,
+      lastUserMessageAt: now - 60_000,
+      status: 'working'
+    })
+    let matches: PiSessionSearchMatch[] = []
+    const searchSessions = vi.fn(async () => matches)
+
+    const renderPanel = (sessions: PiSessionSummary[]): void => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({
+            sessions,
+            activeId: sessions[0]?.id ?? null,
+            activeSession: sessions[0] ?? null,
+            searchSessions
+          })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    }
+
+    act(() => {
+      renderPanel([s1])
+    })
+    act(() => {
+      ;(container.querySelector('.sidechat-back') as HTMLButtonElement).click()
+    })
+
+    const searchInput = container.querySelector(
+      'input[aria-label="Search sessions"]'
+    ) as HTMLInputElement
+    act(() => {
+      setInputValue(searchInput, 'architecture')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(searchSessions).toHaveBeenCalledTimes(1)
+    expect(container.querySelectorAll('.sidechat-session-row')).toHaveLength(0)
+
+    // Status-only transition does NOT trigger a redundant search.
+    act(() => {
+      renderPanel([{ ...s1, status: 'unread' }])
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(searchSessions).toHaveBeenCalledTimes(1)
+
+    // Background auto-title or new message updates searchable fields -> re-runs active search.
+    matches = [{ sessionId: 's-1', matchedIn: 'title' }]
+    act(() => {
+      renderPanel([{ ...s1, title: 'Architecture notes', messageCount: 2, status: 'unread' }])
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(searchSessions).toHaveBeenCalledTimes(2)
+    expect(container.querySelectorAll('.sidechat-session-row')).toHaveLength(1)
+    expect(container.querySelector('.sidechat-session-title')?.textContent).toBe(
+      'Architecture notes'
+    )
+  })
+
+  it('supports starting a new session, empty state, rename cancel via Escape, and quote returning to Chat view', () => {
+    const chat = makeChatState({ sessions: [], activeId: 'draft:1', activeSession: null })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    act(() => {
+      ;(container.querySelector('.sidechat-back') as HTMLButtonElement).click()
+    })
+
+    expect(container.querySelector('.sidechat-sessions-empty')?.textContent).toContain(
+      'No sessions yet.'
+    )
+
+    // Clicking header "+" button starts a new session and exits to Chat view.
+    act(() => {
+      ;(container.querySelector('.sidechat-sessions-new') as HTMLButtonElement).click()
+    })
+    expect(chat.startNew).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.sidechat-sessions')).toBeNull()
+
+    // Go back to Sessions view with one session, cancel rename with Escape, then receive a quote.
+    const session = makeSession({ id: 's-1', title: 'Keep me' })
+    const populatedChat = makeChatState({
+      sessions: [session],
+      activeId: session.id,
+      activeSession: session
+    })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={populatedChat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    act(() => {
+      ;(container.querySelector('.sidechat-back') as HTMLButtonElement).click()
+    })
+
+    const row = container.querySelector('.sidechat-session-row') as HTMLButtonElement
+    act(() => {
+      row.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 80 })
+      )
+    })
+    const renameItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(
+      (el) => el.textContent?.trim() === 'Rename'
+    ) as HTMLButtonElement
+    act(() => {
+      renameItem.click()
+    })
+    const renameInput = container.querySelector(
+      'input.sidechat-session-rename-input'
+    ) as HTMLInputElement
+    act(() => {
+      setInputValue(renameInput, 'Discarded title')
+      renameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(populatedChat.renameSession).not.toHaveBeenCalled()
+    expect(container.querySelector('input.sidechat-session-rename-input')).toBeNull()
+
+    // Receiving a quote from "Ask about this" returns to Chat view automatically.
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={populatedChat}
+          quote={{ text: 'Quoted passage', source: 'editor', isPrivateFile: false }}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+    expect(container.querySelector('.sidechat-sessions')).toBeNull()
+    expect(container.querySelector('.sidechat-header')).not.toBeNull()
+  })
+})
+
+describe('usePiChat session status and viewed sync', () => {
+  let container: HTMLDivElement
+  let root: Root
+  let listeners: Set<(event: PiStreamEvent) => void>
+  let setViewedSessionMock: ReturnType<typeof vi.fn>
+  let sendMessageMock: ReturnType<typeof vi.fn>
+  let listSessionsMock: ReturnType<typeof vi.fn>
+  let createSessionMock: ReturnType<typeof vi.fn>
+  let currentSessions: PiSessionSummary[]
+  let latestChat: PiChatState | null = null
+
+  function Harness(): null {
+    latestChat = usePiChat('/tmp/vault', 'anthropic', 'claude-sonnet-4-5', 'medium', true)
+    return null
+  }
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    listeners = new Set()
+    latestChat = null
+    setViewedSessionMock = vi.fn(async () => undefined)
+    sendMessageMock = vi.fn(async () => undefined)
+
+    const s1 = makeSession({ id: 's-1', title: 'First', lastUserMessageAt: 2000, status: 'unread' })
+    const s2 = makeSession({ id: 's-2', title: 'Second', lastUserMessageAt: 1000, status: 'idle' })
+    currentSessions = [s1, s2]
+    listSessionsMock = vi.fn(async () => [...currentSessions])
+    createSessionMock = vi.fn(async () =>
+      makeSession({ id: 's-new', title: 'New chat', lastUserMessageAt: null, status: 'idle' })
+    )
+
+    Object.defineProperty(window, 'piframe', {
+      configurable: true,
+      value: {
+        pi: {
+          listSessions: listSessionsMock,
+          createSession: createSessionMock,
+          getSessionMessages: vi.fn(async () => []),
+          deleteSession: vi.fn(async (id: string) => {
+            currentSessions = currentSessions.filter((s) => s.id !== id)
+          }),
+          renameSession: vi.fn(async () => s1),
+          searchSessions: vi.fn(async () => []),
+          setViewedSession: setViewedSessionMock,
+          sendMessage: sendMessageMock,
+          abort: vi.fn(async () => undefined),
+          listProviders: vi.fn(async () => []),
+          listModels: vi.fn(async () => []),
+          setModel: vi.fn(async () => s1),
+          setThinkingLevel: vi.fn(async () => s1),
+          onEvent: (handler: (event: PiStreamEvent) => void) => {
+            listeners.add(handler)
+            return () => {
+              listeners.delete(handler)
+            }
+          }
+        }
+      }
+    })
+  })
+
+  afterEach(() => {
+    act(() => {
+      root.unmount()
+    })
+    container.remove()
+    localStorage.clear()
+  })
+
+  it('clears unread optimistically on setViewedSession and reorders on session_updated', async () => {
+    await act(async () => {
+      root.render(<Harness />)
+    })
+
+    expect(latestChat?.sessions[0]?.status).toBe('unread')
+
+    await act(async () => {
+      await latestChat!.setViewedSession('s-1')
+    })
+    expect(setViewedSessionMock).toHaveBeenCalledWith('s-1')
+    expect(latestChat?.sessions.find((s) => s.id === 's-1')?.status).toBe('idle')
+
+    // Background session gets a new user message and becomes working -> moves to top & sets busy.
+    act(() => {
+      for (const fn of listeners) {
+        fn({
+          sessionId: 's-2',
+          type: 'session_updated',
+          session: makeSession({
+            id: 's-2',
+            title: 'Second',
+            lastUserMessageAt: 5000,
+            status: 'working'
+          })
+        })
+      }
+    })
+
+    expect(latestChat?.sessions[0]?.id).toBe('s-2')
+    expect(latestChat?.sessions[0]?.status).toBe('working')
+    expect(latestChat?.busy.has('s-2')).toBe(true)
+  })
+
+  it('cleans up busy state when deleting a working session and prunes missing IDs on refresh', async () => {
+    await act(async () => {
+      root.render(<Harness />)
+    })
+
+    act(() => {
+      for (const fn of listeners) {
+        fn({ sessionId: 's-1', type: 'agent_start' })
+        fn({ sessionId: 's-1', type: 'text_delta', delta: 'Streaming…' })
+      }
+    })
+    expect(latestChat?.busy.has('s-1')).toBe(true)
+
+    await act(async () => {
+      await latestChat!.deleteSession('s-1')
+    })
+
+    expect(latestChat?.busy.has('s-1')).toBe(false)
+    expect(latestChat?.busy.size).toBe(0)
+    // Deleting the active session switches to the next most recent remaining session.
+    expect(latestChat?.activeId).toBe('s-2')
+
+    // Deleting the final remaining session starts a fresh draft.
+    await act(async () => {
+      await latestChat!.deleteSession('s-2')
+    })
+    expect(latestChat?.activeId?.startsWith('draft:')).toBe(true)
+  })
+
+  it('preserves background streaming buffers when switching sessions via openSession', async () => {
+    await act(async () => {
+      root.render(<Harness />)
+    })
+
+    expect(latestChat?.activeId).toBe('s-1')
+
+    act(() => {
+      for (const fn of listeners) {
+        fn({ sessionId: 's-1', type: 'agent_start' })
+        fn({ sessionId: 's-1', type: 'text_delta', delta: 'Partial answer' })
+      }
+    })
+
+    // Switch away to s-2 while s-1 streams in the background.
+    await act(async () => {
+      latestChat!.openSession('s-2')
+    })
+    expect(latestChat?.activeId).toBe('s-2')
+    expect(latestChat?.streamingText).toBeNull()
+    expect(latestChat?.busy.has('s-1')).toBe(true)
+
+    // More deltas arrive for s-1 in background; switching back restores full buffered text.
+    act(() => {
+      for (const fn of listeners) {
+        fn({ sessionId: 's-1', type: 'text_delta', delta: ' continues.' })
+      }
+    })
+    await act(async () => {
+      latestChat!.openSession('s-1')
+    })
+    expect(latestChat?.activeId).toBe('s-1')
+    expect(latestChat?.streamingText).toBe('Partial answer continues.')
+  })
+
+  it('calls setViewedSession before sendMessage when materializing a draft session', async () => {
+    const callOrder: string[] = []
+    setViewedSessionMock.mockImplementation(async (id: string | null) => {
+      callOrder.push(`setViewedSession:${id}`)
+    })
+    sendMessageMock.mockImplementation(async (id: string) => {
+      callOrder.push(`sendMessage:${id}`)
+    })
+
+    await act(async () => {
+      root.render(<Harness />)
+    })
+
+    act(() => {
+      latestChat!.startNew()
+    })
+    expect(latestChat?.activeId?.startsWith('draft:')).toBe(true)
+
+    await act(async () => {
+      const ok = await latestChat!.send('First prompt from draft')
+      expect(ok).toBe(true)
+    })
+
+    expect(callOrder).toEqual(['setViewedSession:s-new', 'sendMessage:s-new'])
+  })
+})

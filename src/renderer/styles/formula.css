@@ -1,0 +1,22 @@
+.course-formula, .piframe-formula {
+  display: block;
+  margin-block: 1em;
+  max-width: 100%;
+  overflow: auto hidden;
+  font-size: 1.2em;
+}
+.course-formula > .katex, .piframe-formula > .katex { display: block; padding: .4em .25em; overflow-y: clip; }
+.course-formula.formula-error, .piframe-formula.formula-error { padding: .4em .25em; }
+.course-inline-formula math, .course-formula math,
+.piframe-inline-formula math, .piframe-formula math {
+  font-family: "STIX Two Math", "Cambria Math", math;
+}
+.course-formula math, .piframe-formula math {
+  display: block math;
+  width: max-content;
+  margin-inline: auto;
+}
+.formula-error { font-size: 1em; color: var(--err); }
+.course-formula.formula-error code, .piframe-formula.formula-error code {
+  display: block; white-space: pre-wrap; overflow-wrap: anywhere;
+}

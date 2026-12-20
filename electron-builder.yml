@@ -1,0 +1,34 @@
+appId: dev.piframe.app
+productName: piframe
+directories:
+  buildResources: resources
+  output: release
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: resources/python
+    to: python
+    filter: ['**/*', '.piframe-runtime']
+  - from: resources/notebook
+    to: notebook
+    filter: ['worker.py']
+  - from: resources/icon.png
+    to: icon.png
+npmRebuild: false
+mac:
+  icon: resources/icon.png
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: [arm64]
+  darkModeSupport: true
+  identity: null
+  extendInfo:
+    NSMicrophoneUsageDescription: >-
+      piframe uses the microphone when you dictate a message or use voice mode.
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+dmg:
+  title: piframe ${version}
+  artifactName: piframe-mac-${arch}.${ext}

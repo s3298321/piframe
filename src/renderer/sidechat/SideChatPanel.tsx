@@ -1,0 +1,1334 @@
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { JSX, PointerEvent as ReactPointerEvent } from 'react'
+import type {
+  ChatQuote,
+  ChatQuoteCell,
+  PiChatMessage,
+  PiModelInfo,
+  PiSessionSummary,
+  PiThinkingLevel,
+  PiToolActivity
+} from '@shared/types'
+import { highlightCodeBlocks, quoteSelectionText, renderMarkdown } from '../../core'
+import ActionButton, { Icon } from '../components/ActionButton'
+import ConfirmDialog, { type ConfirmRequest } from '../components/ConfirmDialog'
+import Menu, { type MenuItem } from '../components/Menu'
+import { ProviderLogo } from '../components/ProviderLogo'
+import { ToolActivityIcon } from '../components/ToolActivityIcon'
+import Tooltip from '../components/Tooltip'
+import type { SettingsTab } from '../settings/SettingsModal'
+import { useAutoGrow } from './useAutoGrow'
+import { useChatScroll } from './useChatScroll'
+import { useComposerDraft } from './useComposerDraft'
+import { isDraftSession, type PiChatState } from './usePiChat'
+import SessionsView from './SessionsView'
+import UserQuestions from './UserQuestions'
+import { DictationStopIcon, MicIcon, VoiceModeIcon } from '../voice/VoiceIcons'
+import { VoiceBottomBar } from '../voice/VoiceBottomBar'
+import { VoiceTransitionOverlay, warmVoiceTransition } from '../voice/VoiceTransitionOverlay'
+import { warmWebRtcFactory } from '../voice/transport'
+import { useDictation } from '../voice/useDictation'
+import { useVoiceSession, type VoiceLiveTurn } from '../voice/useVoiceSession'
+
+export interface SideChatPanelProps {
+  vaultPath: string
+  visible: boolean
+  width: number
+  textScale: number
+  chat: PiChatState
+  voiceProvider?: string | null
+  voiceModel?: string | null
+  voiceId?: string | null
+  quote: ChatQuote | null
+  onQuoteClear: () => void
+  onAskAbout: (quote: ChatQuote) => void
+  onWidthChange: (width: number) => void
+  onOpenSettings: (tab?: SettingsTab) => void
+}
+
+const MIN_WIDTH = 320
+const MIN_CONTENT = 300
+
+const THINKING_LABELS: Record<PiThinkingLevel, string> = {
+  off: 'Off',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high'
+}
+
+const STANDARD_THINKING_LEVELS: PiThinkingLevel[] = ['off', 'low', 'medium', 'high']
+
+function ChatHeaderTitle({
+  sessionId,
+  title
+}: {
+  sessionId: string | null
+  title: string
+}): JSX.Element {
+  const ref = useRef<HTMLSpanElement | null>(null)
+  const previous = useRef<{ sessionId: string | null; title: string } | null>(null)
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    const before = previous.current
+    previous.current = { sessionId, title }
+    if (
+      !el ||
+      !before ||
+      before.sessionId !== sessionId ||
+      before.title === title ||
+      typeof el.animate !== 'function' ||
+      (typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    ) {
+      return
+    }
+    const reveal = el.animate(
+      [
+        { opacity: 0, transform: 'translateY(4px)', filter: 'blur(2px)' },
+        { opacity: 1, transform: 'translateY(0)', filter: 'blur(0)' }
+      ],
+      { duration: 240, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' }
+    )
+    return () => reveal.cancel()
+  }, [sessionId, title])
+
+  return (
+    <span ref={ref} className="sidechat-title" title={title}>
+      {title}
+    </span>
+  )
+}
+
+function formatTimestamp(ms: number): { short: string; full: string } {
+  const date = new Date(ms)
+  if (Number.isNaN(date.getTime())) return { short: '', full: '' }
+  const today = date.toDateString() === new Date().toDateString()
+  const short = new Intl.DateTimeFormat(undefined, {
+    ...(today ? {} : { month: 'short', day: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).format(date)
+  const full = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'long' }).format(date)
+  return { short, full }
+}
+
+export function quoteLabelText(quote: ChatQuote): string {
+  if (quote.source === 'answer') return 'From an answer'
+  if (quote.isPrivateFile) {
+    // The cell location reveals nothing about a private file, and tells the user where the passage came from.
+    const cell = quote.cell ? ` · ${cellLabelText(quote.cell)}` : ''
+    return `Selected passage from private file${cell}`
+  }
+  const file = quote.filePath ? quote.filePath.split('/').pop() ?? quote.filePath : null
+  if (quote.source === 'pdf') {
+    const suffix = quote.pageNumber ? ` · Page ${quote.pageNumber}` : ''
+    return file ? `${file}${suffix}` : `From PDF${suffix}`
+  }
+  if (quote.source === 'document') {
+    return file ?? 'From document'
+  }
+  if (file && quote.cell) {
+    const lines =
+      quote.lineStart !== undefined
+        ? quote.lineEnd && quote.lineEnd !== quote.lineStart
+          ? `, lines ${quote.lineStart}-${quote.lineEnd}`
+          : `, line ${quote.lineStart}`
+        : ''
+    return `${file} · ${cellLabelText(quote.cell)}${lines}`
+  }
+  if (file) {
+    const lines =
+      quote.lineStart !== undefined
+        ? quote.lineEnd && quote.lineEnd !== quote.lineStart
+          ? `:${quote.lineStart}-${quote.lineEnd}`
+          : `:${quote.lineStart}`
+        : ''
+    return `${file}${lines}`
+  }
+  return quote.source === 'code' ? 'From code' : 'From note'
+}
+
+function cellLabelText(cell: ChatQuoteCell): string {
+  return cell.part === 'output' ? `Cell ${cell.number} · Output` : `Cell ${cell.number}`
+}
+
+/** Attached passage card: the same in the composer (with `onRemove`) and in the sent message. */
+function QuoteCard({ quote, onRemove }: { quote: ChatQuote; onRemove?: () => void }): JSX.Element {
+  return (
+    <div className={`sidechat-quote${quote.isPrivateFile ? ' private' : ''}`}>
+      <div className="sidechat-quote-head">
+        <div className="sidechat-quote-title">
+          <span className="sidechat-quote-label">{quoteLabelText(quote)}</span>
+        </div>
+        {onRemove && (
+          <button
+            type="button"
+            className="ghost"
+            title="Remove attached passage"
+            aria-label="Remove attached passage"
+            onClick={onRemove}
+          >
+            ✕
+          </button>
+        )}
+      </div>
+      <blockquote>{quote.text}</blockquote>
+    </div>
+  )
+}
+
+function SendIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+      <path
+        d="M8 13V3.5M3.5 7.5 8 3l4.5 4.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function StopIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+      <rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor" />
+    </svg>
+  )
+}
+
+function ThinkIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <path
+        d="M8 1.9a4.2 4.2 0 0 0-2.55 7.55c.45.35.7.85.7 1.4v.6h3.7v-.6c0-.55.25-1.05.7-1.4A4.2 4.2 0 0 0 8 1.9ZM6.4 13.9h3.2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+const AssistantMarkdown = memo(function AssistantMarkdown({ source }: { source: string }): JSX.Element {
+  const ref = useRef<HTMLDivElement>(null)
+  const html = useMemo(() => renderMarkdown(source), [source])
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    void highlightCodeBlocks(el)
+  }, [html])
+
+  return (
+    <div
+      ref={ref}
+      className="chat-body prose"
+      dangerouslySetInnerHTML={{ __html: html }}
+      onClick={(event) => {
+        const anchor = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+        if (!anchor) return
+        const href = anchor.getAttribute('href') ?? ''
+        if (/^https?:\/\//i.test(href)) {
+          event.preventDefault()
+          void window.piframe.app.openExternal(href)
+        }
+      }}
+    />
+  )
+})
+
+function ToolActivityCard({ activity }: { activity: PiToolActivity }): JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  const hasDetails = Boolean(
+    (activity.args && Object.keys(activity.args).length > 0) || activity.outputPreview
+  )
+  const title = activity.label || activity.toolName
+  const statusLabel =
+    activity.status === 'running'
+      ? 'Running'
+      : activity.status === 'blocked'
+        ? 'Blocked'
+        : activity.status === 'error'
+          ? 'Error'
+          : 'Done'
+
+  return (
+    <div className={`project-tool-card ${activity.status}`}>
+      <button
+        type="button"
+        className={`project-tool-activity${activity.status === 'running' ? ' running' : ''}`}
+        aria-expanded={hasDetails ? expanded : undefined}
+        onClick={() => {
+          if (hasDetails) setExpanded((open) => !open)
+        }}
+      >
+        <ToolActivityIcon />
+        <span title={title}>{title}</span>
+        <span className="project-tool-status">{statusLabel}</span>
+      </button>
+      {expanded && hasDetails && (
+        <div className="project-tool-body">
+          {activity.args && Object.keys(activity.args).length > 0 && (
+            <div className="project-tool-body-section">
+              <span className="project-tool-body-label">Arguments</span>
+              {JSON.stringify(activity.args, null, 2)}
+            </div>
+          )}
+          {activity.outputPreview && (
+            <div className="project-tool-body-section">
+              <span className="project-tool-body-label">Output</span>
+              {activity.outputPreview}
+            </div>
+          )}
+        </div>
+      )}
+      {activity.childTools && activity.childTools.length > 0 && (
+        <div
+          className="project-tool-children"
+          style={{
+            padding: '0 0.45rem 0.45rem 0.85rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.3rem'
+          }}
+        >
+          {activity.childTools.map((child) => (
+            <ToolActivityCard key={child.toolCallId} activity={child} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ToolActivityList({ tools }: { tools: PiToolActivity[] }): JSX.Element | null {
+  if (!tools.length) return null
+  const childIds = new Set<string>()
+  for (const tool of tools) {
+    if (tool.childTools) {
+      for (const child of tool.childTools) {
+        childIds.add(child.toolCallId)
+      }
+    }
+  }
+  const topLevel = tools.filter((tool) => !childIds.has(tool.toolCallId))
+  if (!topLevel.length) return null
+
+  return (
+    <div className="project-tool-list" data-ask="none">
+      {topLevel.map((tool) => (
+        <ToolActivityCard key={tool.toolCallId} activity={tool} />
+      ))}
+    </div>
+  )
+}
+
+function MessageMeta({
+  message,
+  providerLabel
+}: {
+  message: PiChatMessage
+  providerLabel?: string
+}): JSX.Element | null {
+  const { short, full } = formatTimestamp(message.timestamp)
+  const thinkingLabel = message.thinkingLevel
+    ? message.thinkingLevel === 'off'
+      ? 'Thinking off'
+      : `${THINKING_LABELS[message.thinkingLevel]} thinking`
+    : undefined
+  const generationParts = [providerLabel, message.modelId, thinkingLabel].filter(
+    (part): part is string => Boolean(part)
+  )
+  if (!short && generationParts.length === 0) return null
+  return (
+    <div className="chat-message-meta" data-ask="none">
+      {short && (
+        <Tooltip label={full}>
+          <time dateTime={new Date(message.timestamp).toISOString()} aria-label={full}>
+            {short}
+          </time>
+        </Tooltip>
+      )}
+      {generationParts.length > 0 && (
+        <span className="chat-generation">
+          {generationParts.map((part, idx) => (
+            <Fragment key={`${idx}-${part}`}>
+              {(short || idx > 0) && <span aria-hidden="true">·</span>}
+              <span>{part}</span>
+            </Fragment>
+          ))}
+        </span>
+      )}
+    </div>
+  )
+}
+
+const ChatTurn = memo(function ChatTurn({
+  message,
+  providerLabel,
+  fresh
+}: {
+  message: PiChatMessage
+  providerLabel?: string
+  fresh: boolean
+}): JSX.Element | null {
+  if (message.role === 'toolResult') return null
+
+  if (message.role === 'user') {
+    return (
+      <div className={`chat-turn user${fresh ? ' enter' : ''}`}>
+        <div className="chat-bubble">
+          {message.quote && <QuoteCard quote={message.quote} />}
+          <div className="chat-body">{message.text}</div>
+        </div>
+        <MessageMeta message={message} />
+      </div>
+    )
+  }
+
+  const hasText = message.text.trim().length > 0
+  const hasQuestions = Boolean(message.questions?.length)
+  if (
+    !hasText &&
+    !hasQuestions &&
+    !message.errorMessage &&
+    message.stopReason !== 'aborted'
+  ) {
+    return null
+  }
+
+  return (
+    <div className="chat-turn assistant">
+      {hasText && (
+        <div className="chat-answer" data-ask="answer">
+          <AssistantMarkdown source={message.text} />
+        </div>
+      )}
+      {message.questions?.map((record) => (
+        <UserQuestions
+          key={record.batch.id}
+          batch={record.batch}
+          pending={false}
+          disabled={false}
+          saved={record.saved}
+        />
+      ))}
+      {message.errorMessage && (
+        <div className="sidechat-error" role="alert" data-ask="none">
+          {message.errorMessage}
+        </div>
+      )}
+      {message.stopReason === 'aborted' && (
+        <p className="meta" data-ask="none">
+          Stopped · partial response
+        </p>
+      )}
+      <MessageMeta message={message} providerLabel={providerLabel} />
+    </div>
+  )
+})
+
+/** Renders a single live voice turn in chronological order: user -> preamble -> active tools -> final answer. */
+export function VoiceTurnView({
+  turn,
+  thinking
+}: {
+  turn: VoiceLiveTurn
+  thinking: boolean
+}): JSX.Element | null {
+  const userText = turn.userText.trim()
+  const preambleText = turn.preambleText.trim()
+  const assistantText = turn.assistantText.trim()
+  const showTools = !assistantText && !turn.assistantFinal && turn.tools.length > 0
+  const hasAssistant =
+    Boolean(preambleText) ||
+    Boolean(assistantText) ||
+    showTools ||
+    turn.delegating ||
+    thinking
+
+  if (!userText && !hasAssistant) return null
+
+  return (
+    <>
+      {userText && (
+        <div className="chat-turn user voice-turn voice-turn-user">
+          <div className="chat-bubble">
+            <div className="chat-body">{userText}</div>
+          </div>
+        </div>
+      )}
+      {hasAssistant && (
+        <div className="chat-turn assistant voice-turn voice-turn-assistant">
+          {preambleText && (
+            <div className="chat-body voice-transcript-stream">{preambleText}</div>
+          )}
+          {showTools && <ToolActivityList tools={turn.tools} />}
+          {assistantText ? (
+            turn.assistantFinal ? (
+              <div className="chat-answer">
+                <AssistantMarkdown source={assistantText} />
+              </div>
+            ) : (
+              <div className="chat-body voice-transcript-stream">{assistantText}</div>
+            )
+          ) : (
+            (turn.delegating || thinking) && (
+              <span className="chat-typing" role="status" aria-label="Thinking">
+                <i />
+                <i />
+                <i />
+              </span>
+            )
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+interface AnswerOffer {
+  text: string
+  x: number
+  y: number
+}
+
+type SideChatView = 'chat' | 'sessions'
+
+export default function SideChatPanel({
+  vaultPath,
+  visible,
+  width,
+  textScale,
+  chat,
+  voiceProvider = null,
+  voiceModel = null,
+  voiceId = null,
+  quote,
+  onQuoteClear,
+  onAskAbout,
+  onWidthChange,
+  onOpenSettings
+}: SideChatPanelProps): JSX.Element {
+  const storageKey = `piframe:composer:${vaultPath}`
+  const [draft, setDraft] = useComposerDraft(chat.activeId, storageKey)
+  const [view, setView] = useState<SideChatView>('chat')
+  const [confirmDelete, setConfirmDelete] = useState<PiSessionSummary | null>(null)
+  const [answerOffer, setAnswerOffer] = useState<AnswerOffer | null>(null)
+
+  const paneRef = useRef<HTMLElement | null>(null)
+  const voiceBtnRef = useRef<HTMLButtonElement | null>(null)
+  const voiceScrollRef = useRef<HTMLDivElement | null>(null)
+  const field = useRef<HTMLTextAreaElement | null>(null)
+  const twin = useRef<HTMLTextAreaElement | null>(null)
+  const transcriptRef = useRef<HTMLDivElement | null>(null)
+  const submittingRef = useRef(false)
+  const lastModelByProviderRef = useRef<Map<string, string>>(new Map())
+
+  useAutoGrow(field, twin, draft, textScale)
+
+  const answering = chat.streaming || (chat.activeId !== null && chat.busy.has(chat.activeId))
+  const hasPendingQuestions = Boolean(chat.pendingQuestions)
+  const visibleLiveTools = useMemo(
+    () => chat.liveTools.filter((tool) => tool.toolName !== 'ask_questions'),
+    [chat.liveTools]
+  )
+
+  const voiceAvailable = useMemo(() => {
+    if (voiceProvider) {
+      return chat.voiceProviders.some((p) => p.id === voiceProvider && p.available)
+    }
+    return chat.voiceProviders.some((p) => p.available)
+  }, [chat.voiceProviders, voiceProvider])
+
+  const dictationAvailable = useMemo(
+    () => chat.voiceProviders.some((p) => p.id === 'openai' && p.available),
+    [chat.voiceProviders]
+  )
+
+  const voice = useVoiceSession({
+    activeId: chat.activeId,
+    visible,
+    vaultPath,
+    voiceProvider,
+    voiceModel,
+    voiceId,
+    ensureMaterialized: chat.ensureMaterialized,
+    onSessionMessagesSynced: chat.syncSessionMessages
+  })
+
+  const dictation = useDictation({
+    enabled: visible && view === 'chat' && dictationAvailable && !answering && voice.mode === 'idle',
+    scope: chat.activeId,
+    draft,
+    setDraft,
+    field
+  })
+
+  // Keep backend read/unread tracking aligned with whichever persisted session is currently visible in chat view.
+  useEffect(() => {
+    const viewedId =
+      visible && view === 'chat' && chat.activeId && !isDraftSession(chat.activeId)
+        ? chat.activeId
+        : null
+    void chat.setViewedSession(viewedId)
+  }, [visible, view, chat.activeId, chat.setViewedSession])
+
+  const setViewedSessionRef = useRef(chat.setViewedSession)
+  setViewedSessionRef.current = chat.setViewedSession
+  useEffect(() => {
+    return () => {
+      void setViewedSessionRef.current(null)
+    }
+  }, [])
+
+  // Switch back to chat view when the user invokes "Ask about this".
+  useEffect(() => {
+    if (quote) setView('chat')
+  }, [quote])
+
+  useEffect(() => {
+    if (!visible || !voiceAvailable) return
+    const warm = (): void => {
+      const pane = paneRef.current
+      warmVoiceTransition(pane?.clientWidth, pane?.clientHeight)
+      warmWebRtcFactory()
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(warm, { timeout: 1000 })
+      return () => window.cancelIdleCallback(id)
+    }
+    const timer = window.setTimeout(warm, 250)
+    return () => window.clearTimeout(timer)
+  }, [visible, voiceAvailable])
+
+  useEffect(() => {
+    if (voice.mode !== 'active') return
+    const el = voiceScrollRef.current
+    if (!el) return
+    el.scrollTop = el.scrollHeight
+  }, [voice.mode, voice.turns])
+
+  // Track which messages were already loaded so only live messages animate in.
+  const [settled, setSettled] = useState<{ id: string; count: number } | null>(null)
+  if (chat.activeId && settled?.id !== chat.activeId) {
+    setSettled({ id: chat.activeId, count: chat.messages.length })
+  }
+
+  const providerNames = useMemo(
+    () => new Map(chat.providers.map((p) => [p.id, p.name])),
+    [chat.providers]
+  )
+
+  const configuredProviders = useMemo(
+    () => new Map(chat.providers.filter((p) => p.configured).map((p) => [p.id, p])),
+    [chat.providers]
+  )
+  const hasConfiguredProvider = configuredProviders.size > 0
+
+  useEffect(() => {
+    if (visible && view === 'chat' && hasConfiguredProvider && voice.mode === 'idle') field.current?.focus()
+  }, [chat.activeId, quote, visible, view, hasConfiguredProvider, voice.mode])
+
+  const scrollSignature = useMemo(
+    () =>
+      JSON.stringify([
+        chat.activeId,
+        chat.messages.length,
+        chat.messages.at(-1)?.text.length ?? 0,
+        chat.streamingText?.length ?? 0,
+        visibleLiveTools.length,
+        chat.pendingQuestions?.batch.id ?? null,
+        chat.pendingQuestions?.progress.revision ?? null,
+        chat.error
+      ]),
+    [
+      chat.activeId,
+      chat.messages,
+      chat.streamingText,
+      visibleLiveTools.length,
+      chat.pendingQuestions?.batch.id,
+      chat.pendingQuestions?.progress.revision,
+      chat.error
+    ]
+  )
+
+  const { scroller, content, following, onScroll, jumpToLatest } = useChatScroll(
+    chat.activeId,
+    scrollSignature,
+    visible && view === 'chat'
+  )
+
+  // "Ask about this" selection listener inside assistant answers.
+  useEffect(() => {
+    if (!visible || view !== 'chat') {
+      setAnswerOffer(null)
+      return
+    }
+    const onMouseUp = (event: MouseEvent): void => {
+      if ((event.target as Element | null)?.closest?.('.ask-about')) return
+      const host = transcriptRef.current
+      if (!host) return
+      const sel = window.getSelection()
+      const text = quoteSelectionText(sel).trim()
+      if (!sel || !text || !sel.rangeCount) {
+        setAnswerOffer(null)
+        return
+      }
+      const range = sel.getRangeAt(0)
+      const node = range.commonAncestorContainer
+      const el = node instanceof Element ? node : node.parentElement
+      if (!el || !host.contains(el) || !el.closest('[data-ask="answer"]')) {
+        setAnswerOffer(null)
+        return
+      }
+      const box = range.getBoundingClientRect()
+      if (!box.width && !box.height) {
+        setAnswerOffer(null)
+        return
+      }
+      setAnswerOffer({ text, x: box.left + box.width / 2, y: Math.max(54, box.top) })
+    }
+    document.addEventListener('mouseup', onMouseUp)
+    return () => document.removeEventListener('mouseup', onMouseUp)
+  }, [visible, view])
+
+  const startWidthDrag = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault()
+      const onMove = (move: PointerEvent): void => {
+        const maxRoom = Math.max(MIN_WIDTH, window.innerWidth - MIN_CONTENT)
+        onWidthChange(Math.max(MIN_WIDTH, Math.min(maxRoom, window.innerWidth - move.clientX)))
+      }
+      const onUp = (): void => {
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+      }
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+    },
+    [onWidthChange]
+  )
+
+  const submit = useCallback(async (): Promise<void> => {
+    if (dictation.locked()) return
+    const text = draft.trim()
+    if (
+      !hasConfiguredProvider ||
+      !text ||
+      (answering && !hasPendingQuestions) ||
+      submittingRef.current
+    ) {
+      return
+    }
+    const attached = quote ?? undefined
+    submittingRef.current = true
+    setDraft('')
+    try {
+      const ok = await chat.send(text, attached)
+      if (ok && attached) onQuoteClear()
+      else if (!ok) setDraft((current) => current || text)
+    } finally {
+      submittingRef.current = false
+    }
+  }, [
+    dictation,
+    hasConfiguredProvider,
+    draft,
+    answering,
+    hasPendingQuestions,
+    quote,
+    setDraft,
+    chat,
+    onQuoteClear
+  ])
+
+  const handleHangUp = useCallback((): void => {
+    void voice.hangUp()
+  }, [voice.hangUp])
+
+  const handleEnterVoice = useCallback((): void => {
+    if (dictation.locked() || voice.mode !== 'idle') return
+    const pane = paneRef.current?.getBoundingClientRect()
+    const btn = voiceBtnRef.current?.getBoundingClientRect()
+    const origin =
+      pane && btn && btn.width > 0 && btn.height > 0
+        ? {
+            left: btn.left - pane.left,
+            top: btn.top - pane.top,
+            width: btn.width,
+            height: btn.height,
+            paneWidth: pane.width,
+            paneHeight: pane.height
+          }
+        : null
+    void voice.enter(origin)
+  }, [dictation, voice])
+
+  const availableModels = useMemo(() => {
+    const list = chat.models.filter((m) => m.available || configuredProviders.has(m.provider))
+    return list
+  }, [chat.models, configuredProviders])
+
+  const activeSession = chat.activeSession
+  const currentModelId = activeSession?.modelId ?? null
+  const currentProviderId = activeSession?.provider ?? null
+  const currentThinking: PiThinkingLevel = activeSession?.thinkingLevel ?? 'medium'
+
+  useEffect(() => {
+    if (currentProviderId && currentModelId) {
+      lastModelByProviderRef.current.set(currentProviderId, currentModelId)
+    }
+  }, [currentProviderId, currentModelId])
+
+  const currentModelInfo = useMemo<PiModelInfo | undefined>(
+    () =>
+      chat.models.find(
+        (m) => m.id === currentModelId && (!currentProviderId || m.provider === currentProviderId)
+      ),
+    [chat.models, currentModelId, currentProviderId]
+  )
+
+  const modelsByProvider = useMemo(() => {
+    const map = new Map<string, PiModelInfo[]>()
+    for (const model of availableModels) {
+      const bucket = map.get(model.provider) ?? []
+      bucket.push(model)
+      map.set(model.provider, bucket)
+    }
+    return map
+  }, [availableModels])
+
+  const availableProviders = useMemo(() => {
+    const infoById = new Map(chat.providers.map((p) => [p.id, p]))
+    return Array.from(modelsByProvider.keys()).map((id) => ({
+      id,
+      name: infoById.get(id)?.name ?? id
+    }))
+  }, [modelsByProvider, chat.providers])
+
+  const activeProviderId =
+    currentProviderId && modelsByProvider.has(currentProviderId)
+      ? currentProviderId
+      : availableProviders[0]?.id ?? null
+
+  const activeProviderInfo = useMemo(
+    () => availableProviders.find((p) => p.id === activeProviderId) ?? null,
+    [availableProviders, activeProviderId]
+  )
+
+  const modelMenuItems = useMemo<MenuItem[]>(() => {
+    const group = activeProviderId ? modelsByProvider.get(activeProviderId) ?? [] : []
+    return group.map((model) => ({
+      id: `${model.provider}:${model.id}`,
+      label: model.name || model.id,
+      checked: model.id === currentModelId && model.provider === currentProviderId,
+      checkType: 'radio',
+      onSelect: () => {
+        lastModelByProviderRef.current.set(model.provider, model.id)
+        void chat.setModel(model.provider, model.id)
+      }
+    }))
+  }, [activeProviderId, modelsByProvider, chat, currentModelId, currentProviderId])
+
+  const providerMenuItems = useMemo<MenuItem[]>(
+    () =>
+      availableProviders.map((provider) => ({
+        id: provider.id,
+        label: provider.name,
+        icon: <ProviderLogo providerId={provider.id} name={provider.name} size={14} />,
+        checked: provider.id === activeProviderId,
+        checkType: 'radio',
+        onSelect: () => {
+          if (provider.id === activeProviderId && currentProviderId === provider.id) return
+          const group = modelsByProvider.get(provider.id)
+          if (!group?.length) return
+          const remembered = lastModelByProviderRef.current.get(provider.id)
+          const nextModel = group.find((m) => m.id === remembered) ?? group[0]!
+          void chat.setModel(provider.id, nextModel.id)
+        }
+      })),
+    [availableProviders, activeProviderId, currentProviderId, modelsByProvider, chat]
+  )
+
+  const thinkingOptions = useMemo<PiThinkingLevel[]>(() => {
+    if (STANDARD_THINKING_LEVELS.includes(currentThinking)) return STANDARD_THINKING_LEVELS
+    return [...STANDARD_THINKING_LEVELS, currentThinking]
+  }, [currentThinking])
+
+  const confirmRequest: ConfirmRequest | null = confirmDelete
+    ? {
+        title: 'Delete this session?',
+        detail: `“${confirmDelete.title || 'Untitled chat'}” and its messages will be permanently deleted.`,
+        confirmLabel: 'Delete',
+        cancelLabel: 'Cancel',
+        danger: true
+      }
+    : null
+
+  const showVoiceButton =
+    draft.trim().length === 0 && !answering && dictation.phase === 'idle' && voiceAvailable
+
+  const sidechatClass = `sidechat${
+    voice.mode === 'entering'
+      ? ' sidechat-voice-entering'
+      : voice.mode === 'active'
+        ? ' sidechat-voice-active'
+        : ''
+  }`
+
+  return (
+    <aside ref={paneRef} className={sidechatClass} style={{ width, flex: '0 1 auto' }}>
+      <div
+        className="sidechat-grip"
+        onPointerDown={startWidthDrag}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize side chat"
+      />
+
+      {view === 'sessions' ? (
+        <SessionsView
+          sessions={chat.sessions}
+          activeId={chat.activeId}
+          onSelectSession={(id) => {
+            chat.openSession(id)
+            setView('chat')
+          }}
+          onStartNew={() => {
+            chat.startNew()
+            setView('chat')
+          }}
+          onRenameSession={chat.renameSession}
+          onDeleteSession={(session) => setConfirmDelete(session)}
+          onSearchSessions={chat.searchSessions}
+          onExitToChat={() => {
+            if (chat.activeId) setView('chat')
+          }}
+        />
+      ) : (
+        <>
+          <div className="sidechat-header">
+            <button
+              type="button"
+              className="sidechat-back"
+              title="All sessions"
+              aria-label="All sessions"
+              onClick={() => {
+                setView('sessions')
+                void chat.refreshSessions()
+              }}
+            >
+              <Icon name="left" />
+            </button>
+            <ChatHeaderTitle
+              sessionId={chat.activeId}
+              title={activeSession?.title.trim() || 'New chat'}
+            />
+            <button
+              type="button"
+              className="sidechat-new"
+              title="New session"
+              aria-label="Start new chat session"
+              onClick={chat.startNew}
+            >
+              <Icon name="plus" />
+            </button>
+          </div>
+
+          {!hasConfiguredProvider && !chat.loading && (
+            <div className="sidechat-note">
+              <span>Sign in to a provider or add an API key to chat with pi.</span>
+              <ActionButton icon="key" onClick={() => onOpenSettings('providers')}>
+                Sign in
+              </ActionButton>
+            </div>
+          )}
+
+          <div className="sidechat-transcript" ref={transcriptRef}>
+            <div className="sidechat-scroll" ref={scroller} onScroll={onScroll}>
+          <div ref={content}>
+            {chat.messages.length === 0 && chat.streamingText === null && !hasPendingQuestions && (
+              <div className="sidechat-empty">
+                <p>Ask about files you added to context, or highlight any passage and click “Ask about this”.</p>
+                <p className="meta">
+                  Files not highlighted in purple stay completely hidden from AI tools and terminal commands.
+                </p>
+              </div>
+            )}
+
+            {chat.messages.map((message, index) => (
+              <ChatTurn
+                key={message.id}
+                message={message}
+                providerLabel={
+                  message.provider
+                    ? (providerNames.get(message.provider) ?? message.provider)
+                    : undefined
+                }
+                fresh={settled?.id === chat.activeId && index >= settled.count}
+              />
+            ))}
+
+            {chat.pendingQuestions && (
+              <UserQuestions
+                key={chat.pendingQuestions.batch.id}
+                batch={chat.pendingQuestions.batch}
+                pending={true}
+                disabled={!hasConfiguredProvider || voice.mode !== 'idle'}
+                progress={chat.pendingQuestions.progress}
+                advance={chat.advanceQuestion}
+                submit={chat.submitQuestions}
+              />
+            )}
+
+            {!hasPendingQuestions &&
+              (chat.streamingText !== null ||
+                chat.streamingThinking ||
+                visibleLiveTools.length > 0) &&
+              (() => {
+                const hasStreamingText = Boolean(chat.streamingText?.trim())
+                return (
+                  <div
+                    className={`chat-turn assistant partial${!hasStreamingText && !visibleLiveTools.length ? ' thinking' : ''}`}
+                  >
+                    {!hasStreamingText && <ToolActivityList tools={visibleLiveTools} />}
+                    {hasStreamingText ? (
+                      <AssistantMarkdown source={chat.streamingText!} />
+                    ) : (
+                      <span className="chat-typing" role="status" aria-label="Thinking">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    )}
+                  </div>
+                )
+              })()}
+
+            {chat.error && (
+              <div className="sidechat-error" role="alert">
+                {chat.error}{' '}
+                <button type="button" className="ghost" onClick={chat.clearError}>
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {!following && (
+          <button
+            type="button"
+            className="sidechat-latest"
+            onClick={jumpToLatest}
+            aria-label="Scroll to latest response"
+            title="Scroll to latest response"
+          >
+            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+              <path
+                d="M10 4v12m-5-5 5 5 5-5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        )}
+      </div>
+
+      {answerOffer && (
+        <button
+          type="button"
+          className="ask-about"
+          style={{
+            left: Math.min(Math.max(answerOffer.x, 64), window.innerWidth - 64),
+            top: answerOffer.y
+          }}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            onAskAbout({ text: answerOffer.text, source: 'answer', isPrivateFile: false })
+            window.getSelection()?.removeAllRanges()
+            setAnswerOffer(null)
+          }}
+        >
+          Ask about this
+        </button>
+      )}
+
+      <div className="sidechat-composer">
+        {dictation.notice && (
+          <div className="sidechat-dictation-notice" role="status">
+            {dictation.notice}
+          </div>
+        )}
+        <div
+          className={`sidechat-box${!hasConfiguredProvider ? ' disabled' : ''}`}
+          data-dictation={dictation.phase}
+          data-speaking={dictation.speaking}
+          aria-disabled={!hasConfiguredProvider || undefined}
+          onMouseDown={(event) => {
+            if (!hasConfiguredProvider) return
+            if ((event.target as HTMLElement).closest('button, textarea, blockquote, [role=menu], [tabindex]')) return
+            event.preventDefault()
+            field.current?.focus()
+          }}
+        >
+          {quote && <QuoteCard quote={quote} onRemove={onQuoteClear} />}
+
+          <div className="sidechat-field">
+            <textarea
+              ref={field}
+              className="sidechat-input"
+              value={draft}
+              rows={1}
+              disabled={!hasConfiguredProvider}
+              readOnly={dictation.phase !== 'idle'}
+              placeholder={quote ? 'Ask about the highlighted passage…' : 'Ask pi about your context…'}
+              onChange={(event) => {
+                if (dictation.notice) dictation.clearNotice()
+                setDraft(event.target.value)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  void submit()
+                }
+              }}
+            />
+            <textarea
+              ref={twin}
+              className="sidechat-input sidechat-twin"
+              value={draft}
+              rows={1}
+              readOnly
+              tabIndex={-1}
+              aria-hidden="true"
+            />
+          </div>
+
+          <div className="sidechat-actions">
+            {hasConfiguredProvider && availableProviders.length > 0 && activeProviderInfo && (
+              <Menu
+                className="sidechat-provider"
+                panelClassName="chat-menu"
+                disabled={answering}
+                title={`Provider: ${activeProviderInfo.name}`}
+                ariaLabel={`Choose provider (${activeProviderInfo.name})`}
+                align="left"
+                side="above"
+                heading="Provider"
+                showCaret={false}
+                label={
+                  <ProviderLogo
+                    providerId={activeProviderInfo.id}
+                    name={activeProviderInfo.name}
+                    size={15}
+                  />
+                }
+                items={providerMenuItems}
+              />
+            )}
+
+            {hasConfiguredProvider && modelMenuItems.length > 0 && (
+              <Menu
+                className="sidechat-model"
+                panelClassName="chat-menu"
+                disabled={answering}
+                title="Choose model"
+                ariaLabel="Choose model"
+                align="left"
+                side="above"
+                heading={activeProviderInfo?.name}
+                showCaret={false}
+                label={
+                  <span className="sidechat-picker-label">
+                    {currentModelInfo?.name || currentModelId || 'Select model'}
+                  </span>
+                }
+                items={modelMenuItems}
+              />
+            )}
+
+            {hasConfiguredProvider && (
+              <Menu
+                className="sidechat-reasoning"
+                panelClassName="chat-menu"
+                disabled={answering}
+                title="Thinking level"
+                ariaLabel="Thinking level"
+                align="left"
+                side="above"
+                heading="Thinking"
+                showCaret={false}
+                label={
+                  <>
+                    <ThinkIcon />
+                    <span className="sidechat-picker-label">{THINKING_LABELS[currentThinking]}</span>
+                  </>
+                }
+                items={thinkingOptions.map((level) => ({
+                  id: level,
+                  label: THINKING_LABELS[level],
+                  checked: level === currentThinking,
+                  checkType: 'radio',
+                  onSelect: () => void chat.setThinkingLevel(level)
+                }))}
+              />
+            )}
+
+            <span className="sidechat-actions-spacer" />
+
+            {dictationAvailable && (
+              <button
+                type="button"
+                className="sidechat-dictate"
+                data-phase={dictation.phase}
+                aria-pressed={dictation.phase !== 'idle'}
+                aria-label={
+                  dictation.phase === 'idle'
+                    ? 'Dictate'
+                    : dictation.phase === 'finishing'
+                      ? 'Finishing dictation…'
+                      : 'Stop dictation'
+                }
+                title={
+                  dictation.phase === 'idle'
+                    ? 'Dictate'
+                    : dictation.phase === 'finishing'
+                      ? 'Finishing dictation…'
+                      : 'Stop dictation'
+                }
+                disabled={
+                  !hasConfiguredProvider ||
+                  !chat.activeId ||
+                  answering ||
+                  voice.mode !== 'idle' ||
+                  dictation.phase === 'finishing'
+                }
+                onClick={dictation.toggle}
+              >
+                {dictation.phase === 'idle' ? <MicIcon size={16} /> : <DictationStopIcon size={16} />}
+              </button>
+            )}
+
+            {answering && !(hasPendingQuestions && draft.trim().length > 0) ? (
+              <button
+                key="stop"
+                type="button"
+                className="sidechat-send stop"
+                title={hasPendingQuestions ? 'Cancel questions' : 'Stop response'}
+                aria-label={hasPendingQuestions ? 'Cancel questions' : 'Stop response'}
+                onClick={() => void chat.abort()}
+              >
+                <StopIcon />
+              </button>
+            ) : showVoiceButton ? (
+              <button
+                key="voice"
+                ref={voiceBtnRef}
+                type="button"
+                className={`sidechat-voice-btn${voice.mode === 'entering' ? ' launching' : ''}`}
+                title="Start voice mode"
+                aria-label="Start voice mode"
+                disabled={!chat.activeId || voice.mode !== 'idle'}
+                onClick={handleEnterVoice}
+              >
+                <VoiceModeIcon size={16} />
+              </button>
+            ) : (
+              <button
+                key="send"
+                type="button"
+                className="sidechat-send"
+                title="Send (Enter) · Shift+Enter for newline"
+                aria-label="Send"
+                disabled={
+                  !hasConfiguredProvider ||
+                  !draft.trim() ||
+                  !chat.activeId ||
+                  dictation.phase !== 'idle'
+                }
+                onClick={() => void submit()}
+              >
+                <SendIcon />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+        </>
+      )}
+
+      <VoiceTransitionOverlay
+        active={voice.mode === 'entering'}
+        originRect={voice.originRect}
+        onWaveComplete={voice.completeTransition}
+      />
+
+      {voice.mode === 'active' && (
+        <div className="voice-stage">
+          <div className="voice-transcript-scroll" ref={voiceScrollRef}>
+            {voice.turns.length === 0 ? (
+              <div className="voice-transcript-empty">
+                {voice.visualState === 'connecting'
+                  ? 'Connecting to voice session…'
+                  : voice.visualState === 'error'
+                    ? 'Unable to connect to voice session.'
+                    : 'Listening — speak naturally, or ask about files in your context.'}
+              </div>
+            ) : (
+              <div className="voice-transcript-list">
+                {voice.turns.map((turn, index) => (
+                  <VoiceTurnView
+                    key={turn.id}
+                    turn={turn}
+                    thinking={
+                      index === voice.turns.length - 1 &&
+                      voice.visualState === 'thinking' &&
+                      !turn.assistantFinal &&
+                      !turn.committed
+                    }
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          <VoiceBottomBar
+            visualState={voice.visualState}
+            muted={voice.muted}
+            getLevels={voice.getLevels}
+            statusText={voice.statusText}
+            errorText={voice.errorText}
+            onToggleMute={voice.toggleMute}
+            onHangUp={handleHangUp}
+          />
+        </div>
+      )}
+
+      {confirmRequest && confirmDelete && (
+        <ConfirmDialog
+          request={confirmRequest}
+          onResult={(confirmed) => {
+            const target = confirmDelete
+            setConfirmDelete(null)
+            if (confirmed) void chat.deleteSession(target.id)
+          }}
+        />
+      )}
+    </aside>
+  )
+}

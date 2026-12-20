@@ -1,0 +1,990 @@
+/**
+ * Immutable workbook edit operations, TSV clipboard serialization/parsing, and undo/redo history.
+ */
+
+import type {
+  SpreadsheetCellData,
+  SpreadsheetCellStyle,
+  SpreadsheetCellValue,
+  SpreadsheetMergeRange,
+  SpreadsheetSheetData,
+  SpreadsheetWorkbookData
+} from '@shared/types'
+import { formatCellDisplay, recalculateWorkbook } from './formulas'
+import {
+  type CellRange,
+  type ShiftAxis,
+  formatCellRef,
+  parseCellRef,
+  renameSheetInFormula,
+  shiftFormulaRefs,
+  shiftSheetFormulaRefs
+} from './refs'
+
+export type SortDirection = 'asc' | 'desc'
+
+export interface WorkbookHistory {
+  past: SpreadsheetWorkbookData[]
+  present: SpreadsheetWorkbookData
+  future: SpreadsheetWorkbookData[]
+  maxSize: number
+}
+
+const DEFAULT_HISTORY_MAX_SIZE = 100
+const DEFAULT_NEW_SHEET_ROWS = 100
+const DEFAULT_NEW_SHEET_COLS = 26
+const NUMERIC_INPUT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/
+
+/** Create an undo/redo history stack initialized with `initial`. */
+export function createHistory(
+  initial: SpreadsheetWorkbookData,
+  maxSize: number = DEFAULT_HISTORY_MAX_SIZE
+): WorkbookHistory {
+  return {
+    past: [],
+    present: initial,
+    future: [],
+    maxSize: Math.max(1, maxSize)
+  }
+}
+
+/** Whether there is at least one previous state available to undo to. */
+export function canUndo(history: WorkbookHistory): boolean {
+  return history.past.length > 0
+}
+
+/** Whether there is at least one undone state available to redo to. */
+export function canRedo(history: WorkbookHistory): boolean {
+  return history.future.length > 0
+}
+
+/** Record a new workbook snapshot, clearing redo future and bounding past length to `maxSize`. */
+export function pushHistory(
+  history: WorkbookHistory,
+  next: SpreadsheetWorkbookData
+): WorkbookHistory {
+  if (next === history.present) return history
+  const nextPast =
+    history.past.length >= history.maxSize
+      ? [...history.past.slice(history.past.length - history.maxSize + 1), history.present]
+      : [...history.past, history.present]
+  return {
+    past: nextPast,
+    present: next,
+    future: [],
+    maxSize: history.maxSize
+  }
+}
+
+/** Step back one snapshot in history, returning the same history when nothing can be undone. */
+export function undoHistory(history: WorkbookHistory): WorkbookHistory {
+  if (history.past.length === 0) return history
+  const previous = history.past[history.past.length - 1]!
+  return {
+    past: history.past.slice(0, -1),
+    present: previous,
+    future: [history.present, ...history.future],
+    maxSize: history.maxSize
+  }
+}
+
+/** Step forward one snapshot in history, returning the same history when nothing can be redone. */
+export function redoHistory(history: WorkbookHistory): WorkbookHistory {
+  if (history.future.length === 0) return history
+  const next = history.future[0]!
+  return {
+    past: [...history.past, history.present],
+    present: next,
+    future: history.future.slice(1),
+    maxSize: history.maxSize
+  }
+}
+
+/** Set a single cell's raw user input (formula, number, boolean, string, or empty) and recalculate. */
+export function setCellInput(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  row: number,
+  col: number,
+  rawInput: string
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || row < 0 || col < 0) return wb
+
+  const address = formatCellRef(row, col)
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  applyRawInputToCellMap(nextCells, address, rawInput)
+
+  const nextSheet: SpreadsheetSheetData = {
+    ...sheet,
+    cells: nextCells,
+    rowCount: Math.max(sheet.rowCount, row + 1),
+    colCount: Math.max(sheet.colCount, col + 1)
+  }
+  return recalculateWorkbook(replaceSheet(wb, sheetIndex, nextSheet))
+}
+
+/** Clear values and formulas across a cell range (preserving cell styles) and recalculate. */
+export function clearRange(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  range: CellRange
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+
+  const norm = normalizeCellRange(range)
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  let changed = false
+
+  for (let r = norm.startRow; r <= norm.endRow; r++) {
+    for (let c = norm.startCol; c <= norm.endCol; c++) {
+      const address = formatCellRef(r, c)
+      const existing = nextCells[address]
+      if (!existing) continue
+      if (
+        existing.value === undefined &&
+        existing.formula === undefined &&
+        existing.display === undefined
+      ) {
+        continue
+      }
+      changed = true
+      if (existing.style && Object.keys(existing.style).length > 0) {
+        nextCells[address] = { style: { ...existing.style } }
+      } else {
+        delete nextCells[address]
+      }
+    }
+  }
+
+  if (!changed) return wb
+  return recalculateWorkbook(replaceSheet(wb, sheetIndex, { ...sheet, cells: nextCells }))
+}
+
+/** Merge a partial style patch onto every cell in a range, updating formatted displays if numFmt changes. */
+export function applyRangeStyle(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  range: CellRange,
+  stylePatch: Partial<SpreadsheetCellStyle>
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+
+  const norm = normalizeCellRange(range)
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  const updatesNumFmt = Object.prototype.hasOwnProperty.call(stylePatch, 'numFmt')
+
+  for (let r = norm.startRow; r <= norm.endRow; r++) {
+    for (let c = norm.startCol; c <= norm.endCol; c++) {
+      const address = formatCellRef(r, c)
+      const existing = nextCells[address]
+      const mergedStyle = mergeStylePatch(existing?.style, stylePatch)
+      if (!existing && !mergedStyle) continue
+
+      const nextCell: SpreadsheetCellData = existing ? { ...existing } : {}
+      if (mergedStyle) {
+        nextCell.style = mergedStyle
+      } else {
+        delete nextCell.style
+      }
+      if (updatesNumFmt && nextCell.value !== undefined) {
+        nextCell.display = formatCellDisplay(nextCell.value, nextCell.style?.numFmt)
+      }
+      if (isCellCompletelyEmpty(nextCell)) {
+        delete nextCells[address]
+      } else {
+        nextCells[address] = nextCell
+      }
+    }
+  }
+
+  const nextSheet: SpreadsheetSheetData = {
+    ...sheet,
+    cells: nextCells,
+    rowCount: Math.max(sheet.rowCount, norm.endRow + 1),
+    colCount: Math.max(sheet.colCount, norm.endCol + 1)
+  }
+  return replaceSheet(wb, sheetIndex, nextSheet)
+}
+
+/** Toggle merging for `range`: unmerges any overlapping merges, or merges a multi-cell range. */
+export function toggleMergeRange(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  range: CellRange
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+
+  const norm = normalizeCellRange(range)
+  const remaining = sheet.merges.filter((m) => !rangesOverlap(m, norm))
+  if (remaining.length !== sheet.merges.length) {
+    return replaceSheet(wb, sheetIndex, { ...sheet, merges: remaining })
+  }
+
+  if (norm.startRow === norm.endRow && norm.startCol === norm.endCol) {
+    return wb
+  }
+  const nextMerges: SpreadsheetMergeRange[] = [...sheet.merges, norm]
+  return replaceSheet(wb, sheetIndex, { ...sheet, merges: nextMerges })
+}
+
+/** Insert a blank row at `atRow`, shifting cells, merges, row heights, and formula references. */
+export function insertRow(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  atRow: number
+): SpreadsheetWorkbookData {
+  return shiftSheetAxis(wb, sheetIndex, 'row', Math.max(0, atRow), 1)
+}
+
+/** Delete the row at `atRow`, shifting cells, merges, row heights, and formula references. */
+export function deleteRow(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  atRow: number
+): SpreadsheetWorkbookData {
+  return shiftSheetAxis(wb, sheetIndex, 'row', Math.max(0, atRow), -1)
+}
+
+/** Insert a blank column at `atCol`, shifting cells, merges, column widths, and formula references. */
+export function insertCol(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  atCol: number
+): SpreadsheetWorkbookData {
+  return shiftSheetAxis(wb, sheetIndex, 'col', Math.max(0, atCol), 1)
+}
+
+/** Delete the column at `atCol`, shifting cells, merges, column widths, and formula references. */
+export function deleteCol(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  atCol: number
+): SpreadsheetWorkbookData {
+  return shiftSheetAxis(wb, sheetIndex, 'col', Math.max(0, atCol), -1)
+}
+
+/**
+ * Sort rows in a sheet (or within an optional `range`) by values in `col`.
+ * Empty cells always sort to the bottom regardless of sort direction.
+ */
+export function sortSheetByColumn(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  col: number,
+  direction: SortDirection,
+  range?: CellRange
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || col < 0) return wb
+
+  const bounds = range ? normalizeCellRange(range) : detectPopulatedBounds(sheet)
+  if (!bounds || bounds.endRow <= bounds.startRow) return wb
+
+  interface SortRowEntry {
+    originalRow: number
+    sortValue: SpreadsheetCellValue | undefined
+    rowCells: Array<{ col: number; cell: SpreadsheetCellData }>
+  }
+
+  const rows: SortRowEntry[] = []
+  for (let r = bounds.startRow; r <= bounds.endRow; r++) {
+    const keyCell = sheet.cells[formatCellRef(r, col)]
+    const rowCells: Array<{ col: number; cell: SpreadsheetCellData }> = []
+    for (let c = bounds.startCol; c <= bounds.endCol; c++) {
+      const cell = sheet.cells[formatCellRef(r, c)]
+      if (cell) rowCells.push({ col: c, cell })
+    }
+    rows.push({
+      originalRow: r,
+      sortValue: keyCell?.value,
+      rowCells
+    })
+  }
+
+  const dirMultiplier = direction === 'asc' ? 1 : -1
+  rows.sort((a, b) => {
+    const aEmpty = isEmptySortValue(a.sortValue)
+    const bEmpty = isEmptySortValue(b.sortValue)
+    if (aEmpty && bEmpty) return a.originalRow - b.originalRow
+    if (aEmpty) return 1
+    if (bEmpty) return -1
+    const cmp = compareCellValues(a.sortValue!, b.sortValue!)
+    if (cmp !== 0) return cmp * dirMultiplier
+    return a.originalRow - b.originalRow
+  })
+
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  for (let r = bounds.startRow; r <= bounds.endRow; r++) {
+    for (let c = bounds.startCol; c <= bounds.endCol; c++) {
+      delete nextCells[formatCellRef(r, c)]
+    }
+  }
+  for (let i = 0; i < rows.length; i++) {
+    const targetRow = bounds.startRow + i
+    const entry = rows[i]!
+    for (const item of entry.rowCells) {
+      nextCells[formatCellRef(targetRow, item.col)] = { ...item.cell }
+    }
+  }
+
+  return recalculateWorkbook(replaceSheet(wb, sheetIndex, { ...sheet, cells: nextCells }))
+}
+
+/** Add a new empty sheet with an optional name (auto-disambiguated if taken) and activate it. */
+export function addSheet(wb: SpreadsheetWorkbookData, name?: string): SpreadsheetWorkbookData {
+  const sheetName = makeUniqueSheetName(wb.sheets, name?.trim() || nextDefaultSheetName(wb.sheets))
+  const newSheet: SpreadsheetSheetData = {
+    name: sheetName,
+    cells: {},
+    merges: [],
+    colWidths: {},
+    rowHeights: {},
+    rowCount: DEFAULT_NEW_SHEET_ROWS,
+    colCount: DEFAULT_NEW_SHEET_COLS
+  }
+  return {
+    ...wb,
+    sheets: [...wb.sheets, newSheet],
+    activeSheetIndex: wb.sheets.length
+  }
+}
+
+/** Rename a sheet and rewrite explicit cross-sheet formula references across the workbook. */
+export function renameSheet(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  newName: string
+): SpreadsheetWorkbookData {
+  const target = wb.sheets[sheetIndex]
+  const trimmed = newName.trim()
+  if (!target || !trimmed) return wb
+  if (target.name === trimmed) return wb
+
+  const lower = trimmed.toLowerCase()
+  const conflict = wb.sheets.some((s, idx) => idx !== sheetIndex && s.name.toLowerCase() === lower)
+  if (conflict) return wb
+
+  const oldName = target.name
+  const nextSheets = wb.sheets.map((sheet, idx) => {
+    const updatedCells: Record<string, SpreadsheetCellData> = {}
+    for (const [address, cell] of Object.entries(sheet.cells)) {
+      if (cell.formula && cell.formula.startsWith('=')) {
+        updatedCells[address] = {
+          ...cell,
+          formula: renameSheetInFormula(cell.formula, oldName, trimmed)
+        }
+      } else {
+        updatedCells[address] = { ...cell }
+      }
+    }
+    return {
+      ...sheet,
+      name: idx === sheetIndex ? trimmed : sheet.name,
+      cells: updatedCells
+    }
+  })
+
+  return recalculateWorkbook({
+    ...wb,
+    sheets: nextSheets
+  })
+}
+
+/** Delete the sheet at `sheetIndex` (no-op if it is the last remaining sheet) and recalculate. */
+export function deleteSheet(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number
+): SpreadsheetWorkbookData {
+  if (wb.sheets.length <= 1 || sheetIndex < 0 || sheetIndex >= wb.sheets.length) {
+    return wb
+  }
+  const nextSheets = wb.sheets.filter((_, idx) => idx !== sheetIndex)
+  const currentActive = wb.activeSheetIndex ?? 0
+  let nextActive = currentActive
+  if (currentActive > sheetIndex) {
+    nextActive = currentActive - 1
+  } else if (currentActive >= nextSheets.length) {
+    nextActive = nextSheets.length - 1
+  }
+  return recalculateWorkbook({
+    ...wb,
+    sheets: nextSheets,
+    activeSheetIndex: nextActive
+  })
+}
+
+/** Duplicate the sheet at `sheetIndex` right after it with a unique copy name. */
+export function duplicateSheet(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number
+): SpreadsheetWorkbookData {
+  const source = wb.sheets[sheetIndex]
+  if (!source) return wb
+
+  const copyName = makeUniqueCopyName(wb.sheets, source.name)
+  const copiedCells: Record<string, SpreadsheetCellData> = {}
+  for (const [address, cell] of Object.entries(source.cells)) {
+    copiedCells[address] = {
+      ...cell,
+      style: cell.style ? { ...cell.style } : undefined
+    }
+  }
+  const copiedSheet: SpreadsheetSheetData = {
+    name: copyName,
+    cells: copiedCells,
+    merges: source.merges.map((m) => ({ ...m })),
+    colWidths: { ...source.colWidths },
+    rowHeights: { ...source.rowHeights },
+    rowCount: source.rowCount,
+    colCount: source.colCount
+  }
+
+  const nextSheets = [
+    ...wb.sheets.slice(0, sheetIndex + 1),
+    copiedSheet,
+    ...wb.sheets.slice(sheetIndex + 1)
+  ]
+  return recalculateWorkbook({
+    ...wb,
+    sheets: nextSheets,
+    activeSheetIndex: sheetIndex + 1
+  })
+}
+
+/** Reorder a sheet from `fromIndex` to `toIndex`, keeping `activeSheetIndex` tracking the active sheet. */
+export function reorderSheet(
+  wb: SpreadsheetWorkbookData,
+  fromIndex: number,
+  toIndex: number
+): SpreadsheetWorkbookData {
+  const count = wb.sheets.length
+  if (fromIndex < 0 || fromIndex >= count || toIndex < 0 || toIndex >= count) return wb
+  if (fromIndex === toIndex) return wb
+
+  const nextSheets = [...wb.sheets]
+  const [moved] = nextSheets.splice(fromIndex, 1)
+  nextSheets.splice(toIndex, 0, moved!)
+
+  let nextActive = wb.activeSheetIndex ?? 0
+  if (nextActive === fromIndex) {
+    nextActive = toIndex
+  } else if (fromIndex < nextActive && nextActive <= toIndex) {
+    nextActive -= 1
+  } else if (toIndex <= nextActive && nextActive < fromIndex) {
+    nextActive += 1
+  }
+
+  return {
+    ...wb,
+    sheets: nextSheets,
+    activeSheetIndex: nextActive
+  }
+}
+
+/** Set the display width (in pixels) for a column on a sheet. */
+export function setColWidth(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  col: number,
+  width: number
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || col < 0 || !Number.isFinite(width)) return wb
+  const clamped = Math.max(1, width)
+  return replaceSheet(wb, sheetIndex, {
+    ...sheet,
+    colWidths: { ...sheet.colWidths, [col]: clamped }
+  })
+}
+
+/** Set the display height (in pixels) for a row on a sheet. */
+export function setRowHeight(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  row: number,
+  height: number
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || row < 0 || !Number.isFinite(height)) return wb
+  const clamped = Math.max(1, height)
+  return replaceSheet(wb, sheetIndex, {
+    ...sheet,
+    rowHeights: { ...sheet.rowHeights, [row]: clamped }
+  })
+}
+
+/**
+ * Serialize a cell range to TSV interoperable with Excel and Google Sheets.
+ * Fields containing tabs, newlines, or double quotes are quoted with doubled internal quotes.
+ */
+export function serializeRangeToTsv(sheet: SpreadsheetSheetData, range: CellRange): string {
+  const norm = normalizeCellRange(range)
+  const lines: string[] = []
+  for (let r = norm.startRow; r <= norm.endRow; r++) {
+    const cols: string[] = []
+    for (let c = norm.startCol; c <= norm.endCol; c++) {
+      const cell = sheet.cells[formatCellRef(r, c)]
+      const text = cell
+        ? (cell.display ?? formatCellDisplay(cell.value, cell.style?.numFmt))
+        : ''
+      cols.push(escapeTsvField(text))
+    }
+    lines.push(cols.join('\t'))
+  }
+  return lines.join('\n')
+}
+
+/**
+ * Parse a TSV clipboard string (handling quoted fields, embedded newlines, and escaped quotes)
+ * and paste it starting at `(anchorRow, anchorCol)`, then recalculate the workbook.
+ */
+export function pasteTsvIntoRange(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  anchorRow: number,
+  anchorCol: number,
+  tsv: string
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || anchorRow < 0 || anchorCol < 0) return wb
+
+  const grid = parseTsvGrid(tsv)
+  if (grid.length === 0) return wb
+
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  let maxRow = sheet.rowCount
+  let maxCol = sheet.colCount
+
+  for (let rOffset = 0; rOffset < grid.length; rOffset++) {
+    const rowValues = grid[rOffset]!
+    const targetRow = anchorRow + rOffset
+    for (let cOffset = 0; cOffset < rowValues.length; cOffset++) {
+      const targetCol = anchorCol + cOffset
+      const address = formatCellRef(targetRow, targetCol)
+      applyRawInputToCellMap(nextCells, address, rowValues[cOffset]!)
+      if (targetRow + 1 > maxRow) maxRow = targetRow + 1
+      if (targetCol + 1 > maxCol) maxCol = targetCol + 1
+    }
+  }
+
+  const nextSheet: SpreadsheetSheetData = {
+    ...sheet,
+    cells: nextCells,
+    rowCount: maxRow,
+    colCount: maxCol
+  }
+  return recalculateWorkbook(replaceSheet(wb, sheetIndex, nextSheet))
+}
+
+function shiftSheetAxis(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number
+): SpreadsheetWorkbookData {
+  const targetSheet = wb.sheets[sheetIndex]
+  if (!targetSheet) return wb
+
+  const targetName = targetSheet.name
+  const nextSheets: SpreadsheetSheetData[] = wb.sheets.map((sheet, idx) => {
+    if (idx !== sheetIndex) {
+      const updatedCells: Record<string, SpreadsheetCellData> = {}
+      for (const [address, cell] of Object.entries(sheet.cells)) {
+        if (cell.formula && cell.formula.startsWith('=')) {
+          updatedCells[address] = {
+            ...cell,
+            formula: shiftSheetFormulaRefs(cell.formula, targetName, axis, atIndex, delta)
+          }
+        } else {
+          updatedCells[address] = { ...cell }
+        }
+      }
+      return { ...sheet, cells: updatedCells }
+    }
+
+    const shiftedCells: Record<string, SpreadsheetCellData> = {}
+    for (const [address, cell] of Object.entries(sheet.cells)) {
+      const coord = parseCellRef(address)
+      if (!coord) continue
+
+      const axisVal = axis === 'row' ? coord.row : coord.col
+      let nextAxisVal = axisVal
+      if (delta > 0) {
+        if (axisVal >= atIndex) nextAxisVal = axisVal + delta
+      } else {
+        if (axisVal === atIndex) continue
+        if (axisVal > atIndex) nextAxisVal = axisVal + delta
+      }
+
+      const nextRow = axis === 'row' ? nextAxisVal : coord.row
+      const nextCol = axis === 'col' ? nextAxisVal : coord.col
+      const nextAddress = formatCellRef(nextRow, nextCol)
+
+      let nextFormula = cell.formula
+      if (nextFormula && nextFormula.startsWith('=')) {
+        nextFormula = shiftFormulaRefs(nextFormula, axis, atIndex, delta)
+        nextFormula = shiftSheetFormulaRefs(nextFormula, targetName, axis, atIndex, delta)
+      }
+
+      shiftedCells[nextAddress] =
+        nextFormula !== undefined ? { ...cell, formula: nextFormula } : { ...cell }
+    }
+
+    const shiftedMerges = shiftMerges(sheet.merges, axis, atIndex, delta)
+    const nextRowHeights =
+      axis === 'row' ? shiftDimensionMap(sheet.rowHeights, atIndex, delta) : { ...sheet.rowHeights }
+    const nextColWidths =
+      axis === 'col' ? shiftDimensionMap(sheet.colWidths, atIndex, delta) : { ...sheet.colWidths }
+    const nextRowCount =
+      axis === 'row'
+        ? delta > 0
+          ? Math.max(sheet.rowCount + delta, atIndex + delta)
+          : Math.max(1, sheet.rowCount + delta)
+        : sheet.rowCount
+    const nextColCount =
+      axis === 'col'
+        ? delta > 0
+          ? Math.max(sheet.colCount + delta, atIndex + delta)
+          : Math.max(1, sheet.colCount + delta)
+        : sheet.colCount
+
+    return {
+      ...sheet,
+      cells: shiftedCells,
+      merges: shiftedMerges,
+      rowHeights: nextRowHeights,
+      colWidths: nextColWidths,
+      rowCount: nextRowCount,
+      colCount: nextColCount
+    }
+  })
+
+  return recalculateWorkbook({
+    ...wb,
+    sheets: nextSheets
+  })
+}
+
+function shiftMerges(
+  merges: SpreadsheetMergeRange[],
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number
+): SpreadsheetMergeRange[] {
+  const result: SpreadsheetMergeRange[] = []
+  for (const merge of merges) {
+    const start = axis === 'row' ? merge.startRow : merge.startCol
+    const end = axis === 'row' ? merge.endRow : merge.endCol
+    let nextStart = start
+    let nextEnd = end
+
+    if (delta > 0) {
+      if (start >= atIndex) {
+        nextStart = start + delta
+        nextEnd = end + delta
+      } else if (end >= atIndex) {
+        nextEnd = end + delta
+      }
+    } else {
+      if (start > atIndex) nextStart = start + delta
+      if (end >= atIndex) nextEnd = end + delta
+      if (nextEnd < nextStart) continue
+    }
+
+    const updated: SpreadsheetMergeRange =
+      axis === 'row'
+        ? { ...merge, startRow: nextStart, endRow: nextEnd }
+        : { ...merge, startCol: nextStart, endCol: nextEnd }
+
+    if (updated.endRow > updated.startRow || updated.endCol > updated.startCol) {
+      result.push(updated)
+    }
+  }
+  return result
+}
+
+function shiftDimensionMap(
+  dims: Record<number, number>,
+  atIndex: number,
+  delta: number
+): Record<number, number> {
+  const next: Record<number, number> = {}
+  for (const [keyStr, value] of Object.entries(dims)) {
+    const idx = Number(keyStr)
+    if (!Number.isInteger(idx) || idx < 0) continue
+    if (delta > 0) {
+      next[idx >= atIndex ? idx + delta : idx] = value
+    } else {
+      if (idx === atIndex) continue
+      next[idx > atIndex ? idx + delta : idx] = value
+    }
+  }
+  return next
+}
+
+function applyRawInputToCellMap(
+  cells: Record<string, SpreadsheetCellData>,
+  address: string,
+  rawInput: string
+): void {
+  const existing = cells[address]
+  if (rawInput === '') {
+    if (existing?.style && Object.keys(existing.style).length > 0) {
+      cells[address] = { style: { ...existing.style } }
+    } else {
+      delete cells[address]
+    }
+    return
+  }
+
+  const baseStyle = existing?.style ? { ...existing.style } : undefined
+  if (rawInput.startsWith('=')) {
+    cells[address] = baseStyle
+      ? { formula: rawInput, style: baseStyle }
+      : { formula: rawInput }
+    return
+  }
+
+  const parsedValue = parseLiteralInput(rawInput)
+  const display = formatCellDisplay(parsedValue, baseStyle?.numFmt)
+  cells[address] = baseStyle
+    ? { value: parsedValue, display, style: baseStyle }
+    : { value: parsedValue, display }
+}
+
+function parseLiteralInput(rawInput: string): SpreadsheetCellValue {
+  const trimmed = rawInput.trim()
+  const lower = trimmed.toLowerCase()
+  if (lower === 'true') return true
+  if (lower === 'false') return false
+  if (NUMERIC_INPUT_RE.test(trimmed)) {
+    const num = Number(trimmed)
+    if (Number.isFinite(num)) return Object.is(num, -0) ? 0 : num
+  }
+  return rawInput
+}
+
+function mergeStylePatch(
+  existing: SpreadsheetCellStyle | undefined,
+  patch: Partial<SpreadsheetCellStyle>
+): SpreadsheetCellStyle | undefined {
+  const next: SpreadsheetCellStyle = existing ? { ...existing } : {}
+  if (Object.prototype.hasOwnProperty.call(patch, 'bold')) {
+    if (patch.bold) next.bold = true
+    else delete next.bold
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'italic')) {
+    if (patch.italic) next.italic = true
+    else delete next.italic
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'underline')) {
+    if (patch.underline) next.underline = true
+    else delete next.underline
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'wrap')) {
+    if (patch.wrap) next.wrap = true
+    else delete next.wrap
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'color')) {
+    if (patch.color) next.color = patch.color
+    else delete next.color
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'fill')) {
+    if (patch.fill) next.fill = patch.fill
+    else delete next.fill
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'align')) {
+    if (patch.align) next.align = patch.align
+    else delete next.align
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'numFmt')) {
+    if (patch.numFmt) next.numFmt = patch.numFmt
+    else delete next.numFmt
+  }
+  return Object.keys(next).length > 0 ? next : undefined
+}
+
+function isCellCompletelyEmpty(cell: SpreadsheetCellData): boolean {
+  return (
+    cell.value === undefined &&
+    cell.formula === undefined &&
+    cell.display === undefined &&
+    (!cell.style || Object.keys(cell.style).length === 0)
+  )
+}
+
+function normalizeCellRange(range: CellRange): CellRange {
+  return {
+    startRow: Math.max(0, Math.min(range.startRow, range.endRow)),
+    startCol: Math.max(0, Math.min(range.startCol, range.endCol)),
+    endRow: Math.max(0, Math.max(range.startRow, range.endRow)),
+    endCol: Math.max(0, Math.max(range.startCol, range.endCol))
+  }
+}
+
+function rangesOverlap(a: CellRange, b: CellRange): boolean {
+  return (
+    a.startRow <= b.endRow &&
+    a.endRow >= b.startRow &&
+    a.startCol <= b.endCol &&
+    a.endCol >= b.startCol
+  )
+}
+
+function replaceSheet(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  nextSheet: SpreadsheetSheetData
+): SpreadsheetWorkbookData {
+  return {
+    ...wb,
+    sheets: wb.sheets.map((s, idx) => (idx === sheetIndex ? nextSheet : s))
+  }
+}
+
+function detectPopulatedBounds(sheet: SpreadsheetSheetData): CellRange | null {
+  let maxRow = -1
+  let maxCol = -1
+  for (const [address, cell] of Object.entries(sheet.cells)) {
+    if (isCellCompletelyEmpty(cell)) continue
+    const coord = parseCellRef(address)
+    if (!coord) continue
+    if (coord.row > maxRow) maxRow = coord.row
+    if (coord.col > maxCol) maxCol = coord.col
+  }
+  if (maxRow < 0 || maxCol < 0) return null
+  return { startRow: 0, startCol: 0, endRow: maxRow, endCol: maxCol }
+}
+
+function isEmptySortValue(value: SpreadsheetCellValue | undefined): boolean {
+  return value === undefined || value === null || value === ''
+}
+
+function valueTypeRank(value: SpreadsheetCellValue): number {
+  if (typeof value === 'number') return 0
+  if (typeof value === 'string') return 1
+  if (typeof value === 'boolean') return 2
+  return 3
+}
+
+function compareCellValues(a: SpreadsheetCellValue, b: SpreadsheetCellValue): number {
+  const rankA = valueTypeRank(a)
+  const rankB = valueTypeRank(b)
+  if (rankA !== rankB) return rankA - rankB
+  if (typeof a === 'number' && typeof b === 'number') return a - b
+  if (typeof a === 'boolean' && typeof b === 'boolean') return Number(a) - Number(b)
+  if (typeof a === 'string' && typeof b === 'string') {
+    const ci = a.localeCompare(b, undefined, { sensitivity: 'base' })
+    return ci !== 0 ? ci : a.localeCompare(b)
+  }
+  return 0
+}
+
+function nextDefaultSheetName(sheets: SpreadsheetSheetData[]): string {
+  const existing = new Set(sheets.map((s) => s.name.toLowerCase()))
+  let n = sheets.length + 1
+  while (existing.has(`sheet${n}`)) {
+    n++
+  }
+  return `Sheet${n}`
+}
+
+function makeUniqueSheetName(sheets: SpreadsheetSheetData[], baseName: string): string {
+  const existing = new Set(sheets.map((s) => s.name.toLowerCase()))
+  if (!existing.has(baseName.toLowerCase())) return baseName
+  let n = 2
+  while (existing.has(`${baseName} ${n}`.toLowerCase())) {
+    n++
+  }
+  return `${baseName} ${n}`
+}
+
+function makeUniqueCopyName(sheets: SpreadsheetSheetData[], sourceName: string): string {
+  const existing = new Set(sheets.map((s) => s.name.toLowerCase()))
+  const first = `${sourceName} (Copy)`
+  if (!existing.has(first.toLowerCase())) return first
+  let n = 2
+  while (existing.has(`${sourceName} (Copy ${n})`.toLowerCase())) {
+    n++
+  }
+  return `${sourceName} (Copy ${n})`
+}
+
+function escapeTsvField(text: string): string {
+  if (
+    text.includes('\t') ||
+    text.includes('\n') ||
+    text.includes('\r') ||
+    text.includes('"')
+  ) {
+    return `"${text.replace(/"/g, '""')}"`
+  }
+  return text
+}
+
+function parseTsvGrid(input: string): string[][] {
+  if (input.length === 0) return []
+  const rows: string[][] = []
+  let row: string[] = []
+  let field = ''
+  let inQuotes = false
+  let i = 0
+
+  while (i < input.length) {
+    const ch = input[i]!
+    if (inQuotes) {
+      if (ch === '"') {
+        if (input[i + 1] === '"') {
+          field += '"'
+          i += 2
+        } else {
+          inQuotes = false
+          i++
+        }
+      } else {
+        field += ch
+        i++
+      }
+      continue
+    }
+
+    if (ch === '"' && field.length === 0) {
+      inQuotes = true
+      i++
+      continue
+    }
+    if (ch === '\t') {
+      row.push(field)
+      field = ''
+      i++
+      continue
+    }
+    if (ch === '\r' || ch === '\n') {
+      row.push(field)
+      rows.push(row)
+      row = []
+      field = ''
+      if (ch === '\r' && input[i + 1] === '\n') {
+        i += 2
+      } else {
+        i++
+      }
+      // Drop a single trailing newline emitted by Excel/Sheets clipboards.
+      if (i === input.length) {
+        return rows
+      }
+      continue
+    }
+    field += ch
+    i++
+  }
+
+  row.push(field)
+  rows.push(row)
+  return rows
+}
