@@ -29,20 +29,18 @@ describe('vault/db (VaultDatabase)', () => {
 
   it('persists partial settings updates across database reopen', () => {
     const updated = db.updateSettings({
-      assetsDir: 'attachments',
       theme: 'panda',
       textScale: 1.25,
       chatOpen: true,
-      sketch: { width: 640, height: 480, shortcut: 'Mod-k' },
-      activeFilePath: 'notes/welcome.md'
+      activeFilePath: 'notes/welcome.md',
+      activeWorkspaceId: 'courses'
     })
 
-    expect(updated.assetsDir).toBe('attachments')
     expect(updated.theme).toBe('panda')
     expect(updated.textScale).toBe(1.25)
     expect(updated.chatOpen).toBe(true)
-    expect(updated.sketch).toEqual({ width: 640, height: 480, shortcut: 'Mod-k' })
     expect(updated.activeFilePath).toBe('notes/welcome.md')
+    expect(updated.activeWorkspaceId).toBe('courses')
 
     db.close()
     db = new VaultDatabase(vaultDir)
@@ -51,10 +49,12 @@ describe('vault/db (VaultDatabase)', () => {
     expect(reloaded).toEqual(updated)
   })
 
-  it('rejects invalid assetsDir updates pointing outside vault or into .piframe', () => {
-    expect(() => db.updateSettings({ assetsDir: '../outside' })).toThrow()
-    expect(() => db.updateSettings({ assetsDir: '.piframe/assets' })).toThrow()
-    expect(db.getSettings().assetsDir).toBe('.assets')
+  it('ignores unknown setting keys instead of binding undefined to SQLite', () => {
+    const result = db.updateSettings({
+      theme: 'panda',
+      unknownFutureKey: 'ignored'
+    } as Partial<typeof DEFAULT_VAULT_SETTINGS>)
+    expect(result.theme).toBe('panda')
   })
 
   it('records navigation history, deduplicates consecutive repeats, prunes at 200, and tracks renames', () => {

@@ -1,28 +1,51 @@
 /**
- * `PiRpcService` — high-level coordinator connecting Electron IPC to the external
- * `pi --mode rpc` hybrid process pool, vault-local JSONL sessions, discovery, and trust.
+ * PiSdkService — manages embedded `@earendil-works/pi-coding-agent` AgentSession instances
+ * directly in Electron Main, sharing standard `~/.pi/agent/` and `<vault>/.pi/` state
+ * with regular `pi` CLI installations while providing `piframe` extension hooks.
  */
 
+import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import type { ThinkingLevel } from '@earendil-works/pi-agent-core'
+import {
+  type AgentSession,
+  type AgentSessionEvent,
+  createAgentSession,
+  DefaultResourceLoader,
+  type ExtensionUIContext,
+  SessionManager,
+  VERSION as PI_SDK_VERSION
+} from '@earendil-works/pi-coding-agent'
 import type {
   ChatAttachment,
+  ChatBlockResponse,
   ChatQuote,
   ExtensionCommandInfo,
   ExtensionDialogResponse,
+  PendingChatBlockRequest,
   PendingExtensionDialog,
   PiChatMessage,
+  PiEnvironmentInfo,
   PiLiveState,
   PiModelInfo,
+  PiPackageInfo,
+  PiPackageProgressEvent,
+  PiPackageScope,
   PiQueueMode,
   PiSessionSearchMatch,
+  PiSessionStats,
+  PiSessionStatus,
   PiSessionSummary,
-  PiStatusSnapshot,
   PiStreamEvent,
   PiStreamingBehavior,
   PiThinkingLevel,
+  PiToolActivity,
+  PiframeExtensionDescriptor,
   StagedChatMediaResult
 } from '../../shared/types'
-import type { AppConfigStore, StoredVaultTrustDecision } from '../app-config'
-import { discoverPiBinary, type DiscoverPiOptions, type PiDiscoveryResult } from './discovery'
+import type { PiframeExtensionManager } from '../extensions/manager'
+import { ensurePiAgentPaths } from './agent-dir'
+import { normalizeModelModalities, type PiAuthManager } from './auth'
 import {
   discardChatMedia,
   type MediaStagingInput,
@@ -30,505 +53,204 @@ import {
   stageChatMediaEntries,
   stageVaultChatMedia
 } from './media-attachments'
-import { PiProcessPool, type PiProcessPoolOptions } from './rpc-pool'
+import { PiPackageService } from './packages'
 import { SessionSearchIndex } from './session-search'
 import {
   deleteSessionFileOnDisk,
-  deriveFallbackTitleFromText,
   ensureVaultSessionsDir,
+  getVaultSessionsDir,
   readSessionMessagesFromDisk,
   scanVaultSessions,
   summarizeSessionFile
 } from './session-store'
-import { evaluateVaultTrust, trustFlagsForStatus } from './trust'
+import { evaluateVaultTrust, setVaultTrustDecision } from './trust'
 import type { PiImageNormalizer, VaultAccessPort } from './types'
 
-export interface PiRpcServiceOptions {
-  appConfig: AppConfigStore
-  normalizeImage?: PiImageNormalizer
-  discoverOptions?: Omit<DiscoverPiOptions, 'configuredPath'>
-  piAgentDir?: string
-  idleReapMs?: number
-  createProcess?: PiProcessPoolOptions['createProcess']
-  /** Phase 2 extension hook: extra `-e <path>` extensions to forward to `pi --mode rpc`. */
-  getExtensionPaths?: () => string[]
+export interface PiframeSessionUiHook {
+  readonly apiVersion: 1
+  readonly sessionId: string
+  requestChatBlock: <T = unknown>(options: {
+    requestType: string
+    toolCallId?: string
+    payload?: unknown
+    signal?: AbortSignal
+  }) => Promise<{ cancelled?: boolean; value?: T }>
+  emit: (extensionId: string, event: string, payload?: unknown) => void
 }
 
-/** Formats a user message with an optional workspace or answer selection quote. */
-export function formatUserPromptWithQuote(userText: string, quote: ChatQuote | undefined): string {
-  if (!quote || !quote.text.trim()) {
-    return userText
+export interface PiframeExtensionUIContext extends ExtensionUIContext {
+  readonly piframe: PiframeSessionUiHook
+}
+
+export interface PiSdkServiceOptions {
+  authManager: PiAuthManager
+  extensionManager: PiframeExtensionManager
+  agentDir?: string
+  normalizeImage?: PiImageNormalizer
+}
+
+interface PendingDialogHandle {
+  pending: PendingExtensionDialog
+  resolve: (response: ExtensionDialogResponse) => void
+}
+
+interface PendingChatBlockHandle {
+  pending: PendingChatBlockRequest
+  resolve: (response: ChatBlockResponse) => void
+}
+
+interface ManagedSession {
+  id: string
+  sessionFile: string
+  session: AgentSession
+  sessionManager: SessionManager
+  unsubscribe: () => void
+  busy: boolean
+  isCompacting: boolean
+  activeTools: Map<string, PiToolActivity>
+  pendingDialog: PendingDialogHandle | null
+  pendingChatBlock: PendingChatBlockHandle | null
+  composerEditorText: string
+  toolsExpanded: boolean
+  title: string
+}
+
+const ALL_THINKING_LEVELS: PiThinkingLevel[] = [
+  'off',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max'
+]
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function asThinkingLevel(value: unknown): PiThinkingLevel {
+  return typeof value === 'string' && ALL_THINKING_LEVELS.includes(value as PiThinkingLevel)
+    ? (value as PiThinkingLevel)
+    : 'medium'
+}
+
+function extractTextFromContent(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const block of content) {
+    if (typeof block === 'string') {
+      parts.push(block)
+    } else if (isRecord(block) && block.type === 'text' && typeof block.text === 'string') {
+      parts.push(block.text)
+    }
   }
+  return parts.join('')
+}
 
-  const blockquote = quote.text
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((line) => `> ${line}`)
-    .join('\n')
-
-  if (quote.source === 'answer') {
-    return `[Quoted from an earlier assistant reply]\n\n${blockquote}\n\n${userText}`
+function extractThinkingFromContent(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined
+  const parts: string[] = []
+  for (const block of content) {
+    if (isRecord(block) && block.type === 'thinking' && typeof block.thinking === 'string') {
+      parts.push(block.thinking)
+    }
   }
+  const joined = parts.join('\n').trim()
+  return joined.length > 0 ? joined : undefined
+}
 
-  const locationParts: string[] = []
+function previewToolResult(result: unknown): string | undefined {
+  if (!isRecord(result)) return undefined
+  const text = extractTextFromContent(result.content).trim()
+  if (!text) return undefined
+  return text.length > 600 ? `${text.slice(0, 600)}…` : text
+}
+
+function formatQuotePrefix(quote: ChatQuote): string {
+  const headerParts: string[] = []
   if (quote.filePath) {
-    locationParts.push(`file: ${quote.filePath}`)
-  }
-  if (typeof quote.pageNumber === 'number') {
-    locationParts.push(`page ${quote.pageNumber}`)
-  }
-  if (quote.cell) {
-    locationParts.push(`cell ${quote.cell.number}${quote.cell.part === 'output' ? ' output' : ''}`)
+    headerParts.push(quote.filePath)
+  } else if (quote.source === 'answer') {
+    headerParts.push('previous assistant answer')
   }
   if (typeof quote.lineStart === 'number') {
-    const lineRange =
+    headerParts.push(
       typeof quote.lineEnd === 'number' && quote.lineEnd !== quote.lineStart
         ? `lines ${quote.lineStart}-${quote.lineEnd}`
         : `line ${quote.lineStart}`
-    locationParts.push(lineRange)
+    )
   }
-
-  const header =
-    locationParts.length > 0
-      ? `[Selected excerpt from ${locationParts.join(', ')}]`
-      : '[Selected excerpt]'
-
-  return `${header}\n\n${blockquote}\n\n${userText}`
+  const label = headerParts.length > 0 ? `Regarding (${headerParts.join(', ')}):` : 'Regarding:'
+  const quotedLines = quote.text
+    .trim()
+    .split(/\r?\n/u)
+    .map((line) => `> ${line}`)
+    .join('\n')
+  return `${label}\n${quotedLines}\n\n`
 }
 
-export class PiRpcService {
+function deriveTitleFromPrompt(text: string): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim()
+  if (!cleaned) return 'New chat'
+  if (cleaned.length <= 52) return cleaned
+  const sliced = cleaned.slice(0, 52)
+  const lastSpace = sliced.lastIndexOf(' ')
+  return (lastSpace > 20 ? sliced.slice(0, lastSpace) : sliced).trim()
+}
+
+export class PiSdkService {
   private readonly vault: VaultAccessPort
-  private readonly appConfig: AppConfigStore
-  private readonly opts: PiRpcServiceOptions
-  private readonly listeners = new Set<(event: PiStreamEvent) => void>()
+  private readonly authManager: PiAuthManager
+  private readonly extensionManager: PiframeExtensionManager
+  private readonly agentDir: string
+  private readonly normalizeImage?: PiImageNormalizer
+
+  private packageService: PiPackageService | null = null
+  private resourceLoader: DefaultResourceLoader | null = null
+  private resourcesReadyPromise: Promise<void> | null = null
+  private unsubPkgProgress: (() => void) | null = null
+
+  private readonly sessions = new Map<string, ManagedSession>()
+  private readonly sessionLoading = new Map<string, Promise<ManagedSession>>()
   private readonly searchIndex = new SessionSearchIndex()
-
-  private discovery: PiDiscoveryResult | null = null
-  private pool: PiProcessPool | null = null
+  private readonly listeners = new Set<(event: PiStreamEvent) => void>()
+  private readonly pkgProgressListeners = new Set<(event: PiPackageProgressEvent) => void>()
   private viewedSessionId: string | null = null
-  /**
-   * Sessions created via `createSession()` whose `.jsonl` file has not yet been flushed
-   * to disk by `pi` (real `pi --mode rpc` creates session files lazily on the first message).
-   */
-  private readonly pendingSessions = new Map<string, PiSessionSummary>()
+  private disposed = false
 
-  constructor(vault: VaultAccessPort, opts: PiRpcServiceOptions) {
+  constructor(vault: VaultAccessPort, options: PiSdkServiceOptions) {
     this.vault = vault
-    this.appConfig = opts.appConfig
-    this.opts = opts
+    this.authManager = options.authManager
+    this.extensionManager = options.extensionManager
+    this.agentDir = ensurePiAgentPaths(options.agentDir).agentDir
+    this.normalizeImage = options.normalizeImage
   }
 
-  onEvent(listener: (event: PiStreamEvent) => void): () => void {
-    this.listeners.add(listener)
+  onEvent(handler: (event: PiStreamEvent) => void): () => void {
+    this.listeners.add(handler)
     return () => {
-      this.listeners.delete(listener)
+      this.listeners.delete(handler)
     }
   }
 
-  // --- Installation discovery & Vault trust ---
-
-  async getStatus(): Promise<PiStatusSnapshot> {
-    if (!this.discovery) {
-      await this.recheckInstall(false)
-    }
-    const vaultPath = this.vault.getVaultPath()
-    return {
-      install: this.discovery!.status,
-      trust: evaluateVaultTrust(vaultPath, this.appConfig, { piAgentDir: this.opts.piAgentDir })
+  onPackageProgress(handler: (event: PiPackageProgressEvent) => void): () => void {
+    this.pkgProgressListeners.add(handler)
+    return () => {
+      this.pkgProgressListeners.delete(handler)
     }
   }
 
-  async recheckInstall(emitEvent = true): Promise<PiStatusSnapshot> {
-    const configuredPath = this.appConfig.getPiBinaryPath()
-    this.discovery = await discoverPiBinary({
-      ...this.opts.discoverOptions,
-      configuredPath
-    })
-    const snapshot = {
-      install: this.discovery.status,
-      trust: evaluateVaultTrust(this.vault.getVaultPath(), this.appConfig, {
-        piAgentDir: this.opts.piAgentDir
-      })
-    }
-    if (emitEvent) {
-      this.emit({ sessionId: '', type: 'status_changed', status: snapshot })
-    }
-    return snapshot
-  }
-
-  async setBinaryPath(binaryPath: string | null): Promise<PiStatusSnapshot> {
-    this.appConfig.setPiBinaryPath(binaryPath)
-    await this.disposePool()
-    return this.recheckInstall(true)
-  }
-
-  async setVaultTrust(decision: StoredVaultTrustDecision | null): Promise<PiStatusSnapshot> {
-    const vaultPath = this.requireVaultPath()
-    this.appConfig.setVaultTrust(vaultPath, decision)
-    // Restart live pi processes so the new --approve / --no-approve flag takes effect cleanly.
-    await this.disposePool()
-    const snapshot = await this.getStatus()
-    this.emit({ sessionId: '', type: 'status_changed', status: snapshot })
-    return snapshot
-  }
-
-  // --- Session listing, reading, search, rename, delete (no pi spawn needed for read/list/search) ---
-
-  async listSessions(): Promise<PiSessionSummary[]> {
-    const vaultPath = this.vault.getVaultPath()
-    if (!vaultPath) return []
-
-    const stored = this.vault.listSessionMeta()
-    const scanned = scanVaultSessions(vaultPath, stored)
-    const scannedIds = new Set(scanned.map((s) => s.id))
-
-    // Evict any pending session once its `.jsonl` file appears on disk, and merge still-unflushed ones.
-    const merged: PiSessionSummary[] = [...scanned]
-    for (const [id, pending] of this.pendingSessions) {
-      if (scannedIds.has(id)) {
-        this.pendingSessions.delete(id)
-      } else {
-        merged.push(pending)
+  private emit(event: PiStreamEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(event)
+      } catch {
+        // Isolate listener failures.
       }
     }
-
-    merged.sort((a, b) => {
-      const aOrder = a.lastUserMessageAt ?? a.createdAt
-      const bOrder = b.lastUserMessageAt ?? b.createdAt
-      if (bOrder !== aOrder) return bOrder - aOrder
-      return b.createdAt - a.createdAt
-    })
-
-    const busyIds = this.pool?.getBusySessionIds() ?? new Set<string>()
-
-    return merged.map((session) => {
-      const proc = this.pool?.getProcessForSession(session.id)
-      if (proc?.hasPendingDialog) {
-        return { ...session, status: 'awaiting_input' }
-      }
-      if (busyIds.has(session.id)) {
-        return { ...session, status: 'working' }
-      }
-      return session
-    })
   }
-
-  async createSession(title?: string): Promise<PiSessionSummary> {
-    this.requireVaultPath()
-    const pool = await this.ensureReadyPool()
-    const { proc, sessionId, sessionFile } = await pool.acquireForNewSession()
-
-    const cleanTitle = title?.trim() || 'New chat'
-    if (cleanTitle !== 'New chat') {
-      await proc.setSessionName(cleanTitle).catch(() => {})
-    }
-
-    const state = await proc.getState().catch(() => null)
-    const now = Date.now()
-    const summary: PiSessionSummary = {
-      id: sessionId,
-      sessionFile,
-      title: cleanTitle,
-      createdAt: now,
-      updatedAt: now,
-      lastUserMessageAt: null,
-      messageCount: 0,
-      provider: state?.model?.provider ?? null,
-      modelId: state?.model?.id ?? null,
-      thinkingLevel: state?.thinkingLevel ?? 'medium',
-      status: 'idle'
-    }
-
-    this.pendingSessions.set(sessionId, summary)
-    this.persistSummary(summary)
-    this.emit({ sessionId, type: 'session_updated', session: summary })
-    return summary
-  }
-
-  async getSessionMessages(sessionId: string): Promise<PiChatMessage[]> {
-    const session = await this.findSessionSummary(sessionId)
-    if (!session || !session.sessionFile) return []
-    return readSessionMessagesFromDisk(session.sessionFile)
-  }
-
-  async renameSession(sessionId: string, title: string): Promise<PiSessionSummary> {
-    const cleanTitle = title.trim()
-    if (!cleanTitle) {
-      throw new Error('Session title cannot be empty.')
-    }
-    const existing = await this.requireSessionSummary(sessionId)
-
-    // If pi is installed and trust is resolved (or this session is mounted), propagate via RPC `set_session_name`.
-    const liveProc = this.pool?.getProcessForSession(sessionId)
-    if (liveProc) {
-      await liveProc.setSessionName(cleanTitle)
-    } else {
-      const status = await this.getStatus()
-      if (status.install.installed && status.trust.state !== 'pending') {
-        try {
-          const pool = await this.ensureReadyPool()
-          const proc = await pool.acquireForSession(existing.id, existing.sessionFile)
-          await proc.setSessionName(cleanTitle)
-        } catch {
-          // Fall back to SQLite metadata update if pi cannot start right now.
-        }
-      }
-    }
-
-    const updated: PiSessionSummary = {
-      ...existing,
-      title: cleanTitle,
-      updatedAt: Date.now()
-    }
-    this.persistSummary(updated)
-    this.searchIndex.invalidate(sessionId)
-    this.emit({ sessionId, type: 'session_updated', session: updated })
-    return updated
-  }
-
-  async deleteSession(sessionId: string): Promise<void> {
-    const vaultPath = this.requireVaultPath()
-    const existing = await this.findSessionSummary(sessionId)
-    await this.pool?.releaseSession(sessionId)
-    if (existing?.sessionFile) {
-      deleteSessionFileOnDisk(vaultPath, existing.sessionFile)
-    }
-    this.pendingSessions.delete(sessionId)
-    this.vault.deleteSessionMeta(sessionId)
-    this.searchIndex.invalidate(sessionId)
-    if (this.viewedSessionId === sessionId) {
-      this.viewedSessionId = null
-    }
-  }
-
-  async searchSessions(query: string): Promise<PiSessionSearchMatch[]> {
-    const sessions = await this.listSessions()
-    return this.searchIndex.search(query, sessions)
-  }
-
-  async setViewedSession(sessionId: string | null): Promise<void> {
-    this.viewedSessionId = sessionId
-    if (!sessionId) return
-    const existing = await this.findSessionSummary(sessionId)
-    if (existing && existing.status === 'unread') {
-      const cleared: PiSessionSummary = { ...existing, status: 'idle' }
-      this.persistSummary(cleared)
-      this.emit({ sessionId, type: 'session_updated', session: cleared })
-    }
-  }
-
-  // --- Image attachment staging ---
-
-  stageChatMedia(entries: readonly MediaStagingInput[]): StagedChatMediaResult {
-    const vaultPath = this.requireVaultPath()
-    return stageChatMediaEntries(vaultPath, entries)
-  }
-
-  stageVaultChatMedia(relPath: string): StagedChatMediaResult {
-    const vaultPath = this.requireVaultPath()
-    return stageVaultChatMedia(vaultPath, relPath)
-  }
-
-  discardChatMedia(storageName: string): void {
-    const vaultPath = this.vault.getVaultPath()
-    if (!vaultPath) return
-    discardChatMedia(vaultPath, storageName)
-  }
-
-  // --- Prompting, Streaming & Live RPC Controls ---
-
-  async sendMessage(
-    sessionId: string,
-    text: string,
-    quote?: ChatQuote,
-    attachments?: ChatAttachment[],
-    streamingBehavior?: PiStreamingBehavior
-  ): Promise<void> {
-    const vaultPath = this.requireVaultPath()
-    const session = await this.requireSessionSummary(sessionId)
-    const pool = await this.ensureReadyPool()
-    const proc = await pool.acquireForSession(session.id, session.sessionFile)
-
-    const promptText = formatUserPromptWithQuote(text, quote)
-    const images =
-      attachments && attachments.length > 0
-        ? readChatImageContents(vaultPath, attachments, this.opts.normalizeImage)
-        : undefined
-
-    const effectiveBehavior: PiStreamingBehavior | undefined =
-      streamingBehavior ?? (proc.isStreaming ? 'steer' : undefined)
-
-    // Auto-assign a clean fallback title from the first user prompt if still "New chat".
-    const now = Date.now()
-    const derivedTitle =
-      session.title === 'New chat' && text.trim().length > 0
-        ? deriveFallbackTitleFromText(text)
-        : session.title
-
-    if (derivedTitle !== session.title) {
-      void proc.setSessionName(derivedTitle).catch(() => {})
-    }
-
-    const updatedSummary: PiSessionSummary = {
-      ...session,
-      title: derivedTitle,
-      updatedAt: now,
-      lastUserMessageAt: now,
-      messageCount: session.messageCount + 1,
-      status: 'working'
-    }
-    this.persistSummary(updatedSummary)
-    this.searchIndex.invalidate(sessionId)
-    this.emit({ sessionId, type: 'session_updated', session: updatedSummary })
-
-    const promptRes = await proc.prompt(promptText, {
-      ...(images && images.length > 0 ? { images } : {}),
-      ...(effectiveBehavior ? { streamingBehavior: effectiveBehavior } : {})
-    })
-
-    if (promptRes?.disposition === 'handled') {
-      await this.refreshSessionSummaryAfterSettle(sessionId, false)
-      this.emit({ sessionId, type: 'agent_end' })
-    }
-  }
-
-  async abort(sessionId: string): Promise<void> {
-    const proc = this.pool?.getProcessForSession(sessionId)
-    if (!proc) return
-    await proc.abort()
-    await this.refreshSessionSummaryAfterSettle(sessionId, false)
-  }
-
-  async clearQueue(sessionId: string): Promise<{ steering: string[]; followUp: string[] }> {
-    const proc = this.pool?.getProcessForSession(sessionId)
-    if (!proc) return { steering: [], followUp: [] }
-    return proc.clearQueue()
-  }
-
-  getPendingExtensionDialog(sessionId: string): PendingExtensionDialog | null {
-    return this.pool?.getProcessForSession(sessionId)?.getPendingExtensionDialog() ?? null
-  }
-
-  respondExtensionDialog(
-    sessionId: string,
-    requestId: string,
-    response: ExtensionDialogResponse
-  ): boolean {
-    const proc = this.pool?.getProcessForSession(sessionId)
-    if (!proc) return false
-    return proc.respondExtensionDialog(requestId, response)
-  }
-
-  async getLiveState(sessionId?: string): Promise<PiLiveState | null> {
-    const status = await this.getStatus()
-    if (!status.install.installed || !this.vault.getVaultPath() || status.trust.state === 'pending') {
-      return null
-    }
-    const proc = await this.acquireTargetOrAnyProcess(sessionId)
-    if (!proc) return null
-    return proc.getLiveState()
-  }
-
-  async listModels(sessionId?: string): Promise<PiModelInfo[]> {
-    const status = await this.getStatus()
-    if (!status.install.installed || !this.vault.getVaultPath() || status.trust.state === 'pending') {
-      return []
-    }
-    const proc = await this.acquireTargetOrAnyProcess(sessionId)
-    if (!proc) return []
-    return proc.getAvailableModels()
-  }
-
-  async setModel(sessionId: string, provider: string, modelId: string): Promise<PiSessionSummary> {
-    const session = await this.requireSessionSummary(sessionId)
-    const pool = await this.ensureReadyPool()
-    const proc = await pool.acquireForSession(session.id, session.sessionFile)
-    const model = await proc.setModel(provider, modelId)
-
-    const updated: PiSessionSummary = {
-      ...session,
-      provider: model.provider,
-      modelId: model.id,
-      updatedAt: Date.now()
-    }
-    this.persistSummary(updated)
-    this.emit({ sessionId, type: 'session_updated', session: updated })
-    void this.emitLiveState(sessionId, proc)
-    return updated
-  }
-
-  async setThinkingLevel(sessionId: string, level: PiThinkingLevel): Promise<PiSessionSummary> {
-    const session = await this.requireSessionSummary(sessionId)
-    const pool = await this.ensureReadyPool()
-    const proc = await pool.acquireForSession(session.id, session.sessionFile)
-    await proc.setThinkingLevel(level)
-
-    const updated: PiSessionSummary = {
-      ...session,
-      thinkingLevel: level,
-      updatedAt: Date.now()
-    }
-    this.persistSummary(updated)
-    this.emit({ sessionId, type: 'session_updated', session: updated })
-    void this.emitLiveState(sessionId, proc)
-    return updated
-  }
-
-  async setSteeringMode(sessionId: string, mode: PiQueueMode): Promise<PiLiveState | null> {
-    const proc = await this.acquireTargetOrAnyProcess(sessionId)
-    if (!proc) return null
-    await proc.setSteeringMode(mode)
-    const live = await proc.getLiveState()
-    this.emit({ sessionId: live.sessionId ?? sessionId, type: 'state_changed', state: live })
-    return live
-  }
-
-  async setFollowUpMode(sessionId: string, mode: PiQueueMode): Promise<PiLiveState | null> {
-    const proc = await this.acquireTargetOrAnyProcess(sessionId)
-    if (!proc) return null
-    await proc.setFollowUpMode(mode)
-    const live = await proc.getLiveState()
-    this.emit({ sessionId: live.sessionId ?? sessionId, type: 'state_changed', state: live })
-    return live
-  }
-
-  async setAutoCompaction(sessionId: string, enabled: boolean): Promise<PiLiveState | null> {
-    const proc = await this.acquireTargetOrAnyProcess(sessionId)
-    if (!proc) return null
-    await proc.setAutoCompaction(enabled)
-    const live = await proc.getLiveState()
-    this.emit({ sessionId: live.sessionId ?? sessionId, type: 'state_changed', state: live })
-    return live
-  }
-
-  async compact(sessionId: string, customInstructions?: string): Promise<void> {
-    const proc = await this.acquireTargetOrAnyProcess(sessionId)
-    if (!proc) {
-      throw new Error('No active pi session to compact.')
-    }
-    await proc.compact(customInstructions)
-    void this.emitLiveState(sessionId, proc)
-  }
-
-  async listCommands(sessionId?: string): Promise<ExtensionCommandInfo[]> {
-    const status = await this.getStatus()
-    if (!status.install.installed || !this.vault.getVaultPath() || status.trust.state === 'pending') {
-      return []
-    }
-    const proc = await this.acquireTargetOrAnyProcess(sessionId)
-    if (!proc) return []
-    return proc.getCommands()
-  }
-
-  /** Disposes all spawned pi processes and clears in-memory caches (called on vault close/switch or app quit). */
-  async dispose(): Promise<void> {
-    await this.disposePool()
-    this.pendingSessions.clear()
-    this.searchIndex.clear()
-    this.viewedSessionId = null
-  }
-
-  // --- Internals ---
 
   private requireVaultPath(): string {
     const vaultPath = this.vault.getVaultPath()
@@ -538,163 +260,1279 @@ export class PiRpcService {
     return vaultPath
   }
 
-  private async ensureReadyPool(): Promise<PiProcessPool> {
-    const vaultPath = this.requireVaultPath()
-    const status = await this.getStatus()
-    if (!status.install.installed || !status.install.binaryPath) {
-      throw new Error(
-        status.install.error ||
-          'pi CLI is not installed. Install @earendil-works/pi-coding-agent or set the pi binary path in Settings.'
-      )
+  private ensurePackageService(): PiPackageService {
+    const cwd = this.vault.getVaultPath() ?? this.agentDir
+    if (this.packageService && this.packageService.cwd === cwd) {
+      return this.packageService
     }
-    if (status.trust.state === 'pending') {
-      throw new Error(
-        'This vault contains .pi/ configuration. Choose whether to trust or ignore it before starting pi.'
-      )
-    }
-
-    if (!this.pool) {
-      const sessionsDir = ensureVaultSessionsDir(vaultPath)
-      const binaryPath = status.install.binaryPath
-      const trustFlags = trustFlagsForStatus(status.trust)
-      const pathEnv = this.discovery?.resolvedPathEnv
-
-      this.pool = new PiProcessPool({
-        getSpawnConfig: () => ({
-          binaryPath,
-          cwd: vaultPath,
-          sessionsDir,
-          trustFlags,
-          ...(pathEnv ? { env: { PATH: pathEnv } } : {}),
-          ...(this.opts.getExtensionPaths ? { extensionPaths: this.opts.getExtensionPaths() } : {})
-        }),
-        createProcess: this.opts.createProcess,
-        idleReapMs: this.opts.idleReapMs,
-        onEvent: (event) => {
-          this.handlePoolEvent(event)
-        },
-        onProcessSettled: (sessionId) => {
-          void this.refreshSessionSummaryAfterSettle(sessionId, true)
+    this.unsubPkgProgress?.()
+    const trust = evaluateVaultTrust(this.vault.getVaultPath(), { piAgentDir: this.agentDir })
+    const svc = new PiPackageService({
+      cwd,
+      agentDir: this.agentDir,
+      projectTrusted: trust.state === 'approved'
+    })
+    this.unsubPkgProgress = svc.onProgress((event) => {
+      for (const listener of this.pkgProgressListeners) {
+        try {
+          listener(event)
+        } catch {
+          // Isolate listener errors.
         }
+      }
+    })
+    this.packageService = svc
+    return svc
+  }
+
+  /** Initializes or refreshes `DefaultResourceLoader` and `PiframeExtensionManager`. */
+  async ensureResourcesLoaded(forceReload = false): Promise<void> {
+    if (forceReload) {
+      this.resourcesReadyPromise = null
+    }
+    if (!this.resourcesReadyPromise) {
+      this.resourcesReadyPromise = this.loadResourcesInternal()
+    }
+    return this.resourcesReadyPromise
+  }
+
+  private async loadResourcesInternal(): Promise<void> {
+    const vaultPath = this.vault.getVaultPath()
+    const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
+    const projectTrusted = trust.state === 'approved'
+
+    const pkgSvc = this.ensurePackageService()
+    pkgSvc.setProjectTrusted(projectTrusted)
+
+    const resolvedPaths = await pkgSvc.resolveResources().catch(() => null)
+    const configuredPackages = pkgSvc.listConfiguredPackages()
+
+    const extensions = await this.extensionManager.reload({
+      agentDir: this.agentDir,
+      vaultPath,
+      projectTrusted,
+      configuredPackages,
+      resolvedPaths
+    })
+
+    if (vaultPath) {
+      const loader = new DefaultResourceLoader({
+        cwd: vaultPath,
+        agentDir: this.agentDir,
+        settingsManager: pkgSvc.getSettingsManager(),
+        packageCommandOutput: 'capture'
+      })
+      await loader.reload()
+      this.resourceLoader = loader
+    } else {
+      this.resourceLoader = null
+    }
+
+    this.emit({ sessionId: '', type: 'extensions_changed', extensions })
+  }
+
+  async getEnvironment(): Promise<PiEnvironmentInfo> {
+    await this.ensureResourcesLoaded()
+    const vaultPath = this.vault.getVaultPath()
+    const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
+    const loader = this.resourceLoader
+    const extRes = loader?.getExtensions()
+    const skillsRes = loader?.getSkills()
+    const promptsRes = loader?.getPrompts()
+
+    const diagnostics: PiEnvironmentInfo['diagnostics'] = []
+    for (const err of extRes?.errors ?? []) {
+      diagnostics.push({ level: 'error', message: err.error, path: err.path })
+    }
+    for (const diag of [...(skillsRes?.diagnostics ?? []), ...(promptsRes?.diagnostics ?? [])]) {
+      diagnostics.push({
+        level: diag.type === 'collision' ? 'warning' : 'error',
+        message: diag.message,
+        path: diag.path
       })
     }
 
-    return this.pool
+    return {
+      agentDir: this.agentDir,
+      sdkVersion: PI_SDK_VERSION,
+      trust,
+      loadedExtensionCount: extRes?.extensions.length ?? 0,
+      loadedSkillCount: skillsRes?.skills.length ?? 0,
+      loadedPromptCount: promptsRes?.prompts.length ?? 0,
+      diagnostics
+    }
   }
 
-  private async acquireTargetOrAnyProcess(sessionId?: string) {
-    const pool = await this.ensureReadyPool()
-    if (sessionId) {
-      const existing = await this.findSessionSummary(sessionId)
-      if (existing?.sessionFile) {
-        return pool.acquireForSession(existing.id, existing.sessionFile)
+  async setVaultTrust(decision: 'approved' | 'denied' | null): Promise<PiEnvironmentInfo> {
+    const vaultPath = this.requireVaultPath()
+    setVaultTrustDecision(vaultPath, decision, { piAgentDir: this.agentDir })
+    return this.reloadResources()
+  }
+
+  async reloadResources(): Promise<PiEnvironmentInfo> {
+    await this.disposeActiveSessions()
+    await this.ensureResourcesLoaded(true)
+    const env = await this.getEnvironment()
+    this.emit({ sessionId: '', type: 'environment_changed', environment: env })
+    return env
+  }
+
+  // ===========================================================================
+  // Packages & Extensions (Global ~/.pi/agent + Vault-local <vault>/.pi)
+  // ===========================================================================
+
+  async listPackages(): Promise<PiPackageInfo[]> {
+    const pkgSvc = this.ensurePackageService()
+    await pkgSvc.getSettingsManager().reload()
+    return pkgSvc.listConfiguredPackages()
+  }
+
+  async installPackage(source: string, scope: PiPackageScope): Promise<PiPackageInfo[]> {
+    const pkgSvc = this.ensurePackageService()
+    const list = await pkgSvc.install(source, scope)
+    await this.reloadResources()
+    return list
+  }
+
+  async removePackage(source: string, scope: PiPackageScope): Promise<PiPackageInfo[]> {
+    const pkgSvc = this.ensurePackageService()
+    const list = await pkgSvc.remove(source, scope)
+    await this.reloadResources()
+    return list
+  }
+
+  async updatePackages(source?: string): Promise<PiPackageInfo[]> {
+    const pkgSvc = this.ensurePackageService()
+    const list = await pkgSvc.update(source)
+    await this.reloadResources()
+    return list
+  }
+
+  getDiscoveredExtensions(): PiframeExtensionDescriptor[] {
+    return this.extensionManager.getExtensions()
+  }
+
+  // ===========================================================================
+  // Sessions Management
+  // ===========================================================================
+
+  async listSessions(): Promise<PiSessionSummary[]> {
+    const vaultPath = this.vault.getVaultPath()
+    if (!vaultPath) return []
+
+    const storedMeta = this.vault.listSessionMeta()
+    const scanned = scanVaultSessions(vaultPath, storedMeta)
+    const dbById = new Map(storedMeta.map((m) => [m.id, m]))
+    const result: PiSessionSummary[] = []
+
+    for (const disk of scanned) {
+      const cached = dbById.get(disk.id)
+      const managed = this.sessions.get(disk.id)
+      let status: PiSessionStatus = cached?.status === 'unread' ? 'unread' : 'idle'
+      if (managed) {
+        if (managed.pendingDialog || managed.pendingChatBlock) {
+          status = 'awaiting_input'
+        } else if (managed.busy) {
+          status = 'working'
+        }
+      }
+      const title =
+        managed?.title && managed.title !== 'New chat'
+          ? managed.title
+          : cached?.title && cached.title !== 'New chat' && disk.title === 'New chat'
+            ? cached.title
+            : disk.title
+
+      const summary: PiSessionSummary = {
+        ...disk,
+        title,
+        status
+      }
+      this.vault.upsertSessionMeta(summary)
+      result.push(summary)
+    }
+
+    // Include newly created in-memory sessions not yet written with messages.
+    for (const managed of this.sessions.values()) {
+      if (result.some((item) => item.id === managed.id)) continue
+      const cached = dbById.get(managed.id)
+      if (cached) {
+        result.unshift({
+          ...cached,
+          status:
+            managed.pendingDialog || managed.pendingChatBlock
+              ? 'awaiting_input'
+              : managed.busy
+                ? 'working'
+                : cached.status
+        })
       }
     }
-    return pool.getAnyProcess()
+
+    return result
   }
 
-  private async disposePool(): Promise<void> {
-    if (this.pool) {
-      const current = this.pool
-      this.pool = null
-      await current.disposeAll()
+  async createSession(title?: string): Promise<PiSessionSummary> {
+    const vaultPath = this.requireVaultPath()
+    const sessionsDir = ensureVaultSessionsDir(vaultPath)
+    const sessionManager = SessionManager.create(vaultPath, sessionsDir)
+    const sessionId = sessionManager.getSessionId()
+    const sessionFile = sessionManager.getSessionFile()
+    if (!sessionFile) {
+      throw new Error('Failed to create persisted session file.')
     }
-  }
 
-  private handlePoolEvent(event: PiStreamEvent): void {
-    this.emit(event)
-    if (event.type === 'extension_dialog' && event.sessionId) {
-      void this.updateSessionStatusFromDialog(event.sessionId, event.pending !== null)
+    const cleanTitle = title?.trim() || 'New chat'
+    if (title?.trim()) {
+      sessionManager.appendSessionInfo(cleanTitle)
     }
-  }
 
-  private async updateSessionStatusFromDialog(sessionId: string, awaiting: boolean): Promise<void> {
-    const existing = await this.findSessionSummary(sessionId)
-    if (!existing) return
-    const nextStatus = awaiting
-      ? 'awaiting_input'
-      : this.pool?.getProcessForSession(sessionId)?.isStreaming
-        ? 'working'
-        : 'idle'
-    const updated: PiSessionSummary = { ...existing, status: nextStatus }
-    this.emit({ sessionId, type: 'session_updated', session: updated })
-  }
-
-  private async refreshSessionSummaryAfterSettle(
-    sessionId: string,
-    markUnreadIfUnviewed: boolean
-  ): Promise<void> {
-    const existing = await this.findSessionSummary(sessionId)
-    if (!existing || !existing.sessionFile) return
-
-    const refreshed = summarizeSessionFile(existing.sessionFile, existing) ?? existing
-    const shouldMarkUnread = markUnreadIfUnviewed && this.viewedSessionId !== sessionId
-    const next: PiSessionSummary = {
-      ...refreshed,
-      status: shouldMarkUnread ? 'unread' : 'idle'
+    const now = Date.now()
+    const pkgSvc = this.ensurePackageService()
+    const settings = pkgSvc.getSettingsManager()
+    const summary: PiSessionSummary = {
+      id: sessionId,
+      sessionFile,
+      title: cleanTitle,
+      createdAt: now,
+      updatedAt: now,
+      lastUserMessageAt: null,
+      messageCount: 0,
+      provider: settings.getDefaultProvider() ?? null,
+      modelId: settings.getDefaultModel() ?? null,
+      thinkingLevel: asThinkingLevel(settings.getDefaultThinkingLevel() ?? 'medium'),
+      status: 'idle'
     }
-    this.persistSummary(next)
+    this.vault.upsertSessionMeta(summary)
+
+    await this.openManagedSession(sessionId, sessionFile, sessionManager, cleanTitle)
+    this.emit({ sessionId, type: 'session_updated', session: summary })
+    return summary
+  }
+
+  async getSessionMessages(sessionId: string): Promise<PiChatMessage[]> {
+    const sessionFile = this.resolveSessionFile(sessionId)
+    if (!sessionFile || !existsSync(sessionFile)) return []
+    return readSessionMessagesFromDisk(sessionFile)
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    const managed = this.sessions.get(sessionId)
+    if (managed) {
+      await this.disposeManagedSession(managed)
+    }
+    const sessionFile = this.resolveSessionFile(sessionId)
+    const vaultPath = this.vault.getVaultPath()
+    if (sessionFile && vaultPath) {
+      deleteSessionFileOnDisk(vaultPath, sessionFile)
+    }
     this.searchIndex.invalidate(sessionId)
-    this.emit({ sessionId, type: 'session_updated', session: next })
-
-    const proc = this.pool?.getProcessForSession(sessionId)
-    if (proc) {
-      void this.emitLiveState(sessionId, proc)
+    this.vault.deleteSessionMeta(sessionId)
+    if (this.viewedSessionId === sessionId) {
+      this.viewedSessionId = null
     }
   }
 
-  private async emitLiveState(sessionId: string, proc: { getLiveState: () => Promise<PiLiveState> }): Promise<void> {
-    try {
-      const state = await proc.getLiveState()
-      this.emit({ sessionId, type: 'state_changed', state })
-    } catch {
-      // Best-effort state sync.
-    }
-  }
-
-  private async findSessionSummary(sessionId: string): Promise<PiSessionSummary | null> {
-    const all = await this.listSessions()
-    return all.find((s) => s.id === sessionId) ?? null
-  }
-
-  private async requireSessionSummary(sessionId: string): Promise<PiSessionSummary> {
-    const found = await this.findSessionSummary(sessionId)
-    if (!found) {
-      throw new Error(`Chat session not found: ${sessionId}`)
-    }
-    return found
-  }
-
-  private persistSummary(summary: PiSessionSummary): void {
-    if (this.pendingSessions.has(summary.id)) {
-      this.pendingSessions.set(summary.id, summary)
-    }
-    try {
-      this.vault.upsertSessionMeta({
-        id: summary.id,
-        sessionFile: summary.sessionFile,
-        title: summary.title,
-        createdAt: summary.createdAt,
-        updatedAt: summary.updatedAt,
-        lastUserMessageAt: summary.lastUserMessageAt,
-        provider: summary.provider,
-        modelId: summary.modelId,
-        thinkingLevel: summary.thinkingLevel,
-        messageCount: summary.messageCount,
-        status: summary.status
-      })
-    } catch {
-      // Non-fatal if vault closed concurrently.
-    }
-  }
-
-  private emit(event: PiStreamEvent): void {
-    for (const listener of this.listeners) {
-      try {
-        listener(event)
-      } catch {
-        // Isolate listener errors.
+  async renameSession(sessionId: string, title: string): Promise<PiSessionSummary> {
+    const cleanTitle = title.trim() || 'New chat'
+    const managed = this.sessions.get(sessionId)
+    if (managed) {
+      managed.title = cleanTitle
+      managed.session.setSessionName(cleanTitle)
+    } else {
+      const sessionFile = this.resolveSessionFile(sessionId)
+      if (sessionFile && existsSync(sessionFile)) {
+        const sm = SessionManager.open(sessionFile, getVaultSessionsDir(this.requireVaultPath()))
+        sm.appendSessionInfo(cleanTitle)
       }
+    }
+
+    const updated = this.refreshSessionSummary(sessionId, { title: cleanTitle })
+    this.emit({ sessionId, type: 'session_updated', session: updated })
+    return updated
+  }
+
+  async searchSessions(query: string): Promise<PiSessionSearchMatch[]> {
+    const vaultPath = this.vault.getVaultPath()
+    if (!vaultPath) return []
+    const sessions = await this.listSessions()
+    return this.searchIndex.search(query, sessions)
+  }
+
+  async setViewedSession(sessionId: string | null): Promise<void> {
+    this.viewedSessionId = sessionId
+    if (!sessionId) return
+    const cached = this.vault.getSessionMeta(sessionId)
+    if (cached && cached.status === 'unread') {
+      const updated: PiSessionSummary = { ...cached, status: 'idle' }
+      this.vault.upsertSessionMeta(updated)
+      this.emit({ sessionId, type: 'session_updated', session: updated })
+    }
+  }
+
+  // ===========================================================================
+  // Chat Media Staging
+  // ===========================================================================
+
+  async stageChatMedia(entries: MediaStagingInput[]): Promise<StagedChatMediaResult> {
+    const vaultPath = this.requireVaultPath()
+    return stageChatMediaEntries(vaultPath, entries)
+  }
+
+  async stageVaultChatMedia(relPath: string): Promise<StagedChatMediaResult> {
+    const vaultPath = this.requireVaultPath()
+    return stageVaultChatMedia(vaultPath, relPath)
+  }
+
+  async discardChatMedia(storageName: string): Promise<void> {
+    const vaultPath = this.requireVaultPath()
+    discardChatMedia(vaultPath, storageName)
+  }
+
+  // ===========================================================================
+  // Live Messaging, Controls & Extension UI
+  // ===========================================================================
+
+  async sendMessage(
+    sessionId: string,
+    text: string,
+    quote?: ChatQuote,
+    attachments?: ChatAttachment[],
+    streamingBehavior?: PiStreamingBehavior
+  ): Promise<void> {
+    const vaultPath = this.requireVaultPath()
+    const managed = await this.ensureManagedSession(sessionId)
+
+    const composed = quote ? `${formatQuotePrefix(quote)}${text}` : text
+    const images =
+      attachments && attachments.length > 0
+        ? readChatImageContents(vaultPath, attachments, this.normalizeImage)
+        : undefined
+
+    if (managed.title === 'New chat' && text.trim().length > 0) {
+      const nextTitle = deriveTitleFromPrompt(text)
+      managed.title = nextTitle
+      managed.session.setSessionName(nextTitle)
+    }
+
+    const updated = this.refreshSessionSummary(sessionId, {
+      title: managed.title,
+      lastUserMessageAt: Date.now(),
+      status: 'working'
+    })
+    this.emit({ sessionId, type: 'session_updated', session: updated })
+
+    // Run prompt asynchronously so IPC returns immediately while stream events flow.
+    void managed.session
+      .prompt(composed, {
+        ...(images && images.length > 0 ? { images } : {}),
+        ...(streamingBehavior ? { streamingBehavior } : {})
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err)
+        this.emit({ sessionId, type: 'error', message })
+      })
+  }
+
+  async abort(sessionId: string): Promise<void> {
+    const managed = this.sessions.get(sessionId)
+    if (!managed) return
+    this.cancelPendingPrompts(managed)
+    await managed.session.abort()
+  }
+
+  async clearQueue(sessionId: string): Promise<{ steering: string[]; followUp: string[] }> {
+    const managed = this.sessions.get(sessionId)
+    if (!managed) return { steering: [], followUp: [] }
+    const cleared = managed.session.clearQueue()
+    this.emit({ sessionId, type: 'queue_update', steering: [], followUp: [] })
+    return cleared
+  }
+
+  getPendingExtensionDialog(sessionId: string): PendingExtensionDialog | null {
+    return this.sessions.get(sessionId)?.pendingDialog?.pending ?? null
+  }
+
+  async respondExtensionDialog(
+    sessionId: string,
+    requestId: string,
+    response: ExtensionDialogResponse
+  ): Promise<boolean> {
+    const managed = this.sessions.get(sessionId)
+    if (!managed?.pendingDialog || managed.pendingDialog.pending.requestId !== requestId) {
+      return false
+    }
+    const handle = managed.pendingDialog
+    managed.pendingDialog = null
+    this.emit({ sessionId, type: 'extension_dialog', pending: null })
+    handle.resolve(response)
+    this.emitSessionStatus(managed)
+    return true
+  }
+
+  getPendingChatBlockRequest(sessionId: string): PendingChatBlockRequest | null {
+    return this.sessions.get(sessionId)?.pendingChatBlock?.pending ?? null
+  }
+
+  async respondChatBlockRequest(
+    sessionId: string,
+    requestId: string,
+    response: ChatBlockResponse
+  ): Promise<boolean> {
+    const managed = this.sessions.get(sessionId)
+    if (!managed?.pendingChatBlock || managed.pendingChatBlock.pending.requestId !== requestId) {
+      return false
+    }
+    const handle = managed.pendingChatBlock
+    managed.pendingChatBlock = null
+    this.emit({ sessionId, type: 'extension_chat_block_request', pending: null })
+    handle.resolve(response)
+    this.emitSessionStatus(managed)
+    return true
+  }
+
+  async getLiveState(sessionId?: string): Promise<PiLiveState | null> {
+    if (!this.vault.getVaultPath()) return null
+    if (sessionId) {
+      const managed = this.sessions.get(sessionId)
+      if (managed) return this.buildLiveState(managed)
+    }
+
+    const pkgSvc = this.ensurePackageService()
+    const settings = pkgSvc.getSettingsManager()
+    const rt = await this.authManager.getRuntime()
+    const defProvider = settings.getDefaultProvider()
+    const defModelId = settings.getDefaultModel()
+    const defModel = defProvider && defModelId ? rt.getModel(defProvider, defModelId) : undefined
+
+    return {
+      sessionId: sessionId ?? null,
+      sessionFile: sessionId ? this.resolveSessionFile(sessionId) : null,
+      model: defModel
+        ? {
+            provider: defModel.provider,
+            id: defModel.id,
+            name: defModel.name,
+            reasoning: Boolean(defModel.reasoning),
+            input: normalizeModelModalities(defModel.input),
+            contextWindow: defModel.contextWindow,
+            maxTokens: defModel.maxTokens,
+            available: rt.hasConfiguredAuth(defModel.provider)
+          }
+        : null,
+      thinkingLevel: asThinkingLevel(settings.getDefaultThinkingLevel() ?? 'medium'),
+      availableThinkingLevels: ALL_THINKING_LEVELS,
+      isStreaming: false,
+      isCompacting: false,
+      steeringMode: settings.getSteeringMode(),
+      followUpMode: settings.getFollowUpMode(),
+      autoCompactionEnabled: settings.getCompactionEnabled(),
+      pendingMessageCount: 0
+    }
+  }
+
+  async listModels(): Promise<PiModelInfo[]> {
+    return this.authManager.listModels()
+  }
+
+  async setModel(sessionId: string, provider: string, modelId: string): Promise<PiSessionSummary> {
+    const rt = await this.authManager.getRuntime()
+    const model = rt.getModel(provider, modelId)
+    if (!model) {
+      throw new Error(`Unknown model: ${provider}/${modelId}`)
+    }
+    const pkgSvc = this.ensurePackageService()
+    pkgSvc.getSettingsManager().setDefaultModelAndProvider(provider, modelId)
+    await pkgSvc.getSettingsManager().flush()
+
+    const managed = await this.ensureManagedSession(sessionId)
+    await managed.session.setModel(model)
+
+    const updated = this.refreshSessionSummary(sessionId, {
+      provider: model.provider,
+      modelId: model.id
+    })
+    this.emit({ sessionId, type: 'session_updated', session: updated })
+    this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+    return updated
+  }
+
+  async setThinkingLevel(sessionId: string, level: PiThinkingLevel): Promise<PiSessionSummary> {
+    const pkgSvc = this.ensurePackageService()
+    pkgSvc.getSettingsManager().setDefaultThinkingLevel(level as ThinkingLevel)
+    await pkgSvc.getSettingsManager().flush()
+
+    const managed = await this.ensureManagedSession(sessionId)
+    managed.session.setThinkingLevel(level as ThinkingLevel)
+
+    const updated = this.refreshSessionSummary(sessionId, { thinkingLevel: level })
+    this.emit({ sessionId, type: 'session_updated', session: updated })
+    this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+    return updated
+  }
+
+  async setSteeringMode(sessionId: string, mode: PiQueueMode): Promise<PiLiveState | null> {
+    const pkgSvc = this.ensurePackageService()
+    pkgSvc.getSettingsManager().setSteeringMode(mode)
+    await pkgSvc.getSettingsManager().flush()
+
+    const managed = this.sessions.get(sessionId)
+    if (managed) {
+      managed.session.setSteeringMode(mode)
+      const state = this.buildLiveState(managed)
+      this.emit({ sessionId, type: 'state_changed', state })
+      return state
+    }
+    return this.getLiveState(sessionId)
+  }
+
+  async setFollowUpMode(sessionId: string, mode: PiQueueMode): Promise<PiLiveState | null> {
+    const pkgSvc = this.ensurePackageService()
+    pkgSvc.getSettingsManager().setFollowUpMode(mode)
+    await pkgSvc.getSettingsManager().flush()
+
+    const managed = this.sessions.get(sessionId)
+    if (managed) {
+      managed.session.setFollowUpMode(mode)
+      const state = this.buildLiveState(managed)
+      this.emit({ sessionId, type: 'state_changed', state })
+      return state
+    }
+    return this.getLiveState(sessionId)
+  }
+
+  async setAutoCompaction(sessionId: string, enabled: boolean): Promise<PiLiveState | null> {
+    const pkgSvc = this.ensurePackageService()
+    pkgSvc.getSettingsManager().setCompactionEnabled(enabled)
+    await pkgSvc.getSettingsManager().flush()
+
+    const managed = this.sessions.get(sessionId)
+    if (managed) {
+      managed.session.setAutoCompactionEnabled(enabled)
+      const state = this.buildLiveState(managed)
+      this.emit({ sessionId, type: 'state_changed', state })
+      return state
+    }
+    return this.getLiveState(sessionId)
+  }
+
+  async compact(sessionId: string, customInstructions?: string): Promise<void> {
+    const managed = await this.ensureManagedSession(sessionId)
+    await managed.session.compact(customInstructions)
+    this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+  }
+
+  async listCommands(sessionId?: string): Promise<ExtensionCommandInfo[]> {
+    await this.ensureResourcesLoaded()
+    const commands: ExtensionCommandInfo[] = []
+    const seen = new Set<string>()
+
+    const managed = sessionId ? this.sessions.get(sessionId) : undefined
+    const extRunner = managed?.session.extensionRunner
+    if (extRunner) {
+      for (const cmd of extRunner.getRegisteredCommands()) {
+        if (seen.has(cmd.name)) continue
+        seen.add(cmd.name)
+        commands.push({
+          name: cmd.name,
+          description: cmd.description,
+          source: 'extension',
+          scope: cmd.sourceInfo?.scope
+        })
+      }
+    } else if (this.resourceLoader) {
+      for (const ext of this.resourceLoader.getExtensions().extensions) {
+        for (const [name, cmd] of ext.commands.entries()) {
+          if (seen.has(name)) continue
+          seen.add(name)
+          commands.push({
+            name,
+            description: cmd.description,
+            source: 'extension'
+          })
+        }
+      }
+    }
+
+    if (this.resourceLoader) {
+      for (const prompt of this.resourceLoader.getPrompts().prompts) {
+        if (seen.has(prompt.name)) continue
+        seen.add(prompt.name)
+        commands.push({
+          name: prompt.name,
+          description: prompt.description,
+          source: 'prompt',
+          scope: prompt.sourceInfo?.scope
+        })
+      }
+      for (const skill of this.resourceLoader.getSkills().skills) {
+        const name = `skill:${skill.name}`
+        if (seen.has(name)) continue
+        seen.add(name)
+        commands.push({
+          name,
+          description: skill.description,
+          source: 'skill',
+          scope: skill.sourceInfo?.scope
+        })
+      }
+    }
+
+    commands.sort((a, b) => a.name.localeCompare(b.name))
+    return commands
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return
+    this.disposed = true
+    this.unsubPkgProgress?.()
+    this.unsubPkgProgress = null
+    await this.disposeActiveSessions()
+    this.resourceLoader = null
+    this.packageService = null
+    this.resourcesReadyPromise = null
+  }
+
+  // ===========================================================================
+  // Internals: AgentSession creation, UIContext binding & event mapping
+  // ===========================================================================
+
+  private resolveSessionFile(sessionId: string): string | null {
+    const managed = this.sessions.get(sessionId)
+    if (managed) return managed.sessionFile
+    const meta = this.vault.getSessionMeta(sessionId)
+    if (meta?.sessionFile) return meta.sessionFile
+    const vaultPath = this.vault.getVaultPath()
+    if (!vaultPath) return null
+    const found = scanVaultSessions(vaultPath, this.vault.listSessionMeta()).find(
+      (s) => s.id === sessionId
+    )
+    return found?.sessionFile ?? null
+  }
+
+  private async ensureManagedSession(sessionId: string): Promise<ManagedSession> {
+    const existing = this.sessions.get(sessionId)
+    if (existing) return existing
+
+    const inflight = this.sessionLoading.get(sessionId)
+    if (inflight) return inflight
+
+    const promise = (async () => {
+      const vaultPath = this.requireVaultPath()
+      const sessionsDir = ensureVaultSessionsDir(vaultPath)
+      const sessionFile = this.resolveSessionFile(sessionId)
+      const sessionManager =
+        sessionFile && existsSync(sessionFile)
+          ? SessionManager.open(sessionFile, sessionsDir)
+          : SessionManager.create(vaultPath, sessionsDir)
+      const resolvedFile = sessionManager.getSessionFile()
+      if (!resolvedFile) {
+        throw new Error('Session manager did not produce a session file.')
+      }
+      const existingMeta = this.vault.getSessionMeta(sessionId)
+      return this.openManagedSession(
+        sessionId,
+        resolvedFile,
+        sessionManager,
+        existingMeta?.title ?? 'New chat'
+      )
+    })()
+
+    this.sessionLoading.set(sessionId, promise)
+    try {
+      return await promise
+    } finally {
+      this.sessionLoading.delete(sessionId)
+    }
+  }
+
+  private async openManagedSession(
+    sessionId: string,
+    sessionFile: string,
+    sessionManager: SessionManager,
+    title: string
+  ): Promise<ManagedSession> {
+    await this.ensureResourcesLoaded()
+    const vaultPath = this.requireVaultPath()
+    const pkgSvc = this.ensurePackageService()
+    const settingsManager = pkgSvc.getSettingsManager()
+    const modelRuntime = await this.authManager.getRuntime()
+
+    const { session } = await createAgentSession({
+      cwd: vaultPath,
+      agentDir: this.agentDir,
+      modelRuntime,
+      resourceLoader: this.resourceLoader ?? undefined,
+      sessionManager,
+      settingsManager
+    })
+
+    const managed: ManagedSession = {
+      id: sessionId,
+      sessionFile,
+      session,
+      sessionManager,
+      unsubscribe: () => {},
+      busy: false,
+      isCompacting: false,
+      activeTools: new Map(),
+      pendingDialog: null,
+      pendingChatBlock: null,
+      composerEditorText: '',
+      toolsExpanded: false,
+      title
+    }
+
+    const uiContext = this.createSessionUiContext(managed)
+
+    await session.bindExtensions({
+      mode: 'rpc',
+      uiContext,
+      commandContextActions: {
+        waitForIdle: async () => {
+          await session.agent.waitForIdle()
+        },
+        newSession: async () => {
+          await this.createSession()
+          return { cancelled: false }
+        },
+        fork: async () => ({ cancelled: true }),
+        navigateTree: async () => ({ cancelled: true }),
+        switchSession: async () => ({ cancelled: true }),
+        reload: async () => {
+          await this.reloadResources()
+        }
+      },
+      onError: (err) => {
+        this.emit({
+          sessionId,
+          type: 'extension_notify',
+          notification: {
+            id: randomUUID(),
+            message: `Extension error (${err.extensionPath}): ${err.error}`,
+            level: 'error',
+            timestamp: Date.now()
+          }
+        })
+      }
+    })
+
+    managed.unsubscribe = session.subscribe((event) => {
+      this.handleAgentEvent(managed, event)
+    })
+
+    this.sessions.set(sessionId, managed)
+    this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+    return managed
+  }
+
+  private createSessionUiContext(managed: ManagedSession): PiframeExtensionUIContext {
+    const sessionId = managed.id
+
+    const requestDialog = (
+      pending: Omit<PendingExtensionDialog, 'requestId' | 'sessionId'>,
+      signal?: AbortSignal
+    ): Promise<ExtensionDialogResponse> => {
+      if (signal?.aborted) {
+        return Promise.resolve({ cancelled: true })
+      }
+      return new Promise<ExtensionDialogResponse>((resolve) => {
+        const requestId = randomUUID()
+        const full: PendingExtensionDialog = { ...pending, requestId, sessionId }
+        const onAbort = (): void => {
+          if (managed.pendingDialog?.pending.requestId === requestId) {
+            managed.pendingDialog = null
+            this.emit({ sessionId, type: 'extension_dialog', pending: null })
+            this.emitSessionStatus(managed)
+          }
+          resolve({ cancelled: true })
+        }
+        signal?.addEventListener('abort', onAbort, { once: true })
+        managed.pendingDialog = {
+          pending: full,
+          resolve: (res) => {
+            signal?.removeEventListener('abort', onAbort)
+            resolve(res)
+          }
+        }
+        this.emit({ sessionId, type: 'extension_dialog', pending: full })
+        this.emitSessionStatus(managed)
+      })
+    }
+
+    const piframeHook: PiframeSessionUiHook = {
+      apiVersion: 1,
+      sessionId,
+      requestChatBlock: async <T = unknown>(options: {
+        requestType: string
+        toolCallId?: string
+        payload?: unknown
+        signal?: AbortSignal
+      }): Promise<{ cancelled?: boolean; value?: T }> => {
+        if (options.signal?.aborted) {
+          return { cancelled: true }
+        }
+        return new Promise<{ cancelled?: boolean; value?: T }>((resolve) => {
+          const requestId = randomUUID()
+          const full: PendingChatBlockRequest = {
+            requestId,
+            sessionId,
+            requestType: options.requestType,
+            ...(options.toolCallId ? { toolCallId: options.toolCallId } : {}),
+            payload: options.payload ?? null
+          }
+          const onAbort = (): void => {
+            if (managed.pendingChatBlock?.pending.requestId === requestId) {
+              managed.pendingChatBlock = null
+              this.emit({ sessionId, type: 'extension_chat_block_request', pending: null })
+              this.emitSessionStatus(managed)
+            }
+            resolve({ cancelled: true })
+          }
+          options.signal?.addEventListener('abort', onAbort, { once: true })
+          managed.pendingChatBlock = {
+            pending: full,
+            resolve: (res) => {
+              options.signal?.removeEventListener('abort', onAbort)
+              resolve(res as { cancelled?: boolean; value?: T })
+            }
+          }
+          this.emit({ sessionId, type: 'extension_chat_block_request', pending: full })
+          this.emitSessionStatus(managed)
+        })
+      },
+      emit: (extensionId, event, payload) => {
+        globalThis.__PIFRAME__?.emit(extensionId, event, payload)
+      }
+    }
+
+    return {
+      select: async (title, options, opts) => {
+        const res = await requestDialog(
+          { kind: 'select', title, options, timeoutMs: opts?.timeout },
+          opts?.signal
+        )
+        return res.cancelled ? undefined : res.value
+      },
+      confirm: async (title, message, opts) => {
+        const res = await requestDialog(
+          { kind: 'confirm', title, message, timeoutMs: opts?.timeout },
+          opts?.signal
+        )
+        return Boolean(!res.cancelled && res.confirmed)
+      },
+      input: async (title, placeholder, opts) => {
+        const res = await requestDialog(
+          { kind: 'input', title, placeholder, timeoutMs: opts?.timeout },
+          opts?.signal
+        )
+        return res.cancelled ? undefined : res.value
+      },
+      editor: async (title, prefill) => {
+        const res = await requestDialog({ kind: 'editor', title, prefill })
+        return res.cancelled ? undefined : res.value
+      },
+      notify: (message, type) => {
+        this.emit({
+          sessionId,
+          type: 'extension_notify',
+          notification: {
+            id: randomUUID(),
+            message,
+            level: type ?? 'info',
+            timestamp: Date.now()
+          }
+        })
+      },
+      onTerminalInput: () => () => {},
+      setStatus: (key, text) => {
+        this.emit({
+          sessionId,
+          type: 'extension_ui_state',
+          patch: { statuses: { [key]: text ?? null } }
+        })
+      },
+      setWorkingMessage: () => {},
+      setWorkingVisible: () => {},
+      setWorkingIndicator: () => {},
+      setHiddenThinkingLabel: () => {},
+      setWidget: (key, content, options) => {
+        if (content === undefined) {
+          this.emit({
+            sessionId,
+            type: 'extension_ui_state',
+            patch: { widgets: { [key]: null } }
+          })
+          return
+        }
+        if (Array.isArray(content)) {
+          this.emit({
+            sessionId,
+            type: 'extension_ui_state',
+            patch: {
+              widgets: {
+                [key]: { lines: content, placement: options?.placement }
+              }
+            }
+          })
+        }
+      },
+      setFooter: () => {},
+      setHeader: () => {},
+      setTitle: (nextTitle) => {
+        this.emit({
+          sessionId,
+          type: 'extension_ui_state',
+          patch: { title: nextTitle }
+        })
+      },
+      custom: async () => undefined as never,
+      pasteToEditor: (text) => {
+        managed.composerEditorText = text
+        this.emit({
+          sessionId,
+          type: 'extension_ui_state',
+          patch: { editorText: text }
+        })
+      },
+      setEditorText: (text) => {
+        managed.composerEditorText = text
+        this.emit({
+          sessionId,
+          type: 'extension_ui_state',
+          patch: { editorText: text }
+        })
+      },
+      getEditorText: () => managed.composerEditorText,
+      addAutocompleteProvider: () => {},
+      setEditorComponent: () => {},
+      getEditorComponent: () => undefined,
+      theme: {} as ExtensionUIContext['theme'],
+      getAllThemes: () => [],
+      getTheme: () => undefined,
+      setTheme: () => ({
+        success: false,
+        error: 'TUI themes are not supported in piframe.'
+      }),
+      getToolsExpanded: () => managed.toolsExpanded,
+      setToolsExpanded: (expanded) => {
+        managed.toolsExpanded = expanded
+      },
+      piframe: piframeHook
+    }
+  }
+
+  private handleAgentEvent(managed: ManagedSession, event: AgentSessionEvent): void {
+    const sessionId = managed.id
+
+    switch (event.type) {
+      case 'agent_start': {
+        managed.busy = true
+        managed.activeTools.clear()
+        this.emit({ sessionId, type: 'agent_start' })
+        this.emitSessionStatus(managed)
+        this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+        break
+      }
+
+      case 'agent_end': {
+        managed.busy = false
+        this.cancelPendingPrompts(managed)
+        this.emit({ sessionId, type: 'agent_end' })
+        const unread = this.viewedSessionId !== sessionId ? 'unread' : 'idle'
+        const updated = this.refreshSessionSummary(sessionId, { status: unread })
+        this.emit({ sessionId, type: 'session_updated', session: updated })
+        this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+        break
+      }
+
+      case 'message_start': {
+        const mapped = this.mapAgentMessage(event.message)
+        if (mapped) {
+          this.emit({ sessionId, type: 'message_start', message: mapped })
+        }
+        break
+      }
+
+      case 'message_update': {
+        const sub = event.assistantMessageEvent
+        if (sub.type === 'text_delta') {
+          this.emit({ sessionId, type: 'text_delta', delta: sub.delta })
+        } else if (sub.type === 'thinking_delta') {
+          this.emit({ sessionId, type: 'thinking_delta', delta: sub.delta })
+        }
+        break
+      }
+
+      case 'message_end': {
+        const mapped = this.mapAgentMessage(event.message)
+        if (mapped) {
+          this.emit({ sessionId, type: 'message_end', message: mapped })
+        }
+        break
+      }
+
+      case 'tool_execution_start': {
+        const activity: PiToolActivity = {
+          toolCallId: event.toolCallId,
+          toolName: event.toolName,
+          args: isRecord(event.args) ? event.args : undefined,
+          status: 'running',
+          startedAt: Date.now()
+        }
+        managed.activeTools.set(event.toolCallId, activity)
+        this.emit({ sessionId, type: 'tool_start', activity })
+        break
+      }
+
+      case 'tool_execution_update': {
+        const prev = managed.activeTools.get(event.toolCallId)
+        const activity: PiToolActivity = {
+          toolCallId: event.toolCallId,
+          toolName: event.toolName,
+          args: prev?.args ?? (isRecord(event.args) ? event.args : undefined),
+          status: 'running',
+          outputPreview: previewToolResult(event.partialResult) ?? prev?.outputPreview,
+          details: isRecord(event.partialResult) ? event.partialResult.details : prev?.details,
+          startedAt: prev?.startedAt ?? Date.now()
+        }
+        managed.activeTools.set(event.toolCallId, activity)
+        this.emit({ sessionId, type: 'tool_update', activity })
+        break
+      }
+
+      case 'tool_execution_end': {
+        const prev = managed.activeTools.get(event.toolCallId)
+        const activity: PiToolActivity = {
+          toolCallId: event.toolCallId,
+          toolName: event.toolName,
+          args: prev?.args,
+          status: event.isError ? 'error' : 'done',
+          isError: Boolean(event.isError),
+          outputPreview: previewToolResult(event.result) ?? prev?.outputPreview,
+          details: isRecord(event.result) ? event.result.details : prev?.details,
+          startedAt: prev?.startedAt ?? Date.now(),
+          endedAt: Date.now()
+        }
+        managed.activeTools.set(event.toolCallId, activity)
+        this.emit({ sessionId, type: 'tool_end', activity })
+        break
+      }
+
+      case 'queue_update': {
+        this.emit({
+          sessionId,
+          type: 'queue_update',
+          steering: [...event.steering],
+          followUp: [...event.followUp]
+        })
+        break
+      }
+
+      case 'compaction_start': {
+        managed.isCompacting = true
+        this.emit({ sessionId, type: 'compaction_start', reason: event.reason })
+        this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+        break
+      }
+
+      case 'compaction_end': {
+        managed.isCompacting = false
+        this.emit({
+          sessionId,
+          type: 'compaction_end',
+          aborted: event.aborted,
+          errorMessage: event.errorMessage
+        })
+        this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+        break
+      }
+
+      case 'session_info_changed': {
+        if (event.name) {
+          managed.title = event.name
+          const updated = this.refreshSessionSummary(sessionId, { title: event.name })
+          this.emit({ sessionId, type: 'session_updated', session: updated })
+        }
+        break
+      }
+
+      case 'thinking_level_changed': {
+        const level = asThinkingLevel(event.level)
+        const updated = this.refreshSessionSummary(sessionId, { thinkingLevel: level })
+        this.emit({ sessionId, type: 'session_updated', session: updated })
+        this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+        break
+      }
+
+      default:
+        break
+    }
+  }
+
+  private mapAgentMessage(raw: unknown): PiChatMessage | null {
+    if (!isRecord(raw) || typeof raw.role !== 'string') return null
+    const role = raw.role
+    if (role !== 'user' && role !== 'assistant' && role !== 'toolResult' && role !== 'custom') {
+      return null
+    }
+    const timestamp = typeof raw.timestamp === 'number' ? raw.timestamp : Date.now()
+    const id = typeof raw.id === 'string' ? raw.id : `live-${role}-${timestamp}-${randomUUID().slice(0, 6)}`
+    const text = extractTextFromContent(raw.content)
+    const thinking = role === 'assistant' ? extractThinkingFromContent(raw.content) : undefined
+
+    return {
+      id,
+      role,
+      ...(role === 'custom' && typeof raw.customType === 'string'
+        ? { customType: raw.customType }
+        : {}),
+      ...(role === 'custom' && raw.details !== undefined ? { customData: raw.details } : {}),
+      text,
+      ...(thinking ? { thinking } : {}),
+      ...(typeof raw.provider === 'string' ? { provider: raw.provider } : {}),
+      ...(typeof raw.model === 'string' ? { modelId: raw.model } : {}),
+      ...(typeof raw.stopReason === 'string' ? { stopReason: raw.stopReason } : {}),
+      ...(typeof raw.errorMessage === 'string' ? { errorMessage: raw.errorMessage } : {}),
+      timestamp
+    }
+  }
+
+  private buildLiveState(managed: ManagedSession): PiLiveState {
+    const s = managed.session
+    const m = s.model
+    const rawStats = s.getSessionStats()
+    const ctxUsage = s.getContextUsage()
+    const stats: PiSessionStats = {
+      userMessages: rawStats.userMessages,
+      assistantMessages: rawStats.assistantMessages,
+      toolCalls: rawStats.toolCalls,
+      totalMessages: rawStats.totalMessages,
+      tokens: {
+        input: rawStats.tokens.input,
+        output: rawStats.tokens.output,
+        cacheRead: rawStats.tokens.cacheRead,
+        cacheWrite: rawStats.tokens.cacheWrite,
+        total: rawStats.tokens.total
+      },
+      cost: rawStats.cost,
+      ...(ctxUsage
+        ? {
+            contextUsage: {
+              tokens: ctxUsage.tokens,
+              contextWindow: ctxUsage.contextWindow,
+              percent: ctxUsage.percent
+            }
+          }
+        : {})
+    }
+
+    return {
+      sessionId: managed.id,
+      sessionFile: managed.sessionFile,
+      sessionName: managed.title,
+      model: m
+        ? {
+            provider: m.provider,
+            id: m.id,
+            name: m.name,
+            reasoning: Boolean(m.reasoning),
+            input: normalizeModelModalities(m.input),
+            contextWindow: m.contextWindow,
+            maxTokens: m.maxTokens,
+            available: true
+          }
+        : null,
+      thinkingLevel: asThinkingLevel(s.thinkingLevel),
+      availableThinkingLevels: s.getAvailableThinkingLevels().map((lvl) => asThinkingLevel(lvl)),
+      isStreaming: managed.busy || s.isStreaming,
+      isCompacting: managed.isCompacting,
+      steeringMode: s.steeringMode,
+      followUpMode: s.followUpMode,
+      autoCompactionEnabled: s.autoCompactionEnabled,
+      pendingMessageCount: s.pendingMessageCount,
+      stats
+    }
+  }
+
+  private refreshSessionSummary(
+    sessionId: string,
+    overrides: Partial<PiSessionSummary> = {}
+  ): PiSessionSummary {
+    const managed = this.sessions.get(sessionId)
+    const sessionFile = this.resolveSessionFile(sessionId)
+    const cached = this.vault.getSessionMeta(sessionId)
+    const disk =
+      sessionFile && existsSync(sessionFile)
+        ? summarizeSessionFile(sessionFile, cached ?? undefined)
+        : null
+    const now = Date.now()
+
+    const base: PiSessionSummary = disk ??
+      cached ?? {
+        id: sessionId,
+        sessionFile: sessionFile ?? '',
+        title: managed?.title ?? 'New chat',
+        createdAt: now,
+        updatedAt: now,
+        lastUserMessageAt: null,
+        messageCount: 0,
+        provider: managed?.session.model?.provider ?? null,
+        modelId: managed?.session.model?.id ?? null,
+        thinkingLevel: asThinkingLevel(managed?.session.thinkingLevel ?? 'medium'),
+        status: 'idle'
+      }
+
+    const merged: PiSessionSummary = {
+      ...base,
+      ...overrides,
+      updatedAt: now
+    }
+    this.vault.upsertSessionMeta(merged)
+    return merged
+  }
+
+  private emitSessionStatus(managed: ManagedSession): void {
+    const status: PiSessionStatus =
+      managed.pendingDialog || managed.pendingChatBlock
+        ? 'awaiting_input'
+        : managed.busy
+          ? 'working'
+          : 'idle'
+    const updated = this.refreshSessionSummary(managed.id, { status })
+    this.emit({ sessionId: managed.id, type: 'session_updated', session: updated })
+  }
+
+  private cancelPendingPrompts(managed: ManagedSession): void {
+    if (managed.pendingDialog) {
+      const handle = managed.pendingDialog
+      managed.pendingDialog = null
+      this.emit({ sessionId: managed.id, type: 'extension_dialog', pending: null })
+      handle.resolve({ cancelled: true })
+    }
+    if (managed.pendingChatBlock) {
+      const handle = managed.pendingChatBlock
+      managed.pendingChatBlock = null
+      this.emit({ sessionId: managed.id, type: 'extension_chat_block_request', pending: null })
+      handle.resolve({ cancelled: true })
+    }
+  }
+
+  private async disposeManagedSession(managed: ManagedSession): Promise<void> {
+    this.sessions.delete(managed.id)
+    this.cancelPendingPrompts(managed)
+    managed.unsubscribe()
+    try {
+      managed.session.dispose()
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+
+  private async disposeActiveSessions(): Promise<void> {
+    const all = [...this.sessions.values()]
+    for (const managed of all) {
+      await this.disposeManagedSession(managed)
     }
   }
 }

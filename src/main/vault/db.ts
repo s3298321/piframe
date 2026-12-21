@@ -1,29 +1,25 @@
 /**
  * Per-vault SQLite persistence backed by Node's native `node:sqlite` (`DatabaseSync`).
- * Stores vault settings, navigation history, session metadata cache, and registered Python
- * environments under `<vault>/.piframe/piframe.db`.
+ * Stores vault UI settings, navigation history, and session metadata cache under
+ * `<vault>/.piframe/piframe.db`.
  */
 
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
-  DEFAULT_SKETCH_SETTINGS,
   DEFAULT_VAULT_SETTINGS,
   type PiSessionStatus,
   type PiSessionSummary,
   type PiThinkingLevel,
-  type SketchSettings,
-  type TextLayout,
   type ThemeId,
   type VaultSettings
 } from '../../shared/types'
-import { normalizeAssetsDir, normalizeRelPath, PIFRAME_DIR } from './paths'
+import { normalizeRelPath, PIFRAME_DIR } from './paths'
 
 const MAX_NAVIGATION_HISTORY = 200
 
 const VALID_THEMES = new Set<ThemeId>(['bond', 'panda', 'system'])
-const VALID_TEXT_LAYOUTS = new Set<TextLayout>(['thin', 'wide'])
 const VALID_THINKING_LEVELS = new Set<PiThinkingLevel>([
   'off',
   'minimal',
@@ -54,61 +50,12 @@ export interface SessionMetaInput {
   status?: PiSessionStatus
 }
 
-export interface StoredVenvRecord {
-  path: string
-  name: string
-  pythonVersion: string
-  createdAt: number
-  lastUsedAt: number
-}
-
-export interface UpsertVenvInput {
-  path: string
-  name: string
-  pythonVersion: string
-  createdAt?: number
-  lastUsedAt?: number
-}
-
 function defaultVaultSettings(): VaultSettings {
-  return {
-    ...DEFAULT_VAULT_SETTINGS,
-    sketch: { ...DEFAULT_SKETCH_SETTINGS }
-  }
-}
-
-function sanitizeSketchSettings(raw: unknown, base: SketchSettings): SketchSettings {
-  if (typeof raw !== 'object' || raw === null) {
-    return { ...base }
-  }
-  const obj = raw as Record<string, unknown>
-  const width =
-    typeof obj.width === 'number' && Number.isInteger(obj.width) && obj.width >= 96 && obj.width <= 4096
-      ? obj.width
-      : base.width
-  const height =
-    typeof obj.height === 'number' &&
-    Number.isInteger(obj.height) &&
-    obj.height >= 96 &&
-    obj.height <= 4096
-      ? obj.height
-      : base.height
-  const shortcut =
-    typeof obj.shortcut === 'string' && obj.shortcut.trim().length > 0 ? obj.shortcut.trim() : base.shortcut
-  return { width, height, shortcut }
+  return { ...DEFAULT_VAULT_SETTINGS }
 }
 
 function applySettingValue(target: VaultSettings, key: string, value: unknown): void {
   switch (key) {
-    case 'assetsDir':
-      if (typeof value === 'string') {
-        try {
-          target.assetsDir = normalizeAssetsDir(value)
-        } catch {
-          // Ignore invalid stored assetsDir and preserve default/previous value.
-        }
-      }
-      break
     case 'theme':
       if (typeof value === 'string' && VALID_THEMES.has(value as ThemeId)) {
         target.theme = value as ThemeId
@@ -117,16 +64,6 @@ function applySettingValue(target: VaultSettings, key: string, value: unknown): 
     case 'textScale':
       if (typeof value === 'number' && Number.isFinite(value) && value >= 0.5 && value <= 3) {
         target.textScale = value
-      }
-      break
-    case 'textLayout':
-      if (typeof value === 'string' && VALID_TEXT_LAYOUTS.has(value as TextLayout)) {
-        target.textLayout = value as TextLayout
-      }
-      break
-    case 'showLineNumbers':
-      if (typeof value === 'boolean') {
-        target.showLineNumbers = value
       }
       break
     case 'chatOpen':
@@ -144,9 +81,6 @@ function applySettingValue(target: VaultSettings, key: string, value: unknown): 
         target.sidebarWidth = value
       }
       break
-    case 'sketch':
-      target.sketch = sanitizeSketchSettings(value, target.sketch)
-      break
     case 'activeFilePath':
       if (value === null) {
         target.activeFilePath = null
@@ -156,6 +90,11 @@ function applySettingValue(target: VaultSettings, key: string, value: unknown): 
         } catch {
           target.activeFilePath = null
         }
+      }
+      break
+    case 'activeWorkspaceId':
+      if (typeof value === 'string' && value.trim().length > 0) {
+        target.activeWorkspaceId = value.trim()
       }
       break
     default:
@@ -221,23 +160,6 @@ export class VaultDatabase {
         thinking_level TEXT NOT NULL,
         unread INTEGER NOT NULL DEFAULT 0
       );
-
-      CREATE TABLE IF NOT EXISTS python_venvs (
-        path TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        python_version TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        last_used_at INTEGER NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS notebook_venvs (
-        notebook_path TEXT PRIMARY KEY,
-        venv_path TEXT NOT NULL REFERENCES python_venvs(path) ON DELETE CASCADE,
-        updated_at INTEGER NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_notebook_venvs_venv_path
-        ON notebook_venvs (venv_path);
     `)
 
     const sessionMetaColumns = this.db.prepare('PRAGMA table_info(session_meta)').all() as Array<{
@@ -255,7 +177,6 @@ export class VaultDatabase {
     }
   }
 
-  /** Runs a synchronous callback inside an explicit SQLite transaction. */
   runInTransaction<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE')
     try {
@@ -270,7 +191,6 @@ export class VaultDatabase {
 
   // --- settings ---
 
-  /** Returns the full VaultSettings, filling any missing keys from DEFAULT_VAULT_SETTINGS. */
   getSettings(): VaultSettings {
     const result = defaultVaultSettings()
     const rows = this.db.prepare('SELECT key, value FROM settings').all() as Array<{
@@ -291,32 +211,16 @@ export class VaultDatabase {
     return result
   }
 
-  /** Merges a partial settings patch into SQLite and returns the updated VaultSettings. */
   updateSettings(patch: Partial<VaultSettings>): VaultSettings {
     const current = this.getSettings()
-    const next: VaultSettings = {
-      ...current,
-      sketch: { ...current.sketch }
-    }
-
+    const next: VaultSettings = { ...current }
     const keysToWrite: Array<keyof VaultSettings> = []
 
     for (const [rawKey, rawValue] of Object.entries(patch)) {
-      if (rawValue === undefined) {
+      if (rawValue === undefined || !Object.prototype.hasOwnProperty.call(DEFAULT_VAULT_SETTINGS, rawKey)) {
         continue
       }
       const key = rawKey as keyof VaultSettings
-      if (key === 'assetsDir' && typeof rawValue === 'string') {
-        // Validate explicitly on write so invalid paths fail fast.
-        next.assetsDir = normalizeAssetsDir(rawValue)
-        keysToWrite.push('assetsDir')
-        continue
-      }
-      if (key === 'sketch' && typeof rawValue === 'object' && rawValue !== null) {
-        next.sketch = sanitizeSketchSettings(rawValue, next.sketch)
-        keysToWrite.push('sketch')
-        continue
-      }
       applySettingValue(next, key, rawValue)
       keysToWrite.push(key)
     }
@@ -327,7 +231,10 @@ export class VaultDatabase {
       )
       this.runInTransaction(() => {
         for (const key of keysToWrite) {
-          stmt.run(key, JSON.stringify(next[key]))
+          const serialized = JSON.stringify(next[key])
+          if (serialized !== undefined) {
+            stmt.run(key, serialized)
+          }
         }
       })
     }
@@ -337,7 +244,6 @@ export class VaultDatabase {
 
   // --- navigation_history ---
 
-  /** Records a file navigation event and prunes history beyond MAX_NAVIGATION_HISTORY. */
   recordNavigation(relPath: string, openedAt = Date.now()): void {
     this.runInTransaction(() => {
       const latest = this.db
@@ -365,7 +271,6 @@ export class VaultDatabase {
     })
   }
 
-  /** Returns recent navigation records ordered most-recent first. */
   getNavigationHistory(limit = 50): RawNavigationRecord[] {
     const safeLimit = Math.max(1, Math.min(Math.floor(limit), MAX_NAVIGATION_HISTORY))
     const rows = this.db
@@ -378,7 +283,6 @@ export class VaultDatabase {
     }))
   }
 
-  /** Updates navigation history paths after a rename or move. */
   renameNavigationHistory(oldPath: string, newPath: string): void {
     if (oldPath === newPath) {
       return
@@ -398,7 +302,6 @@ export class VaultDatabase {
     })
   }
 
-  /** Deletes navigation history rows referencing a deleted file or folder subtree. */
   deleteNavigationHistory(relPath: string): void {
     const prefix = `${relPath}/`
     this.db
@@ -408,7 +311,6 @@ export class VaultDatabase {
 
   // --- session_meta ---
 
-  /** Lists all stored chat session metadata ordered by most recent user message (fallback created_at). */
   listSessionMeta(): PiSessionSummary[] {
     const rows = this.db
       .prepare(
@@ -447,7 +349,6 @@ export class VaultDatabase {
     }))
   }
 
-  /** Returns stored metadata for a single chat session, or null. */
   getSessionMeta(sessionId: string): PiSessionSummary | null {
     const row = this.db
       .prepare(
@@ -492,7 +393,6 @@ export class VaultDatabase {
     }
   }
 
-  /** Inserts or updates metadata for a chat session. */
   upsertSessionMeta(meta: SessionMetaInput): void {
     const thinkingLevel = VALID_THINKING_LEVELS.has(meta.thinkingLevel)
       ? meta.thinkingLevel
@@ -541,195 +441,11 @@ export class VaultDatabase {
       )
   }
 
-  /** Deletes metadata for a chat session. Returns true if deleted. */
   deleteSessionMeta(sessionId: string): boolean {
     const result = this.db.prepare('DELETE FROM session_meta WHERE session_id = ?').run(sessionId)
     return Number(result.changes) > 0
   }
 
-  // --- python_venvs & notebook_venvs ---
-
-  /** Lists all registered Python virtual environments ordered by most recently used. */
-  listVenvs(): StoredVenvRecord[] {
-    const rows = this.db
-      .prepare(
-        `SELECT path, name, python_version, created_at, last_used_at
-         FROM python_venvs
-         ORDER BY last_used_at DESC, created_at DESC, path ASC`
-      )
-      .all() as Array<{
-      path: string
-      name: string
-      python_version: string
-      created_at: number
-      last_used_at: number
-    }>
-
-    return rows.map((row) => ({
-      path: row.path,
-      name: row.name,
-      pythonVersion: row.python_version,
-      createdAt: row.created_at,
-      lastUsedAt: row.last_used_at
-    }))
-  }
-
-  /** Returns a single registered Python virtual environment by absolute path, or null. */
-  getVenv(venvPath: string): StoredVenvRecord | null {
-    const row = this.db
-      .prepare(
-        `SELECT path, name, python_version, created_at, last_used_at
-         FROM python_venvs
-         WHERE path = ?`
-      )
-      .get(venvPath) as
-      | {
-          path: string
-          name: string
-          python_version: string
-          created_at: number
-          last_used_at: number
-        }
-      | undefined
-
-    if (!row) {
-      return null
-    }
-    return {
-      path: row.path,
-      name: row.name,
-      pythonVersion: row.python_version,
-      createdAt: row.created_at,
-      lastUsedAt: row.last_used_at
-    }
-  }
-
-  /** Registers or updates a Python virtual environment, preserving original `createdAt` on conflict. */
-  upsertVenv(input: UpsertVenvInput): StoredVenvRecord {
-    const now = Date.now()
-    const createdAt = input.createdAt ?? now
-    const lastUsedAt = input.lastUsedAt ?? now
-
-    this.db
-      .prepare(
-        `INSERT INTO python_venvs (path, name, python_version, created_at, last_used_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(path) DO UPDATE SET
-           name = excluded.name,
-           python_version = excluded.python_version,
-           last_used_at = excluded.last_used_at`
-      )
-      .run(input.path, input.name, input.pythonVersion, createdAt, lastUsedAt)
-
-    return this.getVenv(input.path)!
-  }
-
-  /** Updates `last_used_at` for a registered Python virtual environment. Returns true if updated. */
-  touchVenv(venvPath: string, at = Date.now()): boolean {
-    const result = this.db
-      .prepare('UPDATE python_venvs SET last_used_at = ? WHERE path = ?')
-      .run(at, venvPath)
-    return Number(result.changes) > 0
-  }
-
-  /** Deletes a registered Python virtual environment and cascades to bound notebooks. */
-  deleteVenv(venvPath: string): boolean {
-    const result = this.db.prepare('DELETE FROM python_venvs WHERE path = ?').run(venvPath)
-    return Number(result.changes) > 0
-  }
-
-  /** Returns the venv path bound to a vault-relative notebook path, or null if unbound. */
-  getNotebookVenv(notebookPath: string): string | null {
-    const normalized = normalizeRelPath(notebookPath)
-    const row = this.db
-      .prepare('SELECT venv_path FROM notebook_venvs WHERE notebook_path = ?')
-      .get(normalized) as { venv_path: string } | undefined
-    return row ? row.venv_path : null
-  }
-
-  /** Binds a notebook to a registered venv (and touches `last_used_at`), or unbinds when `venvPath` is null. */
-  setNotebookVenv(notebookPath: string, venvPath: string | null, at = Date.now()): void {
-    const normalized = normalizeRelPath(notebookPath)
-    if (venvPath === null) {
-      this.db.prepare('DELETE FROM notebook_venvs WHERE notebook_path = ?').run(normalized)
-      return
-    }
-    this.runInTransaction(() => {
-      this.db
-        .prepare(
-          `INSERT INTO notebook_venvs (notebook_path, venv_path, updated_at)
-           VALUES (?, ?, ?)
-           ON CONFLICT(notebook_path) DO UPDATE SET
-             venv_path = excluded.venv_path,
-             updated_at = excluded.updated_at`
-        )
-        .run(normalized, venvPath, at)
-      this.db.prepare('UPDATE python_venvs SET last_used_at = ? WHERE path = ?').run(at, venvPath)
-    })
-  }
-
-  /** Updates notebook venv bindings when a notebook file or ancestor folder is renamed or moved. */
-  renameNotebookVenvPrefix(oldPrefix: string, newPrefix: string): number {
-    const oldNorm = normalizeRelPath(oldPrefix)
-    const newNorm = normalizeRelPath(newPrefix)
-    if (oldNorm === newNorm) {
-      return 0
-    }
-    const slashPrefix = `${oldNorm}/`
-    return this.runInTransaction(() => {
-      const rows = this.db
-        .prepare(
-          `SELECT notebook_path, venv_path, updated_at
-           FROM notebook_venvs
-           WHERE notebook_path = ? OR substr(notebook_path, 1, ?) = ?`
-        )
-        .all(oldNorm, slashPrefix.length, slashPrefix) as Array<{
-        notebook_path: string
-        venv_path: string
-        updated_at: number
-      }>
-
-      if (rows.length === 0) {
-        return 0
-      }
-
-      const deleteStmt = this.db.prepare('DELETE FROM notebook_venvs WHERE notebook_path = ?')
-      const upsertStmt = this.db.prepare(
-        `INSERT INTO notebook_venvs (notebook_path, venv_path, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(notebook_path) DO UPDATE SET
-           venv_path = excluded.venv_path,
-           updated_at = excluded.updated_at`
-      )
-
-      for (const row of rows) {
-        deleteStmt.run(row.notebook_path)
-      }
-      for (const row of rows) {
-        const updatedPath =
-          row.notebook_path === oldNorm
-            ? newNorm
-            : `${newNorm}/${row.notebook_path.slice(slashPrefix.length)}`
-        upsertStmt.run(updatedPath, row.venv_path, row.updated_at)
-      }
-
-      return rows.length
-    })
-  }
-
-  /** Deletes notebook venv bindings for a deleted notebook file or folder subtree. */
-  deleteNotebookVenvPrefix(prefix: string): number {
-    const normalized = normalizeRelPath(prefix)
-    const slashPrefix = `${normalized}/`
-    const result = this.db
-      .prepare(
-        'DELETE FROM notebook_venvs WHERE notebook_path = ? OR substr(notebook_path, 1, ?) = ?'
-      )
-      .run(normalized, slashPrefix.length, slashPrefix)
-    return Number(result.changes)
-  }
-
-  /** Closes the underlying SQLite connection safely (idempotent). */
   close(): void {
     if (this.closed) {
       return

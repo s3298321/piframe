@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type {
   ClipboardEvent as ReactClipboardEvent,
   DragEvent as ReactDragEvent,
@@ -8,12 +9,14 @@ import type {
 import type {
   ChatAttachment,
   ChatQuote,
-  ChatQuoteCell,
   PiChatMessage,
+  PiLiveState,
   PiModelInfo,
+  PiQueueMode,
   PiSessionSummary,
   PiThinkingLevel,
-  PiToolActivity
+  PiToolActivity,
+  ThemeState
 } from '@shared/types'
 import { highlightCodeBlocks, quoteSelectionText, renderMarkdown } from '../../core'
 import ActionButton, { Icon } from '../components/ActionButton'
@@ -22,6 +25,13 @@ import Menu, { type MenuItem } from '../components/Menu'
 import { ProviderLogo } from '../components/ProviderLogo'
 import { ToolActivityIcon } from '../components/ToolActivityIcon'
 import Tooltip from '../components/Tooltip'
+import {
+  createExtensionRpcApi,
+  ExtensionMount,
+  type ChatBlockContext,
+  type ExtensionModuleLoader
+} from '../extensions/ExtensionHost'
+import type { ExtensionRegistryState } from '../extensions/useExtensions'
 import type { SettingsTab } from '../settings/SettingsModal'
 import { useAutoGrow } from './useAutoGrow'
 import { useChatScroll } from './useChatScroll'
@@ -37,6 +47,9 @@ export interface SideChatPanelProps {
   textScale: number
   chat: PiChatState
   quote: ChatQuote | null
+  extensions?: ExtensionRegistryState
+  themeState?: ThemeState
+  moduleLoader?: ExtensionModuleLoader
   onQuoteClear: () => void
   onAskAbout: (quote: ChatQuote) => void
   onWidthChange: (width: number) => void
@@ -117,22 +130,6 @@ function formatTimestamp(ms: number): { short: string; full: string } {
 export function quoteLabelText(quote: ChatQuote): string {
   if (quote.source === 'answer') return 'From an answer'
   const file = quote.filePath ? quote.filePath.split('/').pop() ?? quote.filePath : null
-  if (quote.source === 'pdf') {
-    const suffix = quote.pageNumber ? ` · Page ${quote.pageNumber}` : ''
-    return file ? `${file}${suffix}` : `From PDF${suffix}`
-  }
-  if (quote.source === 'document') {
-    return file ?? 'From document'
-  }
-  if (file && quote.cell) {
-    const lines =
-      quote.lineStart !== undefined
-        ? quote.lineEnd && quote.lineEnd !== quote.lineStart
-          ? `, lines ${quote.lineStart}-${quote.lineEnd}`
-          : `, line ${quote.lineStart}`
-        : ''
-    return `${file} · ${cellLabelText(quote.cell)}${lines}`
-  }
   if (file) {
     const lines =
       quote.lineStart !== undefined
@@ -142,11 +139,7 @@ export function quoteLabelText(quote: ChatQuote): string {
         : ''
     return `${file}${lines}`
   }
-  return quote.source === 'code' ? 'From code' : 'From note'
-}
-
-function cellLabelText(cell: ChatQuoteCell): string {
-  return cell.part === 'output' ? `Cell ${cell.number} · Output` : `Cell ${cell.number}`
+  return 'From selection'
 }
 
 /** Attached passage card: the same in the composer (with `onRemove`) and in the sent message. */
@@ -468,13 +461,21 @@ function MessageMeta({
 
 const ChatTurn = memo(function ChatTurn({
   message,
+  sessionId,
   providerLabel,
   fresh,
+  extensions,
+  themeState,
+  moduleLoader,
   onOpenImage
 }: {
   message: PiChatMessage
+  sessionId: string | null
   providerLabel?: string
   fresh: boolean
+  extensions?: ExtensionRegistryState
+  themeState?: ThemeState
+  moduleLoader?: ExtensionModuleLoader
   onOpenImage: (attachment: ChatAttachment) => void
 }): JSX.Element | null {
   if (message.role === 'toolResult') return null
@@ -497,6 +498,36 @@ const ChatTurn = memo(function ChatTurn({
   }
 
   if (message.role === 'custom') {
+    const customBlock = message.customType
+      ? extensions?.findChatBlockForCustomType(message.customType) ?? null
+      : null
+    if (customBlock) {
+      const ctx: ChatBlockContext = {
+        kind: 'chatBlock',
+        extensionId: customBlock.extensionId,
+        mode: 'custom',
+        sessionId,
+        customType: message.customType,
+        customData: message.customData,
+        text: message.text,
+        theme: themeState,
+        rpc: createExtensionRpcApi(customBlock.extensionId)
+      }
+      return (
+        <div className={`chat-turn assistant custom-extension-message${fresh ? ' enter' : ''}`}>
+          <ExtensionMount
+            entryUrl={customBlock.entryUrl}
+            label={customBlock.id}
+            context={ctx}
+            mountKey={`custom:${customBlock.extensionId}:${message.id}`}
+            className="chat-extension-block"
+            moduleLoader={moduleLoader}
+          />
+          <MessageMeta message={message} />
+        </div>
+      )
+    }
+
     if (!message.text.trim()) return null
     return (
       <div className={`chat-turn assistant custom-extension-message${fresh ? ' enter' : ''}`}>
@@ -515,13 +546,51 @@ const ChatTurn = memo(function ChatTurn({
     )
   }
 
+  const customToolBlocks = (message.toolCalls ?? [])
+    .map((tool) => {
+      const block = extensions?.findChatBlockForTool(tool.toolName) ?? null
+      return block ? { tool, block } : null
+    })
+    .filter((entry): entry is { tool: PiToolActivity; block: NonNullable<ReturnType<ExtensionRegistryState['findChatBlockForTool']>> } => entry !== null)
+
   const hasText = message.text.trim().length > 0
-  if (!hasText && !message.errorMessage && message.stopReason !== 'aborted') {
+  if (
+    !hasText &&
+    !message.errorMessage &&
+    message.stopReason !== 'aborted' &&
+    customToolBlocks.length === 0
+  ) {
     return null
   }
 
   return (
     <div className="chat-turn assistant">
+      {customToolBlocks.map(({ tool, block }) => {
+        const ctx: ChatBlockContext = {
+          kind: 'chatBlock',
+          extensionId: block.extensionId,
+          mode: 'tool',
+          sessionId,
+          toolCallId: tool.toolCallId,
+          toolName: tool.toolName,
+          args: tool.args,
+          details: tool.details,
+          status: tool.status,
+          theme: themeState,
+          rpc: createExtensionRpcApi(block.extensionId)
+        }
+        return (
+          <ExtensionMount
+            key={`${block.extensionId}:${tool.toolCallId}`}
+            entryUrl={block.entryUrl}
+            label={block.id}
+            context={ctx}
+            mountKey={`tool:${block.extensionId}:${tool.toolCallId}:${tool.status}`}
+            className="chat-extension-block"
+            moduleLoader={moduleLoader}
+          />
+        )
+      })}
       {hasText && (
         <div className="chat-answer" data-ask="answer">
           <AssistantMarkdown source={message.text} />
@@ -557,6 +626,9 @@ export default function SideChatPanel({
   textScale,
   chat,
   quote,
+  extensions,
+  themeState,
+  moduleLoader,
   onQuoteClear,
   onAskAbout,
   onWidthChange,
@@ -572,8 +644,18 @@ export default function SideChatPanel({
   const [mediaNotice, setMediaNotice] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
   const [lightboxImage, setLightboxImage] = useState<ChatAttachment | null>(null)
+  const [sessionMenuOpen, setSessionMenuOpen] = useState(false)
+  const [sessionMenuPos, setSessionMenuPos] = useState<{ top: number; right: number }>({
+    top: 48,
+    right: 12
+  })
+  const [sessionLiveState, setSessionLiveState] = useState<PiLiveState | null>(null)
+  const [sessionActionBusy, setSessionActionBusy] = useState(false)
+  const [sessionActionNote, setSessionActionNote] = useState<string | null>(null)
 
   const paneRef = useRef<HTMLElement | null>(null)
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null)
+  const sessionPopoverRef = useRef<HTMLDivElement | null>(null)
   const field = useRef<HTMLTextAreaElement | null>(null)
   const twin = useRef<HTMLTextAreaElement | null>(null)
   const transcriptRef = useRef<HTMLDivElement | null>(null)
@@ -599,6 +681,108 @@ export default function SideChatPanel({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [lightboxImage])
 
+  const targetSessionId =
+    chat.activeId && !isDraftSession(chat.activeId) ? chat.activeId : null
+
+  useEffect(() => {
+    setSessionMenuOpen(false)
+    setSessionActionNote(null)
+  }, [chat.activeId, view])
+
+  useEffect(() => {
+    if (!sessionMenuOpen) return
+    const updatePos = (): void => {
+      const btn = moreBtnRef.current
+      if (!btn) return
+      const rect = btn.getBoundingClientRect()
+      setSessionMenuPos({
+        top: Math.round(rect.bottom + 6),
+        right: Math.max(8, Math.round(window.innerWidth - rect.right))
+      })
+    }
+    updatePos()
+
+    if (typeof window.piframe?.pi?.getLiveState === 'function') {
+      void window.piframe.pi
+        .getLiveState(targetSessionId ?? undefined)
+        .then((live) => setSessionLiveState(live))
+        .catch(() => undefined)
+    }
+
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node
+      if (
+        sessionPopoverRef.current?.contains(target) ||
+        moreBtnRef.current?.contains(target)
+      ) {
+        return
+      }
+      setSessionMenuOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setSessionMenuOpen(false)
+    }
+    window.addEventListener('resize', updatePos)
+    document.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('resize', updatePos)
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [sessionMenuOpen, targetSessionId])
+
+  const effectiveLiveState = sessionLiveState ?? chat.liveState
+
+  const handleSessionQueueMode = useCallback(
+    async (kind: 'steering' | 'followUp', mode: PiQueueMode): Promise<void> => {
+      if (!targetSessionId) return
+      setSessionActionBusy(true)
+      setSessionActionNote(null)
+      try {
+        const next =
+          kind === 'steering'
+            ? await window.piframe.pi.setSteeringMode(targetSessionId, mode)
+            : await window.piframe.pi.setFollowUpMode(targetSessionId, mode)
+        if (next) setSessionLiveState(next)
+      } finally {
+        setSessionActionBusy(false)
+      }
+    },
+    [targetSessionId]
+  )
+
+  const handleSessionAutoCompaction = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      if (!targetSessionId) return
+      setSessionActionBusy(true)
+      setSessionActionNote(null)
+      try {
+        const next = await window.piframe.pi.setAutoCompaction(targetSessionId, enabled)
+        if (next) setSessionLiveState(next)
+      } finally {
+        setSessionActionBusy(false)
+      }
+    },
+    [targetSessionId]
+  )
+
+  const handleSessionCompact = useCallback(async (): Promise<void> => {
+    if (!targetSessionId) return
+    setSessionActionBusy(true)
+    setSessionActionNote(null)
+    try {
+      await window.piframe.pi.compact(targetSessionId)
+      const next = await window.piframe.pi.getLiveState(targetSessionId).catch(() => null)
+      if (next) setSessionLiveState(next)
+      setSessionActionNote('Session compacted.')
+    } catch (err) {
+      setSessionActionNote((err as Error).message)
+    } finally {
+      setSessionActionBusy(false)
+    }
+  }, [targetSessionId])
+
   const pendingAttachments = useMemo(
     () => (chat.activeId ? attachmentsBySession[chat.activeId] ?? [] : []),
     [attachmentsBySession, chat.activeId]
@@ -607,9 +791,9 @@ export default function SideChatPanel({
   const answering = chat.streaming || (chat.activeId !== null && chat.busy.has(chat.activeId))
   const visibleLiveTools = chat.liveTools
 
-  const piInstalled = chat.piStatus.install.installed
-  const trustPending = chat.piStatus.trust.state === 'pending'
-  const piReady = piInstalled && !trustPending
+  const trustPending = chat.piEnvironment.trust.state === 'pending'
+  const hasConfiguredModel = chat.models.some((m) => m.available)
+  const piReady = !trustPending
 
   // Keep backend read/unread tracking aligned with whichever persisted session is currently visible in chat view.
   useEffect(() => {
@@ -1145,41 +1329,139 @@ export default function SideChatPanel({
             >
               <Icon name="plus" />
             </button>
+            <button
+              ref={moreBtnRef}
+              type="button"
+              className={`sidechat-more${sessionMenuOpen ? ' active' : ''}`}
+              title="Session controls & stats"
+              aria-label="Session controls & stats"
+              aria-expanded={sessionMenuOpen}
+              onClick={() => setSessionMenuOpen((open) => !open)}
+            >
+              <Icon name="moreVertical" />
+            </button>
           </div>
 
-          {!piInstalled && !chat.loading && (
-            <div className="sidechat-note" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.55rem' }}>
-              <div>
-                <strong>Pi CLI not found</strong>
-                <p className="meta" style={{ margin: '0.25rem 0 0' }}>
-                  Install <code>@earendil-works/pi-coding-agent</code> independently to chat in this vault, or locate an existing <code>pi</code> executable.
-                </p>
-                {chat.piStatus.install.error && (
-                  <p style={{ margin: '0.25rem 0 0', fontSize: '0.78rem', color: 'var(--err)' }}>
-                    {chat.piStatus.install.error}
-                  </p>
-                )}
-              </div>
-              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                <ActionButton icon="folderOpen" onClick={() => void chat.pickPiBinary()}>
-                  Locate pi…
-                </ActionButton>
-                <ActionButton icon="refresh" className="secondary" onClick={() => void chat.recheckPiInstall()}>
-                  Check again
-                </ActionButton>
-                <ActionButton icon="settings" className="secondary" onClick={() => onOpenSettings('pi')}>
-                  Pi settings
-                </ActionButton>
-              </div>
-            </div>
-          )}
+          {sessionMenuOpen &&
+            createPortal(
+              <div
+                ref={sessionPopoverRef}
+                className="sidechat-session-popover"
+                role="dialog"
+                aria-label="Session controls and stats"
+                style={{ top: sessionMenuPos.top, right: sessionMenuPos.right }}
+              >
+                <div className="sidechat-session-section">
+                  <div className="sidechat-session-section-title">Session Controls</div>
+                  <label className="sidechat-session-field">
+                    <span>Steering queue</span>
+                    <select
+                      aria-label="Steering mode"
+                      disabled={sessionActionBusy || !targetSessionId}
+                      value={effectiveLiveState?.steeringMode ?? 'one-at-a-time'}
+                      onChange={(e) =>
+                        void handleSessionQueueMode('steering', e.target.value as PiQueueMode)
+                      }
+                    >
+                      <option value="one-at-a-time">One at a time</option>
+                      <option value="all">All</option>
+                    </select>
+                  </label>
 
-          {piInstalled && trustPending && !chat.loading && (
+                  <label className="sidechat-session-field">
+                    <span>Follow-up queue</span>
+                    <select
+                      aria-label="Follow-up mode"
+                      disabled={sessionActionBusy || !targetSessionId}
+                      value={effectiveLiveState?.followUpMode ?? 'one-at-a-time'}
+                      onChange={(e) =>
+                        void handleSessionQueueMode('followUp', e.target.value as PiQueueMode)
+                      }
+                    >
+                      <option value="one-at-a-time">One at a time</option>
+                      <option value="all">All</option>
+                    </select>
+                  </label>
+
+                  <div className="sidechat-session-compact-row">
+                    <label className="sidechat-session-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={effectiveLiveState?.autoCompactionEnabled ?? true}
+                        disabled={sessionActionBusy || !targetSessionId}
+                        onChange={(e) => void handleSessionAutoCompaction(e.target.checked)}
+                      />
+                      <span>Auto-compaction</span>
+                    </label>
+                    <ActionButton
+                      icon="archive"
+                      className="secondary"
+                      disabled={
+                        sessionActionBusy ||
+                        !targetSessionId ||
+                        Boolean(effectiveLiveState?.isCompacting)
+                      }
+                      onClick={() => void handleSessionCompact()}
+                    >
+                      Compact
+                    </ActionButton>
+                  </div>
+                  {sessionActionNote && (
+                    <p className="meta" style={{ margin: '0.25rem 0 0', fontSize: '0.76rem' }}>
+                      {sessionActionNote}
+                    </p>
+                  )}
+                </div>
+
+                <div className="sidechat-session-divider" />
+
+                <div className="sidechat-session-section">
+                  <div className="sidechat-session-section-title">Session Stats</div>
+                  {effectiveLiveState?.stats ? (
+                    <dl className="sidechat-session-stats">
+                      <div>
+                        <dt>Messages</dt>
+                        <dd>{effectiveLiveState.stats.totalMessages}</dd>
+                      </div>
+                      <div>
+                        <dt>Tool calls</dt>
+                        <dd>{effectiveLiveState.stats.toolCalls}</dd>
+                      </div>
+                      <div>
+                        <dt>Tokens</dt>
+                        <dd>{effectiveLiveState.stats.tokens.total.toLocaleString()}</dd>
+                      </div>
+                      {effectiveLiveState.stats.contextUsage?.percent != null && (
+                        <div>
+                          <dt>Context</dt>
+                          <dd>{Math.round(effectiveLiveState.stats.contextUsage.percent)}%</dd>
+                        </div>
+                      )}
+                      {effectiveLiveState.stats.cost > 0 && (
+                        <div>
+                          <dt>Cost</dt>
+                          <dd>${effectiveLiveState.stats.cost.toFixed(4)}</dd>
+                        </div>
+                      )}
+                    </dl>
+                  ) : (
+                    <p className="meta" style={{ margin: 0, fontSize: '0.78rem' }}>
+                      {targetSessionId
+                        ? 'No usage stats recorded yet.'
+                        : 'Send a message to start this session.'}
+                    </p>
+                  )}
+                </div>
+              </div>,
+              document.body
+            )}
+
+          {trustPending && !chat.loading && (
             <div className="sidechat-note" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.55rem' }}>
               <div>
                 <strong>Trust this vault&apos;s .pi/ configuration?</strong>
                 <p className="meta" style={{ margin: '0.25rem 0 0' }}>
-                  Detected project resources: {chat.piStatus.trust.detectedPaths.join(', ')}. Trusting allows pi to load local settings, packages, and extensions in this vault.
+                  Detected project resources: {chat.piEnvironment.trust.detectedPaths.join(', ')}. Trusting allows pi to load local settings, packages, and extensions in this vault.
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
@@ -1193,14 +1475,28 @@ export default function SideChatPanel({
             </div>
           )}
 
+          {!trustPending && !hasConfiguredModel && !chat.loading && (
+            <div className="sidechat-note" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.5rem' }}>
+              <div>
+                <strong>No model provider signed in</strong>
+                <p className="meta" style={{ margin: '0.25rem 0 0' }}>
+                  Configure an API key, OAuth login, or custom endpoint in Providers. Credentials are saved in standard <code>~/.pi/agent/</code>.
+                </p>
+              </div>
+              <ActionButton icon="key" onClick={() => onOpenSettings('providers')}>
+                Configure Providers
+              </ActionButton>
+            </div>
+          )}
+
           <div className="sidechat-transcript" ref={transcriptRef}>
             <div className="sidechat-scroll" ref={scroller} onScroll={onScroll}>
           <div ref={content}>
-            {chat.messages.length === 0 && chat.streamingText === null && piReady && (
+            {chat.messages.length === 0 && chat.streamingText === null && piReady && hasConfiguredModel && (
               <div className="sidechat-empty">
-                <p>Chat with your installed pi agent about this vault, or highlight any passage and click “Ask about this”.</p>
+                <p>Chat with pi about this vault.</p>
                 <p className="meta">
-                  Sessions are saved in <code>.piframe/sessions/</code>. Global logins, models, and extensions come from your pi setup.
+                  Sessions live in <code>.piframe/sessions/</code>. Global logins, models, and extensions share <code>~/.pi/agent/</code> with pi CLI.
                 </p>
               </div>
             )}
@@ -1209,8 +1505,12 @@ export default function SideChatPanel({
               <ChatTurn
                 key={message.id}
                 message={message}
+                sessionId={chat.activeId}
                 providerLabel={message.provider}
                 fresh={settled?.id === chat.activeId && index >= settled.count}
+                extensions={extensions}
+                themeState={themeState}
+                moduleLoader={moduleLoader}
                 onOpenImage={setLightboxImage}
               />
             ))}
@@ -1223,6 +1523,56 @@ export default function SideChatPanel({
                 onRespond={chat.respondExtensionDialog}
               />
             )}
+
+            {chat.pendingChatBlockRequest &&
+              (() => {
+                const req = chat.pendingChatBlockRequest
+                const block = extensions?.findChatBlockForRequest(req.requestType) ?? null
+                if (!block) {
+                  return (
+                    <div className="extension-dialog-card" role="dialog" aria-label={req.requestType}>
+                      <strong>Waiting for extension UI ({req.requestType})</strong>
+                      <p className="meta" style={{ margin: '0.35rem 0' }}>
+                        No installed piframe chat block renderer handles <code>{req.requestType}</code>.
+                      </p>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() =>
+                          void chat.respondChatBlockRequest(req.requestId, { cancelled: true })
+                        }
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )
+                }
+                const ctx: ChatBlockContext = {
+                  kind: 'chatBlock',
+                  extensionId: block.extensionId,
+                  mode: 'pending',
+                  sessionId: chat.activeId,
+                  toolCallId: req.toolCallId,
+                  request: req,
+                  theme: themeState,
+                  rpc: createExtensionRpcApi(block.extensionId),
+                  respond: (value) =>
+                    chat.respondChatBlockRequest(req.requestId, { value }),
+                  cancel: () =>
+                    chat.respondChatBlockRequest(req.requestId, { cancelled: true })
+                }
+                return (
+                  <ExtensionMount
+                    key={req.requestId}
+                    entryUrl={block.entryUrl}
+                    label={block.id}
+                    context={ctx}
+                    mountKey={`pending:${block.extensionId}:${req.requestId}`}
+                    className="chat-extension-block pending"
+                    moduleLoader={moduleLoader}
+                  />
+                )
+              })()}
 
             {(chat.streamingText !== null ||
               chat.streamingThinking ||

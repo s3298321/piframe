@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   ChatAttachment,
+  ChatBlockResponse,
   ChatQuote,
   ExtensionCommandInfo,
   ExtensionDialogResponse,
   ExtensionNotification,
+  PendingChatBlockRequest,
   PendingExtensionDialog,
   PiChatMessage,
+  PiEnvironmentInfo,
   PiLiveState,
   PiModelInfo,
   PiSessionSearchMatch,
   PiSessionSummary,
-  PiStatusSnapshot,
   PiStreamingBehavior,
   PiThinkingLevel,
   PiToolActivity
@@ -35,22 +37,21 @@ let optimisticCounter = 0
 export const isDraftSession = (id: string | null | undefined): boolean =>
   Boolean(id?.startsWith(DRAFT_PREFIX))
 
-const DEFAULT_PI_STATUS: PiStatusSnapshot = {
-  install: {
-    installed: false,
-    binaryPath: null,
-    configuredPath: null,
-    version: null,
-    source: 'none'
-  },
+const DEFAULT_PI_ENVIRONMENT: PiEnvironmentInfo = {
+  agentDir: '',
+  sdkVersion: '',
   trust: {
     state: 'not_needed',
     detectedPaths: []
-  }
+  },
+  loadedExtensionCount: 0,
+  loadedSkillCount: 0,
+  loadedPromptCount: 0,
+  diagnostics: []
 }
 
 export interface PiChatState {
-  piStatus: PiStatusSnapshot
+  piEnvironment: PiEnvironmentInfo
   liveState: PiLiveState | null
   sessions: PiSessionSummary[]
   activeId: string | null
@@ -60,6 +61,7 @@ export interface PiChatState {
   streamingThinking: string | null
   liveTools: PiToolActivity[]
   pendingExtensionDialog: PendingExtensionDialog | null
+  pendingChatBlockRequest: PendingChatBlockRequest | null
   extensionNotifications: ExtensionNotification[]
   extensionStatuses: Record<string, string>
   extensionWidgets: Record<string, { lines: string[]; placement?: 'aboveEditor' | 'belowEditor' }>
@@ -81,11 +83,11 @@ export interface PiChatState {
   ) => Promise<boolean>
   abort: () => Promise<void>
   respondExtensionDialog: (requestId: string, response: ExtensionDialogResponse) => Promise<boolean>
+  respondChatBlockRequest: (requestId: string, response: ChatBlockResponse) => Promise<boolean>
   dismissExtensionNotification: (id: string) => void
   setModel: (provider: string, modelId: string) => Promise<void>
   setThinkingLevel: (level: PiThinkingLevel) => Promise<void>
-  recheckPiInstall: () => Promise<void>
-  pickPiBinary: () => Promise<void>
+  reloadResources: () => Promise<void>
   setVaultTrust: (decision: 'approved' | 'denied' | null) => Promise<void>
   refreshSessions: () => Promise<PiSessionSummary[]>
   searchSessions: (query: string) => Promise<PiSessionSearchMatch[]>
@@ -105,7 +107,7 @@ function readSavedActiveSession(storageKey: string): string | null {
 
 export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
   const storageKey = `piframe:active-session:${vaultPath}`
-  const [piStatus, setPiStatus] = useState<PiStatusSnapshot>(DEFAULT_PI_STATUS)
+  const [piEnvironment, setPiEnvironment] = useState<PiEnvironmentInfo>(DEFAULT_PI_ENVIRONMENT)
   const [liveState, setLiveState] = useState<PiLiveState | null>(null)
   const [sessions, setSessions] = useState<PiSessionSummary[]>([])
   const sessionsRef = useRef<PiSessionSummary[]>([])
@@ -125,6 +127,8 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
   const [liveTools, setLiveTools] = useState<PiToolActivity[]>([])
   const [pendingExtensionDialog, setPendingExtensionDialog] =
     useState<PendingExtensionDialog | null>(null)
+  const [pendingChatBlockRequest, setPendingChatBlockRequest] =
+    useState<PendingChatBlockRequest | null>(null)
   const [extensionNotifications, setExtensionNotifications] = useState<ExtensionNotification[]>([])
   const [extensionStatuses, setExtensionStatuses] = useState<Record<string, string>>({})
   const [extensionWidgets, setExtensionWidgets] = useState<
@@ -139,6 +143,7 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
   const thinkingBuffers = useRef(new Map<string, string>())
   const toolsBySession = useRef(new Map<string, PiToolActivity[]>())
   const pendingDialogsBySession = useRef(new Map<string, PendingExtensionDialog>())
+  const pendingChatBlocksBySession = useRef(new Map<string, PendingChatBlockRequest>())
   const notificationsBySession = useRef(new Map<string, ExtensionNotification[]>())
   const statusesBySession = useRef(new Map<string, Record<string, string>>())
   const widgetsBySession = useRef(
@@ -174,11 +179,17 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
   const loadPendingExtensionDialog = useCallback(async (sessionId: string): Promise<void> => {
     if (isDraftSession(sessionId)) return
     try {
-      const pending = await window.piframe.pi.getPendingExtensionDialog(sessionId)
-      if (pending) pendingDialogsBySession.current.set(sessionId, pending)
+      const [pendingDialog, pendingBlock] = await Promise.all([
+        window.piframe.pi.getPendingExtensionDialog(sessionId),
+        window.piframe.pi.getPendingChatBlockRequest(sessionId)
+      ])
+      if (pendingDialog) pendingDialogsBySession.current.set(sessionId, pendingDialog)
       else pendingDialogsBySession.current.delete(sessionId)
+      if (pendingBlock) pendingChatBlocksBySession.current.set(sessionId, pendingBlock)
+      else pendingChatBlocksBySession.current.delete(sessionId)
       if (activeRef.current === sessionId) {
-        setPendingExtensionDialog(pending)
+        setPendingExtensionDialog(pendingDialog)
+        setPendingChatBlockRequest(pendingBlock)
       }
     } catch {
       // Non-fatal during vault switches.
@@ -217,15 +228,9 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
   }, [])
 
   const refreshLiveCatalog = useCallback(
-    async (statusOverride?: PiStatusSnapshot, sessionId?: string): Promise<void> => {
-      const status = statusOverride ?? (await window.piframe.pi.getStatus())
-      setPiStatus(status)
-      if (!status.install.installed || status.trust.state === 'pending') {
-        setModels([])
-        setExtensionCommands([])
-        setLiveState(null)
-        return
-      }
+    async (envOverride?: PiEnvironmentInfo, sessionId?: string): Promise<void> => {
+      const env = envOverride ?? (await window.piframe.pi.getEnvironment())
+      setPiEnvironment(env)
       const targetId = sessionId && !isDraftSession(sessionId) ? sessionId : undefined
       const [modelList, cmds, live] = await Promise.all([
         window.piframe.pi.listModels(targetId).catch(() => [] as PiModelInfo[]),
@@ -247,23 +252,11 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
     }
   }, [refreshLiveCatalog])
 
-  const recheckPiInstall = useCallback(async (): Promise<void> => {
+  const reloadResources = useCallback(async (): Promise<void> => {
     setError(null)
     try {
-      const status = await window.piframe.pi.recheckInstall()
-      await refreshLiveCatalog(status, activeRef.current ?? undefined)
-    } catch (err) {
-      setError((err as Error).message)
-    }
-  }, [refreshLiveCatalog])
-
-  const pickPiBinary = useCallback(async (): Promise<void> => {
-    setError(null)
-    try {
-      const picked = await window.piframe.pi.pickBinaryPath()
-      if (!picked) return
-      const status = await window.piframe.pi.setBinaryPath(picked)
-      await refreshLiveCatalog(status, activeRef.current ?? undefined)
+      const env = await window.piframe.pi.reloadResources()
+      await refreshLiveCatalog(env, activeRef.current ?? undefined)
     } catch (err) {
       setError((err as Error).message)
     }
@@ -273,8 +266,8 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
     async (decision: 'approved' | 'denied' | null): Promise<void> => {
       setError(null)
       try {
-        const status = await window.piframe.pi.setVaultTrust(decision)
-        await refreshLiveCatalog(status, activeRef.current ?? undefined)
+        const env = await window.piframe.pi.setVaultTrust(decision)
+        await refreshLiveCatalog(env, activeRef.current ?? undefined)
       } catch (err) {
         setError((err as Error).message)
       }
@@ -288,6 +281,7 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
       setStreamingThinking(null)
       setLiveTools([])
       setPendingExtensionDialog(null)
+      setPendingChatBlockRequest(null)
       setExtensionNotifications([])
       setExtensionStatuses({})
       setExtensionWidgets({})
@@ -297,12 +291,13 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
     setStreamingThinking(thinkingBuffers.current.get(id) ?? null)
     setLiveTools(toolsBySession.current.get(id) ?? [])
     setPendingExtensionDialog(pendingDialogsBySession.current.get(id) ?? null)
+    setPendingChatBlockRequest(pendingChatBlocksBySession.current.get(id) ?? null)
     setExtensionNotifications(notificationsBySession.current.get(id) ?? [])
     setExtensionStatuses(statusesBySession.current.get(id) ?? {})
     setExtensionWidgets(widgetsBySession.current.get(id) ?? {})
   }, [])
 
-  // Initial load on vault mount (reads sessions from disk immediately; checks pi status without blocking).
+  // Initial load on vault mount.
   useEffect(() => {
     let cancelled = false
     setLoading(true)
@@ -310,13 +305,13 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
 
     void (async () => {
       try {
-        const [status, list] = await Promise.all([
-          window.piframe.pi.getStatus(),
+        const [env, list] = await Promise.all([
+          window.piframe.pi.getEnvironment(),
           window.piframe.pi.listSessions()
         ])
         if (cancelled) return
 
-        setPiStatus(status)
+        setPiEnvironment(env)
         const sorted = sortSessions(list)
         setSessions(sorted)
 
@@ -335,8 +330,8 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
           activeRef.current = nextDraft.id
         }
 
-        if (visible && status.install.installed && status.trust.state !== 'pending') {
-          await refreshLiveCatalog(status, activeRef.current ?? undefined)
+        if (visible) {
+          await refreshLiveCatalog(env, activeRef.current ?? undefined)
         }
       } catch (err) {
         if (!cancelled) setError((err as Error).message)
@@ -351,13 +346,12 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vaultPath])
 
-  // Lazily fetch live RPC models/commands when chat becomes visible and pi is ready.
+  // Lazily fetch live models/commands when chat becomes visible.
   useEffect(() => {
     if (!visible) return
-    if (!piStatus.install.installed || piStatus.trust.state === 'pending') return
     if (models.length > 0 && liveState !== null) return
-    void refreshLiveCatalog(piStatus, activeRef.current ?? undefined)
-  }, [visible, piStatus, models.length, liveState, refreshLiveCatalog])
+    void refreshLiveCatalog(piEnvironment, activeRef.current ?? undefined)
+  }, [visible, piEnvironment, models.length, liveState, refreshLiveCatalog])
 
   // Subscribe to streaming pi events from main process.
   useEffect(() => {
@@ -378,13 +372,8 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
       const sid = event.sessionId
 
       switch (event.type) {
-        case 'status_changed':
-          setPiStatus(event.status)
-          if (!event.status.install.installed || event.status.trust.state === 'pending') {
-            setModels([])
-            setExtensionCommands([])
-            setLiveState(null)
-          }
+        case 'environment_changed':
+          setPiEnvironment(event.environment)
           break
 
         case 'state_changed':
@@ -488,6 +477,18 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
           }
           if (activeRef.current === sid) {
             setPendingExtensionDialog(event.pending)
+          }
+          break
+        }
+
+        case 'extension_chat_block_request': {
+          if (event.pending) {
+            pendingChatBlocksBySession.current.set(sid, event.pending)
+          } else {
+            pendingChatBlocksBySession.current.delete(sid)
+          }
+          if (activeRef.current === sid) {
+            setPendingChatBlockRequest(event.pending)
           }
           break
         }
@@ -649,6 +650,7 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
         thinkingBuffers.current.delete(id)
         toolsBySession.current.delete(id)
         pendingDialogsBySession.current.delete(id)
+        pendingChatBlocksBySession.current.delete(id)
         setBusy((current) => {
           if (!current.has(id)) return current
           const next = new Set(current)
@@ -757,6 +759,20 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
     []
   )
 
+  const respondChatBlockRequest = useCallback(
+    async (requestId: string, response: ChatBlockResponse): Promise<boolean> => {
+      const id = activeRef.current
+      if (!id || isDraftSession(id)) return false
+      try {
+        return await window.piframe.pi.respondChatBlockRequest(id, requestId, response)
+      } catch (err) {
+        setError((err as Error).message)
+        return false
+      }
+    },
+    []
+  )
+
   const dismissExtensionNotification = useCallback((noteId: string): void => {
     const id = activeRef.current
     if (!id) return
@@ -836,7 +852,7 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
   const streaming = activeId !== null && (busy.has(activeId) || streamingText !== null)
 
   return {
-    piStatus,
+    piEnvironment,
     liveState,
     sessions,
     activeId,
@@ -846,6 +862,7 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
     streamingThinking,
     liveTools,
     pendingExtensionDialog,
+    pendingChatBlockRequest,
     extensionNotifications,
     extensionStatuses,
     extensionWidgets,
@@ -862,11 +879,11 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
     send,
     abort,
     respondExtensionDialog,
+    respondChatBlockRequest,
     dismissExtensionNotification,
     setModel,
     setThinkingLevel,
-    recheckPiInstall,
-    pickPiBinary,
+    reloadResources,
     setVaultTrust,
     refreshSessions,
     searchSessions,

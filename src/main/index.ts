@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, parse as parsePath, posix } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   app,
@@ -17,42 +17,33 @@ import {
 import { IPC_CHANNELS } from '../shared/ipc'
 import type {
   ChatAttachment,
+  ChatBlockResponse,
   ChatQuote,
-  DocumentWritePayload,
+  CustomProviderApi,
+  CustomProviderConfig,
   ExtensionDialogResponse,
-  OfficeExportPdfResult,
-  OfficeSaveCopyPayload,
+  PiPackageScope,
   PiQueueMode,
   PiStreamingBehavior,
   PiThinkingLevel,
-  SketchColors,
-  SketchData,
-  SpreadsheetWorkbookData,
   ThemeId,
   ThemeState,
   VaultSettings,
   VaultState,
   VaultTreeNode
 } from '../shared/types'
-import { AppConfigStore } from './app-config'
-import { PiRpcService } from './pi'
-import { configureBundledResources, NotebookService } from './python'
 import {
-  getFileExtension,
-  normalizeRelPath,
+  PIFRAME_EXT_SCHEME_PRIVILEGE,
+  PiframeExtensionManager,
+  registerPiframeExtProtocol
+} from './extensions'
+import { PiAuthManager, PiSdkService } from './pi'
+import {
   PIFRAME_ASSET_SCHEME_PRIVILEGE,
   registerPiframeAssetProtocol,
-  resolveVaultPath,
   VaultManager,
   VaultPathError
 } from './vault'
-import {
-  buildPrintableDocumentHtml,
-  defaultPdfExportPath,
-  readOfficeFile,
-  renderPrintableHtmlToPdfBuffer,
-  writePdfAtomic
-} from './vault/office'
 import {
   computeWelcomeMinimumSize,
   computeWelcomeWindowBounds,
@@ -78,24 +69,27 @@ interface DroppedFilePayload {
   bytes?: Uint8Array | ArrayBuffer
 }
 
-// Configure bundled Python and notebook worker locations BEFORE `app.whenReady()`.
-configureBundledResources(app.isPackaged, app.getAppPath(), process.resourcesPath)
-
-// Register `piframe-asset://` as a privileged standard/fetch/stream scheme BEFORE `app.whenReady()`.
+// Register `piframe-asset://` and `piframe-ext://` as privileged schemes BEFORE `app.whenReady()`.
 protocol.registerSchemesAsPrivileged([
   {
     scheme: PIFRAME_ASSET_SCHEME_PRIVILEGE.scheme,
     privileges: { ...PIFRAME_ASSET_SCHEME_PRIVILEGE.privileges }
+  },
+  {
+    scheme: PIFRAME_EXT_SCHEME_PRIVILEGE.scheme,
+    privileges: { ...PIFRAME_EXT_SCHEME_PRIVILEGE.privileges }
   }
 ])
 
 let mainWindow: BrowserWindow | null = null
 let currentTheme: ThemeId = 'bond'
-let appConfig: AppConfigStore | null = null
 let vaultManager: VaultManager | null = null
-let piService: PiRpcService | null = null
-let notebookService: NotebookService | null = null
+let authManager: PiAuthManager | null = null
+let extensionManager: PiframeExtensionManager | null = null
+let piService: PiSdkService | null = null
 let unsubPiEvents: (() => void) | null = null
+let unsubPkgProgress: (() => void) | null = null
+let unsubExtEvents: (() => void) | null = null
 let unsubWatchEvents: (() => void) | null = null
 let isQuitting = false
 let shutdownPromise: Promise<void> | null = null
@@ -178,13 +172,6 @@ function applyTheme(theme: ThemeId, persistToVault: boolean): ThemeState {
   return state
 }
 
-function requireAppConfig(): AppConfigStore {
-  if (!appConfig) {
-    appConfig = new AppConfigStore(app.getPath('userData'))
-  }
-  return appConfig
-}
-
 function requireVaultManager(): VaultManager {
   if (!vaultManager) {
     throw new Error('VaultManager is not initialized.')
@@ -192,11 +179,26 @@ function requireVaultManager(): VaultManager {
   return vaultManager
 }
 
-function requireNotebookService(): NotebookService {
-  if (!notebookService) {
-    throw new Error('NotebookService is not initialized.')
+function requireAuthManager(): PiAuthManager {
+  if (!authManager) {
+    authManager = new PiAuthManager({
+      onAuthFlowEvent: (event) => {
+        sendToMainWindow(IPC_CHANNELS.pi.onAuthFlowEvent, event)
+      },
+      openExternal: openValidatedExternalUrl
+    })
   }
-  return notebookService
+  return authManager
+}
+
+function requireExtensionManager(): PiframeExtensionManager {
+  if (!extensionManager) {
+    extensionManager = new PiframeExtensionManager()
+    unsubExtEvents = extensionManager.onEvent((event) => {
+      sendToMainWindow(IPC_CHANNELS.extensions.onEvent, event)
+    })
+  }
+  return extensionManager
 }
 
 const NATIVE_PASSTHROUGH_IMAGE_MIMES = new Set([
@@ -252,13 +254,17 @@ function normalizeImageWithElectron(
   }
 }
 
-function createPiService(vm: VaultManager): PiRpcService {
-  const service = new PiRpcService(vm, {
-    appConfig: requireAppConfig(),
+function createPiService(vm: VaultManager): PiSdkService {
+  const service = new PiSdkService(vm, {
+    authManager: requireAuthManager(),
+    extensionManager: requireExtensionManager(),
     normalizeImage: normalizeImageWithElectron
   })
   unsubPiEvents = service.onEvent((event) => {
     sendToMainWindow(IPC_CHANNELS.pi.onEvent, event)
+  })
+  unsubPkgProgress = service.onPackageProgress((event) => {
+    sendToMainWindow(IPC_CHANNELS.pi.onPackageProgress, event)
   })
   return service
 }
@@ -268,6 +274,10 @@ async function disposePiService(): Promise<void> {
     unsubPiEvents()
     unsubPiEvents = null
   }
+  if (unsubPkgProgress) {
+    unsubPkgProgress()
+    unsubPkgProgress = null
+  }
   if (piService) {
     const current = piService
     piService = null
@@ -275,19 +285,7 @@ async function disposePiService(): Promise<void> {
   }
 }
 
-function createNotebookService(vm: VaultManager): NotebookService {
-  return new NotebookService({
-    vault: vm,
-    onNotebookEvent: (event) => {
-      sendToMainWindow(IPC_CHANNELS.notebook.event, event)
-    },
-    onVenvProgress: (event) => {
-      sendToMainWindow(IPC_CHANNELS.venvs.progress, event)
-    }
-  })
-}
-
-function ensurePiService(): PiRpcService {
+function ensurePiService(): PiSdkService {
   const vm = requireVaultManager()
   if (!piService) {
     piService = createPiService(vm)
@@ -313,9 +311,6 @@ async function openVaultWithLifecycle(vaultPath: string): Promise<VaultState> {
   }
 
   const hadVaultOpen = vm.getVaultPath() !== null
-
-  // Stop active notebook kernels and external pi RPC processes before tearing down the previous vault.
-  await notebookService?.disposeAll()
   await disposePiService()
 
   let state: VaultState
@@ -323,12 +318,12 @@ async function openVaultWithLifecycle(vaultPath: string): Promise<VaultState> {
     state = vm.open(vaultPath)
   } finally {
     piService = createPiService(vm)
-    notebookService = createNotebookService(vm)
   }
 
-  // Sync Electron nativeTheme, macOS vibrancy/background, and renderer theme with vault settings.
-  applyTheme(state.settings.theme, false)
+  // Eagerly discover extensions so the left ribbon and file handlers populate immediately.
+  await piService.ensureResourcesLoaded(true).catch(() => undefined)
 
+  applyTheme(state.settings.theme, false)
   if (!hadVaultOpen) {
     expandWindowToWorkspace(mainWindow)
   }
@@ -337,12 +332,8 @@ async function openVaultWithLifecycle(vaultPath: string): Promise<VaultState> {
 }
 
 function normalizeBytesInput(input: Uint8Array | ArrayBuffer): Uint8Array {
-  if (input instanceof Uint8Array) {
-    return input
-  }
-  if (input instanceof ArrayBuffer) {
-    return new Uint8Array(input)
-  }
+  if (input instanceof Uint8Array) return input
+  if (input instanceof ArrayBuffer) return new Uint8Array(input)
   if (ArrayBuffer.isView(input)) {
     const view = input as ArrayBufferView
     return new Uint8Array(view.buffer, view.byteOffset, view.byteLength)
@@ -366,14 +357,10 @@ function handleImportDropped(
     for (let i = 0; i < entries.length; i += 1) {
       const entry = entries[i]
       if (typeof entry === 'string') {
-        if (entry.trim().length > 0) {
-          sourcePaths.push(entry)
-        }
+        if (entry.trim().length > 0) sourcePaths.push(entry)
         continue
       }
-      if (!entry || typeof entry !== 'object') {
-        continue
-      }
+      if (!entry || typeof entry !== 'object') continue
       if (typeof entry.sourcePath === 'string' && entry.sourcePath.trim().length > 0) {
         sourcePaths.push(entry.sourcePath)
         continue
@@ -383,9 +370,10 @@ function handleImportDropped(
         if (!stagingDir) {
           stagingDir = mkdtempSync(join(tmpdir(), 'piframe-drop-'))
         }
-        const rawName = typeof entry.name === 'string' && entry.name.trim().length > 0
-          ? basename(entry.name.trim())
-          : `dropped-file-${i + 1}`
+        const rawName =
+          typeof entry.name === 'string' && entry.name.trim().length > 0
+            ? basename(entry.name.trim())
+            : `dropped-file-${i + 1}`
         if (rawName === '.' || rawName === '..' || rawName === '.piframe' || rawName === '.git') {
           continue
         }
@@ -398,24 +386,20 @@ function handleImportDropped(
       }
     }
 
-    if (sourcePaths.length === 0) {
-      return []
-    }
+    if (sourcePaths.length === 0) return []
     return vm.importDropped(targetFolderRelPath, sourcePaths)
   } finally {
     if (stagingDir) {
       try {
         rmSync(stagingDir, { recursive: true, force: true })
       } catch {
-        // Best-effort cleanup of dropped-file staging dir.
+        // Best-effort cleanup.
       }
     }
   }
 }
 
 function initializeServices(): void {
-  appConfig = new AppConfigStore(app.getPath('userData'))
-
   const vm = new VaultManager({
     userDataDir: app.getPath('userData'),
     showItemInFolder: (fullPath) => {
@@ -428,24 +412,27 @@ function initializeServices(): void {
     sendToMainWindow(IPC_CHANNELS.vault.onWatchEvent, event)
   })
 
+  requireAuthManager()
+  requireExtensionManager()
   piService = createPiService(vm)
-  notebookService = createNotebookService(vm)
+  void piService.ensureResourcesLoaded().catch(() => undefined)
 }
 
 async function shutdownServices(): Promise<void> {
-  if (shutdownPromise) {
-    return shutdownPromise
-  }
+  if (shutdownPromise) return shutdownPromise
   shutdownPromise = (async () => {
-    await notebookService?.disposeAll()
     await disposePiService()
+    if (unsubExtEvents) {
+      unsubExtEvents()
+      unsubExtEvents = null
+    }
+    await extensionManager?.dispose()
+    await authManager?.dispose()
     if (unsubWatchEvents) {
       unsubWatchEvents()
       unsubWatchEvents = null
     }
-    if (vaultManager) {
-      vaultManager.close()
-    }
+    vaultManager?.close()
   })()
   return shutdownPromise
 }
@@ -466,15 +453,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.vault.open, async (_event, vaultPath: string) =>
     openVaultWithLifecycle(vaultPath)
   )
-
   ipcMain.handle(IPC_CHANNELS.vault.getRecent, () => requireVaultManager().getRecent())
-
   ipcMain.handle(IPC_CHANNELS.vault.removeRecent, (_event, vaultPath: string) =>
     requireVaultManager().removeRecent(vaultPath)
   )
-
   ipcMain.handle(IPC_CHANNELS.vault.getState, () => requireVaultManager().getState())
-
   ipcMain.handle(
     IPC_CHANNELS.vault.updateSettings,
     (_event, patch: Partial<VaultSettings>) => {
@@ -485,168 +468,60 @@ function registerIpcHandlers(): void {
       return updated
     }
   )
-
   ipcMain.handle(IPC_CHANNELS.vault.getTree, () => requireVaultManager().getTree())
 
   // --- files.* ---
-  ipcMain.handle(IPC_CHANNELS.files.read, (_event, relPath: string) =>
-    requireVaultManager().readFile(relPath)
+  ipcMain.handle(IPC_CHANNELS.files.stat, (_event, relPath: string) =>
+    requireVaultManager().statFile(relPath)
   )
-
-  ipcMain.handle(IPC_CHANNELS.files.readForceUtf8, (_event, relPath: string) =>
-    requireVaultManager().readFileForceUtf8(relPath)
+  ipcMain.handle(IPC_CHANNELS.files.readText, (_event, relPath: string) =>
+    requireVaultManager().readText(relPath)
   )
-
+  ipcMain.handle(IPC_CHANNELS.files.readBytes, (_event, relPath: string) =>
+    requireVaultManager().readBytes(relPath)
+  )
   ipcMain.handle(
-    IPC_CHANNELS.files.write,
+    IPC_CHANNELS.files.writeText,
     (_event, relPath: string, content: string, expectedHash?: string | null) =>
-      requireVaultManager().writeFile(relPath, content, expectedHash ?? null)
+      requireVaultManager().writeText(relPath, content, expectedHash ?? null)
   )
-
+  ipcMain.handle(
+    IPC_CHANNELS.files.writeBytes,
+    (_event, relPath: string, bytes: Uint8Array | ArrayBuffer, expectedHash?: string | null) =>
+      requireVaultManager().writeBytes(relPath, normalizeBytesInput(bytes), expectedHash ?? null)
+  )
+  ipcMain.handle(IPC_CHANNELS.files.getAssetUrl, (_event, relPath: string) =>
+    requireVaultManager().getAssetUrl(relPath)
+  )
   ipcMain.handle(
     IPC_CHANNELS.files.createFile,
     (_event, parentRelPath: string, name: string, initialContent?: string) =>
       requireVaultManager().createFile(parentRelPath, name, initialContent)
   )
-
   ipcMain.handle(
     IPC_CHANNELS.files.createFolder,
     (_event, parentRelPath: string, name: string) =>
       requireVaultManager().createFolder(parentRelPath, name)
   )
-
-  ipcMain.handle(IPC_CHANNELS.files.rename, async (_event, relPath: string, newName: string) => {
-    await notebookService?.stopSessionsForPrefix(relPath)
-    return requireVaultManager().rename(relPath, newName)
-  })
-
-  ipcMain.handle(IPC_CHANNELS.files.delete, async (_event, relPath: string) => {
-    await notebookService?.stopSessionsForPrefix(relPath)
+  ipcMain.handle(IPC_CHANNELS.files.rename, (_event, relPath: string, newName: string) =>
+    requireVaultManager().rename(relPath, newName)
+  )
+  ipcMain.handle(IPC_CHANNELS.files.delete, (_event, relPath: string) => {
     requireVaultManager().delete(relPath)
   })
-
   ipcMain.handle(
     IPC_CHANNELS.files.move,
-    async (_event, sourceRelPath: string, targetFolderRelPath: string) => {
-      await notebookService?.stopSessionsForPrefix(sourceRelPath)
-      return requireVaultManager().move(sourceRelPath, targetFolderRelPath)
-    }
+    (_event, sourceRelPath: string, targetFolderRelPath: string) =>
+      requireVaultManager().move(sourceRelPath, targetFolderRelPath)
   )
-
   ipcMain.handle(IPC_CHANNELS.files.revealInFinder, (_event, relPath: string) => {
     requireVaultManager().revealInFinder(relPath)
   })
-
   ipcMain.handle(
     IPC_CHANNELS.files.importDropped,
     (_event, targetFolderRelPath: string, entries: Array<string | DroppedFilePayload>) =>
       handleImportDropped(requireVaultManager(), targetFolderRelPath, entries)
   )
-
-  // --- office.* ---
-  ipcMain.handle(
-    IPC_CHANNELS.office.writeDocument,
-    (_event, relPath: string, payload: DocumentWritePayload, expectedHash?: string | null) =>
-      requireVaultManager().writeOfficeDocument(relPath, payload, expectedHash ?? null)
-  )
-
-  ipcMain.handle(
-    IPC_CHANNELS.office.writeSpreadsheet,
-    (_event, relPath: string, workbook: SpreadsheetWorkbookData, expectedHash?: string | null) =>
-      requireVaultManager().writeOfficeSpreadsheet(relPath, workbook, expectedHash ?? null)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.office.convertToModern, (_event, relPath: string) =>
-    requireVaultManager().convertOfficeToModern(relPath)
-  )
-
-  ipcMain.handle(
-    IPC_CHANNELS.office.saveAsCopy,
-    (_event, relPath: string, payload: OfficeSaveCopyPayload) =>
-      requireVaultManager().saveOfficeCopy(relPath, payload)
-  )
-
-  ipcMain.handle(
-    IPC_CHANNELS.office.exportDocumentPdf,
-    async (
-      _event,
-      relPath: string,
-      payload?: DocumentWritePayload
-    ): Promise<OfficeExportPdfResult> => {
-      const vm = requireVaultManager()
-      const vaultPath = vm.getVaultPath()
-      if (!vaultPath) {
-        throw new VaultPathError('ENOENT', 'No vault is currently open.')
-      }
-      const normalized = normalizeRelPath(relPath)
-      const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
-      if (!statSync(absPath).isFile()) {
-        throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
-      }
-      const ext = getFileExtension(posix.basename(normalized))
-      if (ext !== 'doc' && ext !== 'docx') {
-        throw new VaultPathError(
-          'EINVAL',
-          `PDF export is only supported for .doc and .docx files: ${normalized}`
-        )
-      }
-
-      const defaultPath = defaultPdfExportPath(vaultPath, normalized)
-      const saveOptions: Electron.SaveDialogOptions = {
-        title: 'Export as PDF',
-        defaultPath,
-        filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
-        properties: ['createDirectory', 'showOverwriteConfirmation']
-      }
-      const dialogResult =
-        mainWindow && !mainWindow.isDestroyed()
-          ? await dialog.showSaveDialog(mainWindow, saveOptions)
-          : await dialog.showSaveDialog(saveOptions)
-      if (dialogResult.canceled || !dialogResult.filePath) {
-        return { status: 'canceled' }
-      }
-
-      let docPayload: DocumentWritePayload
-      if (payload !== undefined) {
-        docPayload = payload
-      } else {
-        const loaded = await readOfficeFile(vaultPath, normalized)
-        if (loaded.kind !== 'document') {
-          throw new VaultPathError('EINVAL', `Not a Word document: ${normalized}`)
-        }
-        docPayload = { html: loaded.html, pageMargins: loaded.pageMargins }
-      }
-
-      const title = parsePath(posix.basename(normalized)).name
-      const printableHtml = buildPrintableDocumentHtml(docPayload, title)
-      const pdfBytes = await renderPrintableHtmlToPdfBuffer(printableHtml, docPayload.pageMargins)
-      const writtenPath = writePdfAtomic(dialogResult.filePath, pdfBytes)
-      return { status: 'ok', filePath: writtenPath }
-    }
-  )
-
-  // --- assets.* ---
-  ipcMain.handle(
-    IPC_CHANNELS.assets.saveImage,
-    (_event, bytes: Uint8Array | ArrayBuffer, mimeType?: string) =>
-      requireVaultManager().saveImage(normalizeBytesInput(bytes), mimeType)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.assets.readSketch, (_event, relAssetPath: string) =>
-    requireVaultManager().readSketch(relAssetPath)
-  )
-
-  ipcMain.handle(
-    IPC_CHANNELS.assets.saveSketch,
-    (_event, relAssetPath: string, data: SketchData, colors: SketchColors) =>
-      requireVaultManager().saveSketch(relAssetPath, data, colors)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.assets.getAssetUrl, (_event, relPath: string) =>
-    requireVaultManager().getAssetUrl(relPath)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.assets.pruneOrphans, () => requireVaultManager().pruneOrphans())
 
   // --- nav.* ---
   ipcMain.handle(IPC_CHANNELS.nav.setActiveFile, (_event, relPath: string | null) => {
@@ -654,85 +529,107 @@ function registerIpcHandlers(): void {
     if (vm.getVaultPath() === null) return
     vm.setActiveFile(relPath)
   })
-
   ipcMain.handle(IPC_CHANNELS.nav.getHistory, (_event, limit?: number) =>
     requireVaultManager().getNavigationHistory(limit)
   )
 
   // --- pi.* ---
-  ipcMain.handle(IPC_CHANNELS.pi.getStatus, async () => ensurePiService().getStatus())
-
-  ipcMain.handle(IPC_CHANNELS.pi.recheckInstall, async () => ensurePiService().recheckInstall(true))
-
-  ipcMain.handle(IPC_CHANNELS.pi.setBinaryPath, async (_event, binaryPath: string | null) =>
-    ensurePiService().setBinaryPath(binaryPath)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.pi.pickBinaryPath, async () => {
-    const options: Electron.OpenDialogOptions = {
-      title: 'Select pi executable',
-      properties: ['openFile', 'showHiddenFiles']
-    }
-    const result =
-      mainWindow && !mainWindow.isDestroyed()
-        ? await dialog.showOpenDialog(mainWindow, options)
-        : await dialog.showOpenDialog(options)
-    return result.canceled ? null : (result.filePaths[0] ?? null)
-  })
-
+  ipcMain.handle(IPC_CHANNELS.pi.getEnvironment, async () => ensurePiService().getEnvironment())
   ipcMain.handle(
     IPC_CHANNELS.pi.setVaultTrust,
     async (_event, decision: 'approved' | 'denied' | null) =>
       ensurePiService().setVaultTrust(decision)
   )
+  ipcMain.handle(IPC_CHANNELS.pi.reloadResources, async () =>
+    ensurePiService().reloadResources()
+  )
 
+  // Global providers & auth (~/.pi/agent/)
+  ipcMain.handle(IPC_CHANNELS.pi.listProviders, async () => requireAuthManager().listProviders())
+  ipcMain.handle(IPC_CHANNELS.pi.setApiKey, async (_event, providerId: string, apiKey: string) =>
+    requireAuthManager().setApiKey(providerId, apiKey)
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.logoutProvider, async (_event, providerId: string) =>
+    requireAuthManager().logoutProvider(providerId)
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.startOAuthLogin, async (_event, providerId: string) =>
+    requireAuthManager().startOAuthLogin(providerId)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.submitOAuthCode,
+    (_event, flowId: string, promptId: string, value: string) => {
+      requireAuthManager().submitOAuthCode(flowId, promptId, value)
+    }
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.cancelOAuthFlow, (_event, flowId: string) => {
+    requireAuthManager().cancelOAuthFlow(flowId)
+  })
+  ipcMain.handle(IPC_CHANNELS.pi.listCustomProviders, async () =>
+    requireAuthManager().listCustomProviders()
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.saveCustomProvider,
+    async (_event, config: CustomProviderConfig) => requireAuthManager().saveCustomProvider(config)
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.deleteCustomProvider, async (_event, providerId: string) =>
+    requireAuthManager().deleteCustomProvider(providerId)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.discoverEndpointModels,
+    async (_event, baseUrl: string, api: CustomProviderApi, apiKey?: string) =>
+      requireAuthManager().discoverEndpointModels(baseUrl, api, apiKey)
+  )
+
+  // Packages & extensions
+  ipcMain.handle(IPC_CHANNELS.pi.listPackages, async () => ensurePiService().listPackages())
+  ipcMain.handle(
+    IPC_CHANNELS.pi.installPackage,
+    async (_event, source: string, scope: PiPackageScope) =>
+      ensurePiService().installPackage(source, scope)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.removePackage,
+    async (_event, source: string, scope: PiPackageScope) =>
+      ensurePiService().removePackage(source, scope)
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.updatePackages, async (_event, source?: string) =>
+    ensurePiService().updatePackages(source)
+  )
+
+  // Sessions & chat
   ipcMain.handle(IPC_CHANNELS.pi.listSessions, async () => {
     if (requireVaultManager().getVaultPath() === null) return []
     return ensurePiService().listSessions()
   })
-
   ipcMain.handle(IPC_CHANNELS.pi.createSession, async (_event, title?: string) =>
     ensurePiService().createSession(title)
   )
-
   ipcMain.handle(IPC_CHANNELS.pi.getSessionMessages, async (_event, sessionId: string) =>
     ensurePiService().getSessionMessages(sessionId)
   )
-
   ipcMain.handle(IPC_CHANNELS.pi.deleteSession, async (_event, sessionId: string) =>
     ensurePiService().deleteSession(sessionId)
   )
-
-  ipcMain.handle(
-    IPC_CHANNELS.pi.renameSession,
-    async (_event, sessionId: string, title: string) =>
-      ensurePiService().renameSession(sessionId, title)
+  ipcMain.handle(IPC_CHANNELS.pi.renameSession, async (_event, sessionId: string, title: string) =>
+    ensurePiService().renameSession(sessionId, title)
   )
-
   ipcMain.handle(IPC_CHANNELS.pi.searchSessions, async (_event, query: string) => {
     if (requireVaultManager().getVaultPath() === null) return []
     return ensurePiService().searchSessions(query)
   })
-
   ipcMain.handle(IPC_CHANNELS.pi.setViewedSession, async (_event, sessionId: string | null) => {
     if (requireVaultManager().getVaultPath() === null) return
     await ensurePiService().setViewedSession(sessionId)
   })
-
-  ipcMain.handle(
-    IPC_CHANNELS.pi.stageMedia,
-    async (_event, entries: DroppedFilePayload[]) =>
-      ensurePiService().stageChatMedia(Array.isArray(entries) ? entries : [])
+  ipcMain.handle(IPC_CHANNELS.pi.stageMedia, async (_event, entries: DroppedFilePayload[]) =>
+    ensurePiService().stageChatMedia(Array.isArray(entries) ? entries : [])
   )
-
   ipcMain.handle(IPC_CHANNELS.pi.stageVaultMedia, async (_event, relPath: string) =>
     ensurePiService().stageVaultChatMedia(relPath)
   )
-
   ipcMain.handle(IPC_CHANNELS.pi.discardMedia, async (_event, storageName: string) =>
     ensurePiService().discardChatMedia(storageName)
   )
-
   ipcMain.handle(
     IPC_CHANNELS.pi.sendMessage,
     async (
@@ -744,201 +641,127 @@ function registerIpcHandlers(): void {
       streamingBehavior?: PiStreamingBehavior
     ) => ensurePiService().sendMessage(sessionId, text, quote, attachments, streamingBehavior)
   )
-
   ipcMain.handle(IPC_CHANNELS.pi.abort, async (_event, sessionId: string) =>
     ensurePiService().abort(sessionId)
   )
-
   ipcMain.handle(IPC_CHANNELS.pi.clearQueue, async (_event, sessionId: string) =>
     ensurePiService().clearQueue(sessionId)
   )
-
-  ipcMain.handle(IPC_CHANNELS.pi.getPendingExtensionDialog, async (_event, sessionId: string) => {
+  ipcMain.handle(IPC_CHANNELS.pi.getPendingExtensionDialog, (_event, sessionId: string) => {
     if (requireVaultManager().getVaultPath() === null) return null
     return ensurePiService().getPendingExtensionDialog(sessionId)
   })
-
   ipcMain.handle(
     IPC_CHANNELS.pi.respondExtensionDialog,
     async (_event, sessionId: string, requestId: string, response: ExtensionDialogResponse) =>
       ensurePiService().respondExtensionDialog(sessionId, requestId, response)
   )
-
+  ipcMain.handle(IPC_CHANNELS.pi.getPendingChatBlockRequest, (_event, sessionId: string) => {
+    if (requireVaultManager().getVaultPath() === null) return null
+    return ensurePiService().getPendingChatBlockRequest(sessionId)
+  })
+  ipcMain.handle(
+    IPC_CHANNELS.pi.respondChatBlockRequest,
+    async (_event, sessionId: string, requestId: string, response: ChatBlockResponse) =>
+      ensurePiService().respondChatBlockRequest(sessionId, requestId, response)
+  )
   ipcMain.handle(IPC_CHANNELS.pi.getLiveState, async (_event, sessionId?: string) => {
     if (requireVaultManager().getVaultPath() === null) return null
     return ensurePiService().getLiveState(sessionId)
   })
-
-  ipcMain.handle(IPC_CHANNELS.pi.listModels, async (_event, sessionId?: string) => {
-    if (requireVaultManager().getVaultPath() === null) return []
-    return ensurePiService().listModels(sessionId)
-  })
-
+  ipcMain.handle(IPC_CHANNELS.pi.listModels, async () => ensurePiService().listModels())
   ipcMain.handle(
     IPC_CHANNELS.pi.setModel,
     async (_event, sessionId: string, provider: string, modelId: string) =>
       ensurePiService().setModel(sessionId, provider, modelId)
   )
-
   ipcMain.handle(
     IPC_CHANNELS.pi.setThinkingLevel,
     async (_event, sessionId: string, level: PiThinkingLevel) =>
       ensurePiService().setThinkingLevel(sessionId, level)
   )
-
   ipcMain.handle(
     IPC_CHANNELS.pi.setSteeringMode,
     async (_event, sessionId: string, mode: PiQueueMode) =>
       ensurePiService().setSteeringMode(sessionId, mode)
   )
-
   ipcMain.handle(
     IPC_CHANNELS.pi.setFollowUpMode,
     async (_event, sessionId: string, mode: PiQueueMode) =>
       ensurePiService().setFollowUpMode(sessionId, mode)
   )
-
   ipcMain.handle(
     IPC_CHANNELS.pi.setAutoCompaction,
     async (_event, sessionId: string, enabled: boolean) =>
       ensurePiService().setAutoCompaction(sessionId, enabled)
   )
-
   ipcMain.handle(
     IPC_CHANNELS.pi.compact,
     async (_event, sessionId: string, customInstructions?: string) =>
       ensurePiService().compact(sessionId, customInstructions)
   )
-
   ipcMain.handle(IPC_CHANNELS.pi.listCommands, async (_event, sessionId?: string) => {
     if (requireVaultManager().getVaultPath() === null) return []
     return ensurePiService().listCommands(sessionId)
   })
 
+  // --- extensions.* ---
+  ipcMain.handle(IPC_CHANNELS.extensions.list, async () => {
+    await ensurePiService().ensureResourcesLoaded()
+    return requireExtensionManager().getExtensions()
+  })
+  ipcMain.handle(
+    IPC_CHANNELS.extensions.callBackend,
+    async (_event, extensionId: string, method: string, params?: unknown) =>
+      requireExtensionManager().callBackend(extensionId, method, params)
+  )
+
   // --- app.* ---
   ipcMain.handle(IPC_CHANNELS.app.getTheme, () => resolveThemeState())
-
   ipcMain.handle(IPC_CHANNELS.app.setTheme, (_event, theme: ThemeId) => applyTheme(theme, true))
-
-  ipcMain.handle(IPC_CHANNELS.app.openExternal, async (_event, url: string) => {
-    await openValidatedExternalUrl(url)
+  ipcMain.handle(IPC_CHANNELS.app.openExternal, async (_event, rawUrl: string) => {
+    await openValidatedExternalUrl(rawUrl)
   })
-
-  // --- venvs.* ---
-  ipcMain.handle(IPC_CHANNELS.venvs.list, async () => requireNotebookService().listVenvs())
-
-  ipcMain.handle(IPC_CHANNELS.venvs.pickLocation, async (_event, defaultPath?: string) => {
-    const activeVaultPath = vaultManager?.getVaultPath() ?? undefined
-    const resolvedDefault =
-      typeof defaultPath === 'string' && defaultPath.trim().length > 0
-        ? defaultPath
-        : activeVaultPath
-    const options: Electron.OpenDialogOptions = {
-      ...(resolvedDefault ? { defaultPath: resolvedDefault } : {}),
-      properties: ['openDirectory', 'createDirectory']
-    }
-    const result =
-      mainWindow && !mainWindow.isDestroyed()
-        ? await dialog.showOpenDialog(mainWindow, options)
-        : await dialog.showOpenDialog(options)
-    return result.canceled ? null : (result.filePaths[0] ?? null)
-  })
-
-  ipcMain.handle(
-    IPC_CHANNELS.venvs.create,
-    async (_event, args: { parentDir: string; name: string }) =>
-      requireNotebookService().createVenv(args.parentDir, args.name)
-  )
-
-  ipcMain.handle(
-    IPC_CHANNELS.venvs.registerExisting,
-    async (_event, venvPath: string, name?: string) =>
-      requireNotebookService().registerExistingVenv(venvPath, name)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.venvs.repair, async (_event, venvPath: string) =>
-    requireNotebookService().repairVenv(venvPath)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.venvs.remove, async (_event, venvPath: string) =>
-    requireNotebookService().removeVenv(venvPath)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.venvs.bundledStatus, async () =>
-    requireNotebookService().getBundledPythonStatus()
-  )
-
-  // --- notebook.* ---
-  ipcMain.handle(IPC_CHANNELS.notebook.getVenv, async (_event, notebookPath: string) =>
-    requireNotebookService().getNotebookVenv(notebookPath)
-  )
-
-  ipcMain.handle(
-    IPC_CHANNELS.notebook.setVenv,
-    async (_event, notebookPath: string, venvPath: string | null) =>
-      requireNotebookService().setNotebookVenv(notebookPath, venvPath)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.notebook.getStatus, async (_event, notebookPath: string) =>
-    requireNotebookService().getStatus(notebookPath)
-  )
-
-  ipcMain.handle(
-    IPC_CHANNELS.notebook.runCell,
-    async (_event, args: { notebookPath: string; cellId: string; code: string }) =>
-      requireNotebookService().runCell(args)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.notebook.interrupt, async (_event, notebookPath: string) =>
-    requireNotebookService().interrupt(notebookPath)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.notebook.restart, async (_event, notebookPath: string) =>
-    requireNotebookService().restart(notebookPath)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.notebook.stop, async (_event, notebookPath: string) =>
-    requireNotebookService().stop(notebookPath)
-  )
 }
 
 function createWindow(): BrowserWindow {
+  const state = resolveThemeState()
   const isMac = process.platform === 'darwin'
-  const themeState = resolveThemeState()
-  const solidBg = themeState.effectiveAppearance === 'light' ? PANDA_SOLID_BG : BOND_SOLID_BG
-  const hasOpenVault = (vaultManager?.getVaultPath() ?? null) !== null
-  const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  const bounds = hasOpenVault
-    ? workArea
-    : computeWelcomeWindowBounds(workArea, vaultManager?.getRecent().length ?? 0)
-  const minSize = hasOpenVault
+  const solidBg = state.effectiveAppearance === 'light' ? PANDA_SOLID_BG : BOND_SOLID_BG
+  const workArea = screen.getPrimaryDisplay().workArea
+  const hasOpenVault = vaultManager?.getVaultPath() !== null
+  const recentCount = vaultManager?.getRecent().length ?? 0
+  const initialBounds = hasOpenVault ? workArea : computeWelcomeWindowBounds(workArea, recentCount)
+  const initialMinSize = hasOpenVault
     ? computeWorkspaceMinimumSize(workArea)
     : computeWelcomeMinimumSize(workArea)
 
-  const appIcon = loadAppIcon()
   const win = new BrowserWindow({
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width,
-    height: bounds.height,
-    minWidth: minSize.width,
-    minHeight: minSize.height,
+    x: initialBounds.x,
+    y: initialBounds.y,
+    width: initialBounds.width,
+    height: initialBounds.height,
+    minWidth: initialMinSize.width,
+    minHeight: initialMinSize.height,
+    title: 'piframe',
+    icon: loadAppIcon(),
     show: false,
-    ...(appIcon ? { icon: appIcon } : {}),
-    titleBarStyle: isMac ? 'hiddenInset' : 'default',
-    ...(isMac && !themeState.reducedTransparency
+    ...(isMac
       ? {
-          vibrancy: 'under-window' as const,
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 14, y: 15 },
+          vibrancy: state.reducedTransparency ? undefined : ('under-window' as const),
           visualEffectState: 'followWindow' as const,
-          backgroundColor: '#00000000'
+          backgroundColor: state.reducedTransparency ? solidBg : '#00000000'
         }
-      : { backgroundColor: solidBg }),
+      : {
+          backgroundColor: solidBg
+        }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true,
-      webviewTag: false
+      sandbox: true
     }
   })
 
@@ -946,76 +769,63 @@ function createWindow(): BrowserWindow {
     win.show()
   })
 
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const safe = validateExternalHttpUrl(url)
+      void shell.openExternal(safe)
+    } catch {
+      // Block non-http(s) popups.
+    }
+    return { action: 'deny' }
+  })
+
+  win.webContents.on('will-navigate', (event, targetUrl) => {
+    const devUrl = process.env['ELECTRON_RENDERER_URL']
+    const isAllowedLocal =
+      (devUrl && targetUrl.startsWith(devUrl)) || targetUrl.startsWith('file://')
+    if (!isAllowedLocal) {
+      event.preventDefault()
+      try {
+        const safe = validateExternalHttpUrl(targetUrl)
+        void shell.openExternal(safe)
+      } catch {
+        // Ignore disallowed navigation schemes.
+      }
+    }
+  })
+
+  if (process.env['ELECTRON_RENDERER_URL']) {
+    void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+
   win.on('closed', () => {
     if (mainWindow === win) {
       mainWindow = null
     }
-    void notebookService?.disposeAll().catch(() => {
-      // Best-effort cleanup on window close.
-    })
-    void disposePiService().catch(() => {
-      // Best-effort cleanup on window close.
-    })
-    if (process.platform !== 'darwin') {
-      app.quit()
-    }
   })
-
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    void openValidatedExternalUrl(url).catch(() => {
-      // Ignore disallowed external protocols.
-    })
-    return { action: 'deny' }
-  })
-
-  const devServerOrigin = process.env.ELECTRON_RENDERER_URL
-    ? new URL(process.env.ELECTRON_RENDERER_URL).origin
-    : null
-
-  win.webContents.on('will-navigate', (event, targetUrl) => {
-    try {
-      const parsed = new URL(targetUrl)
-      if (devServerOrigin && parsed.origin === devServerOrigin) {
-        return
-      }
-      if (parsed.protocol === 'file:' && targetUrl.endsWith('/renderer/index.html')) {
-        return
-      }
-      event.preventDefault()
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        void openValidatedExternalUrl(targetUrl).catch(() => {})
-      }
-    } catch {
-      event.preventDefault()
-    }
-  })
-
-  if (process.env.ELECTRON_RENDERER_URL) {
-    void win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'))
-  }
 
   return win
 }
 
 app.whenReady().then(() => {
-  nativeTheme.themeSource = 'dark'
-
-  if (process.platform === 'darwin') {
+  if (process.platform === 'darwin' && app.dock) {
     const dockIcon = loadAppIcon()
-    if (dockIcon) app.dock?.setIcon(dockIcon)
+    if (dockIcon) app.dock.setIcon(dockIcon)
   }
 
-  initializeServices()
-  registerPiframeAssetProtocol(() => vaultManager?.getVaultPath() ?? null)
-  registerIpcHandlers()
-
-  // Deny all browser permissions by default.
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
     callback(false)
   })
   session.defaultSession.setPermissionCheckHandler(() => false)
+
+  initializeServices()
+
+  registerPiframeAssetProtocol(() => vaultManager?.getVaultPath() ?? null)
+  registerPiframeExtProtocol((extId) => requireExtensionManager().getExtensionRootDir(extId))
+
+  registerIpcHandlers()
 
   nativeTheme.on('updated', () => {
     const state = resolveThemeState()
@@ -1026,33 +836,10 @@ app.whenReady().then(() => {
   mainWindow = createWindow()
 
   app.on('activate', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      ensurePiService()
+    if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createWindow()
     }
   })
-})
-
-const SHUTDOWN_TIMEOUT_MS = 3_000
-
-app.on('before-quit', (event) => {
-  event.preventDefault()
-  if (isQuitting) return
-  isQuitting = true
-
-  const forceExitTimer = setTimeout(() => {
-    app.exit(0)
-  }, SHUTDOWN_TIMEOUT_MS)
-  forceExitTimer.unref()
-
-  void shutdownServices()
-    .catch(() => {
-      // Best-effort cleanup on app exit.
-    })
-    .finally(() => {
-      clearTimeout(forceExitTimer)
-      app.exit(0)
-    })
 })
 
 app.on('window-all-closed', () => {
@@ -1061,4 +848,11 @@ app.on('window-all-closed', () => {
   }
 })
 
-export { mainWindow }
+app.on('before-quit', (event) => {
+  if (isQuitting) return
+  event.preventDefault()
+  isQuitting = true
+  void shutdownServices().finally(() => {
+    app.quit()
+  })
+})

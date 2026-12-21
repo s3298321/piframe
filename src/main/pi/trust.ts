@@ -1,18 +1,19 @@
 /**
- * Vault Project Trust detection for headless `pi --mode rpc`.
+ * Vault Project Trust management backed directly by upstream `ProjectTrustStore`
+ * (`<agentDir>/trust.json`) and `hasTrustRequiringProjectResources`.
  *
- * Headless `pi --mode rpc` cannot display an interactive project-trust prompt.
- * We detect `pi`'s trust-gated project resources (`.pi/*` and `.agents/skills`),
- * resolve any existing decision from `AppConfigStore` (Electron `userData` — never
- * from inside the vault) or read-only `~/.pi/agent/trust.json`, and supply
- * `--approve` or `--no-approve` accordingly.
+ * Trust decisions saved in piframe are stored in standard `~/.pi/agent/trust.json`
+ * so piframe and the `pi` CLI stay 100% in sync.
  */
 
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
+import {
+  hasTrustRequiringProjectResources,
+  ProjectTrustStore
+} from '@earendil-works/pi-coding-agent'
 import type { PiVaultTrustStatus } from '../../shared/types'
-import type { AppConfigStore } from '../app-config'
+import { ensurePiAgentPaths } from './agent-dir'
 
 /** Relative paths inside a vault that require pi project trust. */
 const TRUST_GATED_REL_PATHS = [
@@ -27,111 +28,20 @@ const TRUST_GATED_REL_PATHS = [
   '.agents/skills'
 ] as const
 
-function canonicalizePath(target: string): string {
-  const resolved = path.resolve(target)
-  try {
-    return realpathSync(resolved)
-  } catch {
-    return resolved
-  }
-}
-
 /** Returns vault-relative paths of any trust-gated `.pi/` or `.agents/skills` resources present. */
 export function detectTrustGatedResources(vaultPath: string): string[] {
   const detected: string[] = []
   for (const rel of TRUST_GATED_REL_PATHS) {
-    const abs = path.join(vaultPath, rel)
-    if (existsSync(abs)) {
+    if (existsSync(path.join(vaultPath, rel))) {
       detected.push(rel)
     }
   }
   return detected
 }
 
-/**
- * Best-effort read-only lookup of pi CLI's `~/.pi/agent/trust.json` (or `PI_CODING_AGENT_DIR/trust.json`).
- * Returns `'approved'`, `'denied'`, or `null` if no matching entry exists.
- */
-export function readPiCliTrustDecision(
-  vaultPath: string,
-  options?: { agentDir?: string }
-): 'approved' | 'denied' | null {
-  const agentDir =
-    options?.agentDir ??
-    process.env.PI_CODING_AGENT_DIR?.trim() ??
-    path.join(homedir(), '.pi', 'agent')
-  const trustFile = path.join(agentDir, 'trust.json')
-  if (!existsSync(trustFile)) {
-    return null
-  }
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(readFileSync(trustFile, 'utf8'))
-  } catch {
-    return null
-  }
-
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return null
-  }
-
-  const target = canonicalizePath(vaultPath)
-  const record = parsed as Record<string, unknown>
-
-  // Support both flat map `{ "/path": "trusted" | true | "approved" | "untrusted" | false }`
-  // and `{ projects: { ... } }` shapes.
-  const entriesObj =
-    record.projects && typeof record.projects === 'object' && !Array.isArray(record.projects)
-      ? (record.projects as Record<string, unknown>)
-      : record
-
-  let bestMatchLen = -1
-  let bestDecision: 'approved' | 'denied' | null = null
-
-  for (const [rawKey, rawValue] of Object.entries(entriesObj)) {
-    if (!rawKey || rawKey === 'version') continue
-    const keyCanonical = canonicalizePath(rawKey)
-    const isMatch =
-      target === keyCanonical ||
-      target.startsWith(keyCanonical.endsWith(path.sep) ? keyCanonical : keyCanonical + path.sep)
-    if (!isMatch || keyCanonical.length <= bestMatchLen) continue
-
-    const decision = interpretTrustValue(rawValue)
-    if (decision !== null) {
-      bestMatchLen = keyCanonical.length
-      bestDecision = decision
-    }
-  }
-
-  return bestDecision
-}
-
-function interpretTrustValue(raw: unknown): 'approved' | 'denied' | null {
-  if (raw === true) return 'approved'
-  if (raw === false) return 'denied'
-  if (typeof raw === 'string') {
-    const lower = raw.toLowerCase()
-    if (lower === 'trusted' || lower === 'approved' || lower === 'allow' || lower === 'always') {
-      return 'approved'
-    }
-    if (lower === 'untrusted' || lower === 'denied' || lower === 'deny' || lower === 'never') {
-      return 'denied'
-    }
-  }
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    const obj = raw as Record<string, unknown>
-    if ('trusted' in obj) return interpretTrustValue(obj.trusted)
-    if ('decision' in obj) return interpretTrustValue(obj.decision)
-    if ('status' in obj) return interpretTrustValue(obj.status)
-  }
-  return null
-}
-
-/** Evaluates trust status for `vaultPath`. */
+/** Evaluates trust status for `vaultPath` using Pi's standard `ProjectTrustStore`. */
 export function evaluateVaultTrust(
   vaultPath: string | null,
-  appConfig: Pick<AppConfigStore, 'getVaultTrust'>,
   options?: { piAgentDir?: string }
 ): PiVaultTrustStatus {
   if (!vaultPath) {
@@ -139,26 +49,33 @@ export function evaluateVaultTrust(
   }
 
   const detectedPaths = detectTrustGatedResources(vaultPath)
-  if (detectedPaths.length === 0) {
+  const needsTrust = detectedPaths.length > 0 || hasTrustRequiringProjectResources(vaultPath)
+  if (!needsTrust) {
     return { state: 'not_needed', detectedPaths: [] }
   }
 
-  const stored = appConfig.getVaultTrust(vaultPath)
-  if (stored === 'approved' || stored === 'denied') {
-    return { state: stored, detectedPaths, source: 'piframe' }
-  }
+  const { agentDir } = ensurePiAgentPaths(options?.piAgentDir)
+  const store = new ProjectTrustStore(agentDir)
+  const decision = store.get(vaultPath)
 
-  const piCli = readPiCliTrustDecision(vaultPath, { agentDir: options?.piAgentDir })
-  if (piCli === 'approved' || piCli === 'denied') {
-    return { state: piCli, detectedPaths, source: 'pi-cli' }
+  if (decision === true) {
+    return { state: 'approved', detectedPaths, source: 'pi-trust-store' }
   }
-
+  if (decision === false) {
+    return { state: 'denied', detectedPaths, source: 'pi-trust-store' }
+  }
   return { state: 'pending', detectedPaths }
 }
 
-/** Returns CLI flags for `pi --mode rpc` corresponding to the evaluated vault trust status. */
-export function trustFlagsForStatus(trust: PiVaultTrustStatus): string[] {
-  if (trust.state === 'approved') return ['--approve']
-  if (trust.state === 'denied' || trust.state === 'pending') return ['--no-approve']
-  return []
+/** Persists a vault project trust decision directly in Pi's standard `<agentDir>/trust.json`. */
+export function setVaultTrustDecision(
+  vaultPath: string,
+  decision: 'approved' | 'denied' | null,
+  options?: { piAgentDir?: string }
+): PiVaultTrustStatus {
+  const { agentDir } = ensurePiAgentPaths(options?.piAgentDir)
+  const store = new ProjectTrustStore(agentDir)
+  const value = decision === 'approved' ? true : decision === 'denied' ? false : null
+  store.set(vaultPath, value)
+  return evaluateVaultTrust(vaultPath, options)
 }

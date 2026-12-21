@@ -21,7 +21,6 @@ export interface FileTreeSidebarProps {
   onImportDropped: (targetFolderRelPath: string, files: File[]) => Promise<void>
   onPickVault: () => void
   onSelectVault: (vaultPath: string) => void
-  onOpenSettings: () => void
 }
 
 type DraggedEntry = { path: string; kind: 'file' | 'folder' }
@@ -66,9 +65,6 @@ function fileIcon(node: VaultTreeNode): ActionIcon {
 }
 
 function displayLabel(node: VaultTreeNode): string {
-  if (node.kind === 'file' && node.extension.toLowerCase() === 'md') {
-    return node.name.slice(0, -3)
-  }
   return node.name
 }
 
@@ -89,8 +85,7 @@ export default function FileTreeSidebar({
   onRevealInFinder,
   onImportDropped,
   onPickVault,
-  onSelectVault,
-  onOpenSettings
+  onSelectVault
 }: FileTreeSidebarProps): JSX.Element {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [selectedFolder, setSelectedFolder] = useState('')
@@ -529,18 +524,6 @@ export default function FileTreeSidebar({
           <FileDraft depth={0} onCommit={commitNewFile} onCancel={() => setDraftFile(null)} />
         )}
       </nav>
-
-      <div className="sidebar-footer">
-        <button
-          type="button"
-          className="sidebar-settings-btn"
-          title="Settings (⌘,)"
-          onClick={onOpenSettings}
-        >
-          <Icon name="settings" className="sidebar-settings-icon" />
-          <span>Settings</span>
-        </button>
-      </div>
 
       <div
         className="sidebar-grip"

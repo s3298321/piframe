@@ -4,8 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   PiChatMessage,
+  PiEnvironmentInfo,
   PiSessionSummary,
-  PiStatusSnapshot,
   PiToolActivity
 } from '../../src/shared/types'
 import SideChatPanel from '../../src/renderer/sidechat/SideChatPanel'
@@ -30,16 +30,15 @@ function makeSession(overrides: Partial<PiSessionSummary> = {}): PiSessionSummar
   }
 }
 
-function makeReadyStatus(overrides: Partial<PiStatusSnapshot> = {}): PiStatusSnapshot {
+function makeReadyEnvironment(overrides: Partial<PiEnvironmentInfo> = {}): PiEnvironmentInfo {
   return {
-    install: {
-      installed: true,
-      binaryPath: '/usr/local/bin/pi',
-      configuredPath: null,
-      version: '1.10.0',
-      source: 'path'
-    },
+    agentDir: '/tmp/.pi/agent',
+    sdkVersion: '1.10.0',
     trust: { state: 'not_needed', detectedPaths: [] },
+    loadedExtensionCount: 0,
+    loadedSkillCount: 0,
+    loadedPromptCount: 0,
+    diagnostics: [],
     ...overrides
   }
 }
@@ -49,7 +48,7 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
   const busy = overrides.busy ?? new Set<string>()
   const activeId = overrides.activeId !== undefined ? overrides.activeId : session.id
   return {
-    piStatus: makeReadyStatus(),
+    piEnvironment: makeReadyEnvironment(),
     liveState: null,
     sessions: [session],
     activeId,
@@ -59,6 +58,7 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     streamingThinking: null,
     liveTools: [],
     pendingExtensionDialog: null,
+    pendingChatBlockRequest: null,
     extensionNotifications: [],
     extensionStatuses: {},
     extensionWidgets: {},
@@ -86,11 +86,11 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     send: vi.fn(async () => true),
     abort: vi.fn(async () => undefined),
     respondExtensionDialog: vi.fn(async () => true),
+    respondChatBlockRequest: vi.fn(async () => true),
     dismissExtensionNotification: vi.fn(),
     setModel: vi.fn(async () => undefined),
     setThinkingLevel: vi.fn(async () => undefined),
-    recheckPiInstall: vi.fn(async () => undefined),
-    pickPiBinary: vi.fn(async () => undefined),
+    reloadResources: vi.fn(async () => undefined),
     setVaultTrust: vi.fn(async () => undefined),
     refreshSessions: vi.fn(async () => [session]),
     searchSessions: vi.fn(async () => []),
@@ -127,18 +127,9 @@ describe('SideChatPanel', () => {
     vi.unstubAllGlobals()
   })
 
-  it('renders Pi CLI not-found onboarding card and disables composer when pi is not installed', () => {
+  it('prompts user to configure a provider when no configured models are available', () => {
+    const onOpenSettings = vi.fn()
     const chat = makeChatState({
-      piStatus: {
-        install: {
-          installed: false,
-          binaryPath: null,
-          configuredPath: null,
-          version: null,
-          source: 'none'
-        },
-        trust: { state: 'not_needed', detectedPaths: [] }
-      },
       models: []
     })
 
@@ -154,28 +145,25 @@ describe('SideChatPanel', () => {
           onQuoteClear={() => undefined}
           onAskAbout={() => undefined}
           onWidthChange={() => undefined}
-          onOpenSettings={() => undefined}
+          onOpenSettings={onOpenSettings}
         />
       )
     })
 
-    expect(container.textContent).toContain('Pi CLI not found')
-    const textarea = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
-    expect(textarea.disabled).toBe(true)
-
-    const locateBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Locate pi')
+    expect(container.textContent).toContain('No model provider signed in')
+    const cfgBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Configure Providers')
     )
-    expect(locateBtn).toBeDefined()
+    expect(cfgBtn).toBeDefined()
     act(() => {
-      locateBtn!.click()
+      cfgBtn!.click()
     })
-    expect(chat.pickPiBinary).toHaveBeenCalledTimes(1)
+    expect(onOpenSettings).toHaveBeenCalledWith('providers')
   })
 
   it('renders vault .pi/ project trust banner and forwards approval/denial choices', () => {
     const chat = makeChatState({
-      piStatus: makeReadyStatus({
+      piEnvironment: makeReadyEnvironment({
         trust: {
           state: 'pending',
           detectedPaths: ['.pi/settings.json', '.pi/extensions']

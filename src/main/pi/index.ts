@@ -1,9 +1,17 @@
+/**
+ * Public exports for the embedded `@earendil-works/pi-coding-agent` SDK backend.
+ */
+
+export { ensurePiAgentPaths, type PiAgentPaths, resolvePiAgentDir } from './agent-dir'
+export { normalizeModelModalities, PiAuthManager, type PiAuthManagerOptions } from './auth'
 export {
-  discoverPiBinary,
-  type DiscoverPiOptions,
-  type PiDiscoveryResult,
-  resetLoginShellPathCache
-} from './discovery'
+  deleteCustomProvider,
+  discoverEndpointModels,
+  getCustomProviderIds,
+  listCustomProviders,
+  normalizeEndpointBaseUrl,
+  saveCustomProvider
+} from './custom-providers'
 export {
   discardChatMedia,
   MAX_CHAT_IMAGE_BYTES,
@@ -12,40 +20,26 @@ export {
   stageChatMediaEntries,
   stageVaultChatMedia
 } from './media-attachments'
-export { PiProcessPool, type PiProcessPoolOptions } from './rpc-pool'
-export { PiRpcProcess, type PiRpcProcessOptions } from './rpc-process'
+export { PiPackageService, type PiPackageServiceOptions, resolveHostPath } from './packages'
 export {
-  normalizeRpcStats,
-  type RpcCommandInfo,
-  type RpcExtensionUiRequestRecord,
-  type RpcModel,
-  type RpcResponseRecord,
-  type RpcStateData,
-  type RpcWireRecord
-} from './rpc-types'
+  type PiframeExtensionUIContext,
+  type PiframeSessionUiHook,
+  PiSdkService,
+  type PiSdkServiceOptions
+} from './service'
 export { SessionSearchIndex } from './session-search'
 export {
-  buildMessagesFromBranch,
-  convertRawAgentMessage,
   deleteSessionFileOnDisk,
-  deriveFallbackTitleFromText,
   ensureVaultSessionsDir,
-  extractInlineQuoteFromPrompt,
-  extractTextFromContent,
-  extractThinkingFromContent,
-  formatToolResultPreview,
   getVaultSessionsDir,
   parseSessionJsonl,
   readSessionMessagesFromDisk,
-  reconstructActiveBranch,
   scanVaultSessions,
   summarizeSessionFile
 } from './session-store'
-export { formatUserPromptWithQuote, PiRpcService, type PiRpcServiceOptions } from './service'
 export {
   detectTrustGatedResources,
   evaluateVaultTrust,
-  readPiCliTrustDecision,
-  trustFlagsForStatus
+  setVaultTrustDecision
 } from './trust'
 export type { ImageContent, PiImageNormalizer, VaultAccessPort } from './types'

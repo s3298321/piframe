@@ -1,7 +1,7 @@
 /**
  * VaultManager: orchestrates opening a vault (`<vault>/.piframe/piframe.db`),
  * debounced recursive filesystem watching, recent vaults persistence,
- * file/asset/navigation operations, and session metadata storage.
+ * generic file primitives, navigation history, and session metadata storage.
  */
 
 import {
@@ -16,76 +16,46 @@ import {
 import path from 'node:path'
 import * as electron from 'electron'
 import {
-  DEFAULT_SKETCH_SETTINGS,
   DEFAULT_VAULT_SETTINGS,
-  type DocumentWritePayload,
-  type FileContentResult,
+  type FileBinaryWriteResult,
+  type FileBytesResult,
+  type FileStatResult,
+  type FileTextResult,
   type FileWriteResult,
   type NavigationEntry,
-  type OfficeSaveCopyPayload,
-  type OfficeWriteResult,
   type PiSessionSummary,
-  type SketchColors,
-  type SketchData,
-  type SpreadsheetWorkbookData,
-  type TextFileContentResult,
   type VaultInfo,
   type VaultSettings,
   type VaultState,
   type VaultTreeNode,
   type VaultWatchEvent
 } from '../../shared/types'
-import {
-  type PruneOrphansOptions,
-  pruneVaultOrphanAssets,
-  readVaultSketch,
-  saveVaultImage,
-  saveVaultSketch
-} from './assets'
-import {
-  type SessionMetaInput,
-  type StoredVenvRecord,
-  type UpsertVenvInput,
-  VaultDatabase
-} from './db'
+import { type SessionMetaInput, VaultDatabase } from './db'
 import {
   atomicWriteBytes,
-  buildSingleNode,
   buildVaultTree,
   createVaultFile,
   createVaultFolder,
   deleteVaultEntry,
-  getFileExtension,
   importDroppedEntries,
   moveVaultEntry,
-  readVaultFile,
-  readVaultFileForceUtf8,
+  readVaultBytes,
+  readVaultText,
   renameVaultEntry,
+  statVaultFile,
   TEMP_FILE_SUFFIX,
-  writeVaultFile
+  writeVaultBytes,
+  writeVaultText
 } from './files'
-import {
-  convertOfficeToModern,
-  createEmptyOfficeFile,
-  isOfficeExtension,
-  readOfficeFile,
-  saveOfficeCopy,
-  writeOfficeDocument,
-  writeOfficeSpreadsheet
-} from './office'
 import {
   getRealVaultRoot,
   isHiddenSystemEntry,
   isInsidePiframeDir,
-  isInsidePythonVenv,
   normalizeRelPath,
   resolveVaultPath,
   toAssetUrl,
-  validateEntryName,
   VaultPathError
 } from './paths'
-
-export type { StoredVenvRecord, UpsertVenvInput }
 
 const MAX_RECENT_VAULTS = 20
 const DEFAULT_WATCH_DEBOUNCE_MS = 120
@@ -107,10 +77,7 @@ interface ActiveVaultContext {
 }
 
 function defaultSettingsCopy(): VaultSettings {
-  return {
-    ...DEFAULT_VAULT_SETTINGS,
-    sketch: { ...DEFAULT_SKETCH_SETTINGS }
-  }
+  return { ...DEFAULT_VAULT_SETTINGS }
 }
 
 function resolveDefaultUserDataDir(): string | null {
@@ -152,7 +119,6 @@ export class VaultManager {
     this.showItemInFolderFn = options?.showItemInFolder ?? defaultShowItemInFolder
   }
 
-  /** Opens a vault directory, initializes `.piframe/piframe.db`, and starts the debounced watcher. */
   open(vaultPath: string): VaultState {
     if (typeof vaultPath !== 'string' || vaultPath.trim().length === 0) {
       throw new VaultPathError('EINVAL', 'Vault path must not be empty.')
@@ -181,7 +147,7 @@ export class VaultManager {
     this.startWatcher(realVaultPath)
 
     const settings = db.getSettings()
-    const tree = buildVaultTree(realVaultPath, settings.assetsDir)
+    const tree = buildVaultTree(realVaultPath)
 
     return {
       vault: info,
@@ -190,7 +156,6 @@ export class VaultManager {
     }
   }
 
-  /** Closes the currently active vault (stops watcher and closes SQLite DB). */
   close(): void {
     this.stopWatcher()
     if (this.active !== null) {
@@ -199,18 +164,16 @@ export class VaultManager {
     }
   }
 
-  /** Returns the canonical path of the currently open vault, or null if none is open. */
   getVaultPath(): string | null {
     return this.active?.vaultPath ?? null
   }
 
-  /** Returns the full VaultState for the active vault, or null if no vault is open. */
   getState(): VaultState | null {
     if (this.active === null) {
       return null
     }
     const settings = this.active.db.getSettings()
-    const tree = buildVaultTree(this.active.vaultPath, settings.assetsDir)
+    const tree = buildVaultTree(this.active.vaultPath)
     return {
       vault: { ...this.active.info },
       settings,
@@ -218,7 +181,6 @@ export class VaultManager {
     }
   }
 
-  /** Returns the active vault's settings (or defaults if no vault is open). */
   getSettings(): VaultSettings {
     if (this.active === null) {
       return defaultSettingsCopy()
@@ -226,20 +188,16 @@ export class VaultManager {
     return this.active.db.getSettings()
   }
 
-  /** Updates active vault settings and persists them to SQLite. */
   updateSettings(patch: Partial<VaultSettings>): VaultSettings {
     const active = this.requireActive()
     return active.db.updateSettings(patch)
   }
 
-  /** Returns the sorted VaultTreeNode[] for the active vault. */
   getTree(): VaultTreeNode[] {
     const active = this.requireActive()
-    const settings = active.db.getSettings()
-    return buildVaultTree(active.vaultPath, settings.assetsDir)
+    return buildVaultTree(active.vaultPath)
   }
 
-  /** Returns the list of recently opened vaults that still exist on disk. */
   getRecent(): VaultInfo[] {
     const recentFile = this.getRecentVaultsFilePath()
     if (recentFile === null || !existsSync(recentFile)) {
@@ -279,7 +237,6 @@ export class VaultManager {
     }
   }
 
-  /** Removes a vault path from the persisted recent vaults list without touching files on disk. */
   removeRecent(vaultPath: string): VaultInfo[] {
     const recentFile = this.getRecentVaultsFilePath()
     if (recentFile === null) {
@@ -305,12 +262,11 @@ export class VaultManager {
       mkdirSync(path.dirname(recentFile), { recursive: true })
       atomicWriteBytes(recentFile, JSON.stringify(updated, null, 2))
     } catch {
-      // Non-fatal: failing to persist recent list should not crash the app.
+      // Non-fatal.
     }
     return updated
   }
 
-  /** Subscribes to debounced vault filesystem change events. Returns an unsubscribe function. */
   onWatchEvent(listener: (event: VaultWatchEvent) => void): () => void {
     this.watchListeners.add(listener)
     return () => {
@@ -320,133 +276,65 @@ export class VaultManager {
 
   // --- files.* ---
 
-  async readFile(relPath: string): Promise<FileContentResult> {
+  statFile(relPath: string): FileStatResult {
     const active = this.requireActive()
-    const normalized = normalizeRelPath(relPath)
-    const ext = getFileExtension(path.posix.basename(normalized))
-    if (isOfficeExtension(ext)) {
-      return readOfficeFile(active.vaultPath, normalized)
-    }
-    return readVaultFile(active.vaultPath, normalized)
+    return statVaultFile(active.vaultPath, relPath)
   }
 
-  readFileForceUtf8(relPath: string): TextFileContentResult {
+  readText(relPath: string): FileTextResult {
     const active = this.requireActive()
-    return readVaultFileForceUtf8(active.vaultPath, relPath)
+    return readVaultText(active.vaultPath, relPath)
   }
 
-  writeFile(relPath: string, content: string, expectedHash?: string | null): FileWriteResult {
+  readBytes(relPath: string): FileBytesResult {
+    const active = this.requireActive()
+    return readVaultBytes(active.vaultPath, relPath)
+  }
+
+  writeText(relPath: string, content: string, expectedHash?: string | null): FileWriteResult {
     const active = this.requireActive()
     const normalized = normalizeRelPath(relPath)
-    const result = writeVaultFile(active.vaultPath, normalized, content, expectedHash)
+    const result = writeVaultText(active.vaultPath, normalized, content, expectedHash)
     if (result.status === 'ok') {
       this.lastSelfWriteMtimeMs.set(normalized, result.mtimeMs)
     }
     return result
   }
 
-  async createFile(
-    parentRelPath: string,
-    name: string,
-    initialContent?: string
-  ): Promise<VaultTreeNode> {
-    const active = this.requireActive()
-    const assetsDir = active.db.getSettings().assetsDir
-    const safeParent = normalizeRelPath(parentRelPath, { allowEmpty: true })
-    const safeName = validateEntryName(name)
-    const ext = getFileExtension(safeName)
-    if (isOfficeExtension(ext) && (initialContent === undefined || initialContent.length === 0)) {
-      const targetRel = safeParent.length > 0 ? `${safeParent}/${safeName}` : safeName
-      const parentAbs = resolveVaultPath(active.vaultPath, safeParent, {
-        allowEmpty: true,
-        mustExist: true
-      })
-      if (!statSync(parentAbs).isDirectory()) {
-        throw new VaultPathError('EINVAL', `Parent is not a folder: ${safeParent}`)
-      }
-      const targetAbs = resolveVaultPath(active.vaultPath, targetRel)
-      if (existsSync(targetAbs)) {
-        throw new VaultPathError('EINVAL', `File already exists: ${targetRel}`)
-      }
-      await createEmptyOfficeFile(targetAbs, ext)
-      return buildSingleNode(active.vaultPath, targetRel, assetsDir)
-    }
-    return createVaultFile(
-      active.vaultPath,
-      parentRelPath,
-      name,
-      initialContent,
-      assetsDir
-    )
-  }
-
-  // --- office.* ---
-
-  async writeOfficeDocument(
+  writeBytes(
     relPath: string,
-    payload: DocumentWritePayload,
+    bytes: Uint8Array,
     expectedHash?: string | null
-  ): Promise<OfficeWriteResult> {
+  ): FileBinaryWriteResult {
     const active = this.requireActive()
     const normalized = normalizeRelPath(relPath)
-    const result = await writeOfficeDocument(active.vaultPath, normalized, payload, expectedHash)
+    const result = writeVaultBytes(active.vaultPath, normalized, bytes, expectedHash)
     if (result.status === 'ok') {
       this.lastSelfWriteMtimeMs.set(normalized, result.mtimeMs)
     }
     return result
   }
 
-  async writeOfficeSpreadsheet(
-    relPath: string,
-    workbook: SpreadsheetWorkbookData,
-    expectedHash?: string | null
-  ): Promise<OfficeWriteResult> {
+  getAssetUrl(relPath: string): string {
     const active = this.requireActive()
     const normalized = normalizeRelPath(relPath)
-    const result = await writeOfficeSpreadsheet(
-      active.vaultPath,
-      normalized,
-      workbook,
-      expectedHash
-    )
-    if (result.status === 'ok') {
-      this.lastSelfWriteMtimeMs.set(normalized, result.mtimeMs)
-    }
-    return result
+    resolveVaultPath(active.vaultPath, normalized)
+    return toAssetUrl(normalized)
   }
 
-  async convertOfficeToModern(relPath: string): Promise<VaultTreeNode> {
+  createFile(parentRelPath: string, name: string, initialContent?: string): VaultTreeNode {
     const active = this.requireActive()
-    const assetsDir = active.db.getSettings().assetsDir
-    const converted = await convertOfficeToModern(active.vaultPath, relPath)
-    return buildSingleNode(active.vaultPath, converted.relPath, assetsDir)
-  }
-
-  async saveOfficeCopy(
-    relPath: string,
-    payload: OfficeSaveCopyPayload
-  ): Promise<VaultTreeNode> {
-    const active = this.requireActive()
-    const assetsDir = active.db.getSettings().assetsDir
-    const copied = await saveOfficeCopy(active.vaultPath, relPath, payload)
-    return buildSingleNode(active.vaultPath, copied.relPath, assetsDir)
+    return createVaultFile(active.vaultPath, parentRelPath, name, initialContent)
   }
 
   createFolder(parentRelPath: string, name: string): VaultTreeNode {
     const active = this.requireActive()
-    const assetsDir = active.db.getSettings().assetsDir
-    return createVaultFolder(active.vaultPath, parentRelPath, name, assetsDir)
+    return createVaultFolder(active.vaultPath, parentRelPath, name)
   }
 
   rename(relPath: string, newName: string): VaultTreeNode {
     const active = this.requireActive()
-    const assetsDir = active.db.getSettings().assetsDir
-    const { oldRelPath, newRelPath, node } = renameVaultEntry(
-      active.vaultPath,
-      relPath,
-      newName,
-      assetsDir
-    )
+    const { oldRelPath, newRelPath, node } = renameVaultEntry(active.vaultPath, relPath, newName)
     if (oldRelPath !== newRelPath) {
       this.syncRenamedReferences(active, oldRelPath, newRelPath)
     }
@@ -461,12 +349,10 @@ export class VaultManager {
 
   move(sourceRelPath: string, targetFolderRelPath: string): VaultTreeNode {
     const active = this.requireActive()
-    const assetsDir = active.db.getSettings().assetsDir
     const { oldRelPath, newRelPath, node } = moveVaultEntry(
       active.vaultPath,
       sourceRelPath,
-      targetFolderRelPath,
-      assetsDir
+      targetFolderRelPath
     )
     if (oldRelPath !== newRelPath) {
       this.syncRenamedReferences(active, oldRelPath, newRelPath)
@@ -474,13 +360,11 @@ export class VaultManager {
     return node
   }
 
-  /** Resolves a vault-relative path to its validated canonical absolute path on disk. */
   resolveAbsolutePath(relPath: string): string {
     const active = this.requireActive()
     return resolveVaultPath(active.vaultPath, relPath, { mustExist: true })
   }
 
-  /** Reveals a vault file, folder, or the vault root (`""`) in the OS file manager (Finder on macOS). */
   revealInFinder(relPath: string): void {
     const active = this.requireActive()
     const absPath = resolveVaultPath(active.vaultPath, relPath, {
@@ -492,45 +376,7 @@ export class VaultManager {
 
   importDropped(targetFolderRelPath: string, sourcePaths: string[]): VaultTreeNode[] {
     const active = this.requireActive()
-    const assetsDir = active.db.getSettings().assetsDir
-    return importDroppedEntries(
-      active.vaultPath,
-      targetFolderRelPath,
-      sourcePaths,
-      assetsDir
-    )
-  }
-
-  // --- assets.* ---
-
-  saveImage(bytes: Uint8Array, mimeType?: string): string {
-    const active = this.requireActive()
-    const assetsDir = active.db.getSettings().assetsDir
-    return saveVaultImage(active.vaultPath, assetsDir, bytes, mimeType)
-  }
-
-  readSketch(relAssetPath: string): SketchData {
-    const active = this.requireActive()
-    return readVaultSketch(active.vaultPath, relAssetPath)
-  }
-
-  saveSketch(relAssetPath: string, data: SketchData, colors: SketchColors): string {
-    const active = this.requireActive()
-    const assetsDir = active.db.getSettings().assetsDir
-    return saveVaultSketch(active.vaultPath, assetsDir, relAssetPath, data, colors)
-  }
-
-  getAssetUrl(relPath: string): string {
-    const active = this.requireActive()
-    const normalized = normalizeRelPath(relPath)
-    resolveVaultPath(active.vaultPath, normalized)
-    return toAssetUrl(normalized)
-  }
-
-  pruneOrphans(options?: PruneOrphansOptions): { removedCount: number } {
-    const active = this.requireActive()
-    const assetsDir = active.db.getSettings().assetsDir
-    return pruneVaultOrphanAssets(active.vaultPath, assetsDir, options)
+    return importDroppedEntries(active.vaultPath, targetFolderRelPath, sourcePaths)
   }
 
   // --- nav.* ---
@@ -552,18 +398,14 @@ export class VaultManager {
       return null
     }
     const activePath = this.active.db.getSettings().activeFilePath
-    if (activePath === null) {
-      return null
-    }
-    return { path: activePath }
+    return activePath === null ? null : { path: activePath }
   }
 
   getNavigationHistory(limit?: number): NavigationEntry[] {
     if (this.active === null) {
       return []
     }
-    const records = this.active.db.getNavigationHistory(limit)
-    return records.map((record) => ({
+    return this.active.db.getNavigationHistory(limit).map((record) => ({
       path: record.path,
       openedAt: record.openedAt
     }))
@@ -595,57 +437,6 @@ export class VaultManager {
     return active.db.deleteSessionMeta(sessionId)
   }
 
-  // --- python_venvs & notebook_venvs ---
-
-  /** Lists all Python virtual environments registered in the active vault DB. */
-  listVenvs(): StoredVenvRecord[] {
-    if (this.active === null) {
-      return []
-    }
-    return this.active.db.listVenvs()
-  }
-
-  /** Returns a single registered Python virtual environment by absolute path, or null. */
-  getVenv(venvPath: string): StoredVenvRecord | null {
-    if (this.active === null) {
-      return null
-    }
-    return this.active.db.getVenv(venvPath)
-  }
-
-  /** Registers or updates a Python virtual environment in the active vault DB. */
-  upsertVenv(input: UpsertVenvInput): StoredVenvRecord {
-    const active = this.requireActive()
-    return active.db.upsertVenv(input)
-  }
-
-  /** Updates `lastUsedAt` on a registered Python virtual environment. */
-  touchVenv(venvPath: string, at?: number): boolean {
-    const active = this.requireActive()
-    return active.db.touchVenv(venvPath, at)
-  }
-
-  /** Removes a registered Python virtual environment from the active vault DB. */
-  deleteVenv(venvPath: string): boolean {
-    const active = this.requireActive()
-    return active.db.deleteVenv(venvPath)
-  }
-
-  /** Returns the venv path bound to a vault-relative notebook path, or null. */
-  getNotebookVenv(notebookPath: string): string | null {
-    if (this.active === null) {
-      return null
-    }
-    return this.active.db.getNotebookVenv(notebookPath)
-  }
-
-  /** Binds a notebook to a registered venv, or unbinds when `venvPath` is null. */
-  setNotebookVenv(notebookPath: string, venvPath: string | null, at?: number): void {
-    const active = this.requireActive()
-    active.db.setNotebookVenv(notebookPath, venvPath, at)
-  }
-
-  /** Emits watch events when AI tools modify, create, or delete files in the vault. */
   onFilesModifiedByAi(relPaths: string[]): void {
     if (this.active === null || relPaths.length === 0) {
       return
@@ -696,7 +487,6 @@ export class VaultManager {
     newRelPath: string
   ): void {
     active.db.renameNavigationHistory(oldRelPath, newRelPath)
-    active.db.renameNotebookVenvPrefix(oldRelPath, newRelPath)
     const activeFile = active.db.getSettings().activeFilePath
     if (activeFile === oldRelPath) {
       active.db.updateSettings({ activeFilePath: newRelPath })
@@ -708,7 +498,6 @@ export class VaultManager {
 
   private syncDeletedReferences(active: ActiveVaultContext, deletedRelPath: string): void {
     active.db.deleteNavigationHistory(deletedRelPath)
-    active.db.deleteNotebookVenvPrefix(deletedRelPath)
     const activeFile = active.db.getSettings().activeFilePath
     if (
       activeFile === deletedRelPath ||
@@ -736,7 +525,7 @@ export class VaultManager {
       const updated = [info, ...existing].slice(0, MAX_RECENT_VAULTS)
       atomicWriteBytes(recentFile, JSON.stringify(updated, null, 2))
     } catch {
-      // Non-fatal: failing to persist recent list should not block opening a vault.
+      // Non-fatal.
     }
   }
 
@@ -757,12 +546,7 @@ export class VaultManager {
         } catch {
           return
         }
-        const assetsDir = this.active?.db.getSettings().assetsDir ?? DEFAULT_VAULT_SETTINGS.assetsDir
-        if (
-          isInsidePiframeDir(normalized) ||
-          isHiddenSystemEntry(normalized, assetsDir) ||
-          isInsidePythonVenv(realVaultPath, normalized)
-        ) {
+        if (isInsidePiframeDir(normalized) || isHiddenSystemEntry(normalized)) {
           return
         }
         this.scheduleWatchFlush(normalized)
@@ -798,58 +582,53 @@ export class VaultManager {
     }
     this.watchDebounceTimer = setTimeout(() => {
       this.watchDebounceTimer = null
-      this.flushWatchEvents()
+      this.flushPendingWatchEvents()
     }, this.watchDebounceMs)
   }
 
-  private flushWatchEvents(): void {
+  private flushPendingWatchEvents(): void {
     if (this.active === null) {
       this.pendingWatchPaths.clear()
       return
     }
-
-    const changedPaths = [...this.pendingWatchPaths]
+    const vaultPath = this.active.vaultPath
+    const paths = [...this.pendingWatchPaths]
     this.pendingWatchPaths.clear()
 
-    if (changedPaths.length === 0) {
-      this.emitWatchEvent({ type: 'tree-changed' })
-      return
-    }
+    let treeAffected = paths.length === 0
 
-    const vaultPath = this.active.vaultPath
-    const relevantPaths = changedPaths.filter((relPath) => !isInsidePythonVenv(vaultPath, relPath))
-    if (relevantPaths.length === 0) {
-      return
-    }
-    let emittedAny = false
-    for (const relPath of relevantPaths) {
+    for (const relPath of paths) {
       const absPath = path.resolve(vaultPath, relPath)
+      let stat
       try {
-        const stat = statSync(absPath)
-        if (stat.isFile()) {
-          if (this.lastSelfWriteMtimeMs.get(relPath) === stat.mtimeMs) {
-            this.lastSelfWriteMtimeMs.delete(relPath)
-            continue
-          }
-          this.lastSelfWriteMtimeMs.delete(relPath)
-          emittedAny = true
-          this.emitWatchEvent({
-            type: 'file-changed',
-            path: relPath,
-            mtimeMs: stat.mtimeMs
-          })
-        }
+        stat = statSync(absPath)
       } catch {
+        treeAffected = true
         this.lastSelfWriteMtimeMs.delete(relPath)
-        emittedAny = true
+        this.emitWatchEvent({ type: 'file-removed', path: relPath })
+        continue
+      }
+
+      if (stat.isDirectory()) {
+        treeAffected = true
+        continue
+      }
+
+      if (stat.isFile()) {
+        const lastSelfMtime = this.lastSelfWriteMtimeMs.get(relPath)
+        if (lastSelfMtime !== undefined && Math.abs(stat.mtimeMs - lastSelfMtime) < 5) {
+          continue
+        }
+        treeAffected = true
         this.emitWatchEvent({
-          type: 'file-removed',
-          path: relPath
+          type: 'file-changed',
+          path: relPath,
+          mtimeMs: stat.mtimeMs
         })
       }
     }
 
-    if (emittedAny) {
+    if (treeAffected) {
       this.emitWatchEvent({ type: 'tree-changed' })
     }
   }
@@ -859,7 +638,7 @@ export class VaultManager {
       try {
         listener(event)
       } catch {
-        // Isolate listener errors.
+        // Isolate listener failures.
       }
     }
   }

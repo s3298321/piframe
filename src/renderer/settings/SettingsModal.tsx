@@ -1,54 +1,73 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { JSX } from 'react'
 import type {
+  CustomProviderApi,
+  CustomProviderConfig,
+  DiscoveredEndpointModel,
   ExtensionCommandInfo,
-  PiLiveState,
-  PiModelInfo,
-  PiQueueMode,
-  PiStatusSnapshot,
-  PiThinkingLevel,
+  PiAuthFlowEvent,
+  PiEnvironmentInfo,
+  PiPackageInfo,
+  PiPackageProgressEvent,
+  PiPackageScope,
+  PiProviderInfo,
+  PiframeExtensionDescriptor,
   ThemeId,
   VaultSettings
 } from '@shared/types'
 import { createPortal } from 'react-dom'
-import ActionButton, { Icon } from '../components/ActionButton'
-import { isDraftSession } from '../sidechat/usePiChat'
+import {
+  canStepReadingScale,
+  clampReadingScale,
+  formatReadingScale,
+  parseReadingPercent,
+  stepReadingScale
+} from '../../core'
+import ActionButton, { Icon, type ActionIcon } from '../components/ActionButton'
+import PiframeLogo from '../components/PiframeLogo'
+import { ProviderLogo } from '../components/ProviderLogo'
 
-export type SettingsTab = 'workspace' | 'pi'
+export type SettingsTab = 'providers' | 'extensions' | 'appearance' | 'about'
 
-const THINKING_LABELS: Record<PiThinkingLevel, string> = {
-  off: 'Off',
-  minimal: 'Minimal',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra high',
-  max: 'Max'
-}
+const PIFRAME_VERSION = '0.1.0'
 
 export interface SettingsModalProps {
   initialTab?: SettingsTab
   vaultPath: string | null
   settings: VaultSettings | null
   theme: ThemeId
-  activeSessionId?: string | null
   onThemeChange: (theme: ThemeId) => Promise<void>
   onUpdateSettings: (patch: Partial<VaultSettings>) => Promise<void>
   onPiStateChanged?: () => void
   onClose: () => void
 }
 
-const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; label: string; icon: 'settings' | 'sparkles' }> = [
-  { id: 'workspace', label: 'Workspace', icon: 'settings' },
-  { id: 'pi', label: 'Pi', icon: 'sparkles' }
+const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; label: string; icon: ActionIcon }> = [
+  { id: 'providers', label: 'Providers', icon: 'key' },
+  { id: 'extensions', label: 'Extensions', icon: 'puzzle' },
+  { id: 'appearance', label: 'Appearance', icon: 'palette' },
+  { id: 'about', label: 'About', icon: 'info' }
 ]
 
+interface ActiveOAuthUi {
+  flowId: string
+  providerId: string
+  statusText: string
+  authUrl?: string
+  deviceCode?: { userCode: string; verificationUri: string }
+  prompt?: {
+    promptId: string
+    message: string
+    placeholder?: string
+    options?: Array<{ id: string; label: string; description?: string }>
+  }
+}
+
 export default function SettingsModal({
-  initialTab = 'workspace',
+  initialTab = 'providers',
   vaultPath,
   settings,
   theme,
-  activeSessionId = null,
   onThemeChange,
   onUpdateSettings,
   onPiStateChanged,
@@ -56,246 +75,416 @@ export default function SettingsModal({
 }: SettingsModalProps): JSX.Element {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
 
-  // Workspace settings state
-  const [assetsDir, setAssetsDir] = useState(settings?.assetsDir ?? '.assets')
-  const [sketchWidth, setSketchWidth] = useState(settings?.sketch.width ?? 450)
-  const [sketchHeight, setSketchHeight] = useState(settings?.sketch.height ?? 300)
-  const [sketchShortcut, setSketchShortcut] = useState(settings?.sketch.shortcut ?? 'Mod-e')
-  const [recordingShortcut, setRecordingShortcut] = useState(false)
-  const [vaultMessage, setVaultMessage] = useState<string | null>(null)
+  // Providers & Auth state (global ~/.pi/agent/)
+  const [providers, setProviders] = useState<PiProviderInfo[]>([])
+  const [customProviders, setCustomProviders] = useState<CustomProviderConfig[]>([])
+  const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<string, string>>({})
+  const [activeOAuth, setActiveOAuth] = useState<ActiveOAuthUi | null>(null)
+  const [oauthPromptInput, setOauthPromptInput] = useState('')
+  const [providerSearch, setProviderSearch] = useState('')
 
-  // Pi status & live RPC state
-  const [piStatus, setPiStatus] = useState<PiStatusSnapshot | null>(null)
-  const [binaryPathInput, setBinaryPathInput] = useState('')
-  const [liveState, setLiveState] = useState<PiLiveState | null>(null)
-  const [models, setModels] = useState<PiModelInfo[]>([])
+  // Custom provider editor form
+  const [showCustomForm, setShowCustomForm] = useState(false)
+  const [customId, setCustomId] = useState('')
+  const [customBaseUrl, setCustomBaseUrl] = useState('')
+  const [customApi, setCustomApi] = useState<CustomProviderApi>('openai-completions')
+  const [customApiKey, setCustomApiKey] = useState('')
+  const [customModelsText, setCustomModelsText] = useState('')
+  const [discoveredModels, setDiscoveredModels] = useState<DiscoveredEndpointModel[]>([])
+
+  // Extensions & Packages state
+  const [packages, setPackages] = useState<PiPackageInfo[]>([])
+  const [extensions, setExtensions] = useState<PiframeExtensionDescriptor[]>([])
+  const [installSource, setInstallSource] = useState('')
+  const [installScope, setInstallScope] = useState<PiPackageScope>('user')
+  const [pkgProgress, setPkgProgress] = useState<string | null>(null)
+
+  // Pi environment info (shown on About & Providers/Extensions)
+  const [envInfo, setEnvInfo] = useState<PiEnvironmentInfo | null>(null)
   const [commands, setCommands] = useState<ExtensionCommandInfo[]>([])
-  const [piLoading, setPiLoading] = useState(false)
-  const [piBusy, setPiBusy] = useState(false)
-  const [piError, setPiError] = useState<string | null>(null)
-  const [piNotice, setPiNotice] = useState<string | null>(null)
 
-  const targetSessionId =
-    activeSessionId && !isDraftSession(activeSessionId) ? activeSessionId : undefined
+  // Shared modal status
+  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (!settings) return
-    setAssetsDir(settings.assetsDir)
-    setSketchWidth(settings.sketch.width)
-    setSketchHeight(settings.sketch.height)
-    setSketchShortcut(settings.sketch.shortcut)
-  }, [settings])
-
-  const loadPiInfo = useCallback(
-    async (forceRecheck = false): Promise<void> => {
-      setPiLoading(true)
-      setPiError(null)
-      try {
-        const status = forceRecheck
-          ? await window.piframe.pi.recheckInstall()
-          : await window.piframe.pi.getStatus()
-        setPiStatus(status)
-        setBinaryPathInput(status.install.configuredPath ?? '')
-
-        if (vaultPath && status.install.installed && status.trust.state !== 'pending') {
-          const [live, modelList, cmdList] = await Promise.all([
-            window.piframe.pi.getLiveState(targetSessionId).catch(() => null),
-            window.piframe.pi.listModels(targetSessionId).catch(() => [] as PiModelInfo[]),
-            window.piframe.pi.listCommands(targetSessionId).catch(() => [] as ExtensionCommandInfo[])
-          ])
-          setLiveState(live)
-          setModels(modelList)
-          setCommands(cmdList)
-        } else {
-          setLiveState(null)
-          setModels([])
-          setCommands([])
-        }
-      } catch (err) {
-        setPiError((err as Error).message)
-      } finally {
-        setPiLoading(false)
-      }
-    },
-    [vaultPath, targetSessionId]
+  // Editable text size percentage input
+  const [textSizeDraft, setTextSizeDraft] = useState(() =>
+    formatReadingScale(settings?.textScale ?? 1)
   )
 
   useEffect(() => {
-    if (tab === 'pi') {
-      void loadPiInfo(false)
+    setTextSizeDraft(formatReadingScale(settings?.textScale ?? 1))
+  }, [settings?.textScale])
+
+  const handleStepTextSize = (direction: 1 | -1): void => {
+    if (!settings) return
+    const next = stepReadingScale(settings.textScale, direction)
+    if (next === clampReadingScale(settings.textScale)) return
+    setTextSizeDraft(formatReadingScale(next))
+    void onUpdateSettings({ textScale: next })
+  }
+
+  const handleCommitTextSize = (): void => {
+    if (!settings) return
+    const parsed = parseReadingPercent(textSizeDraft)
+    if (parsed === null) {
+      setTextSizeDraft(formatReadingScale(settings.textScale))
+      return
     }
-  }, [tab, loadPiInfo])
+    setTextSizeDraft(formatReadingScale(parsed))
+    if (parsed !== clampReadingScale(settings.textScale)) {
+      void onUpdateSettings({ textScale: parsed })
+    }
+  }
+
+  const refreshAll = useCallback(async (): Promise<void> => {
+    setLoading(true)
+    setError(null)
+    try {
+      const [env, provList, customList, pkgList, extList] = await Promise.all([
+        window.piframe.pi.getEnvironment().catch(() => null),
+        window.piframe.pi.listProviders().catch(() => [] as PiProviderInfo[]),
+        window.piframe.pi.listCustomProviders().catch(() => [] as CustomProviderConfig[]),
+        window.piframe.pi.listPackages().catch(() => [] as PiPackageInfo[]),
+        window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
+      ])
+      setEnvInfo(env)
+      setProviders(provList)
+      setCustomProviders(customList)
+      setPackages(pkgList)
+      setExtensions(extList)
+
+      if (vaultPath) {
+        const cmdList = await window.piframe.pi.listCommands().catch(() => [] as ExtensionCommandInfo[])
+        setCommands(cmdList)
+      } else {
+        setCommands([])
+      }
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setLoading(false)
+    }
+  }, [vaultPath])
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !recordingShortcut && !event.defaultPrevented) {
-        event.preventDefault()
-        onClose()
+    void refreshAll()
+  }, [refreshAll])
+
+  // Subscribe to OAuth flow events
+  useEffect(() => {
+    const off = window.piframe.pi.onAuthFlowEvent((event: PiAuthFlowEvent) => {
+      if (event.type === 'success') {
+        setActiveOAuth(null)
+        setOauthPromptInput('')
+        setNotice(`Signed in to ${event.providerId}.`)
+        void refreshAll()
+        onPiStateChanged?.()
+        return
       }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose, recordingShortcut])
-
-  const saveVaultSettings = async (): Promise<void> => {
-    setVaultMessage(null)
-    try {
-      await onUpdateSettings({
-        assetsDir: assetsDir.trim() || '.assets',
-        sketch: {
-          width: Math.max(96, Math.min(4096, Math.round(sketchWidth) || 450)),
-          height: Math.max(96, Math.min(4096, Math.round(sketchHeight) || 300)),
-          shortcut: sketchShortcut.trim() || 'Mod-e'
+      if (event.type === 'error') {
+        setActiveOAuth(null)
+        setOauthPromptInput('')
+        setError(event.message)
+        return
+      }
+      setActiveOAuth((prev) => {
+        const base: ActiveOAuthUi =
+          prev && prev.flowId === event.flowId
+            ? { ...prev }
+            : { flowId: event.flowId, providerId: event.providerId, statusText: 'Signing in…' }
+        if (event.type === 'info' || event.type === 'progress') {
+          base.statusText = event.message
+        } else if (event.type === 'auth_url') {
+          base.authUrl = event.url
+          base.statusText = event.instructions ?? 'Complete sign-in in your browser.'
+        } else if (event.type === 'device_code') {
+          base.deviceCode = {
+            userCode: event.userCode,
+            verificationUri: event.verificationUri
+          }
+          base.statusText = `Enter code ${event.userCode} at ${event.verificationUri}`
+        } else if (event.type === 'prompt') {
+          base.prompt = {
+            promptId: event.promptId,
+            message: event.message,
+            placeholder: event.placeholder,
+            options: event.options
+          }
         }
+        return base
       })
-      setVaultMessage('Saved')
-    } catch (err) {
-      setVaultMessage((err as Error).message)
-    }
-  }
+    })
+    return off
+  }, [refreshAll, onPiStateChanged])
 
-  const handleSaveBinaryPath = async (overridePath: string | null): Promise<void> => {
-    setPiBusy(true)
-    setPiError(null)
-    setPiNotice(null)
+  // Subscribe to package progress events
+  useEffect(() => {
+    const off = window.piframe.pi.onPackageProgress((event: PiPackageProgressEvent) => {
+      setPkgProgress(event.message ? `${event.action} ${event.source}: ${event.message}` : `${event.action} ${event.source} (${event.type})`)
+      if (event.type === 'complete' || event.type === 'error') {
+        window.setTimeout(() => setPkgProgress(null), 4000)
+      }
+    })
+    return off
+  }, [])
+
+  // Close on Escape
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  // --- Provider Actions ---
+
+  const handleSaveApiKey = async (providerId: string): Promise<void> => {
+    const key = (apiKeyDrafts[providerId] ?? '').trim()
+    if (!key) return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
     try {
-      const status = await window.piframe.pi.setBinaryPath(overridePath)
-      setPiStatus(status)
-      setBinaryPathInput(status.install.configuredPath ?? '')
+      await window.piframe.pi.setApiKey(providerId, key)
+      setApiKeyDrafts((cur) => ({ ...cur, [providerId]: '' }))
+      setNotice(`Saved API key for ${providerId} in ~/.pi/agent/auth.json.`)
+      await refreshAll()
       onPiStateChanged?.()
-      await loadPiInfo(false)
-      setPiNotice(overridePath ? 'Updated pi binary path.' : 'Reset to auto-detect.')
     } catch (err) {
-      setPiError((err as Error).message)
+      setError((err as Error).message)
     } finally {
-      setPiBusy(false)
+      setBusy(false)
     }
   }
 
-  const handleBrowseBinary = async (): Promise<void> => {
-    const picked = await window.piframe.pi.pickBinaryPath()
-    if (!picked) return
-    await handleSaveBinaryPath(picked)
+  const handleLogout = async (providerId: string): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await window.piframe.pi.logoutProvider(providerId)
+      setNotice(`Signed out of ${providerId}.`)
+      await refreshAll()
+      onPiStateChanged?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
   }
 
-  const handleTrustDecision = async (decision: 'approved' | 'denied' | null): Promise<void> => {
-    setPiBusy(true)
-    setPiError(null)
-    setPiNotice(null)
+  const handleStartOAuth = async (providerId: string): Promise<void> => {
+    setError(null)
+    setNotice(null)
+    try {
+      const { flowId } = await window.piframe.pi.startOAuthLogin(providerId)
+      setActiveOAuth({ flowId, providerId, statusText: 'Starting browser sign-in…' })
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  const handleSubmitOAuthPrompt = async (value?: string): Promise<void> => {
+    if (!activeOAuth?.prompt) return
+    const payload = value ?? oauthPromptInput.trim()
+    if (!payload) return
+    try {
+      await window.piframe.pi.submitOAuthCode(
+        activeOAuth.flowId,
+        activeOAuth.prompt.promptId,
+        payload
+      )
+      setOauthPromptInput('')
+      setActiveOAuth((prev) => (prev ? { ...prev, prompt: undefined, statusText: 'Verifying…' } : null))
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  const handleCancelOAuth = async (): Promise<void> => {
+    if (!activeOAuth) return
+    await window.piframe.pi.cancelOAuthFlow(activeOAuth.flowId).catch(() => undefined)
+    setActiveOAuth(null)
+    setOauthPromptInput('')
+  }
+
+  const handleDiscoverEndpoint = async (): Promise<void> => {
+    if (!customBaseUrl.trim()) return
+    setBusy(true)
+    setError(null)
+    try {
+      const found = await window.piframe.pi.discoverEndpointModels(
+        customBaseUrl.trim(),
+        customApi,
+        customApiKey.trim() || undefined
+      )
+      setDiscoveredModels(found)
+      if (found.length > 0 && !customModelsText.trim()) {
+        setCustomModelsText(found.map((m) => m.id).join('\n'))
+      }
+      setNotice(`Discovered ${found.length} model(s) from endpoint.`)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSaveCustomProvider = async (): Promise<void> => {
+    const modelLines = customModelsText
+      .split(/\r?\n|,/u)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (!customId.trim() || !customBaseUrl.trim() || modelLines.length === 0) {
+      setError('Provider ID, Base URL, and at least one Model ID are required.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await window.piframe.pi.saveCustomProvider({
+        id: customId.trim(),
+        baseUrl: customBaseUrl.trim(),
+        api: customApi,
+        ...(customApiKey.trim() ? { apiKey: customApiKey.trim() } : {}),
+        models: modelLines.map((id) => ({ id }))
+      })
+      setShowCustomForm(false)
+      setCustomId('')
+      setCustomBaseUrl('')
+      setCustomApiKey('')
+      setCustomModelsText('')
+      setDiscoveredModels([])
+      setNotice('Saved custom provider to ~/.pi/agent/models.json.')
+      await refreshAll()
+      onPiStateChanged?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteCustomProvider = async (providerId: string): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      await window.piframe.pi.deleteCustomProvider(providerId)
+      setNotice(`Removed custom provider '${providerId}'.`)
+      await refreshAll()
+      onPiStateChanged?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // --- Package & Extension Actions ---
+
+  const handleInstallPackage = async (): Promise<void> => {
+    const src = installSource.trim()
+    if (!src) return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await window.piframe.pi.installPackage(src, installScope)
+      setInstallSource('')
+      setNotice(
+        `Installed ${src} (${installScope === 'project' ? 'this vault' : 'global ~/.pi/agent'}).`
+      )
+      await refreshAll()
+      onPiStateChanged?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleRemovePackage = async (source: string, scope: PiPackageScope): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await window.piframe.pi.removePackage(source, scope)
+      setNotice(`Removed ${source}.`)
+      await refreshAll()
+      onPiStateChanged?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleUpdatePackages = async (source?: string): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await window.piframe.pi.updatePackages(source)
+      setNotice(source ? `Updated ${source}.` : 'Updated installed Pi packages.')
+      await refreshAll()
+      onPiStateChanged?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleReloadResources = async (): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await window.piframe.pi.reloadResources()
+      setNotice('Reloaded Pi extensions, skills, and prompts.')
+      await refreshAll()
+      onPiStateChanged?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleTrustChange = async (decision: 'approved' | 'denied' | null): Promise<void> => {
+    setBusy(true)
+    setError(null)
     try {
       await window.piframe.pi.setVaultTrust(decision)
+      setNotice('Updated vault trust in ~/.pi/agent/trust.json.')
+      await refreshAll()
       onPiStateChanged?.()
-      await loadPiInfo(false)
     } catch (err) {
-      setPiError((err as Error).message)
+      setError((err as Error).message)
     } finally {
-      setPiBusy(false)
+      setBusy(false)
     }
   }
 
-  const activeSessionKey = liveState?.sessionId ?? targetSessionId ?? ''
+  const filteredProviders = providers.filter((p) => {
+    const q = providerSearch.trim().toLowerCase()
+    if (!q) return true
+    return p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)
+  })
 
-  const handleLiveModelChange = async (value: string): Promise<void> => {
-    if (!activeSessionKey || !value) return
-    const sep = value.indexOf('::')
-    if (sep < 0) return
-    const provider = value.slice(0, sep)
-    const modelId = value.slice(sep + 2)
-    setPiBusy(true)
-    setPiError(null)
-    try {
-      await window.piframe.pi.setModel(activeSessionKey, provider, modelId)
-      onPiStateChanged?.()
-      await loadPiInfo(false)
-    } catch (err) {
-      setPiError((err as Error).message)
-    } finally {
-      setPiBusy(false)
-    }
-  }
+  const configuredProviders = filteredProviders.filter((p) => p.configured)
+  const unconfiguredProviders = filteredProviders.filter((p) => !p.configured)
 
-  const handleLiveThinkingChange = async (level: PiThinkingLevel): Promise<void> => {
-    if (!activeSessionKey) return
-    setPiBusy(true)
-    setPiError(null)
-    try {
-      await window.piframe.pi.setThinkingLevel(activeSessionKey, level)
-      onPiStateChanged?.()
-      await loadPiInfo(false)
-    } catch (err) {
-      setPiError((err as Error).message)
-    } finally {
-      setPiBusy(false)
-    }
-  }
-
-  const handleSteeringModeChange = async (mode: PiQueueMode): Promise<void> => {
-    if (!activeSessionKey) return
-    setPiBusy(true)
-    setPiError(null)
-    try {
-      const next = await window.piframe.pi.setSteeringMode(activeSessionKey, mode)
-      if (next) setLiveState(next)
-    } catch (err) {
-      setPiError((err as Error).message)
-    } finally {
-      setPiBusy(false)
-    }
-  }
-
-  const handleFollowUpModeChange = async (mode: PiQueueMode): Promise<void> => {
-    if (!activeSessionKey) return
-    setPiBusy(true)
-    setPiError(null)
-    try {
-      const next = await window.piframe.pi.setFollowUpMode(activeSessionKey, mode)
-      if (next) setLiveState(next)
-    } catch (err) {
-      setPiError((err as Error).message)
-    } finally {
-      setPiBusy(false)
-    }
-  }
-
-  const handleAutoCompactionChange = async (enabled: boolean): Promise<void> => {
-    if (!activeSessionKey) return
-    setPiBusy(true)
-    setPiError(null)
-    try {
-      const next = await window.piframe.pi.setAutoCompaction(activeSessionKey, enabled)
-      if (next) setLiveState(next)
-    } catch (err) {
-      setPiError((err as Error).message)
-    } finally {
-      setPiBusy(false)
-    }
-  }
-
-  const handleCompactNow = async (): Promise<void> => {
-    if (!activeSessionKey) return
-    setPiBusy(true)
-    setPiError(null)
-    setPiNotice(null)
-    try {
-      await window.piframe.pi.compact(activeSessionKey)
-      await loadPiInfo(false)
-      setPiNotice('Compacted session context.')
-    } catch (err) {
-      setPiError((err as Error).message)
-    } finally {
-      setPiBusy(false)
-    }
-  }
-
-  return createPortal(
+  const modal = (
     <div
       className="dialog-backdrop"
-      role="presentation"
-      onPointerDown={(event) => {
-        if (event.target === event.currentTarget) {
-          event.preventDefault()
-          onClose()
-        }
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose()
       }}
     >
       <div className="settings-modal" role="dialog" aria-modal="true" aria-label="Settings">
@@ -307,7 +496,7 @@ export default function SettingsModal({
             aria-label="Close settings"
             onClick={onClose}
           >
-            ✕
+            <Icon name="close" />
           </button>
         </div>
 
@@ -320,7 +509,11 @@ export default function SettingsModal({
                 role="tab"
                 aria-selected={tab === item.id}
                 className="settings-modal-tab"
-                onClick={() => setTab(item.id)}
+                onClick={() => {
+                  setTab(item.id)
+                  setError(null)
+                  setNotice(null)
+                }}
               >
                 <Icon name={item.icon} />
                 <span>{item.label}</span>
@@ -329,16 +522,567 @@ export default function SettingsModal({
           </nav>
 
           <div className="settings-modal-content">
-            {tab === 'workspace' && (
-              <div>
-                <h3>Workspace &amp; Appearance</h3>
-                <p className="settings-modal-lead">
-                  Configure appearance, assets, and editor defaults for{' '}
-                  {vaultPath ? <code>{vaultPath}</code> : 'piframe'}.
+            <h3>{SETTINGS_TABS.find((t) => t.id === tab)?.label}</h3>
+            {error && (
+              <div className="sidechat-error" role="alert" style={{ marginBottom: '0.85rem' }}>
+                {error}
+              </div>
+            )}
+            {notice && (
+              <div
+                className="sidechat-dictation-notice"
+                role="status"
+                style={{ marginBottom: '0.85rem', textAlign: 'left' }}
+              >
+                {notice}
+              </div>
+            )}
+
+            {/* ==================== PROVIDERS TAB ==================== */}
+            {tab === 'providers' && (
+              <div className="settings-section-stack">
+                <p className="meta" style={{ marginTop: 0 }}>
+                  Providers and logins are stored globally in{' '}
+                  <code>{envInfo?.agentDir || '~/.pi/agent'}</code> and shared automatically with
+                  the <code>pi</code> CLI.
                 </p>
 
+                {activeOAuth && (
+                  <div className="settings-card settings-oauth-card">
+                    <div className="settings-row-between">
+                      <strong>Signing in to {activeOAuth.providerId}</strong>
+                      <ActionButton
+                        icon="close"
+                        className="ghost"
+                        onClick={() => void handleCancelOAuth()}
+                      >
+                        Cancel
+                      </ActionButton>
+                    </div>
+                    <p className="meta">{activeOAuth.statusText}</p>
+                    {activeOAuth.authUrl && (
+                      <ActionButton
+                        icon="externalLink"
+                        className="secondary"
+                        onClick={() => void window.piframe.app.openExternal(activeOAuth.authUrl!)}
+                      >
+                        Open Sign-in Page
+                      </ActionButton>
+                    )}
+                    {activeOAuth.deviceCode && (
+                      <div className="settings-device-code">
+                        <code>{activeOAuth.deviceCode.userCode}</code>
+                      </div>
+                    )}
+                    {activeOAuth.prompt && (
+                      <div className="settings-oauth-prompt">
+                        <label>{activeOAuth.prompt.message}</label>
+                        {activeOAuth.prompt.options ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                            {activeOAuth.prompt.options.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                className="secondary"
+                                onClick={() => void handleSubmitOAuthPrompt(opt.id)}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <form
+                            style={{ display: 'flex', gap: '0.45rem' }}
+                            onSubmit={(e) => {
+                              e.preventDefault()
+                              void handleSubmitOAuthPrompt()
+                            }}
+                          >
+                            <input
+                              type="text"
+                              value={oauthPromptInput}
+                              placeholder={activeOAuth.prompt.placeholder ?? 'Paste code…'}
+                              onChange={(e) => setOauthPromptInput(e.target.value)}
+                            />
+                            <ActionButton type="submit" icon="check">
+                              Submit
+                            </ActionButton>
+                          </form>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <input
+                  type="search"
+                  className="settings-search"
+                  placeholder="Filter providers…"
+                  value={providerSearch}
+                  onChange={(e) => setProviderSearch(e.target.value)}
+                />
+
+                {loading && providers.length === 0 ? (
+                  <p className="meta">Loading providers…</p>
+                ) : (
+                  <>
+                    {[...configuredProviders, ...unconfiguredProviders]
+                      .flatMap(
+                        (
+                          provider
+                        ): Array<{
+                          provider: PiProviderInfo
+                          mode: 'oauth' | 'apikey' | 'none'
+                          split: boolean
+                        }> => {
+                          const hasOAuth = provider.supportsOAuth
+                          const hasApiKey = provider.supportsApiKey && !provider.isCustom
+                          if (hasOAuth && hasApiKey) {
+                            return [
+                              { provider, mode: 'oauth', split: true },
+                              { provider, mode: 'apikey', split: true }
+                            ]
+                          }
+                          if (hasOAuth) return [{ provider, mode: 'oauth', split: false }]
+                          if (hasApiKey) return [{ provider, mode: 'apikey', split: false }]
+                          return [{ provider, mode: 'none', split: false }]
+                        }
+                      )
+                      .sort((a, b) => {
+                        const aActive =
+                          a.provider.configured &&
+                          (!a.split ||
+                            (a.mode === 'oauth' ? a.provider.usingOAuth : !a.provider.usingOAuth))
+                        const bActive =
+                          b.provider.configured &&
+                          (!b.split ||
+                            (b.mode === 'oauth' ? b.provider.usingOAuth : !b.provider.usingOAuth))
+                        return Number(bActive) - Number(aActive)
+                      })
+                      .map(({ provider, mode, split }) => {
+                        const cardConfigured =
+                          provider.configured &&
+                          (!split || (mode === 'oauth' ? provider.usingOAuth : !provider.usingOAuth))
+                        return (
+                          <div key={`${provider.id}:${mode}`} className="settings-card">
+                            <div className="settings-row-between">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                <ProviderLogo
+                                  providerId={provider.id}
+                                  name={provider.name}
+                                  size={18}
+                                />
+                                <div>
+                                  <strong>{provider.name}</strong>
+                                  <span className="meta" style={{ marginLeft: '0.45rem' }}>
+                                    {provider.id}
+                                    {split
+                                      ? mode === 'oauth'
+                                        ? ' · OAuth'
+                                        : ' · API Key'
+                                      : ''}
+                                  </span>
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                                {cardConfigured ? (
+                                  <>
+                                    <span className="plugin-chip">
+                                      {provider.usingOAuth
+                                        ? 'OAuth'
+                                        : provider.authSource === 'environment'
+                                          ? 'Env'
+                                          : 'Connected'}
+                                    </span>
+                                    {provider.authSource === 'stored' && (
+                                      <ActionButton
+                                        icon="signOut"
+                                        className="ghost"
+                                        disabled={busy}
+                                        onClick={() => void handleLogout(provider.id)}
+                                      >
+                                        Sign out
+                                      </ActionButton>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span className="meta">Not configured</span>
+                                )}
+                              </div>
+                            </div>
+
+                            {mode !== 'none' && (
+                              <div className="settings-provider-controls">
+                                {mode === 'oauth' && (
+                                  <ActionButton
+                                    icon="signIn"
+                                    className="secondary"
+                                    disabled={busy || Boolean(activeOAuth)}
+                                    onClick={() => void handleStartOAuth(provider.id)}
+                                  >
+                                    {provider.usingOAuth
+                                      ? 'Reconnect OAuth'
+                                      : 'Sign in with OAuth'}
+                                  </ActionButton>
+                                )}
+                                {mode === 'apikey' && (
+                                  <form
+                                    className="settings-inline-form"
+                                    onSubmit={(e) => {
+                                      e.preventDefault()
+                                      void handleSaveApiKey(provider.id)
+                                    }}
+                                  >
+                                    <input
+                                      type="password"
+                                      placeholder={`Enter ${provider.name} API key…`}
+                                      value={apiKeyDrafts[provider.id] ?? ''}
+                                      disabled={busy}
+                                      onChange={(e) =>
+                                        setApiKeyDrafts((cur) => ({
+                                          ...cur,
+                                          [provider.id]: e.target.value
+                                        }))
+                                      }
+                                    />
+                                    <ActionButton
+                                      type="submit"
+                                      icon="save"
+                                      className="secondary"
+                                      disabled={busy || !(apiKeyDrafts[provider.id] ?? '').trim()}
+                                    >
+                                      Save
+                                    </ActionButton>
+                                  </form>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                  </>
+                )}
+
+                <div className="settings-divider" />
+                <div className="settings-row-between">
+                  <div>
+                    <strong>Custom Endpoints</strong>
+                    <p className="meta" style={{ margin: '0.15rem 0 0' }}>
+                      OpenAI or Anthropic-compatible servers saved to <code>models.json</code>.
+                    </p>
+                  </div>
+                  <ActionButton
+                    icon={showCustomForm ? 'close' : 'plus'}
+                    className="secondary"
+                    onClick={() => setShowCustomForm((v) => !v)}
+                  >
+                    {showCustomForm ? 'Close' : 'Add endpoint'}
+                  </ActionButton>
+                </div>
+
+                {showCustomForm && (
+                  <div className="settings-card settings-custom-form">
+                    <label>
+                      <span>Provider ID</span>
+                      <input
+                        type="text"
+                        placeholder="e.g. ollama"
+                        value={customId}
+                        onChange={(e) => setCustomId(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      <span>Base URL</span>
+                      <input
+                        type="text"
+                        placeholder="http://127.0.0.1:11434/v1"
+                        value={customBaseUrl}
+                        onChange={(e) => setCustomBaseUrl(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      <span>API Protocol</span>
+                      <select
+                        value={customApi}
+                        onChange={(e) => setCustomApi(e.target.value as CustomProviderApi)}
+                      >
+                        <option value="openai-completions">OpenAI Chat Completions</option>
+                        <option value="openai-responses">OpenAI Responses</option>
+                        <option value="anthropic-messages">Anthropic Messages</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>API Key (optional)</span>
+                      <input
+                        type="password"
+                        placeholder="Optional bearer or x-api-key"
+                        value={customApiKey}
+                        onChange={(e) => setCustomApiKey(e.target.value)}
+                      />
+                    </label>
+                    <div className="settings-custom-form-discover">
+                      <ActionButton
+                        icon="search"
+                        className="secondary"
+                        disabled={busy || !customBaseUrl.trim()}
+                        onClick={() => void handleDiscoverEndpoint()}
+                      >
+                        Discover models
+                      </ActionButton>
+                      {discoveredModels.length > 0 && (
+                        <span className="meta">Found {discoveredModels.length}</span>
+                      )}
+                    </div>
+                    <label>
+                      <span>Model IDs (one per line)</span>
+                      <textarea
+                        rows={3}
+                        placeholder="qwen2.5-coder:32b"
+                        value={customModelsText}
+                        onChange={(e) => setCustomModelsText(e.target.value)}
+                      />
+                    </label>
+                    <div className="settings-custom-form-actions">
+                      <ActionButton
+                        icon="save"
+                        disabled={busy}
+                        onClick={() => void handleSaveCustomProvider()}
+                      >
+                        Save
+                      </ActionButton>
+                    </div>
+                  </div>
+                )}
+
+                {customProviders.map((cp) => (
+                  <div key={cp.id} className="settings-card">
+                    <div className="settings-row-between">
+                      <div>
+                        <strong>{cp.id}</strong>
+                        <p className="meta" style={{ margin: '0.15rem 0 0' }}>
+                          {cp.baseUrl} · {cp.api} · {cp.models.length} model(s)
+                        </p>
+                      </div>
+                      <ActionButton
+                        icon="trash"
+                        className="ghost"
+                        disabled={busy}
+                        onClick={() => void handleDeleteCustomProvider(cp.id)}
+                      >
+                        Remove
+                      </ActionButton>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* ==================== EXTENSIONS TAB ==================== */}
+            {tab === 'extensions' && (
+              <div className="settings-section-stack">
+                <p className="meta" style={{ marginTop: 0 }}>
+                  Install standard Pi extensions globally (<code>~/.pi/agent/</code>) or for this
+                  vault (<code>.pi/</code>). Extensions declaring a <code>&quot;piframe&quot;</code>{' '}
+                  manifest unlock file viewers, ribbon workspaces, and custom chat blocks while
+                  staying compatible with vanilla <code>pi</code> TUI.
+                </p>
+
+                {vaultPath && envInfo && envInfo.trust.state !== 'not_needed' && (
+                  <div className="settings-card">
+                    <div className="settings-row-between">
+                      <div>
+                        <strong>Vault .pi/ Project Trust</strong>
+                        <p className="meta" style={{ margin: '0.15rem 0 0' }}>
+                          Status: <code>{envInfo.trust.state}</code> · Detected:{' '}
+                          {envInfo.trust.detectedPaths.join(', ')}
+                        </p>
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.4rem' }}>
+                        <ActionButton
+                          icon="check"
+                          className={envInfo.trust.state === 'approved' ? '' : 'secondary'}
+                          disabled={busy}
+                          onClick={() => void handleTrustChange('approved')}
+                        >
+                          Trust
+                        </ActionButton>
+                        <ActionButton
+                          icon="close"
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() => void handleTrustChange('denied')}
+                        >
+                          Ignore
+                        </ActionButton>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <div className="settings-card">
-                  <h4>Theme</h4>
+                  <strong>Install Pi Package / Extension</strong>
+                  <form
+                    className="settings-inline-form"
+                    style={{ marginTop: '0.5rem' }}
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void handleInstallPackage()
+                    }}
+                  >
+                    <input
+                      type="text"
+                      placeholder="npm:pkg, git:github.com/user/repo, or /local/path"
+                      value={installSource}
+                      disabled={busy}
+                      onChange={(e) => setInstallSource(e.target.value)}
+                    />
+                    <select
+                      aria-label="Install scope"
+                      value={installScope}
+                      disabled={busy}
+                      onChange={(e) => setInstallScope(e.target.value as PiPackageScope)}
+                    >
+                      <option value="user">Global (~/.pi/agent)</option>
+                      {vaultPath && <option value="project">This Vault (.pi/)</option>}
+                    </select>
+                    <ActionButton
+                      type="submit"
+                      icon="download"
+                      disabled={busy || !installSource.trim()}
+                    >
+                      Install
+                    </ActionButton>
+                  </form>
+                  {pkgProgress && (
+                    <p className="meta" style={{ margin: '0.45rem 0 0' }}>
+                      {pkgProgress}
+                    </p>
+                  )}
+                </div>
+
+                <div className="settings-row-between">
+                  <strong>Installed Packages ({packages.length})</strong>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <ActionButton
+                      icon="refresh"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => void handleUpdatePackages()}
+                    >
+                      Update all
+                    </ActionButton>
+                    <ActionButton
+                      icon="restart"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => void handleReloadResources()}
+                    >
+                      Reload
+                    </ActionButton>
+                  </div>
+                </div>
+
+                {packages.length === 0 ? (
+                  <p className="meta">No Pi packages configured yet.</p>
+                ) : (
+                  packages.map((pkg) => (
+                    <div key={`${pkg.scope}:${pkg.source}`} className="settings-card">
+                      <div className="settings-row-between">
+                        <div>
+                          <strong>{pkg.source}</strong>
+                          <span className="plugin-chip" style={{ marginLeft: '0.45rem' }}>
+                            {pkg.scope === 'project' ? 'Vault' : 'Global'}
+                          </span>
+                          {pkg.version && (
+                            <span className="meta" style={{ marginLeft: '0.45rem' }}>
+                              v{pkg.version}
+                            </span>
+                          )}
+                        </div>
+                        <ActionButton
+                          icon="trash"
+                          className="ghost"
+                          disabled={busy}
+                          onClick={() => void handleRemovePackage(pkg.source, pkg.scope)}
+                        >
+                          Remove
+                        </ActionButton>
+                      </div>
+                    </div>
+                  ))
+                )}
+
+                <div className="settings-divider" />
+                <strong>Discovered Extensions ({extensions.length})</strong>
+
+                {extensions.length === 0 ? (
+                  <p className="meta">
+                    No extensions found in <code>~/.pi/agent/extensions/</code>
+                    {vaultPath ? (
+                      <>
+                        {' '}
+                        or trusted <code>.pi/extensions/</code>
+                      </>
+                    ) : null}
+                    .
+                  </p>
+                ) : (
+                  extensions.map((ext) => (
+                    <div key={ext.id} className="settings-card">
+                      <div className="settings-row-between">
+                        <div>
+                          <strong>{ext.name}</strong>
+                          {ext.version && (
+                            <span className="meta" style={{ marginLeft: '0.4rem' }}>
+                              v{ext.version}
+                            </span>
+                          )}
+                        </div>
+                        <span className="plugin-chip">
+                          {ext.scope === 'project' ? 'Vault' : 'Global'}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: '0.35rem',
+                          marginTop: '0.4rem'
+                        }}
+                      >
+                        {ext.hasPiExtension && <span className="plugin-chip">Pi Extension</span>}
+                        {ext.fileHandlers.map((fh) => (
+                          <span key={fh.id} className="plugin-chip">
+                            Files: {fh.extensions.join(', ')}
+                          </span>
+                        ))}
+                        {ext.workspaces.map((ws) => (
+                          <span key={ws.id} className="plugin-chip">
+                            Workspace: {ws.label}
+                          </span>
+                        ))}
+                        {ext.chatBlocks.map((cb) => (
+                          <span key={cb.id} className="plugin-chip">
+                            Chat Block: {cb.id}
+                          </span>
+                        ))}
+                      </div>
+                      {ext.error && (
+                        <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--err)' }}>
+                          {ext.error}
+                        </p>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* ==================== APPEARANCE TAB ==================== */}
+            {tab === 'appearance' && (
+              <div className="settings-section-stack">
+                <div className="settings-card">
+                  <strong>Theme</strong>
                   <div className="theme-picker-grid">
                     {(
                       [
@@ -389,407 +1133,114 @@ export default function SettingsModal({
                 </div>
 
                 {settings && (
-                  <>
-                    <div className="settings-card">
-                      <h4>Vault Assets Folder</h4>
-                      <p className="meta" style={{ margin: '0.2rem 0 0' }}>
-                        Vault-relative folder where pasted images and inline sketches (.sketch.svg) are saved.
-                      </p>
-                      <div className="settings-field-row">
+                  <div className="settings-card">
+                    <div className="settings-row-between">
+                      <strong>Text Size</strong>
+                      <div className="settings-text-size-control">
+                        <button
+                          type="button"
+                          className="secondary settings-text-size-btn"
+                          aria-label="Decrease text size"
+                          title="Decrease text size"
+                          disabled={!canStepReadingScale(settings.textScale, -1)}
+                          onClick={() => handleStepTextSize(-1)}
+                        >
+                          −
+                        </button>
                         <input
                           type="text"
-                          aria-label="Assets folder path"
-                          value={assetsDir}
-                          placeholder=".assets"
-                          onChange={(event) => setAssetsDir(event.target.value)}
+                          inputMode="numeric"
+                          aria-label="Text size percentage"
+                          className="settings-text-size-input"
+                          value={textSizeDraft}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onChange={(e) => setTextSizeDraft(e.target.value)}
+                          onBlur={() => handleCommitTextSize()}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              handleCommitTextSize()
+                              e.currentTarget.blur()
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              setTextSizeDraft(formatReadingScale(settings.textScale))
+                              e.currentTarget.blur()
+                            } else if (e.key === 'ArrowUp') {
+                              e.preventDefault()
+                              handleStepTextSize(1)
+                            } else if (e.key === 'ArrowDown') {
+                              e.preventDefault()
+                              handleStepTextSize(-1)
+                            }
+                          }}
                         />
-                        <ActionButton icon="save" onClick={() => void saveVaultSettings()}>
-                          Save
-                        </ActionButton>
-                      </div>
-                    </div>
-
-                    <div className="settings-card">
-                      <h4>Editor &amp; Sketches</h4>
-                      <div className="settings-toggle-row">
-                        <div>
-                          <div style={{ fontSize: '0.86rem', fontWeight: 500 }}>Text layout</div>
-                          <div className="meta">Centered 660px column (Thin) or full pane width (Wide)</div>
-                        </div>
-                        <select
-                          aria-label="Text layout"
-                          value={settings.textLayout}
-                          onChange={(event) =>
-                            void onUpdateSettings({ textLayout: event.target.value as VaultSettings['textLayout'] })
-                          }
+                        <button
+                          type="button"
+                          className="secondary settings-text-size-btn"
+                          aria-label="Increase text size"
+                          title="Increase text size"
+                          disabled={!canStepReadingScale(settings.textScale, 1)}
+                          onClick={() => handleStepTextSize(1)}
                         >
-                          <option value="thin">Thin (centered)</option>
-                          <option value="wide">Wide (full width)</option>
-                        </select>
-                      </div>
-
-                      <div className="settings-toggle-row">
-                        <div>
-                          <div style={{ fontSize: '0.86rem', fontWeight: 500 }}>Line numbers</div>
-                          <div className="meta">Show line numbers in the Markdown editor gutter</div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          aria-label="Show line numbers"
-                          checked={settings.showLineNumbers}
-                          onChange={(event) =>
-                            void onUpdateSettings({ showLineNumbers: event.target.checked })
-                          }
-                        />
-                      </div>
-
-                      <div className="settings-grid-2">
-                        <label className="settings-field">
-                          <span>Sketch default width (px)</span>
-                          <input
-                            type="number"
-                            min={96}
-                            max={4096}
-                            value={sketchWidth}
-                            onChange={(event) => setSketchWidth(Number(event.target.value))}
-                          />
-                        </label>
-                        <label className="settings-field">
-                          <span>Sketch default height (px)</span>
-                          <input
-                            type="number"
-                            min={96}
-                            max={4096}
-                            value={sketchHeight}
-                            onChange={(event) => setSketchHeight(Number(event.target.value))}
-                          />
-                        </label>
-                        <div className="settings-field">
-                          <span>Insert sketch shortcut</span>
-                          <button
-                            type="button"
-                            className="secondary"
-                            aria-pressed={recordingShortcut}
-                            style={{ textAlign: 'left', padding: '0.42rem 0.65rem', fontSize: '0.84rem' }}
-                            onClick={() => setRecordingShortcut((r) => !r)}
-                            onBlur={() => setRecordingShortcut(false)}
-                            onKeyDown={(event) => {
-                              if (!recordingShortcut || event.key === 'Tab') return
-                              event.preventDefault()
-                              event.stopPropagation()
-                              if (event.key === 'Escape') {
-                                setRecordingShortcut(false)
-                                return
-                              }
-                              if (['Meta', 'Control', 'Shift', 'Alt'].includes(event.key)) return
-                              const key = event.code.replace(/^(Key|Digit)/, '').toLowerCase()
-                              const combo = [
-                                event.metaKey || event.ctrlKey ? 'Mod' : '',
-                                event.altKey ? 'Alt' : '',
-                                event.shiftKey ? 'Shift' : '',
-                                key
-                              ]
-                                .filter(Boolean)
-                                .join('-')
-                              if (combo.startsWith('Mod-')) {
-                                setSketchShortcut(combo)
-                                setRecordingShortcut(false)
-                              }
-                            }}
-                          >
-                            {recordingShortcut
-                              ? 'Press shortcut…'
-                              : sketchShortcut
-                                  .replace('Mod-', '⌘')
-                                  .replace('Alt-', '⌥')
-                                  .replace('Shift-', '⇧')
-                                  .toUpperCase()}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="settings-field-row" style={{ marginTop: '0.85rem' }}>
-                        <ActionButton icon="save" onClick={() => void saveVaultSettings()}>
-                          Save editor defaults
-                        </ActionButton>
-                        {vaultMessage && <span className="meta" role="status">{vaultMessage}</span>}
+                          +
+                        </button>
                       </div>
                     </div>
-                  </>
+                  </div>
                 )}
               </div>
             )}
 
-            {tab === 'pi' && (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.4rem' }}>
-                  <h3 style={{ margin: 0 }}>Pi CLI Integration</h3>
-                  <ActionButton
-                    icon="refresh"
-                    className="secondary"
-                    disabled={piLoading || piBusy}
-                    onClick={() => void loadPiInfo(true)}
-                  >
-                    {piLoading ? 'Checking…' : 'Re-check'}
-                  </ActionButton>
-                </div>
-                <p className="settings-modal-lead">
-                  piframe connects to your independently installed <code>pi</code> CLI via headless RPC mode.
-                  Global logins, models, extensions, and prompts stay in <code>~/.pi/agent/</code> and are managed directly by <code>pi</code>.
-                </p>
-
-                {piError && (
-                  <div className="sidechat-error" role="alert" style={{ marginBottom: '0.75rem' }}>
-                    {piError}
-                  </div>
-                )}
-                {piNotice && (
-                  <div className="meta" role="status" style={{ marginBottom: '0.75rem' }}>
-                    {piNotice}
-                  </div>
-                )}
-
+            {/* ==================== ABOUT TAB ==================== */}
+            {tab === 'about' && (
+              <div className="settings-section-stack">
                 <div className="settings-card">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-                    <h4 style={{ margin: 0 }}>Installation</h4>
-                    <span className={`provider-status-pill${piStatus?.install.installed ? ' ok' : ''}`}>
-                      {piStatus?.install.installed
-                        ? `Connected${piStatus.install.version ? ` · v${piStatus.install.version}` : ''}`
-                        : 'Not found'}
-                    </span>
-                  </div>
-                  {piStatus?.install.binaryPath && (
-                    <p className="meta" style={{ margin: '0.35rem 0 0', wordBreak: 'break-all' }}>
-                      Resolved binary: <code>{piStatus.install.binaryPath}</code> ({piStatus.install.source})
-                    </p>
-                  )}
-                  {!piStatus?.install.installed && (
-                    <p className="meta" style={{ margin: '0.35rem 0 0' }}>
-                      Install with <code>npm install -g @earendil-works/pi-coding-agent</code>, or select the executable manually below.
-                    </p>
-                  )}
-                  <div className="settings-field-row" style={{ marginTop: '0.65rem' }}>
-                    <input
-                      type="text"
-                      aria-label="Custom pi binary path"
-                      value={binaryPathInput}
-                      placeholder="Auto-detect from PATH"
-                      disabled={piBusy}
-                      onChange={(event) => setBinaryPathInput(event.target.value)}
-                    />
-                    <ActionButton
-                      icon="save"
-                      disabled={piBusy}
-                      onClick={() => void handleSaveBinaryPath(binaryPathInput.trim() || null)}
-                    >
-                      Save
-                    </ActionButton>
-                    <ActionButton
-                      icon="folderOpen"
-                      className="secondary"
-                      disabled={piBusy}
-                      onClick={() => void handleBrowseBinary()}
-                    >
-                      Browse…
-                    </ActionButton>
-                    {piStatus?.install.configuredPath && (
-                      <ActionButton
-                        icon="close"
-                        className="secondary"
-                        disabled={piBusy}
-                        onClick={() => void handleSaveBinaryPath(null)}
-                      >
-                        Reset
-                      </ActionButton>
-                    )}
-                  </div>
-                </div>
-
-                {vaultPath && piStatus && (
-                  <div className="settings-card">
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-                      <h4 style={{ margin: 0 }}>Vault Project Trust</h4>
-                      <span className={`provider-status-pill${piStatus.trust.state === 'approved' ? ' ok' : ''}`}>
-                        {piStatus.trust.state === 'not_needed'
-                          ? 'No .pi/ config'
-                          : piStatus.trust.state === 'approved'
-                            ? 'Trusted'
-                            : piStatus.trust.state === 'denied'
-                              ? 'Ignored'
-                              : 'Pending decision'}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                    <PiframeLogo size={24} decorative />
+                    <div>
+                      <strong>piframe</strong>
+                      <span className="meta" style={{ marginLeft: '0.45rem' }}>
+                        v{PIFRAME_VERSION}
                       </span>
                     </div>
-                    {piStatus.trust.detectedPaths.length > 0 ? (
+                  </div>
+                  <p className="meta" style={{ margin: '0.45rem 0 0' }}>
+                    Minimal local-first Electron workspace and extension platform powered by pi.
+                    {vaultPath ? (
                       <>
-                        <p className="meta" style={{ margin: '0.35rem 0 0' }}>
-                          Found in vault: <code>{piStatus.trust.detectedPaths.join(', ')}</code>
-                        </p>
-                        <div style={{ display: 'flex', gap: '0.45rem', marginTop: '0.65rem', flexWrap: 'wrap' }}>
-                          <ActionButton
-                            icon="check"
-                            className={piStatus.trust.state === 'approved' ? undefined : 'secondary'}
-                            disabled={piBusy}
-                            onClick={() => void handleTrustDecision('approved')}
-                          >
-                            Trust .pi/ config
-                          </ActionButton>
-                          <ActionButton
-                            icon="close"
-                            className={piStatus.trust.state === 'denied' ? undefined : 'secondary'}
-                            disabled={piBusy}
-                            onClick={() => void handleTrustDecision('denied')}
-                          >
-                            Ignore .pi/ config
-                          </ActionButton>
-                        </div>
+                        <br />
+                        Active vault: <code>{vaultPath}</code>
                       </>
-                    ) : (
-                      <p className="meta" style={{ margin: '0.35rem 0 0' }}>
-                        This vault has no project-local <code>.pi/</code> extensions or settings.
-                      </p>
-                    )}
-                  </div>
-                )}
+                    ) : null}
+                  </p>
+                </div>
 
-                {liveState && (
+                <div className="settings-card">
+                  <strong>Pi SDK Environment</strong>
+                  <p className="meta" style={{ margin: '0.35rem 0 0' }}>
+                    SDK version: <code>{envInfo?.sdkVersion || 'embedded'}</code>
+                    <br />
+                    Global agent dir: <code>{envInfo?.agentDir || '~/.pi/agent'}</code>
+                    <br />
+                    Loaded: {envInfo?.loadedExtensionCount ?? 0} extension(s),{' '}
+                    {envInfo?.loadedSkillCount ?? 0} skill(s), {envInfo?.loadedPromptCount ?? 0}{' '}
+                    prompt(s), {commands.length} slash command(s)
+                  </p>
+                </div>
+
+                {envInfo && envInfo.diagnostics.length > 0 && (
                   <div className="settings-card">
-                    <h4>Active Session Controls (RPC)</h4>
-                    <div className="settings-toggle-row">
-                      <div>
-                        <div style={{ fontSize: '0.86rem', fontWeight: 500 }}>Model</div>
-                        <div className="meta">Active model for the current pi session</div>
-                      </div>
-                      <select
-                        aria-label="Active pi model"
-                        disabled={piBusy || models.length === 0}
-                        value={liveState.model ? `${liveState.model.provider}::${liveState.model.id}` : ''}
-                        onChange={(event) => void handleLiveModelChange(event.target.value)}
-                      >
-                        {models.map((m) => (
-                          <option key={`${m.provider}::${m.id}`} value={`${m.provider}::${m.id}`}>
-                            {m.provider} / {m.name || m.id}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="settings-toggle-row">
-                      <div>
-                        <div style={{ fontSize: '0.86rem', fontWeight: 500 }}>Thinking level</div>
-                        <div className="meta">Reasoning effort for the active session</div>
-                      </div>
-                      <select
-                        aria-label="Active thinking level"
-                        disabled={piBusy}
-                        value={liveState.thinkingLevel}
-                        onChange={(event) =>
-                          void handleLiveThinkingChange(event.target.value as PiThinkingLevel)
-                        }
-                      >
-                        {liveState.availableThinkingLevels.map((level) => (
-                          <option key={level} value={level}>
-                            {THINKING_LABELS[level]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="settings-toggle-row">
-                      <div>
-                        <div style={{ fontSize: '0.86rem', fontWeight: 500 }}>Steering mode</div>
-                        <div className="meta">How queued steering messages are delivered mid-run</div>
-                      </div>
-                      <select
-                        aria-label="Steering mode"
-                        disabled={piBusy}
-                        value={liveState.steeringMode}
-                        onChange={(event) =>
-                          void handleSteeringModeChange(event.target.value as PiQueueMode)
-                        }
-                      >
-                        <option value="one-at-a-time">One at a time</option>
-                        <option value="all">All</option>
-                      </select>
-                    </div>
-
-                    <div className="settings-toggle-row">
-                      <div>
-                        <div style={{ fontSize: '0.86rem', fontWeight: 500 }}>Follow-up mode</div>
-                        <div className="meta">How queued follow-up messages are delivered after a run</div>
-                      </div>
-                      <select
-                        aria-label="Follow-up mode"
-                        disabled={piBusy}
-                        value={liveState.followUpMode}
-                        onChange={(event) =>
-                          void handleFollowUpModeChange(event.target.value as PiQueueMode)
-                        }
-                      >
-                        <option value="one-at-a-time">One at a time</option>
-                        <option value="all">All</option>
-                      </select>
-                    </div>
-
-                    <div className="settings-toggle-row">
-                      <div>
-                        <div style={{ fontSize: '0.86rem', fontWeight: 500 }}>Auto-compaction</div>
-                        <div className="meta">Automatically summarize older context near model limits</div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        aria-label="Auto-compaction"
-                        disabled={piBusy}
-                        checked={liveState.autoCompactionEnabled}
-                        onChange={(event) => void handleAutoCompactionChange(event.target.checked)}
-                      />
-                    </div>
-
-                    <div className="settings-field-row" style={{ marginTop: '0.65rem', justifyContent: 'space-between' }}>
-                      {liveState.stats ? (
-                        <span className="meta">
-                          Tokens: {liveState.stats.tokens.total.toLocaleString()} · Cost: $
-                          {liveState.stats.cost.toFixed(4)}
-                          {liveState.stats.contextUsage?.percent != null
-                            ? ` · Context: ${Math.round(liveState.stats.contextUsage.percent)}%`
-                            : ''}
-                        </span>
-                      ) : (
-                        <span className="meta">Session idle</span>
-                      )}
-                      <ActionButton
-                        icon="refresh"
-                        className="secondary"
-                        disabled={piBusy || liveState.isCompacting}
-                        onClick={() => void handleCompactNow()}
-                      >
-                        {liveState.isCompacting ? 'Compacting…' : 'Compact now'}
-                      </ActionButton>
-                    </div>
-                  </div>
-                )}
-
-                {piStatus?.install.installed && vaultPath && piStatus.trust.state !== 'pending' && (
-                  <div className="settings-card">
-                    <h4>Discovered Pi Capabilities (Read-Only)</h4>
-                    <p className="meta" style={{ margin: '0.2rem 0 0.5rem' }}>
-                      {models.length} available model{models.length === 1 ? '' : 's'} · {commands.length}{' '}
-                      discoverable command{commands.length === 1 ? '' : 's'} / skill
-                      {commands.length === 1 ? '' : 's'}
-                    </p>
-                    {commands.length > 0 && (
-                      <div className="plugin-chips">
-                        {commands.map((cmd) => (
-                          <span
-                            key={`${cmd.source ?? 'cmd'}:${cmd.name}`}
-                            className="plugin-chip"
-                            title={cmd.description || cmd.name}
-                          >
-                            /{cmd.name}
-                            {cmd.scope ? ` (${cmd.scope})` : ''}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                    <strong>Resource Diagnostics</strong>
+                    <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.1rem', fontSize: '0.82rem' }}>
+                      {envInfo.diagnostics.map((d, i) => (
+                        <li
+                          key={i}
+                          style={{ color: d.level === 'error' ? 'var(--err)' : undefined }}
+                        >
+                          {d.message}
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 )}
               </div>
@@ -797,7 +1248,8 @@ export default function SettingsModal({
           </div>
         </div>
       </div>
-    </div>,
-    document.body
+    </div>
   )
+
+  return createPortal(modal, document.body)
 }

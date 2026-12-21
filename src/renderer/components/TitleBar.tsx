@@ -5,25 +5,18 @@ import ChatToggle from './ChatToggle'
 
 export interface TitleBarProps {
   vault: VaultInfo | null
-  activeFilePath: string | null
+  activeTitle: string | null
   chatOpen: boolean
   onToggleChat: () => void
 }
 
-function fileDisplayName(relPath: string | null): string | null {
-  if (!relPath) return null
-  const idx = relPath.lastIndexOf('/')
-  const name = idx >= 0 ? relPath.slice(idx + 1) : relPath
-  return name.toLowerCase().endsWith('.md') ? name.slice(0, -3) : name
-}
-
 /**
  * 38px macOS hiddenInset titlebar: draggable strip with 76px traffic-light clearance,
- * optically centered file title via 3-column CSS grid, and right-side signature ChatToggle.
+ * optically centered title via 3-column CSS grid, and right-side signature ChatToggle.
  */
 export default function TitleBar({
   vault,
-  activeFilePath,
+  activeTitle,
   chatOpen,
   onToggleChat
 }: TitleBarProps): JSX.Element {
@@ -46,7 +39,7 @@ export default function TitleBar({
     return () => observer.disconnect()
   }, [])
 
-  const centerTitle = fileDisplayName(activeFilePath) ?? 'piframe'
+  const centerTitle = activeTitle ?? vault?.name ?? 'piframe'
 
   return (
     <header
@@ -62,7 +55,7 @@ export default function TitleBar({
       <div className="titlebar-left" ref={leftRef} />
 
       <div className="titlebar-center">
-        <strong className="titlebar-title" title={activeFilePath ?? 'piframe'}>
+        <strong className="titlebar-title" title={centerTitle}>
           {centerTitle}
         </strong>
       </div>

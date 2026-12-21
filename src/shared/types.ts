@@ -5,7 +5,6 @@
 
 export type ThemeId = 'bond' | 'panda' | 'system'
 export type EffectiveAppearance = 'dark' | 'light'
-export type TextLayout = 'thin' | 'wide'
 
 export interface ThemeState {
   theme: ThemeId
@@ -13,37 +12,11 @@ export interface ThemeState {
   reducedTransparency: boolean
 }
 
-export interface SketchSettings {
-  width: number
-  height: number
-  shortcut: string
-}
-
-export type SketchPoint = [number, number]
-export type SketchMarkKind = 'brush' | 'rectangle' | 'circle' | 'arrow'
-
-export interface SketchMark {
-  kind: SketchMarkKind
-  width: number
-  points: SketchPoint[]
-}
-
-export interface SketchData {
-  version: 1
-  width: number
-  height: number
-  marks: SketchMark[]
-}
-
-export interface SketchColors {
-  background: string
-  brush: string
-}
-
 export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type PiTrustState = 'not_needed' | 'pending' | 'approved' | 'denied'
 export type PiQueueMode = 'all' | 'one-at-a-time'
 export type PiStreamingBehavior = 'steer' | 'followUp'
+export type PiPackageScope = 'user' | 'project'
 
 export interface VaultInfo {
   path: string
@@ -52,36 +25,24 @@ export interface VaultInfo {
 }
 
 export interface VaultSettings {
-  /** Vault-relative folder for sketches and pasted images. Defaults to ".assets". */
-  assetsDir: string
   theme: ThemeId
   textScale: number
-  textLayout: TextLayout
-  showLineNumbers: boolean
   chatOpen: boolean
   chatWidth: number
   sidebarWidth: number
-  sketch: SketchSettings
   activeFilePath: string | null
-}
-
-export const DEFAULT_SKETCH_SETTINGS: SketchSettings = {
-  width: 450,
-  height: 300,
-  shortcut: 'Mod-e'
+  /** Active left-ribbon workspace ID ('files' by default, or an extension workspace ID). */
+  activeWorkspaceId: string
 }
 
 export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
-  assetsDir: '.assets',
   theme: 'bond',
   textScale: 1,
-  textLayout: 'thin',
-  showLineNumbers: false,
-  chatOpen: false,
-  chatWidth: 380,
-  sidebarWidth: 220,
-  sketch: DEFAULT_SKETCH_SETTINGS,
-  activeFilePath: null
+  chatOpen: true,
+  chatWidth: 420,
+  sidebarWidth: 230,
+  activeFilePath: null,
+  activeWorkspaceId: 'files'
 }
 
 export interface VaultTreeNode {
@@ -110,188 +71,26 @@ export interface VaultWatchEvent {
   mtimeMs?: number
 }
 
-export interface TextFileContentResult {
-  kind: 'markdown' | 'text'
+// =============================================================================
+// Format-agnostic vault file primitives (consumed by piframe extensions)
+// =============================================================================
+
+export interface FileStatResult {
   path: string
   name: string
+  extension: string
+  size: number
+  mtimeMs: number
+  hash: string
+}
+
+export interface FileTextResult extends FileStatResult {
   content: string
-  language: string
-  mtimeMs: number
-  hash: string
-  size: number
-  forcedUtf8?: boolean
 }
 
-export interface PdfFileContentResult {
-  kind: 'pdf'
-  path: string
-  name: string
-  url: string
-  size: number
-  mtimeMs: number
+export interface FileBytesResult extends FileStatResult {
+  bytes: Uint8Array
 }
-
-export interface MediaFileContentResult {
-  kind: 'image' | 'video'
-  path: string
-  name: string
-  url: string
-  mimeType: string
-  size: number
-  mtimeMs: number
-}
-
-export interface BinaryWarningResult {
-  kind: 'binary'
-  path: string
-  name: string
-  size: number
-  mtimeMs: number
-  reason: 'binary' | 'too-large' | 'invalid-utf8'
-}
-
-export interface OfficeFormatWarning {
-  code: string
-  message: string
-}
-
-/** Page margins in twips (1 inch = 1440 twips, 1 pt = 20 twips). */
-export interface DocumentPageMargins {
-  top: number
-  right: number
-  bottom: number
-  left: number
-}
-
-export interface DocumentWritePayload {
-  html: string
-  pageMargins?: DocumentPageMargins
-}
-
-export interface SpreadsheetCellStyle {
-  bold?: boolean
-  italic?: boolean
-  underline?: boolean
-  color?: string
-  fill?: string
-  align?: 'left' | 'center' | 'right'
-  wrap?: boolean
-  numFmt?: string
-}
-
-export type SpreadsheetCellValue = string | number | boolean | null
-
-export interface SpreadsheetCellData {
-  value?: SpreadsheetCellValue
-  /** Formula string starting with "=". */
-  formula?: string
-  /** Computed or formatted display text for the cell. */
-  display?: string
-  style?: SpreadsheetCellStyle
-}
-
-/** 0-based inclusive cell merge range. */
-export interface SpreadsheetMergeRange {
-  startRow: number
-  startCol: number
-  endRow: number
-  endCol: number
-}
-
-export interface SpreadsheetSheetData {
-  name: string
-  /** Cells keyed by A1 address (e.g. "A1"). */
-  cells: Record<string, SpreadsheetCellData>
-  merges: SpreadsheetMergeRange[]
-  colWidths: Record<number, number>
-  rowHeights: Record<number, number>
-  rowCount: number
-  colCount: number
-}
-
-export interface SpreadsheetWorkbookData {
-  sheets: SpreadsheetSheetData[]
-  activeSheetIndex?: number
-}
-
-export interface DocumentFileContentResult {
-  kind: 'document'
-  format: 'docx' | 'doc'
-  path: string
-  name: string
-  html: string
-  hash: string
-  size: number
-  mtimeMs: number
-  pageMargins?: DocumentPageMargins
-  warnings: OfficeFormatWarning[]
-  readOnly: boolean
-  readOnlyReason?: string
-}
-
-export interface SpreadsheetFileContentResult {
-  kind: 'spreadsheet'
-  format: 'xlsx' | 'xls'
-  path: string
-  name: string
-  workbook: SpreadsheetWorkbookData
-  hash: string
-  size: number
-  mtimeMs: number
-  warnings: OfficeFormatWarning[]
-}
-
-export interface NotebookFileContentResult {
-  kind: 'notebook'
-  path: string
-  name: string
-  content: string
-  hash: string
-  mtimeMs: number
-  size: number
-}
-
-export type FileContentResult =
-  | TextFileContentResult
-  | PdfFileContentResult
-  | MediaFileContentResult
-  | BinaryWarningResult
-  | DocumentFileContentResult
-  | SpreadsheetFileContentResult
-  | NotebookFileContentResult
-
-export type OfficeWriteResult =
-  | {
-      status: 'ok'
-      mtimeMs: number
-      hash: string
-    }
-  | {
-      status: 'conflict'
-      diskMtimeMs: number
-      diskHash: string
-    }
-
-export type OfficeCopyOrConvertResult = VaultTreeNode
-
-export type OfficeSaveCopyPayload =
-  | {
-      kind: 'document'
-      payload: DocumentWritePayload
-    }
-  | {
-      kind: 'spreadsheet'
-      workbook: SpreadsheetWorkbookData
-    }
-
-export type OfficeExportPdfResult =
-  | {
-      status: 'ok'
-      filePath: string
-    }
-  | {
-      status: 'canceled'
-    }
 
 export type FileWriteResult =
   | {
@@ -306,29 +105,34 @@ export type FileWriteResult =
       diskHash: string
     }
 
+export type FileBinaryWriteResult =
+  | {
+      status: 'ok'
+      mtimeMs: number
+      hash: string
+    }
+  | {
+      status: 'conflict'
+      diskMtimeMs: number
+      diskHash: string
+    }
+
 export interface NavigationEntry {
   path: string
   openedAt: number
 }
 
+// =============================================================================
+// Chat, Sessions & Pi SDK Types
+// =============================================================================
+
 export interface ChatQuote {
   text: string
-  source: 'editor' | 'pdf' | 'answer' | 'code' | 'document'
+  source: 'editor' | 'answer' | 'extension' | string
   filePath?: string
-  pageNumber?: number
-  /** Notebook cell the quote was taken from. */
-  cell?: ChatQuoteCell
-  /** Line range; for a notebook cell source, lines count within that cell. */
   lineStart?: number
   lineEnd?: number
-}
-
-/** Where in a notebook a quote was taken from. */
-export interface ChatQuoteCell {
-  /** 1-based cell number. */
-  number: number
-  /** `source` is the cell's code or Markdown; `output` is what running the cell printed or displayed. */
-  part: 'source' | 'output'
+  meta?: Record<string, unknown>
 }
 
 export interface PiToolActivity {
@@ -338,7 +142,7 @@ export interface PiToolActivity {
   args?: Record<string, unknown>
   status: 'running' | 'done' | 'error' | 'blocked'
   outputPreview?: string
-  /** Structured tool result details preserved for future extension chat block renderers. */
+  /** Structured tool result details preserved for extension chat block renderers. */
   details?: unknown
   isError?: boolean
   startedAt: number
@@ -373,7 +177,7 @@ export interface PiChatMessage {
   id: string
   role: 'user' | 'assistant' | 'toolResult' | 'custom'
   customType?: string
-  /** Structured payload for custom entries, preserved for future extension chat renderers. */
+  /** Structured payload for custom entries, preserved for extension chat renderers. */
   customData?: unknown
   text: string
   thinking?: string
@@ -425,24 +229,123 @@ export interface PiModelInfo {
   available: boolean
 }
 
-export interface PiInstallStatus {
-  installed: boolean
-  binaryPath: string | null
-  configuredPath: string | null
-  version: string | null
-  source: 'configured' | 'path' | 'login-shell' | 'common-path' | 'none'
-  error?: string
+export interface PiProviderInfo {
+  id: string
+  name: string
+  configured: boolean
+  authSource: 'runtime' | 'stored' | 'environment' | 'configured' | 'none'
+  authLabel?: string
+  usingOAuth: boolean
+  supportsOAuth: boolean
+  supportsApiKey: boolean
+  isSubscription: boolean
+  isCustom: boolean
+}
+
+export type CustomProviderApi = 'openai-completions' | 'openai-responses' | 'anthropic-messages'
+
+export interface CustomProviderModelConfig {
+  id: string
+  name?: string
+  reasoning?: boolean
+  input?: PiModelInputModality[]
+  contextWindow?: number
+  maxTokens?: number
+}
+
+export interface CustomProviderConfig {
+  id: string
+  baseUrl: string
+  api: CustomProviderApi
+  apiKey?: string
+  models: CustomProviderModelConfig[]
+}
+
+export interface DiscoveredEndpointModel {
+  id: string
+  name?: string
+}
+
+export type PiAuthFlowEvent =
+  | {
+      flowId: string
+      providerId: string
+      type: 'info'
+      message: string
+      links?: Array<{ url: string; label?: string }>
+    }
+  | {
+      flowId: string
+      providerId: string
+      type: 'auth_url'
+      url: string
+      instructions?: string
+    }
+  | {
+      flowId: string
+      providerId: string
+      type: 'device_code'
+      userCode: string
+      verificationUri: string
+      expiresInSeconds?: number
+    }
+  | {
+      flowId: string
+      providerId: string
+      type: 'progress'
+      message: string
+    }
+  | {
+      flowId: string
+      providerId: string
+      type: 'prompt'
+      promptId: string
+      promptType: 'text' | 'code' | 'select' | string
+      message: string
+      placeholder?: string
+      options?: Array<{ id: string; label: string; description?: string }>
+    }
+  | {
+      flowId: string
+      providerId: string
+      type: 'success'
+    }
+  | {
+      flowId: string
+      providerId: string
+      type: 'error'
+      message: string
+    }
+
+export interface PiPackageInfo {
+  source: string
+  scope: PiPackageScope
+  filtered: boolean
+  installedPath?: string
+  version?: string
+}
+
+export interface PiPackageProgressEvent {
+  type: 'start' | 'progress' | 'complete' | 'error' | 'result'
+  action: 'install' | 'remove' | 'update' | 'clone' | 'pull'
+  source: string
+  message?: string
 }
 
 export interface PiVaultTrustStatus {
   state: PiTrustState
   detectedPaths: string[]
-  source?: 'piframe' | 'pi-cli'
+  source?: 'pi-trust-store'
 }
 
-export interface PiStatusSnapshot {
-  install: PiInstallStatus
+export interface PiEnvironmentInfo {
+  agentDir: string
+  sdkVersion: string
   trust: PiVaultTrustStatus
+  loadedExtensionCount: number
+  loadedSkillCount: number
+  loadedPromptCount: number
+  diagnostics: Array<{ level: 'warning' | 'error'; message: string; path?: string }>
 }
 
 export interface PiSessionStats {
@@ -501,6 +404,19 @@ export interface ExtensionDialogResponse {
   value?: string
 }
 
+export interface PendingChatBlockRequest {
+  requestId: string
+  sessionId: string
+  requestType: string
+  toolCallId?: string
+  payload: unknown
+}
+
+export interface ChatBlockResponse {
+  cancelled?: boolean
+  value?: unknown
+}
+
 export interface ExtensionCommandInfo {
   name: string
   description?: string
@@ -522,6 +438,61 @@ export interface ExtensionUiStatePatch {
   editorText?: string
 }
 
+// =============================================================================
+// Unified Pi + piframe Extension Contributions
+// =============================================================================
+
+export interface PiframeFileHandlerContribution {
+  extensionId: string
+  id: string
+  label: string
+  /** Lowercase extensions with leading dot, e.g. [".md", ".markdown"]. */
+  extensions: string[]
+  /** Resolved `piframe-ext://<extensionId>/<entry>?v=<rev>` URL. */
+  entryUrl: string
+}
+
+export interface PiframeWorkspaceContribution {
+  extensionId: string
+  id: string
+  label: string
+  /** Optional resolved `piframe-ext://` SVG/image URL. */
+  iconUrl?: string
+  entryUrl: string
+  order?: number
+}
+
+export interface PiframeChatBlockContribution {
+  extensionId: string
+  id: string
+  toolNames?: string[]
+  customTypes?: string[]
+  requestTypes?: string[]
+  entryUrl: string
+}
+
+export interface PiframeExtensionDescriptor {
+  id: string
+  name: string
+  version?: string
+  scope: PiPackageScope
+  source: string
+  rootDir: string
+  hasPiExtension: boolean
+  hasPiframeManifest: boolean
+  hasBackend: boolean
+  fileHandlers: PiframeFileHandlerContribution[]
+  workspaces: PiframeWorkspaceContribution[]
+  chatBlocks: PiframeChatBlockContribution[]
+  error?: string
+}
+
+export interface PiframeExtensionEvent {
+  extensionId: string
+  event: string
+  payload?: unknown
+}
+
 export type PiStreamEvent =
   | { sessionId: string; type: 'agent_start' }
   | { sessionId: string; type: 'agent_end' }
@@ -533,6 +504,11 @@ export type PiStreamEvent =
   | { sessionId: string; type: 'tool_update'; activity: PiToolActivity }
   | { sessionId: string; type: 'tool_end'; activity: PiToolActivity }
   | { sessionId: string; type: 'extension_dialog'; pending: PendingExtensionDialog | null }
+  | {
+      sessionId: string
+      type: 'extension_chat_block_request'
+      pending: PendingChatBlockRequest | null
+    }
   | { sessionId: string; type: 'extension_notify'; notification: ExtensionNotification }
   | { sessionId: string; type: 'extension_ui_state'; patch: ExtensionUiStatePatch }
   | { sessionId: string; type: 'queue_update'; steering: string[]; followUp: string[] }
@@ -540,133 +516,6 @@ export type PiStreamEvent =
   | { sessionId: string; type: 'compaction_end'; aborted?: boolean; errorMessage?: string }
   | { sessionId: string; type: 'session_updated'; session: PiSessionSummary }
   | { sessionId: string; type: 'state_changed'; state: PiLiveState }
-  | { sessionId: string; type: 'status_changed'; status: PiStatusSnapshot }
+  | { sessionId: string; type: 'environment_changed'; environment: PiEnvironmentInfo }
+  | { sessionId: string; type: 'extensions_changed'; extensions: PiframeExtensionDescriptor[] }
   | { sessionId: string; type: 'error'; message: string }
-
-export type VenvHealthStatus = 'ready' | 'missing' | 'needs-repair' | 'invalid'
-
-export interface VenvRecord {
-  path: string
-  name: string
-  pythonVersion: string
-  createdAt: number
-  lastUsedAt: number
-  status: VenvHealthStatus
-  statusMessage?: string
-}
-
-export interface BundledPythonStatus {
-  available: boolean
-  version: string
-  pythonPath: string
-  error?: string
-}
-
-export type VenvProgressStage = 'creating' | 'verifying' | 'ready' | 'error'
-
-export interface VenvProgressEvent {
-  targetPath: string
-  stage: VenvProgressStage
-  message: string
-}
-
-export type NotebookCellType = 'code' | 'markdown' | 'raw'
-
-export type NotebookMimeBundle = Record<string, string | string[] | Record<string, unknown>>
-
-export interface NotebookStreamOutput {
-  output_type: 'stream'
-  name: 'stdout' | 'stderr'
-  text: string
-}
-
-export interface NotebookExecuteResultOutput {
-  output_type: 'execute_result'
-  execution_count: number | null
-  data: NotebookMimeBundle
-  metadata: Record<string, unknown>
-}
-
-export interface NotebookDisplayDataOutput {
-  output_type: 'display_data'
-  data: NotebookMimeBundle
-  metadata: Record<string, unknown>
-}
-
-export interface NotebookErrorOutput {
-  output_type: 'error'
-  ename: string
-  evalue: string
-  traceback: string[]
-}
-
-export type NotebookOutput =
-  | NotebookStreamOutput
-  | NotebookExecuteResultOutput
-  | NotebookDisplayDataOutput
-  | NotebookErrorOutput
-
-export interface NotebookCell {
-  id: string
-  cell_type: NotebookCellType
-  source: string
-  execution_count: number | null
-  outputs: NotebookOutput[]
-  metadata: Record<string, unknown>
-  attachments?: Record<string, unknown>
-}
-
-export interface NotebookDocument {
-  nbformat: number
-  nbformat_minor: number
-  metadata: Record<string, unknown>
-  cells: NotebookCell[]
-}
-
-export type NotebookKernelState = 'idle' | 'starting' | 'busy' | 'error' | 'stopped'
-
-export interface NotebookKernelStatus {
-  notebookPath: string
-  venvPath: string | null
-  state: NotebookKernelState
-  executionCount: number
-  runningCellId: string | null
-  queuedCellIds: string[]
-  error?: string
-}
-
-export type NotebookRunEvent =
-  | {
-      kind: 'status'
-      notebookPath: string
-      status: NotebookKernelStatus
-    }
-  | {
-      kind: 'cell-queued'
-      notebookPath: string
-      cellId: string
-      status: NotebookKernelStatus
-    }
-  | {
-      kind: 'cell-started'
-      notebookPath: string
-      cellId: string
-      executionCount: number
-      status: NotebookKernelStatus
-    }
-  | {
-      kind: 'cell-output'
-      notebookPath: string
-      cellId: string
-      output: NotebookOutput
-    }
-  | {
-      kind: 'cell-done'
-      notebookPath: string
-      cellId: string
-      executionCount: number
-      ok: boolean
-      interrupted?: boolean
-      error?: string
-      status: NotebookKernelStatus
-    }

@@ -6,7 +6,6 @@ import {
   fromAssetUrl,
   getRealVaultRoot,
   isHiddenSystemEntry,
-  normalizeAssetsDir,
   normalizeRelPath,
   resolveVaultPath,
   toAssetUrl,
@@ -68,7 +67,6 @@ describe('vault/paths', () => {
       expect(() => resolveVaultPath(vaultDir, '.piframe')).toThrow(VaultPathError)
       expect(() => resolveVaultPath(vaultDir, '.piframe/piframe.db')).toThrow(VaultPathError)
       expect(() => resolveVaultPath(vaultDir, '.piframe/new.txt')).toThrow(VaultPathError)
-      expect(() => normalizeAssetsDir('.piframe/assets')).toThrow(VaultPathError)
     })
 
     it('rejects symlinks pointing outside the vault and broken symlinks', () => {
@@ -118,24 +116,13 @@ describe('vault/paths', () => {
   })
 
   describe('isHiddenSystemEntry', () => {
-    it('hides .piframe, .DS_Store, .git and dot-prefixed assetsDir only', () => {
-      expect(isHiddenSystemEntry('.piframe', '.assets')).toBe(true)
-      expect(isHiddenSystemEntry('.piframe/piframe.db', '.assets')).toBe(true)
-      expect(isHiddenSystemEntry('notes/.DS_Store', '.assets')).toBe(true)
-      expect(isHiddenSystemEntry('.git/config', '.assets')).toBe(true)
-
-      // Default dot-prefixed assetsDir is hidden.
-      expect(isHiddenSystemEntry('.assets', '.assets')).toBe(true)
-      expect(isHiddenSystemEntry('.assets/pic.png', '.assets')).toBe(true)
-      expect(isHiddenSystemEntry('.media/sub/pic.png', '.media/sub')).toBe(true)
-
-      // Custom non-dot assetsDir is visible!
-      expect(isHiddenSystemEntry('attachments', 'attachments')).toBe(false)
-      expect(isHiddenSystemEntry('attachments/pic.png', 'attachments')).toBe(false)
-
-      // Normal files and unrelated dotfiles like .gitignore remain visible.
-      expect(isHiddenSystemEntry('notes/intro.md', '.assets')).toBe(false)
-      expect(isHiddenSystemEntry('.gitignore', '.assets')).toBe(false)
+    it('hides .piframe, .DS_Store, and .git while keeping normal files visible', () => {
+      expect(isHiddenSystemEntry('.piframe')).toBe(true)
+      expect(isHiddenSystemEntry('.piframe/piframe.db')).toBe(true)
+      expect(isHiddenSystemEntry('notes/.DS_Store')).toBe(true)
+      expect(isHiddenSystemEntry('.git/config')).toBe(true)
+      expect(isHiddenSystemEntry('notes/intro.md')).toBe(false)
+      expect(isHiddenSystemEntry('.gitignore')).toBe(false)
     })
   })
 

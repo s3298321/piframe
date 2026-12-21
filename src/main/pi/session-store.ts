@@ -232,8 +232,6 @@ function parseLegacyDisplayRecord(data: unknown): DisplayRecord | null {
         text: q.text,
         source: q.source as ChatQuote['source'],
         ...(typeof q.filePath === 'string' ? { filePath: q.filePath } : {}),
-        ...(typeof q.pageNumber === 'number' ? { pageNumber: q.pageNumber } : {}),
-        ...(q.cell && typeof q.cell === 'object' ? { cell: q.cell as ChatQuote['cell'] } : {}),
         ...(typeof q.lineStart === 'number' ? { lineStart: q.lineStart } : {}),
         ...(typeof q.lineEnd === 'number' ? { lineEnd: q.lineEnd } : {})
       }
@@ -289,20 +287,6 @@ export function extractInlineQuoteFromPrompt(prompt: string): { text: string; qu
     for (const part of parts) {
       if (part.startsWith('file: ')) {
         quoteMeta.filePath = part.slice('file: '.length).trim()
-      } else if (part.startsWith('page ')) {
-        const pageNum = Number.parseInt(part.slice('page '.length), 10)
-        if (Number.isFinite(pageNum)) {
-          quoteMeta.pageNumber = pageNum
-          quoteMeta.source = 'pdf'
-        }
-      } else if (part.startsWith('cell ')) {
-        const cellMatch = /^cell (\d+)( output)?$/.exec(part)
-        if (cellMatch) {
-          quoteMeta.cell = {
-            number: Number.parseInt(cellMatch[1]!, 10),
-            part: cellMatch[2] ? 'output' : 'source'
-          }
-        }
       } else if (part.startsWith('lines ')) {
         const rangeMatch = /^lines (\d+)-(\d+)$/.exec(part)
         if (rangeMatch) {

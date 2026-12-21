@@ -2,49 +2,26 @@
  * Public exports for the piframe Vault, SQLite & File System backend.
  */
 
-export {
-  decodeSketchSvg,
-  MAX_IMAGE_BYTES,
-  MAX_SKETCH_BYTES,
-  MAX_SKETCH_SIZE,
-  MIN_SKETCH_SIZE,
-  ORPHAN_GRACE_MS,
-  type PruneOrphansOptions,
-  pruneVaultOrphanAssets,
-  readVaultSketch,
-  renderSketchSvg,
-  saveVaultImage,
-  saveVaultSketch,
-  validateSketchData
-} from './assets'
-export {
-  type RawNavigationRecord,
-  type SessionMetaInput,
-  type StoredVenvRecord,
-  type UpsertVenvInput,
-  VaultDatabase
-} from './db'
+export { type RawNavigationRecord, type SessionMetaInput, VaultDatabase } from './db'
 export {
   atomicWriteBytes,
-  BINARY_PROBE_BYTES,
+  buildSingleNode,
   buildVaultTree,
   computeSha256,
   createVaultFile,
   createVaultFolder,
   deleteVaultEntry,
-  detectBinaryBuffer,
-  detectLanguage,
   getFileExtension,
   getMediaMimeType,
   importDroppedEntries,
-  MAX_FORCE_UTF8_BYTES,
-  MAX_NOTEBOOK_FILE_BYTES,
-  MAX_TEXT_FILE_BYTES,
   moveVaultEntry,
-  readVaultFile,
-  readVaultFileForceUtf8,
+  readVaultBytes,
+  readVaultText,
   renameVaultEntry,
-  writeVaultFile
+  statVaultFile,
+  TEMP_FILE_SUFFIX,
+  writeVaultBytes,
+  writeVaultText
 } from './files'
 export { VaultManager, type VaultManagerOptions } from './manager'
 export {
@@ -53,12 +30,9 @@ export {
   getRealVaultRoot,
   isHiddenSystemEntry,
   isInsidePiframeDir,
-  isInsidePythonVenv,
   isPathInsideRoot,
-  isPythonVenvDir,
   isSymlinkEscapingVault,
   isValidChatMediaFileName,
-  normalizeAssetsDir,
   normalizeRelPath,
   PIFRAME_ASSET_HOST,
   PIFRAME_ASSET_SCHEME,

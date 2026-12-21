@@ -2,7 +2,11 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_VAULT_SETTINGS, type PiLiveState, type PiStatusSnapshot } from '../../src/shared/types'
+import {
+  DEFAULT_VAULT_SETTINGS,
+  type PiEnvironmentInfo,
+  type PiProviderInfo
+} from '../../src/shared/types'
 import SettingsModal from '../../src/renderer/settings/SettingsModal'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -14,7 +18,7 @@ async function flushReact(): Promise<void> {
   })
 }
 
-describe('SettingsModal (Workspace & Pi tabs)', () => {
+describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () => {
   let container: HTMLDivElement
   let root: Root
 
@@ -33,118 +37,197 @@ describe('SettingsModal (Workspace & Pi tabs)', () => {
     vi.restoreAllMocks()
   })
 
-  it('shows Workspace tab by default and Pi tab with install status and live RPC controls', async () => {
-    const status: PiStatusSnapshot = {
-      install: {
-        installed: true,
-        binaryPath: '/opt/homebrew/bin/pi',
-        configuredPath: null,
-        version: '1.10.0',
-        source: 'common-path'
-      },
-      trust: { state: 'approved', detectedPaths: ['.pi/settings.json'], source: 'piframe' }
+  it('renders Providers, Extensions, and About tabs with Pi SDK & piframe info', async () => {
+    const env: PiEnvironmentInfo = {
+      agentDir: '/Users/dev/.pi/agent',
+      sdkVersion: '1.10.0',
+      trust: { state: 'approved', detectedPaths: ['.pi/settings.json'], source: 'pi-trust-store' },
+      loadedExtensionCount: 1,
+      loadedSkillCount: 2,
+      loadedPromptCount: 1,
+      diagnostics: []
     }
-    const liveState: PiLiveState = {
-      sessionId: 'sess-1',
-      sessionFile: '/vault/.piframe/sessions/sess-1.jsonl',
-      model: {
-        provider: 'anthropic',
-        id: 'claude-sonnet-4-5',
-        name: 'Claude Sonnet 4.5',
-        reasoning: true,
-        input: ['text', 'image'],
-        contextWindow: 200000,
-        maxTokens: 8192,
-        available: true
-      },
-      thinkingLevel: 'medium',
-      availableThinkingLevels: ['off', 'low', 'medium', 'high'],
-      isStreaming: false,
-      isCompacting: false,
-      steeringMode: 'one-at-a-time',
-      followUpMode: 'one-at-a-time',
-      autoCompactionEnabled: true,
-      pendingMessageCount: 0,
-      stats: {
-        userMessages: 2,
-        assistantMessages: 2,
-        toolCalls: 1,
-        totalMessages: 5,
-        tokens: { input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, total: 1200 },
-        cost: 0.0123,
-        contextUsage: { tokens: 1200, contextWindow: 200000, percent: 1 }
+    const providers: PiProviderInfo[] = [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        configured: true,
+        authSource: 'stored',
+        usingOAuth: false,
+        supportsOAuth: true,
+        supportsApiKey: true,
+        isSubscription: false,
+        isCustom: false
       }
-    }
-
-    const setSteeringMode = vi.fn(async () => ({ ...liveState, steeringMode: 'all' as const }))
-    const setVaultTrust = vi.fn(async () => ({
-      ...status,
-      trust: { ...status.trust, state: 'denied' as const }
-    }))
+    ]
+    const installPackage = vi.fn(async () => [])
 
     ;(window as unknown as { piframe: unknown }).piframe = {
       pi: {
-        getStatus: vi.fn(async () => status),
-        recheckInstall: vi.fn(async () => status),
-        setBinaryPath: vi.fn(async () => status),
-        pickBinaryPath: vi.fn(async () => null),
-        setVaultTrust,
-        getLiveState: vi.fn(async () => liveState),
-        listModels: vi.fn(async () => [liveState.model]),
-        listCommands: vi.fn(async () => [
-          { name: 'review', description: 'Review diff', source: 'prompt', scope: 'project' }
-        ]),
-        setModel: vi.fn(),
-        setThinkingLevel: vi.fn(),
-        setSteeringMode,
-        setFollowUpMode: vi.fn(async () => liveState),
-        setAutoCompaction: vi.fn(async () => liveState),
-        compact: vi.fn(async () => undefined)
+        getEnvironment: vi.fn(async () => env),
+        setVaultTrust: vi.fn(async () => env),
+        reloadResources: vi.fn(async () => env),
+        listProviders: vi.fn(async () => providers),
+        setApiKey: vi.fn(),
+        logoutProvider: vi.fn(),
+        startOAuthLogin: vi.fn(),
+        submitOAuthCode: vi.fn(),
+        cancelOAuthFlow: vi.fn(),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        listCustomProviders: vi.fn(async () => []),
+        saveCustomProvider: vi.fn(),
+        deleteCustomProvider: vi.fn(),
+        discoverEndpointModels: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        installPackage,
+        removePackage: vi.fn(async () => []),
+        updatePackages: vi.fn(async () => []),
+        onPackageProgress: vi.fn(() => () => {}),
+        listCommands: vi.fn(async () => [])
+      },
+      extensions: {
+        list: vi.fn(async () => [
+          {
+            id: 'pi-md',
+            name: 'pi-md',
+            version: '1.0.0',
+            scope: 'user',
+            source: 'npm:pi-md',
+            rootDir: '/Users/dev/.pi/agent/extensions/pi-md',
+            hasPiExtension: true,
+            hasPiframeManifest: true,
+            hasBackend: false,
+            fileHandlers: [
+              {
+                extensionId: 'pi-md',
+                id: 'md',
+                label: 'Markdown',
+                extensions: ['.md'],
+                entryUrl: 'piframe-ext://pi-md/ui.mjs?v=1'
+              }
+            ],
+            workspaces: [],
+            chatBlocks: []
+          }
+        ])
+      },
+      app: {
+        openExternal: vi.fn(async () => undefined)
       }
     }
+
+    const onUpdateSettings = vi.fn(async () => undefined)
 
     await act(async () => {
       root.render(
         <SettingsModal
-          initialTab="workspace"
+          initialTab="providers"
           vaultPath="/vault"
           settings={DEFAULT_VAULT_SETTINGS}
           theme="bond"
-          activeSessionId="sess-1"
           onThemeChange={vi.fn(async () => undefined)}
-          onUpdateSettings={vi.fn(async () => undefined)}
+          onUpdateSettings={onUpdateSettings}
           onClose={vi.fn()}
         />
       )
     })
+    await flushReact()
 
-    expect(document.body.textContent).toContain('Workspace & Appearance')
+    expect(document.body.textContent).toContain('Anthropic')
+    expect(document.body.textContent).toContain('/Users/dev/.pi/agent')
+    // Anthropic supports both OAuth and API key -> rendered as 2 separate cards
+    const anthropicCards = Array.from(document.body.querySelectorAll('.settings-card')).filter((c) =>
+      c.textContent?.includes('Anthropic')
+    )
+    expect(anthropicCards).toHaveLength(2)
+    expect(anthropicCards.some((c) => c.textContent?.includes('anthropic · OAuth'))).toBe(true)
+    expect(anthropicCards.some((c) => c.textContent?.includes('anthropic · API Key'))).toBe(true)
+    expect(document.body.textContent).not.toContain('Save key')
 
-    const piTabBtn = Array.from(document.body.querySelectorAll('button.settings-modal-tab')).find(
-      (b) => b.textContent?.trim() === 'Pi'
+    // Open Custom Endpoints form -> toggle button becomes "Close" and save button says "Save"
+    const addEndpointBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Add endpoint'
     ) as HTMLButtonElement
-    expect(piTabBtn).toBeDefined()
-    expect(piTabBtn.getAttribute('aria-selected')).toBe('false')
-
     await act(async () => {
-      piTabBtn.click()
+      addEndpointBtn.click()
+    })
+    expect(addEndpointBtn.textContent?.trim()).toBe('Close')
+    const customForm = document.body.querySelector('.settings-custom-form')
+    expect(customForm).not.toBeNull()
+    expect(customForm!.textContent).toContain('Save')
+    expect(customForm!.textContent).not.toContain('Save Endpoint')
+
+    // Switch to Extensions tab and verify discovered extension & scope selector
+    const extTab = Array.from(document.body.querySelectorAll('button.settings-modal-tab')).find(
+      (b) => b.textContent?.trim() === 'Extensions'
+    ) as HTMLButtonElement
+    await act(async () => {
+      extTab.click()
     })
     await flushReact()
-    expect(piTabBtn.getAttribute('aria-selected')).toBe('true')
 
-    expect(document.body.textContent).toContain('Connected · v1.10.0')
-    expect(document.body.textContent).toContain('/opt/homebrew/bin/pi')
-    expect(document.body.textContent).toContain('/review (project)')
+    expect(document.body.textContent).toContain('pi-md')
+    expect(document.body.textContent).toContain('Files: .md')
 
-    const steeringSelect = document.body.querySelector(
-      'select[aria-label="Steering mode"]'
-    ) as HTMLSelectElement
-    expect(steeringSelect.value).toBe('one-at-a-time')
+    // Switch to Appearance tab and verify theme swatch cards and editable Text Size control
+    const appearanceTab = Array.from(
+      document.body.querySelectorAll('button.settings-modal-tab')
+    ).find((b) => b.textContent?.trim() === 'Appearance') as HTMLButtonElement
     await act(async () => {
-      steeringSelect.value = 'all'
-      steeringSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      appearanceTab.click()
     })
     await flushReact()
-    expect(setSteeringMode).toHaveBeenCalledWith('sess-1', 'all')
+
+    expect(document.body.querySelectorAll('.theme-picker-grid .theme-option')).toHaveLength(3)
+    expect(document.body.textContent).toContain('Text Size')
+    expect(document.body.textContent).not.toContain('Current:')
+
+    const sizeInput = document.body.querySelector(
+      'input[aria-label="Text size percentage"]'
+    ) as HTMLInputElement
+    const plusBtn = document.body.querySelector(
+      'button[aria-label="Increase text size"]'
+    ) as HTMLButtonElement
+    const minusBtn = document.body.querySelector(
+      'button[aria-label="Decrease text size"]'
+    ) as HTMLButtonElement
+    expect(sizeInput.value).toBe('100%')
+
+    await act(async () => {
+      plusBtn.click()
+    })
+    expect(onUpdateSettings).toHaveBeenCalledWith({ textScale: 1.1 })
+    expect(sizeInput.value).toBe('110%')
+
+    await act(async () => {
+      minusBtn.click()
+    })
+    expect(onUpdateSettings).toHaveBeenCalledWith({ textScale: 0.9 })
+    expect(sizeInput.value).toBe('90%')
+
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+      valueSetter?.call(sizeInput, '135')
+      sizeInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      sizeInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(onUpdateSettings).toHaveBeenCalledWith({ textScale: 1.35 })
+    expect(sizeInput.value).toBe('135%')
+
+    // Switch to About tab
+    const aboutTab = Array.from(document.body.querySelectorAll('button.settings-modal-tab')).find(
+      (b) => b.textContent?.trim() === 'About'
+    ) as HTMLButtonElement
+    await act(async () => {
+      aboutTab.click()
+    })
+    await flushReact()
+
+    expect(document.body.textContent).toContain('piframe')
+    expect(document.body.textContent).toContain('v0.1.0')
+    expect(document.body.textContent).toContain('1.10.0')
+    expect(document.body.textContent).toContain('Loaded: 1 extension(s)')
   })
 })

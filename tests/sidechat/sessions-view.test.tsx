@@ -44,15 +44,14 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
   const activeId = overrides.activeId !== undefined ? overrides.activeId : activeSession?.id ?? null
   const busy = overrides.busy ?? new Set<string>()
   return {
-    piStatus: {
-      install: {
-        installed: true,
-        binaryPath: '/usr/local/bin/pi',
-        configuredPath: null,
-        version: '1.10.0',
-        source: 'path'
-      },
-      trust: { state: 'not_needed', detectedPaths: [] }
+    piEnvironment: {
+      agentDir: '/tmp/.pi/agent',
+      sdkVersion: '1.10.0',
+      trust: { state: 'not_needed', detectedPaths: [] },
+      loadedExtensionCount: 0,
+      loadedSkillCount: 0,
+      loadedPromptCount: 0,
+      diagnostics: []
     },
     liveState: null,
     sessions,
@@ -63,6 +62,7 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     streamingThinking: null,
     liveTools: [],
     pendingExtensionDialog: null,
+    pendingChatBlockRequest: null,
     extensionNotifications: [],
     extensionStatuses: {},
     extensionWidgets: {},
@@ -90,11 +90,11 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     send: vi.fn(async () => true),
     abort: vi.fn(async () => undefined),
     respondExtensionDialog: vi.fn(async () => true),
+    respondChatBlockRequest: vi.fn(async () => true),
     dismissExtensionNotification: vi.fn(),
     setModel: vi.fn(async () => undefined),
     setThinkingLevel: vi.fn(async () => undefined),
-    recheckPiInstall: vi.fn(async () => undefined),
-    pickPiBinary: vi.fn(async () => undefined),
+    reloadResources: vi.fn(async () => undefined),
     setVaultTrust: vi.fn(async () => undefined),
     refreshSessions: vi.fn(async () => sessions),
     searchSessions: vi.fn(async () => []),
@@ -246,11 +246,12 @@ describe('SideChatPanel sessions view and navigation', () => {
     const header = container.querySelector('.sidechat-header')
     expect(header).not.toBeNull()
     const children = Array.from(header!.children)
-    expect(children).toHaveLength(3)
+    expect(children).toHaveLength(4)
 
     const backBtn = children[0] as HTMLButtonElement
     const titleEl = children[1] as HTMLSpanElement
     const newBtn = children[2] as HTMLButtonElement
+    const moreBtn = children[3] as HTMLButtonElement
 
     expect(backBtn.classList.contains('sidechat-back')).toBe(true)
     expect(backBtn.getAttribute('aria-label')).toBe('All sessions')
@@ -259,7 +260,23 @@ describe('SideChatPanel sessions view and navigation', () => {
     expect(titleEl.getAttribute('title')).toBe('Quarterly roadmap discussion')
     expect(newBtn.classList.contains('sidechat-new')).toBe(true)
     expect(newBtn.getAttribute('aria-label')).toBe('Start new chat session')
+    expect(moreBtn.classList.contains('sidechat-more')).toBe(true)
+    expect(moreBtn.getAttribute('aria-label')).toBe('Session controls & stats')
     expect(chat.setViewedSession).toHaveBeenCalledWith('session-1')
+
+    // Clicking "⋮" opens the session controls & stats popover and clicking again closes it.
+    expect(document.querySelector('.sidechat-session-popover')).toBeNull()
+    act(() => {
+      moreBtn.click()
+    })
+    const popover = document.querySelector('.sidechat-session-popover')
+    expect(popover).not.toBeNull()
+    expect(popover!.textContent).toContain('Session Controls')
+    expect(popover!.textContent).toContain('Session Stats')
+    act(() => {
+      moreBtn.click()
+    })
+    expect(document.querySelector('.sidechat-session-popover')).toBeNull()
 
     // Clicking "+" starts a new chat directly from the header.
     act(() => {
@@ -802,18 +819,18 @@ describe('usePiChat session status and viewed sync', () => {
       configurable: true,
       value: {
         pi: {
-          getStatus: vi.fn(async () => ({
-            install: {
-              installed: true,
-              binaryPath: '/usr/local/bin/pi',
-              configuredPath: null,
-              version: '1.10.0',
-              source: 'path'
-            },
-            trust: { state: 'not_needed', detectedPaths: [] }
+          getEnvironment: vi.fn(async () => ({
+            agentDir: '/tmp/.pi/agent',
+            sdkVersion: '1.10.0',
+            trust: { state: 'not_needed', detectedPaths: [] },
+            loadedExtensionCount: 0,
+            loadedSkillCount: 0,
+            loadedPromptCount: 0,
+            diagnostics: []
           })),
           getLiveState: vi.fn(async () => null),
           getPendingExtensionDialog: vi.fn(async () => null),
+          getPendingChatBlockRequest: vi.fn(async () => null),
           listCommands: vi.fn(async () => []),
           listSessions: listSessionsMock,
           createSession: createSessionMock,

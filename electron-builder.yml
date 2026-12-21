@@ -7,12 +7,6 @@ files:
   - out/**
   - package.json
 extraResources:
-  - from: resources/python
-    to: python
-    filter: ['**/*', '.piframe-runtime']
-  - from: resources/notebook
-    to: notebook
-    filter: ['worker.py']
   - from: resources/icon.png
     to: icon.png
 npmRebuild: false

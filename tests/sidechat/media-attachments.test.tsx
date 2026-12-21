@@ -50,15 +50,14 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     }
   ]
   return {
-    piStatus: {
-      install: {
-        installed: true,
-        binaryPath: '/usr/local/bin/pi',
-        configuredPath: null,
-        version: '1.10.0',
-        source: 'path'
-      },
-      trust: { state: 'not_needed', detectedPaths: [] }
+    piEnvironment: {
+      agentDir: '/tmp/.pi/agent',
+      sdkVersion: '1.10.0',
+      trust: { state: 'not_needed', detectedPaths: [] },
+      loadedExtensionCount: 0,
+      loadedSkillCount: 0,
+      loadedPromptCount: 0,
+      diagnostics: []
     },
     liveState: null,
     sessions: [session],
@@ -69,6 +68,7 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     streamingThinking: null,
     liveTools: [],
     pendingExtensionDialog: null,
+    pendingChatBlockRequest: null,
     extensionNotifications: [],
     extensionStatuses: {},
     extensionWidgets: {},
@@ -85,11 +85,11 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     send: vi.fn(async () => true),
     abort: vi.fn(async () => undefined),
     respondExtensionDialog: vi.fn(async () => true),
+    respondChatBlockRequest: vi.fn(async () => true),
     dismissExtensionNotification: vi.fn(),
     setModel: vi.fn(async () => undefined),
     setThinkingLevel: vi.fn(async () => undefined),
-    recheckPiInstall: vi.fn(async () => undefined),
-    pickPiBinary: vi.fn(async () => undefined),
+    reloadResources: vi.fn(async () => undefined),
     setVaultTrust: vi.fn(async () => undefined),
     refreshSessions: vi.fn(async () => [session]),
     searchSessions: vi.fn(async () => []),

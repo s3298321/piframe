@@ -1,89 +1,64 @@
 # piframe
 
-piframe is a standalone, local-first desktop workspace for enhanced markdown notes, code, notebooks, and office documents, with an optional chat client wired to an independently installed [pi](https://github.com/earendil-works/pi) CLI.
+piframe is a minimal, local-first Electron workspace and extension platform powered directly by the [`@earendil-works/pi-coding-agent`](https://github.com/earendil-works/pi) SDK.
 
-You open any folder as a **vault**, work with its files independently, and—when `pi` is installed on your machine—chat with a headless `pi --mode rpc` process running directly in your vault folder.
+It behaves as a standard `pi` installation—managing global logins, custom providers, settings, packages, and project trust directly in `~/.pi/agent/` (or `PI_CODING_AGENT_DIR`) and `<vault>/.pi/`—so `piframe` and the `pi` CLI work seamlessly side-by-side.
 
-Status: initial version (0.1.0). macOS on Apple Silicon is the primary supported platform.
+## Architecture
 
-## Features
+### Zero Built-in File Viewers
+piframe intentionally ships with **zero** built-in file viewers or editors. Selecting a file in the sidebar delegates rendering to whichever installed Pi extension registers a `fileHandler` for that file extension; otherwise piframe displays `"This file format can't be opened"` with a shortcut to **Settings → Extensions**.
 
-### Standalone Workspace (no `pi` required)
+Extensions receive format-agnostic vault primitives (`stat`, `readText`, `readBytes`, `writeText`, `writeBytes`, `getAssetUrl`) over `window.piframe.files`.
 
-- File tree sidebar with create, rename, move, delete, drag-and-drop import, and reveal in Finder. Updates automatically on filesystem changes.
-- Editors and viewers by file type:
-  - **Markdown** (`.md`, `.markdown`): CodeMirror 6 editor with live preview formatting, KaTeX math, Shiki code highlighting, pasted images, and inline vector sketches.
-  - **Code & plain text**: CodeMirror 6 with language support for JS/TS, Python, C/C++, CSS, HTML, and Markdown.
-  - **Jupyter notebooks** (`.ipynb`): cell editing and execution on a persistent Python kernel backed by a bundled CPython runtime and vault-registered virtual environments.
-  - **Word** (`.docx`, `.doc`): TipTap rich text editor, PDF export, and `.doc` → `.docx` conversion.
-  - **Spreadsheets** (`.xlsx`, `.xls`): grid editor with formulas (multi-sheet references, cycle detection, Excel number formats), clipboard, and undo/redo.
-  - **PDF**: virtualized PDF.js viewer with zoom, search, and selectable text.
-  - **Images & video**: native media viewer served over the `piframe-asset://` byte-range protocol.
-- Atomic saves with SHA-256 disk-conflict detection.
-- **"Ask about this"**: highlight text in any editor, PDF, Word doc, or notebook cell to attach a formatted quote to chat.
-- Themes: Bond (dark), Panda (light), and System, plus adjustable reading scale.
+### Embedded Pi SDK (Full TUI Parity via GUI)
+- **Global `~/.pi/agent/` compatibility:** API keys, OAuth/device-code logins, custom compatible endpoints (`models.json`), global packages (`settings.json`), and project trust (`trust.json`) are managed in **Settings → Providers** and **Settings → Extensions** using `pi`'s own `ModelRuntime`, `DefaultPackageManager`, `SettingsManager`, and `ProjectTrustStore`.
+- **Base Pi tools only:** Sessions run via `createAgentSession` with base Pi tools (`read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`) plus any tools registered by installed Pi extensions.
+- **Vault-local sessions:** Chat transcripts are saved as JSONL in `<vault>/.piframe/sessions/` with full-text search, renaming, deletion, model/thinking selectors, queue modes, image attachments, and compaction.
 
-### Optional Headless `pi` Chat (`pi --mode rpc`)
+### Unified Pi + piframe Extensions
+There is only one extension ecosystem: standard Pi extensions (in `~/.pi/agent/extensions/`, `<vault>/.pi/extensions/`, or installed via `pi install` / **Settings → Extensions**).
 
-- **Zero bundled `pi` dependency:** install and manage `pi` independently (`npm install -g @earendil-works/pi-coding-agent`). Your global logins (`~/.pi/agent/auth.json`), custom endpoints (`models.json`), extensions, skills, MCP servers, and system prompts remain owned by `pi`.
-- **Automatic discovery + custom path:** probes your login shell `PATH` and common install locations, or lets you pick a `pi` executable in **Settings → Pi**.
-- **Hybrid process pool:** keeps one warm `pi --mode rpc` process per vault (reused via `switch_session` when idle), spawns additional processes on demand when multiple chats stream concurrently, reads `.jsonl` transcripts directly for instant history browsing, and auto-reaps idle background processes.
-- **Vault-local sessions:** passes `--session-dir <vault>/.piframe/sessions` so chat transcripts travel with the vault, with full-text search, renaming, deletion, and unread indicators.
-- **Project Trust UI:** detects trust-gated `<vault>/.pi/` (and `.agents/skills`) resources and asks once whether to trust (`--approve`) or ignore (`--no-approve`), persisting trust decisions strictly in Electron `userData` (never inside the vault).
-- **Live RPC controls:** switch models, thinking levels, steering/follow-up queue modes, auto-compaction, manual compaction, image attachments, slash command autocomplete, and `extension_ui_request` dialogs directly from the UI.
+To progressively enhance `piframe` while remaining 100% compatible with vanilla `pi` TUI, a Pi extension simply adds an optional `"piframe"` field in its `package.json` (or sibling `piframe.json`) — completely ignored by vanilla `pi` TUI:
 
-## Python
-
-Notebooks run on a bundled CPython build (`python-build-standalone`, pinned in `python-runtime.lock.json` with SHA-256 checksums). `npm run prepare:python` downloads and verifies it into `resources/python/` (cached in `.cache/python/`); `dev`, `build`, and `preview` run it automatically.
-
-Each notebook binds to a vault-registered virtual environment and runs its own persistent detached kernel (`resources/notebook/worker.py`) over `fd 3`/`fd 4`.
-
-## Data storage
-
-Opening a clean folder as a vault creates only `<vault>/.piframe/piframe.db`. Everything else is created lazily when used:
-
-| Path | Contents |
-| :--- | :--- |
-| `<vault>/.piframe/piframe.db` | SQLite (`node:sqlite`): vault UI settings, navigation history, session metadata cache, registered Python venvs & notebook bindings |
-| `<vault>/.piframe/sessions/` | Vault-local `pi` chat sessions (JSONL, created on first chat) |
-| `<vault>/.piframe/chat-media/` | Staged chat image attachments (created on first image attach) |
-| `<vault>/.assets/` | Pasted images and inline editable SVG sketches (configurable, created on first asset) |
-| `<userData>/recent-vaults.json` | Recently opened vaults list |
-| `<userData>/piframe-config.json` | App-level `pi` binary path override and per-vault `.pi/` trust decisions |
-
-## Repository layout
-
-```text
-src/
-  core/       pure logic shared by main and renderer (markdown, notebook format, spreadsheet engine, sketch, theme)
-  main/       Electron main process
-    app-config.ts  app-level config & vault trust persistence in Electron userData
-    pi/       headless `pi --mode rpc` discovery, trust, JSONL session store, hybrid process pool, image staging
-    vault/    vault manager, SQLite, atomic file operations, assets, piframe-asset:// protocol, native Office I/O
-    python/   bundled Python, virtual environments, persistent notebook kernels
-  preload/    typed `window.piframe` contextBridge
-  renderer/   React 19 UI (workspace editors, file tree sidebar, side chat, notebook, settings)
-  shared/     IPC channel registry and shared types
-resources/    app icon, entitlements, bundled Python, notebook worker
-scripts/      Python runtime preparation
-tests/        Vitest suites
+```json
+{
+  "name": "my-pi-extension",
+  "pi": {
+    "extensions": ["./index.ts"]
+  },
+  "piframe": {
+    "apiVersion": 1,
+    "main": "./piframe/main.mjs",
+    "fileHandlers": [
+      { "id": "md", "label": "Markdown", "extensions": [".md"], "entry": "./piframe/editor.mjs" }
+    ],
+    "workspaces": [
+      { "id": "courses", "label": "Courses", "icon": "./piframe/icon.svg", "entry": "./piframe/workspace.mjs" }
+    ],
+    "chatBlocks": [
+      {
+        "id": "ask-questions",
+        "toolNames": ["ask_questions"],
+        "requestTypes": ["ask_questions.prompt"],
+        "entry": "./piframe/questions.mjs"
+      }
+    ]
+  }
+}
 ```
+
+- **Renderer UI (`fileHandlers`, `workspaces`, `chatBlocks`)**: Native ES modules served via `piframe-ext://<extensionId>/<path>` and mounted directly into the DOM via `export default function mount(container, ctx) { ... return () => cleanup() }`.
+- **Pi Runtime Hooks**: Inside `index.ts`, check `ctx.ui?.piframe?.requestChatBlock(...)` for rich interactive chat blocks (falling back to standard `ctx.ui.*` in TUI) and `globalThis.__PIFRAME__?.registerBackend(...)` for backend RPC handlers.
 
 ## Development
 
-Requirements: macOS on Apple Silicon, Node.js 22.19 or later, Xcode command line tools.
+Requirements: Node.js 22.19 or later.
 
-1. Install dependencies:
-
-   ```bash
-   npm install
-   ```
-
-2. Run:
-
-   ```bash
-   npm run dev        # app with hot reload
-   npm run typecheck  # main/preload and renderer TypeScript projects
-   npm test           # Vitest
-   npm run build      # production build into out/
-   ```
+```bash
+npm install
+npm run dev        # Electron app with hot reload
+npm run typecheck  # TypeScript checks (main/preload + renderer)
+npm test           # Vitest suite
+npm run build      # Production build into out/
+```

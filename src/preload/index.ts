@@ -2,23 +2,23 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CHANNELS, type PiframeApi } from '../shared/ipc'
 import type {
   ChatAttachment,
+  ChatBlockResponse,
   ChatQuote,
-  DocumentWritePayload,
+  CustomProviderApi,
+  CustomProviderConfig,
   ExtensionDialogResponse,
-  NotebookRunEvent,
-  OfficeSaveCopyPayload,
+  PiAuthFlowEvent,
+  PiPackageProgressEvent,
+  PiPackageScope,
   PiQueueMode,
   PiStreamEvent,
   PiStreamingBehavior,
   PiThinkingLevel,
-  SketchColors,
-  SketchData,
-  SpreadsheetWorkbookData,
+  PiframeExtensionEvent,
   ThemeId,
   ThemeState,
   VaultSettings,
-  VaultWatchEvent,
-  VenvProgressEvent
+  VaultWatchEvent
 } from '../shared/types'
 
 interface SerializedDroppedFile {
@@ -74,11 +74,14 @@ const api: PiframeApi = {
       subscribe<VaultWatchEvent>(IPC_CHANNELS.vault.onWatchEvent, handler)
   },
   files: {
-    read: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.files.read, relPath),
-    readForceUtf8: (relPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.files.readForceUtf8, relPath),
-    write: (relPath: string, content: string, expectedHash?: string | null) =>
-      ipcRenderer.invoke(IPC_CHANNELS.files.write, relPath, content, expectedHash ?? null),
+    stat: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.files.stat, relPath),
+    readText: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.files.readText, relPath),
+    readBytes: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.files.readBytes, relPath),
+    writeText: (relPath: string, content: string, expectedHash?: string | null) =>
+      ipcRenderer.invoke(IPC_CHANNELS.files.writeText, relPath, content, expectedHash ?? null),
+    writeBytes: (relPath: string, bytes: Uint8Array, expectedHash?: string | null) =>
+      ipcRenderer.invoke(IPC_CHANNELS.files.writeBytes, relPath, bytes, expectedHash ?? null),
+    getAssetUrl: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.files.getAssetUrl, relPath),
     createFile: (parentRelPath: string, name: string, initialContent?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.files.createFile, parentRelPath, name, initialContent),
     createFolder: (parentRelPath: string, name: string) =>
@@ -95,70 +98,53 @@ const api: PiframeApi = {
       return ipcRenderer.invoke(IPC_CHANNELS.files.importDropped, targetFolderRelPath, serialized)
     }
   },
-  office: {
-    writeDocument: (
-      relPath: string,
-      payload: DocumentWritePayload,
-      expectedHash?: string | null
-    ) =>
-      ipcRenderer.invoke(
-        IPC_CHANNELS.office.writeDocument,
-        relPath,
-        payload,
-        expectedHash ?? null
-      ),
-    writeSpreadsheet: (
-      relPath: string,
-      workbook: SpreadsheetWorkbookData,
-      expectedHash?: string | null
-    ) =>
-      ipcRenderer.invoke(
-        IPC_CHANNELS.office.writeSpreadsheet,
-        relPath,
-        workbook,
-        expectedHash ?? null
-      ),
-    convertToModern: (relPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.office.convertToModern, relPath),
-    saveAsCopy: (relPath: string, payload: OfficeSaveCopyPayload) =>
-      ipcRenderer.invoke(IPC_CHANNELS.office.saveAsCopy, relPath, payload),
-    exportDocumentPdf: (relPath: string, payload?: DocumentWritePayload) =>
-      ipcRenderer.invoke(IPC_CHANNELS.office.exportDocumentPdf, relPath, payload)
-  },
-  assets: {
-    saveImage: (bytes: Uint8Array, mimeType?: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.assets.saveImage, bytes, mimeType),
-    readSketch: (relAssetPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.assets.readSketch, relAssetPath),
-    saveSketch: (relAssetPath: string, data: SketchData, colors: SketchColors) =>
-      ipcRenderer.invoke(IPC_CHANNELS.assets.saveSketch, relAssetPath, data, colors),
-    getAssetUrl: (relPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.assets.getAssetUrl, relPath),
-    pruneOrphans: () => ipcRenderer.invoke(IPC_CHANNELS.assets.pruneOrphans)
-  },
   nav: {
     setActiveFile: (relPath: string | null) =>
       ipcRenderer.invoke(IPC_CHANNELS.nav.setActiveFile, relPath),
     getHistory: (limit?: number) => ipcRenderer.invoke(IPC_CHANNELS.nav.getHistory, limit)
   },
   pi: {
-    getStatus: () => ipcRenderer.invoke(IPC_CHANNELS.pi.getStatus),
-    recheckInstall: () => ipcRenderer.invoke(IPC_CHANNELS.pi.recheckInstall),
-    setBinaryPath: (binaryPath: string | null) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.setBinaryPath, binaryPath),
-    pickBinaryPath: () => ipcRenderer.invoke(IPC_CHANNELS.pi.pickBinaryPath),
+    getEnvironment: () => ipcRenderer.invoke(IPC_CHANNELS.pi.getEnvironment),
     setVaultTrust: (decision: 'approved' | 'denied' | null) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.setVaultTrust, decision),
+    reloadResources: () => ipcRenderer.invoke(IPC_CHANNELS.pi.reloadResources),
+    listProviders: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listProviders),
+    setApiKey: (providerId: string, apiKey: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.setApiKey, providerId, apiKey),
+    logoutProvider: (providerId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.logoutProvider, providerId),
+    startOAuthLogin: (providerId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.startOAuthLogin, providerId),
+    submitOAuthCode: (flowId: string, promptId: string, value: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.submitOAuthCode, flowId, promptId, value),
+    cancelOAuthFlow: (flowId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.cancelOAuthFlow, flowId),
+    onAuthFlowEvent: (handler: (event: PiAuthFlowEvent) => void) =>
+      subscribe<PiAuthFlowEvent>(IPC_CHANNELS.pi.onAuthFlowEvent, handler),
+    listCustomProviders: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listCustomProviders),
+    saveCustomProvider: (config: CustomProviderConfig) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.saveCustomProvider, config),
+    deleteCustomProvider: (providerId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.deleteCustomProvider, providerId),
+    discoverEndpointModels: (baseUrl: string, api: CustomProviderApi, apiKey?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.discoverEndpointModels, baseUrl, api, apiKey),
+    listPackages: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listPackages),
+    installPackage: (source: string, scope: PiPackageScope) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.installPackage, source, scope),
+    removePackage: (source: string, scope: PiPackageScope) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.removePackage, source, scope),
+    updatePackages: (source?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.updatePackages, source),
+    onPackageProgress: (handler: (event: PiPackageProgressEvent) => void) =>
+      subscribe<PiPackageProgressEvent>(IPC_CHANNELS.pi.onPackageProgress, handler),
     listSessions: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listSessions),
     createSession: (title?: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.createSession, title),
     getSessionMessages: (sessionId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.getSessionMessages, sessionId),
-    deleteSession: (sessionId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.deleteSession, sessionId),
+    deleteSession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.deleteSession, sessionId),
     renameSession: (sessionId: string, title: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.renameSession, sessionId, title),
-    searchSessions: (query: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.searchSessions, query),
+    searchSessions: (query: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.searchSessions, query),
     setViewedSession: (sessionId: string | null) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.setViewedSession, sessionId),
     stageMedia: async (files: File[]) => {
@@ -193,6 +179,14 @@ const api: PiframeApi = {
       requestId: string,
       response: ExtensionDialogResponse
     ) => ipcRenderer.invoke(IPC_CHANNELS.pi.respondExtensionDialog, sessionId, requestId, response),
+    getPendingChatBlockRequest: (sessionId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.getPendingChatBlockRequest, sessionId),
+    respondChatBlockRequest: (
+      sessionId: string,
+      requestId: string,
+      response: ChatBlockResponse
+    ) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.respondChatBlockRequest, sessionId, requestId, response),
     getLiveState: (sessionId?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.getLiveState, sessionId),
     listModels: (sessionId?: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.listModels, sessionId),
@@ -213,43 +207,19 @@ const api: PiframeApi = {
     onEvent: (handler: (event: PiStreamEvent) => void) =>
       subscribe<PiStreamEvent>(IPC_CHANNELS.pi.onEvent, handler)
   },
+  extensions: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.extensions.list),
+    callBackend: (extensionId: string, method: string, params?: unknown) =>
+      ipcRenderer.invoke(IPC_CHANNELS.extensions.callBackend, extensionId, method, params),
+    onEvent: (handler: (event: PiframeExtensionEvent) => void) =>
+      subscribe<PiframeExtensionEvent>(IPC_CHANNELS.extensions.onEvent, handler)
+  },
   app: {
     getTheme: () => ipcRenderer.invoke(IPC_CHANNELS.app.getTheme),
     setTheme: (theme: ThemeId) => ipcRenderer.invoke(IPC_CHANNELS.app.setTheme, theme),
     onThemeChanged: (handler: (state: ThemeState) => void) =>
       subscribe<ThemeState>(IPC_CHANNELS.app.onThemeChanged, handler),
     openExternal: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.app.openExternal, url)
-  },
-  venvs: {
-    list: () => ipcRenderer.invoke(IPC_CHANNELS.venvs.list),
-    pickLocation: (defaultPath?: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.venvs.pickLocation, defaultPath),
-    create: (args: { parentDir: string; name: string }) =>
-      ipcRenderer.invoke(IPC_CHANNELS.venvs.create, args),
-    registerExisting: (venvPath: string, name?: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.venvs.registerExisting, venvPath, name),
-    repair: (venvPath: string) => ipcRenderer.invoke(IPC_CHANNELS.venvs.repair, venvPath),
-    remove: (venvPath: string) => ipcRenderer.invoke(IPC_CHANNELS.venvs.remove, venvPath),
-    bundledStatus: () => ipcRenderer.invoke(IPC_CHANNELS.venvs.bundledStatus),
-    onProgress: (handler: (event: VenvProgressEvent) => void) =>
-      subscribe<VenvProgressEvent>(IPC_CHANNELS.venvs.progress, handler)
-  },
-  notebook: {
-    getVenv: (notebookPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.notebook.getVenv, notebookPath),
-    setVenv: (notebookPath: string, venvPath: string | null) =>
-      ipcRenderer.invoke(IPC_CHANNELS.notebook.setVenv, notebookPath, venvPath),
-    getStatus: (notebookPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.notebook.getStatus, notebookPath),
-    runCell: (args: { notebookPath: string; cellId: string; code: string }) =>
-      ipcRenderer.invoke(IPC_CHANNELS.notebook.runCell, args),
-    interrupt: (notebookPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.notebook.interrupt, notebookPath),
-    restart: (notebookPath: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.notebook.restart, notebookPath),
-    stop: (notebookPath: string) => ipcRenderer.invoke(IPC_CHANNELS.notebook.stop, notebookPath),
-    onEvent: (handler: (event: NotebookRunEvent) => void) =>
-      subscribe<NotebookRunEvent>(IPC_CHANNELS.notebook.event, handler)
   }
 }
 

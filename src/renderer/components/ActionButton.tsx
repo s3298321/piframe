@@ -56,7 +56,10 @@ const icons = {
   puzzle: <path d="M19.4 14.6a2 2 0 0 1-1.4 3.4H15v-1.5a1.5 1.5 0 0 0-3 0V18H6a2 2 0 0 1-2-2v-3.5h1.5a1.5 1.5 0 0 0 0-3H4V6a2 2 0 0 1 2-2h3.5v1.5a1.5 1.5 0 0 0 3 0V4H16a2 2 0 0 1 2 2v3.5h-1.5a1.5 1.5 0 0 0 0 3H18c.5 0 1 .2 1.4.6Z" />,
   search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
   server: <><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></>,
-  sparkles: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3ZM19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16Z" />
+  sparkles: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3ZM19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16Z" />,
+  palette: <><circle cx="13.5" cy="6.5" r=".75" fill="currentColor" /><circle cx="17.5" cy="10.5" r=".75" fill="currentColor" /><circle cx="8.5" cy="7.5" r=".75" fill="currentColor" /><circle cx="6.5" cy="12.5" r=".75" fill="currentColor" /><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.12-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.55C22 6.01 17.46 2 12 2Z" /></>,
+  info: <><circle cx="12" cy="12" r="9" /><path d="M12 16v-4m0-4h.01" /></>,
+  moreVertical: <><circle cx="12" cy="5" r="1.4" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" /><circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none" /></>
 } satisfies Record<string, ReactNode>
 
 export type ActionIcon = keyof typeof icons

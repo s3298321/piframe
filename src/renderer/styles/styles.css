@@ -701,8 +701,19 @@ select:not([multiple]):not([size]) {
 }
 .sidechat-grip:hover { background: var(--accent-ring); }
 
-.sidechat-close { color: var(--muted); font-size: 0.85rem; padding: 0.2rem 0.4rem; border-radius: 5px; }
-.sidechat-close:hover { color: var(--fg); background: var(--chip-bg); }
+button.sidechat-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  line-height: 1;
+}
+button.sidechat-close svg { display: block; }
+button.sidechat-close:hover { color: var(--fg); background: var(--chip-bg); }
 
 .sidechat-header,
 .sidechat-sessions-header {
@@ -718,6 +729,7 @@ select:not([multiple]):not([size]) {
 }
 .sidechat-back,
 .sidechat-new,
+.sidechat-more,
 .sidechat-sessions-new {
   flex: none;
   display: inline-grid; place-items: center;
@@ -728,12 +740,15 @@ select:not([multiple]):not([size]) {
 }
 .sidechat-back:hover,
 .sidechat-new:hover,
+.sidechat-more:hover,
+.sidechat-more.active,
 .sidechat-sessions-new:hover {
   color: var(--fg);
   background: var(--chip-bg);
 }
 .sidechat-back:focus-visible,
 .sidechat-new:focus-visible,
+.sidechat-more:focus-visible,
 .sidechat-sessions-new:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--accent-ring);
@@ -2451,3 +2466,335 @@ button.ghost.settings-disclosure-toggle {
 .ansi-bg-bright-magenta { background: rgba(226, 197, 255, 0.25); }
 .ansi-bg-bright-cyan { background: rgba(152, 228, 236, 0.25); }
 .ansi-bg-bright-white { background: rgba(255, 255, 255, 0.22); }
+
+
+/* ==========================================================================
+   Left Workspace Ribbon (Activity Bar) & Settings Layout Helpers
+   ========================================================================== */
+
+.left-ribbon {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.45rem 0;
+  border-right: 1px solid var(--border);
+  background: color-mix(in srgb, var(--card) 70%, var(--bg));
+  user-select: none;
+}
+
+.left-ribbon-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.left-ribbon-btn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.left-ribbon-btn:hover {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg);
+}
+
+.left-ribbon-btn.active {
+  background: var(--selected);
+  color: var(--fg);
+  border-color: var(--selected-edge);
+}
+
+.left-ribbon-icon {
+  width: 17px;
+  height: 17px;
+}
+
+.left-ribbon-custom-icon {
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+}
+
+.settings-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.settings-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.settings-provider-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+.settings-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 1 1 220px;
+}
+
+.settings-search,
+.settings-custom-form input,
+.settings-custom-form select,
+.settings-custom-form textarea,
+.settings-form-grid select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.42rem 0.6rem;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+  color: var(--fg);
+  font-size: 0.84rem;
+}
+
+.settings-inline-form input[type='text'],
+.settings-inline-form input[type='password'],
+.settings-inline-form input[type='search'],
+.settings-inline-form select:not([multiple]):not([size]) {
+  height: 28px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+  color: var(--fg);
+  font-size: 0.78rem;
+  line-height: 1.25;
+}
+
+.settings-inline-form input[type='text'],
+.settings-inline-form input[type='password'],
+.settings-inline-form input[type='search'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 0.6rem;
+}
+
+.settings-inline-form select:not([multiple]):not([size]) {
+  flex: 0 0 auto;
+  padding: 0 28px 0 0.55rem;
+  background-position: right 8px center;
+}
+
+.settings-inline-form button {
+  height: 28px;
+  flex: 0 0 auto;
+}
+
+.settings-custom-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.settings-custom-form label,
+.settings-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+}
+
+.settings-custom-form label > span {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.settings-custom-form textarea {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.settings-custom-form-discover {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.settings-custom-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-top: 0.15rem;
+}
+
+.settings-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.65rem;
+}
+
+.settings-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 0.35rem 0;
+}
+
+.settings-text-size-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.settings-text-size-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 0.95rem;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.settings-text-size-control input[type='text'].settings-text-size-input {
+  width: 64px;
+  height: 28px;
+  padding: 0 0.4rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-device-code {
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+/* ---------- SideChat Session Controls & Stats Popover ---------- */
+.sidechat-session-popover {
+  position: fixed;
+  z-index: 950;
+  width: 272px;
+  padding: 0.75rem 0.85rem;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--fg);
+  box-shadow: 0 14px 38px rgb(var(--shadow-rgb) / 0.36);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  animation: surface-enter 140ms var(--ease);
+}
+
+.sidechat-session-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sidechat-session-section-title {
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.sidechat-session-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+}
+
+.sidechat-session-field select:not([multiple]):not([size]) {
+  height: 28px;
+  padding: 0 28px 0 0.55rem;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+  background-position: right 8px center;
+  color: var(--fg);
+  font-size: 0.78rem;
+  line-height: 1.25;
+}
+
+.sidechat-session-compact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.15rem;
+}
+
+.sidechat-session-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.sidechat-session-divider {
+  height: 1px;
+  background: var(--border);
+}
+
+.sidechat-session-stats {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem 0.75rem;
+}
+
+.sidechat-session-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.sidechat-session-stats dt {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.sidechat-session-stats dd {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

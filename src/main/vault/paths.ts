@@ -3,7 +3,7 @@
  * hidden system entry rules, and piframe-asset URL helpers.
  */
 
-import { lstatSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
 export const PIFRAME_DIR = '.piframe'
@@ -81,17 +81,6 @@ export function normalizeRelPath(rawPath: string, options?: NormalizeRelPathOpti
     throw new VaultPathError('EINVAL', `Path must not resolve to empty: ${rawPath}`)
   }
 
-  return normalized
-}
-
-/**
- * Normalizes a configured assetsDir setting, rejecting traversal or `.piframe`.
- */
-export function normalizeAssetsDir(rawAssetsDir: string): string {
-  const normalized = normalizeRelPath(rawAssetsDir)
-  if (isInsidePiframeDir(normalized)) {
-    throw new VaultPathError('EACCES', 'assetsDir cannot point inside .piframe.')
-  }
   return normalized
 }
 
@@ -241,73 +230,20 @@ export function isSymlinkEscapingVault(realVaultRoot: string, absPath: string): 
 }
 
 /**
- * Returns true for entries hidden from the vault tree UI:
- * - `.piframe`, `.DS_Store`, `.git` anywhere in the path
- * - `assetsDir` (and its contents) ONLY when its top-level folder name starts with `.`
+ * Returns true for entries hidden from the vault tree UI: `.piframe`, `.DS_Store`, `.git`.
  */
-export function isHiddenSystemEntry(relPath: string, assetsDir: string): boolean {
+export function isHiddenSystemEntry(relPath: string): boolean {
   const normalized = normalizeRelPath(relPath, { allowEmpty: true })
   if (normalized.length === 0) {
     return false
   }
 
-  const segments = normalized.split('/')
-  for (const segment of segments) {
+  for (const segment of normalized.split('/')) {
     if (SYSTEM_HIDDEN_SEGMENTS.has(segment)) {
       return true
     }
   }
 
-  let normalizedAssetsDir: string
-  try {
-    normalizedAssetsDir = normalizeRelPath(assetsDir)
-  } catch {
-    return false
-  }
-
-  const topAssetsSegment = normalizedAssetsDir.split('/')[0] ?? ''
-  if (topAssetsSegment.startsWith('.')) {
-    if (
-      normalized === normalizedAssetsDir ||
-      normalized.startsWith(`${normalizedAssetsDir}/`) ||
-      normalized === topAssetsSegment ||
-      normalized.startsWith(`${topAssetsSegment}/`)
-    ) {
-      return true
-    }
-  }
-
-  return false
-}
-
-/**
- * Returns true if `dirAbsPath` is a Python virtual environment root (contains a `pyvenv.cfg` file).
- */
-export function isPythonVenvDir(dirAbsPath: string): boolean {
-  try {
-    return statSync(path.join(dirAbsPath, 'pyvenv.cfg')).isFile()
-  } catch {
-    return false
-  }
-}
-
-/**
- * Returns true if `relPath` is a Python virtual environment directory or lies inside one
- * under `realVaultRoot` (detected via `pyvenv.cfg` at any directory prefix).
- */
-export function isInsidePythonVenv(realVaultRoot: string, relPath: string): boolean {
-  const normalized = normalizeRelPath(relPath, { allowEmpty: true })
-  if (normalized.length === 0) {
-    return false
-  }
-  const segments = normalized.split('/')
-  let current = realVaultRoot
-  for (const segment of segments) {
-    current = path.join(current, segment)
-    if (isPythonVenvDir(current)) {
-      return true
-    }
-  }
   return false
 }
 
@@ -354,7 +290,6 @@ export function toChatMediaUrl(fileName: string): string {
  * Returns null if malformed, wrong scheme/host, or containing path separators/traversal.
  */
 export function fromChatMediaUrl(rawUrl: string): string | null {
-  // Check raw path segments BEFORE WHATWG URL collapses `..` / `%2e%2e` dot-segments.
   const schemePrefix = `${PIFRAME_ASSET_SCHEME}://${PIFRAME_CHAT_MEDIA_HOST}/`
   if (rawUrl.toLowerCase().startsWith(schemePrefix)) {
     const rawAfterHost = rawUrl.slice(schemePrefix.length).split(/[?#]/)[0] ?? ''
@@ -405,7 +340,6 @@ export function fromChatMediaUrl(rawUrl: string): string | null {
  * Returns null if malformed, wrong scheme/host, traversal, or inside `.piframe/`.
  */
 export function fromAssetUrl(rawUrl: string): string | null {
-  // Check raw path segments BEFORE WHATWG URL collapses `..` / `%2e%2e` dot-segments.
   const schemePrefix = `${PIFRAME_ASSET_SCHEME}://${PIFRAME_ASSET_HOST}/`
   if (rawUrl.toLowerCase().startsWith(schemePrefix)) {
     const rawAfterHost = rawUrl.slice(schemePrefix.length).split(/[?#]/)[0] ?? ''

@@ -1,20 +1,16 @@
 /**
- * Vault file operations: classification, binary/UTF-8 detection, reading,
- * atomic writing with SHA-256 conflict detection, CRUD, drag-and-drop import,
- * and recursive VaultTreeNode building.
+ * Format-agnostic vault file primitives: stat, text/byte reads, atomic writes with
+ * SHA-256 conflict detection, CRUD, drag-and-drop import, and recursive VaultTreeNode building.
  */
 
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  closeSync,
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
-  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -23,118 +19,46 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import type {
-  BinaryWarningResult,
-  FileContentResult,
+  FileBinaryWriteResult,
+  FileBytesResult,
+  FileStatResult,
+  FileTextResult,
   FileWriteResult,
-  MediaFileContentResult,
-  NotebookFileContentResult,
-  PdfFileContentResult,
-  TextFileContentResult,
   VaultTreeNode
 } from '../../shared/types'
-import { createEmptyNotebook, serializeNotebook } from '../../core/notebook'
 import {
   getRealVaultRoot,
   isHiddenSystemEntry,
   isInsidePiframeDir,
-  isPythonVenvDir,
   isSymlinkEscapingVault,
   normalizeRelPath,
   resolveVaultPath,
-  toAssetUrl,
   validateEntryName,
   VaultPathError
 } from './paths'
 
-export const BINARY_PROBE_BYTES = 8192
-export const MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024
-export const MAX_NOTEBOOK_FILE_BYTES = 25 * 1024 * 1024
-export const MAX_FORCE_UTF8_BYTES = 20 * 1024 * 1024
 export const TEMP_FILE_SUFFIX = '.piframe.tmp'
 
-const IMAGE_MIME_BY_EXT: Record<string, string> = {
+const MIME_BY_EXT: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
   webp: 'image/webp',
   gif: 'image/gif',
   svg: 'image/svg+xml',
-  avif: 'image/avif'
-}
-
-const VIDEO_MIME_BY_EXT: Record<string, string> = {
+  avif: 'image/avif',
   mp4: 'video/mp4',
   m4v: 'video/mp4',
   webm: 'video/webm',
   mov: 'video/quicktime',
-  mpeg: 'video/mpeg',
-  mpg: 'video/mpeg',
-  avi: 'video/x-msvideo',
-  mkv: 'video/x-matroska',
-  flv: 'video/x-flv',
-  wmv: 'video/x-ms-wmv',
-  '3gp': 'video/3gpp'
-}
-
-const LANGUAGE_BY_EXT: Record<string, string> = {
-  md: 'markdown',
-  markdown: 'markdown',
-  ts: 'typescript',
-  mts: 'typescript',
-  cts: 'typescript',
-  tsx: 'tsx',
-  js: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  jsx: 'jsx',
-  json: 'json',
-  jsonc: 'json',
-  ipynb: 'json',
-  py: 'python',
-  rs: 'rust',
-  go: 'go',
-  c: 'c',
-  h: 'c',
-  cpp: 'cpp',
-  cc: 'cpp',
-  cxx: 'cpp',
-  hpp: 'cpp',
-  hh: 'cpp',
-  java: 'java',
-  kt: 'kotlin',
-  swift: 'swift',
-  rb: 'ruby',
-  php: 'php',
-  html: 'html',
-  htm: 'html',
-  css: 'css',
-  scss: 'scss',
-  less: 'less',
-  xml: 'xml',
-  yaml: 'yaml',
-  yml: 'yaml',
-  toml: 'toml',
-  ini: 'ini',
-  sh: 'bash',
-  bash: 'bash',
-  zsh: 'bash',
-  fish: 'bash',
-  sql: 'sql',
-  graphql: 'graphql',
-  gql: 'graphql',
-  dockerfile: 'dockerfile',
-  makefile: 'makefile',
-  txt: 'plaintext',
-  log: 'plaintext',
-  csv: 'csv',
-  tsv: 'tsv'
-}
-
-const LANGUAGE_BY_FILENAME: Record<string, string> = {
-  dockerfile: 'dockerfile',
-  makefile: 'makefile',
-  '.gitignore': 'plaintext',
-  '.env': 'plaintext'
+  pdf: 'application/pdf',
+  json: 'application/json',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/markdown; charset=utf-8',
+  html: 'text/html; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  mjs: 'text/javascript; charset=utf-8'
 }
 
 /** Extracts lowercase extension without leading dot, or "" for extensionless/dotfiles. */
@@ -147,22 +71,9 @@ export function getFileExtension(filename: string): string {
   return base.slice(dotIdx + 1).toLowerCase()
 }
 
-/** Detects syntax highlighting language name for a filename/extension. */
-export function detectLanguage(filename: string, extension = getFileExtension(filename)): string {
-  const lowerBase = path.posix.basename(filename).toLowerCase()
-  const byName = LANGUAGE_BY_FILENAME[lowerBase]
-  if (byName !== undefined) {
-    return byName
-  }
-  return LANGUAGE_BY_EXT[extension] ?? 'plaintext'
-}
-
-/** Returns MIME type for supported media/PDF extensions, or null if not media/PDF. */
+/** Returns MIME type for common asset extensions, or null if unknown. */
 export function getMediaMimeType(extension: string): string | null {
-  if (extension === 'pdf') {
-    return 'application/pdf'
-  }
-  return IMAGE_MIME_BY_EXT[extension] ?? VIDEO_MIME_BY_EXT[extension] ?? null
+  return MIME_BY_EXT[extension.toLowerCase()] ?? null
 }
 
 /** Computes SHA-256 hex digest of a buffer or UTF-8 string. */
@@ -190,245 +101,70 @@ export function atomicWriteBytes(absPath: string, data: Uint8Array | string): vo
   }
 }
 
-/** Inspects up to BINARY_PROBE_BYTES for NUL bytes or excessive non-whitespace control bytes. */
-export function detectBinaryBuffer(buf: Uint8Array): boolean {
-  const probeLen = Math.min(buf.byteLength, BINARY_PROBE_BYTES)
-  if (probeLen === 0) {
-    return false
-  }
-
-  let controlCount = 0
-  for (let i = 0; i < probeLen; i += 1) {
-    const byte = buf[i]!
-    if (byte === 0x00) {
-      return true
-    }
-    const isAllowedWhitespace =
-      byte === 0x08 || byte === 0x09 || byte === 0x0a || byte === 0x0c || byte === 0x0d
-    if ((byte < 0x20 && !isAllowedWhitespace) || byte === 0x7f) {
-      controlCount += 1
-    }
-  }
-
-  return controlCount / probeLen > 0.1
-}
-
-/**
- * Reads a file from the vault, classifying it as markdown, text, pdf, image, video,
- * or returning a BinaryWarningResult if too large, binary, or invalid UTF-8.
- */
-export function readVaultFile(vaultPath: string, relPath: string): FileContentResult {
+/** Returns metadata + SHA-256 hash for an existing vault file. */
+export function statVaultFile(vaultPath: string, relPath: string): FileStatResult {
   const normalized = normalizeRelPath(relPath)
   const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
   const stat = statSync(absPath)
-
   if (!stat.isFile()) {
     throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
   }
-
+  const bytes = readFileSync(absPath)
   const name = path.posix.basename(normalized)
-  const ext = getFileExtension(name)
-
-  if (ext === 'pdf') {
-    const result: PdfFileContentResult = {
-      kind: 'pdf',
-      path: normalized,
-      name,
-      url: toAssetUrl(normalized),
-      size: stat.size,
-      mtimeMs: stat.mtimeMs
-    }
-    return result
-  }
-
-  const imageMime = IMAGE_MIME_BY_EXT[ext]
-  if (imageMime !== undefined) {
-    const result: MediaFileContentResult = {
-      kind: 'image',
-      path: normalized,
-      name,
-      url: toAssetUrl(normalized),
-      mimeType: imageMime,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs
-    }
-    return result
-  }
-
-  const videoMime = VIDEO_MIME_BY_EXT[ext]
-  if (videoMime !== undefined) {
-    const result: MediaFileContentResult = {
-      kind: 'video',
-      path: normalized,
-      name,
-      url: toAssetUrl(normalized),
-      mimeType: videoMime,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs
-    }
-    return result
-  }
-
-  if (ext === 'ipynb') {
-    if (stat.size > MAX_NOTEBOOK_FILE_BYTES) {
-      const warning: BinaryWarningResult = {
-        kind: 'binary',
-        path: normalized,
-        name,
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
-        reason: 'too-large'
-      }
-      return warning
-    }
-
-    const buf = readFileSync(absPath)
-    if (detectBinaryBuffer(buf)) {
-      const warning: BinaryWarningResult = {
-        kind: 'binary',
-        path: normalized,
-        name,
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
-        reason: 'binary'
-      }
-      return warning
-    }
-
-    let content: string
-    try {
-      content = new TextDecoder('utf-8', { fatal: true }).decode(buf)
-    } catch {
-      const warning: BinaryWarningResult = {
-        kind: 'binary',
-        path: normalized,
-        name,
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
-        reason: 'invalid-utf8'
-      }
-      return warning
-    }
-
-    const notebookResult: NotebookFileContentResult = {
-      kind: 'notebook',
-      path: normalized,
-      name,
-      content,
-      mtimeMs: stat.mtimeMs,
-      hash: computeSha256(buf),
-      size: stat.size
-    }
-    return notebookResult
-  }
-
-  if (stat.size > MAX_TEXT_FILE_BYTES) {
-    const warning: BinaryWarningResult = {
-      kind: 'binary',
-      path: normalized,
-      name,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-      reason: 'too-large'
-    }
-    return warning
-  }
-
-  const buf = readFileSync(absPath)
-  if (detectBinaryBuffer(buf)) {
-    const warning: BinaryWarningResult = {
-      kind: 'binary',
-      path: normalized,
-      name,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-      reason: 'binary'
-    }
-    return warning
-  }
-
-  let content: string
-  try {
-    content = new TextDecoder('utf-8', { fatal: true }).decode(buf)
-  } catch {
-    const warning: BinaryWarningResult = {
-      kind: 'binary',
-      path: normalized,
-      name,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-      reason: 'invalid-utf8'
-    }
-    return warning
-  }
-
-  const isMarkdown = ext === 'md' || ext === 'markdown'
-  const textResult: TextFileContentResult = {
-    kind: isMarkdown ? 'markdown' : 'text',
+  return {
     path: normalized,
     name,
-    content,
-    language: isMarkdown ? 'markdown' : detectLanguage(name, ext),
+    extension: getFileExtension(name),
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    hash: computeSha256(bytes)
+  }
+}
+
+/** Reads an existing vault file as UTF-8 text along with metadata and SHA-256 hash. */
+export function readVaultText(vaultPath: string, relPath: string): FileTextResult {
+  const normalized = normalizeRelPath(relPath)
+  const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+  const stat = statSync(absPath)
+  if (!stat.isFile()) {
+    throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+  }
+  const buf = readFileSync(absPath)
+  const name = path.posix.basename(normalized)
+  return {
+    path: normalized,
+    name,
+    extension: getFileExtension(name),
+    size: stat.size,
     mtimeMs: stat.mtimeMs,
     hash: computeSha256(buf),
-    size: stat.size
+    content: buf.toString('utf8')
   }
-  return textResult
 }
 
-/**
- * Reads any file as lossy UTF-8 (replacing invalid sequences), capping reads at 20 MiB.
- */
-export function readVaultFileForceUtf8(vaultPath: string, relPath: string): TextFileContentResult {
+/** Reads an existing vault file as raw bytes along with metadata and SHA-256 hash. */
+export function readVaultBytes(vaultPath: string, relPath: string): FileBytesResult {
   const normalized = normalizeRelPath(relPath)
   const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
   const stat = statSync(absPath)
-
   if (!stat.isFile()) {
     throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
   }
-
-  const bytesToRead = Math.min(stat.size, MAX_FORCE_UTF8_BYTES)
-  const buf = Buffer.allocUnsafe(bytesToRead)
-  const fd = openSync(absPath, 'r')
-  let totalRead = 0
-  try {
-    while (totalRead < bytesToRead) {
-      const n = readSync(fd, buf, totalRead, bytesToRead - totalRead, totalRead)
-      if (n <= 0) {
-        break
-      }
-      totalRead += n
-    }
-  } finally {
-    closeSync(fd)
-  }
-
-  const slice = totalRead === bytesToRead ? buf : buf.subarray(0, totalRead)
-  const content = new TextDecoder('utf-8', { fatal: false }).decode(slice)
+  const buf = readFileSync(absPath)
   const name = path.posix.basename(normalized)
-  const ext = getFileExtension(name)
-  const isMarkdown = ext === 'md' || ext === 'markdown'
-
   return {
-    kind: isMarkdown ? 'markdown' : 'text',
     path: normalized,
     name,
-    content,
-    language: isMarkdown ? 'markdown' : detectLanguage(name, ext),
-    mtimeMs: stat.mtimeMs,
-    hash: computeSha256(slice),
+    extension: getFileExtension(name),
     size: stat.size,
-    forcedUtf8: true
+    mtimeMs: stat.mtimeMs,
+    hash: computeSha256(buf),
+    bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
   }
 }
 
-/**
- * Atomically writes UTF-8 text to a vault file.
- * If `expectedHash` is provided and the existing file's SHA-256 differs, returns a conflict
- * result without modifying disk.
- */
-export function writeVaultFile(
+/** Writes UTF-8 text atomically to a vault file with optional SHA-256 conflict detection. */
+export function writeVaultText(
   vaultPath: string,
   relPath: string,
   content: string,
@@ -437,10 +173,10 @@ export function writeVaultFile(
   const normalized = normalizeRelPath(relPath)
   const absPath = resolveVaultPath(vaultPath, normalized)
 
-  if (expectedHash !== undefined && expectedHash !== null && existsSync(absPath)) {
+  if (expectedHash && existsSync(absPath)) {
     const diskStat = statSync(absPath)
     if (!diskStat.isFile()) {
-      throw new VaultPathError('EINVAL', `Cannot overwrite non-file: ${normalized}`)
+      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
     }
     const diskBuf = readFileSync(absPath)
     const diskHash = computeSha256(diskBuf)
@@ -466,13 +202,49 @@ export function writeVaultFile(
   }
 }
 
-/** Creates a new file inside `parentRelPath` (empty string for vault root). Seeds empty `.ipynb` files with a valid nbformat 4.5 notebook. */
+/** Writes raw bytes atomically to a vault file with optional SHA-256 conflict detection. */
+export function writeVaultBytes(
+  vaultPath: string,
+  relPath: string,
+  bytes: Uint8Array,
+  expectedHash?: string | null
+): FileBinaryWriteResult {
+  const normalized = normalizeRelPath(relPath)
+  const absPath = resolveVaultPath(vaultPath, normalized)
+
+  if (expectedHash && existsSync(absPath)) {
+    const diskStat = statSync(absPath)
+    if (!diskStat.isFile()) {
+      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+    }
+    const diskBuf = readFileSync(absPath)
+    const diskHash = computeSha256(diskBuf)
+    if (diskHash !== expectedHash) {
+      return {
+        status: 'conflict',
+        diskMtimeMs: diskStat.mtimeMs,
+        diskHash
+      }
+    }
+  }
+
+  mkdirSync(path.dirname(absPath), { recursive: true })
+  atomicWriteBytes(absPath, bytes)
+
+  const stat = statSync(absPath)
+  return {
+    status: 'ok',
+    mtimeMs: stat.mtimeMs,
+    hash: computeSha256(bytes)
+  }
+}
+
+/** Creates a new file inside `parentRelPath` (empty string for vault root). */
 export function createVaultFile(
   vaultPath: string,
   parentRelPath: string,
   name: string,
-  initialContent: string | undefined,
-  assetsDir: string
+  initialContent?: string
 ): VaultTreeNode {
   const safeParent = normalizeRelPath(parentRelPath, { allowEmpty: true })
   const safeName = validateEntryName(name)
@@ -488,22 +260,15 @@ export function createVaultFile(
     throw new VaultPathError('EINVAL', `File already exists: ${targetRel}`)
   }
 
-  const contentToWrite =
-    getFileExtension(safeName) === 'ipynb' &&
-    (initialContent === undefined || initialContent.length === 0)
-      ? serializeNotebook(createEmptyNotebook())
-      : (initialContent ?? '')
-
-  atomicWriteBytes(targetAbs, Buffer.from(contentToWrite, 'utf8'))
-  return buildSingleNode(vaultPath, targetRel, assetsDir)
+  atomicWriteBytes(targetAbs, Buffer.from(initialContent ?? '', 'utf8'))
+  return buildSingleNode(vaultPath, targetRel)
 }
 
 /** Creates a new folder inside `parentRelPath` (empty string for vault root). */
 export function createVaultFolder(
   vaultPath: string,
   parentRelPath: string,
-  name: string,
-  assetsDir: string
+  name: string
 ): VaultTreeNode {
   const safeParent = normalizeRelPath(parentRelPath, { allowEmpty: true })
   const safeName = validateEntryName(name)
@@ -520,15 +285,14 @@ export function createVaultFolder(
   }
 
   mkdirSync(targetAbs)
-  return buildSingleNode(vaultPath, targetRel, assetsDir)
+  return buildSingleNode(vaultPath, targetRel)
 }
 
 /** Renames a file or folder in place. */
 export function renameVaultEntry(
   vaultPath: string,
   relPath: string,
-  newName: string,
-  assetsDir: string
+  newName: string
 ): { oldRelPath: string; newRelPath: string; node: VaultTreeNode } {
   const oldRel = normalizeRelPath(relPath)
   const safeNewName = validateEntryName(newName)
@@ -540,7 +304,7 @@ export function renameVaultEntry(
     return {
       oldRelPath: oldRel,
       newRelPath: newRel,
-      node: buildSingleNode(vaultPath, newRel, assetsDir)
+      node: buildSingleNode(vaultPath, newRel)
     }
   }
 
@@ -555,7 +319,7 @@ export function renameVaultEntry(
   return {
     oldRelPath: oldRel,
     newRelPath: newRel,
-    node: buildSingleNode(vaultPath, newRel, assetsDir)
+    node: buildSingleNode(vaultPath, newRel)
   }
 }
 
@@ -571,8 +335,7 @@ export function deleteVaultEntry(vaultPath: string, relPath: string): string {
 export function moveVaultEntry(
   vaultPath: string,
   sourceRelPath: string,
-  targetFolderRelPath: string,
-  assetsDir: string
+  targetFolderRelPath: string
 ): { oldRelPath: string; newRelPath: string; node: VaultTreeNode } {
   const sourceRel = normalizeRelPath(sourceRelPath)
   const targetFolderRel = normalizeRelPath(targetFolderRelPath, { allowEmpty: true })
@@ -596,7 +359,7 @@ export function moveVaultEntry(
     return {
       oldRelPath: sourceRel,
       newRelPath: destRel,
-      node: buildSingleNode(vaultPath, destRel, assetsDir)
+      node: buildSingleNode(vaultPath, destRel)
     }
   }
 
@@ -610,7 +373,7 @@ export function moveVaultEntry(
   return {
     oldRelPath: sourceRel,
     newRelPath: destRel,
-    node: buildSingleNode(vaultPath, destRel, assetsDir)
+    node: buildSingleNode(vaultPath, destRel)
   }
 }
 
@@ -658,8 +421,7 @@ function copyDirectoryRecursiveSafe(srcDir: string, destDir: string): void {
 export function importDroppedEntries(
   vaultPath: string,
   targetFolderRelPath: string,
-  sourcePaths: string[],
-  assetsDir: string
+  sourcePaths: string[]
 ): VaultTreeNode[] {
   const targetFolderRel = normalizeRelPath(targetFolderRelPath, { allowEmpty: true })
   const targetFolderAbs = resolveVaultPath(vaultPath, targetFolderRel, {
@@ -704,19 +466,10 @@ export function importDroppedEntries(
       continue
     }
 
-    imported.push(buildSingleNode(vaultPath, destRel, assetsDir))
+    imported.push(buildSingleNode(vaultPath, destRel))
   }
 
   return imported
-}
-
-interface TreeScanContext {
-  realRoot: string
-  assetsDir: string
-}
-
-function createTreeScanContext(vaultPath: string, assetsDir: string): TreeScanContext {
-  return { realRoot: getRealVaultRoot(vaultPath), assetsDir }
 }
 
 function compareTreeNodes(a: VaultTreeNode, b: VaultTreeNode): number {
@@ -726,7 +479,7 @@ function compareTreeNodes(a: VaultTreeNode, b: VaultTreeNode): number {
   return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
 }
 
-function scanDirectory(dirAbs: string, parentRel: string, ctx: TreeScanContext): VaultTreeNode[] {
+function scanDirectory(dirAbs: string, parentRel: string, realRoot: string): VaultTreeNode[] {
   let entries
   try {
     entries = readdirSync(dirAbs, { withFileTypes: true })
@@ -741,12 +494,12 @@ function scanDirectory(dirAbs: string, parentRel: string, ctx: TreeScanContext):
       continue
     }
     const relPath = parentRel.length > 0 ? `${parentRel}/${entry.name}` : entry.name
-    if (isInsidePiframeDir(relPath) || isHiddenSystemEntry(relPath, ctx.assetsDir)) {
+    if (isInsidePiframeDir(relPath) || isHiddenSystemEntry(relPath)) {
       continue
     }
 
     const absPath = path.join(dirAbs, entry.name)
-    if (isSymlinkEscapingVault(ctx.realRoot, absPath)) {
+    if (isSymlinkEscapingVault(realRoot, absPath)) {
       continue
     }
 
@@ -758,10 +511,7 @@ function scanDirectory(dirAbs: string, parentRel: string, ctx: TreeScanContext):
     }
 
     if (stat.isDirectory()) {
-      if (isPythonVenvDir(absPath)) {
-        continue
-      }
-      const children = scanDirectory(absPath, relPath, ctx)
+      const children = scanDirectory(absPath, relPath, realRoot)
       nodes.push({
         path: relPath,
         name: entry.name,
@@ -790,19 +540,15 @@ function scanDirectory(dirAbs: string, parentRel: string, ctx: TreeScanContext):
  * Recursively scans the vault directory and returns a sorted `VaultTreeNode[]`
  * (folders first, then alphabetical), skipping hidden system entries and escaping symlinks.
  */
-export function buildVaultTree(vaultPath: string, assetsDir: string): VaultTreeNode[] {
-  const ctx = createTreeScanContext(vaultPath, assetsDir)
-  return scanDirectory(ctx.realRoot, '', ctx)
+export function buildVaultTree(vaultPath: string): VaultTreeNode[] {
+  const realRoot = getRealVaultRoot(vaultPath)
+  return scanDirectory(realRoot, '', realRoot)
 }
 
 /** Builds a single VaultTreeNode for a file or folder at `relPath`. */
-export function buildSingleNode(
-  vaultPath: string,
-  relPath: string,
-  assetsDir: string
-): VaultTreeNode {
-  const ctx = createTreeScanContext(vaultPath, assetsDir)
-  const absPath = path.resolve(ctx.realRoot, relPath)
+export function buildSingleNode(vaultPath: string, relPath: string): VaultTreeNode {
+  const realRoot = getRealVaultRoot(vaultPath)
+  const absPath = path.resolve(realRoot, relPath)
   const stat = statSync(absPath)
   const name = path.posix.basename(relPath)
 
@@ -813,7 +559,7 @@ export function buildSingleNode(
       kind: 'folder',
       extension: '',
       mtimeMs: stat.mtimeMs,
-      children: scanDirectory(absPath, relPath, ctx)
+      children: scanDirectory(absPath, relPath, realRoot)
     }
   }
 

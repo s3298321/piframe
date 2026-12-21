@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, JSX } from 'react'
 import type {
   ChatQuote,
@@ -12,8 +12,16 @@ import type {
 import { applyThemeVariables } from '../core'
 import ActionButton, { Icon } from './components/ActionButton'
 import ConfirmDialog, { type ConfirmRequest } from './components/ConfirmDialog'
+import LeftRibbon from './components/LeftRibbon'
 import PiframeLogo from './components/PiframeLogo'
 import TitleBar from './components/TitleBar'
+import {
+  createExtensionFilesApi,
+  createExtensionRpcApi,
+  ExtensionMount,
+  type WorkspaceExtensionContext
+} from './extensions/ExtensionHost'
+import { useExtensions } from './extensions/useExtensions'
 import SettingsModal, { type SettingsTab } from './settings/SettingsModal'
 import FileTreeSidebar from './sidebar/FileTreeSidebar'
 import SideChatPanel from './sidechat/SideChatPanel'
@@ -41,7 +49,7 @@ function findNode(nodes: VaultTreeNode[], relPath: string): VaultTreeNode | null
 
 function firstFileInTree(nodes: VaultTreeNode[]): string | null {
   for (const node of nodes) {
-    if (node.kind === 'file' && node.extension.toLowerCase() === 'md') return node.path
+    if (node.kind === 'file') return node.path
   }
   for (const node of nodes) {
     if (node.kind === 'folder' && node.children) {
@@ -49,10 +57,13 @@ function firstFileInTree(nodes: VaultTreeNode[]): string | null {
       if (hit) return hit
     }
   }
-  for (const node of nodes) {
-    if (node.kind === 'file') return node.path
-  }
   return null
+}
+
+function fileBasename(relPath: string | null): string | null {
+  if (!relPath) return null
+  const idx = relPath.lastIndexOf('/')
+  return idx >= 0 ? relPath.slice(idx + 1) : relPath
 }
 
 export function App(): JSX.Element {
@@ -67,7 +78,7 @@ export function App(): JSX.Element {
   const [bootError, setBootError] = useState<string | null>(null)
   const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: SettingsTab }>({
     open: false,
-    tab: 'workspace'
+    tab: 'providers'
   })
 
   const refreshRecent = useCallback(async (): Promise<void> => {
@@ -111,14 +122,14 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if ((event.metaKey || event.ctrlKey) && event.key === ',') {
+      if ((event.metaKey || event.ctrlKey) && event.key === ',' && vaultState !== null) {
         event.preventDefault()
         setSettingsModal((current) => ({ open: !current.open, tab: current.tab }))
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [vaultState])
 
   const openVault = useCallback(
     async (vaultPath: string): Promise<void> => {
@@ -148,17 +159,20 @@ export function App(): JSX.Element {
     }
   }, [])
 
-  const handleThemeChange = useCallback(async (theme: ThemeId): Promise<void> => {
-    const next = await window.piframe.app.setTheme(theme)
-    setThemeState(next)
-    applyDocumentTheme(next)
-    setVaultState((current) =>
-      current ? { ...current, settings: { ...current.settings, theme } } : current
-    )
-    if (vaultState) {
-      await window.piframe.vault.updateSettings({ theme }).catch(() => undefined)
-    }
-  }, [vaultState])
+  const handleThemeChange = useCallback(
+    async (theme: ThemeId): Promise<void> => {
+      const next = await window.piframe.app.setTheme(theme)
+      setThemeState(next)
+      applyDocumentTheme(next)
+      setVaultState((current) =>
+        current ? { ...current, settings: { ...current.settings, theme } } : current
+      )
+      if (vaultState) {
+        await window.piframe.vault.updateSettings({ theme }).catch(() => undefined)
+      }
+    },
+    [vaultState]
+  )
 
   if (booting) {
     return (
@@ -227,18 +241,6 @@ export function App(): JSX.Element {
             )}
           </div>
         </main>
-        {settingsModal.open && (
-          <SettingsModal
-            initialTab={settingsModal.tab}
-            vaultPath={null}
-            settings={null}
-            theme={themeState.theme}
-            onThemeChange={handleThemeChange}
-            onUpdateSettings={async () => undefined}
-            onPiStateChanged={() => undefined}
-            onClose={() => setSettingsModal((current) => ({ ...current, open: false }))}
-          />
-        )}
       </div>
     )
   }
@@ -296,6 +298,19 @@ function VaultWorkspaceShell({
   activeFileRef.current = activeFilePath
 
   const chat = usePiChat(vault.path, settings.chatOpen)
+  const extensions = useExtensions(vault.path)
+  const filesApi = useMemo(() => createExtensionFilesApi(), [])
+
+  const activeExtensionWorkspace = useMemo(
+    () =>
+      settings.activeWorkspaceId !== 'files'
+        ? extensions.findWorkspace(settings.activeWorkspaceId)
+        : null,
+    [settings.activeWorkspaceId, extensions]
+  )
+
+  // Fall back to 'files' if a previously selected extension workspace is no longer installed.
+  const effectiveWorkspaceId = activeExtensionWorkspace ? activeExtensionWorkspace.id : 'files'
 
   const refreshTree = useCallback(async (): Promise<VaultTreeNode[]> => {
     const next = await window.piframe.vault.getTree()
@@ -327,12 +342,10 @@ function VaultWorkspaceShell({
     }
   }, [])
 
-  // Sync active file with main navigation history on mount and changes.
   useEffect(() => {
     void window.piframe.nav.setActiveFile(activeFilePath).catch(() => undefined)
   }, [activeFilePath])
 
-  // Subscribe to vault filesystem watcher events.
   useEffect(() => {
     const offWatch = window.piframe.vault.watch((event) => {
       if (event.type === 'tree-changed' || event.type === 'file-removed') {
@@ -357,9 +370,16 @@ function VaultWorkspaceShell({
   const selectFile = useCallback(
     (relPath: string): void => {
       setActiveFilePath(relPath)
-      void window.piframe.vault.updateSettings({ activeFilePath: relPath }).catch(() => undefined)
+      void updateSettings({ activeFilePath: relPath, activeWorkspaceId: 'files' })
     },
-    []
+    [updateSettings]
+  )
+
+  const handleSelectWorkspace = useCallback(
+    (workspaceId: string): void => {
+      void updateSettings({ activeWorkspaceId: workspaceId })
+    },
+    [updateSettings]
   )
 
   const handleCreateFile = useCallback(
@@ -429,7 +449,9 @@ function VaultWorkspaceShell({
         ) {
           const fallback = firstFileInTree(nextTree)
           setActiveFilePath(fallback)
-          void window.piframe.vault.updateSettings({ activeFilePath: fallback }).catch(() => undefined)
+          void window.piframe.vault
+            .updateSettings({ activeFilePath: fallback })
+            .catch(() => undefined)
         }
       } catch (err) {
         setErrorBanner((err as Error).message)
@@ -480,17 +502,6 @@ function VaultWorkspaceShell({
     [refreshTree, selectFile]
   )
 
-  const handleFileRenamedFromWorkspace = useCallback(
-    (oldPath: string, newPath: string): void => {
-      if (activeFileRef.current === oldPath) {
-        setActiveFilePath(newPath)
-        void window.piframe.vault.updateSettings({ activeFilePath: newPath }).catch(() => undefined)
-      }
-      void refreshTree()
-    },
-    [refreshTree]
-  )
-
   const handleAskAbout = useCallback(
     (nextQuote: ChatQuote): void => {
       setQuote(nextQuote)
@@ -500,6 +511,46 @@ function VaultWorkspaceShell({
     },
     [settings.chatOpen, updateSettings]
   )
+
+  const activeFileHandler = useMemo(
+    () => extensions.findFileHandler(activeFilePath),
+    [extensions, activeFilePath]
+  )
+
+  const workspaceExtensionContext = useMemo<WorkspaceExtensionContext | null>(() => {
+    if (!activeExtensionWorkspace) return null
+    return {
+      kind: 'workspace',
+      extensionId: activeExtensionWorkspace.extensionId,
+      workspaceId: activeExtensionWorkspace.id,
+      vaultPath: vault.path,
+      theme: themeState,
+      vault: {
+        getTree: () => window.piframe.vault.getTree(),
+        watch: (handler) => window.piframe.vault.watch(handler)
+      },
+      files: filesApi,
+      rpc: createExtensionRpcApi(activeExtensionWorkspace.extensionId),
+      chat: {
+        askAbout: handleAskAbout,
+        openChat: () => {
+          if (!settings.chatOpen) void updateSettings({ chatOpen: true })
+        }
+      },
+      onSelectFile: selectFile,
+      onOpenSettings: (tab = 'extensions') => onSetSettingsModal({ open: true, tab })
+    }
+  }, [
+    activeExtensionWorkspace,
+    vault.path,
+    themeState,
+    filesApi,
+    handleAskAbout,
+    settings.chatOpen,
+    updateSettings,
+    selectFile,
+    onSetSettingsModal
+  ])
 
   const deleteRequest: ConfirmRequest | null = pendingDelete
     ? {
@@ -514,6 +565,10 @@ function VaultWorkspaceShell({
       }
     : null
 
+  const activeTitle = activeExtensionWorkspace
+    ? activeExtensionWorkspace.label
+    : fileBasename(activeFilePath)
+
   return (
     <div
       className="app writing-window"
@@ -521,7 +576,7 @@ function VaultWorkspaceShell({
     >
       <TitleBar
         vault={vault}
-        activeFilePath={activeFilePath}
+        activeTitle={activeTitle}
         chatOpen={settings.chatOpen}
         onToggleChat={() => void updateSettings({ chatOpen: !settings.chatOpen })}
       />
@@ -536,36 +591,60 @@ function VaultWorkspaceShell({
       )}
 
       <div className="body">
-        <FileTreeSidebar
-          vault={vault}
-          recentVaults={recentVaults}
-          tree={tree}
-          activeFilePath={activeFilePath}
-          width={settings.sidebarWidth}
-          busy={busy}
-          onWidthChange={(sidebarWidth) => persistWidthDebounced({ sidebarWidth })}
-          onSelectFile={selectFile}
-          onCreateFile={handleCreateFile}
-          onCreateFolder={handleCreateFolder}
-          onRename={handleRename}
-          onDelete={(node) => setPendingDelete(node)}
-          onMove={handleMove}
-          onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
-          onImportDropped={handleImportDropped}
-          onPickVault={() => void onPickVault()}
-          onSelectVault={(path) => void onSelectVault(path)}
-          onOpenSettings={() => onSetSettingsModal({ open: true, tab: 'workspace' })}
+        <LeftRibbon
+          activeWorkspaceId={effectiveWorkspaceId}
+          workspaces={extensions.workspaces}
+          onSelectWorkspace={handleSelectWorkspace}
+          onOpenSettings={() => onSetSettingsModal({ open: true, tab: 'providers' })}
         />
 
-        <WorkspaceView
-          vaultPath={vault.path}
-          activeFilePath={activeFilePath}
-          settings={settings}
-          onUpdateSettings={(patch) => void updateSettings(patch)}
-          onFileRenamed={handleFileRenamedFromWorkspace}
-          onAskAbout={handleAskAbout}
-          externalChangeVersion={externalChangeVersion}
-        />
+        {effectiveWorkspaceId === 'files' ? (
+          <>
+            <FileTreeSidebar
+              vault={vault}
+              recentVaults={recentVaults}
+              tree={tree}
+              activeFilePath={activeFilePath}
+              width={settings.sidebarWidth}
+              busy={busy}
+              onWidthChange={(sidebarWidth) => persistWidthDebounced({ sidebarWidth })}
+              onSelectFile={selectFile}
+              onCreateFile={handleCreateFile}
+              onCreateFolder={handleCreateFolder}
+              onRename={handleRename}
+              onDelete={(node) => setPendingDelete(node)}
+              onMove={handleMove}
+              onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
+              onImportDropped={handleImportDropped}
+              onPickVault={() => void onPickVault()}
+              onSelectVault={(path) => void onSelectVault(path)}
+            />
+
+            <WorkspaceView
+              vaultPath={vault.path}
+              activeFilePath={activeFilePath}
+              themeState={themeState}
+              fileHandler={activeFileHandler}
+              externalChangeVersion={externalChangeVersion}
+              onAskAbout={handleAskAbout}
+              onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
+              onOpenSettings={(tab = 'extensions') => onSetSettingsModal({ open: true, tab })}
+            />
+          </>
+        ) : (
+          activeExtensionWorkspace &&
+          workspaceExtensionContext && (
+            <main className="workspace-pane workspace-extension-pane" aria-label={activeExtensionWorkspace.label}>
+              <ExtensionMount
+                entryUrl={activeExtensionWorkspace.entryUrl}
+                label={activeExtensionWorkspace.label}
+                context={workspaceExtensionContext}
+                mountKey={`ws:${activeExtensionWorkspace.extensionId}:${activeExtensionWorkspace.id}:${vault.path}`}
+                className="workspace-extension-mount"
+              />
+            </main>
+          )
+        )}
 
         <div
           className="piframe-chat-host"
@@ -580,10 +659,12 @@ function VaultWorkspaceShell({
             textScale={settings.textScale}
             chat={chat}
             quote={quote}
+            extensions={extensions}
+            themeState={themeState}
             onQuoteClear={() => setQuote(null)}
             onAskAbout={handleAskAbout}
             onWidthChange={(chatWidth) => persistWidthDebounced({ chatWidth })}
-            onOpenSettings={(tab = 'pi') => onSetSettingsModal({ open: true, tab })}
+            onOpenSettings={(tab = 'providers') => onSetSettingsModal({ open: true, tab })}
           />
         </div>
       </div>
@@ -605,10 +686,12 @@ function VaultWorkspaceShell({
           vaultPath={vault.path}
           settings={settings}
           theme={themeState.theme}
-          activeSessionId={chat.activeId}
           onThemeChange={onThemeChange}
           onUpdateSettings={updateSettings}
-          onPiStateChanged={() => void chat.refreshCatalog()}
+          onPiStateChanged={() => {
+            void chat.refreshCatalog()
+            void extensions.refresh()
+          }}
           onClose={() => onSetSettingsModal({ ...settingsModal, open: false })}
         />
       )}

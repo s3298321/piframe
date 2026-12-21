@@ -1,0 +1,323 @@
+/**
+ * Parser and validator for optional `"piframe"` manifests inside standard Pi extensions
+ * (`package.json` -> `"piframe"` field, or sibling `piframe.json`).
+ *
+ * Vanilla `pi` TUI ignores `"piframe"` and `piframe.json` completely.
+ */
+
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import path from 'node:path'
+
+export const SUPPORTED_PIFRAME_API_VERSION = 1
+
+export interface RawPiframeFileHandler {
+  id: string
+  label: string
+  extensions: string[]
+  entry: string
+}
+
+export interface RawPiframeWorkspace {
+  id: string
+  label: string
+  icon?: string
+  entry: string
+  order?: number
+}
+
+export interface RawPiframeChatBlock {
+  id: string
+  toolNames?: string[]
+  customTypes?: string[]
+  requestTypes?: string[]
+  entry: string
+}
+
+export interface ParsedPiframeManifest {
+  apiVersion: number
+  main?: string
+  fileHandlers: RawPiframeFileHandler[]
+  workspaces: RawPiframeWorkspace[]
+  chatBlocks: RawPiframeChatBlock[]
+}
+
+export interface ExtensionPackageMeta {
+  id: string
+  name: string
+  version?: string
+  hasPiExtension: boolean
+  piframe: ParsedPiframeManifest | null
+  error?: string
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function sanitizeId(raw: string): string {
+  const slug = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, '')
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return slug || 'extension'
+}
+
+function isPathInsideDir(realRoot: string, candidate: string): boolean {
+  const rel = path.relative(realRoot, candidate)
+  if (rel === '') return true
+  return !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
+/**
+ * Resolves a manifest-relative file path strictly inside `rootDir`, rejecting traversal and escaping symlinks.
+ * Returns normalized POSIX relative path from `rootDir`.
+ */
+export function resolveExtensionRelativePath(rootDir: string, rawRel: string): string {
+  if (typeof rawRel !== 'string' || rawRel.trim().length === 0) {
+    throw new Error('Extension asset path must be a non-empty string.')
+  }
+  if (rawRel.includes('\0')) {
+    throw new Error('Extension asset path must not contain NUL bytes.')
+  }
+  const trimmed = rawRel.trim().replaceAll('\\', '/')
+  if (trimmed.startsWith('/') || /^[a-zA-Z]:/.test(trimmed)) {
+    throw new Error(`Extension asset path must be relative: ${rawRel}`)
+  }
+
+  const realRoot = realpathSync(rootDir)
+  const resolved = path.resolve(realRoot, trimmed)
+  if (!isPathInsideDir(realRoot, resolved)) {
+    throw new Error(`Extension asset path escapes extension root: ${rawRel}`)
+  }
+
+  if (!existsSync(resolved)) {
+    throw new Error(`Extension asset does not exist: ${rawRel}`)
+  }
+  const stat = lstatSync(resolved)
+  const realTarget = realpathSync(resolved)
+  if (!isPathInsideDir(realRoot, realTarget)) {
+    throw new Error(`Extension asset symlink escapes extension root: ${rawRel}`)
+  }
+  if (stat.isDirectory()) {
+    throw new Error(`Extension asset path points to a directory: ${rawRel}`)
+  }
+
+  return path.relative(realRoot, resolved).split(path.sep).join('/')
+}
+
+function normalizeExtensionList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim().toLowerCase()
+    if (!trimmed) continue
+    const withDot = trimmed.startsWith('.') ? trimmed : `.${trimmed}`
+    if (!out.includes(withDot)) out.push(withDot)
+  }
+  return out
+}
+
+function normalizeStringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim().length > 0 && !out.includes(item.trim())) {
+      out.push(item.trim())
+    }
+  }
+  return out.length > 0 ? out : undefined
+}
+
+export function parsePiframeManifestObject(
+  rootDir: string,
+  raw: unknown
+): ParsedPiframeManifest {
+  if (!isRecord(raw)) {
+    throw new Error('piframe manifest must be a JSON object.')
+  }
+
+  const apiVersion = raw.apiVersion === undefined ? 1 : Number(raw.apiVersion)
+  if (!Number.isInteger(apiVersion) || apiVersion !== SUPPORTED_PIFRAME_API_VERSION) {
+    throw new Error(`Unsupported piframe apiVersion: ${String(raw.apiVersion)}`)
+  }
+
+  let main: string | undefined
+  if (raw.main !== undefined) {
+    if (typeof raw.main !== 'string') {
+      throw new Error('piframe.main must be a string path.')
+    }
+    main = resolveExtensionRelativePath(rootDir, raw.main)
+  }
+
+  const fileHandlers: RawPiframeFileHandler[] = []
+  if (Array.isArray(raw.fileHandlers)) {
+    for (let i = 0; i < raw.fileHandlers.length; i += 1) {
+      const item = raw.fileHandlers[i]
+      if (!isRecord(item)) continue
+      const id =
+        typeof item.id === 'string' && item.id.trim() ? sanitizeId(item.id) : `file-handler-${i + 1}`
+      const label =
+        typeof item.label === 'string' && item.label.trim() ? item.label.trim() : id
+      const extensions = normalizeExtensionList(item.extensions)
+      if (extensions.length === 0) continue
+      if (typeof item.entry !== 'string') {
+        throw new Error(`piframe.fileHandlers[${i}].entry must be a string path.`)
+      }
+      const entry = resolveExtensionRelativePath(rootDir, item.entry)
+      fileHandlers.push({ id, label, extensions, entry })
+    }
+  }
+
+  const workspaces: RawPiframeWorkspace[] = []
+  if (Array.isArray(raw.workspaces)) {
+    for (let i = 0; i < raw.workspaces.length; i += 1) {
+      const item = raw.workspaces[i]
+      if (!isRecord(item)) continue
+      const id =
+        typeof item.id === 'string' && item.id.trim() ? sanitizeId(item.id) : `workspace-${i + 1}`
+      const label =
+        typeof item.label === 'string' && item.label.trim() ? item.label.trim() : id
+      if (typeof item.entry !== 'string') {
+        throw new Error(`piframe.workspaces[${i}].entry must be a string path.`)
+      }
+      const entry = resolveExtensionRelativePath(rootDir, item.entry)
+      const icon =
+        typeof item.icon === 'string' && item.icon.trim()
+          ? resolveExtensionRelativePath(rootDir, item.icon)
+          : undefined
+      const order =
+        typeof item.order === 'number' && Number.isFinite(item.order) ? item.order : undefined
+      workspaces.push({
+        id,
+        label,
+        ...(icon ? { icon } : {}),
+        entry,
+        ...(order !== undefined ? { order } : {})
+      })
+    }
+  }
+
+  const chatBlocks: RawPiframeChatBlock[] = []
+  if (Array.isArray(raw.chatBlocks)) {
+    for (let i = 0; i < raw.chatBlocks.length; i += 1) {
+      const item = raw.chatBlocks[i]
+      if (!isRecord(item)) continue
+      const id =
+        typeof item.id === 'string' && item.id.trim() ? sanitizeId(item.id) : `chat-block-${i + 1}`
+      if (typeof item.entry !== 'string') {
+        throw new Error(`piframe.chatBlocks[${i}].entry must be a string path.`)
+      }
+      const entry = resolveExtensionRelativePath(rootDir, item.entry)
+      const toolNames = normalizeStringList(item.toolNames)
+      const customTypes = normalizeStringList(item.customTypes)
+      const requestTypes = normalizeStringList(item.requestTypes)
+      if (!toolNames && !customTypes && !requestTypes) continue
+      chatBlocks.push({
+        id,
+        ...(toolNames ? { toolNames } : {}),
+        ...(customTypes ? { customTypes } : {}),
+        ...(requestTypes ? { requestTypes } : {}),
+        entry
+      })
+    }
+  }
+
+  return {
+    apiVersion,
+    ...(main ? { main } : {}),
+    fileHandlers,
+    workspaces,
+    chatBlocks
+  }
+}
+
+/**
+ * Reads extension metadata and optional `"piframe"` manifest from an extension directory.
+ * Checks `package.json` (`"piframe"` field) first, then falls back to `piframe.json`.
+ */
+export function inspectExtensionDirectory(rootDir: string): ExtensionPackageMeta {
+  const dirName = path.basename(rootDir)
+  let id = sanitizeId(dirName)
+  let name = dirName
+  let version: string | undefined
+  let hasPiExtension =
+    existsSync(path.join(rootDir, 'index.ts')) ||
+    existsSync(path.join(rootDir, 'index.js')) ||
+    existsSync(path.join(rootDir, 'index.mjs'))
+
+  let rawPiframe: unknown = undefined
+
+  const pkgJsonPath = path.join(rootDir, 'package.json')
+  if (existsSync(pkgJsonPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(pkgJsonPath, 'utf-8')) as unknown
+      if (isRecord(parsed)) {
+        if (typeof parsed.name === 'string' && parsed.name.trim()) {
+          name = parsed.name.trim()
+          id = sanitizeId(parsed.name)
+        }
+        if (typeof parsed.version === 'string' && parsed.version.trim()) {
+          version = parsed.version.trim()
+        }
+        if (isRecord(parsed.pi)) {
+          if (
+            (Array.isArray(parsed.pi.extensions) && parsed.pi.extensions.length > 0) ||
+            typeof parsed.pi.extensions === 'string'
+          ) {
+            hasPiExtension = true
+          }
+        }
+        if (parsed.piframe !== undefined) {
+          rawPiframe = parsed.piframe
+        }
+      }
+    } catch (err) {
+      return {
+        id,
+        name,
+        hasPiExtension,
+        piframe: null,
+        error: `Failed to parse package.json: ${(err as Error).message}`
+      }
+    }
+  }
+
+  if (rawPiframe === undefined) {
+    const siblingManifest = path.join(rootDir, 'piframe.json')
+    if (existsSync(siblingManifest)) {
+      try {
+        rawPiframe = JSON.parse(readFileSync(siblingManifest, 'utf-8')) as unknown
+      } catch (err) {
+        return {
+          id,
+          name,
+          version,
+          hasPiExtension,
+          piframe: null,
+          error: `Failed to parse piframe.json: ${(err as Error).message}`
+        }
+      }
+    }
+  }
+
+  if (rawPiframe === undefined) {
+    return { id, name, version, hasPiExtension, piframe: null }
+  }
+
+  try {
+    const piframe = parsePiframeManifestObject(rootDir, rawPiframe)
+    return { id, name, version, hasPiExtension, piframe }
+  } catch (err) {
+    return {
+      id,
+      name,
+      version,
+      hasPiExtension,
+      piframe: null,
+      error: (err as Error).message
+    }
+  }
+}
