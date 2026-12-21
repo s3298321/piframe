@@ -9,6 +9,8 @@ import type {
   PiProviderInfo,
   PiThinkingLevel,
   PiframePluginManifest,
+  PluginPackageInfo,
+  PluginPackageProgressEvent,
   ThemeId,
   VaultSettings,
   VoiceProviderInfo
@@ -88,6 +90,12 @@ export default function SettingsModal({
   const [models, setModels] = useState<PiModelInfo[]>([])
   const [voiceProviders, setVoiceProviders] = useState<VoiceProviderInfo[]>([])
   const [plugins, setPlugins] = useState<PiframePluginManifest[]>([])
+  const [pluginPackages, setPluginPackages] = useState<PluginPackageInfo[]>([])
+  const [installSpec, setInstallSpec] = useState('')
+  const [packageBusy, setPackageBusy] = useState(false)
+  const [checkingUpdates, setCheckingUpdates] = useState(false)
+  const [packageProgress, setPackageProgress] = useState<string | null>(null)
+  const [pluginError, setPluginError] = useState<string | null>(null)
   const [loadingProviders, setLoadingProviders] = useState(true)
   const [loadingPlugins, setLoadingPlugins] = useState(false)
   const [busyProvider, setBusyProvider] = useState<string | null>(null)
@@ -146,13 +154,120 @@ export default function SettingsModal({
 
   const loadPlugins = useCallback(async (reload = false): Promise<void> => {
     setLoadingPlugins(true)
+    setPluginError(null)
     try {
-      const list = reload ? await window.piframe.plugins.reload() : await window.piframe.plugins.list()
+      const [list, pkgs] = await Promise.all([
+        reload ? window.piframe.plugins.reload() : window.piframe.plugins.list(),
+        typeof window.piframe.plugins.listPackages === 'function'
+          ? window.piframe.plugins.listPackages().catch(() => [] as PluginPackageInfo[])
+          : Promise.resolve([] as PluginPackageInfo[])
+      ])
       setPlugins(list)
+      setPluginPackages(pkgs)
+    } catch (err) {
+      setPluginError((err as Error).message)
     } finally {
       setLoadingPlugins(false)
     }
   }, [])
+
+  useEffect(() => {
+    if (typeof window.piframe.plugins.onProgress !== 'function') return
+    return window.piframe.plugins.onProgress((ev: PluginPackageProgressEvent) => {
+      if (ev.type === 'complete' || ev.type === 'result') {
+        setPackageProgress(ev.message ?? `${ev.action} finished for ${ev.source}`)
+      } else if (ev.type === 'error') {
+        setPackageProgress(null)
+        setPluginError(ev.message ?? `Failed to ${ev.action} ${ev.source}`)
+      } else {
+        setPackageProgress(ev.message ?? `${ev.action} ${ev.source}…`)
+      }
+    })
+  }, [])
+
+  const handleInstallPackage = async (): Promise<void> => {
+    const spec = installSpec.trim()
+    if (!spec || packageBusy || typeof window.piframe.plugins.installPackage !== 'function') return
+    setPackageBusy(true)
+    setPluginError(null)
+    setPackageProgress(`Installing ${spec}…`)
+    try {
+      const result = await window.piframe.plugins.installPackage(spec)
+      setPluginPackages(result.packages)
+      setPlugins(result.plugins)
+      setInstallSpec('')
+      setPackageProgress(`Installed ${spec}`)
+    } catch (err) {
+      setPluginError((err as Error).message)
+      setPackageProgress(null)
+    } finally {
+      setPackageBusy(false)
+    }
+  }
+
+  const handleRemovePackage = async (source: string): Promise<void> => {
+    if (packageBusy || typeof window.piframe.plugins.removePackage !== 'function') return
+    setPackageBusy(true)
+    setPluginError(null)
+    setPackageProgress(`Removing ${source}…`)
+    try {
+      const result = await window.piframe.plugins.removePackage(source)
+      setPluginPackages(result.packages)
+      setPlugins(result.plugins)
+      setPackageProgress(null)
+    } catch (err) {
+      setPluginError((err as Error).message)
+      setPackageProgress(null)
+    } finally {
+      setPackageBusy(false)
+    }
+  }
+
+  const handleUpdatePackages = async (source?: string): Promise<void> => {
+    if (packageBusy || typeof window.piframe.plugins.updatePackages !== 'function') return
+    setPackageBusy(true)
+    setPluginError(null)
+    setPackageProgress(source ? `Updating ${source}…` : 'Updating packages…')
+    try {
+      const result = await window.piframe.plugins.updatePackages(source)
+      setPluginPackages(result.packages)
+      setPlugins(result.plugins)
+      setPackageProgress(source ? `Updated ${source}` : 'Packages up to date')
+    } catch (err) {
+      setPluginError((err as Error).message)
+      setPackageProgress(null)
+    } finally {
+      setPackageBusy(false)
+    }
+  }
+
+  const handleCheckUpdates = async (): Promise<void> => {
+    if (checkingUpdates || typeof window.piframe.plugins.checkUpdates !== 'function') return
+    setCheckingUpdates(true)
+    setPluginError(null)
+    try {
+      const updated = await window.piframe.plugins.checkUpdates()
+      setPluginPackages(updated)
+    } catch (err) {
+      setPluginError((err as Error).message)
+    } finally {
+      setCheckingUpdates(false)
+    }
+  }
+
+  const handleTogglePlugin = async (plugin: PiframePluginManifest): Promise<void> => {
+    if (loadingPlugins || typeof window.piframe.plugins.setEnabled !== 'function') return
+    setLoadingPlugins(true)
+    setPluginError(null)
+    try {
+      const next = await window.piframe.plugins.setEnabled(plugin.id, !plugin.enabled)
+      setPlugins(next)
+    } catch (err) {
+      setPluginError((err as Error).message)
+    } finally {
+      setLoadingPlugins(false)
+    }
+  }
 
   useEffect(() => {
     void loadProviders()
@@ -1468,19 +1583,143 @@ export default function SettingsModal({
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.4rem' }}>
                   <h3 style={{ margin: 0 }}>Plugins & Extensions</h3>
-                  <ActionButton
-                    icon="refresh"
-                    className="secondary"
-                    disabled={loadingPlugins}
-                    onClick={() => void loadPlugins(true)}
-                  >
-                    {loadingPlugins ? 'Reloading…' : 'Reload plugins'}
-                  </ActionButton>
+                  <div style={{ display: 'flex', gap: '0.45rem' }}>
+                    {pluginPackages.length > 0 && (
+                      <ActionButton
+                        icon="refresh"
+                        className="secondary"
+                        disabled={checkingUpdates || packageBusy}
+                        onClick={() => void handleCheckUpdates()}
+                      >
+                        {checkingUpdates ? 'Checking…' : 'Check updates'}
+                      </ActionButton>
+                    )}
+                    <ActionButton
+                      icon="refresh"
+                      className="secondary"
+                      disabled={loadingPlugins || packageBusy}
+                      onClick={() => void loadPlugins(true)}
+                    >
+                      {loadingPlugins ? 'Reloading…' : 'Reload plugins'}
+                    </ActionButton>
+                  </div>
                 </div>
                 <p className="settings-modal-lead">
-                  Drop custom pi/piframe extension modules into{' '}
-                  <code>{vaultPath ? `${vaultPath}/.piframe/plugins/` : '<vault>/.piframe/plugins/'}</code> to register custom tools and commands.
+                  Install regular pi extension packages (<code>npm:…</code>, <code>git:…</code>, GitHub URL, or local path) or drop modules into{' '}
+                  <code>{vaultPath ? `${vaultPath}/.piframe/plugins/` : '<vault>/.piframe/plugins/'}</code>.
+                  All extensions run in a macOS Seatbelt sandbox confined to your in-context files.
                 </p>
+
+                <div className="settings-card" style={{ marginBottom: '0.85rem' }}>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.45rem' }}>
+                    Install pi package
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void handleInstallPackage()
+                    }}
+                    style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}
+                  >
+                    <input
+                      type="text"
+                      value={installSpec}
+                      disabled={packageBusy}
+                      placeholder="npm:pi-package, https://github.com/user/repo, or /path/to/ext"
+                      aria-label="Pi package source"
+                      onChange={(e) => setInstallSpec(e.target.value)}
+                      style={{
+                        flex: 1,
+                        height: '28px',
+                        boxSizing: 'border-box',
+                        padding: '0 0.55rem',
+                        borderRadius: '5px',
+                        border: '1px solid var(--border)',
+                        background: 'var(--bg)',
+                        color: 'var(--text)',
+                        fontSize: '0.78rem',
+                        lineHeight: 1.25
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="action-button"
+                      disabled={packageBusy || !installSpec.trim()}
+                    >
+                      <span className="action-button-label">
+                        {packageBusy ? 'Installing…' : 'Install'}
+                      </span>
+                    </button>
+                  </form>
+                  {packageProgress && (
+                    <p className="meta" style={{ margin: '0.45rem 0 0', fontSize: '0.76rem' }}>
+                      {packageProgress}
+                    </p>
+                  )}
+                  {pluginError && (
+                    <p style={{ margin: '0.45rem 0 0', fontSize: '0.78rem', color: 'var(--err)' }} role="alert">
+                      {pluginError}
+                    </p>
+                  )}
+                </div>
+
+                {pluginPackages.length > 0 && (
+                  <div style={{ marginBottom: '0.9rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
+                      <strong style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                        Installed Packages ({pluginPackages.length})
+                      </strong>
+                      {pluginPackages.some((p) => p.updateAvailable) && (
+                        <button
+                          type="button"
+                          className="action-button secondary"
+                          disabled={packageBusy}
+                          onClick={() => void handleUpdatePackages()}
+                        >
+                          <span className="action-button-label">Update all</span>
+                        </button>
+                      )}
+                    </div>
+                    {pluginPackages.map((pkg) => (
+                      <div key={pkg.source} className="plugin-card">
+                        <div className="plugin-card-head">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: '0.86rem' }}>{pkg.source}</strong>
+                            {pkg.version && <span className="plugin-chip">v{pkg.version}</span>}
+                            {pkg.updateAvailable && (
+                              <span className="provider-status-pill ok">Update available</span>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: '0.35rem' }}>
+                            <button
+                              type="button"
+                              className="action-button secondary"
+                              disabled={packageBusy}
+                              onClick={() => void handleUpdatePackages(pkg.source)}
+                            >
+                              <span className="action-button-label">Update</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="action-button secondary"
+                              disabled={packageBusy}
+                              onClick={() => void handleRemovePackage(pkg.source)}
+                            >
+                              <span className="action-button-label">Remove</span>
+                            </button>
+                          </div>
+                        </div>
+                        {pkg.installedPath && <div className="plugin-card-path">{pkg.installedPath}</div>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ marginBottom: '0.4rem' }}>
+                  <strong style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                    Discovered Extensions ({plugins.length})
+                  </strong>
+                </div>
 
                 {plugins.length === 0 ? (
                   <div className="settings-card">
@@ -1492,16 +1731,43 @@ export default function SettingsModal({
                   plugins.map((plugin) => (
                     <div key={plugin.id} className={`plugin-card${plugin.error ? ' has-error' : ''}`}>
                       <div className="plugin-card-head">
-                        <strong style={{ fontSize: '0.88rem' }}>{plugin.name}</strong>
-                        <span className={`provider-status-pill${plugin.enabled && !plugin.error ? ' ok' : ''}`}>
-                          {plugin.error ? 'Error' : plugin.source}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '0.88rem' }}>{plugin.name}</strong>
+                          {plugin.version && <span className="plugin-chip">v{plugin.version}</span>}
+                          {plugin.sandboxed !== false && (
+                            <span className="plugin-chip" title="Isolated in macOS Seatbelt shadow workspace">
+                              Sandboxed
+                            </span>
+                          )}
+                          <span className={`provider-status-pill${plugin.enabled && !plugin.error ? ' ok' : ''}`}>
+                            {plugin.error ? 'Error' : plugin.enabled ? plugin.source : 'Disabled'}
+                          </span>
+                        </div>
+                        {!plugin.error && typeof window.piframe.plugins.setEnabled === 'function' && (
+                          <button
+                            type="button"
+                            className="action-button secondary"
+                            disabled={loadingPlugins || packageBusy}
+                            onClick={() => void handleTogglePlugin(plugin)}
+                          >
+                            <span className="action-button-label">
+                              {plugin.enabled ? 'Disable' : 'Enable'}
+                            </span>
+                          </button>
+                        )}
                       </div>
                       <div className="plugin-card-path">{plugin.path}</div>
                       {plugin.error && (
                         <p style={{ margin: '0.4rem 0 0', fontSize: '0.78rem', color: 'var(--err)' }}>
                           {plugin.error}
                         </p>
+                      )}
+                      {plugin.warnings && plugin.warnings.length > 0 && (
+                        <div style={{ marginTop: '0.35rem', fontSize: '0.76rem', color: 'var(--warn, #d97706)' }}>
+                          {plugin.warnings.map((w, idx) => (
+                            <div key={idx}>{w}</div>
+                          ))}
+                        </div>
                       )}
                       {(plugin.tools.length > 0 || plugin.commands.length > 0) && (
                         <div className="plugin-chips">

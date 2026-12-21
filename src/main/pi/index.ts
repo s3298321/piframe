@@ -33,8 +33,22 @@ export {
 export {
   createIsolatedBuiltinTools,
   createIsolationExtensionFactory,
-  globToRegExp
+  globToRegExp,
+  type IsolationExtensionOptions
 } from './isolated-tools'
+export {
+  ExtensionStage,
+  type ExtensionStageInput,
+  type StagedExtensionEntry,
+  type StagedExtensionSet
+} from './extension-stage'
+export {
+  PluginPackageService,
+  resolveHostPath,
+  VaultAgentSettingsStorage
+} from './plugin-packages'
+export { SandboxedExtensionHostClient } from './extension-host/host-client'
+export { createSandboxedExtensionProxy } from './extension-host/proxy-factory'
 export {
   discardChatMedia,
   formatVideoMarker,
@@ -61,7 +75,7 @@ export {
 } from './media-attachments'
 export { formatNotebookForModel, isNotebookPath } from './notebook-format'
 export { createNotebookTools } from './notebook-tools'
-export { type DiscoveredPlugins, PluginLoader } from './plugins'
+export { type DiscoveredPlugins, type ExtensionLoadSummary, PluginLoader } from './plugins'
 export {
   ASK_QUESTIONS_TOOL_NAME,
   type AskQuestionsInput,
@@ -87,11 +101,16 @@ export {
 } from './service'
 export { SessionSearchIndex } from './session-search'
 export {
+  type ExtensionHostSeatbeltOptions,
+  generateExtensionHostSeatbeltProfile,
+  generatePackageInstallSeatbeltProfile,
   generateSeatbeltProfile,
+  type PackageInstallSeatbeltOptions,
   resolveToRootRelPath,
   type ShadowExecOptions,
   type ShadowExecResult,
-  ShadowWorkspace
+  ShadowWorkspace,
+  VIRTUAL_WORKSPACE_LABEL
 } from './shadow-workspace'
 export {
   type ActiveFileInfo,

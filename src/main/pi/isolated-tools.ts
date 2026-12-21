@@ -35,8 +35,30 @@ import { type Static, Type } from 'typebox'
 import { parseNotebook } from '../../core/notebook'
 import { extractOfficePlainText, isOfficeExtension } from '../vault/office'
 import { formatNotebookForModel, isNotebookPath } from './notebook-format'
-import { resolveToRootRelPath, type ShadowWorkspace } from './shadow-workspace'
+import { resolveToRootRelPath, type ShadowWorkspace, VIRTUAL_WORKSPACE_LABEL } from './shadow-workspace'
 import { createEnoentError, normalizeVaultRelPath, type VaultAccessPort } from './types'
+
+/**
+ * Resolves a tool path against the real vault root, the virtual `/workspace` label,
+ * or the session's shadow root (for seamless interop with sandboxed extension tools).
+ */
+function resolveWorkspaceRelPath(
+  inputPath: string,
+  vaultRoot: string,
+  shadowRoot?: string | null
+): string | null {
+  if (inputPath === VIRTUAL_WORKSPACE_LABEL) return ''
+  if (inputPath.startsWith(`${VIRTUAL_WORKSPACE_LABEL}/`)) {
+    return normalizeVaultRelPath(inputPath.slice(VIRTUAL_WORKSPACE_LABEL.length + 1))
+  }
+  const fromVault = resolveToRootRelPath(inputPath, vaultRoot)
+  if (fromVault !== null) return fromVault
+  if (shadowRoot) {
+    const fromShadow = resolveToRootRelPath(inputPath, shadowRoot)
+    if (fromShadow !== null) return fromShadow
+  }
+  return null
+}
 
 interface VirtualFsIndex {
   files: Set<string>
@@ -149,9 +171,10 @@ export function assertAllowedExistingFile(
   absPath: string,
   vaultRoot: string,
   vault: VaultAccessPort,
-  syscall = 'open'
+  syscall = 'open',
+  shadowRoot?: string | null
 ): { relPath: string; realAbsPath: string } {
-  const relPath = resolveToRootRelPath(absPath, vaultRoot)
+  const relPath = resolveWorkspaceRelPath(absPath, vaultRoot, shadowRoot)
   if (!relPath || relPath === '.piframe' || relPath.startsWith('.piframe/')) {
     throw createEnoentError(relPath ?? absPath, syscall)
   }
@@ -186,9 +209,10 @@ export function assertAllowedExistingFile(
 function assertAllowedWriteTarget(
   absPath: string,
   vaultRoot: string,
-  vault: VaultAccessPort
+  vault: VaultAccessPort,
+  shadowRoot?: string | null
 ): { relPath: string; targetAbsPath: string } {
-  const relPath = resolveToRootRelPath(absPath, vaultRoot)
+  const relPath = resolveWorkspaceRelPath(absPath, vaultRoot, shadowRoot)
   if (!relPath || relPath === '.piframe' || relPath.startsWith('.piframe/')) {
     throw createEnoentError(relPath ?? absPath, 'open')
   }
@@ -290,7 +314,9 @@ function createIsolatedGrepTool(
       shadow.syncFromVault()
       const shadowRoot = shadow.getShadowRoot()
 
-      const searchRel = params.path ? resolveToRootRelPath(params.path, vaultRoot) : ''
+      const searchRel = params.path
+        ? resolveWorkspaceRelPath(params.path, vaultRoot, shadowRoot)
+        : ''
       if (searchRel === null) {
         throw createEnoentError(params.path ?? '', 'stat')
       }
@@ -402,13 +428,15 @@ export function createIsolatedBuiltinTools(
   vault: VaultAccessPort,
   shadow: ShadowWorkspace
 ): ToolDefinition<any, any>[] {
+  const shadowRoot = shadow.getShadowRoot()
+
   const readOps: ReadOperations = {
     access: async (absPath) => {
-      const { realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'access')
+      const { realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'access', shadowRoot)
       await fsAccess(realAbsPath, fsConstants.R_OK)
     },
     readFile: async (absPath) => {
-      const { relPath, realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'open')
+      const { relPath, realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'open', shadowRoot)
       if (isOfficeExtension(extname(realAbsPath))) {
         const extracted = await extractOfficePlainText(realAbsPath)
         return Buffer.from(extracted, 'utf-8')
@@ -419,32 +447,35 @@ export function createIsolatedBuiltinTools(
       return fsReadFile(realAbsPath)
     },
     detectImageMimeType: async (absPath) => {
-      const { realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'open')
+      const { realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'open', shadowRoot)
       return detectSupportedImageMimeTypeFromFile(realAbsPath)
     }
   }
 
   const editOps: EditOperations = {
     access: async (absPath) => {
-      const { realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'access')
+      const { realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'access', shadowRoot)
       await fsAccess(realAbsPath, fsConstants.R_OK | fsConstants.W_OK)
     },
     readFile: async (absPath) => {
-      const { relPath, realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'open')
+      const { relPath, realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'open', shadowRoot)
       assertTextEditable(relPath, realAbsPath)
       return fsReadFile(realAbsPath)
     },
     writeFile: async (absPath, content) => {
-      const { relPath, realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'open')
+      const { relPath, realAbsPath } = assertAllowedExistingFile(absPath, vaultRoot, vault, 'open', shadowRoot)
       assertTextEditable(relPath, realAbsPath)
       await fsWriteFile(realAbsPath, content, 'utf-8')
       vault.onFilesModifiedByAi([relPath])
+      await shadow.runExclusive(async () => {
+        shadow.syncFromVault()
+      })
     }
   }
 
   const writeOps: WriteOperations = {
     mkdir: async (dirAbs) => {
-      const relDir = resolveToRootRelPath(dirAbs, vaultRoot)
+      const relDir = resolveWorkspaceRelPath(dirAbs, vaultRoot, shadowRoot)
       if (relDir === null) throw createEnoentError(dirAbs, 'mkdir')
       if (relDir === '') return
       if (relDir === '.piframe' || relDir.startsWith('.piframe/')) {
@@ -459,25 +490,28 @@ export function createIsolatedBuiltinTools(
       await fsMkdir(resolve(vaultReal, relDir), { recursive: true })
     },
     writeFile: async (absPath, content) => {
-      const { relPath, targetAbsPath } = assertAllowedWriteTarget(absPath, vaultRoot, vault)
+      const { relPath, targetAbsPath } = assertAllowedWriteTarget(absPath, vaultRoot, vault, shadowRoot)
       if (isNotebookPath(relPath) && existsSync(targetAbsPath)) {
         throw new Error(notebookTextEditError(relPath))
       }
       await fsMkdir(dirname(targetAbsPath), { recursive: true })
       await fsWriteFile(targetAbsPath, content, 'utf-8')
       vault.onFilesModifiedByAi([relPath])
+      await shadow.runExclusive(async () => {
+        shadow.syncFromVault()
+      })
     }
   }
 
   const lsOps: LsOperations = {
     exists: (absPath) => {
-      const rel = resolveToRootRelPath(absPath, vaultRoot)
+      const rel = resolveWorkspaceRelPath(absPath, vaultRoot, shadowRoot)
       if (rel === null) return false
       const index = buildVirtualFsIndex(vault)
       return index.dirs.has(rel) || index.files.has(rel)
     },
     stat: (absPath) => {
-      const rel = resolveToRootRelPath(absPath, vaultRoot)
+      const rel = resolveWorkspaceRelPath(absPath, vaultRoot, shadowRoot)
       if (rel === null) throw createEnoentError(absPath, 'stat')
       const index = buildVirtualFsIndex(vault)
       if (index.dirs.has(rel)) return { isDirectory: () => true }
@@ -485,7 +519,7 @@ export function createIsolatedBuiltinTools(
       throw createEnoentError(rel, 'stat')
     },
     readdir: (absPath) => {
-      const rel = resolveToRootRelPath(absPath, vaultRoot)
+      const rel = resolveWorkspaceRelPath(absPath, vaultRoot, shadowRoot)
       if (rel === null) throw createEnoentError(absPath, 'scandir')
       const index = buildVirtualFsIndex(vault)
       const children = index.childrenByDir.get(rel)
@@ -496,13 +530,13 @@ export function createIsolatedBuiltinTools(
 
   const findOps: FindOperations = {
     exists: (absPath) => {
-      const rel = resolveToRootRelPath(absPath, vaultRoot)
+      const rel = resolveWorkspaceRelPath(absPath, vaultRoot, shadowRoot)
       if (rel === null) return false
       const index = buildVirtualFsIndex(vault)
       return index.dirs.has(rel) || index.files.has(rel)
     },
     glob: (pattern, searchCwd, { limit }) => {
-      const baseRel = resolveToRootRelPath(searchCwd, vaultRoot)
+      const baseRel = resolveWorkspaceRelPath(searchCwd, vaultRoot, shadowRoot)
       if (baseRel === null) return []
       const index = buildVirtualFsIndex(vault)
       const matcher = globToRegExp(pattern)
@@ -562,26 +596,41 @@ const VIRTUALIZED_TOOL_NAMES = new Set([
 
 const PATH_INPUT_KEYS = ['path', 'filePath', 'file_path', 'file', 'dir', 'directory', 'cwd', 'target']
 
+export interface IsolationExtensionOptions {
+  /** Tools that execute inside the Seatbelt-sandboxed extension host (kernel-enforced isolation). */
+  isSandboxedTool?: (toolName: string) => boolean
+  /** Optional shadow root so built-in tool calls referencing shadow paths resolve cleanly. */
+  getShadowRoot?: () => string | null
+}
+
 /**
- * Defense-in-depth extension factory that intercepts `tool_call` events across ALL tools
- * (including third-party vault plugins) and blocks attempts to access excluded vault paths.
+ * Defense-in-depth extension factory that intercepts `tool_call` events across in-process tools
+ * and blocks attempts to access excluded vault paths. Tools running in the Seatbelt-sandboxed
+ * extension host are enforced at the OS kernel level and skip the argument-name heuristic so
+ * non-filesystem tools (e.g. GitHub/API tools taking `path` or `target`) are not falsely blocked.
  */
-export function createIsolationExtensionFactory(vault: VaultAccessPort): ExtensionFactory {
+export function createIsolationExtensionFactory(
+  vault: VaultAccessPort,
+  options?: IsolationExtensionOptions
+): ExtensionFactory {
   return (pi) => {
     pi.on('tool_call', async (event) => {
       const vaultPath = vault.getVaultPath()
       if (!vaultPath) return undefined
 
       if (VIRTUALIZED_TOOL_NAMES.has(event.toolName)) return undefined
+      if (options?.isSandboxedTool?.(event.toolName)) return undefined
 
       const input = event.input as Record<string, unknown> | undefined
       if (!input || typeof input !== 'object') return undefined
+
+      const shadowRoot = options?.getShadowRoot?.() ?? null
 
       for (const key of PATH_INPUT_KEYS) {
         const rawValue = input[key]
         if (typeof rawValue !== 'string' || rawValue.trim() === '') continue
 
-        const relPath = resolveToRootRelPath(rawValue, vaultPath)
+        const relPath = resolveWorkspaceRelPath(rawValue, vaultPath, shadowRoot)
         if (relPath === null) {
           return {
             block: true,

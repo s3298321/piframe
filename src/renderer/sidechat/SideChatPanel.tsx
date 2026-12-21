@@ -28,6 +28,7 @@ import { useChatScroll } from './useChatScroll'
 import { useComposerDraft } from './useComposerDraft'
 import { isDraftSession, type PiChatState } from './usePiChat'
 import SessionsView from './SessionsView'
+import ExtensionDialog from './ExtensionDialog'
 import UserQuestions from './UserQuestions'
 import { DictationStopIcon, MicIcon, VoiceModeIcon } from '../voice/VoiceIcons'
 import { VoiceBottomBar } from '../voice/VoiceBottomBar'
@@ -537,6 +538,25 @@ const ChatTurn = memo(function ChatTurn({
     )
   }
 
+  if (message.role === 'custom') {
+    if (!message.text.trim()) return null
+    return (
+      <div className={`chat-turn assistant custom-extension-message${fresh ? ' enter' : ''}`}>
+        <div className="chat-answer" data-ask="answer">
+          {message.customType && (
+            <div style={{ marginBottom: '0.25rem' }}>
+              <span className="plugin-chip" style={{ fontSize: '0.7rem' }}>
+                {message.customType}
+              </span>
+            </div>
+          )}
+          <AssistantMarkdown source={message.text} />
+        </div>
+        <MessageMeta message={message} />
+      </div>
+    )
+  }
+
   const hasText = message.text.trim().length > 0
   const hasQuestions = Boolean(message.questions?.length)
   if (
@@ -871,6 +891,42 @@ export default function SideChatPanel({
     document.addEventListener('mouseup', onMouseUp)
     return () => document.removeEventListener('mouseup', onMouseUp)
   }, [visible, view])
+
+  const [slashIndex, setSlashIndex] = useState(0)
+  const [slashDismissedDraft, setSlashDismissedDraft] = useState<string | null>(null)
+  const slashOptionRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  const slashMatches = useMemo(() => {
+    const trimmed = draft.trimStart()
+    if (!/^\/[a-zA-Z0-9_:-]*$/.test(trimmed)) return []
+    const prefix = trimmed.slice(1).toLowerCase()
+    return chat.extensionCommands
+      .filter((cmd) => cmd.name.toLowerCase().startsWith(prefix))
+      .slice(0, 8)
+  }, [draft, chat.extensionCommands])
+
+  const slashMenuOpen = slashMatches.length > 0 && slashDismissedDraft !== draft
+  const activeSlashIndex = slashMatches.length > 0 ? Math.min(slashIndex, slashMatches.length - 1) : 0
+
+  useEffect(() => {
+    setSlashIndex(0)
+  }, [draft, slashMatches.length])
+
+  useEffect(() => {
+    if (!slashMenuOpen) return
+    slashOptionRefs.current[activeSlashIndex]?.scrollIntoView({ block: 'nearest' })
+  }, [slashMenuOpen, activeSlashIndex])
+
+  const applySlashCommand = useCallback(
+    (commandName: string): void => {
+      const completed = `/${commandName} `
+      setDraft(completed)
+      setSlashDismissedDraft(completed)
+      setSlashIndex(0)
+      field.current?.focus()
+    },
+    [setDraft]
+  )
 
   const startWidthDrag = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1373,6 +1429,15 @@ export default function SideChatPanel({
               />
             )}
 
+            {chat.pendingExtensionDialog && (
+              <ExtensionDialog
+                key={chat.pendingExtensionDialog.requestId}
+                dialog={chat.pendingExtensionDialog}
+                disabled={voice.mode !== 'idle'}
+                onRespond={chat.respondExtensionDialog}
+              />
+            )}
+
             {!hasPendingQuestions &&
               (chat.streamingText !== null ||
                 chat.streamingThinking ||
@@ -1396,6 +1461,29 @@ export default function SideChatPanel({
                   </div>
                 )
               })()}
+
+            {chat.extensionNotifications.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', margin: '0.4rem 0' }}>
+                {chat.extensionNotifications.map((note) => (
+                  <div
+                    key={note.id}
+                    className={note.level === 'error' ? 'sidechat-error' : 'sidechat-dictation-notice'}
+                    role="status"
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}
+                  >
+                    <span>{note.message}</span>
+                    <button
+                      type="button"
+                      className="ghost"
+                      aria-label="Dismiss notification"
+                      onClick={() => chat.dismissExtensionNotification(note.id)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {chat.error && (
               <div className="sidechat-error" role="alert">
@@ -1450,6 +1538,99 @@ export default function SideChatPanel({
       )}
 
       <div className="sidechat-composer">
+        {Object.keys(chat.extensionStatuses).length > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '0.35rem',
+              padding: '0 0.25rem 0.35rem'
+            }}
+          >
+            {Object.entries(chat.extensionStatuses).map(([key, value]) => (
+              <span key={key} className="plugin-chip" style={{ fontSize: '0.72rem' }}>
+                {value}
+              </span>
+            ))}
+          </div>
+        )}
+        {Object.entries(chat.extensionWidgets)
+          .filter(([, w]) => w.placement !== 'belowEditor')
+          .map(([key, widget]) => (
+            <div
+              key={key}
+              className="sidechat-dictation-notice"
+              style={{ whiteSpace: 'pre-wrap', textAlign: 'left', marginBottom: '0.3rem' }}
+            >
+              {widget.lines.join('\n')}
+            </div>
+          ))}
+        {slashMenuOpen && (
+          <div
+            role="listbox"
+            aria-label="Extension slash commands"
+            style={{
+              marginBottom: '0.4rem',
+              padding: '0.35rem',
+              borderRadius: '14px',
+              border: '1px solid var(--border)',
+              background: 'var(--composer-bg)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.15rem',
+              maxHeight: '160px',
+              overflowY: 'auto'
+            }}
+          >
+            {slashMatches.map((cmd, index) => {
+              const isSelected = index === activeSlashIndex
+              return (
+                <button
+                  key={cmd.name}
+                  ref={(el) => {
+                    slashOptionRefs.current[index] = el
+                  }}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  className="ghost"
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '0.6rem',
+                    textAlign: 'left',
+                    padding: '0.32rem 0.55rem',
+                    borderRadius: '9px',
+                    fontSize: '0.8rem',
+                    background: isSelected ? 'var(--chip-bg)' : undefined,
+                    color: isSelected ? 'var(--fg)' : undefined
+                  }}
+                  onMouseEnter={() => setSlashIndex(index)}
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    applySlashCommand(cmd.name)
+                  }}
+                >
+                  <code style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>/{cmd.name}</code>
+                  {cmd.description && (
+                    <span
+                      className="meta"
+                      style={{
+                        fontSize: '0.74rem',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {cmd.description}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        )}
         {dictation.notice && (
           <div className="sidechat-dictation-notice" role="status">
             {dictation.notice}
@@ -1520,6 +1701,33 @@ export default function SideChatPanel({
               }}
               onPaste={handleComposerPaste}
               onKeyDown={(event) => {
+                if (slashMenuOpen && !event.nativeEvent.isComposing) {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault()
+                    setSlashIndex((current) => (current + 1) % slashMatches.length)
+                    return
+                  }
+                  if (event.key === 'ArrowUp') {
+                    event.preventDefault()
+                    setSlashIndex(
+                      (current) => (current - 1 + slashMatches.length) % slashMatches.length
+                    )
+                    return
+                  }
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    setSlashDismissedDraft(draft)
+                    return
+                  }
+                  if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+                    const selected = slashMatches[activeSlashIndex]
+                    if (selected) {
+                      event.preventDefault()
+                      applySlashCommand(selected.name)
+                      return
+                    }
+                  }
+                }
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault()
                   void submit()

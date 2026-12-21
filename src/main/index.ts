@@ -21,6 +21,7 @@ import type {
   CustomProviderApi,
   CustomProviderConfig,
   DocumentWritePayload,
+  ExtensionDialogResponse,
   OfficeExportPdfResult,
   OfficeSaveCopyPayload,
   PiThinkingLevel,
@@ -275,7 +276,11 @@ function createPiService(vm: VaultManager): PiHarnessService {
   const service = new PiHarnessService(vm, {
     browserBackend: new ElectronBrowserBackend(BrowserWindow),
     openExternal: openValidatedExternalUrl,
-    normalizeImage: normalizeImageWithElectron
+    normalizeImage: normalizeImageWithElectron,
+    userDataDir: app.getPath('userData'),
+    onPluginProgress: (event) => {
+      sendToMainWindow(IPC_CHANNELS.plugins.onProgress, event)
+    }
   })
   unsubPiEvents = service.onEvent((event) => {
     sendToMainWindow(IPC_CHANNELS.pi.onEvent, event)
@@ -452,10 +457,12 @@ function initializeServices(): void {
 
   unsubWatchEvents = vm.onWatchEvent((event) => {
     sendToMainWindow(IPC_CHANNELS.vault.onWatchEvent, event)
+    piService?.syncShadowsFromVault()
   })
 
   unsubContextEvents = vm.onContextChanged((scope) => {
     sendToMainWindow(IPC_CHANNELS.context.onChanged, scope)
+    piService?.syncShadowsFromVault()
   })
 
   piService = createPiService(vm)
@@ -894,6 +901,17 @@ function registerIpcHandlers(): void {
     ensurePiService().unloadLlamaModel(modelId)
   )
 
+  ipcMain.handle(IPC_CHANNELS.pi.getPendingExtensionDialog, async (_event, sessionId: string) => {
+    if (requireVaultManager().getVaultPath() === null) return null
+    return ensurePiService().getPendingExtensionDialog(sessionId)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.pi.respondExtensionDialog,
+    async (_event, sessionId: string, requestId: string, response: ExtensionDialogResponse) =>
+      ensurePiService().respondExtensionDialog(sessionId, requestId, response)
+  )
+
   // --- plugins.* ---
   ipcMain.handle(IPC_CHANNELS.plugins.list, async () => {
     if (requireVaultManager().getVaultPath() === null) return []
@@ -904,6 +922,47 @@ function registerIpcHandlers(): void {
     if (requireVaultManager().getVaultPath() === null) return []
     return ensurePiService().reloadPlugins()
   })
+
+  ipcMain.handle(IPC_CHANNELS.plugins.listPackages, async () => {
+    if (requireVaultManager().getVaultPath() === null) return []
+    return ensurePiService().listPluginPackages()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.plugins.installPackage, async (_event, source: string) =>
+    ensurePiService().installPluginPackage(source)
+  )
+
+  ipcMain.handle(IPC_CHANNELS.plugins.removePackage, async (_event, source: string) =>
+    ensurePiService().removePluginPackage(source)
+  )
+
+  ipcMain.handle(IPC_CHANNELS.plugins.updatePackages, async (_event, source?: string) =>
+    ensurePiService().updatePluginPackages(source)
+  )
+
+  ipcMain.handle(IPC_CHANNELS.plugins.checkUpdates, async () => {
+    if (requireVaultManager().getVaultPath() === null) return []
+    return ensurePiService().checkPluginUpdates()
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.plugins.setEnabled,
+    async (_event, pluginIdOrPath: string, enabled: boolean) =>
+      ensurePiService().setPluginEnabled(pluginIdOrPath, enabled)
+  )
+
+  ipcMain.handle(IPC_CHANNELS.plugins.listCommands, async (_event, sessionId?: string) => {
+    if (requireVaultManager().getVaultPath() === null) return []
+    return ensurePiService().listExtensionCommands(sessionId)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.plugins.completeCommandArgs,
+    async (_event, sessionId: string, commandName: string, prefix: string) => {
+      if (requireVaultManager().getVaultPath() === null) return null
+      return ensurePiService().completeExtensionCommandArgs(sessionId, commandName, prefix)
+    }
+  )
 
   // --- dictation.* & voice.* ---
   dictationController?.registerIpc()

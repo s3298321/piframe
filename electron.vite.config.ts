@@ -14,7 +14,8 @@ export default defineConfig({
       rollupOptions: {
         external: [/^node:/, /^@earendil-works\//],
         input: {
-          index: resolve(__dirname, 'src/main/index.ts')
+          index: resolve(__dirname, 'src/main/index.ts'),
+          'extension-host': resolve(__dirname, 'src/main/pi/extension-host/worker.ts')
         }
       }
     }

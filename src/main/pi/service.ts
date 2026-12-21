@@ -3,6 +3,7 @@
  * custom workspace & browser tools, vault plugins, auth flows, and streaming events.
  */
 
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core'
@@ -22,6 +23,7 @@ import {
   createAgentSession,
   DefaultResourceLoader,
   type ExtensionFactory,
+  type ExtensionUIContext,
   parseSessionEntries,
   type SessionEntry,
   SessionManager,
@@ -34,7 +36,10 @@ import type {
   CustomProviderApi,
   CustomProviderConfig,
   DiscoveredEndpointModel,
+  ExtensionCommandInfo,
+  ExtensionDialogResponse,
   LlamaRouterState,
+  PendingExtensionDialog,
   PendingUserQuestions,
   PiChatMessage,
   PiModelInfo,
@@ -46,6 +51,8 @@ import type {
   PiThinkingLevel,
   PiToolActivity,
   PiframePluginManifest,
+  PluginPackageInfo,
+  PluginPackageProgressEvent,
   StagedChatMediaResult,
   UserQuestionAnswers,
   UserQuestionBatch,
@@ -58,6 +65,10 @@ import type {
 import { isValidChatMediaFileName, toChatMediaUrl } from '../vault/paths'
 import { PiAuthManager } from './auth'
 import { type BrowserBackend, createBrowserTools } from './browser-tools'
+import { SandboxedExtensionHostClient } from './extension-host/host-client'
+import type { HostContextSnapshot, SerializedModelSummary } from './extension-host/protocol'
+import { createSandboxedExtensionProxy, type SandboxedProxyHandle } from './extension-host/proxy-factory'
+import { ExtensionStage } from './extension-stage'
 import { createIsolatedBuiltinTools, createIsolationExtensionFactory } from './isolated-tools'
 import {
   discardChatMedia,
@@ -72,7 +83,8 @@ import {
   validateAttachmentsForModel
 } from './media-attachments'
 import { createNotebookTools } from './notebook-tools'
-import { PluginLoader } from './plugins'
+import { PluginPackageService } from './plugin-packages'
+import { type ExtensionLoadSummary, PluginLoader } from './plugins'
 import {
   type AskQuestionsResolution,
   createAskQuestionsTool,
@@ -307,6 +319,7 @@ interface ManagedSession {
   resourceLoader: DefaultResourceLoader
   settingsManager: SettingsManager
   shadow: ShadowWorkspace
+  extensionHost: SandboxedExtensionHostClient | null
   unsubscribe: () => void
   busy: boolean
   activeTools: Map<string, PiToolActivity>
@@ -340,6 +353,12 @@ interface PendingQuestionEntry {
   cleanupSignal: () => void
 }
 
+interface PendingExtensionDialogEntry {
+  pending: PendingExtensionDialog
+  resolve: (response: ExtensionDialogResponse) => void
+  cleanupSignal: () => void
+}
+
 const VOICE_DELEGATION_OUTPUT_LIMIT = 1400
 const VOICE_RECENT_TURNS_LIMIT = 12
 const VOICE_RECENT_CHARS_LIMIT = 8000
@@ -363,6 +382,10 @@ export interface PiHarnessServiceOptions {
   browserBackend?: BrowserBackend
   openExternal?: (url: string) => Promise<void> | void
   fetchImpl?: typeof fetch
+  /** Optional Electron userData directory to deny inside the extension sandbox. */
+  userDataDir?: string
+  /** Optional listener for package manager install/update/remove progress events. */
+  onPluginProgress?: (event: PluginPackageProgressEvent) => void
   /** Optional host image normalizer (e.g. Electron nativeImage) to convert BMP/oversized images. */
   normalizeImage?: (
     bytes: Uint8Array,
@@ -574,6 +597,17 @@ function convertAgentMessageToChatMessage(
     }
   }
 
+  if (role === 'custom') {
+    if (raw.display === false) return null
+    return {
+      id: fallbackId,
+      role: 'custom',
+      customType: typeof raw.customType === 'string' ? raw.customType : undefined,
+      text: extractTextFromContent(raw.content),
+      timestamp
+    }
+  }
+
   return null
 }
 
@@ -635,6 +669,20 @@ function buildChatMessagesFromBranch(branch: SessionEntry[]): PiChatMessage[] {
       }
       continue
     }
+    if (entry.type === 'custom_message') {
+      if (entry.display !== false) {
+        flushPending()
+        const ts = Date.parse(entry.timestamp)
+        messages.push({
+          id: entry.id,
+          role: 'custom',
+          customType: entry.customType,
+          text: extractTextFromContent(entry.content),
+          timestamp: Number.isFinite(ts) ? ts : Date.now()
+        })
+      }
+      continue
+    }
     if (entry.type !== 'message') continue
     const converted = convertAgentMessageToChatMessage(entry.message, entry.id, currentThinkingLevel)
     if (!converted) continue
@@ -644,6 +692,12 @@ function buildChatMessagesFromBranch(branch: SessionEntry[]): PiChatMessage[] {
       flushPending()
       messages.push(applyMessageDisplay(converted, messageDisplay))
       messageDisplay = null
+      continue
+    }
+
+    if (converted.role === 'custom') {
+      flushPending()
+      messages.push(converted)
       continue
     }
 
@@ -742,9 +796,13 @@ export class PiHarnessService {
   private boundVaultPath: string | null = null
   private authManager: PiAuthManager | null = null
   private pluginLoader: PluginLoader | null = null
+  private pluginPackages: PluginPackageService | null = null
+  private pluginPackagesUnsub: (() => void) | null = null
+  private extensionStage: ExtensionStage | null = null
   private sessions = new Map<string, ManagedSession>()
   private activeDelegations = new Map<string, ActiveDelegation>()
   private pendingQuestions = new Map<string, PendingQuestionEntry>()
+  private pendingExtensionDialogs = new Map<string, PendingExtensionDialogEntry>()
   private titleControllers = new Map<string, AbortController>()
   private listeners = new Set<(event: PiStreamEvent) => void>()
   private viewedSessionId: string | null = null
@@ -781,6 +839,8 @@ export class PiHarnessService {
     vaultPath: string
     auth: PiAuthManager
     plugins: PluginLoader
+    pluginPackages: PluginPackageService
+    extensionStage: ExtensionStage
     sessionsDir: string
   }> {
     const vaultPath = this.vault.getVaultPath()
@@ -798,8 +858,13 @@ export class PiHarnessService {
           this.emit({ sessionId: '', type: 'auth_flow', event })
         }
       })
+      this.pluginPackages = new PluginPackageService(vaultPath)
+      if (this.options.onPluginProgress) {
+        this.pluginPackagesUnsub = this.pluginPackages.onProgress(this.options.onPluginProgress)
+      }
+      this.extensionStage = new ExtensionStage(vaultPath)
       this.pluginLoader = new PluginLoader(vaultPath)
-      this.pluginLoader.discover()
+      await this.refreshDiscoveredPlugins(this.pluginLoader, this.pluginPackages)
     }
 
     const sessionsDir = join(vaultPath, '.piframe', 'sessions')
@@ -809,8 +874,25 @@ export class PiHarnessService {
       vaultPath,
       auth: this.authManager!,
       plugins: this.pluginLoader!,
+      pluginPackages: this.pluginPackages!,
+      extensionStage: this.extensionStage!,
       sessionsDir
     }
+  }
+
+  private async refreshDiscoveredPlugins(
+    plugins: PluginLoader,
+    pluginPackages: PluginPackageService
+  ): Promise<PiframePluginManifest[]> {
+    let resolvedPackages
+    try {
+      resolvedPackages = await pluginPackages.resolveResources()
+    } catch {
+      resolvedPackages = undefined
+    }
+    const disabledKeys = pluginPackages.getDisabledExtensionIds()
+    const discovered = plugins.discover({ resolvedPackages, disabledKeys })
+    return discovered.manifests
   }
 
   private async disposeVaultResources(): Promise<void> {
@@ -827,12 +909,17 @@ export class PiHarnessService {
       this.cancelPendingQuestions(sessionId, 'Vault closed')
     }
     this.pendingQuestions.clear()
+    for (const sessionId of [...this.pendingExtensionDialogs.keys()]) {
+      this.cancelPendingExtensionDialog(sessionId)
+    }
+    this.pendingExtensionDialogs.clear()
     for (const controller of this.titleControllers.values()) {
       controller.abort()
     }
     this.titleControllers.clear()
     for (const managed of this.sessions.values()) {
       managed.unsubscribe()
+      await managed.extensionHost?.dispose()
       managed.session.dispose()
       managed.shadow.dispose()
     }
@@ -844,6 +931,18 @@ export class PiHarnessService {
     if (this.authManager) {
       await this.authManager.dispose()
       this.authManager = null
+    }
+    if (this.pluginPackagesUnsub) {
+      this.pluginPackagesUnsub()
+      this.pluginPackagesUnsub = null
+    }
+    if (this.pluginPackages) {
+      this.pluginPackages.dispose()
+      this.pluginPackages = null
+    }
+    if (this.extensionStage) {
+      this.extensionStage.dispose()
+      this.extensionStage = null
     }
     this.pluginLoader = null
     this.boundVaultPath = null
@@ -911,8 +1010,21 @@ export class PiHarnessService {
   }
 
   async getSessionMessages(sessionId: string): Promise<PiChatMessage[]> {
-    const managed = await this.getOrLoadSession(sessionId)
-    return buildChatMessagesFromBranch(managed.sessionManager.getBranch())
+    const { vaultPath, sessionsDir } = await this.ensureVaultContext()
+    const live = this.sessions.get(sessionId)
+    if (live) {
+      return buildChatMessagesFromBranch(live.sessionManager.getBranch())
+    }
+    const meta = this.vault.listSessionMeta().find((m) => m.id === sessionId)
+    if (!meta) {
+      throw new Error(`Session not found: ${sessionId}`)
+    }
+    if (!meta.sessionFile || !existsSync(meta.sessionFile)) {
+      return []
+    }
+    // Read persisted JSONL directly without spawning a sandboxed extension host just to view history.
+    const sessionManager = SessionManager.open(meta.sessionFile, sessionsDir, vaultPath)
+    return buildChatMessagesFromBranch(sessionManager.getBranch())
   }
 
   async renameSession(sessionId: string, title: string): Promise<PiSessionSummary> {
@@ -978,6 +1090,7 @@ export class PiHarnessService {
 
     this.vault.deleteSessionMeta(sessionId)
     this.cancelPendingQuestions(sessionId, 'Session deleted')
+    this.cancelPendingExtensionDialog(sessionId)
     await this.cancelVoiceDelegation(sessionId)
     if (live) {
       try {
@@ -985,6 +1098,7 @@ export class PiHarnessService {
       } catch {
         // ignore
       }
+      await live.extensionHost?.dispose()
       live.session.dispose()
       live.shadow.dispose()
     }
@@ -1275,6 +1389,7 @@ export class PiHarnessService {
 
   async abort(sessionId: string): Promise<void> {
     this.cancelPendingQuestions(sessionId, 'Operation aborted')
+    this.cancelPendingExtensionDialog(sessionId)
     const live = this.sessions.get(sessionId)
     if (!live) return
     await live.session.abort()
@@ -1861,7 +1976,7 @@ export class PiHarnessService {
   }
 
   // ===========================================================================
-  // Plugins
+  // Plugins & Packages (Sandboxed Extension Host)
   // ===========================================================================
 
   async listPlugins(): Promise<PiframePluginManifest[]> {
@@ -1869,19 +1984,169 @@ export class PiHarnessService {
     return plugins.getManifests()
   }
 
+  async listPluginPackages(): Promise<PluginPackageInfo[]> {
+    const { pluginPackages } = await this.ensureVaultContext()
+    return pluginPackages.listConfiguredPackages()
+  }
+
+  async installPluginPackage(source: string): Promise<{
+    packages: PluginPackageInfo[]
+    plugins: PiframePluginManifest[]
+  }> {
+    const { pluginPackages } = await this.ensureVaultContext()
+    await pluginPackages.install(source)
+    const plugins = await this.reloadPlugins()
+    return {
+      packages: pluginPackages.listConfiguredPackages(),
+      plugins
+    }
+  }
+
+  async removePluginPackage(source: string): Promise<{
+    removed: boolean
+    packages: PluginPackageInfo[]
+    plugins: PiframePluginManifest[]
+  }> {
+    const { pluginPackages } = await this.ensureVaultContext()
+    const removed = await pluginPackages.remove(source)
+    const plugins = await this.reloadPlugins()
+    return {
+      removed,
+      packages: pluginPackages.listConfiguredPackages(),
+      plugins
+    }
+  }
+
+  async updatePluginPackages(source?: string): Promise<{
+    packages: PluginPackageInfo[]
+    plugins: PiframePluginManifest[]
+  }> {
+    const { pluginPackages } = await this.ensureVaultContext()
+    await pluginPackages.update(source)
+    const plugins = await this.reloadPlugins()
+    return {
+      packages: pluginPackages.listConfiguredPackages(),
+      plugins
+    }
+  }
+
+  async checkPluginUpdates(): Promise<PluginPackageInfo[]> {
+    const { pluginPackages } = await this.ensureVaultContext()
+    const packages = pluginPackages.listConfiguredPackages()
+    const updates = await pluginPackages.checkUpdates()
+    const updatable = new Set(updates.map((u) => u.source))
+    return packages.map((pkg) => ({
+      ...pkg,
+      updateAvailable: updatable.has(pkg.source)
+    }))
+  }
+
+  async setPluginEnabled(pluginIdOrPath: string, enabled: boolean): Promise<PiframePluginManifest[]> {
+    const { pluginPackages } = await this.ensureVaultContext()
+    await pluginPackages.setExtensionEnabled(pluginIdOrPath, enabled)
+    return this.reloadPlugins()
+  }
+
   async reloadPlugins(): Promise<PiframePluginManifest[]> {
-    const { plugins } = await this.ensureVaultContext()
-    const discovered = plugins.discover()
-    // Dispose live sessions so they pick up reloaded extensions on next access
-    for (const managed of this.sessions.values()) {
+    const { plugins, pluginPackages, extensionStage } = await this.ensureVaultContext()
+    extensionStage.invalidate()
+    const manifests = await this.refreshDiscoveredPlugins(plugins, pluginPackages)
+    // Dispose idle sessions so they spawn a fresh sandboxed extension host on next access
+    for (const managed of [...this.sessions.values()]) {
       if (!managed.busy) {
         managed.unsubscribe()
+        await managed.extensionHost?.dispose()
         managed.session.dispose()
         managed.shadow.dispose()
         this.sessions.delete(managed.id)
       }
     }
-    return discovered.manifests
+    return manifests
+  }
+
+  async listExtensionCommands(sessionId?: string): Promise<ExtensionCommandInfo[]> {
+    const { plugins } = await this.ensureVaultContext()
+    const targetSession =
+      (sessionId ? this.sessions.get(sessionId) : undefined) ??
+      this.sessions.values().next().value
+    const seen = new Set<string>()
+    const cmds: ExtensionCommandInfo[] = []
+    const pushCmd = (cmd: ExtensionCommandInfo): void => {
+      if (seen.has(cmd.name)) return
+      seen.add(cmd.name)
+      cmds.push(cmd)
+    }
+
+    if (targetSession) {
+      const init = targetSession.extensionHost?.getInitResult()
+      if (init) {
+        for (const c of init.commands) {
+          pushCmd({ name: c.name, description: c.description, source: 'extension' })
+        }
+      }
+      for (const prompt of targetSession.resourceLoader.getPrompts().prompts) {
+        pushCmd({ name: prompt.name, description: prompt.description, source: 'prompt' })
+      }
+      for (const skill of targetSession.resourceLoader.getSkills().skills) {
+        pushCmd({ name: `skill:${skill.name}`, description: skill.description, source: 'skill' })
+      }
+    }
+    for (const manifest of plugins.getManifests()) {
+      if (!manifest.enabled || manifest.error) continue
+      for (const name of manifest.commands) {
+        pushCmd({ name, source: manifest.name })
+      }
+    }
+    return cmds
+  }
+
+  async completeExtensionCommandArgs(
+    sessionId: string,
+    commandName: string,
+    prefix: string
+  ): Promise<Array<{ value: string; label: string; description?: string }> | null> {
+    const managed = this.sessions.get(sessionId)
+    if (!managed?.extensionHost) return null
+    return managed.extensionHost.completeCommandArgs(commandName, prefix)
+  }
+
+  async getPendingExtensionDialog(sessionId: string): Promise<PendingExtensionDialog | null> {
+    if (this.vault.getVaultPath() === null) return null
+    await this.ensureVaultContext()
+    return this.pendingExtensionDialogs.get(sessionId)?.pending ?? null
+  }
+
+  async respondExtensionDialog(
+    sessionId: string,
+    requestId: string,
+    response: ExtensionDialogResponse
+  ): Promise<boolean> {
+    const entry = this.pendingExtensionDialogs.get(sessionId)
+    if (!entry || entry.pending.requestId !== requestId) return false
+    this.pendingExtensionDialogs.delete(sessionId)
+    entry.cleanupSignal()
+    if (!this.pendingQuestions.has(sessionId)) {
+      this.awaitingInputSessions.delete(sessionId)
+    }
+    this.emit({ sessionId, type: 'extension_dialog', pending: null })
+    this.emitSessionStatusUpdate(sessionId)
+    entry.resolve(response)
+    return true
+  }
+
+  /**
+   * Re-sync all mounted sessions' shadow workspaces when vault files or context scope change.
+   */
+  syncShadowsFromVault(): void {
+    for (const managed of this.sessions.values()) {
+      void managed.shadow.runExclusive(async () => {
+        try {
+          managed.shadow.syncFromVault()
+        } catch {
+          // ignore if session disposed mid-sync
+        }
+      })
+    }
   }
 
   // ===========================================================================
@@ -1917,7 +2182,7 @@ export class PiHarnessService {
     title: string,
     explicitId?: string
   ): Promise<ManagedSession> {
-    const { vaultPath, auth, plugins } = await this.ensureVaultContext()
+    const { vaultPath, auth, plugins, extensionStage } = await this.ensureVaultContext()
     const modelRuntime = await auth.getRuntime()
     const settings = this.vault.getSettings()
     const agentDir = join(vaultPath, '.piframe', 'agent')
@@ -1969,18 +2234,433 @@ export class PiHarnessService {
       })
     }
 
-    // CRITICAL: noContextFiles, noSkills, noPromptTemplates, noThemes prevent upstream
-    // DefaultResourceLoader from scanning excluded vault directories (e.g. AGENTS.md / CLAUDE.md).
+    // Late-bound references populated once AgentSession is created below.
+    let boundSession: AgentSession | null = null
+    let proxyHandle: SandboxedProxyHandle | null = null
+    let extensionHost: SandboxedExtensionHostClient | null = null
+    let composerEditorText = ''
+    let toolsExpandedState = false
+
+    const serializeModel = (
+      m: {
+        provider: string
+        id: string
+        name: string
+        api: string
+        baseUrl?: string
+        reasoning: boolean
+        input: string[]
+        contextWindow: number
+        maxTokens: number
+        cost: { input: number; output: number; cacheRead: number; cacheWrite: number }
+      } | undefined
+    ): SerializedModelSummary | undefined => {
+      if (!m) return undefined
+      return {
+        provider: m.provider,
+        id: m.id,
+        name: m.name,
+        api: m.api,
+        baseUrl: m.baseUrl,
+        reasoning: m.reasoning,
+        input: [...m.input],
+        contextWindow: m.contextWindow,
+        maxTokens: m.maxTokens,
+        cost: { ...m.cost }
+      }
+    }
+
+    const buildContextSnapshot = (): HostContextSnapshot => {
+      const s = boundSession
+      return {
+        cwd: shadow.getShadowRoot(),
+        model: serializeModel(s?.model),
+        thinkingLevel: (s?.thinkingLevel ?? settings.defaultThinkingLevel) as ThinkingLevel,
+        isIdle: s ? s.isIdle : true,
+        isProjectTrusted: false,
+        hasPendingMessages: s ? s.pendingMessageCount > 0 : false,
+        activeTools: s ? s.getActiveToolNames() : [],
+        systemPrompt: s ? s.systemPrompt : buildPiframeSystemPrompt(settings.systemPrompts.chat),
+        contextUsage: s?.getContextUsage()
+      }
+    }
+
+    const uiBridge = {
+      select: async (
+        dialogTitle: string,
+        options: string[],
+        timeoutMs: number | undefined,
+        signal?: AbortSignal
+      ): Promise<string | undefined> => {
+        const res = await this.requestExtensionDialog(
+          sessionId,
+          { kind: 'select', title: dialogTitle, options, timeoutMs },
+          signal
+        )
+        return res.cancelled ? undefined : res.value
+      },
+      confirm: async (
+        dialogTitle: string,
+        message: string,
+        timeoutMs: number | undefined,
+        signal?: AbortSignal
+      ): Promise<boolean> => {
+        const res = await this.requestExtensionDialog(
+          sessionId,
+          { kind: 'confirm', title: dialogTitle, message, timeoutMs },
+          signal
+        )
+        return !res.cancelled && Boolean(res.confirmed)
+      },
+      input: async (
+        dialogTitle: string,
+        placeholder: string | undefined,
+        timeoutMs: number | undefined,
+        signal?: AbortSignal
+      ): Promise<string | undefined> => {
+        const res = await this.requestExtensionDialog(
+          sessionId,
+          { kind: 'input', title: dialogTitle, placeholder, timeoutMs },
+          signal
+        )
+        return res.cancelled ? undefined : res.value
+      },
+      editor: async (
+        dialogTitle: string,
+        prefill: string | undefined,
+        signal?: AbortSignal
+      ): Promise<string | undefined> => {
+        const res = await this.requestExtensionDialog(
+          sessionId,
+          { kind: 'editor', title: dialogTitle, prefill },
+          signal
+        )
+        return res.cancelled ? undefined : res.value
+      },
+      notify: (message: string, level: 'info' | 'warning' | 'error' = 'info'): void => {
+        this.emit({
+          sessionId,
+          type: 'extension_notify',
+          notification: {
+            id: randomUUID(),
+            message,
+            level,
+            timestamp: Date.now()
+          }
+        })
+      },
+      setStatus: (key: string, text: string | null): void => {
+        this.emit({
+          sessionId,
+          type: 'extension_ui_state',
+          patch: { statuses: { [key]: text } }
+        })
+      },
+      setWorkingMessage: (message: string | null): void => {
+        this.emit({
+          sessionId,
+          type: 'extension_ui_state',
+          patch: { workingMessage: message }
+        })
+      },
+      setWorkingVisible: (visible: boolean): void => {
+        this.emit({
+          sessionId,
+          type: 'extension_ui_state',
+          patch: { workingVisible: visible }
+        })
+      },
+      setTitle: (nextTitle: string): void => {
+        this.emit({
+          sessionId,
+          type: 'extension_ui_state',
+          patch: { title: nextTitle }
+        })
+      },
+      setWidget: (
+        key: string,
+        value: { lines: string[]; placement?: 'aboveEditor' | 'belowEditor' } | null
+      ): void => {
+        this.emit({
+          sessionId,
+          type: 'extension_ui_state',
+          patch: { widgets: { [key]: value } }
+        })
+      },
+      setEditorText: (text: string): void => {
+        composerEditorText = text
+        this.emit({
+          sessionId,
+          type: 'extension_ui_state',
+          patch: { editorText: text }
+        })
+      },
+      pasteToEditor: (text: string): void => {
+        composerEditorText += text
+        this.emit({
+          sessionId,
+          type: 'extension_ui_state',
+          patch: { pasteToEditor: text }
+        })
+      },
+      setToolsExpanded: (expanded: boolean): void => {
+        toolsExpandedState = expanded
+      }
+    }
+
+    const stageInputs = plugins.getStageInputs()
+    if (stageInputs.length > 0) {
+      const staged = await extensionStage.stageAsync(stageInputs)
+      if (staged.entries.length > 0) {
+        const hostClient = new SandboxedExtensionHostClient({
+          realVaultPath: vaultPath,
+          shadow,
+          staged,
+          userDataDir: this.options.userDataDir,
+          callbacks: {
+            getContextSnapshot: buildContextSnapshot,
+            getReadViews: () => {
+              const allModels = modelRuntime
+                .getModels()
+                .map((m) => serializeModel(m))
+                .filter((m): m is SerializedModelSummary => m !== undefined)
+              const availModels = modelRuntime
+                .getAvailableSnapshot()
+                .map((m) => serializeModel(m))
+                .filter((m): m is SerializedModelSummary => m !== undefined)
+              return {
+                entries: sessionManager.getEntries(),
+                branch: sessionManager.getBranch(),
+                leafId: sessionManager.getLeafId(),
+                sessionName: sessionManager.getSessionName(),
+                header: sessionManager.getHeader(),
+                modelsAll: allModels,
+                modelsAvailable: availModels,
+                editorText: composerEditorText,
+                toolsExpanded: toolsExpandedState
+              }
+            },
+            sendMessage: async (params) => {
+              if (!boundSession) return
+              // When triggerTurn is true, kick off the agent turn without blocking the
+              // extension command/tool RPC (otherwise a tool called during that turn would
+              // wait on the calling command). When triggerTurn is false/omitted, await
+              // persistence so the custom_message entry is written before the command returns.
+              if (params.options?.triggerTurn) {
+                void boundSession.sendCustomMessage(params.message, params.options).catch((err) => {
+                  this.emit({
+                    sessionId,
+                    type: 'error',
+                    message: `Extension sendMessage failed: ${err instanceof Error ? err.message : String(err)}`
+                  })
+                })
+                return
+              }
+              try {
+                await boundSession.sendCustomMessage(params.message, params.options)
+              } catch (err) {
+                this.emit({
+                  sessionId,
+                  type: 'error',
+                  message: `Extension sendMessage failed: ${err instanceof Error ? err.message : String(err)}`
+                })
+              }
+            },
+            sendUserMessage: (params) => {
+              if (!boundSession) return
+              void boundSession.sendUserMessage(params.content, params.options).catch((err) => {
+                this.emit({
+                  sessionId,
+                  type: 'error',
+                  message: `Extension sendUserMessage failed: ${err instanceof Error ? err.message : String(err)}`
+                })
+              })
+            },
+            appendEntry: (customType, data) => {
+              sessionManager.appendCustomEntry(customType, data)
+            },
+            appendUsage: (record) => {
+              const typed = record as {
+                kind: string
+                provider: string
+                model: string
+                usage: Usage
+                note?: string
+              }
+              sessionManager.appendUsage(
+                typed.kind,
+                typed.provider,
+                typed.model,
+                typed.usage,
+                typed.note
+              )
+            },
+            setSessionName: (name) => {
+              boundSession?.setSessionName(name)
+            },
+            setLabel: (entryId, label) => {
+              sessionManager.appendLabelChange(entryId, label)
+            },
+            setActiveTools: (toolNames) => {
+              boundSession?.setActiveToolsByName(toolNames)
+            },
+            setModel: async (provider, id) => {
+              if (!boundSession) return false
+              const m = modelRuntime.getModel(provider, id)
+              if (!m || !modelRuntime.hasConfiguredAuth(m.provider)) return false
+              await boundSession.setModel(m)
+              return true
+            },
+            setThinkingLevel: (level) => {
+              boundSession?.setThinkingLevel(level)
+            },
+            abort: () => {
+              void boundSession?.abort()
+            },
+            compact: (customInstructions) => {
+              void boundSession?.compact(customInstructions).catch(() => {})
+            },
+            executeNestedTool: async (parentToolCallId, name, args, signal) => {
+              const runner = (boundSession as unknown as {
+                _extensionRunner?: {
+                  createToolContext: (
+                    id: string,
+                    sig?: AbortSignal
+                  ) => {
+                    executeTool: (
+                      toolName: string,
+                      toolArgs: unknown,
+                      opts?: { signal?: AbortSignal }
+                    ) => Promise<unknown>
+                  }
+                }
+              })?._extensionRunner
+              if (!runner) {
+                return {
+                  toolCall: { type: 'toolCall', id: `${parentToolCallId}/0`, name, arguments: {} },
+                  result: {
+                    content: [{ type: 'text', text: 'Nested tool calls are unavailable.' }],
+                    details: {}
+                  },
+                  isError: true
+                }
+              }
+              const toolCtx = runner.createToolContext(parentToolCallId, signal)
+              return (await toolCtx.executeTool(name, args, { signal })) as never
+            },
+            onDynamicToolRegistered: (tool) => {
+              proxyHandle?.registerDynamicTool(tool)
+            },
+            onDynamicProviderRegistered: (reg) => {
+              proxyHandle?.registerDynamicProvider(reg)
+            },
+            onDynamicProviderUnregistered: (name) => {
+              proxyHandle?.unregisterDynamicProvider(name)
+            },
+            onDynamicVirtualModelRegistered: (reg) => {
+              proxyHandle?.registerDynamicVirtualModel(reg)
+            },
+            onDynamicVirtualModelUnregistered: (provider, id) => {
+              proxyHandle?.unregisterDynamicVirtualModel(provider, id)
+            },
+            onError: (err) => {
+              this.emit({
+                sessionId,
+                type: 'error',
+                message: `Extension error (${err.event}): ${err.error}`
+              })
+            },
+            onCrash: (message) => {
+              this.emit({ sessionId, type: 'error', message })
+            },
+            ui: uiBridge,
+            cmd: {
+              waitForIdle: async () => {
+                await boundSession?.agent.waitForIdle()
+              },
+              newSession: async () => {
+                await this.createSession()
+                return { cancelled: false }
+              },
+              reload: async () => {
+                await this.reloadPlugins()
+              }
+            }
+          }
+        })
+
+        try {
+          const initResult = await hostClient.start()
+          extensionHost = hostClient
+          proxyHandle = createSandboxedExtensionProxy(hostClient, initResult)
+
+          const warningsByPath = new Map<string, string[]>()
+          for (const w of initResult.warnings) {
+            const list = warningsByPath.get(w.path) ?? []
+            list.push(w.warning)
+            warningsByPath.set(w.path, list)
+          }
+
+          const summaries: ExtensionLoadSummary[] = [
+            ...initResult.extensions.map((ext) => ({
+              path: ext.stagedPath,
+              originalPath: ext.originalPath,
+              tools: ext.tools,
+              commands: ext.commands,
+              warnings: warningsByPath.get(ext.stagedPath)
+            })),
+            ...initResult.errors.map((err) => ({
+              path: err.path,
+              originalPath: err.originalPath,
+              tools: [],
+              commands: [],
+              error: err.error
+            }))
+          ]
+          plugins.applyLoadSummaries(summaries)
+        } catch (err: unknown) {
+          await hostClient.dispose()
+          const msg = err instanceof Error ? err.message : String(err)
+          plugins.applyLoadSummaries(
+            staged.entries.map((entry) => ({
+              path: entry.originalPath,
+              originalPath: entry.originalPath,
+              tools: [],
+              commands: [],
+              error: `Failed to start sandboxed extension host: ${msg}`
+            }))
+          )
+        }
+      }
+    }
+
+    const extensionFactories: ExtensionFactory[] = [
+      dynamicPromptExtensionFactory,
+      createIsolationExtensionFactory(this.vault, {
+        isSandboxedTool: (toolName) => proxyHandle?.getSandboxedToolNames().has(toolName) ?? false,
+        getShadowRoot: () => shadow.getShadowRoot()
+      })
+    ]
+    if (proxyHandle) {
+      extensionFactories.push(proxyHandle.factory)
+    }
+
+    // CRITICAL: `noExtensions: true` ensures Electron Main NEVER imports third-party extension
+    // code directly; `noContextFiles`, `noSkills`, `noPromptTemplates`, `noThemes` prevent
+    // upstream DefaultResourceLoader from scanning excluded vault directories (e.g. AGENTS.md).
+    // Package-bundled skills/prompts are passed explicitly via additional*Paths.
     const resourceLoader = new DefaultResourceLoader({
       cwd: vaultPath,
       agentDir,
       settingsManager,
+      noExtensions: true,
       noContextFiles: true,
       noThemes: true,
       noSkills: true,
       noPromptTemplates: true,
-      extensionFactories: [dynamicPromptExtensionFactory, createIsolationExtensionFactory(this.vault)],
-      additionalExtensionPaths: plugins.getExtensionPaths(),
+      additionalSkillPaths: plugins.getPackageSkillPaths(),
+      additionalPromptTemplatePaths: plugins.getPackagePromptPaths(),
+      extensionFactories,
       systemPromptOverride: () =>
         buildPiframeSystemPrompt(this.vault.getSettings().systemPrompts.chat)
     })
@@ -1991,7 +2671,7 @@ export class PiHarnessService {
         ? modelRuntime.getModel(settings.defaultProvider, settings.defaultModel)
         : undefined
 
-    const { session, extensionsResult } = await createAgentSession({
+    const { session } = await createAgentSession({
       cwd: vaultPath,
       agentDir,
       modelRuntime,
@@ -2010,7 +2690,79 @@ export class PiHarnessService {
       settingsManager
     })
 
-    plugins.applyLoadResult(extensionsResult)
+    boundSession = session
+
+    // Bind extensions in non-TUI (`rpc`) mode so `session_start`, `resources_discover`,
+    // Layer-2 UI dialogs, and error listeners all run natively.
+    const sessionUiContext: ExtensionUIContext = {
+      select: (dialogTitle, options, opts) =>
+        uiBridge.select(dialogTitle, options, opts?.timeout, opts?.signal),
+      confirm: (dialogTitle, message, opts) =>
+        uiBridge.confirm(dialogTitle, message, opts?.timeout, opts?.signal),
+      input: (dialogTitle, placeholder, opts) =>
+        uiBridge.input(dialogTitle, placeholder, opts?.timeout, opts?.signal),
+      editor: (dialogTitle, prefill) => uiBridge.editor(dialogTitle, prefill),
+      notify: (message, type) => uiBridge.notify(message, type ?? 'info'),
+      onTerminalInput: () => () => {},
+      setStatus: (key, text) => uiBridge.setStatus(key, text ?? null),
+      setWorkingMessage: (message) => uiBridge.setWorkingMessage(message ?? null),
+      setWorkingVisible: (visible) => uiBridge.setWorkingVisible(visible),
+      setWorkingIndicator: () => {},
+      setHiddenThinkingLabel: () => {},
+      setWidget: (key, content, options) => {
+        if (content === undefined) uiBridge.setWidget(key, null)
+        else if (Array.isArray(content)) {
+          uiBridge.setWidget(key, { lines: content.map(String), placement: options?.placement })
+        }
+      },
+      setFooter: () => {},
+      setHeader: () => {},
+      setTitle: (nextTitle) => uiBridge.setTitle(nextTitle),
+      custom: async () => undefined as never,
+      pasteToEditor: (text) => uiBridge.pasteToEditor(text),
+      setEditorText: (text) => uiBridge.setEditorText(text),
+      getEditorText: () => composerEditorText,
+      addAutocompleteProvider: () => {},
+      setEditorComponent: () => {},
+      getEditorComponent: () => undefined,
+      theme: {} as ExtensionUIContext['theme'],
+      getAllThemes: () => [],
+      getTheme: () => undefined,
+      setTheme: () => ({ success: false, error: 'TUI themes are not supported in desktop UI mode.' }),
+      getToolsExpanded: () => toolsExpandedState,
+      setToolsExpanded: (expanded) => uiBridge.setToolsExpanded(expanded)
+    }
+
+    await session.bindExtensions({
+      mode: 'rpc',
+      uiContext: sessionUiContext,
+      commandContextActions: {
+        waitForIdle: async () => {
+          await session.agent.waitForIdle()
+        },
+        newSession: async () => {
+          await this.createSession()
+          return { cancelled: false }
+        },
+        fork: async () => ({ cancelled: true }),
+        navigateTree: async () => ({ cancelled: true }),
+        switchSession: async () => ({ cancelled: true }),
+        reload: async () => {
+          await this.reloadPlugins()
+        }
+      },
+      onError: (err) => {
+        this.emit({
+          sessionId,
+          type: 'error',
+          message: `Extension error (${err.event}): ${shadow.scrubOutput(err.error)}`
+        })
+      }
+    })
+
+    if (extensionHost) {
+      shadow.startWatchingShadow()
+    }
 
     const sessionFile = sessionManager.getSessionFile() ?? ''
     const managed: ManagedSession = {
@@ -2021,6 +2773,7 @@ export class PiHarnessService {
       resourceLoader,
       settingsManager,
       shadow,
+      extensionHost,
       unsubscribe: () => {},
       busy: false,
       activeTools: new Map(),
@@ -2338,10 +3091,79 @@ export class PiHarnessService {
     if (!pending) return
     this.pendingQuestions.delete(sessionId)
     pending.cleanupSignal()
-    this.awaitingInputSessions.delete(sessionId)
+    if (!this.pendingExtensionDialogs.has(sessionId)) {
+      this.awaitingInputSessions.delete(sessionId)
+    }
     this.emit({ sessionId, type: 'questions_pending', pending: null })
     this.emitSessionStatusUpdate(sessionId)
     pending.reject(new Error(reason))
+  }
+
+  private requestExtensionDialog(
+    sessionId: string,
+    spec: Omit<PendingExtensionDialog, 'requestId' | 'sessionId'>,
+    signal?: AbortSignal
+  ): Promise<ExtensionDialogResponse> {
+    if (signal?.aborted) {
+      return Promise.resolve({ cancelled: true })
+    }
+    if (this.pendingExtensionDialogs.has(sessionId)) {
+      this.cancelPendingExtensionDialog(sessionId)
+    }
+
+    const requestId = randomUUID()
+    const pending: PendingExtensionDialog = {
+      ...spec,
+      requestId,
+      sessionId
+    }
+
+    return new Promise<ExtensionDialogResponse>((resolvePromise) => {
+      let timer: NodeJS.Timeout | undefined
+
+      const cleanup = (): void => {
+        if (timer) clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+      }
+
+      const onAbort = (): void => {
+        this.cancelPendingExtensionDialog(sessionId)
+      }
+
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
+      if (spec.timeoutMs && spec.timeoutMs > 0) {
+        timer = setTimeout(() => {
+          this.cancelPendingExtensionDialog(sessionId)
+        }, spec.timeoutMs)
+      }
+
+      this.pendingExtensionDialogs.set(sessionId, {
+        pending,
+        resolve: (res) => {
+          cleanup()
+          resolvePromise(res)
+        },
+        cleanupSignal: cleanup
+      })
+      this.awaitingInputSessions.add(sessionId)
+      this.emit({ sessionId, type: 'extension_dialog', pending })
+      this.emitSessionStatusUpdate(sessionId)
+    })
+  }
+
+  private cancelPendingExtensionDialog(sessionId: string): void {
+    const entry = this.pendingExtensionDialogs.get(sessionId)
+    if (!entry) return
+    this.pendingExtensionDialogs.delete(sessionId)
+    entry.cleanupSignal()
+    if (!this.pendingQuestions.has(sessionId)) {
+      this.awaitingInputSessions.delete(sessionId)
+    }
+    this.emit({ sessionId, type: 'extension_dialog', pending: null })
+    this.emitSessionStatusUpdate(sessionId)
+    entry.resolve({ cancelled: true })
   }
 
   private hasActiveVoiceDelegation(sessionId: string): boolean {

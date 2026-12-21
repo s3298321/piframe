@@ -554,7 +554,8 @@ export interface StagedChatMediaResult {
 
 export interface PiChatMessage {
   id: string
-  role: 'user' | 'assistant' | 'toolResult'
+  role: 'user' | 'assistant' | 'toolResult' | 'custom'
+  customType?: string
   text: string
   thinking?: string
   quote?: ChatQuote
@@ -727,6 +728,49 @@ export type PiAuthFlowEvent =
       message: string
     }
 
+export type ExtensionDialogKind = 'select' | 'confirm' | 'input' | 'editor'
+
+export interface PendingExtensionDialog {
+  requestId: string
+  sessionId: string
+  kind: ExtensionDialogKind
+  title: string
+  message?: string
+  options?: string[]
+  placeholder?: string
+  prefill?: string
+  timeoutMs?: number
+}
+
+export interface ExtensionDialogResponse {
+  cancelled?: boolean
+  confirmed?: boolean
+  value?: string
+}
+
+export interface ExtensionCommandInfo {
+  name: string
+  description?: string
+  source?: string
+}
+
+export interface ExtensionNotification {
+  id: string
+  message: string
+  level: 'info' | 'warning' | 'error'
+  timestamp: number
+}
+
+export interface ExtensionUiStatePatch {
+  statuses?: Record<string, string | null>
+  widgets?: Record<string, { lines: string[]; placement?: 'aboveEditor' | 'belowEditor' } | null>
+  workingMessage?: string | null
+  workingVisible?: boolean
+  title?: string | null
+  editorText?: string
+  pasteToEditor?: string
+}
+
 export type PiStreamEvent =
   | { sessionId: string; type: 'agent_start' }
   | { sessionId: string; type: 'agent_end' }
@@ -739,6 +783,9 @@ export type PiStreamEvent =
   | { sessionId: string; type: 'tool_end'; activity: PiToolActivity }
   | { sessionId: string; type: 'questions_pending'; pending: PendingUserQuestions | null }
   | { sessionId: string; type: 'questions_answered'; toolCallId: string; record: UserQuestionRecord }
+  | { sessionId: string; type: 'extension_dialog'; pending: PendingExtensionDialog | null }
+  | { sessionId: string; type: 'extension_notify'; notification: ExtensionNotification }
+  | { sessionId: string; type: 'extension_ui_state'; patch: ExtensionUiStatePatch }
   | { sessionId: string; type: 'session_updated'; session: PiSessionSummary }
   | { sessionId: string; type: 'error'; message: string }
   | { sessionId: string; type: 'auth_flow'; event: PiAuthFlowEvent }
@@ -747,11 +794,31 @@ export interface PiframePluginManifest {
   id: string
   name: string
   path: string
-  source: 'vault' | 'user' | 'builtin'
+  source: 'vault' | 'package' | 'user' | 'builtin'
+  packageSource?: string
+  version?: string
+  sandboxed?: boolean
   enabled: boolean
   tools: string[]
   commands: string[]
+  warnings?: string[]
   error?: string
+}
+
+export interface PluginPackageInfo {
+  source: string
+  scope: 'user' | 'project'
+  filtered: boolean
+  installedPath?: string
+  version?: string
+  updateAvailable?: boolean
+}
+
+export interface PluginPackageProgressEvent {
+  type: 'start' | 'progress' | 'complete' | 'error' | 'result'
+  action: 'install' | 'remove' | 'update' | 'clone' | 'pull'
+  source: string
+  message?: string
 }
 
 export type VenvHealthStatus = 'ready' | 'missing' | 'needs-repair' | 'invalid'

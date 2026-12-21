@@ -7,10 +7,12 @@ import type {
   CustomProviderApi,
   CustomProviderConfig,
   DocumentWritePayload,
+  ExtensionDialogResponse,
   NotebookRunEvent,
   OfficeSaveCopyPayload,
   PiStreamEvent,
   PiThinkingLevel,
+  PluginPackageProgressEvent,
   SketchColors,
   SketchData,
   SpreadsheetWorkbookData,
@@ -185,6 +187,13 @@ const api: PiframeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.pi.advanceQuestion, sessionId, step),
     submitQuestions: (sessionId: string, response: UserQuestionAnswers, revision: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.submitQuestions, sessionId, response, revision),
+    getPendingExtensionDialog: (sessionId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.getPendingExtensionDialog, sessionId),
+    respondExtensionDialog: (
+      sessionId: string,
+      requestId: string,
+      response: ExtensionDialogResponse
+    ) => ipcRenderer.invoke(IPC_CHANNELS.pi.respondExtensionDialog, sessionId, requestId, response),
     listProviders: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listProviders),
     listModels: (providerId?: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.listModels, providerId),
     setModel: (sessionId: string, provider: string, modelId: string) =>
@@ -222,7 +231,23 @@ const api: PiframeApi = {
   },
   plugins: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.plugins.list),
-    reload: () => ipcRenderer.invoke(IPC_CHANNELS.plugins.reload)
+    reload: () => ipcRenderer.invoke(IPC_CHANNELS.plugins.reload),
+    listPackages: () => ipcRenderer.invoke(IPC_CHANNELS.plugins.listPackages),
+    installPackage: (source: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.plugins.installPackage, source),
+    removePackage: (source: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.plugins.removePackage, source),
+    updatePackages: (source?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.plugins.updatePackages, source),
+    checkUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.plugins.checkUpdates),
+    setEnabled: (pluginIdOrPath: string, enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.plugins.setEnabled, pluginIdOrPath, enabled),
+    listCommands: (sessionId?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.plugins.listCommands, sessionId),
+    completeCommandArgs: (sessionId: string, commandName: string, prefix: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.plugins.completeCommandArgs, sessionId, commandName, prefix),
+    onProgress: (handler: (event: PluginPackageProgressEvent) => void) =>
+      subscribe<PluginPackageProgressEvent>(IPC_CHANNELS.plugins.onProgress, handler)
   },
   dictation: {
     begin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.dictation.begin, id),

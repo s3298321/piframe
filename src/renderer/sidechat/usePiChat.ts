@@ -2,6 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   ChatAttachment,
   ChatQuote,
+  ExtensionCommandInfo,
+  ExtensionDialogResponse,
+  ExtensionNotification,
+  PendingExtensionDialog,
   PendingUserQuestions,
   PiChatMessage,
   PiModelInfo,
@@ -43,6 +47,11 @@ export interface PiChatState {
   streamingThinking: string | null
   liveTools: PiToolActivity[]
   pendingQuestions: PendingUserQuestions | null
+  pendingExtensionDialog: PendingExtensionDialog | null
+  extensionNotifications: ExtensionNotification[]
+  extensionStatuses: Record<string, string>
+  extensionWidgets: Record<string, { lines: string[]; placement?: 'aboveEditor' | 'belowEditor' }>
+  extensionCommands: ExtensionCommandInfo[]
   busy: ReadonlySet<string>
   streaming: boolean
   providers: PiProviderInfo[]
@@ -58,6 +67,8 @@ export interface PiChatState {
   abort: () => Promise<void>
   advanceQuestion: (step: UserQuestionStep) => Promise<UserQuestionProgress>
   submitQuestions: (response: UserQuestionAnswers, revision: number) => Promise<boolean>
+  respondExtensionDialog: (requestId: string, response: ExtensionDialogResponse) => Promise<boolean>
+  dismissExtensionNotification: (id: string) => void
   setModel: (provider: string, modelId: string) => Promise<void>
   setThinkingLevel: (level: PiThinkingLevel) => Promise<void>
   ensureMaterialized: (id: string, titleHint?: string) => Promise<PiSessionSummary>
@@ -102,6 +113,13 @@ export function usePiChat(
   const [streamingThinking, setStreamingThinking] = useState<string | null>(null)
   const [liveTools, setLiveTools] = useState<PiToolActivity[]>([])
   const [pendingQuestions, setPendingQuestions] = useState<PendingUserQuestions | null>(null)
+  const [pendingExtensionDialog, setPendingExtensionDialog] = useState<PendingExtensionDialog | null>(null)
+  const [extensionNotifications, setExtensionNotifications] = useState<ExtensionNotification[]>([])
+  const [extensionStatuses, setExtensionStatuses] = useState<Record<string, string>>({})
+  const [extensionWidgets, setExtensionWidgets] = useState<
+    Record<string, { lines: string[]; placement?: 'aboveEditor' | 'belowEditor' }>
+  >({})
+  const [extensionCommands, setExtensionCommands] = useState<ExtensionCommandInfo[]>([])
   const [providers, setProviders] = useState<PiProviderInfo[]>([])
   const [models, setModels] = useState<PiModelInfo[]>([])
   const [voiceProviders, setVoiceProviders] = useState<VoiceProviderInfo[]>([])
@@ -112,6 +130,13 @@ export function usePiChat(
   const thinkingBuffers = useRef(new Map<string, string>())
   const toolsBySession = useRef(new Map<string, PiToolActivity[]>())
   const pendingQuestionsBySession = useRef(new Map<string, PendingUserQuestions>())
+  const pendingDialogsBySession = useRef(new Map<string, PendingExtensionDialog>())
+  const notificationsBySession = useRef(new Map<string, ExtensionNotification[]>())
+  const statusesBySession = useRef(new Map<string, Record<string, string>>())
+  const widgetsBySession = useRef(
+    new Map<string, Record<string, { lines: string[]; placement?: 'aboveEditor' | 'belowEditor' }>>()
+  )
+  const notificationTimers = useRef(new Map<string, number>())
   const sendingRef = useRef(false)
   const viewedSessionIdRef = useRef<string | null>(null)
 
@@ -159,6 +184,33 @@ export function usePiChat(
       )
     }
   }, [defaultProvider, defaultModel, defaultThinkingLevel, setCurrentDraft])
+
+  const loadPendingExtensionDialog = useCallback(async (sessionId: string): Promise<void> => {
+    if (isDraftSession(sessionId)) return
+    const getter = window.piframe.pi.getPendingExtensionDialog
+    if (typeof getter !== 'function') return
+    try {
+      const pending = await getter(sessionId)
+      if (pending) pendingDialogsBySession.current.set(sessionId, pending)
+      else pendingDialogsBySession.current.delete(sessionId)
+      if (activeRef.current === sessionId) {
+        setPendingExtensionDialog(pending)
+      }
+    } catch {
+      // Non-fatal during vault switches or teardown.
+    }
+  }, [])
+
+  const loadExtensionCommands = useCallback(async (sessionId?: string): Promise<void> => {
+    const listCommands = window.piframe.plugins?.listCommands
+    if (typeof listCommands !== 'function') return
+    try {
+      const cmds = await listCommands(sessionId && !isDraftSession(sessionId) ? sessionId : undefined)
+      setExtensionCommands(cmds)
+    } catch {
+      // Non-fatal
+    }
+  }, [])
 
   const loadPendingQuestions = useCallback(async (sessionId: string): Promise<void> => {
     if (isDraftSession(sessionId)) return
@@ -248,10 +300,11 @@ export function usePiChat(
       setProviders(prov)
       setModels(mods)
       setVoiceProviders(voiceProv)
+      void loadExtensionCommands(activeRef.current ?? undefined)
     } catch (err) {
       setError((err as Error).message)
     }
-  }, [])
+  }, [loadExtensionCommands])
 
   const syncSessionMessages = useCallback(
     (sessionId: string, list: PiChatMessage[]): void => {
@@ -276,13 +329,25 @@ export function usePiChat(
       setStreamingThinking(thinkingBuffers.current.get(id) ?? null)
       setLiveTools(toolsBySession.current.get(id) ?? [])
       setPendingQuestions(pendingQuestionsBySession.current.get(id) ?? null)
+      setPendingExtensionDialog(pendingDialogsBySession.current.get(id) ?? null)
+      setExtensionNotifications(notificationsBySession.current.get(id) ?? [])
+      setExtensionStatuses(statusesBySession.current.get(id) ?? {})
+      setExtensionWidgets(widgetsBySession.current.get(id) ?? {})
       setError(null)
       if (!isDraftSession(id)) {
         void loadMessages(id)
         void loadPendingQuestions(id)
+        void loadPendingExtensionDialog(id)
+        void loadExtensionCommands(id)
       }
     },
-    [loadMessages, loadPendingQuestions, setCurrentDraft]
+    [
+      loadMessages,
+      loadPendingQuestions,
+      loadPendingExtensionDialog,
+      loadExtensionCommands,
+      setCurrentDraft
+    ]
   )
 
   const startNew = useCallback((): void => {
@@ -300,12 +365,25 @@ export function usePiChat(
     thinkingBuffers.current.clear()
     toolsBySession.current.clear()
     pendingQuestionsBySession.current.clear()
+    pendingDialogsBySession.current.clear()
+    notificationsBySession.current.clear()
+    statusesBySession.current.clear()
+    widgetsBySession.current.clear()
+    for (const timerId of notificationTimers.current.values()) {
+      window.clearTimeout(timerId)
+    }
+    notificationTimers.current.clear()
     viewedSessionIdRef.current = null
     setCurrentDraft(null)
     setStreamingText(null)
     setStreamingThinking(null)
     setLiveTools([])
     setPendingQuestions(null)
+    setPendingExtensionDialog(null)
+    setExtensionNotifications([])
+    setExtensionStatuses({})
+    setExtensionWidgets({})
+    setExtensionCommands([])
 
     void (async () => {
       try {
@@ -359,6 +437,16 @@ export function usePiChat(
   useEffect(() => {
     if (visible) void refreshCatalog()
   }, [visible, refreshCatalog])
+
+  // Keep slash-command autocomplete synchronized whenever the active session changes
+  // (including right after a draft chat materializes and mounts its extension host).
+  useEffect(() => {
+    if (!activeId || isDraftSession(activeId)) {
+      void loadExtensionCommands(undefined)
+    } else {
+      void loadExtensionCommands(activeId)
+    }
+  }, [activeId, loadExtensionCommands])
 
   // Persist the active persisted session ID for this vault.
   useEffect(() => {
@@ -420,6 +508,69 @@ export function usePiChat(
           else list.push(event.activity)
           toolsBySession.current.set(sessionId, list)
           if (activeRef.current === sessionId) setLiveTools(list)
+          break
+        }
+        case 'extension_dialog': {
+          if (event.pending) {
+            pendingDialogsBySession.current.set(sessionId, event.pending)
+          } else {
+            pendingDialogsBySession.current.delete(sessionId)
+          }
+          if (activeRef.current === sessionId) {
+            setPendingExtensionDialog(event.pending)
+          }
+          break
+        }
+        case 'extension_notify': {
+          if (!sessionId) break
+          const currentList = notificationsBySession.current.get(sessionId) ?? []
+          const nextList = [...currentList.slice(-4), event.notification]
+          notificationsBySession.current.set(sessionId, nextList)
+          if (activeRef.current === sessionId) {
+            setExtensionNotifications(nextList)
+          }
+          if (event.notification.level === 'info') {
+            const noteId = event.notification.id
+            const timerId = window.setTimeout(() => {
+              notificationTimers.current.delete(noteId)
+              const list = notificationsBySession.current.get(sessionId)
+              if (!list) return
+              const filtered = list.filter((n) => n.id !== noteId)
+              if (filtered.length > 0) notificationsBySession.current.set(sessionId, filtered)
+              else notificationsBySession.current.delete(sessionId)
+              if (activeRef.current === sessionId) {
+                setExtensionNotifications(filtered)
+              }
+            }, 6000)
+            notificationTimers.current.set(noteId, timerId)
+          }
+          break
+        }
+        case 'extension_ui_state': {
+          if (!sessionId) break
+          const { patch } = event
+          if (patch.statuses) {
+            const nextStatuses = { ...(statusesBySession.current.get(sessionId) ?? {}) }
+            for (const [k, v] of Object.entries(patch.statuses)) {
+              if (v === null) delete nextStatuses[k]
+              else nextStatuses[k] = v
+            }
+            statusesBySession.current.set(sessionId, nextStatuses)
+            if (activeRef.current === sessionId) {
+              setExtensionStatuses(nextStatuses)
+            }
+          }
+          if (patch.widgets) {
+            const nextWidgets = { ...(widgetsBySession.current.get(sessionId) ?? {}) }
+            for (const [k, v] of Object.entries(patch.widgets)) {
+              if (v === null) delete nextWidgets[k]
+              else nextWidgets[k] = v
+            }
+            widgetsBySession.current.set(sessionId, nextWidgets)
+            if (activeRef.current === sessionId) {
+              setExtensionWidgets(nextWidgets)
+            }
+          }
           break
         }
         case 'questions_pending': {
@@ -526,6 +677,7 @@ export function usePiChat(
           }
           void loadMessages(sessionId)
           void refreshSessions()
+          void loadExtensionCommands(sessionId)
           break
         }
         case 'session_updated': {
@@ -566,6 +718,7 @@ export function usePiChat(
           }
           void loadMessages(sessionId)
           void refreshSessions()
+          void loadExtensionCommands(sessionId)
           break
         }
       }
@@ -592,6 +745,35 @@ export function usePiChat(
       if (draftRef.current?.id === draftId) {
         setCurrentDraft(null)
       }
+      // Migrate any optimistic messages and streaming buffers from the draft ID to the real session ID.
+      setMessagesBySession((current) => {
+        const draftMsgs = current.get(draftId)
+        if (!draftMsgs || draftMsgs.length === 0) return current
+        const next = new Map(current)
+        next.delete(draftId)
+        const existing = next.get(created.id) ?? []
+        next.set(created.id, existing.length > 0 ? existing : draftMsgs)
+        return next
+      })
+      if (textBuffers.current.has(draftId)) {
+        textBuffers.current.set(created.id, textBuffers.current.get(draftId) ?? '')
+        textBuffers.current.delete(draftId)
+      }
+      if (thinkingBuffers.current.has(draftId)) {
+        thinkingBuffers.current.set(created.id, thinkingBuffers.current.get(draftId) ?? '')
+        thinkingBuffers.current.delete(draftId)
+      }
+      if (toolsBySession.current.has(draftId)) {
+        toolsBySession.current.set(created.id, toolsBySession.current.get(draftId) ?? [])
+        toolsBySession.current.delete(draftId)
+      }
+      setBusy((current) => {
+        if (!current.has(draftId)) return current
+        const next = new Set(current)
+        next.delete(draftId)
+        next.add(created.id)
+        return next
+      })
       setSessions((current) => sortSessions([created, ...current.filter((s) => s.id !== created.id)]))
       if (activeRef.current === draftId) {
         activeRef.current = created.id
@@ -644,16 +826,12 @@ export function usePiChat(
       }
       sendingRef.current = true
       setError(null)
-      let targetId: string | null = null
+      const initialId = activeId
+      let targetId: string | null = initialId
       let optimisticId: string | null = null
       try {
-        const session = await ensureMaterialized(activeId)
-        targetId = session.id
-        if (activeRef.current === targetId) {
-          await setViewedSession(targetId)
-        }
-
-        // Optimistically insert user turn so message-send animates immediately.
+        // Optimistically insert user turn IMMEDIATELY (before createSession/sandbox startup)
+        // so message-send animates with zero delay.
         const sentAt = Date.now()
         optimisticId = `${OPTIMISTIC_PREFIX}${sentAt}-${++optimisticCounter}`
         const optimistic: PiChatMessage = {
@@ -666,9 +844,27 @@ export function usePiChat(
         }
         setMessagesBySession((current) => {
           const next = new Map(current)
-          next.set(targetId!, [...(next.get(targetId!) ?? []), optimistic])
+          next.set(initialId, [...(next.get(initialId) ?? []), optimistic])
           return next
         })
+        if (!supersedingQuestions) {
+          textBuffers.current.set(initialId, '')
+          thinkingBuffers.current.set(initialId, '')
+          toolsBySession.current.set(initialId, [])
+          setBusy((current) => new Set(current).add(initialId))
+          if (activeRef.current === initialId) {
+            setStreamingText('')
+            setStreamingThinking('')
+            setLiveTools([])
+          }
+        }
+
+        const session = await ensureMaterialized(initialId)
+        targetId = session.id
+        if (activeRef.current === targetId) {
+          await setViewedSession(targetId)
+        }
+
         setSessions((current) =>
           sortSessions(
             current.map((s) =>
@@ -678,17 +874,6 @@ export function usePiChat(
             )
           )
         )
-        if (!supersedingQuestions) {
-          textBuffers.current.set(targetId, '')
-          thinkingBuffers.current.set(targetId, '')
-          toolsBySession.current.set(targetId, [])
-          setBusy((current) => new Set(current).add(targetId!))
-          if (activeRef.current === targetId) {
-            setStreamingText('')
-            setStreamingThinking('')
-            setLiveTools([])
-          }
-        }
 
         if (attachedMedia) {
           await window.piframe.pi.sendMessage(targetId, trimmed, quote, attachedMedia)
@@ -818,14 +1003,56 @@ export function usePiChat(
     }
   }, [])
 
+  const respondExtensionDialog = useCallback(
+    async (requestId: string, response: ExtensionDialogResponse): Promise<boolean> => {
+      const id = activeRef.current
+      if (!id || isDraftSession(id)) return false
+      const responder = window.piframe.pi.respondExtensionDialog
+      if (typeof responder !== 'function') return false
+      const ok = await responder(id, requestId, response)
+      if (ok) {
+        pendingDialogsBySession.current.delete(id)
+        if (activeRef.current === id) setPendingExtensionDialog(null)
+      }
+      return ok
+    },
+    []
+  )
+
+  const dismissExtensionNotification = useCallback((notificationId: string): void => {
+    const timerId = notificationTimers.current.get(notificationId)
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId)
+      notificationTimers.current.delete(notificationId)
+    }
+    const id = activeRef.current
+    if (id) {
+      const current = notificationsBySession.current.get(id) ?? []
+      const filtered = current.filter((n) => n.id !== notificationId)
+      if (filtered.length > 0) notificationsBySession.current.set(id, filtered)
+      else notificationsBySession.current.delete(id)
+      setExtensionNotifications(filtered)
+    } else {
+      setExtensionNotifications((current) => current.filter((n) => n.id !== notificationId))
+    }
+  }, [])
+
   const deleteSession = useCallback(
     async (id: string): Promise<void> => {
       textBuffers.current.delete(id)
       thinkingBuffers.current.delete(id)
       toolsBySession.current.delete(id)
       pendingQuestionsBySession.current.delete(id)
+      pendingDialogsBySession.current.delete(id)
+      notificationsBySession.current.delete(id)
+      statusesBySession.current.delete(id)
+      widgetsBySession.current.delete(id)
       if (activeRef.current === id) {
         setPendingQuestions(null)
+        setPendingExtensionDialog(null)
+        setExtensionNotifications([])
+        setExtensionStatuses({})
+        setExtensionWidgets({})
       }
       if (viewedSessionIdRef.current === id) {
         viewedSessionIdRef.current = null
@@ -875,7 +1102,7 @@ export function usePiChat(
   )
 
   const messages = useMemo(
-    () => (activeId && !isDraftSession(activeId) ? messagesBySession.get(activeId) ?? [] : []),
+    () => (activeId ? messagesBySession.get(activeId) ?? [] : []),
     [activeId, messagesBySession]
   )
 
@@ -890,6 +1117,11 @@ export function usePiChat(
     streamingThinking,
     liveTools,
     pendingQuestions,
+    pendingExtensionDialog,
+    extensionNotifications,
+    extensionStatuses,
+    extensionWidgets,
+    extensionCommands,
     busy,
     streaming,
     providers,
@@ -905,6 +1137,8 @@ export function usePiChat(
     abort,
     advanceQuestion,
     submitQuestions,
+    respondExtensionDialog,
+    dismissExtensionNotification,
     setModel,
     setThinkingLevel,
     ensureMaterialized,

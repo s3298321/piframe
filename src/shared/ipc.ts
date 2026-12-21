@@ -11,6 +11,8 @@ import type {
   CustomProviderConfig,
   DiscoveredEndpointModel,
   DocumentWritePayload,
+  ExtensionCommandInfo,
+  ExtensionDialogResponse,
   FileContentResult,
   FileWriteResult,
   LlamaRouterState,
@@ -21,6 +23,7 @@ import type {
   OfficeExportPdfResult,
   OfficeSaveCopyPayload,
   OfficeWriteResult,
+  PendingExtensionDialog,
   PendingUserQuestions,
   PiChatMessage,
   PiModelInfo,
@@ -30,6 +33,8 @@ import type {
   PiStreamEvent,
   PiThinkingLevel,
   PiframePluginManifest,
+  PluginPackageInfo,
+  PluginPackageProgressEvent,
   SketchColors,
   SketchData,
   SpreadsheetWorkbookData,
@@ -117,6 +122,8 @@ export const IPC_CHANNELS = {
     getPendingQuestions: 'pi:getPendingQuestions',
     advanceQuestion: 'pi:advanceQuestion',
     submitQuestions: 'pi:submitQuestions',
+    getPendingExtensionDialog: 'pi:getPendingExtensionDialog',
+    respondExtensionDialog: 'pi:respondExtensionDialog',
     listProviders: 'pi:listProviders',
     listModels: 'pi:listModels',
     setModel: 'pi:setModel',
@@ -138,7 +145,16 @@ export const IPC_CHANNELS = {
   },
   plugins: {
     list: 'plugins:list',
-    reload: 'plugins:reload'
+    reload: 'plugins:reload',
+    listPackages: 'plugins:listPackages',
+    installPackage: 'plugins:installPackage',
+    removePackage: 'plugins:removePackage',
+    updatePackages: 'plugins:updatePackages',
+    checkUpdates: 'plugins:checkUpdates',
+    setEnabled: 'plugins:setEnabled',
+    listCommands: 'plugins:listCommands',
+    completeCommandArgs: 'plugins:completeCommandArgs',
+    onProgress: 'plugins:progress'
   },
   dictation: {
     begin: 'dictation:begin',
@@ -268,6 +284,12 @@ export interface PiframeApi {
       response: UserQuestionAnswers,
       revision: number
     ) => Promise<boolean>
+    getPendingExtensionDialog: (sessionId: string) => Promise<PendingExtensionDialog | null>
+    respondExtensionDialog: (
+      sessionId: string,
+      requestId: string,
+      response: ExtensionDialogResponse
+    ) => Promise<boolean>
     listProviders: () => Promise<PiProviderInfo[]>
     listModels: (providerId?: string) => Promise<PiModelInfo[]>
     setModel: (sessionId: string, provider: string, modelId: string) => Promise<PiSessionSummary>
@@ -294,6 +316,25 @@ export interface PiframeApi {
   plugins: {
     list: () => Promise<PiframePluginManifest[]>
     reload: () => Promise<PiframePluginManifest[]>
+    listPackages: () => Promise<PluginPackageInfo[]>
+    installPackage: (
+      source: string
+    ) => Promise<{ packages: PluginPackageInfo[]; plugins: PiframePluginManifest[] }>
+    removePackage: (
+      source: string
+    ) => Promise<{ removed: boolean; packages: PluginPackageInfo[]; plugins: PiframePluginManifest[] }>
+    updatePackages: (
+      source?: string
+    ) => Promise<{ packages: PluginPackageInfo[]; plugins: PiframePluginManifest[] }>
+    checkUpdates: () => Promise<PluginPackageInfo[]>
+    setEnabled: (pluginIdOrPath: string, enabled: boolean) => Promise<PiframePluginManifest[]>
+    listCommands: (sessionId?: string) => Promise<ExtensionCommandInfo[]>
+    completeCommandArgs: (
+      sessionId: string,
+      commandName: string,
+      prefix: string
+    ) => Promise<Array<{ value: string; label: string; description?: string }> | null>
+    onProgress: (handler: (event: PluginPackageProgressEvent) => void) => () => void
   }
   dictation: {
     begin: (id: string) => Promise<{ ok: true }>
