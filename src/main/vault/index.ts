@@ -17,7 +17,6 @@ export {
   saveVaultSketch,
   validateSketchData
 } from './assets'
-export { ContextScopeManager, extractReferencedAssetsFromMarkdown } from './context-scope'
 export {
   type RawNavigationRecord,
   type SessionMetaInput,

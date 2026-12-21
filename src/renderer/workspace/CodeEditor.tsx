@@ -136,7 +136,6 @@ export interface CodeEditorProps {
   value?: string
   readOnly?: boolean
   textScale?: number
-  isInContext: boolean
   onChange: (value: string) => void
   onSave: () => void
   onOffer: (offer: FloatingAskOffer | null) => void
@@ -150,7 +149,6 @@ export function CodeEditor({
   value,
   readOnly = false,
   textScale = 1,
-  isInContext,
   onChange,
   onSave,
   onOffer
@@ -159,8 +157,8 @@ export function CodeEditor({
   const host = useRef<HTMLDivElement | null>(null)
   const view = useRef<EditorView | null>(null)
   const appearance = useRef(new Compartment())
-  const handlers = useRef({ onChange, onSave, onOffer, filePath, isInContext })
-  handlers.current = { onChange, onSave, onOffer, filePath, isInContext }
+  const handlers = useRef({ onChange, onSave, onOffer, filePath })
+  handlers.current = { onChange, onSave, onOffer, filePath }
 
   useEffect(() => onThemeApplied(() => setTheme(readEditorTheme())), [])
 
@@ -188,7 +186,6 @@ export function CodeEditor({
             text,
             source: 'code',
             filePath: handlers.current.filePath,
-            isPrivateFile: !handlers.current.isInContext,
             lineStart: editor.state.doc.lineAt(range.from).number,
             lineEnd: editor.state.doc.lineAt(range.to).number
           },

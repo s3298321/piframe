@@ -272,7 +272,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={makeSampleNotebookJson()}
           textScale={1}
-          isInContext
           onOffer={vi.fn()}
           onChange={onChange}
           onSave={vi.fn()}
@@ -363,7 +362,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={makeSampleNotebookJson()}
           textScale={1}
-          isInContext
           onOffer={vi.fn()}
           onChange={vi.fn()}
           onSave={vi.fn()}
@@ -453,7 +451,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={makeSampleNotebookJson()}
           textScale={1}
-          isInContext
           onOffer={vi.fn()}
           onChange={vi.fn()}
           onSave={vi.fn()}
@@ -547,7 +544,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={makeSampleNotebookJson()}
           textScale={1}
-          isInContext
           onOffer={vi.fn()}
           onChange={(next) => {
             latestSerialized = next
@@ -735,7 +731,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={latestSerialized}
           textScale={1}
-          isInContext
           onOffer={vi.fn()}
           onChange={(next) => {
             latestSerialized = next
@@ -878,7 +873,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={makeSampleNotebookJson()}
           textScale={1}
-          isInContext
           onOffer={vi.fn()}
           onChange={vi.fn()}
           onSave={vi.fn()}
@@ -935,7 +929,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={singleCodeNb}
           textScale={1}
-          isInContext
           onOffer={vi.fn()}
           onChange={(next) => {
             latestSerialized = next
@@ -1046,7 +1039,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={makeSampleNotebookJson()}
           textScale={1}
-          isInContext
           onOffer={vi.fn()}
           onChange={vi.fn()}
           onSave={vi.fn()}
@@ -1115,7 +1107,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={twoCodeNb}
           textScale={1}
-          isInContext
           onOffer={vi.fn()}
           onChange={vi.fn()}
           onSave={vi.fn()}
@@ -1214,7 +1205,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={makeSampleNotebookJson()}
           textScale={1}
-          isInContext={false}
           onOffer={onOffer}
           onChange={vi.fn()}
           onSave={vi.fn()}
@@ -1240,7 +1230,6 @@ describe('NotebookView UI & Venv gate', () => {
           text: 'Heading',
           source: 'editor',
           filePath: 'notebooks/analysis.ipynb',
-          isPrivateFile: true,
           cell: { number: 2, part: 'source' }
         },
         x: 140,
@@ -1267,7 +1256,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={makeSampleNotebookJson()}
           textScale={1}
-          isInContext
           onOffer={onOffer}
           onChange={vi.fn()}
           onSave={vi.fn()}
@@ -1292,7 +1280,6 @@ describe('NotebookView UI & Venv gate', () => {
           text: 'print',
           source: 'code',
           filePath: 'notebooks/analysis.ipynb',
-          isPrivateFile: false,
           cell: { number: 1, part: 'source' },
           lineStart: 1,
           lineEnd: 1
@@ -1322,7 +1309,6 @@ describe('NotebookView UI & Venv gate', () => {
           filePath="notebooks/analysis.ipynb"
           initialContent={serializeNotebook({ nbformat: 4, nbformat_minor: 5, metadata: {}, cells: [code] })}
           textScale={1}
-          isInContext
           onOffer={onOffer}
           onChange={vi.fn()}
           onSave={vi.fn()}
@@ -1347,7 +1333,6 @@ describe('NotebookView UI & Venv gate', () => {
           text: 'hello world',
           source: 'code',
           filePath: 'notebooks/analysis.ipynb',
-          isPrivateFile: false,
           cell: { number: 1, part: 'output' }
         }
       })
@@ -1359,24 +1344,19 @@ describe('NotebookView UI & Venv gate', () => {
       text: 'print',
       source: 'code',
       filePath: 'notebooks/analysis.ipynb',
-      isPrivateFile: false,
       cell: { number: 3, part: 'source' },
       lineStart: 2,
       lineEnd: 4
     }
     expect(quoteLabelText(quote)).toBe('analysis.ipynb · Cell 3, lines 2-4')
     expect(quoteLabelText({ ...quote, lineStart: undefined, lineEnd: undefined })).toBe('analysis.ipynb · Cell 3')
-    expect(quoteLabelText({ ...quote, isPrivateFile: true })).toBe('Selected passage from private file · Cell 3')
-    expect(formatUserPromptWithQuote('Explain', quote, () => true)).toContain(
+    expect(formatUserPromptWithQuote('Explain', quote)).toContain(
       '[Selected excerpt from file: notebooks/analysis.ipynb, cell 3, lines 2-4]'
     )
 
     const outputQuote: ChatQuote = { ...quote, cell: { number: 3, part: 'output' }, lineStart: undefined, lineEnd: undefined }
     expect(quoteLabelText(outputQuote)).toBe('analysis.ipynb · Cell 3 · Output')
-    expect(quoteLabelText({ ...outputQuote, isPrivateFile: true })).toBe(
-      'Selected passage from private file · Cell 3 · Output'
-    )
-    expect(formatUserPromptWithQuote('Explain', outputQuote, () => true)).toContain(
+    expect(formatUserPromptWithQuote('Explain', outputQuote)).toContain(
       '[Selected excerpt from file: notebooks/analysis.ipynb, cell 3 output]'
     )
   })

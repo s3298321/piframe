@@ -1,65 +1,42 @@
 /**
  * In-memory cached full-text search across chat session titles and visible message contents.
- * Uses leafId validation for mounted sessions and mtime/size validation for JSONL files.
+ * Uses pure JSONL parsing (`session-store.ts`) with mtime/size cache validation.
  */
 
 import { readFile, stat } from 'node:fs/promises'
-import { stripVideoMarkers } from './media-attachments'
-import { parseSessionEntries, type SessionEntry, SessionManager } from '@earendil-works/pi-coding-agent'
 import type {
   PiSessionSearchMatch,
   PiSessionSearchMatchSource,
   PiSessionSummary
 } from '../../shared/types'
+import { extractTextFromContent, parseSessionJsonl, type RawSessionEntry } from './session-store'
 
 interface IndexedMessage {
   text: string
   lower: string
 }
 
-type CachedSessionContent =
-  | {
-      kind: 'live'
-      leafId: string | null
-      messages: IndexedMessage[]
-      combinedLower: string
-    }
-  | {
-      kind: 'disk'
-      sessionFile: string
-      mtimeMs: number
-      size: number
-      messages: IndexedMessage[]
-      combinedLower: string
-    }
+interface CachedDiskContent {
+  sessionFile: string
+  mtimeMs: number
+  size: number
+  messages: IndexedMessage[]
+  combinedLower: string
+}
 
 const SNIPPET_MAX_LEN = 120
 const SNIPPET_LEAD_CHARS = 36
 
-function extractMessageText(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  const parts: string[] = []
-  for (const block of content) {
-    if (!block || typeof block !== 'object') continue
-    const typed = block as { type?: unknown; text?: unknown }
-    if (typed.type === 'text' && typeof typed.text === 'string') {
-      parts.push(typed.text)
-    }
-  }
-  return parts.join('')
-}
-
-function indexBranchMessages(branch: SessionEntry[]): {
+function indexBranchMessages(branch: readonly RawSessionEntry[]): {
   messages: IndexedMessage[]
   combinedLower: string
 } {
   const messages: IndexedMessage[] = []
   for (const entry of branch) {
     if (entry.type !== 'message') continue
-    const raw = entry.message as unknown as Record<string, unknown>
-    if (raw.role !== 'user' && raw.role !== 'assistant') continue
-    const collapsed = stripVideoMarkers(extractMessageText(raw.content)).replace(/\s+/g, ' ').trim()
+    const raw = entry.message as Record<string, unknown> | undefined
+    if (!raw || (raw.role !== 'user' && raw.role !== 'assistant')) continue
+    const collapsed = extractTextFromContent(raw.content).replace(/\s+/g, ' ').trim()
     if (!collapsed) continue
     messages.push({
       text: collapsed,
@@ -131,24 +108,19 @@ function buildSnippet(messages: IndexedMessage[], phraseLower: string, terms: st
 }
 
 export class SessionSearchIndex {
-  private readonly cache = new Map<string, CachedSessionContent>()
+  private readonly cache = new Map<string, CachedDiskContent>()
 
-  /** Removes a single session from the in-memory search cache. */
   invalidate(sessionId: string): void {
     this.cache.delete(sessionId)
   }
 
-  /** Clears all cached session content (e.g. on vault switch or dispose). */
   clear(): void {
     this.cache.clear()
   }
 
-  /** Searches the given ordered sessions by title and visible message contents. */
   async search(
     rawQuery: string,
-    sessions: readonly PiSessionSummary[],
-    liveManagers: ReadonlyMap<string, SessionManager>,
-    vaultPath: string
+    sessions: readonly PiSessionSummary[]
   ): Promise<PiSessionSearchMatch[]> {
     const normalized = rawQuery.replace(/\s+/g, ' ').trim().toLowerCase()
     if (!normalized) return []
@@ -161,7 +133,7 @@ export class SessionSearchIndex {
       const lowerTitle = session.title.toLowerCase()
       const titleMatchesAll = terms.every((term) => lowerTitle.includes(term))
 
-      const content = await this.getSessionContent(session, liveManagers.get(session.id), vaultPath)
+      const content = await this.getSessionContent(session)
       const contentMatchesAll =
         content.combinedLower.length > 0 && terms.every((term) => content.combinedLower.includes(term))
 
@@ -190,35 +162,17 @@ export class SessionSearchIndex {
   }
 
   private async getSessionContent(
-    session: PiSessionSummary,
-    liveManager: SessionManager | undefined,
-    vaultPath: string
+    session: PiSessionSummary
   ): Promise<{ messages: IndexedMessage[]; combinedLower: string }> {
-    const cached = this.cache.get(session.id)
-
-    if (liveManager) {
-      const leafId = liveManager.getLeafId()
-      if (cached?.kind === 'live' && cached.leafId === leafId) {
-        return cached
-      }
-      const indexed = indexBranchMessages(liveManager.getBranch())
-      const entry: CachedSessionContent = {
-        kind: 'live',
-        leafId,
-        ...indexed
-      }
-      this.cache.set(session.id, entry)
-      return entry
-    }
-
     if (!session.sessionFile) {
       return { messages: [], combinedLower: '' }
     }
 
+    const cached = this.cache.get(session.id)
     try {
       const fileStat = await stat(session.sessionFile)
       if (
-        cached?.kind === 'disk' &&
+        cached &&
         cached.sessionFile === session.sessionFile &&
         cached.mtimeMs === fileStat.mtimeMs &&
         cached.size === fileStat.size
@@ -226,12 +180,9 @@ export class SessionSearchIndex {
         return cached
       }
       const raw = await readFile(session.sessionFile, 'utf-8')
-      const entries = parseSessionEntries(raw)
-      const branch =
-        entries.length > 0 ? SessionManager.inMemory(vaultPath, undefined, entries).getBranch() : []
-      const indexed = indexBranchMessages(branch)
-      const entry: CachedSessionContent = {
-        kind: 'disk',
+      const parsed = parseSessionJsonl(raw)
+      const indexed = indexBranchMessages(parsed.branch)
+      const entry: CachedDiskContent = {
         sessionFile: session.sessionFile,
         mtimeMs: fileStat.mtimeMs,
         size: fileStat.size,

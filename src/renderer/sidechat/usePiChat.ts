@@ -6,18 +6,15 @@ import type {
   ExtensionDialogResponse,
   ExtensionNotification,
   PendingExtensionDialog,
-  PendingUserQuestions,
   PiChatMessage,
+  PiLiveState,
   PiModelInfo,
-  PiProviderInfo,
   PiSessionSearchMatch,
   PiSessionSummary,
+  PiStatusSnapshot,
+  PiStreamingBehavior,
   PiThinkingLevel,
-  PiToolActivity,
-  UserQuestionAnswers,
-  UserQuestionProgress,
-  UserQuestionStep,
-  VoiceProviderInfo
+  PiToolActivity
 } from '@shared/types'
 import { isSessionActiveStatus, sessionOrderTimestamp } from './sessionListUtils'
 
@@ -29,16 +26,32 @@ function sortSessions(list: PiSessionSummary[]): PiSessionSummary[] {
   })
 }
 
-/** Flush buffered streaming deltas every 100ms — smooth as typing without per-token React churn. */
 const TICK_MS = 100
 const DRAFT_PREFIX = 'draft:'
 const OPTIMISTIC_PREFIX = 'optimistic:'
 let draftCounter = 0
 let optimisticCounter = 0
 
-export const isDraftSession = (id: string | null | undefined): boolean => Boolean(id?.startsWith(DRAFT_PREFIX))
+export const isDraftSession = (id: string | null | undefined): boolean =>
+  Boolean(id?.startsWith(DRAFT_PREFIX))
+
+const DEFAULT_PI_STATUS: PiStatusSnapshot = {
+  install: {
+    installed: false,
+    binaryPath: null,
+    configuredPath: null,
+    version: null,
+    source: 'none'
+  },
+  trust: {
+    state: 'not_needed',
+    detectedPaths: []
+  }
+}
 
 export interface PiChatState {
+  piStatus: PiStatusSnapshot
+  liveState: PiLiveState | null
   sessions: PiSessionSummary[]
   activeId: string | null
   activeSession: PiSessionSummary | null
@@ -46,7 +59,6 @@ export interface PiChatState {
   streamingText: string | null
   streamingThinking: string | null
   liveTools: PiToolActivity[]
-  pendingQuestions: PendingUserQuestions | null
   pendingExtensionDialog: PendingExtensionDialog | null
   extensionNotifications: ExtensionNotification[]
   extensionStatuses: Record<string, string>
@@ -54,25 +66,27 @@ export interface PiChatState {
   extensionCommands: ExtensionCommandInfo[]
   busy: ReadonlySet<string>
   streaming: boolean
-  providers: PiProviderInfo[]
   models: PiModelInfo[]
-  voiceProviders: VoiceProviderInfo[]
   loading: boolean
   error: string | null
   openSession: (id: string) => void
   startNew: () => void
   renameSession: (id: string, title: string) => Promise<void>
   deleteSession: (id: string) => Promise<void>
-  send: (text: string, quote?: ChatQuote, attachments?: ChatAttachment[]) => Promise<boolean>
+  send: (
+    text: string,
+    quote?: ChatQuote,
+    attachments?: ChatAttachment[],
+    streamingBehavior?: PiStreamingBehavior
+  ) => Promise<boolean>
   abort: () => Promise<void>
-  advanceQuestion: (step: UserQuestionStep) => Promise<UserQuestionProgress>
-  submitQuestions: (response: UserQuestionAnswers, revision: number) => Promise<boolean>
   respondExtensionDialog: (requestId: string, response: ExtensionDialogResponse) => Promise<boolean>
   dismissExtensionNotification: (id: string) => void
   setModel: (provider: string, modelId: string) => Promise<void>
   setThinkingLevel: (level: PiThinkingLevel) => Promise<void>
-  ensureMaterialized: (id: string, titleHint?: string) => Promise<PiSessionSummary>
-  syncSessionMessages: (sessionId: string, messages: PiChatMessage[]) => void
+  recheckPiInstall: () => Promise<void>
+  pickPiBinary: () => Promise<void>
+  setVaultTrust: (decision: 'approved' | 'denied' | null) => Promise<void>
   refreshSessions: () => Promise<PiSessionSummary[]>
   searchSessions: (query: string) => Promise<PiSessionSearchMatch[]>
   setViewedSession: (sessionId: string | null) => Promise<void>
@@ -89,47 +103,41 @@ function readSavedActiveSession(storageKey: string): string | null {
   }
 }
 
-export function usePiChat(
-  vaultPath: string,
-  defaultProvider: string | null,
-  defaultModel: string | null,
-  defaultThinkingLevel: PiThinkingLevel,
-  visible: boolean
-): PiChatState {
+export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
   const storageKey = `piframe:active-session:${vaultPath}`
+  const [piStatus, setPiStatus] = useState<PiStatusSnapshot>(DEFAULT_PI_STATUS)
+  const [liveState, setLiveState] = useState<PiLiveState | null>(null)
   const [sessions, setSessions] = useState<PiSessionSummary[]>([])
   const sessionsRef = useRef<PiSessionSummary[]>([])
   sessionsRef.current = sessions
   const [draft, setDraft] = useState<PiSessionSummary | null>(null)
   const draftRef = useRef<PiSessionSummary | null>(null)
-  const draftCustomizedRef = useRef(false)
   const [activeId, setActiveId] = useState<string | null>(null)
   const activeRef = useRef<string | null>(null)
   activeRef.current = activeId
 
-  const [messagesBySession, setMessagesBySession] = useState<ReadonlyMap<string, PiChatMessage[]>>(() => new Map())
+  const [messagesBySession, setMessagesBySession] = useState<
+    ReadonlyMap<string, PiChatMessage[]>
+  >(() => new Map())
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set())
   const [streamingText, setStreamingText] = useState<string | null>(null)
   const [streamingThinking, setStreamingThinking] = useState<string | null>(null)
   const [liveTools, setLiveTools] = useState<PiToolActivity[]>([])
-  const [pendingQuestions, setPendingQuestions] = useState<PendingUserQuestions | null>(null)
-  const [pendingExtensionDialog, setPendingExtensionDialog] = useState<PendingExtensionDialog | null>(null)
+  const [pendingExtensionDialog, setPendingExtensionDialog] =
+    useState<PendingExtensionDialog | null>(null)
   const [extensionNotifications, setExtensionNotifications] = useState<ExtensionNotification[]>([])
   const [extensionStatuses, setExtensionStatuses] = useState<Record<string, string>>({})
   const [extensionWidgets, setExtensionWidgets] = useState<
     Record<string, { lines: string[]; placement?: 'aboveEditor' | 'belowEditor' }>
   >({})
   const [extensionCommands, setExtensionCommands] = useState<ExtensionCommandInfo[]>([])
-  const [providers, setProviders] = useState<PiProviderInfo[]>([])
   const [models, setModels] = useState<PiModelInfo[]>([])
-  const [voiceProviders, setVoiceProviders] = useState<VoiceProviderInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const textBuffers = useRef(new Map<string, string>())
   const thinkingBuffers = useRef(new Map<string, string>())
   const toolsBySession = useRef(new Map<string, PiToolActivity[]>())
-  const pendingQuestionsBySession = useRef(new Map<string, PendingUserQuestions>())
   const pendingDialogsBySession = useRef(new Map<string, PendingExtensionDialog>())
   const notificationsBySession = useRef(new Map<string, ExtensionNotification[]>())
   const statusesBySession = useRef(new Map<string, Record<string, string>>())
@@ -140,9 +148,8 @@ export function usePiChat(
   const sendingRef = useRef(false)
   const viewedSessionIdRef = useRef<string | null>(null)
 
-  const setCurrentDraft = useCallback((next: PiSessionSummary | null, customized = false): void => {
+  const setCurrentDraft = useCallback((next: PiSessionSummary | null): void => {
     draftRef.current = next
-    draftCustomizedRef.current = next ? customized : false
     setDraft(next)
   }, [])
 
@@ -157,74 +164,24 @@ export function usePiChat(
       updatedAt: now,
       lastUserMessageAt: null,
       messageCount: 0,
-      provider: defaultProvider,
-      modelId: defaultModel,
-      thinkingLevel: defaultThinkingLevel,
+      provider: liveState?.model?.provider ?? null,
+      modelId: liveState?.model?.id ?? null,
+      thinkingLevel: liveState?.thinkingLevel ?? 'medium',
       status: 'idle'
     }
-  }, [defaultProvider, defaultModel, defaultThinkingLevel])
-
-  // Keep an untouched draft session in sync when vault default model settings change.
-  useEffect(() => {
-    const current = draftRef.current
-    if (!current || draftCustomizedRef.current) return
-    if (
-      current.provider !== defaultProvider ||
-      current.modelId !== defaultModel ||
-      current.thinkingLevel !== defaultThinkingLevel
-    ) {
-      setCurrentDraft(
-        {
-          ...current,
-          provider: defaultProvider,
-          modelId: defaultModel,
-          thinkingLevel: defaultThinkingLevel
-        },
-        false
-      )
-    }
-  }, [defaultProvider, defaultModel, defaultThinkingLevel, setCurrentDraft])
+  }, [liveState?.model?.provider, liveState?.model?.id, liveState?.thinkingLevel])
 
   const loadPendingExtensionDialog = useCallback(async (sessionId: string): Promise<void> => {
     if (isDraftSession(sessionId)) return
-    const getter = window.piframe.pi.getPendingExtensionDialog
-    if (typeof getter !== 'function') return
     try {
-      const pending = await getter(sessionId)
+      const pending = await window.piframe.pi.getPendingExtensionDialog(sessionId)
       if (pending) pendingDialogsBySession.current.set(sessionId, pending)
       else pendingDialogsBySession.current.delete(sessionId)
       if (activeRef.current === sessionId) {
         setPendingExtensionDialog(pending)
       }
     } catch {
-      // Non-fatal during vault switches or teardown.
-    }
-  }, [])
-
-  const loadExtensionCommands = useCallback(async (sessionId?: string): Promise<void> => {
-    const listCommands = window.piframe.plugins?.listCommands
-    if (typeof listCommands !== 'function') return
-    try {
-      const cmds = await listCommands(sessionId && !isDraftSession(sessionId) ? sessionId : undefined)
-      setExtensionCommands(cmds)
-    } catch {
-      // Non-fatal
-    }
-  }, [])
-
-  const loadPendingQuestions = useCallback(async (sessionId: string): Promise<void> => {
-    if (isDraftSession(sessionId)) return
-    const getter = window.piframe.pi.getPendingQuestions
-    if (typeof getter !== 'function') return
-    try {
-      const pending = await getter(sessionId)
-      if (pending) pendingQuestionsBySession.current.set(sessionId, pending)
-      else pendingQuestionsBySession.current.delete(sessionId)
-      if (activeRef.current === sessionId) {
-        setPendingQuestions(pending)
-      }
-    } catch {
-      // Non-fatal during vault switches or teardown.
+      // Non-fatal during vault switches.
     }
   }, [])
 
@@ -248,178 +205,138 @@ export function usePiChat(
     setSessions(list)
     setBusy((current) => {
       const next = new Set<string>()
-      for (const id of current) {
-        if (listIds.has(id)) next.add(id)
-      }
       for (const s of list) {
         if (isSessionActiveStatus(s.status)) next.add(s.id)
-        else if (!textBuffers.current.has(s.id)) next.delete(s.id)
+      }
+      for (const id of current) {
+        if (listIds.has(id)) next.add(id)
       }
       return next
     })
     return list
   }, [])
 
-  const searchSessions = useCallback(async (query: string): Promise<PiSessionSearchMatch[]> => {
-    return window.piframe.pi.searchSessions(query)
-  }, [])
-
-  const setViewedSession = useCallback(async (sessionId: string | null): Promise<void> => {
-    const normalized = sessionId && !isDraftSession(sessionId) ? sessionId : null
-    if (viewedSessionIdRef.current === normalized) return
-    viewedSessionIdRef.current = normalized
-    if (normalized) {
-      setSessions((current) => {
-        let changed = false
-        const next = current.map((s) => {
-          if (s.id === normalized && s.status === 'unread') {
-            changed = true
-            return { ...s, status: 'idle' as const }
-          }
-          return s
-        })
-        return changed ? next : current
-      })
-    }
-    try {
-      await window.piframe.pi.setViewedSession(normalized)
-    } catch {
-      // Non-fatal during vault switches or teardown.
-    }
-  }, [])
+  const refreshLiveCatalog = useCallback(
+    async (statusOverride?: PiStatusSnapshot, sessionId?: string): Promise<void> => {
+      const status = statusOverride ?? (await window.piframe.pi.getStatus())
+      setPiStatus(status)
+      if (!status.install.installed || status.trust.state === 'pending') {
+        setModels([])
+        setExtensionCommands([])
+        setLiveState(null)
+        return
+      }
+      const targetId = sessionId && !isDraftSession(sessionId) ? sessionId : undefined
+      const [modelList, cmds, live] = await Promise.all([
+        window.piframe.pi.listModels(targetId).catch(() => [] as PiModelInfo[]),
+        window.piframe.pi.listCommands(targetId).catch(() => [] as ExtensionCommandInfo[]),
+        window.piframe.pi.getLiveState(targetId).catch(() => null)
+      ])
+      setModels(modelList)
+      setExtensionCommands(cmds)
+      if (live) setLiveState(live)
+    },
+    []
+  )
 
   const refreshCatalog = useCallback(async (): Promise<void> => {
     try {
-      const [prov, mods, voiceProv] = await Promise.all([
-        window.piframe.pi.listProviders(),
-        window.piframe.pi.listModels(),
-        window.piframe.voice?.listProviders
-          ? window.piframe.voice.listProviders().catch(() => [] as VoiceProviderInfo[])
-          : Promise.resolve([] as VoiceProviderInfo[])
-      ])
-      setProviders(prov)
-      setModels(mods)
-      setVoiceProviders(voiceProv)
-      void loadExtensionCommands(activeRef.current ?? undefined)
+      await refreshLiveCatalog(undefined, activeRef.current ?? undefined)
     } catch (err) {
       setError((err as Error).message)
     }
-  }, [loadExtensionCommands])
+  }, [refreshLiveCatalog])
 
-  const syncSessionMessages = useCallback(
-    (sessionId: string, list: PiChatMessage[]): void => {
-      setMessagesBySession((current) => {
-        const next = new Map(current)
-        next.set(sessionId, list)
-        return next
-      })
-      void refreshSessions().catch(() => undefined)
-    },
-    [refreshSessions]
-  )
+  const recheckPiInstall = useCallback(async (): Promise<void> => {
+    setError(null)
+    try {
+      const status = await window.piframe.pi.recheckInstall()
+      await refreshLiveCatalog(status, activeRef.current ?? undefined)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }, [refreshLiveCatalog])
 
-  const openSession = useCallback(
-    (id: string): void => {
-      if (!isDraftSession(id) && draftRef.current) {
-        setCurrentDraft(null)
-      }
-      activeRef.current = id
-      setActiveId(id)
-      setStreamingText(textBuffers.current.get(id) ?? null)
-      setStreamingThinking(thinkingBuffers.current.get(id) ?? null)
-      setLiveTools(toolsBySession.current.get(id) ?? [])
-      setPendingQuestions(pendingQuestionsBySession.current.get(id) ?? null)
-      setPendingExtensionDialog(pendingDialogsBySession.current.get(id) ?? null)
-      setExtensionNotifications(notificationsBySession.current.get(id) ?? [])
-      setExtensionStatuses(statusesBySession.current.get(id) ?? {})
-      setExtensionWidgets(widgetsBySession.current.get(id) ?? {})
+  const pickPiBinary = useCallback(async (): Promise<void> => {
+    setError(null)
+    try {
+      const picked = await window.piframe.pi.pickBinaryPath()
+      if (!picked) return
+      const status = await window.piframe.pi.setBinaryPath(picked)
+      await refreshLiveCatalog(status, activeRef.current ?? undefined)
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }, [refreshLiveCatalog])
+
+  const setVaultTrust = useCallback(
+    async (decision: 'approved' | 'denied' | null): Promise<void> => {
       setError(null)
-      if (!isDraftSession(id)) {
-        void loadMessages(id)
-        void loadPendingQuestions(id)
-        void loadPendingExtensionDialog(id)
-        void loadExtensionCommands(id)
+      try {
+        const status = await window.piframe.pi.setVaultTrust(decision)
+        await refreshLiveCatalog(status, activeRef.current ?? undefined)
+      } catch (err) {
+        setError((err as Error).message)
       }
     },
-    [
-      loadMessages,
-      loadPendingQuestions,
-      loadPendingExtensionDialog,
-      loadExtensionCommands,
-      setCurrentDraft
-    ]
+    [refreshLiveCatalog]
   )
 
-  const startNew = useCallback((): void => {
-    const nextDraft = makeDraft()
-    setCurrentDraft(nextDraft, false)
-    openSession(nextDraft.id)
-  }, [makeDraft, setCurrentDraft, openSession])
+  const syncVisibleStream = useCallback((id: string | null): void => {
+    if (!id) {
+      setStreamingText(null)
+      setStreamingThinking(null)
+      setLiveTools([])
+      setPendingExtensionDialog(null)
+      setExtensionNotifications([])
+      setExtensionStatuses({})
+      setExtensionWidgets({})
+      return
+    }
+    setStreamingText(textBuffers.current.get(id) ?? null)
+    setStreamingThinking(thinkingBuffers.current.get(id) ?? null)
+    setLiveTools(toolsBySession.current.get(id) ?? [])
+    setPendingExtensionDialog(pendingDialogsBySession.current.get(id) ?? null)
+    setExtensionNotifications(notificationsBySession.current.get(id) ?? [])
+    setExtensionStatuses(statusesBySession.current.get(id) ?? {})
+    setExtensionWidgets(widgetsBySession.current.get(id) ?? {})
+  }, [])
 
-  // Initial load for this vault.
+  // Initial load on vault mount (reads sessions from disk immediately; checks pi status without blocking).
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
-    textBuffers.current.clear()
-    thinkingBuffers.current.clear()
-    toolsBySession.current.clear()
-    pendingQuestionsBySession.current.clear()
-    pendingDialogsBySession.current.clear()
-    notificationsBySession.current.clear()
-    statusesBySession.current.clear()
-    widgetsBySession.current.clear()
-    for (const timerId of notificationTimers.current.values()) {
-      window.clearTimeout(timerId)
-    }
-    notificationTimers.current.clear()
-    viewedSessionIdRef.current = null
-    setCurrentDraft(null)
-    setStreamingText(null)
-    setStreamingThinking(null)
-    setLiveTools([])
-    setPendingQuestions(null)
-    setPendingExtensionDialog(null)
-    setExtensionNotifications([])
-    setExtensionStatuses({})
-    setExtensionWidgets({})
-    setExtensionCommands([])
 
     void (async () => {
       try {
-        const [rawList, prov, mods, voiceProv] = await Promise.all([
-          window.piframe.pi.listSessions(),
-          window.piframe.pi.listProviders(),
-          window.piframe.pi.listModels(),
-          window.piframe.voice?.listProviders
-            ? window.piframe.voice.listProviders().catch(() => [] as VoiceProviderInfo[])
-            : Promise.resolve([] as VoiceProviderInfo[])
+        const [status, list] = await Promise.all([
+          window.piframe.pi.getStatus(),
+          window.piframe.pi.listSessions()
         ])
         if (cancelled) return
-        const list = sortSessions(rawList)
-        setSessions(list)
-        setBusy(new Set(list.filter((s) => isSessionActiveStatus(s.status)).map((s) => s.id)))
-        setProviders(prov)
-        setModels(mods)
-        setVoiceProviders(voiceProv)
-        const validIds = new Set(list.map((s) => s.id))
-        const savedActive = readSavedActiveSession(storageKey)
-        if (savedActive && validIds.has(savedActive)) {
-          activeRef.current = savedActive
-          setActiveId(savedActive)
-          void loadMessages(savedActive)
-          void loadPendingQuestions(savedActive)
-        } else if (list.length > 0) {
-          const first = list[0]!.id
-          activeRef.current = first
-          setActiveId(first)
-          void loadMessages(first)
-          void loadPendingQuestions(first)
+
+        setPiStatus(status)
+        const sorted = sortSessions(list)
+        setSessions(sorted)
+
+        const saved = readSavedActiveSession(storageKey)
+        const chosen = saved ? sorted.find((s) => s.id === saved) ?? null : sorted[0] ?? null
+        if (chosen) {
+          setCurrentDraft(null)
+          setActiveId(chosen.id)
+          activeRef.current = chosen.id
+          await loadMessages(chosen.id)
+          await loadPendingExtensionDialog(chosen.id)
         } else {
           const nextDraft = makeDraft()
-          setCurrentDraft(nextDraft, false)
-          activeRef.current = nextDraft.id
+          setCurrentDraft(nextDraft)
           setActiveId(nextDraft.id)
+          activeRef.current = nextDraft.id
+        }
+
+        if (visible && status.install.installed && status.trust.state !== 'pending') {
+          await refreshLiveCatalog(status, activeRef.current ?? undefined)
         }
       } catch (err) {
         if (!cancelled) setError((err as Error).message)
@@ -431,573 +348,396 @@ export function usePiChat(
     return () => {
       cancelled = true
     }
-  }, [vaultPath, storageKey, loadMessages, loadPendingQuestions, makeDraft, setCurrentDraft])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vaultPath])
 
-  // Refresh providers/models whenever side chat becomes visible.
+  // Lazily fetch live RPC models/commands when chat becomes visible and pi is ready.
   useEffect(() => {
-    if (visible) void refreshCatalog()
-  }, [visible, refreshCatalog])
+    if (!visible) return
+    if (!piStatus.install.installed || piStatus.trust.state === 'pending') return
+    if (models.length > 0 && liveState !== null) return
+    void refreshLiveCatalog(piStatus, activeRef.current ?? undefined)
+  }, [visible, piStatus, models.length, liveState, refreshLiveCatalog])
 
-  // Keep slash-command autocomplete synchronized whenever the active session changes
-  // (including right after a draft chat materializes and mounts its extension host).
+  // Subscribe to streaming pi events from main process.
   useEffect(() => {
-    if (!activeId || isDraftSession(activeId)) {
-      void loadExtensionCommands(undefined)
-    } else {
-      void loadExtensionCommands(activeId)
+    let flushTimer: ReturnType<typeof setTimeout> | null = null
+    const scheduleFlush = (sessionId: string): void => {
+      if (activeRef.current !== sessionId) return
+      if (flushTimer) return
+      flushTimer = setTimeout(() => {
+        flushTimer = null
+        const cur = activeRef.current
+        if (!cur) return
+        setStreamingText(textBuffers.current.get(cur) ?? null)
+        setStreamingThinking(thinkingBuffers.current.get(cur) ?? null)
+      }, TICK_MS)
     }
-  }, [activeId, loadExtensionCommands])
 
-  // Persist the active persisted session ID for this vault.
-  useEffect(() => {
-    if (loading) return
-    try {
-      if (activeId && !isDraftSession(activeId)) {
-        localStorage.setItem(storageKey, activeId)
-      } else {
-        localStorage.removeItem(storageKey)
-      }
-    } catch {
-      // Optional storage.
-    }
-  }, [storageKey, loading, activeId])
-
-  // Subscribe to pi streaming events.
-  useEffect(() => {
     const unsubscribe = window.piframe.pi.onEvent((event) => {
-      if (event.type === 'auth_flow') return
-      const { sessionId } = event
+      const sid = event.sessionId
 
       switch (event.type) {
-        case 'agent_start': {
-          textBuffers.current.set(sessionId, '')
-          thinkingBuffers.current.set(sessionId, '')
-          toolsBySession.current.set(sessionId, [])
-          pendingQuestionsBySession.current.delete(sessionId)
-          setBusy((current) => new Set(current).add(sessionId))
-          setSessions((current) =>
-            current.map((s) => (s.id === sessionId ? { ...s, status: 'working' } : s))
-          )
-          if (activeRef.current === sessionId) {
+        case 'status_changed':
+          setPiStatus(event.status)
+          if (!event.status.install.installed || event.status.trust.state === 'pending') {
+            setModels([])
+            setExtensionCommands([])
+            setLiveState(null)
+          }
+          break
+
+        case 'state_changed':
+          setLiveState(event.state)
+          break
+
+        case 'agent_start':
+          textBuffers.current.set(sid, '')
+          thinkingBuffers.current.set(sid, '')
+          toolsBySession.current.set(sid, [])
+          setBusy((current) => {
+            const next = new Set(current)
+            next.add(sid)
+            return next
+          })
+          if (activeRef.current === sid) {
             setStreamingText('')
             setStreamingThinking('')
             setLiveTools([])
-            setPendingQuestions(null)
-            setError(null)
           }
           break
-        }
+
         case 'text_delta': {
-          const next = (textBuffers.current.get(sessionId) ?? '') + event.delta
-          textBuffers.current.set(sessionId, next)
+          const prev = textBuffers.current.get(sid) ?? ''
+          textBuffers.current.set(sid, prev + event.delta)
+          scheduleFlush(sid)
           break
         }
+
         case 'thinking_delta': {
-          const next = (thinkingBuffers.current.get(sessionId) ?? '') + event.delta
-          thinkingBuffers.current.set(sessionId, next)
+          const prev = thinkingBuffers.current.get(sid) ?? ''
+          thinkingBuffers.current.set(sid, prev + event.delta)
+          scheduleFlush(sid)
           break
         }
+
         case 'tool_start':
         case 'tool_update':
         case 'tool_end': {
-          // Ignore out-of-band tool events (e.g. background voice delegation) outside an active text turn.
-          if (!textBuffers.current.has(sessionId)) break
-          const list = [...(toolsBySession.current.get(sessionId) ?? [])]
-          const index = list.findIndex((item) => item.toolCallId === event.activity.toolCallId)
-          if (index >= 0) list[index] = event.activity
-          else list.push(event.activity)
-          toolsBySession.current.set(sessionId, list)
-          if (activeRef.current === sessionId) setLiveTools(list)
+          const existing = toolsBySession.current.get(sid) ?? []
+          const idx = existing.findIndex((t) => t.toolCallId === event.activity.toolCallId)
+          const nextTools =
+            idx >= 0
+              ? existing.map((t, i) => (i === idx ? event.activity : t))
+              : [...existing, event.activity]
+          toolsBySession.current.set(sid, nextTools)
+          if (activeRef.current === sid) {
+            setLiveTools(nextTools)
+          }
           break
         }
+
+        case 'message_end': {
+          const msg = event.message
+          setMessagesBySession((current) => {
+            const list = current.get(sid) ?? []
+            // Replace optimistic user message if a matching real user message arrives.
+            const filtered =
+              msg.role === 'user'
+                ? list.filter((m) => !m.id.startsWith(OPTIMISTIC_PREFIX))
+                : list
+            const next = new Map(current)
+            next.set(sid, [...filtered, msg])
+            return next
+          })
+          if (msg.role === 'assistant') {
+            textBuffers.current.delete(sid)
+            thinkingBuffers.current.delete(sid)
+            if (activeRef.current === sid) {
+              setStreamingText(null)
+              setStreamingThinking(null)
+            }
+          }
+          break
+        }
+
+        case 'agent_end': {
+          textBuffers.current.delete(sid)
+          thinkingBuffers.current.delete(sid)
+          toolsBySession.current.delete(sid)
+          setBusy((current) => {
+            if (!current.has(sid)) return current
+            const next = new Set(current)
+            next.delete(sid)
+            return next
+          })
+          if (activeRef.current === sid) {
+            setStreamingText(null)
+            setStreamingThinking(null)
+            setLiveTools([])
+          }
+          void loadMessages(sid)
+          break
+        }
+
         case 'extension_dialog': {
           if (event.pending) {
-            pendingDialogsBySession.current.set(sessionId, event.pending)
+            pendingDialogsBySession.current.set(sid, event.pending)
           } else {
-            pendingDialogsBySession.current.delete(sessionId)
+            pendingDialogsBySession.current.delete(sid)
           }
-          if (activeRef.current === sessionId) {
+          if (activeRef.current === sid) {
             setPendingExtensionDialog(event.pending)
           }
           break
         }
+
         case 'extension_notify': {
-          if (!sessionId) break
-          const currentList = notificationsBySession.current.get(sessionId) ?? []
-          const nextList = [...currentList.slice(-4), event.notification]
-          notificationsBySession.current.set(sessionId, nextList)
-          if (activeRef.current === sessionId) {
-            setExtensionNotifications(nextList)
+          const note = event.notification
+          const prev = notificationsBySession.current.get(sid) ?? []
+          const next = [...prev.slice(-4), note]
+          notificationsBySession.current.set(sid, next)
+          if (activeRef.current === sid) {
+            setExtensionNotifications(next)
           }
-          if (event.notification.level === 'info') {
-            const noteId = event.notification.id
-            const timerId = window.setTimeout(() => {
-              notificationTimers.current.delete(noteId)
-              const list = notificationsBySession.current.get(sessionId)
-              if (!list) return
-              const filtered = list.filter((n) => n.id !== noteId)
-              if (filtered.length > 0) notificationsBySession.current.set(sessionId, filtered)
-              else notificationsBySession.current.delete(sessionId)
-              if (activeRef.current === sessionId) {
-                setExtensionNotifications(filtered)
-              }
-            }, 6000)
-            notificationTimers.current.set(noteId, timerId)
-          }
+          const timer = window.setTimeout(() => {
+            notificationTimers.current.delete(note.id)
+            const curList = notificationsBySession.current.get(sid) ?? []
+            const pruned = curList.filter((n) => n.id !== note.id)
+            notificationsBySession.current.set(sid, pruned)
+            if (activeRef.current === sid) setExtensionNotifications(pruned)
+          }, 8000)
+          notificationTimers.current.set(note.id, timer)
           break
         }
+
         case 'extension_ui_state': {
-          if (!sessionId) break
           const { patch } = event
           if (patch.statuses) {
-            const nextStatuses = { ...(statusesBySession.current.get(sessionId) ?? {}) }
+            const cur = { ...(statusesBySession.current.get(sid) ?? {}) }
             for (const [k, v] of Object.entries(patch.statuses)) {
-              if (v === null) delete nextStatuses[k]
-              else nextStatuses[k] = v
+              if (v === null) delete cur[k]
+              else cur[k] = v
             }
-            statusesBySession.current.set(sessionId, nextStatuses)
-            if (activeRef.current === sessionId) {
-              setExtensionStatuses(nextStatuses)
-            }
+            statusesBySession.current.set(sid, cur)
+            if (activeRef.current === sid) setExtensionStatuses(cur)
           }
           if (patch.widgets) {
-            const nextWidgets = { ...(widgetsBySession.current.get(sessionId) ?? {}) }
+            const cur = { ...(widgetsBySession.current.get(sid) ?? {}) }
             for (const [k, v] of Object.entries(patch.widgets)) {
-              if (v === null) delete nextWidgets[k]
-              else nextWidgets[k] = v
+              if (v === null) delete cur[k]
+              else cur[k] = v
             }
-            widgetsBySession.current.set(sessionId, nextWidgets)
-            if (activeRef.current === sessionId) {
-              setExtensionWidgets(nextWidgets)
-            }
+            widgetsBySession.current.set(sid, cur)
+            if (activeRef.current === sid) setExtensionWidgets(cur)
           }
           break
         }
-        case 'questions_pending': {
-          if (event.pending) {
-            pendingQuestionsBySession.current.set(sessionId, event.pending)
-          } else {
-            pendingQuestionsBySession.current.delete(sessionId)
-          }
-          if (activeRef.current === sessionId) {
-            setPendingQuestions(event.pending)
-          }
-          break
-        }
-        case 'questions_answered': {
-          setMessagesBySession((current) => {
-            const existing = current.get(sessionId) ?? []
-            const matchIdx = existing.findIndex(
-              (m) =>
-                m.role === 'assistant' &&
-                m.toolCalls?.some((tc) => tc.toolCallId === event.toolCallId)
-            )
-            let updated: PiChatMessage[]
-            if (matchIdx >= 0) {
-              updated = existing.map((m, i) => {
-                if (i !== matchIdx) return m
-                const prev = m.questions ?? []
-                const nextRecords = prev.some((r) => r.batch.id === event.record.batch.id)
-                  ? prev.map((r) => (r.batch.id === event.record.batch.id ? event.record : r))
-                  : [...prev, event.record]
-                return { ...m, questions: nextRecords }
-              })
-            } else {
-              updated = [
-                ...existing,
-                {
-                  id: `questions:${event.toolCallId}`,
-                  role: 'assistant',
-                  text: '',
-                  questions: [event.record],
-                  timestamp: Date.now()
-                }
-              ]
-            }
-            const next = new Map(current)
-            next.set(sessionId, updated)
-            return next
-          })
-          break
-        }
-        case 'message_start':
-        case 'message_end': {
-          // Assistant messages stream via textBuffers/thinkingBuffers and commit on message_end.
-          if (event.type === 'message_start' && event.message.role === 'assistant') {
-            break
-          }
-          setMessagesBySession((current) => {
-            const existing = current.get(sessionId) ?? []
-            const idx = existing.findIndex((m) => m.id === event.message.id)
-            const optimisticIdx =
-              idx < 0 && event.message.role === 'user'
-                ? existing.findIndex((m) => m.role === 'user' && m.id.startsWith(OPTIMISTIC_PREFIX))
-                : -1
-            const replaceIdx = idx >= 0 ? idx : optimisticIdx
-            const updated =
-              replaceIdx >= 0
-                ? existing.map((m, i) => (i === replaceIdx ? event.message : m))
-                : [...existing, event.message]
-            const next = new Map(current)
-            next.set(sessionId, updated)
-            return next
-          })
-          if (event.type === 'message_end' && event.message.role === 'assistant') {
-            textBuffers.current.set(sessionId, '')
-            thinkingBuffers.current.set(sessionId, '')
-            const hasToolCalls = Boolean(event.message.toolCalls?.length)
-            if (!hasToolCalls) {
-              toolsBySession.current.set(sessionId, [])
-            }
-            if (activeRef.current === sessionId) {
-              setStreamingText('')
-              setStreamingThinking('')
-              if (!hasToolCalls) {
-                setLiveTools([])
-              }
-            }
-          }
-          break
-        }
-        case 'agent_end': {
-          textBuffers.current.delete(sessionId)
-          thinkingBuffers.current.delete(sessionId)
-          toolsBySession.current.delete(sessionId)
-          pendingQuestionsBySession.current.delete(sessionId)
-          setBusy((current) => {
-            const next = new Set(current)
-            next.delete(sessionId)
-            return next
-          })
-          if (activeRef.current === sessionId) {
-            setStreamingText(null)
-            setStreamingThinking(null)
-            setLiveTools([])
-            setPendingQuestions(null)
-          }
-          void loadMessages(sessionId)
-          void refreshSessions()
-          void loadExtensionCommands(sessionId)
-          break
-        }
+
         case 'session_updated': {
+          const updated = event.session
           setSessions((current) => {
-            const exists = current.some((s) => s.id === event.session.id)
+            const exists = current.some((s) => s.id === updated.id)
             const next = exists
-              ? current.map((s) => (s.id === event.session.id ? event.session : s))
-              : [event.session, ...current]
+              ? current.map((s) => (s.id === updated.id ? updated : s))
+              : [updated, ...current]
             return sortSessions(next)
           })
           setBusy((current) => {
-            const active = isSessionActiveStatus(event.session.status)
-            if (active === current.has(event.session.id)) return current
-            if (!active && textBuffers.current.has(event.session.id)) return current
+            const active = isSessionActiveStatus(updated.status)
+            if (active === current.has(updated.id)) return current
             const next = new Set(current)
-            if (active) next.add(event.session.id)
-            else next.delete(event.session.id)
+            if (active) next.add(updated.id)
+            else next.delete(updated.id)
             return next
           })
           break
         }
-        case 'error': {
-          textBuffers.current.delete(sessionId)
-          thinkingBuffers.current.delete(sessionId)
-          toolsBySession.current.delete(sessionId)
-          pendingQuestionsBySession.current.delete(sessionId)
-          setBusy((current) => {
-            const next = new Set(current)
-            next.delete(sessionId)
-            return next
-          })
-          if (activeRef.current === sessionId) {
-            setStreamingText(null)
-            setStreamingThinking(null)
-            setLiveTools([])
-            setPendingQuestions(null)
+
+        case 'error':
+          if (!sid || activeRef.current === sid) {
             setError(event.message)
           }
-          void loadMessages(sessionId)
-          void refreshSessions()
-          void loadExtensionCommands(sessionId)
           break
-        }
+
+        default:
+          break
       }
     })
-    return unsubscribe
-  }, [loadMessages, refreshSessions])
 
-  // 100ms throttled flush for live streaming deltas.
-  useEffect(() => {
-    if (!busy.size) return
-    const timer = window.setInterval(() => {
-      const id = activeRef.current
-      if (!id) return
-      const text = textBuffers.current.get(id)
-      const thinking = thinkingBuffers.current.get(id)
-      if (text !== undefined) setStreamingText(text)
-      if (thinking !== undefined) setStreamingThinking(thinking)
-    }, TICK_MS)
-    return () => window.clearInterval(timer)
-  }, [busy])
+    return () => {
+      unsubscribe()
+      if (flushTimer) clearTimeout(flushTimer)
+      for (const timer of notificationTimers.current.values()) {
+        clearTimeout(timer)
+      }
+      notificationTimers.current.clear()
+    }
+  }, [loadMessages])
 
-  const replaceDraft = useCallback(
-    (draftId: string, created: PiSessionSummary): void => {
-      if (draftRef.current?.id === draftId) {
-        setCurrentDraft(null)
+  const openSession = useCallback(
+    (id: string): void => {
+      setError(null)
+      setCurrentDraft(null)
+      setActiveId(id)
+      activeRef.current = id
+      try {
+        localStorage.setItem(storageKey, id)
+      } catch {
+        // Ignore storage errors.
       }
-      // Migrate any optimistic messages and streaming buffers from the draft ID to the real session ID.
-      setMessagesBySession((current) => {
-        const draftMsgs = current.get(draftId)
-        if (!draftMsgs || draftMsgs.length === 0) return current
-        const next = new Map(current)
-        next.delete(draftId)
-        const existing = next.get(created.id) ?? []
-        next.set(created.id, existing.length > 0 ? existing : draftMsgs)
-        return next
-      })
-      if (textBuffers.current.has(draftId)) {
-        textBuffers.current.set(created.id, textBuffers.current.get(draftId) ?? '')
-        textBuffers.current.delete(draftId)
-      }
-      if (thinkingBuffers.current.has(draftId)) {
-        thinkingBuffers.current.set(created.id, thinkingBuffers.current.get(draftId) ?? '')
-        thinkingBuffers.current.delete(draftId)
-      }
-      if (toolsBySession.current.has(draftId)) {
-        toolsBySession.current.set(created.id, toolsBySession.current.get(draftId) ?? [])
-        toolsBySession.current.delete(draftId)
-      }
-      setBusy((current) => {
-        if (!current.has(draftId)) return current
-        const next = new Set(current)
-        next.delete(draftId)
-        next.add(created.id)
-        return next
-      })
-      setSessions((current) => sortSessions([created, ...current.filter((s) => s.id !== created.id)]))
-      if (activeRef.current === draftId) {
-        activeRef.current = created.id
-        setActiveId(created.id)
-      }
+      syncVisibleStream(id)
+      void loadMessages(id)
+      void loadPendingExtensionDialog(id)
     },
-    [setCurrentDraft]
+    [storageKey, setCurrentDraft, syncVisibleStream, loadMessages, loadPendingExtensionDialog]
   )
 
+  const startNew = useCallback((): void => {
+    setError(null)
+    const nextDraft = makeDraft()
+    setCurrentDraft(nextDraft)
+    setActiveId(nextDraft.id)
+    activeRef.current = nextDraft.id
+    syncVisibleStream(nextDraft.id)
+  }, [makeDraft, setCurrentDraft, syncVisibleStream])
+
   const ensureMaterialized = useCallback(
-    async (id: string, titleHint?: string): Promise<PiSessionSummary> => {
+    async (id: string): Promise<PiSessionSummary> => {
       if (!isDraftSession(id)) {
-        const found = sessions.find((s) => s.id === id)
-        if (found) return found
+        const existing = sessionsRef.current.find((s) => s.id === id)
+        if (existing) return existing
       }
-      const currentDraft = draftRef.current?.id === id ? draftRef.current : null
-      let created = await window.piframe.pi.createSession(titleHint)
-      if (
-        currentDraft?.provider &&
-        currentDraft?.modelId &&
-        (currentDraft.provider !== created.provider || currentDraft.modelId !== created.modelId)
-      ) {
-        created = await window.piframe.pi
-          .setModel(created.id, currentDraft.provider, currentDraft.modelId)
-          .catch(() => created)
+      const created = await window.piframe.pi.createSession()
+      setCurrentDraft(null)
+      setSessions((current) => {
+        const filtered = current.filter((s) => s.id !== created.id)
+        return sortSessions([created, ...filtered])
+      })
+      setActiveId(created.id)
+      activeRef.current = created.id
+      try {
+        localStorage.setItem(storageKey, created.id)
+      } catch {
+        // Ignore storage errors.
       }
-      if (currentDraft?.thinkingLevel && currentDraft.thinkingLevel !== created.thinkingLevel) {
-        created = await window.piframe.pi
-          .setThinkingLevel(created.id, currentDraft.thinkingLevel)
-          .catch(() => created)
-      }
-      replaceDraft(id, created)
       return created
     },
-    [sessions, replaceDraft]
+    [setCurrentDraft, storageKey]
+  )
+
+  const renameSession = useCallback(async (id: string, title: string): Promise<void> => {
+    if (isDraftSession(id)) return
+    setError(null)
+    try {
+      const updated = await window.piframe.pi.renameSession(id, title)
+      setSessions((current) =>
+        sortSessions(current.map((s) => (s.id === updated.id ? updated : s)))
+      )
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }, [])
+
+  const deleteSession = useCallback(
+    async (id: string): Promise<void> => {
+      if (isDraftSession(id)) return
+      setError(null)
+      try {
+        await window.piframe.pi.deleteSession(id)
+        textBuffers.current.delete(id)
+        thinkingBuffers.current.delete(id)
+        toolsBySession.current.delete(id)
+        pendingDialogsBySession.current.delete(id)
+        setBusy((current) => {
+          if (!current.has(id)) return current
+          const next = new Set(current)
+          next.delete(id)
+          return next
+        })
+        const remaining = sessionsRef.current.filter((s) => s.id !== id)
+        setSessions(remaining)
+        setMessagesBySession((current) => {
+          const next = new Map(current)
+          next.delete(id)
+          return next
+        })
+        if (activeRef.current === id) {
+          const nextSession = remaining[0] ?? null
+          if (nextSession) {
+            openSession(nextSession.id)
+          } else {
+            startNew()
+          }
+        }
+      } catch (err) {
+        setError((err as Error).message)
+      }
+    },
+    [openSession, startNew]
   )
 
   const send = useCallback(
-    async (text: string, quote?: ChatQuote, attachments?: ChatAttachment[]): Promise<boolean> => {
-      const trimmed = text.trim()
-      const attachedMedia = attachments && attachments.length > 0 ? attachments : undefined
-      const supersedingQuestions = activeId !== null && pendingQuestionsBySession.current.has(activeId)
-      if (
-        !activeId ||
-        (!trimmed && !attachedMedia) ||
-        sendingRef.current ||
-        (busy.has(activeId) && !supersedingQuestions)
-      ) {
-        return false
-      }
+    async (
+      text: string,
+      quote?: ChatQuote,
+      attachments?: ChatAttachment[],
+      streamingBehavior?: PiStreamingBehavior
+    ): Promise<boolean> => {
+      if (sendingRef.current) return false
+      const currentId = activeRef.current
+      if (!currentId) return false
       sendingRef.current = true
       setError(null)
-      const initialId = activeId
-      let targetId: string | null = initialId
-      let optimisticId: string | null = null
+
       try {
-        // Optimistically insert user turn IMMEDIATELY (before createSession/sandbox startup)
-        // so message-send animates with zero delay.
-        const sentAt = Date.now()
-        optimisticId = `${OPTIMISTIC_PREFIX}${sentAt}-${++optimisticCounter}`
-        const optimistic: PiChatMessage = {
+        const wasDraft = isDraftSession(currentId)
+        const session = await ensureMaterialized(currentId)
+        const targetId = session.id
+        if (wasDraft) {
+          viewedSessionIdRef.current = targetId
+          await window.piframe.pi.setViewedSession(targetId).catch(() => undefined)
+        }
+
+        const optimisticId = `${OPTIMISTIC_PREFIX}${++optimisticCounter}`
+        const optimisticMessage: PiChatMessage = {
           id: optimisticId,
           role: 'user',
-          text: trimmed,
-          quote,
-          ...(attachedMedia ? { attachments: attachedMedia } : {}),
-          timestamp: sentAt
+          text,
+          ...(quote ? { quote } : {}),
+          ...(attachments && attachments.length > 0 ? { attachments } : {}),
+          timestamp: Date.now()
         }
+
         setMessagesBySession((current) => {
           const next = new Map(current)
-          next.set(initialId, [...(next.get(initialId) ?? []), optimistic])
+          next.set(targetId, [...(current.get(targetId) ?? []), optimisticMessage])
           return next
         })
-        if (!supersedingQuestions) {
-          textBuffers.current.set(initialId, '')
-          thinkingBuffers.current.set(initialId, '')
-          toolsBySession.current.set(initialId, [])
-          setBusy((current) => new Set(current).add(initialId))
-          if (activeRef.current === initialId) {
-            setStreamingText('')
-            setStreamingThinking('')
-            setLiveTools([])
-          }
-        }
 
-        const session = await ensureMaterialized(initialId)
-        targetId = session.id
-        if (activeRef.current === targetId) {
-          await setViewedSession(targetId)
-        }
-
-        setSessions((current) =>
-          sortSessions(
-            current.map((s) =>
-              s.id === targetId
-                ? { ...s, lastUserMessageAt: sentAt, status: 'working' }
-                : s
-            )
-          )
+        await window.piframe.pi.sendMessage(
+          targetId,
+          text,
+          quote,
+          attachments,
+          streamingBehavior
         )
-
-        if (attachedMedia) {
-          await window.piframe.pi.sendMessage(targetId, trimmed, quote, attachedMedia)
-        } else {
-          await window.piframe.pi.sendMessage(targetId, trimmed, quote)
-        }
         return true
       } catch (err) {
         setError((err as Error).message)
-        if (targetId && optimisticId) {
-          const failedTarget = targetId
-          const failedOptimistic = optimisticId
-          setMessagesBySession((current) => {
-            const existing = current.get(failedTarget)
-            if (!existing) return current
-            const filtered = existing.filter((m) => m.id !== failedOptimistic)
-            if (filtered.length === existing.length) return current
-            const next = new Map(current)
-            next.set(failedTarget, filtered)
-            return next
-          })
-        }
-        if (!supersedingQuestions) {
-          const cleanupId = targetId ?? activeRef.current
-          if (cleanupId) {
-            textBuffers.current.delete(cleanupId)
-            thinkingBuffers.current.delete(cleanupId)
-            toolsBySession.current.delete(cleanupId)
-            setBusy((current) => {
-              const next = new Set(current)
-              next.delete(cleanupId)
-              return next
-            })
-            if (activeRef.current === cleanupId) {
-              setStreamingText(null)
-              setStreamingThinking(null)
-              setLiveTools([])
-            }
-          }
-        }
-        if (targetId) {
-          void refreshSessions().catch(() => undefined)
-        }
         return false
       } finally {
         sendingRef.current = false
       }
     },
-    [activeId, busy, ensureMaterialized, refreshSessions, setViewedSession]
+    [ensureMaterialized]
   )
 
   const abort = useCallback(async (): Promise<void> => {
-    if (!activeId || isDraftSession(activeId)) return
+    const id = activeRef.current
+    if (!id || isDraftSession(id)) return
     try {
-      await window.piframe.pi.abort(activeId)
-    } catch (err) {
-      setError((err as Error).message)
-    }
-  }, [activeId])
-
-  const advanceQuestion = useCallback(
-    async (step: UserQuestionStep): Promise<UserQuestionProgress> => {
-      if (!activeId || isDraftSession(activeId)) {
-        throw new Error('Those questions are no longer pending.')
-      }
-      return window.piframe.pi.advanceQuestion(activeId, step)
-    },
-    [activeId]
-  )
-
-  const submitQuestions = useCallback(
-    async (response: UserQuestionAnswers, revision: number): Promise<boolean> => {
-      if (!activeId || isDraftSession(activeId)) {
-        throw new Error('Those questions are no longer pending.')
-      }
-      return window.piframe.pi.submitQuestions(activeId, response, revision)
-    },
-    [activeId]
-  )
-
-  const setModel = useCallback(
-    async (provider: string, modelId: string): Promise<void> => {
-      if (!activeId) return
-      if (isDraftSession(activeId)) {
-        if (draftRef.current?.id === activeId) {
-          setCurrentDraft({ ...draftRef.current, provider, modelId }, true)
-        }
-        return
-      }
-      try {
-        const updated = await window.piframe.pi.setModel(activeId, provider, modelId)
-        setSessions((current) => current.map((s) => (s.id === updated.id ? updated : s)))
-      } catch (err) {
-        setError((err as Error).message)
-      }
-    },
-    [activeId, setCurrentDraft]
-  )
-
-  const setThinkingLevel = useCallback(
-    async (level: PiThinkingLevel): Promise<void> => {
-      if (!activeId) return
-      if (isDraftSession(activeId)) {
-        if (draftRef.current?.id === activeId) {
-          setCurrentDraft({ ...draftRef.current, thinkingLevel: level }, true)
-        }
-        return
-      }
-      try {
-        const updated = await window.piframe.pi.setThinkingLevel(activeId, level)
-        setSessions((current) => current.map((s) => (s.id === updated.id ? updated : s)))
-      } catch (err) {
-        setError((err as Error).message)
-      }
-    },
-    [activeId, setCurrentDraft]
-  )
-
-  const renameSession = useCallback(async (id: string, title: string): Promise<void> => {
-    const trimmed = title.trim()
-    if (!trimmed || isDraftSession(id)) return
-    try {
-      const updated = await window.piframe.pi.renameSession(id, trimmed)
-      setSessions((current) => current.map((s) => (s.id === updated.id ? updated : s)))
+      await window.piframe.pi.abort(id)
     } catch (err) {
       setError((err as Error).message)
     }
@@ -1007,108 +747,97 @@ export function usePiChat(
     async (requestId: string, response: ExtensionDialogResponse): Promise<boolean> => {
       const id = activeRef.current
       if (!id || isDraftSession(id)) return false
-      const responder = window.piframe.pi.respondExtensionDialog
-      if (typeof responder !== 'function') return false
-      const ok = await responder(id, requestId, response)
-      if (ok) {
-        pendingDialogsBySession.current.delete(id)
-        if (activeRef.current === id) setPendingExtensionDialog(null)
+      try {
+        return await window.piframe.pi.respondExtensionDialog(id, requestId, response)
+      } catch (err) {
+        setError((err as Error).message)
+        return false
       }
-      return ok
     },
     []
   )
 
-  const dismissExtensionNotification = useCallback((notificationId: string): void => {
-    const timerId = notificationTimers.current.get(notificationId)
-    if (timerId !== undefined) {
-      window.clearTimeout(timerId)
-      notificationTimers.current.delete(notificationId)
-    }
+  const dismissExtensionNotification = useCallback((noteId: string): void => {
     const id = activeRef.current
-    if (id) {
-      const current = notificationsBySession.current.get(id) ?? []
-      const filtered = current.filter((n) => n.id !== notificationId)
-      if (filtered.length > 0) notificationsBySession.current.set(id, filtered)
-      else notificationsBySession.current.delete(id)
-      setExtensionNotifications(filtered)
-    } else {
-      setExtensionNotifications((current) => current.filter((n) => n.id !== notificationId))
+    if (!id) return
+    const timer = notificationTimers.current.get(noteId)
+    if (timer) {
+      clearTimeout(timer)
+      notificationTimers.current.delete(noteId)
     }
+    const cur = notificationsBySession.current.get(id) ?? []
+    const next = cur.filter((n) => n.id !== noteId)
+    notificationsBySession.current.set(id, next)
+    setExtensionNotifications(next)
   }, [])
 
-  const deleteSession = useCallback(
-    async (id: string): Promise<void> => {
-      textBuffers.current.delete(id)
-      thinkingBuffers.current.delete(id)
-      toolsBySession.current.delete(id)
-      pendingQuestionsBySession.current.delete(id)
-      pendingDialogsBySession.current.delete(id)
-      notificationsBySession.current.delete(id)
-      statusesBySession.current.delete(id)
-      widgetsBySession.current.delete(id)
-      if (activeRef.current === id) {
-        setPendingQuestions(null)
-        setPendingExtensionDialog(null)
-        setExtensionNotifications([])
-        setExtensionStatuses({})
-        setExtensionWidgets({})
-      }
-      if (viewedSessionIdRef.current === id) {
-        viewedSessionIdRef.current = null
-      }
-      setBusy((current) => {
-        if (!current.has(id)) return current
-        const next = new Set(current)
-        next.delete(id)
-        return next
-      })
-      const wasActive = activeRef.current === id
-      if (isDraftSession(id)) {
-        if (draftRef.current?.id === id) setCurrentDraft(null)
-        if (wasActive) {
-          const fallback = sessionsRef.current[0]
-          if (fallback) openSession(fallback.id)
-          else startNew()
-        }
-        return
-      }
-      if (wasActive) {
-        const fallback = sessionsRef.current.find((s) => s.id !== id)
-        if (fallback) openSession(fallback.id)
-        else startNew()
-      }
+  const setModel = useCallback(
+    async (provider: string, modelId: string): Promise<void> => {
+      const id = activeRef.current
+      if (!id) return
+      setError(null)
       try {
-        await window.piframe.pi.deleteSession(id)
-        setMessagesBySession((current) => {
-          const next = new Map(current)
-          next.delete(id)
-          return next
-        })
-        await refreshSessions()
+        const session = await ensureMaterialized(id)
+        const updated = await window.piframe.pi.setModel(session.id, provider, modelId)
+        setSessions((current) =>
+          sortSessions(current.map((s) => (s.id === updated.id ? updated : s)))
+        )
       } catch (err) {
         setError((err as Error).message)
       }
     },
-    [openSession, startNew, setCurrentDraft, refreshSessions]
+    [ensureMaterialized]
   )
 
-  const activeSession = useMemo(
-    () =>
-      activeId
-        ? sessions.find((s) => s.id === activeId) ?? (draft?.id === activeId ? draft : null)
-        : null,
-    [activeId, sessions, draft]
+  const setThinkingLevel = useCallback(
+    async (level: PiThinkingLevel): Promise<void> => {
+      const id = activeRef.current
+      if (!id) return
+      setError(null)
+      try {
+        const session = await ensureMaterialized(id)
+        const updated = await window.piframe.pi.setThinkingLevel(session.id, level)
+        setSessions((current) =>
+          sortSessions(current.map((s) => (s.id === updated.id ? updated : s)))
+        )
+      } catch (err) {
+        setError((err as Error).message)
+      }
+    },
+    [ensureMaterialized]
   )
 
-  const messages = useMemo(
+  const searchSessions = useCallback(async (query: string): Promise<PiSessionSearchMatch[]> => {
+    return window.piframe.pi.searchSessions(query)
+  }, [])
+
+  const setViewedSession = useCallback(async (sessionId: string | null): Promise<void> => {
+    if (viewedSessionIdRef.current === sessionId) return
+    viewedSessionIdRef.current = sessionId
+    if (sessionId) {
+      setSessions((current) =>
+        current.map((s) => (s.id === sessionId && s.status === 'unread' ? { ...s, status: 'idle' } : s))
+      )
+    }
+    await window.piframe.pi.setViewedSession(sessionId).catch(() => undefined)
+  }, [])
+
+  const activeSession = useMemo<PiSessionSummary | null>(() => {
+    if (!activeId) return null
+    if (draft && draft.id === activeId) return draft
+    return sessions.find((s) => s.id === activeId) ?? null
+  }, [activeId, draft, sessions])
+
+  const messages = useMemo<PiChatMessage[]>(
     () => (activeId ? messagesBySession.get(activeId) ?? [] : []),
     [activeId, messagesBySession]
   )
 
-  const streaming = activeId !== null && busy.has(activeId)
+  const streaming = activeId !== null && (busy.has(activeId) || streamingText !== null)
 
   return {
+    piStatus,
+    liveState,
     sessions,
     activeId,
     activeSession,
@@ -1116,7 +845,6 @@ export function usePiChat(
     streamingText,
     streamingThinking,
     liveTools,
-    pendingQuestions,
     pendingExtensionDialog,
     extensionNotifications,
     extensionStatuses,
@@ -1124,9 +852,7 @@ export function usePiChat(
     extensionCommands,
     busy,
     streaming,
-    providers,
     models,
-    voiceProviders,
     loading,
     error,
     openSession,
@@ -1135,14 +861,13 @@ export function usePiChat(
     deleteSession,
     send,
     abort,
-    advanceQuestion,
-    submitQuestions,
     respondExtensionDialog,
     dismissExtensionNotification,
     setModel,
     setThinkingLevel,
-    ensureMaterialized,
-    syncSessionMessages,
+    recheckPiInstall,
+    pickPiBinary,
+    setVaultTrust,
     refreshSessions,
     searchSessions,
     setViewedSession,

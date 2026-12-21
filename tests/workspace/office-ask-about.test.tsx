@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DocumentFileContentResult } from '@shared/types'
-import { formatUserPromptWithQuote, PRIVATE_QUOTE_PREAMBLE } from '../../src/main/pi/service'
+import { formatUserPromptWithQuote } from '../../src/main/pi/service'
 import { quoteLabelText } from '../../src/renderer/sidechat/SideChatPanel'
 import type { FloatingAskOffer } from '../../src/renderer/workspace/AskOfferButton'
 import { WordEditor } from '../../src/renderer/workspace/WordEditor'
@@ -33,7 +33,7 @@ function makeDocumentFile(path: string, html: string): DocumentFileContentResult
   }
 }
 
-describe('Word Document "Ask about this" & Quote Privacy', () => {
+describe('Word Document "Ask about this" Quotes', () => {
   let container: HTMLDivElement
   let root: Root
 
@@ -82,10 +82,10 @@ describe('Word Document "Ask about this" & Quote Privacy', () => {
     vi.restoreAllMocks()
   })
 
-  it('triggers onOffer with source "document" and accurate isPrivateFile when selecting text in WordEditor', async () => {
+  it('triggers onOffer with source "document" and filePath when selecting text in WordEditor', async () => {
     const offers: Array<FloatingAskOffer | null> = []
     const docFile = makeDocumentFile(
-      'private/memo.docx',
+      'docs/memo.docx',
       '<h1>Architecture Memo</h1><p>Key migration milestone for Q3.</p>'
     )
 
@@ -93,7 +93,6 @@ describe('Word Document "Ask about this" & Quote Privacy', () => {
       root.render(
         <WordEditor
           file={docFile}
-          isInContext={false}
           onChange={() => {}}
           onSaveNow={() => {}}
           onOffer={(offer) => offers.push(offer)}
@@ -119,133 +118,39 @@ describe('Word Document "Ask about this" & Quote Privacy', () => {
     })
     await flushReact()
 
-    const lastPrivateOffer = [...offers].reverse().find((item) => item !== null)
-    expect(lastPrivateOffer).toBeDefined()
-    expect(lastPrivateOffer!.quote).toMatchObject({
+    const lastOffer = [...offers].reverse().find((item) => item !== null)
+    expect(lastOffer).toBeDefined()
+    expect(lastOffer!.quote).toMatchObject({
       source: 'document',
-      filePath: 'private/memo.docx',
-      isPrivateFile: true
+      filePath: 'docs/memo.docx'
     })
-    expect(lastPrivateOffer!.quote.text).toContain('Key migration milestone for Q3.')
-
-    // Re-render as in-context document and verify isPrivateFile becomes false.
-    offers.length = 0
-    const publicDoc = makeDocumentFile(
-      'public/spec.docx',
-      '<p>Public specification clause.</p>'
-    )
-
-    await act(async () => {
-      root.render(
-        <WordEditor
-          file={publicDoc}
-          isInContext={true}
-          onChange={() => {}}
-          onSaveNow={() => {}}
-          onOffer={(offer) => offers.push(offer)}
-        />
-      )
-    })
-    await flushReact()
-
-    const publicP = container.querySelector('.ProseMirror p')
-    expect(publicP?.firstChild).not.toBeNull()
-    const publicRange = document.createRange()
-    publicRange.setStart(publicP!.firstChild!, 0)
-    publicRange.setEnd(publicP!.firstChild!, publicP!.firstChild!.textContent!.length)
-    selection.removeAllRanges()
-    selection.addRange(publicRange)
-
-    await act(async () => {
-      publicP!.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
-    })
-    await flushReact()
-
-    const lastPublicOffer = [...offers].reverse().find((item) => item !== null)
-    expect(lastPublicOffer).toBeDefined()
-    expect(lastPublicOffer!.quote).toMatchObject({
-      source: 'document',
-      filePath: 'public/spec.docx',
-      isPrivateFile: false
-    })
-    expect(lastPublicOffer!.quote.text).toContain('Public specification clause.')
+    expect(lastOffer!.quote.text).toContain('Key migration milestone for Q3.')
   })
 
-  it('formatUserPromptWithQuote strips filePath for private Word documents and includes it for in-context documents', () => {
-    const inContextSet = new Set(['public/report.docx'])
-    const isPathInContext = (relPath: string): boolean => inContextSet.has(relPath)
-
-    // Private Word document strips filePath.
-    const privateDocPrompt = formatUserPromptWithQuote(
-      'Rewrite this',
-      {
-        text: 'Confidential draft paragraph',
-        source: 'document',
-        filePath: 'private/board.docx',
-        isPrivateFile: true
-      },
-      isPathInContext
-    )
-    expect(privateDocPrompt).toContain(PRIVATE_QUOTE_PREAMBLE)
-    expect(privateDocPrompt).toContain('> Confidential draft paragraph')
-    expect(privateDocPrompt).toContain('Rewrite this')
-    expect(privateDocPrompt).not.toContain('board.docx')
-    expect(privateDocPrompt).not.toContain('private/board.docx')
-
-    // Defense-in-depth: excluded file with isPrivateFile: false still strips filePath.
-    const defensePrompt = formatUserPromptWithQuote(
-      'Check tone',
-      {
-        text: 'Excluded passage',
-        source: 'document',
-        filePath: 'private/board.docx',
-        isPrivateFile: false
-      },
-      isPathInContext
-    )
-    expect(defensePrompt).toContain(PRIVATE_QUOTE_PREAMBLE)
-    expect(defensePrompt).not.toContain('board.docx')
-
-    // In-context Word document includes file path.
-    const publicDocPrompt = formatUserPromptWithQuote(
-      'Summarize',
-      {
-        text: 'Revenue grew 24% YoY.',
-        source: 'document',
-        filePath: 'public/report.docx',
-        isPrivateFile: false
-      },
-      isPathInContext
-    )
-    expect(publicDocPrompt).not.toContain(PRIVATE_QUOTE_PREAMBLE)
-    expect(publicDocPrompt).toContain('[Selected excerpt from file: public/report.docx]')
-    expect(publicDocPrompt).toContain('> Revenue grew 24% YoY.')
+  it('formatUserPromptWithQuote formats Word document quotes with file path', () => {
+    const prompt = formatUserPromptWithQuote('Summarize', {
+      text: 'Revenue grew 24% YoY.',
+      source: 'document',
+      filePath: 'public/report.docx'
+    })
+    expect(prompt).toContain('[Selected excerpt from file: public/report.docx]')
+    expect(prompt).toContain('> Revenue grew 24% YoY.')
+    expect(prompt).toContain('Summarize')
   })
 
-  it('quoteLabelText redacts private document quotes and formats in-context document labels cleanly', () => {
-    expect(
-      quoteLabelText({
-        text: 'secret',
-        source: 'document',
-        filePath: 'private/contract.docx',
-        isPrivateFile: true
-      })
-    ).toBe('Selected passage from private file')
-
+  it('quoteLabelText formats document labels cleanly', () => {
     expect(
       quoteLabelText({
         text: 'excerpt',
         source: 'document',
-        filePath: 'docs/report.docx',
-        isPrivateFile: false
+        filePath: 'docs/report.docx'
       })
     ).toBe('report.docx')
 
     expect(
       quoteLabelText({
         text: 'excerpt',
-        source: 'document',
-        isPrivateFile: false
+        source: 'document'
       })
     ).toBe('From document')
   })

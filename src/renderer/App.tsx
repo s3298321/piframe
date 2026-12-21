@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, JSX } from 'react'
 import type {
   ChatQuote,
-  ContextScopeState,
   ThemeId,
   ThemeState,
   VaultInfo,
@@ -11,7 +10,7 @@ import type {
   VaultTreeNode
 } from '@shared/types'
 import { applyThemeVariables } from '../core'
-import ActionButton from './components/ActionButton'
+import ActionButton, { Icon } from './components/ActionButton'
 import ConfirmDialog, { type ConfirmRequest } from './components/ConfirmDialog'
 import PiframeLogo from './components/PiframeLogo'
 import TitleBar from './components/TitleBar'
@@ -68,7 +67,7 @@ export function App(): JSX.Element {
   const [bootError, setBootError] = useState<string | null>(null)
   const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: SettingsTab }>({
     open: false,
-    tab: 'providers'
+    tab: 'workspace'
   })
 
   const refreshRecent = useCallback(async (): Promise<void> => {
@@ -140,6 +139,15 @@ export function App(): JSX.Element {
     if (picked) await openVault(picked)
   }, [openVault])
 
+  const removeRecentVault = useCallback(async (vaultPath: string): Promise<void> => {
+    try {
+      const updated = await window.piframe.vault.removeRecent(vaultPath)
+      setRecentVaults(updated)
+    } catch {
+      // Non-fatal.
+    }
+  }, [])
+
   const handleThemeChange = useCallback(async (theme: ThemeId): Promise<void> => {
     const next = await window.piframe.app.setTheme(theme)
     setThemeState(next)
@@ -194,15 +202,25 @@ export function App(): JSX.Element {
                 <h2>Recent vaults</h2>
                 <div className="welcome-recent-list">
                   {recentVaults.map((entry) => (
-                    <button
-                      key={entry.path}
-                      type="button"
-                      className="welcome-recent-row"
-                      onClick={() => void openVault(entry.path)}
-                    >
-                      <strong>{entry.name}</strong>
-                      <span>{entry.path}</span>
-                    </button>
+                    <div key={entry.path} className="welcome-recent-item">
+                      <button
+                        type="button"
+                        className="welcome-recent-row"
+                        onClick={() => void openVault(entry.path)}
+                      >
+                        <strong>{entry.name}</strong>
+                        <span>{entry.path}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="welcome-recent-remove"
+                        aria-label={`Remove ${entry.name} from recent vaults`}
+                        title="Remove from recent vaults"
+                        onClick={() => void removeRecentVault(entry.path)}
+                      >
+                        <Icon name="close" />
+                      </button>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -217,7 +235,7 @@ export function App(): JSX.Element {
             theme={themeState.theme}
             onThemeChange={handleThemeChange}
             onUpdateSettings={async () => undefined}
-            onProvidersChanged={() => undefined}
+            onPiStateChanged={() => undefined}
             onClose={() => setSettingsModal((current) => ({ ...current, open: false }))}
           />
         )}
@@ -262,7 +280,6 @@ function VaultWorkspaceShell({
   const vault = initialVaultState.vault
   const [settings, setSettings] = useState<VaultSettings>(initialVaultState.settings)
   const [tree, setTree] = useState<VaultTreeNode[]>(initialVaultState.tree)
-  const [contextScope, setContextScope] = useState<ContextScopeState>(initialVaultState.contextScope)
   const [activeFilePath, setActiveFilePath] = useState<string | null>(() => {
     const saved = initialVaultState.settings.activeFilePath
     if (saved && findNode(initialVaultState.tree, saved)) return saved
@@ -278,13 +295,7 @@ function VaultWorkspaceShell({
   const activeFileRef = useRef<string | null>(activeFilePath)
   activeFileRef.current = activeFilePath
 
-  const chat = usePiChat(
-    vault.path,
-    settings.defaultProvider,
-    settings.defaultModel,
-    settings.defaultThinkingLevel,
-    settings.chatOpen
-  )
+  const chat = usePiChat(vault.path, settings.chatOpen)
 
   const refreshTree = useCallback(async (): Promise<VaultTreeNode[]> => {
     const next = await window.piframe.vault.getTree()
@@ -321,7 +332,7 @@ function VaultWorkspaceShell({
     void window.piframe.nav.setActiveFile(activeFilePath).catch(() => undefined)
   }, [activeFilePath])
 
-  // Subscribe to vault filesystem watcher and context scope changes.
+  // Subscribe to vault filesystem watcher events.
   useEffect(() => {
     const offWatch = window.piframe.vault.watch((event) => {
       if (event.type === 'tree-changed' || event.type === 'file-removed') {
@@ -338,13 +349,8 @@ function VaultWorkspaceShell({
         }
       }
     })
-    const offContext = window.piframe.context.onChanged((scope) => {
-      setContextScope(scope)
-      void refreshTree()
-    })
     return () => {
       offWatch()
-      offContext()
     }
   }, [refreshTree])
 
@@ -474,32 +480,6 @@ function VaultWorkspaceShell({
     [refreshTree, selectFile]
   )
 
-  const handleAddToContext = useCallback(
-    async (relPath: string): Promise<void> => {
-      try {
-        const scope = await window.piframe.context.addPath(relPath)
-        setContextScope(scope)
-        await refreshTree()
-      } catch (err) {
-        setErrorBanner((err as Error).message)
-      }
-    },
-    [refreshTree]
-  )
-
-  const handleRemoveFromContext = useCallback(
-    async (relPath: string): Promise<void> => {
-      try {
-        const scope = await window.piframe.context.removePath(relPath)
-        setContextScope(scope)
-        await refreshTree()
-      } catch (err) {
-        setErrorBanner((err as Error).message)
-      }
-    },
-    [refreshTree]
-  )
-
   const handleFileRenamedFromWorkspace = useCallback(
     (oldPath: string, newPath: string): void => {
       if (activeFileRef.current === oldPath) {
@@ -520,12 +500,6 @@ function VaultWorkspaceShell({
     },
     [settings.chatOpen, updateSettings]
   )
-
-  const activeIsInContext = useMemo(() => {
-    if (!activeFilePath) return false
-    if (contextScope.resolvedFiles.includes(activeFilePath)) return true
-    return Boolean(findNode(tree, activeFilePath)?.inContext)
-  }, [activeFilePath, contextScope.resolvedFiles, tree])
 
   const deleteRequest: ConfirmRequest | null = pendingDelete
     ? {
@@ -578,17 +552,14 @@ function VaultWorkspaceShell({
           onMove={handleMove}
           onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
           onImportDropped={handleImportDropped}
-          onAddToContext={handleAddToContext}
-          onRemoveFromContext={handleRemoveFromContext}
           onPickVault={() => void onPickVault()}
           onSelectVault={(path) => void onSelectVault(path)}
-          onOpenSettings={() => onSetSettingsModal({ open: true, tab: 'providers' })}
+          onOpenSettings={() => onSetSettingsModal({ open: true, tab: 'workspace' })}
         />
 
         <WorkspaceView
           vaultPath={vault.path}
           activeFilePath={activeFilePath}
-          isInContext={activeIsInContext}
           settings={settings}
           onUpdateSettings={(patch) => void updateSettings(patch)}
           onFileRenamed={handleFileRenamedFromWorkspace}
@@ -608,14 +579,11 @@ function VaultWorkspaceShell({
             width={settings.chatWidth}
             textScale={settings.textScale}
             chat={chat}
-            voiceProvider={settings.voiceProvider}
-            voiceModel={settings.voiceModel}
-            voiceId={settings.voiceId}
             quote={quote}
             onQuoteClear={() => setQuote(null)}
             onAskAbout={handleAskAbout}
             onWidthChange={(chatWidth) => persistWidthDebounced({ chatWidth })}
-            onOpenSettings={(tab = 'providers') => onSetSettingsModal({ open: true, tab })}
+            onOpenSettings={(tab = 'pi') => onSetSettingsModal({ open: true, tab })}
           />
         </div>
       </div>
@@ -637,9 +605,10 @@ function VaultWorkspaceShell({
           vaultPath={vault.path}
           settings={settings}
           theme={themeState.theme}
+          activeSessionId={chat.activeId}
           onThemeChange={onThemeChange}
           onUpdateSettings={updateSettings}
-          onProvidersChanged={() => void chat.refreshCatalog()}
+          onPiStateChanged={() => void chat.refreshCatalog()}
           onClose={() => onSetSettingsModal({ ...settingsModal, open: false })}
         />
       )}

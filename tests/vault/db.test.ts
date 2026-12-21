@@ -20,10 +20,9 @@ describe('vault/db (VaultDatabase)', () => {
     rmSync(vaultDir, { recursive: true, force: true })
   })
 
-  it('initializes <vault>/.piframe/piframe.db with default settings and empty context allowlist', () => {
+  it('initializes <vault>/.piframe/piframe.db with default settings', () => {
     expect(existsSync(path.join(vaultDir, '.piframe', 'piframe.db'))).toBe(true)
     expect(db.getSettings()).toEqual(DEFAULT_VAULT_SETTINGS)
-    expect(db.listContextEntries()).toEqual([])
     expect(db.getNavigationHistory()).toEqual([])
     expect(db.listSessionMeta()).toEqual([])
   })
@@ -35,12 +34,6 @@ describe('vault/db (VaultDatabase)', () => {
       textScale: 1.25,
       chatOpen: true,
       sketch: { width: 640, height: 480, shortcut: 'Mod-k' },
-      defaultProvider: 'anthropic',
-      defaultModel: 'claude-sonnet-4-5',
-      defaultThinkingLevel: 'high',
-      titleProvider: 'openai',
-      titleModel: 'gpt-4o-mini',
-      titleThinkingLevel: 'minimal',
       activeFilePath: 'notes/welcome.md'
     })
 
@@ -49,12 +42,6 @@ describe('vault/db (VaultDatabase)', () => {
     expect(updated.textScale).toBe(1.25)
     expect(updated.chatOpen).toBe(true)
     expect(updated.sketch).toEqual({ width: 640, height: 480, shortcut: 'Mod-k' })
-    expect(updated.defaultProvider).toBe('anthropic')
-    expect(updated.defaultModel).toBe('claude-sonnet-4-5')
-    expect(updated.defaultThinkingLevel).toBe('high')
-    expect(updated.titleProvider).toBe('openai')
-    expect(updated.titleModel).toBe('gpt-4o-mini')
-    expect(updated.titleThinkingLevel).toBe('minimal')
     expect(updated.activeFilePath).toBe('notes/welcome.md')
 
     db.close()
@@ -68,35 +55,6 @@ describe('vault/db (VaultDatabase)', () => {
     expect(() => db.updateSettings({ assetsDir: '../outside' })).toThrow()
     expect(() => db.updateSettings({ assetsDir: '.piframe/assets' })).toThrow()
     expect(db.getSettings().assetsDir).toBe('.assets')
-  })
-
-  it('handles context_entries CRUD, prefix deletion (including SQL wildcard chars), and renames', () => {
-    db.upsertContextEntry('docs_100%', 'folder', 1000)
-    db.upsertContextEntry('docs_100%/a.md', 'file', 1001)
-    db.upsertContextEntry('docsX1000/b.md', 'file', 1002)
-
-    expect(db.listContextEntries()).toHaveLength(3)
-
-    // Delete prefix `docs_100%` must NOT affect `docsX1000/b.md` despite `_` and `%`!
-    const deletedCount = db.deleteContextEntriesWithPrefix('docs_100%', false)
-    expect(deletedCount).toBe(1)
-    expect(db.getContextEntry('docs_100%')).not.toBeNull()
-    expect(db.getContextEntry('docs_100%/a.md')).toBeNull()
-    expect(db.getContextEntry('docsX1000/b.md')).not.toBeNull()
-
-    // Rename folder and descendants.
-    db.upsertContextEntry('folder/sub/note.md', 'file', 2000)
-    db.upsertContextEntry('folder', 'folder', 2001)
-    db.renameContextEntries('folder', 'renamed')
-
-    expect(db.getContextEntry('folder')).toBeNull()
-    expect(db.getContextEntry('folder/sub/note.md')).toBeNull()
-    expect(db.getContextEntry('renamed')).toEqual({ path: 'renamed', kind: 'folder', addedAt: 2001 })
-    expect(db.getContextEntry('renamed/sub/note.md')).toEqual({
-      path: 'renamed/sub/note.md',
-      kind: 'file',
-      addedAt: 2000
-    })
   })
 
   it('records navigation history, deduplicates consecutive repeats, prunes at 200, and tracks renames', () => {

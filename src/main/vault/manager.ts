@@ -1,7 +1,7 @@
 /**
  * VaultManager: orchestrates opening a vault (`<vault>/.piframe/piframe.db`),
  * debounced recursive filesystem watching, recent vaults persistence,
- * file/asset/context/navigation operations, and session metadata storage.
+ * file/asset/navigation operations, and session metadata storage.
  */
 
 import {
@@ -9,16 +9,15 @@ import {
   type FSWatcher,
   mkdirSync,
   readFileSync,
+  realpathSync,
   statSync,
   watch
 } from 'node:fs'
 import path from 'node:path'
 import * as electron from 'electron'
-import { DEFAULT_SYSTEM_PROMPTS } from '../../shared/prompts'
 import {
   DEFAULT_SKETCH_SETTINGS,
   DEFAULT_VAULT_SETTINGS,
-  type ContextScopeState,
   type DocumentWritePayload,
   type FileContentResult,
   type FileWriteResult,
@@ -43,7 +42,6 @@ import {
   saveVaultImage,
   saveVaultSketch
 } from './assets'
-import { ContextScopeManager } from './context-scope'
 import {
   type SessionMetaInput,
   type StoredVenvRecord,
@@ -106,14 +104,12 @@ interface ActiveVaultContext {
   vaultPath: string
   info: VaultInfo
   db: VaultDatabase
-  scope: ContextScopeManager
 }
 
 function defaultSettingsCopy(): VaultSettings {
   return {
     ...DEFAULT_VAULT_SETTINGS,
-    sketch: { ...DEFAULT_SKETCH_SETTINGS },
-    systemPrompts: { ...DEFAULT_SYSTEM_PROMPTS }
+    sketch: { ...DEFAULT_SKETCH_SETTINGS }
   }
 }
 
@@ -149,7 +145,6 @@ export class VaultManager {
   private readonly pendingWatchPaths = new Set<string>()
   private readonly lastSelfWriteMtimeMs = new Map<string, number>()
   private readonly watchListeners = new Set<(event: VaultWatchEvent) => void>()
-  private readonly contextListeners = new Set<(scope: ContextScopeState) => void>()
 
   constructor(options?: VaultManagerOptions) {
     this.userDataDir = options?.userDataDir ?? resolveDefaultUserDataDir()
@@ -170,7 +165,6 @@ export class VaultManager {
     this.close()
 
     const db = new VaultDatabase(realVaultPath)
-    const scope = new ContextScopeManager(realVaultPath, db, () => db.getSettings().assetsDir)
     const info: VaultInfo = {
       path: realVaultPath,
       name: path.basename(realVaultPath),
@@ -180,22 +174,19 @@ export class VaultManager {
     this.active = {
       vaultPath: realVaultPath,
       info,
-      db,
-      scope
+      db
     }
 
     this.recordRecentVault(info)
     this.startWatcher(realVaultPath)
 
     const settings = db.getSettings()
-    const contextScope = scope.getState()
-    const tree = buildVaultTree(realVaultPath, settings.assetsDir, scope)
+    const tree = buildVaultTree(realVaultPath, settings.assetsDir)
 
     return {
       vault: info,
       settings,
-      tree,
-      contextScope
+      tree
     }
   }
 
@@ -219,13 +210,11 @@ export class VaultManager {
       return null
     }
     const settings = this.active.db.getSettings()
-    const contextScope = this.active.scope.getState()
-    const tree = buildVaultTree(this.active.vaultPath, settings.assetsDir, this.active.scope)
+    const tree = buildVaultTree(this.active.vaultPath, settings.assetsDir)
     return {
       vault: { ...this.active.info },
       settings,
-      tree,
-      contextScope
+      tree
     }
   }
 
@@ -247,7 +236,7 @@ export class VaultManager {
   getTree(): VaultTreeNode[] {
     const active = this.requireActive()
     const settings = active.db.getSettings()
-    return buildVaultTree(active.vaultPath, settings.assetsDir, active.scope)
+    return buildVaultTree(active.vaultPath, settings.assetsDir)
   }
 
   /** Returns the list of recently opened vaults that still exist on disk. */
@@ -290,19 +279,42 @@ export class VaultManager {
     }
   }
 
+  /** Removes a vault path from the persisted recent vaults list without touching files on disk. */
+  removeRecent(vaultPath: string): VaultInfo[] {
+    const recentFile = this.getRecentVaultsFilePath()
+    if (recentFile === null) {
+      return []
+    }
+    let resolvedTarget = path.resolve(vaultPath)
+    try {
+      resolvedTarget = realpathSync(resolvedTarget)
+    } catch {
+      // Keep resolved path when target no longer exists.
+    }
+    const updated = this.getRecent().filter((item) => {
+      if (item.path === vaultPath || item.path === resolvedTarget) {
+        return false
+      }
+      try {
+        return realpathSync(item.path) !== resolvedTarget
+      } catch {
+        return true
+      }
+    })
+    try {
+      mkdirSync(path.dirname(recentFile), { recursive: true })
+      atomicWriteBytes(recentFile, JSON.stringify(updated, null, 2))
+    } catch {
+      // Non-fatal: failing to persist recent list should not crash the app.
+    }
+    return updated
+  }
+
   /** Subscribes to debounced vault filesystem change events. Returns an unsubscribe function. */
   onWatchEvent(listener: (event: VaultWatchEvent) => void): () => void {
     this.watchListeners.add(listener)
     return () => {
       this.watchListeners.delete(listener)
-    }
-  }
-
-  /** Subscribes to context scope changes. Returns an unsubscribe function. */
-  onContextChanged(listener: (scope: ContextScopeState) => void): () => void {
-    this.contextListeners.add(listener)
-    return () => {
-      this.contextListeners.delete(listener)
     }
   }
 
@@ -357,15 +369,14 @@ export class VaultManager {
         throw new VaultPathError('EINVAL', `File already exists: ${targetRel}`)
       }
       await createEmptyOfficeFile(targetAbs, ext)
-      return buildSingleNode(active.vaultPath, targetRel, assetsDir, active.scope)
+      return buildSingleNode(active.vaultPath, targetRel, assetsDir)
     }
     return createVaultFile(
       active.vaultPath,
       parentRelPath,
       name,
       initialContent,
-      assetsDir,
-      active.scope
+      assetsDir
     )
   }
 
@@ -408,7 +419,7 @@ export class VaultManager {
     const active = this.requireActive()
     const assetsDir = active.db.getSettings().assetsDir
     const converted = await convertOfficeToModern(active.vaultPath, relPath)
-    return buildSingleNode(active.vaultPath, converted.relPath, assetsDir, active.scope)
+    return buildSingleNode(active.vaultPath, converted.relPath, assetsDir)
   }
 
   async saveOfficeCopy(
@@ -418,13 +429,13 @@ export class VaultManager {
     const active = this.requireActive()
     const assetsDir = active.db.getSettings().assetsDir
     const copied = await saveOfficeCopy(active.vaultPath, relPath, payload)
-    return buildSingleNode(active.vaultPath, copied.relPath, assetsDir, active.scope)
+    return buildSingleNode(active.vaultPath, copied.relPath, assetsDir)
   }
 
   createFolder(parentRelPath: string, name: string): VaultTreeNode {
     const active = this.requireActive()
     const assetsDir = active.db.getSettings().assetsDir
-    return createVaultFolder(active.vaultPath, parentRelPath, name, assetsDir, active.scope)
+    return createVaultFolder(active.vaultPath, parentRelPath, name, assetsDir)
   }
 
   rename(relPath: string, newName: string): VaultTreeNode {
@@ -434,21 +445,18 @@ export class VaultManager {
       active.vaultPath,
       relPath,
       newName,
-      assetsDir,
-      active.scope
+      assetsDir
     )
     if (oldRelPath !== newRelPath) {
       this.syncRenamedReferences(active, oldRelPath, newRelPath)
-      this.emitContextChanged(active.scope.getState())
     }
     return node
   }
 
   delete(relPath: string): void {
     const active = this.requireActive()
-    const deletedRelPath = deleteVaultEntry(active.vaultPath, relPath, active.scope)
+    const deletedRelPath = deleteVaultEntry(active.vaultPath, relPath)
     this.syncDeletedReferences(active, deletedRelPath)
-    this.emitContextChanged(active.scope.getState())
   }
 
   move(sourceRelPath: string, targetFolderRelPath: string): VaultTreeNode {
@@ -458,12 +466,10 @@ export class VaultManager {
       active.vaultPath,
       sourceRelPath,
       targetFolderRelPath,
-      assetsDir,
-      active.scope
+      assetsDir
     )
     if (oldRelPath !== newRelPath) {
       this.syncRenamedReferences(active, oldRelPath, newRelPath)
-      this.emitContextChanged(active.scope.getState())
     }
     return node
   }
@@ -491,8 +497,7 @@ export class VaultManager {
       active.vaultPath,
       targetFolderRelPath,
       sourcePaths,
-      assetsDir,
-      active.scope
+      assetsDir
     )
   }
 
@@ -528,50 +533,6 @@ export class VaultManager {
     return pruneVaultOrphanAssets(active.vaultPath, assetsDir, options)
   }
 
-  // --- context.* ---
-
-  getContextScope(): ContextScopeState {
-    if (this.active === null) {
-      return { entries: [], resolvedFiles: [] }
-    }
-    return this.active.scope.getState()
-  }
-
-  addPathToContext(relPath: string): ContextScopeState {
-    const active = this.requireActive()
-    const state = active.scope.addPath(relPath)
-    this.emitContextChanged(state)
-    return state
-  }
-
-  removePathFromContext(relPath: string): ContextScopeState {
-    const active = this.requireActive()
-    const state = active.scope.removePath(relPath)
-    this.emitContextChanged(state)
-    return state
-  }
-
-  isPathInContext(relPath: string): boolean {
-    if (this.active === null) {
-      return false
-    }
-    return this.active.scope.isPathInContext(relPath)
-  }
-
-  isFolderDirectlyInContext(relPath: string): boolean {
-    if (this.active === null) {
-      return false
-    }
-    return this.active.scope.isFolderDirectlyInContext(relPath)
-  }
-
-  canCreateFileAt(relPath: string): boolean {
-    if (this.active === null) {
-      return false
-    }
-    return this.active.scope.canCreateFileAt(relPath)
-  }
-
   // --- nav.* ---
 
   setActiveFile(relPath: string | null): void {
@@ -586,7 +547,7 @@ export class VaultManager {
     active.db.recordNavigation(normalized)
   }
 
-  getActiveFile(): { path: string; inContext: boolean } | null {
+  getActiveFile(): { path: string } | null {
     if (this.active === null) {
       return null
     }
@@ -594,10 +555,7 @@ export class VaultManager {
     if (activePath === null) {
       return null
     }
-    return {
-      path: activePath,
-      inContext: this.active.scope.isPathInContext(activePath)
-    }
+    return { path: activePath }
   }
 
   getNavigationHistory(limit?: number): NavigationEntry[] {
@@ -607,8 +565,7 @@ export class VaultManager {
     const records = this.active.db.getNavigationHistory(limit)
     return records.map((record) => ({
       path: record.path,
-      openedAt: record.openedAt,
-      inContext: this.active!.scope.isPathInContext(record.path)
+      openedAt: record.openedAt
     }))
   }
 
@@ -901,16 +858,6 @@ export class VaultManager {
     for (const listener of this.watchListeners) {
       try {
         listener(event)
-      } catch {
-        // Isolate listener errors.
-      }
-    }
-  }
-
-  private emitContextChanged(scope: ContextScopeState): void {
-    for (const listener of this.contextListeners) {
-      try {
-        listener(scope)
       } catch {
         // Isolate listener errors.
       }

@@ -1,7 +1,7 @@
 /**
  * Vault file operations: classification, binary/UTF-8 detection, reading,
  * atomic writing with SHA-256 conflict detection, CRUD, drag-and-drop import,
- * and recursive VaultTreeNode building with context scope markers.
+ * and recursive VaultTreeNode building.
  */
 
 import { createHash, randomUUID } from 'node:crypto'
@@ -33,7 +33,6 @@ import type {
   VaultTreeNode
 } from '../../shared/types'
 import { createEmptyNotebook, serializeNotebook } from '../../core/notebook'
-import type { ContextScopeManager } from './context-scope'
 import {
   getRealVaultRoot,
   isHiddenSystemEntry,
@@ -473,8 +472,7 @@ export function createVaultFile(
   parentRelPath: string,
   name: string,
   initialContent: string | undefined,
-  assetsDir: string,
-  scope: ContextScopeManager
+  assetsDir: string
 ): VaultTreeNode {
   const safeParent = normalizeRelPath(parentRelPath, { allowEmpty: true })
   const safeName = validateEntryName(name)
@@ -497,7 +495,7 @@ export function createVaultFile(
       : (initialContent ?? '')
 
   atomicWriteBytes(targetAbs, Buffer.from(contentToWrite, 'utf8'))
-  return buildSingleNode(vaultPath, targetRel, assetsDir, scope)
+  return buildSingleNode(vaultPath, targetRel, assetsDir)
 }
 
 /** Creates a new folder inside `parentRelPath` (empty string for vault root). */
@@ -505,8 +503,7 @@ export function createVaultFolder(
   vaultPath: string,
   parentRelPath: string,
   name: string,
-  assetsDir: string,
-  scope: ContextScopeManager
+  assetsDir: string
 ): VaultTreeNode {
   const safeParent = normalizeRelPath(parentRelPath, { allowEmpty: true })
   const safeName = validateEntryName(name)
@@ -523,16 +520,15 @@ export function createVaultFolder(
   }
 
   mkdirSync(targetAbs)
-  return buildSingleNode(vaultPath, targetRel, assetsDir, scope)
+  return buildSingleNode(vaultPath, targetRel, assetsDir)
 }
 
-/** Renames a file or folder in place and updates context scope entries accordingly. */
+/** Renames a file or folder in place. */
 export function renameVaultEntry(
   vaultPath: string,
   relPath: string,
   newName: string,
-  assetsDir: string,
-  scope: ContextScopeManager
+  assetsDir: string
 ): { oldRelPath: string; newRelPath: string; node: VaultTreeNode } {
   const oldRel = normalizeRelPath(relPath)
   const safeNewName = validateEntryName(newName)
@@ -544,7 +540,7 @@ export function renameVaultEntry(
     return {
       oldRelPath: oldRel,
       newRelPath: newRel,
-      node: buildSingleNode(vaultPath, newRel, assetsDir, scope)
+      node: buildSingleNode(vaultPath, newRel, assetsDir)
     }
   }
 
@@ -555,25 +551,19 @@ export function renameVaultEntry(
   }
 
   renameSync(oldAbs, newAbs)
-  scope.handleRename(oldRel, newRel)
 
   return {
     oldRelPath: oldRel,
     newRelPath: newRel,
-    node: buildSingleNode(vaultPath, newRel, assetsDir, scope)
+    node: buildSingleNode(vaultPath, newRel, assetsDir)
   }
 }
 
-/** Deletes a file or folder recursively and cleans up context scope entries. */
-export function deleteVaultEntry(
-  vaultPath: string,
-  relPath: string,
-  scope: ContextScopeManager
-): string {
+/** Deletes a file or folder recursively. */
+export function deleteVaultEntry(vaultPath: string, relPath: string): string {
   const normalized = normalizeRelPath(relPath)
   const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
   rmSync(absPath, { recursive: true, force: false })
-  scope.handleDelete(normalized)
   return normalized
 }
 
@@ -582,8 +572,7 @@ export function moveVaultEntry(
   vaultPath: string,
   sourceRelPath: string,
   targetFolderRelPath: string,
-  assetsDir: string,
-  scope: ContextScopeManager
+  assetsDir: string
 ): { oldRelPath: string; newRelPath: string; node: VaultTreeNode } {
   const sourceRel = normalizeRelPath(sourceRelPath)
   const targetFolderRel = normalizeRelPath(targetFolderRelPath, { allowEmpty: true })
@@ -607,7 +596,7 @@ export function moveVaultEntry(
     return {
       oldRelPath: sourceRel,
       newRelPath: destRel,
-      node: buildSingleNode(vaultPath, destRel, assetsDir, scope)
+      node: buildSingleNode(vaultPath, destRel, assetsDir)
     }
   }
 
@@ -617,12 +606,11 @@ export function moveVaultEntry(
   }
 
   renameSync(sourceAbs, destAbs)
-  scope.handleMove(sourceRel, destRel)
 
   return {
     oldRelPath: sourceRel,
     newRelPath: destRel,
-    node: buildSingleNode(vaultPath, destRel, assetsDir, scope)
+    node: buildSingleNode(vaultPath, destRel, assetsDir)
   }
 }
 
@@ -671,8 +659,7 @@ export function importDroppedEntries(
   vaultPath: string,
   targetFolderRelPath: string,
   sourcePaths: string[],
-  assetsDir: string,
-  scope: ContextScopeManager
+  assetsDir: string
 ): VaultTreeNode[] {
   const targetFolderRel = normalizeRelPath(targetFolderRelPath, { allowEmpty: true })
   const targetFolderAbs = resolveVaultPath(vaultPath, targetFolderRel, {
@@ -717,7 +704,7 @@ export function importDroppedEntries(
       continue
     }
 
-    imported.push(buildSingleNode(vaultPath, destRel, assetsDir, scope))
+    imported.push(buildSingleNode(vaultPath, destRel, assetsDir))
   }
 
   return imported
@@ -726,29 +713,10 @@ export function importDroppedEntries(
 interface TreeScanContext {
   realRoot: string
   assetsDir: string
-  directFiles: Set<string>
-  directFolders: Set<string>
-  referencedAssets: Set<string>
 }
 
-function createTreeScanContext(
-  vaultPath: string,
-  assetsDir: string,
-  scope: ContextScopeManager
-): TreeScanContext {
-  const realRoot = getRealVaultRoot(vaultPath)
-  const { entries } = scope.getState()
-  const directFiles = new Set<string>()
-  const directFolders = new Set<string>()
-  for (const entry of entries) {
-    if (entry.kind === 'folder') {
-      directFolders.add(entry.path)
-    } else {
-      directFiles.add(entry.path)
-    }
-  }
-  const referencedAssets = scope.getReferencedAssets()
-  return { realRoot, assetsDir, directFiles, directFolders, referencedAssets }
+function createTreeScanContext(vaultPath: string, assetsDir: string): TreeScanContext {
+  return { realRoot: getRealVaultRoot(vaultPath), assetsDir }
 }
 
 function compareTreeNodes(a: VaultTreeNode, b: VaultTreeNode): number {
@@ -758,12 +726,7 @@ function compareTreeNodes(a: VaultTreeNode, b: VaultTreeNode): number {
   return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
 }
 
-function scanDirectory(
-  dirAbs: string,
-  parentRel: string,
-  parentInContext: boolean,
-  ctx: TreeScanContext
-): VaultTreeNode[] {
+function scanDirectory(dirAbs: string, parentRel: string, ctx: TreeScanContext): VaultTreeNode[] {
   let entries
   try {
     entries = readdirSync(dirAbs, { withFileTypes: true })
@@ -798,31 +761,23 @@ function scanDirectory(
       if (isPythonVenvDir(absPath)) {
         continue
       }
-      const directInContext = ctx.directFolders.has(relPath)
-      const inContext = parentInContext || directInContext
-      const children = scanDirectory(absPath, relPath, inContext, ctx)
+      const children = scanDirectory(absPath, relPath, ctx)
       nodes.push({
         path: relPath,
         name: entry.name,
         kind: 'folder',
         extension: '',
         mtimeMs: stat.mtimeMs,
-        inContext,
-        directInContext,
         children
       })
     } else if (stat.isFile()) {
-      const directInContext = ctx.directFiles.has(relPath)
-      const inContext = parentInContext || directInContext || ctx.referencedAssets.has(relPath)
       nodes.push({
         path: relPath,
         name: entry.name,
         kind: 'file',
         extension: getFileExtension(entry.name),
         size: stat.size,
-        mtimeMs: stat.mtimeMs,
-        inContext,
-        directInContext
+        mtimeMs: stat.mtimeMs
       })
     }
   }
@@ -833,63 +788,41 @@ function scanDirectory(
 
 /**
  * Recursively scans the vault directory and returns a sorted `VaultTreeNode[]`
- * (folders first, then alphabetical), skipping hidden system entries and escaping symlinks,
- * with `inContext` and `directInContext` populated on every node.
+ * (folders first, then alphabetical), skipping hidden system entries and escaping symlinks.
  */
-export function buildVaultTree(
-  vaultPath: string,
-  assetsDir: string,
-  scope: ContextScopeManager
-): VaultTreeNode[] {
-  const ctx = createTreeScanContext(vaultPath, assetsDir, scope)
-  return scanDirectory(ctx.realRoot, '', false, ctx)
+export function buildVaultTree(vaultPath: string, assetsDir: string): VaultTreeNode[] {
+  const ctx = createTreeScanContext(vaultPath, assetsDir)
+  return scanDirectory(ctx.realRoot, '', ctx)
 }
 
 /** Builds a single VaultTreeNode for a file or folder at `relPath`. */
 export function buildSingleNode(
   vaultPath: string,
   relPath: string,
-  assetsDir: string,
-  scope: ContextScopeManager
+  assetsDir: string
 ): VaultTreeNode {
-  const ctx = createTreeScanContext(vaultPath, assetsDir, scope)
+  const ctx = createTreeScanContext(vaultPath, assetsDir)
   const absPath = path.resolve(ctx.realRoot, relPath)
   const stat = statSync(absPath)
   const name = path.posix.basename(relPath)
 
-  let inheritedInContext = false
-  for (const folder of ctx.directFolders) {
-    if (relPath.startsWith(`${folder}/`)) {
-      inheritedInContext = true
-      break
-    }
-  }
-
   if (stat.isDirectory()) {
-    const directInContext = ctx.directFolders.has(relPath)
-    const inContext = inheritedInContext || directInContext
     return {
       path: relPath,
       name,
       kind: 'folder',
       extension: '',
       mtimeMs: stat.mtimeMs,
-      inContext,
-      directInContext,
-      children: scanDirectory(absPath, relPath, inContext, ctx)
+      children: scanDirectory(absPath, relPath, ctx)
     }
   }
 
-  const directInContext = ctx.directFiles.has(relPath)
-  const inContext = inheritedInContext || directInContext || ctx.referencedAssets.has(relPath)
   return {
     path: relPath,
     name,
     kind: 'file',
     extension: getFileExtension(name),
     size: stat.size,
-    mtimeMs: stat.mtimeMs,
-    inContext,
-    directInContext
+    mtimeMs: stat.mtimeMs
   }
 }

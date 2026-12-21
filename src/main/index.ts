@@ -18,25 +18,24 @@ import { IPC_CHANNELS } from '../shared/ipc'
 import type {
   ChatAttachment,
   ChatQuote,
-  CustomProviderApi,
-  CustomProviderConfig,
   DocumentWritePayload,
   ExtensionDialogResponse,
   OfficeExportPdfResult,
   OfficeSaveCopyPayload,
+  PiQueueMode,
+  PiStreamingBehavior,
   PiThinkingLevel,
   SketchColors,
   SketchData,
   SpreadsheetWorkbookData,
   ThemeId,
   ThemeState,
-  UserQuestionAnswers,
-  UserQuestionStep,
   VaultSettings,
   VaultState,
   VaultTreeNode
 } from '../shared/types'
-import { ElectronBrowserBackend, PiHarnessService } from './pi'
+import { AppConfigStore } from './app-config'
+import { PiRpcService } from './pi'
 import { configureBundledResources, NotebookService } from './python'
 import {
   getFileExtension,
@@ -54,10 +53,6 @@ import {
   renderPrintableHtmlToPdfBuffer,
   writePdfAtomic
 } from './vault/office'
-import { DictationController } from './voice/dictation'
-import { wantsMic } from './voice/mic'
-import { VoiceService } from './voice/service'
-import { DEFAULT_TRANSCRIPTION } from './voice/transcription'
 import {
   computeWelcomeMinimumSize,
   computeWelcomeWindowBounds,
@@ -96,36 +91,14 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null
 let currentTheme: ThemeId = 'bond'
+let appConfig: AppConfigStore | null = null
 let vaultManager: VaultManager | null = null
-let piService: PiHarnessService | null = null
+let piService: PiRpcService | null = null
 let notebookService: NotebookService | null = null
-let dictationController: DictationController | null = null
-let voiceService: VoiceService | null = null
 let unsubPiEvents: (() => void) | null = null
 let unsubWatchEvents: (() => void) | null = null
-let unsubContextEvents: (() => void) | null = null
 let isQuitting = false
 let shutdownPromise: Promise<void> | null = null
-
-/**
- * Deny by default. Allow `'media'` ONLY when the request comes from the main frame,
- * requests audio-only media, and that WebContents currently holds the single-owner mic lease.
- */
-function allowPermission(permission: string, details: unknown, senderId?: number): boolean {
-  if (permission !== 'media') return false
-  const d = (details ?? {}) as { mediaTypes?: unknown; mediaType?: unknown }
-  const types = Array.isArray(d.mediaTypes)
-    ? (d.mediaTypes as unknown[])
-    : typeof d.mediaType === 'string'
-      ? [d.mediaType]
-      : []
-  return (
-    senderId !== undefined &&
-    types.length > 0 &&
-    types.every((t) => t === 'audio') &&
-    wantsMic(senderId)
-  )
-}
 
 function sendToMainWindow(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -205,6 +178,13 @@ function applyTheme(theme: ThemeId, persistToVault: boolean): ThemeState {
   return state
 }
 
+function requireAppConfig(): AppConfigStore {
+  if (!appConfig) {
+    appConfig = new AppConfigStore(app.getPath('userData'))
+  }
+  return appConfig
+}
+
 function requireVaultManager(): VaultManager {
   if (!vaultManager) {
     throw new Error('VaultManager is not initialized.')
@@ -272,15 +252,10 @@ function normalizeImageWithElectron(
   }
 }
 
-function createPiService(vm: VaultManager): PiHarnessService {
-  const service = new PiHarnessService(vm, {
-    browserBackend: new ElectronBrowserBackend(BrowserWindow),
-    openExternal: openValidatedExternalUrl,
-    normalizeImage: normalizeImageWithElectron,
-    userDataDir: app.getPath('userData'),
-    onPluginProgress: (event) => {
-      sendToMainWindow(IPC_CHANNELS.plugins.onProgress, event)
-    }
+function createPiService(vm: VaultManager): PiRpcService {
+  const service = new PiRpcService(vm, {
+    appConfig: requireAppConfig(),
+    normalizeImage: normalizeImageWithElectron
   })
   unsubPiEvents = service.onEvent((event) => {
     sendToMainWindow(IPC_CHANNELS.pi.onEvent, event)
@@ -312,7 +287,7 @@ function createNotebookService(vm: VaultManager): NotebookService {
   })
 }
 
-function ensurePiService(): PiHarnessService {
+function ensurePiService(): PiRpcService {
   const vm = requireVaultManager()
   if (!piService) {
     piService = createPiService(vm)
@@ -339,25 +314,17 @@ async function openVaultWithLifecycle(vaultPath: string): Promise<VaultState> {
 
   const hadVaultOpen = vm.getVaultPath() !== null
 
-  // Stop active dictation, voice, or notebook kernel sessions before tearing down the previous vault.
-  dictationController?.stop(true)
-  await voiceService?.stopAllVoice(true)
+  // Stop active notebook kernels and external pi RPC processes before tearing down the previous vault.
   await notebookService?.disposeAll()
-
-  // Tear down previous vault's sessions, shadow workspaces, auth runtimes, and hidden browser window.
   await disposePiService()
 
   let state: VaultState
   try {
     state = vm.open(vaultPath)
   } finally {
-    // Always leave clean service instances ready for the active vault (or next open).
     piService = createPiService(vm)
     notebookService = createNotebookService(vm)
   }
-
-  // Initialize per-vault auth runtime & plugin discovery for the newly opened vault.
-  await piService.listPlugins()
 
   // Sync Electron nativeTheme, macOS vibrancy/background, and renderer theme with vault settings.
   applyTheme(state.settings.theme, false)
@@ -447,6 +414,8 @@ function handleImportDropped(
 }
 
 function initializeServices(): void {
+  appConfig = new AppConfigStore(app.getPath('userData'))
+
   const vm = new VaultManager({
     userDataDir: app.getPath('userData'),
     showItemInFolder: (fullPath) => {
@@ -457,37 +426,10 @@ function initializeServices(): void {
 
   unsubWatchEvents = vm.onWatchEvent((event) => {
     sendToMainWindow(IPC_CHANNELS.vault.onWatchEvent, event)
-    piService?.syncShadowsFromVault()
-  })
-
-  unsubContextEvents = vm.onContextChanged((scope) => {
-    sendToMainWindow(IPC_CHANNELS.context.onChanged, scope)
-    piService?.syncShadowsFromVault()
   })
 
   piService = createPiService(vm)
   notebookService = createNotebookService(vm)
-
-  dictationController = new DictationController({
-    getAuth: () => ensurePiService().getAuthManager(),
-    getConfig: () => {
-      if (vm.getVaultPath() === null) {
-        return DEFAULT_TRANSCRIPTION
-      }
-      return { model: vm.getSettings().dictationModel }
-    }
-  })
-
-  voiceService = new VoiceService({
-    getAuth: () => ensurePiService().getAuthManager(),
-    getSettings: () => (vm.getVaultPath() === null ? null : vm.getSettings()),
-    getVoiceContext: (sessionId) => ensurePiService().getVoiceContext(sessionId),
-    runDelegation: (sessionId, callId, task) =>
-      ensurePiService().runVoiceDelegation(sessionId, callId, task),
-    cancelDelegation: (sessionId, callId) =>
-      ensurePiService().cancelVoiceDelegation(sessionId, callId),
-    commitTurn: (sessionId, turn) => ensurePiService().commitVoiceTurn(sessionId, turn)
-  })
 }
 
 async function shutdownServices(): Promise<void> {
@@ -495,17 +437,11 @@ async function shutdownServices(): Promise<void> {
     return shutdownPromise
   }
   shutdownPromise = (async () => {
-    dictationController?.stop(false)
-    await voiceService?.stopAllVoice(false)
     await notebookService?.disposeAll()
     await disposePiService()
     if (unsubWatchEvents) {
       unsubWatchEvents()
       unsubWatchEvents = null
-    }
-    if (unsubContextEvents) {
-      unsubContextEvents()
-      unsubContextEvents = null
     }
     if (vaultManager) {
       vaultManager.close()
@@ -533,6 +469,10 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.vault.getRecent, () => requireVaultManager().getRecent())
 
+  ipcMain.handle(IPC_CHANNELS.vault.removeRecent, (_event, vaultPath: string) =>
+    requireVaultManager().removeRecent(vaultPath)
+  )
+
   ipcMain.handle(IPC_CHANNELS.vault.getState, () => requireVaultManager().getState())
 
   ipcMain.handle(
@@ -541,9 +481,6 @@ function registerIpcHandlers(): void {
       const updated = requireVaultManager().updateSettings(patch)
       if (patch.theme !== undefined) {
         applyTheme(updated.theme, false)
-      }
-      if (patch.dictationModel !== undefined) {
-        dictationController?.stop(true)
       }
       return updated
     }
@@ -711,21 +648,6 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.assets.pruneOrphans, () => requireVaultManager().pruneOrphans())
 
-  // --- context.* ---
-  ipcMain.handle(IPC_CHANNELS.context.getScope, () => requireVaultManager().getContextScope())
-
-  ipcMain.handle(IPC_CHANNELS.context.addPath, (_event, relPath: string) =>
-    requireVaultManager().addPathToContext(relPath)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.context.removePath, (_event, relPath: string) =>
-    requireVaultManager().removePathFromContext(relPath)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.context.isInContext, (_event, relPath: string) =>
-    requireVaultManager().isPathInContext(relPath)
-  )
-
   // --- nav.* ---
   ipcMain.handle(IPC_CHANNELS.nav.setActiveFile, (_event, relPath: string | null) => {
     const vm = requireVaultManager()
@@ -738,6 +660,32 @@ function registerIpcHandlers(): void {
   )
 
   // --- pi.* ---
+  ipcMain.handle(IPC_CHANNELS.pi.getStatus, async () => ensurePiService().getStatus())
+
+  ipcMain.handle(IPC_CHANNELS.pi.recheckInstall, async () => ensurePiService().recheckInstall(true))
+
+  ipcMain.handle(IPC_CHANNELS.pi.setBinaryPath, async (_event, binaryPath: string | null) =>
+    ensurePiService().setBinaryPath(binaryPath)
+  )
+
+  ipcMain.handle(IPC_CHANNELS.pi.pickBinaryPath, async () => {
+    const options: Electron.OpenDialogOptions = {
+      title: 'Select pi executable',
+      properties: ['openFile', 'showHiddenFiles']
+    }
+    const result =
+      mainWindow && !mainWindow.isDestroyed()
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.pi.setVaultTrust,
+    async (_event, decision: 'approved' | 'denied' | null) =>
+      ensurePiService().setVaultTrust(decision)
+  )
+
   ipcMain.handle(IPC_CHANNELS.pi.listSessions, async () => {
     if (requireVaultManager().getVaultPath() === null) return []
     return ensurePiService().listSessions()
@@ -792,36 +740,38 @@ function registerIpcHandlers(): void {
       sessionId: string,
       text: string,
       quote?: ChatQuote,
-      attachments?: ChatAttachment[]
-    ) => ensurePiService().sendMessage(sessionId, text, quote, attachments)
+      attachments?: ChatAttachment[],
+      streamingBehavior?: PiStreamingBehavior
+    ) => ensurePiService().sendMessage(sessionId, text, quote, attachments, streamingBehavior)
   )
 
   ipcMain.handle(IPC_CHANNELS.pi.abort, async (_event, sessionId: string) =>
     ensurePiService().abort(sessionId)
   )
 
-  ipcMain.handle(IPC_CHANNELS.pi.getPendingQuestions, async (_event, sessionId: string) => {
+  ipcMain.handle(IPC_CHANNELS.pi.clearQueue, async (_event, sessionId: string) =>
+    ensurePiService().clearQueue(sessionId)
+  )
+
+  ipcMain.handle(IPC_CHANNELS.pi.getPendingExtensionDialog, async (_event, sessionId: string) => {
     if (requireVaultManager().getVaultPath() === null) return null
-    return ensurePiService().getPendingQuestions(sessionId)
+    return ensurePiService().getPendingExtensionDialog(sessionId)
   })
 
   ipcMain.handle(
-    IPC_CHANNELS.pi.advanceQuestion,
-    async (_event, sessionId: string, step: UserQuestionStep) =>
-      ensurePiService().advanceQuestion(sessionId, step)
+    IPC_CHANNELS.pi.respondExtensionDialog,
+    async (_event, sessionId: string, requestId: string, response: ExtensionDialogResponse) =>
+      ensurePiService().respondExtensionDialog(sessionId, requestId, response)
   )
 
-  ipcMain.handle(
-    IPC_CHANNELS.pi.submitQuestions,
-    async (_event, sessionId: string, response: UserQuestionAnswers, revision: number) =>
-      ensurePiService().submitQuestions(sessionId, response, revision)
-  )
+  ipcMain.handle(IPC_CHANNELS.pi.getLiveState, async (_event, sessionId?: string) => {
+    if (requireVaultManager().getVaultPath() === null) return null
+    return ensurePiService().getLiveState(sessionId)
+  })
 
-  ipcMain.handle(IPC_CHANNELS.pi.listProviders, async () => ensurePiService().listProviders())
-
-  ipcMain.handle(IPC_CHANNELS.pi.listModels, async (_event, providerId?: string) => {
+  ipcMain.handle(IPC_CHANNELS.pi.listModels, async (_event, sessionId?: string) => {
     if (requireVaultManager().getVaultPath() === null) return []
-    return ensurePiService().listModels(providerId)
+    return ensurePiService().listModels(sessionId)
   })
 
   ipcMain.handle(
@@ -836,137 +786,34 @@ function registerIpcHandlers(): void {
       ensurePiService().setThinkingLevel(sessionId, level)
   )
 
-  ipcMain.handle(IPC_CHANNELS.pi.startOAuthLogin, async (_event, providerId: string) =>
-    ensurePiService().startOAuthLogin(providerId)
+  ipcMain.handle(
+    IPC_CHANNELS.pi.setSteeringMode,
+    async (_event, sessionId: string, mode: PiQueueMode) =>
+      ensurePiService().setSteeringMode(sessionId, mode)
   )
 
   ipcMain.handle(
-    IPC_CHANNELS.pi.submitOAuthCode,
-    async (_event, flowId: string, promptId: string, value: string) =>
-      ensurePiService().submitOAuthCode(flowId, promptId, value)
+    IPC_CHANNELS.pi.setFollowUpMode,
+    async (_event, sessionId: string, mode: PiQueueMode) =>
+      ensurePiService().setFollowUpMode(sessionId, mode)
   )
 
   ipcMain.handle(
-    IPC_CHANNELS.pi.setApiKey,
-    async (_event, providerId: string, apiKey: string) =>
-      ensurePiService().setApiKey(providerId, apiKey)
+    IPC_CHANNELS.pi.setAutoCompaction,
+    async (_event, sessionId: string, enabled: boolean) =>
+      ensurePiService().setAutoCompaction(sessionId, enabled)
   )
 
-  ipcMain.handle(IPC_CHANNELS.pi.logoutProvider, async (_event, providerId: string) =>
-    ensurePiService().logoutProvider(providerId)
+  ipcMain.handle(
+    IPC_CHANNELS.pi.compact,
+    async (_event, sessionId: string, customInstructions?: string) =>
+      ensurePiService().compact(sessionId, customInstructions)
   )
 
-  ipcMain.handle(IPC_CHANNELS.pi.listCustomProviders, async () => {
+  ipcMain.handle(IPC_CHANNELS.pi.listCommands, async (_event, sessionId?: string) => {
     if (requireVaultManager().getVaultPath() === null) return []
-    return ensurePiService().listCustomProviders()
+    return ensurePiService().listCommands(sessionId)
   })
-
-  ipcMain.handle(
-    IPC_CHANNELS.pi.saveCustomProvider,
-    async (_event, config: CustomProviderConfig) =>
-      ensurePiService().saveCustomProvider(config)
-  )
-
-  ipcMain.handle(
-    IPC_CHANNELS.pi.deleteCustomProvider,
-    async (_event, providerId: string) =>
-      ensurePiService().deleteCustomProvider(providerId)
-  )
-
-  ipcMain.handle(
-    IPC_CHANNELS.pi.discoverEndpointModels,
-    async (_event, args: { baseUrl: string; api: CustomProviderApi; apiKey?: string }) =>
-      ensurePiService().discoverEndpointModels(args.baseUrl, args.api, args.apiKey)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.pi.getLlamaState, async () =>
-    ensurePiService().getLlamaState()
-  )
-
-  ipcMain.handle(
-    IPC_CHANNELS.pi.connectLlama,
-    async (_event, args: { serverUrl: string; apiKey?: string }) =>
-      ensurePiService().connectLlama(args.serverUrl, args.apiKey)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.pi.disconnectLlama, async () =>
-    ensurePiService().disconnectLlama()
-  )
-
-  ipcMain.handle(IPC_CHANNELS.pi.loadLlamaModel, async (_event, modelId: string) =>
-    ensurePiService().loadLlamaModel(modelId)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.pi.unloadLlamaModel, async (_event, modelId: string) =>
-    ensurePiService().unloadLlamaModel(modelId)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.pi.getPendingExtensionDialog, async (_event, sessionId: string) => {
-    if (requireVaultManager().getVaultPath() === null) return null
-    return ensurePiService().getPendingExtensionDialog(sessionId)
-  })
-
-  ipcMain.handle(
-    IPC_CHANNELS.pi.respondExtensionDialog,
-    async (_event, sessionId: string, requestId: string, response: ExtensionDialogResponse) =>
-      ensurePiService().respondExtensionDialog(sessionId, requestId, response)
-  )
-
-  // --- plugins.* ---
-  ipcMain.handle(IPC_CHANNELS.plugins.list, async () => {
-    if (requireVaultManager().getVaultPath() === null) return []
-    return ensurePiService().listPlugins()
-  })
-
-  ipcMain.handle(IPC_CHANNELS.plugins.reload, async () => {
-    if (requireVaultManager().getVaultPath() === null) return []
-    return ensurePiService().reloadPlugins()
-  })
-
-  ipcMain.handle(IPC_CHANNELS.plugins.listPackages, async () => {
-    if (requireVaultManager().getVaultPath() === null) return []
-    return ensurePiService().listPluginPackages()
-  })
-
-  ipcMain.handle(IPC_CHANNELS.plugins.installPackage, async (_event, source: string) =>
-    ensurePiService().installPluginPackage(source)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.plugins.removePackage, async (_event, source: string) =>
-    ensurePiService().removePluginPackage(source)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.plugins.updatePackages, async (_event, source?: string) =>
-    ensurePiService().updatePluginPackages(source)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.plugins.checkUpdates, async () => {
-    if (requireVaultManager().getVaultPath() === null) return []
-    return ensurePiService().checkPluginUpdates()
-  })
-
-  ipcMain.handle(
-    IPC_CHANNELS.plugins.setEnabled,
-    async (_event, pluginIdOrPath: string, enabled: boolean) =>
-      ensurePiService().setPluginEnabled(pluginIdOrPath, enabled)
-  )
-
-  ipcMain.handle(IPC_CHANNELS.plugins.listCommands, async (_event, sessionId?: string) => {
-    if (requireVaultManager().getVaultPath() === null) return []
-    return ensurePiService().listExtensionCommands(sessionId)
-  })
-
-  ipcMain.handle(
-    IPC_CHANNELS.plugins.completeCommandArgs,
-    async (_event, sessionId: string, commandName: string, prefix: string) => {
-      if (requireVaultManager().getVaultPath() === null) return null
-      return ensurePiService().completeExtensionCommandArgs(sessionId, commandName, prefix)
-    }
-  )
-
-  // --- dictation.* & voice.* ---
-  dictationController?.registerIpc()
-  voiceService?.registerIpc()
 
   // --- app.* ---
   ipcMain.handle(IPC_CHANNELS.app.getTheme, () => resolveThemeState())
@@ -1103,14 +950,9 @@ function createWindow(): BrowserWindow {
     if (mainWindow === win) {
       mainWindow = null
     }
-    dictationController?.stop(false)
-    void voiceService?.stopAllVoice(false).catch(() => {
-      // Best-effort cleanup on window close.
-    })
     void notebookService?.disposeAll().catch(() => {
       // Best-effort cleanup on window close.
     })
-    // Tear down pi sessions, shadow dirs, and hidden offscreen browser window when main window closes.
     void disposePiService().catch(() => {
       // Best-effort cleanup on window close.
     })
@@ -1169,13 +1011,11 @@ app.whenReady().then(() => {
   registerPiframeAssetProtocol(() => vaultManager?.getVaultPath() ?? null)
   registerIpcHandlers()
 
-  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
-    callback(allowPermission(permission, details, details.isMainFrame ? wc.id : undefined))
+  // Deny all browser permissions by default.
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
+    callback(false)
   })
-  // Synchronous permission check required for getUserMedia in sandboxed renderers.
-  session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) =>
-    allowPermission(permission, details, wc && details.isMainFrame ? wc.id : undefined)
-  )
+  session.defaultSession.setPermissionCheckHandler(() => false)
 
   nativeTheme.on('updated', () => {
     const state = resolveThemeState()
@@ -1200,9 +1040,6 @@ app.on('before-quit', (event) => {
   if (isQuitting) return
   isQuitting = true
 
-  // On macOS, calling `app.quit()` asynchronously after `event.preventDefault()`
-  // closes windows without reaching `will-quit`/`quit`, stranding windowless
-  // processes (e.g. on `SIGTERM` restarts from `electron-vite dev --watch`).
   const forceExitTimer = setTimeout(() => {
     app.exit(0)
   }, SHUTDOWN_TIMEOUT_MS)

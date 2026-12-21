@@ -1,0 +1,206 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { SessionSearchIndex } from '../../src/main/pi/session-search'
+import {
+  buildMessagesFromBranch,
+  parseSessionJsonl,
+  readSessionMessagesFromDisk,
+  scanVaultSessions,
+  summarizeSessionFile
+} from '../../src/main/pi/session-store'
+
+describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
+  let vaultDir: string
+  let sessionsDir: string
+
+  beforeEach(() => {
+    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-sessions-'))
+    sessionsDir = path.join(vaultDir, '.piframe', 'sessions')
+    mkdirSync(sessionsDir, { recursive: true })
+  })
+
+  afterEach(() => {
+    rmSync(vaultDir, { recursive: true, force: true })
+  })
+
+  it('reconstructs active branch, pairs toolResults (preserving details), and keeps customData', () => {
+    const lines = [
+      JSON.stringify({
+        type: 'session',
+        version: 3,
+        id: 'sess-tree-1',
+        timestamp: '2026-10-01T10:00:00.000Z',
+        cwd: vaultDir
+      }),
+      JSON.stringify({
+        type: 'model_change',
+        id: 'e1',
+        parentId: null,
+        timestamp: '2026-10-01T10:00:01.000Z',
+        provider: 'anthropic',
+        modelId: 'claude-sonnet-4-5'
+      }),
+      JSON.stringify({
+        type: 'thinking_level_change',
+        id: 'e2',
+        parentId: 'e1',
+        timestamp: '2026-10-01T10:00:02.000Z',
+        thinkingLevel: 'high'
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'e3',
+        parentId: 'e2',
+        timestamp: '2026-10-01T10:00:03.000Z',
+        message: {
+          role: 'user',
+          content: '[Selected excerpt from file: notes/arch.md, line 12]\n\n> key design\n\nExplain this.',
+          timestamp: 1790848803000
+        }
+      }),
+      // Abandoned branch off e2 (must NOT appear on active branch).
+      JSON.stringify({
+        type: 'message',
+        id: 'e-abandoned',
+        parentId: 'e2',
+        timestamp: '2026-10-01T10:00:04.000Z',
+        message: {
+          role: 'user',
+          content: 'Abandoned question',
+          timestamp: 1790848804000
+        }
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'e4',
+        parentId: 'e3',
+        timestamp: '2026-10-01T10:00:05.000Z',
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'Checking arch.md' },
+            { type: 'toolCall', id: 'tc-1', name: 'read', arguments: { path: 'notes/arch.md' } },
+            { type: 'text', text: 'Here is the explanation.' }
+          ],
+          provider: 'anthropic',
+          model: 'claude-sonnet-4-5',
+          thinkingLevel: 'high',
+          stopReason: 'stop',
+          timestamp: 1790848805000
+        }
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'e5',
+        parentId: 'e4',
+        timestamp: '2026-10-01T10:00:06.000Z',
+        message: {
+          role: 'toolResult',
+          toolCallId: 'tc-1',
+          toolName: 'read',
+          content: [{ type: 'text', text: 'file body' }],
+          details: { kind: 'custom_preview', lineCount: 42 },
+          isError: false,
+          timestamp: 1790848806000
+        }
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'e6',
+        parentId: 'e5',
+        timestamp: '2026-10-01T10:00:07.000Z',
+        message: {
+          role: 'custom',
+          customType: 'my.widget',
+          content: 'Widget summary',
+          details: { chartId: 7 },
+          timestamp: 1790848807000
+        }
+      }),
+      JSON.stringify({
+        type: 'session_info',
+        id: 'e7',
+        parentId: 'e6',
+        timestamp: '2026-10-01T10:00:08.000Z',
+        name: 'Architecture Review'
+      })
+    ]
+
+    const sessionFile = path.join(sessionsDir, '2026-10-01_sess-tree-1.jsonl')
+    writeFileSync(sessionFile, lines.join('\n') + '\n', 'utf8')
+
+    const parsed = parseSessionJsonl(lines.join('\n'))
+    expect(parsed.header?.id).toBe('sess-tree-1')
+    expect(parsed.branch.some((e) => e.id === 'e-abandoned')).toBe(false)
+
+    const messages = buildMessagesFromBranch(parsed.branch)
+    expect(messages).toHaveLength(3)
+    expect(messages[0]?.role).toBe('user')
+    expect(messages[0]?.text).toBe('Explain this.')
+    expect(messages[0]?.quote).toMatchObject({
+      source: 'editor',
+      filePath: 'notes/arch.md',
+      lineStart: 12,
+      text: 'key design'
+    })
+
+    expect(messages[1]?.role).toBe('assistant')
+    expect(messages[1]?.thinking).toBe('Checking arch.md')
+    expect(messages[1]?.toolCalls?.[0]).toMatchObject({
+      toolCallId: 'tc-1',
+      toolName: 'read',
+      status: 'done',
+      outputPreview: 'file body',
+      details: { kind: 'custom_preview', lineCount: 42 }
+    })
+
+    expect(messages[2]).toMatchObject({
+      role: 'custom',
+      customType: 'my.widget',
+      customData: { chartId: 7 },
+      text: 'Widget summary'
+    })
+
+    const summary = summarizeSessionFile(sessionFile)!
+    expect(summary.id).toBe('sess-tree-1')
+    expect(summary.title).toBe('Architecture Review')
+    expect(summary.provider).toBe('anthropic')
+    expect(summary.modelId).toBe('claude-sonnet-4-5')
+    expect(summary.thinkingLevel).toBe('high')
+    expect(summary.messageCount).toBe(2)
+
+    const diskMessages = readSessionMessagesFromDisk(sessionFile)
+    expect(diskMessages).toHaveLength(3)
+  })
+
+  it('scans vault sessions and searches both titles and contents with snippets', async () => {
+    const f1 = path.join(sessionsDir, 's1.jsonl')
+    writeFileSync(
+      f1,
+      [
+        JSON.stringify({ type: 'session', version: 3, id: 's1', timestamp: '2026-10-01T10:00:00.000Z' }),
+        JSON.stringify({
+          type: 'message',
+          id: 'm1',
+          parentId: null,
+          timestamp: '2026-10-01T10:00:01.000Z',
+          message: { role: 'user', content: 'Discuss quantum computing roadmap', timestamp: 2000 }
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    )
+
+    const sessions = scanVaultSessions(vaultDir, [])
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0]!.title).toBe('Discuss quantum computing roadmap')
+
+    const index = new SessionSearchIndex()
+    const hits = await index.search('quantum roadmap', sessions)
+    expect(hits).toHaveLength(1)
+    expect(hits[0]!.sessionId).toBe('s1')
+    expect(hits[0]!.matchedIn).toBe('both')
+    expect(hits[0]!.snippet).toContain('quantum')
+  })
+})

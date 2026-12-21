@@ -17,8 +17,8 @@ function makeSession(overrides: Partial<PiSessionSummary> = {}): PiSessionSummar
     updatedAt: 1000,
     lastUserMessageAt: 1000,
     messageCount: 0,
-    provider: 'google',
-    modelId: 'gemini-3.5-flash',
+    provider: 'anthropic',
+    modelId: 'claude-sonnet-4-6',
     thinkingLevel: 'medium',
     status: 'idle',
     ...overrides
@@ -29,16 +29,6 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
   const session = overrides.activeSession ?? makeSession()
   const models: PiModelInfo[] = overrides.models ?? [
     {
-      provider: 'google',
-      id: 'gemini-3.5-flash',
-      name: 'Gemini 3.5 Flash',
-      reasoning: true,
-      input: ['text', 'image', 'video'],
-      contextWindow: 1000000,
-      maxTokens: 8192,
-      available: true
-    },
-    {
       provider: 'anthropic',
       id: 'claude-sonnet-4-6',
       name: 'Claude Sonnet 4.6',
@@ -47,9 +37,30 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
       contextWindow: 200000,
       maxTokens: 8192,
       available: true
+    },
+    {
+      provider: 'local',
+      id: 'text-only-model',
+      name: 'Text Only Model',
+      reasoning: false,
+      input: ['text'],
+      contextWindow: 32000,
+      maxTokens: 4096,
+      available: true
     }
   ]
   return {
+    piStatus: {
+      install: {
+        installed: true,
+        binaryPath: '/usr/local/bin/pi',
+        configuredPath: null,
+        version: '1.10.0',
+        source: 'path'
+      },
+      trust: { state: 'not_needed', detectedPaths: [] }
+    },
+    liveState: null,
     sessions: [session],
     activeId: session.id,
     activeSession: session,
@@ -57,7 +68,6 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     streamingText: null,
     streamingThinking: null,
     liveTools: [],
-    pendingQuestions: null,
     pendingExtensionDialog: null,
     extensionNotifications: [],
     extensionStatuses: {},
@@ -65,26 +75,7 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     extensionCommands: [],
     busy: new Set(),
     streaming: false,
-    providers: [
-      {
-        id: 'google',
-        name: 'Google',
-        configured: true,
-        usingOAuth: false,
-        supportsOAuth: false,
-        supportsApiKey: true
-      },
-      {
-        id: 'anthropic',
-        name: 'Anthropic',
-        configured: true,
-        usingOAuth: false,
-        supportsOAuth: true,
-        supportsApiKey: true
-      }
-    ],
     models,
-    voiceProviders: [],
     loading: false,
     error: null,
     openSession: vi.fn(),
@@ -93,14 +84,13 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     deleteSession: vi.fn(async () => undefined),
     send: vi.fn(async () => true),
     abort: vi.fn(async () => undefined),
-    advanceQuestion: vi.fn(async () => ({ revision: 1, answers: [] })),
-    submitQuestions: vi.fn(async () => true),
     respondExtensionDialog: vi.fn(async () => true),
     dismissExtensionNotification: vi.fn(),
     setModel: vi.fn(async () => undefined),
     setThinkingLevel: vi.fn(async () => undefined),
-    ensureMaterialized: vi.fn(async () => session),
-    syncSessionMessages: vi.fn(),
+    recheckPiInstall: vi.fn(async () => undefined),
+    pickPiBinary: vi.fn(async () => undefined),
+    setVaultTrust: vi.fn(async () => undefined),
     refreshSessions: vi.fn(async () => [session]),
     searchSessions: vi.fn(async () => []),
     setViewedSession: vi.fn(async () => undefined),
@@ -126,7 +116,7 @@ function makeDropEvent(
   return event
 }
 
-describe('SideChatPanel drag-and-drop image & video attachments', () => {
+describe('SideChatPanel drag-and-drop image attachments', () => {
   let container: HTMLDivElement
   let root: Root
   const stageMediaMock = vi.fn()
@@ -166,7 +156,7 @@ describe('SideChatPanel drag-and-drop image & video attachments', () => {
     vi.unstubAllGlobals()
   })
 
-  it('stages dropped images, enables media-only send, and forwards attachments to chat.send', async () => {
+  it('stages dropped images, enables image-only send, and forwards attachments to chat.send', async () => {
     const imgAttachment: ChatAttachment = {
       id: 'att-img-1',
       kind: 'image',
@@ -217,24 +207,24 @@ describe('SideChatPanel drag-and-drop image & video attachments', () => {
     await act(async () => {
       sendBtn.click()
     })
-    expect(chat.send).toHaveBeenCalledWith('', undefined, [imgAttachment])
+    expect(chat.send).toHaveBeenCalledWith('', undefined, [imgAttachment], undefined)
     expect(container.querySelector('.sidechat-attachment-chip')).toBeNull()
   })
 
-  it('warns and disables send when a video is attached to an image-only model, then enables send after switching to a video-capable model', async () => {
-    const videoAttachment: ChatAttachment = {
-      id: 'att-vid-1',
-      kind: 'video',
-      name: 'demo.mp4',
-      mimeType: 'video/mp4',
-      size: 512000,
-      storageName: 'att-vid-1.mp4',
-      url: 'piframe-asset://chat-media/att-vid-1.mp4'
+  it('warns and disables send when an image is attached to a text-only model, then enables send after switching', async () => {
+    const imgAttachment: ChatAttachment = {
+      id: 'att-img-2',
+      kind: 'image',
+      name: 'diagram.png',
+      mimeType: 'image/png',
+      size: 4096,
+      storageName: 'att-img-2.png',
+      url: 'piframe-asset://chat-media/att-img-2.png'
     }
-    stageVaultMediaMock.mockResolvedValue({ attachments: [videoAttachment], rejected: [] })
+    stageVaultMediaMock.mockResolvedValue({ attachments: [imgAttachment], rejected: [] })
 
-    const claudeSession = makeSession({ provider: 'anthropic', modelId: 'claude-sonnet-4-6' })
-    const claudeChat = makeChatState({ activeSession: claudeSession, sessions: [claudeSession] })
+    const textOnlySession = makeSession({ provider: 'local', modelId: 'text-only-model' })
+    const textOnlyChat = makeChatState({ activeSession: textOnlySession, sessions: [textOnlySession] })
 
     await act(async () => {
       root.render(
@@ -243,7 +233,7 @@ describe('SideChatPanel drag-and-drop image & video attachments', () => {
           visible={true}
           width={380}
           textScale={1}
-          chat={claudeChat}
+          chat={textOnlyChat}
           quote={null}
           onQuoteClear={vi.fn()}
           onAskAbout={vi.fn()}
@@ -256,20 +246,19 @@ describe('SideChatPanel drag-and-drop image & video attachments', () => {
     const pane = container.querySelector('aside.sidechat')!
     await act(async () => {
       pane.dispatchEvent(
-        makeDropEvent('drop', { types: ['text/x-piframe-entry'], vaultPath: 'clips/demo.mp4' })
+        makeDropEvent('drop', { types: ['text/x-piframe-entry'], vaultPath: 'images/diagram.png' })
       )
     })
 
-    expect(stageVaultMediaMock).toHaveBeenCalledWith('clips/demo.mp4')
+    expect(stageVaultMediaMock).toHaveBeenCalledWith('images/diagram.png')
     expect(container.querySelector('.sidechat-attachment-chip.unsupported')).not.toBeNull()
     expect(container.querySelector('.sidechat-media-notice')?.textContent).toContain(
-      'does not support video inputs'
+      'does not support image inputs'
     )
     expect(container.querySelector<HTMLButtonElement>('button.sidechat-send')!.disabled).toBe(true)
 
-    // Switch session to Gemini (video-capable) while keeping the same staged attachment
-    const geminiSession = makeSession({ provider: 'google', modelId: 'gemini-3.5-flash' })
-    const geminiChat = makeChatState({ activeSession: geminiSession, sessions: [geminiSession] })
+    const visionSession = makeSession({ provider: 'anthropic', modelId: 'claude-sonnet-4-6' })
+    const visionChat = makeChatState({ activeSession: visionSession, sessions: [visionSession] })
 
     await act(async () => {
       root.render(
@@ -278,7 +267,7 @@ describe('SideChatPanel drag-and-drop image & video attachments', () => {
           visible={true}
           width={380}
           textScale={1}
-          chat={geminiChat}
+          chat={visionChat}
           quote={null}
           onQuoteClear={vi.fn()}
           onAskAbout={vi.fn()}
@@ -292,20 +281,19 @@ describe('SideChatPanel drag-and-drop image & video attachments', () => {
     expect(container.querySelector('.sidechat-media-notice')).toBeNull()
     expect(container.querySelector<HTMLButtonElement>('button.sidechat-send')!.disabled).toBe(false)
 
-    // Clicking remove calls discardMedia and clears the chip
     const removeBtn = container.querySelector<HTMLButtonElement>('.sidechat-attachment-remove')!
     await act(async () => {
       removeBtn.click()
     })
-    expect(discardMediaMock).toHaveBeenCalledWith('att-vid-1.mp4')
+    expect(discardMediaMock).toHaveBeenCalledWith('att-img-2.png')
     expect(container.querySelector('.sidechat-attachment-chip')).toBeNull()
   })
 
-  it('renders image lightbox and playable video in sent user messages', async () => {
+  it('renders image lightbox in sent user messages', async () => {
     const message: PiChatMessage = {
       id: 'msg-1',
       role: 'user',
-      text: 'Look at both',
+      text: 'Look at this image',
       attachments: [
         {
           id: 'img-1',
@@ -315,15 +303,6 @@ describe('SideChatPanel drag-and-drop image & video attachments', () => {
           size: 1024,
           storageName: 'img-1.png',
           url: 'piframe-asset://chat-media/img-1.png'
-        },
-        {
-          id: 'vid-1',
-          kind: 'video',
-          name: 'motion.mp4',
-          mimeType: 'video/mp4',
-          size: 4096,
-          storageName: 'vid-1.mp4',
-          url: 'piframe-asset://chat-media/vid-1.mp4'
         }
       ],
       timestamp: 2000
@@ -348,10 +327,7 @@ describe('SideChatPanel drag-and-drop image & video attachments', () => {
     })
 
     const imgBtn = container.querySelector<HTMLButtonElement>('.chat-attachment-image-btn')!
-    const videoEl = container.querySelector<HTMLVideoElement>('.chat-attachment-video video')!
     expect(imgBtn).not.toBeNull()
-    expect(videoEl).not.toBeNull()
-    expect(videoEl.getAttribute('src')).toBe('piframe-asset://chat-media/vid-1.mp4')
 
     await act(async () => {
       imgBtn.click()

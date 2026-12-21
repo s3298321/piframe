@@ -29,13 +29,6 @@ import { useComposerDraft } from './useComposerDraft'
 import { isDraftSession, type PiChatState } from './usePiChat'
 import SessionsView from './SessionsView'
 import ExtensionDialog from './ExtensionDialog'
-import UserQuestions from './UserQuestions'
-import { DictationStopIcon, MicIcon, VoiceModeIcon } from '../voice/VoiceIcons'
-import { VoiceBottomBar } from '../voice/VoiceBottomBar'
-import { VoiceTransitionOverlay, warmVoiceTransition } from '../voice/VoiceTransitionOverlay'
-import { warmWebRtcFactory } from '../voice/transport'
-import { useDictation } from '../voice/useDictation'
-import { useVoiceSession, type VoiceLiveTurn } from '../voice/useVoiceSession'
 
 export interface SideChatPanelProps {
   vaultPath: string
@@ -43,9 +36,6 @@ export interface SideChatPanelProps {
   width: number
   textScale: number
   chat: PiChatState
-  voiceProvider?: string | null
-  voiceModel?: string | null
-  voiceId?: string | null
   quote: ChatQuote | null
   onQuoteClear: () => void
   onAskAbout: (quote: ChatQuote) => void
@@ -62,7 +52,8 @@ const THINKING_LABELS: Record<PiThinkingLevel, string> = {
   low: 'Low',
   medium: 'Medium',
   high: 'High',
-  xhigh: 'Extra high'
+  xhigh: 'Extra high',
+  max: 'Max'
 }
 
 const STANDARD_THINKING_LEVELS: PiThinkingLevel[] = ['off', 'low', 'medium', 'high']
@@ -125,11 +116,6 @@ function formatTimestamp(ms: number): { short: string; full: string } {
 
 export function quoteLabelText(quote: ChatQuote): string {
   if (quote.source === 'answer') return 'From an answer'
-  if (quote.isPrivateFile) {
-    // The cell location reveals nothing about a private file, and tells the user where the passage came from.
-    const cell = quote.cell ? ` · ${cellLabelText(quote.cell)}` : ''
-    return `Selected passage from private file${cell}`
-  }
   const file = quote.filePath ? quote.filePath.split('/').pop() ?? quote.filePath : null
   if (quote.source === 'pdf') {
     const suffix = quote.pageNumber ? ` · Page ${quote.pageNumber}` : ''
@@ -166,7 +152,7 @@ function cellLabelText(cell: ChatQuoteCell): string {
 /** Attached passage card: the same in the composer (with `onRemove`) and in the sent message. */
 function QuoteCard({ quote, onRemove }: { quote: ChatQuote; onRemove?: () => void }): JSX.Element {
   return (
-    <div className={`sidechat-quote${quote.isPrivateFile ? ' private' : ''}`}>
+    <div className="sidechat-quote">
       <div className="sidechat-quote-head">
         <div className="sidechat-quote-title">
           <span className="sidechat-quote-label">{quoteLabelText(quote)}</span>
@@ -241,14 +227,6 @@ function AttachIcon(): JSX.Element {
   )
 }
 
-function VideoPlayIcon(): JSX.Element {
-  return (
-    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
-      <path d="M5.2 3.4 12.6 8l-7.4 4.6V3.4Z" fill="currentColor" />
-    </svg>
-  )
-}
-
 function formatAttachmentSize(bytes: number): string {
   if (bytes >= 1024 * 1024) {
     const mb = bytes / (1024 * 1024)
@@ -269,37 +247,24 @@ function hasMediaDragPayload(event: ReactDragEvent): boolean {
 function ComposerAttachments({
   attachments,
   supportsImages,
-  supportsVideos,
   onRemove
 }: {
   attachments: ChatAttachment[]
   supportsImages: boolean
-  supportsVideos: boolean
   onRemove: (attachment: ChatAttachment) => void
 }): JSX.Element | null {
   if (attachments.length === 0) return null
   return (
-    <div className="sidechat-attachments" aria-label="Attached media">
+    <div className="sidechat-attachments" aria-label="Attached images">
       {attachments.map((att) => {
-        const unsupported =
-          (att.kind === 'image' && !supportsImages) ||
-          (att.kind === 'video' && !supportsVideos)
+        const unsupported = !supportsImages
         return (
           <div
             key={att.id}
-            className={`sidechat-attachment-chip ${att.kind}${unsupported ? ' unsupported' : ''}`}
+            className={`sidechat-attachment-chip image${unsupported ? ' unsupported' : ''}`}
             title={`${att.name} (${formatAttachmentSize(att.size)})`}
           >
-            {att.kind === 'image' ? (
-              <img className="sidechat-attachment-thumb" src={att.url} alt={att.name} />
-            ) : (
-              <div className="sidechat-attachment-video-thumb">
-                <video src={att.url} muted playsInline preload="metadata" />
-                <span className="sidechat-attachment-play" aria-hidden="true">
-                  <VideoPlayIcon />
-                </span>
-              </div>
-            )}
+            <img className="sidechat-attachment-thumb" src={att.url} alt={att.name} />
             <div className="sidechat-attachment-meta">
               <span className="sidechat-attachment-name">{att.name}</span>
               <span className="sidechat-attachment-sub">
@@ -332,25 +297,18 @@ function MessageAttachments({
   if (attachments.length === 0) return null
   return (
     <div className="chat-message-attachments">
-      {attachments.map((att) =>
-        att.kind === 'image' ? (
-          <button
-            key={att.id}
-            type="button"
-            className="chat-attachment-image-btn"
-            title={att.name}
-            aria-label={`View image ${att.name}`}
-            onClick={() => onOpenImage(att)}
-          >
-            <img src={att.url} alt={att.name} loading="lazy" />
-          </button>
-        ) : (
-          <figure key={att.id} className="chat-attachment-video">
-            <video src={att.url} controls playsInline preload="metadata" aria-label={att.name} />
-            <figcaption>{att.name}</figcaption>
-          </figure>
-        )
-      )}
+      {attachments.map((att) => (
+        <button
+          key={att.id}
+          type="button"
+          className="chat-attachment-image-btn"
+          title={att.name}
+          aria-label={`View image ${att.name}`}
+          onClick={() => onOpenImage(att)}
+        >
+          <img src={att.url} alt={att.name} loading="lazy" />
+        </button>
+      ))}
     </div>
   )
 }
@@ -558,13 +516,7 @@ const ChatTurn = memo(function ChatTurn({
   }
 
   const hasText = message.text.trim().length > 0
-  const hasQuestions = Boolean(message.questions?.length)
-  if (
-    !hasText &&
-    !hasQuestions &&
-    !message.errorMessage &&
-    message.stopReason !== 'aborted'
-  ) {
+  if (!hasText && !message.errorMessage && message.stopReason !== 'aborted') {
     return null
   }
 
@@ -575,15 +527,6 @@ const ChatTurn = memo(function ChatTurn({
           <AssistantMarkdown source={message.text} />
         </div>
       )}
-      {message.questions?.map((record) => (
-        <UserQuestions
-          key={record.batch.id}
-          batch={record.batch}
-          pending={false}
-          disabled={false}
-          saved={record.saved}
-        />
-      ))}
       {message.errorMessage && (
         <div className="sidechat-error" role="alert" data-ask="none">
           {message.errorMessage}
@@ -599,65 +542,6 @@ const ChatTurn = memo(function ChatTurn({
   )
 })
 
-/** Renders a single live voice turn in chronological order: user -> preamble -> active tools -> final answer. */
-export function VoiceTurnView({
-  turn,
-  thinking
-}: {
-  turn: VoiceLiveTurn
-  thinking: boolean
-}): JSX.Element | null {
-  const userText = turn.userText.trim()
-  const preambleText = turn.preambleText.trim()
-  const assistantText = turn.assistantText.trim()
-  const showTools = !assistantText && !turn.assistantFinal && turn.tools.length > 0
-  const hasAssistant =
-    Boolean(preambleText) ||
-    Boolean(assistantText) ||
-    showTools ||
-    turn.delegating ||
-    thinking
-
-  if (!userText && !hasAssistant) return null
-
-  return (
-    <>
-      {userText && (
-        <div className="chat-turn user voice-turn voice-turn-user">
-          <div className="chat-bubble">
-            <div className="chat-body">{userText}</div>
-          </div>
-        </div>
-      )}
-      {hasAssistant && (
-        <div className="chat-turn assistant voice-turn voice-turn-assistant">
-          {preambleText && (
-            <div className="chat-body voice-transcript-stream">{preambleText}</div>
-          )}
-          {showTools && <ToolActivityList tools={turn.tools} />}
-          {assistantText ? (
-            turn.assistantFinal ? (
-              <div className="chat-answer">
-                <AssistantMarkdown source={assistantText} />
-              </div>
-            ) : (
-              <div className="chat-body voice-transcript-stream">{assistantText}</div>
-            )
-          ) : (
-            (turn.delegating || thinking) && (
-              <span className="chat-typing" role="status" aria-label="Thinking">
-                <i />
-                <i />
-                <i />
-              </span>
-            )
-          )}
-        </div>
-      )}
-    </>
-  )
-}
-
 interface AnswerOffer {
   text: string
   x: number
@@ -672,9 +556,6 @@ export default function SideChatPanel({
   width,
   textScale,
   chat,
-  voiceProvider = null,
-  voiceModel = null,
-  voiceId = null,
   quote,
   onQuoteClear,
   onAskAbout,
@@ -693,8 +574,6 @@ export default function SideChatPanel({
   const [lightboxImage, setLightboxImage] = useState<ChatAttachment | null>(null)
 
   const paneRef = useRef<HTMLElement | null>(null)
-  const voiceBtnRef = useRef<HTMLButtonElement | null>(null)
-  const voiceScrollRef = useRef<HTMLDivElement | null>(null)
   const field = useRef<HTMLTextAreaElement | null>(null)
   const twin = useRef<HTMLTextAreaElement | null>(null)
   const transcriptRef = useRef<HTMLDivElement | null>(null)
@@ -726,42 +605,11 @@ export default function SideChatPanel({
   )
 
   const answering = chat.streaming || (chat.activeId !== null && chat.busy.has(chat.activeId))
-  const hasPendingQuestions = Boolean(chat.pendingQuestions)
-  const visibleLiveTools = useMemo(
-    () => chat.liveTools.filter((tool) => tool.toolName !== 'ask_questions'),
-    [chat.liveTools]
-  )
+  const visibleLiveTools = chat.liveTools
 
-  const voiceAvailable = useMemo(() => {
-    if (voiceProvider) {
-      return chat.voiceProviders.some((p) => p.id === voiceProvider && p.available)
-    }
-    return chat.voiceProviders.some((p) => p.available)
-  }, [chat.voiceProviders, voiceProvider])
-
-  const dictationAvailable = useMemo(
-    () => chat.voiceProviders.some((p) => p.id === 'openai' && p.available),
-    [chat.voiceProviders]
-  )
-
-  const voice = useVoiceSession({
-    activeId: chat.activeId,
-    visible,
-    vaultPath,
-    voiceProvider,
-    voiceModel,
-    voiceId,
-    ensureMaterialized: chat.ensureMaterialized,
-    onSessionMessagesSynced: chat.syncSessionMessages
-  })
-
-  const dictation = useDictation({
-    enabled: visible && view === 'chat' && dictationAvailable && !answering && voice.mode === 'idle',
-    scope: chat.activeId,
-    draft,
-    setDraft,
-    field
-  })
+  const piInstalled = chat.piStatus.install.installed
+  const trustPending = chat.piStatus.trust.state === 'pending'
+  const piReady = piInstalled && !trustPending
 
   // Keep backend read/unread tracking aligned with whichever persisted session is currently visible in chat view.
   useEffect(() => {
@@ -785,48 +633,15 @@ export default function SideChatPanel({
     if (quote) setView('chat')
   }, [quote])
 
-  useEffect(() => {
-    if (!visible || !voiceAvailable) return
-    const warm = (): void => {
-      const pane = paneRef.current
-      warmVoiceTransition(pane?.clientWidth, pane?.clientHeight)
-      warmWebRtcFactory()
-    }
-    if (typeof window.requestIdleCallback === 'function') {
-      const id = window.requestIdleCallback(warm, { timeout: 1000 })
-      return () => window.cancelIdleCallback(id)
-    }
-    const timer = window.setTimeout(warm, 250)
-    return () => window.clearTimeout(timer)
-  }, [visible, voiceAvailable])
-
-  useEffect(() => {
-    if (voice.mode !== 'active') return
-    const el = voiceScrollRef.current
-    if (!el) return
-    el.scrollTop = el.scrollHeight
-  }, [voice.mode, voice.turns])
-
   // Track which messages were already loaded so only live messages animate in.
   const [settled, setSettled] = useState<{ id: string; count: number } | null>(null)
   if (chat.activeId && settled?.id !== chat.activeId) {
     setSettled({ id: chat.activeId, count: chat.messages.length })
   }
 
-  const providerNames = useMemo(
-    () => new Map(chat.providers.map((p) => [p.id, p.name])),
-    [chat.providers]
-  )
-
-  const configuredProviders = useMemo(
-    () => new Map(chat.providers.filter((p) => p.configured).map((p) => [p.id, p])),
-    [chat.providers]
-  )
-  const hasConfiguredProvider = configuredProviders.size > 0
-
   useEffect(() => {
-    if (visible && view === 'chat' && hasConfiguredProvider && voice.mode === 'idle') field.current?.focus()
-  }, [chat.activeId, quote, visible, view, hasConfiguredProvider, voice.mode])
+    if (visible && view === 'chat' && piReady) field.current?.focus()
+  }, [chat.activeId, quote, visible, view, piReady])
 
   const scrollSignature = useMemo(
     () =>
@@ -837,8 +652,6 @@ export default function SideChatPanel({
         chat.messages.at(-1)?.attachments?.length ?? 0,
         chat.streamingText?.length ?? 0,
         visibleLiveTools.length,
-        chat.pendingQuestions?.batch.id ?? null,
-        chat.pendingQuestions?.progress.revision ?? null,
         chat.error
       ]),
     [
@@ -846,8 +659,6 @@ export default function SideChatPanel({
       chat.messages,
       chat.streamingText,
       visibleLiveTools.length,
-      chat.pendingQuestions?.batch.id,
-      chat.pendingQuestions?.progress.revision,
       chat.error
     ]
   )
@@ -946,9 +757,10 @@ export default function SideChatPanel({
   )
 
   const activeSession = chat.activeSession
-  const currentModelId = activeSession?.modelId ?? null
-  const currentProviderId = activeSession?.provider ?? null
-  const currentThinking: PiThinkingLevel = activeSession?.thinkingLevel ?? 'medium'
+  const currentModelId = activeSession?.modelId ?? chat.liveState?.model?.id ?? null
+  const currentProviderId = activeSession?.provider ?? chat.liveState?.model?.provider ?? null
+  const currentThinking: PiThinkingLevel =
+    activeSession?.thinkingLevel ?? chat.liveState?.thinkingLevel ?? 'medium'
 
   useEffect(() => {
     if (currentProviderId && currentModelId) {
@@ -965,24 +777,12 @@ export default function SideChatPanel({
   )
 
   const modelSupportsImages = currentModelInfo ? currentModelInfo.input.includes('image') : true
-  const modelSupportsVideos = currentModelInfo ? currentModelInfo.input.includes('video') : false
 
   const unsupportedMediaMessage = useMemo(() => {
-    if (pendingAttachments.length === 0 || !currentModelInfo) return null
-    const hasImages = pendingAttachments.some((att) => att.kind === 'image')
-    const hasVideos = pendingAttachments.some((att) => att.kind === 'video')
-    const unsupportedImage = hasImages && !modelSupportsImages
-    const unsupportedVideo = hasVideos && !modelSupportsVideos
-    if (!unsupportedImage && !unsupportedVideo) return null
+    if (pendingAttachments.length === 0 || !currentModelInfo || modelSupportsImages) return null
     const modelLabel = currentModelInfo.name || currentModelInfo.id
-    if (unsupportedImage && unsupportedVideo) {
-      return `${modelLabel} does not support image or video inputs. Switch models or remove them to send.`
-    }
-    if (unsupportedImage) {
-      return `${modelLabel} does not support image inputs. Switch to a vision-capable model or remove the image.`
-    }
-    return `${modelLabel} does not support video inputs. Switch to a video-capable model or remove the video.`
-  }, [pendingAttachments, currentModelInfo, modelSupportsImages, modelSupportsVideos])
+    return `${modelLabel} does not support image inputs. Switch to a vision-capable model or remove the image.`
+  }, [pendingAttachments, currentModelInfo, modelSupportsImages])
 
   const appendStagedMedia = useCallback(
     (sessionKey: string, staged: ChatAttachment[], rejected: Array<{ name: string; reason: string }>) => {
@@ -1061,7 +861,7 @@ export default function SideChatPanel({
     [chat.activeId]
   )
 
-  const canAcceptMediaDrop = visible && view === 'chat' && voice.mode === 'idle' && hasConfiguredProvider
+  const canAcceptMediaDrop = visible && view === 'chat' && piReady
 
   const handlePaneDragEnter = useCallback(
     (event: ReactDragEvent<HTMLElement>): void => {
@@ -1118,40 +918,37 @@ export default function SideChatPanel({
 
   const handleComposerPaste = useCallback(
     (event: ReactClipboardEvent<HTMLTextAreaElement>): void => {
-      if (!hasConfiguredProvider || voice.mode !== 'idle') return
+      if (!piReady) return
       const directFiles = Array.from(event.clipboardData?.files ?? [])
       const itemFiles = Array.from(event.clipboardData?.items ?? [])
         .filter((item) => item.kind === 'file')
         .map((item) => item.getAsFile())
         .filter((file): file is File => file !== null)
       const candidates = directFiles.length > 0 ? directFiles : itemFiles
-      const mediaFiles = candidates.filter(
-        (file) => file.type.startsWith('image/') || file.type.startsWith('video/')
-      )
+      const mediaFiles = candidates.filter((file) => file.type.startsWith('image/'))
       if (mediaFiles.length === 0) return
       event.preventDefault()
       void stageFiles(mediaFiles)
     },
-    [hasConfiguredProvider, voice.mode, stageFiles]
+    [piReady, stageFiles]
   )
 
   const submit = useCallback(async (): Promise<void> => {
-    if (dictation.locked()) return
     const text = draft.trim()
     const attachedMedia = pendingAttachments
     const sessionKey = chat.activeId
     if (
-      !hasConfiguredProvider ||
+      !piReady ||
       !sessionKey ||
       (!text && attachedMedia.length === 0) ||
       stagingMedia ||
       Boolean(unsupportedMediaMessage) ||
-      (answering && !hasPendingQuestions) ||
       submittingRef.current
     ) {
       return
     }
     const attachedQuote = quote ?? undefined
+    const streamingBehavior = answering ? 'steer' : undefined
     submittingRef.current = true
     setDraft('')
     setMediaNotice(null)
@@ -1159,10 +956,12 @@ export default function SideChatPanel({
       setAttachmentsBySession((current) => ({ ...current, [sessionKey]: [] }))
     }
     try {
-      const ok =
-        attachedMedia.length > 0
-          ? await chat.send(text, attachedQuote, attachedMedia)
-          : await chat.send(text, attachedQuote)
+      const ok = await chat.send(
+        text,
+        attachedQuote,
+        attachedMedia.length > 0 ? attachedMedia : undefined,
+        streamingBehavior
+      )
       if (ok && attachedQuote) onQuoteClear()
       else if (!ok) {
         setDraft((current) => current || text)
@@ -1177,46 +976,19 @@ export default function SideChatPanel({
       submittingRef.current = false
     }
   }, [
-    dictation,
-    hasConfiguredProvider,
+    piReady,
     draft,
     pendingAttachments,
     stagingMedia,
     unsupportedMediaMessage,
     answering,
-    hasPendingQuestions,
     quote,
     setDraft,
     chat,
     onQuoteClear
   ])
 
-  const handleHangUp = useCallback((): void => {
-    void voice.hangUp()
-  }, [voice.hangUp])
-
-  const handleEnterVoice = useCallback((): void => {
-    if (dictation.locked() || voice.mode !== 'idle') return
-    const pane = paneRef.current?.getBoundingClientRect()
-    const btn = voiceBtnRef.current?.getBoundingClientRect()
-    const origin =
-      pane && btn && btn.width > 0 && btn.height > 0
-        ? {
-            left: btn.left - pane.left,
-            top: btn.top - pane.top,
-            width: btn.width,
-            height: btn.height,
-            paneWidth: pane.width,
-            paneHeight: pane.height
-          }
-        : null
-    void voice.enter(origin)
-  }, [dictation, voice])
-
-  const availableModels = useMemo(() => {
-    const list = chat.models.filter((m) => m.available || configuredProviders.has(m.provider))
-    return list
-  }, [chat.models, configuredProviders])
+  const availableModels = useMemo(() => chat.models.filter((m) => m.available), [chat.models])
 
   const modelsByProvider = useMemo(() => {
     const map = new Map<string, PiModelInfo[]>()
@@ -1228,13 +1000,14 @@ export default function SideChatPanel({
     return map
   }, [availableModels])
 
-  const availableProviders = useMemo(() => {
-    const infoById = new Map(chat.providers.map((p) => [p.id, p]))
-    return Array.from(modelsByProvider.keys()).map((id) => ({
-      id,
-      name: infoById.get(id)?.name ?? id
-    }))
-  }, [modelsByProvider, chat.providers])
+  const availableProviders = useMemo(
+    () =>
+      Array.from(modelsByProvider.keys()).map((id) => ({
+        id,
+        name: id
+      })),
+    [modelsByProvider]
+  )
 
   const activeProviderId =
     currentProviderId && modelsByProvider.has(currentProviderId)
@@ -1281,9 +1054,13 @@ export default function SideChatPanel({
   )
 
   const thinkingOptions = useMemo<PiThinkingLevel[]>(() => {
+    const available = chat.liveState?.availableThinkingLevels
+    if (available && available.length > 0) {
+      return available.includes(currentThinking) ? available : [...available, currentThinking]
+    }
     if (STANDARD_THINKING_LEVELS.includes(currentThinking)) return STANDARD_THINKING_LEVELS
     return [...STANDARD_THINKING_LEVELS, currentThinking]
-  }, [currentThinking])
+  }, [chat.liveState?.availableThinkingLevels, currentThinking])
 
   const confirmRequest: ConfirmRequest | null = confirmDelete
     ? {
@@ -1297,23 +1074,11 @@ export default function SideChatPanel({
 
   const hasComposerContent = draft.trim().length > 0 || pendingAttachments.length > 0
 
-  const showVoiceButton =
-    !hasComposerContent && !answering && dictation.phase === 'idle' && voiceAvailable
+  const sidechatClass = `sidechat${dragActive ? ' sidechat-drag-active' : ''}`
 
-  const sidechatClass = `sidechat${
-    voice.mode === 'entering'
-      ? ' sidechat-voice-entering'
-      : voice.mode === 'active'
-        ? ' sidechat-voice-active'
-        : ''
-  }${dragActive ? ' sidechat-drag-active' : ''}`
-
-  const dropOverlayHint =
-    modelSupportsImages && modelSupportsVideos
-      ? 'Drop images or videos to attach'
-      : modelSupportsImages
-        ? 'Drop images to attach (videos require a video-capable model)'
-        : 'Drop images or videos (switch to a multimodal model to send)'
+  const dropOverlayHint = modelSupportsImages
+    ? 'Drop images to attach'
+    : 'Drop images (switch to a vision-capable model to send)'
 
   return (
     <aside
@@ -1382,23 +1147,60 @@ export default function SideChatPanel({
             </button>
           </div>
 
-          {!hasConfiguredProvider && !chat.loading && (
-            <div className="sidechat-note">
-              <span>Sign in to a provider or add an API key to chat with pi.</span>
-              <ActionButton icon="key" onClick={() => onOpenSettings('providers')}>
-                Sign in
-              </ActionButton>
+          {!piInstalled && !chat.loading && (
+            <div className="sidechat-note" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.55rem' }}>
+              <div>
+                <strong>Pi CLI not found</strong>
+                <p className="meta" style={{ margin: '0.25rem 0 0' }}>
+                  Install <code>@earendil-works/pi-coding-agent</code> independently to chat in this vault, or locate an existing <code>pi</code> executable.
+                </p>
+                {chat.piStatus.install.error && (
+                  <p style={{ margin: '0.25rem 0 0', fontSize: '0.78rem', color: 'var(--err)' }}>
+                    {chat.piStatus.install.error}
+                  </p>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <ActionButton icon="folderOpen" onClick={() => void chat.pickPiBinary()}>
+                  Locate pi…
+                </ActionButton>
+                <ActionButton icon="refresh" className="secondary" onClick={() => void chat.recheckPiInstall()}>
+                  Check again
+                </ActionButton>
+                <ActionButton icon="settings" className="secondary" onClick={() => onOpenSettings('pi')}>
+                  Pi settings
+                </ActionButton>
+              </div>
+            </div>
+          )}
+
+          {piInstalled && trustPending && !chat.loading && (
+            <div className="sidechat-note" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.55rem' }}>
+              <div>
+                <strong>Trust this vault&apos;s .pi/ configuration?</strong>
+                <p className="meta" style={{ margin: '0.25rem 0 0' }}>
+                  Detected project resources: {chat.piStatus.trust.detectedPaths.join(', ')}. Trusting allows pi to load local settings, packages, and extensions in this vault.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <ActionButton icon="check" onClick={() => void chat.setVaultTrust('approved')}>
+                  Trust .pi/ config
+                </ActionButton>
+                <ActionButton icon="close" className="secondary" onClick={() => void chat.setVaultTrust('denied')}>
+                  Ignore .pi/ config
+                </ActionButton>
+              </div>
             </div>
           )}
 
           <div className="sidechat-transcript" ref={transcriptRef}>
             <div className="sidechat-scroll" ref={scroller} onScroll={onScroll}>
           <div ref={content}>
-            {chat.messages.length === 0 && chat.streamingText === null && !hasPendingQuestions && (
+            {chat.messages.length === 0 && chat.streamingText === null && piReady && (
               <div className="sidechat-empty">
-                <p>Ask about files you added to context, or highlight any passage and click “Ask about this”.</p>
+                <p>Chat with your installed pi agent about this vault, or highlight any passage and click “Ask about this”.</p>
                 <p className="meta">
-                  Files not highlighted in purple stay completely hidden from AI tools and terminal commands.
+                  Sessions are saved in <code>.piframe/sessions/</code>. Global logins, models, and extensions come from your pi setup.
                 </p>
               </div>
             )}
@@ -1407,41 +1209,24 @@ export default function SideChatPanel({
               <ChatTurn
                 key={message.id}
                 message={message}
-                providerLabel={
-                  message.provider
-                    ? (providerNames.get(message.provider) ?? message.provider)
-                    : undefined
-                }
+                providerLabel={message.provider}
                 fresh={settled?.id === chat.activeId && index >= settled.count}
                 onOpenImage={setLightboxImage}
               />
             ))}
 
-            {chat.pendingQuestions && (
-              <UserQuestions
-                key={chat.pendingQuestions.batch.id}
-                batch={chat.pendingQuestions.batch}
-                pending={true}
-                disabled={!hasConfiguredProvider || voice.mode !== 'idle'}
-                progress={chat.pendingQuestions.progress}
-                advance={chat.advanceQuestion}
-                submit={chat.submitQuestions}
-              />
-            )}
-
             {chat.pendingExtensionDialog && (
               <ExtensionDialog
                 key={chat.pendingExtensionDialog.requestId}
                 dialog={chat.pendingExtensionDialog}
-                disabled={voice.mode !== 'idle'}
+                disabled={false}
                 onRespond={chat.respondExtensionDialog}
               />
             )}
 
-            {!hasPendingQuestions &&
-              (chat.streamingText !== null ||
-                chat.streamingThinking ||
-                visibleLiveTools.length > 0) &&
+            {(chat.streamingText !== null ||
+              chat.streamingThinking ||
+              visibleLiveTools.length > 0) &&
               (() => {
                 const hasStreamingText = Boolean(chat.streamingText?.trim())
                 return (
@@ -1528,7 +1313,7 @@ export default function SideChatPanel({
           }}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
-            onAskAbout({ text: answerOffer.text, source: 'answer', isPrivateFile: false })
+            onAskAbout({ text: answerOffer.text, source: 'answer' })
             window.getSelection()?.removeAllRanges()
             setAnswerOffer(null)
           }}
@@ -1631,11 +1416,6 @@ export default function SideChatPanel({
             })}
           </div>
         )}
-        {dictation.notice && (
-          <div className="sidechat-dictation-notice" role="status">
-            {dictation.notice}
-          </div>
-        )}
         {(unsupportedMediaMessage || mediaNotice) && (
           <div
             className={`sidechat-media-notice${unsupportedMediaMessage ? ' warn' : ''}`}
@@ -1655,15 +1435,13 @@ export default function SideChatPanel({
           </div>
         )}
         <div
-          className={`sidechat-box${!hasConfiguredProvider ? ' disabled' : ''}`}
-          data-dictation={dictation.phase}
-          data-speaking={dictation.speaking}
-          aria-disabled={!hasConfiguredProvider || undefined}
+          className={`sidechat-box${!piReady ? ' disabled' : ''}`}
+          aria-disabled={!piReady || undefined}
           onMouseDown={(event) => {
-            if (!hasConfiguredProvider) return
+            if (!piReady) return
             if (
               (event.target as HTMLElement).closest(
-                'button, textarea, blockquote, video, .sidechat-attachments, [role=menu], [tabindex]'
+                'button, textarea, blockquote, .sidechat-attachments, [role=menu], [tabindex]'
               )
             ) {
               return
@@ -1676,7 +1454,6 @@ export default function SideChatPanel({
           <ComposerAttachments
             attachments={pendingAttachments}
             supportsImages={modelSupportsImages}
-            supportsVideos={modelSupportsVideos}
             onRemove={removeAttachment}
           />
 
@@ -1686,17 +1463,17 @@ export default function SideChatPanel({
               className="sidechat-input"
               value={draft}
               rows={1}
-              disabled={!hasConfiguredProvider}
-              readOnly={dictation.phase !== 'idle'}
+              disabled={!piReady}
               placeholder={
                 quote
                   ? 'Ask about the highlighted passage…'
                   : pendingAttachments.length > 0
-                    ? 'Ask about the attached media…'
-                    : 'Ask pi about your context…'
+                    ? 'Ask about the attached image…'
+                    : answering
+                      ? 'Send a steering message…'
+                      : 'Ask pi about this vault…'
               }
               onChange={(event) => {
-                if (dictation.notice) dictation.clearNotice()
                 setDraft(event.target.value)
               }}
               onPaste={handleComposerPaste}
@@ -1746,7 +1523,7 @@ export default function SideChatPanel({
           </div>
 
           <div className="sidechat-actions">
-            {hasConfiguredProvider && availableProviders.length > 0 && activeProviderInfo && (
+            {piReady && availableProviders.length > 0 && activeProviderInfo && (
               <Menu
                 className="sidechat-provider"
                 panelClassName="chat-menu"
@@ -1768,7 +1545,7 @@ export default function SideChatPanel({
               />
             )}
 
-            {hasConfiguredProvider && modelMenuItems.length > 0 && (
+            {piReady && modelMenuItems.length > 0 && (
               <Menu
                 className="sidechat-model"
                 panelClassName="chat-menu"
@@ -1788,7 +1565,7 @@ export default function SideChatPanel({
               />
             )}
 
-            {hasConfiguredProvider && (
+            {piReady && (
               <Menu
                 className="sidechat-reasoning"
                 panelClassName="chat-menu"
@@ -1817,77 +1594,30 @@ export default function SideChatPanel({
 
             <span className="sidechat-actions-spacer" />
 
-            {dictationAvailable && (
-              <button
-                type="button"
-                className="sidechat-dictate"
-                data-phase={dictation.phase}
-                aria-pressed={dictation.phase !== 'idle'}
-                aria-label={
-                  dictation.phase === 'idle'
-                    ? 'Dictate'
-                    : dictation.phase === 'finishing'
-                      ? 'Finishing dictation…'
-                      : 'Stop dictation'
-                }
-                title={
-                  dictation.phase === 'idle'
-                    ? 'Dictate'
-                    : dictation.phase === 'finishing'
-                      ? 'Finishing dictation…'
-                      : 'Stop dictation'
-                }
-                disabled={
-                  !hasConfiguredProvider ||
-                  !chat.activeId ||
-                  answering ||
-                  voice.mode !== 'idle' ||
-                  dictation.phase === 'finishing'
-                }
-                onClick={dictation.toggle}
-              >
-                {dictation.phase === 'idle' ? <MicIcon size={16} /> : <DictationStopIcon size={16} />}
-              </button>
-            )}
-
-            {answering && !(hasPendingQuestions && hasComposerContent) ? (
+            {answering && !hasComposerContent ? (
               <button
                 key="stop"
                 type="button"
                 className="sidechat-send stop"
-                title={hasPendingQuestions ? 'Cancel questions' : 'Stop response'}
-                aria-label={hasPendingQuestions ? 'Cancel questions' : 'Stop response'}
+                title="Stop response"
+                aria-label="Stop response"
                 onClick={() => void chat.abort()}
               >
                 <StopIcon />
-              </button>
-            ) : showVoiceButton ? (
-              <button
-                key="voice"
-                ref={voiceBtnRef}
-                type="button"
-                className={`sidechat-voice-btn${voice.mode === 'entering' ? ' launching' : ''}`}
-                title="Start voice mode"
-                aria-label="Start voice mode"
-                disabled={!chat.activeId || voice.mode !== 'idle'}
-                onClick={handleEnterVoice}
-              >
-                <VoiceModeIcon size={16} />
               </button>
             ) : (
               <button
                 key="send"
                 type="button"
                 className="sidechat-send"
-                title="Send (Enter) · Shift+Enter for newline"
-                aria-label="Send"
+                title={answering ? 'Steer response (Enter)' : 'Send (Enter) · Shift+Enter for newline'}
+                aria-label={answering ? 'Steer response' : 'Send'}
                 disabled={
-                  !hasConfiguredProvider ||
+                  !piReady ||
                   !hasComposerContent ||
                   !chat.activeId ||
                   stagingMedia ||
-                  Boolean(unsupportedMediaMessage) ||
-                  dictation.phase !== 'idle'
+                  Boolean(unsupportedMediaMessage)
                 }
                 onClick={() => void submit()}
               >
@@ -1898,53 +1628,6 @@ export default function SideChatPanel({
         </div>
       </div>
         </>
-      )}
-
-      <VoiceTransitionOverlay
-        active={voice.mode === 'entering'}
-        originRect={voice.originRect}
-        onWaveComplete={voice.completeTransition}
-      />
-
-      {voice.mode === 'active' && (
-        <div className="voice-stage">
-          <div className="voice-transcript-scroll" ref={voiceScrollRef}>
-            {voice.turns.length === 0 ? (
-              <div className="voice-transcript-empty">
-                {voice.visualState === 'connecting'
-                  ? 'Connecting to voice session…'
-                  : voice.visualState === 'error'
-                    ? 'Unable to connect to voice session.'
-                    : 'Listening — speak naturally, or ask about files in your context.'}
-              </div>
-            ) : (
-              <div className="voice-transcript-list">
-                {voice.turns.map((turn, index) => (
-                  <VoiceTurnView
-                    key={turn.id}
-                    turn={turn}
-                    thinking={
-                      index === voice.turns.length - 1 &&
-                      voice.visualState === 'thinking' &&
-                      !turn.assistantFinal &&
-                      !turn.committed
-                    }
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-
-          <VoiceBottomBar
-            visualState={voice.visualState}
-            muted={voice.muted}
-            getLevels={voice.getLevels}
-            statusText={voice.statusText}
-            errorText={voice.errorText}
-            onToggleMute={voice.toggleMute}
-            onHangUp={handleHangUp}
-          />
-        </div>
       )}
 
       {dragActive && canAcceptMediaDrop && (

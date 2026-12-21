@@ -33,7 +33,6 @@ import './workspace.css'
 export interface WorkspaceViewProps {
   vaultPath: string
   activeFilePath: string | null
-  isInContext: boolean
   settings: VaultSettings
   onUpdateSettings: (patch: Partial<VaultSettings>) => void
   onFileRenamed: (oldPath: string, newPath: string) => void
@@ -153,7 +152,6 @@ function joinPosix(dir: string, name: string): string {
 export function WorkspaceView({
   vaultPath,
   activeFilePath,
-  isInContext,
   settings,
   onUpdateSettings,
   onFileRenamed,
@@ -809,18 +807,6 @@ export function WorkspaceView({
           </span>
         )}
 
-        <span
-          className={`workspace-context-pill ${isInContext ? 'in-context' : 'private'}`}
-          title={
-            isInContext
-              ? 'This file is included in AI context and accessible to agent tools'
-              : 'This file is private and completely hidden from AI tools'
-          }
-        >
-          <WorkspaceIcon name={isInContext ? 'sparkles' : 'lock'} size={12} />
-          <span>{isInContext ? 'Included in context' : 'Private'}</span>
-        </span>
-
         <div className="workspace-menu-host" ref={menuRef}>
           <button
             type="button"
@@ -965,7 +951,6 @@ export function WorkspaceView({
           filePath={file.path}
           initial={file.content}
           assetsDir={settings.assetsDir}
-          isInContext={isInContext}
           showLineNumbers={settings.showLineNumbers}
           textLayout={settings.textLayout}
           sketchSettings={settings.sketch}
@@ -983,7 +968,6 @@ export function WorkspaceView({
           language={file.language}
           initialDoc={file.content}
           textScale={settings.textScale}
-          isInContext={isInContext}
           onChange={handleDraftChange}
           onSave={() => void flush()}
           onOffer={setOffer}
@@ -997,7 +981,6 @@ export function WorkspaceView({
           filePath={file.path}
           initialContent={file.content}
           textScale={settings.textScale}
-          isInContext={isInContext}
           onChange={handleDraftChange}
           onSave={() => void flush()}
           onOffer={setOffer}
@@ -1008,7 +991,6 @@ export function WorkspaceView({
         <WordEditor
           key={file.path}
           file={file}
-          isInContext={isInContext}
           textLayout={settings.textLayout}
           reloadVersion={epoch}
           onChange={handleDocumentChange}
@@ -1034,7 +1016,7 @@ export function WorkspaceView({
       )}
 
       {!loading && file?.kind === 'pdf' && (
-        <PdfViewer key={file.path} file={file} isInContext={isInContext} onOffer={setOffer} />
+        <PdfViewer key={file.path} file={file} onOffer={setOffer} />
       )}
 
       {!loading && (file?.kind === 'image' || file?.kind === 'video') && (

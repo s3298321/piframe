@@ -48,7 +48,6 @@ export interface NotebookViewProps {
   filePath: string
   initialContent: string
   textScale: number
-  isInContext: boolean
   onChange: (serialized: string) => void
   onSave: () => void
   onOffer: (offer: FloatingAskOffer | null) => void
@@ -63,7 +62,6 @@ export function NotebookView({
   filePath,
   initialContent,
   textScale,
-  isInContext,
   onChange,
   onSave,
   onOffer
@@ -95,8 +93,8 @@ export function NotebookView({
   onChangeRef.current = onChange
   const filePathRef = useRef(filePath)
   filePathRef.current = filePath
-  const offerRef = useRef({ onOffer, isInContext })
-  offerRef.current = { onOffer, isInContext }
+  const offerRef = useRef({ onOffer })
+  offerRef.current = { onOffer }
   const rootRef = useRef<HTMLDivElement>(null)
   const runAllTokenRef = useRef(0)
 
@@ -226,7 +224,6 @@ export function NotebookView({
       text,
       source,
       filePath: filePathRef.current,
-      isPrivateFile: !offerRef.current.isInContext,
       cell: { number: (docRef.current?.cells.findIndex((cell) => cell.id === cellId) ?? -1) + 1, part }
     }),
     []

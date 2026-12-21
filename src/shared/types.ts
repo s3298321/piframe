@@ -3,8 +3,6 @@
  * Consumed by main, preload, renderer, and tests.
  */
 
-import { DEFAULT_SYSTEM_PROMPTS } from './prompts'
-
 export type ThemeId = 'bond' | 'panda' | 'system'
 export type EffectiveAppearance = 'dark' | 'light'
 export type TextLayout = 'thin' | 'wide'
@@ -42,101 +40,15 @@ export interface SketchColors {
   brush: string
 }
 
-export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'
-
-export type DictationModel = 'gpt-live-transcribe' | 'gpt-realtime-whisper'
-export type VoiceTransportKind = 'webrtc-sdp' | 'websocket'
-
-export interface VoiceModelOption {
-  id: string
-  name: string
-  description?: string
-}
-
-export interface VoicePersonaOption {
-  id: string
-  name: string
-}
-
-export interface VoiceProviderInfo {
-  id: string
-  name: string
-  transport: VoiceTransportKind
-  available: boolean
-  unavailableReason?: string
-  defaultModel: string
-  defaultVoice: string
-  models: VoiceModelOption[]
-  voices: VoicePersonaOption[]
-}
-
-export interface VoiceConnectArgs {
-  sessionId: string
-  providerId?: string
-  model?: string
-  voice?: string
-  offerSdp?: string
-}
-
-export type VoiceConnectResult =
-  | {
-      transport: 'webrtc-sdp'
-      answerSdp: string
-      remoteSessionId?: string
-      providerId: string
-      model: string
-      voice: string
-    }
-  | {
-      transport: 'websocket'
-      url: string
-      protocols?: string[]
-      ephemeralToken: string
-      providerId: string
-      model: string
-      voice: string
-    }
-
-export interface VoiceDelegationResult {
-  ok: boolean
-  outputForVoice: string
-  fullOutput: string
-  childTools: PiToolActivity[]
-  backgroundProvider: string | null
-  backgroundModel: string | null
-  error?: string
-}
-
-export interface VoiceTurnCommit {
-  userText: string
-  assistantText: string
-  preambleText?: string
-  delegation?: {
-    callId: string
-    task: string
-    result: VoiceDelegationResult
-  }
-  voiceProvider: string
-  voiceModel: string
-  timestamp?: number
-}
-
-export interface MicPermissionResult {
-  granted: boolean
-  status: string
-  error?: string
-}
+export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export type PiTrustState = 'not_needed' | 'pending' | 'approved' | 'denied'
+export type PiQueueMode = 'all' | 'one-at-a-time'
+export type PiStreamingBehavior = 'steer' | 'followUp'
 
 export interface VaultInfo {
   path: string
   name: string
   lastOpenedAt: number
-}
-
-export interface SystemPrompts {
-  chat: string
-  voice: string
-  title: string
 }
 
 export interface VaultSettings {
@@ -150,17 +62,6 @@ export interface VaultSettings {
   chatWidth: number
   sidebarWidth: number
   sketch: SketchSettings
-  defaultProvider: string | null
-  defaultModel: string | null
-  defaultThinkingLevel: PiThinkingLevel
-  titleProvider: string | null
-  titleModel: string | null
-  titleThinkingLevel: PiThinkingLevel
-  voiceProvider: string | null
-  voiceModel: string | null
-  voiceId: string | null
-  dictationModel: DictationModel
-  systemPrompts: SystemPrompts
   activeFilePath: string | null
 }
 
@@ -180,17 +81,6 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   chatWidth: 380,
   sidebarWidth: 220,
   sketch: DEFAULT_SKETCH_SETTINGS,
-  defaultProvider: null,
-  defaultModel: null,
-  defaultThinkingLevel: 'medium',
-  titleProvider: null,
-  titleModel: null,
-  titleThinkingLevel: 'off',
-  voiceProvider: null,
-  voiceModel: null,
-  voiceId: null,
-  dictationModel: 'gpt-live-transcribe',
-  systemPrompts: { ...DEFAULT_SYSTEM_PROMPTS },
   activeFilePath: null
 }
 
@@ -204,31 +94,13 @@ export interface VaultTreeNode {
   extension: string
   size?: number
   mtimeMs?: number
-  /** True if directly allowlisted or inherited from an allowlisted ancestor folder. */
-  inContext: boolean
-  /** True if explicitly allowlisted itself. */
-  directInContext: boolean
   children?: VaultTreeNode[]
-}
-
-export interface ContextScopeEntry {
-  /** Vault-relative POSIX path. */
-  path: string
-  kind: 'file' | 'folder'
-  addedAt: number
-}
-
-export interface ContextScopeState {
-  entries: ContextScopeEntry[]
-  /** Vault-relative POSIX paths of all concrete files currently visible to AI. */
-  resolvedFiles: string[]
 }
 
 export interface VaultState {
   vault: VaultInfo
   settings: VaultSettings
   tree: VaultTreeNode[]
-  contextScope: ContextScopeState
 }
 
 export interface VaultWatchEvent {
@@ -437,16 +309,12 @@ export type FileWriteResult =
 export interface NavigationEntry {
   path: string
   openedAt: number
-  inContext: boolean
 }
 
 export interface ChatQuote {
   text: string
   source: 'editor' | 'pdf' | 'answer' | 'code' | 'document'
-  /** Present only for UI display when in-context; never sent to the LLM if isPrivateFile is true. */
   filePath?: string
-  /** True when the quote was taken from a file that is NOT in AI context. */
-  isPrivateFile: boolean
   pageNumber?: number
   /** Notebook cell the quote was taken from. */
   cell?: ChatQuoteCell
@@ -470,66 +338,15 @@ export interface PiToolActivity {
   args?: Record<string, unknown>
   status: 'running' | 'done' | 'error' | 'blocked'
   outputPreview?: string
+  /** Structured tool result details preserved for future extension chat block renderers. */
+  details?: unknown
   isError?: boolean
   startedAt: number
   endedAt?: number
   childTools?: PiToolActivity[]
 }
 
-export interface UserQuestionOption {
-  id: string
-  label: string
-}
-
-export type UserQuestionKind = 'text' | 'single' | 'multiple'
-
-export interface UserQuestion {
-  id: string
-  prompt: string
-  kind: UserQuestionKind
-  options?: UserQuestionOption[]
-}
-
-export interface UserQuestionBatch {
-  id: string
-  questions: UserQuestion[]
-}
-
-export interface UserQuestionAnswer {
-  id: string
-  selected?: string[]
-  text?: string
-  skipped?: true
-}
-
-export interface UserQuestionAnswers {
-  batchId: string
-  skip?: boolean
-  answers: UserQuestionAnswer[]
-}
-
-export interface UserQuestionProgress {
-  revision: number
-  answers: UserQuestionAnswer[]
-}
-
-export interface UserQuestionStep {
-  batchId: string
-  revision: number
-  answer: UserQuestionAnswer
-}
-
-export interface PendingUserQuestions {
-  batch: UserQuestionBatch
-  progress: UserQuestionProgress
-}
-
-export interface UserQuestionRecord {
-  batch: UserQuestionBatch
-  saved?: UserQuestionAnswers
-}
-
-export type ChatAttachmentKind = 'image' | 'video'
+export type ChatAttachmentKind = 'image'
 
 export interface ChatAttachment {
   /** Unique attachment ID (also filename stem in `.piframe/chat-media/`). */
@@ -537,11 +354,11 @@ export interface ChatAttachment {
   kind: ChatAttachmentKind
   /** Display filename shown in composer previews and sent messages. */
   name: string
-  /** Normalized MIME type (e.g. "image/png", "video/mp4"). */
+  /** Normalized MIME type (e.g. "image/png"). */
   mimeType: string
   /** File size in bytes. */
   size: number
-  /** Stored filename inside `.piframe/chat-media/` (e.g. "<uuid>.mp4"). */
+  /** Stored filename inside `.piframe/chat-media/` (e.g. "<uuid>.png"). */
   storageName: string
   /** `piframe-asset://chat-media/<storageName>` URL (or data URL fallback) for UI display. */
   url: string
@@ -556,12 +373,13 @@ export interface PiChatMessage {
   id: string
   role: 'user' | 'assistant' | 'toolResult' | 'custom'
   customType?: string
+  /** Structured payload for custom entries, preserved for future extension chat renderers. */
+  customData?: unknown
   text: string
   thinking?: string
   quote?: ChatQuote
   attachments?: ChatAttachment[]
   toolCalls?: PiToolActivity[]
-  questions?: UserQuestionRecord[]
   provider?: string
   modelId?: string
   thinkingLevel?: PiThinkingLevel
@@ -594,77 +412,7 @@ export interface PiSessionSummary {
   status: PiSessionStatus
 }
 
-export interface PiProviderInfo {
-  id: string
-  name: string
-  configured: boolean
-  authSource?: 'runtime' | 'stored' | 'environment' | 'configured' | 'none'
-  authLabel?: string
-  usingOAuth: boolean
-  supportsOAuth: boolean
-  supportsApiKey: boolean
-  isSubscription?: boolean
-  isCustom?: boolean
-  isLocal?: boolean
-}
-
-export type CustomProviderApi =
-  | 'openai-completions'
-  | 'openai-responses'
-  | 'anthropic-messages'
-  | 'google-generative-ai'
-
-export type PiModelInputModality = 'text' | 'image' | 'video'
-
-export interface CustomModelConfig {
-  id: string
-  name?: string
-  reasoning?: boolean
-  input?: PiModelInputModality[]
-  contextWindow?: number
-  maxTokens?: number
-}
-
-export interface CustomProviderConfig {
-  id: string
-  name?: string
-  baseUrl: string
-  api: CustomProviderApi
-  apiKey?: string
-  models: CustomModelConfig[]
-}
-
-export interface DiscoveredEndpointModel {
-  id: string
-  name?: string
-}
-
-export type LlamaRouterModelStatus =
-  | 'unloaded'
-  | 'loading'
-  | 'loaded'
-  | 'downloading'
-  | 'sleeping'
-
-export interface LlamaRouterModelInfo {
-  id: string
-  status: LlamaRouterModelStatus
-  failed?: boolean
-  contextWindow: number
-  vision: boolean
-  video?: boolean
-  selectable: boolean
-}
-
-export interface LlamaRouterState {
-  connected: boolean
-  serverUrl: string
-  hasApiKey: boolean
-  authSource: 'stored' | 'environment' | 'none'
-  routerAutoload: boolean
-  models: LlamaRouterModelInfo[]
-  error?: string
-}
+export type PiModelInputModality = 'text' | 'image'
 
 export interface PiModelInfo {
   provider: string
@@ -677,56 +425,61 @@ export interface PiModelInfo {
   available: boolean
 }
 
-export type PiAuthFlowEvent =
-  | {
-      flowId: string
-      providerId: string
-      type: 'info'
-      message: string
-      links?: Array<{ url: string; label?: string }>
-    }
-  | {
-      flowId: string
-      providerId: string
-      type: 'auth_url'
-      url: string
-      instructions?: string
-    }
-  | {
-      flowId: string
-      providerId: string
-      type: 'device_code'
-      userCode: string
-      verificationUri: string
-      expiresInSeconds?: number
-    }
-  | {
-      flowId: string
-      providerId: string
-      type: 'progress'
-      message: string
-    }
-  | {
-      flowId: string
-      providerId: string
-      type: 'prompt'
-      promptId: string
-      promptType: 'text' | 'secret' | 'select' | 'manual_code'
-      message: string
-      placeholder?: string
-      options?: Array<{ id: string; label: string; description?: string }>
-    }
-  | {
-      flowId: string
-      providerId: string
-      type: 'success'
-    }
-  | {
-      flowId: string
-      providerId: string
-      type: 'error'
-      message: string
-    }
+export interface PiInstallStatus {
+  installed: boolean
+  binaryPath: string | null
+  configuredPath: string | null
+  version: string | null
+  source: 'configured' | 'path' | 'login-shell' | 'common-path' | 'none'
+  error?: string
+}
+
+export interface PiVaultTrustStatus {
+  state: PiTrustState
+  detectedPaths: string[]
+  source?: 'piframe' | 'pi-cli'
+}
+
+export interface PiStatusSnapshot {
+  install: PiInstallStatus
+  trust: PiVaultTrustStatus
+}
+
+export interface PiSessionStats {
+  userMessages: number
+  assistantMessages: number
+  toolCalls: number
+  totalMessages: number
+  tokens: {
+    input: number
+    output: number
+    cacheRead: number
+    cacheWrite: number
+    total: number
+  }
+  cost: number
+  contextUsage?: {
+    tokens: number | null
+    contextWindow: number
+    percent: number | null
+  }
+}
+
+export interface PiLiveState {
+  sessionId: string | null
+  sessionFile: string | null
+  sessionName?: string
+  model: PiModelInfo | null
+  thinkingLevel: PiThinkingLevel
+  availableThinkingLevels: PiThinkingLevel[]
+  isStreaming: boolean
+  isCompacting: boolean
+  steeringMode: PiQueueMode
+  followUpMode: PiQueueMode
+  autoCompactionEnabled: boolean
+  pendingMessageCount: number
+  stats?: PiSessionStats
+}
 
 export type ExtensionDialogKind = 'select' | 'confirm' | 'input' | 'editor'
 
@@ -751,7 +504,8 @@ export interface ExtensionDialogResponse {
 export interface ExtensionCommandInfo {
   name: string
   description?: string
-  source?: string
+  source?: 'extension' | 'prompt' | 'skill' | string
+  scope?: 'user' | 'project' | 'temporary' | string
 }
 
 export interface ExtensionNotification {
@@ -764,11 +518,8 @@ export interface ExtensionNotification {
 export interface ExtensionUiStatePatch {
   statuses?: Record<string, string | null>
   widgets?: Record<string, { lines: string[]; placement?: 'aboveEditor' | 'belowEditor' } | null>
-  workingMessage?: string | null
-  workingVisible?: boolean
   title?: string | null
   editorText?: string
-  pasteToEditor?: string
 }
 
 export type PiStreamEvent =
@@ -781,45 +532,16 @@ export type PiStreamEvent =
   | { sessionId: string; type: 'tool_start'; activity: PiToolActivity }
   | { sessionId: string; type: 'tool_update'; activity: PiToolActivity }
   | { sessionId: string; type: 'tool_end'; activity: PiToolActivity }
-  | { sessionId: string; type: 'questions_pending'; pending: PendingUserQuestions | null }
-  | { sessionId: string; type: 'questions_answered'; toolCallId: string; record: UserQuestionRecord }
   | { sessionId: string; type: 'extension_dialog'; pending: PendingExtensionDialog | null }
   | { sessionId: string; type: 'extension_notify'; notification: ExtensionNotification }
   | { sessionId: string; type: 'extension_ui_state'; patch: ExtensionUiStatePatch }
+  | { sessionId: string; type: 'queue_update'; steering: string[]; followUp: string[] }
+  | { sessionId: string; type: 'compaction_start'; reason: string }
+  | { sessionId: string; type: 'compaction_end'; aborted?: boolean; errorMessage?: string }
   | { sessionId: string; type: 'session_updated'; session: PiSessionSummary }
+  | { sessionId: string; type: 'state_changed'; state: PiLiveState }
+  | { sessionId: string; type: 'status_changed'; status: PiStatusSnapshot }
   | { sessionId: string; type: 'error'; message: string }
-  | { sessionId: string; type: 'auth_flow'; event: PiAuthFlowEvent }
-
-export interface PiframePluginManifest {
-  id: string
-  name: string
-  path: string
-  source: 'vault' | 'package' | 'user' | 'builtin'
-  packageSource?: string
-  version?: string
-  sandboxed?: boolean
-  enabled: boolean
-  tools: string[]
-  commands: string[]
-  warnings?: string[]
-  error?: string
-}
-
-export interface PluginPackageInfo {
-  source: string
-  scope: 'user' | 'project'
-  filtered: boolean
-  installedPath?: string
-  version?: string
-  updateAvailable?: boolean
-}
-
-export interface PluginPackageProgressEvent {
-  type: 'start' | 'progress' | 'complete' | 'error' | 'result'
-  action: 'install' | 'remove' | 'update' | 'clone' | 'pull'
-  source: string
-  message?: string
-}
 
 export type VenvHealthStatus = 'ready' | 'missing' | 'needs-repair' | 'invalid'
 

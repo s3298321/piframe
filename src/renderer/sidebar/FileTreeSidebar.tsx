@@ -19,8 +19,6 @@ export interface FileTreeSidebarProps {
   onMove: (sourceRelPath: string, targetFolderRelPath: string) => Promise<void>
   onRevealInFinder: (relPath: string) => void
   onImportDropped: (targetFolderRelPath: string, files: File[]) => Promise<void>
-  onAddToContext: (relPath: string) => Promise<void>
-  onRemoveFromContext: (relPath: string) => Promise<void>
   onPickVault: () => void
   onSelectVault: (vaultPath: string) => void
   onOpenSettings: () => void
@@ -90,8 +88,6 @@ export default function FileTreeSidebar({
   onMove,
   onRevealInFinder,
   onImportDropped,
-  onAddToContext,
-  onRemoveFromContext,
   onPickVault,
   onSelectVault,
   onOpenSettings
@@ -288,30 +284,12 @@ export default function FileTreeSidebar({
   ]
 
   const buildContextItems = (node: VaultTreeNode): MenuItem[] => {
-    const contextItem: MenuItem = node.inContext
-      ? {
-          id: 'remove-context',
-          label: 'Remove from context',
-          icon: <Icon name="disconnect" />,
-          hint: node.directInContext ? undefined : 'Inherited',
-          onSelect: () => void onRemoveFromContext(node.path)
-        }
-      : {
-          id: 'add-context',
-          label: 'Add to context',
-          icon: <Icon name="sparkles" />,
-          className: 'context-action',
-          onSelect: () => void onAddToContext(node.path)
-        }
-
     if (node.kind === 'folder') {
       return [
-        contextItem,
         {
           id: 'new-file',
           label: 'New file here',
           icon: <Icon name="filePlus" />,
-          separatorBefore: true,
           onSelect: () => startNewFile(node.path)
         },
         {
@@ -344,12 +322,10 @@ export default function FileTreeSidebar({
     }
 
     return [
-      contextItem,
       {
         id: 'rename',
         label: 'Rename',
         icon: <Icon name="edit" />,
-        separatorBefore: true,
         onSelect: () => setRenaming({ path: node.path })
       },
       {
@@ -390,8 +366,8 @@ export default function FileTreeSidebar({
             ) : (
               <div
                 className={`writing-tree-row folder${selectedFolder === node.path ? ' selected' : ''}${
-                  node.inContext ? ' in-context' : ''
-                }${hint ? ' drop-target' : ''}`}
+                  hint ? ' drop-target' : ''
+                }`}
                 style={{ paddingLeft: depth * 12 }}
                 draggable
                 onDragStart={(event) => startDrag(event, { path: node.path, kind: 'folder' })}
@@ -418,18 +394,7 @@ export default function FileTreeSidebar({
                     setSelectedFolder(node.path)
                     toggleFolder(node.path)
                   }}
-                  label={
-                    <>
-                      <span className="writing-tree-label-text">{node.name}</span>
-                      {node.inContext && (
-                        <span
-                          className={`context-dot${node.directInContext ? '' : ' inherited'}`}
-                          title={node.directInContext ? 'Folder added to AI context' : 'In AI context via parent folder'}
-                          aria-label="In AI context"
-                        />
-                      )}
-                    </>
-                  }
+                  label={<span className="writing-tree-label-text">{node.name}</span>}
                   items={buildContextItems(node)}
                 />
               </div>
@@ -473,9 +438,7 @@ export default function FileTreeSidebar({
       return (
         <div
           key={node.path}
-          className={`writing-tree-row file${isMarkdown ? ' page' : ' file-other'}${isCurrent ? ' current' : ''}${
-            node.inContext ? ' in-context' : ''
-          }`}
+          className={`writing-tree-row file${isMarkdown ? ' page' : ' file-other'}${isCurrent ? ' current' : ''}`}
           style={{ paddingLeft: depth * 12 }}
           draggable
           onDragStart={(event) => startDrag(event, { path: node.path, kind: 'file' })}
@@ -502,13 +465,6 @@ export default function FileTreeSidebar({
                 <span className="writing-tree-label-text" title={node.path}>
                   {displayLabel(node)}
                 </span>
-                {node.inContext && (
-                  <span
-                    className={`context-dot${node.directInContext ? '' : ' inherited'}`}
-                    title={node.directInContext ? 'In AI context' : 'In AI context via parent folder'}
-                    aria-label="In AI context"
-                  />
-                )}
               </>
             }
             items={buildContextItems(node)}

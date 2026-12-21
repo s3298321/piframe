@@ -37,12 +37,11 @@ interface SearchHit {
 
 export interface PdfViewerProps {
   file: PdfFileContentResult
-  isInContext: boolean
   onOffer: (offer: FloatingAskOffer | null) => void
 }
 
 /** Read-only virtualized PDF viewer ported from opencourse-notebook with zoom, search, and "Ask about this". */
-export function PdfViewer({ file, isInContext, onOffer }: PdfViewerProps): JSX.Element {
+export function PdfViewer({ file, onOffer }: PdfViewerProps): JSX.Element {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -292,7 +291,6 @@ export function PdfViewer({ file, isInContext, onOffer }: PdfViewerProps): JSX.E
           text,
           source: 'pdf',
           filePath: file.path,
-          isPrivateFile: !isInContext,
           pageNumber
         },
         x: box.left + box.width / 2,
@@ -306,7 +304,7 @@ export function PdfViewer({ file, isInContext, onOffer }: PdfViewerProps): JSX.E
 
     document.addEventListener('mouseup', onMouseUp)
     return () => document.removeEventListener('mouseup', onMouseUp)
-  }, [file.path, isInContext, page])
+  }, [file.path, page])
 
   // Virtualized page window: render visible pages plus a 1-viewport buffer above/below.
   const visiblePages = useMemo(() => {

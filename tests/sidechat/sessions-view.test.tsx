@@ -44,6 +44,17 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
   const activeId = overrides.activeId !== undefined ? overrides.activeId : activeSession?.id ?? null
   const busy = overrides.busy ?? new Set<string>()
   return {
+    piStatus: {
+      install: {
+        installed: true,
+        binaryPath: '/usr/local/bin/pi',
+        configuredPath: null,
+        version: '1.10.0',
+        source: 'path'
+      },
+      trust: { state: 'not_needed', detectedPaths: [] }
+    },
+    liveState: null,
     sessions,
     activeId,
     activeSession,
@@ -51,7 +62,6 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     streamingText: null,
     streamingThinking: null,
     liveTools: [],
-    pendingQuestions: null,
     pendingExtensionDialog: null,
     extensionNotifications: [],
     extensionStatuses: {},
@@ -59,16 +69,6 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     extensionCommands: [],
     busy,
     streaming: overrides.streaming ?? (activeId !== null && busy.has(activeId)),
-    providers: [
-      {
-        id: 'anthropic',
-        name: 'Anthropic',
-        configured: true,
-        usingOAuth: false,
-        supportsOAuth: true,
-        supportsApiKey: true
-      }
-    ],
     models: [
       {
         provider: 'anthropic',
@@ -81,7 +81,6 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
         available: true
       }
     ],
-    voiceProviders: [],
     loading: false,
     error: null,
     openSession: vi.fn(),
@@ -90,14 +89,13 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     deleteSession: vi.fn(async () => undefined),
     send: vi.fn(async () => true),
     abort: vi.fn(async () => undefined),
-    advanceQuestion: vi.fn(async () => ({ revision: 1, answers: [] })),
-    submitQuestions: vi.fn(async () => true),
     respondExtensionDialog: vi.fn(async () => true),
     dismissExtensionNotification: vi.fn(),
     setModel: vi.fn(async () => undefined),
     setThinkingLevel: vi.fn(async () => undefined),
-    ensureMaterialized: vi.fn(async () => activeSession ?? makeSession()),
-    syncSessionMessages: vi.fn(),
+    recheckPiInstall: vi.fn(async () => undefined),
+    pickPiBinary: vi.fn(async () => undefined),
+    setVaultTrust: vi.fn(async () => undefined),
     refreshSessions: vi.fn(async () => sessions),
     searchSessions: vi.fn(async () => []),
     setViewedSession: vi.fn(async () => undefined),
@@ -754,7 +752,7 @@ describe('SideChatPanel sessions view and navigation', () => {
           width={380}
           textScale={1}
           chat={populatedChat}
-          quote={{ text: 'Quoted passage', source: 'editor', isPrivateFile: false }}
+          quote={{ text: 'Quoted passage', source: 'editor' }}
           onQuoteClear={() => undefined}
           onAskAbout={() => undefined}
           onWidthChange={() => undefined}
@@ -779,7 +777,7 @@ describe('usePiChat session status and viewed sync', () => {
   let latestChat: PiChatState | null = null
 
   function Harness(): null {
-    latestChat = usePiChat('/tmp/vault', 'anthropic', 'claude-sonnet-4-5', 'medium', true)
+    latestChat = usePiChat('/tmp/vault', true)
     return null
   }
 
@@ -804,6 +802,19 @@ describe('usePiChat session status and viewed sync', () => {
       configurable: true,
       value: {
         pi: {
+          getStatus: vi.fn(async () => ({
+            install: {
+              installed: true,
+              binaryPath: '/usr/local/bin/pi',
+              configuredPath: null,
+              version: '1.10.0',
+              source: 'path'
+            },
+            trust: { state: 'not_needed', detectedPaths: [] }
+          })),
+          getLiveState: vi.fn(async () => null),
+          getPendingExtensionDialog: vi.fn(async () => null),
+          listCommands: vi.fn(async () => []),
           listSessions: listSessionsMock,
           createSession: createSessionMock,
           getSessionMessages: vi.fn(async () => []),
@@ -815,7 +826,6 @@ describe('usePiChat session status and viewed sync', () => {
           setViewedSession: setViewedSessionMock,
           sendMessage: sendMessageMock,
           abort: vi.fn(async () => undefined),
-          listProviders: vi.fn(async () => []),
           listModels: vi.fn(async () => []),
           setModel: vi.fn(async () => s1),
           setThinkingLevel: vi.fn(async () => s1),

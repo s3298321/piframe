@@ -263,42 +263,31 @@ describe('vault/assets, protocol & VaultManager integration', () => {
       manager.close()
     })
 
-    it('opens a vault, persists recent vaults, manages context/nav/sessions, and syncs renames', () => {
+    it('opens a vault, persists recent vaults, manages nav/sessions, and syncs renames', () => {
       writeFileSync(path.join(vaultDir, 'intro.md'), '# Intro', 'utf8')
-      writeFileSync(path.join(vaultDir, 'private.md'), '# Private', 'utf8')
+      writeFileSync(path.join(vaultDir, 'notes.md'), '# Notes', 'utf8')
 
       const state = manager.open(vaultDir)
       expect(state.vault.name).toBe('my-vault')
       expect(state.settings.assetsDir).toBe('.assets')
-      expect(state.contextScope.entries).toEqual([])
-      expect(state.tree.map((n) => n.name)).toEqual(['intro.md', 'private.md'])
+      expect(state.tree.map((n) => n.name)).toEqual(['intro.md', 'notes.md'])
 
-      // Recent vaults persisted.
+      // Recent vaults persisted and removable without deleting vault files.
       expect(manager.getRecent()).toHaveLength(1)
       expect(manager.getRecent()[0]!.name).toBe('my-vault')
+      expect(manager.removeRecent(vaultDir)).toEqual([])
+      expect(manager.getRecent()).toEqual([])
+      expect(existsSync(path.join(vaultDir, 'intro.md'))).toBe(true)
 
-      // Navigation & active file reflect context dynamically.
+      // Navigation & active file tracking.
       manager.setActiveFile('intro.md')
-      manager.setActiveFile('private.md')
-      expect(manager.getActiveFile()).toEqual({ path: 'private.md', inContext: false })
-      expect(manager.getNavigationHistory(10).map((e) => ({ path: e.path, inContext: e.inContext }))).toEqual([
-        { path: 'private.md', inContext: false },
-        { path: 'intro.md', inContext: false }
-      ])
-
-      const contextEvents: number[] = []
-      const unsub = manager.onContextChanged((scope) => {
-        contextEvents.push(scope.resolvedFiles.length)
-      })
-
-      manager.addPathToContext('intro.md')
-      expect(contextEvents).toEqual([1])
-      expect(manager.getNavigationHistory(10).find((e) => e.path === 'intro.md')?.inContext).toBe(true)
-      expect(manager.getNavigationHistory(10).find((e) => e.path === 'private.md')?.inContext).toBe(false)
+      manager.setActiveFile('notes.md')
+      expect(manager.getActiveFile()).toEqual({ path: 'notes.md' })
+      expect(manager.getNavigationHistory(10).map((e) => e.path)).toEqual(['notes.md', 'intro.md'])
 
       // Renaming active file updates activeFilePath and navigation history.
-      manager.rename('private.md', 'journal.md')
-      expect(manager.getActiveFile()).toEqual({ path: 'journal.md', inContext: false })
+      manager.rename('notes.md', 'journal.md')
+      expect(manager.getActiveFile()).toEqual({ path: 'journal.md' })
       expect(manager.getNavigationHistory(10)[0]!.path).toBe('journal.md')
 
       // Deleting active file clears activeFilePath.
@@ -318,8 +307,6 @@ describe('vault/assets, protocol & VaultManager integration', () => {
       })
       expect(manager.listSessionMeta()).toHaveLength(1)
       expect(manager.deleteSessionMeta('s1')).toBe(true)
-
-      unsub()
     })
 
     it('emits watch events on external file edits and AI modifications, while ignoring .piframe writes', async () => {

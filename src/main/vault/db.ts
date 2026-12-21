@@ -1,22 +1,15 @@
 /**
  * Per-vault SQLite persistence backed by Node's native `node:sqlite` (`DatabaseSync`).
- * Stores vault settings, explicit AI context allowlist entries, navigation history,
- * and per-vault `pi` chat session metadata under `<vault>/.piframe/piframe.db`.
+ * Stores vault settings, navigation history, session metadata cache, and registered Python
+ * environments under `<vault>/.piframe/piframe.db`.
  */
 
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
-  DEFAULT_SYSTEM_PROMPTS,
-  normalizeSystemPrompts,
-  validateSystemPrompts
-} from '../../shared/prompts'
-import {
   DEFAULT_SKETCH_SETTINGS,
   DEFAULT_VAULT_SETTINGS,
-  type ContextScopeEntry,
-  type DictationModel,
   type PiSessionStatus,
   type PiSessionSummary,
   type PiThinkingLevel,
@@ -37,12 +30,10 @@ const VALID_THINKING_LEVELS = new Set<PiThinkingLevel>([
   'low',
   'medium',
   'high',
-  'xhigh'
+  'xhigh',
+  'max'
 ])
-const VALID_DICTATION_MODELS = new Set<DictationModel>([
-  'gpt-live-transcribe',
-  'gpt-realtime-whisper'
-])
+const DEFAULT_THINKING_LEVEL: PiThinkingLevel = 'medium'
 
 export interface RawNavigationRecord {
   path: string
@@ -82,8 +73,7 @@ export interface UpsertVenvInput {
 function defaultVaultSettings(): VaultSettings {
   return {
     ...DEFAULT_VAULT_SETTINGS,
-    sketch: { ...DEFAULT_SKETCH_SETTINGS },
-    systemPrompts: { ...DEFAULT_SYSTEM_PROMPTS }
+    sketch: { ...DEFAULT_SKETCH_SETTINGS }
   }
 }
 
@@ -157,59 +147,6 @@ function applySettingValue(target: VaultSettings, key: string, value: unknown): 
     case 'sketch':
       target.sketch = sanitizeSketchSettings(value, target.sketch)
       break
-    case 'defaultProvider':
-      if (value === null || typeof value === 'string') {
-        target.defaultProvider = value
-      }
-      break
-    case 'defaultModel':
-      if (value === null || typeof value === 'string') {
-        target.defaultModel = value
-      }
-      break
-    case 'defaultThinkingLevel':
-      if (typeof value === 'string' && VALID_THINKING_LEVELS.has(value as PiThinkingLevel)) {
-        target.defaultThinkingLevel = value as PiThinkingLevel
-      }
-      break
-    case 'titleProvider':
-      if (value === null || typeof value === 'string') {
-        target.titleProvider = value
-      }
-      break
-    case 'titleModel':
-      if (value === null || typeof value === 'string') {
-        target.titleModel = value
-      }
-      break
-    case 'titleThinkingLevel':
-      if (typeof value === 'string' && VALID_THINKING_LEVELS.has(value as PiThinkingLevel)) {
-        target.titleThinkingLevel = value as PiThinkingLevel
-      }
-      break
-    case 'voiceProvider':
-      if (value === null || typeof value === 'string') {
-        target.voiceProvider = value
-      }
-      break
-    case 'voiceModel':
-      if (value === null || typeof value === 'string') {
-        target.voiceModel = value
-      }
-      break
-    case 'voiceId':
-      if (value === null || typeof value === 'string') {
-        target.voiceId = value
-      }
-      break
-    case 'dictationModel':
-      if (typeof value === 'string' && VALID_DICTATION_MODELS.has(value as DictationModel)) {
-        target.dictationModel = value as DictationModel
-      }
-      break
-    case 'systemPrompts':
-      target.systemPrompts = normalizeSystemPrompts(value, target.systemPrompts)
-      break
     case 'activeFilePath':
       if (value === null) {
         target.activeFilePath = null
@@ -260,12 +197,6 @@ export class VaultDatabase {
       CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS context_entries (
-        path TEXT PRIMARY KEY,
-        kind TEXT NOT NULL CHECK(kind IN ('file','folder')),
-        added_at INTEGER NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS navigation_history (
@@ -365,8 +296,7 @@ export class VaultDatabase {
     const current = this.getSettings()
     const next: VaultSettings = {
       ...current,
-      sketch: { ...current.sketch },
-      systemPrompts: { ...current.systemPrompts }
+      sketch: { ...current.sketch }
     }
 
     const keysToWrite: Array<keyof VaultSettings> = []
@@ -387,11 +317,6 @@ export class VaultDatabase {
         keysToWrite.push('sketch')
         continue
       }
-      if (key === 'systemPrompts') {
-        next.systemPrompts = validateSystemPrompts(rawValue)
-        keysToWrite.push('systemPrompts')
-        continue
-      }
       applySettingValue(next, key, rawValue)
       keysToWrite.push(key)
     }
@@ -408,110 +333,6 @@ export class VaultDatabase {
     }
 
     return next
-  }
-
-  // --- context_entries ---
-
-  /** Lists all explicitly allowlisted context entries, ordered by path. */
-  listContextEntries(): ContextScopeEntry[] {
-    const rows = this.db
-      .prepare('SELECT path, kind, added_at FROM context_entries ORDER BY path ASC')
-      .all() as Array<{ path: string; kind: 'file' | 'folder'; added_at: number }>
-
-    return rows.map((row) => ({
-      path: row.path,
-      kind: row.kind,
-      addedAt: row.added_at
-    }))
-  }
-
-  /** Returns a single direct context entry by vault-relative POSIX path, or null. */
-  getContextEntry(relPath: string): ContextScopeEntry | null {
-    const row = this.db
-      .prepare('SELECT path, kind, added_at FROM context_entries WHERE path = ?')
-      .get(relPath) as { path: string; kind: 'file' | 'folder'; added_at: number } | undefined
-
-    if (!row) {
-      return null
-    }
-    return {
-      path: row.path,
-      kind: row.kind,
-      addedAt: row.added_at
-    }
-  }
-
-  /** Inserts or updates a direct context entry. */
-  upsertContextEntry(relPath: string, kind: 'file' | 'folder', addedAt = Date.now()): void {
-    this.db
-      .prepare(
-        `INSERT INTO context_entries (path, kind, added_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(path) DO UPDATE SET kind = excluded.kind, added_at = excluded.added_at`
-      )
-      .run(relPath, kind, addedAt)
-  }
-
-  /** Removes a single direct context entry. Returns true if a row was deleted. */
-  deleteContextEntry(relPath: string): boolean {
-    const result = this.db.prepare('DELETE FROM context_entries WHERE path = ?').run(relPath)
-    return Number(result.changes) > 0
-  }
-
-  /** Removes `folderPath` (if `includeSelf`) and all descendant entries strictly under `folderPath/`. */
-  deleteContextEntriesWithPrefix(folderPath: string, includeSelf = true): number {
-    const prefix = `${folderPath}/`
-    if (includeSelf) {
-      const result = this.db
-        .prepare('DELETE FROM context_entries WHERE path = ? OR substr(path, 1, ?) = ?')
-        .run(folderPath, prefix.length, prefix)
-      return Number(result.changes)
-    }
-    const result = this.db
-      .prepare('DELETE FROM context_entries WHERE substr(path, 1, ?) = ?')
-      .run(prefix.length, prefix)
-    return Number(result.changes)
-  }
-
-  /** Updates context entries when a file or folder is renamed or moved. */
-  renameContextEntries(oldPath: string, newPath: string): number {
-    if (oldPath === newPath) {
-      return 0
-    }
-    const prefix = `${oldPath}/`
-    return this.runInTransaction(() => {
-      const rows = this.db
-        .prepare(
-          'SELECT path, kind, added_at FROM context_entries WHERE path = ? OR substr(path, 1, ?) = ?'
-        )
-        .all(oldPath, prefix.length, prefix) as Array<{
-        path: string
-        kind: 'file' | 'folder'
-        added_at: number
-      }>
-
-      if (rows.length === 0) {
-        return 0
-      }
-
-      const deleteStmt = this.db.prepare('DELETE FROM context_entries WHERE path = ?')
-      const upsertStmt = this.db.prepare(
-        `INSERT INTO context_entries (path, kind, added_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(path) DO UPDATE SET kind = excluded.kind, added_at = excluded.added_at`
-      )
-
-      for (const row of rows) {
-        deleteStmt.run(row.path)
-      }
-      for (const row of rows) {
-        const updatedPath =
-          row.path === oldPath ? newPath : `${newPath}/${row.path.slice(prefix.length)}`
-        upsertStmt.run(updatedPath, row.kind, row.added_at)
-      }
-
-      return rows.length
-    })
   }
 
   // --- navigation_history ---
@@ -621,7 +442,7 @@ export class VaultDatabase {
       modelId: row.model_id,
       thinkingLevel: VALID_THINKING_LEVELS.has(row.thinking_level as PiThinkingLevel)
         ? (row.thinking_level as PiThinkingLevel)
-        : DEFAULT_VAULT_SETTINGS.defaultThinkingLevel,
+        : DEFAULT_THINKING_LEVEL,
       status: row.unread ? 'unread' : 'idle'
     }))
   }
@@ -666,7 +487,7 @@ export class VaultDatabase {
       modelId: row.model_id,
       thinkingLevel: VALID_THINKING_LEVELS.has(row.thinking_level as PiThinkingLevel)
         ? (row.thinking_level as PiThinkingLevel)
-        : DEFAULT_VAULT_SETTINGS.defaultThinkingLevel,
+        : DEFAULT_THINKING_LEVEL,
       status: row.unread ? 'unread' : 'idle'
     }
   }
@@ -675,7 +496,7 @@ export class VaultDatabase {
   upsertSessionMeta(meta: SessionMetaInput): void {
     const thinkingLevel = VALID_THINKING_LEVELS.has(meta.thinkingLevel)
       ? meta.thinkingLevel
-      : DEFAULT_VAULT_SETTINGS.defaultThinkingLevel
+      : DEFAULT_THINKING_LEVEL
     const messageCount =
       meta.messageCount !== undefined && Number.isFinite(meta.messageCount)
         ? Math.max(0, Math.trunc(meta.messageCount))

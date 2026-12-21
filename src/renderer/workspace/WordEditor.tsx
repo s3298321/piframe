@@ -37,7 +37,6 @@ import './word-editor.css'
 
 export interface WordEditorProps {
   file: DocumentFileContentResult
-  isInContext: boolean
   textLayout?: TextLayout
   reloadVersion?: number
   onChange: (html: string) => void
@@ -447,7 +446,6 @@ function computeSelectionAnchor(
 /** Rich TipTap Word (.docx / .doc) editor with toolbar, tables, find/replace, and "Ask about this". */
 export function WordEditor({
   file,
-  isInContext,
   textLayout = 'thin',
   reloadVersion = 0,
   onChange,
@@ -489,7 +487,6 @@ export function WordEditor({
     onOffer,
     onError,
     filePath: file.path,
-    isInContext,
     readOnly: file.readOnly
   })
   callbacksRef.current = {
@@ -498,7 +495,6 @@ export function WordEditor({
     onOffer,
     onError,
     filePath: file.path,
-    isInContext,
     readOnly: file.readOnly
   }
 
@@ -546,8 +542,7 @@ export function WordEditor({
         quote: {
           text,
           source: 'document',
-          filePath: callbacksRef.current.filePath,
-          isPrivateFile: !callbacksRef.current.isInContext
+          filePath: callbacksRef.current.filePath
         },
         x,
         y,
@@ -581,8 +576,7 @@ export function WordEditor({
       quote: {
         text,
         source: 'document',
-        filePath: callbacksRef.current.filePath,
-        isPrivateFile: !callbacksRef.current.isInContext
+        filePath: callbacksRef.current.filePath
       },
       x: anchor.x,
       y: anchor.y,

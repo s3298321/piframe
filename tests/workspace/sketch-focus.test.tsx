@@ -121,7 +121,6 @@ describe('MarkdownEditor inline sketch focus and autosave lifecycle', () => {
           filePath="notes/test.md"
           initial={latestDoc}
           assetsDir=".assets"
-          isInContext={false}
           onChange={(next) => {
             latestDoc = next
           }}
@@ -235,7 +234,6 @@ describe('MarkdownEditor inline sketch focus and autosave lifecycle', () => {
           filePath="page.md"
           initial={latestDoc}
           assetsDir=".assets"
-          isInContext={false}
           onChange={(next) => {
             latestDoc = next
           }}

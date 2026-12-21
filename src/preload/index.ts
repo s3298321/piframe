@@ -3,28 +3,22 @@ import { IPC_CHANNELS, type PiframeApi } from '../shared/ipc'
 import type {
   ChatAttachment,
   ChatQuote,
-  ContextScopeState,
-  CustomProviderApi,
-  CustomProviderConfig,
   DocumentWritePayload,
   ExtensionDialogResponse,
   NotebookRunEvent,
   OfficeSaveCopyPayload,
+  PiQueueMode,
   PiStreamEvent,
+  PiStreamingBehavior,
   PiThinkingLevel,
-  PluginPackageProgressEvent,
   SketchColors,
   SketchData,
   SpreadsheetWorkbookData,
   ThemeId,
   ThemeState,
-  UserQuestionAnswers,
-  UserQuestionStep,
   VaultSettings,
   VaultWatchEvent,
-  VenvProgressEvent,
-  VoiceConnectArgs,
-  VoiceTurnCommit
+  VenvProgressEvent
 } from '../shared/types'
 
 interface SerializedDroppedFile {
@@ -70,6 +64,8 @@ const api: PiframeApi = {
     pickFolder: () => ipcRenderer.invoke(IPC_CHANNELS.vault.pickFolder),
     open: (vaultPath: string) => ipcRenderer.invoke(IPC_CHANNELS.vault.open, vaultPath),
     getRecent: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getRecent),
+    removeRecent: (vaultPath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.vault.removeRecent, vaultPath),
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getState),
     updateSettings: (patch: Partial<VaultSettings>) =>
       ipcRenderer.invoke(IPC_CHANNELS.vault.updateSettings, patch),
@@ -140,20 +136,19 @@ const api: PiframeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.assets.getAssetUrl, relPath),
     pruneOrphans: () => ipcRenderer.invoke(IPC_CHANNELS.assets.pruneOrphans)
   },
-  context: {
-    getScope: () => ipcRenderer.invoke(IPC_CHANNELS.context.getScope),
-    addPath: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.context.addPath, relPath),
-    removePath: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.context.removePath, relPath),
-    isInContext: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.context.isInContext, relPath),
-    onChanged: (handler: (scope: ContextScopeState) => void) =>
-      subscribe<ContextScopeState>(IPC_CHANNELS.context.onChanged, handler)
-  },
   nav: {
     setActiveFile: (relPath: string | null) =>
       ipcRenderer.invoke(IPC_CHANNELS.nav.setActiveFile, relPath),
     getHistory: (limit?: number) => ipcRenderer.invoke(IPC_CHANNELS.nav.getHistory, limit)
   },
   pi: {
+    getStatus: () => ipcRenderer.invoke(IPC_CHANNELS.pi.getStatus),
+    recheckInstall: () => ipcRenderer.invoke(IPC_CHANNELS.pi.recheckInstall),
+    setBinaryPath: (binaryPath: string | null) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.setBinaryPath, binaryPath),
+    pickBinaryPath: () => ipcRenderer.invoke(IPC_CHANNELS.pi.pickBinaryPath),
+    setVaultTrust: (decision: 'approved' | 'denied' | null) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.setVaultTrust, decision),
     listSessions: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listSessions),
     createSession: (title?: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.createSession, title),
     getSessionMessages: (sessionId: string) =>
@@ -178,15 +173,19 @@ const api: PiframeApi = {
       sessionId: string,
       text: string,
       quote?: ChatQuote,
-      attachments?: ChatAttachment[]
-    ) => ipcRenderer.invoke(IPC_CHANNELS.pi.sendMessage, sessionId, text, quote, attachments),
+      attachments?: ChatAttachment[],
+      streamingBehavior?: PiStreamingBehavior
+    ) =>
+      ipcRenderer.invoke(
+        IPC_CHANNELS.pi.sendMessage,
+        sessionId,
+        text,
+        quote,
+        attachments,
+        streamingBehavior
+      ),
     abort: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.abort, sessionId),
-    getPendingQuestions: (sessionId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.getPendingQuestions, sessionId),
-    advanceQuestion: (sessionId: string, step: UserQuestionStep) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.advanceQuestion, sessionId, step),
-    submitQuestions: (sessionId: string, response: UserQuestionAnswers, revision: number) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.submitQuestions, sessionId, response, revision),
+    clearQueue: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.clearQueue, sessionId),
     getPendingExtensionDialog: (sessionId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.getPendingExtensionDialog, sessionId),
     respondExtensionDialog: (
@@ -194,83 +193,25 @@ const api: PiframeApi = {
       requestId: string,
       response: ExtensionDialogResponse
     ) => ipcRenderer.invoke(IPC_CHANNELS.pi.respondExtensionDialog, sessionId, requestId, response),
-    listProviders: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listProviders),
-    listModels: (providerId?: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.listModels, providerId),
+    getLiveState: (sessionId?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.getLiveState, sessionId),
+    listModels: (sessionId?: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.listModels, sessionId),
     setModel: (sessionId: string, provider: string, modelId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.setModel, sessionId, provider, modelId),
     setThinkingLevel: (sessionId: string, level: PiThinkingLevel) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.setThinkingLevel, sessionId, level),
-    startOAuthLogin: (providerId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.startOAuthLogin, providerId),
-    submitOAuthCode: (flowId: string, promptId: string, value: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.submitOAuthCode, flowId, promptId, value),
-    setApiKey: (providerId: string, apiKey: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.setApiKey, providerId, apiKey),
-    logoutProvider: (providerId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.logoutProvider, providerId),
-    listCustomProviders: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listCustomProviders),
-    saveCustomProvider: (config: CustomProviderConfig) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.saveCustomProvider, config),
-    deleteCustomProvider: (providerId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.deleteCustomProvider, providerId),
-    discoverEndpointModels: (args: {
-      baseUrl: string
-      api: CustomProviderApi
-      apiKey?: string
-    }) => ipcRenderer.invoke(IPC_CHANNELS.pi.discoverEndpointModels, args),
-    getLlamaState: () => ipcRenderer.invoke(IPC_CHANNELS.pi.getLlamaState),
-    connectLlama: (args: { serverUrl: string; apiKey?: string }) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.connectLlama, args),
-    disconnectLlama: () => ipcRenderer.invoke(IPC_CHANNELS.pi.disconnectLlama),
-    loadLlamaModel: (modelId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.loadLlamaModel, modelId),
-    unloadLlamaModel: (modelId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.pi.unloadLlamaModel, modelId),
+    setSteeringMode: (sessionId: string, mode: PiQueueMode) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.setSteeringMode, sessionId, mode),
+    setFollowUpMode: (sessionId: string, mode: PiQueueMode) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.setFollowUpMode, sessionId, mode),
+    setAutoCompaction: (sessionId: string, enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.setAutoCompaction, sessionId, enabled),
+    compact: (sessionId: string, customInstructions?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.compact, sessionId, customInstructions),
+    listCommands: (sessionId?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.listCommands, sessionId),
     onEvent: (handler: (event: PiStreamEvent) => void) =>
       subscribe<PiStreamEvent>(IPC_CHANNELS.pi.onEvent, handler)
-  },
-  plugins: {
-    list: () => ipcRenderer.invoke(IPC_CHANNELS.plugins.list),
-    reload: () => ipcRenderer.invoke(IPC_CHANNELS.plugins.reload),
-    listPackages: () => ipcRenderer.invoke(IPC_CHANNELS.plugins.listPackages),
-    installPackage: (source: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.plugins.installPackage, source),
-    removePackage: (source: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.plugins.removePackage, source),
-    updatePackages: (source?: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.plugins.updatePackages, source),
-    checkUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.plugins.checkUpdates),
-    setEnabled: (pluginIdOrPath: string, enabled: boolean) =>
-      ipcRenderer.invoke(IPC_CHANNELS.plugins.setEnabled, pluginIdOrPath, enabled),
-    listCommands: (sessionId?: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.plugins.listCommands, sessionId),
-    completeCommandArgs: (sessionId: string, commandName: string, prefix: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.plugins.completeCommandArgs, sessionId, commandName, prefix),
-    onProgress: (handler: (event: PluginPackageProgressEvent) => void) =>
-      subscribe<PluginPackageProgressEvent>(IPC_CHANNELS.plugins.onProgress, handler)
-  },
-  dictation: {
-    begin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.dictation.begin, id),
-    connect: (id: string, offerSdp: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.dictation.connect, id, offerSdp),
-    end: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.dictation.end, id),
-    onEnded: (listener: () => void) =>
-      subscribe<void>(IPC_CHANNELS.dictation.onEnded, () => listener())
-  },
-  voice: {
-    listProviders: () => ipcRenderer.invoke(IPC_CHANNELS.voice.listProviders),
-    begin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.voice.begin, id),
-    connect: (id: string, args: VoiceConnectArgs) =>
-      ipcRenderer.invoke(IPC_CHANNELS.voice.connect, id, args),
-    end: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.voice.end, id),
-    onEnded: (listener: () => void) =>
-      subscribe<void>(IPC_CHANNELS.voice.onEnded, () => listener()),
-    delegate: (args: { sessionId: string; callId: string; task: string }) =>
-      ipcRenderer.invoke(IPC_CHANNELS.voice.delegate, args),
-    cancelDelegation: (args: { sessionId: string; callId?: string }) =>
-      ipcRenderer.invoke(IPC_CHANNELS.voice.cancelDelegation, args),
-    commitTurn: (args: { sessionId: string; turn: VoiceTurnCommit }) =>
-      ipcRenderer.invoke(IPC_CHANNELS.voice.commitTurn, args)
   },
   app: {
     getTheme: () => ipcRenderer.invoke(IPC_CHANNELS.app.getTheme),

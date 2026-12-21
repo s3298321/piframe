@@ -17,7 +17,6 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import type { SketchColors, SketchData, SketchMark, SketchPoint } from '../../shared/types'
-import { extractReferencedAssetsFromMarkdown } from './context-scope'
 import { atomicWriteBytes } from './files'
 import {
   fromAssetUrl,
@@ -29,6 +28,114 @@ import {
   resolveVaultPath,
   VaultPathError
 } from './paths'
+
+const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\(([^)\n]+)\)/g
+
+function resolveMarkdownAssetTarget(
+  rawInside: string,
+  noteDir: string,
+  assetsPrefix: string
+): string | null {
+  if (rawInside.length === 0) return null
+
+  let target: string
+  if (rawInside.startsWith('<')) {
+    const closeIdx = rawInside.indexOf('>')
+    if (closeIdx <= 1) return null
+    target = rawInside.slice(1, closeIdx).trim()
+  } else {
+    target = rawInside.split(/\s+/)[0] ?? ''
+  }
+  if (target.length === 0) return null
+
+  if (target.startsWith('piframe-asset://')) {
+    const parsed = fromAssetUrl(target)
+    if (parsed !== null && parsed.startsWith(assetsPrefix) && !isInsidePiframeDir(parsed)) {
+      return parsed
+    }
+    return null
+  }
+
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target)) return null
+
+  const withoutHash = target.split('#')[0] ?? ''
+  const withoutQuery = withoutHash.split('?')[0] ?? ''
+  if (withoutQuery.length === 0) return null
+
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(withoutQuery)
+  } catch {
+    decoded = withoutQuery
+  }
+
+  const posixTarget = decoded.replaceAll('\\', '/')
+
+  const joined = noteDir === '.' ? posixTarget : path.posix.join(noteDir, posixTarget)
+  const normalizedFromNote = path.posix.normalize(joined).replace(/^\.\//, '')
+  if (
+    !normalizedFromNote.startsWith('..') &&
+    !normalizedFromNote.startsWith('/') &&
+    normalizedFromNote.startsWith(assetsPrefix) &&
+    !isInsidePiframeDir(normalizedFromNote)
+  ) {
+    try {
+      return normalizeRelPath(normalizedFromNote)
+    } catch {
+      return null
+    }
+  }
+
+  const trimmedLeadingDot = posixTarget.replace(/^\.\//, '')
+  if (
+    !trimmedLeadingDot.startsWith('..') &&
+    !trimmedLeadingDot.startsWith('/') &&
+    trimmedLeadingDot.startsWith(assetsPrefix) &&
+    !isInsidePiframeDir(trimmedLeadingDot)
+  ) {
+    try {
+      return normalizeRelPath(trimmedLeadingDot)
+    } catch {
+      return null
+    }
+  }
+
+  return null
+}
+
+/**
+ * Extracts vault-relative asset paths inside `assetsDir` referenced by markdown image links
+ * `![...](...)` in `markdown`, resolving both note-relative and vault-relative targets.
+ */
+export function extractReferencedAssetsFromMarkdown(
+  markdown: string,
+  noteRelPath: string,
+  assetsDir: string
+): Set<string> {
+  let normalizedAssetsDir: string
+  try {
+    normalizedAssetsDir = normalizeAssetsDir(assetsDir)
+  } catch {
+    return new Set()
+  }
+
+  const assetsPrefix = `${normalizedAssetsDir}/`
+  const noteDir = path.posix.dirname(noteRelPath)
+  const refs = new Set<string>()
+
+  MARKDOWN_IMAGE_RE.lastIndex = 0
+  let match: RegExpExecArray | null = MARKDOWN_IMAGE_RE.exec(markdown)
+  while (match !== null) {
+    const rawInside = match[1]?.trim() ?? ''
+    const resolved = resolveMarkdownAssetTarget(rawInside, noteDir, assetsPrefix)
+    if (resolved !== null) {
+      refs.add(resolved)
+    }
+    match = MARKDOWN_IMAGE_RE.exec(markdown)
+  }
+
+  return refs
+}
 
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024
 export const MAX_SKETCH_BYTES = 8 * 1024 * 1024

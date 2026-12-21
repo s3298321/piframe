@@ -13,7 +13,6 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   buildVaultTree,
-  ContextScopeManager,
   createVaultFile,
   createVaultFolder,
   deleteVaultEntry,
@@ -23,7 +22,6 @@ import {
   readVaultFile,
   readVaultFileForceUtf8,
   renameVaultEntry,
-  VaultDatabase,
   writeVaultFile
 } from '../../src/main/vault'
 
@@ -31,8 +29,6 @@ describe('vault/files', () => {
   let tempDir: string
   let vaultDir: string
   let outsideDir: string
-  let db: VaultDatabase
-  let scope: ContextScopeManager
 
   beforeEach(() => {
     tempDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-files-'))
@@ -40,13 +36,9 @@ describe('vault/files', () => {
     outsideDir = path.join(tempDir, 'outside')
     mkdirSync(vaultDir, { recursive: true })
     mkdirSync(outsideDir, { recursive: true })
-
-    db = new VaultDatabase(vaultDir)
-    scope = new ContextScopeManager(vaultDir, db, () => db.getSettings().assetsDir)
   })
 
   afterEach(() => {
-    db.close()
     rmSync(tempDir, { recursive: true, force: true })
   })
 
@@ -150,42 +142,37 @@ describe('vault/files', () => {
   })
 
   it('supports createFile, createFolder, rename, move, delete, and importDropped', () => {
-    const folder = createVaultFolder(vaultDir, '', 'projects', '.assets', scope)
+    const folder = createVaultFolder(vaultDir, '', 'projects', '.assets')
     expect(folder.kind).toBe('folder')
     expect(folder.path).toBe('projects')
 
-    const file = createVaultFile(vaultDir, 'projects', 'plan.md', '# Plan', '.assets', scope)
+    const file = createVaultFile(vaultDir, 'projects', 'plan.md', '# Plan', '.assets')
     expect(file.kind).toBe('file')
     expect(file.path).toBe('projects/plan.md')
 
-    scope.addPath('projects/plan.md')
-
-    const renamed = renameVaultEntry(vaultDir, 'projects/plan.md', 'roadmap.md', '.assets', scope)
+    const renamed = renameVaultEntry(vaultDir, 'projects/plan.md', 'roadmap.md', '.assets')
     expect(renamed.node.path).toBe('projects/roadmap.md')
-    expect(scope.isPathInContext('projects/roadmap.md')).toBe(true)
 
-    createVaultFolder(vaultDir, '', 'archive', '.assets', scope)
-    const moved = moveVaultEntry(vaultDir, 'projects/roadmap.md', 'archive', '.assets', scope)
+    createVaultFolder(vaultDir, '', 'archive', '.assets')
+    const moved = moveVaultEntry(vaultDir, 'projects/roadmap.md', 'archive', '.assets')
     expect(moved.node.path).toBe('archive/roadmap.md')
-    expect(scope.isPathInContext('archive/roadmap.md')).toBe(true)
 
     // Cannot move a folder into itself.
-    expect(() => moveVaultEntry(vaultDir, 'archive', 'archive', '.assets', scope)).toThrow()
+    expect(() => moveVaultEntry(vaultDir, 'archive', 'archive', '.assets')).toThrow()
 
     // Import dropped files (with duplicate name disambiguation).
     const externalFile = path.join(outsideDir, 'roadmap.md')
     writeFileSync(externalFile, '# External', 'utf8')
-    const imported = importDroppedEntries(vaultDir, 'archive', [externalFile], '.assets', scope)
+    const imported = importDroppedEntries(vaultDir, 'archive', [externalFile], '.assets')
     expect(imported).toHaveLength(1)
     expect(imported[0]!.path).toBe('archive/roadmap-2.md')
     expect(readFileSync(path.join(vaultDir, 'archive/roadmap-2.md'), 'utf8')).toBe('# External')
 
-    deleteVaultEntry(vaultDir, 'archive', scope)
+    deleteVaultEntry(vaultDir, 'archive')
     expect(existsSync(path.join(vaultDir, 'archive'))).toBe(false)
-    expect(scope.isPathInContext('archive/roadmap.md')).toBe(false)
   })
 
-  it('builds a sorted vault tree hiding system/dot-assets entries and marking context accurately', () => {
+  it('builds a sorted vault tree hiding system/dot-assets entries', () => {
     mkdirSync(path.join(vaultDir, 'zeta'), { recursive: true })
     mkdirSync(path.join(vaultDir, 'alpha'), { recursive: true })
     mkdirSync(path.join(vaultDir, '.assets'), { recursive: true })
@@ -205,11 +192,8 @@ describe('vault/files', () => {
     writeFileSync(outsideSecret, 'secret', 'utf8')
     symlinkSync(outsideSecret, path.join(vaultDir, 'leak.md'))
 
-    scope.addPath('alpha')
-    scope.addPath('b-root.md')
-
     // Default assetsDir = '.assets' -> hidden from tree, while 'attachments' is visible.
-    const tree = buildVaultTree(vaultDir, '.assets', scope)
+    const tree = buildVaultTree(vaultDir, '.assets')
     expect(tree.map((n) => `${n.kind}:${n.name}`)).toEqual([
       'folder:alpha',
       'folder:attachments',
@@ -219,24 +203,10 @@ describe('vault/files', () => {
     ])
 
     const alphaNode = tree.find((n) => n.path === 'alpha')!
-    expect(alphaNode.inContext).toBe(true)
-    expect(alphaNode.directInContext).toBe(true)
-    expect(alphaNode.children?.[0]).toMatchObject({
-      path: 'alpha/a.md',
-      inContext: true,
-      directInContext: false
-    })
-
-    const bRoot = tree.find((n) => n.path === 'b-root.md')!
-    expect(bRoot.inContext).toBe(true)
-    expect(bRoot.directInContext).toBe(true)
-
-    const aRoot = tree.find((n) => n.path === 'a-root.md')!
-    expect(aRoot.inContext).toBe(false)
-    expect(aRoot.directInContext).toBe(false)
+    expect(alphaNode.children?.[0]).toMatchObject({ path: 'alpha/a.md' })
 
     // Custom visible assetsDir ('attachments') remains visible in tree!
-    const treeWithCustomAssets = buildVaultTree(vaultDir, 'attachments', scope)
+    const treeWithCustomAssets = buildVaultTree(vaultDir, 'attachments')
     expect(treeWithCustomAssets.some((n) => n.name === 'attachments')).toBe(true)
   })
 })

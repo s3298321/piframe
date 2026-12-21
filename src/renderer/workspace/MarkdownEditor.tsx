@@ -608,7 +608,6 @@ interface MarkdownEditorProps {
   filePath: string
   initial: string
   assetsDir: string
-  isInContext: boolean
   showLineNumbers?: boolean
   textLayout?: TextLayout
   sketchSettings?: SketchSettings
@@ -746,7 +745,6 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
             text: selected,
             source: 'editor',
             filePath: callbacks.current.filePath,
-            isPrivateFile: !callbacks.current.isInContext,
             lineStart,
             lineEnd
           },
