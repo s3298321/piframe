@@ -23,6 +23,9 @@ describe('shared contracts', () => {
     expect(IPC_CHANNELS.pi.respondChatBlockRequest).toBe('pi:respondChatBlockRequest')
     expect(IPC_CHANNELS.extensions.list).toBe('extensions:list')
     expect(IPC_CHANNELS.extensions.callBackend).toBe('extensions:callBackend')
+    expect(IPC_CHANNELS.extensions.getAllSettings).toBe('extensions:settings:getAll')
+    expect(IPC_CHANNELS.extensions.setSecret).toBe('extensions:secrets:set')
+    expect(IPC_CHANNELS.extensions.onSettingsChanged).toBe('extensions:settings:changed')
   })
 
   it('defaults to files workspace, bond theme, and hidden dotfiles', () => {

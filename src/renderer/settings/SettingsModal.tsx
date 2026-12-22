@@ -1,19 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
-import type {
-  CustomProviderApi,
-  CustomProviderConfig,
-  DiscoveredEndpointModel,
-  ExtensionCommandInfo,
-  PiAuthFlowEvent,
-  PiEnvironmentInfo,
-  PiPackageInfo,
-  PiPackageProgressEvent,
-  PiPackageScope,
-  PiProviderInfo,
-  PiframeExtensionDescriptor,
-  ThemeId,
-  VaultSettings
+import {
+  BUILTIN_SETTINGS_TAB_IDS,
+  type BuiltinSettingsTab,
+  type CustomProviderApi,
+  type CustomProviderConfig,
+  type DiscoveredEndpointModel,
+  type ExtensionCommandInfo,
+  type PiAuthFlowEvent,
+  type PiEnvironmentInfo,
+  type PiPackageInfo,
+  type PiPackageProgressEvent,
+  type PiPackageScope,
+  type PiProviderInfo,
+  type PiframeExtensionDescriptor,
+  type SettingsTabId,
+  type ThemeId,
+  type ThemeState,
+  type VaultSettings
 } from '@shared/types'
 import { createPortal } from 'react-dom'
 import {
@@ -26,8 +30,16 @@ import {
 import ActionButton, { Icon, type ActionIcon } from '../components/ActionButton'
 import PiframeLogo from '../components/PiframeLogo'
 import { ProviderLogo } from '../components/ProviderLogo'
+import {
+  createExtensionRpcApi,
+  createExtensionSettingsApi,
+  ExtensionMount,
+  type ExtensionModuleLoader,
+  type SettingsTabExtensionContext
+} from '../extensions/ExtensionHost'
+import { collectSortedExtensionSettingsTabs } from '../extensions/useExtensions'
 
-export type SettingsTab = 'providers' | 'extensions' | 'appearance' | 'about'
+export type SettingsTab = SettingsTabId
 
 const PIFRAME_VERSION = '0.1.0'
 
@@ -36,18 +48,34 @@ export interface SettingsModalProps {
   vaultPath: string | null
   settings: VaultSettings | null
   theme: ThemeId
+  themeState?: ThemeState
   onThemeChange: (theme: ThemeId) => Promise<void>
   onUpdateSettings: (patch: Partial<VaultSettings>) => Promise<void>
   onPiStateChanged?: () => void
   onClose: () => void
+  /** Test seam for injecting a module loader in JSDOM/Vitest. */
+  moduleLoader?: ExtensionModuleLoader
 }
 
-const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; label: string; icon: ActionIcon }> = [
+const BUILTIN_TAB_SET = new Set<string>(BUILTIN_SETTINGS_TAB_IDS)
+
+const LEADING_BUILTIN_TABS: ReadonlyArray<{
+  id: BuiltinSettingsTab
+  label: string
+  icon: ActionIcon
+}> = [
   { id: 'providers', label: 'Providers', icon: 'key' },
-  { id: 'extensions', label: 'Extensions', icon: 'puzzle' },
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
-  { id: 'about', label: 'About', icon: 'info' }
+  { id: 'extensions', label: 'Extensions', icon: 'puzzle' }
 ]
+
+const TRAILING_BUILTIN_TABS: ReadonlyArray<{
+  id: BuiltinSettingsTab
+  label: string
+  icon: ActionIcon
+}> = [{ id: 'about', label: 'About', icon: 'info' }]
+
+const ALL_BUILTIN_TABS = [...LEADING_BUILTIN_TABS, ...TRAILING_BUILTIN_TABS]
 
 interface InstallFeedbackState {
   id: number
@@ -78,12 +106,34 @@ export default function SettingsModal({
   vaultPath,
   settings,
   theme,
+  themeState,
   onThemeChange,
   onUpdateSettings,
   onPiStateChanged,
-  onClose
+  onClose,
+  moduleLoader
 }: SettingsModalProps): JSX.Element {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
+  const themeListenersRef = useRef(new Set<(nextTheme: ThemeState) => void>())
+  const effectiveThemeState = useMemo<ThemeState>(
+    () =>
+      themeState ?? {
+        theme,
+        effectiveAppearance: theme === 'panda' ? 'light' : 'dark',
+        reducedTransparency: false
+      },
+    [themeState, theme]
+  )
+
+  useEffect(() => {
+    for (const listener of themeListenersRef.current) {
+      try {
+        listener(effectiveThemeState)
+      } catch {
+        // Isolate listener failures.
+      }
+    }
+  }, [effectiveThemeState])
 
   // Providers & Auth state (global ~/.pi/agent/)
   const [providers, setProviders] = useState<PiProviderInfo[]>([])
@@ -537,6 +587,67 @@ export default function SettingsModal({
   const configuredProviders = filteredProviders.filter((p) => p.configured)
   const unconfiguredProviders = filteredProviders.filter((p) => !p.configured)
 
+  const extensionSettingsTabs = useMemo(
+    () => collectSortedExtensionSettingsTabs(extensions),
+    [extensions]
+  )
+
+  const activeExtensionTab = useMemo(() => {
+    if (BUILTIN_TAB_SET.has(tab)) return null
+    return extensionSettingsTabs.find((item) => item.tabKey === tab) ?? null
+  }, [tab, extensionSettingsTabs])
+
+  useEffect(() => {
+    if (!loading && !BUILTIN_TAB_SET.has(tab) && !activeExtensionTab) {
+      setTab('extensions')
+    }
+  }, [loading, tab, activeExtensionTab])
+
+  const selectSettingsTab = useCallback(
+    (nextTab: SettingsTab) => {
+      setTab(nextTab)
+      setError(null)
+      setNotice(null)
+      clearInstallFeedbackTimers()
+      setInstallFeedback(null)
+    },
+    [clearInstallFeedbackTimers]
+  )
+
+  const activeExtensionTabContext = useMemo<SettingsTabExtensionContext | null>(() => {
+    if (!activeExtensionTab) return null
+    return {
+      kind: 'settingsTab',
+      extensionId: activeExtensionTab.extensionId,
+      tabId: activeExtensionTab.id,
+      tabKey: activeExtensionTab.tabKey,
+      vaultPath,
+      projectTrusted: envInfo?.trust.state === 'approved',
+      theme: effectiveThemeState,
+      rpc: createExtensionRpcApi(activeExtensionTab.extensionId),
+      settings: createExtensionSettingsApi(activeExtensionTab.extensionId),
+      onThemeChange: (handler) => {
+        themeListenersRef.current.add(handler)
+        return () => {
+          themeListenersRef.current.delete(handler)
+        }
+      },
+      onOpenSettings: (nextTab = 'extensions') => {
+        selectSettingsTab(nextTab)
+      },
+      onClose
+    }
+  }, [
+    activeExtensionTab,
+    vaultPath,
+    envInfo?.trust.state,
+    effectiveThemeState,
+    selectSettingsTab,
+    onClose
+  ])
+
+  const activeBuiltinTab = ALL_BUILTIN_TABS.find((t) => t.id === tab) ?? null
+
   const modal = (
     <div
       className="dialog-backdrop"
@@ -559,20 +670,53 @@ export default function SettingsModal({
 
         <div className="settings-modal-body">
           <nav className="settings-modal-nav" role="tablist" aria-label="Settings sections">
-            {SETTINGS_TABS.map((item) => (
+            {LEADING_BUILTIN_TABS.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 role="tab"
                 aria-selected={tab === item.id}
                 className="settings-modal-tab"
-                onClick={() => {
-                  setTab(item.id)
-                  setError(null)
-                  setNotice(null)
-                  clearInstallFeedbackTimers()
-                  setInstallFeedback(null)
-                }}
+                onClick={() => selectSettingsTab(item.id)}
+              >
+                <Icon name={item.icon} />
+                <span>{item.label}</span>
+              </button>
+            ))}
+
+            {extensionSettingsTabs.map((extTab) => (
+              <button
+                key={extTab.tabKey}
+                type="button"
+                role="tab"
+                aria-selected={tab === extTab.tabKey}
+                className="settings-modal-tab settings-modal-ext-tab"
+                data-extension-id={extTab.extensionId}
+                data-extension-tab-id={extTab.id}
+                onClick={() => selectSettingsTab(extTab.tabKey)}
+              >
+                {extTab.iconUrl ? (
+                  <img
+                    src={extTab.iconUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className="settings-modal-tab-icon"
+                  />
+                ) : (
+                  <Icon name="settings" />
+                )}
+                <span className="settings-modal-tab-label">{extTab.label}</span>
+              </button>
+            ))}
+
+            {TRAILING_BUILTIN_TABS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === item.id}
+                className="settings-modal-tab"
+                onClick={() => selectSettingsTab(item.id)}
               >
                 <Icon name={item.icon} />
                 <span>{item.label}</span>
@@ -581,13 +725,13 @@ export default function SettingsModal({
           </nav>
 
           <div className="settings-modal-content">
-            <h3>{SETTINGS_TABS.find((t) => t.id === tab)?.label}</h3>
-            {error && (
+            {activeBuiltinTab && <h3>{activeBuiltinTab.label}</h3>}
+            {activeBuiltinTab && error && (
               <div className="sidechat-error" role="alert" style={{ marginBottom: '0.85rem' }}>
                 {error}
               </div>
             )}
-            {notice && (
+            {activeBuiltinTab && notice && (
               <div
                 className="sidechat-dictation-notice"
                 role="status"
@@ -1164,6 +1308,16 @@ export default function SettingsModal({
                             Chat Block: {cb.id}
                           </span>
                         ))}
+                        {(ext.settingsTabs ?? []).map((st) => (
+                          <button
+                            key={st.tabKey}
+                            type="button"
+                            className="plugin-chip plugin-chip-link"
+                            onClick={() => selectSettingsTab(st.tabKey)}
+                          >
+                            Settings: {st.label}
+                          </button>
+                        ))}
                       </div>
                       {ext.error && (
                         <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--err)' }}>
@@ -1368,6 +1522,19 @@ export default function SettingsModal({
                   </div>
                 )}
               </div>
+            )}
+
+            {/* ==================== EXTENSION SETTINGS TAB ==================== */}
+            {activeExtensionTab && activeExtensionTabContext && (
+              <ExtensionMount
+                key={activeExtensionTab.tabKey}
+                entryUrl={activeExtensionTab.entryUrl}
+                label={activeExtensionTab.label}
+                context={activeExtensionTabContext}
+                mountKey={`${activeExtensionTab.tabKey}:${vaultPath ?? ''}:${envInfo?.trust.state ?? ''}`}
+                className="settings-extension-mount"
+                moduleLoader={moduleLoader}
+              />
             )}
           </div>
         </div>

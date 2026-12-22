@@ -152,6 +152,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
       extensions: [],
       loading: false,
       workspaces: [],
+      settingsTabs: [],
       findFileHandler: () => null,
       findFileHandlers: () => ({
         active: null,
@@ -160,6 +161,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
         overrideTarget: null
       }),
       findWorkspace: () => null,
+      findSettingsTab: () => null,
       findChatBlockForTool: (name) => (name === 'ask_questions' ? block : null),
       findChatBlockForCustomType: (t) => (t === 'quiz_summary' ? block : null),
       findChatBlockForRequest: (r) => (r === 'ask_questions.prompt' ? block : null),
@@ -270,6 +272,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
       extensions: [],
       loading: false,
       workspaces: [],
+      settingsTabs: [],
       findFileHandler: () => null,
       findFileHandlers: () => ({
         active: null,
@@ -278,6 +281,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
         overrideTarget: null
       }),
       findWorkspace: () => null,
+      findSettingsTab: () => null,
       findChatBlockForTool: (name) => (name === 'ask_questions' ? block : null),
       findChatBlockForCustomType: () => null,
       findChatBlockForRequest: (r) => (r === 'ask_questions.prompt' ? block : null),
@@ -577,6 +581,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
       extensions: [],
       loading: false,
       workspaces: [],
+      settingsTabs: [],
       findFileHandler: () => null,
       findFileHandlers: () => ({
         active: null,
@@ -585,6 +590,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
         overrideTarget: null
       }),
       findWorkspace: () => null,
+      findSettingsTab: () => null,
       findChatBlockForTool: (name) => (name === 'ask_questions' ? block : null),
       findChatBlockForCustomType: () => null,
       findChatBlockForRequest: (r) => (r === 'ask_questions.prompt' ? block : null),

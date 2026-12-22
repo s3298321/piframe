@@ -27,6 +27,7 @@ import { ToolActivityIcon } from '../components/ToolActivityIcon'
 import Tooltip from '../components/Tooltip'
 import {
   createExtensionRpcApi,
+  createExtensionSettingsApi,
   ExtensionMount,
   type ChatBlockContext,
   type ExtensionModuleLoader
@@ -513,7 +514,8 @@ const ChatTurn = memo(function ChatTurn({
         customData: message.customData,
         text: message.text,
         theme: themeState,
-        rpc: createExtensionRpcApi(customBlock.extensionId)
+        rpc: createExtensionRpcApi(customBlock.extensionId),
+        settings: createExtensionSettingsApi(customBlock.extensionId)
       }
       return (
         <div className={`chat-turn assistant custom-extension-message${fresh ? ' enter' : ''}`}>
@@ -580,7 +582,8 @@ const ChatTurn = memo(function ChatTurn({
           details: tool.details,
           status: tool.status,
           theme: themeState,
-          rpc: createExtensionRpcApi(block.extensionId)
+          rpc: createExtensionRpcApi(block.extensionId),
+          settings: createExtensionSettingsApi(block.extensionId)
         }
         return (
           <ExtensionMount
@@ -1592,6 +1595,7 @@ export default function SideChatPanel({
                   request: req,
                   theme: themeState,
                   rpc: createExtensionRpcApi(block.extensionId),
+                  settings: createExtensionSettingsApi(block.extensionId),
                   respond: (value) =>
                     chat.respondChatBlockRequest(req.requestId, { value }),
                   cancel: () =>

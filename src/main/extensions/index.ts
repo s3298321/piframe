@@ -7,11 +7,13 @@ export {
   type ParsedPiframeManifest,
   type RawPiframeChatBlock,
   type RawPiframeFileHandler,
+  type RawPiframeSettingsTab,
   type RawPiframeWorkspace
 } from './manifest'
 export {
   PiframeExtensionManager,
   type BackendRpcHandler,
+  type ExtensionBackendSettingsApi,
   type ExtensionDiscoveryInput,
   type PiframeGlobalHostBridge,
   type PiframeMainContext
@@ -24,3 +26,10 @@ export {
   registerPiframeExtProtocol,
   toExtensionModuleUrl
 } from './protocol'
+export {
+  ExtensionSettingsStore,
+  validateExtensionId,
+  validateSettingKey,
+  type ExtensionSettingsContextState,
+  type ExtensionSettingsStoreOptions
+} from './settings-store'

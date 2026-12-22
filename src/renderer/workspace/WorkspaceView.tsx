@@ -9,12 +9,14 @@ import type { JSX } from 'react'
 import type {
   ChatQuote,
   PiframeFileHandlerContribution,
+  SettingsTabId,
   ThemeState
 } from '@shared/types'
 import ActionButton, { Icon } from '../components/ActionButton'
 import {
   createExtensionFilesApi,
   createExtensionRpcApi,
+  createExtensionSettingsApi,
   ExtensionMount,
   type ExtensionModuleLoader,
   type FileHandlerContext
@@ -31,7 +33,7 @@ export interface WorkspaceViewProps {
   onAskAbout: (quote: ChatQuote) => void
   onUpdateTextScale?: (scale: number) => void
   onRevealInFinder: (relPath: string) => void
-  onOpenSettings: (tab?: 'providers' | 'extensions' | 'appearance' | 'about') => void
+  onOpenSettings: (tab?: SettingsTabId) => void
   /** Test seam for injecting a module loader in JSDOM/Vitest. */
   moduleLoader?: ExtensionModuleLoader
 }
@@ -126,6 +128,7 @@ export function WorkspaceView({
       textScale,
       files: filesApi,
       rpc: createExtensionRpcApi(fileHandler.extensionId),
+      settings: createExtensionSettingsApi(fileHandler.extensionId),
       chat: {
         askAbout: onAskAbout
       },

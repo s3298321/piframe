@@ -7,6 +7,9 @@ import { Component, useEffect, useRef, useState } from 'react'
 import type { ErrorInfo, JSX, ReactNode } from 'react'
 import type {
   ChatQuote,
+  ExtensionSecretStatus,
+  ExtensionSettingsReadScope,
+  ExtensionSettingsScope,
   FileBinaryWriteResult,
   FileBytesResult,
   FileStatResult,
@@ -14,6 +17,8 @@ import type {
   FileWriteResult,
   PendingChatBlockRequest,
   PiframeExtensionEvent,
+  PiframeExtensionSettingsChangedEvent,
+  SettingsTabId,
   ThemeState,
   VaultTreeNode,
   VaultWatchEvent
@@ -61,6 +66,19 @@ export interface ExtensionRpcApi {
   onEvent: (handler: (event: PiframeExtensionEvent) => void) => () => void
 }
 
+export interface ExtensionSettingsApi {
+  getAll: (scope?: ExtensionSettingsReadScope) => Promise<Record<string, unknown>>
+  get: <T = unknown>(key: string, scope?: ExtensionSettingsReadScope) => Promise<T | undefined>
+  set: (key: string, value: unknown, scope?: ExtensionSettingsScope) => Promise<void>
+  delete: (key: string, scope?: ExtensionSettingsScope) => Promise<void>
+  reset: (scope?: ExtensionSettingsScope) => Promise<void>
+  getSecretStatus: (key: string, envVar?: string) => Promise<ExtensionSecretStatus>
+  listSecrets: () => Promise<ExtensionSecretStatus[]>
+  setSecret: (key: string, value: string) => Promise<ExtensionSecretStatus>
+  deleteSecret: (key: string) => Promise<void>
+  onChange: (handler: (event: PiframeExtensionSettingsChangedEvent) => void) => () => void
+}
+
 export interface FileHandlerContext {
   readonly kind: 'fileHandler'
   readonly extensionId: string
@@ -71,6 +89,7 @@ export interface FileHandlerContext {
   readonly textScale: number
   readonly files: ExtensionFilesApi
   readonly rpc: ExtensionRpcApi
+  readonly settings: ExtensionSettingsApi
   readonly chat: {
     askAbout: (quote: ChatQuote) => void
   }
@@ -79,7 +98,7 @@ export interface FileHandlerContext {
   readonly onTextScaleChange: (handler: (scale: number) => void) => () => void
   readonly onUpdateTextScale: (scale: number) => void
   readonly onRevealInFinder: () => void
-  readonly onOpenSettings: (tab?: 'providers' | 'extensions' | 'appearance' | 'about') => void
+  readonly onOpenSettings: (tab?: SettingsTabId) => void
 }
 
 export interface WorkspaceExtensionContext {
@@ -94,12 +113,13 @@ export interface WorkspaceExtensionContext {
   }
   readonly files: ExtensionFilesApi
   readonly rpc: ExtensionRpcApi
+  readonly settings: ExtensionSettingsApi
   readonly chat: {
     askAbout: (quote: ChatQuote) => void
     openChat: () => void
   }
   readonly onSelectFile: (relPath: string) => void
-  readonly onOpenSettings: (tab?: 'providers' | 'extensions' | 'appearance' | 'about') => void
+  readonly onOpenSettings: (tab?: SettingsTabId) => void
 }
 
 export interface ChatBlockContext {
@@ -118,8 +138,24 @@ export interface ChatBlockContext {
   readonly request?: PendingChatBlockRequest
   readonly theme?: ThemeState
   readonly rpc: ExtensionRpcApi
+  readonly settings: ExtensionSettingsApi
   readonly respond?: (value: unknown) => Promise<boolean>
   readonly cancel?: () => Promise<boolean>
+}
+
+export interface SettingsTabExtensionContext {
+  readonly kind: 'settingsTab'
+  readonly extensionId: string
+  readonly tabId: string
+  readonly tabKey: `ext:${string}:${string}`
+  readonly vaultPath: string | null
+  readonly projectTrusted: boolean
+  readonly theme: ThemeState
+  readonly rpc: ExtensionRpcApi
+  readonly settings: ExtensionSettingsApi
+  readonly onThemeChange: (handler: (theme: ThemeState) => void) => () => void
+  readonly onOpenSettings: (tab?: SettingsTabId) => void
+  readonly onClose: () => void
 }
 
 export type ExtensionModuleLoader = (entryUrl: string) => Promise<ExtensionModuleExports>
@@ -286,6 +322,50 @@ export function createExtensionRpcApi(extensionId: string): ExtensionRpcApi {
           handler(event)
         }
       })
+  }
+}
+
+export function createExtensionSettingsApi(extensionId: string): ExtensionSettingsApi {
+  const api = () => window.piframe?.extensions?.settings
+  return {
+    getAll: async (scope) => (await api()?.getAll(extensionId, scope)) ?? {},
+    get: async <T = unknown>(key: string, scope?: ExtensionSettingsReadScope) =>
+      (await api()?.get(extensionId, key, scope)) as T | undefined,
+    set: async (key, value, scope) => {
+      await api()?.set(extensionId, key, value, scope)
+    },
+    delete: async (key, scope) => {
+      await api()?.delete(extensionId, key, scope)
+    },
+    reset: async (scope) => {
+      await api()?.reset(extensionId, scope)
+    },
+    getSecretStatus: async (key, envVar) =>
+      (await api()?.getSecretStatus(extensionId, key, envVar)) ?? {
+        key,
+        configured: false,
+        source: 'none'
+      },
+    listSecrets: async () => (await api()?.listSecrets(extensionId)) ?? [],
+    setSecret: async (key, value) => {
+      const target = api()
+      if (!target) {
+        throw new Error('Extension settings API is unavailable.')
+      }
+      return await target.setSecret(extensionId, key, value)
+    },
+    deleteSecret: async (key) => {
+      await api()?.deleteSecret(extensionId, key)
+    },
+    onChange: (handler) => {
+      const target = api()
+      if (!target) return () => {}
+      return target.onChange((event) => {
+        if (event.extensionId === extensionId) {
+          handler(event)
+        }
+      })
+    }
   }
 }
 

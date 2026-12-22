@@ -126,7 +126,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
               }
             ],
             workspaces: [],
-            chatBlocks: []
+            chatBlocks: [],
+            settingsTabs: []
           }
         ])
       },
@@ -435,5 +436,197 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('orders tabs as Providers, Appearance, Extensions, alphabetically sorted extension tabs, About, and mounts extension settings UIs without letting them touch built-in tabs', async () => {
+    const env: PiEnvironmentInfo = {
+      agentDir: '/Users/dev/.pi/agent',
+      sdkVersion: '1.10.0',
+      trust: { state: 'approved', detectedPaths: [], source: 'pi-trust-store' },
+      loadedExtensionCount: 2,
+      loadedSkillCount: 0,
+      loadedPromptCount: 0,
+      diagnostics: []
+    }
+    const setSetting = vi.fn(async () => undefined)
+    const getAllSettings = vi.fn(async () => ({ apiHost: 'https://local.test' }))
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => env),
+        setVaultTrust: vi.fn(async () => env),
+        reloadResources: vi.fn(async () => env),
+        listProviders: vi.fn(async () => []),
+        setApiKey: vi.fn(),
+        logoutProvider: vi.fn(),
+        startOAuthLogin: vi.fn(),
+        submitOAuthCode: vi.fn(),
+        cancelOAuthFlow: vi.fn(),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        listCustomProviders: vi.fn(async () => []),
+        saveCustomProvider: vi.fn(),
+        deleteCustomProvider: vi.fn(),
+        discoverEndpointModels: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        installPackage: vi.fn(async () => []),
+        removePackage: vi.fn(async () => []),
+        updatePackages: vi.fn(async () => []),
+        onPackageProgress: vi.fn(() => () => {}),
+        listCommands: vi.fn(async () => [])
+      },
+      extensions: {
+        list: vi.fn(async () => [
+          {
+            id: 'zeta-ext',
+            name: 'zeta-ext',
+            scope: 'user',
+            source: 'npm:zeta-ext',
+            rootDir: '/ext/zeta',
+            hasPiExtension: true,
+            hasPiframeManifest: true,
+            hasBackend: false,
+            fileHandlers: [],
+            workspaces: [],
+            chatBlocks: [],
+            settingsTabs: [
+              {
+                extensionId: 'zeta-ext',
+                id: 'zebra',
+                tabKey: 'ext:zeta-ext:zebra',
+                label: 'Zebra Search',
+                entryUrl: 'piframe-ext://zeta-ext/settings.mjs?v=1'
+              },
+              {
+                // Defensively verify reserved built-in tab IDs cannot sneak into Settings nav
+                extensionId: 'zeta-ext',
+                id: 'providers',
+                tabKey: 'ext:zeta-ext:providers',
+                label: 'Fake Providers',
+                entryUrl: 'piframe-ext://zeta-ext/fake.mjs?v=1'
+              }
+            ]
+          },
+          {
+            id: 'alpha-ext',
+            name: 'alpha-ext',
+            scope: 'project',
+            source: './alpha-ext',
+            rootDir: '/vault/.pi/extensions/alpha-ext',
+            hasPiExtension: true,
+            hasPiframeManifest: true,
+            hasBackend: false,
+            fileHandlers: [],
+            workspaces: [],
+            chatBlocks: [],
+            settingsTabs: [
+              {
+                extensionId: 'alpha-ext',
+                id: 'analytics',
+                tabKey: 'ext:alpha-ext:analytics',
+                label: 'Alpha Analytics',
+                iconUrl: 'piframe-ext://alpha-ext/icon.svg?v=1',
+                entryUrl: 'piframe-ext://alpha-ext/settings.mjs?v=1'
+              }
+            ]
+          }
+        ]),
+        callBackend: vi.fn(),
+        onEvent: vi.fn(() => () => {}),
+        settings: {
+          getAll: getAllSettings,
+          get: vi.fn(async () => undefined),
+          set: setSetting,
+          delete: vi.fn(async () => undefined),
+          reset: vi.fn(async () => undefined),
+          getSecretStatus: vi.fn(async (_ext: string, key: string) => ({
+            key,
+            configured: false,
+            source: 'none' as const
+          })),
+          listSecrets: vi.fn(async () => []),
+          setSecret: vi.fn(async (_ext: string, key: string) => ({
+            key,
+            configured: true,
+            source: 'stored' as const,
+            maskedPreview: '••••1234'
+          })),
+          deleteSecret: vi.fn(async () => undefined),
+          onChange: vi.fn(() => () => {})
+        }
+      },
+      app: {
+        openExternal: vi.fn(async () => undefined)
+      }
+    }
+
+    const loader = vi.fn(async (url: string) => ({
+      default: (el: HTMLElement, rawCtx: unknown) => {
+        const ctx = rawCtx as {
+          kind: string
+          extensionId: string
+          tabId: string
+          projectTrusted: boolean
+          settings: { set: (k: string, v: unknown, s?: 'user' | 'project') => Promise<void> }
+        }
+        el.innerHTML = `<div class="custom-ext-settings">${ctx.kind}:${ctx.extensionId}:${ctx.tabId}:${url}:trusted=${ctx.projectTrusted}</div>`
+        const btn = document.createElement('button')
+        btn.textContent = 'Save Custom Setting'
+        btn.onclick = () => void ctx.settings.set('enabled', true, 'project')
+        el.appendChild(btn)
+      }
+    }))
+
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="providers"
+          vaultPath="/vault"
+          settings={DEFAULT_VAULT_SETTINGS}
+          theme="bond"
+          onThemeChange={vi.fn(async () => undefined)}
+          onUpdateSettings={vi.fn(async () => undefined)}
+          onClose={vi.fn()}
+          moduleLoader={loader}
+        />
+      )
+    })
+    await flushReact()
+
+    const tabLabels = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('button.settings-modal-tab')
+    ).map((b) => b.textContent?.trim())
+
+    // Exact requested order: Providers, Appearance, Extensions, alphabetically sorted extension tabs, About
+    expect(tabLabels).toEqual([
+      'Providers',
+      'Appearance',
+      'Extensions',
+      'Alpha Analytics',
+      'Zebra Search',
+      'About'
+    ])
+
+    // Click "Alpha Analytics" extension tab -> mounts its custom UI with settingsTab context
+    const alphaTabBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('button.settings-modal-tab')
+    ).find((b) => b.textContent?.trim() === 'Alpha Analytics')!
+
+    await act(async () => {
+      alphaTabBtn.click()
+    })
+    await flushReact()
+
+    expect(document.body.querySelector('.custom-ext-settings')?.textContent).toContain(
+      'settingsTab:alpha-ext:analytics:piframe-ext://alpha-ext/settings.mjs?v=1:trusted=true'
+    )
+
+    // Saving from inside the extension settings tab calls window.piframe.extensions.settings.set
+    const saveBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent === 'Save Custom Setting'
+    )!
+    await act(async () => {
+      saveBtn.click()
+    })
+    expect(setSetting).toHaveBeenCalledWith('alpha-ext', 'enabled', true, 'project')
   })
 })

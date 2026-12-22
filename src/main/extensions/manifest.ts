@@ -7,9 +7,11 @@
 
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
-import type { PiframeFileHandlerPriority } from '../../shared/types'
+import { BUILTIN_SETTINGS_TAB_IDS, type PiframeFileHandlerPriority } from '../../shared/types'
 
 export const SUPPORTED_PIFRAME_API_VERSION = 1
+
+const RESERVED_SETTINGS_TAB_IDS = new Set<string>(BUILTIN_SETTINGS_TAB_IDS)
 
 export interface RawPiframeFileHandler {
   id: string
@@ -37,12 +39,20 @@ export interface RawPiframeChatBlock {
   entry: string
 }
 
+export interface RawPiframeSettingsTab {
+  id: string
+  label: string
+  icon?: string
+  entry: string
+}
+
 export interface ParsedPiframeManifest {
   apiVersion: number
   main?: string
   fileHandlers: RawPiframeFileHandler[]
   workspaces: RawPiframeWorkspace[]
   chatBlocks: RawPiframeChatBlock[]
+  settingsTabs: RawPiframeSettingsTab[]
 }
 
 export interface ExtensionPackageMeta {
@@ -259,12 +269,51 @@ export function parsePiframeManifestObject(
     }
   }
 
+  const settingsTabs: RawPiframeSettingsTab[] = []
+  const seenSettingsTabIds = new Set<string>()
+  if (Array.isArray(raw.settingsTabs)) {
+    for (let i = 0; i < raw.settingsTabs.length; i += 1) {
+      const item = raw.settingsTabs[i]
+      if (!isRecord(item)) continue
+      const id =
+        typeof item.id === 'string' && item.id.trim()
+          ? sanitizeId(item.id)
+          : `settings-tab-${i + 1}`
+      if (RESERVED_SETTINGS_TAB_IDS.has(id)) {
+        throw new Error(
+          `piframe.settingsTabs[${i}].id '${id}' is reserved for built-in Settings tabs.`
+        )
+      }
+      if (seenSettingsTabIds.has(id)) {
+        throw new Error(`Duplicate piframe.settingsTabs id '${id}'.`)
+      }
+      seenSettingsTabIds.add(id)
+      const label =
+        typeof item.label === 'string' && item.label.trim() ? item.label.trim() : id
+      if (typeof item.entry !== 'string') {
+        throw new Error(`piframe.settingsTabs[${i}].entry must be a string path.`)
+      }
+      const entry = resolveExtensionRelativePath(rootDir, item.entry)
+      const icon =
+        typeof item.icon === 'string' && item.icon.trim()
+          ? resolveExtensionRelativePath(rootDir, item.icon)
+          : undefined
+      settingsTabs.push({
+        id,
+        label,
+        ...(icon ? { icon } : {}),
+        entry
+      })
+    }
+  }
+
   return {
     apiVersion,
     ...(main ? { main } : {}),
     fileHandlers,
     workspaces,
-    chatBlocks
+    chatBlocks,
+    settingsTabs
   }
 }
 

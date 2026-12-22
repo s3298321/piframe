@@ -22,6 +22,8 @@ import type {
   CustomProviderApi,
   CustomProviderConfig,
   ExtensionDialogResponse,
+  ExtensionSettingsReadScope,
+  ExtensionSettingsScope,
   PiPackageScope,
   PiQueueMode,
   PiStreamingBehavior,
@@ -90,6 +92,7 @@ let piService: PiSdkService | null = null
 let unsubPiEvents: (() => void) | null = null
 let unsubPkgProgress: (() => void) | null = null
 let unsubExtEvents: (() => void) | null = null
+let unsubExtSettingsEvents: (() => void) | null = null
 let unsubWatchEvents: (() => void) | null = null
 let isQuitting = false
 let shutdownPromise: Promise<void> | null = null
@@ -196,6 +199,9 @@ function requireExtensionManager(): PiframeExtensionManager {
     extensionManager = new PiframeExtensionManager()
     unsubExtEvents = extensionManager.onEvent((event) => {
       sendToMainWindow(IPC_CHANNELS.extensions.onEvent, event)
+    })
+    unsubExtSettingsEvents = extensionManager.onSettingsChanged((event) => {
+      sendToMainWindow(IPC_CHANNELS.extensions.onSettingsChanged, event)
     })
   }
   return extensionManager
@@ -425,6 +431,10 @@ async function shutdownServices(): Promise<void> {
     if (unsubExtEvents) {
       unsubExtEvents()
       unsubExtEvents = null
+    }
+    if (unsubExtSettingsEvents) {
+      unsubExtSettingsEvents()
+      unsubExtSettingsEvents = null
     }
     await extensionManager?.dispose()
     await authManager?.dispose()
@@ -714,6 +724,56 @@ function registerIpcHandlers(): void {
     IPC_CHANNELS.extensions.callBackend,
     async (_event, extensionId: string, method: string, params?: unknown) =>
       requireExtensionManager().callBackend(extensionId, method, params)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.extensions.getAllSettings,
+    async (_event, extensionId: string, scope?: ExtensionSettingsReadScope) =>
+      requireExtensionManager().getSettingsStore().getAll(extensionId, scope)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.extensions.getSetting,
+    async (_event, extensionId: string, key: string, scope?: ExtensionSettingsReadScope) =>
+      requireExtensionManager().getSettingsStore().get(extensionId, key, scope)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.extensions.setSetting,
+    async (
+      _event,
+      extensionId: string,
+      key: string,
+      value: unknown,
+      scope?: ExtensionSettingsScope
+    ) => requireExtensionManager().getSettingsStore().set(extensionId, key, value, scope)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.extensions.deleteSetting,
+    async (_event, extensionId: string, key: string, scope?: ExtensionSettingsScope) =>
+      requireExtensionManager().getSettingsStore().delete(extensionId, key, scope)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.extensions.resetSettings,
+    async (_event, extensionId: string, scope?: ExtensionSettingsScope) =>
+      requireExtensionManager().getSettingsStore().reset(extensionId, scope)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.extensions.getSecretStatus,
+    async (_event, extensionId: string, key: string, envVar?: string) =>
+      requireExtensionManager().getSettingsStore().getSecretStatus(extensionId, key, envVar)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.extensions.listSecrets,
+    async (_event, extensionId: string) =>
+      requireExtensionManager().getSettingsStore().listSecrets(extensionId)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.extensions.setSecret,
+    async (_event, extensionId: string, key: string, value: string) =>
+      requireExtensionManager().getSettingsStore().setSecret(extensionId, key, value)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.extensions.deleteSecret,
+    async (_event, extensionId: string, key: string) =>
+      requireExtensionManager().getSettingsStore().deleteSecret(extensionId, key)
   )
 
   // --- app.* ---

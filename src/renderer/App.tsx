@@ -21,6 +21,7 @@ import VaultTrustDialog from './components/VaultTrustDialog'
 import {
   createExtensionFilesApi,
   createExtensionRpcApi,
+  createExtensionSettingsApi,
   ExtensionMount,
   type WorkspaceExtensionContext
 } from './extensions/ExtensionHost'
@@ -634,6 +635,7 @@ function VaultWorkspaceShell({
       },
       files: filesApi,
       rpc: createExtensionRpcApi(activeExtensionWorkspace.extensionId),
+      settings: createExtensionSettingsApi(activeExtensionWorkspace.extensionId),
       chat: {
         askAbout: handleAskAbout,
         openChat: () => {
@@ -849,6 +851,7 @@ function VaultWorkspaceShell({
           vaultPath={vault.path}
           settings={settings}
           theme={themeState.theme}
+          themeState={themeState}
           onThemeChange={onThemeChange}
           onUpdateSettings={updateSettings}
           onPiStateChanged={() => {

@@ -547,4 +547,97 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       await manager.dispose()
     }
   })
+
+  it('parses settingsTabs, rejects reserved built-in tab IDs, and exposes ctx.settings to piframe.main & __PIFRAME__', async () => {
+    // 1. Valid extension declaring a custom settings tab + backend using ctx.settings
+    const validExtDir = path.join(agentDir, 'extensions', 'zeta-tools')
+    mkdirSync(validExtDir, { recursive: true })
+    writeFileSync(path.join(validExtDir, 'settings.mjs'), 'export default function mount() {}\n', 'utf8')
+    writeFileSync(path.join(validExtDir, 'icon.svg'), '<svg></svg>', 'utf8')
+    writeFileSync(
+      path.join(validExtDir, 'main.mjs'),
+      `export default function activate(ctx) {
+        ctx.registerRpc('readConfig', () => ({
+          endpoint: ctx.settings.get('endpoint'),
+          secret: ctx.settings.resolveSecret('token')
+        }))
+      }\n`,
+      'utf8'
+    )
+    writeFileSync(
+      path.join(validExtDir, 'package.json'),
+      JSON.stringify({
+        name: 'zeta-tools',
+        piframe: {
+          apiVersion: 1,
+          main: './main.mjs',
+          settingsTabs: [
+            {
+              id: 'zeta-config',
+              label: 'Zeta Tools',
+              icon: './icon.svg',
+              entry: './settings.mjs'
+            }
+          ]
+        }
+      }),
+      'utf8'
+    )
+
+    // 2. Extension trying to hijack a built-in settings tab ID -> rejected with manifest error
+    const badExtDir = path.join(agentDir, 'extensions', 'bad-settings-ext')
+    mkdirSync(badExtDir, { recursive: true })
+    writeFileSync(path.join(badExtDir, 'settings.mjs'), 'export default function mount() {}\n', 'utf8')
+    writeFileSync(
+      path.join(badExtDir, 'package.json'),
+      JSON.stringify({
+        name: 'bad-settings-ext',
+        piframe: {
+          apiVersion: 1,
+          settingsTabs: [{ id: 'providers', label: 'Hijack Providers', entry: './settings.mjs' }]
+        }
+      }),
+      'utf8'
+    )
+
+    const badMeta = inspectExtensionDirectory(badExtDir)
+    expect(badMeta.piframe).toBeNull()
+    expect(badMeta.error).toMatch(/reserved for built-in Settings tabs/i)
+
+    const manager = new PiframeExtensionManager()
+    try {
+      const discovered = await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: true
+      })
+
+      const zeta = discovered.find((ext) => ext.id === 'zeta-tools')!
+      expect(zeta.settingsTabs).toHaveLength(1)
+      expect(zeta.settingsTabs[0]).toMatchObject({
+        extensionId: 'zeta-tools',
+        id: 'zeta-config',
+        tabKey: 'ext:zeta-tools:zeta-config',
+        label: 'Zeta Tools'
+      })
+      expect(zeta.settingsTabs[0]!.entryUrl).toContain('piframe-ext://zeta-tools/settings.mjs')
+      expect(zeta.settingsTabs[0]!.iconUrl).toContain('piframe-ext://zeta-tools/icon.svg')
+
+      // Write global + vault setting & global secret via host store, verify backend & __PIFRAME__ see them
+      manager.getSettingsStore().set('zeta-tools', 'endpoint', 'https://global.example', 'user')
+      manager.getSettingsStore().set('zeta-tools', 'endpoint', 'https://vault.example', 'project')
+      manager.getSettingsStore().setSecret('zeta-tools', 'token', 'secret-xyz-1234')
+
+      const res = await manager.callBackend('zeta-tools', 'readConfig')
+      expect(res).toEqual({ endpoint: 'https://vault.example', secret: 'secret-xyz-1234' })
+      expect(globalThis.__PIFRAME__?.getSettings('zeta-tools').get('endpoint')).toBe(
+        'https://vault.example'
+      )
+      expect(globalThis.__PIFRAME__?.getSettings('zeta-tools').resolveSecret('token')).toBe(
+        'secret-xyz-1234'
+      )
+    } finally {
+      await manager.dispose()
+    }
+  })
 })

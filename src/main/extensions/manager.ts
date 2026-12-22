@@ -17,19 +17,39 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ResolvedPaths } from '@earendil-works/pi-coding-agent'
 import type {
+  ExtensionSecretStatus,
+  ExtensionSettingsReadScope,
+  ExtensionSettingsScope,
   PiPackageInfo,
   PiPackageScope,
   PiframeChatBlockContribution,
   PiframeExtensionDescriptor,
   PiframeExtensionEvent,
+  PiframeExtensionSettingsChangedEvent,
   PiframeFileHandlerContribution,
+  PiframeSettingsTabContribution,
   PiframeWorkspaceContribution
 } from '../../shared/types'
 import { ensurePiAgentPaths } from '../pi/agent-dir'
 import { inspectExtensionDirectory, type ParsedPiframeManifest } from './manifest'
 import { toExtensionModuleUrl } from './protocol'
+import { ExtensionSettingsStore } from './settings-store'
 
 export type BackendRpcHandler = (params: unknown) => Promise<unknown> | unknown
+
+export interface ExtensionBackendSettingsApi {
+  getAll: (scope?: ExtensionSettingsReadScope) => Record<string, unknown>
+  get: (key: string, scope?: ExtensionSettingsReadScope) => unknown
+  set: (key: string, value: unknown, scope?: ExtensionSettingsScope) => void
+  delete: (key: string, scope?: ExtensionSettingsScope) => void
+  reset: (scope?: ExtensionSettingsScope) => void
+  getSecretStatus: (key: string, envVar?: string) => ExtensionSecretStatus
+  listSecrets: () => ExtensionSecretStatus[]
+  setSecret: (key: string, value: string) => ExtensionSecretStatus
+  deleteSecret: (key: string) => void
+  resolveSecret: (key: string, envVar?: string) => string | undefined
+  onChange: (handler: (event: PiframeExtensionSettingsChangedEvent) => void) => () => void
+}
 
 export interface PiframeMainContext {
   extensionId: string
@@ -37,6 +57,7 @@ export interface PiframeMainContext {
   vaultPath: string | null
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
+  settings: ExtensionBackendSettingsApi
 }
 
 export interface PiframeGlobalHostBridge {
@@ -44,6 +65,7 @@ export interface PiframeGlobalHostBridge {
   getVaultPath: () => string | null
   registerBackend: (extensionId: string, handlers: Record<string, BackendRpcHandler>) => () => void
   emit: (extensionId: string, event: string, payload?: unknown) => void
+  getSettings: (extensionId: string) => ExtensionBackendSettingsApi
 }
 
 declare global {
@@ -158,6 +180,7 @@ export class PiframeExtensionManager {
   private readonly loadedBackends: LoadedBackend[] = []
   private readonly eventListeners = new Set<(event: PiframeExtensionEvent) => void>()
   private readonly changeListeners = new Set<(extensions: PiframeExtensionDescriptor[]) => void>()
+  private readonly settingsStore = new ExtensionSettingsStore()
   private lifecycleQueue: Promise<void> = Promise.resolve()
 
   constructor() {
@@ -185,7 +208,39 @@ export class PiframeExtensionManager {
       },
       emit: (extensionId, event, payload) => {
         this.emitExtensionEvent({ extensionId, event, payload })
-      }
+      },
+      getSettings: (extensionId) => this.createBackendSettingsApi(extensionId)
+    }
+  }
+
+  getSettingsStore(): ExtensionSettingsStore {
+    return this.settingsStore
+  }
+
+  onSettingsChanged(
+    handler: (event: PiframeExtensionSettingsChangedEvent) => void
+  ): () => void {
+    return this.settingsStore.onChange(handler)
+  }
+
+  createBackendSettingsApi(extensionId: string): ExtensionBackendSettingsApi {
+    return {
+      getAll: (scope) => this.settingsStore.getAll(extensionId, scope),
+      get: (key, scope) => this.settingsStore.get(extensionId, key, scope),
+      set: (key, value, scope) => this.settingsStore.set(extensionId, key, value, scope),
+      delete: (key, scope) => this.settingsStore.delete(extensionId, key, scope),
+      reset: (scope) => this.settingsStore.reset(extensionId, scope),
+      getSecretStatus: (key, envVar) => this.settingsStore.getSecretStatus(extensionId, key, envVar),
+      listSecrets: () => this.settingsStore.listSecrets(extensionId),
+      setSecret: (key, value) => this.settingsStore.setSecret(extensionId, key, value),
+      deleteSecret: (key) => this.settingsStore.deleteSecret(extensionId, key),
+      resolveSecret: (key, envVar) => this.settingsStore.resolveSecret(extensionId, key, envVar),
+      onChange: (handler) =>
+        this.settingsStore.onChange((event) => {
+          if (event.extensionId === extensionId) {
+            handler(event)
+          }
+        })
     }
   }
 
@@ -249,6 +304,11 @@ export class PiframeExtensionManager {
     this.reloadVersion += 1
     this.currentVaultPath = input.vaultPath
     this.rootDirById.clear()
+    this.settingsStore.updateContext({
+      agentDir: input.agentDir,
+      vaultPath: input.vaultPath,
+      projectTrusted: input.projectTrusted
+    })
 
     const { extensionsDir: globalExtDir } = ensurePiAgentPaths(input.agentDir)
     const candidates: DiscoveredCandidate[] = []
@@ -325,7 +385,8 @@ export class PiframeExtensionManager {
           hasBackend: false,
           fileHandlers: [],
           workspaces: [],
-          chatBlocks: []
+          chatBlocks: [],
+          settingsTabs: []
         }
         // Project overrides user if same ID.
         if (!byId.has(id) || candidate.scope === 'project') {
@@ -377,6 +438,19 @@ export class PiframeExtensionManager {
         })
       )
 
+      const settingsTabs: PiframeSettingsTabContribution[] = (
+        meta.piframe?.settingsTabs ?? []
+      ).map((st) => ({
+        extensionId: meta.id,
+        id: st.id,
+        tabKey: `ext:${meta.id}:${st.id}`,
+        label: st.label,
+        ...(st.icon
+          ? { iconUrl: toExtensionModuleUrl(meta.id, st.icon, this.reloadVersion) }
+          : {}),
+        entryUrl: toExtensionModuleUrl(meta.id, st.entry, this.reloadVersion)
+      }))
+
       const descriptor: PiframeExtensionDescriptor = {
         id: meta.id,
         name: meta.name,
@@ -390,6 +464,7 @@ export class PiframeExtensionManager {
         fileHandlers,
         workspaces,
         chatBlocks,
+        settingsTabs,
         ...(meta.error ? { error: meta.error } : {})
       }
 
@@ -434,6 +509,7 @@ export class PiframeExtensionManager {
       this.descriptors = []
       this.rootDirById.clear()
       this.currentVaultPath = null
+      this.settingsStore.clearVaultContext()
     })
   }
 
@@ -473,7 +549,8 @@ export class PiframeExtensionManager {
       },
       emit: (event, payload) => {
         this.emitExtensionEvent({ extensionId, event, payload })
-      }
+      },
+      settings: this.createBackendSettingsApi(extensionId)
     }
 
     const maybeDispose = await init(ctx)

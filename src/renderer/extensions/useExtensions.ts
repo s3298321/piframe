@@ -9,12 +9,36 @@ import {
   createFileHandlerResolver,
   type FileHandlerResolution
 } from '@shared/file-handlers'
-import type {
-  PiframeChatBlockContribution,
-  PiframeExtensionDescriptor,
-  PiframeFileHandlerContribution,
-  PiframeWorkspaceContribution
+import {
+  BUILTIN_SETTINGS_TAB_IDS,
+  type PiframeChatBlockContribution,
+  type PiframeExtensionDescriptor,
+  type PiframeFileHandlerContribution,
+  type PiframeSettingsTabContribution,
+  type PiframeWorkspaceContribution
 } from '@shared/types'
+
+const RESERVED_SETTINGS_TAB_IDS = new Set<string>(BUILTIN_SETTINGS_TAB_IDS)
+
+export function collectSortedExtensionSettingsTabs(
+  extensions: readonly PiframeExtensionDescriptor[]
+): PiframeSettingsTabContribution[] {
+  const all: PiframeSettingsTabContribution[] = []
+  const seenKeys = new Set<string>()
+  for (const ext of extensions) {
+    for (const tab of ext.settingsTabs ?? []) {
+      if (RESERVED_SETTINGS_TAB_IDS.has(tab.id)) continue
+      if (seenKeys.has(tab.tabKey)) continue
+      seenKeys.add(tab.tabKey)
+      all.push(tab)
+    }
+  }
+  return all.sort((a, b) => {
+    const byLabel = a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })
+    if (byLabel !== 0) return byLabel
+    return a.tabKey.localeCompare(b.tabKey)
+  })
+}
 
 export { createFileHandlerLookup, createFileHandlerResolver }
 
@@ -22,12 +46,14 @@ export interface ExtensionRegistryState {
   extensions: PiframeExtensionDescriptor[]
   loading: boolean
   workspaces: PiframeWorkspaceContribution[]
+  settingsTabs: PiframeSettingsTabContribution[]
   findFileHandler: (
     relPath: string | null,
     fileOverride?: string | null
   ) => PiframeFileHandlerContribution | null
   findFileHandlers: (relPath: string | null, fileOverride?: string | null) => FileHandlerResolution
   findWorkspace: (workspaceId: string) => PiframeWorkspaceContribution | null
+  findSettingsTab: (tabKey: string) => PiframeSettingsTabContribution | null
   findChatBlockForTool: (toolName: string) => PiframeChatBlockContribution | null
   findChatBlockForCustomType: (customType: string) => PiframeChatBlockContribution | null
   findChatBlockForRequest: (requestType: string) => PiframeChatBlockContribution | null
@@ -92,10 +118,21 @@ export function useExtensions(
     return all
   }, [extensions])
 
+  const settingsTabs = useMemo<PiframeSettingsTabContribution[]>(
+    () => collectSortedExtensionSettingsTabs(extensions),
+    [extensions]
+  )
+
   const findWorkspace = useCallback(
     (workspaceId: string): PiframeWorkspaceContribution | null =>
       workspaces.find((ws) => ws.id === workspaceId) ?? null,
     [workspaces]
+  )
+
+  const findSettingsTab = useCallback(
+    (tabKey: string): PiframeSettingsTabContribution | null =>
+      settingsTabs.find((t) => t.tabKey === tabKey) ?? null,
+    [settingsTabs]
   )
 
   const findChatBlockForTool = useCallback(
@@ -120,9 +157,11 @@ export function useExtensions(
     extensions,
     loading,
     workspaces,
+    settingsTabs,
     findFileHandler: fileHandlerLookup.findFileHandler,
     findFileHandlers: fileHandlerLookup.findFileHandlers,
     findWorkspace,
+    findSettingsTab,
     findChatBlockForTool,
     findChatBlockForCustomType,
     findChatBlockForRequest,

@@ -11,6 +11,9 @@ import type {
   DiscoveredEndpointModel,
   ExtensionCommandInfo,
   ExtensionDialogResponse,
+  ExtensionSecretStatus,
+  ExtensionSettingsReadScope,
+  ExtensionSettingsScope,
   FileBinaryWriteResult,
   FileBytesResult,
   FileStatResult,
@@ -36,6 +39,7 @@ import type {
   PiThinkingLevel,
   PiframeExtensionDescriptor,
   PiframeExtensionEvent,
+  PiframeExtensionSettingsChangedEvent,
   StagedChatMediaResult,
   ThemeId,
   ThemeState,
@@ -131,7 +135,17 @@ export const IPC_CHANNELS = {
   extensions: {
     list: 'extensions:list',
     callBackend: 'extensions:callBackend',
-    onEvent: 'extensions:event'
+    onEvent: 'extensions:event',
+    getAllSettings: 'extensions:settings:getAll',
+    getSetting: 'extensions:settings:get',
+    setSetting: 'extensions:settings:set',
+    deleteSetting: 'extensions:settings:delete',
+    resetSettings: 'extensions:settings:reset',
+    getSecretStatus: 'extensions:secrets:getStatus',
+    listSecrets: 'extensions:secrets:list',
+    setSecret: 'extensions:secrets:set',
+    deleteSecret: 'extensions:secrets:delete',
+    onSettingsChanged: 'extensions:settings:changed'
   },
   app: {
     getTheme: 'app:getTheme',
@@ -253,6 +267,38 @@ export interface PiframeApi {
     list: () => Promise<PiframeExtensionDescriptor[]>
     callBackend: (extensionId: string, method: string, params?: unknown) => Promise<unknown>
     onEvent: (handler: (event: PiframeExtensionEvent) => void) => () => void
+    settings: {
+      getAll: (
+        extensionId: string,
+        scope?: ExtensionSettingsReadScope
+      ) => Promise<Record<string, unknown>>
+      get: (
+        extensionId: string,
+        key: string,
+        scope?: ExtensionSettingsReadScope
+      ) => Promise<unknown>
+      set: (
+        extensionId: string,
+        key: string,
+        value: unknown,
+        scope?: ExtensionSettingsScope
+      ) => Promise<void>
+      delete: (
+        extensionId: string,
+        key: string,
+        scope?: ExtensionSettingsScope
+      ) => Promise<void>
+      reset: (extensionId: string, scope?: ExtensionSettingsScope) => Promise<void>
+      getSecretStatus: (
+        extensionId: string,
+        key: string,
+        envVar?: string
+      ) => Promise<ExtensionSecretStatus>
+      listSecrets: (extensionId: string) => Promise<ExtensionSecretStatus[]>
+      setSecret: (extensionId: string, key: string, value: string) => Promise<ExtensionSecretStatus>
+      deleteSecret: (extensionId: string, key: string) => Promise<void>
+      onChange: (handler: (event: PiframeExtensionSettingsChangedEvent) => void) => () => void
+    }
   }
   app: {
     getTheme: () => Promise<ThemeState>

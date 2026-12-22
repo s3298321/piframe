@@ -43,13 +43,22 @@ To progressively enhance `piframe` while remaining 100% compatible with vanilla 
         "requestTypes": ["ask_questions.prompt"],
         "entry": "./piframe/questions.mjs"
       }
+    ],
+    "settingsTabs": [
+      {
+        "id": "my-settings",
+        "label": "My Extension",
+        "icon": "./piframe/icon.svg",
+        "entry": "./piframe/settings.mjs"
+      }
     ]
   }
 }
 ```
 
-- **Renderer UI (`fileHandlers`, `workspaces`, `chatBlocks`)**: Native ES modules served via `piframe-ext://<extensionId>/<path>` and mounted directly into the DOM via `export default function mount(container, ctx) { ... return () => cleanup() }`.
-- **Pi Runtime Hooks**: Inside `index.ts`, check `ctx.ui?.piframe?.requestChatBlock(...)` for rich interactive chat blocks (falling back to standard `ctx.ui.*` in TUI) and `globalThis.__PIFRAME__?.registerBackend(...)` for backend RPC handlers.
+- **Renderer UI (`fileHandlers`, `workspaces`, `chatBlocks`, `settingsTabs`)**: Native ES modules served via `piframe-ext://<extensionId>/<path>` and mounted directly into the DOM via `export default function mount(container, ctx) { ... return () => cleanup() }`. Extension `settingsTabs` appear alphabetically between **Extensions** and **About** in Settings (extensions cannot modify the 4 built-in tabs).
+- **Extension Settings & Secrets (`ctx.settings`)**: Host-managed per-extension storage: global settings in `~/.pi/agent/extension-settings/<ext-id>.json`, trusted vault overrides in `<vault>/.pi/extension-settings/<ext-id>.json`, and global-only secrets (`0o600`, supporting Pi's `$ENV_VAR` and `!command` indirection) in `~/.pi/agent/extension-secrets/<ext-id>.json`.
+- **Pi Runtime Hooks**: Inside `index.ts`, check `ctx.ui?.piframe?.requestChatBlock(...)` for rich interactive chat blocks (falling back to standard `ctx.ui.*` in TUI), `globalThis.__PIFRAME__?.registerBackend(...)` for backend RPC handlers, and `globalThis.__PIFRAME__?.getSettings(extensionId)` for settings & secret resolution.
 
 ## Development
 

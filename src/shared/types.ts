@@ -488,6 +488,39 @@ export interface PiframeChatBlockContribution {
   entryUrl: string
 }
 
+export const BUILTIN_SETTINGS_TAB_IDS = ['providers', 'appearance', 'extensions', 'about'] as const
+export type BuiltinSettingsTab = (typeof BUILTIN_SETTINGS_TAB_IDS)[number]
+export type SettingsTabId = BuiltinSettingsTab | `ext:${string}:${string}`
+
+export interface PiframeSettingsTabContribution {
+  extensionId: string
+  id: string
+  /** Unique namespaced settings tab key: `ext:<extensionId>:<id>`. */
+  tabKey: `ext:${string}:${string}`
+  label: string
+  /** Optional resolved `piframe-ext://` SVG/image URL. */
+  iconUrl?: string
+  entryUrl: string
+}
+
+export type ExtensionSettingsScope = 'user' | 'project'
+export type ExtensionSettingsReadScope = ExtensionSettingsScope | 'effective'
+export type ExtensionSecretSource = 'stored' | 'env' | 'command' | 'none'
+
+export interface ExtensionSecretStatus {
+  key: string
+  configured: boolean
+  source: ExtensionSecretSource
+  envVar?: string
+  maskedPreview?: string
+}
+
+export interface PiframeExtensionSettingsChangedEvent {
+  extensionId: string
+  scope: ExtensionSettingsScope | 'secret'
+  key?: string
+}
+
 export interface PiframeExtensionDescriptor {
   id: string
   name: string
@@ -501,6 +534,7 @@ export interface PiframeExtensionDescriptor {
   fileHandlers: PiframeFileHandlerContribution[]
   workspaces: PiframeWorkspaceContribution[]
   chatBlocks: PiframeChatBlockContribution[]
+  settingsTabs: PiframeSettingsTabContribution[]
   error?: string
 }
 
