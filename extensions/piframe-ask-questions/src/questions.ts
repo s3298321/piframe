@@ -10,25 +10,25 @@ import type {
 } from './types'
 
 const STYLE_ELEMENT_ID = 'piframe-ask-questions-styles'
-let activeMountCount = 0
+const SVG_NS = 'http://www.w3.org/2000/svg'
 
-function acquireStyles(): () => void {
-  activeMountCount += 1
-  if (typeof document !== 'undefined' && !document.getElementById(STYLE_ELEMENT_ID)) {
-    const style = document.createElement('style')
-    style.id = STYLE_ELEMENT_ID
-    style.textContent = stylesCss
-    document.head.appendChild(style)
-  }
-  let released = false
-  return () => {
-    if (released) return
-    released = true
-    activeMountCount = Math.max(0, activeMountCount - 1)
-    if (activeMountCount === 0 && typeof document !== 'undefined') {
-      document.getElementById(STYLE_ELEMENT_ID)?.remove()
-    }
-  }
+let activeStyleMountCount = 0
+let historyPanelCounter = 0
+
+function acquireStyles(): void {
+  activeStyleMountCount += 1
+  if (typeof document === 'undefined') return
+  if (document.getElementById(STYLE_ELEMENT_ID)) return
+  const style = document.createElement('style')
+  style.id = STYLE_ELEMENT_ID
+  style.textContent = stylesCss
+  document.head.appendChild(style)
+}
+
+function releaseStyles(): void {
+  activeStyleMountCount = Math.max(0, activeStyleMountCount - 1)
+  if (activeStyleMountCount > 0 || typeof document === 'undefined') return
+  document.getElementById(STYLE_ELEMENT_ID)?.remove()
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -41,11 +41,11 @@ function trimNonEmpty(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined
 }
 
-function normalizeOptions(rawOptions: unknown): NormalizedOption[] {
-  if (!Array.isArray(rawOptions)) return []
+function normalizeOptions(raw: unknown): NormalizedOption[] {
+  if (!Array.isArray(raw)) return []
   const seen = new Set<string>()
   const out: NormalizedOption[] = []
-  for (const item of rawOptions) {
+  for (const item of raw) {
     let label: string | undefined
     let description: string | undefined
     if (typeof item === 'string') {
@@ -61,27 +61,18 @@ function normalizeOptions(rawOptions: unknown): NormalizedOption[] {
   return out
 }
 
-function normalizePayload(raw: unknown): AskQuestionsPromptPayload {
-  if (!isRecord(raw)) {
-    return { questions: [] }
-  }
-
+function parsePromptPayload(raw: unknown): AskQuestionsPromptPayload {
+  if (!isRecord(raw)) return { questions: [] }
   const title = trimNonEmpty(raw.title)
   const description = trimNonEmpty(raw.description)
-
-  // Support shorthand `{ question: '...' }` payloads defensively in addition to `{ questions: [...] }`.
-  const rawQuestions: unknown[] = Array.isArray(raw.questions)
-    ? raw.questions
-    : trimNonEmpty(raw.question)
-      ? [raw]
-      : []
-
-  const usedIds = new Set<string>()
+  const rawQuestions = Array.isArray(raw.questions) ? raw.questions : []
   const questions: NormalizedQuestion[] = []
+  const usedIds = new Set<string>()
 
-  for (const item of rawQuestions) {
+  for (let i = 0; i < rawQuestions.length; i += 1) {
+    const item = rawQuestions[i]
     if (!isRecord(item)) continue
-    const questionText = trimNonEmpty(item.question)
+    const questionText = trimNonEmpty(item.question) ?? trimNonEmpty(item.prompt)
     if (!questionText) continue
 
     const baseId = trimNonEmpty(item.id) ?? `q${questions.length + 1}`
@@ -103,7 +94,7 @@ function normalizePayload(raw: unknown): AskQuestionsPromptPayload {
       ...(header ? { header } : {}),
       question: questionText,
       options,
-      multiSelect: hasOptions ? item.multiSelect === true : false,
+      multiSelect: hasOptions ? item.multiSelect === true || item.kind === 'multiple' : false,
       allowCustom: hasOptions ? item.allowCustom !== false : true,
       ...(placeholder ? { placeholder } : {}),
       required: item.required !== false
@@ -117,939 +108,799 @@ function normalizePayload(raw: unknown): AskQuestionsPromptPayload {
   }
 }
 
-function normalizeDetails(rawDetails: unknown, rawArgs?: Record<string, unknown>): AskQuestionsToolDetails | null {
-  if (!isRecord(rawDetails)) {
-    if (rawArgs) {
-      const fallback = normalizePayload(rawArgs)
-      if (fallback.questions.length > 0) {
-        return {
-          ...fallback,
-          answers: [],
-          cancelled: false
-        }
-      }
-    }
+function parseToolDetails(raw: unknown): AskQuestionsToolDetails | null {
+  if (!isRecord(raw)) return null
+  const payload = parsePromptPayload(raw)
+  const rawAnswers = Array.isArray(raw.answers) ? raw.answers : []
+  const answers: QuestionAnswer[] = []
+
+  for (const entry of rawAnswers) {
+    if (!isRecord(entry)) continue
+    const questionId = trimNonEmpty(entry.questionId) ?? ''
+    const question = trimNonEmpty(entry.question) ?? ''
+    const header = trimNonEmpty(entry.header)
+    const skipped = entry.skipped === true
+    const selected = Array.isArray(entry.selected)
+      ? entry.selected.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      : []
+    const customText = trimNonEmpty(entry.customText) ?? trimNonEmpty(entry.text)
+    const values = Array.isArray(entry.values)
+      ? entry.values.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      : [...selected, ...(customText ? [customText] : [])]
+
+    answers.push({
+      questionId,
+      ...(header ? { header } : {}),
+      question,
+      selected,
+      ...(customText ? { customText } : {}),
+      ...(skipped ? { skipped: true } : {}),
+      values
+    })
+  }
+
+  const cancelled = raw.cancelled === true
+  const unavailableReason = trimNonEmpty(raw.unavailableReason)
+
+  if (payload.questions.length === 0 && answers.length === 0 && !cancelled && !unavailableReason) {
     return null
   }
 
-  const base = normalizePayload(rawDetails)
-  const cancelled = rawDetails.cancelled === true
-  const unavailableReason = trimNonEmpty(rawDetails.unavailableReason)
-  const answers: QuestionAnswer[] = []
-
-  if (Array.isArray(rawDetails.answers)) {
-    for (const item of rawDetails.answers) {
-      if (!isRecord(item)) continue
-      const question = trimNonEmpty(item.question)
-      const questionId = trimNonEmpty(item.questionId) ?? `q${answers.length + 1}`
-      if (!question) continue
-      const header = trimNonEmpty(item.header)
-      const selected = Array.isArray(item.selected)
-        ? item.selected.map(trimNonEmpty).filter((s): s is string => Boolean(s))
-        : []
-      const customText = trimNonEmpty(item.customText)
-      const values = Array.isArray(item.values)
-        ? item.values.map(trimNonEmpty).filter((s): s is string => Boolean(s))
-        : [...selected, ...(customText ? [customText] : [])]
-      answers.push({
-        questionId,
-        ...(header ? { header } : {}),
-        question,
-        selected,
-        ...(customText ? { customText } : {}),
-        values
-      })
-    }
-  }
-
   return {
-    ...(base.title ? { title: base.title } : {}),
-    ...(base.description ? { description: base.description } : {}),
-    questions: base.questions,
+    ...(payload.title ? { title: payload.title } : {}),
+    ...(payload.description ? { description: payload.description } : {}),
+    questions: payload.questions,
     answers,
     cancelled,
     ...(unavailableReason ? { unavailableReason } : {})
   }
 }
 
-function createCheckSvg(size = 10): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  svg.setAttribute('width', String(size))
-  svg.setAttribute('height', String(size))
-  svg.setAttribute('viewBox', '0 0 12 12')
+function createBackIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('width', '16')
+  svg.setAttribute('height', '16')
+  svg.setAttribute('viewBox', '0 0 16 16')
   svg.setAttribute('fill', 'none')
   svg.setAttribute('aria-hidden', 'true')
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-  path.setAttribute('d', 'M2.3 6.2 4.9 8.8 9.7 3.3')
+  const path = document.createElementNS(SVG_NS, 'path')
+  path.setAttribute('d', 'm10 3-5 5 5 5')
   path.setAttribute('stroke', 'currentColor')
-  path.setAttribute('stroke-width', '1.9')
+  path.setAttribute('stroke-width', '1.7')
   path.setAttribute('stroke-linecap', 'round')
   path.setAttribute('stroke-linejoin', 'round')
   svg.appendChild(path)
   return svg
 }
 
-function isMacPlatform(): boolean {
-  if (typeof navigator === 'undefined') return false
-  return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '')
+function createChevronRightIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('class', 'action-button-icon')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.7')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  const path = document.createElementNS(SVG_NS, 'path')
+  path.setAttribute('d', 'm9 5 7 7-7 7')
+  svg.appendChild(path)
+  return svg
 }
 
-interface QuestionDraftState {
-  selected: Set<string>
-  customActive: boolean
+function createHistoryChevronIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('class', 'ask-question-chevron')
+  svg.setAttribute('viewBox', '0 0 20 20')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+
+  const left = document.createElementNS(SVG_NS, 'path')
+  left.setAttribute('class', 'chevron-left')
+  left.setAttribute('d', 'M3 10H10')
+
+  const right = document.createElementNS(SVG_NS, 'path')
+  right.setAttribute('class', 'chevron-right')
+  right.setAttribute('d', 'M10 10H17')
+
+  svg.append(left, right)
+  return svg
+}
+
+function createPreviousQuestionButton(
+  disabled: boolean,
+  onClick: () => void
+): HTMLButtonElement {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'ask-question-back'
+  btn.setAttribute('aria-label', 'Previous question')
+  btn.title = 'Previous question'
+  btn.disabled = disabled
+  btn.appendChild(createBackIcon())
+  btn.addEventListener('click', onClick)
+  return btn
+}
+
+interface WizardAnswerDraft {
+  selected: string[]
   customText: string
+  skipped?: boolean
 }
 
-interface QuestionDomRefs {
-  fieldset: HTMLFieldSetElement
-  numBadge: HTMLSpanElement | null
-  optionButtons: Map<string, HTMLButtonElement>
-  otherRow: HTMLDivElement | null
-  otherToggleBtn: HTMLButtonElement | null
-  customInput: HTMLInputElement | HTMLTextAreaElement | null
-  errorEl: HTMLParagraphElement
+function hasDraftAnswer(draft: WizardAnswerDraft | undefined): boolean {
+  if (!draft || draft.skipped) return false
+  return draft.selected.length > 0 || draft.customText.trim().length > 0
 }
 
-function isQuestionAnswered(question: NormalizedQuestion, draft: QuestionDraftState): boolean {
-  if (question.options.length === 0) {
-    return draft.customText.trim().length > 0
-  }
-  if (question.multiSelect) {
-    return draft.selected.size > 0 || draft.customText.trim().length > 0
-  }
-  if (draft.selected.size > 0) return true
-  return draft.customActive && draft.customText.trim().length > 0
+function isReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
 }
 
-function renderPendingCard(
-  container: HTMLElement,
-  ctx: ChatBlockContext
-): () => void {
-  const payload = normalizePayload(ctx.request?.payload ?? ctx.args)
-  let disposed = false
-  let submitting = false
+/**
+ * Interactive one-question-at-a-time wizard matching the original `UserQuestions.tsx`
+ * (`QuestionWizard`) from commit `c202aa6`.
+ */
+function renderPendingWizard(container: HTMLElement, ctx: ChatBlockContext): () => void {
+  const payload = parsePromptPayload(ctx.request?.payload ?? ctx.args)
+  const questions = payload.questions
 
-  const card = document.createElement('div')
-  card.className = 'paq-card paq-pending'
-  card.setAttribute('role', 'region')
-  card.setAttribute('aria-label', payload.title ?? 'Questions from assistant')
-
-  if (payload.questions.length === 0) {
-    const empty = document.createElement('p')
-    empty.className = 'paq-muted-note'
-    empty.textContent = 'No questions to display.'
-    card.appendChild(empty)
-
-    const actions = document.createElement('div')
-    actions.className = 'paq-actions'
-    const cancelBtn = document.createElement('button')
-    cancelBtn.type = 'button'
-    cancelBtn.className = 'paq-btn paq-btn-secondary'
-    cancelBtn.textContent = 'Dismiss'
-    cancelBtn.addEventListener('click', () => {
-      void ctx.cancel?.()
-    })
-    actions.appendChild(cancelBtn)
-    card.appendChild(actions)
-    container.appendChild(card)
+  if (questions.length === 0) {
+    const empty = document.createElement('section')
+    empty.className = 'ask-questions'
+    empty.setAttribute('aria-label', 'Questions')
+    empty.dataset.ask = 'none'
+    const msg = document.createElement('p')
+    msg.className = 'ask-question-status'
+    msg.textContent = 'No questions to display.'
+    empty.appendChild(msg)
+    container.appendChild(empty)
     return () => {
-      disposed = true
-      card.remove()
+      empty.remove()
     }
   }
 
-  const total = payload.questions.length
-  const drafts = new Map<string, QuestionDraftState>()
-  const refsById = new Map<string, QuestionDomRefs>()
+  let disposed = false
+  let index = 0
+  let moving = false
+  let changing = false
+  let errorText = ''
+  let focusNext = false
 
-  for (const q of payload.questions) {
-    drafts.set(q.id, {
-      selected: new Set<string>(),
-      customActive: false,
-      customText: ''
-    })
+  const drafts = new Map<string, WizardAnswerDraft>()
+  for (const q of questions) {
+    drafts.set(q.id, { selected: [], customText: '' })
   }
 
-  // Optional header (shown when title, description, or multiple questions)
-  let progressPill: HTMLSpanElement | null = null
-  if (payload.title || payload.description || total > 1) {
-    const header = document.createElement('div')
-    header.className = 'paq-header'
+  const section = document.createElement('section')
+  section.className = 'ask-questions'
+  section.setAttribute('aria-label', 'Questions')
+  section.dataset.ask = 'none'
 
-    const headerMain = document.createElement('div')
-    headerMain.className = 'paq-header-main'
+  const positionEl = document.createElement('p')
+  positionEl.className = 'ask-question-position'
+  positionEl.setAttribute('aria-live', 'polite')
 
-    const titleRow = document.createElement('div')
-    titleRow.className = 'paq-title-row'
+  const pageSlot = document.createElement('div')
+  const actionsEl = document.createElement('div')
+  actionsEl.className = 'ask-question-actions'
 
-    const dot = document.createElement('span')
-    dot.className = 'paq-dot'
-    dot.setAttribute('aria-hidden', 'true')
-    titleRow.appendChild(dot)
+  const errorEl = document.createElement('p')
+  errorEl.setAttribute('role', 'alert')
+  errorEl.className = 'ask-question-error'
+  errorEl.hidden = true
 
-    const heading = document.createElement('h3')
-    heading.className = 'paq-title'
-    heading.textContent = payload.title ?? `${total} questions`
-    titleRow.appendChild(heading)
-    headerMain.appendChild(titleRow)
+  section.append(positionEl, pageSlot, actionsEl, errorEl)
+  container.appendChild(section)
 
-    if (payload.description) {
-      const desc = document.createElement('p')
-      desc.className = 'paq-description'
-      desc.textContent = payload.description
-      headerMain.appendChild(desc)
+  let currentFieldset: HTMLFieldSetElement | null = null
+  let currentPrimaryBtn: HTMLButtonElement | null = null
+  let currentSkipBtn: HTMLButtonElement | null = null
+  let currentBackBtn: HTMLButtonElement | null = null
+
+  const syncButtonsState = (): void => {
+    const question = questions[index]
+    const draft = question ? drafts.get(question.id) : undefined
+    const canContinue = hasDraftAnswer(draft)
+    if (currentFieldset) {
+      currentFieldset.disabled = changing
     }
-
-    header.appendChild(headerMain)
-
-    if (total > 1) {
-      progressPill = document.createElement('span')
-      progressPill.className = 'paq-progress-pill'
-      progressPill.setAttribute('aria-live', 'polite')
-      header.appendChild(progressPill)
+    if (currentBackBtn) {
+      currentBackBtn.disabled = changing
     }
-
-    card.appendChild(header)
+    if (currentSkipBtn) {
+      currentSkipBtn.disabled = changing
+    }
+    if (currentPrimaryBtn) {
+      currentPrimaryBtn.disabled = changing || !canContinue
+    }
   }
 
-  const questionsList = document.createElement('div')
-  questionsList.className = 'paq-questions'
-  card.appendChild(questionsList)
-
-  const bannerError = document.createElement('div')
-  bannerError.className = 'paq-banner-error'
-  bannerError.setAttribute('role', 'alert')
-  bannerError.hidden = true
-
-  const updateProgress = (): void => {
-    if (!progressPill) return
-    let answeredCount = 0
-    for (const q of payload.questions) {
-      const draft = drafts.get(q.id)!
-      if (isQuestionAnswered(q, draft)) answeredCount += 1
-    }
-    progressPill.textContent = `${answeredCount} / ${total} answered`
-  }
-
-  const syncQuestionUi = (q: NormalizedQuestion): void => {
-    const draft = drafts.get(q.id)!
-    const refs = refsById.get(q.id)!
-    const answered = isQuestionAnswered(q, draft)
-
-    if (refs.numBadge) {
-      refs.numBadge.classList.toggle('paq-num-done', answered)
-    }
-
-    for (const [label, btn] of refs.optionButtons.entries()) {
-      const isSelected = draft.selected.has(label)
-      btn.dataset.selected = isSelected ? 'true' : 'false'
-      btn.setAttribute('aria-checked', isSelected ? 'true' : 'false')
-    }
-
-    if (refs.otherRow) {
-      const otherSelected = q.multiSelect
-        ? draft.customText.trim().length > 0
-        : draft.customActive
-      refs.otherRow.dataset.selected = otherSelected ? 'true' : 'false'
-      refs.otherToggleBtn?.setAttribute('aria-checked', otherSelected ? 'true' : 'false')
-    }
-
-    if (answered && refs.fieldset.classList.contains('paq-invalid')) {
-      refs.fieldset.classList.remove('paq-invalid')
-      refs.errorEl.hidden = true
-      refs.errorEl.textContent = ''
-    }
-
-    updateProgress()
-  }
-
-  for (let i = 0; i < payload.questions.length; i += 1) {
-    const q = payload.questions[i]!
-    const draft = drafts.get(q.id)!
-
-    const fieldset = document.createElement('fieldset')
-    fieldset.className = 'paq-question'
-    fieldset.dataset.questionId = q.id
-
-    const showMetaRow = total > 1 || Boolean(q.header) || q.multiSelect || !q.required
-    let numBadge: HTMLSpanElement | null = null
-
-    if (showMetaRow) {
-      const metaRow = document.createElement('div')
-      metaRow.className = 'paq-question-meta'
-
-      if (total > 1) {
-        numBadge = document.createElement('span')
-        numBadge.className = 'paq-num'
-        numBadge.textContent = String(i + 1)
-        metaRow.appendChild(numBadge)
-      }
-
-      if (q.header) {
-        const chip = document.createElement('span')
-        chip.className = 'paq-topic-chip'
-        chip.textContent = q.header
-        metaRow.appendChild(chip)
-      }
-
-      if (q.multiSelect) {
-        const tag = document.createElement('span')
-        tag.className = 'paq-hint-tag'
-        tag.textContent = 'Select all that apply'
-        metaRow.appendChild(tag)
-      }
-
-      if (!q.required) {
-        const tag = document.createElement('span')
-        tag.className = 'paq-hint-tag'
-        tag.textContent = 'Optional'
-        metaRow.appendChild(tag)
-      }
-
-      fieldset.appendChild(metaRow)
-    }
-
-    const legend = document.createElement('legend')
-    legend.className = 'paq-prompt'
-    legend.textContent = q.question
-    fieldset.appendChild(legend)
-
-    const optionButtons = new Map<string, HTMLButtonElement>()
-    let otherRow: HTMLDivElement | null = null
-    let otherToggleBtn: HTMLButtonElement | null = null
-    let customInput: HTMLInputElement | HTMLTextAreaElement | null = null
-
-    if (q.options.length > 0) {
-      const optionsWrap = document.createElement('div')
-      optionsWrap.className = 'paq-options'
-      optionsWrap.setAttribute('role', q.multiSelect ? 'group' : 'radiogroup')
-      optionsWrap.setAttribute('aria-label', q.question)
-
-      for (const opt of q.options) {
-        const btn = document.createElement('button')
-        btn.type = 'button'
-        btn.className = 'paq-option'
-        btn.dataset.selected = 'false'
-        btn.dataset.optionLabel = opt.label
-        btn.setAttribute('role', q.multiSelect ? 'checkbox' : 'radio')
-        btn.setAttribute('aria-checked', 'false')
-
-        const indicator = document.createElement('span')
-        indicator.className = `paq-indicator${q.multiSelect ? ' paq-checkbox' : ''}`
-        indicator.appendChild(createCheckSvg(10))
-        btn.appendChild(indicator)
-
-        const body = document.createElement('span')
-        body.className = 'paq-option-body'
-
-        const labelEl = document.createElement('span')
-        labelEl.className = 'paq-option-label'
-        labelEl.textContent = opt.label
-        body.appendChild(labelEl)
-
-        if (opt.description) {
-          const descEl = document.createElement('span')
-          descEl.className = 'paq-option-desc'
-          descEl.textContent = opt.description
-          body.appendChild(descEl)
-        }
-
-        btn.appendChild(body)
-
-        btn.addEventListener('click', () => {
-          if (submitting) return
-          if (q.multiSelect) {
-            if (draft.selected.has(opt.label)) {
-              draft.selected.delete(opt.label)
-            } else {
-              draft.selected.add(opt.label)
-            }
-          } else {
-            if (draft.selected.has(opt.label) && !q.required) {
-              draft.selected.clear()
-            } else {
-              draft.selected.clear()
-              draft.selected.add(opt.label)
-              draft.customActive = false
-            }
-          }
-          syncQuestionUi(q)
-        })
-
-        optionButtons.set(opt.label, btn)
-        optionsWrap.appendChild(btn)
-      }
-
-      if (q.allowCustom) {
-        otherRow = document.createElement('div')
-        otherRow.className = 'paq-other-row'
-        otherRow.dataset.selected = 'false'
-
-        otherToggleBtn = document.createElement('button')
-        otherToggleBtn.type = 'button'
-        otherToggleBtn.className = 'paq-other-toggle'
-        otherToggleBtn.setAttribute('role', q.multiSelect ? 'checkbox' : 'radio')
-        otherToggleBtn.setAttribute('aria-checked', 'false')
-        otherToggleBtn.setAttribute('aria-label', 'Other custom answer')
-
-        const indicator = document.createElement('span')
-        indicator.className = `paq-indicator${q.multiSelect ? ' paq-checkbox' : ''}`
-        indicator.appendChild(createCheckSvg(10))
-        otherToggleBtn.appendChild(indicator)
-
-        const input = document.createElement('input')
-        input.type = 'text'
-        input.className = 'paq-custom-input'
-        input.placeholder = q.placeholder ?? 'Other (type your own answer)…'
-        input.setAttribute('aria-label', `${q.question} — custom answer`)
-        customInput = input
-
-        otherToggleBtn.addEventListener('click', () => {
-          if (submitting) return
-          if (!q.multiSelect) {
-            draft.selected.clear()
-            draft.customActive = true
-          }
-          syncQuestionUi(q)
-          input.focus()
-        })
-
-        input.addEventListener('focus', () => {
-          if (submitting) return
-          if (!q.multiSelect) {
-            draft.selected.clear()
-            draft.customActive = true
-            syncQuestionUi(q)
-          }
-        })
-
-        input.addEventListener('input', () => {
-          if (submitting) return
-          draft.customText = input.value
-          if (!q.multiSelect) {
-            if (input.value.trim().length > 0) {
-              draft.selected.clear()
-              draft.customActive = true
-            }
-          } else {
-            draft.customActive = input.value.trim().length > 0
-          }
-          syncQuestionUi(q)
-        })
-
-        input.addEventListener('keydown', (event) => {
-          if (
-            total === 1 &&
-            event.key === 'Enter' &&
-            !event.metaKey &&
-            !event.ctrlKey &&
-            !event.shiftKey
-          ) {
-            event.preventDefault()
-            void handleSubmit()
-          }
-        })
-
-        otherRow.appendChild(otherToggleBtn)
-        otherRow.appendChild(input)
-        optionsWrap.appendChild(otherRow)
-      }
-
-      fieldset.appendChild(optionsWrap)
+  const syncError = (): void => {
+    if (errorText) {
+      errorEl.textContent = errorText
+      errorEl.hidden = false
     } else {
-      const textarea = document.createElement('textarea')
-      textarea.className = 'paq-textarea'
-      textarea.rows = 2
-      textarea.placeholder = q.placeholder ?? 'Type your answer…'
-      textarea.setAttribute('aria-label', q.question)
-      customInput = textarea
-
-      textarea.addEventListener('input', () => {
-        if (submitting) return
-        draft.customText = textarea.value
-        draft.customActive = textarea.value.trim().length > 0
-        syncQuestionUi(q)
-      })
-
-      fieldset.appendChild(textarea)
-    }
-
-    const errorEl = document.createElement('p')
-    errorEl.className = 'paq-field-error'
-    errorEl.setAttribute('role', 'alert')
-    errorEl.hidden = true
-    fieldset.appendChild(errorEl)
-
-    refsById.set(q.id, {
-      fieldset,
-      numBadge,
-      optionButtons,
-      otherRow,
-      otherToggleBtn,
-      customInput,
-      errorEl
-    })
-
-    questionsList.appendChild(fieldset)
-  }
-
-  card.appendChild(bannerError)
-
-  // Footer action bar
-  const actions = document.createElement('div')
-  actions.className = 'paq-actions'
-
-  const shortcutHint = document.createElement('span')
-  shortcutHint.className = 'paq-shortcut-hint'
-  shortcutHint.textContent = isMacPlatform() ? '⌘↵ submit · Esc skip' : 'Ctrl+Enter submit · Esc skip'
-  actions.appendChild(shortcutHint)
-
-  const buttonGroup = document.createElement('div')
-  buttonGroup.className = 'paq-action-buttons'
-
-  const cancelBtn = document.createElement('button')
-  cancelBtn.type = 'button'
-  cancelBtn.className = 'paq-btn paq-btn-secondary'
-  cancelBtn.textContent = 'Skip'
-
-  const submitBtn = document.createElement('button')
-  submitBtn.type = 'button'
-  submitBtn.className = 'paq-btn paq-btn-primary'
-  submitBtn.textContent = 'Submit'
-
-  buttonGroup.appendChild(cancelBtn)
-  buttonGroup.appendChild(submitBtn)
-  actions.appendChild(buttonGroup)
-  card.appendChild(actions)
-
-  const setInteractiveDisabled = (disabled: boolean): void => {
-    cancelBtn.disabled = disabled
-    submitBtn.disabled = disabled
-    for (const refs of refsById.values()) {
-      for (const btn of refs.optionButtons.values()) btn.disabled = disabled
-      if (refs.otherToggleBtn) refs.otherToggleBtn.disabled = disabled
-      if (refs.customInput) refs.customInput.disabled = disabled
+      errorEl.textContent = ''
+      errorEl.hidden = true
     }
   }
 
-  const showBannerError = (message: string): void => {
-    bannerError.textContent = message
-    bannerError.hidden = false
-  }
-
-  const clearBannerError = (): void => {
-    bannerError.textContent = ''
-    bannerError.hidden = true
-  }
-
-  const validateRequired = (): NormalizedQuestion | null => {
-    let firstMissing: NormalizedQuestion | null = null
-
-    for (const q of payload.questions) {
-      const draft = drafts.get(q.id)!
-      const refs = refsById.get(q.id)!
-      const answered = isQuestionAnswered(q, draft)
-
-      if (q.required && !answered) {
-        if (!firstMissing) firstMissing = q
-        refs.fieldset.classList.add('paq-invalid')
-        refs.errorEl.textContent =
-          q.options.length === 0
-            ? 'Please enter an answer.'
-            : q.allowCustom
-              ? 'Please select an option or enter a custom answer.'
-              : 'Please select an option.'
-        refs.errorEl.hidden = false
-      } else {
-        refs.fieldset.classList.remove('paq-invalid')
-        refs.errorEl.hidden = true
-        refs.errorEl.textContent = ''
-      }
-    }
-
-    return firstMissing
-  }
-
-  const buildAnswersPayload = (): { answers: SubmittedAnswerMap } => {
+  const buildSubmittedPayload = (): { answers: SubmittedAnswerMap } => {
     const answers: SubmittedAnswerMap = {}
-    for (const q of payload.questions) {
-      const draft = drafts.get(q.id)!
-      const selected = q.options
-        .map((o) => o.label)
-        .filter((label) => draft.selected.has(label))
-
-      const trimmedCustom = draft.customText.trim()
-      const includeCustom =
-        q.options.length === 0
-          ? trimmedCustom.length > 0
-          : q.multiSelect
-            ? trimmedCustom.length > 0
-            : draft.customActive && trimmedCustom.length > 0
-
+    for (const q of questions) {
+      const draft = drafts.get(q.id) ?? { selected: [], customText: '' }
+      if (draft.skipped) {
+        answers[q.id] = { selected: [], skipped: true }
+        continue
+      }
+      const trimmed = draft.customText.trim()
       answers[q.id] = {
-        selected,
-        ...(includeCustom ? { customText: trimmedCustom } : {})
+        selected: [...draft.selected],
+        ...(trimmed ? { customText: trimmed } : {})
       }
     }
     return { answers }
   }
 
-  const handleSubmit = async (): Promise<void> => {
-    if (submitting || disposed) return
-    clearBannerError()
+  const move = async (
+    action: 'back' | 'answer' | 'skip',
+    chosenOverride?: WizardAnswerDraft
+  ): Promise<void> => {
+    const question = questions[index]
+    if (moving || disposed || !question) return
 
-    const firstMissing = validateRequired()
-    if (firstMissing) {
-      const refs = refsById.get(firstMissing.id)
-      const firstControl =
-        refs?.customInput && firstMissing.options.length === 0
-          ? refs.customInput
-          : refs?.optionButtons.values().next().value ?? refs?.customInput ?? null
-      firstControl?.focus?.()
-      return
-    }
+    const last = index === questions.length - 1
+    moving = true
+    changing = true
+    errorText = ''
+    syncError()
+    syncButtonsState()
 
-    submitting = true
-    setInteractiveDisabled(true)
-    submitBtn.textContent = 'Submitting…'
-
+    let fade: Animation | undefined
     try {
-      const ok = ctx.respond ? await ctx.respond(buildAnswersPayload()) : false
-      if (!disposed && ok === false) {
-        submitting = false
-        setInteractiveDisabled(false)
-        submitBtn.textContent = 'Submit'
-        showBannerError('Could not submit your response. Please try again.')
+      if (
+        !(last && action !== 'back') &&
+        !isReducedMotion() &&
+        currentFieldset &&
+        typeof currentFieldset.animate === 'function'
+      ) {
+        fade = currentFieldset.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: 110,
+          easing: 'ease-out',
+          fill: 'forwards'
+        })
+        await fade.finished
       }
-    } catch (err) {
+      if (disposed) return
+
+      if (action === 'back') {
+        focusNext = true
+        index = Math.max(0, index - 1)
+        return
+      }
+
+      if (action === 'skip') {
+        drafts.set(question.id, { selected: [], customText: '', skipped: true })
+      } else if (chosenOverride) {
+        drafts.set(question.id, {
+          selected: [...chosenOverride.selected],
+          customText: chosenOverride.customText,
+          skipped: false
+        })
+      } else {
+        const existing = drafts.get(question.id) ?? { selected: [], customText: '' }
+        drafts.set(question.id, { ...existing, skipped: false })
+      }
+
+      if (last) {
+        if (typeof ctx.respond !== 'function') return
+        const ok = await ctx.respond(buildSubmittedPayload())
+        if (disposed) return
+        if (ok === false) {
+          errorText = 'Could not submit answers. Please try again.'
+        }
+        return
+      }
+
+      focusNext = true
+      index += 1
+    } catch (failure) {
+      focusNext = false
       if (!disposed) {
-        submitting = false
-        setInteractiveDisabled(false)
-        submitBtn.textContent = 'Submit'
-        showBannerError(err instanceof Error ? err.message : 'Failed to submit response.')
+        errorText = failure instanceof Error ? failure.message : String(failure)
       }
-    }
-  }
-
-  const handleCancel = async (): Promise<void> => {
-    if (submitting || disposed) return
-    clearBannerError()
-    submitting = true
-    setInteractiveDisabled(true)
-    cancelBtn.textContent = 'Skipping…'
-
-    try {
-      const ok = ctx.cancel ? await ctx.cancel() : false
-      if (!disposed && ok === false) {
-        submitting = false
-        setInteractiveDisabled(false)
-        cancelBtn.textContent = 'Skip'
-        showBannerError('Could not cancel this prompt. Please try again.')
-      }
-    } catch (err) {
+    } finally {
+      fade?.cancel()
+      moving = false
+      changing = false
       if (!disposed) {
-        submitting = false
-        setInteractiveDisabled(false)
-        cancelBtn.textContent = 'Skip'
-        showBannerError(err instanceof Error ? err.message : 'Failed to cancel prompt.')
+        renderStep()
       }
     }
   }
 
-  submitBtn.addEventListener('click', () => {
-    void handleSubmit()
-  })
+  const renderStep = (): void => {
+    const question = questions[index]
+    if (!question) return
+    const last = index === questions.length - 1
+    const draft = drafts.get(question.id) ?? { selected: [], customText: '' }
+    if (!drafts.has(question.id)) {
+      drafts.set(question.id, draft)
+    }
 
-  cancelBtn.addEventListener('click', () => {
-    void handleCancel()
-  })
+    positionEl.textContent = `Question ${index + 1} of ${questions.length}`
 
-  const onCardKeyDown = (event: KeyboardEvent): void => {
-    if (submitting || disposed) return
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      void handleCancel()
-    } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault()
-      event.stopPropagation()
-      void handleSubmit()
+    const fieldset = document.createElement('fieldset')
+    fieldset.className = 'ask-question-page'
+    fieldset.disabled = changing
+
+    const legend = document.createElement('legend')
+    legend.className = 'ask-question-prompt'
+    legend.tabIndex = -1
+    legend.textContent = question.question
+    fieldset.appendChild(legend)
+
+    const isFreeText = question.options.length === 0
+    if (!isFreeText) {
+      const hint = document.createElement('p')
+      hint.className = 'ask-question-hint'
+      hint.textContent = question.multiSelect ? 'Choose any that apply.' : 'Choose one.'
+      fieldset.appendChild(hint)
+    }
+
+    if (isFreeText) {
+      const textarea = document.createElement('textarea')
+      textarea.rows = 3
+      textarea.maxLength = 2500
+      textarea.setAttribute('aria-label', question.question)
+      textarea.placeholder = question.placeholder ?? 'Your answer…'
+      textarea.value = draft.skipped ? '' : draft.customText
+      textarea.addEventListener('input', () => {
+        draft.customText = textarea.value
+        draft.selected = []
+        draft.skipped = false
+        syncButtonsState()
+      })
+      fieldset.appendChild(textarea)
+    } else {
+      const optionsWrap = document.createElement('div')
+      optionsWrap.className = 'ask-question-options'
+      const multi = question.multiSelect
+      const optionRows: Array<{ label: string; el: HTMLElement; checkbox?: HTMLInputElement }> = []
+      let customRowEl: HTMLLabelElement | null = null
+      let customInputEl: HTMLInputElement | null = null
+
+      const syncOptionSelectionState = (): void => {
+        for (const row of optionRows) {
+          const selected = !draft.skipped && draft.selected.includes(row.label)
+          row.el.dataset.selected = String(selected)
+          if (row.checkbox) {
+            row.checkbox.checked = selected
+          }
+        }
+        if (customRowEl) {
+          const customSelected = !draft.skipped && draft.customText.trim().length > 0
+          customRowEl.dataset.selected = String(customSelected)
+        }
+      }
+
+      question.options.forEach((opt, optIndex) => {
+        if (multi) {
+          const labelEl = document.createElement('label')
+          labelEl.className = 'ask-question-option'
+          labelEl.dataset.optionLabel = opt.label
+          labelEl.dataset.selected = String(!draft.skipped && draft.selected.includes(opt.label))
+
+          const checkbox = document.createElement('input')
+          checkbox.type = 'checkbox'
+          checkbox.checked = !draft.skipped && draft.selected.includes(opt.label)
+          checkbox.addEventListener('change', () => {
+            draft.skipped = false
+            if (checkbox.checked) {
+              if (!draft.selected.includes(opt.label)) {
+                draft.selected = [...draft.selected, opt.label]
+              }
+            } else {
+              draft.selected = draft.selected.filter((item) => item !== opt.label)
+            }
+            syncOptionSelectionState()
+            syncButtonsState()
+          })
+
+          const mark = document.createElement('span')
+          mark.className = 'ask-option-mark'
+          mark.setAttribute('aria-hidden', 'true')
+
+          const textWrap = document.createElement('span')
+          if (opt.description) {
+            textWrap.className = 'ask-option-text'
+            const labelSpan = document.createElement('span')
+            labelSpan.textContent = opt.label
+            const descSpan = document.createElement('span')
+            descSpan.className = 'ask-option-description'
+            descSpan.textContent = opt.description
+            textWrap.append(labelSpan, descSpan)
+          } else {
+            textWrap.textContent = opt.label
+          }
+
+          labelEl.append(checkbox, mark, textWrap)
+          optionsWrap.appendChild(labelEl)
+          optionRows.push({ label: opt.label, el: labelEl, checkbox })
+        } else {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'ask-question-option'
+          btn.dataset.optionLabel = opt.label
+          btn.dataset.selected = String(!draft.skipped && draft.selected.includes(opt.label))
+
+          const num = document.createElement('span')
+          num.className = 'ask-option-number'
+          num.textContent = `${optIndex + 1}.`
+
+          const textWrap = document.createElement('span')
+          if (opt.description) {
+            textWrap.className = 'ask-option-text'
+            const labelSpan = document.createElement('span')
+            labelSpan.textContent = opt.label
+            const descSpan = document.createElement('span')
+            descSpan.className = 'ask-option-description'
+            descSpan.textContent = opt.description
+            textWrap.append(labelSpan, descSpan)
+          } else {
+            textWrap.textContent = opt.label
+          }
+
+          btn.append(num, textWrap)
+          btn.addEventListener('click', () => {
+            const chosen: WizardAnswerDraft = {
+              selected: [opt.label],
+              customText: '',
+              skipped: false
+            }
+            draft.selected = [opt.label]
+            draft.customText = ''
+            draft.skipped = false
+            if (customInputEl) customInputEl.value = ''
+            syncOptionSelectionState()
+            syncButtonsState()
+            void move('answer', chosen)
+          })
+
+          optionsWrap.appendChild(btn)
+          optionRows.push({ label: opt.label, el: btn })
+        }
+      })
+
+      if (question.allowCustom) {
+        const customRow = document.createElement('label')
+        customRow.className = 'ask-question-option ask-custom-option'
+        customRow.dataset.selected = String(!draft.skipped && draft.customText.trim().length > 0)
+
+        if (multi) {
+          const mark = document.createElement('span')
+          mark.className = 'ask-option-mark'
+          mark.setAttribute('aria-hidden', 'true')
+          customRow.appendChild(mark)
+        } else {
+          const num = document.createElement('span')
+          num.className = 'ask-option-number'
+          num.setAttribute('aria-hidden', 'true')
+          num.textContent = `${question.options.length + 1}.`
+          customRow.appendChild(num)
+        }
+
+        const input = document.createElement('input')
+        input.className = 'ask-custom-input'
+        input.type = 'text'
+        input.setAttribute('aria-label', 'Your own answer')
+        input.placeholder = question.placeholder ?? 'Your own answer…'
+        input.maxLength = 2500
+        input.value = draft.skipped ? '' : draft.customText
+        input.addEventListener('input', () => {
+          draft.skipped = false
+          draft.customText = input.value
+          if (!multi) {
+            draft.selected = []
+          }
+          syncOptionSelectionState()
+          syncButtonsState()
+        })
+        input.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' && !event.shiftKey && hasDraftAnswer(draft)) {
+            event.preventDefault()
+            void move('answer')
+          }
+        })
+
+        customRow.appendChild(input)
+        optionsWrap.appendChild(customRow)
+        customRowEl = customRow
+        customInputEl = input
+      }
+
+      fieldset.appendChild(optionsWrap)
+    }
+
+    pageSlot.replaceChildren(fieldset)
+    currentFieldset = fieldset
+
+    // Action bar
+    actionsEl.replaceChildren()
+    currentBackBtn = null
+
+    if (index > 0) {
+      currentBackBtn = createPreviousQuestionButton(changing, () => {
+        void move('back')
+      })
+      actionsEl.appendChild(currentBackBtn)
+    }
+
+    const skipBtn = document.createElement('button')
+    skipBtn.type = 'button'
+    skipBtn.className = 'action-button ghost ask-question-skip'
+    skipBtn.textContent = 'Skip'
+    skipBtn.disabled = changing
+    skipBtn.addEventListener('click', () => {
+      void move('skip')
+    })
+    currentSkipBtn = skipBtn
+
+    const primaryBtn = document.createElement('button')
+    primaryBtn.type = 'button'
+    primaryBtn.className = 'action-button primary'
+    primaryBtn.disabled = changing || !hasDraftAnswer(draft)
+    if (last) {
+      primaryBtn.textContent = 'Send answers'
+    } else {
+      primaryBtn.append(document.createTextNode('Next'), createChevronRightIcon())
+    }
+    primaryBtn.addEventListener('click', () => {
+      void move('answer')
+    })
+    currentPrimaryBtn = primaryBtn
+
+    actionsEl.append(skipBtn, primaryBtn)
+    syncError()
+
+    if (focusNext) {
+      focusNext = false
+      legend.focus({ preventScroll: true })
     }
   }
 
-  card.addEventListener('keydown', onCardKeyDown)
-  updateProgress()
-  container.appendChild(card)
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      const question = questions[index]
+      if (question && hasDraftAnswer(drafts.get(question.id))) {
+        event.preventDefault()
+        void move('answer')
+      }
+    }
+  }
+
+  section.addEventListener('keydown', onKeyDown)
+  renderStep()
 
   return () => {
     disposed = true
-    card.removeEventListener('keydown', onCardKeyDown)
-    card.remove()
+    section.removeEventListener('keydown', onKeyDown)
+    section.remove()
   }
 }
 
-function renderToolSummaryCard(
-  container: HTMLElement,
-  ctx: ChatBlockContext
-): () => void {
-  const card = document.createElement('div')
-  card.setAttribute('role', 'region')
+/**
+ * Completed / persisted collapsible history card matching the original `SavedQuestions`
+ * component from commit `c202aa6`.
+ */
+function renderToolSummary(container: HTMLElement, ctx: ChatBlockContext): () => void {
+  const details = parseToolDetails(ctx.details)
+  const fallbackPayload = parsePromptPayload(ctx.args)
 
-  // 1. Running state — subtle waiting indicator (does not duplicate interactive pending form)
   if (ctx.status === 'running') {
-    card.className = 'paq-card paq-running'
-    card.setAttribute('aria-label', 'Waiting for your response')
-
-    const row = document.createElement('div')
-    row.className = 'paq-running-row'
-
-    const label = document.createElement('span')
-    label.className = 'paq-running-label'
-
-    const dot = document.createElement('span')
-    dot.className = 'paq-dot paq-pulse'
-    dot.setAttribute('aria-hidden', 'true')
-    label.appendChild(dot)
-
-    const argsPayload = normalizePayload(ctx.args)
-    const text = document.createElement('span')
-    text.textContent = argsPayload.title
-      ? `Waiting for your response — ${argsPayload.title}…`
-      : 'Waiting for your response…'
-    label.appendChild(text)
-    row.appendChild(label)
-
-    if (argsPayload.questions.length > 0) {
-      const count = document.createElement('span')
-      count.className = 'paq-badge paq-badge-muted'
-      count.textContent =
-        argsPayload.questions.length === 1
-          ? '1 question'
-          : `${argsPayload.questions.length} questions`
-      row.appendChild(count)
-    }
-
-    card.appendChild(row)
+    const card = document.createElement('div')
+    card.className = 'ask-questions'
+    card.dataset.ask = 'none'
+    const p = document.createElement('p')
+    p.className = 'ask-question-status'
+    const count = fallbackPayload.questions.length
+    p.textContent =
+      count > 0
+        ? `Waiting for your response (${count} ${count === 1 ? 'question' : 'questions'})…`
+        : 'Waiting for your response…'
+    card.appendChild(p)
     container.appendChild(card)
     return () => {
       card.remove()
     }
   }
 
-  // 2. Error or blocked state
   if (ctx.status === 'error' || ctx.status === 'blocked') {
-    const isError = ctx.status === 'error'
-    card.className = `paq-card paq-status${isError ? ' paq-error' : ''}`
-    card.setAttribute('aria-label', isError ? 'Questions error' : 'Questions blocked')
-
-    const head = document.createElement('div')
-    head.className = 'paq-summary-head'
-
-    const title = document.createElement('span')
-    title.className = 'paq-summary-title'
-    const argsPayload = normalizePayload(ctx.args)
-    title.textContent = argsPayload.title ?? 'Questions'
-    head.appendChild(title)
-
-    const badge = document.createElement('span')
-    badge.className = `paq-badge ${isError ? 'paq-badge-err' : 'paq-badge-muted'}`
-    badge.textContent = isError ? 'Error' : 'Blocked'
-    head.appendChild(badge)
-
-    card.appendChild(head)
-
-    const note = document.createElement('p')
-    note.className = 'paq-muted-note'
-    note.textContent = isError
-      ? 'Could not complete interactive questions.'
-      : 'Questions prompt was blocked.'
-    card.appendChild(note)
-
+    const card = document.createElement('div')
+    card.className = 'ask-questions'
+    card.dataset.ask = 'none'
+    const p = document.createElement('p')
+    p.className = 'ask-question-status'
+    p.textContent =
+      ctx.status === 'blocked'
+        ? 'Questions blocked before response.'
+        : 'Questions tool failed before receiving answers.'
+    card.appendChild(p)
     container.appendChild(card)
     return () => {
       card.remove()
     }
   }
 
-  // 3. Done / historical summary state
-  const details = normalizeDetails(ctx.details, ctx.args)
+  const questions: NormalizedQuestion[] =
+    details?.questions && details.questions.length > 0
+      ? details.questions
+      : details?.answers && details.answers.length > 0
+        ? details.answers.map((ans, idx) => ({
+            id: ans.questionId || `q${idx + 1}`,
+            ...(ans.header ? { header: ans.header } : {}),
+            question: ans.question || `Question ${idx + 1}`,
+            options: [],
+            multiSelect: false,
+            allowCustom: true,
+            required: true
+          }))
+        : fallbackPayload.questions
 
-  if (!details) {
-    card.className = 'paq-card paq-summary'
-    const head = document.createElement('div')
-    head.className = 'paq-summary-head'
-    const title = document.createElement('span')
-    title.className = 'paq-summary-title'
-    title.textContent = 'Questions'
-    const badge = document.createElement('span')
-    badge.className = 'paq-badge paq-badge-muted'
-    badge.textContent = 'Done'
-    head.appendChild(title)
-    head.appendChild(badge)
-    card.appendChild(head)
+  if (questions.length === 0) {
+    const card = document.createElement('div')
+    card.className = 'ask-questions'
+    card.dataset.ask = 'none'
+    const p = document.createElement('p')
+    p.className = 'ask-question-status'
+    p.textContent = details?.cancelled ? 'Skipped' : 'Questions answered'
+    card.appendChild(p)
     container.appendChild(card)
     return () => {
       card.remove()
     }
   }
 
-  if (details.cancelled) {
-    card.className = 'paq-card paq-summary paq-cancelled'
-    card.setAttribute('aria-label', details.title ? `${details.title} (cancelled)` : 'Questions cancelled')
-
-    const head = document.createElement('div')
-    head.className = 'paq-summary-head'
-
-    const title = document.createElement('span')
-    title.className = 'paq-summary-title'
-    title.textContent = details.title ?? 'Questions'
-    head.appendChild(title)
-
-    const badge = document.createElement('span')
-    badge.className = 'paq-badge paq-badge-muted'
-    badge.textContent = 'Skipped / cancelled'
-    head.appendChild(badge)
-
-    card.appendChild(head)
-
-    if (details.unavailableReason) {
-      const note = document.createElement('p')
-      note.className = 'paq-muted-note'
-      note.textContent = `Interactive prompt unavailable (${details.unavailableReason}).`
-      card.appendChild(note)
-    } else if (details.questions.length > 0) {
-      const note = document.createElement('p')
-      note.className = 'paq-muted-note'
-      note.textContent =
-        details.questions.length === 1
-          ? details.questions[0]!.question
-          : `${details.questions.length} questions skipped.`
-      card.appendChild(note)
-    }
-
-    container.appendChild(card)
-    return () => {
-      card.remove()
-    }
+  const answersById = new Map<string, QuestionAnswer>()
+  for (const ans of details?.answers ?? []) {
+    if (ans.questionId) answersById.set(ans.questionId, ans)
   }
 
-  // Answered summary card
-  card.className = 'paq-card paq-summary paq-answered'
-  card.setAttribute('aria-label', details.title ?? 'Answered questions')
+  let index = 0
+  let expanded = false
+  historyPanelCounter += 1
+  const panelId = `ask-question-history-panel-${historyPanelCounter}`
 
-  const head = document.createElement('div')
-  head.className = 'paq-summary-head'
+  const wrapper = document.createElement('div')
+  wrapper.className = 'ask-questions ask-question-history'
+  wrapper.dataset.ask = 'none'
 
-  const title = document.createElement('span')
-  title.className = 'paq-summary-title'
-  title.textContent =
-    details.title ?? (details.answers.length === 1 ? 'Question answered' : 'Questions answered')
-  head.appendChild(title)
+  const toggleBtn = document.createElement('button')
+  toggleBtn.type = 'button'
+  toggleBtn.className = 'ask-question-history-toggle'
+  toggleBtn.setAttribute('aria-expanded', 'false')
+  toggleBtn.setAttribute('aria-controls', panelId)
 
-  const badge = document.createElement('span')
-  badge.className = 'paq-badge paq-badge-ok'
-  badge.appendChild(createCheckSvg(10))
-  const badgeText = document.createElement('span')
-  const answeredCount = details.answers.filter((a) => a.values.length > 0).length
-  badgeText.textContent =
-    details.answers.length <= 1 ? 'Answered' : `${answeredCount}/${details.answers.length} answered`
-  badge.appendChild(badgeText)
-  head.appendChild(badge)
+  const toggleLabel = document.createElement('span')
+  toggleLabel.appendChild(document.createTextNode('Questions '))
+  const countSpan = document.createElement('span')
+  countSpan.className = 'ask-question-count'
+  countSpan.textContent = `· ${questions.length}`
+  toggleLabel.appendChild(countSpan)
 
-  card.appendChild(head)
+  toggleBtn.append(toggleLabel, createHistoryChevronIcon())
 
-  const itemsToRender: QuestionAnswer[] =
-    details.answers.length > 0
-      ? details.answers
-      : details.questions.map((q) => ({
-          questionId: q.id,
-          ...(q.header ? { header: q.header } : {}),
-          question: q.question,
-          selected: [],
-          values: []
-        }))
+  const panel = document.createElement('div')
+  panel.id = panelId
+  panel.className = 'ask-question-history-panel'
+  panel.setAttribute('aria-hidden', 'true')
+  ;(panel as HTMLElement & { inert?: boolean }).inert = true
 
-  if (itemsToRender.length > 0) {
-    const list = document.createElement('div')
-    list.className = 'paq-summary-list'
+  const content = document.createElement('div')
+  content.className = 'ask-question-history-content'
+  panel.appendChild(content)
 
-    for (const item of itemsToRender) {
-      const row = document.createElement('div')
-      row.className = 'paq-summary-item'
+  const renderHistoryStep = (): void => {
+    const question = questions[index]
+    if (!question) return
+    const answer = answersById.get(question.id) ?? details?.answers?.[index]
+    const parts = answer
+      ? [...answer.selected, ...(answer.customText ? [answer.customText] : [])]
+      : []
+    const answerText =
+      details?.unavailableReason
+        ? `Unavailable (${details.unavailableReason})`
+        : details?.cancelled || answer?.skipped
+          ? 'Skipped'
+          : parts.join('; ') || 'Unanswered'
 
-      const qRow = document.createElement('div')
-      qRow.className = 'paq-summary-q'
+    content.replaceChildren()
 
-      if (item.header) {
-        const chip = document.createElement('span')
-        chip.className = 'paq-topic-chip'
-        chip.textContent = item.header
-        qRow.appendChild(chip)
-      }
+    const page = document.createElement('div')
+    page.className = 'ask-question-page'
 
-      const qText = document.createElement('span')
-      qText.className = 'paq-summary-q-text'
-      qText.textContent = item.question
-      qRow.appendChild(qText)
-      row.appendChild(qRow)
+    const pos = document.createElement('p')
+    pos.className = 'ask-question-position'
+    pos.textContent = `Question ${index + 1} of ${questions.length}`
 
-      const ansWrap = document.createElement('div')
-      ansWrap.className = 'paq-summary-answers'
+    const prompt = document.createElement('p')
+    prompt.className = 'ask-question-prompt'
+    prompt.textContent = question.question
 
-      if (item.selected.length === 0 && !item.customText) {
-        const skipped = document.createElement('span')
-        skipped.className = 'paq-hint-tag'
-        skipped.textContent = 'Skipped'
-        ansWrap.appendChild(skipped)
-      } else {
-        for (const label of item.selected) {
-          const chip = document.createElement('span')
-          chip.className = 'paq-answer-chip'
-          chip.textContent = label
-          ansWrap.appendChild(chip)
+    const saved = document.createElement('p')
+    saved.className = 'ask-saved-answer'
+    saved.textContent = answerText
+
+    page.append(pos, prompt, saved)
+    content.appendChild(page)
+
+    if (questions.length > 1) {
+      const actions = document.createElement('div')
+      actions.className = 'ask-question-actions'
+
+      const backBtn = createPreviousQuestionButton(index === 0, () => {
+        if (index > 0) {
+          index -= 1
+          renderHistoryStep()
         }
-        if (item.customText) {
-          const textEl = document.createElement('span')
-          textEl.className =
-            item.selected.length > 0 ? 'paq-answer-chip' : 'paq-answer-text'
-          textEl.textContent = item.customText
-          ansWrap.appendChild(textEl)
+      })
+
+      const nextBtn = document.createElement('button')
+      nextBtn.type = 'button'
+      nextBtn.className = 'action-button ghost'
+      nextBtn.disabled = index === questions.length - 1
+      nextBtn.append(document.createTextNode('Next'), createChevronRightIcon())
+      nextBtn.addEventListener('click', () => {
+        if (index < questions.length - 1) {
+          index += 1
+          renderHistoryStep()
         }
-      }
+      })
 
-      row.appendChild(ansWrap)
-      list.appendChild(row)
+      actions.append(backBtn, nextBtn)
+      content.appendChild(actions)
     }
-
-    card.appendChild(list)
   }
 
-  container.appendChild(card)
+  toggleBtn.addEventListener('click', () => {
+    expanded = !expanded
+    wrapper.classList.toggle('expanded', expanded)
+    toggleBtn.setAttribute('aria-expanded', String(expanded))
+    panel.setAttribute('aria-hidden', String(!expanded))
+    ;(panel as HTMLElement & { inert?: boolean }).inert = !expanded
+  })
+
+  renderHistoryStep()
+  wrapper.append(toggleBtn, panel)
+  container.appendChild(wrapper)
+
   return () => {
-    card.remove()
+    wrapper.remove()
   }
 }
 
 export function mount(container: HTMLElement, ctx: ChatBlockContext): () => void {
-  const releaseStyles = acquireStyles()
+  acquireStyles()
+  let innerCleanup: (() => void) | null = null
 
-  let innerCleanup: () => void
   if (ctx.mode === 'pending') {
-    innerCleanup = renderPendingCard(container, ctx)
-  } else if (ctx.mode === 'tool') {
-    innerCleanup = renderToolSummaryCard(container, ctx)
+    innerCleanup = renderPendingWizard(container, ctx)
   } else {
-    // Defensive fallback for `custom` mode
-    innerCleanup = renderToolSummaryCard(container, {
-      ...ctx,
-      mode: 'tool',
-      status: 'done',
-      details: ctx.customData ?? ctx.details
-    })
+    innerCleanup = renderToolSummary(container, ctx)
   }
 
   return () => {
-    innerCleanup()
+    innerCleanup?.()
+    innerCleanup = null
     releaseStyles()
   }
 }

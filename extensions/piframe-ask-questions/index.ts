@@ -59,6 +59,7 @@ export interface AskQuestionsPromptPayload {
 export interface RawSubmittedAnswer {
   selected?: string[]
   customText?: string
+  skipped?: boolean
 }
 
 export interface AskQuestionsResponsePayload {
@@ -71,6 +72,7 @@ export interface QuestionAnswer {
   question: string
   selected: string[]
   customText?: string
+  skipped?: boolean
   values: string[]
 }
 
@@ -304,7 +306,7 @@ export function normalizeAskQuestionsParams(raw: unknown): AskQuestionsPromptPay
     const item = rawQuestions[index]
     if (!isRecord(item)) continue
 
-    const questionText = trimNonEmpty(item.question)
+    const questionText = trimNonEmpty(item.question) ?? trimNonEmpty(item.prompt)
     if (!questionText) continue
 
     const baseId = trimNonEmpty(item.id) ?? `q${questions.length + 1}`
@@ -320,7 +322,9 @@ export function normalizeAskQuestionsParams(raw: unknown): AskQuestionsPromptPay
     const hasOptions = options.length > 0
     const header = trimNonEmpty(item.header)
     const placeholder = trimNonEmpty(item.placeholder)
-    const multiSelect = hasOptions ? item.multiSelect === true : false
+    const multiSelect = hasOptions
+      ? item.multiSelect === true || item.kind === 'multiple'
+      : false
     const allowCustom = hasOptions ? item.allowCustom !== false : true
     const required = item.required !== false
 
@@ -349,6 +353,7 @@ function normalizeSingleAnswerEntry(
 ): QuestionAnswer {
   let selected: string[] = []
   let customText: string | undefined
+  let skipped = false
 
   if (typeof rawEntry === 'string') {
     const trimmed = trimNonEmpty(rawEntry)
@@ -375,29 +380,33 @@ function normalizeSingleAnswerEntry(
       customText = customParts.join(', ')
     }
   } else if (isRecord(rawEntry)) {
-    if (Array.isArray(rawEntry.selected)) {
-      for (const entry of rawEntry.selected) {
-        const trimmed = trimNonEmpty(entry)
-        if (trimmed && !selected.includes(trimmed)) {
-          selected.push(trimmed)
+    if (rawEntry.skipped === true) {
+      skipped = true
+    } else {
+      if (Array.isArray(rawEntry.selected)) {
+        for (const entry of rawEntry.selected) {
+          const trimmed = trimNonEmpty(entry)
+          if (trimmed && !selected.includes(trimmed)) {
+            selected.push(trimmed)
+          }
         }
       }
+      customText = trimNonEmpty(rawEntry.customText) ?? trimNonEmpty(rawEntry.text)
     }
-    customText = trimNonEmpty(rawEntry.customText)
   }
 
   if (!question.multiSelect && selected.length > 1) {
     selected = [selected[0]!]
   }
 
-  const values = [...selected, ...(customText ? [customText] : [])]
+  const values = skipped ? [] : [...selected, ...(customText ? [customText] : [])]
 
   return {
     questionId: question.id,
     ...(question.header ? { header: question.header } : {}),
     question: question.question,
-    selected,
-    ...(customText ? { customText } : {}),
+    selected: skipped ? [] : selected,
+    ...(skipped ? { skipped: true } : customText ? { customText } : {}),
     values
   }
 }
@@ -459,7 +468,9 @@ export function formatAnswersSummary(
   answers.forEach((ans, idx) => {
     const headerPrefix = ans.header ? `[${ans.header}] ` : ''
     lines.push(`${idx + 1}. **${headerPrefix}${ans.question}**`)
-    if (ans.selected.length > 0 && ans.customText) {
+    if (ans.skipped) {
+      lines.push('   - Answer: (skipped)')
+    } else if (ans.selected.length > 0 && ans.customText) {
       lines.push(`   - Selected: ${ans.selected.join(', ')}`)
       lines.push(`   - Other: ${ans.customText}`)
     } else if (ans.selected.length > 0) {
@@ -826,13 +837,14 @@ export function createAskQuestionsToolDefinition(): PiToolDefinition<
     name: ASK_QUESTIONS_TOOL_NAME,
     label: 'Ask Questions',
     description:
-      'Ask the user one or more structured interactive questions inline in chat (single-select, multi-select, optional custom "Other" text, or free-text input). Batch related clarifying questions into a single call.',
+      'Ask the user related clarifying questions (free text, single choice, or multiple choice; choice questions automatically allow a custom answer) and wait for their answers. The app shows them one at a time, so do not repeat the questions in chat prose.',
     promptSnippet:
-      'Ask the user one or more structured clarifying questions with selectable options or free-text input.',
+      'Ask the user structured clarifying questions (text, single choice, or multiple choice) one at a time when user input is needed.',
     promptGuidelines: [
       'Use ask_questions when you need structured decisions, preferences, or clarifications from the user before proceeding.',
-      'Batch related questions into one ask_questions call rather than making several sequential calls.',
-      'Provide concise, concrete options with optional descriptions when choices are known; omit options for open-ended free-text questions.'
+      'The app shows questions one at a time in a wizard, so do not repeat the questions in chat prose.',
+      'Batch related clarifying questions into one ask_questions call rather than making several sequential calls.',
+      'Provide concise, concrete options when choices are known; omit options for open-ended free-text questions.'
     ],
     parameters: ASK_QUESTIONS_PARAMETERS,
     annotations: {

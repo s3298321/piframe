@@ -65,6 +65,7 @@ export interface QuestionAnswer {
   question: string
   selected: string[]
   customText?: string
+  skipped?: boolean
   values: string[]
 }
 
@@ -81,5 +82,6 @@ export interface SubmittedAnswerMap {
   [questionId: string]: {
     selected: string[]
     customText?: string
+    skipped?: boolean
   }
 }

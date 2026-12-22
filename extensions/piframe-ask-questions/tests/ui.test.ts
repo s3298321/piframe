@@ -40,7 +40,7 @@ function makePendingContext(
   return { ctx, respond, cancel }
 }
 
-describe('piframe-ask-questions UI — pending interactive card', () => {
+describe('piframe-ask-questions UI — one-at-a-time QuestionWizard', () => {
   let container: HTMLDivElement
 
   beforeEach(() => {
@@ -52,109 +52,28 @@ describe('piframe-ask-questions UI — pending interactive card', () => {
     container.remove()
   })
 
-  it('supports single-select options with descriptions, custom Other switching, validation, and submit', async () => {
+  it('shows only one question at a time, auto-advances on single choice, and submits on the last step', async () => {
     const { ctx, respond } = makePendingContext({
-      title: 'Framework choice',
-      description: 'Pick one for the new module.',
       questions: [
         {
-          id: 'fw',
-          header: 'UI',
-          question: 'Which framework?',
-          options: [
-            { label: 'React', description: 'Component tree with hooks' },
-            { label: 'Svelte', description: 'Compiled reactivity' }
-          ],
+          id: 'drink',
+          question: 'What would you like to drink?',
+          options: [{ label: 'Coffee' }, { label: 'Tea' }, { label: 'Water' }],
           multiSelect: false,
           allowCustom: true,
           required: true
-        }
-      ]
-    })
-
-    const cleanup = mount(container, ctx)
-
-    expect(document.getElementById('piframe-ask-questions-styles')).not.toBeNull()
-    expect(container.querySelector('.paq-title')?.textContent).toBe('Framework choice')
-    expect(container.querySelector('.paq-description')?.textContent).toBe(
-      'Pick one for the new module.'
-    )
-    expect(container.textContent).toContain('Component tree with hooks')
-
-    const submitBtn = container.querySelector<HTMLButtonElement>('.paq-btn-primary')!
-
-    // Submitting without answering shows validation error and does not call respond
-    submitBtn.click()
-    await flushMicrotasks()
-    expect(respond).not.toHaveBeenCalled()
-    expect(container.querySelector('.paq-question')?.classList.contains('paq-invalid')).toBe(true)
-    expect(container.querySelector('.paq-field-error')?.textContent).toContain(
-      'Please select an option'
-    )
-
-    // Selecting a preset option clears validation error
-    const reactBtn = container.querySelector<HTMLButtonElement>('[data-option-label="React"]')!
-    const svelteBtn = container.querySelector<HTMLButtonElement>('[data-option-label="Svelte"]')!
-    reactBtn.click()
-    expect(reactBtn.dataset.selected).toBe('true')
-    expect(svelteBtn.dataset.selected).toBe('false')
-    expect(container.querySelector('.paq-question')?.classList.contains('paq-invalid')).toBe(false)
-
-    // Typing in "Other" deselects preset option in single-select
-    const customInput = container.querySelector<HTMLInputElement>('.paq-custom-input')!
-    customInput.focus()
-    customInput.value = 'SolidJS'
-    customInput.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(reactBtn.dataset.selected).toBe('false')
-    expect(container.querySelector<HTMLElement>('.paq-other-row')?.dataset.selected).toBe('true')
-
-    // Clicking Svelte switches back from custom Other to preset option
-    svelteBtn.click()
-    expect(svelteBtn.dataset.selected).toBe('true')
-    expect(container.querySelector<HTMLElement>('.paq-other-row')?.dataset.selected).toBe('false')
-
-    // Submit sends clean answer payload (without stale customText)
-    submitBtn.click()
-    await flushMicrotasks()
-
-    expect(respond).toHaveBeenCalledTimes(1)
-    expect(respond).toHaveBeenCalledWith({
-      answers: {
-        fw: { selected: ['Svelte'] }
-      }
-    })
-    expect(submitBtn.disabled).toBe(true)
-    expect(submitBtn.textContent).toBe('Submitting…')
-
-    cleanup()
-    expect(container.querySelector('.paq-card')).toBeNull()
-  })
-
-  it('supports multi-select checkboxes combined with custom Other, pure free-text, optional questions, and live progress', async () => {
-    const { ctx, respond } = makePendingContext({
-      title: 'Project options',
-      questions: [
+        },
         {
-          id: 'tools',
-          header: 'Tooling',
-          question: 'Select tools to include',
-          options: [{ label: 'TypeScript' }, { label: 'Vitest' }, { label: 'ESLint' }],
+          id: 'activities',
+          question: 'Which weekend activities sound fun?',
+          options: [{ label: 'Hiking' }, { label: 'Reading' }, { label: 'Cooking' }],
           multiSelect: true,
           allowCustom: true,
           required: true
         },
         {
-          id: 'goal',
-          question: 'Describe your primary goal',
-          options: [],
-          multiSelect: false,
-          allowCustom: true,
-          placeholder: 'Explain briefly…',
-          required: true
-        },
-        {
-          id: 'extra',
-          question: 'Any optional notes?',
+          id: 'robot',
+          question: 'What would you name a tiny robot?',
           options: [],
           multiSelect: false,
           allowCustom: true,
@@ -165,104 +84,174 @@ describe('piframe-ask-questions UI — pending interactive card', () => {
 
     const cleanup = mount(container, ctx)
 
-    const progress = container.querySelector('.paq-progress-pill')!
-    expect(progress.textContent).toBe('0 / 3 answered')
+    expect(document.getElementById('piframe-ask-questions-styles')).not.toBeNull()
 
-    // Select 2 checkboxes + custom text on Q1
-    const tsBtn = container.querySelector<HTMLButtonElement>('[data-option-label="TypeScript"]')!
-    const vitestBtn = container.querySelector<HTMLButtonElement>('[data-option-label="Vitest"]')!
-    tsBtn.click()
-    vitestBtn.click()
-    expect(tsBtn.getAttribute('aria-checked')).toBe('true')
-    expect(vitestBtn.getAttribute('aria-checked')).toBe('true')
-
-    const customInput = container.querySelector<HTMLInputElement>('.paq-custom-input')!
-    customInput.value = 'Prettier'
-    customInput.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(progress.textContent).toBe('1 / 3 answered')
-
-    // Fill pure free-text Q2 (leave optional Q3 blank)
-    const textareas = container.querySelectorAll<HTMLTextAreaElement>('.paq-textarea')
-    expect(textareas).toHaveLength(2)
-    textareas[0]!.value = 'Fast local-first editor'
-    textareas[0]!.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(progress.textContent).toBe('2 / 3 answered')
-
-    // Submit via Cmd+Enter keyboard shortcut
-    const card = container.querySelector<HTMLElement>('.paq-card')!
-    card.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })
+    // Step 1 of 3: ONLY Q1 is rendered (Q2 & Q3 are not shown at the same time)
+    expect(container.querySelector('.ask-question-position')?.textContent).toBe('Question 1 of 3')
+    expect(container.querySelector('.ask-question-prompt')?.textContent).toBe(
+      'What would you like to drink?'
     )
+    expect(container.querySelector('.ask-question-hint')?.textContent).toBe('Choose one.')
+    expect(container.textContent).not.toContain('Which weekend activities sound fun?')
+    expect(container.textContent).not.toContain('What would you name a tiny robot?')
+    expect(container.querySelector('.ask-question-back')).toBeNull()
+
+    // Numbered single-choice buttons + numbered "Your own answer…" row
+    const numberedOptions = container.querySelectorAll('button.ask-question-option')
+    expect(numberedOptions).toHaveLength(3)
+    expect(numberedOptions[0]!.querySelector('.ask-option-number')?.textContent).toBe('1.')
+    expect(container.querySelector('.ask-custom-option .ask-option-number')?.textContent).toBe('4.')
+
+    // Next button disabled until answered
+    const nextBtn1 = container.querySelector<HTMLButtonElement>('.ask-question-actions .primary')!
+    expect(nextBtn1.disabled).toBe(true)
+    expect(nextBtn1.textContent).toContain('Next')
+
+    // Clicking a single-choice option picks it and immediately advances to Question 2 of 3
+    const teaBtn = container.querySelector<HTMLButtonElement>('[data-option-label="Tea"]')!
+    teaBtn.click()
+    await flushMicrotasks()
+
+    expect(respond).not.toHaveBeenCalled()
+    expect(container.querySelector('.ask-question-position')?.textContent).toBe('Question 2 of 3')
+    expect(container.querySelector('.ask-question-prompt')?.textContent).toBe(
+      'Which weekend activities sound fun?'
+    )
+    expect(container.querySelector('.ask-question-hint')?.textContent).toBe(
+      'Choose any that apply.'
+    )
+    expect(container.querySelector('.ask-question-back')).not.toBeNull()
+
+    // Select two checkboxes + custom answer on Q2
+    const checkboxes = container.querySelectorAll<HTMLInputElement>(
+      '.ask-question-option input[type="checkbox"]'
+    )
+    expect(checkboxes).toHaveLength(3)
+    checkboxes[0]!.click()
+    checkboxes[1]!.click()
+    const customInput2 = container.querySelector<HTMLInputElement>('.ask-custom-input')!
+    customInput2.value = 'Cycling'
+    customInput2.dispatchEvent(new Event('input', { bubbles: true }))
+
+    const nextBtn2 = container.querySelector<HTMLButtonElement>('.ask-question-actions .primary')!
+    expect(nextBtn2.disabled).toBe(false)
+    nextBtn2.click()
+    await flushMicrotasks()
+
+    // Step 3 of 3: free-text textarea + "Send answers" primary button
+    expect(container.querySelector('.ask-question-position')?.textContent).toBe('Question 3 of 3')
+    expect(container.querySelector('.ask-question-prompt')?.textContent).toBe(
+      'What would you name a tiny robot?'
+    )
+    expect(container.querySelector('.ask-question-hint')).toBeNull()
+
+    const sendBtn = container.querySelector<HTMLButtonElement>('.ask-question-actions .primary')!
+    expect(sendBtn.textContent).toBe('Send answers')
+    expect(sendBtn.disabled).toBe(true)
+
+    // Back button navigates back to Q2 and preserves prior selections
+    container.querySelector<HTMLButtonElement>('.ask-question-back')!.click()
+    await flushMicrotasks()
+    expect(container.querySelector('.ask-question-position')?.textContent).toBe('Question 2 of 3')
+    expect(container.querySelector<HTMLInputElement>('.ask-custom-input')?.value).toBe('Cycling')
+
+    // Go forward again to Q3 and type answer
+    container.querySelector<HTMLButtonElement>('.ask-question-actions .primary')!.click()
+    await flushMicrotasks()
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('.ask-questions textarea')!
+    textarea.value = 'Pip'
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+
+    const finalSendBtn = container.querySelector<HTMLButtonElement>(
+      '.ask-question-actions .primary'
+    )!
+    expect(finalSendBtn.disabled).toBe(false)
+    finalSendBtn.click()
     await flushMicrotasks()
 
     expect(respond).toHaveBeenCalledTimes(1)
     expect(respond).toHaveBeenCalledWith({
       answers: {
-        tools: { selected: ['TypeScript', 'Vitest'], customText: 'Prettier' },
-        goal: { selected: [], customText: 'Fast local-first editor' },
-        extra: { selected: [] }
+        drink: { selected: ['Tea'] },
+        activities: { selected: ['Hiking', 'Reading'], customText: 'Cycling' },
+        robot: { selected: [], customText: 'Pip' }
       }
     })
 
     cleanup()
+    expect(container.querySelector('.ask-questions')).toBeNull()
   })
 
-  it('supports Skip button, Escape key cancellation, and recovers UI if respond fails', async () => {
-    // 1. Escape key triggers cancel
-    const { ctx: escCtx, cancel: escCancel } = makePendingContext({
-      questions: [{ id: 'q1', question: 'Continue?', options: [{ label: 'Yes' }, { label: 'No' }] }]
-    })
-    const cleanupEsc = mount(container, escCtx)
-    container
-      .querySelector<HTMLElement>('.paq-card')!
-      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    await flushMicrotasks()
-    expect(escCancel).toHaveBeenCalledTimes(1)
-    cleanupEsc()
+  it('supports per-question Skip, custom single-choice input with Enter, and error recovery on failed submit', async () => {
+    const failRespond = vi
+      .fn<(value: unknown) => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true)
 
-    // 2. Skip button triggers cancel
-    const { ctx: skipCtx, cancel: skipCancel } = makePendingContext({
-      questions: [{ id: 'q1', question: 'Pick?', options: [{ label: 'A' }] }]
-    })
-    const cleanupSkip = mount(container, skipCtx)
-    container.querySelector<HTMLButtonElement>('.paq-btn-secondary')!.click()
-    await flushMicrotasks()
-    expect(skipCancel).toHaveBeenCalledTimes(1)
-    cleanupSkip()
-
-    // 3. Respond failure re-enables form and shows banner error
-    const failRespond = vi.fn(async () => false)
-    const { ctx: failCtx } = makePendingContext(
+    const { ctx } = makePendingContext(
       {
-        questions: [{ id: 'q1', question: 'Pick?', options: [{ label: 'A' }] }]
+        questions: [
+          {
+            id: 'q1',
+            question: 'First choice?',
+            options: [{ label: 'Alpha' }, { label: 'Beta' }],
+            multiSelect: false,
+            allowCustom: true
+          },
+          {
+            id: 'q2',
+            question: 'Optional detail?',
+            options: []
+          }
+        ]
       },
       { respond: failRespond }
     )
-    const cleanupFail = mount(container, failCtx)
-    container.querySelector<HTMLButtonElement>('[data-option-label="A"]')!.click()
-    const submitBtn = container.querySelector<HTMLButtonElement>('.paq-btn-primary')!
-    submitBtn.click()
+
+    const cleanup = mount(container, ctx)
+
+    // Type custom answer on Q1 and press Enter to advance
+    const customInput = container.querySelector<HTMLInputElement>('.ask-custom-input')!
+    customInput.value = 'Gamma'
+    customInput.dispatchEvent(new Event('input', { bubbles: true }))
+    customInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await flushMicrotasks()
+
+    expect(container.querySelector('.ask-question-position')?.textContent).toBe('Question 2 of 2')
+
+    // Click Skip on the last question -> submits with q2 skipped; first call fails and shows error
+    container.querySelector<HTMLButtonElement>('.ask-question-skip')!.click()
     await flushMicrotasks()
 
     expect(failRespond).toHaveBeenCalledTimes(1)
-    expect(submitBtn.disabled).toBe(false)
-    expect(submitBtn.textContent).toBe('Submit')
-    expect(container.querySelector<HTMLElement>('.paq-banner-error')?.hidden).toBe(false)
-    cleanupFail()
+    expect(failRespond).toHaveBeenLastCalledWith({
+      answers: {
+        q1: { selected: [], customText: 'Gamma' },
+        q2: { selected: [], skipped: true }
+      }
+    })
+    expect(container.querySelector<HTMLElement>('.ask-question-error')?.hidden).toBe(false)
+
+    // Retry Skip succeeds
+    container.querySelector<HTMLButtonElement>('.ask-question-skip')!.click()
+    await flushMicrotasks()
+    expect(failRespond).toHaveBeenCalledTimes(2)
+    expect(container.querySelector<HTMLElement>('.ask-question-error')?.hidden).toBe(true)
+
+    cleanup()
   })
 
-  it('completes an end-to-end tool -> pending UI -> tool summary round-trip', async () => {
+  it('completes an end-to-end tool -> wizard -> collapsed SavedQuestions history round-trip', async () => {
     const tool = createAskQuestionsToolDefinition()
     let pendingCleanup: (() => void) | undefined
 
     const toolResult = await tool.execute(
       'tc-e2e',
       {
-        title: 'Release preferences',
         questions: [
           {
             id: 'channel',
-            header: 'Channel',
             question: 'Which release channel?',
             options: ['Stable', 'Beta'],
             allowCustom: false
@@ -293,12 +282,18 @@ describe('piframe-ask-questions UI — pending interactive card', () => {
                 })
                 pendingCleanup = mount(container, ctx)
 
-                // User selects Beta and types note, then clicks Submit
+                // Step 1: click Beta -> auto-advances to Step 2
                 container.querySelector<HTMLButtonElement>('[data-option-label="Beta"]')!.click()
-                const textarea = container.querySelector<HTMLTextAreaElement>('.paq-textarea')!
-                textarea.value = 'Initial v0.1.0 release'
-                textarea.dispatchEvent(new Event('input', { bubbles: true }))
-                container.querySelector<HTMLButtonElement>('.paq-btn-primary')!.click()
+                setTimeout(() => {
+                  const textarea = container.querySelector<HTMLTextAreaElement>(
+                    '.ask-questions textarea'
+                  )!
+                  textarea.value = 'Initial v0.1.0 release'
+                  textarea.dispatchEvent(new Event('input', { bubbles: true }))
+                  container
+                    .querySelector<HTMLButtonElement>('.ask-question-actions .primary')!
+                    .click()
+                }, 0)
               })
             }
           }
@@ -312,7 +307,7 @@ describe('piframe-ask-questions UI — pending interactive card', () => {
     expect(toolResult.details.answers[0]!.selected).toEqual(['Beta'])
     expect(toolResult.details.answers[1]!.customText).toBe('Initial v0.1.0 release')
 
-    // Now render the persisted read-only summary card in mode: 'tool'
+    // Render persisted SavedQuestions history accordion in mode: 'tool'
     const summaryCleanup = mount(container, {
       kind: 'chatBlock',
       extensionId: 'piframe-ask-questions',
@@ -324,17 +319,43 @@ describe('piframe-ask-questions UI — pending interactive card', () => {
       details: toolResult.details
     })
 
-    expect(container.querySelector('.paq-card')?.classList.contains('paq-answered')).toBe(true)
-    expect(container.textContent).toContain('Release preferences')
-    expect(container.textContent).toContain('2/2 answered')
-    expect(container.textContent).toContain('Channel')
-    expect(container.textContent).toContain('Beta')
-    expect(container.textContent).toContain('Initial v0.1.0 release')
+    const history = container.querySelector<HTMLElement>('.ask-question-history')!
+    expect(history).not.toBeNull()
+    expect(history.classList.contains('expanded')).toBe(false)
+
+    const toggle = container.querySelector<HTMLButtonElement>('.ask-question-history-toggle')!
+    expect(toggle.textContent).toContain('Questions')
+    expect(toggle.textContent).toContain('· 2')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    // Expand accordion -> shows Question 1 of 2
+    toggle.click()
+    expect(history.classList.contains('expanded')).toBe(true)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.ask-question-position')?.textContent).toBe('Question 1 of 2')
+    expect(container.querySelector('.ask-question-prompt')?.textContent).toBe(
+      'Which release channel?'
+    )
+    expect(container.querySelector('.ask-saved-answer')?.textContent).toBe('Beta')
+
+    // Click Next inside history -> shows Question 2 of 2
+    const historyNextBtn = container.querySelector<HTMLButtonElement>(
+      '.ask-question-history .ask-question-actions button.action-button'
+    )!
+    historyNextBtn.click()
+    expect(container.querySelector('.ask-question-position')?.textContent).toBe('Question 2 of 2')
+    expect(container.querySelector('.ask-question-prompt')?.textContent).toBe(
+      'Release summary note?'
+    )
+    expect(container.querySelector('.ask-saved-answer')?.textContent).toBe(
+      'Initial v0.1.0 release'
+    )
+
     summaryCleanup()
   })
 })
 
-describe('piframe-ask-questions UI — read-only tool summary modes', () => {
+describe('piframe-ask-questions UI — status & style lifecycle', () => {
   let container: HTMLDivElement
 
   beforeEach(() => {
@@ -346,30 +367,21 @@ describe('piframe-ask-questions UI — read-only tool summary modes', () => {
     container.remove()
   })
 
-  it('renders a subtle waiting indicator when status is running without duplicating interactive inputs', () => {
-    const cleanup = mount(container, {
+  it('renders subtle waiting, cancelled, error, and blocked cards cleanly', () => {
+    const cleanupRun = mount(container, {
       kind: 'chatBlock',
       extensionId: 'piframe-ask-questions',
       mode: 'tool',
       sessionId: 's1',
       toolName: 'ask_questions',
       status: 'running',
-      args: {
-        title: 'Quick check',
-        questions: [{ question: 'Proceed?' }, { question: 'Target?' }]
-      }
+      args: { questions: [{ question: 'Proceed?' }, { question: 'Target?' }] }
     })
-
-    expect(container.querySelector('.paq-running')).not.toBeNull()
-    expect(container.textContent).toContain('Waiting for your response — Quick check…')
-    expect(container.textContent).toContain('2 questions')
+    expect(container.textContent).toContain('Waiting for your response (2 questions)…')
     expect(container.querySelectorAll('button, input, textarea')).toHaveLength(0)
-    cleanup()
-  })
+    cleanupRun()
 
-  it('renders cancelled and unavailable summary badges cleanly', () => {
     const details: AskQuestionsToolDetails = {
-      title: 'Clarifications',
       questions: [
         {
           id: 'q1',
@@ -383,8 +395,7 @@ describe('piframe-ask-questions UI — read-only tool summary modes', () => {
       answers: [],
       cancelled: true
     }
-
-    const cleanup1 = mount(container, {
+    const cleanupCancel = mount(container, {
       kind: 'chatBlock',
       extensionId: 'piframe-ask-questions',
       mode: 'tool',
@@ -392,34 +403,17 @@ describe('piframe-ask-questions UI — read-only tool summary modes', () => {
       status: 'done',
       details
     })
-    expect(container.querySelector('.paq-cancelled')).not.toBeNull()
-    expect(container.textContent).toContain('Skipped / cancelled')
-    expect(container.textContent).toContain('Pick color?')
-    cleanup1()
+    expect(container.querySelector('.ask-saved-answer')?.textContent).toBe('Skipped')
+    cleanupCancel()
 
-    const cleanup2 = mount(container, {
-      kind: 'chatBlock',
-      extensionId: 'piframe-ask-questions',
-      mode: 'tool',
-      sessionId: 's1',
-      status: 'done',
-      details: { ...details, unavailableReason: 'headless session' }
-    })
-    expect(container.textContent).toContain('Interactive prompt unavailable (headless session)')
-    cleanup2()
-  })
-
-  it('renders muted error and blocked status cards cleanly', () => {
     const cleanupErr = mount(container, {
       kind: 'chatBlock',
       extensionId: 'piframe-ask-questions',
       mode: 'tool',
       sessionId: 's1',
-      status: 'error',
-      args: { title: 'Config' }
+      status: 'error'
     })
-    expect(container.querySelector('.paq-error')).not.toBeNull()
-    expect(container.textContent).toContain('Error')
+    expect(container.textContent).toContain('failed')
     cleanupErr()
 
     const cleanupBlocked = mount(container, {
@@ -429,7 +423,7 @@ describe('piframe-ask-questions UI — read-only tool summary modes', () => {
       sessionId: 's1',
       status: 'blocked'
     })
-    expect(container.textContent).toContain('Blocked')
+    expect(container.textContent).toContain('blocked')
     cleanupBlocked()
   })
 
