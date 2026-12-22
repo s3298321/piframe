@@ -200,7 +200,7 @@ export function createCodeEditor(options: CodeEditorOptions): CodeEditorHandle {
   }
 
   const langExt = createLanguageExtension(options.language)
-  const detectedIndent = detectIndentUnit(options.initialDoc) ?? '  '
+  const detectedIndent = detectIndentUnit(options.initialDoc) ?? '    '
   const readOnly = Boolean(options.readOnly)
 
   const state = EditorState.create({

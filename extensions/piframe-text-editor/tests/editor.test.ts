@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { getIndentUnit, indentUnit } from '@codemirror/language'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import piframeTextEditorExtension from '../index'
@@ -367,7 +368,7 @@ describe('piframe-text-editor mount lifecycle', () => {
     cleanup()
   })
 
-  it('opens an extensionless file in Plain Text mode', async () => {
+  it('opens an extensionless file in Plain Text mode and defaults indentation to 4 spaces', async () => {
     const { ctx } = createMockContext({
       filePath: 'notes/scratch',
       content: 'quick note\n'
@@ -379,6 +380,11 @@ describe('piframe-text-editor mount lifecycle', () => {
     expect(container.querySelector('.writing-file-title')?.textContent).toBe('scratch')
     expect(container.querySelector('.pte-lang-chip')?.textContent).toBe('Plain Text')
     expect(container.querySelector('.cm-content')?.textContent).toContain('quick note')
+
+    const cmEl = container.querySelector<HTMLElement>('.cm-editor')!
+    const view = EditorView.findFromDOM(cmEl)!
+    expect(getIndentUnit(view.state)).toBe(4)
+    expect(view.state.facet(indentUnit)).toBe('    ')
 
     cleanup()
   })
