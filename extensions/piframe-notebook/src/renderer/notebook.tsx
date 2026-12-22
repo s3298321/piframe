@@ -4,21 +4,33 @@ import { NotebookApp } from './NotebookApp'
 import stylesCss from './styles.css?inline'
 
 const STYLE_ELEMENT_ID = 'piframe-notebook-styles'
+let activeStyleMountCount = 0
 
-function ensureStylesInjected(): void {
+function acquireStyles(): void {
+  activeStyleMountCount += 1
   if (typeof document === 'undefined') return
-  if (document.getElementById(STYLE_ELEMENT_ID)) return
+  const existing = document.getElementById(STYLE_ELEMENT_ID)
+  if (existing) {
+    existing.textContent = stylesCss
+    return
+  }
   const style = document.createElement('style')
   style.id = STYLE_ELEMENT_ID
   style.textContent = stylesCss
   document.head.appendChild(style)
 }
 
+function releaseStyles(): void {
+  activeStyleMountCount = Math.max(0, activeStyleMountCount - 1)
+  if (activeStyleMountCount > 0 || typeof document === 'undefined') return
+  document.getElementById(STYLE_ELEMENT_ID)?.remove()
+}
+
 /**
  * Mounts the self-contained Jupyter Python Notebook file handler into a piframe container.
  */
 export function mount(container: HTMLElement, ctx: FileHandlerContext): () => void {
-  ensureStylesInjected()
+  acquireStyles()
 
   let flushOnUnmount: (() => void) | null = null
   const host = document.createElement('div')
@@ -48,6 +60,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     }
     root.unmount()
     host.remove()
+    releaseStyles()
   }
 }
 

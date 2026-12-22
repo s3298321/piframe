@@ -31,13 +31,26 @@ interface ConflictState {
   diskMtimeMs: number
 }
 
-function ensureStylesInjected(): void {
+let activeStyleMountCount = 0
+
+function acquireStyles(): void {
+  activeStyleMountCount += 1
   if (typeof document === 'undefined') return
-  if (document.getElementById(STYLE_ELEMENT_ID)) return
+  const existing = document.getElementById(STYLE_ELEMENT_ID)
+  if (existing) {
+    existing.textContent = stylesCss
+    return
+  }
   const style = document.createElement('style')
   style.id = STYLE_ELEMENT_ID
   style.textContent = stylesCss
   document.head.appendChild(style)
+}
+
+function releaseStyles(): void {
+  activeStyleMountCount = Math.max(0, activeStyleMountCount - 1)
+  if (activeStyleMountCount > 0 || typeof document === 'undefined') return
+  document.getElementById(STYLE_ELEMENT_ID)?.remove()
 }
 
 function formatByteSize(bytes: number): string {
@@ -78,7 +91,7 @@ function createMoreIcon(): SVGSVGElement {
  * and floating "Ask about this" quote workflow from piframe's original built-in workspace.
  */
 export function mount(container: HTMLElement, ctx: FileHandlerContext): () => void {
-  ensureStylesInjected()
+  acquireStyles()
 
   const filePath = ctx.filePath
   const fileName = getFileBasename(filePath)
@@ -726,6 +739,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     editorHandle?.destroy()
     editorHandle = null
     root.remove()
+    releaseStyles()
   }
 }
 
