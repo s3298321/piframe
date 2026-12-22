@@ -201,13 +201,33 @@ describe('piframe-office renderer mount bundles', () => {
     })
     await flushUi()
 
-    // Style injected on mount
-    expect(document.getElementById('piframe-office-word-styles')).not.toBeNull()
+    // Style injected on mount (inherits host reading-size.css without overriding .reading-size)
+    const styleEl = document.getElementById('piframe-office-word-styles')
+    expect(styleEl).not.toBeNull()
+    expect(styleEl!.textContent).not.toContain('.reading-size')
 
     const page = container.querySelector('.po-page') as HTMLElement | null
     expect(page).not.toBeNull()
+    expect(page!.dataset.layout).toBe('wide')
     expect(page!.dataset.officeAppearance).toBe('dark')
     expect(container.textContent).toContain('Key migration milestone for Q3.')
+
+    // Wide text toggle updates inner .word-editor layout while keeping outer .po-page header corner-anchored
+    const wordEditorEl = container.querySelector('.word-editor') as HTMLElement | null
+    expect(wordEditorEl?.dataset.layout).toBe('thin')
+    const menuTrigger = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
+    await act(async () => {
+      menuTrigger.click()
+    })
+    const wideToggle = Array.from(container.querySelectorAll('.workspace-menu-item')).find((el) =>
+      el.textContent?.includes('Wide text')
+    ) as HTMLButtonElement
+    expect(wideToggle).toBeDefined()
+    await act(async () => {
+      wideToggle.click()
+    })
+    expect(wordEditorEl?.dataset.layout).toBe('wide')
+    expect(page!.dataset.layout).toBe('wide')
 
     // Theme sync (Bond dark -> Panda light)
     await act(async () => {

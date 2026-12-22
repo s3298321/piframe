@@ -663,12 +663,11 @@ export function OfficeFileShell({
   const isLegacyDoc = isDocument && file.format === 'doc'
   const isLegacyXls = isSpreadsheet && file.format === 'xls'
   const isEditable = (isDocument && !file.readOnly) || isSpreadsheet
-  const pageLayout: TextLayout = isDocument ? textLayout : 'wide'
 
   return (
     <div
       className="po-page writing-page"
-      data-layout={pageLayout}
+      data-layout="wide"
       data-office-theme={theme.theme}
       data-office-appearance={theme.effectiveAppearance}
       style={{ '--reading-scale': String(textScale) } as CSSProperties}
