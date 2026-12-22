@@ -1,0 +1,46 @@
+{
+  "name": "piframe-ask-questions",
+  "version": "0.1.0",
+  "description": "Structured interactive questions tool and inline chat card extension for Pi and piframe",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "index.ts",
+    "dist/piframe/",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "piframe": {
+    "apiVersion": 1,
+    "chatBlocks": [
+      {
+        "id": "ask-questions",
+        "toolNames": [
+          "ask_questions"
+        ],
+        "requestTypes": [
+          "ask_questions.prompt"
+        ],
+        "entry": "./dist/piframe/questions.mjs"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "vite build",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "jsdom": "^29.1.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.6",
+    "vitest": "^3.2.4"
+  }
+}
