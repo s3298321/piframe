@@ -1,5 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist'
-import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
+import { AnnotationMode, type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist'
 import { createIcon } from './icons'
 import { PdfPageSlot } from './page-renderer'
 import {
@@ -27,6 +27,8 @@ const HIGHLIGHT_NAME = 'piframe-pdf-ask-quote'
 const THEME_APPLIED_EVENT = 'piframe:theme-applied'
 const DEFAULT_PAGE_SIZE = { width: 612, height: 792 }
 const INTERSECTION_ROOT_MARGIN = '800px 0px'
+const PRINT_SCALE = 2
+const MAX_PRINT_CANVAS_PIXELS = 12_000_000
 
 let activeStyleMountCount = 0
 
@@ -94,6 +96,11 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   let offsets: number[] = [PAGE_GAP]
 
   let findOpen = false
+  let menuOpen = false
+  let printing = false
+  let activePrintRoot: HTMLDivElement | null = null
+  let activePrintObjectUrls: string[] = []
+  let activeAfterPrintHandler: (() => void) | null = null
   let searchTimer: ReturnType<typeof setTimeout> | null = null
   let searchGeneration = 0
   const pageTextCache = new Map<number, string>()
@@ -107,6 +114,12 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   // --- Root layout ---
   const root = document.createElement('div')
   root.className = 'piframe-pdf-root'
+  const applyTextScale = (scale: number | undefined): void => {
+    const safeScale =
+      typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : 1
+    root.style.setProperty('--reading-scale', String(safeScale))
+  }
+  applyTextScale(ctx.textScale)
 
   const applyTheme = (theme: ThemeState): void => {
     root.dataset.theme = theme.theme
@@ -114,7 +127,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   }
   applyTheme(ctx.theme)
 
-  // Header
+  // Header (height & options menu match piframe-text-editor)
   const header = document.createElement('div')
   header.className = 'pdf-header'
 
@@ -127,20 +140,58 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   badgeEl.className = 'pdf-badge'
   badgeEl.textContent = 'PDF'
 
-  header.append(titleEl, badgeEl)
+  const menuHost = document.createElement('div')
+  menuHost.className = 'workspace-menu-host'
 
+  const menuTrigger = document.createElement('button')
+  menuTrigger.type = 'button'
+  menuTrigger.className = 'ghost workspace-menu-trigger'
+  menuTrigger.setAttribute('aria-label', 'File options')
+  menuTrigger.setAttribute('aria-expanded', 'false')
+  menuTrigger.setAttribute('aria-haspopup', 'menu')
+  menuTrigger.title = 'File options'
+  menuTrigger.appendChild(createIcon('moreHorizontal', 16))
+  menuHost.appendChild(menuTrigger)
+
+  const menuPanel = document.createElement('div')
+  menuPanel.className = 'workspace-options-panel'
+  menuPanel.setAttribute('role', 'menu')
+  menuPanel.style.display = 'none'
+
+  const menuHeading = document.createElement('div')
+  menuHeading.className = 'workspace-menu-heading'
+  menuHeading.textContent = 'File options'
+  menuPanel.appendChild(menuHeading)
+
+  const printMenuItem = document.createElement('button')
+  printMenuItem.type = 'button'
+  printMenuItem.className = 'workspace-menu-item'
+  printMenuItem.setAttribute('role', 'menuitem')
+  printMenuItem.disabled = true
+  const printMenuLabel = document.createElement('span')
+  printMenuLabel.className = 'workspace-menu-label'
+  printMenuLabel.textContent = 'Print…'
+  const printMenuHint = document.createElement('span')
+  printMenuHint.className = 'workspace-menu-hint'
+  printMenuHint.textContent = '⌘P'
+  printMenuItem.append(printMenuLabel, printMenuHint)
+  menuPanel.appendChild(printMenuItem)
+
+  let revealMenuItem: HTMLButtonElement | null = null
   if (ctx.onRevealInFinder) {
-    const revealBtn = document.createElement('button')
-    revealBtn.type = 'button'
-    revealBtn.className = 'pdf-tool-btn'
-    revealBtn.setAttribute('aria-label', 'Reveal in Finder')
-    revealBtn.title = 'Reveal in Finder'
-    revealBtn.appendChild(createIcon('folderOpen', 14))
-    revealBtn.addEventListener('click', () => {
-      ctx.onRevealInFinder?.()
-    })
-    header.appendChild(revealBtn)
+    revealMenuItem = document.createElement('button')
+    revealMenuItem.type = 'button'
+    revealMenuItem.className = 'workspace-menu-item'
+    revealMenuItem.setAttribute('role', 'menuitem')
+    const revealLabel = document.createElement('span')
+    revealLabel.className = 'workspace-menu-label'
+    revealLabel.textContent = 'Reveal in Finder'
+    revealMenuItem.appendChild(revealLabel)
+    menuPanel.appendChild(revealMenuItem)
   }
+
+  menuHost.appendChild(menuPanel)
+  header.append(titleEl, badgeEl, menuHost)
 
   // Toolbar
   const toolbar = document.createElement('div')
@@ -223,9 +274,17 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
 
   zoomGroup.append(zoomOutBtn, zoomValueBtn, zoomInput, zoomInBtn, fitWidthBtn)
 
-  // Right group (search)
+  // Right group (print & search)
   const rightGroup = document.createElement('div')
   rightGroup.className = 'pdf-toolbar-group pdf-toolbar-right'
+
+  const printBtn = document.createElement('button')
+  printBtn.type = 'button'
+  printBtn.className = 'pdf-tool-btn'
+  printBtn.setAttribute('aria-label', 'Print PDF')
+  printBtn.title = 'Print PDF (⌘P)'
+  printBtn.disabled = true
+  printBtn.appendChild(createIcon('printer'))
 
   const searchToggleBtn = document.createElement('button')
   searchToggleBtn.type = 'button'
@@ -234,7 +293,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   searchToggleBtn.title = 'Search in PDF (⌘F)'
   searchToggleBtn.appendChild(createIcon('search'))
 
-  rightGroup.appendChild(searchToggleBtn)
+  rightGroup.append(printBtn, searchToggleBtn)
   toolbar.append(pageGroup, zoomGroup, rightGroup)
 
   // Find overlay
@@ -330,11 +389,41 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     return pageWidth / (width > 0 ? width : base.width)
   }
 
+  const setMenuOpen = (open: boolean): void => {
+    menuOpen = open
+    menuPanel.style.display = open ? '' : 'none'
+    menuTrigger.classList.toggle('open', open)
+    menuTrigger.setAttribute('aria-expanded', String(open))
+  }
+
+  const cleanupPrintSheet = (): void => {
+    if (activeAfterPrintHandler) {
+      window.removeEventListener('afterprint', activeAfterPrintHandler)
+      activeAfterPrintHandler = null
+    }
+    if (activePrintRoot) {
+      activePrintRoot.remove()
+      activePrintRoot = null
+    }
+    for (const url of activePrintObjectUrls) {
+      try {
+        URL.revokeObjectURL(url)
+      } catch {
+        // Ignore revoke errors.
+      }
+    }
+    activePrintObjectUrls = []
+  }
+
   const syncToolbarUi = (): void => {
     const hasDoc = Boolean(pdf && totalPages > 0)
     prevPageBtn.disabled = !hasDoc || currentPage <= 1
     nextPageBtn.disabled = !hasDoc || currentPage >= totalPages
     pageInput.disabled = !hasDoc
+    printBtn.disabled = !hasDoc || printing
+    printBtn.title = printing ? 'Preparing print…' : 'Print PDF (⌘P)'
+    printMenuItem.disabled = !hasDoc || printing
+    printMenuLabel.textContent = printing ? 'Preparing print…' : 'Print…'
     if (document.activeElement !== pageInput) {
       pageInput.value = hasDoc ? String(currentPage) : '0'
     }
@@ -345,6 +434,116 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     zoomValueBtn.style.display = editingZoom ? 'none' : ''
     zoomInput.style.display = editingZoom ? '' : 'none'
     fitWidthBtn.classList.toggle('active', Math.abs(zoom - 1) <= 0.01)
+  }
+
+  const canvasToPrintNode = async (
+    canvas: HTMLCanvasElement
+  ): Promise<{ node: HTMLElement; objectUrl?: string }> => {
+    if (typeof canvas.toBlob === 'function' && typeof URL.createObjectURL === 'function') {
+      const blob = await new Promise<Blob | null>((resolve) => {
+        try {
+          canvas.toBlob((result) => resolve(result), 'image/png')
+        } catch {
+          resolve(null)
+        }
+      })
+      if (blob) {
+        const objectUrl = URL.createObjectURL(blob)
+        const img = document.createElement('img')
+        img.src = objectUrl
+        img.alt = ''
+        canvas.width = 0
+        canvas.height = 0
+        return { node: img, objectUrl }
+      }
+    }
+    return { node: canvas }
+  }
+
+  const printDocument = async (): Promise<void> => {
+    if (!pdf || totalPages <= 0 || printing || disposed) return
+    const targetPdf = pdf
+    const pageCount = totalPages
+    setMenuOpen(false)
+    cleanupPrintSheet()
+
+    printing = true
+    syncToolbarUi()
+
+    const printRoot = document.createElement('div')
+    printRoot.className = 'piframe-pdf-print-root'
+    printRoot.setAttribute('aria-hidden', 'true')
+    const objectUrls: string[] = []
+
+    try {
+      for (let pageNum = 1; pageNum <= pageCount; pageNum += 1) {
+        if (disposed || pdf !== targetPdf) return
+        const page = await targetPdf.getPage(pageNum)
+        if (disposed || pdf !== targetPdf) return
+
+        const baseViewport = page.getViewport({ scale: 1 })
+        const scale = Math.min(
+          PRINT_SCALE,
+          Math.sqrt(
+            MAX_PRINT_CANVAS_PIXELS / Math.max(1, baseViewport.width * baseViewport.height)
+          )
+        )
+        const viewport = page.getViewport({ scale })
+
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.floor(viewport.width))
+        canvas.height = Math.max(1, Math.floor(viewport.height))
+
+        const renderTask = page.render({
+          canvas,
+          viewport,
+          annotationMode: AnnotationMode.ENABLE
+        })
+        await renderTask.promise
+        if (disposed || pdf !== targetPdf) {
+          canvas.width = 0
+          canvas.height = 0
+          return
+        }
+
+        const { node, objectUrl } = await canvasToPrintNode(canvas)
+        if (objectUrl) objectUrls.push(objectUrl)
+
+        const pageWrap = document.createElement('div')
+        pageWrap.className = 'piframe-pdf-print-page'
+        pageWrap.appendChild(node)
+        printRoot.appendChild(pageWrap)
+      }
+
+      if (disposed || pdf !== targetPdf) return
+      document.body.appendChild(printRoot)
+      activePrintRoot = printRoot
+      activePrintObjectUrls = objectUrls
+
+      const onAfterPrint = (): void => {
+        cleanupPrintSheet()
+      }
+      activeAfterPrintHandler = onAfterPrint
+      window.addEventListener('afterprint', onAfterPrint)
+
+      if (typeof window.print === 'function') {
+        window.print()
+      }
+    } catch {
+      for (const url of objectUrls) {
+        try {
+          URL.revokeObjectURL(url)
+        } catch {
+          // Ignore revoke errors.
+        }
+      }
+      printRoot.remove()
+    } finally {
+      printing = false
+      if (!disposed) {
+        syncToolbarUi()
+      }
+    }
   }
 
   const showStateCard = (
@@ -849,6 +1048,25 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     commitZoomInput()
   })
 
+  menuTrigger.addEventListener('click', (event) => {
+    event.stopPropagation()
+    setMenuOpen(!menuOpen)
+  })
+
+  printMenuItem.addEventListener('click', () => {
+    setMenuOpen(false)
+    void printDocument()
+  })
+
+  revealMenuItem?.addEventListener('click', () => {
+    setMenuOpen(false)
+    ctx.onRevealInFinder?.()
+  })
+
+  printBtn.addEventListener('click', () => {
+    void printDocument()
+  })
+
   searchToggleBtn.addEventListener('click', () => {
     setFindOpen(!findOpen)
   })
@@ -906,10 +1124,17 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   const onWindowKeyDown = (event: KeyboardEvent): void => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
       event.preventDefault()
+      setMenuOpen(false)
       setFindOpen(true)
       return
     }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'p') {
+      event.preventDefault()
+      void printDocument()
+      return
+    }
     if (event.key === 'Escape') {
+      if (menuOpen) setMenuOpen(false)
       if (findOpen) setFindOpen(false)
       renderAskOffer(null)
       return
@@ -996,12 +1221,24 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     }
   }
 
+  const onDocumentMouseDown = (event: MouseEvent): void => {
+    if (!menuOpen) return
+    if (!menuHost.contains(event.target as Node)) {
+      setMenuOpen(false)
+    }
+  }
+
   window.addEventListener('keydown', onWindowKeyDown)
   window.addEventListener(THEME_APPLIED_EVENT, onThemeApplied)
+  document.addEventListener('mousedown', onDocumentMouseDown)
   document.addEventListener('mouseup', onDocumentMouseUp)
 
   const offThemeChange = ctx.onThemeChange?.((nextTheme) => {
     if (!disposed) applyTheme(nextTheme)
+  })
+
+  const offTextScaleChange = ctx.onTextScaleChange?.((nextScale) => {
+    if (!disposed) applyTextScale(nextScale)
   })
 
   const offExternalChange = ctx.onExternalChange?.(() => {
@@ -1023,13 +1260,16 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     }
     window.removeEventListener('keydown', onWindowKeyDown)
     window.removeEventListener(THEME_APPLIED_EVENT, onThemeApplied)
+    document.removeEventListener('mousedown', onDocumentMouseDown)
     document.removeEventListener('mouseup', onDocumentMouseUp)
     scroller.removeEventListener('scroll', onScroll)
     scroller.removeEventListener('wheel', onWheel)
     resizeObserver?.disconnect()
     resizeObserver = null
     offThemeChange?.()
+    offTextScaleChange?.()
     offExternalChange?.()
+    cleanupPrintSheet()
     markPdfHighlight(null)
     renderAskOffer(null)
     teardownPages()

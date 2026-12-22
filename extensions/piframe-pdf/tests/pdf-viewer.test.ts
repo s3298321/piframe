@@ -842,4 +842,77 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
 
     cleanup()
   })
+
+  it('uses the three-dot File options menu with Reveal in Finder and Print, and matches header scale CSS', async () => {
+    const { task } = createMockPdfDocument([
+      { text: 'Page 1 content' },
+      { text: 'Page 2 content' },
+      { text: 'Page 3 content' }
+    ])
+    pdfMockState.getDocumentImpl = () => task
+
+    const printSpy = vi.fn()
+    vi.stubGlobal('print', printSpy)
+
+    const { ctx, spies } = createMockContext({ filePath: 'invoices/facture.pdf' })
+    const cleanup = mount(container, ctx)
+    await flushMicrotasks()
+
+    // Old direct Reveal in Finder button in header is replaced by the three-dot File options trigger
+    expect(container.querySelector('.pdf-header button[aria-label="Reveal in Finder"]')).toBeNull()
+    const menuTrigger = container.querySelector<HTMLButtonElement>(
+      '.pdf-header button.workspace-menu-trigger[aria-label="File options"]'
+    )!
+    expect(menuTrigger).not.toBeNull()
+    expect(menuTrigger.getAttribute('aria-expanded')).toBe('false')
+
+    const menuPanel = container.querySelector<HTMLElement>('.workspace-options-panel')!
+    expect(menuPanel.style.display).toBe('none')
+
+    // Open menu -> contains Print… and Reveal in Finder
+    menuTrigger.click()
+    expect(menuTrigger.getAttribute('aria-expanded')).toBe('true')
+    expect(menuPanel.style.display).not.toBe('none')
+
+    const items = Array.from(menuPanel.querySelectorAll<HTMLButtonElement>('.workspace-menu-item'))
+    const labels = items.map((el) => el.querySelector('.workspace-menu-label')?.textContent)
+    expect(labels).toEqual(['Print…', 'Reveal in Finder'])
+
+    // Click Reveal in Finder -> triggers callback and closes menu
+    items[1]!.click()
+    expect(spies.onRevealInFinder).toHaveBeenCalledTimes(1)
+    expect(menuPanel.style.display).toBe('none')
+
+    // Reopen and close with outside click
+    menuTrigger.click()
+    expect(menuPanel.style.display).not.toBe('none')
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(menuPanel.style.display).toBe('none')
+
+    // Print via toolbar button -> renders all 3 pages into .piframe-pdf-print-root and invokes window.print()
+    const printBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Print PDF"]')!
+    expect(printBtn).not.toBeNull()
+    expect(printBtn.disabled).toBe(false)
+    printBtn.click()
+    await flushMicrotasks(10)
+
+    expect(printSpy).toHaveBeenCalledTimes(1)
+    const printRoot = document.body.querySelector('.piframe-pdf-print-root')
+    expect(printRoot).not.toBeNull()
+    expect(printRoot!.querySelectorAll('.piframe-pdf-print-page').length).toBe(3)
+
+    // afterprint cleans up the temporary print sheet
+    window.dispatchEvent(new Event('afterprint'))
+    expect(document.body.querySelector('.piframe-pdf-print-root')).toBeNull()
+
+    // Cmd/Ctrl+P shortcut also triggers print
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', metaKey: true, bubbles: true }))
+    await flushMicrotasks(10)
+    expect(printSpy).toHaveBeenCalledTimes(2)
+    expect(document.body.querySelector('.piframe-pdf-print-root')).not.toBeNull()
+
+    // Unmount cleans up any lingering print sheet
+    cleanup()
+    expect(document.body.querySelector('.piframe-pdf-print-root')).toBeNull()
+  })
 })

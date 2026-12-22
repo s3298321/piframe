@@ -32,8 +32,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 40px;
-  padding: 8px 14px;
+  min-height: var(--pane-heading-height, 52px);
+  padding: var(--pane-heading-padding-top, 16px) 20px var(--pane-heading-padding-bottom, 8px);
   min-width: 0;
   background: var(--bg, #111110);
 }
@@ -42,8 +42,8 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: 14px;
-  font-weight: var(--heading-weight, 650);
+  font-size: calc(19px * var(--reading-scale, 1));
+  font-weight: var(--heading-weight, 700);
   line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -53,15 +53,99 @@
 
 .piframe-pdf-root .pdf-badge {
   flex: none;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: var(--chip-bg, #2b2b30);
   color: var(--chip-fg, var(--muted, #9a9a9e));
   border: 1px solid var(--border, #393940);
-  font-size: 10.5px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 550;
   letter-spacing: 0.03em;
   line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* ---------- header options menu (matches piframe-text-editor) ---------- */
+.piframe-pdf-root .workspace-menu-host {
+  position: relative;
+  flex: none;
+  display: flex;
+}
+
+.piframe-pdf-root .workspace-menu-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, #9a9a9e);
+  cursor: pointer;
+}
+
+.piframe-pdf-root .workspace-menu-trigger:hover,
+.piframe-pdf-root .workspace-menu-trigger.open {
+  background: var(--chip-bg, #2b2b30);
+  color: var(--fg, inherit);
+}
+
+.piframe-pdf-root .workspace-options-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 196px;
+  padding: 4px;
+  border: 1px solid var(--border, #393940);
+  border-radius: 8px;
+  background: var(--card, #232323);
+  box-shadow: 0 12px 36px rgb(var(--shadow-rgb, 0 0 0) / 0.34);
+}
+
+.piframe-pdf-root .workspace-menu-heading {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted, #9a9a9e);
+}
+
+.piframe-pdf-root .workspace-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg, inherit);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.piframe-pdf-root .workspace-menu-item:hover:not(:disabled) {
+  background: var(--selected, #2e2e34);
+}
+
+.piframe-pdf-root .workspace-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.piframe-pdf-root .workspace-menu-item + .workspace-menu-item {
+  margin-top: 2px;
+}
+
+.piframe-pdf-root .workspace-menu-hint {
+  color: var(--muted, #9a9a9e);
+  font-size: 11.5px;
 }
 
 /* ---------- toolbar ---------- */
@@ -169,7 +253,7 @@
 .piframe-pdf-root .document-find {
   position: absolute;
   z-index: 15;
-  top: 86px;
+  top: calc(var(--pane-heading-height, 52px) + 46px);
   right: 16px;
   width: min(380px, calc(100% - 32px));
   padding: 10px;
@@ -424,5 +508,53 @@
 @media (prefers-reduced-motion: reduce) {
   .piframe-pdf-root .ask-about {
     animation: none;
+  }
+}
+
+/* ---------- print sheet (all PDF pages rendered cleanly on print) ---------- */
+.piframe-pdf-print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body > :not(.piframe-pdf-print-root) {
+    display: none !important;
+  }
+
+  .piframe-pdf-print-root {
+    display: block !important;
+    background: #fff !important;
+  }
+
+  .piframe-pdf-print-page {
+    display: block;
+    width: 100%;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .piframe-pdf-print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .piframe-pdf-print-page img,
+  .piframe-pdf-print-page canvas {
+    display: block;
+    width: 100%;
+    height: auto;
   }
 }

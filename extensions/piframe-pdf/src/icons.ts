@@ -10,6 +10,8 @@ export type PdfIconName =
   | 'close'
   | 'warning'
   | 'folderOpen'
+  | 'moreHorizontal'
+  | 'printer'
 
 export function createIcon(name: PdfIconName, size = 15): SVGSVGElement {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -74,6 +76,16 @@ export function createIcon(name: PdfIconName, size = 15): SVGSVGElement {
     case 'folderOpen':
       addPath('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1')
       addPath('M3 10h18l-1.5 9a2 2 0 0 1-2 1.7H6.5a2 2 0 0 1-2-1.7L3 10z')
+      break
+    case 'moreHorizontal':
+      addCircle('12', '12', '1')
+      addCircle('19', '12', '1')
+      addCircle('5', '12', '1')
+      break
+    case 'printer':
+      addPath('M6 9V2h12v7')
+      addPath('M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2')
+      addPath('M6 14h12v8H6z')
       break
   }
 
