@@ -1,0 +1,32 @@
+import katex from 'katex'
+import { escapeHtml } from './html'
+
+/**
+ * Render LaTeX into native MathML via KaTeX.
+ * Native MathML works cleanly under strict CSP without external font/CSS files
+ * and preserves <annotation encoding="application/x-tex"> for selection quoting.
+ */
+export function renderFormula(source: string, mode: 'display' | 'inline' = 'display'): string {
+  let tex = source.trim()
+  const display = mode === 'display'
+  if (display && tex.startsWith('$$') && tex.endsWith('$$')) tex = tex.slice(2, -2).trim()
+  else if (display && tex.startsWith('\\[') && tex.endsWith('\\]')) tex = tex.slice(2, -2).trim()
+
+  try {
+    const math = katex.renderToString(tex, {
+      output: 'mathml',
+      displayMode: display,
+      trust: false,
+      maxSize: 20
+    })
+    if (!display) return `<span class="nb-inline-formula">${math}</span>`
+    return `<span class="nb-formula">${math}</span>`
+  } catch (error) {
+    const message =
+      error instanceof katex.ParseError ? error.message : 'Unable to typeset this expression.'
+    if (!display) {
+      return `<span class="formula-error" title="${escapeHtml(message)}">Invalid LaTeX: <code>${escapeHtml(tex)}</code></span>`
+    }
+    return `<span class="nb-formula formula-error"><strong>Invalid LaTeX</strong><code>${escapeHtml(tex)}</code><small>${escapeHtml(message)}</small></span>`
+  }
+}
