@@ -158,6 +158,7 @@ export class PiframeExtensionManager {
   private readonly loadedBackends: LoadedBackend[] = []
   private readonly eventListeners = new Set<(event: PiframeExtensionEvent) => void>()
   private readonly changeListeners = new Set<(extensions: PiframeExtensionDescriptor[]) => void>()
+  private lifecycleQueue: Promise<void> = Promise.resolve()
 
   constructor() {
     this.installGlobalHostBridge()
@@ -225,9 +226,25 @@ export class PiframeExtensionManager {
 
   /**
    * Re-scans global & (if trusted) vault-local Pi extensions, reloads any declared `piframe.main`
-   * backend modules, and notifies listeners.
+   * backend modules, and notifies listeners. Concurrent calls are serialized so overlapping
+   * startup/vault-open reloads never interleave `disposeBackends()` and `loadMainBackend()`.
    */
   async reload(input: ExtensionDiscoveryInput): Promise<PiframeExtensionDescriptor[]> {
+    return this.enqueueLifecycle(() => this.reloadInternal(input))
+  }
+
+  private enqueueLifecycle<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.lifecycleQueue.then(task, task)
+    this.lifecycleQueue = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
+  }
+
+  private async reloadInternal(
+    input: ExtensionDiscoveryInput
+  ): Promise<PiframeExtensionDescriptor[]> {
     await this.disposeBackends()
     this.reloadVersion += 1
     this.currentVaultPath = input.vaultPath
@@ -412,10 +429,12 @@ export class PiframeExtensionManager {
   }
 
   async dispose(): Promise<void> {
-    await this.disposeBackends()
-    this.descriptors = []
-    this.rootDirById.clear()
-    this.currentVaultPath = null
+    return this.enqueueLifecycle(async () => {
+      await this.disposeBackends()
+      this.descriptors = []
+      this.rootDirById.clear()
+      this.currentVaultPath = null
+    })
   }
 
   private getOrCreateRpcMap(extensionId: string): Map<string, BackendRpcHandler> {

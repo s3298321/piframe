@@ -168,6 +168,141 @@ function previewToolResult(result: unknown): string | undefined {
   return text.length > 600 ? `${text.slice(0, 600)}…` : text
 }
 
+function asToolActivityStatus(value: unknown): PiToolActivity['status'] | null {
+  if (value === 'running' || value === 'done' || value === 'error' || value === 'blocked') {
+    return value
+  }
+  return null
+}
+
+function extractToolCallsFromAssistantMessage(
+  raw: Record<string, unknown>,
+  timestamp: number,
+  activeTools?: ReadonlyMap<string, PiToolActivity>
+): PiToolActivity[] {
+  const toolCalls: PiToolActivity[] = []
+  const seenIds = new Set<string>()
+  const defaultStatus: PiToolActivity['status'] =
+    raw.stopReason === 'toolUse' ? 'running' : raw.stopReason === 'error' ? 'error' : 'done'
+
+  if (Array.isArray(raw.content)) {
+    for (const block of raw.content) {
+      if (!isRecord(block)) continue
+      if (block.type !== 'toolCall' || typeof block.id !== 'string' || typeof block.name !== 'string') {
+        continue
+      }
+      seenIds.add(block.id)
+      const blockArgs = isRecord(block.arguments) ? block.arguments : undefined
+      const live = activeTools?.get(block.id)
+      if (live) {
+        toolCalls.push({
+          ...live,
+          toolCallId: block.id,
+          toolName: live.toolName || block.name,
+          ...(live.args ?? blockArgs ? { args: live.args ?? blockArgs } : {})
+        })
+      } else {
+        toolCalls.push({
+          toolCallId: block.id,
+          toolName: block.name,
+          ...(blockArgs ? { args: blockArgs } : {}),
+          status: defaultStatus,
+          startedAt: timestamp
+        })
+      }
+    }
+  }
+
+  if (Array.isArray(raw.toolCalls)) {
+    for (const item of raw.toolCalls) {
+      if (!isRecord(item)) continue
+      if (typeof item.toolCallId !== 'string' || typeof item.toolName !== 'string') continue
+      if (seenIds.has(item.toolCallId)) continue
+      seenIds.add(item.toolCallId)
+      const itemArgs = isRecord(item.args) ? item.args : undefined
+      const live = activeTools?.get(item.toolCallId)
+      const fallbackStatus = asToolActivityStatus(item.status) ?? defaultStatus
+      if (live) {
+        toolCalls.push({
+          ...live,
+          toolCallId: item.toolCallId,
+          toolName: live.toolName || item.toolName,
+          ...(live.args ?? itemArgs ? { args: live.args ?? itemArgs } : {}),
+          ...(live.details !== undefined
+            ? { details: live.details }
+            : item.details !== undefined
+              ? { details: item.details }
+              : {}),
+          ...(live.outputPreview ?? (typeof item.outputPreview === 'string' ? item.outputPreview : undefined)
+            ? {
+                outputPreview:
+                  live.outputPreview ??
+                  (typeof item.outputPreview === 'string' ? item.outputPreview : undefined)
+              }
+            : {})
+        })
+      } else {
+        toolCalls.push({
+          toolCallId: item.toolCallId,
+          toolName: item.toolName,
+          ...(typeof item.label === 'string' ? { label: item.label } : {}),
+          ...(itemArgs ? { args: itemArgs } : {}),
+          status: fallbackStatus,
+          ...(typeof item.outputPreview === 'string' ? { outputPreview: item.outputPreview } : {}),
+          ...(item.details !== undefined ? { details: item.details } : {}),
+          ...(typeof item.isError === 'boolean' ? { isError: item.isError } : {}),
+          startedAt: typeof item.startedAt === 'number' ? item.startedAt : timestamp,
+          ...(typeof item.endedAt === 'number' ? { endedAt: item.endedAt } : {})
+        })
+      }
+    }
+  }
+
+  return toolCalls
+}
+
+/** Maps a raw live `AgentMessage` into a UI `PiChatMessage`, preserving assistant `toolCalls` and live tool results/details. */
+export function mapAgentMessage(
+  raw: unknown,
+  activeTools?: ReadonlyMap<string, PiToolActivity>
+): PiChatMessage | null {
+  if (!isRecord(raw) || typeof raw.role !== 'string') return null
+  const role = raw.role
+  if (role !== 'user' && role !== 'assistant' && role !== 'toolResult' && role !== 'custom') {
+    return null
+  }
+  const timestamp = typeof raw.timestamp === 'number' ? raw.timestamp : Date.now()
+  const id = typeof raw.id === 'string' ? raw.id : `live-${role}-${timestamp}-${randomUUID().slice(0, 6)}`
+  const text = extractTextFromContent(raw.content)
+  const thinking = role === 'assistant' ? extractThinkingFromContent(raw.content) : undefined
+  const toolCalls =
+    role === 'assistant' ? extractToolCallsFromAssistantMessage(raw, timestamp, activeTools) : []
+  const thinkingLevel =
+    role === 'assistant' &&
+    typeof raw.thinkingLevel === 'string' &&
+    ALL_THINKING_LEVELS.includes(raw.thinkingLevel as PiThinkingLevel)
+      ? (raw.thinkingLevel as PiThinkingLevel)
+      : undefined
+
+  return {
+    id,
+    role,
+    ...(role === 'custom' && typeof raw.customType === 'string'
+      ? { customType: raw.customType }
+      : {}),
+    ...(role === 'custom' && raw.details !== undefined ? { customData: raw.details } : {}),
+    text,
+    ...(thinking ? { thinking } : {}),
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
+    ...(typeof raw.provider === 'string' ? { provider: raw.provider } : {}),
+    ...(typeof raw.model === 'string' ? { modelId: raw.model } : {}),
+    ...(thinkingLevel ? { thinkingLevel } : {}),
+    ...(typeof raw.stopReason === 'string' ? { stopReason: raw.stopReason } : {}),
+    ...(typeof raw.errorMessage === 'string' ? { errorMessage: raw.errorMessage } : {}),
+    timestamp
+  }
+}
+
 function formatQuotePrefix(quote: ChatQuote): string {
   const headerParts: string[] = []
   if (quote.filePath) {
@@ -1257,7 +1392,7 @@ export class PiSdkService {
       }
 
       case 'message_start': {
-        const mapped = this.mapAgentMessage(event.message)
+        const mapped = this.mapAgentMessage(event.message, managed.activeTools)
         if (mapped) {
           this.emit({ sessionId, type: 'message_start', message: mapped })
         }
@@ -1275,7 +1410,41 @@ export class PiSdkService {
       }
 
       case 'message_end': {
-        const mapped = this.mapAgentMessage(event.message)
+        if (
+          isRecord(event.message) &&
+          event.message.role === 'toolResult' &&
+          typeof event.message.toolCallId === 'string'
+        ) {
+          const toolCallId = event.message.toolCallId
+          const prev = managed.activeTools.get(toolCallId)
+          const isError = Boolean(event.message.isError)
+          const now =
+            typeof event.message.timestamp === 'number' ? event.message.timestamp : Date.now()
+          const nextActivity: PiToolActivity = {
+            toolCallId,
+            toolName:
+              typeof event.message.toolName === 'string'
+                ? event.message.toolName
+                : prev?.toolName ?? '',
+            args: prev?.args,
+            status: isError ? 'error' : 'done',
+            isError,
+            outputPreview: previewToolResult(event.message) ?? prev?.outputPreview,
+            details:
+              event.message.details !== undefined ? event.message.details : prev?.details,
+            startedAt: prev?.startedAt ?? now,
+            endedAt: prev?.endedAt ?? now
+          }
+          managed.activeTools.set(toolCallId, nextActivity)
+          if (
+            !prev ||
+            prev.status === 'running' ||
+            (event.message.details !== undefined && prev.details !== event.message.details)
+          ) {
+            this.emit({ sessionId, type: 'tool_end', activity: nextActivity })
+          }
+        }
+        const mapped = this.mapAgentMessage(event.message, managed.activeTools)
         if (mapped) {
           this.emit({ sessionId, type: 'message_end', message: mapped })
         }
@@ -1380,32 +1549,11 @@ export class PiSdkService {
     }
   }
 
-  private mapAgentMessage(raw: unknown): PiChatMessage | null {
-    if (!isRecord(raw) || typeof raw.role !== 'string') return null
-    const role = raw.role
-    if (role !== 'user' && role !== 'assistant' && role !== 'toolResult' && role !== 'custom') {
-      return null
-    }
-    const timestamp = typeof raw.timestamp === 'number' ? raw.timestamp : Date.now()
-    const id = typeof raw.id === 'string' ? raw.id : `live-${role}-${timestamp}-${randomUUID().slice(0, 6)}`
-    const text = extractTextFromContent(raw.content)
-    const thinking = role === 'assistant' ? extractThinkingFromContent(raw.content) : undefined
-
-    return {
-      id,
-      role,
-      ...(role === 'custom' && typeof raw.customType === 'string'
-        ? { customType: raw.customType }
-        : {}),
-      ...(role === 'custom' && raw.details !== undefined ? { customData: raw.details } : {}),
-      text,
-      ...(thinking ? { thinking } : {}),
-      ...(typeof raw.provider === 'string' ? { provider: raw.provider } : {}),
-      ...(typeof raw.model === 'string' ? { modelId: raw.model } : {}),
-      ...(typeof raw.stopReason === 'string' ? { stopReason: raw.stopReason } : {}),
-      ...(typeof raw.errorMessage === 'string' ? { errorMessage: raw.errorMessage } : {}),
-      timestamp
-    }
+  private mapAgentMessage(
+    raw: unknown,
+    activeTools?: ReadonlyMap<string, PiToolActivity>
+  ): PiChatMessage | null {
+    return mapAgentMessage(raw, activeTools)
   }
 
   private buildLiveState(managed: ManagedSession): PiLiveState {

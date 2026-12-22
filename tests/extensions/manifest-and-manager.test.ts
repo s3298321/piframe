@@ -457,4 +457,94 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       await manager.dispose()
     }
   })
+
+  it('serializes concurrent reload() and dispose() calls so backend activation and disposal never interleave', async () => {
+    const extDir = path.join(agentDir, 'extensions', 'slow-backend')
+    mkdirSync(path.join(extDir, 'piframe'), { recursive: true })
+
+    const traceKey = '__PIFRAME_TEST_RELOAD_TRACE__'
+    ;(globalThis as Record<string, unknown>)[traceKey] = []
+
+    writeFileSync(
+      path.join(extDir, 'piframe', 'main.mjs'),
+      `export default async function activate(ctx) {
+        const log = globalThis.${traceKey}
+        const tag = ctx.vaultPath === null ? 'null' : ctx.vaultPath
+        log.push('activate:start:' + tag)
+        await new Promise((resolve) => setTimeout(resolve, 40))
+        ctx.registerRpc('whoami', () => ({ vault: ctx.vaultPath }))
+        log.push('activate:end:' + tag)
+        return async () => {
+          log.push('dispose:start:' + tag)
+          await new Promise((resolve) => setTimeout(resolve, 15))
+          log.push('dispose:end:' + tag)
+        }
+      }\n`,
+      'utf8'
+    )
+    writeFileSync(
+      path.join(extDir, 'package.json'),
+      JSON.stringify({
+        name: 'slow-backend',
+        version: '1.0.0',
+        piframe: {
+          apiVersion: 1,
+          main: './piframe/main.mjs'
+        }
+      }),
+      'utf8'
+    )
+
+    const manager = new PiframeExtensionManager()
+    try {
+      const p1 = manager.reload({
+        agentDir,
+        vaultPath: null,
+        projectTrusted: false
+      })
+      const p2 = manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: true
+      })
+
+      await Promise.all([p1, p2])
+
+      const log = (globalThis as Record<string, unknown>)[traceKey] as string[]
+      expect(log).toEqual([
+        'activate:start:null',
+        'activate:end:null',
+        'dispose:start:null',
+        'dispose:end:null',
+        `activate:start:${vaultDir}`,
+        `activate:end:${vaultDir}`
+      ])
+
+      const who = await manager.callBackend('slow-backend', 'whoami')
+      expect(who).toEqual({ vault: vaultDir })
+
+      // Also verify dispose() waits for an in-flight reload() instead of leaking a backend.
+      log.length = 0
+      const p3 = manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: true
+      })
+      const pDispose = manager.dispose()
+      await Promise.all([p3, pDispose])
+
+      expect(log).toEqual([
+        `dispose:start:${vaultDir}`,
+        `dispose:end:${vaultDir}`,
+        `activate:start:${vaultDir}`,
+        `activate:end:${vaultDir}`,
+        `dispose:start:${vaultDir}`,
+        `dispose:end:${vaultDir}`
+      ])
+      await expect(manager.callBackend('slow-backend', 'whoami')).rejects.toThrow(/does not expose/)
+    } finally {
+      delete (globalThis as Record<string, unknown>)[traceKey]
+      await manager.dispose()
+    }
+  })
 })

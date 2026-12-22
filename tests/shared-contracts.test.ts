@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { IPC_CHANNELS } from '../src/shared/ipc'
 import { DEFAULT_VAULT_SETTINGS } from '../src/shared/types'
@@ -27,5 +29,19 @@ describe('shared contracts', () => {
     expect(DEFAULT_VAULT_SETTINGS.activeWorkspaceId).toBe('files')
     expect(DEFAULT_VAULT_SETTINGS.theme).toBe('bond')
     expect(DEFAULT_VAULT_SETTINGS.showHiddenFiles).toBe(false)
+  })
+
+  it('allows module/blob Web Workers and WASM codecs in renderer CSP without loosening eval', () => {
+    const html = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/index.html'),
+      'utf8'
+    )
+    const cspMatch = html.match(/http-equiv="Content-Security-Policy"[\s\S]*?content="([^"]+)"/)
+    expect(cspMatch).not.toBeNull()
+    const csp = cspMatch![1]!
+
+    expect(csp).toContain("worker-src 'self' blob: piframe-ext:;")
+    expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval' piframe-ext:;")
+    expect(csp).not.toContain("'unsafe-eval'")
   })
 })

@@ -423,11 +423,57 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
           if (activeRef.current === sid) {
             setLiveTools(nextTools)
           }
+          setMessagesBySession((current) => {
+            const list = current.get(sid)
+            if (!list || list.length === 0) return current
+            let changed = false
+            const updatedList = list.map((msg) => {
+              if (msg.role !== 'assistant' || !msg.toolCalls?.length) return msg
+              let msgChanged = false
+              const nextCalls = msg.toolCalls.map((tc) => {
+                if (tc.toolCallId !== event.activity.toolCallId) return tc
+                msgChanged = true
+                return {
+                  ...tc,
+                  ...event.activity,
+                  args: event.activity.args ?? tc.args,
+                  details:
+                    event.activity.details !== undefined ? event.activity.details : tc.details,
+                  outputPreview: event.activity.outputPreview ?? tc.outputPreview
+                }
+              })
+              if (!msgChanged) return msg
+              changed = true
+              return { ...msg, toolCalls: nextCalls }
+            })
+            if (!changed) return current
+            const next = new Map(current)
+            next.set(sid, updatedList)
+            return next
+          })
           break
         }
 
         case 'message_end': {
-          const msg = event.message
+          const rawMsg = event.message
+          const sessionTools = toolsBySession.current.get(sid) ?? []
+          const msg: PiChatMessage =
+            rawMsg.role === 'assistant' && rawMsg.toolCalls?.length && sessionTools.length > 0
+              ? {
+                  ...rawMsg,
+                  toolCalls: rawMsg.toolCalls.map((tc) => {
+                    const live = sessionTools.find((t) => t.toolCallId === tc.toolCallId)
+                    if (!live) return tc
+                    return {
+                      ...tc,
+                      ...live,
+                      args: live.args ?? tc.args,
+                      details: live.details !== undefined ? live.details : tc.details,
+                      outputPreview: live.outputPreview ?? tc.outputPreview
+                    }
+                  })
+                }
+              : rawMsg
           setMessagesBySession((current) => {
             const list = current.get(sid) ?? []
             // Replace optimistic user message if a matching real user message arrives.

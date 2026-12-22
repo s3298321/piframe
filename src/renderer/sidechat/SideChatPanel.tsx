@@ -464,6 +464,7 @@ const ChatTurn = memo(function ChatTurn({
   sessionId,
   providerLabel,
   fresh,
+  pendingToolCallId,
   extensions,
   themeState,
   moduleLoader,
@@ -473,6 +474,7 @@ const ChatTurn = memo(function ChatTurn({
   sessionId: string | null
   providerLabel?: string
   fresh: boolean
+  pendingToolCallId?: string
   extensions?: ExtensionRegistryState
   themeState?: ThemeState
   moduleLoader?: ExtensionModuleLoader
@@ -547,6 +549,7 @@ const ChatTurn = memo(function ChatTurn({
   }
 
   const customToolBlocks = (message.toolCalls ?? [])
+    .filter((tool) => !pendingToolCallId || tool.toolCallId !== pendingToolCallId)
     .map((tool) => {
       const block = extensions?.findChatBlockForTool(tool.toolName) ?? null
       return block ? { tool, block } : null
@@ -585,7 +588,7 @@ const ChatTurn = memo(function ChatTurn({
             entryUrl={block.entryUrl}
             label={block.id}
             context={ctx}
-            mountKey={`tool:${block.extensionId}:${tool.toolCallId}:${tool.status}`}
+            mountKey={`tool:${block.extensionId}:${tool.toolCallId}:${tool.status}:${tool.endedAt ?? ''}`}
             className="chat-extension-block"
             moduleLoader={moduleLoader}
           />
@@ -789,7 +792,34 @@ export default function SideChatPanel({
   )
 
   const answering = chat.streaming || (chat.activeId !== null && chat.busy.has(chat.activeId))
-  const visibleLiveTools = chat.liveTools
+  const pendingChatBlockToolCallId = chat.pendingChatBlockRequest?.toolCallId
+  const hasPendingInteraction = Boolean(
+    chat.pendingChatBlockRequest || chat.pendingExtensionDialog
+  )
+  const renderedCustomToolCallIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (!extensions) return ids
+    for (const msg of chat.messages) {
+      if (msg.role !== 'assistant' || !msg.toolCalls?.length) continue
+      for (const tool of msg.toolCalls) {
+        if (pendingChatBlockToolCallId && tool.toolCallId === pendingChatBlockToolCallId) continue
+        if (extensions.findChatBlockForTool(tool.toolName)) {
+          ids.add(tool.toolCallId)
+        }
+      }
+    }
+    return ids
+  }, [chat.messages, extensions, pendingChatBlockToolCallId])
+
+  const visibleLiveTools = useMemo(
+    () =>
+      chat.liveTools.filter(
+        (tool) =>
+          (!pendingChatBlockToolCallId || tool.toolCallId !== pendingChatBlockToolCallId) &&
+          !renderedCustomToolCallIds.has(tool.toolCallId)
+      ),
+    [chat.liveTools, pendingChatBlockToolCallId, renderedCustomToolCallIds]
+  )
 
   const trustPending = chat.piEnvironment.trust.state === 'pending'
   const hasConfiguredModel = chat.models.some((m) => m.available)
@@ -834,8 +864,11 @@ export default function SideChatPanel({
         chat.messages.length,
         chat.messages.at(-1)?.text.length ?? 0,
         chat.messages.at(-1)?.attachments?.length ?? 0,
+        chat.messages.at(-1)?.toolCalls?.length ?? 0,
         chat.streamingText?.length ?? 0,
         visibleLiveTools.length,
+        chat.pendingChatBlockRequest?.requestId ?? null,
+        chat.pendingExtensionDialog?.requestId ?? null,
         chat.error
       ]),
     [
@@ -843,6 +876,8 @@ export default function SideChatPanel({
       chat.messages,
       chat.streamingText,
       visibleLiveTools.length,
+      chat.pendingChatBlockRequest?.requestId,
+      chat.pendingExtensionDialog?.requestId,
       chat.error
     ]
   )
@@ -1508,6 +1543,7 @@ export default function SideChatPanel({
                 sessionId={chat.activeId}
                 providerLabel={message.provider}
                 fresh={settled?.id === chat.activeId && index >= settled.count}
+                pendingToolCallId={pendingChatBlockToolCallId}
                 extensions={extensions}
                 themeState={themeState}
                 moduleLoader={moduleLoader}
@@ -1574,28 +1610,35 @@ export default function SideChatPanel({
                 )
               })()}
 
-            {(chat.streamingText !== null ||
-              chat.streamingThinking ||
-              visibleLiveTools.length > 0) &&
-              (() => {
-                const hasStreamingText = Boolean(chat.streamingText?.trim())
-                return (
-                  <div
-                    className={`chat-turn assistant partial${!hasStreamingText && !visibleLiveTools.length ? ' thinking' : ''}`}
-                  >
-                    {!hasStreamingText && <ToolActivityList tools={visibleLiveTools} />}
-                    {hasStreamingText ? (
-                      <AssistantMarkdown source={chat.streamingText!} />
-                    ) : (
+            {(() => {
+              const hasStreamingText = Boolean(chat.streamingText?.trim())
+              const showLiveTools = !hasStreamingText && visibleLiveTools.length > 0
+              const showTyping =
+                !hasStreamingText &&
+                !hasPendingInteraction &&
+                (chat.streamingText !== null ||
+                  Boolean(chat.streamingThinking) ||
+                  visibleLiveTools.length > 0)
+              if (!hasStreamingText && !showLiveTools && !showTyping) return null
+              return (
+                <div
+                  className={`chat-turn assistant partial${!hasStreamingText && !showLiveTools ? ' thinking' : ''}`}
+                >
+                  {showLiveTools && <ToolActivityList tools={visibleLiveTools} />}
+                  {hasStreamingText ? (
+                    <AssistantMarkdown source={chat.streamingText!} />
+                  ) : (
+                    showTyping && (
                       <span className="chat-typing" role="status" aria-label="Thinking">
                         <i />
                         <i />
                         <i />
                       </span>
-                    )}
-                  </div>
-                )
-              })()}
+                    )
+                  )}
+                </div>
+              )
+            })()}
 
             {chat.extensionNotifications.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', margin: '0.4rem 0' }}>

@@ -22,6 +22,7 @@ export {
 } from './media-attachments'
 export { PiPackageService, type PiPackageServiceOptions, resolveHostPath } from './packages'
 export {
+  mapAgentMessage,
   type PiframeExtensionUIContext,
   type PiframeSessionUiHook,
   PiSdkService,
