@@ -28,12 +28,15 @@
 
 /* ---------- header ---------- */
 .piframe-pdf-root .pdf-header {
+  box-sizing: border-box;
   flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
+  height: var(--pane-heading-height, 52px);
   min-height: var(--pane-heading-height, 52px);
   padding: var(--pane-heading-padding-top, 16px) 20px var(--pane-heading-padding-bottom, 8px);
+  border-bottom: 1px solid var(--border, #393940);
   min-width: 0;
   background: var(--bg, #111110);
 }
@@ -155,7 +158,6 @@
   flex-wrap: wrap;
   gap: 10px;
   padding: 6px 14px;
-  border-top: 1px solid var(--border, #393940);
   border-bottom: 1px solid var(--border, #393940);
   background: var(--card, #232323);
   font-size: 12px;

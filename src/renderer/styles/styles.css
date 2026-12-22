@@ -716,12 +716,12 @@ button.sidechat-close:hover { color: var(--fg); background: var(--chip-bg); }
 
 .sidechat-header,
 .sidechat-sessions-header {
-  --sidechat-header-height: 44px;
+  --sidechat-header-height: var(--pane-heading-height, 52px);
   box-sizing: border-box;
   height: var(--sidechat-header-height);
   flex: 0 0 var(--sidechat-header-height);
   display: flex; align-items: center; gap: 6px;
-  padding: 0 8px;
+  padding: var(--pane-heading-padding-top, 16px) 8px var(--pane-heading-padding-bottom, 8px);
   border-bottom: 1px solid var(--border);
   min-width: 0;
   overflow: hidden;

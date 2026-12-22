@@ -56,12 +56,15 @@
 /* ---------- header ---------- */
 .po-page .writing-page-heading,
 .po-page.writing-page[data-layout] .writing-page-heading {
+  box-sizing: border-box;
   flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
+  height: var(--pane-heading-height, 52px);
   min-height: var(--pane-heading-height, 52px);
   padding: var(--pane-heading-padding-top, 16px) 20px var(--pane-heading-padding-bottom, 8px);
+  border-bottom: 1px solid var(--po-border);
   min-width: 0;
 }
 
