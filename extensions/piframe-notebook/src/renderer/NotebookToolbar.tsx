@@ -44,6 +44,7 @@ export interface NotebookToolbarProps {
   onRunAll: () => void
   onInterrupt: () => void
   onRestart: () => void
+  onShutdown: () => void
   onClearOutputs: () => void
   onAddCell: (cellType: NotebookCellType) => void
 }
@@ -69,6 +70,7 @@ export function NotebookToolbar({
   onRunAll,
   onInterrupt,
   onRestart,
+  onShutdown,
   onClearOutputs,
   onAddCell
 }: NotebookToolbarProps): JSX.Element {
@@ -292,6 +294,15 @@ export function NotebookToolbar({
         >
           <Icon name="restart" size={13} />
           <span>Restart Kernel</span>
+        </button>
+        <button
+          type="button"
+          className="pnb-btn ghost"
+          disabled={!kernelStatus || kernelStatus.state === 'stopped'}
+          onClick={onShutdown}
+        >
+          <Icon name="power" size={13} />
+          <span>Shutdown Kernel</span>
         </button>
         <button
           type="button"

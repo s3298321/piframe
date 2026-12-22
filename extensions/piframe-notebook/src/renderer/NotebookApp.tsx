@@ -963,18 +963,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
                 <span>Save now</span>
                 <span className="workspace-menu-hint">⌘S</span>
               </button>
-              <button
-                type="button"
-                className="workspace-menu-item"
-                role="menuitem"
-                disabled={!kernelStatus || kernelStatus.state === 'stopped'}
-                onClick={() => {
-                  setMenuOpen(false)
-                  void handleShutdown()
-                }}
-              >
-                <span>Shutdown kernel</span>
-              </button>
               {ctx.onRevealInFinder && (
                 <button
                   type="button"
@@ -1061,6 +1049,7 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
             onRunAll={() => void handleRunAll()}
             onInterrupt={() => void handleInterrupt()}
             onRestart={() => void handleRestart()}
+            onShutdown={() => void handleShutdown()}
             onClearOutputs={handleClearAllOutputs}
             onAddCell={(cellType) => handleAddCell(cellType, activeCellIndex)}
           />
