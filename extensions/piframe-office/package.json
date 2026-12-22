@@ -1,0 +1,77 @@
+{
+  "name": "piframe-office",
+  "version": "0.1.0",
+  "description": "Word (.docx, .doc) and Excel (.xlsx, .xls) viewer & editor extension for Pi and piframe",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "index.ts",
+    "dist/piframe/",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "piframe": {
+    "apiVersion": 1,
+    "main": "./dist/piframe/main.mjs",
+    "fileHandlers": [
+      {
+        "id": "word-editor",
+        "label": "Word Editor",
+        "extensions": [
+          ".docx",
+          ".doc"
+        ],
+        "entry": "./dist/piframe/word-editor.mjs"
+      },
+      {
+        "id": "spreadsheet-editor",
+        "label": "Spreadsheet Editor",
+        "extensions": [
+          ".xlsx",
+          ".xls"
+        ],
+        "entry": "./dist/piframe/spreadsheet-editor.mjs"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@tiptap/core": "3.35.3",
+    "@tiptap/extension-color": "3.35.3",
+    "@tiptap/extension-highlight": "3.35.3",
+    "@tiptap/extension-image": "3.35.3",
+    "@tiptap/extension-link": "3.35.3",
+    "@tiptap/extension-subscript": "3.35.3",
+    "@tiptap/extension-superscript": "3.35.3",
+    "@tiptap/extension-table": "3.35.3",
+    "@tiptap/extension-table-cell": "3.35.3",
+    "@tiptap/extension-table-header": "3.35.3",
+    "@tiptap/extension-table-row": "3.35.3",
+    "@tiptap/extension-text-align": "3.35.3",
+    "@tiptap/extension-text-style": "3.35.3",
+    "@tiptap/extension-underline": "3.35.3",
+    "@tiptap/pm": "3.35.3",
+    "@tiptap/react": "3.35.3",
+    "@tiptap/starter-kit": "3.35.3",
+    "@types/node": "^22.20.0",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
+    "@vitejs/plugin-react": "^5.2.0",
+    "jsdom": "^29.1.1",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.6",
+    "vitest": "^3.2.4"
+  }
+}

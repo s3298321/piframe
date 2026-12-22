@@ -1,0 +1,222 @@
+/**
+ * Shared domain types for `piframe-office` (backend, core spreadsheet engine, and renderer UI).
+ */
+
+export type ThemeId = 'bond' | 'panda' | 'system'
+export type EffectiveAppearance = 'dark' | 'light'
+export type TextLayout = 'thin' | 'wide'
+
+export interface ThemeState {
+  theme: ThemeId
+  effectiveAppearance: EffectiveAppearance
+  reducedTransparency: boolean
+}
+
+export interface ChatQuote {
+  text: string
+  source: 'editor' | 'answer' | 'extension' | 'document' | 'spreadsheet' | string
+  filePath?: string
+  lineStart?: number
+  lineEnd?: number
+  meta?: Record<string, unknown>
+}
+
+export interface OfficeFormatWarning {
+  code: string
+  message: string
+}
+
+/** Page margins in twips (1 inch = 1440 twips, 1 pt = 20 twips). */
+export interface DocumentPageMargins {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
+export interface DocumentWritePayload {
+  html: string
+  pageMargins?: DocumentPageMargins
+}
+
+export interface SpreadsheetCellStyle {
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  color?: string
+  fill?: string
+  align?: 'left' | 'center' | 'right'
+  wrap?: boolean
+  numFmt?: string
+}
+
+export type SpreadsheetCellValue = string | number | boolean | null
+
+export interface SpreadsheetCellData {
+  value?: SpreadsheetCellValue
+  /** Formula string starting with "=". */
+  formula?: string
+  /** Computed or formatted display text for the cell. */
+  display?: string
+  style?: SpreadsheetCellStyle
+}
+
+/** 0-based inclusive cell merge range. */
+export interface SpreadsheetMergeRange {
+  startRow: number
+  startCol: number
+  endRow: number
+  endCol: number
+}
+
+export interface SpreadsheetSheetData {
+  name: string
+  /** Cells keyed by A1 address (e.g. "A1"). */
+  cells: Record<string, SpreadsheetCellData>
+  merges: SpreadsheetMergeRange[]
+  colWidths: Record<number, number>
+  rowHeights: Record<number, number>
+  rowCount: number
+  colCount: number
+}
+
+export interface SpreadsheetWorkbookData {
+  sheets: SpreadsheetSheetData[]
+  activeSheetIndex?: number
+}
+
+export interface BinaryWarningResult {
+  kind: 'binary'
+  path: string
+  name: string
+  size: number
+  mtimeMs: number
+  reason: 'binary' | 'too-large' | 'invalid-utf8'
+}
+
+export interface DocumentFileContentResult {
+  kind: 'document'
+  format: 'docx' | 'doc'
+  path: string
+  name: string
+  html: string
+  hash: string
+  size: number
+  mtimeMs: number
+  pageMargins?: DocumentPageMargins
+  warnings: OfficeFormatWarning[]
+  readOnly: boolean
+  readOnlyReason?: string
+}
+
+export interface SpreadsheetFileContentResult {
+  kind: 'spreadsheet'
+  format: 'xlsx' | 'xls'
+  path: string
+  name: string
+  workbook: SpreadsheetWorkbookData
+  hash: string
+  size: number
+  mtimeMs: number
+  warnings: OfficeFormatWarning[]
+}
+
+export type OfficeWriteResult =
+  | {
+      status: 'ok'
+      mtimeMs: number
+      hash: string
+    }
+  | {
+      status: 'conflict'
+      diskMtimeMs: number
+      diskHash: string
+    }
+
+export type OfficeSaveCopyPayload =
+  | {
+      kind: 'document'
+      payload: DocumentWritePayload
+    }
+  | {
+      kind: 'spreadsheet'
+      workbook: SpreadsheetWorkbookData
+    }
+
+export type OfficeExportPdfResult =
+  | {
+      status: 'ok'
+      filePath: string
+    }
+  | {
+      status: 'canceled'
+    }
+
+export interface OfficeSiblingFileResult {
+  relPath: string
+  name: string
+}
+
+// =============================================================================
+// Host extension contracts (mirrors piframe PiframeMainContext & FileHandlerContext)
+// =============================================================================
+
+export type BackendRpcHandler = (params: unknown) => Promise<unknown> | unknown
+
+export interface PiframeMainContext {
+  extensionId: string
+  extensionDir: string
+  vaultPath: string | null
+  registerRpc: (method: string, handler: BackendRpcHandler) => void
+  emit: (event: string, payload?: unknown) => void
+}
+
+export interface PiframeExtensionEvent {
+  extensionId: string
+  event: string
+  payload?: unknown
+}
+
+export interface ExtensionRpcApi {
+  call: <T = unknown>(method: string, params?: unknown) => Promise<T>
+  onEvent?: (handler: (event: PiframeExtensionEvent) => void) => () => void
+}
+
+export interface FileStatResult {
+  path: string
+  name: string
+  extension: string
+  size: number
+  mtimeMs: number
+  hash: string
+}
+
+export interface FileBytesResult extends FileStatResult {
+  bytes: Uint8Array
+}
+
+export interface ExtensionFilesApi {
+  stat?: (relPath: string) => Promise<FileStatResult>
+  readBytes?: (relPath: string) => Promise<FileBytesResult>
+}
+
+export interface FileHandlerContext {
+  readonly kind: 'fileHandler'
+  readonly extensionId: string
+  readonly vaultPath: string
+  readonly filePath: string
+  readonly externalChangeVersion: number
+  readonly theme: ThemeState
+  readonly textScale?: number
+  readonly files?: ExtensionFilesApi
+  readonly rpc: ExtensionRpcApi
+  readonly chat: {
+    askAbout: (quote: ChatQuote) => void
+  }
+  readonly onExternalChange?: (handler: () => void) => () => void
+  readonly onThemeChange?: (handler: (theme: ThemeState) => void) => () => void
+  readonly onTextScaleChange?: (handler: (scale: number) => void) => () => void
+  readonly onUpdateTextScale?: (scale: number) => void
+  readonly onRevealInFinder?: () => void
+  readonly onOpenSettings?: (tab?: 'providers' | 'extensions' | 'appearance' | 'about') => void
+}

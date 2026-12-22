@@ -1,0 +1,367 @@
+/* piframe-office shell styles — Bond (dark) & Panda (light) theme-aware */
+
+.po-page {
+  --po-bg: var(--bg, #16161a);
+  --po-fg: var(--fg, #dedee3);
+  --po-card: var(--card, #1d1d22);
+  --po-border: var(--border, #2d2d35);
+  --po-muted: var(--muted, #8b8b96);
+  --po-accent: var(--accent, #5b8af5);
+  --po-accent-fg: var(--accent-fg, #ffffff);
+  --po-chip-bg: var(--chip-bg, #25252c);
+  --po-selected: var(--selected, rgba(91, 138, 245, 0.16));
+  --po-selected-edge: var(--selected-edge, rgba(91, 138, 245, 0.4));
+  --po-err: var(--err, #f87171);
+  --po-err-bg: var(--err-bg, rgba(248, 113, 113, 0.12));
+  --po-err-border: var(--err-border, rgba(248, 113, 113, 0.35));
+
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--po-bg);
+  color: var(--po-fg);
+  font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+}
+
+.po-page[data-office-appearance='light'] {
+  --po-bg: var(--bg, #faf9f6);
+  --po-fg: var(--fg, #252529);
+  --po-card: var(--card, #f2f0ec);
+  --po-border: var(--border, #dedad2);
+  --po-muted: var(--muted, #6b6b76);
+  --po-accent: var(--accent, #2563eb);
+  --po-accent-fg: var(--accent-fg, #ffffff);
+  --po-chip-bg: var(--chip-bg, #eae7e1);
+  --po-selected: var(--selected, rgba(37, 99, 235, 0.12));
+  --po-selected-edge: var(--selected-edge, rgba(37, 99, 235, 0.36));
+  --po-err: var(--err, #dc2626);
+  --po-err-bg: var(--err-bg, rgba(220, 38, 38, 0.08));
+  --po-err-border: var(--err-border, rgba(220, 38, 38, 0.28));
+}
+
+.po-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--po-muted);
+  font-size: 13px;
+}
+
+/* ---------- header ---------- */
+.po-page .writing-page-heading {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--pane-heading-height, 52px);
+  padding: var(--pane-heading-padding-top, 14px) 20px var(--pane-heading-padding-bottom, 8px);
+  min-width: 0;
+}
+
+.po-page .writing-page-heading h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: calc(18px * var(--reading-scale, 1));
+  font-weight: var(--heading-weight, 700);
+  line-height: 1.3;
+}
+
+.po-page .writing-file-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.po-format-chip {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--po-chip-bg);
+  color: var(--chip-fg, var(--po-muted));
+  border: 1px solid var(--po-border);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.po-page .workspace-save-status {
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--po-muted);
+}
+
+/* ---------- options menu ---------- */
+.po-page .workspace-menu-host {
+  position: relative;
+  flex: none;
+  display: flex;
+}
+
+.po-page .workspace-menu-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--po-muted);
+  cursor: pointer;
+}
+
+.po-page .workspace-menu-trigger:hover,
+.po-page .workspace-menu-trigger.open {
+  background: var(--po-chip-bg);
+  color: var(--po-fg);
+}
+
+.po-page .workspace-options-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 204px;
+  padding: 4px;
+  border: 1px solid var(--po-border);
+  border-radius: 8px;
+  background: var(--po-card);
+  box-shadow: 0 12px 36px rgb(var(--shadow-rgb, 0 0 0) / 0.34);
+}
+
+.po-page .workspace-menu-heading {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--po-muted);
+}
+
+.po-page .workspace-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--po-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.po-page .workspace-menu-item:hover:not(:disabled) {
+  background: var(--po-selected);
+}
+
+.po-page .workspace-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.po-page .workspace-menu-item + .workspace-menu-item {
+  margin-top: 2px;
+}
+
+.po-page .workspace-menu-hint {
+  color: var(--po-muted);
+  font-size: 11.5px;
+}
+
+/* ---------- banners ---------- */
+.po-page .writing-error {
+  flex: none;
+  padding: 8px 20px;
+  color: var(--po-err);
+  background: var(--po-err-bg);
+  border-block: 1px solid var(--po-err-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.po-page .po-info-banner {
+  flex: none;
+  padding: 7px 20px;
+  color: var(--po-fg);
+  background: var(--po-chip-bg);
+  border-bottom: 1px solid var(--po-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.po-page .writing-conflict-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px;
+  background: var(--po-chip-bg);
+  border-bottom: 1px solid var(--po-border);
+  font-size: 12px;
+}
+
+.po-page .writing-conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.po-page .action-button {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--po-border);
+  background: var(--po-accent);
+  color: var(--po-accent-fg);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.po-page .action-button.secondary {
+  background: var(--po-card);
+  color: var(--po-fg);
+}
+
+.po-page .action-button:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.po-page .action-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---------- binary / large file warning card ---------- */
+.po-page .writing-file-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: auto;
+}
+
+.po-page .writing-file-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 440px;
+  padding: 28px 32px;
+  border: 1px solid var(--po-border);
+  border-radius: 12px;
+  background: var(--po-card);
+  text-align: center;
+}
+
+.po-page .writing-file-card h2 {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.po-page .writing-file-card p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--po-muted);
+  line-height: 1.5;
+}
+
+/* ---------- floating reading-size pill ---------- */
+.po-page .reading-size-strip {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.po-page .reading-size {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--po-border);
+  border-radius: 999px;
+  background: var(--po-card);
+  box-shadow: 0 6px 20px rgb(var(--shadow-rgb, 0 0 0) / 0.24);
+}
+
+.po-page .reading-size button {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--po-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+
+.po-page .reading-size button:hover:not(:disabled) {
+  background: var(--po-chip-bg);
+  color: var(--po-fg);
+}
+
+.po-page .reading-size button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.po-page .reading-size-field {
+  width: 44px;
+  padding: 2px 4px;
+  border: 1px solid var(--po-accent);
+  border-radius: 999px;
+  background: var(--po-bg);
+  color: var(--po-fg);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+/* ---------- floating Ask-about-this offer ---------- */
+.po-page .ask-about {
+  position: fixed;
+  transform: translate(-50%, -125%);
+  z-index: 35;
+  white-space: nowrap;
+  padding: 0.34rem 0.72rem;
+  border: 1px solid var(--po-border);
+  border-radius: 999px;
+  background: var(--po-accent);
+  color: var(--po-accent-fg);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgb(var(--shadow-rgb, 0 0 0) / 0.28);
+}
+
+.po-page .ask-about:hover {
+  filter: brightness(1.06);
+}

@@ -1,0 +1,331 @@
+/**
+ * `piframe.main` backend entry for `piframe-office`.
+ *
+ * Registers RPC methods for Word (`.docx`, `.doc`) and Excel (`.xlsx`, `.xls`) I/O,
+ * format conversion, copy saving, plain-text extraction, and PDF export.
+ *
+ * Security: Every `relPath` / `targetRelPath` is strictly validated against `ctx.vaultPath`
+ * via `normalizeRelPath` + `resolveVaultPath` (`realpathSync` inside-root & symlink-escape
+ * checks), and all writes enforce SHA-256 optimistic conflict protection.
+ */
+
+import { statSync } from 'node:fs'
+import path from 'node:path'
+import type {
+  DocumentWritePayload,
+  OfficeExportPdfResult,
+  OfficeSaveCopyPayload,
+  PiframeMainContext,
+  SpreadsheetWorkbookData
+} from '../shared/types'
+import { getFileExtension } from './vault/files'
+import {
+  buildPrintableDocumentHtml,
+  convertOfficeToModern,
+  defaultPdfExportPath,
+  extractOfficePlainText,
+  readOfficeFile,
+  renderPrintableHtmlToPdfBuffer,
+  saveOfficeCopy,
+  writeOfficeDocument,
+  writeOfficeSpreadsheet,
+  writePdfAtomic
+} from './vault/office/index'
+import {
+  buildPrintableSpreadsheetHtml,
+  loadElectronModule
+} from './vault/office/pdf-export'
+import { normalizeRelPath, resolveVaultPath, VaultPathError } from './vault/paths'
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function requireParamsObject(params: unknown, method: string): Record<string, unknown> {
+  if (!isRecord(params)) {
+    throw new VaultPathError('EINVAL', `${method}: params must be an object.`)
+  }
+  return params
+}
+
+function requireStringParam(obj: Record<string, unknown>, key: string, method: string): string {
+  const value = obj[key]
+  if (typeof value !== 'string') {
+    throw new VaultPathError('EINVAL', `${method}: '${key}' must be a string.`)
+  }
+  return value
+}
+
+function parseExpectedHash(obj: Record<string, unknown>, method: string): string | null {
+  const raw = obj.expectedHash
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'string') {
+    throw new VaultPathError('EINVAL', `${method}: 'expectedHash' must be a string or null.`)
+  }
+  return raw
+}
+
+function requireVaultPath(ctx: PiframeMainContext): string {
+  const vaultPath = ctx.vaultPath
+  if (typeof vaultPath !== 'string' || vaultPath.trim().length === 0) {
+    throw new VaultPathError('ENOENT', 'No vault is currently open.')
+  }
+  return vaultPath
+}
+
+function validateDocumentWritePayload(raw: unknown, method: string): DocumentWritePayload {
+  if (!isRecord(raw) || typeof raw.html !== 'string') {
+    throw new VaultPathError('EINVAL', `${method}: payload must contain an 'html' string.`)
+  }
+  const out: DocumentWritePayload = { html: raw.html }
+  if (raw.pageMargins !== undefined) {
+    if (!isRecord(raw.pageMargins)) {
+      throw new VaultPathError('EINVAL', `${method}: invalid pageMargins object.`)
+    }
+    const { top, right, bottom, left } = raw.pageMargins
+    if (
+      typeof top === 'number' &&
+      typeof right === 'number' &&
+      typeof bottom === 'number' &&
+      typeof left === 'number'
+    ) {
+      out.pageMargins = { top, right, bottom, left }
+    }
+  }
+  return out
+}
+
+function validateWorkbookPayload(raw: unknown, method: string): SpreadsheetWorkbookData {
+  if (!isRecord(raw) || !Array.isArray(raw.sheets)) {
+    throw new VaultPathError('EINVAL', `${method}: workbook must contain a 'sheets' array.`)
+  }
+  return raw as unknown as SpreadsheetWorkbookData
+}
+
+function validateSaveCopyPayload(raw: unknown, method: string): OfficeSaveCopyPayload {
+  if (!isRecord(raw)) {
+    throw new VaultPathError('EINVAL', `${method}: payload must be an object.`)
+  }
+  if (raw.kind === 'document') {
+    return {
+      kind: 'document',
+      payload: validateDocumentWritePayload(raw.payload, method)
+    }
+  }
+  if (raw.kind === 'spreadsheet') {
+    return {
+      kind: 'spreadsheet',
+      workbook: validateWorkbookPayload(raw.workbook, method)
+    }
+  }
+  throw new VaultPathError('EINVAL', `${method}: payload.kind must be 'document' or 'spreadsheet'.`)
+}
+
+async function resolvePdfExportTarget(
+  vaultPath: string,
+  normalizedSourceRelPath: string,
+  targetRelPath: unknown
+): Promise<string | null> {
+  if (targetRelPath !== undefined && targetRelPath !== null) {
+    if (typeof targetRelPath !== 'string') {
+      throw new VaultPathError('EINVAL', `'targetRelPath' must be a string.`)
+    }
+    const normalizedTarget = normalizeRelPath(targetRelPath)
+    return resolveVaultPath(vaultPath, normalizedTarget)
+  }
+
+  const electronMod = await loadElectronModule()
+  const dialogApi = electronMod?.dialog
+  if (dialogApi && typeof dialogApi.showSaveDialog === 'function') {
+    const defaultPath = defaultPdfExportPath(vaultPath, normalizedSourceRelPath)
+    const saveOptions = {
+      title: 'Export as PDF',
+      defaultPath,
+      filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+      properties: ['createDirectory', 'showOverwriteConfirmation']
+    }
+    const focused = electronMod?.BrowserWindow?.getFocusedWindow?.()
+    const result = focused
+      ? await dialogApi.showSaveDialog(focused, saveOptions)
+      : await dialogApi.showSaveDialog(saveOptions)
+    if (result.canceled || !result.filePath) {
+      return null
+    }
+    return result.filePath
+  }
+
+  // Fallback when dialog API is unavailable (e.g. headless tests): validate inside vault root
+  const baseName = path.posix.basename(normalizedSourceRelPath)
+  const parsed = path.posix.parse(baseName)
+  const stem = parsed.name.trim().length > 0 ? parsed.name.trim() : 'document'
+  return resolveVaultPath(vaultPath, `${stem}.pdf`)
+}
+
+export function activate(ctx: PiframeMainContext): () => void {
+  ctx.registerRpc('office.readFile', async (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.readFile')
+    const relPath = requireStringParam(obj, 'relPath', 'office.readFile')
+    return await readOfficeFile(vaultPath, relPath)
+  })
+
+  ctx.registerRpc('office.readDocument', async (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.readDocument')
+    const relPath = requireStringParam(obj, 'relPath', 'office.readDocument')
+    const normalized = normalizeRelPath(relPath)
+    const ext = getFileExtension(path.posix.basename(normalized))
+    if (ext !== 'docx' && ext !== 'doc') {
+      throw new VaultPathError('EINVAL', `Not a Word document extension (.docx/.doc): ${normalized}`)
+    }
+    return await readOfficeFile(vaultPath, normalized)
+  })
+
+  ctx.registerRpc('office.writeDocument', async (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.writeDocument')
+    const relPath = requireStringParam(obj, 'relPath', 'office.writeDocument')
+    const payload = validateDocumentWritePayload(obj.payload, 'office.writeDocument')
+    const expectedHash = parseExpectedHash(obj, 'office.writeDocument')
+    return await writeOfficeDocument(vaultPath, relPath, payload, expectedHash)
+  })
+
+  ctx.registerRpc('office.readSpreadsheet', async (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.readSpreadsheet')
+    const relPath = requireStringParam(obj, 'relPath', 'office.readSpreadsheet')
+    const normalized = normalizeRelPath(relPath)
+    const ext = getFileExtension(path.posix.basename(normalized))
+    if (ext !== 'xlsx' && ext !== 'xls') {
+      throw new VaultPathError(
+        'EINVAL',
+        `Not a spreadsheet extension (.xlsx/.xls): ${normalized}`
+      )
+    }
+    return await readOfficeFile(vaultPath, normalized)
+  })
+
+  ctx.registerRpc('office.writeSpreadsheet', async (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.writeSpreadsheet')
+    const relPath = requireStringParam(obj, 'relPath', 'office.writeSpreadsheet')
+    const workbook = validateWorkbookPayload(obj.workbook, 'office.writeSpreadsheet')
+    const expectedHash = parseExpectedHash(obj, 'office.writeSpreadsheet')
+    return await writeOfficeSpreadsheet(vaultPath, relPath, workbook, expectedHash)
+  })
+
+  ctx.registerRpc('office.convertToModern', async (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.convertToModern')
+    const relPath = requireStringParam(obj, 'relPath', 'office.convertToModern')
+    return await convertOfficeToModern(vaultPath, relPath)
+  })
+
+  ctx.registerRpc('office.saveCopy', async (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.saveCopy')
+    const relPath = requireStringParam(obj, 'relPath', 'office.saveCopy')
+    const payload = validateSaveCopyPayload(obj.payload, 'office.saveCopy')
+    return await saveOfficeCopy(vaultPath, relPath, payload)
+  })
+
+  ctx.registerRpc('office.extractText', async (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.extractText')
+    const relPath = requireStringParam(obj, 'relPath', 'office.extractText')
+    const normalized = normalizeRelPath(relPath)
+    const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+    if (!statSync(absPath).isFile()) {
+      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+    }
+    return { text: await extractOfficePlainText(absPath) }
+  })
+
+  ctx.registerRpc('office.exportDocumentPdf', async (params): Promise<OfficeExportPdfResult> => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.exportDocumentPdf')
+    const relPath = requireStringParam(obj, 'relPath', 'office.exportDocumentPdf')
+    const normalized = normalizeRelPath(relPath)
+    const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+    if (!statSync(absPath).isFile()) {
+      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+    }
+    const ext = getFileExtension(path.posix.basename(normalized))
+    if (ext !== 'doc' && ext !== 'docx') {
+      throw new VaultPathError(
+        'EINVAL',
+        `PDF export is only supported for .doc and .docx files: ${normalized}`
+      )
+    }
+
+    const targetPath = await resolvePdfExportTarget(vaultPath, normalized, obj.targetRelPath)
+    if (!targetPath) {
+      return { status: 'canceled' }
+    }
+
+    let docPayload: DocumentWritePayload
+    if (obj.payload !== undefined) {
+      docPayload = validateDocumentWritePayload(obj.payload, 'office.exportDocumentPdf')
+    } else {
+      const loaded = await readOfficeFile(vaultPath, normalized)
+      if (loaded.kind !== 'document') {
+        throw new VaultPathError('EINVAL', `Not a Word document: ${normalized}`)
+      }
+      docPayload = { html: loaded.html, pageMargins: loaded.pageMargins }
+    }
+
+    const title = path.posix.parse(path.posix.basename(normalized)).name
+    const printableHtml = buildPrintableDocumentHtml(docPayload, title)
+    const pdfBytes = await renderPrintableHtmlToPdfBuffer(printableHtml, docPayload.pageMargins)
+    const writtenPath = writePdfAtomic(targetPath, pdfBytes)
+    return { status: 'ok', filePath: writtenPath }
+  })
+
+  ctx.registerRpc('office.exportSpreadsheetPdf', async (params): Promise<OfficeExportPdfResult> => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.exportSpreadsheetPdf')
+    const relPath = requireStringParam(obj, 'relPath', 'office.exportSpreadsheetPdf')
+    const normalized = normalizeRelPath(relPath)
+    const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+    if (!statSync(absPath).isFile()) {
+      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+    }
+    const ext = getFileExtension(path.posix.basename(normalized))
+    if (ext !== 'xls' && ext !== 'xlsx') {
+      throw new VaultPathError(
+        'EINVAL',
+        `Spreadsheet PDF export is only supported for .xls and .xlsx files: ${normalized}`
+      )
+    }
+
+    const targetPath = await resolvePdfExportTarget(vaultPath, normalized, obj.targetRelPath)
+    if (!targetPath) {
+      return { status: 'canceled' }
+    }
+
+    let workbook: SpreadsheetWorkbookData
+    if (obj.workbook !== undefined) {
+      workbook = validateWorkbookPayload(obj.workbook, 'office.exportSpreadsheetPdf')
+    } else {
+      const loaded = await readOfficeFile(vaultPath, normalized)
+      if (loaded.kind !== 'spreadsheet') {
+        throw new VaultPathError('EINVAL', `Not a spreadsheet: ${normalized}`)
+      }
+      workbook = loaded.workbook
+    }
+
+    const title = path.posix.parse(path.posix.basename(normalized)).name
+    const printableHtml = buildPrintableSpreadsheetHtml(workbook, title)
+    const pdfBytes = await renderPrintableHtmlToPdfBuffer(printableHtml, undefined, {
+      landscape: true
+    })
+    const writtenPath = writePdfAtomic(targetPath, pdfBytes)
+    return { status: 'ok', filePath: writtenPath }
+  })
+
+  return () => {
+    // RPC handlers are cleaned up by PiframeExtensionManager on reload/dispose.
+  }
+}
+
+export default activate

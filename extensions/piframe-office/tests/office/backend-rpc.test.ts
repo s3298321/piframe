@@ -1,0 +1,293 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import piframeOfficeExtension from '../../index'
+import activate from '../../src/main/index'
+import { createEmptyDocxBuffer, writeDocxBuffer } from '../../src/main/vault/office/docx-writer'
+import { buildPrintableSpreadsheetHtml } from '../../src/main/vault/office/pdf-export'
+import { createEmptyXlsBuffer, writeXlsxBuffer } from '../../src/main/vault/office/spreadsheet-io'
+import type {
+  BackendRpcHandler,
+  DocumentFileContentResult,
+  OfficeSiblingFileResult,
+  OfficeWriteResult,
+  PiframeMainContext,
+  SpreadsheetFileContentResult,
+  SpreadsheetWorkbookData
+} from '../../src/shared/types'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'piframe-office-rpc-'): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+function createHarness(vaultPath: string | null) {
+  const handlers = new Map<string, BackendRpcHandler>()
+  const events: Array<{ event: string; payload?: unknown }> = []
+  const ctx: PiframeMainContext = {
+    extensionId: 'piframe-office',
+    extensionDir: process.cwd(),
+    vaultPath,
+    registerRpc: (method, handler) => {
+      handlers.set(method, handler)
+    },
+    emit: (event, payload) => {
+      events.push({ event, payload })
+    }
+  }
+  const dispose = activate(ctx)
+  return {
+    handlers,
+    events,
+    dispose,
+    call: async <T = unknown>(method: string, params?: unknown): Promise<T> => {
+      const fn = handlers.get(method)
+      if (!fn) throw new Error(`Missing RPC method: ${method}`)
+      return (await fn(params)) as T
+    }
+  }
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  }
+})
+
+describe('piframe-office Pi TUI entry (index.ts)', () => {
+  it('registers /office command with zero runtime dependencies and notifies summary', () => {
+    const commands = new Map<
+      string,
+      { description?: string; handler: (args: string, ctx: { ui?: { notify?: (msg: string, type?: 'info' | 'warning' | 'error') => void } }) => void }
+    >()
+    piframeOfficeExtension({
+      registerCommand: (name, opts) => {
+        commands.set(name, opts)
+      }
+    })
+
+    const cmd = commands.get('office')
+    expect(cmd).toBeDefined()
+    const notices: Array<{ msg: string; type?: string }> = []
+    cmd!.handler('', {
+      ui: {
+        notify: (msg, type) => notices.push({ msg, type })
+      }
+    })
+    expect(notices).toHaveLength(1)
+    expect(notices[0]!.msg).toContain('.docx')
+    expect(notices[0]!.msg).toContain('.xlsx')
+    expect(notices[0]!.type).toBe('info')
+  })
+})
+
+describe('piframe-office backend RPC & path security', () => {
+  it('activates cleanly when vaultPath is null and rejects RPC calls until a vault is open', async () => {
+    const harness = createHarness(null)
+    expect(harness.handlers.has('office.readDocument')).toBe(true)
+    expect(harness.handlers.has('office.writeDocument')).toBe(true)
+    expect(harness.handlers.has('office.readSpreadsheet')).toBe(true)
+    expect(harness.handlers.has('office.writeSpreadsheet')).toBe(true)
+    expect(harness.handlers.has('office.exportDocumentPdf')).toBe(true)
+    expect(harness.handlers.has('office.exportSpreadsheetPdf')).toBe(true)
+
+    await expect(harness.call('office.readDocument', { relPath: 'memo.docx' })).rejects.toThrow(
+      /No vault/i
+    )
+    harness.dispose()
+  })
+
+  it('rejects path traversal, absolute paths, Windows drives, NUL bytes, .piframe, and escaping symlinks', async () => {
+    const vault = makeTempDir('piframe-office-vault-')
+    const outside = makeTempDir('piframe-office-outside-')
+    const outsideDoc = path.join(outside, 'secret.docx')
+    writeFileSync(outsideDoc, await createEmptyDocxBuffer())
+
+    const escapingFileLink = path.join(vault, 'escape.docx')
+    symlinkSync(outsideDoc, escapingFileLink)
+
+    const escapingDirLink = path.join(vault, 'linked-dir')
+    symlinkSync(outside, escapingDirLink)
+
+    const brokenLink = path.join(vault, 'broken.docx')
+    symlinkSync(path.join(outside, 'does-not-exist.docx'), brokenLink)
+
+    mkdirSync(path.join(vault, '.piframe'), { recursive: true })
+    writeFileSync(path.join(vault, '.piframe', 'internal.docx'), await createEmptyDocxBuffer())
+
+    const harness = createHarness(vault)
+
+    const badPaths = [
+      '../secret.docx',
+      'nested/../../secret.docx',
+      '/etc/passwd.docx',
+      'C:\\Windows\\system.docx',
+      'bad\0name.docx',
+      '.piframe/internal.docx',
+      'escape.docx',
+      'linked-dir/secret.docx',
+      'broken.docx'
+    ]
+
+    for (const relPath of badPaths) {
+      await expect(harness.call('office.readDocument', { relPath })).rejects.toThrow()
+      await expect(
+        harness.call('office.writeDocument', {
+          relPath,
+          payload: { html: '<p>hijack</p>' }
+        })
+      ).rejects.toThrow()
+    }
+
+    // Also verify targetRelPath on PDF export rejects traversal/escaping symlinks
+    writeFileSync(path.join(vault, 'ok.docx'), await createEmptyDocxBuffer())
+    await expect(
+      harness.call('office.exportDocumentPdf', {
+        relPath: 'ok.docx',
+        targetRelPath: '../evil.pdf'
+      })
+    ).rejects.toThrow(/traversal/i)
+    await expect(
+      harness.call('office.exportDocumentPdf', {
+        relPath: 'ok.docx',
+        targetRelPath: 'linked-dir/evil.pdf'
+      })
+    ).rejects.toThrow(/symlink/i)
+  })
+
+  it('round-trips Word .docx read/write with SHA-256 optimistic conflict checks, copy, and text extraction', async () => {
+    const vault = makeTempDir('piframe-office-word-')
+    const docPath = path.join(vault, 'docs', 'memo.docx')
+    mkdirSync(path.dirname(docPath), { recursive: true })
+    writeFileSync(docPath, await writeDocxBuffer({ html: '<h1>Memo</h1><p>Initial draft</p>' }))
+
+    const harness = createHarness(vault)
+
+    const loaded = await harness.call<DocumentFileContentResult>('office.readDocument', {
+      relPath: 'docs/memo.docx'
+    })
+    expect(loaded.kind).toBe('document')
+    expect(loaded.format).toBe('docx')
+    expect(loaded.html).toContain('Initial draft')
+
+    // Reject wrong extension on readDocument
+    await expect(
+      harness.call('office.readDocument', { relPath: 'docs/sheet.xlsx' })
+    ).rejects.toThrow(/Not a Word document/i)
+
+    // Matching hash succeeds
+    const writeOk = await harness.call<OfficeWriteResult>('office.writeDocument', {
+      relPath: 'docs/memo.docx',
+      payload: { html: '<h1>Memo</h1><p>Updated draft</p>' },
+      expectedHash: loaded.hash
+    })
+    expect(writeOk.status).toBe('ok')
+    if (writeOk.status !== 'ok') throw new Error('expected ok')
+
+    // Stale hash returns conflict without overwriting
+    const conflict = await harness.call<OfficeWriteResult>('office.writeDocument', {
+      relPath: 'docs/memo.docx',
+      payload: { html: '<p>Stale overwrite</p>' },
+      expectedHash: loaded.hash
+    })
+    expect(conflict.status).toBe('conflict')
+    if (conflict.status !== 'conflict') throw new Error('expected conflict')
+    expect(conflict.diskHash).toBe(writeOk.hash)
+
+    // Extract text reflects updated draft
+    const extracted = await harness.call<{ text: string }>('office.extractText', {
+      relPath: 'docs/memo.docx'
+    })
+    expect(extracted.text).toContain('Updated draft')
+
+    // Save a copy creates a sibling file
+    const copied = await harness.call<OfficeSiblingFileResult>('office.saveCopy', {
+      relPath: 'docs/memo.docx',
+      payload: { kind: 'document', payload: { html: '<p>Copy content</p>' } }
+    })
+    expect(copied.relPath).toBe('docs/memo (copy).docx')
+    expect(existsSync(path.join(vault, copied.relPath))).toBe(true)
+  })
+
+  it('round-trips Excel .xlsx/.xls read/write, SHA-256 conflicts, conversion, and printable HTML', async () => {
+    const vault = makeTempDir('piframe-office-excel-')
+    const workbook: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Budget',
+          cells: {
+            A1: { value: 'Item', style: { bold: true } },
+            B1: { value: 'Cost', style: { bold: true } },
+            A2: { value: 'Servers' },
+            B2: { value: 420 },
+            A3: { value: 'Total' },
+            B3: { formula: '=B2*2', value: 840, display: '840' }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5
+        }
+      ],
+      activeSheetIndex: 0
+    }
+    writeFileSync(path.join(vault, 'budget.xlsx'), await writeXlsxBuffer(workbook))
+    writeFileSync(path.join(vault, 'legacy.xls'), createEmptyXlsBuffer())
+
+    const harness = createHarness(vault)
+
+    const loaded = await harness.call<SpreadsheetFileContentResult>('office.readSpreadsheet', {
+      relPath: 'budget.xlsx'
+    })
+    expect(loaded.kind).toBe('spreadsheet')
+    expect(loaded.format).toBe('xlsx')
+    expect(loaded.workbook.sheets[0]!.cells.A2?.value).toBe('Servers')
+
+    // Write update with matching hash
+    const updatedWb: SpreadsheetWorkbookData = {
+      ...loaded.workbook,
+      sheets: [
+        {
+          ...loaded.workbook.sheets[0]!,
+          cells: {
+            ...loaded.workbook.sheets[0]!.cells,
+            B2: { value: 500 }
+          }
+        }
+      ]
+    }
+    const writeOk = await harness.call<OfficeWriteResult>('office.writeSpreadsheet', {
+      relPath: 'budget.xlsx',
+      workbook: updatedWb,
+      expectedHash: loaded.hash
+    })
+    expect(writeOk.status).toBe('ok')
+
+    // Stale hash detects conflict
+    const writeConflict = await harness.call<OfficeWriteResult>('office.writeSpreadsheet', {
+      relPath: 'budget.xlsx',
+      workbook: updatedWb,
+      expectedHash: loaded.hash
+    })
+    expect(writeConflict.status).toBe('conflict')
+
+    // Convert legacy .xls -> .xlsx
+    const converted = await harness.call<OfficeSiblingFileResult>('office.convertToModern', {
+      relPath: 'legacy.xls'
+    })
+    expect(converted.relPath).toBe('legacy.xlsx')
+    expect(readFileSync(path.join(vault, converted.relPath)).length).toBeGreaterThan(0)
+
+    // Printable HTML for spreadsheet PDF export is CSP-locked & escapes content
+    const printable = buildPrintableSpreadsheetHtml(updatedWb, 'Q1 <Budget>')
+    expect(printable).toContain('Content-Security-Policy')
+    expect(printable).toContain('<title>Q1 &lt;Budget&gt;</title>')
+    expect(printable).toContain('Servers')
+    expect(printable).toContain('500')
+  })
+})

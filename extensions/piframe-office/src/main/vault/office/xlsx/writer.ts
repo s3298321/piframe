@@ -1,0 +1,1248 @@
+/**
+ * Native zero-dependency OOXML `.xlsx` workbook writer and in-place patcher.
+ * Supports creating brand-new valid `.xlsx` archives from scratch AND patching
+ * existing `.xlsx` archives in place while preserving untouched ZIP entries,
+ * unmodeled styles/borders/fonts, frozen panes, rich text, and workbook metadata.
+ */
+
+import type {
+  SpreadsheetCellData,
+  SpreadsheetMergeRange,
+  SpreadsheetSheetData,
+  SpreadsheetWorkbookData
+} from '../../../../shared/types'
+import {
+  type XmlElement,
+  ZipArchive,
+  el,
+  getLocalName,
+  getText,
+  parseXml,
+  serializeXml
+} from '../ooxml'
+import { extractRichTextElement } from './reader'
+import { StyleBook, parseThemeColors } from './styles'
+import {
+  CT_RELS,
+  CT_SHARED_STRINGS,
+  CT_STYLES,
+  CT_WORKBOOK,
+  CT_WORKSHEET,
+  CT_XML,
+  NS_CONTENT_TYPES,
+  NS_OFFICE_RELS,
+  NS_PACKAGE_RELS,
+  NS_SPREADSHEETML,
+  type OoxmlRelationship,
+  REL_TYPE_OFFICE_DOCUMENT,
+  REL_TYPE_SHARED_STRINGS,
+  REL_TYPE_STYLES,
+  REL_TYPE_WORKSHEET,
+  createEmptySheetData,
+  excelSerialToDate,
+  findChildLocal,
+  findChildrenLocal,
+  formatA1,
+  formatDateValue,
+  formatRangeA1,
+  getAttrLocal,
+  isDateNumFmt,
+  isExcelErrorString,
+  isRelType,
+  parseA1,
+  parseOoxmlBool,
+  parseRelationships,
+  pxToExcelColWidth,
+  pxToExcelRowHeightPt,
+  relsPathForPart,
+  resolveOoxmlTarget
+} from './types'
+
+// Canonical child order inside <worksheet> per ECMA-376 CT_Worksheet.
+const WORKSHEET_CHILD_ORDER: Readonly<Record<string, number>> = {
+  sheetPr: 1,
+  dimension: 2,
+  sheetViews: 3,
+  sheetFormatPr: 4,
+  cols: 5,
+  sheetData: 6,
+  sheetCalcPr: 7,
+  sheetProtection: 8,
+  protectedRanges: 9,
+  scenarios: 10,
+  autoFilter: 11,
+  sortState: 12,
+  dataConsolidate: 13,
+  customSheetViews: 14,
+  mergeCells: 15,
+  phoneticPr: 16,
+  conditionalFormatting: 17,
+  dataValidations: 18,
+  hyperlinks: 19,
+  printOptions: 20,
+  pageMargins: 21,
+  pageSetup: 22,
+  headerFooter: 23,
+  rowBreaks: 24,
+  colBreaks: 25,
+  customProperties: 26,
+  cellWatches: 27,
+  ignoredErrors: 28,
+  smartTags: 29,
+  drawing: 30,
+  drawingHF: 31,
+  picture: 32,
+  oleObjects: 33,
+  controls: 34,
+  webPublishItems: 35,
+  tableParts: 36,
+  extLst: 37
+}
+
+// Canonical child order inside <workbook> per ECMA-376 CT_Workbook.
+const WORKBOOK_CHILD_ORDER: Readonly<Record<string, number>> = {
+  fileVersion: 1,
+  fileSharing: 2,
+  workbookPr: 3,
+  workbookProtection: 4,
+  bookViews: 5,
+  sheets: 6,
+  functionGroups: 7,
+  externalReferences: 8,
+  definedNames: 9,
+  calcPr: 10,
+  oleSize: 11,
+  customWorkbookViews: 12,
+  pivotCaches: 13,
+  smartTagPr: 14,
+  smartTagTypes: 15,
+  webPublishing: 16,
+  fileRecoveryPr: 17,
+  webPublishObjects: 18,
+  extLst: 19
+}
+
+function cloneElement(node: XmlElement): XmlElement {
+  return {
+    type: 'element',
+    name: node.name,
+    attrs: { ...node.attrs },
+    children: node.children.map((child) =>
+      child.type === 'text' ? { type: 'text', text: child.text } : cloneElement(child)
+    )
+  }
+}
+
+function needsXmlSpacePreserve(value: string): boolean {
+  if (value.length === 0) return false
+  return (
+    /^\s|\s$/.test(value) ||
+    value.includes('\n') ||
+    value.includes('\r') ||
+    value.includes('\t')
+  )
+}
+
+function makeTextEl(value: string): XmlElement {
+  return el('t', needsXmlSpacePreserve(value) ? { 'xml:space': 'preserve' } : null, value)
+}
+
+/**
+ * Mutable Shared Strings Table (`xl/sharedStrings.xml`) that preserves existing `<si>`
+ * elements (including rich text runs) while deduplicating newly added plain strings.
+ */
+class SstBook {
+  private readonly entries: XmlElement[] = []
+  private readonly textByIndex: string[] = []
+  private readonly plainTextToIndex = new Map<string, number>()
+  private totalRefCount = 0
+
+  static createEmpty(): SstBook {
+    return new SstBook()
+  }
+
+  static fromXml(sstRoot: XmlElement | null): SstBook {
+    const book = new SstBook()
+    if (sstRoot === null) {
+      return book
+    }
+    for (const si of findChildrenLocal(sstRoot, 'si')) {
+      const cloned = cloneElement(si)
+      const idx = book.entries.length
+      const plain = extractRichTextElement(cloned)
+      book.entries.push(cloned)
+      book.textByIndex.push(plain)
+
+      // Only reuse an existing entry as a plain string target if it has a single <t> child (no rich text).
+      const elementChildren = cloned.children.filter((c) => c.type === 'element')
+      if (
+        elementChildren.length === 1 &&
+        getLocalName(elementChildren[0]!.name) === 't' &&
+        !book.plainTextToIndex.has(plain)
+      ) {
+        book.plainTextToIndex.set(plain, idx)
+      }
+    }
+    return book
+  }
+
+  getTextAt(index: number): string | undefined {
+    return index >= 0 && index < this.textByIndex.length ? this.textByIndex[index] : undefined
+  }
+
+  recordExistingRef(): void {
+    this.totalRefCount += 1
+  }
+
+  addPlainString(value: string): number {
+    this.totalRefCount += 1
+    const existing = this.plainTextToIndex.get(value)
+    if (existing !== undefined) {
+      return existing
+    }
+    const idx = this.entries.length
+    this.entries.push(el('si', null, [makeTextEl(value)]))
+    this.textByIndex.push(value)
+    this.plainTextToIndex.set(value, idx)
+    return idx
+  }
+
+  toXml(): XmlElement {
+    return el(
+      'sst',
+      {
+        xmlns: NS_SPREADSHEETML,
+        count: Math.max(this.totalRefCount, this.entries.length),
+        uniqueCount: this.entries.length
+      },
+      this.entries
+    )
+  }
+}
+
+interface ColSegment {
+  min: number
+  max: number
+  attrs: Record<string, string>
+}
+
+function patchColsElement(
+  existingColsEl: XmlElement | undefined,
+  colWidths: Record<number, number>
+): XmlElement | undefined {
+  let segments: ColSegment[] = []
+
+  if (existingColsEl !== undefined) {
+    for (const colEl of findChildrenLocal(existingColsEl, 'col')) {
+      const minRaw = getAttrLocal(colEl, 'min')
+      const maxRaw = getAttrLocal(colEl, 'max')
+      const min = minRaw !== undefined ? Number.parseInt(minRaw, 10) : Number.NaN
+      const max = maxRaw !== undefined ? Number.parseInt(maxRaw, 10) : Number.NaN
+      if (Number.isInteger(min) && Number.isInteger(max) && min >= 1 && max >= min) {
+        const attrs = { ...colEl.attrs }
+        delete attrs.min
+        delete attrs.max
+        segments.push({ min, max, attrs })
+      }
+    }
+  }
+
+  // Apply each target column width, splitting any overlapping multi-column <col> span cleanly.
+  const targetCols = Object.entries(colWidths)
+    .map(([colKey, widthPx]) => ({
+      col1: Number.parseInt(colKey, 10) + 1,
+      widthPx
+    }))
+    .filter(
+      (item) =>
+        Number.isInteger(item.col1) &&
+        item.col1 >= 1 &&
+        Number.isFinite(item.widthPx) &&
+        item.widthPx > 0
+    )
+    .sort((a, b) => a.col1 - b.col1)
+
+  for (const { col1, widthPx } of targetCols) {
+    const excelWidth = String(pxToExcelColWidth(widthPx))
+    const nextSegments: ColSegment[] = []
+    let matchedAttrs: Record<string, string> | null = null
+
+    for (const seg of segments) {
+      if (col1 < seg.min || col1 > seg.max) {
+        nextSegments.push(seg)
+        continue
+      }
+      if (seg.min < col1) {
+        nextSegments.push({ min: seg.min, max: col1 - 1, attrs: { ...seg.attrs } })
+      }
+      matchedAttrs = { ...seg.attrs }
+      if (seg.max > col1) {
+        nextSegments.push({ min: col1 + 1, max: seg.max, attrs: { ...seg.attrs } })
+      }
+    }
+
+    const updatedAttrs: Record<string, string> = {
+      ...(matchedAttrs ?? {}),
+      width: excelWidth,
+      customWidth: '1'
+    }
+    nextSegments.push({ min: col1, max: col1, attrs: updatedAttrs })
+    segments = nextSegments
+  }
+
+  if (segments.length === 0) {
+    return undefined
+  }
+
+  segments.sort((a, b) => a.min - b.min || a.max - b.max)
+
+  return el(
+    'cols',
+    null,
+    segments.map((seg) =>
+      el('col', {
+        min: seg.min,
+        max: seg.max,
+        ...seg.attrs
+      })
+    )
+  )
+}
+
+interface ExistingCellRecord {
+  row0: number
+  col0: number
+  xfIdx: number
+  type: string
+  rawV?: string
+  hasFormula: boolean
+}
+
+function buildCellElement(
+  addr: string,
+  cellData: SpreadsheetCellData,
+  xfIdx: number,
+  existing: ExistingCellRecord | undefined,
+  styleBook: StyleBook,
+  sst: SstBook,
+  date1904: boolean
+): XmlElement | null {
+  const attrs: Record<string, string> = { r: addr }
+  if (xfIdx !== 0) {
+    attrs.s = String(xfIdx)
+  }
+
+  const children: XmlElement[] = []
+  const hasFormula = cellData.formula !== undefined && cellData.formula.trim().length > 0
+
+  if (hasFormula) {
+    const stripped = cellData.formula!.trim().replace(/^=/, '')
+    children.push(el('f', null, stripped))
+
+    const val = cellData.value
+    if (val !== undefined && val !== null) {
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        children.push(el('v', null, String(Object.is(val, -0) ? 0 : val)))
+      } else if (typeof val === 'boolean') {
+        attrs.t = 'b'
+        children.push(el('v', null, val ? '1' : '0'))
+      } else if (typeof val === 'string') {
+        if (isExcelErrorString(val)) {
+          attrs.t = 'e'
+        } else {
+          attrs.t = 'str'
+        }
+        children.push(el('v', null, val))
+      }
+    }
+
+    return el('c', attrs, children)
+  }
+
+  const val = cellData.value
+  if (val === undefined || val === null) {
+    if (xfIdx === 0) {
+      return null
+    }
+    return el('c', attrs)
+  }
+
+  if (typeof val === 'string') {
+    // Preserve untouched rich-text shared string index if text is unchanged.
+    if (
+      existing !== undefined &&
+      !existing.hasFormula &&
+      existing.type === 's' &&
+      existing.rawV !== undefined
+    ) {
+      const oldIdx = Number.parseInt(existing.rawV, 10)
+      if (Number.isInteger(oldIdx) && sst.getTextAt(oldIdx) === val) {
+        sst.recordExistingRef()
+        attrs.t = 's'
+        children.push(el('v', null, String(oldIdx)))
+        return el('c', attrs, children)
+      }
+    }
+
+    // Preserve untouched numeric date serial if the formatted ISO date is unchanged.
+    if (
+      existing !== undefined &&
+      !existing.hasFormula &&
+      (existing.type === 'n' || existing.type === '') &&
+      existing.rawV !== undefined &&
+      isDateNumFmt(styleBook.getNumFmt(xfIdx))
+    ) {
+      const oldNum = Number(existing.rawV)
+      if (Number.isFinite(oldNum) && formatDateValue(excelSerialToDate(oldNum, date1904)) === val) {
+        children.push(el('v', null, existing.rawV))
+        return el('c', attrs, children)
+      }
+    }
+
+    const sstIdx = sst.addPlainString(val)
+    attrs.t = 's'
+    children.push(el('v', null, String(sstIdx)))
+    return el('c', attrs, children)
+  }
+
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) {
+      return xfIdx !== 0 ? el('c', attrs) : null
+    }
+    children.push(el('v', null, String(Object.is(val, -0) ? 0 : val)))
+    return el('c', attrs, children)
+  }
+
+  if (typeof val === 'boolean') {
+    attrs.t = 'b'
+    children.push(el('v', null, val ? '1' : '0'))
+    return el('c', attrs, children)
+  }
+
+  return xfIdx !== 0 ? el('c', attrs) : null
+}
+
+function collectNonMasterMergeAddresses(merges: readonly SpreadsheetMergeRange[]): Set<string> {
+  const out = new Set<string>()
+  for (const m of merges) {
+    for (let r = m.startRow; r <= m.endRow; r += 1) {
+      for (let c = m.startCol; c <= m.endCol; c += 1) {
+        if (r !== m.startRow || c !== m.startCol) {
+          out.add(formatA1(r, c))
+        }
+      }
+    }
+  }
+  return out
+}
+
+function upsertWorksheetChild(
+  children: XmlElement[],
+  localName: string,
+  replacement: XmlElement | undefined
+): XmlElement[] {
+  const filtered = children.filter((c) => getLocalName(c.name) !== localName)
+  if (replacement !== undefined) {
+    filtered.push(replacement)
+  }
+  filtered.sort((a, b) => {
+    const aOrd = WORKSHEET_CHILD_ORDER[getLocalName(a.name)] ?? 99
+    const bOrd = WORKSHEET_CHILD_ORDER[getLocalName(b.name)] ?? 99
+    return aOrd - bOrd
+  })
+  return filtered
+}
+
+function createBlankWorksheetRoot(): XmlElement {
+  return el(
+    'worksheet',
+    {
+      xmlns: NS_SPREADSHEETML,
+      'xmlns:r': NS_OFFICE_RELS
+    },
+    [
+      el('dimension', { ref: 'A1' }),
+      el('sheetViews', null, [el('sheetView', { workbookViewId: 0 })]),
+      el('sheetFormatPr', { defaultRowHeight: 15 }),
+      el('sheetData')
+    ]
+  )
+}
+
+function patchWorksheetXml(
+  existingWsRoot: XmlElement | null,
+  sheet: SpreadsheetSheetData,
+  isActiveTab: boolean,
+  styleBook: StyleBook,
+  sst: SstBook,
+  date1904: boolean
+): XmlElement {
+  const wsRoot = existingWsRoot !== null ? cloneElement(existingWsRoot) : createBlankWorksheetRoot()
+  let wsChildren = wsRoot.children.filter((c): c is XmlElement => c.type === 'element')
+
+  // 1. Update <sheetViews> tabSelected while preserving frozen panes and view attributes.
+  let sheetViewsEl = findChildLocal(wsChildren, 'sheetViews')
+  if (sheetViewsEl === undefined) {
+    sheetViewsEl = el('sheetViews', null, [
+      el('sheetView', isActiveTab ? { tabSelected: 1, workbookViewId: 0 } : { workbookViewId: 0 })
+    ])
+  } else {
+    const firstView = findChildLocal(sheetViewsEl, 'sheetView')
+    if (firstView !== undefined) {
+      if (isActiveTab) {
+        firstView.attrs.tabSelected = '1'
+      } else {
+        delete firstView.attrs.tabSelected
+      }
+    }
+  }
+  wsChildren = upsertWorksheetChild(wsChildren, 'sheetViews', sheetViewsEl)
+
+  // 2. Patch <cols>.
+  const existingColsEl = findChildLocal(wsChildren, 'cols')
+  const patchedColsEl = patchColsElement(existingColsEl, sheet.colWidths)
+  wsChildren = upsertWorksheetChild(wsChildren, 'cols', patchedColsEl)
+
+  // 3. Deduplicate target merges and compute non-master addresses.
+  const targetMerges: SpreadsheetMergeRange[] = []
+  const seenMergeKeys = new Set<string>()
+  for (const m of sheet.merges) {
+    const norm: SpreadsheetMergeRange = {
+      startRow: Math.min(m.startRow, m.endRow),
+      startCol: Math.min(m.startCol, m.endCol),
+      endRow: Math.max(m.startRow, m.endRow),
+      endCol: Math.max(m.startCol, m.endCol)
+    }
+    const key = formatRangeA1(norm)
+    if (!seenMergeKeys.has(key)) {
+      seenMergeKeys.add(key)
+      targetMerges.push(norm)
+    }
+  }
+  const targetNonMasterMerges = collectNonMasterMergeAddresses(targetMerges)
+
+  // 4. Index existing <sheetData> rows and cells for in-place patching.
+  const existingRowAttrs = new Map<number, Record<string, string>>()
+  const existingCells = new Map<string, ExistingCellRecord>()
+
+  const existingSheetData = findChildLocal(wsChildren, 'sheetData')
+  if (existingSheetData !== undefined) {
+    let prevRowNum = 0
+    for (const rowEl of findChildrenLocal(existingSheetData, 'row')) {
+      const rAttr = getAttrLocal(rowEl, 'r')
+      const parsedR = rAttr !== undefined ? Number.parseInt(rAttr, 10) : Number.NaN
+      const rowNum = Number.isInteger(parsedR) && parsedR >= 1 ? parsedR : prevRowNum + 1
+      prevRowNum = rowNum
+
+      const preservedAttrs: Record<string, string> = { ...rowEl.attrs }
+      delete preservedAttrs.r
+      // Remove stale spans hint so Excel recalculates row spans accurately.
+      delete preservedAttrs.spans
+      existingRowAttrs.set(rowNum, preservedAttrs)
+
+      let prevCol = -1
+      for (const cEl of findChildrenLocal(rowEl, 'c')) {
+        const refAttr = getAttrLocal(cEl, 'r')
+        const parsedCoord = refAttr !== undefined ? parseA1(refAttr) : null
+        const row0 = parsedCoord !== null ? parsedCoord.row : rowNum - 1
+        const col0 = parsedCoord !== null ? parsedCoord.col : prevCol + 1
+        prevCol = col0
+
+        const addr = formatA1(row0, col0)
+        const sAttr = getAttrLocal(cEl, 's')
+        const xfIdx =
+          sAttr !== undefined && /^\d+$/.test(sAttr.trim())
+            ? Number.parseInt(sAttr.trim(), 10)
+            : 0
+        const vEl = findChildLocal(cEl, 'v')
+        const fEl = findChildLocal(cEl, 'f')
+        existingCells.set(addr, {
+          row0,
+          col0,
+          xfIdx,
+          type: getAttrLocal(cEl, 't') ?? 'n',
+          rawV: vEl !== undefined ? getText(vEl) : undefined,
+          hasFormula: fEl !== undefined
+        })
+      }
+    }
+  }
+
+  // 5. Build target cell elements grouped by 1-based row number.
+  const cellsByRow = new Map<number, Array<{ col0: number; el: XmlElement }>>()
+  const addCellToRow = (row0: number, col0: number, cellEl: XmlElement): void => {
+    const rowNum = row0 + 1
+    let bucket = cellsByRow.get(rowNum)
+    if (bucket === undefined) {
+      bucket = []
+      cellsByRow.set(rowNum, bucket)
+    }
+    bucket.push({ col0, el: cellEl })
+  }
+
+  let minRow0 = Number.POSITIVE_INFINITY
+  let maxRow0 = -1
+  let minCol0 = Number.POSITIVE_INFINITY
+  let maxCol0 = -1
+  const recordBounds = (row0: number, col0: number): void => {
+    if (row0 < minRow0) minRow0 = row0
+    if (row0 > maxRow0) maxRow0 = row0
+    if (col0 < minCol0) minCol0 = col0
+    if (col0 > maxCol0) maxCol0 = col0
+  }
+
+  const handledAddresses = new Set<string>()
+  for (const [rawAddr, cellData] of Object.entries(sheet.cells)) {
+    const pos = parseA1(rawAddr)
+    if (pos === null) {
+      continue
+    }
+    const addr = formatA1(pos.row, pos.col)
+    if (targetNonMasterMerges.has(addr)) {
+      continue
+    }
+    handledAddresses.add(addr)
+
+    const existing = existingCells.get(addr)
+    const nextXfIdx = styleBook.patchStyleIndex(existing?.xfIdx ?? 0, cellData.style)
+    const built = buildCellElement(addr, cellData, nextXfIdx, existing, styleBook, sst, date1904)
+    if (built !== null) {
+      addCellToRow(pos.row, pos.col, built)
+      recordBounds(pos.row, pos.col)
+    }
+  }
+
+  // Reconcile existing cells that were removed or are non-master merged cells.
+  for (const [addr, existing] of existingCells.entries()) {
+    if (handledAddresses.has(addr)) {
+      continue
+    }
+    if (targetNonMasterMerges.has(addr)) {
+      // Keep style-only placeholder on non-master merged cells if styled (preserves merge borders).
+      if (existing.xfIdx !== 0) {
+        addCellToRow(existing.row0, existing.col0, el('c', { r: addr, s: existing.xfIdx }))
+        recordBounds(existing.row0, existing.col0)
+      }
+      continue
+    }
+
+    // Deleted cell: clear value and modeled styles; drop <c> completely if back to default style 0.
+    const clearedXfIdx = styleBook.patchStyleIndex(existing.xfIdx, undefined)
+    if (clearedXfIdx !== 0) {
+      addCellToRow(existing.row0, existing.col0, el('c', { r: addr, s: clearedXfIdx }))
+      recordBounds(existing.row0, existing.col0)
+    }
+  }
+
+  for (const m of targetMerges) {
+    recordBounds(m.startRow, m.startCol)
+    recordBounds(m.endRow, m.endCol)
+  }
+
+  // Collect all row numbers that have cells, custom row heights, or preserved row metadata.
+  const allRowNumbers = new Set<number>()
+  for (const rowNum of cellsByRow.keys()) {
+    allRowNumbers.add(rowNum)
+  }
+  const targetRowHeights = new Map<number, number>()
+  for (const [rowKey, heightPx] of Object.entries(sheet.rowHeights)) {
+    const row0 = Number.parseInt(rowKey, 10)
+    if (Number.isInteger(row0) && row0 >= 0 && Number.isFinite(heightPx) && heightPx > 0) {
+      const rowNum = row0 + 1
+      targetRowHeights.set(rowNum, pxToExcelRowHeightPt(heightPx))
+      allRowNumbers.add(rowNum)
+    }
+  }
+  for (const [rowNum, attrs] of existingRowAttrs.entries()) {
+    if (
+      attrs.ht !== undefined ||
+      attrs.hidden !== undefined ||
+      attrs.outlineLevel !== undefined ||
+      attrs.s !== undefined
+    ) {
+      allRowNumbers.add(rowNum)
+    }
+  }
+
+  const sortedRowNumbers = [...allRowNumbers].sort((a, b) => a - b)
+  const rowElements: XmlElement[] = []
+  for (const rowNum of sortedRowNumbers) {
+    const bucket = cellsByRow.get(rowNum)
+    const attrs: Record<string, string> = {
+      ...(existingRowAttrs.get(rowNum) ?? {}),
+      r: String(rowNum)
+    }
+    const targetHt = targetRowHeights.get(rowNum)
+    if (targetHt !== undefined) {
+      attrs.ht = String(targetHt)
+      attrs.customHeight = '1'
+    }
+
+    if (bucket !== undefined && bucket.length > 0) {
+      bucket.sort((a, b) => a.col0 - b.col0)
+      rowElements.push(
+        el(
+          'row',
+          attrs,
+          bucket.map((item) => item.el)
+        )
+      )
+    } else if (
+      targetHt !== undefined ||
+      attrs.ht !== undefined ||
+      attrs.hidden !== undefined ||
+      attrs.outlineLevel !== undefined ||
+      attrs.s !== undefined
+    ) {
+      rowElements.push(el('row', attrs))
+    }
+  }
+
+  wsChildren = upsertWorksheetChild(wsChildren, 'sheetData', el('sheetData', null, rowElements))
+
+  // 6. Patch <mergeCells>.
+  const mergeCellsEl =
+    targetMerges.length > 0
+      ? el(
+          'mergeCells',
+          { count: targetMerges.length },
+          targetMerges.map((m) => el('mergeCell', { ref: formatRangeA1(m) }))
+        )
+      : undefined
+  wsChildren = upsertWorksheetChild(wsChildren, 'mergeCells', mergeCellsEl)
+
+  // 7. Update <dimension ref="..."/>.
+  const dimRef =
+    maxRow0 >= 0 && maxCol0 >= 0
+      ? minRow0 === maxRow0 && minCol0 === maxCol0
+        ? formatA1(minRow0, minCol0)
+        : `${formatA1(minRow0, minCol0)}:${formatA1(maxRow0, maxCol0)}`
+      : 'A1'
+  wsChildren = upsertWorksheetChild(wsChildren, 'dimension', el('dimension', { ref: dimRef }))
+
+  wsRoot.children = wsChildren
+  if (wsRoot.attrs.xmlns === undefined) {
+    wsRoot.attrs.xmlns = NS_SPREADSHEETML
+  }
+  return wsRoot
+}
+
+function allocateNextId(usedIds: Set<string>, prefix: string): string {
+  let n = 1
+  while (usedIds.has(`${prefix}${n}`)) {
+    n += 1
+  }
+  const id = `${prefix}${n}`
+  usedIds.add(id)
+  return id
+}
+
+function allocateNextSheetPath(zip: ZipArchive, reservedPaths: Set<string>, workbookDir: string): string {
+  let n = 1
+  while (true) {
+    const candidate = `${workbookDir}worksheets/sheet${n}.xml`
+    if (!reservedPaths.has(candidate) && !zip.has(candidate)) {
+      reservedPaths.add(candidate)
+      return candidate
+    }
+    n += 1
+  }
+}
+
+function toRelativeTarget(workbookDir: string, fullPath: string): string {
+  if (workbookDir.length > 0 && fullPath.startsWith(workbookDir)) {
+    return fullPath.slice(workbookDir.length)
+  }
+  return `/${fullPath}`
+}
+
+function ensureContentTypeOverride(
+  ctRoot: XmlElement,
+  partPath: string,
+  contentType: string
+): void {
+  const partName = partPath.startsWith('/') ? partPath : `/${partPath}`
+  for (const child of findChildrenLocal(ctRoot, 'Override')) {
+    const existing = getAttrLocal(child, 'PartName')
+    if (existing !== undefined && existing.toLowerCase() === partName.toLowerCase()) {
+      child.attrs.ContentType = contentType
+      return
+    }
+  }
+  ctRoot.children.push(el('Override', { PartName: partName, ContentType: contentType }))
+}
+
+function removeContentTypeOverride(ctRoot: XmlElement, partPath: string): void {
+  const partName = (partPath.startsWith('/') ? partPath : `/${partPath}`).toLowerCase()
+  ctRoot.children = ctRoot.children.filter((c) => {
+    if (c.type !== 'element' || getLocalName(c.name) !== 'Override') {
+      return true
+    }
+    const existing = getAttrLocal(c, 'PartName')
+    return existing === undefined || existing.toLowerCase() !== partName
+  })
+}
+
+function upsertWorkbookChild(
+  children: XmlElement[],
+  localName: string,
+  replacement: XmlElement
+): XmlElement[] {
+  const filtered = children.filter((c) => getLocalName(c.name) !== localName)
+  filtered.push(replacement)
+  filtered.sort((a, b) => {
+    const aOrd = WORKBOOK_CHILD_ORDER[getLocalName(a.name)] ?? 99
+    const bOrd = WORKBOOK_CHILD_ORDER[getLocalName(b.name)] ?? 99
+    return aOrd - bOrd
+  })
+  return filtered
+}
+
+function writeFreshXlsxWorkbook(target: SpreadsheetWorkbookData): Buffer {
+  const targetSheets =
+    target.sheets.length > 0 ? target.sheets : [createEmptySheetData('Sheet1')]
+  const activeSheetIndex =
+    target.activeSheetIndex !== undefined &&
+    target.activeSheetIndex >= 0 &&
+    target.activeSheetIndex < targetSheets.length
+      ? target.activeSheetIndex
+      : 0
+
+  const zip = ZipArchive.create()
+  const styleBook = StyleBook.createEmpty()
+  const sst = SstBook.createEmpty()
+
+  const sheetEntries: XmlElement[] = []
+  const wbRels: XmlElement[] = []
+  const ctOverrides: XmlElement[] = [
+    el('Override', { PartName: '/xl/workbook.xml', ContentType: CT_WORKBOOK }),
+    el('Override', { PartName: '/xl/styles.xml', ContentType: CT_STYLES }),
+    el('Override', { PartName: '/xl/sharedStrings.xml', ContentType: CT_SHARED_STRINGS })
+  ]
+
+  for (let i = 0; i < targetSheets.length; i += 1) {
+    const sheet = targetSheets[i]!
+    const sheetNum = i + 1
+    const rId = `rId${sheetNum}`
+    const relTarget = `worksheets/sheet${sheetNum}.xml`
+    const fullPath = `xl/${relTarget}`
+
+    const wsRoot = patchWorksheetXml(null, sheet, i === activeSheetIndex, styleBook, sst, false)
+    zip.set(fullPath, serializeXml(wsRoot, { declaration: true }))
+
+    sheetEntries.push(
+      el('sheet', {
+        name: sheet.name,
+        sheetId: sheetNum,
+        'r:id': rId
+      })
+    )
+    wbRels.push(
+      el('Relationship', {
+        Id: rId,
+        Type: REL_TYPE_WORKSHEET,
+        Target: relTarget
+      })
+    )
+    ctOverrides.push(
+      el('Override', {
+        PartName: `/${fullPath}`,
+        ContentType: CT_WORKSHEET
+      })
+    )
+  }
+
+  const stylesRelId = `rId${targetSheets.length + 1}`
+  const sstRelId = `rId${targetSheets.length + 2}`
+  wbRels.push(
+    el('Relationship', { Id: stylesRelId, Type: REL_TYPE_STYLES, Target: 'styles.xml' }),
+    el('Relationship', {
+      Id: sstRelId,
+      Type: REL_TYPE_SHARED_STRINGS,
+      Target: 'sharedStrings.xml'
+    })
+  )
+
+  const contentTypesXml = el('Types', { xmlns: NS_CONTENT_TYPES }, [
+    el('Default', { Extension: 'rels', ContentType: CT_RELS }),
+    el('Default', { Extension: 'xml', ContentType: CT_XML }),
+    ...ctOverrides
+  ])
+
+  const rootRelsXml = el('Relationships', { xmlns: NS_PACKAGE_RELS }, [
+    el('Relationship', {
+      Id: 'rId1',
+      Type: REL_TYPE_OFFICE_DOCUMENT,
+      Target: 'xl/workbook.xml'
+    })
+  ])
+
+  const workbookXml = el(
+    'workbook',
+    {
+      xmlns: NS_SPREADSHEETML,
+      'xmlns:r': NS_OFFICE_RELS
+    },
+    [
+      el('bookViews', null, [el('workbookView', { activeTab: activeSheetIndex })]),
+      el('sheets', null, sheetEntries)
+    ]
+  )
+
+  const wbRelsXml = el('Relationships', { xmlns: NS_PACKAGE_RELS }, wbRels)
+
+  zip.set('[Content_Types].xml', serializeXml(contentTypesXml, { declaration: true }))
+  zip.set('_rels/.rels', serializeXml(rootRelsXml, { declaration: true }))
+  zip.set('xl/workbook.xml', serializeXml(workbookXml, { declaration: true }))
+  zip.set('xl/_rels/workbook.xml.rels', serializeXml(wbRelsXml, { declaration: true }))
+  zip.set('xl/styles.xml', serializeXml(styleBook.toXml(), { declaration: true }))
+  zip.set('xl/sharedStrings.xml', serializeXml(sst.toXml(), { declaration: true }))
+
+  return zip.toBuffer()
+}
+
+function patchExistingXlsxWorkbook(
+  target: SpreadsheetWorkbookData,
+  existingBytes: Buffer
+): Buffer {
+  const zip = ZipArchive.fromBuffer(existingBytes)
+
+  // Locate workbook path via _rels/.rels.
+  let workbookPath = 'xl/workbook.xml'
+  const rootRelsText = zip.readText('_rels/.rels')
+  if (rootRelsText !== null && rootRelsText.trim().length > 0) {
+    const rootRels = parseXml(rootRelsText)
+    for (const rel of parseRelationships(rootRels)) {
+      if (isRelType(rel.type, 'officeDocument')) {
+        workbookPath = resolveOoxmlTarget('', rel.target)
+        break
+      }
+    }
+  }
+
+  const wbXmlText = zip.readText(workbookPath)
+  if (wbXmlText === null || wbXmlText.trim().length === 0) {
+    return writeFreshXlsxWorkbook(target)
+  }
+
+  const lastSlash = workbookPath.lastIndexOf('/')
+  const workbookDir = lastSlash === -1 ? '' : workbookPath.slice(0, lastSlash + 1)
+  const wbRelsPath = relsPathForPart(workbookPath)
+
+  const wbRoot = parseXml(wbXmlText)
+  const wbRelsText = zip.readText(wbRelsPath)
+  const wbRelsRoot =
+    wbRelsText !== null && wbRelsText.trim().length > 0
+      ? parseXml(wbRelsText)
+      : el('Relationships', { xmlns: NS_PACKAGE_RELS })
+
+  const ctText = zip.readText('[Content_Types].xml')
+  const ctRoot =
+    ctText !== null && ctText.trim().length > 0
+      ? parseXml(ctText)
+      : el('Types', { xmlns: NS_CONTENT_TYPES }, [
+          el('Default', { Extension: 'rels', ContentType: CT_RELS }),
+          el('Default', { Extension: 'xml', ContentType: CT_XML }),
+          el('Override', { PartName: `/${workbookPath}`, ContentType: CT_WORKBOOK })
+        ])
+
+  const workbookPr = findChildLocal(wbRoot, 'workbookPr')
+  const date1904 = parseOoxmlBool(getAttrLocal(workbookPr, 'date1904'), false)
+
+  // Parse workbook relationships and clean up stale calcChain.
+  const relsList = parseRelationships(wbRelsRoot)
+  const relsById = new Map<string, OoxmlRelationship>()
+  const usedRelIds = new Set<string>()
+
+  let stylesPath: string | undefined
+  let sharedStringsPath: string | undefined
+  let themePath: string | undefined
+  const calcChainRelIds = new Set<string>()
+  const calcChainPaths: string[] = []
+
+  for (const rel of relsList) {
+    usedRelIds.add(rel.id)
+    if (isRelType(rel.type, 'calcChain')) {
+      calcChainRelIds.add(rel.id)
+      calcChainPaths.push(resolveOoxmlTarget(workbookPath, rel.target))
+      continue
+    }
+    relsById.set(rel.id, rel)
+    if (isRelType(rel.type, 'styles')) {
+      stylesPath = resolveOoxmlTarget(workbookPath, rel.target)
+    } else if (isRelType(rel.type, 'sharedStrings')) {
+      sharedStringsPath = resolveOoxmlTarget(workbookPath, rel.target)
+    } else if (isRelType(rel.type, 'theme')) {
+      themePath = resolveOoxmlTarget(workbookPath, rel.target)
+    }
+  }
+
+  // Delete stale calcChain part & references so Excel cleanly rebuilds calculation order.
+  if (calcChainRelIds.size > 0 || zip.has(`${workbookDir}calcChain.xml`)) {
+    calcChainPaths.push(`${workbookDir}calcChain.xml`)
+    for (const ccPath of calcChainPaths) {
+      zip.delete(ccPath)
+      removeContentTypeOverride(ctRoot, ccPath)
+    }
+    wbRelsRoot.children = wbRelsRoot.children.filter((c) => {
+      if (c.type !== 'element' || getLocalName(c.name) !== 'Relationship') return true
+      const id = getAttrLocal(c, 'Id')
+      return id === undefined || !calcChainRelIds.has(id)
+    })
+  }
+
+  // Load theme, styles, and shared strings.
+  const themeText =
+    themePath !== undefined ? zip.readText(themePath) : zip.readText(`${workbookDir}theme/theme1.xml`)
+  const themeColors = parseThemeColors(
+    themeText !== null && themeText.trim().length > 0 ? parseXml(themeText) : null
+  )
+
+  const resolvedStylesPath = stylesPath ?? `${workbookDir}styles.xml`
+  const stylesText = zip.readText(resolvedStylesPath)
+  const styleBook = StyleBook.fromXml(
+    stylesText !== null && stylesText.trim().length > 0 ? parseXml(stylesText) : null,
+    themeColors
+  )
+  if (stylesPath === undefined) {
+    const newId = allocateNextId(usedRelIds, 'rId')
+    wbRelsRoot.children.push(
+      el('Relationship', {
+        Id: newId,
+        Type: REL_TYPE_STYLES,
+        Target: toRelativeTarget(workbookDir, resolvedStylesPath)
+      })
+    )
+    ensureContentTypeOverride(ctRoot, resolvedStylesPath, CT_STYLES)
+  }
+
+  const resolvedSstPath = sharedStringsPath ?? `${workbookDir}sharedStrings.xml`
+  const sstText = zip.readText(resolvedSstPath)
+  const sst = SstBook.fromXml(
+    sstText !== null && sstText.trim().length > 0 ? parseXml(sstText) : null
+  )
+  if (sharedStringsPath === undefined) {
+    const newId = allocateNextId(usedRelIds, 'rId')
+    wbRelsRoot.children.push(
+      el('Relationship', {
+        Id: newId,
+        Type: REL_TYPE_SHARED_STRINGS,
+        Target: toRelativeTarget(workbookDir, resolvedSstPath)
+      })
+    )
+    ensureContentTypeOverride(ctRoot, resolvedSstPath, CT_SHARED_STRINGS)
+  }
+
+  // Reconcile existing worksheets with targetSheets.
+  const targetSheets =
+    target.sheets.length > 0 ? target.sheets : [createEmptySheetData('Sheet1')]
+  const activeSheetIndex =
+    target.activeSheetIndex !== undefined &&
+    target.activeSheetIndex >= 0 &&
+    target.activeSheetIndex < targetSheets.length
+      ? target.activeSheetIndex
+      : 0
+
+  interface ExistingSheetInfo {
+    el: XmlElement
+    name: string
+    sheetId: number
+    rId: string
+    partPath: string
+    isWorksheet: boolean
+  }
+
+  const sheetsContainer = findChildLocal(wbRoot, 'sheets')
+  const rawExistingSheets = findChildrenLocal(sheetsContainer, 'sheet')
+  const existingWorksheets: ExistingSheetInfo[] = []
+  const preservedNonWorksheets: XmlElement[] = []
+  let maxSheetId = 0
+
+  for (let i = 0; i < rawExistingSheets.length; i += 1) {
+    const sEl = rawExistingSheets[i]!
+    const name = getAttrLocal(sEl, 'name') ?? `Sheet${i + 1}`
+    const sheetIdRaw = getAttrLocal(sEl, 'sheetId')
+    const sheetId = sheetIdRaw !== undefined ? Number.parseInt(sheetIdRaw, 10) : i + 1
+    if (Number.isInteger(sheetId) && sheetId > maxSheetId) {
+      maxSheetId = sheetId
+    }
+    const rId = getAttrLocal(sEl, 'id') ?? ''
+    const rel = relsById.get(rId)
+    if (rel !== undefined && !isRelType(rel.type, 'worksheet')) {
+      preservedNonWorksheets.push(cloneElement(sEl))
+      continue
+    }
+    const partPath =
+      rel !== undefined
+        ? resolveOoxmlTarget(workbookPath, rel.target)
+        : `${workbookDir}worksheets/sheet${i + 1}.xml`
+    existingWorksheets.push({
+      el: cloneElement(sEl),
+      name,
+      sheetId: Number.isInteger(sheetId) ? sheetId : i + 1,
+      rId,
+      partPath,
+      isWorksheet: true
+    })
+  }
+
+  const usedExistingIndices = new Set<number>()
+  const matchedByTargetIdx = new Map<number, ExistingSheetInfo>()
+
+  // Pass 1: exact sheet name match.
+  for (let i = 0; i < targetSheets.length; i += 1) {
+    const tSheet = targetSheets[i]!
+    const foundIdx = existingWorksheets.findIndex(
+      (ex, idx) => ex.name === tSheet.name && !usedExistingIndices.has(idx)
+    )
+    if (foundIdx !== -1) {
+      usedExistingIndices.add(foundIdx)
+      matchedByTargetIdx.set(i, existingWorksheets[foundIdx]!)
+    }
+  }
+
+  // Pass 2: positional index match for renamed sheets.
+  for (let i = 0; i < targetSheets.length; i += 1) {
+    if (matchedByTargetIdx.has(i)) continue
+    if (i < existingWorksheets.length && !usedExistingIndices.has(i)) {
+      usedExistingIndices.add(i)
+      matchedByTargetIdx.set(i, existingWorksheets[i]!)
+    }
+  }
+
+  // Remove deleted worksheets from archive, rels, and content types.
+  const deletedRelIds = new Set<string>()
+  for (let idx = 0; idx < existingWorksheets.length; idx += 1) {
+    if (usedExistingIndices.has(idx)) continue
+    const removed = existingWorksheets[idx]!
+    if (removed.rId.length > 0) {
+      deletedRelIds.add(removed.rId)
+    }
+    zip.delete(removed.partPath)
+    zip.delete(relsPathForPart(removed.partPath))
+    removeContentTypeOverride(ctRoot, removed.partPath)
+  }
+
+  if (deletedRelIds.size > 0) {
+    wbRelsRoot.children = wbRelsRoot.children.filter((c) => {
+      if (c.type !== 'element' || getLocalName(c.name) !== 'Relationship') return true
+      const id = getAttrLocal(c, 'Id')
+      return id === undefined || !deletedRelIds.has(id)
+    })
+  }
+
+  const reservedPaths = new Set<string>(
+    [...matchedByTargetIdx.values()].map((info) => info.partPath)
+  )
+
+  // Patch matched worksheets and create newly added worksheets in target order.
+  const finalSheetEls: XmlElement[] = []
+  for (let i = 0; i < targetSheets.length; i += 1) {
+    const tSheet = targetSheets[i]!
+    const matched = matchedByTargetIdx.get(i)
+    const isActive = i === activeSheetIndex
+
+    if (matched !== undefined) {
+      const existingWsText = zip.readText(matched.partPath)
+      const existingWsRoot =
+        existingWsText !== null && existingWsText.trim().length > 0
+          ? parseXml(existingWsText)
+          : null
+      const patchedWs = patchWorksheetXml(
+        existingWsRoot,
+        tSheet,
+        isActive,
+        styleBook,
+        sst,
+        date1904
+      )
+      zip.set(matched.partPath, serializeXml(patchedWs, { declaration: true }))
+
+      matched.el.attrs.name = tSheet.name
+      finalSheetEls.push(matched.el)
+    } else {
+      maxSheetId += 1
+      const newRelId = allocateNextId(usedRelIds, 'rId')
+      const newPartPath = allocateNextSheetPath(zip, reservedPaths, workbookDir)
+
+      const freshWs = patchWorksheetXml(null, tSheet, isActive, styleBook, sst, date1904)
+      zip.set(newPartPath, serializeXml(freshWs, { declaration: true }))
+
+      wbRelsRoot.children.push(
+        el('Relationship', {
+          Id: newRelId,
+          Type: REL_TYPE_WORKSHEET,
+          Target: toRelativeTarget(workbookDir, newPartPath)
+        })
+      )
+      ensureContentTypeOverride(ctRoot, newPartPath, CT_WORKSHEET)
+
+      finalSheetEls.push(
+        el('sheet', {
+          name: tSheet.name,
+          sheetId: maxSheetId,
+          'r:id': newRelId
+        })
+      )
+    }
+  }
+
+  for (const nonWs of preservedNonWorksheets) {
+    finalSheetEls.push(nonWs)
+  }
+
+  // Update <bookViews> and <sheets> in workbook.xml.
+  let wbChildren = wbRoot.children.filter((c): c is XmlElement => c.type === 'element')
+  let bookViewsEl = findChildLocal(wbChildren, 'bookViews')
+  if (bookViewsEl === undefined) {
+    bookViewsEl = el('bookViews', null, [el('workbookView', { activeTab: activeSheetIndex })])
+  } else {
+    const wbViewEl = findChildLocal(bookViewsEl, 'workbookView')
+    if (wbViewEl !== undefined) {
+      wbViewEl.attrs.activeTab = String(activeSheetIndex)
+    } else {
+      bookViewsEl.children.push(el('workbookView', { activeTab: activeSheetIndex }))
+    }
+  }
+  wbChildren = upsertWorkbookChild(wbChildren, 'bookViews', bookViewsEl)
+  wbChildren = upsertWorkbookChild(wbChildren, 'sheets', el('sheets', null, finalSheetEls))
+  wbRoot.children = wbChildren
+  if (wbRoot.attrs.xmlns === undefined) {
+    wbRoot.attrs.xmlns = NS_SPREADSHEETML
+  }
+  if (wbRoot.attrs['xmlns:r'] === undefined) {
+    wbRoot.attrs['xmlns:r'] = NS_OFFICE_RELS
+  }
+
+  // Write modified XML parts back into the archive; untouched parts stay raw and un-recompressed.
+  zip.set(workbookPath, serializeXml(wbRoot, { declaration: true }))
+  zip.set(wbRelsPath, serializeXml(wbRelsRoot, { declaration: true }))
+  zip.set('[Content_Types].xml', serializeXml(ctRoot, { declaration: true }))
+  zip.set(resolvedStylesPath, serializeXml(styleBook.toXml(), { declaration: true }))
+  zip.set(resolvedSstPath, serializeXml(sst.toXml(), { declaration: true }))
+
+  return zip.toBuffer()
+}
+
+/**
+ * Writes `SpreadsheetWorkbookData` to an `.xlsx` buffer natively.
+ * When `existingBytes` is provided, patches the existing archive in place to preserve
+ * untouched ZIP parts, workbook metadata, borders, fonts, and frozen panes.
+ */
+export function writeXlsxWorkbook(
+  workbook: SpreadsheetWorkbookData,
+  existingBytes?: Buffer
+): Buffer {
+  if (existingBytes !== undefined && existingBytes.byteLength > 0) {
+    return patchExistingXlsxWorkbook(workbook, existingBytes)
+  }
+  return writeFreshXlsxWorkbook(workbook)
+}
+
+/** Creates a minimal valid empty `.xlsx` buffer containing a single blank sheet (`Sheet1`). */
+export function createEmptyXlsxWorkbookBuffer(): Buffer {
+  return writeFreshXlsxWorkbook({
+    sheets: [createEmptySheetData('Sheet1')],
+    activeSheetIndex: 0
+  })
+}

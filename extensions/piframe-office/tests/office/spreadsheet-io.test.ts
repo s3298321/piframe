@@ -1,0 +1,1082 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { SpreadsheetWorkbookData } from '../../src/shared/types'
+import {
+  convertOfficeToModern,
+  createEmptyOfficeFile,
+  extractOfficePlainText,
+  readOfficeFile,
+  saveOfficeCopy,
+  writeOfficeSpreadsheet
+} from '../../src/main/vault/office/index'
+import {
+  type XmlElement,
+  ZipArchive,
+  el,
+  findChild,
+  findChildren,
+  findDescendant,
+  getAttr,
+  getText,
+  parseXml,
+  serializeXml
+} from '../../src/main/vault/office/ooxml'
+import {
+  createEmptyXlsBuffer,
+  createEmptyXlsxBuffer,
+  readXlsBuffer,
+  readXlsxBuffer,
+  writeXlsBuffer,
+  writeXlsxBuffer
+} from '../../src/main/vault/office/spreadsheet-io'
+import {
+  StyleBook,
+  parseSheetPane,
+  parseThemeColors,
+  shiftSharedFormula
+} from '../../src/main/vault/office/xlsx'
+
+const tempDirs: string[] = []
+
+function makeTempVault(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'piframe-sheet-test-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+const NS_MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const NS_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships'
+const NS_CT = 'http://schemas.openxmlformats.org/package/2006/content-types'
+
+/** Helper to construct a raw OOXML `.xlsx` ZIP archive directly from XML ASTs for edge-case testing. */
+function buildRawXlsxArchive(options: {
+  sheets: Array<{ name: string; xml: XmlElement }>
+  styles?: XmlElement
+  sharedStrings?: XmlElement
+  workbookPr?: Record<string, string | number | boolean>
+  activeTab?: number
+  extraEntries?: Record<string, string | Buffer>
+  extraWbRels?: XmlElement[]
+  extraCtOverrides?: XmlElement[]
+}): Buffer {
+  const zip = ZipArchive.create()
+  const ctOverrides: XmlElement[] = [
+    el('Override', {
+      PartName: '/xl/workbook.xml',
+      ContentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'
+    })
+  ]
+  const wbRels: XmlElement[] = []
+  const sheetNodes: XmlElement[] = []
+
+  options.sheets.forEach((s, idx) => {
+    const num = idx + 1
+    const rId = `rId${num}`
+    const target = `worksheets/sheet${num}.xml`
+    zip.set(`xl/${target}`, serializeXml(s.xml, { declaration: true }))
+    sheetNodes.push(el('sheet', { name: s.name, sheetId: num, 'r:id': rId }))
+    wbRels.push(
+      el('Relationship', {
+        Id: rId,
+        Type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet',
+        Target: target
+      })
+    )
+    ctOverrides.push(
+      el('Override', {
+        PartName: `/xl/${target}`,
+        ContentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'
+      })
+    )
+  })
+
+  let nextRel = options.sheets.length + 1
+  if (options.styles !== undefined) {
+    zip.set('xl/styles.xml', serializeXml(options.styles, { declaration: true }))
+    wbRels.push(
+      el('Relationship', {
+        Id: `rId${nextRel++}`,
+        Type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles',
+        Target: 'styles.xml'
+      })
+    )
+    ctOverrides.push(
+      el('Override', {
+        PartName: '/xl/styles.xml',
+        ContentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml'
+      })
+    )
+  }
+
+  if (options.sharedStrings !== undefined) {
+    zip.set('xl/sharedStrings.xml', serializeXml(options.sharedStrings, { declaration: true }))
+    wbRels.push(
+      el('Relationship', {
+        Id: `rId${nextRel++}`,
+        Type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings',
+        Target: 'sharedStrings.xml'
+      })
+    )
+    ctOverrides.push(
+      el('Override', {
+        PartName: '/xl/sharedStrings.xml',
+        ContentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml'
+      })
+    )
+  }
+
+  if (options.extraWbRels) {
+    wbRels.push(...options.extraWbRels)
+  }
+  if (options.extraCtOverrides) {
+    ctOverrides.push(...options.extraCtOverrides)
+  }
+
+  const ctXml = el('Types', { xmlns: NS_CT }, [
+    el('Default', {
+      Extension: 'rels',
+      ContentType: 'application/vnd.openxmlformats-package.relationships+xml'
+    }),
+    el('Default', { Extension: 'xml', ContentType: 'application/xml' }),
+    ...ctOverrides
+  ])
+  const rootRelsXml = el('Relationships', { xmlns: NS_RELS }, [
+    el('Relationship', {
+      Id: 'rId1',
+      Type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument',
+      Target: 'xl/workbook.xml'
+    })
+  ])
+  const wbChildren: XmlElement[] = []
+  if (options.workbookPr !== undefined) {
+    wbChildren.push(el('workbookPr', options.workbookPr))
+  }
+  wbChildren.push(el('bookViews', null, [el('workbookView', { activeTab: options.activeTab ?? 0 })]))
+  wbChildren.push(el('sheets', null, sheetNodes))
+
+  const wbXml = el('workbook', { xmlns: NS_MAIN, 'xmlns:r': NS_R }, wbChildren)
+  const wbRelsXml = el('Relationships', { xmlns: NS_RELS }, wbRels)
+
+  zip.set('[Content_Types].xml', serializeXml(ctXml, { declaration: true }))
+  zip.set('_rels/.rels', serializeXml(rootRelsXml, { declaration: true }))
+  zip.set('xl/workbook.xml', serializeXml(wbXml, { declaration: true }))
+  zip.set('xl/_rels/workbook.xml.rels', serializeXml(wbRelsXml, { declaration: true }))
+
+  if (options.extraEntries) {
+    for (const [entryPath, content] of Object.entries(options.extraEntries)) {
+      zip.set(entryPath, content)
+    }
+  }
+
+  return zip.toBuffer()
+}
+
+/** Finds a `<c r="ADDR">` element in a parsed worksheet XML root. */
+function findCellEl(wsRoot: XmlElement, addr: string): XmlElement | undefined {
+  const sheetData = findChild(wsRoot, 'sheetData')
+  for (const row of findChildren(sheetData, 'row')) {
+    for (const c of findChildren(row, 'c')) {
+      if (getAttr(c, 'r') === addr) {
+        return c
+      }
+    }
+  }
+  return undefined
+}
+
+/** Resolves a worksheet's zip path by sheet name from a raw `.xlsx` ZipArchive. */
+function getWorksheetRootByName(zip: ZipArchive, sheetName: string): XmlElement {
+  const wbRoot = parseXml(zip.readText('xl/workbook.xml')!)
+  const wbRelsRoot = parseXml(zip.readText('xl/_rels/workbook.xml.rels')!)
+  const relMap = new Map<string, string>()
+  for (const rel of findChildren(wbRelsRoot, 'Relationship')) {
+    relMap.set(getAttr(rel, 'Id')!, getAttr(rel, 'Target')!)
+  }
+  const sheetsEl = findChild(wbRoot, 'sheets')
+  const sheetEl = findChildren(sheetsEl, 'sheet').find((s) => getAttr(s, 'name') === sheetName)
+  if (!sheetEl) {
+    throw new Error(`Sheet "${sheetName}" not found in workbook.xml`)
+  }
+  const target = relMap.get(getAttr(sheetEl, 'r:id')!)!
+  const partPath = target.startsWith('/') ? target.slice(1) : `xl/${target}`
+  return parseXml(zip.readText(partPath)!)
+}
+
+describe('spreadsheet-io (.xlsx and .xls)', () => {
+  it('round-trips .xlsx values, formulas, styles, merges, column widths, and row heights', async () => {
+    const input: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'Budget',
+          rowCount: 10,
+          colCount: 5,
+          colWidths: { 0: 192, 1: 128 },
+          rowHeights: { 0: 36, 3: 28 },
+          merges: [{ startRow: 0, startCol: 0, endRow: 0, endCol: 1 }],
+          cells: {
+            A1: {
+              value: 'Q1 Budget',
+              display: 'Q1 Budget',
+              style: {
+                bold: true,
+                italic: true,
+                underline: true,
+                color: '#FFFFFF',
+                fill: '#1E3A8A',
+                align: 'center',
+                wrap: true
+              }
+            },
+            A2: { value: 'Rent', display: 'Rent' },
+            B2: { value: 1200, display: '$1,200.00', style: { numFmt: '$#,##0.00', align: 'right' } },
+            A3: { value: 'Cloud', display: 'Cloud' },
+            B3: { value: 350.5, display: '$350.50', style: { numFmt: '$#,##0.00' } },
+            A4: { value: 'Total', display: 'Total', style: { bold: true } },
+            B4: {
+              formula: '=SUM(B2:B3)',
+              value: 1550.5,
+              display: '1550.5',
+              style: { bold: true, numFmt: '$#,##0.00' }
+            },
+            C2: { value: true, display: 'TRUE' }
+          }
+        },
+        {
+          name: 'Notes',
+          rowCount: 4,
+          colCount: 2,
+          colWidths: {},
+          rowHeights: {},
+          merges: [],
+          cells: {
+            A1: { value: 'Reviewed', display: 'Reviewed' }
+          }
+        }
+      ]
+    }
+
+    const buf = await writeXlsxBuffer(input)
+    expect(buf.byteLength).toBeGreaterThan(500)
+
+    const { workbook, warnings } = await readXlsxBuffer(buf)
+    expect(warnings).toEqual([])
+    expect(workbook.sheets.map((s) => s.name)).toEqual(['Budget', 'Notes'])
+
+    const budget = workbook.sheets[0]!
+    expect(budget.cells.A1?.value).toBe('Q1 Budget')
+    expect(budget.cells.A1?.style).toMatchObject({
+      bold: true,
+      italic: true,
+      underline: true,
+      color: '#FFFFFF',
+      fill: '#1E3A8A',
+      align: 'center',
+      wrap: true
+    })
+    expect(budget.cells.B2?.value).toBe(1200)
+    expect(budget.cells.B2?.style?.numFmt).toBe('$#,##0.00')
+    expect(budget.cells.B2?.style?.align).toBe('right')
+    expect(budget.cells.B4?.formula).toBe('=SUM(B2:B3)')
+    expect(budget.cells.B4?.value).toBe(1550.5)
+    expect(budget.cells.C2?.value).toBe(true)
+    expect(budget.merges).toEqual([{ startRow: 0, startCol: 0, endRow: 0, endCol: 1 }])
+    expect(budget.colWidths[0]).toBe(192)
+    expect(budget.colWidths[1]).toBe(128)
+    expect(budget.rowHeights[0]).toBe(36)
+    expect(budget.rowHeights[3]).toBe(28)
+
+    // Verify underlying OOXML XML stores Excel char widths and point heights, not raw CSS px.
+    const zip = ZipArchive.fromBuffer(buf)
+    const rawBudget = getWorksheetRootByName(zip, 'Budget')
+    const cols = findChildren(findChild(rawBudget, 'cols'), 'col')
+    const col1 = cols.find((c) => getAttr(c, 'min') === '1')
+    const col2 = cols.find((c) => getAttr(c, 'min') === '2')
+    expect(Number(getAttr(col1, 'width'))).toBe(24)
+    expect(Number(getAttr(col2, 'width'))).toBe(16)
+
+    const rows = findChildren(findChild(rawBudget, 'sheetData'), 'row')
+    const row1 = rows.find((r) => getAttr(r, 'r') === '1')
+    const row4 = rows.find((r) => getAttr(r, 'r') === '4')
+    expect(Number(getAttr(row1, 'ht'))).toBe(27)
+    expect(Number(getAttr(row4, 'ht'))).toBe(21)
+
+    expect(workbook.sheets[1]?.cells.A1?.value).toBe('Reviewed')
+  })
+
+  it('reads dates, rich text, inline strings, shared formulas, errors, and detects warnings', async () => {
+    const stylesXml = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 1 }, [
+        el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })])
+      ]),
+      el('fills', { count: 2 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })])
+      ]),
+      el('borders', { count: 1 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')])
+      ]),
+      el('cellXfs', { count: 2 }, [
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0 }),
+        // Built-in numFmtId 14 = 'm/d/yy' (date format)
+        el('xf', { numFmtId: 14, fontId: 0, fillId: 0, borderId: 0, applyNumberFormat: 1 })
+      ])
+    ])
+
+    const sstXml = el('sst', { xmlns: NS_MAIN, count: 2, uniqueCount: 2 }, [
+      // Rich text with leading/trailing whitespace and phonetic run (rPh should be ignored)
+      el('si', null, [
+        el('r', null, [el('t', { 'xml:space': 'preserve' }, 'Hello ')]),
+        el('r', null, [el('rPr', null, [el('b')]), el('t', null, 'World')]),
+        el('rPh', { sb: 0, eb: 5 }, [el('t', null, 'IGNORED')])
+      ]),
+      el('si', null, [el('t', { 'xml:space': 'preserve' }, '  padded_x000A_line2  ')])
+    ])
+
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [
+        el('row', { r: 1 }, [
+          // 46096 = 2026-03-15 in 1900 date system
+          el('c', { r: 'A1', s: 1 }, [el('v', null, '46096')]),
+          // Inline string with rich text runs
+          el('c', { r: 'B1', t: 'inlineStr' }, [
+            el('is', null, [
+              el('r', null, [el('t', { 'xml:space': 'preserve' }, 'Inline ')]),
+              el('r', null, [el('t', null, 'Text')])
+            ])
+          ]),
+          // ISO date cell (type="d")
+          el('c', { r: 'C1', t: 'd' }, [el('v', null, '2026-07-04')]),
+          // Error cell (type="e")
+          el('c', { r: 'D1', t: 'e' }, [el('v', null, '#DIV/0!')])
+        ]),
+        el('row', { r: 2 }, [
+          el('c', { r: 'A2', t: 's' }, [el('v', null, '0')]),
+          el('c', { r: 'B2', t: 's' }, [el('v', null, '1')]),
+          el('c', { r: 'C2' }, [el('v', null, '10')]),
+          // Master shared formula: C2*$E$1+Sheet2!A2
+          el('c', { r: 'D2' }, [
+            el('f', { t: 'shared', ref: 'D2:D4', si: 0 }, 'C2*$E$1+Sheet2!A2'),
+            el('v', null, '20')
+          ])
+        ]),
+        el('row', { r: 3 }, [
+          el('c', { r: 'C3' }, [el('v', null, '15')]),
+          // Dependent shared formula (si=0) -> should shift to =C3*$E$1+Sheet2!A3
+          el('c', { r: 'D3' }, [
+            el('f', { t: 'shared', si: 0 }),
+            el('v', null, '30')
+          ]),
+          // Formula with string result (t="str")
+          el('c', { r: 'E3', t: 'str' }, [
+            el('f', null, 'CONCAT("A", "B")'),
+            el('v', null, 'AB')
+          ])
+        ]),
+        el('row', { r: 4 }, [
+          el('c', { r: 'C4' }, [el('v', null, '20')]),
+          el('c', { r: 'D4' }, [
+            el('f', { t: 'shared', si: 0 }),
+            el('v', null, '40')
+          ])
+        ])
+      ])
+    ])
+
+    const rawBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Data', xml: sheetXml }],
+      styles: stylesXml,
+      sharedStrings: sstXml,
+      extraEntries: {
+        'xl/charts/chart1.xml': '<chartSpace/>',
+        'xl/pivotTables/pivotTable1.xml': '<pivotTableDefinition/>',
+        'xl/vbaProject.bin': Buffer.from([0x01, 0x02, 0x03]),
+        'xl/drawings/drawing1.xml':
+          '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><xdr:twoCellAnchor/></xdr:wsDr>'
+      }
+    })
+
+    const { workbook, warnings } = await readXlsxBuffer(rawBuf)
+    const sheet = workbook.sheets[0]!
+    expect(sheet.cells.A1?.value).toBe('2026-03-15')
+    expect(sheet.cells.A1?.display).toBe('2026-03-15')
+    expect(sheet.cells.B1?.value).toBe('Inline Text')
+    expect(sheet.cells.C1?.value).toBe('2026-07-04')
+    expect(sheet.cells.D1?.value).toBe('#DIV/0!')
+    expect(sheet.cells.A2?.value).toBe('Hello World')
+    expect(sheet.cells.B2?.value).toBe('  padded\nline2  ')
+    expect(sheet.cells.D2?.formula).toBe('=C2*$E$1+Sheet2!A2')
+    expect(sheet.cells.D2?.value).toBe(20)
+    expect(sheet.cells.D3?.formula).toBe('=C3*$E$1+Sheet2!A3')
+    expect(sheet.cells.D3?.value).toBe(30)
+    expect(sheet.cells.D4?.formula).toBe('=C4*$E$1+Sheet2!A4')
+    expect(sheet.cells.D4?.value).toBe(40)
+    expect(sheet.cells.E3?.formula).toBe('=CONCAT("A", "B")')
+    expect(sheet.cells.E3?.value).toBe('AB')
+
+    const codes = warnings.map((w) => w.code)
+    expect(codes).toContain('charts')
+    expect(codes).toContain('pivots')
+    expect(codes).toContain('macros')
+    expect(codes).toContain('drawings')
+  })
+
+  it('supports date1904 workbooks, theme/indexed colors, tints, and shared formula edge cases', async () => {
+    const themeXml = el(
+      'a:theme',
+      { 'xmlns:a': 'http://schemas.openxmlformats.org/drawingml/2006/main', name: 'Custom' },
+      [
+        el('a:themeElements', null, [
+          el('a:clrScheme', { name: 'Custom' }, [
+            el('a:dk1', null, [el('a:sysClr', { val: 'windowText', lastClr: '000000' })]),
+            el('a:lt1', null, [el('a:sysClr', { val: 'window', lastClr: 'FFFFFF' })]),
+            el('a:dk2', null, [el('a:srgbClr', { val: '1F497D' })]),
+            el('a:lt2', null, [el('a:srgbClr', { val: 'EEECE1' })]),
+            el('a:accent1', null, [el('a:srgbClr', { val: '2563EB' })])
+          ])
+        ])
+      ]
+    )
+
+    const stylesXml = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 3 }, [
+        el('font', null, [
+          el('sz', { val: 11 }),
+          el('color', { theme: 1 }),
+          el('name', { val: 'Calibri' })
+        ]),
+        // Theme accent1 color
+        el('font', null, [
+          el('b'),
+          el('sz', { val: 12 }),
+          el('color', { theme: 4 }),
+          el('name', { val: 'Arial' })
+        ]),
+        // Indexed color 10 = #FF0000 in standard palette
+        el('font', null, [
+          el('color', { indexed: 10 }),
+          el('name', { val: 'Calibri' })
+        ])
+      ]),
+      el('fills', { count: 3 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })]),
+        // Fill with bgColor fallback when fgColor is absent
+        el('fill', null, [
+          el('patternFill', { patternType: 'solid' }, [el('bgColor', { rgb: 'FFFEF08A' })])
+        ])
+      ]),
+      el('borders', { count: 1 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')])
+      ]),
+      el('cellXfs', { count: 4 }, [
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0 }),
+        // Date format (numFmtId 14)
+        el('xf', { numFmtId: 14, fontId: 0, fillId: 0, borderId: 0, applyNumberFormat: 1 }),
+        // Theme accent1 font + bgColor fill
+        el('xf', { numFmtId: 0, fontId: 1, fillId: 2, borderId: 0, applyFont: 1, applyFill: 1 }),
+        // Indexed font color
+        el('xf', { numFmtId: 0, fontId: 2, fillId: 0, borderId: 0, applyFont: 1 })
+      ])
+    ])
+
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [
+        el('row', { r: 1 }, [
+          // 44634 in 1904 date system = 2026-03-15
+          el('c', { r: 'A1', s: 1 }, [el('v', null, '44634')]),
+          // Theme accent1 + fill
+          el('c', { r: 'B1', s: 2, t: 'inlineStr' }, [el('is', null, [el('t', null, 'Themed')])]),
+          // Indexed red
+          el('c', { r: 'C1', s: 3, t: 'inlineStr' }, [el('is', null, [el('t', null, 'Indexed')])]),
+          // Unstyled default cell with fontId=0 theme=1 should NOT get spurious #000000 style
+          el('c', { r: 'D1', s: 0, t: 'inlineStr' }, [el('is', null, [el('t', null, 'Plain')])])
+        ])
+      ])
+    ])
+
+    const rawBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Dates1904', xml: sheetXml }],
+      styles: stylesXml,
+      workbookPr: { date1904: 1 },
+      extraEntries: {
+        'xl/theme/theme1.xml': serializeXml(themeXml, { declaration: true })
+      },
+      extraWbRels: [
+        el('Relationship', {
+          Id: 'rId99',
+          Type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme',
+          Target: 'theme/theme1.xml'
+        })
+      ]
+    })
+
+    const { workbook } = await readXlsxBuffer(rawBuf)
+    const sheet = workbook.sheets[0]!
+    expect(sheet.cells.A1?.value).toBe('2026-03-15')
+    expect(sheet.cells.B1?.style).toMatchObject({
+      bold: true,
+      color: '#2563EB',
+      fill: '#FEF08A'
+    })
+    expect(sheet.cells.C1?.style?.color).toBe('#FF0000')
+    expect(sheet.cells.D1?.style).toBeUndefined()
+
+    // Direct unit check on shared formula shifter (anchors, string literals, functions, 2D shift)
+    expect(shiftSharedFormula('SUM($A1:B$2)+LOG10(C1)+"A1"', 2, 1)).toBe(
+      'SUM($A3:C$2)+LOG10(D3)+"A1"'
+    )
+    expect(shiftSharedFormula("'My Sheet'!A1+$B$1", 1, 2)).toBe("'My Sheet'!C2+$B$1")
+  })
+
+  it('patches existing .xlsx in place preserving untouched parts, sheets, borders, fonts, frozen panes, and metadata while cleaning calcChain', async () => {
+    const origStyles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 3 }, [
+        el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })]),
+        el('font', null, [el('b'), el('sz', { val: 16 }), el('name', { val: 'Georgia' })]),
+        el('font', null, [el('sz', { val: 12 }), el('name', { val: 'Courier New' })])
+      ]),
+      el('fills', { count: 2 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })])
+      ]),
+      el('borders', { count: 2 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')]),
+        el('border', null, [
+          el('left'),
+          el('right'),
+          el('top'),
+          el('bottom', { style: 'thick' }, [el('color', { rgb: 'FF000000' })]),
+          el('diagonal')
+        ])
+      ]),
+      el('cellXfs', { count: 3 }, [
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 }),
+        el('xf', {
+          numFmtId: 0,
+          fontId: 1,
+          fillId: 0,
+          borderId: 1,
+          xfId: 0,
+          applyFont: 1,
+          applyBorder: 1
+        }),
+        el('xf', { numFmtId: 0, fontId: 2, fillId: 0, borderId: 0, xfId: 0, applyFont: 1 })
+      ])
+    ])
+
+    const origSst = el('sst', { xmlns: NS_MAIN, count: 2, uniqueCount: 2 }, [
+      el('si', null, [el('t', null, 'Original Title')]),
+      el('si', null, [el('t', null, 'Keep Me')])
+    ])
+
+    const summaryXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetViews', null, [el('sheetView', { tabSelected: 1, workbookViewId: 0 })]),
+      el('sheetData', null, [
+        el('row', { r: 1 }, [
+          el('c', { r: 'A1', s: 1, t: 's' }, [el('v', null, '0')]),
+          el('c', { r: 'B1' }, [el('v', null, '42')])
+        ])
+      ])
+    ])
+
+    const archiveXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetViews', null, [
+        el('sheetView', { workbookViewId: 0 }, [
+          el('pane', { ySplit: 1, topLeftCell: 'A2', activePane: 'bottomLeft', state: 'frozen' })
+        ])
+      ]),
+      el('sheetData', null, [
+        el('row', { r: 1 }, [el('c', { r: 'A1', s: 2, t: 's' }, [el('v', null, '1')])])
+      ])
+    ])
+
+    const corePropsXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">' +
+      '<dc:creator>Piframe Author</dc:creator></cp:coreProperties>'
+    const untouchedChartPayload = '<c:chartSpace><c:title>Untouched Chart</c:title></c:chartSpace>'
+
+    const origBytes = buildRawXlsxArchive({
+      sheets: [
+        { name: 'Summary', xml: summaryXml },
+        { name: 'Archive', xml: archiveXml }
+      ],
+      styles: origStyles,
+      sharedStrings: origSst,
+      extraEntries: {
+        'docProps/core.xml': corePropsXml,
+        'xl/charts/chart1.xml': untouchedChartPayload,
+        'xl/calcChain.xml': '<calcChain xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>'
+      },
+      extraWbRels: [
+        el('Relationship', {
+          Id: 'rId50',
+          Type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain',
+          Target: 'calcChain.xml'
+        })
+      ],
+      extraCtOverrides: [
+        el('Override', {
+          PartName: '/xl/calcChain.xml',
+          ContentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml'
+        })
+      ]
+    })
+
+    const { workbook } = await readXlsxBuffer(origBytes)
+
+    // Edit Summary!A1, clear Summary!B1, reorder Archive first, and add a third sheet.
+    const summary = workbook.sheets[0]!
+    summary.cells.A1 = {
+      ...summary.cells.A1,
+      value: 'Updated Title',
+      display: 'Updated Title'
+    }
+    delete summary.cells.B1
+
+    const archive = workbook.sheets[1]!
+    const patchedBytes = await writeXlsxBuffer(
+      {
+        activeSheetIndex: 1,
+        sheets: [
+          archive,
+          summary,
+          {
+            name: 'NewSheet',
+            cells: { A1: { value: 'Fresh', display: 'Fresh' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 1,
+            colCount: 1
+          }
+        ]
+      },
+      origBytes
+    )
+
+    // Verify via native readback.
+    const reread = await readXlsxBuffer(patchedBytes)
+    expect(reread.workbook.activeSheetIndex).toBe(1)
+    expect(reread.workbook.sheets.map((s) => s.name)).toEqual(['Archive', 'Summary', 'NewSheet'])
+    expect(reread.workbook.sheets[0]?.cells.A1?.value).toBe('Keep Me')
+    expect(reread.workbook.sheets[1]?.cells.A1?.value).toBe('Updated Title')
+    expect(reread.workbook.sheets[1]?.cells.B1).toBeUndefined()
+    expect(reread.workbook.sheets[2]?.cells.A1?.value).toBe('Fresh')
+
+    // Verify raw archive entries & XML preservation.
+    const zip = ZipArchive.fromBuffer(patchedBytes)
+    expect(zip.readText('docProps/core.xml')).toBe(corePropsXml)
+    expect(zip.readText('xl/charts/chart1.xml')).toBe(untouchedChartPayload)
+    // Stale calcChain must be cleaned up on in-place patch.
+    expect(zip.has('xl/calcChain.xml')).toBe(false)
+    expect(zip.readText('[Content_Types].xml')).not.toContain('calcChain')
+    expect(zip.readText('xl/_rels/workbook.xml.rels')).not.toContain('calcChain')
+
+    const styleBook = StyleBook.fromXml(
+      parseXml(zip.readText('xl/styles.xml')!),
+      parseThemeColors(null)
+    )
+
+    const vArchive = getWorksheetRootByName(zip, 'Archive')
+    expect(parseSheetPane(vArchive)).toMatchObject({ state: 'frozen', ySplit: 1 })
+    const archiveA1Xf = Number(getAttr(findCellEl(vArchive, 'A1'), 's'))
+    expect(styleBook.inspectCellXf(archiveA1Xf)?.font?.name).toBe('Courier New')
+    expect(styleBook.inspectCellXf(archiveA1Xf)?.font?.size).toBe(12)
+
+    const vSummary = getWorksheetRootByName(zip, 'Summary')
+    const summaryA1Xf = Number(getAttr(findCellEl(vSummary, 'A1'), 's'))
+    const summaryA1Style = styleBook.inspectCellXf(summaryA1Xf)
+    expect(summaryA1Style?.font?.name).toBe('Georgia')
+    expect(summaryA1Style?.font?.size).toBe(16)
+    expect(summaryA1Style?.font?.bold).toBe(true)
+    expect(summaryA1Style?.border?.bottom?.style).toBe('thick')
+    expect(findCellEl(vSummary, 'B1')).toBeUndefined()
+
+    const vNew = getWorksheetRootByName(zip, 'NewSheet')
+    expect(findCellEl(vNew, 'A1')).toBeDefined()
+  })
+
+  it('clears removed styles, numFmt, and deleted cell styles during in-place .xlsx patch', async () => {
+    const origStyles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('numFmts', { count: 1 }, [el('numFmt', { numFmtId: 164, formatCode: '$#,##0.00' })]),
+      el('fonts', { count: 3 }, [
+        el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })]),
+        el('font', null, [
+          el('b'),
+          el('i'),
+          el('u'),
+          el('sz', { val: 14 }),
+          el('color', { rgb: 'FFFF0000' }),
+          el('name', { val: 'Georgia' })
+        ]),
+        el('font', null, [el('b'), el('sz', { val: 11 }), el('name', { val: 'Calibri' })])
+      ]),
+      el('fills', { count: 4 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })]),
+        el('fill', null, [
+          el('patternFill', { patternType: 'solid' }, [el('fgColor', { rgb: 'FFFFFF00' })])
+        ]),
+        el('fill', null, [
+          el('patternFill', { patternType: 'solid' }, [el('fgColor', { rgb: 'FF00FF00' })])
+        ])
+      ]),
+      el('borders', { count: 2 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')]),
+        el('border', null, [
+          el('left'),
+          el('right'),
+          el('top'),
+          el('bottom', { style: 'thin' }, [el('color', { rgb: 'FF000000' })]),
+          el('diagonal')
+        ])
+      ]),
+      el('cellXfs', { count: 3 }, [
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 }),
+        el(
+          'xf',
+          {
+            numFmtId: 164,
+            fontId: 1,
+            fillId: 2,
+            borderId: 1,
+            xfId: 0,
+            applyNumberFormat: 1,
+            applyFont: 1,
+            applyFill: 1,
+            applyBorder: 1,
+            applyAlignment: 1
+          },
+          [el('alignment', { horizontal: 'center', vertical: 'middle', wrapText: 1 })]
+        ),
+        el('xf', {
+          numFmtId: 0,
+          fontId: 2,
+          fillId: 3,
+          borderId: 0,
+          xfId: 0,
+          applyFont: 1,
+          applyFill: 1
+        })
+      ])
+    ])
+
+    const origSst = el('sst', { xmlns: NS_MAIN, count: 1, uniqueCount: 1 }, [
+      el('si', null, [el('t', null, 'Delete Me')])
+    ])
+
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [
+        el('row', { r: 1 }, [
+          el('c', { r: 'A1', s: 1 }, [el('v', null, '1234.5')]),
+          el('c', { r: 'B1', s: 2, t: 's' }, [el('v', null, '0')])
+        ])
+      ])
+    ])
+
+    const origBytes = buildRawXlsxArchive({
+      sheets: [{ name: 'Sheet1', xml: sheetXml }],
+      styles: origStyles,
+      sharedStrings: origSst
+    })
+
+    const { workbook } = await readXlsxBuffer(origBytes)
+    expect(workbook.sheets[0]?.cells.A1?.style).toMatchObject({
+      bold: true,
+      italic: true,
+      underline: true,
+      color: '#FF0000',
+      fill: '#FFFF00',
+      align: 'center',
+      wrap: true,
+      numFmt: '$#,##0.00'
+    })
+
+    // Remove all modeled styles from A1 (matching operations.ts deleting cell.style) and delete B1.
+    const sheet = workbook.sheets[0]!
+    sheet.cells.A1 = { value: 1234.5, display: '1234.5' }
+    delete sheet.cells.B1
+
+    const patchedBytes = await writeXlsxBuffer(workbook, origBytes)
+    const reread = await readXlsxBuffer(patchedBytes)
+    expect(reread.workbook.sheets[0]?.cells.A1?.style).toBeUndefined()
+    expect(reread.workbook.sheets[0]?.cells.B1).toBeUndefined()
+
+    // Verify unmodeled font.name, font.size, alignment.vertical, and border on A1 survived while modeled styles & numFmt cleared.
+    const zip = ZipArchive.fromBuffer(patchedBytes)
+    const styleBook = StyleBook.fromXml(parseXml(zip.readText('xl/styles.xml')!))
+    const rawSheet = getWorksheetRootByName(zip, 'Sheet1')
+    const a1El = findCellEl(rawSheet, 'A1')
+    const a1XfIdx = Number(getAttr(a1El, 's'))
+    const a1Style = styleBook.inspectCellXf(a1XfIdx)!
+
+    expect(a1Style.font?.name).toBe('Georgia')
+    expect(a1Style.font?.size).toBe(14)
+    expect(a1Style.font?.bold).toBe(false)
+    expect(a1Style.font?.italic).toBe(false)
+    expect(a1Style.font?.underline).toBe(false)
+    expect(a1Style.font?.color).toBeUndefined()
+    expect(a1Style.fill?.patternType).toBe('none')
+    expect(a1Style.numFmt === undefined || a1Style.numFmt === 'General').toBe(true)
+    expect(a1Style.border?.bottom?.style).toBe('thin')
+    expect(a1Style.xf.alignment?.vertical).toBe('middle')
+    expect(a1Style.xf.alignment?.horizontal).toBeUndefined()
+    expect(a1Style.xf.alignment?.wrapText).toBe(false)
+
+    // B1 had no unmodeled styles left and was deleted, so its <c> element is removed cleanly.
+    expect(findCellEl(rawSheet, 'B1')).toBeUndefined()
+  })
+
+  it('round-trips legacy .xls (BIFF8) files natively with values, formulas, styles, colors, fills, merges, and dimensions', () => {
+    const input: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'LegacySheet',
+          rowCount: 5,
+          colCount: 3,
+          colWidths: { 0: 144, 1: 112 },
+          rowHeights: { 0: 32, 1: 24 },
+          merges: [{ startRow: 0, startCol: 0, endRow: 0, endCol: 1 }],
+          cells: {
+            A1: {
+              value: 'Sales Report',
+              display: 'Sales Report',
+              style: {
+                bold: true,
+                italic: true,
+                underline: true,
+                color: '#FFFFFF',
+                fill: '#1E3A8A',
+                align: 'center',
+                wrap: true
+              }
+            },
+            A2: { value: 100, display: '100', style: { numFmt: '#,##0', align: 'right' } },
+            B2: { value: 250, display: '250', style: { numFmt: '#,##0' } },
+            C2: { formula: '=A2+B2', value: 350, display: '350', style: { bold: true } }
+          }
+        }
+      ]
+    }
+
+    const xlsBuf = writeXlsBuffer(input)
+    // BIFF8/OLE2 magic header: D0 CF 11 E0 A1 B1 1A E1
+    expect(xlsBuf.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))).toBe(true)
+
+    const { workbook, warnings } = readXlsBuffer(xlsBuf)
+    expect(warnings.some((w) => w.code === 'legacy-xls')).toBe(true)
+    expect(workbook.sheets.length).toBe(1)
+
+    const sheet = workbook.sheets[0]!
+    expect(sheet.name).toBe('LegacySheet')
+    expect(sheet.cells.A1?.value).toBe('Sales Report')
+    expect(sheet.cells.A1?.style).toMatchObject({
+      bold: true,
+      italic: true,
+      underline: true,
+      color: '#FFFFFF',
+      fill: '#1E3A8A',
+      align: 'center',
+      wrap: true
+    })
+    expect(sheet.cells.A2?.value).toBe(100)
+    expect(sheet.cells.A2?.style?.numFmt).toBe('#,##0')
+    expect(sheet.cells.A2?.style?.align).toBe('right')
+    expect(sheet.cells.B2?.value).toBe(250)
+    expect(sheet.cells.C2?.formula).toBe('=A2+B2')
+    expect(sheet.cells.C2?.value).toBe(350)
+    expect(sheet.cells.C2?.style?.bold).toBe(true)
+    expect(sheet.merges).toEqual([{ startRow: 0, startCol: 0, endRow: 0, endCol: 1 }])
+    expect(sheet.colWidths[0]).toBe(144)
+    expect(sheet.colWidths[1]).toBe(112)
+    expect(sheet.rowHeights[0]).toBe(32)
+    expect(sheet.rowHeights[1]).toBe(24)
+  })
+
+  it('creates valid empty .xlsx and .xls buffers and vault files', async () => {
+    const emptyXlsx = await createEmptyXlsxBuffer()
+    const zip = ZipArchive.fromBuffer(emptyXlsx)
+    expect(zip.has('[Content_Types].xml')).toBe(true)
+    expect(zip.has('_rels/.rels')).toBe(true)
+    expect(zip.has('xl/workbook.xml')).toBe(true)
+    expect(zip.has('xl/_rels/workbook.xml.rels')).toBe(true)
+    expect(zip.has('xl/styles.xml')).toBe(true)
+    expect(zip.has('xl/sharedStrings.xml')).toBe(true)
+    expect(zip.has('xl/worksheets/sheet1.xml')).toBe(true)
+    const wbRoot = parseXml(zip.readText('xl/workbook.xml')!)
+    expect(getAttr(findDescendant(wbRoot, 'sheet'), 'name')).toBe('Sheet1')
+    expect(getText(findDescendant(parseXml(zip.readText('xl/sharedStrings.xml')!), 'sst'))).toBe('')
+
+    const parsedXlsx = await readXlsxBuffer(emptyXlsx)
+    expect(parsedXlsx.workbook.sheets[0]?.name).toBe('Sheet1')
+
+    const emptyXls = createEmptyXlsBuffer()
+    const parsedXls = readXlsBuffer(emptyXls)
+    expect(parsedXls.workbook.sheets[0]?.name).toBe('Sheet1')
+
+    const vault = makeTempVault()
+    await createEmptyOfficeFile(path.join(vault, 'blank.xlsx'))
+    await createEmptyOfficeFile(path.join(vault, 'blank.xls'))
+
+    const r1 = await readOfficeFile(vault, 'blank.xlsx')
+    const r2 = await readOfficeFile(vault, 'blank.xls')
+    expect(r1.kind).toBe('spreadsheet')
+    expect(r2.kind).toBe('spreadsheet')
+  })
+
+  it('enforces SHA-256 conflict detection, converts .xls to .xlsx, saves copy, and extracts Markdown', async () => {
+    const vault = makeTempVault()
+    const workbook: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'Revenue',
+          rowCount: 3,
+          colCount: 2,
+          colWidths: {},
+          rowHeights: {},
+          merges: [],
+          cells: {
+            A1: { value: 'Item', display: 'Item' },
+            B1: { value: 'Amount', display: 'Amount' },
+            A2: { value: 'Widget', display: 'Widget' },
+            B2: { value: 50, display: '50' },
+            A3: { value: 'Total', display: 'Total' },
+            B3: { formula: '=SUM(B2:B2)', value: 50, display: '50' }
+          }
+        }
+      ]
+    }
+
+    const w1 = await writeOfficeSpreadsheet(vault, 'finance/rev.xlsx', workbook)
+    expect(w1.status).toBe('ok')
+    if (w1.status !== 'ok') {
+      throw new Error('Expected w1 to succeed')
+    }
+
+    // External modification causes conflict when saving with stale hash.
+    const conflict = await writeOfficeSpreadsheet(
+      vault,
+      'finance/rev.xlsx',
+      workbook,
+      '1111111111111111111111111111111111111111111111111111111111111111'
+    )
+    expect(conflict.status).toBe('conflict')
+    if (conflict.status === 'conflict') {
+      expect(conflict.diskHash).toBe(w1.hash)
+    }
+
+    const w2 = await writeOfficeSpreadsheet(vault, 'finance/rev.xlsx', workbook, w1.hash)
+    expect(w2.status).toBe('ok')
+
+    // Markdown plain-text extraction for AI read tool
+    const md = await extractOfficePlainText(path.join(vault, 'finance/rev.xlsx'))
+    expect(md).toContain('## Sheet: Revenue')
+    expect(md).toContain('| Item | Amount |')
+    expect(md).toContain('| Widget | 50 |')
+    expect(md).toContain('B3: `=SUM(B2:B2)`')
+
+    // Legacy .xls -> .xlsx conversion
+    const xlsBytes = writeXlsBuffer(workbook)
+    writeFileSync(path.join(vault, 'finance/legacy.xls'), xlsBytes)
+    const converted = await convertOfficeToModern(vault, 'finance/legacy.xls')
+    expect(converted.relPath).toBe('finance/legacy.xlsx')
+    const convertedRead = await readOfficeFile(vault, converted.relPath)
+    expect(convertedRead.kind).toBe('spreadsheet')
+    if (convertedRead.kind === 'spreadsheet') {
+      expect(convertedRead.format).toBe('xlsx')
+      expect(convertedRead.workbook.sheets[0]?.cells.A2?.value).toBe('Widget')
+      expect(convertedRead.workbook.sheets[0]?.cells.B3?.formula).toBe('=SUM(B2:B2)')
+      expect(convertedRead.workbook.sheets[0]?.cells.B3?.value).toBe(50)
+    }
+
+    // Save copy
+    const copy = await saveOfficeCopy(vault, 'finance/rev.xlsx', {
+      kind: 'spreadsheet',
+      workbook
+    })
+    expect(copy.relPath).toBe('finance/rev (copy).xlsx')
+    expect(existsSync(path.join(vault, copy.relPath))).toBe(true)
+    expect(readFileSync(path.join(vault, copy.relPath)).byteLength).toBeGreaterThan(500)
+  })
+
+  it('ignores empty placeholder wsDr drawings and omits default black text on unfilled cells', async () => {
+    const stylesXml = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 3 }, [
+        el('font', null, [
+          el('sz', { val: 10 }),
+          el('color', { rgb: 'FF000000' }),
+          el('name', { val: 'Arial' })
+        ]),
+        el('font', null, [el('color', { theme: 1 }), el('name', { val: 'Arial' })]),
+        el('font', null, [el('b'), el('color', { rgb: 'FF000000' }), el('name', { val: 'Arial' })])
+      ]),
+      el('fills', { count: 3 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })]),
+        el('fill', null, [
+          el('patternFill', { patternType: 'solid' }, [el('fgColor', { rgb: 'FFFEF3C7' })])
+        ])
+      ]),
+      el('borders', { count: 1 }, [el('border')]),
+      el('cellXfs', { count: 4 }, [
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 }),
+        el('xf', { numFmtId: 0, fontId: 1, fillId: 0, borderId: 0, xfId: 0, applyFont: 1 }),
+        el('xf', { numFmtId: 0, fontId: 2, fillId: 0, borderId: 0, xfId: 0, applyFont: 1 }),
+        el('xf', {
+          numFmtId: 0,
+          fontId: 0,
+          fillId: 2,
+          borderId: 0,
+          xfId: 0,
+          applyFont: 1,
+          applyFill: 1
+        })
+      ])
+    ])
+
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [
+        el('row', { r: 1 }, [
+          el('c', { r: 'A1', s: 0 }, [el('v', null, '10')]),
+          el('c', { r: 'B1', s: 1 }, [el('v', null, '20')]),
+          el('c', { r: 'C1', s: 2 }, [el('v', null, '30')]),
+          el('c', { r: 'D1', s: 3 }, [el('v', null, '40')])
+        ])
+      ])
+    ])
+
+    const rawBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Sheet1', xml: sheetXml }],
+      styles: stylesXml,
+      extraEntries: {
+        'xl/drawings/drawing1.xml':
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"/>',
+        'xl/drawings/_rels/drawing1.xml.rels':
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>'
+      }
+    })
+
+    const { workbook, warnings } = await readXlsxBuffer(rawBuf)
+    expect(warnings.map((w) => w.code)).not.toContain('drawings')
+
+    const sheet = workbook.sheets[0]!
+    expect(sheet.cells.A1?.style).toBeUndefined()
+    expect(sheet.cells.B1?.style).toBeUndefined()
+    expect(sheet.cells.C1?.style).toEqual({ bold: true })
+    expect(sheet.cells.D1?.style).toEqual({ color: '#000000', fill: '#FEF3C7' })
+  })
+})
