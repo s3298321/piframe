@@ -35,7 +35,7 @@
   gap: 10px;
   height: var(--pane-heading-height, 52px);
   min-height: var(--pane-heading-height, 52px);
-  padding: var(--pane-heading-padding-top, 16px) 20px var(--pane-heading-padding-bottom, 8px);
+  padding: var(--pane-heading-padding-top, 12px) 20px var(--pane-heading-padding-bottom, 12px);
   border-bottom: 1px solid var(--border, #393940);
   min-width: 0;
   background: var(--bg, #111110);
