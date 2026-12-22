@@ -1,0 +1,78 @@
+.pmd-settings {
+  padding-bottom: 1.5rem;
+}
+
+.pmd-settings-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pmd-scope-switch {
+  display: inline-flex;
+  gap: 6px;
+  flex: none;
+}
+
+.pmd-help {
+  margin: 0.2rem 0 0.65rem;
+}
+
+.pmd-field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pmd-field-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.pmd-row-title {
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+
+.pmd-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.85rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+
+.pmd-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.pmd-field input {
+  width: 100%;
+}
+
+.pmd-shortcut-btn {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 34px;
+  padding: 0.42rem 0.65rem;
+  border-radius: 6px;
+}
+
+.pmd-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.95rem;
+}
+
+.pmd-error {
+  font-size: 0.8rem;
+  color: var(--err);
+}

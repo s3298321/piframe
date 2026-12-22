@@ -6,7 +6,8 @@
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import os from 'node:os'
+import { isAbsolute, join, resolve } from 'node:path'
 import {
   DefaultPackageManager,
   type ResolvedPaths,
@@ -74,6 +75,29 @@ export function resolveHostPath(): string {
   }
   cachedShellPath = [...parts].join(':')
   return cachedShellPath
+}
+
+function isRemotePackageSource(source: string): boolean {
+  return /^(npm:|git:|https?:\/\/|ssh:\/\/|git@)/iu.test(source.trim())
+}
+
+function resolveConfiguredLocalPath(
+  source: string,
+  scope: PiPackageScope,
+  cwd: string,
+  agentDir: string
+): string | undefined {
+  const trimmed = source.trim()
+  if (!trimmed || isRemotePackageSource(trimmed)) return undefined
+  let expanded = trimmed
+  if (trimmed === '~') {
+    expanded = os.homedir()
+  } else if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    expanded = join(os.homedir(), trimmed.slice(2))
+  }
+  if (isAbsolute(expanded)) return resolve(expanded)
+  const baseDir = scope === 'project' ? join(cwd, '.pi') : agentDir
+  return resolve(baseDir, expanded)
 }
 
 function readPackageVersion(installedPath?: string): string | undefined {
@@ -163,13 +187,19 @@ export class PiPackageService {
 
   listConfiguredPackages(): PiPackageInfo[] {
     const configured = this.packageManager.listConfiguredPackages()
-    return configured.map((pkg) => ({
-      source: pkg.source,
-      scope: pkg.scope,
-      filtered: pkg.filtered,
-      installedPath: pkg.installedPath,
-      version: readPackageVersion(pkg.installedPath)
-    }))
+    return configured.map((pkg) => {
+      const resolvedPath =
+        pkg.installedPath ??
+        resolveConfiguredLocalPath(pkg.source, pkg.scope, this.cwd, this.agentDir)
+      return {
+        source: pkg.source,
+        scope: pkg.scope,
+        filtered: pkg.filtered,
+        installedPath: pkg.installedPath,
+        ...(resolvedPath ? { resolvedPath } : {}),
+        version: readPackageVersion(pkg.installedPath)
+      }
+    })
   }
 
   async install(source: string, scope: PiPackageScope): Promise<PiPackageInfo[]> {

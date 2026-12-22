@@ -1158,6 +1158,7 @@
   padding: 0 12px;
   border-radius: 5px;
   border: 1px solid var(--border);
+  background-clip: padding-box;
   font-size: 12px;
   font-weight: 550;
   cursor: pointer;
@@ -1170,19 +1171,28 @@
 
 .sheet-af-btn.secondary:hover {
   background: var(--chip-bg);
+  border-color: color-mix(in srgb, var(--border) 75%, var(--fg));
 }
 
 .sheet-af-btn.primary {
   background: var(--accent);
   color: var(--accent-fg);
-  border-color: var(--accent);
+  border-color: var(--border);
 }
 
 .sheet-af-btn.primary:hover:not(:disabled) {
   filter: brightness(1.06);
+  border-color: color-mix(in srgb, var(--border) 75%, var(--fg));
 }
 
 .sheet-af-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.sheet-af-btn.primary:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--accent) 50%, var(--card));
+  color: color-mix(in srgb, var(--accent-fg) 50%, var(--card));
+  border-color: var(--border);
 }

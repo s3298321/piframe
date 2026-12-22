@@ -448,13 +448,17 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
         }
       })
       if (blob) {
-        const objectUrl = URL.createObjectURL(blob)
-        const img = document.createElement('img')
-        img.src = objectUrl
-        img.alt = ''
-        canvas.width = 0
-        canvas.height = 0
-        return { node: img, objectUrl }
+        try {
+          const objectUrl = URL.createObjectURL(blob)
+          const img = document.createElement('img')
+          img.src = objectUrl
+          img.alt = ''
+          canvas.width = 0
+          canvas.height = 0
+          return { node: img, objectUrl }
+        } catch {
+          // Fall back to appending the canvas directly if object URLs are unsupported.
+        }
       }
     }
     return { node: canvas }

@@ -8,11 +8,13 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
+  DEFAULT_THREAD_TITLE_GENERATION_SETTINGS,
   DEFAULT_VAULT_SETTINGS,
   type PiSessionStatus,
   type PiSessionSummary,
   type PiThinkingLevel,
   type ThemeId,
+  type ThreadTitleGenerationSettings,
   type VaultSettings
 } from '../../shared/types'
 import { normalizeRelPath, PIFRAME_DIR } from './paths'
@@ -53,7 +55,31 @@ export interface SessionMetaInput {
 function defaultVaultSettings(): VaultSettings {
   return {
     ...DEFAULT_VAULT_SETTINGS,
-    fileHandlerOverrides: {}
+    fileHandlerOverrides: {},
+    threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS }
+  }
+}
+
+function sanitizeThreadTitleGeneration(raw: unknown): ThreadTitleGenerationSettings | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null
+  }
+  const obj = raw as Record<string, unknown>
+  const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : false
+  const provider =
+    typeof obj.provider === 'string' && obj.provider.trim().length > 0 ? obj.provider.trim() : null
+  const modelId =
+    typeof obj.modelId === 'string' && obj.modelId.trim().length > 0 ? obj.modelId.trim() : null
+  const thinkingLevel =
+    typeof obj.thinkingLevel === 'string' &&
+    VALID_THINKING_LEVELS.has(obj.thinkingLevel as PiThinkingLevel)
+      ? (obj.thinkingLevel as PiThinkingLevel)
+      : 'off'
+  return {
+    enabled,
+    provider,
+    modelId,
+    thinkingLevel
   }
 }
 
@@ -124,6 +150,13 @@ function applySettingValue(target: VaultSettings, key: string, value: unknown): 
       const sanitized = sanitizeFileHandlerOverrides(value)
       if (sanitized !== null) {
         target.fileHandlerOverrides = sanitized
+      }
+      break
+    }
+    case 'threadTitleGeneration': {
+      const sanitized = sanitizeThreadTitleGeneration(value)
+      if (sanitized !== null) {
+        target.threadTitleGeneration = sanitized
       }
       break
     }

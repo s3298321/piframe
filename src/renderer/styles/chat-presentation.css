@@ -278,7 +278,7 @@
   font: inherit;
 }
 .ask-custom-input::placeholder { color: var(--muted); }
-.ask-question-actions .primary:disabled { background: var(--chip-bg); color: var(--muted); opacity: 1; }
+.ask-question-actions .primary:disabled { background: var(--chip-bg); color: var(--muted); border-color: var(--border); opacity: 1; }
 .ask-questions textarea {
   display: block;
   width: 100%;
@@ -311,13 +311,15 @@
   width: 28px;
   height: 28px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--border);
   border-radius: 50%;
   background: var(--chip-bg);
+  background-clip: padding-box;
   color: var(--muted);
 }
 .ask-question-back:hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--chip-bg) 85%, var(--fg));
+  border-color: color-mix(in srgb, var(--border) 75%, var(--fg));
   color: var(--fg);
 }
 .ask-question-skip { margin-left: auto; }

@@ -238,6 +238,7 @@
   border-radius: 6px;
   border: 1px solid var(--po-border);
   background: var(--po-accent);
+  background-clip: padding-box;
   color: var(--po-accent-fg);
   font-size: 12px;
   font-weight: 550;
@@ -251,11 +252,26 @@
 
 .po-page .action-button:hover:not(:disabled) {
   filter: brightness(1.06);
+  border-color: color-mix(in srgb, var(--po-border) 75%, var(--po-fg));
 }
 
 .po-page .action-button:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.po-page .action-button:not(.secondary):not(.danger):disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--po-accent) 50%, var(--po-card));
+  color: color-mix(in srgb, var(--po-accent-fg) 50%, var(--po-card));
+  border-color: var(--po-border);
+}
+
+.po-page .action-button.secondary:not(.danger):disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--po-card) 50%, var(--po-bg));
+  color: color-mix(in srgb, var(--po-fg) 50%, var(--po-card));
+  border-color: var(--po-border);
 }
 
 /* ---------- binary / large file warning card ---------- */
@@ -306,6 +322,7 @@
   border: 1px solid var(--po-border);
   border-radius: 999px;
   background: var(--po-accent);
+  background-clip: padding-box;
   color: var(--po-accent-fg);
   font-size: 0.76rem;
   font-weight: 600;

@@ -1,0 +1,507 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount as mountEditor } from '../src/renderer/editor'
+import { mount as mountSettings } from '../src/renderer/settings'
+import type {
+  ExtensionSettingsApi,
+  FileHandlerContext,
+  SettingsTabExtensionContext,
+  ThemeState
+} from '../src/shared/types'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+async function flushUi(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+}
+
+function createMockSettings(initial: Record<string, unknown> = {}) {
+  const data = new Map<string, unknown>(Object.entries(initial))
+  const listeners = new Set<() => void>()
+
+  const api: ExtensionSettingsApi = {
+    getAll: vi.fn(async () => Object.fromEntries(data.entries())),
+    get: vi.fn(async (key: string) => data.get(key)) as ExtensionSettingsApi['get'],
+    set: vi.fn(async (key: string, value: unknown) => {
+      data.set(key, value)
+      for (const l of listeners) l()
+    }),
+    delete: vi.fn(async (key: string) => {
+      data.delete(key)
+      for (const l of listeners) l()
+    }),
+    reset: vi.fn(async () => {
+      data.clear()
+      for (const l of listeners) l()
+    }),
+    onChange: (handler) => {
+      const wrapped = () => handler({ extensionId: 'piframe-markdown', scope: 'user' })
+      listeners.add(wrapped)
+      return () => {
+        listeners.delete(wrapped)
+      }
+    }
+  }
+  return { api, data }
+}
+
+function createMockFileContext(initialContent: string, initialSettings: Record<string, unknown> = {}) {
+  const fileStore = new Map<string, string>([['notes/demo.md', initialContent]])
+  let diskHash = 'hash-1'
+  let version = 1
+  const writtenBytes = new Map<string, Uint8Array>()
+  const deletedFiles: string[] = []
+  const externalListeners = new Set<() => void>()
+  const themeListeners = new Set<(theme: ThemeState) => void>()
+  const scaleListeners = new Set<(scale: number) => void>()
+  const settings = createMockSettings(initialSettings)
+
+  const onUpdateTextScale = vi.fn()
+  const onRevealInFinder = vi.fn()
+  const onOpenSettings = vi.fn()
+  const askAbout = vi.fn()
+
+  const writeText = vi.fn(async (relPath: string, content: string, expectedHash?: string | null) => {
+    if (relPath === 'notes/demo.md' && expectedHash && expectedHash !== diskHash) {
+      return {
+        status: 'conflict' as const,
+        diskContent: fileStore.get('notes/demo.md') ?? '',
+        diskHash,
+        diskMtimeMs: Date.now()
+      }
+    }
+    fileStore.set(relPath, content)
+    if (relPath === 'notes/demo.md') {
+      version += 1
+      diskHash = `hash-${version}`
+    }
+    return { status: 'ok' as const, mtimeMs: Date.now(), hash: relPath === 'notes/demo.md' ? diskHash : `asset-${content.length}` }
+  })
+
+  const writeBytes = vi.fn(async (relPath: string, bytes: Uint8Array) => {
+    writtenBytes.set(relPath, bytes)
+    return { status: 'ok' as const, mtimeMs: Date.now(), hash: `bytes-${bytes.byteLength}` }
+  })
+
+  const deleteFile = vi.fn(async (relPath: string) => {
+    deletedFiles.push(relPath)
+    fileStore.delete(relPath)
+  })
+
+  const ctx: FileHandlerContext = {
+    kind: 'fileHandler',
+    extensionId: 'piframe-markdown',
+    vaultPath: '/tmp/test-vault',
+    filePath: 'notes/demo.md',
+    externalChangeVersion: 0,
+    theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
+    textScale: 1,
+    files: {
+      stat: vi.fn(async (relPath: string) => {
+        const content = fileStore.get(relPath) ?? ''
+        return {
+          path: relPath,
+          name: relPath.split('/').pop() ?? relPath,
+          extension: relPath.split('.').pop() ?? '',
+          size: content.length,
+          mtimeMs: Date.now(),
+          hash: relPath === 'notes/demo.md' ? diskHash : `asset-${content.length}`
+        }
+      }),
+      readText: vi.fn(async (relPath: string) => {
+        const content = fileStore.get(relPath)
+        if (content === undefined) throw new Error(`Missing file: ${relPath}`)
+        return {
+          path: relPath,
+          name: relPath.split('/').pop() ?? relPath,
+          extension: relPath.split('.').pop() ?? '',
+          size: content.length,
+          mtimeMs: Date.now(),
+          hash: relPath === 'notes/demo.md' ? diskHash : `asset-${content.length}`,
+          content
+        }
+      }),
+      readBytes: vi.fn(async () => {
+        throw new Error('Not implemented')
+      }),
+      writeText,
+      writeBytes,
+      getAssetUrl: vi.fn(async (relPath: string) => `piframe-asset://vault/${relPath}`),
+      delete: deleteFile
+    },
+    settings: settings.api,
+    chat: { askAbout },
+    onExternalChange: (handler) => {
+      externalListeners.add(handler)
+      return () => externalListeners.delete(handler)
+    },
+    onThemeChange: (handler) => {
+      themeListeners.add(handler)
+      return () => themeListeners.delete(handler)
+    },
+    onTextScaleChange: (handler) => {
+      scaleListeners.add(handler)
+      return () => scaleListeners.delete(handler)
+    },
+    onUpdateTextScale,
+    onRevealInFinder,
+    onOpenSettings
+  }
+
+  return {
+    ctx,
+    fileStore,
+    settings,
+    writeText,
+    writeBytes,
+    writtenBytes,
+    deleteFile,
+    deletedFiles,
+    onUpdateTextScale,
+    onRevealInFinder,
+    onOpenSettings,
+    askAbout,
+    setDisk: (nextContent: string) => {
+      fileStore.set('notes/demo.md', nextContent)
+      version += 1
+      diskHash = `hash-${version}`
+    },
+    emitExternalChange: () => {
+      for (const listener of externalListeners) listener()
+    },
+    emitScale: (scale: number) => {
+      for (const listener of scaleListeners) listener(scale)
+    }
+  }
+}
+
+describe('piframe-markdown extension mount & settings tab', () => {
+  let container: HTMLDivElement
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.append(container)
+
+    if (typeof ResizeObserver === 'undefined') {
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe(): void {}
+          disconnect(): void {}
+        }
+      )
+    }
+    if (!Range.prototype.getClientRects) {
+      Range.prototype.getClientRects = () => ({ length: 0, item: () => null } as unknown as DOMRectList)
+    }
+    if (!Range.prototype.getBoundingClientRect) {
+      Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0)
+    }
+  })
+
+  afterEach(() => {
+    container.remove()
+    document.getElementById('piframe-markdown-styles')?.remove()
+    document.getElementById('piframe-markdown-settings-styles')?.remove()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('renders live-preview headings, math, tables, task checkboxes, frontmatter, and cleans up styles', async () => {
+    const sampleDoc = [
+      '---',
+      'title: Physics',
+      'author: Ada',
+      '---',
+      '',
+      '# Wave Equation',
+      '',
+      'Inline math $E = mc^2$ and **bold** text.',
+      '',
+      '- [ ] Pending task',
+      '',
+      '| A | B |',
+      '| - | - |',
+      '| 1 | 2 |',
+      '',
+      '![Diagram](../.assets/pic.png)',
+      '',
+      '$$' ,
+      'a^2 + b^2 = c^2',
+      '$$'
+    ].join('\n')
+
+    const mock = createMockFileContext(sampleDoc)
+    let cleanup: (() => void) | undefined
+
+    await act(async () => {
+      cleanup = mountEditor(container, mock.ctx)
+    })
+    await flushUi()
+
+    // Style injected and does NOT override host reading-size pill
+    const styleEl = document.getElementById('piframe-markdown-styles')
+    expect(styleEl).not.toBeNull()
+    expect(styleEl!.textContent).not.toContain('.reading-size')
+
+    // Outer page keeps wide layout so header stays corner-anchored; inner editor defaults to thin
+    const page = container.querySelector('.pmd-page') as HTMLElement
+    const editor = container.querySelector('.writing-editor') as HTMLElement
+    expect(page.dataset.layout).toBe('wide')
+    expect(editor.dataset.layout).toBe('thin')
+
+    // Live-preview widgets rendered alongside YAML frontmatter
+    expect(container.querySelector('.writing-heading.writing-h1')).not.toBeNull()
+    expect(container.querySelector('.writing-bold')).not.toBeNull()
+    expect(container.querySelector('.writing-math-inline math')).not.toBeNull()
+    expect(container.querySelector('.writing-math-block math')).not.toBeNull()
+    expect(container.querySelector('.writing-preview table')).not.toBeNull()
+    expect(container.querySelector('.writing-image img')?.getAttribute('src')).toBe(
+      'piframe-asset://vault/.assets/pic.png'
+    )
+
+    // Task checkbox toggles [ ] -> [x] and triggers save
+    const checkbox = container.querySelector('.writing-task-checkbox') as HTMLButtonElement | null
+    expect(checkbox).not.toBeNull()
+    expect(checkbox!.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => {
+      checkbox!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    await flushUi()
+    expect(container.querySelector('.writing-task-checkbox')?.getAttribute('aria-pressed')).toBe('true')
+
+    // Toggle Wide text & Line numbers from Note options menu
+    const menuTrigger = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
+    await act(async () => {
+      menuTrigger.click()
+    })
+    const items = Array.from(container.querySelectorAll('.workspace-menu-item')) as HTMLButtonElement[]
+    const wideItem = items.find((el) => el.textContent?.includes('Wide text'))!
+    const lineNumItem = items.find((el) => el.textContent?.includes('Line numbers'))!
+
+    await act(async () => {
+      wideItem.click()
+      lineNumItem.click()
+    })
+    await flushUi()
+
+    expect(editor.dataset.layout).toBe('wide')
+    expect(page.dataset.layout).toBe('wide')
+    expect(container.querySelector('.cm-lineNumbers')).not.toBeNull()
+    expect(mock.settings.data.get('textLayout')).toBe('wide')
+    expect(mock.settings.data.get('showLineNumbers')).toBe(true)
+
+    // Reading scale pill updates host
+    const largerBtn = container.querySelector('.reading-size-larger') as HTMLButtonElement
+    await act(async () => {
+      largerBtn.click()
+    })
+    expect(mock.onUpdateTextScale).toHaveBeenCalledWith(1.1)
+
+    // Cleanup removes style element
+    await act(async () => {
+      cleanup?.()
+    })
+    expect(document.getElementById('piframe-markdown-styles')).toBeNull()
+  })
+
+  it('reloads silently on external change when clean and prompts on conflict when dirty', async () => {
+    const mock = createMockFileContext('# Initial\n\n- [ ] Task\n')
+    let cleanup: (() => void) | undefined
+
+    await act(async () => {
+      cleanup = mountEditor(container, mock.ctx)
+    })
+    await flushUi()
+
+    // External update while clean reloads editor silently
+    mock.setDisk('# Updated externally\n\n- [ ] Task\n')
+    await act(async () => {
+      mock.emitExternalChange()
+    })
+    await flushUi()
+    expect(container.querySelector('.cm-content')?.textContent).toContain('Updated externally')
+    expect(container.querySelector('.writing-conflict-banner')).toBeNull()
+
+    // Make a local edit via checkbox toggle, then simulate external disk edit
+    const checkbox = container.querySelector('.writing-task-checkbox') as HTMLButtonElement
+    await act(async () => {
+      checkbox.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    await flushUi()
+
+    mock.setDisk('# Conflicting disk version\n')
+    await act(async () => {
+      mock.emitExternalChange()
+    })
+    await flushUi()
+
+    expect(container.querySelector('.writing-conflict-banner')).not.toBeNull()
+
+    // Click Reload from disk
+    const reloadBtn = Array.from(container.querySelectorAll('.writing-conflict-actions button')).find((b) =>
+      b.textContent?.includes('Reload from disk')
+    ) as HTMLButtonElement
+    await act(async () => {
+      reloadBtn.click()
+    })
+    await flushUi()
+
+    expect(container.querySelector('.writing-conflict-banner')).toBeNull()
+    expect(container.querySelector('.cm-content')?.textContent).toContain('Conflicting disk version')
+
+    await act(async () => {
+      cleanup?.()
+    })
+  })
+
+  it('mounts the Markdown Settings tab and persists updated settings', async () => {
+    const settings = createMockSettings()
+    const ctx: SettingsTabExtensionContext = {
+      kind: 'settingsTab',
+      extensionId: 'piframe-markdown',
+      tabId: 'markdown',
+      tabKey: 'ext:piframe-markdown:markdown',
+      vaultPath: '/tmp/test-vault',
+      projectTrusted: true,
+      theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
+      settings: settings.api,
+      onThemeChange: () => () => {},
+      onOpenSettings: () => {},
+      onClose: () => {}
+    }
+
+    let cleanup: (() => void) | undefined
+    await act(async () => {
+      cleanup = mountSettings(container, ctx)
+    })
+    await flushUi()
+
+    const vaultBtn = Array.from(container.querySelectorAll('.pmd-scope-switch button')).find((b) =>
+      b.textContent?.includes('This Vault')
+    ) as HTMLButtonElement
+    expect(vaultBtn.getAttribute('aria-pressed')).toBe('true')
+
+    const assetsInput = container.querySelector('input[aria-label="Assets folder path"]') as HTMLInputElement
+    expect(assetsInput.value).toBe('.assets')
+
+    const layoutSelect = container.querySelector('select[aria-label="Text layout"]') as HTMLSelectElement
+    const lineNumSwitch = container.querySelector('button[aria-label="Show line numbers"]') as HTMLButtonElement
+    const saveBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Save settings')
+    ) as HTMLButtonElement
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(assetsInput, 'media')
+      assetsInput.dispatchEvent(new Event('input', { bubbles: true }))
+      layoutSelect.value = 'wide'
+      layoutSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      lineNumSwitch.click()
+    })
+    await flushUi()
+
+    await act(async () => {
+      saveBtn.click()
+    })
+    await flushUi()
+
+    expect(settings.data.get('assetsDir')).toBe('media')
+    expect(settings.data.get('textLayout')).toBe('wide')
+    expect(settings.data.get('showLineNumbers')).toBe(true)
+
+    await act(async () => {
+      cleanup?.()
+    })
+    expect(document.getElementById('piframe-markdown-settings-styles')).toBeNull()
+  })
+
+  it('deletes all previous sketch versions on unmount, leaving only the single active SVG', async () => {
+    if (!Element.prototype.setPointerCapture) {
+      Element.prototype.setPointerCapture = () => {}
+    }
+    if (!Element.prototype.hasPointerCapture) {
+      Element.prototype.hasPointerCapture = () => false
+    }
+
+    const mock = createMockFileContext('# Sketch Note\n\n')
+    let cleanup: (() => void) | undefined
+
+    await act(async () => {
+      cleanup = mountEditor(container, mock.ctx)
+    })
+    await flushUi()
+
+    // Insert sketch via Note options menu
+    const menuTrigger = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
+    await act(async () => {
+      menuTrigger.click()
+    })
+    const insertSketchBtn = Array.from(container.querySelectorAll('.workspace-menu-item')).find((el) =>
+      el.textContent?.includes('Insert sketch')
+    ) as HTMLButtonElement
+    await act(async () => {
+      insertSketchBtn.click()
+    })
+    await flushUi()
+
+    // Trigger Cmd+S to persist v0
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }))
+    })
+    await flushUi()
+
+    const canvas = container.querySelector('.sketch-canvas') as HTMLElement
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 450,
+      bottom: 300,
+      width: 450,
+      height: 300,
+      toJSON: () => ({})
+    } as DOMRect)
+    const svg = canvas.querySelector('svg.sketch-drawing') as SVGSVGElement
+
+    const dispatchPtr = (type: string, x: number, y: number): void => {
+      const EventCtor = typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent
+      const event = new EventCtor(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y })
+      Object.defineProperty(event, 'pointerId', { value: 1 })
+      svg.dispatchEvent(event)
+    }
+
+    // Draw two strokes, saving after each so 3 SVG versions exist on disk (v0, v1, v2)
+    for (const y of [40, 100]) {
+      await act(async () => {
+        dispatchPtr('pointerdown', 20, y)
+        dispatchPtr('pointermove', 120, y)
+        dispatchPtr('pointerup', 200, y)
+      })
+      await flushUi()
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }))
+      })
+      await flushUi()
+    }
+
+    const sketchFilesBeforeClose = [...mock.fileStore.keys()].filter((k) => k.endsWith('.sketch.svg'))
+    expect(sketchFilesBeforeClose).toHaveLength(3)
+
+    // Switch away from the markdown file (unmount)
+    await act(async () => {
+      cleanup?.()
+    })
+    await flushUi()
+
+    // Only the single active sketch SVG should remain on disk, matching the saved markdown
+    const sketchFilesAfterClose = [...mock.fileStore.keys()].filter((k) => k.endsWith('.sketch.svg'))
+    expect(sketchFilesAfterClose).toHaveLength(1)
+    expect(mock.fileStore.get('notes/demo.md')).toContain(sketchFilesAfterClose[0]!.split('/').pop()!)
+  })
+})

@@ -8,18 +8,18 @@ export default defineConfig({
     'process.env.NODE_ENV': JSON.stringify('production')
   },
   build: {
-    outDir: resolve(__dirname, 'dist/piframe'),
+    outDir: resolve(import.meta.dirname, 'dist/piframe'),
     emptyOutDir: true,
     target: 'es2022',
-    minify: 'esbuild',
+    minify: true,
     lib: {
-      entry: resolve(__dirname, 'src/renderer/notebook.tsx'),
+      entry: resolve(import.meta.dirname, 'src/renderer/notebook.tsx'),
       formats: ['es'],
       fileName: () => 'notebook.mjs'
     },
     rollupOptions: {
       output: {
-        inlineDynamicImports: true
+        codeSplitting: false
       }
     }
   }

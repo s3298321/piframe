@@ -1,0 +1,71 @@
+{
+  "name": "piframe-markdown",
+  "version": "0.1.0",
+  "description": "Live enhanced Markdown editor with KaTeX math, GFM tables, frontmatter, image paste/drop, and inline vector sketches for Pi and piframe",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "index.ts",
+    "dist/piframe/",
+    "resources/",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "piframe": {
+    "apiVersion": 1,
+    "fileHandlers": [
+      {
+        "id": "markdown-editor",
+        "label": "Markdown",
+        "extensions": [
+          ".md",
+          ".markdown",
+          ".mdx",
+          ".mkd",
+          ".mdown"
+        ],
+        "priority": "default",
+        "entry": "./dist/piframe/editor.mjs"
+      }
+    ],
+    "settingsTabs": [
+      {
+        "id": "markdown",
+        "label": "Markdown",
+        "icon": "./resources/markdown-icon.svg",
+        "entry": "./dist/piframe/settings.mjs"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "vite build && vite build --config vite.settings.config.ts",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.11.0",
+    "@codemirror/lang-markdown": "^6.5.2",
+    "@codemirror/language": "^6.12.4",
+    "@codemirror/state": "^6.7.4",
+    "@codemirror/view": "^6.44.4",
+    "@types/node": "^22.20.0",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
+    "@vitejs/plugin-react": "^6.4.0",
+    "dompurify": "^3.5.2",
+    "jsdom": "^31.3.0",
+    "katex": "^0.19.1",
+    "markdown-it": "^15.2.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

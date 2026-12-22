@@ -59,6 +59,7 @@ function createFixtureExtension(
     JSON.stringify({
       name,
       version: '1.2.3',
+      description: `${name} description`,
       pi: { extensions: ['./index.js'] },
       piframe: {
         apiVersion: 1,
@@ -147,6 +148,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       expect(trustedList.map((e) => e.id)).toEqual(['global-slides', 'vault-course'])
 
       const slidesExt = trustedList.find((e) => e.id === 'global-slides')!
+      expect(slidesExt.description).toBe('global-slides description')
       expect(slidesExt.hasPiExtension).toBe(true)
       expect(slidesExt.hasPiframeManifest).toBe(true)
       expect(slidesExt.hasBackend).toBe(true)
@@ -184,6 +186,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     const meta = inspectExtensionDirectory(extRoot)
     expect(meta.error).toBeUndefined()
     expect(meta.id).toBe('piframe-text-editor')
+    expect(meta.description).toContain('Plain-text and source code viewer')
     expect(meta.hasPiExtension).toBe(true)
     expect(meta.piframe).not.toBeNull()
 
@@ -218,6 +221,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
 
       const textExt = discovered.find((e) => e.id === 'piframe-text-editor')
       expect(textExt).toBeDefined()
+      expect(textExt!.description).toContain('Plain-text and source code viewer')
       expect(textExt!.fileHandlers[0]?.filenames).toContain('makefile')
       expect(textExt!.fileHandlers[0]?.extensionless).toBe(true)
       expect(textExt!.fileHandlers[0]?.priority).toBe('fallback')

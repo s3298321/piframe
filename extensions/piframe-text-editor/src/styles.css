@@ -184,6 +184,7 @@
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--accent);
+  background-clip: padding-box;
   color: var(--accent-fg);
   font-size: 12px;
   font-weight: 550;
@@ -195,8 +196,25 @@
   color: var(--fg);
 }
 
-.pte-btn:hover {
+.pte-btn:hover:not(:disabled) {
   filter: brightness(1.06);
+  border-color: color-mix(in srgb, var(--border) 75%, var(--fg));
+}
+
+.pte-btn:not(.secondary):disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--accent) 50%, var(--card));
+  color: color-mix(in srgb, var(--accent-fg) 50%, var(--card));
+  border-color: var(--border);
+  cursor: default;
+}
+
+.pte-btn.secondary:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--card) 50%, var(--bg));
+  color: color-mix(in srgb, var(--fg) 50%, var(--card));
+  border-color: var(--border);
+  cursor: default;
 }
 
 /* ---------- CodeMirror text/code editor ---------- */
@@ -275,6 +293,7 @@
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--accent);
+  background-clip: padding-box;
   color: var(--accent-fg);
   font-size: 0.76rem;
   font-weight: 600;

@@ -48,6 +48,7 @@ export interface RawPiframeSettingsTab {
 
 export interface ParsedPiframeManifest {
   apiVersion: number
+  description?: string
   main?: string
   fileHandlers: RawPiframeFileHandler[]
   workspaces: RawPiframeWorkspace[]
@@ -58,6 +59,7 @@ export interface ParsedPiframeManifest {
 export interface ExtensionPackageMeta {
   id: string
   name: string
+  description?: string
   version?: string
   hasPiExtension: boolean
   piframe: ParsedPiframeManifest | null
@@ -171,6 +173,11 @@ export function parsePiframeManifestObject(
   if (!Number.isInteger(apiVersion) || apiVersion !== SUPPORTED_PIFRAME_API_VERSION) {
     throw new Error(`Unsupported piframe apiVersion: ${String(raw.apiVersion)}`)
   }
+
+  const description =
+    typeof raw.description === 'string' && raw.description.trim()
+      ? raw.description.trim()
+      : undefined
 
   let main: string | undefined
   if (raw.main !== undefined) {
@@ -309,6 +316,7 @@ export function parsePiframeManifestObject(
 
   return {
     apiVersion,
+    ...(description ? { description } : {}),
     ...(main ? { main } : {}),
     fileHandlers,
     workspaces,
@@ -325,6 +333,7 @@ export function inspectExtensionDirectory(rootDir: string): ExtensionPackageMeta
   const dirName = path.basename(rootDir)
   let id = sanitizeId(dirName)
   let name = dirName
+  let description: string | undefined
   let version: string | undefined
   let hasPiExtension =
     existsSync(path.join(rootDir, 'index.ts')) ||
@@ -341,6 +350,9 @@ export function inspectExtensionDirectory(rootDir: string): ExtensionPackageMeta
         if (typeof parsed.name === 'string' && parsed.name.trim()) {
           name = parsed.name.trim()
           id = sanitizeId(parsed.name)
+        }
+        if (typeof parsed.description === 'string' && parsed.description.trim()) {
+          description = parsed.description.trim()
         }
         if (typeof parsed.version === 'string' && parsed.version.trim()) {
           version = parsed.version.trim()
@@ -377,6 +389,7 @@ export function inspectExtensionDirectory(rootDir: string): ExtensionPackageMeta
         return {
           id,
           name,
+          ...(description ? { description } : {}),
           version,
           hasPiExtension,
           piframe: null,
@@ -387,16 +400,25 @@ export function inspectExtensionDirectory(rootDir: string): ExtensionPackageMeta
   }
 
   if (rawPiframe === undefined) {
-    return { id, name, version, hasPiExtension, piframe: null }
+    return { id, name, ...(description ? { description } : {}), version, hasPiExtension, piframe: null }
   }
 
   try {
     const piframe = parsePiframeManifestObject(rootDir, rawPiframe)
-    return { id, name, version, hasPiExtension, piframe }
+    const effectiveDescription = piframe.description ?? description
+    return {
+      id,
+      name,
+      ...(effectiveDescription ? { description: effectiveDescription } : {}),
+      version,
+      hasPiExtension,
+      piframe
+    }
   } catch (err) {
     return {
       id,
       name,
+      ...(description ? { description } : {}),
       version,
       hasPiExtension,
       piframe: null,

@@ -39,6 +39,12 @@ describe('vault/db (VaultDatabase)', () => {
         '.CSV': 'piframe-text-editor:text-editor',
         extensionless: 'my-ext:plain',
         '': 'ignored:empty'
+      },
+      threadTitleGeneration: {
+        enabled: true,
+        provider: 'anthropic',
+        modelId: 'claude-haiku-4-5',
+        thinkingLevel: 'low'
       }
     })
 
@@ -51,6 +57,12 @@ describe('vault/db (VaultDatabase)', () => {
     expect(updated.fileHandlerOverrides).toEqual({
       '.csv': 'piframe-text-editor:text-editor',
       extensionless: 'my-ext:plain'
+    })
+    expect(updated.threadTitleGeneration).toEqual({
+      enabled: true,
+      provider: 'anthropic',
+      modelId: 'claude-haiku-4-5',
+      thinkingLevel: 'low'
     })
 
     db.close()

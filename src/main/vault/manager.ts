@@ -16,6 +16,7 @@ import {
 import path from 'node:path'
 import * as electron from 'electron'
 import {
+  DEFAULT_THREAD_TITLE_GENERATION_SETTINGS,
   DEFAULT_VAULT_SETTINGS,
   type FileBinaryWriteResult,
   type FileBytesResult,
@@ -79,7 +80,8 @@ interface ActiveVaultContext {
 function defaultSettingsCopy(): VaultSettings {
   return {
     ...DEFAULT_VAULT_SETTINGS,
-    fileHandlerOverrides: {}
+    fileHandlerOverrides: {},
+    threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS }
   }
 }
 

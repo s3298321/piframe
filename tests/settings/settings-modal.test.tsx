@@ -89,7 +89,23 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         saveCustomProvider: vi.fn(),
         deleteCustomProvider: vi.fn(),
         discoverEndpointModels: vi.fn(async () => []),
-        listPackages: vi.fn(async () => []),
+        listPackages: vi.fn(async () => [
+          {
+            source: '../extensions/vault-ask',
+            scope: 'project' as const,
+            filtered: false,
+            installedPath: '/Users/dev/extensions/vault-ask',
+            resolvedPath: '/Users/dev/extensions/vault-ask',
+            version: '0.2.0'
+          },
+          {
+            source: 'npm:pi-md',
+            scope: 'user' as const,
+            filtered: false,
+            installedPath: '/Users/dev/.pi/agent/npm/node_modules/pi-md',
+            version: '1.0.0'
+          }
+        ]),
         installPackage,
         removePackage: vi.fn(async () => []),
         updatePackages: vi.fn(async () => []),
@@ -99,8 +115,25 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       extensions: {
         list: vi.fn(async () => [
           {
+            id: 'vault-ask',
+            name: 'vault-ask',
+            description: 'Interactive questions tool for this vault',
+            version: '0.2.0',
+            scope: 'project',
+            source: '../extensions/vault-ask',
+            rootDir: '/Users/dev/extensions/vault-ask',
+            hasPiExtension: true,
+            hasPiframeManifest: true,
+            hasBackend: false,
+            fileHandlers: [],
+            workspaces: [],
+            chatBlocks: [],
+            settingsTabs: []
+          },
+          {
             id: 'pi-md',
             name: 'pi-md',
+            description: 'Enhanced Markdown viewer and editor',
             version: '1.0.0',
             scope: 'user',
             source: 'npm:pi-md',
@@ -177,7 +210,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(customForm!.textContent).toContain('Save')
     expect(customForm!.textContent).not.toContain('Save Endpoint')
 
-    // Switch to Extensions tab and verify discovered extension & scope selector
+    // Switch to Extensions tab and verify Vault/Global scope switch, labels, paths & descriptions
     const extTab = Array.from(document.body.querySelectorAll('button.settings-modal-tab')).find(
       (b) => b.textContent?.trim() === 'Extensions'
     ) as HTMLButtonElement
@@ -186,15 +219,29 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     })
     await flushReact()
 
-    expect(document.body.textContent).toContain('pi-md')
-    expect(document.body.textContent).toContain('Files: .md')
-    expect(document.body.textContent).toContain('Files: no extension')
+    // Labels are "Packages (N)" and "Extensions (N)" (not Installed Packages / Discovered Extensions)
+    expect(document.body.textContent).toContain('Packages (1)')
+    expect(document.body.textContent).toContain('Extensions (1)')
+    expect(document.body.textContent).not.toContain('Installed Packages')
+    expect(document.body.textContent).not.toContain('Discovered Extensions')
 
-    const scopeSelect = document.body.querySelector<HTMLSelectElement>(
-      'select[aria-label="Install scope"]'
-    )!
-    expect(scopeSelect.value).toBe('project')
-    expect(Array.from(scopeSelect.options).map((o) => o.value)).toEqual(['project', 'user'])
+    // Top scope switch defaults to "This Vault", no inline scope <select>
+    expect(document.body.querySelector('select[aria-label="Install scope"]')).toBeNull()
+    const scopeButtons = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('.settings-scope-switch button')
+    )
+    expect(scopeButtons.map((b) => b.textContent?.trim())).toEqual(['This Vault', 'Global'])
+    const [vaultScopeBtn, globalScopeBtn] = scopeButtons
+    expect(vaultScopeBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(globalScopeBtn.getAttribute('aria-pressed')).toBe('false')
+
+    // Vault scope shows vault package with absolute path (not relative) & vault extension with description + path
+    expect(document.body.textContent).toContain('/Users/dev/extensions/vault-ask')
+    expect(document.body.textContent).not.toContain('../extensions/vault-ask')
+    expect(document.body.textContent).toContain('vault-ask')
+    expect(document.body.textContent).toContain('Interactive questions tool for this vault')
+    // Global extension is hidden while in Vault scope
+    expect(document.body.textContent).not.toContain('pi-md')
 
     // Thin green trust banner when approved -> click "Revoke trust" -> thin red banner -> click "Trust"
     let trustBanner = document.body.querySelector('.settings-trust-banner') as HTMLDivElement
@@ -224,6 +271,39 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     trustBanner = document.body.querySelector('.settings-trust-banner') as HTMLDivElement
     expect(trustBanner.classList.contains('trusted')).toBe(true)
     expect(trustBanner.textContent).toContain('Vault is trusted')
+
+    // Switch to Global scope -> shows global package, global extension description + path, hides vault trust banner
+    await act(async () => {
+      globalScopeBtn.click()
+    })
+    await flushReact()
+
+    expect(globalScopeBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(document.body.querySelector('.settings-trust-banner')).toBeNull()
+    expect(document.body.textContent).toContain('npm:pi-md')
+    expect(document.body.textContent).toContain('/Users/dev/.pi/agent/npm/node_modules/pi-md')
+    expect(document.body.textContent).toContain('pi-md')
+    expect(document.body.textContent).toContain('Enhanced Markdown viewer and editor')
+    expect(document.body.textContent).toContain('/Users/dev/.pi/agent/extensions/pi-md')
+    expect(document.body.textContent).toContain('Files: .md')
+    expect(document.body.textContent).toContain('Files: no extension')
+    expect(document.body.textContent).not.toContain('vault-ask')
+
+    // Installing while in Global scope calls installPackage with 'user'
+    const installInput = document.body.querySelector(
+      '.settings-install-block input[type="text"]'
+    ) as HTMLInputElement
+    const installForm = document.body.querySelector('.settings-install-block form') as HTMLFormElement
+    const setInstallInput = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+      setInstallInput?.call(installInput, 'npm:global-tool')
+      installInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      installForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(installPackage).toHaveBeenCalledWith('npm:global-tool', 'user')
 
     // Switch to Appearance tab and verify theme swatch cards and editable Text Size control
     const appearanceTab = Array.from(
@@ -596,9 +676,10 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       document.body.querySelectorAll<HTMLButtonElement>('button.settings-modal-tab')
     ).map((b) => b.textContent?.trim())
 
-    // Exact requested order: Providers, Appearance, Extensions, alphabetically sorted extension tabs, About
+    // Exact requested order: Providers, Chat, Appearance, Extensions, alphabetically sorted extension tabs, About
     expect(tabLabels).toEqual([
       'Providers',
+      'Chat',
       'Appearance',
       'Extensions',
       'Alpha Analytics',
@@ -628,5 +709,259 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       saveBtn.click()
     })
     expect(setSetting).toHaveBeenCalledWith('alpha-ext', 'enabled', true, 'project')
+  })
+
+  it('requires a connected provider to enable thread title generation and lets users pick provider, model, and reasoning level', async () => {
+    const env: PiEnvironmentInfo = {
+      agentDir: '/Users/dev/.pi/agent',
+      sdkVersion: '1.10.0',
+      trust: { state: 'approved', detectedPaths: [], source: 'pi-trust-store' },
+      loadedExtensionCount: 0,
+      loadedSkillCount: 0,
+      loadedPromptCount: 0,
+      diagnostics: []
+    }
+
+    // 1. No connected providers -> switch is disabled and button jumps to Providers tab.
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => env),
+        setVaultTrust: vi.fn(async () => env),
+        reloadResources: vi.fn(async () => env),
+        listProviders: vi.fn(async () => [
+          {
+            id: 'anthropic',
+            name: 'Anthropic',
+            configured: false,
+            authSource: 'none',
+            usingOAuth: false,
+            supportsOAuth: true,
+            supportsApiKey: true,
+            isSubscription: false,
+            isCustom: false
+          }
+        ]),
+        listModels: vi.fn(async () => [
+          {
+            provider: 'anthropic',
+            id: 'claude-haiku-4-5',
+            name: 'Claude Haiku 4.5',
+            reasoning: true,
+            supportedThinkingLevels: ['off', 'minimal', 'low', 'medium', 'high'],
+            input: ['text'],
+            contextWindow: 200000,
+            maxTokens: 8192,
+            available: false
+          }
+        ]),
+        setApiKey: vi.fn(),
+        logoutProvider: vi.fn(),
+        startOAuthLogin: vi.fn(),
+        submitOAuthCode: vi.fn(),
+        cancelOAuthFlow: vi.fn(),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        listCustomProviders: vi.fn(async () => []),
+        saveCustomProvider: vi.fn(),
+        deleteCustomProvider: vi.fn(),
+        discoverEndpointModels: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        installPackage: vi.fn(async () => []),
+        removePackage: vi.fn(async () => []),
+        updatePackages: vi.fn(async () => []),
+        onPackageProgress: vi.fn(() => () => {}),
+        listCommands: vi.fn(async () => [])
+      },
+      extensions: { list: vi.fn(async () => []) },
+      app: { openExternal: vi.fn(async () => undefined) }
+    }
+
+    const onUpdateSettings = vi.fn(async (_patch: Partial<typeof DEFAULT_VAULT_SETTINGS>) => undefined)
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="chat"
+          vaultPath="/vault"
+          settings={DEFAULT_VAULT_SETTINGS}
+          theme="bond"
+          onThemeChange={vi.fn(async () => undefined)}
+          onUpdateSettings={onUpdateSettings}
+          onClose={vi.fn()}
+        />
+      )
+    })
+    await flushReact()
+
+    const disabledSwitch = document.body.querySelector(
+      'button[role="switch"][aria-label="Automatic thread title generation"]'
+    ) as HTMLButtonElement
+    expect(disabledSwitch).not.toBeNull()
+    expect(disabledSwitch.disabled).toBe(true)
+    expect(disabledSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(document.body.textContent).toContain('Connect at least one provider')
+
+    const configureBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Configure providers'
+    ) as HTMLButtonElement
+    await act(async () => {
+      configureBtn.click()
+    })
+    expect(
+      document.body.querySelector('button.settings-modal-tab[aria-selected="true"]')?.textContent?.trim()
+    ).toBe('Providers')
+
+    // 2. With connected providers -> enabling auto-selects provider, fast model, and reasoning level; changing selects persists updates.
+    ;(window as unknown as { piframe: { pi: { listProviders: unknown; listModels: unknown } } }).piframe.pi.listProviders =
+      vi.fn(async () => [
+        {
+          id: 'anthropic',
+          name: 'Anthropic',
+          configured: true,
+          authSource: 'stored',
+          usingOAuth: false,
+          supportsOAuth: true,
+          supportsApiKey: true,
+          isSubscription: false,
+          isCustom: false
+        },
+        {
+          id: 'openai',
+          name: 'OpenAI',
+          configured: true,
+          authSource: 'stored',
+          usingOAuth: false,
+          supportsOAuth: false,
+          supportsApiKey: true,
+          isSubscription: false,
+          isCustom: false
+        }
+      ])
+    ;(window as unknown as { piframe: { pi: { listModels: unknown } } }).piframe.pi.listModels =
+      vi.fn(async () => [
+        {
+          provider: 'anthropic',
+          id: 'claude-sonnet-4-5',
+          name: 'Claude Sonnet 4.5',
+          reasoning: true,
+          supportedThinkingLevels: ['off', 'low', 'medium', 'high'],
+          input: ['text'],
+          contextWindow: 200000,
+          maxTokens: 8192,
+          available: true
+        },
+        {
+          provider: 'anthropic',
+          id: 'claude-haiku-4-5',
+          name: 'Claude Haiku 4.5',
+          reasoning: true,
+          supportedThinkingLevels: ['off', 'low', 'medium'],
+          input: ['text'],
+          contextWindow: 200000,
+          maxTokens: 8192,
+          available: true
+        },
+        {
+          provider: 'openai',
+          id: 'gpt-4o-mini',
+          name: 'GPT-4o mini',
+          reasoning: false,
+          supportedThinkingLevels: ['off'],
+          input: ['text'],
+          contextWindow: 128000,
+          maxTokens: 16384,
+          available: true
+        }
+      ])
+
+    let currentSettings = { ...DEFAULT_VAULT_SETTINGS }
+    const renderWithSettings = async (): Promise<void> => {
+      await act(async () => {
+        root.render(
+          <SettingsModal
+            key="connected"
+            initialTab="chat"
+            vaultPath="/vault"
+            settings={currentSettings}
+            theme="bond"
+            onThemeChange={vi.fn(async () => undefined)}
+            onUpdateSettings={async (patch) => {
+              onUpdateSettings(patch)
+              currentSettings = { ...currentSettings, ...patch }
+            }}
+            onClose={vi.fn()}
+          />
+        )
+      })
+      await flushReact()
+    }
+
+    await renderWithSettings()
+
+    const titleSwitch = document.body.querySelector(
+      'button[role="switch"][aria-label="Automatic thread title generation"]'
+    ) as HTMLButtonElement
+    expect(titleSwitch.disabled).toBe(false)
+    expect(titleSwitch.getAttribute('aria-checked')).toBe('false')
+
+    await act(async () => {
+      titleSwitch.click()
+    })
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      threadTitleGeneration: {
+        enabled: true,
+        provider: 'anthropic',
+        modelId: 'claude-haiku-4-5',
+        thinkingLevel: 'off'
+      }
+    })
+
+    await renderWithSettings()
+
+    const providerSelect = document.body.querySelector(
+      'select[aria-label="Title generation provider"]'
+    ) as HTMLSelectElement
+    const modelSelect = document.body.querySelector(
+      'select[aria-label="Title generation model"]'
+    ) as HTMLSelectElement
+    const reasoningSelect = document.body.querySelector(
+      'select[aria-label="Title generation reasoning level"]'
+    ) as HTMLSelectElement
+
+    expect(providerSelect.value).toBe('anthropic')
+    expect(modelSelect.value).toBe('claude-haiku-4-5')
+    expect(reasoningSelect.value).toBe('off')
+
+    // Change reasoning level to 'low'
+    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    await act(async () => {
+      selectSetter?.call(reasoningSelect, 'low')
+      reasoningSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      threadTitleGeneration: {
+        enabled: true,
+        provider: 'anthropic',
+        modelId: 'claude-haiku-4-5',
+        thinkingLevel: 'low'
+      }
+    })
+
+    await renderWithSettings()
+
+    // Switch provider to OpenAI (non-reasoning gpt-4o-mini) -> model updates & reasoning clamps to 'off'
+    const providerSelect2 = document.body.querySelector(
+      'select[aria-label="Title generation provider"]'
+    ) as HTMLSelectElement
+    await act(async () => {
+      selectSetter?.call(providerSelect2, 'openai')
+      providerSelect2.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      threadTitleGeneration: {
+        enabled: true,
+        provider: 'openai',
+        modelId: 'gpt-4o-mini',
+        thinkingLevel: 'off'
+      }
+    })
   })
 })

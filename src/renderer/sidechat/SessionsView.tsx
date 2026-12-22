@@ -34,6 +34,116 @@ interface SessionContextMenuState {
 
 const SEARCH_DEBOUNCE_MS = 150
 const RELATIVE_TICK_MS = 30_000
+const TITLE_TRANSITION_MS = 640
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+interface SessionRowItemProps {
+  session: PiSessionSummary
+  isActive: boolean
+  nowMs: number
+  snippet?: string
+  onSelect: (id: string) => void
+  onContextMenu: (session: PiSessionSummary, event: ReactMouseEvent<HTMLButtonElement>) => void
+  onKeyDown: (session: PiSessionSummary, event: ReactKeyboardEvent<HTMLButtonElement>) => void
+}
+
+function SessionRowItem({
+  session,
+  isActive,
+  nowMs,
+  snippet,
+  onSelect,
+  onContextMenu,
+  onKeyDown
+}: SessionRowItemProps): JSX.Element {
+  const displayTitle = session.title || 'New chat'
+  const [transition, setTransition] = useState<{ key: number; outgoing: string } | null>(null)
+  const prevRef = useRef<{ sessionId: string; title: string }>({
+    sessionId: session.id,
+    title: displayTitle
+  })
+  const seqRef = useRef(0)
+  const timerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    const prev = prevRef.current
+    prevRef.current = { sessionId: session.id, title: displayTitle }
+    if (prev.sessionId !== session.id || prev.title === displayTitle) {
+      return
+    }
+    if (prefersReducedMotion()) {
+      return
+    }
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current)
+    }
+    const nextKey = ++seqRef.current
+    setTransition({ key: nextKey, outgoing: prev.title })
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null
+      setTransition((current) => (current && current.key === nextKey ? null : current))
+    }, TITLE_TRANSITION_MS)
+  }, [session.id, displayTitle])
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+      }
+    }
+  }, [])
+
+  const orderTs = sessionOrderTimestamp(session)
+  const time = session.status === 'idle' ? formatSessionRelativeTime(orderTs, nowMs) : null
+
+  return (
+    <button
+      type="button"
+      className={`sidechat-session-row${isActive ? ' active' : ''}${transition ? ' title-updated' : ''}`}
+      aria-current={isActive ? 'true' : undefined}
+      onClick={() => onSelect(session.id)}
+      onContextMenu={(event) => onContextMenu(session, event)}
+      onKeyDown={(event) => onKeyDown(session, event)}
+    >
+      <span className="sidechat-session-top">
+        <span
+          className={`sidechat-session-title${transition ? ' is-updating' : ''}`}
+          title={displayTitle}
+          data-outgoing-title={transition ? transition.outgoing : undefined}
+        >
+          {transition ? (
+            <span key={transition.key} className="sidechat-session-title-incoming">
+              {displayTitle}
+            </span>
+          ) : (
+            displayTitle
+          )}
+        </span>
+        {session.status !== 'idle' ? (
+          <SessionStatusIndicator status={session.status} />
+        ) : (
+          time?.short && (
+            <time
+              className="sidechat-session-time"
+              dateTime={new Date(orderTs).toISOString()}
+              title={time.full}
+            >
+              {time.short}
+            </time>
+          )
+        )}
+      </span>
+      {snippet && <span className="sidechat-session-snippet">{snippet}</span>}
+    </button>
+  )
+}
 
 function searchableSessionsChanged(
   prev: readonly PiSessionSummary[],
@@ -414,48 +524,23 @@ export default function SessionsView({
                   )
                 }
 
-                const orderTs = sessionOrderTimestamp(session)
-                const time =
-                  session.status === 'idle'
-                    ? formatSessionRelativeTime(orderTs, nowMs)
-                    : null
                 const match = matchById.get(session.id)
                 const snippet =
                   match && (match.matchedIn === 'content' || match.matchedIn === 'both')
                     ? match.snippet
                     : undefined
-                const isActive = session.id === activeId
 
                 return (
-                  <button
+                  <SessionRowItem
                     key={session.id}
-                    type="button"
-                    className={`sidechat-session-row${isActive ? ' active' : ''}`}
-                    aria-current={isActive ? 'true' : undefined}
-                    onClick={() => onSelectSession(session.id)}
-                    onContextMenu={(event) => openContextMenuForRow(session, event)}
-                    onKeyDown={(event) => handleRowKeyDown(session, event)}
-                  >
-                    <span className="sidechat-session-top">
-                      <span className="sidechat-session-title">
-                        {session.title || 'New chat'}
-                      </span>
-                      {session.status !== 'idle' ? (
-                        <SessionStatusIndicator status={session.status} />
-                      ) : (
-                        time?.short && (
-                          <time
-                            className="sidechat-session-time"
-                            dateTime={new Date(orderTs).toISOString()}
-                            title={time.full}
-                          >
-                            {time.short}
-                          </time>
-                        )
-                      )}
-                    </span>
-                    {snippet && <span className="sidechat-session-snippet">{snippet}</span>}
-                  </button>
+                    session={session}
+                    isActive={session.id === activeId}
+                    nowMs={nowMs}
+                    snippet={snippet}
+                    onSelect={onSelectSession}
+                    onContextMenu={openContextMenuForRow}
+                    onKeyDown={handleRowKeyDown}
+                  />
                 )
               })}
             </div>

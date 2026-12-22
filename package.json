@@ -9,37 +9,33 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "dev": "electron-vite dev --watch",
-    "build": "electron-vite build",
-    "preview": "electron-vite preview",
+    "dev": "node scripts/electron.mjs dev",
+    "build": "node scripts/electron.mjs build",
+    "preview": "node scripts/electron.mjs preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "1.10.0",
-    "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-coding-agent": "1.10.0",
-    "dompurify": "^3.4.14",
-    "katex": "^0.19.1",
-    "markdown-it": "^15.0.1",
-    "shiki": "^4.4.3"
+    "@earendil-works/pi-agent-core": "1.11.0",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-coding-agent": "1.11.0"
   },
   "devDependencies": {
-    "@types/dompurify": "^3.0.5",
-    "@types/katex": "^0.16.7",
-    "@types/markdown-it": "^14.1.2",
     "@types/node": "^22.20.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
-    "@vitejs/plugin-react": "^5.2.0",
-    "electron": "^44.2.0",
-    "electron-vite": "^5.0.0",
-    "jsdom": "^29.1.1",
+    "@vitejs/plugin-react": "^6.4.0",
+    "dompurify": "^3.5.2",
+    "electron": "^45.8.2",
+    "jsdom": "^31.3.0",
+    "katex": "^0.19.1",
+    "markdown-it": "^15.2.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "shiki": "^4.8.2",
     "typescript": "^5.9.3",
-    "vite": "^7.3.6",
-    "vitest": "^3.2.4"
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
   }
 }

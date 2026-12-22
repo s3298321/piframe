@@ -6,11 +6,11 @@ function copyPdfWorkerPlugin(): Plugin {
   return {
     name: 'piframe-pdf-copy-worker',
     closeBundle() {
-      const outDir = resolve(__dirname, 'dist/piframe')
+      const outDir = resolve(import.meta.dirname, 'dist/piframe')
       mkdirSync(outDir, { recursive: true })
       const candidates = [
-        resolve(__dirname, 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'),
-        resolve(__dirname, 'node_modules/pdfjs-dist/build/pdf.worker.mjs')
+        resolve(import.meta.dirname, 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'),
+        resolve(import.meta.dirname, 'node_modules/pdfjs-dist/build/pdf.worker.mjs')
       ]
       const source = candidates.find((candidate) => existsSync(candidate))
       if (!source) {
@@ -25,18 +25,18 @@ function copyPdfWorkerPlugin(): Plugin {
 
 export default defineConfig({
   build: {
-    outDir: resolve(__dirname, 'dist/piframe'),
+    outDir: resolve(import.meta.dirname, 'dist/piframe'),
     emptyOutDir: true,
     target: 'es2022',
-    minify: 'esbuild',
+    minify: true,
     lib: {
-      entry: resolve(__dirname, 'src/pdf-viewer.ts'),
+      entry: resolve(import.meta.dirname, 'src/pdf-viewer.ts'),
       formats: ['es'],
       fileName: () => 'pdf-viewer.mjs'
     },
     rollupOptions: {
       output: {
-        inlineDynamicImports: true
+        codeSplitting: false
       }
     }
   },

@@ -413,6 +413,7 @@
   border-radius: 6px;
   border: 1px solid var(--border, #393940);
   background: var(--card, #232323);
+  background-clip: padding-box;
   color: var(--fg, inherit);
   font-size: 12px;
   font-weight: 550;
@@ -421,6 +422,7 @@
 
 .piframe-pdf-root .pdf-btn:hover {
   background: var(--chip-bg, #2b2b30);
+  border-color: color-mix(in srgb, var(--border, #393940) 75%, var(--fg, #e6e4e0));
 }
 
 /* ---------- PDF.js TextLayer geometry scoped to PDF pages ---------- */
@@ -484,6 +486,7 @@
   border: 1px solid var(--border, #393940);
   border-radius: 999px;
   background: var(--accent, #e6e4e0);
+  background-clip: padding-box;
   color: var(--accent-fg, #111110);
   font-size: 0.76rem;
   font-weight: 600;

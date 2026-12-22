@@ -454,6 +454,7 @@ export class PiframeExtensionManager {
       const descriptor: PiframeExtensionDescriptor = {
         id: meta.id,
         name: meta.name,
+        ...(meta.description ? { description: meta.description } : {}),
         ...(meta.version ? { version: meta.version } : {}),
         scope: candidate.scope,
         source: candidate.source,

@@ -46,6 +46,7 @@ import {
   VaultManager,
   VaultPathError
 } from './vault'
+import { createShutdownController } from './shutdown'
 import {
   computeWelcomeMinimumSize,
   computeWelcomeWindowBounds,
@@ -94,8 +95,8 @@ let unsubPkgProgress: (() => void) | null = null
 let unsubExtEvents: (() => void) | null = null
 let unsubExtSettingsEvents: (() => void) | null = null
 let unsubWatchEvents: (() => void) | null = null
-let isQuitting = false
 let shutdownPromise: Promise<void> | null = null
+const isDev = Boolean(process.env['ELECTRON_RENDERER_URL'])
 
 function sendToMainWindow(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -427,7 +428,11 @@ function initializeServices(): void {
 async function shutdownServices(): Promise<void> {
   if (shutdownPromise) return shutdownPromise
   shutdownPromise = (async () => {
-    await disposePiService()
+    try {
+      await disposePiService()
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
     if (unsubExtEvents) {
       unsubExtEvents()
       unsubExtEvents = null
@@ -436,13 +441,25 @@ async function shutdownServices(): Promise<void> {
       unsubExtSettingsEvents()
       unsubExtSettingsEvents = null
     }
-    await extensionManager?.dispose()
-    await authManager?.dispose()
+    try {
+      await extensionManager?.dispose()
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
+    try {
+      await authManager?.dispose()
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
     if (unsubWatchEvents) {
       unsubWatchEvents()
       unsubWatchEvents = null
     }
-    vaultManager?.close()
+    try {
+      vaultManager?.close()
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
   })()
   return shutdownPromise
 }
@@ -902,17 +919,22 @@ app.whenReady().then(() => {
   })
 })
 
+const shutdownController = createShutdownController({
+  shutdown: shutdownServices,
+  quit: () => app.quit(),
+  exit: (code) => app.exit(code)
+})
+
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+  process.on(signal, () => {
+    shutdownController.onTerminationSignal()
+  })
+}
+
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit()
-  }
+  shutdownController.onWindowAllClosed(process.platform, isDev)
 })
 
 app.on('before-quit', (event) => {
-  if (isQuitting) return
-  event.preventDefault()
-  isQuitting = true
-  void shutdownServices().finally(() => {
-    app.quit()
-  })
+  shutdownController.onBeforeQuit(event)
 })

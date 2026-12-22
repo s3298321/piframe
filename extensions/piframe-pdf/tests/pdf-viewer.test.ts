@@ -894,9 +894,9 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
     expect(printBtn).not.toBeNull()
     expect(printBtn.disabled).toBe(false)
     printBtn.click()
-    await flushMicrotasks(10)
-
-    expect(printSpy).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => {
+      expect(printSpy).toHaveBeenCalledTimes(1)
+    })
     const printRoot = document.body.querySelector('.piframe-pdf-print-root')
     expect(printRoot).not.toBeNull()
     expect(printRoot!.querySelectorAll('.piframe-pdf-print-page').length).toBe(3)
@@ -907,8 +907,9 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
 
     // Cmd/Ctrl+P shortcut also triggers print
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', metaKey: true, bubbles: true }))
-    await flushMicrotasks(10)
-    expect(printSpy).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => {
+      expect(printSpy).toHaveBeenCalledTimes(2)
+    })
     expect(document.body.querySelector('.piframe-pdf-print-root')).not.toBeNull()
 
     // Unmount cleans up any lingering print sheet

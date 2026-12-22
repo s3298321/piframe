@@ -9,19 +9,19 @@ const nodeBuiltins = new Set([
 
 export default defineConfig({
   build: {
-    outDir: resolve(__dirname, 'dist/piframe'),
+    outDir: resolve(import.meta.dirname, 'dist/piframe'),
     emptyOutDir: false,
     target: 'node22',
     minify: false,
     lib: {
-      entry: resolve(__dirname, 'src/main/index.ts'),
+      entry: resolve(import.meta.dirname, 'src/main/index.ts'),
       formats: ['es'],
       fileName: () => 'main.mjs'
     },
     rollupOptions: {
       external: (id) => nodeBuiltins.has(id),
       output: {
-        inlineDynamicImports: true
+        codeSplitting: false
       }
     }
   }

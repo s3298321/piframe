@@ -32,14 +32,14 @@ await build({
     outDir,
     emptyOutDir: false,
     target: 'node22',
-    minify: 'esbuild',
+    minify: true,
     ssr: resolve(rootDir, 'src/main/index.ts'),
     rollupOptions: {
       external: (id) => id === 'electron' || id.startsWith('node:') || nodeBuiltins.has(id),
       output: {
         format: 'es',
         entryFileNames: 'main.mjs',
-        inlineDynamicImports: true
+        codeSplitting: false
       }
     }
   }
@@ -62,7 +62,7 @@ await build({
     outDir,
     emptyOutDir: false,
     target: 'es2022',
-    minify: 'esbuild',
+    minify: true,
     cssCodeSplit: false,
     lib: {
       entry: resolve(rootDir, 'src/renderer/word-editor.tsx'),
@@ -71,7 +71,7 @@ await build({
     },
     rollupOptions: {
       output: {
-        inlineDynamicImports: true
+        codeSplitting: false
       }
     }
   }
@@ -94,7 +94,7 @@ await build({
     outDir,
     emptyOutDir: false,
     target: 'es2022',
-    minify: 'esbuild',
+    minify: true,
     cssCodeSplit: false,
     lib: {
       entry: resolve(rootDir, 'src/renderer/spreadsheet-editor.tsx'),
@@ -103,7 +103,7 @@ await build({
     },
     rollupOptions: {
       output: {
-        inlineDynamicImports: true
+        codeSplitting: false
       }
     }
   }
@@ -125,14 +125,14 @@ await build({
     outDir,
     emptyOutDir: false,
     target: 'node22',
-    minify: 'esbuild',
+    minify: true,
     ssr: resolve(rootDir, 'src/pi/index.ts'),
     rollupOptions: {
       external: (id) => id === 'electron' || id.startsWith('node:') || nodeBuiltins.has(id),
       output: {
         format: 'es',
         entryFileNames: 'pi-extension.mjs',
-        inlineDynamicImports: true
+        codeSplitting: false
       }
     }
   }

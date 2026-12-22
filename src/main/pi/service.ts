@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import type { ThinkingLevel } from '@earendil-works/pi-agent-core'
+import { getSupportedThinkingLevels } from '@earendil-works/pi-ai'
 import {
   type AgentSession,
   type AgentSessionEvent,
@@ -41,7 +42,8 @@ import type {
   PiThinkingLevel,
   PiToolActivity,
   PiframeExtensionDescriptor,
-  StagedChatMediaResult
+  StagedChatMediaResult,
+  ThreadTitleGenerationSettings
 } from '../../shared/types'
 import type { PiframeExtensionManager } from '../extensions/manager'
 import { ensurePiAgentPaths } from './agent-dir'
@@ -63,6 +65,7 @@ import {
   scanVaultSessions,
   summarizeSessionFile
 } from './session-store'
+import { generateThreadTitle } from './title-generator'
 import { evaluateVaultTrust, setVaultTrustDecision } from './trust'
 import type { PiImageNormalizer, VaultAccessPort } from './types'
 
@@ -82,11 +85,27 @@ export interface PiframeExtensionUIContext extends ExtensionUIContext {
   readonly piframe: PiframeSessionUiHook
 }
 
+export type PiThreadTitleGenerator = (input: {
+  userMessage: string
+  assistantResponse: string
+  config: ThreadTitleGenerationSettings
+  signal?: AbortSignal
+}) => Promise<string | null>
+
 export interface PiSdkServiceOptions {
   authManager: PiAuthManager
   extensionManager: PiframeExtensionManager
   agentDir?: string
   normalizeImage?: PiImageNormalizer
+  /** Optional test seam overriding the default Pi ModelRuntime title generator. */
+  generateTitle?: PiThreadTitleGenerator
+}
+
+interface PendingAutoTitle {
+  initialUserMessage: string
+  initialFallbackTitle: string
+  assistantResponseParts: string[]
+  errorMessages: string[]
 }
 
 interface PendingDialogHandle {
@@ -113,6 +132,10 @@ interface ManagedSession {
   composerEditorText: string
   toolsExpanded: boolean
   title: string
+  pendingAutoTitle: PendingAutoTitle | null
+  hasAutoTitled: boolean
+  userRenamed: boolean
+  titleAbortController: AbortController | null
 }
 
 const ALL_THINKING_LEVELS: PiThinkingLevel[] = [
@@ -335,12 +358,27 @@ function deriveTitleFromPrompt(text: string): string {
   return (lastSpace > 20 ? sliced.slice(0, lastSpace) : sliced).trim()
 }
 
+function formatAssistantResponseForTitle(pending: PendingAutoTitle): string {
+  const text = pending.assistantResponseParts.join('\n\n').trim()
+  const err = pending.errorMessages
+    .map((msg) => msg.trim())
+    .filter(Boolean)
+    .join('\n')
+  if (text && err) {
+    return `${text}\n\n[Model error: ${err}]`
+  }
+  if (text) return text
+  if (err) return `[Model error: ${err}]`
+  return '[No assistant response]'
+}
+
 export class PiSdkService {
   private readonly vault: VaultAccessPort
   private readonly authManager: PiAuthManager
   private readonly extensionManager: PiframeExtensionManager
   private readonly agentDir: string
   private readonly normalizeImage?: PiImageNormalizer
+  private readonly generateTitleOverride?: PiThreadTitleGenerator
 
   private packageService: PiPackageService | null = null
   private resourceLoader: DefaultResourceLoader | null = null
@@ -361,6 +399,7 @@ export class PiSdkService {
     this.extensionManager = options.extensionManager
     this.agentDir = ensurePiAgentPaths(options.agentDir).agentDir
     this.normalizeImage = options.normalizeImage
+    this.generateTitleOverride = options.generateTitle
   }
 
   onEvent(handler: (event: PiStreamEvent) => void): () => void {
@@ -650,7 +689,8 @@ export class PiSdkService {
     }
     this.vault.upsertSessionMeta(summary)
 
-    await this.openManagedSession(sessionId, sessionFile, sessionManager, cleanTitle)
+    const explicitTitle = Boolean(title?.trim())
+    await this.openManagedSession(sessionId, sessionFile, sessionManager, cleanTitle, explicitTitle)
     this.emit({ sessionId, type: 'session_updated', session: summary })
     return summary
   }
@@ -682,6 +722,10 @@ export class PiSdkService {
     const cleanTitle = title.trim() || 'New chat'
     const managed = this.sessions.get(sessionId)
     if (managed) {
+      managed.userRenamed = true
+      managed.pendingAutoTitle = null
+      managed.titleAbortController?.abort()
+      managed.titleAbortController = null
       managed.title = cleanTitle
       managed.session.setSessionName(cleanTitle)
     } else {
@@ -754,10 +798,32 @@ export class PiSdkService {
         ? readChatImageContents(vaultPath, attachments, this.normalizeImage)
         : undefined
 
+    const isInitialTurn =
+      !managed.hasAutoTitled &&
+      !managed.userRenamed &&
+      !managed.pendingAutoTitle &&
+      managed.session.messages.length === 0
+
     if (managed.title === 'New chat' && text.trim().length > 0) {
       const nextTitle = deriveTitleFromPrompt(text)
       managed.title = nextTitle
       managed.session.setSessionName(nextTitle)
+    }
+
+    if (isInitialTurn) {
+      const initialUserMessage =
+        composed.trim() ||
+        (attachments && attachments.length > 0
+          ? `[Attached ${attachments.length} image${attachments.length === 1 ? '' : 's'}]`
+          : '')
+      if (initialUserMessage) {
+        managed.pendingAutoTitle = {
+          initialUserMessage,
+          initialFallbackTitle: managed.title,
+          assistantResponseParts: [],
+          errorMessages: []
+        }
+      }
     }
 
     const updated = this.refreshSessionSummary(sessionId, {
@@ -776,6 +842,7 @@ export class PiSdkService {
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err)
         this.emit({ sessionId, type: 'error', message })
+        this.finalizePendingAutoTitle(managed, message)
       })
   }
 
@@ -859,6 +926,7 @@ export class PiSdkService {
             id: defModel.id,
             name: defModel.name,
             reasoning: Boolean(defModel.reasoning),
+            supportedThinkingLevels: getSupportedThinkingLevels(defModel),
             input: normalizeModelModalities(defModel.input),
             contextWindow: defModel.contextWindow,
             maxTokens: defModel.maxTokens,
@@ -1095,7 +1163,8 @@ export class PiSdkService {
     sessionId: string,
     sessionFile: string,
     sessionManager: SessionManager,
-    title: string
+    title: string,
+    explicitTitle = false
   ): Promise<ManagedSession> {
     await this.ensureResourcesLoaded()
     const vaultPath = this.requireVaultPath()
@@ -1112,6 +1181,8 @@ export class PiSdkService {
       settingsManager
     })
 
+    const hasPriorMessages = session.messages.length > 0
+
     const managed: ManagedSession = {
       id: sessionId,
       sessionFile,
@@ -1125,7 +1196,11 @@ export class PiSdkService {
       pendingChatBlock: null,
       composerEditorText: '',
       toolsExpanded: false,
-      title
+      title,
+      pendingAutoTitle: null,
+      hasAutoTitled: hasPriorMessages,
+      userRenamed: explicitTitle,
+      titleAbortController: null
     }
 
     const uiContext = this.createSessionUiContext(managed)
@@ -1388,6 +1463,7 @@ export class PiSdkService {
         const updated = this.refreshSessionSummary(sessionId, { status: unread })
         this.emit({ sessionId, type: 'session_updated', session: updated })
         this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+        this.finalizePendingAutoTitle(managed)
         break
       }
 
@@ -1446,6 +1522,14 @@ export class PiSdkService {
         }
         const mapped = this.mapAgentMessage(event.message, managed.activeTools)
         if (mapped) {
+          if (managed.pendingAutoTitle && mapped.role === 'assistant') {
+            if (mapped.text.trim().length > 0) {
+              managed.pendingAutoTitle.assistantResponseParts.push(mapped.text)
+            }
+            if (mapped.errorMessage && mapped.errorMessage.trim().length > 0) {
+              managed.pendingAutoTitle.errorMessages.push(mapped.errorMessage)
+            }
+          }
           this.emit({ sessionId, type: 'message_end', message: mapped })
         }
         break
@@ -1595,6 +1679,7 @@ export class PiSdkService {
             id: m.id,
             name: m.name,
             reasoning: Boolean(m.reasoning),
+            supportedThinkingLevels: getSupportedThinkingLevels(m),
             input: normalizeModelModalities(m.input),
             contextWindow: m.contextWindow,
             maxTokens: m.maxTokens,
@@ -1676,8 +1761,99 @@ export class PiSdkService {
     }
   }
 
+  private finalizePendingAutoTitle(managed: ManagedSession, promptError?: string): void {
+    const pending = managed.pendingAutoTitle
+    if (!pending) return
+    managed.pendingAutoTitle = null
+    managed.hasAutoTitled = true
+
+    if (this.disposed || managed.userRenamed) return
+
+    const config = this.vault.getSettings().threadTitleGeneration
+    if (!config?.enabled || !config.provider || !config.modelId) return
+
+    if (promptError && promptError.trim().length > 0) {
+      pending.errorMessages.push(promptError.trim())
+    }
+
+    const assistantResponse = formatAssistantResponseForTitle(pending)
+    const sessionId = managed.id
+    const expectedTitle = pending.initialFallbackTitle
+
+    managed.titleAbortController?.abort()
+    const controller = new AbortController()
+    managed.titleAbortController = controller
+
+    void this.runThreadTitleGeneration(
+      managed,
+      sessionId,
+      expectedTitle,
+      pending.initialUserMessage,
+      assistantResponse,
+      config,
+      controller
+    )
+  }
+
+  private async runThreadTitleGeneration(
+    managed: ManagedSession,
+    sessionId: string,
+    expectedTitle: string,
+    userMessage: string,
+    assistantResponse: string,
+    config: ThreadTitleGenerationSettings,
+    controller: AbortController
+  ): Promise<void> {
+    try {
+      let generated: string | null = null
+      if (this.generateTitleOverride) {
+        generated = await this.generateTitleOverride({
+          userMessage,
+          assistantResponse,
+          config,
+          signal: controller.signal
+        })
+      } else {
+        const runtime = await this.authManager.getRuntime()
+        generated = await generateThreadTitle({
+          userMessage,
+          assistantResponse,
+          config,
+          runtime,
+          signal: controller.signal
+        })
+      }
+
+      if (
+        !generated ||
+        this.disposed ||
+        controller.signal.aborted ||
+        managed.userRenamed ||
+        this.sessions.get(sessionId) !== managed ||
+        managed.title !== expectedTitle
+      ) {
+        return
+      }
+
+      managed.title = generated
+      managed.session.setSessionName(generated)
+      const updated = this.refreshSessionSummary(sessionId, { title: generated })
+      this.emit({ sessionId, type: 'session_updated', session: updated })
+      this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+    } catch {
+      // Title generation is strictly best-effort and must never surface errors to chat.
+    } finally {
+      if (managed.titleAbortController === controller) {
+        managed.titleAbortController = null
+      }
+    }
+  }
+
   private async disposeManagedSession(managed: ManagedSession): Promise<void> {
     this.sessions.delete(managed.id)
+    managed.pendingAutoTitle = null
+    managed.titleAbortController?.abort()
+    managed.titleAbortController = null
     this.cancelPendingPrompts(managed)
     managed.unsubscribe()
     try {

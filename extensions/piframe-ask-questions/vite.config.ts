@@ -3,18 +3,18 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   build: {
-    outDir: resolve(__dirname, 'dist/piframe'),
+    outDir: resolve(import.meta.dirname, 'dist/piframe'),
     emptyOutDir: true,
     target: 'es2022',
-    minify: 'esbuild',
+    minify: true,
     lib: {
-      entry: resolve(__dirname, 'src/questions.ts'),
+      entry: resolve(import.meta.dirname, 'src/questions.ts'),
       formats: ['es'],
       fileName: () => 'questions.mjs'
     },
     rollupOptions: {
       output: {
-        inlineDynamicImports: true
+        codeSplitting: false
       }
     }
   }

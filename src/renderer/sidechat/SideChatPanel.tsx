@@ -1868,7 +1868,7 @@ export default function SideChatPanel({
                     ? 'Ask about the attached image…'
                     : answering
                       ? 'Send a steering message…'
-                      : 'Ask pi about this vault…'
+                      : 'Ask anything, / for commands…'
               }
               onChange={(event) => {
                 setDraft(event.target.value)

@@ -1,0 +1,50 @@
+{
+  "name": "piframe-svg",
+  "version": "0.1.0",
+  "description": "SVG image viewer and code editor extension for Pi and piframe",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "index.ts",
+    "dist/piframe/",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "piframe": {
+    "apiVersion": 1,
+    "fileHandlers": [
+      {
+        "id": "svg-viewer",
+        "label": "SVG Viewer",
+        "extensions": [
+          ".svg"
+        ],
+        "entry": "./dist/piframe/svg-viewer.mjs"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "vite build",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.11.0",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/language": "^6.12.4",
+    "@codemirror/state": "^6.7.4",
+    "@codemirror/view": "^6.44.4",
+    "@lezer/highlight": "^1.2.3",
+    "@types/node": "^22.20.0",
+    "jsdom": "^31.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

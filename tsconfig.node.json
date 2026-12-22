@@ -19,7 +19,6 @@
     }
   },
   "include": [
-    "electron.vite.config.ts",
     "vitest.config.ts",
     "src/shared/**/*.ts",
     "src/main/**/*.ts",

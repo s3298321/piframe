@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import {
   BUILTIN_SETTINGS_TAB_IDS,
+  DEFAULT_THREAD_TITLE_GENERATION_SETTINGS,
   type BuiltinSettingsTab,
   type CustomProviderApi,
   type CustomProviderConfig,
@@ -9,14 +10,17 @@ import {
   type ExtensionCommandInfo,
   type PiAuthFlowEvent,
   type PiEnvironmentInfo,
+  type PiModelInfo,
   type PiPackageInfo,
   type PiPackageProgressEvent,
   type PiPackageScope,
   type PiProviderInfo,
+  type PiThinkingLevel,
   type PiframeExtensionDescriptor,
   type SettingsTabId,
   type ThemeId,
   type ThemeState,
+  type ThreadTitleGenerationSettings,
   type VaultSettings
 } from '@shared/types'
 import { createPortal } from 'react-dom'
@@ -65,9 +69,50 @@ const LEADING_BUILTIN_TABS: ReadonlyArray<{
   icon: ActionIcon
 }> = [
   { id: 'providers', label: 'Providers', icon: 'key' },
+  { id: 'chat', label: 'Chat', icon: 'sparkles' },
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
   { id: 'extensions', label: 'Extensions', icon: 'puzzle' }
 ]
+
+const THINKING_LEVEL_LABELS: Record<PiThinkingLevel, string> = {
+  off: 'Off',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max'
+}
+
+const DEFAULT_REASONING_LEVELS: PiThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high']
+const FAST_MODEL_HINT_RE = /\b(haiku|mini|flash|nano|small|lite)\b/i
+
+function getModelThinkingLevels(model: PiModelInfo | undefined): PiThinkingLevel[] {
+  if (!model) return ['off']
+  if (model.supportedThinkingLevels && model.supportedThinkingLevels.length > 0) {
+    return model.supportedThinkingLevels
+  }
+  return model.reasoning ? DEFAULT_REASONING_LEVELS : ['off']
+}
+
+function pickDefaultTitleModel(modelsForProvider: readonly PiModelInfo[]): PiModelInfo | undefined {
+  if (modelsForProvider.length === 0) return undefined
+  return (
+    modelsForProvider.find(
+      (m) => FAST_MODEL_HINT_RE.test(m.id) || FAST_MODEL_HINT_RE.test(m.name)
+    ) ?? modelsForProvider[0]
+  )
+}
+
+function pickDefaultThinkingLevel(
+  model: PiModelInfo | undefined,
+  preferred?: PiThinkingLevel
+): PiThinkingLevel {
+  const levels = getModelThinkingLevels(model)
+  if (preferred && levels.includes(preferred)) return preferred
+  if (levels.includes('off')) return 'off'
+  return levels[0] ?? 'off'
+}
 
 const TRAILING_BUILTIN_TABS: ReadonlyArray<{
   id: BuiltinSettingsTab
@@ -86,6 +131,22 @@ interface InstallFeedbackState {
 
 const INSTALL_SUCCESS_TTL_MS = 3000
 const INSTALL_DRAWER_EXIT_MS = 260
+
+function isRemotePackageSource(source: string): boolean {
+  return /^(npm:|git:|https?:\/\/|ssh:\/\/|git@)/iu.test(source.trim())
+}
+
+function getExtensionPackagePath(ext: PiframeExtensionDescriptor): string {
+  const normalizedRoot = ext.rootDir.replace(/[/\\]+$/u, '')
+  if (
+    ext.source &&
+    normalizedRoot &&
+    (ext.source.startsWith(`${normalizedRoot}/`) || ext.source.startsWith(`${normalizedRoot}\\`))
+  ) {
+    return ext.source
+  }
+  return ext.rootDir || ext.source
+}
 
 interface ActiveOAuthUi {
   flowId: string
@@ -137,6 +198,7 @@ export default function SettingsModal({
 
   // Providers & Auth state (global ~/.pi/agent/)
   const [providers, setProviders] = useState<PiProviderInfo[]>([])
+  const [models, setModels] = useState<PiModelInfo[]>([])
   const [customProviders, setCustomProviders] = useState<CustomProviderConfig[]>([])
   const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<string, string>>({})
   const [activeOAuth, setActiveOAuth] = useState<ActiveOAuthUi | null>(null)
@@ -156,7 +218,7 @@ export default function SettingsModal({
   const [packages, setPackages] = useState<PiPackageInfo[]>([])
   const [extensions, setExtensions] = useState<PiframeExtensionDescriptor[]>([])
   const [installSource, setInstallSource] = useState('')
-  const [installScope, setInstallScope] = useState<PiPackageScope>(() =>
+  const [extensionsScope, setExtensionsScope] = useState<PiPackageScope>(() =>
     vaultPath ? 'project' : 'user'
   )
   const [pkgProgress, setPkgProgress] = useState<string | null>(null)
@@ -193,6 +255,21 @@ export default function SettingsModal({
           }, INSTALL_DRAWER_EXIT_MS)
         }, INSTALL_SUCCESS_TTL_MS)
       }
+    },
+    [clearInstallFeedbackTimers]
+  )
+
+  useEffect(() => {
+    if (!vaultPath && extensionsScope === 'project') {
+      setExtensionsScope('user')
+    }
+  }, [vaultPath, extensionsScope])
+
+  const handleSelectExtensionsScope = useCallback(
+    (nextScope: PiPackageScope) => {
+      setExtensionsScope(nextScope)
+      clearInstallFeedbackTimers()
+      setInstallFeedback(null)
     },
     [clearInstallFeedbackTimers]
   )
@@ -247,15 +324,19 @@ export default function SettingsModal({
     setLoading(true)
     setError(null)
     try {
-      const [env, provList, customList, pkgList, extList] = await Promise.all([
+      const [env, provList, modelList, customList, pkgList, extList] = await Promise.all([
         window.piframe.pi.getEnvironment().catch(() => null),
         window.piframe.pi.listProviders().catch(() => [] as PiProviderInfo[]),
+        typeof window.piframe.pi.listModels === 'function'
+          ? window.piframe.pi.listModels().catch(() => [] as PiModelInfo[])
+          : Promise.resolve([] as PiModelInfo[]),
         window.piframe.pi.listCustomProviders().catch(() => [] as CustomProviderConfig[]),
         window.piframe.pi.listPackages().catch(() => [] as PiPackageInfo[]),
         window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
       ])
       setEnvInfo(env)
       setProviders(provList)
+      setModels(modelList)
       setCustomProviders(customList)
       setPackages(pkgList)
       setExtensions(extList)
@@ -494,17 +575,18 @@ export default function SettingsModal({
   const handleInstallPackage = async (): Promise<void> => {
     const src = installSource.trim()
     if (!src) return
+    const targetScope: PiPackageScope = vaultPath ? extensionsScope : 'user'
     setBusy(true)
     setError(null)
     setNotice(null)
     clearInstallFeedbackTimers()
     setInstallFeedback(null)
     try {
-      await window.piframe.pi.installPackage(src, installScope)
+      await window.piframe.pi.installPackage(src, targetScope)
       setInstallSource('')
       showInstallFeedback(
         'success',
-        `Installed ${src} (${installScope === 'project' ? 'this vault' : 'global ~/.pi/agent'}).`
+        `Installed ${src} (${targetScope === 'project' ? 'this vault' : 'global ~/.pi/agent'}).`
       )
       await refreshAll()
       onPiStateChanged?.()
@@ -586,6 +668,141 @@ export default function SettingsModal({
 
   const configuredProviders = filteredProviders.filter((p) => p.configured)
   const unconfiguredProviders = filteredProviders.filter((p) => !p.configured)
+
+  // Title generation provider/model/reasoning resolution (only connected providers with models)
+  const availableModelsByProvider = useMemo(() => {
+    const map = new Map<string, PiModelInfo[]>()
+    for (const model of models) {
+      if (!model.available) continue
+      const bucket = map.get(model.provider) ?? []
+      bucket.push(model)
+      map.set(model.provider, bucket)
+    }
+    return map
+  }, [models])
+
+  const connectedTitleProviders = useMemo(() => {
+    const seen = new Set<string>()
+    const list: Array<{ id: string; name: string }> = []
+    for (const p of providers) {
+      if (!p.configured) continue
+      if (!availableModelsByProvider.has(p.id)) continue
+      seen.add(p.id)
+      list.push({ id: p.id, name: p.name })
+    }
+    for (const providerId of availableModelsByProvider.keys()) {
+      if (seen.has(providerId)) continue
+      const match = providers.find((p) => p.id === providerId)
+      list.push({ id: providerId, name: match?.name ?? providerId })
+    }
+    return list
+  }, [providers, availableModelsByProvider])
+
+  const hasConnectedTitleProvider = connectedTitleProviders.length > 0
+  const titleGen: ThreadTitleGenerationSettings =
+    settings?.threadTitleGeneration ?? DEFAULT_THREAD_TITLE_GENERATION_SETTINGS
+
+  const selectedTitleProviderId =
+    titleGen.provider && availableModelsByProvider.has(titleGen.provider)
+      ? titleGen.provider
+      : null
+  const titleProviderDisconnected = Boolean(
+    titleGen.enabled && titleGen.provider && !selectedTitleProviderId
+  )
+  const titleModelsForProvider = useMemo(
+    () => (selectedTitleProviderId ? availableModelsByProvider.get(selectedTitleProviderId) ?? [] : []),
+    [availableModelsByProvider, selectedTitleProviderId]
+  )
+  const selectedTitleModel = useMemo(
+    () => titleModelsForProvider.find((m) => m.id === titleGen.modelId),
+    [titleModelsForProvider, titleGen.modelId]
+  )
+  const titleThinkingLevels = useMemo(
+    () => getModelThinkingLevels(selectedTitleModel),
+    [selectedTitleModel]
+  )
+  const effectiveTitleThinkingLevel: PiThinkingLevel = titleThinkingLevels.includes(
+    titleGen.thinkingLevel
+  )
+    ? titleGen.thinkingLevel
+    : pickDefaultThinkingLevel(selectedTitleModel)
+
+  const handleToggleTitleGeneration = (): void => {
+    if (!settings) return
+    if (titleGen.enabled) {
+      void onUpdateSettings({
+        threadTitleGeneration: { ...titleGen, enabled: false }
+      })
+      return
+    }
+    if (!hasConnectedTitleProvider) return
+    const nextProvider =
+      titleGen.provider && availableModelsByProvider.has(titleGen.provider)
+        ? titleGen.provider
+        : connectedTitleProviders[0]!.id
+    const providerModels = availableModelsByProvider.get(nextProvider) ?? []
+    const nextModel =
+      providerModels.find((m) => m.id === titleGen.modelId) ??
+      pickDefaultTitleModel(providerModels)
+    const nextThinkingLevel = pickDefaultThinkingLevel(nextModel, titleGen.thinkingLevel)
+    void onUpdateSettings({
+      threadTitleGeneration: {
+        enabled: true,
+        provider: nextProvider,
+        modelId: nextModel?.id ?? null,
+        thinkingLevel: nextThinkingLevel
+      }
+    })
+  }
+
+  const handleTitleProviderChange = (nextProvider: string): void => {
+    if (!settings) return
+    const providerModels = availableModelsByProvider.get(nextProvider) ?? []
+    const nextModel = pickDefaultTitleModel(providerModels)
+    const nextThinkingLevel = pickDefaultThinkingLevel(nextModel, titleGen.thinkingLevel)
+    void onUpdateSettings({
+      threadTitleGeneration: {
+        ...titleGen,
+        provider: nextProvider,
+        modelId: nextModel?.id ?? null,
+        thinkingLevel: nextThinkingLevel
+      }
+    })
+  }
+
+  const handleTitleModelChange = (nextModelId: string): void => {
+    if (!settings) return
+    const nextModel = titleModelsForProvider.find((m) => m.id === nextModelId)
+    const nextThinkingLevel = pickDefaultThinkingLevel(nextModel, titleGen.thinkingLevel)
+    void onUpdateSettings({
+      threadTitleGeneration: {
+        ...titleGen,
+        provider: selectedTitleProviderId ?? titleGen.provider,
+        modelId: nextModelId,
+        thinkingLevel: nextThinkingLevel
+      }
+    })
+  }
+
+  const handleTitleThinkingLevelChange = (nextLevel: PiThinkingLevel): void => {
+    if (!settings) return
+    void onUpdateSettings({
+      threadTitleGeneration: {
+        ...titleGen,
+        thinkingLevel: nextLevel
+      }
+    })
+  }
+
+  const activeExtensionsScope: PiPackageScope = vaultPath ? extensionsScope : 'user'
+  const scopedPackages = useMemo(
+    () => packages.filter((pkg) => pkg.scope === activeExtensionsScope),
+    [packages, activeExtensionsScope]
+  )
+  const scopedExtensions = useMemo(
+    () => extensions.filter((ext) => ext.scope === activeExtensionsScope),
+    [extensions, activeExtensionsScope]
+  )
 
   const extensionSettingsTabs = useMemo(
     () => collectSortedExtensionSettingsTabs(extensions),
@@ -725,7 +942,44 @@ export default function SettingsModal({
           </nav>
 
           <div className="settings-modal-content">
-            {activeBuiltinTab && <h3>{activeBuiltinTab.label}</h3>}
+            {activeBuiltinTab && tab !== 'extensions' && <h3>{activeBuiltinTab.label}</h3>}
+            {tab === 'extensions' && (
+              <div className="settings-tab-header">
+                <div>
+                  <h3>Extensions</h3>
+                  <p className="settings-modal-lead">
+                    Install standard Pi extensions globally (<code>~/.pi/agent/</code>) or for this
+                    vault (<code>.pi/</code>). Extensions declaring a <code>&quot;piframe&quot;</code>{' '}
+                    manifest unlock file viewers, ribbon workspaces, and custom chat blocks while
+                    staying compatible with vanilla <code>pi</code> TUI.
+                  </p>
+                </div>
+                {vaultPath && (
+                  <div
+                    className="settings-scope-switch"
+                    role="group"
+                    aria-label="Extensions scope"
+                  >
+                    <ActionButton
+                      icon="folder"
+                      className={activeExtensionsScope === 'project' ? '' : 'secondary'}
+                      aria-pressed={activeExtensionsScope === 'project'}
+                      onClick={() => handleSelectExtensionsScope('project')}
+                    >
+                      This Vault
+                    </ActionButton>
+                    <ActionButton
+                      icon="globe"
+                      className={activeExtensionsScope === 'user' ? '' : 'secondary'}
+                      aria-pressed={activeExtensionsScope === 'user'}
+                      onClick={() => handleSelectExtensionsScope('user')}
+                    >
+                      Global
+                    </ActionButton>
+                  </div>
+                )}
+              </div>
+            )}
             {activeBuiltinTab && error && (
               <div className="sidechat-error" role="alert" style={{ marginBottom: '0.85rem' }}>
                 {error}
@@ -795,7 +1049,7 @@ export default function SettingsModal({
                           </div>
                         ) : (
                           <form
-                            style={{ display: 'flex', gap: '0.45rem' }}
+                            className="settings-inline-form"
                             onSubmit={(e) => {
                               e.preventDefault()
                               void handleSubmitOAuthPrompt()
@@ -1082,15 +1336,8 @@ export default function SettingsModal({
 
             {/* ==================== EXTENSIONS TAB ==================== */}
             {tab === 'extensions' && (
-              <div className="settings-section-stack">
-                <p className="meta" style={{ marginTop: 0 }}>
-                  Install standard Pi extensions globally (<code>~/.pi/agent/</code>) or for this
-                  vault (<code>.pi/</code>). Extensions declaring a <code>&quot;piframe&quot;</code>{' '}
-                  manifest unlock file viewers, ribbon workspaces, and custom chat blocks while
-                  staying compatible with vanilla <code>pi</code> TUI.
-                </p>
-
-                {vaultPath && envInfo && (
+              <div className="settings-section-stack settings-extensions-stack">
+                {activeExtensionsScope === 'project' && vaultPath && envInfo && (
                   <div
                     className={`settings-trust-banner ${
                       envInfo.trust.state === 'approved' ? 'trusted' : 'untrusted'
@@ -1145,15 +1392,6 @@ export default function SettingsModal({
                         disabled={busy}
                         onChange={(e) => setInstallSource(e.target.value)}
                       />
-                      <select
-                        aria-label="Install scope"
-                        value={installScope}
-                        disabled={busy}
-                        onChange={(e) => setInstallScope(e.target.value as PiPackageScope)}
-                      >
-                        {vaultPath && <option value="project">This Vault (.pi/)</option>}
-                        <option value="user">Global (~/.pi/agent)</option>
-                      </select>
                       <ActionButton
                         type="submit"
                         icon="download"
@@ -1187,145 +1425,288 @@ export default function SettingsModal({
                   )}
                 </div>
 
-                <div className="settings-row-between">
-                  <strong>Installed Packages ({packages.length})</strong>
-                  <div style={{ display: 'flex', gap: '0.4rem' }}>
-                    <ActionButton
-                      icon="refresh"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => void handleUpdatePackages()}
-                    >
-                      Update all
-                    </ActionButton>
-                    <ActionButton
-                      icon="restart"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => void handleReloadResources()}
-                    >
-                      Reload
-                    </ActionButton>
+                <div className="settings-block">
+                  <div className="settings-row-between">
+                    <strong>Packages ({scopedPackages.length})</strong>
+                    <div style={{ display: 'flex', gap: '0.4rem' }}>
+                      <ActionButton
+                        icon="refresh"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => void handleUpdatePackages()}
+                      >
+                        Update all
+                      </ActionButton>
+                      <ActionButton
+                        icon="restart"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => void handleReloadResources()}
+                      >
+                        Reload
+                      </ActionButton>
+                    </div>
                   </div>
+
+                  {scopedPackages.length === 0 ? (
+                    <p className="meta">
+                      {activeExtensionsScope === 'project'
+                        ? 'No packages configured for this vault yet.'
+                        : 'No global packages configured yet.'}
+                    </p>
+                  ) : (
+                    <div className="settings-card-list">
+                      {scopedPackages.map((pkg) => {
+                        const remote = isRemotePackageSource(pkg.source)
+                        const absPath = pkg.installedPath ?? pkg.resolvedPath
+                        const primaryLabel = remote ? pkg.source : absPath ?? pkg.source
+                        return (
+                          <div key={`${pkg.scope}:${pkg.source}`} className="settings-card">
+                            <div className="settings-row-between settings-pkg-row">
+                              <div className="settings-pkg-main">
+                                <div className="settings-pkg-title-row">
+                                  <strong
+                                    className={remote ? undefined : 'settings-path-title'}
+                                    title={primaryLabel}
+                                  >
+                                    {primaryLabel}
+                                  </strong>
+                                  {pkg.version && <span className="meta">v{pkg.version}</span>}
+                                </div>
+                                {remote && absPath && (
+                                  <div className="settings-ext-path" title={absPath}>
+                                    {absPath}
+                                  </div>
+                                )}
+                              </div>
+                              <ActionButton
+                                icon="trash"
+                                className="ghost"
+                                disabled={busy}
+                                onClick={() => void handleRemovePackage(pkg.source, pkg.scope)}
+                              >
+                                Remove
+                              </ActionButton>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                {packages.length === 0 ? (
-                  <p className="meta">No Pi packages configured yet.</p>
-                ) : (
-                  packages.map((pkg) => (
-                    <div key={`${pkg.scope}:${pkg.source}`} className="settings-card">
-                      <div className="settings-row-between">
-                        <div>
-                          <strong>{pkg.source}</strong>
-                          <span className="plugin-chip" style={{ marginLeft: '0.45rem' }}>
-                            {pkg.scope === 'project' ? 'Vault' : 'Global'}
-                          </span>
-                          {pkg.version && (
-                            <span className="meta" style={{ marginLeft: '0.45rem' }}>
-                              v{pkg.version}
-                            </span>
-                          )}
-                        </div>
+                <div className="settings-divider" />
+
+                <div className="settings-block">
+                  <strong>Extensions ({scopedExtensions.length})</strong>
+
+                  {scopedExtensions.length === 0 ? (
+                    <p className="meta">
+                      {activeExtensionsScope === 'project' ? (
+                        <>
+                          No extensions found in trusted <code>.pi/extensions/</code> or vault
+                          packages.
+                        </>
+                      ) : (
+                        <>
+                          No extensions found in <code>~/.pi/agent/extensions/</code> or global
+                          packages.
+                        </>
+                      )}
+                    </p>
+                  ) : (
+                    <div className="settings-card-list">
+                      {scopedExtensions.map((ext) => {
+                        const packagePath = getExtensionPackagePath(ext)
+                        const hasChips =
+                          ext.hasPiExtension ||
+                          ext.fileHandlers.length > 0 ||
+                          ext.workspaces.length > 0 ||
+                          ext.chatBlocks.length > 0 ||
+                          (ext.settingsTabs ?? []).length > 0
+                        return (
+                          <div key={`${ext.scope}:${ext.id}`} className="settings-card">
+                            <div className="settings-ext-title-row">
+                              <strong>{ext.name}</strong>
+                              {ext.version && <span className="meta">v{ext.version}</span>}
+                            </div>
+                            {ext.description && (
+                              <p className="settings-ext-description">{ext.description}</p>
+                            )}
+                            {packagePath && (
+                              <div className="settings-ext-path" title={packagePath}>
+                                {packagePath}
+                              </div>
+                            )}
+                            {hasChips && (
+                              <div className="settings-ext-chips">
+                                {ext.hasPiExtension && (
+                                  <span className="plugin-chip">Pi Extension</span>
+                                )}
+                                {ext.fileHandlers.map((fh) => {
+                                  const allTargets = [
+                                    ...fh.extensions,
+                                    ...(fh.filenames ?? []),
+                                    ...(fh.extensionless ? ['no extension'] : [])
+                                  ]
+                                  const preview =
+                                    allTargets.length <= 6
+                                      ? allTargets.join(', ')
+                                      : `${allTargets.slice(0, 6).join(', ')} +${allTargets.length - 6} more`
+                                  return (
+                                    <span
+                                      key={fh.id}
+                                      className="plugin-chip"
+                                      title={`${fh.label}: ${allTargets.join(', ')}`}
+                                    >
+                                      Files: {preview}
+                                    </span>
+                                  )
+                                })}
+                                {ext.workspaces.map((ws) => (
+                                  <span key={ws.id} className="plugin-chip">
+                                    Workspace: {ws.label}
+                                  </span>
+                                ))}
+                                {ext.chatBlocks.map((cb) => (
+                                  <span key={cb.id} className="plugin-chip">
+                                    Chat Block: {cb.id}
+                                  </span>
+                                ))}
+                                {(ext.settingsTabs ?? []).map((st) => (
+                                  <button
+                                    key={st.tabKey}
+                                    type="button"
+                                    className="plugin-chip plugin-chip-link"
+                                    onClick={() => selectSettingsTab(st.tabKey)}
+                                  >
+                                    Settings: {st.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            {ext.error && <p className="settings-ext-error">{ext.error}</p>}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* ==================== CHAT TAB ==================== */}
+            {tab === 'chat' && (
+              <div className="settings-section-stack">
+                {settings && (
+                  <div className="settings-card settings-title-gen-card">
+                    <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
+                      <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                        <strong>Automatic thread title generation</strong>
+                        <p className="meta" style={{ margin: '0.15rem 0 0' }}>
+                          Start each thread with the trimmed initial message, then generate a
+                          concise title automatically once the first response finishes.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={titleGen.enabled}
+                        aria-label="Automatic thread title generation"
+                        disabled={!hasConnectedTitleProvider && !titleGen.enabled}
+                        className={`settings-switch${titleGen.enabled ? ' checked' : ''}`}
+                        onClick={handleToggleTitleGeneration}
+                      >
+                        <span className="settings-switch-thumb" />
+                      </button>
+                    </div>
+
+                    {!hasConnectedTitleProvider && (
+                      <div className="settings-title-gen-callout" role="status">
+                        <span className="meta">
+                          Connect at least one provider to enable automatic thread title generation.
+                        </span>
                         <ActionButton
-                          icon="trash"
-                          className="ghost"
-                          disabled={busy}
-                          onClick={() => void handleRemovePackage(pkg.source, pkg.scope)}
+                          icon="key"
+                          className="secondary"
+                          onClick={() => selectSettingsTab('providers')}
                         >
-                          Remove
+                          Configure providers
                         </ActionButton>
                       </div>
-                    </div>
-                  ))
-                )}
+                    )}
 
-                <div className="settings-divider" />
-                <strong>Discovered Extensions ({extensions.length})</strong>
-
-                {extensions.length === 0 ? (
-                  <p className="meta">
-                    No extensions found in <code>~/.pi/agent/extensions/</code>
-                    {vaultPath ? (
-                      <>
-                        {' '}
-                        or trusted <code>.pi/extensions/</code>
-                      </>
-                    ) : null}
-                    .
-                  </p>
-                ) : (
-                  extensions.map((ext) => (
-                    <div key={ext.id} className="settings-card">
-                      <div className="settings-row-between">
-                        <div>
-                          <strong>{ext.name}</strong>
-                          {ext.version && (
-                            <span className="meta" style={{ marginLeft: '0.4rem' }}>
-                              v{ext.version}
-                            </span>
-                          )}
-                        </div>
-                        <span className="plugin-chip">
-                          {ext.scope === 'project' ? 'Vault' : 'Global'}
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexWrap: 'wrap',
-                          gap: '0.35rem',
-                          marginTop: '0.4rem'
-                        }}
-                      >
-                        {ext.hasPiExtension && <span className="plugin-chip">Pi Extension</span>}
-                        {ext.fileHandlers.map((fh) => {
-                          const allTargets = [
-                            ...fh.extensions,
-                            ...(fh.filenames ?? []),
-                            ...(fh.extensionless ? ['no extension'] : [])
-                          ]
-                          const preview =
-                            allTargets.length <= 6
-                              ? allTargets.join(', ')
-                              : `${allTargets.slice(0, 6).join(', ')} +${allTargets.length - 6} more`
-                          return (
-                            <span
-                              key={fh.id}
-                              className="plugin-chip"
-                              title={`${fh.label}: ${allTargets.join(', ')}`}
+                    {titleGen.enabled && hasConnectedTitleProvider && (
+                      <div className="settings-title-gen-fields">
+                        {titleProviderDisconnected && (
+                          <p className="settings-title-gen-warning" role="alert">
+                            Previously selected provider <code>{titleGen.provider}</code> is not
+                            connected. Choose a connected provider below.
+                          </p>
+                        )}
+                        <div className="settings-form-grid">
+                          <label>
+                            <span>Provider</span>
+                            <select
+                              aria-label="Title generation provider"
+                              value={selectedTitleProviderId ?? ''}
+                              onChange={(e) => handleTitleProviderChange(e.target.value)}
                             >
-                              Files: {preview}
-                            </span>
-                          )
-                        })}
-                        {ext.workspaces.map((ws) => (
-                          <span key={ws.id} className="plugin-chip">
-                            Workspace: {ws.label}
-                          </span>
-                        ))}
-                        {ext.chatBlocks.map((cb) => (
-                          <span key={cb.id} className="plugin-chip">
-                            Chat Block: {cb.id}
-                          </span>
-                        ))}
-                        {(ext.settingsTabs ?? []).map((st) => (
-                          <button
-                            key={st.tabKey}
-                            type="button"
-                            className="plugin-chip plugin-chip-link"
-                            onClick={() => selectSettingsTab(st.tabKey)}
-                          >
-                            Settings: {st.label}
-                          </button>
-                        ))}
+                              {!selectedTitleProviderId && (
+                                <option value="" disabled>
+                                  Select provider…
+                                </option>
+                              )}
+                              {connectedTitleProviders.map((prov) => (
+                                <option key={prov.id} value={prov.id}>
+                                  {prov.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label>
+                            <span>Model</span>
+                            <select
+                              aria-label="Title generation model"
+                              value={selectedTitleModel?.id ?? ''}
+                              disabled={titleModelsForProvider.length === 0}
+                              onChange={(e) => handleTitleModelChange(e.target.value)}
+                            >
+                              {!selectedTitleModel && (
+                                <option value="" disabled>
+                                  Select model…
+                                </option>
+                              )}
+                              {titleModelsForProvider.map((model) => (
+                                <option key={model.id} value={model.id}>
+                                  {model.name || model.id}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label>
+                            <span>Reasoning level</span>
+                            <select
+                              aria-label="Title generation reasoning level"
+                              value={effectiveTitleThinkingLevel}
+                              disabled={!selectedTitleModel || titleThinkingLevels.length <= 1}
+                              onChange={(e) =>
+                                handleTitleThinkingLevelChange(e.target.value as PiThinkingLevel)
+                              }
+                            >
+                              {titleThinkingLevels.map((level) => (
+                                <option key={level} value={level}>
+                                  {THINKING_LEVEL_LABELS[level]}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
                       </div>
-                      {ext.error && (
-                        <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--err)' }}>
-                          {ext.error}
-                        </p>
-                      )}
-                    </div>
-                  ))
+                    )}
+                  </div>
                 )}
               </div>
             )}

@@ -674,6 +674,77 @@ describe('SideChatPanel sessions view and navigation', () => {
     )
   })
 
+  it('animates a session title when it updates live while Sessions view is open', () => {
+    vi.useFakeTimers()
+    const now = Date.now()
+    const initial = makeSession({
+      id: 's-live',
+      title: 'can you create a new sheet, look up tesla…',
+      lastUserMessageAt: now - 5_000,
+      status: 'unread'
+    })
+
+    const renderPanel = (sessions: PiSessionSummary[]): void => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({
+            sessions,
+            activeId: sessions[0]?.id ?? null,
+            activeSession: sessions[0] ?? null
+          })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    }
+
+    act(() => {
+      renderPanel([initial])
+    })
+    act(() => {
+      ;(container.querySelector('.sidechat-back') as HTMLButtonElement).click()
+    })
+
+    // Initial mount must NOT animate.
+    let row = container.querySelector('.sidechat-session-row') as HTMLButtonElement
+    let titleEl = row.querySelector('.sidechat-session-title') as HTMLSpanElement
+    expect(row.classList.contains('title-updated')).toBe(false)
+    expect(titleEl.classList.contains('is-updating')).toBe(false)
+    expect(titleEl.textContent).toBe('can you create a new sheet, look up tesla…')
+
+    // Live title update arrives while Sessions view is open -> animates smoothly with outgoing snapshot & pure textContent.
+    act(() => {
+      renderPanel([{ ...initial, title: 'Tesla Stock Research Sheet' }])
+    })
+    row = container.querySelector('.sidechat-session-row') as HTMLButtonElement
+    titleEl = row.querySelector('.sidechat-session-title') as HTMLSpanElement
+    expect(row.classList.contains('title-updated')).toBe(true)
+    expect(titleEl.classList.contains('is-updating')).toBe(true)
+    expect(titleEl.getAttribute('data-outgoing-title')).toBe(
+      'can you create a new sheet, look up tesla…'
+    )
+    expect(titleEl.textContent).toBe('Tesla Stock Research Sheet')
+    expect(titleEl.querySelector('.sidechat-session-title-incoming')?.textContent).toBe(
+      'Tesla Stock Research Sheet'
+    )
+
+    // After the transition completes, animation state is cleaned up.
+    act(() => {
+      vi.advanceTimersByTime(700)
+    })
+    expect(row.classList.contains('title-updated')).toBe(false)
+    expect(titleEl.classList.contains('is-updating')).toBe(false)
+    expect(titleEl.getAttribute('data-outgoing-title')).toBeNull()
+    expect(titleEl.textContent).toBe('Tesla Stock Research Sheet')
+  })
+
   it('supports starting a new session, empty state, rename cancel via Escape, and quote returning to Chat view', () => {
     const chat = makeChatState({ sessions: [], activeId: 'draft:1', activeSession: null })
 

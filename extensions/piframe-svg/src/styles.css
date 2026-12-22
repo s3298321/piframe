@@ -1,0 +1,643 @@
+/* piframe-svg styles — Bond (dark) & Panda (light) theme-aware SVG viewer & code editor. */
+
+.piframe-svg-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg, #111110);
+  color: var(--fg, #e6e4e0);
+  font-family: var(--font-ui, system-ui, -apple-system, sans-serif);
+}
+
+.piframe-svg-root[data-appearance='dark'] {
+  color-scheme: dark;
+  --svg-backdrop: color-mix(in srgb, var(--bg, #111110) 86%, #888);
+  --svg-checker-a: #252529;
+  --svg-checker-b: #1c1c20;
+  --svg-frame-shadow: 0 2px 14px rgb(0 0 0 / 0.36);
+}
+
+.piframe-svg-root[data-appearance='light'] {
+  color-scheme: light;
+  --svg-backdrop: color-mix(in srgb, var(--bg, #faf8f5) 88%, #888);
+  --svg-checker-a: #f0efec;
+  --svg-checker-b: #e2e0dc;
+  --svg-frame-shadow: 0 2px 12px rgb(0 0 0 / 0.14);
+}
+
+/* ---------- header (matches piframe-pdf & piframe-text-editor) ---------- */
+.piframe-svg-root .svg-header {
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--pane-heading-height, 52px);
+  min-height: var(--pane-heading-height, 52px);
+  padding: var(--pane-heading-padding-top, 12px) 20px var(--pane-heading-padding-bottom, 12px);
+  border-bottom: 1px solid var(--border, #393940);
+  min-width: 0;
+  background: var(--bg, #111110);
+}
+
+.piframe-svg-root .svg-file-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: calc(19px * var(--reading-scale, 1));
+  font-weight: var(--heading-weight, 700);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg, inherit);
+}
+
+.piframe-svg-root .svg-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--chip-bg, #2b2b30);
+  color: var(--chip-fg, var(--muted, #9a9a9e));
+  border: 1px solid var(--border, #393940);
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.piframe-svg-root .workspace-save-status {
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted, #9a9a9e);
+}
+
+/* ---------- Rendered / Code sliding pill switch (matches opencourse .section-switch) ---------- */
+.piframe-svg-root .svg-mode-switch {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  background: var(--chip-bg, #2b2b30);
+  border-radius: 999px;
+  padding: 2px;
+}
+
+.piframe-svg-root .svg-mode-switch-thumb {
+  position: absolute;
+  z-index: 0;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: var(--svg-mode-thumb-width, 0px);
+  transform: translateX(var(--svg-mode-thumb-x, 0px));
+  background:
+    linear-gradient(150deg, rgb(255 255 255 / 0.20), rgb(255 255 255 / 0.04)),
+    color-mix(in srgb, var(--fg, #dedee3) 12%, transparent);
+  border-radius: 999px;
+  backdrop-filter: blur(12px) saturate(1.3);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    inset 0 0 0 1px var(--selected-edge, rgba(222, 222, 227, 0.10)),
+    0 1px 3px rgb(var(--shadow-rgb, 0 0 0) / 0.16);
+  pointer-events: none;
+}
+
+.piframe-svg-root .svg-mode-switch[data-ready='true'] .svg-mode-switch-thumb {
+  transition:
+    transform 240ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    width 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.piframe-svg-root .svg-mode-switch button {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.18rem 16px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--muted, #a5a5af);
+  box-shadow: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.18s ease;
+}
+
+.piframe-svg-root .svg-mode-switch button[aria-checked='true'] {
+  color: var(--fg, #dedee3);
+}
+
+.piframe-svg-root .svg-mode-switch button:hover {
+  filter: none;
+  box-shadow: none;
+}
+
+.piframe-svg-root .svg-mode-switch button:not([aria-checked='true']):hover {
+  color: var(--fg, #dedee3);
+}
+
+.piframe-svg-root .svg-mode-switch button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring, rgba(196, 196, 205, 0.15));
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .piframe-svg-root .svg-mode-switch-thumb {
+    background: var(--chip-bg, #2b2b30);
+    backdrop-filter: none;
+    box-shadow: inset 0 0 0 1px var(--selected-edge, rgba(222, 222, 227, 0.10));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .piframe-svg-root .svg-mode-switch[data-ready='true'] .svg-mode-switch-thumb,
+  .piframe-svg-root .svg-mode-switch button {
+    transition: none;
+  }
+}
+
+/* ---------- header options menu ---------- */
+.piframe-svg-root .workspace-menu-host {
+  position: relative;
+  flex: none;
+  display: flex;
+}
+
+.piframe-svg-root .workspace-menu-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, #9a9a9e);
+  cursor: pointer;
+}
+
+.piframe-svg-root .workspace-menu-trigger:hover,
+.piframe-svg-root .workspace-menu-trigger.open {
+  background: var(--chip-bg, #2b2b30);
+  color: var(--fg, inherit);
+}
+
+.piframe-svg-root .workspace-options-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 212px;
+  padding: 4px;
+  border: 1px solid var(--border, #393940);
+  border-radius: 8px;
+  background: var(--card, #232323);
+  box-shadow: 0 12px 36px rgb(var(--shadow-rgb, 0 0 0) / 0.34);
+}
+
+.piframe-svg-root .workspace-menu-heading {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted, #9a9a9e);
+}
+
+.piframe-svg-root .workspace-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg, inherit);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.piframe-svg-root .workspace-menu-item:hover:not(:disabled) {
+  background: var(--selected, #2e2e34);
+}
+
+.piframe-svg-root .workspace-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.piframe-svg-root .workspace-menu-item + .workspace-menu-item {
+  margin-top: 2px;
+}
+
+.piframe-svg-root .workspace-menu-hint {
+  color: var(--muted, #9a9a9e);
+  font-size: 11.5px;
+}
+
+/* ---------- banners ---------- */
+.piframe-svg-root .writing-error {
+  padding: 8px 20px;
+  color: var(--err, #ee9292);
+  background: var(--err-bg, #2b1719);
+  border-bottom: 1px solid var(--err-border, #563036);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  flex: none;
+}
+
+.piframe-svg-root .writing-conflict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px;
+  background: var(--chip-bg, #2b2b30);
+  border-bottom: 1px solid var(--border, #393940);
+  font-size: 12px;
+  flex: none;
+}
+
+.piframe-svg-root .writing-conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.piframe-svg-root .svg-btn {
+  padding: 5px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #393940);
+  background: var(--accent, #e4e4e8);
+  background-clip: padding-box;
+  color: var(--accent-fg, #202024);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.piframe-svg-root .svg-btn.secondary {
+  background: var(--card, #232323);
+  color: var(--fg, inherit);
+}
+
+.piframe-svg-root .svg-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+  border-color: color-mix(in srgb, var(--border, #393940) 75%, var(--fg, #e6e4e0));
+}
+
+.piframe-svg-root .svg-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.piframe-svg-root .svg-btn:not(.secondary):disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--accent, #e4e4e8) 50%, var(--card, #232323));
+  color: color-mix(in srgb, var(--accent-fg, #202024) 50%, var(--card, #232323));
+  border-color: var(--border, #393940);
+}
+
+.piframe-svg-root .svg-btn.secondary:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--card, #232323) 50%, var(--bg, #111110));
+  color: color-mix(in srgb, var(--fg, #e6e4e0) 50%, var(--card, #232323));
+  border-color: var(--border, #393940);
+}
+
+/* ---------- rendered toolbar ---------- */
+.piframe-svg-root .svg-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border, #393940);
+  background: var(--card, #232323);
+  font-size: 12px;
+  flex: none;
+}
+
+.piframe-svg-root .svg-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.piframe-svg-root .svg-toolbar-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border, #393940);
+  margin: 0 2px;
+}
+
+.piframe-svg-root .svg-toolbar-right {
+  margin-left: auto;
+}
+
+.piframe-svg-root .svg-tool-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted, #9a9a9e);
+  cursor: pointer;
+}
+
+.piframe-svg-root .svg-tool-btn:hover:not(:disabled),
+.piframe-svg-root .svg-tool-btn.active {
+  background: var(--chip-bg, #2b2b30);
+  color: var(--fg, inherit);
+}
+
+.piframe-svg-root .svg-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.piframe-svg-root .svg-zoom-value,
+.piframe-svg-root .svg-tool-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg, inherit);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.piframe-svg-root .svg-tool-text-btn {
+  color: var(--muted, #9a9a9e);
+}
+
+.piframe-svg-root .svg-zoom-value:hover,
+.piframe-svg-root .svg-tool-text-btn:hover,
+.piframe-svg-root .svg-tool-text-btn.active {
+  background: var(--chip-bg, #2b2b30);
+  color: var(--fg, inherit);
+}
+
+.piframe-svg-root .svg-zoom-input {
+  width: 52px;
+  min-width: 0;
+  padding: 2px 5px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border, #393940);
+  border-radius: 4px;
+  background: var(--bg, #111110);
+  color: var(--fg, inherit);
+}
+
+.piframe-svg-root .svg-dimensions {
+  color: var(--muted, #9a9a9e);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+  user-select: none;
+  white-space: nowrap;
+}
+
+/* ---------- rendered viewport & stage ---------- */
+.piframe-svg-root .svg-rendered-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.piframe-svg-root .svg-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  background: var(--svg-backdrop, color-mix(in srgb, var(--bg, #111110) 86%, #888));
+}
+
+.piframe-svg-root .svg-scroll.pannable {
+  cursor: grab;
+}
+
+.piframe-svg-root .svg-scroll.panning {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.piframe-svg-root .svg-stage {
+  margin: auto;
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.piframe-svg-root .svg-canvas-frame {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--border, #393940);
+  box-shadow: var(--svg-frame-shadow, 0 2px 14px rgb(0 0 0 / 0.3));
+  overflow: hidden;
+}
+
+.piframe-svg-root .svg-canvas-frame[data-backdrop='checkerboard'] {
+  background-color: var(--svg-checker-b, #1c1c20);
+  background-image:
+    linear-gradient(45deg, var(--svg-checker-a, #252529) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--svg-checker-a, #252529) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--svg-checker-a, #252529) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--svg-checker-a, #252529) 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+}
+
+.piframe-svg-root .svg-canvas-frame[data-backdrop='light'] {
+  background: #ffffff;
+}
+
+.piframe-svg-root .svg-canvas-frame[data-backdrop='dark'] {
+  background: #18181b;
+}
+
+.piframe-svg-root .svg-preview-img {
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+  max-width: none;
+  max-height: none;
+}
+
+/* ---------- loading / empty / error state cards ---------- */
+.piframe-svg-root .svg-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted, #9a9a9e);
+  font-size: 13px;
+}
+
+.piframe-svg-root .svg-state-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: auto;
+}
+
+.piframe-svg-root .svg-state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 440px;
+  padding: 28px 32px;
+  border: 1px solid var(--border, #393940);
+  border-radius: 12px;
+  background: var(--card, #232323);
+  text-align: center;
+}
+
+.piframe-svg-root .svg-state-icon {
+  color: var(--muted, #9a9a9e);
+}
+
+.piframe-svg-root .svg-state-card h2 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--fg, inherit);
+  overflow-wrap: anywhere;
+}
+
+.piframe-svg-root .svg-state-card p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted, #9a9a9e);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.piframe-svg-root .svg-state-actions {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---------- CodeMirror code view ---------- */
+.piframe-svg-root .svg-code-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.piframe-svg-root .svg-code-view .editor-host,
+.piframe-svg-root .svg-code-view .cm-editor {
+  height: 100%;
+}
+
+.piframe-svg-root .svg-code-view .cm-scroller {
+  overflow: auto;
+  padding: 12px 20px;
+}
+
+.piframe-svg-root .svg-code-view .cm-content {
+  padding: 4px 0 40vh;
+}
+
+/* ---------- floating Ask-about-this offer ---------- */
+.piframe-svg-root .ask-about {
+  position: fixed;
+  transform: translate(-50%, -125%);
+  z-index: 25;
+  white-space: nowrap;
+  padding: 0.34rem 0.72rem;
+  border: 1px solid var(--border, #393940);
+  border-radius: 999px;
+  background: var(--accent, #e4e4e8);
+  background-clip: padding-box;
+  color: var(--accent-fg, #202024);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgb(var(--shadow-rgb, 0 0 0) / 0.28);
+  animation: piframe-svg-ask-pop 160ms var(--ease, cubic-bezier(0.2, 0.7, 0.2, 1));
+}
+
+.piframe-svg-root .ask-about:hover {
+  filter: brightness(1.06);
+}
+
+@keyframes piframe-svg-ask-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -110%) scale(0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .piframe-svg-root .ask-about {
+    animation: none;
+  }
+}
+
+/* ---------- app-rendered hover tooltip (matches piframe .tooltip) ---------- */
+.piframe-svg-tooltip {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  max-width: min(20rem, calc(100vw - 16px));
+  padding: 0.38rem 0.6rem;
+  border: 1px solid var(--border, #393940);
+  border-radius: 6px;
+  background-color: var(--card, #232323);
+  color: var(--fg, #dedee3);
+  font-family: var(--font-ui, system-ui, -apple-system, sans-serif);
+  font-size: 0.76rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  box-shadow: 0 12px 40px rgb(var(--shadow-rgb, 0 0 0) / 0.35);
+}

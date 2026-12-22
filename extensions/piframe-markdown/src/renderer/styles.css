@@ -1,0 +1,686 @@
+/* piframe-markdown styles — faithful live-preview Markdown editor, KaTeX math,
+   frontmatter, inline SVG sketches, and unified piframe pane header.
+   Inherits host reading-size.css for the floating bottom-left reading scale pill. */
+
+.pmd-page {
+  --writing-text-width: 680px;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.pmd-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ---------- unified corner-anchored pane header ---------- */
+.pmd-page .writing-page-heading,
+.pmd-page.writing-page[data-layout] .writing-page-heading {
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--pane-heading-height, 52px);
+  min-height: var(--pane-heading-height, 52px);
+  padding: var(--pane-heading-padding-top, 12px) 20px var(--pane-heading-padding-bottom, 12px);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.pmd-page .writing-page-heading h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: calc(19px * var(--reading-scale, 1));
+  font-weight: var(--heading-weight, 700);
+  line-height: 1.3;
+}
+
+.pmd-page .writing-file-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pmd-page .workspace-save-status {
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ---------- workspace options menu ---------- */
+.pmd-page .workspace-menu-host {
+  position: relative;
+  flex: none;
+  display: flex;
+}
+
+.pmd-page .workspace-menu-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.pmd-page .workspace-menu-trigger:hover,
+.pmd-page .workspace-menu-trigger.open {
+  background: var(--chip-bg);
+  color: var(--fg);
+}
+
+.pmd-page .workspace-options-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 204px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 12px 36px rgb(var(--shadow-rgb, 0 0 0) / 0.34);
+}
+
+.pmd-page .workspace-menu-heading {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.pmd-page .workspace-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pmd-page .workspace-menu-item:hover {
+  background: var(--selected);
+}
+
+.pmd-page .workspace-menu-item + .workspace-menu-item {
+  margin-top: 2px;
+}
+
+.pmd-page .workspace-menu-hint {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* ---------- banners ---------- */
+.pmd-page .writing-error {
+  padding: 8px 20px;
+  color: var(--err);
+  background: var(--err-bg);
+  border-block: 1px solid var(--err-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.pmd-page .writing-conflict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px;
+  background: var(--chip-bg);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.pmd-page .writing-conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pmd-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--accent);
+  background-clip: padding-box;
+  color: var(--accent-fg);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.pmd-btn.secondary {
+  background: var(--card);
+  color: var(--fg);
+}
+
+.pmd-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+  border-color: color-mix(in srgb, var(--border) 75%, var(--fg));
+}
+
+.pmd-btn:not(.secondary):disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--accent) 50%, var(--card));
+  color: color-mix(in srgb, var(--accent-fg) 50%, var(--card));
+  border-color: var(--border);
+  cursor: default;
+}
+
+.pmd-btn.secondary:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--card) 50%, var(--bg));
+  color: color-mix(in srgb, var(--fg) 50%, var(--card));
+  border-color: var(--border);
+  cursor: default;
+}
+
+/* ---------- binary / large file warning card ---------- */
+.pmd-page .writing-file-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: auto;
+}
+
+.pmd-page .writing-file-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  padding: 28px 32px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  text-align: center;
+}
+
+.pmd-page .writing-file-card h2 {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.pmd-page .writing-file-card p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.pmd-page .writing-file-card-actions {
+  margin-top: 6px;
+  display: flex;
+  gap: 8px;
+}
+
+/* ---------- live-preview markdown editor ---------- */
+.pmd-page .writing-editor {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pmd-page .writing-editor .cm-editor {
+  height: 100%;
+  background: transparent;
+  color: var(--fg);
+  font-size: calc(16px * var(--reading-scale, 1));
+}
+
+.pmd-page .writing-editor .cm-scroller {
+  overflow: auto;
+  padding-inline: 20px;
+  font-family: var(--font-reading, var(--font-ui, system-ui));
+  line-height: var(--reading-line-height, 1.75);
+}
+
+.pmd-page .writing-editor[data-layout='thin'] .cm-scroller {
+  padding-inline: max(20px, calc((100% - var(--writing-text-width, 680px)) / 2));
+}
+
+.pmd-page .writing-editor .cm-content {
+  min-width: 0;
+  width: 0;
+  padding: 16px 0 max(80px, 50vh);
+  caret-color: var(--fg);
+}
+
+.pmd-page .writing-editor .cm-gutters {
+  background: transparent;
+  color: color-mix(in srgb, var(--muted) 65%, var(--bg));
+  border: 0;
+}
+
+.pmd-page .writing-editor .cm-lineNumbers {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.pmd-page .writing-editor .cm-lineNumbers .cm-gutterElement {
+  padding-left: 0;
+  padding-right: 12px;
+}
+
+.pmd-page .writing-heading-line-number {
+  font-size: calc(16px * var(--reading-scale, 1));
+  font-weight: 400;
+  line-height: 1;
+}
+
+.pmd-page .writing-editor .cm-focused {
+  outline: none;
+}
+
+.pmd-page .writing-editor .cm-line {
+  padding: 0;
+}
+
+.pmd-page .writing-editor .cm-cursor {
+  border-left-color: var(--fg);
+}
+
+.pmd-page .writing-editor .cm-selectionBackground {
+  background: var(--terminal-selection, rgba(196, 196, 205, 0.18)) !important;
+}
+
+.pmd-page .writing-bold {
+  font-weight: 700;
+}
+
+.pmd-page .writing-italic {
+  font-style: italic;
+}
+
+.pmd-page .writing-strike {
+  text-decoration: line-through;
+}
+
+.pmd-page .writing-code,
+.pmd-page .writing-code-line {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  background: var(--code-bg);
+}
+
+.pmd-page .writing-code {
+  padding: 0.08em 0.32em;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+
+.pmd-page .writing-code-line {
+  padding-inline: 10px !important;
+  font-size: 0.9em;
+}
+
+.pmd-page .writing-heading {
+  font-weight: 650;
+  line-height: 1.4;
+  padding-top: 0.55em !important;
+  padding-bottom: 0.25em !important;
+}
+
+.pmd-page .writing-h1 {
+  font-size: 1.8em;
+}
+
+.pmd-page .writing-h2 {
+  font-size: 1.5em;
+}
+
+.pmd-page .writing-h3 {
+  font-size: 1.25em;
+}
+
+.pmd-page .writing-blockquote {
+  border-left: 3px solid var(--muted);
+  padding-left: 14px !important;
+  color: var(--muted);
+}
+
+.pmd-page .writing-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pmd-page .writing-task-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0 2px;
+  margin-right: 4px;
+  font-size: 1.05em;
+  line-height: 1;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+
+.pmd-page .writing-task-checkbox.checked {
+  color: var(--ok);
+}
+
+.pmd-page .writing-task-checkbox:hover {
+  color: var(--fg);
+}
+
+.pmd-page .writing-image img {
+  max-width: 100%;
+  max-height: 480px;
+  height: auto;
+  border-radius: 8px;
+  vertical-align: middle;
+}
+
+.pmd-page .writing-preview {
+  white-space: normal;
+}
+
+.pmd-page .writing-preview-block {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 10px 0;
+}
+
+.pmd-page .writing-editor .writing-preview table {
+  display: table;
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+}
+
+.pmd-page .writing-preview tr > * + * {
+  border-inline-start: 1px solid var(--border);
+}
+
+.pmd-page .writing-preview tr + tr > *,
+.pmd-page .writing-preview thead + tbody > tr:first-child > * {
+  border-block-start: 1px solid var(--border);
+}
+
+.pmd-page .writing-preview td,
+.pmd-page .writing-preview th {
+  padding: 6px 12px;
+  text-align: left;
+}
+
+.pmd-page .writing-preview th {
+  background: var(--chip-bg);
+  font-weight: 600;
+}
+
+.pmd-page .writing-preview hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 20px 0;
+}
+
+/* ---------- math & frontmatter live-preview widgets ---------- */
+.pmd-page .writing-math-inline {
+  display: inline-block;
+  vertical-align: middle;
+  white-space: normal;
+}
+
+.pmd-page .writing-math-block {
+  display: block;
+  margin: 12px 0;
+  padding: 8px 12px;
+  overflow-x: auto;
+  text-align: center;
+  white-space: normal;
+}
+
+.pmd-page .writing-frontmatter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 14px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--code-bg);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.pmd-page .writing-frontmatter-label {
+  font-size: 10.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-right: 4px;
+}
+
+.pmd-page .writing-frontmatter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+}
+
+.pmd-page .writing-frontmatter-chip strong {
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.pmd-page .writing-frontmatter-empty,
+.pmd-page .writing-frontmatter-more {
+  color: var(--muted);
+}
+
+/* ---------- inline SVG sketches ---------- */
+.pmd-page .writing-sketch {
+  display: inline-block;
+  width: 100%;
+  vertical-align: top;
+  line-height: 1;
+  margin: 6px 0;
+}
+
+.pmd-page .sketch-preview,
+.pmd-page .sketch-canvas {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  max-width: 100%;
+  background: var(--sketch-background, #252525);
+  color: var(--sketch-brush, #ffffff);
+  user-select: none;
+}
+
+.pmd-page .sketch-preview {
+  cursor: pointer;
+}
+
+.pmd-page .writing-editor .cm-content:has(.writing-sketch-cursor) {
+  caret-color: transparent;
+}
+
+.pmd-page .writing-editor .cm-focused .writing-sketch-cursor :is(.sketch-preview, .sketch-error) {
+  outline: 1px solid var(--sketch-cursor-border, #929298);
+  box-shadow: 0 2px 5px var(--sketch-cursor-shadow, rgba(0, 0, 0, 0.32));
+}
+
+.pmd-page .sketch-preview img,
+.pmd-page .sketch-drawing {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pmd-page .sketch-drawing {
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.pmd-page .sketch-canvas:focus {
+  outline: none;
+}
+
+.pmd-page .sketch-canvas:focus-visible,
+.pmd-page .sketch-preview:focus-visible {
+  outline: 1px solid var(--muted);
+  outline-offset: -1px;
+}
+
+.pmd-page .sketch-tools {
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  max-width: calc(100% - 10px);
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.pmd-page .sketch-tools button,
+.pmd-page .sketch-tools select,
+.pmd-page .sketch-resize {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.pmd-page .sketch-tools > * {
+  flex: none;
+}
+
+.pmd-page .sketch-tools button[aria-pressed='true'],
+.pmd-page .sketch-tools button:hover {
+  background: var(--chip-bg);
+}
+
+.pmd-page .writing-sketch .sketch-canvas .sketch-tools select {
+  display: block;
+  width: auto;
+  appearance: none;
+  background-image: none;
+  padding: 0 4px;
+  font: 11px system-ui;
+  color-scheme: inherit;
+}
+
+.pmd-page .sketch-tools button:disabled {
+  opacity: 0.35;
+}
+
+.pmd-page .sketch-resize {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.pmd-page .sketch-error {
+  color: var(--err);
+  font-size: 0.85em;
+}
+
+/* ---------- floating Ask-about-this offer ---------- */
+.pmd-page .ask-about {
+  position: fixed;
+  transform: translate(-50%, -125%);
+  z-index: 25;
+  white-space: nowrap;
+  padding: 0.34rem 0.72rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--accent);
+  background-clip: padding-box;
+  color: var(--accent-fg);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgb(var(--shadow-rgb, 0 0 0) / 0.28);
+  animation: pmd-ask-pop 160ms var(--ease, cubic-bezier(0.2, 0.7, 0.2, 1));
+}
+
+.pmd-page .ask-about:hover {
+  filter: brightness(1.06);
+}
+
+@keyframes pmd-ask-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -110%) scale(0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pmd-page .ask-about {
+    animation: none;
+  }
+}

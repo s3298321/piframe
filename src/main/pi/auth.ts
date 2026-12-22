@@ -4,7 +4,12 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import type { AuthEvent, AuthInteraction, AuthPrompt } from '@earendil-works/pi-ai'
+import {
+  type AuthEvent,
+  type AuthInteraction,
+  type AuthPrompt,
+  getSupportedThinkingLevels
+} from '@earendil-works/pi-ai'
 import { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import type {
   CustomProviderApi,
@@ -95,6 +100,7 @@ export class PiAuthManager {
       id: model.id,
       name: model.name,
       reasoning: Boolean(model.reasoning),
+      supportedThinkingLevels: getSupportedThinkingLevels(model),
       input: normalizeModelModalities(model.input),
       contextWindow: model.contextWindow,
       maxTokens: model.maxTokens,

@@ -24,6 +24,20 @@ export interface VaultInfo {
   lastOpenedAt: number
 }
 
+export interface ThreadTitleGenerationSettings {
+  enabled: boolean
+  provider: string | null
+  modelId: string | null
+  thinkingLevel: PiThinkingLevel
+}
+
+export const DEFAULT_THREAD_TITLE_GENERATION_SETTINGS: ThreadTitleGenerationSettings = {
+  enabled: false,
+  provider: null,
+  modelId: null,
+  thinkingLevel: 'off'
+}
+
 export interface VaultSettings {
   theme: ThemeId
   textScale: number
@@ -40,6 +54,8 @@ export interface VaultSettings {
    * (e.g. ".md", "name:makefile", "extensionless") to "<extensionId>:<handlerId>".
    */
   fileHandlerOverrides: Record<string, string>
+  /** Optional automatic AI-generated thread titles after the first assistant response. */
+  threadTitleGeneration: ThreadTitleGenerationSettings
 }
 
 export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
@@ -51,7 +67,8 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   activeFilePath: null,
   activeWorkspaceId: 'files',
   showHiddenFiles: false,
-  fileHandlerOverrides: {}
+  fileHandlerOverrides: {},
+  threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS }
 }
 
 export interface VaultTreeNode {
@@ -232,6 +249,8 @@ export interface PiModelInfo {
   id: string
   name: string
   reasoning: boolean
+  /** Supported thinking/reasoning levels for this model (from Pi SDK). */
+  supportedThinkingLevels?: PiThinkingLevel[]
   input: PiModelInputModality[]
   contextWindow: number
   maxTokens: number
@@ -331,6 +350,8 @@ export interface PiPackageInfo {
   scope: PiPackageScope
   filtered: boolean
   installedPath?: string
+  /** Absolute path resolved from scope base dir for local packages (even when not present on disk). */
+  resolvedPath?: string
   version?: string
 }
 
@@ -488,7 +509,7 @@ export interface PiframeChatBlockContribution {
   entryUrl: string
 }
 
-export const BUILTIN_SETTINGS_TAB_IDS = ['providers', 'appearance', 'extensions', 'about'] as const
+export const BUILTIN_SETTINGS_TAB_IDS = ['providers', 'chat', 'appearance', 'extensions', 'about'] as const
 export type BuiltinSettingsTab = (typeof BUILTIN_SETTINGS_TAB_IDS)[number]
 export type SettingsTabId = BuiltinSettingsTab | `ext:${string}:${string}`
 
@@ -524,6 +545,7 @@ export interface PiframeExtensionSettingsChangedEvent {
 export interface PiframeExtensionDescriptor {
   id: string
   name: string
+  description?: string
   version?: string
   scope: PiPackageScope
   source: string

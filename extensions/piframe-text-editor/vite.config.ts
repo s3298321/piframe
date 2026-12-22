@@ -3,18 +3,18 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   build: {
-    outDir: resolve(__dirname, 'dist/piframe'),
+    outDir: resolve(import.meta.dirname, 'dist/piframe'),
     emptyOutDir: true,
     target: 'es2022',
-    minify: 'esbuild',
+    minify: true,
     lib: {
-      entry: resolve(__dirname, 'src/editor.ts'),
+      entry: resolve(import.meta.dirname, 'src/editor.ts'),
       formats: ['es'],
       fileName: () => 'editor.mjs'
     },
     rollupOptions: {
       output: {
-        inlineDynamicImports: true
+        codeSplitting: false
       }
     }
   }

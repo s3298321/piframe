@@ -39,6 +39,14 @@ export {
   summarizeSessionFile
 } from './session-store'
 export {
+  buildTitleGenerationPrompt,
+  generateThreadTitle,
+  type GenerateThreadTitleInput,
+  sanitizeGeneratedTitle,
+  THREAD_TITLE_SYSTEM_PROMPT,
+  type TitleGenerationRuntime
+} from './title-generator'
+export {
   detectTrustGatedResources,
   evaluateVaultTrust,
   setVaultTrustDecision
