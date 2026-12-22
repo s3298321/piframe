@@ -25,6 +25,7 @@ export class PdfPageSlot {
   private errorEl: HTMLParagraphElement | null = null
   private renderTask: RenderTask | undefined
   private textLayer: TextLayer | undefined
+  private pendingRender: Promise<void> | null = null
   private renderGeneration = 0
   private active = false
   private renderedScale: number | null = null
@@ -81,9 +82,21 @@ export class PdfPageSlot {
       const content = await page.getTextContent()
       if (generation !== this.renderGeneration || !this.active) return
 
-      const viewport = page.getViewport({ scale })
       const original = page.getViewport({ scale: 1 })
       this.onMeasured(this.pageNumber, original.width, original.height)
+      // `onMeasured` can synchronously trigger relayout + re-activation at a new scale.
+      if (generation !== this.renderGeneration || !this.active) return
+
+      // PDF.js forbids overlapping render() calls on the same <canvas> until the
+      // previous RenderTask promise has completely settled after cancellation.
+      while (this.pendingRender) {
+        const inflight = this.pendingRender
+        this.cancelInFlight()
+        await inflight
+        if (generation !== this.renderGeneration || !this.active) return
+      }
+
+      const viewport = page.getViewport({ scale })
 
       this.element.style.width = `${viewport.width}px`
       this.element.style.height = `${viewport.height}px`
@@ -117,10 +130,21 @@ export class PdfPageSlot {
         viewport
       })
 
+      const renderSettled = Promise.resolve(renderTask.promise).then(
+        () => undefined,
+        () => undefined
+      )
       this.renderTask = renderTask
       this.textLayer = textLayer
+      this.pendingRender = renderSettled
 
-      await Promise.all([renderTask.promise, textLayer.render()])
+      try {
+        await Promise.all([renderTask.promise, textLayer.render()])
+      } finally {
+        if (this.pendingRender === renderSettled) this.pendingRender = null
+        if (this.renderTask === renderTask) this.renderTask = undefined
+        if (this.textLayer === textLayer) this.textLayer = undefined
+      }
       if (generation !== this.renderGeneration || !this.active) return
 
       this.canvas.dataset.rendered = 'true'

@@ -724,4 +724,122 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
       URL.revokeObjectURL = origRevokeObjectURL
     }
   })
+
+  it('never overlaps canvas render() calls when onMeasured triggers relayout or zoom interrupts a slow render', async () => {
+    const activeCanvases = new Set<HTMLCanvasElement>()
+    const deferredCancels: Array<() => void> = []
+    let renderCountByPage = new Map<number, number>()
+    let slowFirstZoomRender = false
+
+    const doc = {
+      numPages: 3,
+      getPage: vi.fn(async (pageNum: number) => {
+        // Page 2 has non-default A4 width (595 vs 612 placeholder) so onMeasured triggers relayout + re-activation
+        const width = pageNum === 2 ? 595 : 612
+        const height = 842
+        return {
+          userUnit: 1,
+          getViewport: ({ scale }: { scale: number }) => ({
+            width: width * scale,
+            height: height * scale,
+            scale
+          }),
+          getTextContent: vi.fn(async () => ({
+            items: [{ str: `Invoice page ${pageNum}` }]
+          })),
+          render: vi.fn((params: { canvas: HTMLCanvasElement; viewport: { scale: number } }) => {
+            const { canvas } = params
+            if (activeCanvases.has(canvas)) {
+              return {
+                promise: Promise.reject(
+                  new Error(
+                    'Cannot use the same canvas during multiple render() operations. Use different canvas or ensure previous operations were cancelled or completed.'
+                  )
+                ),
+                cancel: vi.fn()
+              }
+            }
+            activeCanvases.add(canvas)
+            renderCountByPage.set(pageNum, (renderCountByPage.get(pageNum) ?? 0) + 1)
+
+            if (slowFirstZoomRender && pageNum === 1) {
+              slowFirstZoomRender = false
+              let rejectRender!: (err: Error) => void
+              const promise = new Promise<void>((_resolve, reject) => {
+                rejectRender = reject
+              }).finally(() => {
+                activeCanvases.delete(canvas)
+              })
+              return {
+                promise,
+                cancel: vi.fn(() => {
+                  // Simulate async PDF.js cancellation settlement releasing the canvas on a later tick
+                  deferredCancels.push(() => {
+                    const err = new Error('Rendering cancelled')
+                    err.name = 'RenderingCancelledException'
+                    rejectRender(err)
+                  })
+                })
+              }
+            }
+
+            const promise = new Promise<void>((resolve) => {
+              setTimeout(() => {
+                activeCanvases.delete(canvas)
+                resolve()
+              }, 10)
+            })
+            return {
+              promise,
+              cancel: vi.fn()
+            }
+          })
+        }
+      }),
+      destroy: vi.fn(async () => undefined)
+    }
+
+    pdfMockState.getDocumentImpl = () => ({
+      promise: Promise.resolve(doc),
+      destroy: doc.destroy
+    })
+
+    const { ctx } = createMockContext({ filePath: 'invoices/facture.pdf' })
+    const cleanup = mount(container, ctx)
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    await flushMicrotasks()
+
+    // Page 2 measured a different width than placeholder -> relayout must NOT cause concurrent canvas render error
+    expect(container.querySelector('.pdf-page-error')).toBeNull()
+    expect(
+      container.querySelector<HTMLCanvasElement>('.pdf-page[data-pdf-page="2"] canvas')?.dataset
+        .rendered
+    ).toBe('true')
+
+    // Now start a slow zoom render on Page 1, then immediately zoom again before cancel settles
+    slowFirstZoomRender = true
+    const zoomInBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')!
+    zoomInBtn.click()
+    await flushMicrotasks()
+
+    // Second zoom interrupts the slow render; canvas stays locked until deferredCancels runs
+    zoomInBtn.click()
+    await flushMicrotasks()
+    expect(deferredCancels.length).toBe(1)
+    expect(container.querySelector('.pdf-page-error')).toBeNull()
+
+    // Release the cancelled render -> second render proceeds cleanly with zero error
+    deferredCancels.shift()!()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    await flushMicrotasks()
+
+    expect(container.querySelector('.pdf-page-error')).toBeNull()
+    expect(
+      container.querySelector<HTMLCanvasElement>('.pdf-page[data-pdf-page="1"] canvas')?.dataset
+        .rendered
+    ).toBe('true')
+    expect(renderCountByPage.get(1)).toBeGreaterThanOrEqual(2)
+
+    cleanup()
+  })
 })
