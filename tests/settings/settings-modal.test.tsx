@@ -393,6 +393,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         .fn()
         .mockResolvedValueOnce([])
         .mockRejectedValueOnce(new Error('Package not found'))
+      const onPackageProgress = vi.fn(() => () => {})
 
       ;(window as unknown as { piframe: unknown }).piframe = {
         pi: {
@@ -414,7 +415,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
           installPackage,
           removePackage: vi.fn(async () => []),
           updatePackages: vi.fn(async () => []),
-          onPackageProgress: vi.fn(() => () => {}),
+          onPackageProgress,
           listCommands: vi.fn(async () => [])
         },
         extensions: {
@@ -442,7 +443,10 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         await Promise.resolve()
       })
 
+      expect(onPackageProgress).not.toHaveBeenCalled()
+
       const installBlock = document.body.querySelector('.settings-install-block')!
+      const installCard = installBlock.querySelector('.settings-install-card')!
       const input = installBlock.querySelector('input[type="text"]') as HTMLInputElement
       const form = installBlock.querySelector('form') as HTMLFormElement
       const setInputValue = Object.getOwnPropertyDescriptor(
@@ -450,7 +454,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         'value'
       )?.set
 
-      // 1. Success install -> renders under install block (not top notice) and leaves after 3s
+      // 1. Success install -> renders a single feedback card under install block (not top notice or inline progress) and leaves after 3s
       await act(async () => {
         setInputValue?.call(input, './extensions/piframe-notebook')
         input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -462,6 +466,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       })
 
       expect(document.body.querySelector('.sidechat-dictation-notice')).toBeNull()
+      expect(installCard.querySelector('p.meta')).toBeNull()
+      expect(installBlock.querySelectorAll('.settings-install-feedback')).toHaveLength(1)
       let drawer = installBlock.querySelector('.settings-install-drawer')
       expect(drawer).not.toBeNull()
       expect(drawer!.classList.contains('visible')).toBe(true)
@@ -486,7 +492,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       })
       expect(installBlock.querySelector('.settings-install-drawer')).toBeNull()
 
-      // 2. Failed install -> renders error under install block and does NOT expire
+      // 2. Failed install -> renders single error card under install block and does NOT expire
       await act(async () => {
         setInputValue?.call(input, 'npm:does-not-exist')
         input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -498,6 +504,8 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       })
 
       expect(document.body.querySelector('.sidechat-error')).toBeNull()
+      expect(installCard.querySelector('p.meta')).toBeNull()
+      expect(installBlock.querySelectorAll('.settings-install-feedback')).toHaveLength(1)
       drawer = installBlock.querySelector('.settings-install-drawer')
       expect(drawer).not.toBeNull()
       expect(drawer!.classList.contains('visible')).toBe(true)
@@ -963,5 +971,349 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         thinkingLevel: 'off'
       }
     })
+  })
+
+  it('keeps Voice Mode dropdowns empty until configured and only lists configured providers without a banner', async () => {
+    const makeProviders = (openaiAvailable: boolean, googleAvailable: boolean) => [
+      {
+        id: 'openai',
+        name: 'OpenAI',
+        transport: 'webrtc-sdp' as const,
+        available: openaiAvailable,
+        defaultModel: 'gpt-live-1.2',
+        defaultVoice: 'marin',
+        models: [
+          { id: 'gpt-live-1.2', name: 'GPT Live 1.2' },
+          { id: 'gpt-live-1.1', name: 'GPT Live 1.1' }
+        ],
+        voices: [
+          { id: 'marin', name: 'Marin' },
+          { id: 'cedar', name: 'Cedar' }
+        ]
+      },
+      {
+        id: 'google',
+        name: 'Google',
+        transport: 'websocket' as const,
+        available: googleAvailable,
+        defaultModel: 'gemini-live-duplex-1',
+        defaultVoice: 'Aoede',
+        models: [
+          { id: 'gemini-live-duplex-1', name: 'Gemini Live Duplex 1' },
+          { id: 'gemini-live-1', name: 'Gemini Live 1' }
+        ],
+        voices: [
+          { id: 'Aoede', name: 'Aoede' },
+          { id: 'Puck', name: 'Puck' }
+        ]
+      }
+    ]
+
+    let currentVoiceProviders = makeProviders(false, false)
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => ({
+          agentDir: '/tmp/.pi/agent',
+          sdkVersion: '1.11.0',
+          trust: { state: 'not_needed', detectedPaths: [] },
+          loadedExtensionCount: 0,
+          loadedSkillCount: 0,
+          loadedPromptCount: 0,
+          diagnostics: []
+        })),
+        listProviders: vi.fn(async () => []),
+        listModels: vi.fn(async () => []),
+        listCustomProviders: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        listCommands: vi.fn(async () => []),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        onPackageProgress: vi.fn(() => () => {})
+      },
+      voice: {
+        listProviders: vi.fn(async () => currentVoiceProviders)
+      },
+      extensions: {
+        list: vi.fn(async () => [])
+      },
+      app: {
+        openExternal: vi.fn(async () => undefined)
+      }
+    }
+
+    let currentSettings = { ...DEFAULT_VAULT_SETTINGS }
+    const onUpdateSettings = vi.fn(async (patch: Partial<typeof DEFAULT_VAULT_SETTINGS>) => {
+      currentSettings = { ...currentSettings, ...patch }
+    })
+
+    const renderModal = async (key: string): Promise<void> => {
+      await act(async () => {
+        root.render(
+          <SettingsModal
+            key={key}
+            initialTab="chat"
+            vaultPath="/vault"
+            settings={currentSettings}
+            theme="bond"
+            onThemeChange={vi.fn(async () => undefined)}
+            onUpdateSettings={onUpdateSettings}
+            onClose={vi.fn()}
+          />
+        )
+      })
+      await flushReact()
+    }
+
+    // 1. Neither provider configured -> all three dropdowns are empty & disabled, no banner inside Voice Mode card
+    await renderModal('none-configured')
+
+    const voiceCard = document.body.querySelector('.settings-voice-card') as HTMLElement
+    expect(voiceCard).not.toBeNull()
+    expect(voiceCard.querySelector('.settings-title-gen-callout')).toBeNull()
+    expect(voiceCard.textContent).toContain('OpenAI GPT-Live')
+    expect(voiceCard.textContent).toContain('Google Gemini Live')
+
+    let providerSelect = voiceCard.querySelector(
+      'select[aria-label="Voice mode provider"]'
+    ) as HTMLSelectElement
+    let modelSelect = voiceCard.querySelector(
+      'select[aria-label="Voice mode model"]'
+    ) as HTMLSelectElement
+    let voiceSelect = voiceCard.querySelector(
+      'select[aria-label="Voice mode persona"]'
+    ) as HTMLSelectElement
+
+    expect(providerSelect.value).toBe('')
+    expect(providerSelect.disabled).toBe(true)
+    expect(modelSelect.value).toBe('')
+    expect(modelSelect.disabled).toBe(true)
+    expect(voiceSelect.value).toBe('')
+    expect(voiceSelect.disabled).toBe(true)
+
+    // 2. Only OpenAI configured -> only OpenAI appears in Provider dropdown
+    currentVoiceProviders = makeProviders(true, false)
+    await renderModal('openai-only')
+
+    const voiceCard2 = document.body.querySelector('.settings-voice-card') as HTMLElement
+    providerSelect = voiceCard2.querySelector(
+      'select[aria-label="Voice mode provider"]'
+    ) as HTMLSelectElement
+    modelSelect = voiceCard2.querySelector(
+      'select[aria-label="Voice mode model"]'
+    ) as HTMLSelectElement
+    voiceSelect = voiceCard2.querySelector(
+      'select[aria-label="Voice mode persona"]'
+    ) as HTMLSelectElement
+
+    expect(Array.from(providerSelect.options).map((o) => o.value)).toEqual(['openai'])
+    expect(providerSelect.value).toBe('openai')
+    expect(modelSelect.value).toBe('gpt-live-1.2')
+    expect(voiceSelect.value).toBe('marin')
+
+    // 3. Both configured -> switching to Google updates provider, model, and voice defaults
+    currentVoiceProviders = makeProviders(true, true)
+    await renderModal('both-configured')
+
+    const voiceCard3 = document.body.querySelector('.settings-voice-card') as HTMLElement
+    providerSelect = voiceCard3.querySelector(
+      'select[aria-label="Voice mode provider"]'
+    ) as HTMLSelectElement
+    expect(Array.from(providerSelect.options).map((o) => o.value)).toEqual(['openai', 'google'])
+
+    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    await act(async () => {
+      selectSetter?.call(providerSelect, 'google')
+      providerSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({
+      voiceProvider: 'google',
+      voiceModel: 'gemini-live-duplex-1',
+      voiceId: 'Aoede'
+    })
+  })
+
+  it('prefills configured API key inputs with dots and renders x Remove instead of Sign out', async () => {
+    const env: PiEnvironmentInfo = {
+      agentDir: '/Users/dev/.pi/agent',
+      sdkVersion: '1.10.0',
+      trust: { state: 'approved', detectedPaths: [], source: 'pi-trust-store' },
+      loadedExtensionCount: 0,
+      loadedSkillCount: 0,
+      loadedPromptCount: 0,
+      diagnostics: []
+    }
+
+    let providers: PiProviderInfo[] = [
+      {
+        id: 'openai',
+        name: 'OpenAI',
+        configured: true,
+        authSource: 'stored',
+        usingOAuth: false,
+        supportsOAuth: true,
+        supportsApiKey: true,
+        isSubscription: false,
+        isCustom: false
+      },
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        configured: true,
+        authSource: 'stored',
+        usingOAuth: true,
+        supportsOAuth: true,
+        supportsApiKey: true,
+        isSubscription: true,
+        isCustom: false
+      }
+    ]
+
+    const setApiKey = vi.fn(async (providerId: string) => {
+      providers = providers.map((p) =>
+        p.id === providerId ? { ...p, configured: true, authSource: 'stored', usingOAuth: false } : p
+      )
+    })
+    const logoutProvider = vi.fn(async (providerId: string) => {
+      providers = providers.map((p) =>
+        p.id === providerId ? { ...p, configured: false, authSource: 'none', usingOAuth: false } : p
+      )
+    })
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => env),
+        setVaultTrust: vi.fn(async () => env),
+        reloadResources: vi.fn(async () => env),
+        listProviders: vi.fn(async () => providers),
+        setApiKey,
+        logoutProvider,
+        startOAuthLogin: vi.fn(),
+        submitOAuthCode: vi.fn(),
+        cancelOAuthFlow: vi.fn(),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        listCustomProviders: vi.fn(async () => []),
+        saveCustomProvider: vi.fn(),
+        deleteCustomProvider: vi.fn(),
+        discoverEndpointModels: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        installPackage: vi.fn(async () => []),
+        removePackage: vi.fn(async () => []),
+        updatePackages: vi.fn(async () => []),
+        onPackageProgress: vi.fn(() => () => {}),
+        listCommands: vi.fn(async () => [])
+      },
+      extensions: {
+        list: vi.fn(async () => [])
+      },
+      app: {
+        openExternal: vi.fn(async () => undefined)
+      }
+    }
+
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="providers"
+          vaultPath="/vault"
+          settings={DEFAULT_VAULT_SETTINGS}
+          theme="bond"
+          onThemeChange={vi.fn(async () => undefined)}
+          onUpdateSettings={vi.fn(async () => undefined)}
+          onClose={vi.fn()}
+        />
+      )
+    })
+    await flushReact()
+
+    const findCard = (subtitle: string): HTMLElement => {
+      const card = Array.from(document.body.querySelectorAll<HTMLElement>('.settings-card')).find(
+        (c) => c.textContent?.includes(subtitle)
+      )
+      expect(card).toBeDefined()
+      return card!
+    }
+
+    // 1. OpenAI API Key card (configured via stored API key)
+    const openaiApiCard = findCard('openai · API Key')
+    const openaiInput = openaiApiCard.querySelector('input[type="password"]') as HTMLInputElement
+    const openaiSaveBtn = openaiApiCard.querySelector('button[type="submit"]') as HTMLButtonElement
+    const openaiForm = openaiApiCard.querySelector('form') as HTMLFormElement
+    const openaiRemoveBtn = Array.from(openaiApiCard.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Remove'
+    ) as HTMLButtonElement
+
+    expect(openaiInput.value).toBe('•'.repeat(24))
+    expect(openaiSaveBtn.disabled).toBe(true)
+    expect(openaiApiCard.textContent).not.toContain('Sign out')
+    expect(openaiRemoveBtn).toBeDefined()
+    expect(openaiRemoveBtn.querySelector('svg path')?.getAttribute('d')).toBe(
+      'm6 6 12 12M6 18 18 6'
+    )
+
+    // Submitting without typing a new key does not overwrite the stored key with dots
+    await act(async () => {
+      openaiForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(setApiKey).not.toHaveBeenCalled()
+
+    // 2. OAuth-configured Anthropic still shows Sign out on OAuth card, and empty input on API Key card
+    const anthropicOAuthCard = findCard('anthropic · OAuth')
+    expect(anthropicOAuthCard.textContent).toContain('Sign out')
+    expect(anthropicOAuthCard.textContent).not.toContain('Remove')
+
+    const anthropicApiCard = findCard('anthropic · API Key')
+    const anthropicApiInput = anthropicApiCard.querySelector(
+      'input[type="password"]'
+    ) as HTMLInputElement
+    expect(anthropicApiInput.value).toBe('')
+
+    // 3. Focusing clears the masked dots; blurring while empty restores them
+    await act(async () => {
+      openaiInput.focus()
+    })
+    expect(openaiInput.value).toBe('')
+
+    await act(async () => {
+      openaiInput.blur()
+    })
+    expect(openaiInput.value).toBe('•'.repeat(24))
+
+    // 4. Focusing, typing a replacement key, and saving calls setApiKey and restores masked dots
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+      openaiInput.focus()
+    })
+    await act(async () => {
+      valueSetter?.call(openaiInput, 'sk-new-secret-key')
+      openaiInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(openaiSaveBtn.disabled).toBe(false)
+
+    await act(async () => {
+      openaiForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+
+    expect(setApiKey).toHaveBeenCalledWith('openai', 'sk-new-secret-key')
+    expect(openaiInput.value).toBe('•'.repeat(24))
+    expect(openaiSaveBtn.disabled).toBe(true)
+
+    // 5. Clicking Remove logs out the provider and clears the prefilled dots
+    const removeBtnNow = Array.from(findCard('openai · API Key').querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Remove'
+    ) as HTMLButtonElement
+    await act(async () => {
+      removeBtnNow.click()
+    })
+    await flushReact()
+
+    expect(logoutProvider).toHaveBeenCalledWith('openai')
+    const unconfiguredOpenaiCard = findCard('openai · API Key')
+    const unconfiguredInput = unconfiguredOpenaiCard.querySelector(
+      'input[type="password"]'
+    ) as HTMLInputElement
+    expect(unconfiguredInput.value).toBe('')
+    expect(unconfiguredOpenaiCard.textContent).toContain('Not configured')
+    expect(unconfiguredOpenaiCard.textContent).not.toContain('Remove')
   })
 })

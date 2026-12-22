@@ -334,6 +334,82 @@ function parseBlockquoteBody(
   }
 }
 
+interface VoiceTurnDisplayRecord {
+  preambleText?: string
+  toolActivity?: PiToolActivity
+}
+
+function parseVoiceTurnDisplayRecord(data: unknown, fallbackTimestamp: number): VoiceTurnDisplayRecord | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+  const raw = data as Record<string, unknown>
+  const preambleText =
+    typeof raw.preambleText === 'string' && raw.preambleText.trim().length > 0
+      ? raw.preambleText.trim()
+      : undefined
+  let toolActivity: PiToolActivity | undefined
+
+  if (raw.delegation && typeof raw.delegation === 'object' && !Array.isArray(raw.delegation)) {
+    const del = raw.delegation as Record<string, unknown>
+    if (typeof del.callId === 'string' && del.callId.trim().length > 0) {
+      const bgModel =
+        typeof del.backgroundModel === 'string' && del.backgroundModel.trim().length > 0
+          ? del.backgroundModel.trim()
+          : null
+      const childTools: PiToolActivity[] = []
+      if (Array.isArray(del.childTools)) {
+        for (const item of del.childTools) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+          const c = item as Record<string, unknown>
+          if (typeof c.toolCallId !== 'string' || typeof c.toolName !== 'string') continue
+          const status =
+            c.status === 'running' || c.status === 'done' || c.status === 'error' || c.status === 'blocked'
+              ? c.status
+              : c.isError
+                ? 'error'
+                : 'done'
+          childTools.push({
+            toolCallId: c.toolCallId,
+            toolName: c.toolName,
+            ...(typeof c.label === 'string' ? { label: c.label } : {}),
+            ...(c.args && typeof c.args === 'object' && !Array.isArray(c.args)
+              ? { args: c.args as Record<string, unknown> }
+              : {}),
+            status,
+            ...(typeof c.outputPreview === 'string' ? { outputPreview: c.outputPreview } : {}),
+            ...(c.details !== undefined ? { details: c.details } : {}),
+            ...(typeof c.isError === 'boolean' ? { isError: c.isError } : {}),
+            startedAt: typeof c.startedAt === 'number' ? c.startedAt : fallbackTimestamp,
+            ...(typeof c.endedAt === 'number' ? { endedAt: c.endedAt } : {})
+          })
+        }
+      }
+      const ok = del.ok !== false
+      const ts = typeof del.timestamp === 'number' ? del.timestamp : fallbackTimestamp
+      toolActivity = {
+        toolCallId: del.callId,
+        toolName: 'delegate_to_agent',
+        label: bgModel ? `Background agent · ${bgModel}` : 'Background agent',
+        ...(typeof del.task === 'string' && del.task.trim().length > 0
+          ? { args: { task: del.task } }
+          : {}),
+        status: ok ? 'done' : 'error',
+        isError: !ok,
+        ...(typeof del.outputPreview === 'string' ? { outputPreview: del.outputPreview } : {}),
+        ...(childTools.length > 0 ? { childTools } : {}),
+        startedAt: ts,
+        endedAt: ts
+      }
+    }
+  }
+
+  if (!preambleText && !toolActivity) return null
+  return { preambleText, toolActivity }
+}
+
+function isVoiceApiName(api: unknown): boolean {
+  return typeof api === 'string' && (api.endsWith('-live') || api.endsWith('-realtime'))
+}
+
 /** Converts a single raw `AgentMessage` (from RPC `message_start`/`message_end` or JSONL) into a `PiChatMessage`. */
 export function convertRawAgentMessage(
   raw: Record<string, unknown>,
@@ -398,8 +474,11 @@ export function convertRawAgentMessage(
         }
       }
     }
+    const isVoiceMessage = isVoiceApiName(raw.api)
     const thinkingLevel =
-      typeof raw.thinkingLevel === 'string' && VALID_THINKING_LEVELS.has(raw.thinkingLevel as PiThinkingLevel)
+      !isVoiceMessage &&
+      typeof raw.thinkingLevel === 'string' &&
+      VALID_THINKING_LEVELS.has(raw.thinkingLevel as PiThinkingLevel)
         ? (raw.thinkingLevel as PiThinkingLevel)
         : undefined
     return {
@@ -437,6 +516,7 @@ export function buildMessagesFromBranch(branch: readonly RawSessionEntry[]): PiC
   const messages: PiChatMessage[] = []
   const toolByCallId = new Map<string, PiToolActivity>()
   let pendingDisplay: DisplayRecord | null = null
+  let pendingVoiceDisplay: VoiceTurnDisplayRecord | null = null
 
   for (let i = 0; i < branch.length; i += 1) {
     const entry = branch[i]!
@@ -447,6 +527,8 @@ export function buildMessagesFromBranch(branch: readonly RawSessionEntry[]): PiC
       const customType = typeof entry.customType === 'string' ? entry.customType : undefined
       if (customType === 'piframe.quote-display' || customType === 'piframe.message-media') {
         pendingDisplay = parseLegacyDisplayRecord(entry.data)
+      } else if (customType === 'piframe.voice-turn') {
+        pendingVoiceDisplay = parseVoiceTurnDisplayRecord(entry.data, entryTs)
       }
       continue
     }
@@ -493,6 +575,18 @@ export function buildMessagesFromBranch(branch: readonly RawSessionEntry[]): PiC
       pendingDisplay = null
     } else if (converted.role === 'user') {
       pendingDisplay = null
+    }
+
+    if (converted.role === 'assistant' && pendingVoiceDisplay) {
+      if (pendingVoiceDisplay.toolActivity) {
+        const existingTools = converted.toolCalls ?? []
+        if (!existingTools.some((tc) => tc.toolCallId === pendingVoiceDisplay!.toolActivity!.toolCallId)) {
+          converted.toolCalls = [pendingVoiceDisplay.toolActivity, ...existingTools]
+        }
+      }
+      pendingVoiceDisplay = null
+    } else if (converted.role === 'user') {
+      pendingVoiceDisplay = null
     }
 
     if (converted.toolCalls) {
@@ -586,13 +680,15 @@ export function summarizeSessionFile(
         }
       } else if (msg.role === 'assistant') {
         messageCount += 1
-        if (typeof msg.provider === 'string') provider = msg.provider
-        if (typeof msg.model === 'string') modelId = msg.model
-        if (
-          typeof msg.thinkingLevel === 'string' &&
-          VALID_THINKING_LEVELS.has(msg.thinkingLevel as PiThinkingLevel)
-        ) {
-          thinkingLevel = msg.thinkingLevel as PiThinkingLevel
+        if (!isVoiceApiName(msg.api)) {
+          if (typeof msg.provider === 'string') provider = msg.provider
+          if (typeof msg.model === 'string') modelId = msg.model
+          if (
+            typeof msg.thinkingLevel === 'string' &&
+            VALID_THINKING_LEVELS.has(msg.thinkingLevel as PiThinkingLevel)
+          ) {
+            thinkingLevel = msg.thinkingLevel as PiThinkingLevel
+          }
         }
       }
     }

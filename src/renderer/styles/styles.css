@@ -2953,38 +2953,38 @@ button.ghost.settings-disclosure-toggle {
   z-index: 1;
   display: grid;
   grid-template-rows: 1fr;
-  margin-top: -10px;
-  overflow: hidden;
-  transition: grid-template-rows 240ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.settings-install-drawer.visible {
+  animation: settings-install-drawer-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.settings-install-drawer.leaving {
+  animation: settings-install-drawer-out 240ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 .settings-install-drawer-inner {
   min-height: 0;
   overflow: hidden;
-  transform: translateY(0);
-  opacity: 1;
-  animation: settings-install-drawer-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-  transition:
-    transform 240ms cubic-bezier(0.4, 0, 0.2, 1),
-    opacity 200ms ease;
-}
-.settings-install-drawer.leaving {
-  grid-template-rows: 0fr;
-}
-.settings-install-drawer.leaving .settings-install-drawer-inner {
-  transform: translateY(-100%);
-  opacity: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
 }
 .settings-install-feedback {
+  flex: none;
   display: flex;
   align-items: flex-start;
   gap: 0.48rem;
-  padding: 0.95rem 0.95rem 0.55rem;
-  border-radius: 0 0 10px 10px;
+  margin-top: 0.5rem;
+  padding: 0.65rem 1.1rem;
+  border-radius: 10px;
   border: 1px solid transparent;
-  border-top: 0;
   font-size: 0.81rem;
   line-height: 1.4;
   word-break: break-word;
+}
+.settings-install-drawer.visible .settings-install-feedback {
+  animation: settings-install-feedback-in 220ms ease both;
+}
+.settings-install-drawer.leaving .settings-install-feedback {
+  animation: settings-install-feedback-out 200ms ease both;
 }
 .settings-install-feedback .action-button-icon {
   margin-top: 0.14rem;
@@ -3001,19 +3001,47 @@ button.ghost.settings-disclosure-toggle {
 }
 @keyframes settings-install-drawer-in {
   from {
-    transform: translateY(-100%);
+    grid-template-rows: 0fr;
+  }
+  to {
+    grid-template-rows: 1fr;
+  }
+}
+@keyframes settings-install-drawer-out {
+  from {
+    grid-template-rows: 1fr;
+  }
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+@keyframes settings-install-feedback-in {
+  from {
     opacity: 0;
   }
   to {
-    transform: translateY(0);
     opacity: 1;
+  }
+}
+@keyframes settings-install-feedback-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .settings-install-drawer,
-  .settings-install-drawer-inner {
+  .settings-install-drawer.visible,
+  .settings-install-drawer.leaving,
+  .settings-install-drawer.visible .settings-install-feedback,
+  .settings-install-drawer.leaving .settings-install-feedback {
     animation: none;
     transition: none;
+  }
+  .settings-install-drawer.leaving {
+    grid-template-rows: 0fr;
   }
 }
 

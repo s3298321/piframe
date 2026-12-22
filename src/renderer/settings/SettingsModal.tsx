@@ -12,7 +12,6 @@ import {
   type PiEnvironmentInfo,
   type PiModelInfo,
   type PiPackageInfo,
-  type PiPackageProgressEvent,
   type PiPackageScope,
   type PiProviderInfo,
   type PiThinkingLevel,
@@ -21,7 +20,8 @@ import {
   type ThemeId,
   type ThemeState,
   type ThreadTitleGenerationSettings,
-  type VaultSettings
+  type VaultSettings,
+  type VoiceProviderInfo
 } from '@shared/types'
 import { createPortal } from 'react-dom'
 import {
@@ -46,6 +46,7 @@ import { collectSortedExtensionSettingsTabs } from '../extensions/useExtensions'
 export type SettingsTab = SettingsTabId
 
 const PIFRAME_VERSION = '0.1.0'
+const MASKED_API_KEY_VALUE = '•'.repeat(24)
 
 export interface SettingsModalProps {
   initialTab?: SettingsTab
@@ -199,6 +200,7 @@ export default function SettingsModal({
   // Providers & Auth state (global ~/.pi/agent/)
   const [providers, setProviders] = useState<PiProviderInfo[]>([])
   const [models, setModels] = useState<PiModelInfo[]>([])
+  const [voiceProviders, setVoiceProviders] = useState<VoiceProviderInfo[]>([])
   const [customProviders, setCustomProviders] = useState<CustomProviderConfig[]>([])
   const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<string, string>>({})
   const [activeOAuth, setActiveOAuth] = useState<ActiveOAuthUi | null>(null)
@@ -221,7 +223,6 @@ export default function SettingsModal({
   const [extensionsScope, setExtensionsScope] = useState<PiPackageScope>(() =>
     vaultPath ? 'project' : 'user'
   )
-  const [pkgProgress, setPkgProgress] = useState<string | null>(null)
   const [installFeedback, setInstallFeedback] = useState<InstallFeedbackState | null>(null)
   const installFeedbackSeqRef = useRef(0)
   const installFeedbackTimersRef = useRef<{
@@ -324,12 +325,15 @@ export default function SettingsModal({
     setLoading(true)
     setError(null)
     try {
-      const [env, provList, modelList, customList, pkgList, extList] = await Promise.all([
+      const [env, provList, modelList, voiceList, customList, pkgList, extList] = await Promise.all([
         window.piframe.pi.getEnvironment().catch(() => null),
         window.piframe.pi.listProviders().catch(() => [] as PiProviderInfo[]),
         typeof window.piframe.pi.listModels === 'function'
           ? window.piframe.pi.listModels().catch(() => [] as PiModelInfo[])
           : Promise.resolve([] as PiModelInfo[]),
+        typeof window.piframe.voice?.listProviders === 'function'
+          ? window.piframe.voice.listProviders().catch(() => [] as VoiceProviderInfo[])
+          : Promise.resolve([] as VoiceProviderInfo[]),
         window.piframe.pi.listCustomProviders().catch(() => [] as CustomProviderConfig[]),
         window.piframe.pi.listPackages().catch(() => [] as PiPackageInfo[]),
         window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
@@ -337,6 +341,7 @@ export default function SettingsModal({
       setEnvInfo(env)
       setProviders(provList)
       setModels(modelList)
+      setVoiceProviders(voiceList)
       setCustomProviders(customList)
       setPackages(pkgList)
       setExtensions(extList)
@@ -405,17 +410,6 @@ export default function SettingsModal({
     return off
   }, [refreshAll, onPiStateChanged])
 
-  // Subscribe to package progress events
-  useEffect(() => {
-    const off = window.piframe.pi.onPackageProgress((event: PiPackageProgressEvent) => {
-      setPkgProgress(event.message ? `${event.action} ${event.source}: ${event.message}` : `${event.action} ${event.source} (${event.type})`)
-      if (event.type === 'complete' || event.type === 'error') {
-        window.setTimeout(() => setPkgProgress(null), 4000)
-      }
-    })
-    return off
-  }, [])
-
   // Close on Escape
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -435,7 +429,12 @@ export default function SettingsModal({
     setNotice(null)
     try {
       await window.piframe.pi.setApiKey(providerId, key)
-      setApiKeyDrafts((cur) => ({ ...cur, [providerId]: '' }))
+      setApiKeyDrafts((cur) => {
+        if (!Object.prototype.hasOwnProperty.call(cur, providerId)) return cur
+        const next = { ...cur }
+        delete next[providerId]
+        return next
+      })
       setNotice(`Saved API key for ${providerId} in ~/.pi/agent/auth.json.`)
       await refreshAll()
       onPiStateChanged?.()
@@ -446,13 +445,21 @@ export default function SettingsModal({
     }
   }
 
-  const handleLogout = async (providerId: string): Promise<void> => {
+  const handleLogout = async (providerId: string, isApiKey = false): Promise<void> => {
     setBusy(true)
     setError(null)
     setNotice(null)
     try {
       await window.piframe.pi.logoutProvider(providerId)
-      setNotice(`Signed out of ${providerId}.`)
+      if (isApiKey) {
+        setApiKeyDrafts((cur) => {
+          if (!Object.prototype.hasOwnProperty.call(cur, providerId)) return cur
+          const next = { ...cur }
+          delete next[providerId]
+          return next
+        })
+      }
+      setNotice(isApiKey ? `Removed API key for ${providerId}.` : `Signed out of ${providerId}.`)
       await refreshAll()
       onPiStateChanged?.()
     } catch (err) {
@@ -1120,6 +1127,17 @@ export default function SettingsModal({
                         const cardConfigured =
                           provider.configured &&
                           (!split || (mode === 'oauth' ? provider.usingOAuth : !provider.usingOAuth))
+                        const isApiKeyCard = mode === 'apikey'
+                        const hasApiKeyDraft = Object.prototype.hasOwnProperty.call(
+                          apiKeyDrafts,
+                          provider.id
+                        )
+                        const showMaskedApiKey = isApiKeyCard && cardConfigured && !hasApiKeyDraft
+                        const apiKeyInputValue = showMaskedApiKey
+                          ? MASKED_API_KEY_VALUE
+                          : (apiKeyDrafts[provider.id] ?? '')
+                        const canSaveApiKey =
+                          !busy && !showMaskedApiKey && Boolean((apiKeyDrafts[provider.id] ?? '').trim())
                         return (
                           <div key={`${provider.id}:${mode}`} className="settings-card">
                             <div className="settings-row-between">
@@ -1153,12 +1171,12 @@ export default function SettingsModal({
                                     </span>
                                     {provider.authSource === 'stored' && (
                                       <ActionButton
-                                        icon="signOut"
+                                        icon={isApiKeyCard ? 'close' : 'signOut'}
                                         className="ghost"
                                         disabled={busy}
-                                        onClick={() => void handleLogout(provider.id)}
+                                        onClick={() => void handleLogout(provider.id, isApiKeyCard)}
                                       >
-                                        Sign out
+                                        {isApiKeyCard ? 'Remove' : 'Sign out'}
                                       </ActionButton>
                                     )}
                                   </>
@@ -1193,8 +1211,30 @@ export default function SettingsModal({
                                     <input
                                       type="password"
                                       placeholder={`Enter ${provider.name} API key…`}
-                                      value={apiKeyDrafts[provider.id] ?? ''}
+                                      value={apiKeyInputValue}
                                       disabled={busy}
+                                      onFocus={() => {
+                                        if (showMaskedApiKey) {
+                                          setApiKeyDrafts((cur) => ({ ...cur, [provider.id]: '' }))
+                                        }
+                                      }}
+                                      onBlur={() => {
+                                        if (
+                                          hasApiKeyDraft &&
+                                          !(apiKeyDrafts[provider.id] ?? '').trim()
+                                        ) {
+                                          setApiKeyDrafts((cur) => {
+                                            if (
+                                              !Object.prototype.hasOwnProperty.call(cur, provider.id)
+                                            ) {
+                                              return cur
+                                            }
+                                            const next = { ...cur }
+                                            delete next[provider.id]
+                                            return next
+                                          })
+                                        }
+                                      }}
                                       onChange={(e) =>
                                         setApiKeyDrafts((cur) => ({
                                           ...cur,
@@ -1206,7 +1246,7 @@ export default function SettingsModal({
                                       type="submit"
                                       icon="save"
                                       className="secondary"
-                                      disabled={busy || !(apiKeyDrafts[provider.id] ?? '').trim()}
+                                      disabled={!canSaveApiKey}
                                     >
                                       Save
                                     </ActionButton>
@@ -1400,11 +1440,6 @@ export default function SettingsModal({
                         Install
                       </ActionButton>
                     </form>
-                    {pkgProgress && (
-                      <p className="meta" style={{ margin: '0.45rem 0 0' }}>
-                        {pkgProgress}
-                      </p>
-                    )}
                   </div>
 
                   {installFeedback && (
@@ -1706,6 +1741,134 @@ export default function SettingsModal({
                         </div>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {settings && (
+                  <div className="settings-card settings-voice-card">
+                    {(() => {
+                      const configuredVoiceProviders = voiceProviders.filter((p) => p.available)
+                      const activeVoiceProvider =
+                        (settings.voiceProvider
+                          ? configuredVoiceProviders.find((p) => p.id === settings.voiceProvider)
+                          : null) ??
+                        configuredVoiceProviders[0] ??
+                        null
+                      const voiceModels = activeVoiceProvider?.models ?? []
+                      const voiceOptions = activeVoiceProvider?.voices ?? []
+                      const activeVoiceModel = activeVoiceProvider
+                        ? settings.voiceModel &&
+                          voiceModels.some((m) => m.id === settings.voiceModel)
+                          ? settings.voiceModel
+                          : activeVoiceProvider.defaultModel
+                        : ''
+                      const activeVoiceId = activeVoiceProvider
+                        ? settings.voiceId &&
+                          voiceOptions.some((v) => v.id === settings.voiceId)
+                          ? settings.voiceId
+                          : activeVoiceProvider.defaultVoice
+                        : ''
+
+                      return (
+                        <>
+                          <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
+                            <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                              <strong>Voice Mode</strong>
+                              <p className="meta" style={{ margin: '0.15rem 0 0' }}>
+                                Full-duplex speech-to-speech conversations delegating workspace
+                                tools to your pi session. Supported providers: OpenAI GPT-Live (API
+                                key) and Google Gemini Live (API key).
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="settings-title-gen-fields">
+                            <div className="settings-form-grid">
+                              <label>
+                                <span>Provider</span>
+                                <select
+                                  aria-label="Voice mode provider"
+                                  value={activeVoiceProvider?.id ?? ''}
+                                  disabled={configuredVoiceProviders.length === 0}
+                                  onChange={(e) => {
+                                    const nextProviderId = e.target.value || null
+                                    const nextProvider = nextProviderId
+                                      ? configuredVoiceProviders.find(
+                                          (p) => p.id === nextProviderId
+                                        ) ?? null
+                                      : null
+                                    void onUpdateSettings({
+                                      voiceProvider: nextProvider?.id ?? null,
+                                      voiceModel: nextProvider ? nextProvider.defaultModel : null,
+                                      voiceId: nextProvider ? nextProvider.defaultVoice : null
+                                    })
+                                  }}
+                                >
+                                  {configuredVoiceProviders.length === 0 && (
+                                    <option value="" disabled />
+                                  )}
+                                  {configuredVoiceProviders.map((prov) => (
+                                    <option key={prov.id} value={prov.id}>
+                                      {prov.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+
+                              <label>
+                                <span>Model</span>
+                                <select
+                                  aria-label="Voice mode model"
+                                  value={activeVoiceModel}
+                                  disabled={!activeVoiceProvider || voiceModels.length === 0}
+                                  onChange={(e) => {
+                                    const nextModel = e.target.value || null
+                                    void onUpdateSettings({
+                                      ...(activeVoiceProvider
+                                        ? { voiceProvider: activeVoiceProvider.id }
+                                        : {}),
+                                      voiceModel: nextModel
+                                    })
+                                  }}
+                                >
+                                  {voiceModels.length === 0 && <option value="" disabled />}
+                                  {voiceModels.map((model) => (
+                                    <option key={model.id} value={model.id}>
+                                      {model.name || model.id}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+
+                              <label>
+                                <span>Voice</span>
+                                <select
+                                  aria-label="Voice mode persona"
+                                  value={activeVoiceId}
+                                  disabled={!activeVoiceProvider || voiceOptions.length === 0}
+                                  onChange={(e) => {
+                                    const nextVoice = e.target.value || null
+                                    void onUpdateSettings({
+                                      ...(activeVoiceProvider
+                                        ? { voiceProvider: activeVoiceProvider.id }
+                                        : {}),
+                                      voiceId: nextVoice
+                                    })
+                                  }}
+                                >
+                                  {voiceOptions.length === 0 && <option value="" disabled />}
+                                  {voiceOptions.map((voiceOpt) => (
+                                    <option key={voiceOpt.id} value={voiceOpt.id}>
+                                      {voiceOpt.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            </div>
+                          </div>
+                        </>
+                      )
+                    })()}
                   </div>
                 )}
               </div>

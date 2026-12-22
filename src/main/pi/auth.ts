@@ -330,6 +330,37 @@ export class PiAuthManager {
     return discoverEndpointModels(baseUrl, api, apiKey, this.options.fetchImpl ?? fetch)
   }
 
+  /**
+   * Resolves a real API key (`type === 'api_key'`) for a provider from `ModelRuntime`
+   * (`~/.pi/agent/auth.json` or provider environment variables). Never returns an OAuth token.
+   */
+  async resolveApiKey(providerId: 'openai' | 'google'): Promise<string | null> {
+    const rt = await this.getRuntime()
+    const check = await rt.checkAuth(providerId).catch(() => undefined)
+    if (check?.type === 'oauth') {
+      return null
+    }
+    if (check?.type === 'api_key') {
+      const resolved = await rt.getAuth(providerId).catch(() => undefined)
+      const key = resolved?.auth.apiKey?.trim()
+      if (key && key.length > 0) {
+        return key
+      }
+    }
+    if (providerId === 'openai') {
+      const envKey = process.env.OPENAI_API_KEY?.trim()
+      return envKey && envKey.length > 0 ? envKey : null
+    }
+    const geminiKey = process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim()
+    return geminiKey && geminiKey.length > 0 ? geminiKey : null
+  }
+
+  /** Returns true if the given provider is currently authenticated via OAuth. */
+  async isUsingOAuth(providerId: string): Promise<boolean> {
+    const rt = await this.getRuntime()
+    return rt.isUsingOAuth(providerId)
+  }
+
   async dispose(): Promise<void> {
     for (const flowId of [...this.activeFlows.keys()]) {
       this.cancelOAuthFlow(flowId)

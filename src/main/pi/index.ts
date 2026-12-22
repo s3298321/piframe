@@ -26,7 +26,8 @@ export {
   type PiframeExtensionUIContext,
   type PiframeSessionUiHook,
   PiSdkService,
-  type PiSdkServiceOptions
+  type PiSdkServiceOptions,
+  type PiVoiceContext
 } from './service'
 export { SessionSearchIndex } from './session-search'
 export {

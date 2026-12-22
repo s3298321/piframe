@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { DefaultResourceLoader } from '@earendil-works/pi-coding-agent'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   createPiframeExtHandler,
@@ -8,6 +9,8 @@ import {
   parseExtensionUrl,
   PiframeExtensionManager
 } from '../../src/main/extensions'
+import { VaultManager } from '../../src/main/vault'
+import piframeAwarenessExtension from '../../extensions/piframe-awareness/index'
 import {
   createFileHandlerResolver,
   getFileHandlerKey,
@@ -642,6 +645,102 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       )
     } finally {
       await manager.dispose()
+    }
+  })
+
+  it('exposes live VaultManager active file and navigation history via globalThis.__PIFRAME__ for piframe-awareness', async () => {
+    const extRoot = path.resolve(process.cwd(), 'extensions/piframe-awareness')
+    const meta = inspectExtensionDirectory(extRoot)
+    expect(meta.error).toBeUndefined()
+    expect(meta.id).toBe('piframe-awareness')
+    expect(meta.hasPiExtension).toBe(true)
+
+    const vm = new VaultManager({ userDataDir: path.join(tempDir, 'user-data') })
+    const manager = new PiframeExtensionManager({
+      navigation: {
+        getActiveFile: () => vm.getActiveFile(),
+        getNavigationHistory: (limit) => vm.getNavigationHistory(limit)
+      }
+    })
+
+    try {
+      for (let i = 1; i <= 18; i += 1) {
+        writeFileSync(path.join(vaultDir, `note-${i}.md`), `# Note ${i}\n`, 'utf8')
+      }
+      vm.open(vaultDir)
+
+      const discovered = await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: false,
+        configuredPackages: [
+          {
+            source: extRoot,
+            scope: 'user',
+            filtered: false,
+            installedPath: extRoot,
+            version: meta.version
+          }
+        ]
+      })
+      expect(discovered.some((e) => e.id === 'piframe-awareness')).toBe(true)
+
+      for (let i = 1; i <= 18; i += 1) {
+        vm.setActiveFile(`note-${i}.md`)
+      }
+
+      expect(globalThis.__PIFRAME__?.getActiveFile()).toEqual({ path: 'note-18.md' })
+      expect(globalThis.__PIFRAME__?.getNavigationHistory(15)).toHaveLength(15)
+
+      const tools = new Map<string, any>()
+      piframeAwarenessExtension({
+        registerTool: (tool) => tools.set(tool.name, tool)
+      })
+
+      const activeResult = await tools.get('get_active_file').execute(
+        'call-1',
+        {},
+        undefined,
+        undefined,
+        { cwd: vaultDir }
+      )
+      expect(activeResult.content[0].text).toBe('Currently open file: note-18.md')
+      expect(activeResult.details).toEqual({
+        activeFilePath: 'note-18.md',
+        exists: true,
+        source: 'piframe-host'
+      })
+
+      const historyResult = await tools.get('get_navigation_history').execute(
+        'call-2',
+        {},
+        undefined,
+        undefined,
+        { cwd: vaultDir }
+      )
+      expect(historyResult.details.source).toBe('piframe-host')
+      expect(historyResult.details.count).toBe(15)
+      expect(historyResult.details.entries[0].path).toBe('note-18.md')
+      expect(historyResult.details.entries[14].path).toBe('note-4.md')
+
+      // Verify Pi's DefaultResourceLoader loads extensions/piframe-awareness directly with zero errors
+      const loader = new DefaultResourceLoader({
+        cwd: vaultDir,
+        agentDir,
+        additionalExtensionPaths: [extRoot]
+      })
+      await loader.reload()
+      const extRes = loader.getExtensions()
+      expect(extRes.errors).toEqual([])
+      const loadedAwareness = extRes.extensions.find((e) => e.path.includes('piframe-awareness'))
+      expect(loadedAwareness).toBeDefined()
+      expect([...loadedAwareness!.tools.keys()].sort()).toEqual([
+        'get_active_file',
+        'get_navigation_history'
+      ])
+    } finally {
+      await manager.dispose()
+      vm.close()
     }
   })
 })

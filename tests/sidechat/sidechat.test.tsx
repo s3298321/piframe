@@ -6,10 +6,11 @@ import type {
   PiChatMessage,
   PiEnvironmentInfo,
   PiSessionSummary,
+  PiStreamEvent,
   PiToolActivity
 } from '../../src/shared/types'
 import SideChatPanel from '../../src/renderer/sidechat/SideChatPanel'
-import type { PiChatState } from '../../src/renderer/sidechat/usePiChat'
+import { usePiChat, type PiChatState } from '../../src/renderer/sidechat/usePiChat'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -79,8 +80,11 @@ function makeChatState(overrides: Partial<PiChatState> = {}): PiChatState {
     ],
     loading: false,
     error: null,
+    voiceProviders: [],
     openSession: vi.fn(),
     startNew: vi.fn(),
+    ensureMaterialized: vi.fn(async () => session),
+    syncSessionMessages: vi.fn(),
     renameSession: vi.fn(async () => undefined),
     deleteSession: vi.fn(async () => undefined),
     send: vi.fn(async () => true),
@@ -287,5 +291,86 @@ describe('SideChatPanel', () => {
       confirmBtn.click()
     })
     expect(chat.respondExtensionDialog).toHaveBeenCalledWith('dlg-1', { confirmed: true })
+  })
+
+  it('ignores out-of-band voice delegation tool events in usePiChat so liveTools and loader do not get stuck', async () => {
+    const session = makeSession()
+    let emitEvent: ((ev: PiStreamEvent) => void) | null = null
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => makeReadyEnvironment()),
+        listSessions: vi.fn(async () => [session]),
+        getSessionMessages: vi.fn(async () => []),
+        getPendingExtensionDialog: vi.fn(async () => null),
+        getPendingChatBlockRequest: vi.fn(async () => null),
+        listModels: vi.fn(async () => []),
+        listCommands: vi.fn(async () => []),
+        getLiveState: vi.fn(async () => null),
+        setViewedSession: vi.fn(async () => undefined),
+        onEvent: vi.fn((cb: (ev: PiStreamEvent) => void) => {
+          emitEvent = cb
+          return () => {
+            emitEvent = null
+          }
+        })
+      },
+      voice: {
+        listProviders: vi.fn(async () => [])
+      }
+    }
+
+    let latestChat: PiChatState | null = null
+    function Harness(): null {
+      latestChat = usePiChat('/tmp/vault-voice-tools', true)
+      return null
+    }
+
+    await act(async () => {
+      root.render(<Harness />)
+      await Promise.resolve()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+
+    expect(emitEvent).not.toBeNull()
+    expect(latestChat!.liveTools).toEqual([])
+
+    // Out-of-band voice delegation tool events (no parent agent_start) must not pollute liveTools
+    const voiceDelegationTool: PiToolActivity = {
+      toolCallId: 'del-1',
+      toolName: 'delegate_to_agent',
+      label: 'Background agent · gpt-5',
+      status: 'running',
+      startedAt: 1000
+    }
+    await act(async () => {
+      emitEvent!({ sessionId: session.id, type: 'tool_start', activity: voiceDelegationTool })
+      emitEvent!({
+        sessionId: session.id,
+        type: 'tool_end',
+        activity: { ...voiceDelegationTool, status: 'done', endedAt: 1100 }
+      })
+    })
+    expect(latestChat!.liveTools).toEqual([])
+
+    // Normal text run (agent_start -> tool_start -> agent_end) still populates and clears liveTools
+    const textTool: PiToolActivity = {
+      toolCallId: 'tool-1',
+      toolName: 'read',
+      status: 'running',
+      startedAt: 1200
+    }
+    await act(async () => {
+      emitEvent!({ sessionId: session.id, type: 'agent_start' })
+      emitEvent!({ sessionId: session.id, type: 'tool_start', activity: textTool })
+    })
+    expect(latestChat!.liveTools).toHaveLength(1)
+
+    await act(async () => {
+      emitEvent!({ sessionId: session.id, type: 'agent_end' })
+    })
+    expect(latestChat!.liveTools).toEqual([])
+
+    delete (window as unknown as { piframe?: unknown }).piframe
   })
 })

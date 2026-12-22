@@ -21,7 +21,9 @@ import type {
   ThemeId,
   ThemeState,
   VaultSettings,
-  VaultWatchEvent
+  VaultWatchEvent,
+  VoiceConnectArgs,
+  VoiceTurnCommit
 } from '../shared/types'
 
 interface SerializedDroppedFile {
@@ -251,7 +253,30 @@ const api: PiframeApi = {
     setTheme: (theme: ThemeId) => ipcRenderer.invoke(IPC_CHANNELS.app.setTheme, theme),
     onThemeChanged: (handler: (state: ThemeState) => void) =>
       subscribe<ThemeState>(IPC_CHANNELS.app.onThemeChanged, handler),
-    openExternal: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.app.openExternal, url)
+    openExternal: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.app.openExternal, url),
+    windowReady: () => ipcRenderer.send(IPC_CHANNELS.app.windowReady)
+  },
+  voice: {
+    listProviders: () => ipcRenderer.invoke(IPC_CHANNELS.voice.listProviders),
+    begin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.voice.begin, id),
+    connect: (id: string, args: VoiceConnectArgs) =>
+      ipcRenderer.invoke(IPC_CHANNELS.voice.connect, id, args),
+    end: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.voice.end, id),
+    delegate: (args: { sessionId: string; callId: string; task: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.voice.delegate, args),
+    cancelDelegation: (args: { sessionId: string; callId?: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.voice.cancelDelegation, args),
+    commitTurn: (args: { sessionId: string; turn: VoiceTurnCommit }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.voice.commitTurn, args),
+    onEnded: (handler: () => void) => {
+      const listener = (): void => {
+        handler()
+      }
+      ipcRenderer.on(IPC_CHANNELS.voice.onEnded, listener)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.voice.onEnded, listener)
+      }
+    }
   }
 }
 

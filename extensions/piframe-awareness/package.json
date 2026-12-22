@@ -1,0 +1,26 @@
+{
+  "name": "piframe-awareness",
+  "version": "0.1.0",
+  "description": "Workspace awareness tools for Pi and piframe (currently open file and last 15 navigation turns)",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "index.ts",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

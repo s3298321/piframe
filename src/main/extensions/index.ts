@@ -15,8 +15,10 @@ export {
   type BackendRpcHandler,
   type ExtensionBackendSettingsApi,
   type ExtensionDiscoveryInput,
+  type PiframeExtensionManagerOptions,
   type PiframeGlobalHostBridge,
-  type PiframeMainContext
+  type PiframeMainContext,
+  type PiframeNavigationPort
 } from './manager'
 export {
   createPiframeExtHandler,

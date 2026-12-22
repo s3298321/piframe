@@ -6,8 +6,14 @@
 
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import path from 'node:path'
 import type { ThinkingLevel } from '@earendil-works/pi-agent-core'
-import { getSupportedThinkingLevels } from '@earendil-works/pi-ai'
+import {
+  type AssistantMessage,
+  getSupportedThinkingLevels,
+  type Usage,
+  type UserMessage
+} from '@earendil-works/pi-ai'
 import {
   type AgentSession,
   type AgentSessionEvent,
@@ -43,7 +49,9 @@ import type {
   PiToolActivity,
   PiframeExtensionDescriptor,
   StagedChatMediaResult,
-  ThreadTitleGenerationSettings
+  ThreadTitleGenerationSettings,
+  VoiceDelegationResult,
+  VoiceTurnCommit
 } from '../../shared/types'
 import type { PiframeExtensionManager } from '../extensions/manager'
 import { ensurePiAgentPaths } from './agent-dir'
@@ -99,6 +107,65 @@ export interface PiSdkServiceOptions {
   normalizeImage?: PiImageNormalizer
   /** Optional test seam overriding the default Pi ModelRuntime title generator. */
   generateTitle?: PiThreadTitleGenerator
+}
+
+export interface PiVoiceContext {
+  vaultName: string
+  loadedExtensions: string[]
+  loadedSkills: string[]
+  recentTurns: Array<{ role: 'user' | 'assistant'; text: string }>
+  backgroundProvider: string | null
+  backgroundModel: string | null
+}
+
+interface ActiveVoiceDelegation {
+  sessionId: string
+  callId: string
+  abort: () => Promise<void>
+  aborted: boolean
+}
+
+const VOICE_DELEGATION_OUTPUT_LIMIT = 1400
+const VOICE_RECENT_TURNS_LIMIT = 12
+const VOICE_RECENT_CHARS_LIMIT = 8000
+
+const ZERO_USAGE: Usage = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    total: 0
+  }
+}
+
+function clipForVoice(text: string): string {
+  return text.length > VOICE_DELEGATION_OUTPUT_LIMIT
+    ? `${text.slice(0, VOICE_DELEGATION_OUTPUT_LIMIT - 1)}…`
+    : text
+}
+
+function previewText(text: string): string | undefined {
+  const trimmed = text.trim()
+  if (!trimmed) return undefined
+  return trimmed.length > 600 ? `${trimmed.slice(0, 600)}…` : trimmed
+}
+
+function formatVoiceDelegationPrompt(task: string): string {
+  return [
+    '[Voice Mode Background Task]',
+    'You are executing a background task on behalf of a live voice conversation in piframe.',
+    '- Use workspace tools, extensions, and files as needed to complete the task accurately.',
+    '- Keep your final answer concise, factual, and easy to summarize in natural speech.',
+    '- Do not open multi-step interactive questionnaires; if clarification is needed, state the question concisely in your reply so the voice assistant can ask the user out loud.',
+    '',
+    `Task: ${task}`
+  ].join('\n')
 }
 
 interface PendingAutoTitle {
@@ -387,6 +454,7 @@ export class PiSdkService {
 
   private readonly sessions = new Map<string, ManagedSession>()
   private readonly sessionLoading = new Map<string, Promise<ManagedSession>>()
+  private readonly activeVoiceDelegations = new Map<string, ActiveVoiceDelegation>()
   private readonly searchIndex = new SessionSearchIndex()
   private readonly listeners = new Set<(event: PiStreamEvent) => void>()
   private readonly pkgProgressListeners = new Set<(event: PiPackageProgressEvent) => void>()
@@ -616,7 +684,7 @@ export class PiSdkService {
       if (managed) {
         if (managed.pendingDialog || managed.pendingChatBlock) {
           status = 'awaiting_input'
-        } else if (managed.busy) {
+        } else if (managed.busy || this.hasActiveVoiceDelegation(disk.id)) {
           status = 'working'
         }
       }
@@ -646,7 +714,7 @@ export class PiSdkService {
           status:
             managed.pendingDialog || managed.pendingChatBlock
               ? 'awaiting_input'
-              : managed.busy
+              : managed.busy || this.hasActiveVoiceDelegation(managed.id)
                 ? 'working'
                 : cached.status
         })
@@ -702,6 +770,7 @@ export class PiSdkService {
   }
 
   async deleteSession(sessionId: string): Promise<void> {
+    await this.cancelVoiceDelegation(sessionId)
     const managed = this.sessions.get(sessionId)
     if (managed) {
       await this.disposeManagedSession(managed)
@@ -1095,9 +1164,507 @@ export class PiSdkService {
     return commands
   }
 
+  // ===========================================================================
+  // Voice Mode Coexistence (Context, Ephemeral Child Delegation & Persistence)
+  // ===========================================================================
+
+  private hasActiveVoiceDelegation(sessionId: string): boolean {
+    for (const delegation of this.activeVoiceDelegations.values()) {
+      if (delegation.sessionId === sessionId) return true
+    }
+    return false
+  }
+
+  async getVoiceContext(sessionId: string): Promise<PiVoiceContext> {
+    const vaultPath = this.requireVaultPath()
+    const managed = await this.ensureManagedSession(sessionId)
+    if (managed.busy || managed.session.isStreaming) {
+      throw new Error('Wait for the current chat response to finish before starting voice mode.')
+    }
+
+    const rawMessages = managed.sessionManager.buildSessionContext().messages
+    const extracted: Array<{ role: 'user' | 'assistant'; text: string }> = []
+    for (const msg of rawMessages) {
+      const raw = msg as unknown as Record<string, unknown>
+      if (raw.role !== 'user' && raw.role !== 'assistant') continue
+      const text = extractTextFromContent(raw.content).trim()
+      if (!text) continue
+      extracted.push({ role: raw.role, text })
+    }
+
+    const recentTurns: Array<{ role: 'user' | 'assistant'; text: string }> = []
+    let remainingChars = VOICE_RECENT_CHARS_LIMIT
+    for (
+      let i = extracted.length - 1;
+      i >= 0 && recentTurns.length < VOICE_RECENT_TURNS_LIMIT && remainingChars > 0;
+      i -= 1
+    ) {
+      const turn = extracted[i]!
+      const clipped =
+        turn.text.length > remainingChars
+          ? `${turn.text.slice(0, remainingChars)}…`
+          : turn.text
+      remainingChars -= clipped.length
+      recentTurns.unshift({ role: turn.role, text: clipped })
+    }
+
+    const loadedExtensions = this.extensionManager
+      .getExtensions()
+      .map((ext) => ext.name || ext.id)
+      .filter(Boolean)
+    const loadedSkills = (this.resourceLoader?.getSkills().skills ?? [])
+      .map((skill) => skill.name)
+      .filter(Boolean)
+
+    return {
+      vaultName: path.basename(vaultPath) || vaultPath,
+      loadedExtensions,
+      loadedSkills,
+      recentTurns,
+      backgroundProvider: managed.session.model?.provider ?? null,
+      backgroundModel: managed.session.model?.id ?? null
+    }
+  }
+
+  async runVoiceDelegation(
+    sessionId: string,
+    callId: string,
+    task: string
+  ): Promise<VoiceDelegationResult> {
+    const vaultPath = this.requireVaultPath()
+    const managed = await this.ensureManagedSession(sessionId)
+    await this.ensureResourcesLoaded()
+
+    const pkgSvc = this.ensurePackageService()
+    const settingsManager = pkgSvc.getSettingsManager()
+    const modelRuntime = await this.authManager.getRuntime()
+
+    const childSessionManager = SessionManager.inMemory(vaultPath)
+    const seedMessages = managed.sessionManager.buildSessionContext().messages
+    for (const msg of seedMessages) {
+      const raw = msg as unknown as { role?: unknown }
+      if (
+        raw.role === 'user' ||
+        raw.role === 'assistant' ||
+        raw.role === 'toolResult' ||
+        raw.role === 'custom' ||
+        raw.role === 'bashExecution'
+      ) {
+        childSessionManager.appendMessage(
+          msg as Parameters<SessionManager['appendMessage']>[0]
+        )
+      }
+    }
+
+    const { session: childSession } = await createAgentSession({
+      cwd: vaultPath,
+      agentDir: this.agentDir,
+      modelRuntime,
+      model: managed.session.model,
+      thinkingLevel: managed.session.thinkingLevel,
+      resourceLoader: this.resourceLoader ?? undefined,
+      sessionManager: childSessionManager,
+      settingsManager
+    })
+
+    const uiContext = this.createSessionUiContext(managed)
+    await childSession.bindExtensions({
+      mode: 'rpc',
+      uiContext,
+      commandContextActions: {
+        waitForIdle: async () => {
+          await childSession.agent.waitForIdle()
+        },
+        newSession: async () => ({ cancelled: true }),
+        fork: async () => ({ cancelled: true }),
+        navigateTree: async () => ({ cancelled: true }),
+        switchSession: async () => ({ cancelled: true }),
+        reload: async () => {}
+      },
+      onError: () => {}
+    })
+
+    const backgroundProvider =
+      childSession.model?.provider ?? managed.session.model?.provider ?? null
+    const backgroundModel = childSession.model?.id ?? managed.session.model?.id ?? null
+
+    const outerStartedAt = Date.now()
+    const outerLabel = backgroundModel ? `Background agent · ${backgroundModel}` : 'Background agent'
+    const outerTool: PiToolActivity = {
+      toolCallId: callId,
+      toolName: 'delegate_to_agent',
+      label: outerLabel,
+      args: { task },
+      status: 'running',
+      startedAt: outerStartedAt
+    }
+    this.emit({ sessionId, type: 'tool_start', activity: outerTool })
+
+    const childActiveTools = new Map<string, PiToolActivity>()
+    const childTools: PiToolActivity[] = []
+
+    const unsubChild = childSession.subscribe((event: AgentSessionEvent) => {
+      switch (event.type) {
+        case 'tool_execution_start': {
+          const activity: PiToolActivity = {
+            toolCallId: event.toolCallId,
+            toolName: event.toolName,
+            args: isRecord(event.args) ? event.args : undefined,
+            status: 'running',
+            startedAt: Date.now()
+          }
+          childActiveTools.set(event.toolCallId, activity)
+          this.emit({ sessionId, type: 'tool_start', activity })
+          break
+        }
+        case 'tool_execution_update': {
+          const current = childActiveTools.get(event.toolCallId)
+          const updated: PiToolActivity = {
+            ...(current ?? {
+              toolCallId: event.toolCallId,
+              toolName: event.toolName,
+              status: 'running' as const,
+              startedAt: Date.now()
+            }),
+            outputPreview: previewToolResult(event.partialResult) ?? current?.outputPreview,
+            details: isRecord(event.partialResult) ? event.partialResult.details : current?.details
+          }
+          childActiveTools.set(event.toolCallId, updated)
+          this.emit({ sessionId, type: 'tool_update', activity: updated })
+          break
+        }
+        case 'tool_execution_end': {
+          const current = childActiveTools.get(event.toolCallId)
+          const ended: PiToolActivity = {
+            ...(current ?? {
+              toolCallId: event.toolCallId,
+              toolName: event.toolName,
+              startedAt: Date.now()
+            }),
+            status: event.isError ? 'error' : 'done',
+            isError: Boolean(event.isError),
+            outputPreview: previewToolResult(event.result) ?? current?.outputPreview,
+            details: isRecord(event.result) ? event.result.details : current?.details,
+            endedAt: Date.now()
+          }
+          childActiveTools.delete(event.toolCallId)
+          childTools.push(ended)
+          this.emit({ sessionId, type: 'tool_end', activity: ended })
+          break
+        }
+        default:
+          break
+      }
+    })
+
+    const delegationKey = `${sessionId}:${callId}`
+    const handle: ActiveVoiceDelegation = {
+      sessionId,
+      callId,
+      abort: () => childSession.abort(),
+      aborted: false
+    }
+    this.activeVoiceDelegations.set(delegationKey, handle)
+    this.emitSessionStatus(managed)
+
+    try {
+      await childSession.prompt(formatVoiceDelegationPrompt(task), {
+        expandPromptTemplates: false
+      })
+
+      const lastMsg = [...childSession.state.messages]
+        .reverse()
+        .find((m) => (m as { role?: unknown }).role === 'assistant') as
+        | { stopReason?: string; errorMessage?: string }
+        | undefined
+      const fullOutput = (childSession.getLastAssistantText() ?? '').trim()
+
+      if (handle.aborted || lastMsg?.stopReason === 'aborted') {
+        const error = 'Background task was cancelled.'
+        this.emit({
+          sessionId,
+          type: 'tool_end',
+          activity: {
+            ...outerTool,
+            status: 'error',
+            isError: true,
+            outputPreview: error,
+            endedAt: Date.now(),
+            childTools
+          }
+        })
+        return {
+          ok: false,
+          cancelled: true,
+          outputForVoice: error,
+          fullOutput,
+          childTools,
+          backgroundProvider,
+          backgroundModel,
+          error
+        }
+      }
+
+      if (lastMsg?.stopReason === 'error') {
+        const error = lastMsg.errorMessage || 'Background agent failed to complete the task.'
+        this.emit({
+          sessionId,
+          type: 'tool_end',
+          activity: {
+            ...outerTool,
+            status: 'error',
+            isError: true,
+            outputPreview: previewText(error),
+            endedAt: Date.now(),
+            childTools
+          }
+        })
+        return {
+          ok: false,
+          outputForVoice: clipForVoice(error),
+          fullOutput: fullOutput || error,
+          childTools,
+          backgroundProvider,
+          backgroundModel,
+          error
+        }
+      }
+
+      const outputForVoice = fullOutput ? clipForVoice(fullOutput) : 'Done.'
+      this.emit({
+        sessionId,
+        type: 'tool_end',
+        activity: {
+          ...outerTool,
+          status: 'done',
+          isError: false,
+          outputPreview: previewText(fullOutput || outputForVoice),
+          endedAt: Date.now(),
+          childTools
+        }
+      })
+
+      return {
+        ok: true,
+        outputForVoice,
+        fullOutput: fullOutput || outputForVoice,
+        childTools,
+        backgroundProvider,
+        backgroundModel
+      }
+    } catch (err: unknown) {
+      const error = handle.aborted
+        ? 'Background task was cancelled.'
+        : err instanceof Error
+          ? err.message
+          : String(err)
+      this.emit({
+        sessionId,
+        type: 'tool_end',
+        activity: {
+          ...outerTool,
+          status: 'error',
+          isError: true,
+          outputPreview: previewText(error),
+          endedAt: Date.now(),
+          childTools
+        }
+      })
+      return {
+        ok: false,
+        ...(handle.aborted ? { cancelled: true } : {}),
+        outputForVoice: clipForVoice(error),
+        fullOutput: error,
+        childTools,
+        backgroundProvider,
+        backgroundModel,
+        error
+      }
+    } finally {
+      if (this.activeVoiceDelegations.get(delegationKey) === handle) {
+        this.activeVoiceDelegations.delete(delegationKey)
+      }
+      this.cancelPendingPrompts(managed)
+      this.emitSessionStatus(managed)
+      unsubChild()
+      try {
+        childSession.dispose()
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+  }
+
+  async cancelVoiceDelegation(sessionId: string, callId?: string): Promise<void> {
+    const targets: ActiveVoiceDelegation[] = []
+    if (callId) {
+      const target = this.activeVoiceDelegations.get(`${sessionId}:${callId}`)
+      if (target) targets.push(target)
+    } else {
+      for (const delegation of this.activeVoiceDelegations.values()) {
+        if (delegation.sessionId === sessionId) {
+          targets.push(delegation)
+        }
+      }
+    }
+
+    for (const target of targets) {
+      target.aborted = true
+      try {
+        await target.abort()
+      } catch {
+        // Ignore abort errors during cancellation.
+      }
+    }
+  }
+
+  /**
+   * Commits a settled voice turn to the active Pi session's SessionManager without injecting
+   * undeclared `toolCall` entries or mutating the session's active chat model.
+   */
+  async commitVoiceTurn(sessionId: string, turn: VoiceTurnCommit): Promise<PiChatMessage[]> {
+    const managed = await this.ensureManagedSession(sessionId)
+    const hadPriorMessages = managed.sessionManager
+      .getBranch()
+      .some((entry) => entry.type === 'message')
+
+    const baseTs =
+      typeof turn.timestamp === 'number' && Number.isFinite(turn.timestamp)
+        ? turn.timestamp
+        : Date.now()
+    const userText = turn.userText.trim()
+    const assistantText = turn.assistantText.trim()
+    const preambleText = turn.preambleText?.trim() || ''
+    const provider = turn.voiceProvider.trim() || 'openai'
+    const model = turn.voiceModel.trim() || 'gpt-live-1.2'
+    const api = provider === 'openai' ? 'openai-live' : `${provider}-live`
+
+    if (!userText && !preambleText && !assistantText && !turn.delegation) {
+      return this.getSessionMessages(sessionId)
+    }
+
+    let offset = 0
+    if (userText) {
+      const userMsg: UserMessage = {
+        role: 'user',
+        content: userText,
+        timestamp: baseTs + offset++
+      }
+      managed.sessionManager.appendMessage(userMsg)
+    }
+
+    if (turn.delegation) {
+      const delegationResultText =
+        turn.delegation.result.fullOutput ||
+        turn.delegation.result.outputForVoice ||
+        turn.delegation.result.error ||
+        ''
+      const contextSummary = [
+        `[Background agent delegated during voice conversation]`,
+        `Task: ${turn.delegation.task}`,
+        delegationResultText ? `Result:\n${delegationResultText}` : ''
+      ]
+        .filter(Boolean)
+        .join('\n')
+
+      // Hidden context-bearing entry so subsequent text/voice turns see what Pi did,
+      // without declaring a synthetic `delegate_to_agent` toolCall in LLM history.
+      managed.sessionManager.appendCustomMessageEntry(
+        'piframe.voice-delegation',
+        contextSummary,
+        false,
+        {
+          callId: turn.delegation.callId,
+          ok: turn.delegation.result.ok,
+          backgroundProvider: turn.delegation.result.backgroundProvider,
+          backgroundModel: turn.delegation.result.backgroundModel
+        }
+      )
+
+      // Non-LLM UI display entry hydrated by session-store.ts for ToolActivityCard + childTools.
+      managed.sessionManager.appendCustomEntry('piframe.voice-turn', {
+        voiceProvider: provider,
+        voiceModel: model,
+        ...(preambleText ? { preambleText } : {}),
+        delegation: {
+          callId: turn.delegation.callId,
+          task: turn.delegation.task,
+          ok: turn.delegation.result.ok,
+          outputPreview: previewText(delegationResultText),
+          backgroundProvider: turn.delegation.result.backgroundProvider,
+          backgroundModel: turn.delegation.result.backgroundModel,
+          childTools: turn.delegation.result.childTools,
+          timestamp: baseTs + offset
+        }
+      })
+    }
+
+    const finalReplyText =
+      assistantText ||
+      preambleText ||
+      turn.delegation?.result.outputForVoice ||
+      turn.delegation?.result.error ||
+      ''
+    const composedAssistantText =
+      !turn.delegation && preambleText && assistantText && preambleText !== assistantText
+        ? `${preambleText}\n\n${assistantText}`
+        : finalReplyText
+
+    if (composedAssistantText) {
+      const replyMsg: AssistantMessage = {
+        role: 'assistant',
+        content: [{ type: 'text', text: composedAssistantText }],
+        api,
+        provider,
+        model,
+        usage: ZERO_USAGE,
+        stopReason: 'stop',
+        timestamp: baseTs + offset++
+      }
+      managed.sessionManager.appendMessage(replyMsg)
+    }
+
+    // Sync in-memory AgentSession context from SessionManager so follow-up text/voice turns see these messages.
+    managed.session.refreshContext()
+
+    const isInitialTurn =
+      !hadPriorMessages && !managed.hasAutoTitled && !managed.userRenamed && userText.length > 0
+    if (managed.title === 'New chat' && userText.length > 0) {
+      const nextTitle = deriveTitleFromPrompt(userText)
+      managed.title = nextTitle
+      managed.session.setSessionName(nextTitle)
+    }
+
+    if (isInitialTurn) {
+      managed.pendingAutoTitle = {
+        initialUserMessage: userText,
+        initialFallbackTitle: managed.title,
+        assistantResponseParts: composedAssistantText ? [composedAssistantText] : [],
+        errorMessages: []
+      }
+      this.finalizePendingAutoTitle(managed)
+    }
+
+    const unread = this.viewedSessionId !== sessionId ? 'unread' : 'idle'
+    const updated = this.refreshSessionSummary(sessionId, {
+      title: managed.title,
+      ...(userText ? { lastUserMessageAt: baseTs } : {}),
+      status: unread
+    })
+    this.emit({ sessionId, type: 'session_updated', session: updated })
+    this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+
+    return this.getSessionMessages(sessionId)
+  }
+
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
+    for (const delegation of [...this.activeVoiceDelegations.values()]) {
+      delegation.aborted = true
+      await delegation.abort().catch(() => undefined)
+    }
+    this.activeVoiceDelegations.clear()
     this.unsubPkgProgress?.()
     this.unsubPkgProgress = null
     await this.disposeActiveSessions()
@@ -1739,7 +2306,7 @@ export class PiSdkService {
     const status: PiSessionStatus =
       managed.pendingDialog || managed.pendingChatBlock
         ? 'awaiting_input'
-        : managed.busy
+        : managed.busy || this.hasActiveVoiceDelegation(managed.id)
           ? 'working'
           : 'idle'
     const updated = this.refreshSessionSummary(managed.id, { status })

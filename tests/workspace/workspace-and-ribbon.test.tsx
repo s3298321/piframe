@@ -68,6 +68,27 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     delete (window as unknown as { piframe?: unknown }).piframe
   })
 
+  it('does not flash unsupported state while extensions are still loading', () => {
+    act(() => {
+      root.render(
+        <WorkspaceView
+          vaultPath="/vault"
+          activeFilePath="notes/readme.md"
+          themeState={DEFAULT_THEME}
+          fileHandler={null}
+          extensionsLoading={true}
+          externalChangeVersion={0}
+          onAskAbout={vi.fn()}
+          onRevealInFinder={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+
+    expect(container.textContent).not.toContain("This file format can't be opened")
+    expect(container.querySelector('main.workspace-pane')).not.toBeNull()
+  })
+
   it('shows "This file format can\'t be opened" when no extension handles the file', () => {
     const onOpenSettings = vi.fn()
     act(() => {

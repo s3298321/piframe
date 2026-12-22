@@ -3,6 +3,7 @@ import type { CSSProperties, JSX } from 'react'
 import { getFileHandlerKey } from '@shared/file-handlers'
 import type {
   ChatQuote,
+  PiframeExtensionDescriptor,
   ThemeId,
   ThemeState,
   VaultInfo,
@@ -112,6 +113,9 @@ function deletePathKeyedRecord(
 
 export function App(): JSX.Element {
   const [vaultState, setVaultState] = useState<VaultState | null>(null)
+  const [initialExtensions, setInitialExtensions] = useState<
+    PiframeExtensionDescriptor[] | undefined
+  >(undefined)
   const [recentVaults, setRecentVaults] = useState<VaultInfo[]>([])
   const [themeState, setThemeState] = useState<ThemeState>({
     theme: 'bond',
@@ -124,14 +128,8 @@ export function App(): JSX.Element {
     open: false,
     tab: 'providers'
   })
-
-  const refreshRecent = useCallback(async (): Promise<void> => {
-    try {
-      setRecentVaults(await window.piframe.vault.getRecent())
-    } catch {
-      // Non-fatal.
-    }
-  }, [])
+  const openingVaultRef = useRef(false)
+  const windowReadySignaledRef = useRef(false)
 
   useEffect(() => {
     let cancelled = false
@@ -142,9 +140,13 @@ export function App(): JSX.Element {
           window.piframe.vault.getState(),
           window.piframe.vault.getRecent()
         ])
+        const exts = state
+          ? await window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
+          : undefined
         if (cancelled) return
         setThemeState(theme)
         applyDocumentTheme(theme)
+        setInitialExtensions(exts)
         setVaultState(state)
         setRecentVaults(recent)
       } catch (err) {
@@ -165,6 +167,32 @@ export function App(): JSX.Element {
   }, [])
 
   useEffect(() => {
+    if (booting || windowReadySignaledRef.current) return
+
+    let rAF1 = 0
+    let rAF2 = 0
+    const signalReady = (): void => {
+      if (windowReadySignaledRef.current) return
+      windowReadySignaledRef.current = true
+      window.piframe.app.windowReady?.()
+    }
+
+    const fallbackTimer = window.setTimeout(signalReady, 150)
+    rAF1 = window.requestAnimationFrame(() => {
+      rAF2 = window.requestAnimationFrame(() => {
+        window.clearTimeout(fallbackTimer)
+        signalReady()
+      })
+    })
+
+    return () => {
+      window.clearTimeout(fallbackTimer)
+      window.cancelAnimationFrame(rAF1)
+      window.cancelAnimationFrame(rAF2)
+    }
+  }, [booting])
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if ((event.metaKey || event.ctrlKey) && event.key === ',' && vaultState !== null) {
         event.preventDefault()
@@ -175,19 +203,27 @@ export function App(): JSX.Element {
     return () => window.removeEventListener('keydown', onKey)
   }, [vaultState])
 
-  const openVault = useCallback(
-    async (vaultPath: string): Promise<void> => {
-      setBootError(null)
-      try {
-        const opened = await window.piframe.vault.open(vaultPath)
-        setVaultState(opened)
-        await refreshRecent()
-      } catch (err) {
-        setBootError((err as Error).message)
+  const openVault = useCallback(async (vaultPath: string): Promise<void> => {
+    if (openingVaultRef.current) return
+    openingVaultRef.current = true
+    setBootError(null)
+    try {
+      const opened = await window.piframe.vault.open(vaultPath)
+      const [recent, exts] = await Promise.all([
+        window.piframe.vault.getRecent().catch(() => null),
+        window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
+      ])
+      setInitialExtensions(exts)
+      if (recent !== null) {
+        setRecentVaults(recent)
       }
-    },
-    [refreshRecent]
-  )
+      setVaultState(opened)
+    } catch (err) {
+      setBootError((err as Error).message)
+    } finally {
+      openingVaultRef.current = false
+    }
+  }, [])
 
   const pickVault = useCallback(async (): Promise<void> => {
     const picked = await window.piframe.vault.pickFolder()
@@ -293,6 +329,7 @@ export function App(): JSX.Element {
     <VaultWorkspaceShell
       key={vaultState.vault.path}
       initialVaultState={vaultState}
+      initialExtensions={initialExtensions}
       recentVaults={recentVaults}
       themeState={themeState}
       settingsModal={settingsModal}
@@ -306,6 +343,7 @@ export function App(): JSX.Element {
 
 function VaultWorkspaceShell({
   initialVaultState,
+  initialExtensions,
   recentVaults,
   themeState,
   settingsModal,
@@ -315,6 +353,7 @@ function VaultWorkspaceShell({
   onSelectVault
 }: {
   initialVaultState: VaultState
+  initialExtensions?: PiframeExtensionDescriptor[]
   recentVaults: VaultInfo[]
   themeState: ThemeState
   settingsModal: { open: boolean; tab: SettingsTab }
@@ -349,7 +388,7 @@ function VaultWorkspaceShell({
   showHiddenFilesRef.current = settings.showHiddenFiles
 
   const chat = usePiChat(vault.path, settings.chatOpen)
-  const extensions = useExtensions(vault.path, settings.fileHandlerOverrides)
+  const extensions = useExtensions(vault.path, settings.fileHandlerOverrides, initialExtensions)
   const filesApi = useMemo(() => createExtensionFilesApi(), [])
 
   const activeExtensionWorkspace = useMemo(
@@ -753,6 +792,7 @@ function VaultWorkspaceShell({
               themeState={themeState}
               textScale={settings.textScale}
               fileHandler={activeFileHandler}
+              extensionsLoading={extensions.loading}
               externalChangeVersion={externalChangeVersion}
               onAskAbout={handleAskAbout}
               onUpdateTextScale={(textScale) => void updateSettings({ textScale })}
@@ -787,6 +827,9 @@ function VaultWorkspaceShell({
             width={settings.chatWidth}
             textScale={settings.textScale}
             chat={chat}
+            voiceProvider={settings.voiceProvider}
+            voiceModel={settings.voiceModel}
+            voiceId={settings.voiceId}
             quote={quote}
             extensions={extensions}
             themeState={themeState}

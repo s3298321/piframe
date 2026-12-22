@@ -40,6 +40,11 @@ import { useComposerDraft } from './useComposerDraft'
 import { isDraftSession, type PiChatState } from './usePiChat'
 import SessionsView from './SessionsView'
 import ExtensionDialog from './ExtensionDialog'
+import { VoiceModeIcon } from '../voice/VoiceIcons'
+import { VoiceBottomBar } from '../voice/VoiceBottomBar'
+import { VoiceTransitionOverlay, warmVoiceTransition } from '../voice/VoiceTransitionOverlay'
+import { warmWebRtcFactory } from '../voice/transport'
+import { useVoiceSession, type VoiceLiveTurn } from '../voice/useVoiceSession'
 
 export interface SideChatPanelProps {
   vaultPath: string
@@ -47,6 +52,9 @@ export interface SideChatPanelProps {
   width: number
   textScale: number
   chat: PiChatState
+  voiceProvider?: string | null
+  voiceModel?: string | null
+  voiceId?: string | null
   quote: ChatQuote | null
   extensions?: ExtensionRegistryState
   themeState?: ThemeState
@@ -617,6 +625,62 @@ const ChatTurn = memo(function ChatTurn({
   )
 })
 
+/** Renders a single live voice turn in chronological order: user -> preamble -> active tools -> final answer. */
+export function VoiceTurnView({
+  turn,
+  thinking
+}: {
+  turn: VoiceLiveTurn
+  thinking: boolean
+}): JSX.Element | null {
+  const userText = turn.userText.trim()
+  const preambleText = turn.preambleText.trim()
+  const assistantText = turn.assistantText.trim()
+  const showTools = !assistantText && !turn.assistantFinal && turn.tools.length > 0
+  const hasAssistant = Boolean(
+    preambleText || assistantText || showTools || turn.delegating || thinking
+  )
+
+  if (!userText && !hasAssistant) return null
+
+  return (
+    <>
+      {userText && (
+        <div className="chat-turn user voice-turn voice-turn-user">
+          <div className="chat-bubble">
+            <div className="chat-body">{userText}</div>
+          </div>
+        </div>
+      )}
+      {hasAssistant && (
+        <div className="chat-turn assistant voice-turn voice-turn-assistant">
+          {preambleText && (
+            <div className="chat-body voice-transcript-stream">{preambleText}</div>
+          )}
+          {showTools && <ToolActivityList tools={turn.tools} />}
+          {assistantText ? (
+            turn.assistantFinal ? (
+              <div className="chat-answer">
+                <AssistantMarkdown source={assistantText} />
+              </div>
+            ) : (
+              <div className="chat-body voice-transcript-stream">{assistantText}</div>
+            )
+          ) : (
+            (turn.delegating || thinking) && (
+              <span className="chat-typing" role="status" aria-label="Thinking">
+                <i />
+                <i />
+                <i />
+              </span>
+            )
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
 interface AnswerOffer {
   text: string
   x: number
@@ -631,6 +695,9 @@ export default function SideChatPanel({
   width,
   textScale,
   chat,
+  voiceProvider = null,
+  voiceModel = null,
+  voiceId = null,
   quote,
   extensions,
   themeState,
@@ -660,6 +727,8 @@ export default function SideChatPanel({
   const [sessionActionNote, setSessionActionNote] = useState<string | null>(null)
 
   const paneRef = useRef<HTMLElement | null>(null)
+  const voiceBtnRef = useRef<HTMLButtonElement | null>(null)
+  const voiceScrollRef = useRef<HTMLDivElement | null>(null)
   const moreBtnRef = useRef<HTMLButtonElement | null>(null)
   const sessionPopoverRef = useRef<HTMLDivElement | null>(null)
   const field = useRef<HTMLTextAreaElement | null>(null)
@@ -828,6 +897,49 @@ export default function SideChatPanel({
   const hasConfiguredModel = chat.models.some((m) => m.available)
   const piReady = !trustPending
 
+  const voiceAvailable = useMemo(() => {
+    const list = chat.voiceProviders ?? []
+    if (voiceProvider) {
+      return list.some((p) => p.id === voiceProvider && p.available)
+    }
+    return list.some((p) => p.available)
+  }, [chat.voiceProviders, voiceProvider])
+
+  const voice = useVoiceSession({
+    activeId: chat.activeId,
+    visible: visible && view === 'chat',
+    vaultPath,
+    chatStreaming: answering,
+    voiceProviders: chat.voiceProviders,
+    voiceProvider,
+    voiceModel,
+    voiceId,
+    ensureMaterialized: chat.ensureMaterialized,
+    onSessionMessagesSynced: chat.syncSessionMessages
+  })
+
+  useEffect(() => {
+    if (!visible || !voiceAvailable) return
+    const warm = (): void => {
+      const pane = paneRef.current
+      warmVoiceTransition(pane?.clientWidth, pane?.clientHeight)
+      warmWebRtcFactory()
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(warm, { timeout: 1000 })
+      return () => window.cancelIdleCallback(id)
+    }
+    const timer = window.setTimeout(warm, 250)
+    return () => window.clearTimeout(timer)
+  }, [visible, voiceAvailable])
+
+  useEffect(() => {
+    if (voice.mode !== 'active') return
+    const el = voiceScrollRef.current
+    if (!el) return
+    el.scrollTop = el.scrollHeight
+  }, [voice.mode, voice.turns])
+
   // Keep backend read/unread tracking aligned with whichever persisted session is currently visible in chat view.
   useEffect(() => {
     const viewedId =
@@ -857,8 +969,8 @@ export default function SideChatPanel({
   }
 
   useEffect(() => {
-    if (visible && view === 'chat' && piReady) field.current?.focus()
-  }, [chat.activeId, quote, visible, view, piReady])
+    if (visible && view === 'chat' && piReady && voice.mode === 'idle') field.current?.focus()
+  }, [chat.activeId, quote, visible, view, piReady, voice.mode])
 
   const scrollSignature = useMemo(
     () =>
@@ -1294,9 +1406,39 @@ export default function SideChatPanel({
       }
     : null
 
+  const handleHangUp = useCallback((): void => {
+    void voice.hangUp()
+  }, [voice.hangUp])
+
+  const handleEnterVoice = useCallback((): void => {
+    if (answering || voice.mode !== 'idle') return
+    const pane = paneRef.current?.getBoundingClientRect()
+    const btn = voiceBtnRef.current?.getBoundingClientRect()
+    const origin =
+      pane && btn && btn.width > 0 && btn.height > 0
+        ? {
+            left: btn.left - pane.left,
+            top: btn.top - pane.top,
+            width: btn.width,
+            height: btn.height,
+            paneWidth: pane.width,
+            paneHeight: pane.height
+          }
+        : null
+    void voice.enter(origin)
+  }, [answering, voice.mode, voice.enter])
+
   const hasComposerContent = draft.trim().length > 0 || pendingAttachments.length > 0
 
-  const sidechatClass = `sidechat${dragActive ? ' sidechat-drag-active' : ''}`
+  const showVoiceButton = !hasComposerContent && !answering && piReady && voiceAvailable
+
+  const sidechatClass = `sidechat${
+    voice.mode === 'entering'
+      ? ' sidechat-voice-entering'
+      : voice.mode === 'active'
+        ? ' sidechat-voice-active'
+        : ''
+  }${dragActive ? ' sidechat-drag-active' : ''}`
 
   const dropOverlayHint = modelSupportsImages
     ? 'Drop images to attach'
@@ -2002,6 +2144,19 @@ export default function SideChatPanel({
               >
                 <StopIcon />
               </button>
+            ) : showVoiceButton ? (
+              <button
+                key="voice"
+                ref={voiceBtnRef}
+                type="button"
+                className={`sidechat-voice-btn${voice.mode === 'entering' ? ' launching' : ''}`}
+                title="Start voice mode"
+                aria-label="Start voice mode"
+                disabled={!chat.activeId || voice.mode !== 'idle'}
+                onClick={handleEnterVoice}
+              >
+                <VoiceModeIcon size={16} />
+              </button>
             ) : (
               <button
                 key="send"
@@ -2025,6 +2180,62 @@ export default function SideChatPanel({
         </div>
       </div>
         </>
+      )}
+
+      <VoiceTransitionOverlay
+        active={voice.mode === 'entering'}
+        originRect={voice.originRect}
+        onWaveComplete={voice.completeTransition}
+      />
+
+      {voice.mode === 'active' && (
+        <div className="voice-stage">
+          <div className="voice-transcript-scroll" ref={voiceScrollRef}>
+            {voice.turns.length === 0 ? (
+              <div className="voice-transcript-empty">
+                {voice.visualState === 'connecting'
+                  ? 'Connecting to voice session…'
+                  : voice.visualState === 'error'
+                    ? 'Unable to connect to voice session.'
+                    : 'Listening — speak naturally, or ask pi about this vault.'}
+              </div>
+            ) : (
+              <div className="voice-transcript-list">
+                {voice.turns.map((turn, index) => (
+                  <VoiceTurnView
+                    key={turn.id}
+                    turn={turn}
+                    thinking={
+                      index === voice.turns.length - 1 &&
+                      voice.visualState === 'thinking' &&
+                      !turn.assistantFinal &&
+                      !turn.committed
+                    }
+                  />
+                ))}
+              </div>
+            )}
+
+            {chat.pendingExtensionDialog && (
+              <ExtensionDialog
+                key={chat.pendingExtensionDialog.requestId}
+                dialog={chat.pendingExtensionDialog}
+                disabled={false}
+                onRespond={chat.respondExtensionDialog}
+              />
+            )}
+          </div>
+
+          <VoiceBottomBar
+            visualState={voice.visualState}
+            muted={voice.muted}
+            getLevels={voice.getLevels}
+            statusText={voice.statusText}
+            errorText={voice.errorText}
+            onToggleMute={voice.toggleMute}
+            onHangUp={handleHangUp}
+          />
+        </div>
       )}
 
       {dragActive && canAcceptMediaDrop && (

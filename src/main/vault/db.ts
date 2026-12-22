@@ -160,6 +160,30 @@ function applySettingValue(target: VaultSettings, key: string, value: unknown): 
       }
       break
     }
+    case 'voiceProvider':
+      if (value === null) {
+        target.voiceProvider = null
+      } else if (typeof value === 'string') {
+        const trimmed = value.trim()
+        target.voiceProvider = trimmed.length > 0 ? trimmed : null
+      }
+      break
+    case 'voiceModel':
+      if (value === null) {
+        target.voiceModel = null
+      } else if (typeof value === 'string') {
+        const trimmed = value.trim()
+        target.voiceModel = trimmed.length > 0 ? trimmed : null
+      }
+      break
+    case 'voiceId':
+      if (value === null) {
+        target.voiceId = null
+      } else if (typeof value === 'string') {
+        const trimmed = value.trim()
+        target.voiceId = trimmed.length > 0 ? trimmed : null
+      }
+      break
     default:
       break
   }

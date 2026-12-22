@@ -16,7 +16,8 @@ import type {
   PiSessionSummary,
   PiStreamingBehavior,
   PiThinkingLevel,
-  PiToolActivity
+  PiToolActivity,
+  VoiceProviderInfo
 } from '@shared/types'
 import { isSessionActiveStatus, sessionOrderTimestamp } from './sessionListUtils'
 
@@ -69,10 +70,13 @@ export interface PiChatState {
   busy: ReadonlySet<string>
   streaming: boolean
   models: PiModelInfo[]
+  voiceProviders: VoiceProviderInfo[]
   loading: boolean
   error: string | null
   openSession: (id: string) => void
   startNew: () => void
+  ensureMaterialized: (id: string, titleHint?: string) => Promise<PiSessionSummary>
+  syncSessionMessages: (sessionId: string, messages: PiChatMessage[]) => void
   renameSession: (id: string, title: string) => Promise<void>
   deleteSession: (id: string) => Promise<void>
   send: (
@@ -136,12 +140,14 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
   >({})
   const [extensionCommands, setExtensionCommands] = useState<ExtensionCommandInfo[]>([])
   const [models, setModels] = useState<PiModelInfo[]>([])
+  const [voiceProviders, setVoiceProviders] = useState<VoiceProviderInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const textBuffers = useRef(new Map<string, string>())
   const thinkingBuffers = useRef(new Map<string, string>())
   const toolsBySession = useRef(new Map<string, PiToolActivity[]>())
+  const activeTextRuns = useRef(new Set<string>())
   const pendingDialogsBySession = useRef(new Map<string, PendingExtensionDialog>())
   const pendingChatBlocksBySession = useRef(new Map<string, PendingChatBlockRequest>())
   const notificationsBySession = useRef(new Map<string, ExtensionNotification[]>())
@@ -232,14 +238,18 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
       const env = envOverride ?? (await window.piframe.pi.getEnvironment())
       setPiEnvironment(env)
       const targetId = sessionId && !isDraftSession(sessionId) ? sessionId : undefined
-      const [modelList, cmds, live] = await Promise.all([
+      const [modelList, cmds, live, voiceList] = await Promise.all([
         window.piframe.pi.listModels(targetId).catch(() => [] as PiModelInfo[]),
         window.piframe.pi.listCommands(targetId).catch(() => [] as ExtensionCommandInfo[]),
-        window.piframe.pi.getLiveState(targetId).catch(() => null)
+        window.piframe.pi.getLiveState(targetId).catch(() => null),
+        typeof window.piframe.voice?.listProviders === 'function'
+          ? window.piframe.voice.listProviders().catch(() => [] as VoiceProviderInfo[])
+          : Promise.resolve([] as VoiceProviderInfo[])
       ])
       setModels(modelList)
       setExtensionCommands(cmds)
       if (live) setLiveState(live)
+      setVoiceProviders(voiceList)
     },
     []
   )
@@ -381,6 +391,7 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
           break
 
         case 'agent_start':
+          activeTextRuns.current.add(sid)
           textBuffers.current.set(sid, '')
           thinkingBuffers.current.set(sid, '')
           toolsBySession.current.set(sid, [])
@@ -413,6 +424,8 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
         case 'tool_start':
         case 'tool_update':
         case 'tool_end': {
+          // Ignore out-of-band tool events (e.g. background voice delegation) outside an active text turn.
+          if (!activeTextRuns.current.has(sid)) break
           const existing = toolsBySession.current.get(sid) ?? []
           const idx = existing.findIndex((t) => t.toolCallId === event.activity.toolCallId)
           const nextTools =
@@ -497,6 +510,7 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
         }
 
         case 'agent_end': {
+          activeTextRuns.current.delete(sid)
           textBuffers.current.delete(sid)
           thinkingBuffers.current.delete(sid)
           toolsBySession.current.delete(sid)
@@ -650,12 +664,12 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
   }, [makeDraft, setCurrentDraft, syncVisibleStream])
 
   const ensureMaterialized = useCallback(
-    async (id: string): Promise<PiSessionSummary> => {
+    async (id: string, titleHint?: string): Promise<PiSessionSummary> => {
       if (!isDraftSession(id)) {
         const existing = sessionsRef.current.find((s) => s.id === id)
         if (existing) return existing
       }
-      const created = await window.piframe.pi.createSession()
+      const created = await window.piframe.pi.createSession(titleHint)
       setCurrentDraft(null)
       setSessions((current) => {
         const filtered = current.filter((s) => s.id !== created.id)
@@ -671,6 +685,23 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
       return created
     },
     [setCurrentDraft, storageKey]
+  )
+
+  const syncSessionMessages = useCallback(
+    (sessionId: string, syncedMessages: PiChatMessage[]): void => {
+      if (!activeTextRuns.current.has(sessionId)) {
+        toolsBySession.current.delete(sessionId)
+        if (activeRef.current === sessionId) {
+          setLiveTools([])
+        }
+      }
+      setMessagesBySession((current) => {
+        const next = new Map(current)
+        next.set(sessionId, syncedMessages)
+        return next
+      })
+    },
+    []
   )
 
   const renameSession = useCallback(async (id: string, title: string): Promise<void> => {
@@ -692,6 +723,7 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
       setError(null)
       try {
         await window.piframe.pi.deleteSession(id)
+        activeTextRuns.current.delete(id)
         textBuffers.current.delete(id)
         thinkingBuffers.current.delete(id)
         toolsBySession.current.delete(id)
@@ -916,10 +948,13 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
     busy,
     streaming,
     models,
+    voiceProviders,
     loading,
     error,
     openSession,
     startNew,
+    ensureMaterialized,
+    syncSessionMessages,
     renameSession,
     deleteSession,
     send,

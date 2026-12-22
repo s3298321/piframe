@@ -20,6 +20,7 @@ import type {
   ExtensionSecretStatus,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
+  NavigationEntry,
   PiPackageInfo,
   PiPackageScope,
   PiframeChatBlockContribution,
@@ -60,9 +61,20 @@ export interface PiframeMainContext {
   settings: ExtensionBackendSettingsApi
 }
 
+export interface PiframeNavigationPort {
+  getActiveFile: () => { path: string } | null
+  getNavigationHistory: (limit?: number) => NavigationEntry[]
+}
+
+export interface PiframeExtensionManagerOptions {
+  navigation?: PiframeNavigationPort
+}
+
 export interface PiframeGlobalHostBridge {
   readonly apiVersion: 1
   getVaultPath: () => string | null
+  getActiveFile: () => { path: string } | null
+  getNavigationHistory: (limit?: number) => NavigationEntry[]
   registerBackend: (extensionId: string, handlers: Record<string, BackendRpcHandler>) => () => void
   emit: (extensionId: string, event: string, payload?: unknown) => void
   getSettings: (extensionId: string) => ExtensionBackendSettingsApi
@@ -181,16 +193,24 @@ export class PiframeExtensionManager {
   private readonly eventListeners = new Set<(event: PiframeExtensionEvent) => void>()
   private readonly changeListeners = new Set<(extensions: PiframeExtensionDescriptor[]) => void>()
   private readonly settingsStore = new ExtensionSettingsStore()
+  private navigationPort: PiframeNavigationPort | null = null
   private lifecycleQueue: Promise<void> = Promise.resolve()
 
-  constructor() {
+  constructor(options?: PiframeExtensionManagerOptions) {
+    this.navigationPort = options?.navigation ?? null
     this.installGlobalHostBridge()
+  }
+
+  setNavigationPort(port: PiframeNavigationPort | null): void {
+    this.navigationPort = port
   }
 
   private installGlobalHostBridge(): void {
     globalThis.__PIFRAME__ = {
       apiVersion: 1,
       getVaultPath: () => this.currentVaultPath,
+      getActiveFile: () => this.navigationPort?.getActiveFile() ?? null,
+      getNavigationHistory: (limit) => this.navigationPort?.getNavigationHistory(limit) ?? [],
       registerBackend: (extensionId, handlers) => {
         const map = this.getOrCreateRpcMap(extensionId)
         for (const [method, fn] of Object.entries(handlers)) {

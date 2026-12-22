@@ -29,6 +29,7 @@ export interface WorkspaceViewProps {
   themeState: ThemeState
   textScale?: number
   fileHandler: PiframeFileHandlerContribution | null
+  extensionsLoading?: boolean
   externalChangeVersion: number
   onAskAbout: (quote: ChatQuote) => void
   onUpdateTextScale?: (scale: number) => void
@@ -58,6 +59,7 @@ export function WorkspaceView({
   themeState,
   textScale = 1,
   fileHandler,
+  extensionsLoading = false,
   externalChangeVersion,
   onAskAbout,
   onUpdateTextScale = NOOP_UPDATE_SCALE,
@@ -183,6 +185,9 @@ export function WorkspaceView({
   }
 
   if (!fileHandler || !handlerContext) {
+    if (extensionsLoading) {
+      return <main className="workspace-pane" aria-label="Workspace" />
+    }
     const extLabel = fileExtensionLabel(activeFilePath)
     return (
       <main className="workspace-pane workspace-unsupported-state" aria-label="Workspace">

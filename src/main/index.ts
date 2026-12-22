@@ -46,12 +46,14 @@ import {
   VaultManager,
   VaultPathError
 } from './vault'
+import { VoiceService, wantsMic } from './voice'
 import { createShutdownController } from './shutdown'
 import {
   computeWelcomeMinimumSize,
   computeWelcomeWindowBounds,
   computeWorkspaceMinimumSize
 } from './window-bounds'
+import { createWindowRevealGate } from './window-transition'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -85,11 +87,15 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let mainWindow: BrowserWindow | null = null
+let transitioningWelcomeWindow: BrowserWindow | null = null
+let vaultOpenInFlight: Promise<VaultState> | null = null
+const pendingWindowReadyCallbacks = new Map<number, () => void>()
 let currentTheme: ThemeId = 'bond'
 let vaultManager: VaultManager | null = null
 let authManager: PiAuthManager | null = null
 let extensionManager: PiframeExtensionManager | null = null
 let piService: PiSdkService | null = null
+let voiceService: VoiceService | null = null
 let unsubPiEvents: (() => void) | null = null
 let unsubPkgProgress: (() => void) | null = null
 let unsubExtEvents: (() => void) | null = null
@@ -97,6 +103,26 @@ let unsubExtSettingsEvents: (() => void) | null = null
 let unsubWatchEvents: (() => void) | null = null
 let shutdownPromise: Promise<void> | null = null
 const isDev = Boolean(process.env['ELECTRON_RENDERER_URL'])
+
+/**
+ * Deny by default. Allow `'media'` ONLY when the request comes from the main frame,
+ * requests audio-only media, and that WebContents currently holds the single-owner mic lease.
+ */
+function allowPermission(permission: string, details: unknown, senderId?: number): boolean {
+  if (permission !== 'media') return false
+  const d = (details ?? {}) as { mediaTypes?: unknown; mediaType?: unknown }
+  const types = Array.isArray(d.mediaTypes)
+    ? (d.mediaTypes as unknown[])
+    : typeof d.mediaType === 'string'
+      ? [d.mediaType]
+      : []
+  return (
+    senderId !== undefined &&
+    wantsMic(senderId) &&
+    types.length > 0 &&
+    types.every((t) => t === 'audio')
+  )
+}
 
 function sendToMainWindow(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -155,13 +181,21 @@ function syncWindowAppearance(win: BrowserWindow | null, state: ThemeState): voi
   }
 }
 
-function applyTheme(theme: ThemeId, persistToVault: boolean): ThemeState {
+function applyTheme(
+  theme: ThemeId,
+  persistToVault: boolean,
+  options?: { syncMainWindow?: boolean }
+): ThemeState {
   currentTheme = theme
   nativeTheme.themeSource =
     theme === 'system' ? 'system' : theme === 'panda' ? 'light' : 'dark'
 
   const state = resolveThemeState()
-  syncWindowAppearance(mainWindow, state)
+  const shouldSyncMainWindow =
+    options?.syncMainWindow !== false && mainWindow !== transitioningWelcomeWindow
+  if (shouldSyncMainWindow) {
+    syncWindowAppearance(mainWindow, state)
+  }
 
   if (
     persistToVault &&
@@ -172,7 +206,9 @@ function applyTheme(theme: ThemeId, persistToVault: boolean): ThemeState {
     vaultManager.updateSettings({ theme })
   }
 
-  sendToMainWindow(IPC_CHANNELS.app.onThemeChanged, state)
+  if (shouldSyncMainWindow) {
+    sendToMainWindow(IPC_CHANNELS.app.onThemeChanged, state)
+  }
   return state
 }
 
@@ -197,7 +233,12 @@ function requireAuthManager(): PiAuthManager {
 
 function requireExtensionManager(): PiframeExtensionManager {
   if (!extensionManager) {
-    extensionManager = new PiframeExtensionManager()
+    extensionManager = new PiframeExtensionManager({
+      navigation: {
+        getActiveFile: () => vaultManager?.getActiveFile() ?? null,
+        getNavigationHistory: (limit) => vaultManager?.getNavigationHistory(limit) ?? []
+      }
+    })
     unsubExtEvents = extensionManager.onEvent((event) => {
       sendToMainWindow(IPC_CHANNELS.extensions.onEvent, event)
     })
@@ -300,15 +341,67 @@ function ensurePiService(): PiSdkService {
   return piService
 }
 
-function expandWindowToWorkspace(win: BrowserWindow | null): void {
-  if (!win || win.isDestroyed()) return
-  const { workArea } = screen.getDisplayMatching(win.getBounds())
-  const minSize = computeWorkspaceMinimumSize(workArea)
-  win.setMinimumSize(minSize.width, minSize.height)
-  win.setBounds(workArea)
+function transitionWelcomeToWorkspace(welcomeWin: BrowserWindow): Promise<void> {
+  const { workArea } = screen.getDisplayMatching(welcomeWin.getBounds())
+  transitioningWelcomeWindow = welcomeWin
+
+  return new Promise<void>((resolve) => {
+    let finished = false
+    let workspaceWin: BrowserWindow | null = null
+
+    const finish = (): void => {
+      if (finished) return
+      finished = true
+      if (transitioningWelcomeWindow === welcomeWin) {
+        transitioningWelcomeWindow = null
+      }
+      welcomeWin.removeListener('closed', onWelcomeClosedEarly)
+      resolve()
+    }
+
+    const onWelcomeClosedEarly = (): void => {
+      if (finished) return
+      if (workspaceWin && !workspaceWin.isDestroyed()) {
+        workspaceWin.destroy()
+      }
+      finish()
+    }
+
+    welcomeWin.once('closed', onWelcomeClosedEarly)
+
+    workspaceWin = createWindow({
+      mode: 'workspace',
+      workArea,
+      onReadyToReveal: (win) => {
+        if (finished) return
+        if (shutdownPromise !== null || welcomeWin.isDestroyed() || win.isDestroyed()) {
+          if (!win.isDestroyed()) {
+            win.destroy()
+          }
+          finish()
+          return
+        }
+
+        mainWindow = win
+        win.show()
+        win.focus()
+        finish()
+
+        if (!welcomeWin.isDestroyed()) {
+          welcomeWin.destroy()
+        }
+      }
+    })
+
+    workspaceWin.once('closed', () => {
+      if (!finished) {
+        finish()
+      }
+    })
+  })
 }
 
-async function openVaultWithLifecycle(vaultPath: string): Promise<VaultState> {
+async function openVaultWithLifecycleInner(vaultPath: string): Promise<VaultState> {
   const vm = requireVaultManager()
   if (typeof vaultPath !== 'string' || vaultPath.trim().length === 0) {
     throw new VaultPathError('EINVAL', 'Vault path must not be empty.')
@@ -318,6 +411,7 @@ async function openVaultWithLifecycle(vaultPath: string): Promise<VaultState> {
   }
 
   const hadVaultOpen = vm.getVaultPath() !== null
+  await voiceService?.stopAllVoice(true)
   await disposePiService()
 
   let state: VaultState
@@ -330,12 +424,38 @@ async function openVaultWithLifecycle(vaultPath: string): Promise<VaultState> {
   // Eagerly discover extensions so the left ribbon and file handlers populate immediately.
   await piService.ensureResourcesLoaded(true).catch(() => undefined)
 
-  applyTheme(state.settings.theme, false)
-  if (!hadVaultOpen) {
-    expandWindowToWorkspace(mainWindow)
+  if (!hadVaultOpen && mainWindow && !mainWindow.isDestroyed()) {
+    const welcomeWin = mainWindow
+    transitioningWelcomeWindow = welcomeWin
+    try {
+      applyTheme(state.settings.theme, false, { syncMainWindow: false })
+      await transitionWelcomeToWorkspace(welcomeWin)
+    } finally {
+      if (transitioningWelcomeWindow === welcomeWin) {
+        transitioningWelcomeWindow = null
+      }
+    }
+  } else {
+    applyTheme(state.settings.theme, false)
+    if (!hadVaultOpen && (!mainWindow || mainWindow.isDestroyed())) {
+      mainWindow = createWindow({ mode: 'workspace' })
+    }
   }
 
   return state
+}
+
+async function openVaultWithLifecycle(vaultPath: string): Promise<VaultState> {
+  if (vaultOpenInFlight) {
+    return vaultOpenInFlight
+  }
+  const run = openVaultWithLifecycleInner(vaultPath).finally(() => {
+    if (vaultOpenInFlight === run) {
+      vaultOpenInFlight = null
+    }
+  })
+  vaultOpenInFlight = run
+  return run
 }
 
 function normalizeBytesInput(input: Uint8Array | ArrayBuffer): Uint8Array {
@@ -423,11 +543,27 @@ function initializeServices(): void {
   requireExtensionManager()
   piService = createPiService(vm)
   void piService.ensureResourcesLoaded().catch(() => undefined)
+
+  voiceService = new VoiceService({
+    getAuth: async () => requireAuthManager(),
+    getSettings: () => (vm.getVaultPath() === null ? null : vm.getSettings()),
+    getVoiceContext: (sessionId) => ensurePiService().getVoiceContext(sessionId),
+    runDelegation: (sessionId, callId, task) =>
+      ensurePiService().runVoiceDelegation(sessionId, callId, task),
+    cancelDelegation: (sessionId, callId) =>
+      ensurePiService().cancelVoiceDelegation(sessionId, callId),
+    commitTurn: (sessionId, turn) => ensurePiService().commitVoiceTurn(sessionId, turn)
+  })
 }
 
 async function shutdownServices(): Promise<void> {
   if (shutdownPromise) return shutdownPromise
   shutdownPromise = (async () => {
+    try {
+      await voiceService?.stopAllVoice(false)
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
     try {
       await disposePiService()
     } catch {
@@ -799,17 +935,38 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.app.openExternal, async (_event, rawUrl: string) => {
     await openValidatedExternalUrl(rawUrl)
   })
+  ipcMain.on(IPC_CHANNELS.app.windowReady, (event) => {
+    const onReady = pendingWindowReadyCallbacks.get(event.sender.id)
+    if (onReady) {
+      pendingWindowReadyCallbacks.delete(event.sender.id)
+      onReady()
+    }
+  })
+
+  // --- voice.* ---
+  voiceService?.registerIpc()
 }
 
-function createWindow(): BrowserWindow {
+interface CreateWindowOptions {
+  mode?: 'welcome' | 'workspace'
+  workArea?: Electron.Rectangle
+  onReadyToReveal?: (win: BrowserWindow) => void
+}
+
+function createWindow(options?: CreateWindowOptions): BrowserWindow {
   const state = resolveThemeState()
   const isMac = process.platform === 'darwin'
   const solidBg = state.effectiveAppearance === 'light' ? PANDA_SOLID_BG : BOND_SOLID_BG
-  const workArea = screen.getPrimaryDisplay().workArea
-  const hasOpenVault = vaultManager?.getVaultPath() !== null
-  const recentCount = vaultManager?.getRecent().length ?? 0
-  const initialBounds = hasOpenVault ? workArea : computeWelcomeWindowBounds(workArea, recentCount)
-  const initialMinSize = hasOpenVault
+  const workArea = options?.workArea ?? screen.getPrimaryDisplay().workArea
+  const isWorkspace =
+    options?.mode !== undefined
+      ? options.mode === 'workspace'
+      : vaultManager?.getVaultPath() !== null
+  const recentCount = isWorkspace ? 0 : (vaultManager?.getRecent().length ?? 0)
+  const initialBounds = isWorkspace
+    ? workArea
+    : computeWelcomeWindowBounds(workArea, recentCount)
+  const initialMinSize = isWorkspace
     ? computeWorkspaceMinimumSize(workArea)
     : computeWelcomeMinimumSize(workArea)
 
@@ -842,8 +999,32 @@ function createWindow(): BrowserWindow {
     }
   })
 
+  const wcId = win.webContents.id
+  const revealGate = createWindowRevealGate({
+    onReveal: () => {
+      pendingWindowReadyCallbacks.delete(wcId)
+      if (options?.onReadyToReveal) {
+        options.onReadyToReveal(win)
+        return
+      }
+      if (!win.isDestroyed() && shutdownPromise === null) {
+        win.show()
+      }
+    }
+  })
+
+  pendingWindowReadyCallbacks.set(wcId, () => {
+    revealGate.markRendererReady()
+  })
+
   win.once('ready-to-show', () => {
-    win.show()
+    revealGate.markReadyToShow()
+  })
+  win.webContents.once('did-fail-load', () => {
+    revealGate.markFailed()
+  })
+  win.webContents.once('render-process-gone', () => {
+    revealGate.markFailed()
   })
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -878,6 +1059,8 @@ function createWindow(): BrowserWindow {
   }
 
   win.on('closed', () => {
+    pendingWindowReadyCallbacks.delete(wcId)
+    revealGate.dispose()
     if (mainWindow === win) {
       mainWindow = null
     }
@@ -892,10 +1075,16 @@ app.whenReady().then(() => {
     if (dockIcon) app.dock.setIcon(dockIcon)
   }
 
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
-    callback(false)
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const reqDetails = details as { isMainFrame?: boolean } | undefined
+    const isMain = reqDetails?.isMainFrame !== false
+    callback(isMain && allowPermission(permission, details, wc.id))
   })
-  session.defaultSession.setPermissionCheckHandler(() => false)
+  session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) => {
+    const checkDetails = details as { isMainFrame?: boolean } | undefined
+    const isMain = checkDetails?.isMainFrame !== false
+    return isMain && allowPermission(permission, details, wc?.id)
+  })
 
   initializeServices()
 
@@ -906,8 +1095,10 @@ app.whenReady().then(() => {
 
   nativeTheme.on('updated', () => {
     const state = resolveThemeState()
-    syncWindowAppearance(mainWindow, state)
-    sendToMainWindow(IPC_CHANNELS.app.onThemeChanged, state)
+    if (mainWindow && mainWindow !== transitioningWelcomeWindow) {
+      syncWindowAppearance(mainWindow, state)
+      sendToMainWindow(IPC_CHANNELS.app.onThemeChanged, state)
+    }
   })
 
   mainWindow = createWindow()

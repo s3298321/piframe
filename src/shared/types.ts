@@ -56,6 +56,12 @@ export interface VaultSettings {
   fileHandlerOverrides: Record<string, string>
   /** Optional automatic AI-generated thread titles after the first assistant response. */
   threadTitleGeneration: ThreadTitleGenerationSettings
+  /** Preferred voice-to-voice provider ID ('openai' | 'google'), or null for auto. */
+  voiceProvider: string | null
+  /** Preferred voice-to-voice model ID for the active provider, or null for provider default. */
+  voiceModel: string | null
+  /** Preferred voice persona ID for the active provider, or null for provider default. */
+  voiceId: string | null
 }
 
 export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
@@ -68,7 +74,10 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   activeWorkspaceId: 'files',
   showHiddenFiles: false,
   fileHandlerOverrides: {},
-  threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS }
+  threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS },
+  voiceProvider: null,
+  voiceModel: null,
+  voiceId: null
 }
 
 export interface VaultTreeNode {
@@ -592,3 +601,91 @@ export type PiStreamEvent =
   | { sessionId: string; type: 'environment_changed'; environment: PiEnvironmentInfo }
   | { sessionId: string; type: 'extensions_changed'; extensions: PiframeExtensionDescriptor[] }
   | { sessionId: string; type: 'error'; message: string }
+
+// =============================================================================
+// Voice-to-Voice Mode Contracts
+// =============================================================================
+
+export type VoiceTransportKind = 'webrtc-sdp' | 'websocket'
+
+export interface VoiceModelOption {
+  id: string
+  name: string
+  description?: string
+}
+
+export interface VoicePersonaOption {
+  id: string
+  name: string
+}
+
+export interface VoiceProviderInfo {
+  id: string
+  name: string
+  transport: VoiceTransportKind
+  available: boolean
+  unavailableReason?: string
+  defaultModel: string
+  defaultVoice: string
+  models: VoiceModelOption[]
+  voices: VoicePersonaOption[]
+}
+
+export interface MicPermissionResult {
+  granted: boolean
+  status: 'granted' | 'denied' | 'restricted' | 'not-determined' | 'busy' | 'unsupported'
+  error?: string
+}
+
+export interface VoiceConnectArgs {
+  sessionId: string
+  providerId?: string | null
+  model?: string | null
+  voice?: string | null
+  offerSdp?: string
+}
+
+export type VoiceConnectResult =
+  | {
+      transport: 'webrtc-sdp'
+      answerSdp: string
+      remoteSessionId?: string
+      providerId: string
+      model: string
+      voice: string
+    }
+  | {
+      transport: 'websocket'
+      url: string
+      protocols?: string[]
+      ephemeralToken: string
+      setupPayload?: Record<string, unknown>
+      providerId: string
+      model: string
+      voice: string
+    }
+
+export interface VoiceDelegationResult {
+  ok: boolean
+  outputForVoice: string
+  fullOutput: string
+  childTools: PiToolActivity[]
+  backgroundProvider: string | null
+  backgroundModel: string | null
+  error?: string
+  cancelled?: boolean
+}
+
+export interface VoiceTurnCommit {
+  userText: string
+  assistantText: string
+  preambleText?: string
+  delegation?: {
+    callId: string
+    task: string
+    result: VoiceDelegationResult
+  }
+  voiceProvider: string
+  voiceModel: string
+  timestamp: number
+}

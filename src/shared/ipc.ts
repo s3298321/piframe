@@ -19,6 +19,7 @@ import type {
   FileStatResult,
   FileTextResult,
   FileWriteResult,
+  MicPermissionResult,
   NavigationEntry,
   PendingChatBlockRequest,
   PendingExtensionDialog,
@@ -47,7 +48,12 @@ import type {
   VaultSettings,
   VaultState,
   VaultTreeNode,
-  VaultWatchEvent
+  VaultWatchEvent,
+  VoiceConnectArgs,
+  VoiceConnectResult,
+  VoiceDelegationResult,
+  VoiceProviderInfo,
+  VoiceTurnCommit
 } from './types'
 
 export const IPC_CHANNELS = {
@@ -151,7 +157,18 @@ export const IPC_CHANNELS = {
     getTheme: 'app:getTheme',
     setTheme: 'app:setTheme',
     onThemeChanged: 'app:themeChanged',
-    openExternal: 'app:openExternal'
+    openExternal: 'app:openExternal',
+    windowReady: 'app:windowReady'
+  },
+  voice: {
+    listProviders: 'voice:listProviders',
+    begin: 'voice:begin',
+    connect: 'voice:connect',
+    end: 'voice:end',
+    delegate: 'voice:delegate',
+    cancelDelegation: 'voice:cancelDelegation',
+    commitTurn: 'voice:commitTurn',
+    onEnded: 'voice:ended'
   }
 } as const
 
@@ -305,6 +322,21 @@ export interface PiframeApi {
     setTheme: (theme: ThemeId) => Promise<ThemeState>
     onThemeChanged: (handler: (state: ThemeState) => void) => () => void
     openExternal: (url: string) => Promise<void>
+    windowReady: () => void
+  }
+  voice: {
+    listProviders: () => Promise<VoiceProviderInfo[]>
+    begin: (id: string) => Promise<MicPermissionResult>
+    connect: (id: string, args: VoiceConnectArgs) => Promise<VoiceConnectResult>
+    end: (id: string) => Promise<void>
+    delegate: (args: {
+      sessionId: string
+      callId: string
+      task: string
+    }) => Promise<VoiceDelegationResult>
+    cancelDelegation: (args: { sessionId: string; callId?: string }) => Promise<void>
+    commitTurn: (args: { sessionId: string; turn: VoiceTurnCommit }) => Promise<PiChatMessage[]>
+    onEnded: (handler: () => void) => () => void
   }
 }
 

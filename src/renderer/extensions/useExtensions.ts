@@ -3,7 +3,7 @@
  * (`fileHandlers`, `workspaces`, `chatBlocks`).
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   createFileHandlerLookup,
   createFileHandlerResolver,
@@ -62,10 +62,15 @@ export interface ExtensionRegistryState {
 
 export function useExtensions(
   vaultPath: string | null,
-  fileHandlerOverrides?: Record<string, string>
+  fileHandlerOverrides?: Record<string, string>,
+  initialExtensions?: PiframeExtensionDescriptor[]
 ): ExtensionRegistryState {
-  const [extensions, setExtensions] = useState<PiframeExtensionDescriptor[]>([])
-  const [loading, setLoading] = useState(true)
+  const hasInitialExtensions = initialExtensions !== undefined
+  const [extensions, setExtensions] = useState<PiframeExtensionDescriptor[]>(
+    () => initialExtensions ?? []
+  )
+  const [loading, setLoading] = useState(!hasInitialExtensions)
+  const skipInitialFetchRef = useRef(hasInitialExtensions)
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
@@ -79,6 +84,10 @@ export function useExtensions(
   }, [])
 
   useEffect(() => {
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false
+      return
+    }
     setLoading(true)
     void refresh()
   }, [vaultPath, refresh])

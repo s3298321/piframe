@@ -18,6 +18,9 @@ mac:
       arch: [arm64]
   darkModeSupport: true
   identity: null
+  extendInfo:
+    NSMicrophoneUsageDescription: >-
+      piframe uses the microphone when you use voice mode.
   entitlements: resources/entitlements.mac.plist
   entitlementsInherit: resources/entitlements.mac.plist
 dmg:

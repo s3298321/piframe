@@ -45,7 +45,10 @@ describe('vault/db (VaultDatabase)', () => {
         provider: 'anthropic',
         modelId: 'claude-haiku-4-5',
         thinkingLevel: 'low'
-      }
+      },
+      voiceProvider: 'google',
+      voiceModel: 'gemini-live-duplex-1',
+      voiceId: 'Aoede'
     })
 
     expect(updated.theme).toBe('panda')
@@ -64,6 +67,9 @@ describe('vault/db (VaultDatabase)', () => {
       modelId: 'claude-haiku-4-5',
       thinkingLevel: 'low'
     })
+    expect(updated.voiceProvider).toBe('google')
+    expect(updated.voiceModel).toBe('gemini-live-duplex-1')
+    expect(updated.voiceId).toBe('Aoede')
 
     db.close()
     db = new VaultDatabase(vaultDir)
