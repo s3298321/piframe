@@ -11,6 +11,7 @@ import type {
   BinaryWarningResult,
   DocumentFileContentResult,
   DocumentWritePayload,
+  ExtensionBackendFilesApi,
   OfficeSaveCopyPayload,
   OfficeWriteResult,
   SpreadsheetFileContentResult,
@@ -53,15 +54,42 @@ export function isOfficeExtension(ext: string): boolean {
   return OFFICE_EXTENSIONS.has(normalizeExt(ext))
 }
 
-function uniqueSiblingName(parentAbs: string, stem: string, ext: string): string {
+function existsViaHostOrDisk(
+  vaultPath: string,
+  relPath: string,
+  files?: ExtensionBackendFilesApi
+): boolean {
+  if (files) {
+    try {
+      files.stat(relPath)
+      return true
+    } catch {
+      return false
+    }
+  }
+  try {
+    return existsSync(resolveVaultPath(vaultPath, relPath))
+  } catch {
+    return false
+  }
+}
+
+function uniqueSiblingName(
+  vaultPath: string,
+  parentRel: string,
+  stem: string,
+  ext: string,
+  files?: ExtensionBackendFilesApi
+): string {
+  const joinRel = (name: string): string => (parentRel === '.' || parentRel === '' ? name : `${parentRel}/${name}`)
   const first = `${stem}.${ext}`
-  if (!existsSync(path.join(parentAbs, first))) {
+  if (!existsViaHostOrDisk(vaultPath, joinRel(first), files)) {
     return first
   }
   let counter = 2
   while (counter < 10_000) {
     const candidate = `${stem}-${counter}.${ext}`
-    if (!existsSync(path.join(parentAbs, candidate))) {
+    if (!existsViaHostOrDisk(vaultPath, joinRel(candidate), files)) {
       return candidate
     }
     counter += 1
@@ -69,15 +97,22 @@ function uniqueSiblingName(parentAbs: string, stem: string, ext: string): string
   return `${stem}-${randomUUID().slice(0, 8)}.${ext}`
 }
 
-function uniqueCopyName(parentAbs: string, stem: string, ext: string): string {
+function uniqueCopyName(
+  vaultPath: string,
+  parentRel: string,
+  stem: string,
+  ext: string,
+  files?: ExtensionBackendFilesApi
+): string {
+  const joinRel = (name: string): string => (parentRel === '.' || parentRel === '' ? name : `${parentRel}/${name}`)
   const first = `${stem} (copy).${ext}`
-  if (!existsSync(path.join(parentAbs, first))) {
+  if (!existsViaHostOrDisk(vaultPath, joinRel(first), files)) {
     return first
   }
   let counter = 2
   while (counter < 10_000) {
     const candidate = `${stem} (copy ${counter}).${ext}`
-    if (!existsSync(path.join(parentAbs, candidate))) {
+    if (!existsViaHostOrDisk(vaultPath, joinRel(candidate), files)) {
       return candidate
     }
     counter += 1
@@ -92,16 +127,10 @@ function uniqueCopyName(parentAbs: string, stem: string, ext: string): string {
  */
 export async function readOfficeFile(
   vaultPath: string,
-  relPath: string
+  relPath: string,
+  files?: ExtensionBackendFilesApi
 ): Promise<DocumentFileContentResult | SpreadsheetFileContentResult | BinaryWarningResult> {
   const normalized = normalizeRelPath(relPath)
-  const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
-  const stat = statSync(absPath)
-
-  if (!stat.isFile()) {
-    throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
-  }
-
   const name = path.posix.basename(normalized)
   const ext = getFileExtension(name)
 
@@ -109,19 +138,75 @@ export async function readOfficeFile(
     throw new VaultPathError('EINVAL', `Unsupported Office extension: ${normalized}`)
   }
 
-  if (stat.size > MAX_OFFICE_FILE_BYTES) {
-    return {
-      kind: 'binary',
-      path: normalized,
-      name,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-      reason: 'too-large'
-    }
-  }
+  let size: number
+  let mtimeMs: number
+  let rawBuf: Buffer
+  let hash: string
+  let plaintextAbsPath: string | null = null
 
-  const rawBuf = readFileSync(absPath)
-  const hash = computeSha256(rawBuf)
+  if (files) {
+    const stat = files.stat(normalized)
+    size = stat.size
+    mtimeMs = stat.mtimeMs
+    if (size > MAX_OFFICE_FILE_BYTES) {
+      return {
+        kind: 'binary',
+        path: normalized,
+        name,
+        size,
+        mtimeMs,
+        reason: 'too-large'
+      }
+    }
+    if (ext === 'doc') {
+      try {
+        const candidateAbs = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+        if (statSync(candidateAbs).isFile()) {
+          plaintextAbsPath = candidateAbs
+        }
+      } catch {
+        plaintextAbsPath = null
+      }
+      if (!plaintextAbsPath) {
+        throw new VaultPathError(
+          'EINVAL',
+          'Legacy .doc files cannot be opened while private because external converters require a plaintext disk path. Convert to .docx or make the file public first.'
+        )
+      }
+    }
+    const bytesResult = files.readBytes(normalized)
+    rawBuf = Buffer.from(
+      bytesResult.bytes.buffer,
+      bytesResult.bytes.byteOffset,
+      bytesResult.bytes.byteLength
+    )
+    hash = bytesResult.hash
+  } else {
+    const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+    const stat = statSync(absPath)
+
+    if (!stat.isFile()) {
+      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+    }
+
+    size = stat.size
+    mtimeMs = stat.mtimeMs
+    plaintextAbsPath = absPath
+
+    if (size > MAX_OFFICE_FILE_BYTES) {
+      return {
+        kind: 'binary',
+        path: normalized,
+        name,
+        size,
+        mtimeMs,
+        reason: 'too-large'
+      }
+    }
+
+    rawBuf = readFileSync(absPath)
+    hash = computeSha256(rawBuf)
+  }
 
   if (ext === 'docx') {
     const parsed = await readDocxBuffer(rawBuf)
@@ -132,8 +217,8 @@ export async function readOfficeFile(
       name,
       html: parsed.html,
       hash,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
+      size,
+      mtimeMs,
       pageMargins: parsed.pageMargins,
       warnings: parsed.warnings,
       readOnly: false
@@ -141,7 +226,7 @@ export async function readOfficeFile(
   }
 
   if (ext === 'doc') {
-    const converted = await convertDocToDocxBuffer(absPath)
+    const converted = await convertDocToDocxBuffer(plaintextAbsPath!)
     if (converted.kind === 'docx') {
       const parsed = await readDocxBuffer(converted.buffer)
       return {
@@ -151,8 +236,8 @@ export async function readOfficeFile(
         name,
         html: parsed.html,
         hash,
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
+        size,
+        mtimeMs,
         pageMargins: parsed.pageMargins,
         warnings: [...converted.warnings, ...parsed.warnings],
         readOnly: false
@@ -165,8 +250,8 @@ export async function readOfficeFile(
       name,
       html: sanitizeOfficeHtml(converted.html),
       hash,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
+      size,
+      mtimeMs,
       warnings: converted.warnings,
       readOnly: true,
       readOnlyReason: converted.readOnlyReason
@@ -182,8 +267,8 @@ export async function readOfficeFile(
       name,
       workbook: parsed.workbook,
       hash,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
+      size,
+      mtimeMs,
       warnings: parsed.warnings
     }
   }
@@ -196,8 +281,8 @@ export async function readOfficeFile(
     name,
     workbook: parsed.workbook,
     hash,
-    size: stat.size,
-    mtimeMs: stat.mtimeMs,
+    size,
+    mtimeMs,
     warnings: parsed.warnings
   }
 }
@@ -210,15 +295,37 @@ export async function writeOfficeDocument(
   vaultPath: string,
   relPath: string,
   payload: DocumentWritePayload,
-  expectedHash?: string | null
+  expectedHash?: string | null,
+  files?: ExtensionBackendFilesApi
 ): Promise<OfficeWriteResult> {
   const normalized = normalizeRelPath(relPath)
-  const absPath = resolveVaultPath(vaultPath, normalized)
   const ext = getFileExtension(path.posix.basename(normalized))
 
   if (ext !== 'docx' && ext !== 'doc') {
     throw new VaultPathError('EINVAL', `Not a Word document path: ${normalized}`)
   }
+
+  if (files) {
+    if (expectedHash !== undefined && expectedHash !== null) {
+      try {
+        const diskStat = files.stat(normalized)
+        if (diskStat.hash !== expectedHash) {
+          return {
+            status: 'conflict',
+            diskMtimeMs: diskStat.mtimeMs,
+            diskHash: diskStat.hash
+          }
+        }
+      } catch {
+        // File does not exist yet.
+      }
+    }
+    const docxBytes = await writeDocxBuffer(payload)
+    const outBytes = ext === 'doc' ? await convertDocxBufferToDocBuffer(docxBytes) : docxBytes
+    return files.writeBytes(normalized, new Uint8Array(outBytes), expectedHash ?? null)
+  }
+
+  const absPath = resolveVaultPath(vaultPath, normalized)
 
   if (expectedHash !== undefined && expectedHash !== null && existsSync(absPath)) {
     const diskStat = statSync(absPath)
@@ -258,15 +365,42 @@ export async function writeOfficeSpreadsheet(
   vaultPath: string,
   relPath: string,
   workbook: SpreadsheetWorkbookData,
-  expectedHash?: string | null
+  expectedHash?: string | null,
+  files?: ExtensionBackendFilesApi
 ): Promise<OfficeWriteResult> {
   const normalized = normalizeRelPath(relPath)
-  const absPath = resolveVaultPath(vaultPath, normalized)
   const ext = getFileExtension(path.posix.basename(normalized))
 
   if (ext !== 'xlsx' && ext !== 'xls') {
     throw new VaultPathError('EINVAL', `Not a spreadsheet path: ${normalized}`)
   }
+
+  if (files) {
+    let existingBytes: Buffer | undefined
+    try {
+      const existing = files.readBytes(normalized)
+      existingBytes = Buffer.from(
+        existing.bytes.buffer,
+        existing.bytes.byteOffset,
+        existing.bytes.byteLength
+      )
+      if (expectedHash !== undefined && expectedHash !== null && existing.hash !== expectedHash) {
+        return {
+          status: 'conflict',
+          diskMtimeMs: existing.mtimeMs,
+          diskHash: existing.hash
+        }
+      }
+    } catch {
+      existingBytes = undefined
+    }
+
+    const outBytes =
+      ext === 'xlsx' ? await writeXlsxBuffer(workbook, existingBytes) : writeXlsBuffer(workbook)
+    return files.writeBytes(normalized, new Uint8Array(outBytes), expectedHash ?? null)
+  }
+
+  const absPath = resolveVaultPath(vaultPath, normalized)
 
   let existingBytes: Buffer | undefined
   if (existsSync(absPath)) {
@@ -306,15 +440,10 @@ export async function writeOfficeSpreadsheet(
  */
 export async function convertOfficeToModern(
   vaultPath: string,
-  relPath: string
+  relPath: string,
+  files?: ExtensionBackendFilesApi
 ): Promise<{ relPath: string; name: string }> {
   const normalized = normalizeRelPath(relPath)
-  const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
-  const stat = statSync(absPath)
-  if (!stat.isFile()) {
-    throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
-  }
-
   const baseName = path.posix.basename(normalized)
   const ext = getFileExtension(baseName)
   if (ext !== 'doc' && ext !== 'xls') {
@@ -327,14 +456,16 @@ export async function convertOfficeToModern(
   const targetExt = ext === 'doc' ? 'docx' : 'xlsx'
   const stem = baseName.slice(0, -(ext.length + 1))
   const parentRel = path.posix.dirname(normalized)
-  const parentAbs = path.dirname(absPath)
 
-  const destName = uniqueSiblingName(parentAbs, stem, targetExt)
+  const destName = uniqueSiblingName(vaultPath, parentRel, stem, targetExt, files)
   const destRel = parentRel === '.' ? destName : `${parentRel}/${destName}`
-  const destAbs = resolveVaultPath(vaultPath, destRel)
 
   let outBytes: Buffer
   if (ext === 'doc') {
+    const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+    if (!statSync(absPath).isFile()) {
+      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+    }
     const converted = await convertDocToDocxBuffer(absPath)
     if (converted.kind === 'docx') {
       outBytes = converted.buffer
@@ -342,12 +473,27 @@ export async function convertOfficeToModern(
       outBytes = await writeDocxBuffer({ html: sanitizeOfficeHtml(converted.html) })
     }
   } else {
-    const rawBuf = readFileSync(absPath)
+    let rawBuf: Buffer
+    if (files) {
+      const read = files.readBytes(normalized)
+      rawBuf = Buffer.from(read.bytes.buffer, read.bytes.byteOffset, read.bytes.byteLength)
+    } else {
+      const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+      if (!statSync(absPath).isFile()) {
+        throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+      }
+      rawBuf = readFileSync(absPath)
+    }
     const parsed = readXlsBuffer(rawBuf)
     outBytes = await writeXlsxBuffer(parsed.workbook)
   }
 
-  atomicWriteBytes(destAbs, outBytes)
+  if (files) {
+    files.writeBytes(destRel, new Uint8Array(outBytes), null)
+  } else {
+    const destAbs = resolveVaultPath(vaultPath, destRel)
+    atomicWriteBytes(destAbs, outBytes)
+  }
   return { relPath: destRel, name: destName }
 }
 
@@ -357,15 +503,14 @@ export async function convertOfficeToModern(
 export async function saveOfficeCopy(
   vaultPath: string,
   relPath: string,
-  payload: OfficeSaveCopyPayload
+  payload: OfficeSaveCopyPayload,
+  files?: ExtensionBackendFilesApi
 ): Promise<{ relPath: string; name: string }> {
   const normalized = normalizeRelPath(relPath)
-  const absPath = resolveVaultPath(vaultPath, normalized)
   const baseName = path.posix.basename(normalized)
   const origExt = getFileExtension(baseName)
   const stem = origExt.length > 0 ? baseName.slice(0, -(origExt.length + 1)) : baseName
   const parentRel = path.posix.dirname(normalized)
-  const parentAbs = path.dirname(absPath)
 
   let copyExt: string
   let outBytes: Buffer
@@ -381,12 +526,16 @@ export async function saveOfficeCopy(
       copyExt === 'xls' ? writeXlsBuffer(payload.workbook) : await writeXlsxBuffer(payload.workbook)
   }
 
-  mkdirSync(parentAbs, { recursive: true })
-  const copyName = uniqueCopyName(parentAbs, stem, copyExt)
+  const copyName = uniqueCopyName(vaultPath, parentRel, stem, copyExt, files)
   const copyRel = parentRel === '.' ? copyName : `${parentRel}/${copyName}`
-  const copyAbs = resolveVaultPath(vaultPath, copyRel)
 
-  atomicWriteBytes(copyAbs, outBytes)
+  if (files) {
+    files.writeBytes(copyRel, new Uint8Array(outBytes), null)
+  } else {
+    const copyAbs = resolveVaultPath(vaultPath, copyRel)
+    mkdirSync(path.dirname(copyAbs), { recursive: true })
+    atomicWriteBytes(copyAbs, outBytes)
+  }
   return { relPath: copyRel, name: copyName }
 }
 

@@ -6,6 +6,7 @@
 import { createReadStream, statSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import * as electron from 'electron'
+import type { VaultFileLayerAssetResult } from './file-layer'
 import { getFileExtension, getMediaMimeType } from './files'
 import {
   fromAssetUrl,
@@ -76,12 +77,68 @@ function parseByteRange(
   return { start, end }
 }
 
+export type ProtectedAssetReader = (relPath: string) => VaultFileLayerAssetResult | null
+
+export interface PiframeAssetHandlerOptions {
+  readProtectedAsset?: ProtectedAssetReader
+}
+
+function buildBufferAssetResponse(
+  request: Request,
+  bytes: Uint8Array,
+  contentType: string,
+  cacheControl: string
+): Response {
+  const totalSize = bytes.byteLength
+  const baseHeaders = new Headers({
+    ...CORS_HEADERS,
+    'Content-Type': contentType,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': cacheControl,
+    'X-Content-Type-Options': 'nosniff'
+  })
+
+  if (request.method === 'HEAD') {
+    baseHeaders.set('Content-Length', String(totalSize))
+    return new Response(null, { status: 200, headers: baseHeaders })
+  }
+
+  const rangeHeader = request.headers.get('range')
+  if (rangeHeader !== null && totalSize > 0) {
+    const range = parseByteRange(rangeHeader, totalSize)
+    if (range === null) {
+      return new Response('Range Not Satisfiable', {
+        status: 416,
+        headers: {
+          ...CORS_HEADERS,
+          'Cache-Control': cacheControl,
+          'Content-Range': `bytes */${totalSize}`
+        }
+      })
+    }
+
+    const slice = bytes.subarray(range.start, range.end + 1)
+    const body = new Uint8Array(slice.byteLength)
+    body.set(slice)
+    baseHeaders.set('Content-Length', String(body.byteLength))
+    baseHeaders.set('Content-Range', `bytes ${range.start}-${range.end}/${totalSize}`)
+    return new Response(body, { status: 206, headers: baseHeaders })
+  }
+
+  const body = new Uint8Array(totalSize)
+  body.set(bytes)
+  baseHeaders.set('Content-Length', String(totalSize))
+  return new Response(body, { status: 200, headers: baseHeaders })
+}
+
 /**
  * Creates the Fetch-API request handler for `piframe-asset://vault/...`.
- * Supports full responses and HTTP byte-range requests (for PDF and video streaming).
+ * Supports full responses and HTTP byte-range requests (for PDF and video streaming),
+ * as well as in-memory decrypted responses for protected vault files (`Cache-Control: no-store`).
  */
 export function createPiframeAssetHandler(
-  getVaultPath: () => string | null
+  getVaultPath: () => string | null,
+  options?: PiframeAssetHandlerOptions
 ): (request: Request) => Promise<Response> {
   return async (request: Request): Promise<Response> => {
     if (request.method === 'OPTIONS') {
@@ -102,11 +159,39 @@ export function createPiframeAssetHandler(
       return new Response('Forbidden asset URL', { status: 403, headers: CORS_HEADERS })
     }
 
+    // Intercept protected vault files before disk lookup (never applies to chat-media).
+    if (chatMediaFileName === null && options?.readProtectedAsset) {
+      let protectedResult: VaultFileLayerAssetResult | null = null
+      try {
+        protectedResult = options.readProtectedAsset(relPath)
+      } catch (err: unknown) {
+        if (err instanceof VaultPathError && err.code === 'ENOENT') {
+          return new Response('Not found', { status: 404, headers: CORS_HEADERS })
+        }
+        return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
+      }
+      if (protectedResult !== null) {
+        if (protectedResult.status === 'locked') {
+          return new Response('Locked', {
+            status: 423,
+            headers: { ...CORS_HEADERS, 'Cache-Control': 'no-store' }
+          })
+        }
+        const ext = getFileExtension(relPath)
+        const contentType = getMediaMimeType(ext) ?? 'application/octet-stream'
+        return buildBufferAssetResponse(
+          request,
+          protectedResult.bytes,
+          contentType,
+          protectedResult.isProtected ? 'no-store' : 'no-cache'
+        )
+      }
+    }
+
     let absPath: string
     try {
       absPath = resolveVaultPath(vaultPath, relPath, {
-        mustExist: true,
-        allowPiframe: chatMediaFileName !== null
+        mustExist: true
       })
     } catch (err: unknown) {
       if (err instanceof VaultPathError && err.code === 'ENOENT') {
@@ -175,7 +260,8 @@ export function createPiframeAssetHandler(
  */
 export function registerPiframeAssetProtocol(
   getVaultPath: () => string | null,
-  protocolOverride?: ProtocolLike
+  protocolOverride?: ProtocolLike,
+  options?: PiframeAssetHandlerOptions
 ): void {
   const targetProtocol: ProtocolLike | undefined =
     protocolOverride ?? (electron as unknown as { protocol?: ProtocolLike }).protocol
@@ -184,5 +270,5 @@ export function registerPiframeAssetProtocol(
     throw new Error('Electron protocol module is unavailable in this runtime.')
   }
 
-  targetProtocol.handle(PIFRAME_ASSET_SCHEME, createPiframeAssetHandler(getVaultPath))
+  targetProtocol.handle(PIFRAME_ASSET_SCHEME, createPiframeAssetHandler(getVaultPath, options))
 }

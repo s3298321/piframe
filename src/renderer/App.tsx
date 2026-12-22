@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, JSX } from 'react'
+import { createPortal } from 'react-dom'
 import { getFileHandlerKey } from '@shared/file-handlers'
 import type {
   ChatQuote,
   PiframeExtensionDescriptor,
   ThemeId,
   ThemeState,
+  VaultFileLayerStatus,
   VaultInfo,
   VaultSettings,
   VaultState,
@@ -24,6 +26,7 @@ import {
   createExtensionRpcApi,
   createExtensionSettingsApi,
   ExtensionMount,
+  type FileLayerPromptContext,
   type WorkspaceExtensionContext
 } from './extensions/ExtensionHost'
 import { useExtensions } from './extensions/useExtensions'
@@ -39,6 +42,12 @@ function applyDocumentTheme(state: ThemeState): void {
   root.dataset['appearance'] = state.effectiveAppearance
   root.dataset['reducedTransparency'] = String(state.reducedTransparency)
   applyThemeVariables(state.theme, state.effectiveAppearance, state.reducedTransparency)
+}
+
+const FILE_LAYER_LOCKED_MARKER = 'PIFRAME_FILE_LAYER_LOCKED:'
+
+function isLockedLayerError(err: unknown): boolean {
+  return err instanceof Error && err.message.includes(FILE_LAYER_LOCKED_MARKER)
 }
 
 function findNode(nodes: VaultTreeNode[], relPath: string): VaultTreeNode | null {
@@ -69,6 +78,71 @@ function fileBasename(relPath: string | null): string | null {
   if (!relPath) return null
   const idx = relPath.lastIndexOf('/')
   return idx >= 0 ? relPath.slice(idx + 1) : relPath
+}
+
+function vaultNameFromPath(vaultPath: string): string {
+  const trimmed = vaultPath.replace(/[\\/]+$/, '')
+  const idx = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  return idx >= 0 ? trimmed.slice(idx + 1) : trimmed
+}
+
+function waitForNextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false
+    let raf1 = 0
+    let raf2 = 0
+    const finish = (): void => {
+      if (done) return
+      done = true
+      window.clearTimeout(timer)
+      window.cancelAnimationFrame(raf1)
+      window.cancelAnimationFrame(raf2)
+      resolve()
+    }
+    const timer = window.setTimeout(finish, 48)
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(finish)
+    })
+  })
+}
+
+function WelcomeLoader({ label }: { label: string }): JSX.Element {
+  return (
+    <div className="app welcome-window">
+      <div className="welcome-dragbar" />
+      <main className="welcome-screen welcome-loading" role="status" aria-live="polite">
+        <div className="welcome-loader">
+          <PiframeLogo size={28} decorative />
+          <div className="welcome-loader-row">
+            <svg
+              className="welcome-loader-spinner"
+              viewBox="0 0 16 16"
+              width="15"
+              height="15"
+              aria-hidden="true"
+            >
+              <circle
+                className="welcome-loader-spinner-track"
+                cx="8"
+                cy="8"
+                r="5.5"
+                fill="none"
+                strokeWidth="1.8"
+              />
+              <path
+                className="welcome-loader-spinner-arc"
+                d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5"
+                fill="none"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span className="welcome-loader-label">{label}</span>
+          </div>
+        </div>
+      </main>
+    </div>
+  )
 }
 
 function remapPathKeyedRecord(
@@ -111,6 +185,31 @@ function deletePathKeyedRecord(
   return changed ? next : record
 }
 
+function remapPathList(paths: string[], oldRelPath: string, newRelPath: string): string[] {
+  if (oldRelPath === newRelPath) return paths
+  let changed = false
+  const next = new Set<string>()
+  const prefix = `${oldRelPath}/`
+  for (const p of paths) {
+    if (p === oldRelPath) {
+      next.add(newRelPath)
+      changed = true
+    } else if (p.startsWith(prefix)) {
+      next.add(`${newRelPath}/${p.slice(prefix.length)}`)
+      changed = true
+    } else {
+      next.add(p)
+    }
+  }
+  return changed ? [...next] : paths
+}
+
+function deletePathList(paths: string[], deletedRelPath: string): string[] {
+  const prefix = `${deletedRelPath}/`
+  const next = paths.filter((p) => p !== deletedRelPath && !p.startsWith(prefix))
+  return next.length === paths.length ? paths : next
+}
+
 export function App(): JSX.Element {
   const [vaultState, setVaultState] = useState<VaultState | null>(null)
   const [initialExtensions, setInitialExtensions] = useState<
@@ -124,10 +223,13 @@ export function App(): JSX.Element {
   })
   const [booting, setBooting] = useState(true)
   const [bootError, setBootError] = useState<string | null>(null)
+  const [openingVault, setOpeningVault] = useState<{ path: string; name: string } | null>(null)
   const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: SettingsTab }>({
     open: false,
     tab: 'providers'
   })
+  const vaultStateRef = useRef<VaultState | null>(vaultState)
+  vaultStateRef.current = vaultState
   const openingVaultRef = useRef(false)
   const windowReadySignaledRef = useRef(false)
 
@@ -207,7 +309,14 @@ export function App(): JSX.Element {
     if (openingVaultRef.current) return
     openingVaultRef.current = true
     setBootError(null)
+    const openingFromWelcome = vaultStateRef.current === null
+    if (openingFromWelcome) {
+      setOpeningVault({ path: vaultPath, name: vaultNameFromPath(vaultPath) })
+    }
     try {
+      if (openingFromWelcome) {
+        await waitForNextPaint()
+      }
       const opened = await window.piframe.vault.open(vaultPath)
       const [recent, exts] = await Promise.all([
         window.piframe.vault.getRecent().catch(() => null),
@@ -218,7 +327,9 @@ export function App(): JSX.Element {
         setRecentVaults(recent)
       }
       setVaultState(opened)
+      setOpeningVault(null)
     } catch (err) {
+      setOpeningVault(null)
       setBootError((err as Error).message)
     } finally {
       openingVaultRef.current = false
@@ -226,6 +337,7 @@ export function App(): JSX.Element {
   }, [])
 
   const pickVault = useCallback(async (): Promise<void> => {
+    if (openingVaultRef.current) return
     const picked = await window.piframe.vault.pickFolder()
     if (picked) await openVault(picked)
   }, [openVault])
@@ -255,13 +367,14 @@ export function App(): JSX.Element {
   )
 
   if (booting) {
+    return <WelcomeLoader label="Loading workspace…" />
+  }
+
+  if (!vaultState && openingVault) {
     return (
-      <div className="app welcome-window">
-        <div className="welcome-dragbar" />
-        <main className="welcome-screen welcome-loading">
-          <div className="meta">Loading workspace…</div>
-        </main>
-      </div>
+      <WelcomeLoader
+        label={openingVault.name ? `Opening ${openingVault.name}…` : 'Opening vault…'}
+      />
     )
   }
 
@@ -378,6 +491,13 @@ function VaultWorkspaceShell({
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<VaultTreeNode | null>(null)
   const [pendingOpenWith, setPendingOpenWith] = useState<VaultTreeNode | null>(null)
+  const [fileLayerStatus, setFileLayerStatus] = useState<VaultFileLayerStatus | null>(null)
+  const [pendingFileLayerPrompt, setPendingFileLayerPrompt] = useState<{
+    mode: 'setup' | 'unlock'
+    targetPath?: string | null
+    reason?: string
+    onUnlocked?: () => Promise<void> | void
+  } | null>(null)
   const [sessionFileOverrides, setSessionFileOverrides] = useState<Record<string, string>>({})
   const [trustDecisionBusy, setTrustDecisionBusy] = useState(false)
 
@@ -437,6 +557,24 @@ function VaultWorkspaceShell({
   }, [activeFilePath])
 
   useEffect(() => {
+    let cancelled = false
+    void window.piframe.vault
+      .getFileLayerStatus?.()
+      .then((status) => {
+        if (!cancelled) setFileLayerStatus(status)
+      })
+      .catch(() => undefined)
+
+    const offStatus = window.piframe.vault.onFileLayerStatusChanged?.((status) => {
+      if (!cancelled) setFileLayerStatus(status)
+    })
+    return () => {
+      cancelled = true
+      offStatus?.()
+    }
+  }, [vault.path])
+
+  useEffect(() => {
     const offWatch = window.piframe.vault.watch((event) => {
       if (event.type === 'tree-changed' || event.type === 'file-removed') {
         void refreshTree().then((nextTree) => {
@@ -483,6 +621,16 @@ function VaultWorkspaceShell({
         await refreshTree()
         selectFile(created.path)
       } catch (err) {
+        if (isLockedLayerError(err)) {
+          setPendingFileLayerPrompt({
+            mode: 'unlock',
+            targetPath: parentRelPath || name,
+            onUnlocked: async () => {
+              await handleCreateFile(parentRelPath, name)
+            }
+          })
+          return
+        }
         setErrorBanner((err as Error).message)
       } finally {
         setBusy(false)
@@ -514,6 +662,12 @@ function VaultWorkspaceShell({
       try {
         const renamed = await window.piframe.files.rename(relPath, newName)
         setSessionFileOverrides((prev) => remapPathKeyedRecord(prev, relPath, renamed.path))
+        setSettings((prev) => {
+          const nextExpanded = remapPathList(prev.expandedFolders, relPath, renamed.path)
+          return nextExpanded === prev.expandedFolders
+            ? prev
+            : { ...prev, expandedFolders: nextExpanded }
+        })
         await refreshTree()
         if (activeFileRef.current === relPath) {
           selectFile(renamed.path)
@@ -536,6 +690,12 @@ function VaultWorkspaceShell({
       try {
         await window.piframe.files.delete(node.path)
         setSessionFileOverrides((prev) => deletePathKeyedRecord(prev, node.path))
+        setSettings((prev) => {
+          const nextExpanded = deletePathList(prev.expandedFolders, node.path)
+          return nextExpanded === prev.expandedFolders
+            ? prev
+            : { ...prev, expandedFolders: nextExpanded }
+        })
         const nextTree = await refreshTree()
         if (
           activeFileRef.current === node.path ||
@@ -565,6 +725,12 @@ function VaultWorkspaceShell({
       try {
         const moved = await window.piframe.files.move(sourceRelPath, targetFolderRelPath)
         setSessionFileOverrides((prev) => remapPathKeyedRecord(prev, sourceRelPath, moved.path))
+        setSettings((prev) => {
+          const nextExpanded = remapPathList(prev.expandedFolders, sourceRelPath, moved.path)
+          return nextExpanded === prev.expandedFolders
+            ? prev
+            : { ...prev, expandedFolders: nextExpanded }
+        })
         await refreshTree()
         if (activeFileRef.current === sourceRelPath) {
           selectFile(moved.path)
@@ -591,12 +757,53 @@ function VaultWorkspaceShell({
           selectFile(imported[0].path)
         }
       } catch (err) {
+        if (isLockedLayerError(err)) {
+          setPendingFileLayerPrompt({
+            mode: 'unlock',
+            targetPath: targetFolderRelPath || null,
+            onUnlocked: async () => {
+              await handleImportDropped(targetFolderRelPath, files)
+            }
+          })
+          return
+        }
         setErrorBanner((err as Error).message)
       } finally {
         setBusy(false)
       }
     },
     [refreshTree, selectFile]
+  )
+
+  const handleRunNodeContextAction = useCallback(
+    async (actionId: string, node: VaultTreeNode): Promise<void> => {
+      setBusy(true)
+      setErrorBanner(null)
+      try {
+        const result = await window.piframe.vault.runNodeContextAction(actionId, node.path)
+        if (result.status === 'needs_auth') {
+          setPendingFileLayerPrompt({
+            mode: result.mode,
+            targetPath: node.path,
+            ...(result.reason ? { reason: result.reason } : {}),
+            onUnlocked: async () => {
+              await handleRunNodeContextAction(actionId, node)
+            }
+          })
+          return
+        }
+        if (result.status === 'error') {
+          setErrorBanner(result.message)
+          return
+        }
+        await refreshTree()
+      } catch (err) {
+        setErrorBanner((err as Error).message)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [refreshTree]
   )
 
   const handleAskAbout = useCallback(
@@ -608,6 +815,60 @@ function VaultWorkspaceShell({
     },
     [settings.chatOpen, updateSettings]
   )
+
+  const activeNode = useMemo(
+    () => (activeFilePath ? findNode(tree, activeFilePath) : null),
+    [tree, activeFilePath]
+  )
+
+  const activeNodeLocked = Boolean(
+    activeNode?.kind === 'file' && activeNode.protected && fileLayerStatus?.locked
+  )
+
+  const fileLayerPrompt = useMemo(() => {
+    if (
+      !fileLayerStatus?.registered ||
+      !fileLayerStatus.extensionId ||
+      !fileLayerStatus.promptEntryUrl
+    ) {
+      return null
+    }
+    return {
+      extensionId: fileLayerStatus.extensionId,
+      label: fileLayerStatus.label ?? 'File Layer',
+      entryUrl: fileLayerStatus.promptEntryUrl
+    }
+  }, [fileLayerStatus])
+
+  const modalFileLayerPromptContext = useMemo<FileLayerPromptContext | null>(() => {
+    if (!pendingFileLayerPrompt || !fileLayerPrompt) return null
+    const promptState = pendingFileLayerPrompt
+    return {
+      kind: 'fileLayerPrompt',
+      extensionId: fileLayerPrompt.extensionId,
+      mode: promptState.mode,
+      vaultPath: vault.path,
+      targetPath: promptState.targetPath ?? null,
+      ...(promptState.reason ? { reason: promptState.reason } : {}),
+      theme: themeState,
+      rpc: createExtensionRpcApi(fileLayerPrompt.extensionId),
+      onComplete: () => {
+        setPendingFileLayerPrompt(null)
+        void window.piframe.vault
+          .getFileLayerStatus?.()
+          .then((status) => {
+            if (status) setFileLayerStatus(status)
+          })
+          .catch(() => undefined)
+        if (promptState.onUnlocked) {
+          void promptState.onUnlocked()
+        }
+      },
+      onCancel: () => {
+        setPendingFileLayerPrompt(null)
+      }
+    }
+  }, [pendingFileLayerPrompt, fileLayerPrompt, vault.path, themeState])
 
   const activeFileHandler = useMemo(
     () =>
@@ -768,6 +1029,8 @@ function VaultWorkspaceShell({
               recentVaults={recentVaults}
               tree={tree}
               showHiddenFiles={settings.showHiddenFiles}
+              expandedFolders={settings.expandedFolders}
+              onExpandedFoldersChange={(expandedFolders) => void updateSettings({ expandedFolders })}
               activeFilePath={activeFilePath}
               width={settings.sidebarWidth}
               busy={busy}
@@ -784,11 +1047,24 @@ function VaultWorkspaceShell({
               onSelectVault={(path) => void onSelectVault(path)}
               getFileHandlers={getFileHandlersForPath}
               onOpenWith={(node) => setPendingOpenWith(node)}
+              onRunNodeContextAction={(actionId, node) =>
+                void handleRunNodeContextAction(actionId, node)
+              }
             />
 
             <WorkspaceView
               vaultPath={vault.path}
               activeFilePath={activeFilePath}
+              activeNodeLocked={activeNodeLocked}
+              fileLayerPrompt={fileLayerPrompt}
+              onFileLayerUnlocked={() => {
+                void window.piframe.vault
+                  .getFileLayerStatus?.()
+                  .then((status) => {
+                    if (status) setFileLayerStatus(status)
+                  })
+                  .catch(() => undefined)
+              }}
               themeState={themeState}
               textScale={settings.textScale}
               fileHandler={activeFileHandler}
@@ -887,6 +1163,38 @@ function VaultWorkspaceShell({
           }}
         />
       )}
+
+      {pendingFileLayerPrompt &&
+        fileLayerPrompt &&
+        modalFileLayerPromptContext &&
+        createPortal(
+          <div
+            className="dialog-backdrop"
+            role="presentation"
+            onPointerDown={(event) => {
+              if (event.target === event.currentTarget) {
+                event.preventDefault()
+                setPendingFileLayerPrompt(null)
+              }
+            }}
+          >
+            <div
+              className="dialog file-layer-prompt-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-label={fileLayerPrompt.label}
+            >
+              <ExtensionMount
+                entryUrl={fileLayerPrompt.entryUrl}
+                label={fileLayerPrompt.label}
+                context={modalFileLayerPromptContext}
+                mountKey={`modal:${fileLayerPrompt.extensionId}:${pendingFileLayerPrompt.mode}:${pendingFileLayerPrompt.targetPath ?? ''}`}
+                className="file-layer-prompt-modal-mount"
+              />
+            </div>
+          </div>,
+          document.body
+        )}
 
       {settingsModal.open && (
         <SettingsModal

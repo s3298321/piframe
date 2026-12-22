@@ -1,0 +1,399 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { VaultTreeNode } from '../src/shared/types'
+import type { ScryptParams } from '../src/main/crypto'
+import {
+  ACTION_MAKE_FILE_PRIVATE,
+  ACTION_MAKE_FILE_PUBLIC,
+  ACTION_MAKE_FOLDER_PRIVATE,
+  ACTION_MAKE_FOLDER_PUBLIC,
+  ENC_SUFFIX,
+  extractMarkdownLocalEmbeds,
+  FOLDER_MARKER_FILE,
+  PrivateFileLayer,
+  VAULT_KEY_FILE
+} from '../src/main/private-layer'
+import { PIFRAME_FILE_LAYER_LOCKED_PREFIX } from '../src/main/paths'
+
+const FAST_SCRYPT: ScryptParams = {
+  N: 16_384,
+  r: 8,
+  p: 1,
+  dkLen: 32
+}
+
+describe('PrivateFileLayer', () => {
+  let vaultDir: string
+  let externalDir: string
+  let layer: PrivateFileLayer
+
+  beforeEach(() => {
+    vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-priv-vault-'))
+    externalDir = mkdtempSync(path.join(tmpdir(), 'piframe-priv-ext-'))
+    layer = new PrivateFileLayer({ kdfParams: FAST_SCRYPT })
+  })
+
+  afterEach(() => {
+    layer.dispose()
+    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(externalDir, { recursive: true, force: true })
+  })
+
+  it('requires setup on first Make Private, then encrypts in-place and decrypts seamlessly', async () => {
+    writeFileSync(path.join(vaultDir, 'secret.md'), '# My Secret\nHello world', 'utf8')
+
+    const beforeSetup = await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PRIVATE, 'secret.md')
+    expect(beforeSetup).toEqual({
+      status: 'needs_auth',
+      mode: 'setup',
+      reason: expect.any(String)
+    })
+
+    const status = layer.setupPassword(vaultDir, 'pass1234')
+    expect(status.initialized).toBe(true)
+    expect(status.locked).toBe(false)
+    expect(existsSync(path.join(vaultDir, VAULT_KEY_FILE))).toBe(true)
+
+    const encResult = await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PRIVATE, 'secret.md')
+    expect(encResult).toEqual({ status: 'ok' })
+
+    // Plaintext removed, .pifenc exists on disk, and raw disk bytes do not contain plaintext
+    expect(existsSync(path.join(vaultDir, 'secret.md'))).toBe(false)
+    const diskBytes = readFileSync(path.join(vaultDir, `secret.md${ENC_SUFFIX}`))
+    expect(diskBytes.toString('utf8')).not.toContain('My Secret')
+
+    // Transparent read/write/conflict detection
+    const read = layer.readText(vaultDir, 'secret.md')
+    expect(read?.content).toBe('# My Secret\nHello world')
+    expect(read?.path).toBe('secret.md')
+    expect(read?.extension).toBe('md')
+
+    const conflict = layer.writeText(vaultDir, 'secret.md', 'updated', 'wrong-hash')
+    expect(conflict?.status).toBe('conflict')
+
+    const okWrite = layer.writeText(vaultDir, 'secret.md', '# Updated Secret', read!.hash)
+    expect(okWrite?.status).toBe('ok')
+    expect(layer.readText(vaultDir, 'secret.md')?.content).toBe('# Updated Secret')
+
+    // Locking blocks reads & assets; unlocking restores access
+    layer.lock()
+    expect(layer.getStatus(vaultDir).locked).toBe(true)
+    expect(() => layer.readText(vaultDir, 'secret.md')).toThrow(PIFRAME_FILE_LAYER_LOCKED_PREFIX)
+    expect(layer.readAssetBytes(vaultDir, 'secret.md')).toEqual({ status: 'locked' })
+
+    layer.unlock(vaultDir, 'pass1234')
+    expect(layer.readAssetBytes(vaultDir, 'secret.md')).toEqual({
+      status: 'ok',
+      bytes: expect.any(Uint8Array),
+      isProtected: true
+    })
+
+    // Make Public restores plaintext and deletes .pifenc
+    const pubResult = await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PUBLIC, 'secret.md')
+    expect(pubResult).toEqual({ status: 'ok' })
+    expect(existsSync(path.join(vaultDir, 'secret.md'))).toBe(true)
+    expect(existsSync(path.join(vaultDir, `secret.md${ENC_SUFFIX}`))).toBe(false)
+    expect(readFileSync(path.join(vaultDir, 'secret.md'), 'utf8')).toBe('# Updated Secret')
+  })
+
+  it('transforms tree hiding metadata, stripping .pifenc, adding lock badges, and preserving collisions', () => {
+    const raw: VaultTreeNode[] = [
+      { path: VAULT_KEY_FILE, name: VAULT_KEY_FILE, kind: 'file', extension: '' },
+      { path: 'zeta.md', name: 'zeta.md', kind: 'file', extension: 'md' },
+      {
+        path: 'alpha.md.pifenc',
+        name: 'alpha.md.pifenc',
+        kind: 'file',
+        extension: 'pifenc'
+      },
+      { path: 'dup.txt', name: 'dup.txt', kind: 'file', extension: 'txt' },
+      {
+        path: 'dup.txt.pifenc',
+        name: 'dup.txt.pifenc',
+        kind: 'file',
+        extension: 'pifenc'
+      },
+      {
+        path: 'journal',
+        name: 'journal',
+        kind: 'folder',
+        extension: '',
+        children: [
+          {
+            path: `journal/${FOLDER_MARKER_FILE}`,
+            name: FOLDER_MARKER_FILE,
+            kind: 'file',
+            extension: ''
+          },
+          {
+            path: 'journal/entry.md.pifenc',
+            name: 'entry.md.pifenc',
+            kind: 'file',
+            extension: 'pifenc'
+          },
+          {
+            path: 'journal/public-note.md',
+            name: 'public-note.md',
+            kind: 'file',
+            extension: 'md'
+          }
+        ]
+      }
+    ]
+
+    const transformed = layer.transformTree(vaultDir, raw)
+    // Folder first, then files sorted alphabetically: alpha.md, dup.txt, dup.txt.pifenc, zeta.md
+    expect(transformed.map((n) => n.name)).toEqual([
+      'journal',
+      'alpha.md',
+      'dup.txt',
+      'dup.txt.pifenc',
+      'zeta.md'
+    ])
+
+    const journal = transformed[0]!
+    expect(journal.badge).toBe('lock')
+    expect(journal.protected).toBe(true)
+    expect(journal.children?.map((c) => ({ name: c.name, badge: c.badge }))).toEqual([
+      { name: 'entry.md', badge: 'lock' },
+      { name: 'public-note.md', badge: undefined }
+    ])
+
+    const alpha = transformed[1]!
+    expect(alpha.path).toBe('alpha.md')
+    expect(alpha.extension).toBe('md')
+    expect(alpha.badge).toBe('lock')
+    expect(alpha.protected).toBe(true)
+
+    // Collision preserved without hiding either file
+    expect(transformed[2]!.protected).toBeUndefined()
+    expect(transformed[3]!.name).toBe('dup.txt.pifenc')
+    expect(transformed[3]!.protected).toBe(true)
+  })
+
+  it('encrypts folders recursively, auto-encrypts new/dropped files inside, and preserves per-file privacy on move', async () => {
+    mkdirSync(path.join(vaultDir, 'personal', 'nested'), { recursive: true })
+    mkdirSync(path.join(vaultDir, 'public-dir'), { recursive: true })
+    writeFileSync(path.join(vaultDir, 'personal', 'a.md'), 'note A', 'utf8')
+    writeFileSync(path.join(vaultDir, 'personal', 'nested', 'b.txt'), 'note B', 'utf8')
+    writeFileSync(path.join(vaultDir, 'public-dir', 'open.md'), 'public note', 'utf8')
+
+    layer.setupPassword(vaultDir, 'folder-pw')
+
+    const res = await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PRIVATE, 'personal')
+    expect(res).toEqual({ status: 'ok' })
+
+    expect(existsSync(path.join(vaultDir, 'personal', FOLDER_MARKER_FILE))).toBe(true)
+    expect(existsSync(path.join(vaultDir, 'personal', 'nested', FOLDER_MARKER_FILE))).toBe(true)
+    expect(existsSync(path.join(vaultDir, 'personal', `a.md${ENC_SUFFIX}`))).toBe(true)
+    expect(existsSync(path.join(vaultDir, 'personal', 'nested', `b.txt${ENC_SUFFIX}`))).toBe(true)
+
+    // Creating a new file in a private folder encrypts immediately
+    const created = layer.createFile(vaultDir, 'personal', 'new.md', 'brand new')
+    expect(created?.path).toBe('personal/new.md')
+    expect(created?.badge).toBe('lock')
+    expect(existsSync(path.join(vaultDir, 'personal', 'new.md'))).toBe(false)
+    expect(layer.readText(vaultDir, 'personal/new.md')?.content).toBe('brand new')
+
+    // Dropping an external file into a private folder encrypts immediately
+    const extFile = path.join(externalDir, 'dropped.txt')
+    writeFileSync(extFile, 'dropped secret', 'utf8')
+    const imported = layer.importDropped(vaultDir, 'personal', [extFile])
+    expect(imported).toHaveLength(1)
+    expect(imported![0]!.badge).toBe('lock')
+    expect(layer.readText(vaultDir, 'personal/dropped.txt')?.content).toBe('dropped secret')
+
+    // Creating a file inside a private folder while locked fails with LOCKED error
+    layer.lock()
+    expect(() => layer.createFile(vaultDir, 'personal', 'blocked.md', '')).toThrow(
+      PIFRAME_FILE_LAYER_LOCKED_PREFIX
+    )
+
+    // Moving a private file out of a private folder works even when locked and keeps it private
+    const movedOut = layer.move(vaultDir, 'personal/a.md', 'public-dir')
+    expect(movedOut?.newRelPath).toBe('public-dir/a.md')
+    expect(movedOut?.node.protected).toBe(true)
+    expect(existsSync(path.join(vaultDir, 'public-dir', `a.md${ENC_SUFFIX}`))).toBe(true)
+
+    // Moving a public file into a private folder falls through (returns null) so it stays public
+    expect(layer.move(vaultDir, 'public-dir/open.md', 'personal')).toBeNull()
+
+    // Renaming a private file works even when locked
+    const renamed = layer.rename(vaultDir, 'public-dir/a.md', 'a-renamed.md')
+    expect(renamed?.newRelPath).toBe('public-dir/a-renamed.md')
+    expect(existsSync(path.join(vaultDir, 'public-dir', `a-renamed.md${ENC_SUFFIX}`))).toBe(true)
+
+    // Make Folder Public decrypts remaining files and removes markers
+    layer.unlock(vaultDir, 'folder-pw')
+    const pubRes = await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PUBLIC, 'personal')
+    expect(pubRes).toEqual({ status: 'ok' })
+    expect(existsSync(path.join(vaultDir, 'personal', FOLDER_MARKER_FILE))).toBe(false)
+    expect(existsSync(path.join(vaultDir, 'personal', 'nested', 'b.txt'))).toBe(true)
+    expect(readFileSync(path.join(vaultDir, 'personal', 'nested', 'b.txt'), 'utf8')).toBe('note B')
+  })
+
+  it('encrypts/decrypts Markdown embedded assets and auto-encrypts new companion writes via sourceFilePath', async () => {
+    mkdirSync(path.join(vaultDir, '.assets'), { recursive: true })
+    mkdirSync(path.join(vaultDir, 'notes'), { recursive: true })
+
+    writeFileSync(path.join(vaultDir, '.assets', 'img-only-a.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2]))
+    writeFileSync(path.join(vaultDir, '.assets', 'shared.sketch.svg'), '<svg>shared</svg>', 'utf8')
+    writeFileSync(path.join(vaultDir, 'notes', 'other.md'), '# Other note', 'utf8')
+    writeFileSync(
+      path.join(vaultDir, 'notes', 'a.md'),
+      [
+        '# Note A',
+        '![Photo](../.assets/img-only-a.png)',
+        '![Sketch](../.assets/shared.sketch.svg)',
+        '![Remote](https://example.com/pic.png)',
+        '[Sibling link](./other.md)',
+        '```md',
+        '![Ignored in fence](../.assets/fake.png)',
+        '```'
+      ].join('\n'),
+      'utf8'
+    )
+    writeFileSync(
+      path.join(vaultDir, 'notes', 'b.md'),
+      '# Note B\n![Sketch](../.assets/shared.sketch.svg)\n',
+      'utf8'
+    )
+
+    expect(
+      extractMarkdownLocalEmbeds(readFileSync(path.join(vaultDir, 'notes', 'a.md'), 'utf8'), 'notes/a.md')
+    ).toEqual(['.assets/img-only-a.png', '.assets/shared.sketch.svg'])
+
+    layer.setupPassword(vaultDir, 'md-pass')
+
+    // Make a.md private -> encrypts a.md AND both embedded assets, but NOT sibling other.md
+    expect(await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PRIVATE, 'notes/a.md')).toEqual({
+      status: 'ok'
+    })
+    expect(existsSync(path.join(vaultDir, 'notes', `a.md${ENC_SUFFIX}`))).toBe(true)
+    expect(existsSync(path.join(vaultDir, '.assets', `img-only-a.png${ENC_SUFFIX}`))).toBe(true)
+    expect(existsSync(path.join(vaultDir, '.assets', 'img-only-a.png'))).toBe(false)
+    expect(existsSync(path.join(vaultDir, '.assets', `shared.sketch.svg${ENC_SUFFIX}`))).toBe(true)
+    expect(existsSync(path.join(vaultDir, 'notes', 'other.md'))).toBe(true)
+
+    // Make b.md private as well (shares shared.sketch.svg)
+    expect(await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PRIVATE, 'notes/b.md')).toEqual({
+      status: 'ok'
+    })
+
+    // Pasting a new image / sketch while editing private a.md encrypts into .assets immediately
+    const pastedBytes = new Uint8Array([1, 2, 3, 4, 5])
+    const writeImg = layer.writeBytes(vaultDir, '.assets/pasted-new.png', pastedBytes, null, {
+      sourceFilePath: 'notes/a.md'
+    })
+    expect(writeImg?.status).toBe('ok')
+    expect(existsSync(path.join(vaultDir, '.assets', 'pasted-new.png'))).toBe(false)
+    expect(existsSync(path.join(vaultDir, '.assets', `pasted-new.png${ENC_SUFFIX}`))).toBe(true)
+    expect(layer.readBytes(vaultDir, '.assets/pasted-new.png')?.bytes).toEqual(pastedBytes)
+
+    const writeSketch = layer.writeText(vaultDir, '.assets/new.sketch.svg', '<svg>new</svg>', null, {
+      sourceFilePath: 'notes/a.md'
+    })
+    expect(writeSketch?.status).toBe('ok')
+    expect(existsSync(path.join(vaultDir, '.assets', `new.sketch.svg${ENC_SUFFIX}`))).toBe(true)
+
+    // Writing from a non-private file into .assets still falls through to normal plaintext
+    expect(
+      layer.writeBytes(vaultDir, '.assets/public-paste.png', pastedBytes, null, {
+        sourceFilePath: 'notes/other.md'
+      })
+    ).toBeNull()
+
+    // Make a.md non-private -> decrypts a.md and img-only-a.png, but keeps shared.sketch.svg
+    // encrypted because private b.md still references it!
+    expect(await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PUBLIC, 'notes/a.md')).toEqual({
+      status: 'ok'
+    })
+    expect(existsSync(path.join(vaultDir, 'notes', 'a.md'))).toBe(true)
+    expect(existsSync(path.join(vaultDir, '.assets', 'img-only-a.png'))).toBe(true)
+    expect(existsSync(path.join(vaultDir, '.assets', `img-only-a.png${ENC_SUFFIX}`))).toBe(false)
+    expect(existsSync(path.join(vaultDir, '.assets', `shared.sketch.svg${ENC_SUFFIX}`))).toBe(true)
+    expect(existsSync(path.join(vaultDir, '.assets', 'shared.sketch.svg'))).toBe(false)
+
+    // Once b.md is also made non-private, shared.sketch.svg decrypts too
+    expect(await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PUBLIC, 'notes/b.md')).toEqual({
+      status: 'ok'
+    })
+    expect(existsSync(path.join(vaultDir, '.assets', 'shared.sketch.svg'))).toBe(true)
+    expect(existsSync(path.join(vaultDir, '.assets', `shared.sketch.svg${ENC_SUFFIX}`))).toBe(false)
+  })
+
+  it('forbids making .piframe or anything inside .piframe private and passes plaintext ops through', async () => {
+    mkdirSync(path.join(vaultDir, '.piframe', 'sessions'), { recursive: true })
+    writeFileSync(path.join(vaultDir, '.piframe', 'custom.txt'), 'internal', 'utf8')
+    writeFileSync(path.join(vaultDir, '.piframe', 'sessions', 's1.jsonl'), '{}', 'utf8')
+    writeFileSync(path.join(vaultDir, 'secret.md'), '# Secret', 'utf8')
+    mkdirSync(path.join(vaultDir, 'private-dir'), { recursive: true })
+    writeFileSync(path.join(vaultDir, 'private-dir', 'item.md'), 'secret item', 'utf8')
+
+    layer.setupPassword(vaultDir, 'piframe-guard-pw')
+
+    // No context actions on .piframe or any descendant
+    expect(
+      layer.getContextActions(vaultDir, {
+        path: '.piframe',
+        name: '.piframe',
+        kind: 'folder',
+        extension: '',
+        children: []
+      })
+    ).toEqual([])
+    expect(
+      layer.getContextActions(vaultDir, {
+        path: '.piframe/custom.txt',
+        name: 'custom.txt',
+        kind: 'file',
+        extension: 'txt'
+      })
+    ).toEqual([])
+
+    // Context actions attempting to encrypt .piframe or files inside it return error
+    expect(await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PRIVATE, '.piframe')).toEqual({
+      status: 'error',
+      message: expect.stringContaining('.piframe')
+    })
+    expect(
+      await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PRIVATE, '.piframe/sessions')
+    ).toEqual({
+      status: 'error',
+      message: expect.stringContaining('.piframe')
+    })
+    expect(
+      await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PRIVATE, '.piframe/custom.txt')
+    ).toEqual({
+      status: 'error',
+      message: expect.stringContaining('.piframe')
+    })
+
+    // Normal read/write/create/rename/delete inside .piframe fall through (return null)
+    expect(layer.readText(vaultDir, '.piframe/custom.txt')).toBeNull()
+    expect(layer.writeText(vaultDir, '.piframe/custom.txt', 'edited')).toBeNull()
+    expect(layer.createFile(vaultDir, '.piframe', 'new.txt', 'hi')).toBeNull()
+    expect(layer.createFolder(vaultDir, '.piframe', 'sub')).toBeNull()
+    expect(layer.rename(vaultDir, '.piframe/custom.txt', 'renamed.txt')).toBeNull()
+    expect(layer.delete(vaultDir, '.piframe/custom.txt')).toBeNull()
+
+    // Even companion writes originating from a private file cannot encrypt into .piframe
+    expect(await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PRIVATE, 'secret.md')).toEqual({
+      status: 'ok'
+    })
+    expect(
+      layer.writeBytes(vaultDir, '.piframe/companion.png', new Uint8Array([1, 2, 3]), null, {
+        sourceFilePath: 'secret.md'
+      })
+    ).toBeNull()
+
+    // Moving a private file or private folder into .piframe is blocked
+    expect(() => layer.move(vaultDir, 'secret.md', '.piframe')).toThrow(/\.piframe/)
+    expect(
+      await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PRIVATE, 'private-dir')
+    ).toEqual({ status: 'ok' })
+    expect(() => layer.move(vaultDir, 'private-dir', '.piframe')).toThrow(/\.piframe/)
+  })
+})

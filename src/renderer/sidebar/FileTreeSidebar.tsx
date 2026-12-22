@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type JSX } from 'react'
-import type { PiframeFileHandlerContribution, VaultInfo, VaultTreeNode } from '@shared/types'
-import { Icon, type ActionIcon } from '../components/ActionButton'
+import type {
+  PiframeFileHandlerContribution,
+  VaultInfo,
+  VaultTreeNode
+} from '@shared/types'
+import { Icon, isActionIcon, type ActionIcon } from '../components/ActionButton'
 import Menu, { ContextMenu, type MenuItem } from '../components/Menu'
 
 export interface FileTreeSidebarProps {
@@ -8,6 +12,8 @@ export interface FileTreeSidebarProps {
   recentVaults: VaultInfo[]
   tree: VaultTreeNode[]
   showHiddenFiles?: boolean
+  expandedFolders?: string[]
+  onExpandedFoldersChange?: (expandedFolders: string[]) => void
   activeFilePath: string | null
   width: number
   busy?: boolean
@@ -26,6 +32,8 @@ export interface FileTreeSidebarProps {
   getFileHandlers?: (relPath: string) => PiframeFileHandlerContribution[]
   /** Triggered when the user clicks "Open with…" in a file's context menu. */
   onOpenWith?: (node: VaultTreeNode) => void
+  /** Triggered when clicking a file-layer contributed context action on a tree node. */
+  onRunNodeContextAction?: (actionId: string, node: VaultTreeNode) => void
 }
 
 type DraggedEntry = { path: string; kind: 'file' | 'folder' }
@@ -37,6 +45,16 @@ const MAX_SIDEBAR_WIDTH = 420
 function parentOf(relPath: string): string {
   const idx = relPath.lastIndexOf('/')
   return idx < 0 ? '' : relPath.slice(0, idx)
+}
+
+function ancestorsAndSelf(folderPath: string): string[] {
+  if (!folderPath) return []
+  const parts = folderPath.split('/')
+  const out: string[] = []
+  for (let i = 0; i < parts.length; i += 1) {
+    out.push(parts.slice(0, i + 1).join('/'))
+  }
+  return out
 }
 
 function hasDroppedFiles(event: DragEvent): boolean {
@@ -99,6 +117,8 @@ export default function FileTreeSidebar({
   recentVaults,
   tree,
   showHiddenFiles = false,
+  expandedFolders,
+  onExpandedFoldersChange,
   activeFilePath,
   width,
   busy = false,
@@ -114,9 +134,15 @@ export default function FileTreeSidebar({
   onPickVault,
   onSelectVault,
   getFileHandlers,
-  onOpenWith
+  onOpenWith,
+  onRunNodeContextAction
 }: FileTreeSidebarProps): JSX.Element {
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const isControlled = expandedFolders !== undefined && onExpandedFoldersChange !== undefined
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState<string[]>(
+    () => expandedFolders ?? []
+  )
+  const effectiveExpanded = isControlled ? expandedFolders : uncontrolledExpanded
+  const expandedSet = useMemo(() => new Set(effectiveExpanded), [effectiveExpanded])
   const [selectedFolder, setSelectedFolder] = useState('')
   const [draftFolder, setDraftFolder] = useState<{ parent: string } | null>(null)
   const [draftFile, setDraftFile] = useState<{ parent: string } | null>(null)
@@ -130,23 +156,28 @@ export default function FileTreeSidebar({
     [tree, showHiddenFiles]
   )
 
+  const commitExpanded = (next: string[]): void => {
+    if (isControlled) {
+      onExpandedFoldersChange(next)
+    } else {
+      setUncontrolledExpanded(next)
+    }
+  }
+
   const toggleFolder = (path: string): void => {
-    setCollapsed((current) => {
-      const next = new Set(current)
-      if (next.has(path)) next.delete(path)
-      else next.add(path)
-      return next
-    })
+    const next = new Set(expandedSet)
+    if (next.has(path)) next.delete(path)
+    else next.add(path)
+    commitExpanded([...next])
   }
 
   const expandFolder = (path: string): void => {
     if (!path) return
-    setCollapsed((current) => {
-      if (!current.has(path)) return current
-      const next = new Set(current)
-      next.delete(path)
-      return next
-    })
+    const required = ancestorsAndSelf(path)
+    if (required.every((p) => expandedSet.has(p))) return
+    const next = new Set(expandedSet)
+    for (const p of required) next.add(p)
+    commitExpanded([...next])
   }
 
   const startNewFile = (parent: string): void => {
@@ -233,6 +264,7 @@ export default function FileTreeSidebar({
       event.preventDefault()
       event.stopPropagation()
       setDropHint(null)
+      expandFolder(folder)
       void onImportDropped(folder, files)
       return
     }
@@ -244,6 +276,7 @@ export default function FileTreeSidebar({
     event.stopPropagation()
     const source = draggingRef.current.path
     endDrag()
+    expandFolder(folder)
     void onMove(source, folder)
   }
 
@@ -306,6 +339,17 @@ export default function FileTreeSidebar({
   ]
 
   const buildContextItems = (node: VaultTreeNode): MenuItem[] => {
+    const layerItems: MenuItem[] =
+      onRunNodeContextAction && node.contextActions && node.contextActions.length > 0
+        ? node.contextActions.map((action) => ({
+            id: `layer:${action.id}`,
+            label: action.label,
+            ...(isActionIcon(action.icon) ? { icon: <Icon name={action.icon} /> } : {}),
+            ...(action.separatorBefore ? { separatorBefore: true } : {}),
+            onSelect: () => onRunNodeContextAction(action.id, node)
+          }))
+        : []
+
     if (node.kind === 'folder') {
       return [
         {
@@ -320,6 +364,7 @@ export default function FileTreeSidebar({
           icon: <Icon name="folderPlus" />,
           onSelect: () => startNewFolder(node.path)
         },
+        ...layerItems,
         {
           id: 'rename',
           label: 'Rename',
@@ -357,11 +402,12 @@ export default function FileTreeSidebar({
 
     return [
       ...openWithItems,
+      ...layerItems,
       {
         id: 'rename',
         label: 'Rename',
         icon: <Icon name="edit" />,
-        separatorBefore: openWithItems.length > 0,
+        separatorBefore: openWithItems.length > 0 || layerItems.length > 0,
         onSelect: () => setRenaming({ path: node.path })
       },
       {
@@ -384,7 +430,7 @@ export default function FileTreeSidebar({
     nodes.map((node) => {
       if (node.kind === 'folder') {
         const open =
-          !collapsed.has(node.path) || draftFolder?.parent === node.path || draftFile?.parent === node.path
+          expandedSet.has(node.path) || draftFolder?.parent === node.path || draftFile?.parent === node.path
         const hint =
           dropHint?.kind === 'folder' &&
           dropHint.path === node.path &&
@@ -425,6 +471,9 @@ export default function FileTreeSidebar({
                   label={
                     <>
                       <Icon name={open ? 'folderOpen' : 'folder'} className="writing-tree-icon" />
+                      {isActionIcon(node.badge) && (
+                        <Icon name={node.badge} className="writing-tree-badge" />
+                      )}
                       <span className="writing-tree-label-text" title={node.path}>
                         {node.name}
                       </span>
@@ -497,6 +546,9 @@ export default function FileTreeSidebar({
             label={
               <>
                 <Icon name={fileIcon(node)} className="writing-tree-icon" />
+                {isActionIcon(node.badge) && (
+                  <Icon name={node.badge} className="writing-tree-badge" />
+                )}
                 <span className="writing-tree-label-text" title={node.path}>
                   {displayLabel(node)}
                 </span>

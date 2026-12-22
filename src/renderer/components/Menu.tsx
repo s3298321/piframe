@@ -193,7 +193,7 @@ function MenuPortal({
       )}
       {items.map((item, i) => (
         <Fragment key={item.id}>
-          {item.separatorBefore && <div className="menu-separator" role="separator" />}
+          {i > 0 && item.separatorBefore && <div className="menu-separator" role="separator" />}
           {item.headingBefore && (
             <div className="menu-heading" role="presentation">
               {item.headingBefore}

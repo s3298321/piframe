@@ -28,8 +28,6 @@ import type {
 } from '../../shared/types'
 import {
   getRealVaultRoot,
-  isHiddenSystemEntry,
-  isInsidePiframeDir,
   isSymlinkEscapingVault,
   normalizeRelPath,
   resolveVaultPath,
@@ -400,7 +398,7 @@ function copyDirectoryRecursiveSafe(srcDir: string, destDir: string): void {
   mkdirSync(destDir, { recursive: true })
   const entries = readdirSync(srcDir, { withFileTypes: true })
   for (const entry of entries) {
-    if (entry.name === '.piframe' || entry.name === '.DS_Store' || entry.name === '.git') {
+    if (entry.name.endsWith(TEMP_FILE_SUFFIX)) {
       continue
     }
     const srcChild = path.join(srcDir, entry.name)
@@ -450,10 +448,6 @@ export function importDroppedEntries(
     }
 
     const baseName = path.basename(srcAbs)
-    if (baseName === '.piframe' || baseName === '.git' || baseName === '.DS_Store') {
-      continue
-    }
-
     const destName = uniqueImportName(targetFolderAbs, baseName)
     const destRel = targetFolderRel.length > 0 ? `${targetFolderRel}/${destName}` : destName
     const destAbs = resolveVaultPath(vaultPath, destRel)
@@ -494,9 +488,6 @@ function scanDirectory(dirAbs: string, parentRel: string, realRoot: string): Vau
       continue
     }
     const relPath = parentRel.length > 0 ? `${parentRel}/${entry.name}` : entry.name
-    if (isInsidePiframeDir(relPath) || isHiddenSystemEntry(relPath)) {
-      continue
-    }
 
     const absPath = path.join(dirAbs, entry.name)
     if (isSymlinkEscapingVault(realRoot, absPath)) {

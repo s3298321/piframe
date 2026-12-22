@@ -9,6 +9,7 @@ import type {
   ExtensionDialogResponse,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
+  FileWriteContext,
   PiAuthFlowEvent,
   PiPackageProgressEvent,
   PiPackageScope,
@@ -20,6 +21,7 @@ import type {
   PiframeExtensionSettingsChangedEvent,
   ThemeId,
   ThemeState,
+  VaultFileLayerStatus,
   VaultSettings,
   VaultWatchEvent,
   VoiceConnectArgs,
@@ -76,16 +78,45 @@ const api: PiframeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.vault.updateSettings, patch),
     getTree: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getTree),
     watch: (handler: (event: VaultWatchEvent) => void) =>
-      subscribe<VaultWatchEvent>(IPC_CHANNELS.vault.onWatchEvent, handler)
+      subscribe<VaultWatchEvent>(IPC_CHANNELS.vault.onWatchEvent, handler),
+    getFileLayerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getFileLayerStatus),
+    onFileLayerStatusChanged: (handler: (status: VaultFileLayerStatus) => void) =>
+      subscribe<VaultFileLayerStatus>(IPC_CHANNELS.vault.onFileLayerStatusChanged, handler),
+    getNodeContextActions: (relPath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.vault.getNodeContextActions, relPath),
+    runNodeContextAction: (actionId: string, relPath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.vault.runNodeContextAction, actionId, relPath)
   },
   files: {
     stat: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.files.stat, relPath),
     readText: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.files.readText, relPath),
     readBytes: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.files.readBytes, relPath),
-    writeText: (relPath: string, content: string, expectedHash?: string | null) =>
-      ipcRenderer.invoke(IPC_CHANNELS.files.writeText, relPath, content, expectedHash ?? null),
-    writeBytes: (relPath: string, bytes: Uint8Array, expectedHash?: string | null) =>
-      ipcRenderer.invoke(IPC_CHANNELS.files.writeBytes, relPath, bytes, expectedHash ?? null),
+    writeText: (
+      relPath: string,
+      content: string,
+      expectedHash?: string | null,
+      context?: FileWriteContext
+    ) =>
+      ipcRenderer.invoke(
+        IPC_CHANNELS.files.writeText,
+        relPath,
+        content,
+        expectedHash ?? null,
+        context
+      ),
+    writeBytes: (
+      relPath: string,
+      bytes: Uint8Array,
+      expectedHash?: string | null,
+      context?: FileWriteContext
+    ) =>
+      ipcRenderer.invoke(
+        IPC_CHANNELS.files.writeBytes,
+        relPath,
+        bytes,
+        expectedHash ?? null,
+        context
+      ),
     getAssetUrl: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.files.getAssetUrl, relPath),
     createFile: (parentRelPath: string, name: string, initialContent?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.files.createFile, parentRelPath, name, initialContent),

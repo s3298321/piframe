@@ -20,6 +20,11 @@ import type {
   ExtensionSecretStatus,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
+  FileBinaryWriteResult,
+  FileBytesResult,
+  FileStatResult,
+  FileTextResult,
+  FileWriteResult,
   NavigationEntry,
   PiPackageInfo,
   PiPackageScope,
@@ -28,10 +33,12 @@ import type {
   PiframeExtensionEvent,
   PiframeExtensionSettingsChangedEvent,
   PiframeFileHandlerContribution,
+  PiframeFileLayerContribution,
   PiframeSettingsTabContribution,
   PiframeWorkspaceContribution
 } from '../../shared/types'
 import { ensurePiAgentPaths } from '../pi/agent-dir'
+import type { VaultFileLayer } from '../vault/file-layer'
 import { inspectExtensionDirectory, type ParsedPiframeManifest } from './manifest'
 import { toExtensionModuleUrl } from './protocol'
 import { ExtensionSettingsStore } from './settings-store'
@@ -52,6 +59,28 @@ export interface ExtensionBackendSettingsApi {
   onChange: (handler: (event: PiframeExtensionSettingsChangedEvent) => void) => () => void
 }
 
+export interface ExtensionBackendFilesApi {
+  stat: (relPath: string) => FileStatResult
+  readText: (relPath: string) => FileTextResult
+  readBytes: (relPath: string) => FileBytesResult
+  writeText: (relPath: string, content: string, expectedHash?: string | null) => FileWriteResult
+  writeBytes: (
+    relPath: string,
+    bytes: Uint8Array,
+    expectedHash?: string | null
+  ) => FileBinaryWriteResult
+}
+
+export type VaultFileLayerRegistration = Omit<VaultFileLayer, 'extensionId' | 'promptEntryUrl'> & {
+  extensionId?: string
+  promptEntryUrl?: string | null
+}
+
+export interface PiframeVaultPort {
+  files: ExtensionBackendFilesApi
+  setFileLayer: (layer: VaultFileLayer | null) => void
+}
+
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
@@ -59,6 +88,8 @@ export interface PiframeMainContext {
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
   settings: ExtensionBackendSettingsApi
+  files: ExtensionBackendFilesApi
+  registerFileLayer: (layer: VaultFileLayerRegistration) => () => void
 }
 
 export interface PiframeNavigationPort {
@@ -68,6 +99,7 @@ export interface PiframeNavigationPort {
 
 export interface PiframeExtensionManagerOptions {
   navigation?: PiframeNavigationPort
+  vault?: PiframeVaultPort
 }
 
 export interface PiframeGlobalHostBridge {
@@ -190,19 +222,27 @@ export class PiframeExtensionManager {
   private readonly rootDirById = new Map<string, string>()
   private readonly rpcHandlers = new Map<string, Map<string, BackendRpcHandler>>()
   private readonly loadedBackends: LoadedBackend[] = []
+  private readonly fileLayerDisposers: Array<() => void> = []
+  private activeFileLayer: VaultFileLayer | null = null
   private readonly eventListeners = new Set<(event: PiframeExtensionEvent) => void>()
   private readonly changeListeners = new Set<(extensions: PiframeExtensionDescriptor[]) => void>()
   private readonly settingsStore = new ExtensionSettingsStore()
   private navigationPort: PiframeNavigationPort | null = null
+  private vaultPort: PiframeVaultPort | null = null
   private lifecycleQueue: Promise<void> = Promise.resolve()
 
   constructor(options?: PiframeExtensionManagerOptions) {
     this.navigationPort = options?.navigation ?? null
+    this.vaultPort = options?.vault ?? null
     this.installGlobalHostBridge()
   }
 
   setNavigationPort(port: PiframeNavigationPort | null): void {
     this.navigationPort = port
+  }
+
+  setVaultPort(port: PiframeVaultPort | null): void {
+    this.vaultPort = port
   }
 
   private installGlobalHostBridge(): void {
@@ -471,6 +511,19 @@ export class PiframeExtensionManager {
         entryUrl: toExtensionModuleUrl(meta.id, st.entry, this.reloadVersion)
       }))
 
+      const fileLayer: PiframeFileLayerContribution | undefined = meta.piframe?.fileLayer
+        ? {
+            extensionId: meta.id,
+            id: meta.piframe.fileLayer.id,
+            label: meta.piframe.fileLayer.label,
+            promptEntryUrl: toExtensionModuleUrl(
+              meta.id,
+              meta.piframe.fileLayer.promptEntry,
+              this.reloadVersion
+            )
+          }
+        : undefined
+
       const descriptor: PiframeExtensionDescriptor = {
         id: meta.id,
         name: meta.name,
@@ -486,6 +539,7 @@ export class PiframeExtensionManager {
         workspaces,
         chatBlocks,
         settingsTabs,
+        ...(fileLayer ? { fileLayer } : {}),
         ...(meta.error ? { error: meta.error } : {})
       }
 
@@ -500,7 +554,12 @@ export class PiframeExtensionManager {
 
       if (entry.manifest?.main) {
         try {
-          await this.loadMainBackend(id, entry.descriptor.rootDir, entry.manifest.main)
+          await this.loadMainBackend(
+            id,
+            entry.descriptor.rootDir,
+            entry.manifest.main,
+            entry.descriptor.fileLayer?.promptEntryUrl ?? null
+          )
         } catch (err) {
           entry.descriptor.error = `Backend failed to load: ${(err as Error).message}`
           entry.descriptor.hasBackend = false
@@ -543,10 +602,29 @@ export class PiframeExtensionManager {
     return map
   }
 
+  private createBackendFilesApi(): ExtensionBackendFilesApi {
+    const requirePort = (): ExtensionBackendFilesApi => {
+      if (!this.vaultPort) {
+        throw new Error('Vault file API is unavailable in this host runtime.')
+      }
+      return this.vaultPort.files
+    }
+    return {
+      stat: (relPath) => requirePort().stat(relPath),
+      readText: (relPath) => requirePort().readText(relPath),
+      readBytes: (relPath) => requirePort().readBytes(relPath),
+      writeText: (relPath, content, expectedHash) =>
+        requirePort().writeText(relPath, content, expectedHash),
+      writeBytes: (relPath, bytes, expectedHash) =>
+        requirePort().writeBytes(relPath, bytes, expectedHash)
+    }
+  }
+
   private async loadMainBackend(
     extensionId: string,
     rootDir: string,
-    mainRelPath: string
+    mainRelPath: string,
+    promptEntryUrl: string | null = null
   ): Promise<void> {
     const absPath = path.resolve(rootDir, mainRelPath)
     const moduleUrl = `${pathToFileURL(absPath).href}?v=${this.reloadVersion}`
@@ -571,7 +649,32 @@ export class PiframeExtensionManager {
       emit: (event, payload) => {
         this.emitExtensionEvent({ extensionId, event, payload })
       },
-      settings: this.createBackendSettingsApi(extensionId)
+      settings: this.createBackendSettingsApi(extensionId),
+      files: this.createBackendFilesApi(),
+      registerFileLayer: (layerInput) => {
+        const resolvedPromptUrl = layerInput.promptEntryUrl ?? promptEntryUrl
+        const resolvedLayer = new Proxy(layerInput as VaultFileLayer, {
+          get(target, prop) {
+            if (prop === 'extensionId') return extensionId
+            if (prop === 'promptEntryUrl') return resolvedPromptUrl
+            const val = Reflect.get(target, prop, target)
+            return typeof val === 'function' ? val.bind(target) : val
+          }
+        })
+        this.activeFileLayer = resolvedLayer
+        this.vaultPort?.setFileLayer(resolvedLayer)
+        let disposed = false
+        const unregister = (): void => {
+          if (disposed) return
+          disposed = true
+          if (this.activeFileLayer === resolvedLayer) {
+            this.activeFileLayer = null
+            this.vaultPort?.setFileLayer(null)
+          }
+        }
+        this.fileLayerDisposers.push(unregister)
+        return unregister
+      }
     }
 
     const maybeDispose = await init(ctx)
@@ -586,6 +689,14 @@ export class PiframeExtensionManager {
   }
 
   private async disposeBackends(): Promise<void> {
+    const layerDisposers = this.fileLayerDisposers.splice(0, this.fileLayerDisposers.length)
+    for (const unregister of layerDisposers) {
+      try {
+        unregister()
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
     const toDispose = this.loadedBackends.splice(0, this.loadedBackends.length)
     for (const backend of toDispose) {
       try {

@@ -55,9 +55,29 @@ export interface SessionMetaInput {
 function defaultVaultSettings(): VaultSettings {
   return {
     ...DEFAULT_VAULT_SETTINGS,
+    expandedFolders: [],
     fileHandlerOverrides: {},
     threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS }
   }
+}
+
+function sanitizeExpandedFolders(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) {
+    return null
+  }
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue
+    try {
+      const normalized = normalizeRelPath(entry)
+      if (normalized.length > 0) {
+        seen.add(normalized)
+      }
+    } catch {
+      // Skip invalid or traversal paths.
+    }
+  }
+  return [...seen]
 }
 
 function sanitizeThreadTitleGeneration(raw: unknown): ThreadTitleGenerationSettings | null {
@@ -146,6 +166,13 @@ function applySettingValue(target: VaultSettings, key: string, value: unknown): 
         target.showHiddenFiles = value
       }
       break
+    case 'expandedFolders': {
+      const sanitized = sanitizeExpandedFolders(value)
+      if (sanitized !== null) {
+        target.expandedFolders = sanitized
+      }
+      break
+    }
     case 'fileHandlerOverrides': {
       const sanitized = sanitizeFileHandlerOverrides(value)
       if (sanitized !== null) {

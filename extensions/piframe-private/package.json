@@ -1,0 +1,49 @@
+{
+  "name": "piframe-private",
+  "version": "0.1.0",
+  "description": "Post-quantum encrypted private files and folders for piframe vaults (unreadable by Pi sessions and external apps)",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "index.ts",
+    "dist/piframe/",
+    "resources/",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "piframe": {
+    "apiVersion": 1,
+    "main": "./dist/piframe/main.mjs",
+    "fileLayer": {
+      "id": "private-files",
+      "label": "Private Files",
+      "promptEntry": "./dist/piframe/prompt.mjs"
+    },
+    "settingsTabs": [
+      {
+        "id": "private-files",
+        "label": "Private Files",
+        "icon": "./resources/lock-icon.svg",
+        "entry": "./dist/piframe/settings.mjs"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "vite build && vite build --config vite.settings.config.ts && vite build --config vite.main.config.ts",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "jsdom": "^31.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

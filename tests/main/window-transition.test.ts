@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createWindowRevealGate } from '../../src/main/window-transition'
+import {
+  createWindowRevealGate,
+  resolveWindowSurfaceOptions
+} from '../../src/main/window-transition'
 
 describe('createWindowRevealGate', () => {
   beforeEach(() => {
@@ -86,5 +89,59 @@ describe('createWindowRevealGate', () => {
     disposedGate.markFailed()
     vi.runAllTimers()
     expect(onRevealDisposed).not.toHaveBeenCalled()
+  })
+})
+
+describe('resolveWindowSurfaceOptions', () => {
+  it('keeps the welcome window solid-opaque on macOS to prevent vibrancy transparency flicker', () => {
+    expect(
+      resolveWindowSurfaceOptions({
+        mode: 'welcome',
+        platform: 'darwin',
+        solidBackgroundColor: '#111110',
+        reducedTransparency: false
+      })
+    ).toEqual({
+      backgroundColor: '#111110'
+    })
+  })
+
+  it('enables macOS vibrancy on the workspace window when reduced transparency is off', () => {
+    expect(
+      resolveWindowSurfaceOptions({
+        mode: 'workspace',
+        platform: 'darwin',
+        solidBackgroundColor: '#111110',
+        reducedTransparency: false
+      })
+    ).toEqual({
+      vibrancy: 'under-window',
+      visualEffectState: 'followWindow',
+      backgroundColor: '#00000000'
+    })
+  })
+
+  it('falls back to solid background when reduced transparency is enabled or off macOS', () => {
+    expect(
+      resolveWindowSurfaceOptions({
+        mode: 'workspace',
+        platform: 'darwin',
+        solidBackgroundColor: '#faf8f5',
+        reducedTransparency: true
+      })
+    ).toEqual({
+      backgroundColor: '#faf8f5'
+    })
+
+    expect(
+      resolveWindowSurfaceOptions({
+        mode: 'workspace',
+        platform: 'linux',
+        solidBackgroundColor: '#111110',
+        reducedTransparency: false
+      })
+    ).toEqual({
+      backgroundColor: '#111110'
+    })
   })
 })

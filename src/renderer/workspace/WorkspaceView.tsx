@@ -19,13 +19,21 @@ import {
   createExtensionSettingsApi,
   ExtensionMount,
   type ExtensionModuleLoader,
-  type FileHandlerContext
+  type FileHandlerContext,
+  type FileLayerPromptContext
 } from '../extensions/ExtensionHost'
 import './workspace.css'
 
 export interface WorkspaceViewProps {
   vaultPath: string
   activeFilePath: string | null
+  activeNodeLocked?: boolean
+  fileLayerPrompt?: {
+    extensionId: string
+    label: string
+    entryUrl: string
+  } | null
+  onFileLayerUnlocked?: () => void
   themeState: ThemeState
   textScale?: number
   fileHandler: PiframeFileHandlerContribution | null
@@ -56,6 +64,9 @@ const NOOP_UPDATE_SCALE = (): void => {}
 export function WorkspaceView({
   vaultPath,
   activeFilePath,
+  activeNodeLocked = false,
+  fileLayerPrompt = null,
+  onFileLayerUnlocked,
   themeState,
   textScale = 1,
   fileHandler,
@@ -67,7 +78,11 @@ export function WorkspaceView({
   onOpenSettings,
   moduleLoader
 }: WorkspaceViewProps): JSX.Element {
-  const filesApi = useMemo(() => createExtensionFilesApi(), [])
+  const filesApi = useMemo(
+    () =>
+      createExtensionFilesApi(activeFilePath ? { sourceFilePath: activeFilePath } : undefined),
+    [activeFilePath]
+  )
 
   const externalChangeListeners = useRef(new Set<() => void>())
   const themeListeners = useRef(new Set<(theme: ThemeState) => void>())
@@ -170,6 +185,22 @@ export function WorkspaceView({
     onOpenSettings
   ])
 
+  const lockPromptContext = useMemo<FileLayerPromptContext | null>(() => {
+    if (!activeFilePath || !activeNodeLocked || !fileLayerPrompt) return null
+    return {
+      kind: 'fileLayerPrompt',
+      extensionId: fileLayerPrompt.extensionId,
+      mode: 'unlock',
+      vaultPath,
+      targetPath: activeFilePath,
+      theme: themeState,
+      rpc: createExtensionRpcApi(fileLayerPrompt.extensionId),
+      onComplete: () => {
+        onFileLayerUnlocked?.()
+      }
+    }
+  }, [activeFilePath, activeNodeLocked, fileLayerPrompt, vaultPath, themeState, onFileLayerUnlocked])
+
   if (!activeFilePath) {
     return (
       <main className="workspace-pane workspace-empty-state" aria-label="Workspace">
@@ -178,6 +209,34 @@ export function WorkspaceView({
           <h2>No file selected</h2>
           <p className="meta">
             Select a file in the sidebar, install an extension to view files, or chat with pi.
+          </p>
+        </div>
+      </main>
+    )
+  }
+
+  if (activeNodeLocked) {
+    if (fileLayerPrompt && lockPromptContext) {
+      return (
+        <main className="workspace-pane workspace-locked-state" aria-label="Workspace">
+          <ExtensionMount
+            entryUrl={fileLayerPrompt.entryUrl}
+            label={fileLayerPrompt.label}
+            context={lockPromptContext}
+            mountKey={`lock:${fileLayerPrompt.extensionId}:${vaultPath}:${activeFilePath}`}
+            className="file-layer-prompt-workspace"
+            moduleLoader={moduleLoader}
+          />
+        </main>
+      )
+    }
+    return (
+      <main className="workspace-pane workspace-empty-state" aria-label="Workspace">
+        <div className="workspace-empty-card">
+          <Icon name="lock" className="workspace-empty-icon" />
+          <h2>File locked</h2>
+          <p className="meta">
+            Unlock to view <code>{fileDisplayName(activeFilePath)}</code>.
           </p>
         </div>
       </main>

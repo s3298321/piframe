@@ -12,7 +12,8 @@
 }
 
 .workspace-empty-state,
-.workspace-unsupported-state {
+.workspace-unsupported-state,
+.workspace-locked-state {
   align-items: center;
   justify-content: center;
   padding: 2rem;
@@ -69,6 +70,23 @@
 .chat-extension-block,
 .chat-extension-block .extension-mount-canvas {
   height: auto;
+}
+
+.extension-mount-host.file-layer-prompt-workspace {
+  width: min(380px, 100%);
+  height: auto;
+}
+
+.extension-mount-host.file-layer-prompt-workspace .extension-mount-canvas,
+.extension-mount-host.file-layer-prompt-modal-mount,
+.extension-mount-host.file-layer-prompt-modal-mount .extension-mount-canvas {
+  height: auto;
+}
+
+.file-layer-prompt-dialog .pf-priv-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .extension-mount-loading {

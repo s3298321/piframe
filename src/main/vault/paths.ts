@@ -14,8 +14,6 @@ export const PIFRAME_CHAT_MEDIA_HOST = 'chat-media'
 
 const CHAT_MEDIA_FILENAME_RE = /^[a-zA-Z0-9_-]+\.[a-z0-9]{2,6}$/
 
-const SYSTEM_HIDDEN_SEGMENTS = new Set<string>(['.piframe', '.DS_Store', '.git'])
-
 export type VaultPathErrorCode = 'EINVAL' | 'EACCES' | 'ENOENT'
 
 export class VaultPathError extends Error {
@@ -34,7 +32,6 @@ export interface NormalizeRelPathOptions {
 
 export interface ResolveVaultPathOptions {
   allowEmpty?: boolean
-  allowPiframe?: boolean
   mustExist?: boolean
 }
 
@@ -102,9 +99,6 @@ export function validateEntryName(name: string): string {
   if (trimmed.includes('/') || trimmed.includes('\\')) {
     throw new VaultPathError('EINVAL', `Entry name must not contain path separators: ${name}`)
   }
-  if (trimmed === PIFRAME_DIR) {
-    throw new VaultPathError('EACCES', `Reserved entry name: ${PIFRAME_DIR}`)
-  }
   return trimmed
 }
 
@@ -137,7 +131,7 @@ function getNodeErrorCode(err: unknown): string | undefined {
 
 /**
  * Resolves a vault-relative path to a canonical absolute path inside `vaultPath`,
- * enforcing lexical containment, `.piframe/` protection, and `fs.realpathSync` symlink checks.
+ * enforcing lexical containment and `fs.realpathSync` symlink checks.
  */
 export function resolveVaultPath(
   vaultPath: string,
@@ -145,9 +139,6 @@ export function resolveVaultPath(
   options?: ResolveVaultPathOptions
 ): string {
   const normalized = normalizeRelPath(relPath, { allowEmpty: options?.allowEmpty })
-  if (!options?.allowPiframe && normalized.length > 0 && isInsidePiframeDir(normalized)) {
-    throw new VaultPathError('EACCES', `Access to ${PIFRAME_DIR} is not allowed: ${relPath}`)
-  }
 
   const realRoot = getRealVaultRoot(vaultPath)
   const candidate = normalized.length > 0 ? path.resolve(realRoot, normalized) : realRoot
@@ -229,24 +220,6 @@ export function isSymlinkEscapingVault(realVaultRoot: string, absPath: string): 
   }
 }
 
-/**
- * Returns true for entries hidden from the vault tree UI: `.piframe`, `.DS_Store`, `.git`.
- */
-export function isHiddenSystemEntry(relPath: string): boolean {
-  const normalized = normalizeRelPath(relPath, { allowEmpty: true })
-  if (normalized.length === 0) {
-    return false
-  }
-
-  for (const segment of normalized.split('/')) {
-    if (SYSTEM_HIDDEN_SEGMENTS.has(segment)) {
-      return true
-    }
-  }
-
-  return false
-}
-
 /** Converts an absolute path inside `realVaultRoot` to a vault-relative POSIX path, or null if outside. */
 export function toVaultRelPath(realVaultRoot: string, absPath: string): string | null {
   if (!isPathInsideRoot(realVaultRoot, absPath)) {
@@ -262,9 +235,6 @@ export function toVaultRelPath(realVaultRoot: string, absPath: string): string |
 /** Builds a `piframe-asset://vault/...` URL for a vault-relative POSIX path. */
 export function toAssetUrl(relPath: string): string {
   const normalized = normalizeRelPath(relPath)
-  if (isInsidePiframeDir(normalized)) {
-    throw new VaultPathError('EACCES', `Cannot create asset URL for ${PIFRAME_DIR} path: ${relPath}`)
-  }
   const encoded = normalized
     .split('/')
     .map((segment) => encodeURIComponent(segment))
@@ -392,11 +362,7 @@ export function fromAssetUrl(rawUrl: string): string | null {
   }
 
   try {
-    const normalized = normalizeRelPath(decodedSegments.join('/'))
-    if (isInsidePiframeDir(normalized)) {
-      return null
-    }
-    return normalized
+    return normalizeRelPath(decodedSegments.join('/'))
   } catch {
     return null
   }

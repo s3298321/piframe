@@ -49,6 +49,8 @@ export interface VaultSettings {
   activeWorkspaceId: string
   /** Whether dotfiles and dot-directories (e.g. `.pi`, `.gitignore`) are shown in the file tree. */
   showHiddenFiles: boolean
+  /** Vault-relative paths of folders currently expanded in the file tree sidebar. */
+  expandedFolders: string[]
   /**
    * Per-vault default file handler overrides mapping format key
    * (e.g. ".md", "name:makefile", "extensionless") to "<extensionId>:<handlerId>".
@@ -73,6 +75,7 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   activeFilePath: null,
   activeWorkspaceId: 'files',
   showHiddenFiles: false,
+  expandedFolders: [],
   fileHandlerOverrides: {},
   threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS },
   voiceProvider: null,
@@ -90,7 +93,35 @@ export interface VaultTreeNode {
   extension: string
   size?: number
   mtimeMs?: number
+  /** Optional icon badge rendered beside the filetype/folder icon (contributed by a file layer). */
+  badge?: string
+  /** Whether this node is managed/protected by an active file layer. */
+  protected?: boolean
+  /** Optional context-menu actions contributed by an active file layer. */
+  contextActions?: FileTreeContextAction[]
   children?: VaultTreeNode[]
+}
+
+export interface FileTreeContextAction {
+  id: string
+  label: string
+  icon?: string
+  separatorBefore?: boolean
+}
+
+export type FileLayerActionResult =
+  | { status: 'ok' }
+  | { status: 'needs_auth'; mode: 'setup' | 'unlock'; reason?: string }
+  | { status: 'error'; message: string }
+
+export interface VaultFileLayerStatus {
+  registered: boolean
+  extensionId: string | null
+  label: string | null
+  initialized: boolean
+  locked: boolean
+  promptEntryUrl: string | null
+  protectedFileCount: number
 }
 
 export interface VaultState {
@@ -125,6 +156,11 @@ export interface FileTextResult extends FileStatResult {
 
 export interface FileBytesResult extends FileStatResult {
   bytes: Uint8Array
+}
+
+export interface FileWriteContext {
+  /** Optional vault-relative path of the active file whose handler initiated this write. */
+  sourceFilePath?: string
 }
 
 export type FileWriteResult =
@@ -533,6 +569,14 @@ export interface PiframeSettingsTabContribution {
   entryUrl: string
 }
 
+export interface PiframeFileLayerContribution {
+  extensionId: string
+  id: string
+  label: string
+  /** Resolved `piframe-ext://<extensionId>/<promptEntry>?v=<rev>` URL for unlock/setup prompts. */
+  promptEntryUrl: string
+}
+
 export type ExtensionSettingsScope = 'user' | 'project'
 export type ExtensionSettingsReadScope = ExtensionSettingsScope | 'effective'
 export type ExtensionSecretSource = 'stored' | 'env' | 'command' | 'none'
@@ -566,6 +610,7 @@ export interface PiframeExtensionDescriptor {
   workspaces: PiframeWorkspaceContribution[]
   chatBlocks: PiframeChatBlockContribution[]
   settingsTabs: PiframeSettingsTabContribution[]
+  fileLayer?: PiframeFileLayerContribution
   error?: string
 }
 

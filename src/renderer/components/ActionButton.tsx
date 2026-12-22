@@ -47,6 +47,7 @@ const icons = {
   signOut: <path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M9 12h12m-4-4 4 4-4 4" />,
   key: <><circle cx="8" cy="8" r="5" /><path d="m12 12 9 9m-3-3 3-3m-6 0 3-3" /></>,
   lock: <><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></>,
+  unlock: <><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 7.4-2.1M12 14v3" /></>,
   book: <path d="M4 19V5a2 2 0 0 1 2-2h14v18H6a2 2 0 0 1 0-4h14M8 7h8M8 11h6" />,
   left: <path d="M20 12H4m6-6-6 6 6 6" />,
   chevronRight: <path d="m9 5 7 7-7 7" />,
@@ -65,6 +66,10 @@ const icons = {
 
 export type ActionIcon = keyof typeof icons
 type Props = ComponentProps<'button'> & { icon: ActionIcon }
+
+export function isActionIcon(name: string | undefined): name is ActionIcon {
+  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(icons, name)
+}
 
 /** One of the action icons on its own, for a row or badge that is not a button. */
 export function Icon({ name, className = 'action-button-icon' }: { name: ActionIcon; className?: string }): JSX.Element {

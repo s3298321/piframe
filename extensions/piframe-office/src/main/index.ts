@@ -166,7 +166,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     const vaultPath = requireVaultPath(ctx)
     const obj = requireParamsObject(params, 'office.readFile')
     const relPath = requireStringParam(obj, 'relPath', 'office.readFile')
-    return await readOfficeFile(vaultPath, relPath)
+    return await readOfficeFile(vaultPath, relPath, ctx.files)
   })
 
   ctx.registerRpc('office.readDocument', async (params) => {
@@ -178,7 +178,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     if (ext !== 'docx' && ext !== 'doc') {
       throw new VaultPathError('EINVAL', `Not a Word document extension (.docx/.doc): ${normalized}`)
     }
-    return await readOfficeFile(vaultPath, normalized)
+    return await readOfficeFile(vaultPath, normalized, ctx.files)
   })
 
   ctx.registerRpc('office.writeDocument', async (params) => {
@@ -187,7 +187,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     const relPath = requireStringParam(obj, 'relPath', 'office.writeDocument')
     const payload = validateDocumentWritePayload(obj.payload, 'office.writeDocument')
     const expectedHash = parseExpectedHash(obj, 'office.writeDocument')
-    return await writeOfficeDocument(vaultPath, relPath, payload, expectedHash)
+    return await writeOfficeDocument(vaultPath, relPath, payload, expectedHash, ctx.files)
   })
 
   ctx.registerRpc('office.readSpreadsheet', async (params) => {
@@ -202,7 +202,7 @@ export function activate(ctx: PiframeMainContext): () => void {
         `Not a spreadsheet extension (.xlsx/.xls): ${normalized}`
       )
     }
-    return await readOfficeFile(vaultPath, normalized)
+    return await readOfficeFile(vaultPath, normalized, ctx.files)
   })
 
   ctx.registerRpc('office.writeSpreadsheet', async (params) => {
@@ -211,14 +211,14 @@ export function activate(ctx: PiframeMainContext): () => void {
     const relPath = requireStringParam(obj, 'relPath', 'office.writeSpreadsheet')
     const workbook = validateWorkbookPayload(obj.workbook, 'office.writeSpreadsheet')
     const expectedHash = parseExpectedHash(obj, 'office.writeSpreadsheet')
-    return await writeOfficeSpreadsheet(vaultPath, relPath, workbook, expectedHash)
+    return await writeOfficeSpreadsheet(vaultPath, relPath, workbook, expectedHash, ctx.files)
   })
 
   ctx.registerRpc('office.convertToModern', async (params) => {
     const vaultPath = requireVaultPath(ctx)
     const obj = requireParamsObject(params, 'office.convertToModern')
     const relPath = requireStringParam(obj, 'relPath', 'office.convertToModern')
-    return await convertOfficeToModern(vaultPath, relPath)
+    return await convertOfficeToModern(vaultPath, relPath, ctx.files)
   })
 
   ctx.registerRpc('office.saveCopy', async (params) => {
@@ -226,7 +226,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     const obj = requireParamsObject(params, 'office.saveCopy')
     const relPath = requireStringParam(obj, 'relPath', 'office.saveCopy')
     const payload = validateSaveCopyPayload(obj.payload, 'office.saveCopy')
-    return await saveOfficeCopy(vaultPath, relPath, payload)
+    return await saveOfficeCopy(vaultPath, relPath, payload, ctx.files)
   })
 
   ctx.registerRpc('office.extractText', async (params) => {
@@ -246,9 +246,13 @@ export function activate(ctx: PiframeMainContext): () => void {
     const obj = requireParamsObject(params, 'office.exportDocumentPdf')
     const relPath = requireStringParam(obj, 'relPath', 'office.exportDocumentPdf')
     const normalized = normalizeRelPath(relPath)
-    const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
-    if (!statSync(absPath).isFile()) {
-      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+    if (ctx.files) {
+      ctx.files.stat(normalized)
+    } else {
+      const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+      if (!statSync(absPath).isFile()) {
+        throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+      }
     }
     const ext = getFileExtension(path.posix.basename(normalized))
     if (ext !== 'doc' && ext !== 'docx') {
@@ -267,7 +271,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     if (obj.payload !== undefined) {
       docPayload = validateDocumentWritePayload(obj.payload, 'office.exportDocumentPdf')
     } else {
-      const loaded = await readOfficeFile(vaultPath, normalized)
+      const loaded = await readOfficeFile(vaultPath, normalized, ctx.files)
       if (loaded.kind !== 'document') {
         throw new VaultPathError('EINVAL', `Not a Word document: ${normalized}`)
       }
@@ -286,9 +290,13 @@ export function activate(ctx: PiframeMainContext): () => void {
     const obj = requireParamsObject(params, 'office.exportSpreadsheetPdf')
     const relPath = requireStringParam(obj, 'relPath', 'office.exportSpreadsheetPdf')
     const normalized = normalizeRelPath(relPath)
-    const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
-    if (!statSync(absPath).isFile()) {
-      throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+    if (ctx.files) {
+      ctx.files.stat(normalized)
+    } else {
+      const absPath = resolveVaultPath(vaultPath, normalized, { mustExist: true })
+      if (!statSync(absPath).isFile()) {
+        throw new VaultPathError('EINVAL', `Not a file: ${normalized}`)
+      }
     }
     const ext = getFileExtension(path.posix.basename(normalized))
     if (ext !== 'xls' && ext !== 'xlsx') {
@@ -307,7 +315,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     if (obj.workbook !== undefined) {
       workbook = validateWorkbookPayload(obj.workbook, 'office.exportSpreadsheetPdf')
     } else {
-      const loaded = await readOfficeFile(vaultPath, normalized)
+      const loaded = await readOfficeFile(vaultPath, normalized, ctx.files)
       if (loaded.kind !== 'spreadsheet') {
         throw new VaultPathError('EINVAL', `Not a spreadsheet: ${normalized}`)
       }

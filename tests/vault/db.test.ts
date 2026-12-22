@@ -4,7 +4,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_VAULT_SETTINGS } from '../../src/shared/types'
-import { VaultDatabase } from '../../src/main/vault'
+import { VaultDatabase, VaultManager } from '../../src/main/vault'
 
 describe('vault/db (VaultDatabase)', () => {
   let vaultDir: string
@@ -35,6 +35,7 @@ describe('vault/db (VaultDatabase)', () => {
       activeFilePath: 'notes/welcome.md',
       activeWorkspaceId: 'courses',
       showHiddenFiles: true,
+      expandedFolders: ['notes', './notes/sub/', 'notes', '../escape', ''],
       fileHandlerOverrides: {
         '.CSV': 'piframe-text-editor:text-editor',
         extensionless: 'my-ext:plain',
@@ -57,6 +58,7 @@ describe('vault/db (VaultDatabase)', () => {
     expect(updated.activeFilePath).toBe('notes/welcome.md')
     expect(updated.activeWorkspaceId).toBe('courses')
     expect(updated.showHiddenFiles).toBe(true)
+    expect(updated.expandedFolders).toEqual(['notes', 'notes/sub'])
     expect(updated.fileHandlerOverrides).toEqual({
       '.csv': 'piframe-text-editor:text-editor',
       extensionless: 'my-ext:plain'
@@ -76,6 +78,34 @@ describe('vault/db (VaultDatabase)', () => {
 
     const reloaded = db.getSettings()
     expect(reloaded).toEqual(updated)
+  })
+
+  it('remaps and prunes expandedFolders on folder rename, move, and delete via VaultManager', () => {
+    db.close()
+    const vm = new VaultManager()
+    try {
+      vm.open(vaultDir)
+      vm.createFolder('', 'docs')
+      vm.createFolder('docs', 'nested')
+      vm.createFolder('', 'archive')
+      vm.updateSettings({ expandedFolders: ['docs', 'docs/nested', 'archive'] })
+
+      vm.rename('docs', 'guides')
+      expect(vm.getSettings().expandedFolders).toEqual(['guides', 'guides/nested', 'archive'])
+
+      vm.move('guides', 'archive')
+      expect(vm.getSettings().expandedFolders).toEqual([
+        'archive/guides',
+        'archive/guides/nested',
+        'archive'
+      ])
+
+      vm.delete('archive/guides')
+      expect(vm.getSettings().expandedFolders).toEqual(['archive'])
+    } finally {
+      vm.close()
+      db = new VaultDatabase(vaultDir)
+    }
   })
 
   it('ignores unknown setting keys instead of binding undefined to SQLite', () => {

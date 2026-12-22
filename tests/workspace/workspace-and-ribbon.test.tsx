@@ -381,4 +381,50 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     })
     expect(onDecline).toHaveBeenCalledTimes(2)
   })
+
+  it('mounts the file-layer unlock prompt instead of the file viewer when activeNodeLocked is true', async () => {
+    const viewerMount = vi.fn()
+    const promptMount = vi.fn((el: HTMLElement) => {
+      el.textContent = 'Unlock Private Files Prompt'
+    })
+    const moduleLoader: ExtensionModuleLoader = async (url) => {
+      if (url.includes('prompt.mjs')) return { default: promptMount as never }
+      return { default: viewerMount as never }
+    }
+
+    const mdHandler: PiframeFileHandlerContribution = {
+      extensionId: 'piframe-markdown',
+      id: 'markdown-editor',
+      label: 'Markdown',
+      extensions: ['.md'],
+      entryUrl: 'piframe-ext://piframe-markdown/editor.mjs?v=1'
+    }
+
+    act(() => {
+      root.render(
+        <WorkspaceView
+          vaultPath="/vault"
+          activeFilePath="secret.md"
+          activeNodeLocked={true}
+          fileLayerPrompt={{
+            extensionId: 'piframe-private',
+            label: 'Private Files',
+            entryUrl: 'piframe-ext://piframe-private/prompt.mjs?v=1'
+          }}
+          themeState={DEFAULT_THEME}
+          fileHandler={mdHandler}
+          externalChangeVersion={0}
+          onAskAbout={vi.fn()}
+          onRevealInFinder={vi.fn()}
+          onOpenSettings={vi.fn()}
+          moduleLoader={moduleLoader}
+        />
+      )
+    })
+
+    await flushReact()
+    expect(promptMount).toHaveBeenCalledTimes(1)
+    expect(viewerMount).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Unlock Private Files Prompt')
+  })
 })

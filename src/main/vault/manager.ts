@@ -20,11 +20,15 @@ import {
   DEFAULT_VAULT_SETTINGS,
   type FileBinaryWriteResult,
   type FileBytesResult,
+  type FileLayerActionResult,
   type FileStatResult,
   type FileTextResult,
+  type FileTreeContextAction,
+  type FileWriteContext,
   type FileWriteResult,
   type NavigationEntry,
   type PiSessionSummary,
+  type VaultFileLayerStatus,
   type VaultInfo,
   type VaultSettings,
   type VaultState,
@@ -32,6 +36,11 @@ import {
   type VaultWatchEvent
 } from '../../shared/types'
 import { type SessionMetaInput, VaultDatabase } from './db'
+import {
+  UNREGISTERED_FILE_LAYER_STATUS,
+  type VaultFileLayer,
+  type VaultFileLayerAssetResult
+} from './file-layer'
 import {
   atomicWriteBytes,
   buildVaultTree,
@@ -50,9 +59,8 @@ import {
 } from './files'
 import {
   getRealVaultRoot,
-  isHiddenSystemEntry,
-  isInsidePiframeDir,
   normalizeRelPath,
+  PIFRAME_DIR,
   resolveVaultPath,
   toAssetUrl,
   VaultPathError
@@ -80,6 +88,7 @@ interface ActiveVaultContext {
 function defaultSettingsCopy(): VaultSettings {
   return {
     ...DEFAULT_VAULT_SETTINGS,
+    expandedFolders: [],
     fileHandlerOverrides: {},
     threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS }
   }
@@ -117,6 +126,9 @@ export class VaultManager {
   private readonly pendingWatchPaths = new Set<string>()
   private readonly lastSelfWriteMtimeMs = new Map<string, number>()
   private readonly watchListeners = new Set<(event: VaultWatchEvent) => void>()
+  private readonly fileLayerStatusListeners = new Set<(status: VaultFileLayerStatus) => void>()
+  private fileLayer: VaultFileLayer | null = null
+  private unsubFileLayerChange: (() => void) | null = null
 
   constructor(options?: VaultManagerOptions) {
     this.userDataDir = options?.userDataDir ?? resolveDefaultUserDataDir()
@@ -152,7 +164,9 @@ export class VaultManager {
     this.startWatcher(realVaultPath)
 
     const settings = db.getSettings()
-    const tree = buildVaultTree(realVaultPath)
+    const tree = this.buildEffectiveTree(realVaultPath)
+
+    this.emitFileLayerStatusChanged()
 
     return {
       vault: info,
@@ -163,10 +177,16 @@ export class VaultManager {
 
   close(): void {
     this.stopWatcher()
+    try {
+      this.fileLayer?.onVaultClosed?.()
+    } catch {
+      // Best-effort key wipe.
+    }
     if (this.active !== null) {
       this.active.db.close()
       this.active = null
     }
+    this.emitFileLayerStatusChanged()
   }
 
   getVaultPath(): string | null {
@@ -178,7 +198,7 @@ export class VaultManager {
       return null
     }
     const settings = this.active.db.getSettings()
-    const tree = buildVaultTree(this.active.vaultPath)
+    const tree = this.buildEffectiveTree(this.active.vaultPath)
     return {
       vault: { ...this.active.info },
       settings,
@@ -200,7 +220,104 @@ export class VaultManager {
 
   getTree(): VaultTreeNode[] {
     const active = this.requireActive()
-    return buildVaultTree(active.vaultPath)
+    return this.buildEffectiveTree(active.vaultPath)
+  }
+
+  setFileLayer(layer: VaultFileLayer | null): void {
+    if (this.unsubFileLayerChange) {
+      this.unsubFileLayerChange()
+      this.unsubFileLayerChange = null
+    }
+    if (this.fileLayer && this.fileLayer !== layer) {
+      try {
+        this.fileLayer.onVaultClosed?.()
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+    this.fileLayer = layer
+    if (layer?.onChange) {
+      this.unsubFileLayerChange = layer.onChange(() => {
+        this.emitFileLayerStatusChanged()
+        if (this.active !== null) {
+          this.emitWatchEvent({ type: 'tree-changed' })
+        }
+      })
+    }
+    this.emitFileLayerStatusChanged()
+    if (this.active !== null) {
+      this.emitWatchEvent({ type: 'tree-changed' })
+    }
+  }
+
+  getFileLayerStatus(): VaultFileLayerStatus {
+    if (!this.fileLayer) {
+      return { ...UNREGISTERED_FILE_LAYER_STATUS }
+    }
+    if (!this.active) {
+      return {
+        registered: true,
+        extensionId: this.fileLayer.extensionId,
+        label: this.fileLayer.label,
+        initialized: false,
+        locked: false,
+        promptEntryUrl: this.fileLayer.promptEntryUrl ?? null,
+        protectedFileCount: 0
+      }
+    }
+    const snap = this.fileLayer.getStatus(this.active.vaultPath)
+    return {
+      registered: true,
+      extensionId: this.fileLayer.extensionId,
+      label: this.fileLayer.label,
+      initialized: snap.initialized,
+      locked: snap.locked,
+      promptEntryUrl: this.fileLayer.promptEntryUrl ?? null,
+      protectedFileCount: snap.protectedFileCount
+    }
+  }
+
+  onFileLayerStatusChanged(listener: (status: VaultFileLayerStatus) => void): () => void {
+    this.fileLayerStatusListeners.add(listener)
+    return () => {
+      this.fileLayerStatusListeners.delete(listener)
+    }
+  }
+
+  isProtectedPath(relPath: string): boolean {
+    if (!this.active || !this.fileLayer) return false
+    try {
+      const normalized = normalizeRelPath(relPath)
+      return this.fileLayer.isProtectedPath(this.active.vaultPath, normalized)
+    } catch {
+      return false
+    }
+  }
+
+  readAssetForProtocol(relPath: string): VaultFileLayerAssetResult | null {
+    if (!this.active || !this.fileLayer?.readAssetBytes) return null
+    return this.fileLayer.readAssetBytes(this.active.vaultPath, relPath)
+  }
+
+  getNodeContextActions(relPath: string): FileTreeContextAction[] {
+    if (!this.active || !this.fileLayer?.getContextActions) return []
+    const normalized = normalizeRelPath(relPath)
+    const node = this.findTreeNode(this.getTree(), normalized)
+    if (!node) return []
+    return this.fileLayer.getContextActions(this.active.vaultPath, node)
+  }
+
+  async runNodeContextAction(actionId: string, relPath: string): Promise<FileLayerActionResult> {
+    if (!this.active || !this.fileLayer?.runContextAction) {
+      return { status: 'error', message: 'No file layer is active for this vault.' }
+    }
+    const normalized = normalizeRelPath(relPath)
+    const result = await this.fileLayer.runContextAction(this.active.vaultPath, actionId, normalized)
+    if (result.status === 'ok') {
+      this.emitFileLayerStatusChanged()
+      this.emitWatchEvent({ type: 'tree-changed' })
+    }
+    return result
   }
 
   getRecent(): VaultInfo[] {
@@ -283,23 +400,41 @@ export class VaultManager {
 
   statFile(relPath: string): FileStatResult {
     const active = this.requireActive()
+    const intercepted = this.fileLayer?.statFile?.(active.vaultPath, relPath)
+    if (intercepted) return intercepted
     return statVaultFile(active.vaultPath, relPath)
   }
 
   readText(relPath: string): FileTextResult {
     const active = this.requireActive()
+    const intercepted = this.fileLayer?.readText?.(active.vaultPath, relPath)
+    if (intercepted) return intercepted
     return readVaultText(active.vaultPath, relPath)
   }
 
   readBytes(relPath: string): FileBytesResult {
     const active = this.requireActive()
+    const intercepted = this.fileLayer?.readBytes?.(active.vaultPath, relPath)
+    if (intercepted) return intercepted
     return readVaultBytes(active.vaultPath, relPath)
   }
 
-  writeText(relPath: string, content: string, expectedHash?: string | null): FileWriteResult {
+  writeText(
+    relPath: string,
+    content: string,
+    expectedHash?: string | null,
+    context?: FileWriteContext
+  ): FileWriteResult {
     const active = this.requireActive()
     const normalized = normalizeRelPath(relPath)
-    const result = writeVaultText(active.vaultPath, normalized, content, expectedHash)
+    const intercepted = this.fileLayer?.writeText?.(
+      active.vaultPath,
+      normalized,
+      content,
+      expectedHash,
+      context
+    )
+    const result = intercepted ?? writeVaultText(active.vaultPath, normalized, content, expectedHash)
     if (result.status === 'ok') {
       this.lastSelfWriteMtimeMs.set(normalized, result.mtimeMs)
     }
@@ -309,11 +444,19 @@ export class VaultManager {
   writeBytes(
     relPath: string,
     bytes: Uint8Array,
-    expectedHash?: string | null
+    expectedHash?: string | null,
+    context?: FileWriteContext
   ): FileBinaryWriteResult {
     const active = this.requireActive()
     const normalized = normalizeRelPath(relPath)
-    const result = writeVaultBytes(active.vaultPath, normalized, bytes, expectedHash)
+    const intercepted = this.fileLayer?.writeBytes?.(
+      active.vaultPath,
+      normalized,
+      bytes,
+      expectedHash,
+      context
+    )
+    const result = intercepted ?? writeVaultBytes(active.vaultPath, normalized, bytes, expectedHash)
     if (result.status === 'ok') {
       this.lastSelfWriteMtimeMs.set(normalized, result.mtimeMs)
     }
@@ -329,17 +472,31 @@ export class VaultManager {
 
   createFile(parentRelPath: string, name: string, initialContent?: string): VaultTreeNode {
     const active = this.requireActive()
+    const intercepted = this.fileLayer?.createFile?.(
+      active.vaultPath,
+      parentRelPath,
+      name,
+      initialContent
+    )
+    if (intercepted) {
+      this.emitFileLayerStatusChanged()
+      return intercepted
+    }
     return createVaultFile(active.vaultPath, parentRelPath, name, initialContent)
   }
 
   createFolder(parentRelPath: string, name: string): VaultTreeNode {
     const active = this.requireActive()
+    const intercepted = this.fileLayer?.createFolder?.(active.vaultPath, parentRelPath, name)
+    if (intercepted) return intercepted
     return createVaultFolder(active.vaultPath, parentRelPath, name)
   }
 
   rename(relPath: string, newName: string): VaultTreeNode {
     const active = this.requireActive()
-    const { oldRelPath, newRelPath, node } = renameVaultEntry(active.vaultPath, relPath, newName)
+    const intercepted = this.fileLayer?.rename?.(active.vaultPath, relPath, newName)
+    const { oldRelPath, newRelPath, node } =
+      intercepted ?? renameVaultEntry(active.vaultPath, relPath, newName)
     if (oldRelPath !== newRelPath) {
       this.syncRenamedReferences(active, oldRelPath, newRelPath)
     }
@@ -348,17 +505,19 @@ export class VaultManager {
 
   delete(relPath: string): void {
     const active = this.requireActive()
-    const deletedRelPath = deleteVaultEntry(active.vaultPath, relPath)
+    const intercepted = this.fileLayer?.delete?.(active.vaultPath, relPath)
+    const deletedRelPath = intercepted ?? deleteVaultEntry(active.vaultPath, relPath)
     this.syncDeletedReferences(active, deletedRelPath)
+    if (intercepted !== null && intercepted !== undefined) {
+      this.emitFileLayerStatusChanged()
+    }
   }
 
   move(sourceRelPath: string, targetFolderRelPath: string): VaultTreeNode {
     const active = this.requireActive()
-    const { oldRelPath, newRelPath, node } = moveVaultEntry(
-      active.vaultPath,
-      sourceRelPath,
-      targetFolderRelPath
-    )
+    const intercepted = this.fileLayer?.move?.(active.vaultPath, sourceRelPath, targetFolderRelPath)
+    const { oldRelPath, newRelPath, node } =
+      intercepted ?? moveVaultEntry(active.vaultPath, sourceRelPath, targetFolderRelPath)
     if (oldRelPath !== newRelPath) {
       this.syncRenamedReferences(active, oldRelPath, newRelPath)
     }
@@ -372,15 +531,27 @@ export class VaultManager {
 
   revealInFinder(relPath: string): void {
     const active = this.requireActive()
-    const absPath = resolveVaultPath(active.vaultPath, relPath, {
-      allowEmpty: true,
-      mustExist: true
-    })
+    const intercepted = this.fileLayer?.resolveRevealPath?.(active.vaultPath, relPath)
+    const absPath =
+      intercepted ??
+      resolveVaultPath(active.vaultPath, relPath, {
+        allowEmpty: true,
+        mustExist: true
+      })
     this.showItemInFolderFn(absPath)
   }
 
   importDropped(targetFolderRelPath: string, sourcePaths: string[]): VaultTreeNode[] {
     const active = this.requireActive()
+    const intercepted = this.fileLayer?.importDropped?.(
+      active.vaultPath,
+      targetFolderRelPath,
+      sourcePaths
+    )
+    if (intercepted) {
+      this.emitFileLayerStatusChanged()
+      return intercepted
+    }
     return importDroppedEntries(active.vaultPath, targetFolderRelPath, sourcePaths)
   }
 
@@ -454,9 +625,6 @@ export class VaultManager {
       } catch {
         continue
       }
-      if (isInsidePiframeDir(normalized)) {
-        continue
-      }
       const absPath = path.resolve(vaultPath, normalized)
       try {
         const stat = statSync(absPath)
@@ -479,6 +647,47 @@ export class VaultManager {
 
   // --- internals ---
 
+  private buildEffectiveTree(vaultPath: string): VaultTreeNode[] {
+    const raw = buildVaultTree(vaultPath)
+    if (!this.fileLayer) return raw
+    const transformed = this.fileLayer.transformTree(vaultPath, raw)
+    if (!this.fileLayer.getContextActions) return transformed
+    const getActions = this.fileLayer.getContextActions
+    const attachActions = (nodes: VaultTreeNode[]): VaultTreeNode[] =>
+      nodes.map((node) => {
+        const actions = getActions(vaultPath, node)
+        const children = node.children ? attachActions(node.children) : undefined
+        return {
+          ...node,
+          ...(actions.length > 0 ? { contextActions: actions } : {}),
+          ...(children ? { children } : {})
+        }
+      })
+    return attachActions(transformed)
+  }
+
+  private findTreeNode(nodes: VaultTreeNode[], relPath: string): VaultTreeNode | null {
+    for (const node of nodes) {
+      if (node.path === relPath) return node
+      if (node.kind === 'folder' && node.children) {
+        const hit = this.findTreeNode(node.children, relPath)
+        if (hit) return hit
+      }
+    }
+    return null
+  }
+
+  private emitFileLayerStatusChanged(): void {
+    const status = this.getFileLayerStatus()
+    for (const listener of this.fileLayerStatusListeners) {
+      try {
+        listener(status)
+      } catch {
+        // Isolate listener failures.
+      }
+    }
+  }
+
   private requireActive(): ActiveVaultContext {
     if (this.active === null) {
       throw new VaultPathError('ENOENT', 'No vault is currently open.')
@@ -492,23 +701,60 @@ export class VaultManager {
     newRelPath: string
   ): void {
     active.db.renameNavigationHistory(oldRelPath, newRelPath)
-    const activeFile = active.db.getSettings().activeFilePath
+    const currentSettings = active.db.getSettings()
+    const patch: Partial<VaultSettings> = {}
+
+    const activeFile = currentSettings.activeFilePath
     if (activeFile === oldRelPath) {
-      active.db.updateSettings({ activeFilePath: newRelPath })
+      patch.activeFilePath = newRelPath
     } else if (activeFile !== null && activeFile.startsWith(`${oldRelPath}/`)) {
-      const updated = `${newRelPath}/${activeFile.slice(oldRelPath.length + 1)}`
-      active.db.updateSettings({ activeFilePath: updated })
+      patch.activeFilePath = `${newRelPath}/${activeFile.slice(oldRelPath.length + 1)}`
+    }
+
+    let expandedChanged = false
+    const nextExpanded = new Set<string>()
+    for (const folder of currentSettings.expandedFolders) {
+      if (folder === oldRelPath) {
+        nextExpanded.add(newRelPath)
+        expandedChanged = true
+      } else if (folder.startsWith(`${oldRelPath}/`)) {
+        nextExpanded.add(`${newRelPath}/${folder.slice(oldRelPath.length + 1)}`)
+        expandedChanged = true
+      } else {
+        nextExpanded.add(folder)
+      }
+    }
+    if (expandedChanged) {
+      patch.expandedFolders = [...nextExpanded]
+    }
+
+    if (Object.keys(patch).length > 0) {
+      active.db.updateSettings(patch)
     }
   }
 
   private syncDeletedReferences(active: ActiveVaultContext, deletedRelPath: string): void {
     active.db.deleteNavigationHistory(deletedRelPath)
-    const activeFile = active.db.getSettings().activeFilePath
+    const currentSettings = active.db.getSettings()
+    const patch: Partial<VaultSettings> = {}
+
+    const activeFile = currentSettings.activeFilePath
     if (
       activeFile === deletedRelPath ||
       (activeFile !== null && activeFile.startsWith(`${deletedRelPath}/`))
     ) {
-      active.db.updateSettings({ activeFilePath: null })
+      patch.activeFilePath = null
+    }
+
+    const nextExpanded = currentSettings.expandedFolders.filter(
+      (folder) => folder !== deletedRelPath && !folder.startsWith(`${deletedRelPath}/`)
+    )
+    if (nextExpanded.length !== currentSettings.expandedFolders.length) {
+      patch.expandedFolders = nextExpanded
+    }
+
+    if (Object.keys(patch).length > 0) {
+      active.db.updateSettings(patch)
     }
   }
 
@@ -551,7 +797,13 @@ export class VaultManager {
         } catch {
           return
         }
-        if (isInsidePiframeDir(normalized) || isHiddenSystemEntry(normalized)) {
+        // Ignore live SQLite database/WAL churn so routine settings/navigation writes
+        // do not trigger spurious file-tree reloads.
+        if (
+          normalized === `${PIFRAME_DIR}/piframe.db` ||
+          normalized === `${PIFRAME_DIR}/piframe.db-wal` ||
+          normalized === `${PIFRAME_DIR}/piframe.db-shm`
+        ) {
           return
         }
         this.scheduleWatchFlush(normalized)
@@ -601,16 +853,29 @@ export class VaultManager {
     this.pendingWatchPaths.clear()
 
     let treeAffected = paths.length === 0
+    let fileLayerMetadataAffected = false
 
-    for (const relPath of paths) {
-      const absPath = path.resolve(vaultPath, relPath)
+    for (const diskRelPath of paths) {
+      if (this.fileLayer?.isMetadataPath(diskRelPath)) {
+        treeAffected = true
+        fileLayerMetadataAffected = true
+        continue
+      }
+
+      const logicalPath = this.fileLayer ? this.fileLayer.toLogicalPath(diskRelPath) : diskRelPath
+      if (logicalPath === null) {
+        treeAffected = true
+        continue
+      }
+
+      const absPath = path.resolve(vaultPath, diskRelPath)
       let stat
       try {
         stat = statSync(absPath)
       } catch {
         treeAffected = true
-        this.lastSelfWriteMtimeMs.delete(relPath)
-        this.emitWatchEvent({ type: 'file-removed', path: relPath })
+        this.lastSelfWriteMtimeMs.delete(logicalPath)
+        this.emitWatchEvent({ type: 'file-removed', path: logicalPath })
         continue
       }
 
@@ -620,17 +885,21 @@ export class VaultManager {
       }
 
       if (stat.isFile()) {
-        const lastSelfMtime = this.lastSelfWriteMtimeMs.get(relPath)
+        const lastSelfMtime = this.lastSelfWriteMtimeMs.get(logicalPath)
         if (lastSelfMtime !== undefined && Math.abs(stat.mtimeMs - lastSelfMtime) < 5) {
           continue
         }
         treeAffected = true
         this.emitWatchEvent({
           type: 'file-changed',
-          path: relPath,
+          path: logicalPath,
           mtimeMs: stat.mtimeMs
         })
       }
+    }
+
+    if (fileLayerMetadataAffected) {
+      this.emitFileLayerStatusChanged()
     }
 
     if (treeAffected) {

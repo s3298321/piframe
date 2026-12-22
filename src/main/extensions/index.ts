@@ -7,18 +7,22 @@ export {
   type ParsedPiframeManifest,
   type RawPiframeChatBlock,
   type RawPiframeFileHandler,
+  type RawPiframeFileLayer,
   type RawPiframeSettingsTab,
   type RawPiframeWorkspace
 } from './manifest'
 export {
   PiframeExtensionManager,
   type BackendRpcHandler,
+  type ExtensionBackendFilesApi,
   type ExtensionBackendSettingsApi,
   type ExtensionDiscoveryInput,
   type PiframeExtensionManagerOptions,
   type PiframeGlobalHostBridge,
   type PiframeMainContext,
-  type PiframeNavigationPort
+  type PiframeNavigationPort,
+  type PiframeVaultPort,
+  type VaultFileLayerRegistration
 } from './manager'
 export {
   createPiframeExtHandler,

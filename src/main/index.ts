@@ -24,6 +24,7 @@ import type {
   ExtensionDialogResponse,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
+  FileWriteContext,
   PiPackageScope,
   PiQueueMode,
   PiStreamingBehavior,
@@ -53,12 +54,16 @@ import {
   computeWelcomeWindowBounds,
   computeWorkspaceMinimumSize
 } from './window-bounds'
-import { createWindowRevealGate } from './window-transition'
+import {
+  createWindowRevealGate,
+  resolveWindowSurfaceOptions,
+  type WindowMode
+} from './window-transition'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
 const BOND_SOLID_BG = '#111110'
-const PANDA_SOLID_BG = '#fbfbfa'
+const PANDA_SOLID_BG = '#faf8f5'
 const APP_ICON_PATH = join(__dirname, '../../resources/icon.png')
 
 function loadAppIcon(): Electron.NativeImage | undefined {
@@ -88,6 +93,7 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null
 let transitioningWelcomeWindow: BrowserWindow | null = null
+const opaqueWindows = new WeakSet<BrowserWindow>()
 let vaultOpenInFlight: Promise<VaultState> | null = null
 const pendingWindowReadyCallbacks = new Map<number, () => void>()
 let currentTheme: ThemeId = 'bond'
@@ -101,6 +107,7 @@ let unsubPkgProgress: (() => void) | null = null
 let unsubExtEvents: (() => void) | null = null
 let unsubExtSettingsEvents: (() => void) | null = null
 let unsubWatchEvents: (() => void) | null = null
+let unsubFileLayerStatus: (() => void) | null = null
 let shutdownPromise: Promise<void> | null = null
 const isDev = Boolean(process.env['ELECTRON_RENDERER_URL'])
 
@@ -168,17 +175,16 @@ function resolveThemeState(): ThemeState {
 function syncWindowAppearance(win: BrowserWindow | null, state: ThemeState): void {
   if (!win || win.isDestroyed()) return
   const solidBg = state.effectiveAppearance === 'light' ? PANDA_SOLID_BG : BOND_SOLID_BG
+  const surface = resolveWindowSurfaceOptions({
+    mode: opaqueWindows.has(win) ? 'welcome' : 'workspace',
+    platform: process.platform,
+    solidBackgroundColor: solidBg,
+    reducedTransparency: state.reducedTransparency
+  })
   if (process.platform === 'darwin') {
-    if (state.reducedTransparency) {
-      win.setVibrancy(null)
-      win.setBackgroundColor(solidBg)
-    } else {
-      win.setVibrancy('under-window')
-      win.setBackgroundColor('#00000000')
-    }
-  } else {
-    win.setBackgroundColor(solidBg)
+    win.setVibrancy(surface.vibrancy ?? null)
   }
+  win.setBackgroundColor(surface.backgroundColor)
 }
 
 function applyTheme(
@@ -237,6 +243,20 @@ function requireExtensionManager(): PiframeExtensionManager {
       navigation: {
         getActiveFile: () => vaultManager?.getActiveFile() ?? null,
         getNavigationHistory: (limit) => vaultManager?.getNavigationHistory(limit) ?? []
+      },
+      vault: {
+        files: {
+          stat: (relPath) => requireVaultManager().statFile(relPath),
+          readText: (relPath) => requireVaultManager().readText(relPath),
+          readBytes: (relPath) => requireVaultManager().readBytes(relPath),
+          writeText: (relPath, content, expectedHash) =>
+            requireVaultManager().writeText(relPath, content, expectedHash),
+          writeBytes: (relPath, bytes, expectedHash) =>
+            requireVaultManager().writeBytes(relPath, bytes, expectedHash)
+        },
+        setFileLayer: (layer) => {
+          vaultManager?.setFileLayer(layer)
+        }
       }
     })
     unsubExtEvents = extensionManager.onEvent((event) => {
@@ -421,8 +441,10 @@ async function openVaultWithLifecycleInner(vaultPath: string): Promise<VaultStat
     piService = createPiService(vm)
   }
 
-  // Eagerly discover extensions so the left ribbon and file handlers populate immediately.
+  // Eagerly discover extensions so the left ribbon, file handlers, and file layers populate immediately.
   await piService.ensureResourcesLoaded(true).catch(() => undefined)
+  // Re-read state so `state.tree` reflects any registered file layer (e.g. lock badges, suffix mapping).
+  state = vm.getState() ?? state
 
   if (!hadVaultOpen && mainWindow && !mainWindow.isDestroyed()) {
     const welcomeWin = mainWindow
@@ -501,7 +523,7 @@ function handleImportDropped(
           typeof entry.name === 'string' && entry.name.trim().length > 0
             ? basename(entry.name.trim())
             : `dropped-file-${i + 1}`
-        if (rawName === '.' || rawName === '..' || rawName === '.piframe' || rawName === '.git') {
+        if (rawName === '.' || rawName === '..') {
           continue
         }
         let stagedPath = join(stagingDir, rawName)
@@ -537,6 +559,9 @@ function initializeServices(): void {
 
   unsubWatchEvents = vm.onWatchEvent((event) => {
     sendToMainWindow(IPC_CHANNELS.vault.onWatchEvent, event)
+  })
+  unsubFileLayerStatus = vm.onFileLayerStatusChanged((status) => {
+    sendToMainWindow(IPC_CHANNELS.vault.onFileLayerStatusChanged, status)
   })
 
   requireAuthManager()
@@ -591,6 +616,10 @@ async function shutdownServices(): Promise<void> {
       unsubWatchEvents()
       unsubWatchEvents = null
     }
+    if (unsubFileLayerStatus) {
+      unsubFileLayerStatus()
+      unsubFileLayerStatus = null
+    }
     try {
       vaultManager?.close()
     } catch {
@@ -632,6 +661,17 @@ function registerIpcHandlers(): void {
     }
   )
   ipcMain.handle(IPC_CHANNELS.vault.getTree, () => requireVaultManager().getTree())
+  ipcMain.handle(IPC_CHANNELS.vault.getFileLayerStatus, () =>
+    requireVaultManager().getFileLayerStatus()
+  )
+  ipcMain.handle(IPC_CHANNELS.vault.getNodeContextActions, (_event, relPath: string) =>
+    requireVaultManager().getNodeContextActions(relPath)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.vault.runNodeContextAction,
+    async (_event, actionId: string, relPath: string) =>
+      requireVaultManager().runNodeContextAction(actionId, relPath)
+  )
 
   // --- files.* ---
   ipcMain.handle(IPC_CHANNELS.files.stat, (_event, relPath: string) =>
@@ -645,13 +685,29 @@ function registerIpcHandlers(): void {
   )
   ipcMain.handle(
     IPC_CHANNELS.files.writeText,
-    (_event, relPath: string, content: string, expectedHash?: string | null) =>
-      requireVaultManager().writeText(relPath, content, expectedHash ?? null)
+    (
+      _event,
+      relPath: string,
+      content: string,
+      expectedHash?: string | null,
+      context?: FileWriteContext
+    ) => requireVaultManager().writeText(relPath, content, expectedHash ?? null, context)
   )
   ipcMain.handle(
     IPC_CHANNELS.files.writeBytes,
-    (_event, relPath: string, bytes: Uint8Array | ArrayBuffer, expectedHash?: string | null) =>
-      requireVaultManager().writeBytes(relPath, normalizeBytesInput(bytes), expectedHash ?? null)
+    (
+      _event,
+      relPath: string,
+      bytes: Uint8Array | ArrayBuffer,
+      expectedHash?: string | null,
+      context?: FileWriteContext
+    ) =>
+      requireVaultManager().writeBytes(
+        relPath,
+        normalizeBytesInput(bytes),
+        expectedHash ?? null,
+        context
+      )
   )
   ipcMain.handle(IPC_CHANNELS.files.getAssetUrl, (_event, relPath: string) =>
     requireVaultManager().getAssetUrl(relPath)
@@ -787,9 +843,20 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.pi.stageMedia, async (_event, entries: DroppedFilePayload[]) =>
     ensurePiService().stageChatMedia(Array.isArray(entries) ? entries : [])
   )
-  ipcMain.handle(IPC_CHANNELS.pi.stageVaultMedia, async (_event, relPath: string) =>
-    ensurePiService().stageVaultChatMedia(relPath)
-  )
+  ipcMain.handle(IPC_CHANNELS.pi.stageVaultMedia, async (_event, relPath: string) => {
+    if (requireVaultManager().isProtectedPath(relPath)) {
+      return {
+        attachments: [],
+        rejected: [
+          {
+            name: basename(relPath),
+            reason: 'Protected files cannot be attached directly to chat.'
+          }
+        ]
+      }
+    }
+    return ensurePiService().stageVaultChatMedia(relPath)
+  })
   ipcMain.handle(IPC_CHANNELS.pi.discardMedia, async (_event, storageName: string) =>
     ensurePiService().discardChatMedia(storageName)
   )
@@ -962,6 +1029,7 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
     options?.mode !== undefined
       ? options.mode === 'workspace'
       : vaultManager?.getVaultPath() !== null
+  const mode: WindowMode = isWorkspace ? 'workspace' : 'welcome'
   const recentCount = isWorkspace ? 0 : (vaultManager?.getRecent().length ?? 0)
   const initialBounds = isWorkspace
     ? workArea
@@ -969,6 +1037,12 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
   const initialMinSize = isWorkspace
     ? computeWorkspaceMinimumSize(workArea)
     : computeWelcomeMinimumSize(workArea)
+  const surface = resolveWindowSurfaceOptions({
+    mode,
+    platform: process.platform,
+    solidBackgroundColor: solidBg,
+    reducedTransparency: state.reducedTransparency
+  })
 
   const win = new BrowserWindow({
     x: initialBounds.x,
@@ -983,14 +1057,10 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset' as const,
-          trafficLightPosition: { x: 14, y: 15 },
-          vibrancy: state.reducedTransparency ? undefined : ('under-window' as const),
-          visualEffectState: 'followWindow' as const,
-          backgroundColor: state.reducedTransparency ? solidBg : '#00000000'
+          trafficLightPosition: { x: 14, y: 15 }
         }
-      : {
-          backgroundColor: solidBg
-        }),
+      : {}),
+    ...surface,
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),
       contextIsolation: true,
@@ -998,6 +1068,10 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
       sandbox: true
     }
   })
+
+  if (!isWorkspace) {
+    opaqueWindows.add(win)
+  }
 
   const wcId = win.webContents.id
   const revealGate = createWindowRevealGate({
@@ -1088,10 +1162,15 @@ app.whenReady().then(() => {
 
   initializeServices()
 
-  registerPiframeAssetProtocol(() => vaultManager?.getVaultPath() ?? null)
+  registerPiframeAssetProtocol(() => vaultManager?.getVaultPath() ?? null, undefined, {
+    readProtectedAsset: (relPath) => vaultManager?.readAssetForProtocol(relPath) ?? null
+  })
   registerPiframeExtProtocol((extId) => requireExtensionManager().getExtensionRootDir(extId))
 
   registerIpcHandlers()
+
+  nativeTheme.themeSource =
+    currentTheme === 'system' ? 'system' : currentTheme === 'panda' ? 'light' : 'dark'
 
   nativeTheme.on('updated', () => {
     const state = resolveThemeState()

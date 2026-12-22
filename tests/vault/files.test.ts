@@ -122,12 +122,14 @@ describe('vault/files', () => {
     expect(existsSync(path.join(vaultDir, 'archive'))).toBe(false)
   })
 
-  it('builds a sorted vault tree hiding system entries and escaping symlinks', () => {
+  it('builds a sorted vault tree including dot entries while skipping escaping symlinks', () => {
     mkdirSync(path.join(vaultDir, 'zeta'), { recursive: true })
     mkdirSync(path.join(vaultDir, 'alpha'), { recursive: true })
     mkdirSync(path.join(vaultDir, '.git'), { recursive: true })
+    mkdirSync(path.join(vaultDir, '.piframe'), { recursive: true })
 
     writeFileSync(path.join(vaultDir, '.DS_Store'), 'junk', 'utf8')
+    writeFileSync(path.join(vaultDir, '.piframe/custom.txt'), 'editable', 'utf8')
     writeFileSync(path.join(vaultDir, 'alpha/a.md'), '# A', 'utf8')
     writeFileSync(path.join(vaultDir, 'zeta/z.md'), '# Z', 'utf8')
     writeFileSync(path.join(vaultDir, 'b-root.md'), '# B', 'utf8')
@@ -139,10 +141,18 @@ describe('vault/files', () => {
 
     const tree = buildVaultTree(vaultDir)
     expect(tree.map((n) => `${n.kind}:${n.name}`)).toEqual([
+      'folder:.git',
+      'folder:.piframe',
       'folder:alpha',
       'folder:zeta',
+      'file:.DS_Store',
       'file:a-root.md',
       'file:b-root.md'
     ])
+
+    // Files inside .piframe can be read and edited like normal vault files
+    expect(readVaultText(vaultDir, '.piframe/custom.txt').content).toBe('editable')
+    expect(writeVaultText(vaultDir, '.piframe/custom.txt', 'updated').status).toBe('ok')
+    expect(readVaultText(vaultDir, '.piframe/custom.txt').content).toBe('updated')
   })
 })

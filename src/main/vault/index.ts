@@ -23,12 +23,20 @@ export {
   writeVaultBytes,
   writeVaultText
 } from './files'
+export {
+  isFileLayerLockedError,
+  PIFRAME_FILE_LAYER_LOCKED_PREFIX,
+  UNREGISTERED_FILE_LAYER_STATUS,
+  VaultFileLayerLockedError,
+  type VaultFileLayer,
+  type VaultFileLayerAssetResult,
+  type VaultFileLayerStatusSnapshot
+} from './file-layer'
 export { VaultManager, type VaultManagerOptions } from './manager'
 export {
   fromAssetUrl,
   fromChatMediaUrl,
   getRealVaultRoot,
-  isHiddenSystemEntry,
   isInsidePiframeDir,
   isPathInsideRoot,
   isSymlinkEscapingVault,
@@ -50,6 +58,8 @@ export {
 export {
   createPiframeAssetHandler,
   PIFRAME_ASSET_SCHEME_PRIVILEGE,
+  type PiframeAssetHandlerOptions,
+  type ProtectedAssetReader,
   type ProtocolLike,
   registerPiframeAssetProtocol
 } from './protocol'

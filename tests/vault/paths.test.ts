@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   fromAssetUrl,
   getRealVaultRoot,
-  isHiddenSystemEntry,
   normalizeRelPath,
   resolveVaultPath,
   toAssetUrl,
@@ -60,13 +59,20 @@ describe('vault/paths', () => {
       expect(resolved).toBe(path.join(getRealVaultRoot(vaultDir), 'notes/hello.md'))
     })
 
-    it('rejects access to .piframe by default', () => {
+    it('allows resolving paths inside .piframe', () => {
       mkdirSync(path.join(vaultDir, '.piframe'), { recursive: true })
       writeFileSync(path.join(vaultDir, '.piframe/piframe.db'), 'db', 'utf8')
 
-      expect(() => resolveVaultPath(vaultDir, '.piframe')).toThrow(VaultPathError)
-      expect(() => resolveVaultPath(vaultDir, '.piframe/piframe.db')).toThrow(VaultPathError)
-      expect(() => resolveVaultPath(vaultDir, '.piframe/new.txt')).toThrow(VaultPathError)
+      const realRoot = getRealVaultRoot(vaultDir)
+      expect(resolveVaultPath(vaultDir, '.piframe', { mustExist: true })).toBe(
+        path.join(realRoot, '.piframe')
+      )
+      expect(resolveVaultPath(vaultDir, '.piframe/piframe.db', { mustExist: true })).toBe(
+        path.join(realRoot, '.piframe/piframe.db')
+      )
+      expect(resolveVaultPath(vaultDir, '.piframe/new.txt')).toBe(
+        path.join(realRoot, '.piframe/new.txt')
+      )
     })
 
     it('rejects symlinks pointing outside the vault and broken symlinks', () => {
@@ -103,26 +109,15 @@ describe('vault/paths', () => {
   })
 
   describe('validateEntryName', () => {
-    it('accepts valid names and rejects separators, traversal, and .piframe', () => {
+    it('accepts valid names including dotfiles and rejects separators and traversal', () => {
       expect(validateEntryName('notes.md')).toBe('notes.md')
+      expect(validateEntryName('.piframe')).toBe('.piframe')
       expect(() => validateEntryName('')).toThrow(VaultPathError)
       expect(() => validateEntryName('   ')).toThrow(VaultPathError)
       expect(() => validateEntryName('.')).toThrow(VaultPathError)
       expect(() => validateEntryName('..')).toThrow(VaultPathError)
       expect(() => validateEntryName('a/b')).toThrow(VaultPathError)
       expect(() => validateEntryName('a\\b')).toThrow(VaultPathError)
-      expect(() => validateEntryName('.piframe')).toThrow(VaultPathError)
-    })
-  })
-
-  describe('isHiddenSystemEntry', () => {
-    it('hides .piframe, .DS_Store, and .git while keeping normal files visible', () => {
-      expect(isHiddenSystemEntry('.piframe')).toBe(true)
-      expect(isHiddenSystemEntry('.piframe/piframe.db')).toBe(true)
-      expect(isHiddenSystemEntry('notes/.DS_Store')).toBe(true)
-      expect(isHiddenSystemEntry('.git/config')).toBe(true)
-      expect(isHiddenSystemEntry('notes/intro.md')).toBe(false)
-      expect(isHiddenSystemEntry('.gitignore')).toBe(false)
     })
   })
 
@@ -134,12 +129,12 @@ describe('vault/paths', () => {
       expect(fromAssetUrl(url)).toBe(rel)
     })
 
-    it('rejects malformed, traversal, and .piframe URLs', () => {
+    it('supports .piframe asset URLs and rejects malformed or traversal URLs', () => {
       expect(fromAssetUrl('http://vault/notes.md')).toBeNull()
       expect(fromAssetUrl('piframe-asset://other-host/notes.md')).toBeNull()
       expect(fromAssetUrl('piframe-asset://vault/%2e%2e/secret.md')).toBeNull()
-      expect(fromAssetUrl('piframe-asset://vault/.piframe/piframe.db')).toBeNull()
-      expect(() => toAssetUrl('.piframe/piframe.db')).toThrow(VaultPathError)
+      expect(toAssetUrl('.piframe/note.txt')).toBe('piframe-asset://vault/.piframe/note.txt')
+      expect(fromAssetUrl('piframe-asset://vault/.piframe/note.txt')).toBe('.piframe/note.txt')
     })
   })
 })

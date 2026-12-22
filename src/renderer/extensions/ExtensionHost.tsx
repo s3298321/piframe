@@ -14,6 +14,7 @@ import type {
   FileBytesResult,
   FileStatResult,
   FileTextResult,
+  FileWriteContext,
   FileWriteResult,
   PendingChatBlockRequest,
   PiframeExtensionEvent,
@@ -158,6 +159,19 @@ export interface SettingsTabExtensionContext {
   readonly onClose: () => void
 }
 
+export interface FileLayerPromptContext {
+  readonly kind: 'fileLayerPrompt'
+  readonly extensionId: string
+  readonly mode: 'unlock' | 'setup'
+  readonly vaultPath: string
+  readonly targetPath?: string | null
+  readonly reason?: string
+  readonly theme: ThemeState
+  readonly rpc: ExtensionRpcApi
+  readonly onComplete: () => void
+  readonly onCancel?: () => void
+}
+
 export type ExtensionModuleLoader = (entryUrl: string) => Promise<ExtensionModuleExports>
 
 const defaultModuleLoader: ExtensionModuleLoader = async (entryUrl: string) => {
@@ -292,15 +306,19 @@ function ExtensionMountInner<TContext>({
   )
 }
 
-export function createExtensionFilesApi(): ExtensionFilesApi {
+export function createExtensionFilesApi(defaultWriteContext?: FileWriteContext): ExtensionFilesApi {
   return {
     stat: (relPath) => window.piframe.files.stat(relPath),
     readText: (relPath) => window.piframe.files.readText(relPath),
     readBytes: (relPath) => window.piframe.files.readBytes(relPath),
     writeText: (relPath, content, expectedHash) =>
-      window.piframe.files.writeText(relPath, content, expectedHash),
+      defaultWriteContext
+        ? window.piframe.files.writeText(relPath, content, expectedHash, defaultWriteContext)
+        : window.piframe.files.writeText(relPath, content, expectedHash),
     writeBytes: (relPath, bytes, expectedHash) =>
-      window.piframe.files.writeBytes(relPath, bytes, expectedHash),
+      defaultWriteContext
+        ? window.piframe.files.writeBytes(relPath, bytes, expectedHash, defaultWriteContext)
+        : window.piframe.files.writeBytes(relPath, bytes, expectedHash),
     getAssetUrl: (relPath) => window.piframe.files.getAssetUrl(relPath),
     createFile: (parentRelPath, name, initialContent) =>
       window.piframe.files.createFile(parentRelPath, name, initialContent),

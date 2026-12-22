@@ -46,6 +46,12 @@ export interface RawPiframeSettingsTab {
   entry: string
 }
 
+export interface RawPiframeFileLayer {
+  id: string
+  label: string
+  promptEntry: string
+}
+
 export interface ParsedPiframeManifest {
   apiVersion: number
   description?: string
@@ -54,6 +60,7 @@ export interface ParsedPiframeManifest {
   workspaces: RawPiframeWorkspace[]
   chatBlocks: RawPiframeChatBlock[]
   settingsTabs: RawPiframeSettingsTab[]
+  fileLayer?: RawPiframeFileLayer
 }
 
 export interface ExtensionPackageMeta {
@@ -314,6 +321,26 @@ export function parsePiframeManifestObject(
     }
   }
 
+  let fileLayer: RawPiframeFileLayer | undefined
+  if (raw.fileLayer !== undefined) {
+    if (!isRecord(raw.fileLayer)) {
+      throw new Error('piframe.fileLayer must be an object.')
+    }
+    const id =
+      typeof raw.fileLayer.id === 'string' && raw.fileLayer.id.trim()
+        ? sanitizeId(raw.fileLayer.id)
+        : 'file-layer'
+    const label =
+      typeof raw.fileLayer.label === 'string' && raw.fileLayer.label.trim()
+        ? raw.fileLayer.label.trim()
+        : id
+    if (typeof raw.fileLayer.promptEntry !== 'string') {
+      throw new Error('piframe.fileLayer.promptEntry must be a string path.')
+    }
+    const promptEntry = resolveExtensionRelativePath(rootDir, raw.fileLayer.promptEntry)
+    fileLayer = { id, label, promptEntry }
+  }
+
   return {
     apiVersion,
     ...(description ? { description } : {}),
@@ -321,7 +348,8 @@ export function parsePiframeManifestObject(
     fileHandlers,
     workspaces,
     chatBlocks,
-    settingsTabs
+    settingsTabs,
+    ...(fileLayer ? { fileLayer } : {})
   }
 }
 

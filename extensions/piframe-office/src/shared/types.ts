@@ -228,12 +228,23 @@ export interface OfficeSiblingFileResult {
 
 export type BackendRpcHandler = (params: unknown) => Promise<unknown> | unknown
 
+export interface ExtensionBackendFilesApi {
+  stat: (relPath: string) => FileStatResult
+  readBytes: (relPath: string) => FileBytesResult
+  writeBytes: (
+    relPath: string,
+    bytes: Uint8Array,
+    expectedHash?: string | null
+  ) => OfficeWriteResult
+}
+
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
   vaultPath: string | null
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
+  files?: ExtensionBackendFilesApi
 }
 
 export interface PiframeExtensionEvent {

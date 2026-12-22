@@ -16,8 +16,11 @@ import type {
   ExtensionSettingsScope,
   FileBinaryWriteResult,
   FileBytesResult,
+  FileLayerActionResult,
   FileStatResult,
   FileTextResult,
+  FileTreeContextAction,
+  FileWriteContext,
   FileWriteResult,
   MicPermissionResult,
   NavigationEntry,
@@ -44,6 +47,7 @@ import type {
   StagedChatMediaResult,
   ThemeId,
   ThemeState,
+  VaultFileLayerStatus,
   VaultInfo,
   VaultSettings,
   VaultState,
@@ -66,7 +70,11 @@ export const IPC_CHANNELS = {
     updateSettings: 'vault:updateSettings',
     getTree: 'vault:getTree',
     watch: 'vault:watch',
-    onWatchEvent: 'vault:watchEvent'
+    onWatchEvent: 'vault:watchEvent',
+    getFileLayerStatus: 'vault:getFileLayerStatus',
+    onFileLayerStatusChanged: 'vault:fileLayerStatusChanged',
+    getNodeContextActions: 'vault:getNodeContextActions',
+    runNodeContextAction: 'vault:runNodeContextAction'
   },
   files: {
     stat: 'files:stat',
@@ -182,6 +190,10 @@ export interface PiframeApi {
     updateSettings: (patch: Partial<VaultSettings>) => Promise<VaultSettings>
     getTree: () => Promise<VaultTreeNode[]>
     watch: (handler: (event: VaultWatchEvent) => void) => () => void
+    getFileLayerStatus: () => Promise<VaultFileLayerStatus>
+    onFileLayerStatusChanged: (handler: (status: VaultFileLayerStatus) => void) => () => void
+    getNodeContextActions: (relPath: string) => Promise<FileTreeContextAction[]>
+    runNodeContextAction: (actionId: string, relPath: string) => Promise<FileLayerActionResult>
   }
   files: {
     stat: (relPath: string) => Promise<FileStatResult>
@@ -190,12 +202,14 @@ export interface PiframeApi {
     writeText: (
       relPath: string,
       content: string,
-      expectedHash?: string | null
+      expectedHash?: string | null,
+      context?: FileWriteContext
     ) => Promise<FileWriteResult>
     writeBytes: (
       relPath: string,
       bytes: Uint8Array,
-      expectedHash?: string | null
+      expectedHash?: string | null,
+      context?: FileWriteContext
     ) => Promise<FileBinaryWriteResult>
     getAssetUrl: (relPath: string) => Promise<string>
     createFile: (

@@ -89,6 +89,8 @@ describe('FileTreeSidebar', () => {
   function renderSidebar(
     showHiddenFiles?: boolean,
     callbacks?: {
+      expandedFolders?: string[]
+      onExpandedFoldersChange?: (expandedFolders: string[]) => void
       onCreateFile?: (parentRelPath: string, name: string) => Promise<void>
       onRename?: (relPath: string, newName: string) => Promise<void>
       getFileHandlers?: (relPath: string) => PiframeFileHandlerContribution[]
@@ -102,6 +104,8 @@ describe('FileTreeSidebar', () => {
           recentVaults={[VAULT]}
           tree={SAMPLE_TREE}
           showHiddenFiles={showHiddenFiles}
+          expandedFolders={callbacks?.expandedFolders}
+          onExpandedFoldersChange={callbacks?.onExpandedFoldersChange}
           activeFilePath="test.txt"
           width={230}
           onWidthChange={vi.fn()}
@@ -133,14 +137,14 @@ describe('FileTreeSidebar', () => {
     expect(filterHiddenTreeNodes(SAMPLE_TREE, true)).toBe(SAMPLE_TREE)
 
     // Default (omitted -> false): hides .pi, .gitignore, and notes/.secret.md
-    renderSidebar()
+    renderSidebar(false, { expandedFolders: ['notes'] })
     let labels = Array.from(container.querySelectorAll('.writing-tree-label-text')).map(
       (el) => el.textContent
     )
     expect(labels).toEqual(['notes', 'visible.md', 'test.txt'])
 
     // Enabled: shows dotfiles and dot-directories at root and inside folders
-    renderSidebar(true)
+    renderSidebar(true, { expandedFolders: ['.pi', 'notes'], onExpandedFoldersChange: vi.fn() })
     labels = Array.from(container.querySelectorAll('.writing-tree-label-text')).map(
       (el) => el.textContent
     )
@@ -155,8 +159,38 @@ describe('FileTreeSidebar', () => {
     ])
   })
 
+  it('defaults folders to collapsed and persists open/close state via onExpandedFoldersChange', () => {
+    const onExpandedFoldersChange = vi.fn()
+    renderSidebar(true, { expandedFolders: [], onExpandedFoldersChange })
+
+    // Initially all folders are collapsed
+    expect(container.textContent).not.toContain('settings.json')
+    expect(container.textContent).not.toContain('visible.md')
+
+    // Clicking .pi requests expanding it
+    const piTrigger = Array.from(container.querySelectorAll('.writing-tree-row.folder'))
+      .find((row) => row.textContent?.includes('.pi'))
+      ?.querySelector<HTMLButtonElement>('button.writing-tree-label')
+    expect(piTrigger).not.toBeNull()
+    act(() => {
+      piTrigger!.click()
+    })
+    expect(onExpandedFoldersChange).toHaveBeenLastCalledWith(['.pi'])
+
+    // Controlled re-render with ['.pi'] shows .pi children while notes stays collapsed
+    renderSidebar(true, { expandedFolders: ['.pi'], onExpandedFoldersChange })
+    expect(container.textContent).toContain('settings.json')
+    expect(container.textContent).not.toContain('visible.md')
+
+    // Clicking .pi again requests collapsing it
+    act(() => {
+      piTrigger!.click()
+    })
+    expect(onExpandedFoldersChange).toHaveBeenLastCalledWith([])
+  })
+
   it('aligns folder and file rows with the same label + icon structure at equal depth', () => {
-    renderSidebar(true)
+    renderSidebar(true, { expandedFolders: ['.pi', 'notes'] })
 
     // No separate .writing-tree-toggle button that shifts folder icons relative to file icons
     expect(container.querySelector('.writing-tree-toggle')).toBeNull()
@@ -223,7 +257,7 @@ describe('FileTreeSidebar', () => {
 
   it('allows renaming a markdown file to an extensionless name without re-appending .md', () => {
     const onRename = vi.fn(async () => undefined)
-    renderSidebar(false, { onRename })
+    renderSidebar(false, { expandedFolders: ['notes'], onRename })
 
     const mdRow = Array.from(container.querySelectorAll('.writing-tree-row.file')).find((row) =>
       row.textContent?.includes('visible.md')
@@ -287,7 +321,7 @@ describe('FileTreeSidebar', () => {
             }
           ]
 
-    renderSidebar(false, { getFileHandlers: handlersForPath, onOpenWith })
+    renderSidebar(false, { expandedFolders: ['notes'], getFileHandlers: handlersForPath, onOpenWith })
 
     // Single-handler file (.md): no "Open with…"
     const mdRow = Array.from(container.querySelectorAll('.writing-tree-row.file')).find((row) =>
@@ -321,5 +355,88 @@ describe('FileTreeSidebar', () => {
       openWithBtn!.click()
     })
     expect(onOpenWith).toHaveBeenCalledWith(expect.objectContaining({ path: 'test.txt' }))
+  })
+
+  it('renders contributed node icon badges next to filetype/folder icons and file-layer context actions', () => {
+    const onRunAction = vi.fn()
+    const treeWithBadges: VaultTreeNode[] = [
+      {
+        path: 'personal',
+        name: 'personal',
+        kind: 'folder',
+        extension: '',
+        badge: 'lock',
+        protected: true,
+        contextActions: [
+          {
+            id: 'make-folder-public',
+            label: 'Make Folder Non-Private',
+            icon: 'unlock',
+            separatorBefore: true
+          }
+        ],
+        children: [
+          {
+            path: 'personal/diary.md',
+            name: 'diary.md',
+            kind: 'file',
+            extension: 'md',
+            badge: 'lock',
+            protected: true,
+            contextActions: [
+              { id: 'make-file-public', label: 'Make Non-Private', icon: 'unlock', separatorBefore: true }
+            ]
+          }
+        ]
+      }
+    ]
+
+    act(() => {
+      root.render(
+        <FileTreeSidebar
+          vault={VAULT}
+          recentVaults={[VAULT]}
+          tree={treeWithBadges}
+          expandedFolders={['personal']}
+          activeFilePath="personal/diary.md"
+          width={230}
+          onWidthChange={vi.fn()}
+          onSelectFile={vi.fn()}
+          onCreateFile={vi.fn(async () => undefined)}
+          onCreateFolder={vi.fn(async () => undefined)}
+          onRename={vi.fn(async () => undefined)}
+          onDelete={vi.fn()}
+          onMove={vi.fn(async () => undefined)}
+          onRevealInFinder={vi.fn()}
+          onImportDropped={vi.fn(async () => undefined)}
+          onPickVault={vi.fn()}
+          onSelectVault={vi.fn()}
+          onRunNodeContextAction={onRunAction}
+        />
+      )
+    })
+
+    // Both folder and file render the contributed icon badge next to their icon, with no sidebar header lock button
+    expect(container.querySelectorAll('.writing-tree-badge')).toHaveLength(2)
+    expect(container.querySelector('.sidebar-header-lock')).toBeNull()
+
+    // Right-clicking protected file shows contributed "Make Non-Private" action
+    const diaryRow = container.querySelector('.writing-tree-row.file')
+    act(() => {
+      diaryRow
+        ?.querySelector<HTMLButtonElement>('button.writing-tree-label')
+        ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }))
+    })
+    const makeNonPrivateBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.includes('Make Non-Private'))
+    expect(makeNonPrivateBtn).toBeDefined()
+    act(() => {
+      makeNonPrivateBtn!.click()
+    })
+    expect(onRunAction).toHaveBeenCalledWith(
+      'make-file-public',
+      expect.objectContaining({ path: 'personal/diary.md' })
+    )
   })
 })
