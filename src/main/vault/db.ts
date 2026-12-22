@@ -51,7 +51,25 @@ export interface SessionMetaInput {
 }
 
 function defaultVaultSettings(): VaultSettings {
-  return { ...DEFAULT_VAULT_SETTINGS }
+  return {
+    ...DEFAULT_VAULT_SETTINGS,
+    fileHandlerOverrides: {}
+  }
+}
+
+function sanitizeFileHandlerOverrides(raw: unknown): Record<string, string> | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null
+  }
+  const clean: Record<string, string> = {}
+  for (const [rawKey, rawVal] of Object.entries(raw)) {
+    if (typeof rawVal !== 'string') continue
+    const key = rawKey.trim().toLowerCase()
+    const val = rawVal.trim()
+    if (!key || !val) continue
+    clean[key] = val
+  }
+  return clean
 }
 
 function applySettingValue(target: VaultSettings, key: string, value: unknown): void {
@@ -97,6 +115,18 @@ function applySettingValue(target: VaultSettings, key: string, value: unknown): 
         target.activeWorkspaceId = value.trim()
       }
       break
+    case 'showHiddenFiles':
+      if (typeof value === 'boolean') {
+        target.showHiddenFiles = value
+      }
+      break
+    case 'fileHandlerOverrides': {
+      const sanitized = sanitizeFileHandlerOverrides(value)
+      if (sanitized !== null) {
+        target.fileHandlerOverrides = sanitized
+      }
+      break
+    }
     default:
       break
   }

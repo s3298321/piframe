@@ -329,6 +329,9 @@ export class PiframeExtensionManager {
           id: fh.id,
           label: fh.label,
           extensions: fh.extensions,
+          ...(fh.filenames ? { filenames: fh.filenames } : {}),
+          ...(fh.extensionless ? { extensionless: true } : {}),
+          ...(fh.priority ? { priority: fh.priority } : {}),
           entryUrl: toExtensionModuleUrl(meta.id, fh.entry, this.reloadVersion)
         })
       )

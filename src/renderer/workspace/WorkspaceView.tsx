@@ -4,7 +4,7 @@
  * show a clear empty state with a shortcut to Settings -> Extensions.
  */
 
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { JSX } from 'react'
 import type {
   ChatQuote,
@@ -25,9 +25,11 @@ export interface WorkspaceViewProps {
   vaultPath: string
   activeFilePath: string | null
   themeState: ThemeState
+  textScale?: number
   fileHandler: PiframeFileHandlerContribution | null
   externalChangeVersion: number
   onAskAbout: (quote: ChatQuote) => void
+  onUpdateTextScale?: (scale: number) => void
   onRevealInFinder: (relPath: string) => void
   onOpenSettings: (tab?: 'providers' | 'extensions' | 'appearance' | 'about') => void
   /** Test seam for injecting a module loader in JSDOM/Vitest. */
@@ -46,18 +48,71 @@ function fileExtensionLabel(relPath: string): string | null {
   return name.slice(dot).toLowerCase()
 }
 
+const NOOP_UPDATE_SCALE = (): void => {}
+
 export function WorkspaceView({
   vaultPath,
   activeFilePath,
   themeState,
+  textScale = 1,
   fileHandler,
   externalChangeVersion,
   onAskAbout,
+  onUpdateTextScale = NOOP_UPDATE_SCALE,
   onRevealInFinder,
   onOpenSettings,
   moduleLoader
 }: WorkspaceViewProps): JSX.Element {
   const filesApi = useMemo(() => createExtensionFilesApi(), [])
+
+  const externalChangeListeners = useRef(new Set<() => void>())
+  const themeListeners = useRef(new Set<(theme: ThemeState) => void>())
+  const textScaleListeners = useRef(new Set<(scale: number) => void>())
+
+  const prevExternalVersion = useRef(externalChangeVersion)
+  useEffect(() => {
+    if (externalChangeVersion === prevExternalVersion.current) return
+    prevExternalVersion.current = externalChangeVersion
+    for (const listener of externalChangeListeners.current) {
+      try {
+        listener()
+      } catch {
+        // Isolate extension listener failures.
+      }
+    }
+  }, [externalChangeVersion])
+
+  const prevTheme = useRef(themeState)
+  useEffect(() => {
+    if (
+      prevTheme.current.theme === themeState.theme &&
+      prevTheme.current.effectiveAppearance === themeState.effectiveAppearance &&
+      prevTheme.current.reducedTransparency === themeState.reducedTransparency
+    ) {
+      return
+    }
+    prevTheme.current = themeState
+    for (const listener of themeListeners.current) {
+      try {
+        listener(themeState)
+      } catch {
+        // Isolate extension listener failures.
+      }
+    }
+  }, [themeState])
+
+  const prevTextScale = useRef(textScale)
+  useEffect(() => {
+    if (prevTextScale.current === textScale) return
+    prevTextScale.current = textScale
+    for (const listener of textScaleListeners.current) {
+      try {
+        listener(textScale)
+      } catch {
+        // Isolate extension listener failures.
+      }
+    }
+  }, [textScale])
 
   const handlerContext = useMemo<FileHandlerContext | null>(() => {
     if (!activeFilePath || !fileHandler) return null
@@ -68,11 +123,32 @@ export function WorkspaceView({
       filePath: activeFilePath,
       externalChangeVersion,
       theme: themeState,
+      textScale,
       files: filesApi,
       rpc: createExtensionRpcApi(fileHandler.extensionId),
       chat: {
         askAbout: onAskAbout
       },
+      onExternalChange: (handler) => {
+        externalChangeListeners.current.add(handler)
+        return () => {
+          externalChangeListeners.current.delete(handler)
+        }
+      },
+      onThemeChange: (handler) => {
+        themeListeners.current.add(handler)
+        return () => {
+          themeListeners.current.delete(handler)
+        }
+      },
+      onTextScaleChange: (handler) => {
+        textScaleListeners.current.add(handler)
+        return () => {
+          textScaleListeners.current.delete(handler)
+        }
+      },
+      onUpdateTextScale,
+      onRevealInFinder: () => onRevealInFinder(activeFilePath),
       onOpenSettings
     }
   }, [
@@ -81,8 +157,11 @@ export function WorkspaceView({
     vaultPath,
     externalChangeVersion,
     themeState,
+    textScale,
     filesApi,
     onAskAbout,
+    onUpdateTextScale,
+    onRevealInFinder,
     onOpenSettings
   ])
 
@@ -140,7 +219,7 @@ export function WorkspaceView({
         entryUrl={fileHandler.entryUrl}
         label={fileHandler.label}
         context={handlerContext}
-        mountKey={`${fileHandler.extensionId}:${fileHandler.id}:${activeFilePath}:${externalChangeVersion}`}
+        mountKey={`${fileHandler.extensionId}:${fileHandler.id}:${activeFilePath}`}
         className="workspace-extension-mount"
         moduleLoader={moduleLoader}
       />

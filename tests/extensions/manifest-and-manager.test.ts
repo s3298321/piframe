@@ -8,6 +8,11 @@ import {
   parseExtensionUrl,
   PiframeExtensionManager
 } from '../../src/main/extensions'
+import {
+  createFileHandlerResolver,
+  getFileHandlerKey,
+  resolveFileHandlers
+} from '../../src/shared/file-handlers'
 
 function createFixtureExtension(
   parentDir: string,
@@ -169,6 +174,285 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
         new Request('piframe-ext://global-slides/escape-link.js')
       )
       expect(escapeRes.status).toBe(403)
+    } finally {
+      await manager.dispose()
+    }
+  })
+
+  it('discovers the standalone piframe-text-editor package and serves its self-contained ESM bundle', async () => {
+    const extRoot = path.resolve(process.cwd(), 'extensions/piframe-text-editor')
+    const meta = inspectExtensionDirectory(extRoot)
+    expect(meta.error).toBeUndefined()
+    expect(meta.id).toBe('piframe-text-editor')
+    expect(meta.hasPiExtension).toBe(true)
+    expect(meta.piframe).not.toBeNull()
+
+    const fh = meta.piframe!.fileHandlers[0]!
+    expect(fh.id).toBe('text-editor')
+    expect(fh.extensions).toContain('.ts')
+    expect(fh.extensions).toContain('.py')
+    expect(fh.extensions).toContain('.txt')
+    expect(fh.extensions).not.toContain('.md')
+    expect(fh.filenames).toContain('makefile')
+    expect(fh.filenames).toContain('dockerfile')
+    expect(fh.filenames).toContain('.gitignore')
+    expect(fh.extensionless).toBe(true)
+    expect(fh.priority).toBe('fallback')
+
+    const manager = new PiframeExtensionManager()
+    try {
+      const discovered = await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: false,
+        configuredPackages: [
+          {
+            source: extRoot,
+            scope: 'user',
+            filtered: false,
+            installedPath: extRoot,
+            version: meta.version
+          }
+        ]
+      })
+
+      const textExt = discovered.find((e) => e.id === 'piframe-text-editor')
+      expect(textExt).toBeDefined()
+      expect(textExt!.fileHandlers[0]?.filenames).toContain('makefile')
+      expect(textExt!.fileHandlers[0]?.extensionless).toBe(true)
+      expect(textExt!.fileHandlers[0]?.priority).toBe('fallback')
+
+      const resolve = createFileHandlerResolver(discovered)
+      expect(resolve('notes/scratch')?.id).toBe('text-editor')
+      expect(resolve('README')?.id).toBe('text-editor')
+      expect(resolve('dir.with.dots/TODO')?.id).toBe('text-editor')
+      expect(resolve('.bashrc')?.id).toBe('text-editor')
+      expect(resolve('src/app.ts')?.id).toBe('text-editor')
+      // Files with unclaimed extensions must NOT match the extensionless handler
+      expect(resolve('notes/readme.md')).toBeNull()
+      expect(resolve('archive.zip')).toBeNull()
+
+      const handler = createPiframeExtHandler((id) => manager.getExtensionRootDir(id))
+      const res = await handler(new Request(textExt!.fileHandlers[0]!.entryUrl))
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toContain('text/javascript')
+      const body = await res.text()
+      expect(body.length).toBeGreaterThan(1000)
+      // Must be a self-contained browser ESM bundle with no bare package imports.
+      expect(body).not.toMatch(/\bfrom\s+['"]@codemirror\//)
+    } finally {
+      await manager.dispose()
+    }
+  })
+
+  it('allows a fileHandler to claim only extensionless files and gives exact filenames precedence', async () => {
+    const extOnlyDir = path.join(agentDir, 'extensions', 'extensionless-viewer')
+    mkdirSync(extOnlyDir, { recursive: true })
+    writeFileSync(path.join(extOnlyDir, 'view.mjs'), 'export default function mount() {}\n', 'utf8')
+    writeFileSync(
+      path.join(extOnlyDir, 'package.json'),
+      JSON.stringify({
+        name: 'extensionless-viewer',
+        piframe: {
+          apiVersion: 1,
+          fileHandlers: [
+            {
+              id: 'plain',
+              label: 'Extensionless Viewer',
+              extensionless: true,
+              entry: './view.mjs'
+            }
+          ]
+        }
+      }),
+      'utf8'
+    )
+
+    const exactDir = path.join(agentDir, 'extensions', 'makefile-viewer')
+    mkdirSync(exactDir, { recursive: true })
+    writeFileSync(path.join(exactDir, 'make.mjs'), 'export default function mount() {}\n', 'utf8')
+    writeFileSync(
+      path.join(exactDir, 'package.json'),
+      JSON.stringify({
+        name: 'makefile-viewer',
+        piframe: {
+          apiVersion: 1,
+          fileHandlers: [
+            {
+              id: 'makefile',
+              label: 'Makefile Viewer',
+              filenames: ['Makefile'],
+              entry: './make.mjs'
+            }
+          ]
+        }
+      }),
+      'utf8'
+    )
+
+    const manager = new PiframeExtensionManager()
+    try {
+      const discovered = await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: false
+      })
+
+      const plainExt = discovered.find((e) => e.id === 'extensionless-viewer')
+      expect(plainExt?.fileHandlers).toHaveLength(1)
+      expect(plainExt?.fileHandlers[0]?.extensions).toEqual([])
+      expect(plainExt?.fileHandlers[0]?.extensionless).toBe(true)
+
+      const resolve = createFileHandlerResolver(discovered)
+      expect(resolve('notes')?.id).toBe('plain')
+      expect(resolve('sub/README')?.id).toBe('plain')
+      expect(resolve('Makefile')?.id).toBe('makefile')
+      expect(resolve('notes.txt')).toBeNull()
+    } finally {
+      await manager.dispose()
+    }
+  })
+
+  it('ranks conflicting file handlers by override -> specificity -> priority -> scope -> key and keeps all matches', async () => {
+    const extRoot = path.resolve(process.cwd(), 'extensions/piframe-text-editor')
+
+    // Specialized CSV viewer (global, default priority) should beat piframe-text-editor (fallback)
+    const csvGlobalDir = path.join(agentDir, 'extensions', 'alpha-csv')
+    mkdirSync(csvGlobalDir, { recursive: true })
+    writeFileSync(path.join(csvGlobalDir, 'csv.mjs'), 'export default function mount() {}\n', 'utf8')
+    writeFileSync(
+      path.join(csvGlobalDir, 'package.json'),
+      JSON.stringify({
+        name: 'alpha-csv',
+        piframe: {
+          apiVersion: 1,
+          fileHandlers: [
+            {
+              id: 'csv-table',
+              label: 'CSV Table',
+              extensions: ['.csv'],
+              entry: './csv.mjs'
+            }
+          ]
+        }
+      }),
+      'utf8'
+    )
+
+    // Vault-local CSV viewer (project scope, default priority) should beat global default CSV viewer
+    const csvVaultDir = path.join(vaultDir, '.pi', 'extensions', 'zeta-csv')
+    mkdirSync(csvVaultDir, { recursive: true })
+    writeFileSync(path.join(csvVaultDir, 'csv.mjs'), 'export default function mount() {}\n', 'utf8')
+    writeFileSync(
+      path.join(csvVaultDir, 'package.json'),
+      JSON.stringify({
+        name: 'zeta-csv',
+        piframe: {
+          apiVersion: 1,
+          fileHandlers: [
+            {
+              id: 'vault-csv',
+              label: 'Vault CSV',
+              extensions: ['.csv'],
+              entry: './csv.mjs'
+            }
+          ]
+        }
+      }),
+      'utf8'
+    )
+
+    // Two competing global default Markdown viewers -> deterministic alphabetical order (a-md before z-md)
+    for (const mdName of ['z-md', 'a-md']) {
+      const dir = path.join(agentDir, 'extensions', mdName)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(path.join(dir, 'md.mjs'), 'export default function mount() {}\n', 'utf8')
+      writeFileSync(
+        path.join(dir, 'package.json'),
+        JSON.stringify({
+          name: mdName,
+          piframe: {
+            apiVersion: 1,
+            fileHandlers: [
+              {
+                id: 'editor',
+                label: `${mdName} Editor`,
+                extensions: ['.md'],
+                entry: './md.mjs'
+              }
+            ]
+          }
+        }),
+        'utf8'
+      )
+    }
+
+    const manager = new PiframeExtensionManager()
+    try {
+      const discovered = await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: true,
+        configuredPackages: [
+          {
+            source: extRoot,
+            scope: 'user',
+            filtered: false,
+            installedPath: extRoot
+          }
+        ]
+      })
+
+      // 1. Default ranking for .csv: vault default -> global default -> fallback text editor
+      const csvRes = resolveFileHandlers(discovered, 'data/sales.csv')
+      expect(csvRes.handlers.map(getFileHandlerKey)).toEqual([
+        'zeta-csv:vault-csv',
+        'alpha-csv:csv-table',
+        'piframe-text-editor:text-editor'
+      ])
+      expect(csvRes.active && getFileHandlerKey(csvRes.active)).toBe('zeta-csv:vault-csv')
+      expect(csvRes.overrideTarget).toEqual({ key: '.csv', label: '.csv files' })
+
+      // 2. Per-vault override promotes fallback text editor to default for .csv
+      const overriddenCsv = resolveFileHandlers(discovered, 'data/sales.csv', {
+        vaultOverrides: { '.csv': 'piframe-text-editor:text-editor' }
+      })
+      expect(overriddenCsv.active && getFileHandlerKey(overriddenCsv.active)).toBe(
+        'piframe-text-editor:text-editor'
+      )
+      expect(overriddenCsv.defaultHandler && getFileHandlerKey(overriddenCsv.defaultHandler)).toBe(
+        'piframe-text-editor:text-editor'
+      )
+
+      // 3. Temporary per-file session override changes `active` without altering `defaultHandler`
+      const sessionCsv = resolveFileHandlers(discovered, 'data/sales.csv', {
+        vaultOverrides: { '.csv': 'piframe-text-editor:text-editor' },
+        fileOverride: 'alpha-csv:csv-table'
+      })
+      expect(sessionCsv.active && getFileHandlerKey(sessionCsv.active)).toBe('alpha-csv:csv-table')
+      expect(sessionCsv.defaultHandler && getFileHandlerKey(sessionCsv.defaultHandler)).toBe(
+        'piframe-text-editor:text-editor'
+      )
+
+      // 4. Stale override for an uninstalled extension gracefully falls back to ranked default
+      const staleRes = resolveFileHandlers(discovered, 'data/sales.csv', {
+        vaultOverrides: { '.csv': 'uninstalled-ext:viewer' }
+      })
+      expect(staleRes.active && getFileHandlerKey(staleRes.active)).toBe('zeta-csv:vault-csv')
+
+      // 5. Deterministic alphabetical tie-breaker when scope/priority/specificity tie
+      const mdRes = resolveFileHandlers(discovered, 'notes/doc.md')
+      expect(mdRes.handlers.map(getFileHandlerKey)).toEqual(['a-md:editor', 'z-md:editor'])
+      expect(mdRes.active && getFileHandlerKey(mdRes.active)).toBe('a-md:editor')
+
+      // 6. Exact filename override target stays scoped to that filename, not all extensionless files
+      const makeRes = resolveFileHandlers(discovered, 'Makefile')
+      expect(makeRes.overrideTarget).toEqual({ key: 'name:makefile', label: 'Makefile' })
+      const plainRes = resolveFileHandlers(discovered, 'notes/scratch')
+      expect(plainRes.overrideTarget).toEqual({
+        key: 'extensionless',
+        label: 'files without extension'
+      })
     } finally {
       await manager.dispose()
     }

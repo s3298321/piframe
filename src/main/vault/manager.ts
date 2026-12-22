@@ -77,7 +77,10 @@ interface ActiveVaultContext {
 }
 
 function defaultSettingsCopy(): VaultSettings {
-  return { ...DEFAULT_VAULT_SETTINGS }
+  return {
+    ...DEFAULT_VAULT_SETTINGS,
+    fileHandlerOverrides: {}
+  }
 }
 
 function resolveDefaultUserDataDir(): string | null {

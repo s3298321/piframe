@@ -152,6 +152,12 @@ describe('SideChatPanel custom extension chat blocks', () => {
       loading: false,
       workspaces: [],
       findFileHandler: () => null,
+      findFileHandlers: () => ({
+        active: null,
+        defaultHandler: null,
+        handlers: [],
+        overrideTarget: null
+      }),
       findWorkspace: () => null,
       findChatBlockForTool: (name) => (name === 'ask_questions' ? block : null),
       findChatBlockForCustomType: (t) => (t === 'quiz_summary' ? block : null),

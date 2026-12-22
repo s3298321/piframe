@@ -33,7 +33,13 @@ describe('vault/db (VaultDatabase)', () => {
       textScale: 1.25,
       chatOpen: true,
       activeFilePath: 'notes/welcome.md',
-      activeWorkspaceId: 'courses'
+      activeWorkspaceId: 'courses',
+      showHiddenFiles: true,
+      fileHandlerOverrides: {
+        '.CSV': 'piframe-text-editor:text-editor',
+        extensionless: 'my-ext:plain',
+        '': 'ignored:empty'
+      }
     })
 
     expect(updated.theme).toBe('panda')
@@ -41,6 +47,11 @@ describe('vault/db (VaultDatabase)', () => {
     expect(updated.chatOpen).toBe(true)
     expect(updated.activeFilePath).toBe('notes/welcome.md')
     expect(updated.activeWorkspaceId).toBe('courses')
+    expect(updated.showHiddenFiles).toBe(true)
+    expect(updated.fileHandlerOverrides).toEqual({
+      '.csv': 'piframe-text-editor:text-editor',
+      extensionless: 'my-ext:plain'
+    })
 
     db.close()
     db = new VaultDatabase(vaultDir)

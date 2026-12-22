@@ -26,9 +26,15 @@ describe('pi/trust (standard ~/.pi/agent/trust.json via ProjectTrustStore)', () 
     rmSync(tempDir, { recursive: true, force: true })
   })
 
-  it('returns not_needed for clean vaults without .pi/ or .agents/skills', () => {
+  it('returns not_needed for clean vaults without .pi/ or .agents/skills, but respects explicit trust decisions', () => {
     const status = evaluateVaultTrust(vaultDir, { piAgentDir })
     expect(status).toEqual({ state: 'not_needed', detectedPaths: [] })
+
+    const approved = setVaultTrustDecision(vaultDir, 'approved', { piAgentDir })
+    expect(approved).toEqual({ state: 'approved', detectedPaths: [], source: 'pi-trust-store' })
+
+    const cleared = setVaultTrustDecision(vaultDir, null, { piAgentDir })
+    expect(cleared).toEqual({ state: 'not_needed', detectedPaths: [] })
   })
 
   it('persists trust decisions directly in standard <agentDir>/trust.json readable by pi CLI', () => {

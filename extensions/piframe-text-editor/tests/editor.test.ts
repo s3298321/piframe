@@ -1,0 +1,383 @@
+// @vitest-environment jsdom
+import { EditorView } from '@codemirror/view'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import piframeTextEditorExtension from '../index'
+import { mount } from '../src/editor'
+import { detectIndentUnit } from '../src/indent'
+import { detectLanguage, formatLanguageLabel, getFileExtension } from '../src/languages'
+import type { FileHandlerContext, FileWriteResult, ThemeState } from '../src/types'
+
+const DEFAULT_THEME: ThemeState = {
+  theme: 'bond',
+  effectiveAppearance: 'dark',
+  reducedTransparency: false
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve()
+  await Promise.resolve()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function createMockContext(options: {
+  filePath?: string
+  content?: string
+  hash?: string
+  size?: number
+  writeResult?: FileWriteResult | ((content: string, expectedHash?: string | null) => FileWriteResult)
+}) {
+  const filePath = options.filePath ?? 'src/example.ts'
+  let diskContent = options.content ?? 'const answer = 42\n'
+  let diskHash = options.hash ?? 'hash-v1'
+  const size = options.size ?? diskContent.length
+
+  const externalListeners = new Set<() => void>()
+  const themeListeners = new Set<(theme: ThemeState) => void>()
+  const scaleListeners = new Set<(scale: number) => void>()
+
+  const stat = vi.fn(async () => ({
+    path: filePath,
+    name: filePath.split('/').pop() ?? filePath,
+    extension: getFileExtension(filePath),
+    size,
+    mtimeMs: 1000,
+    hash: diskHash
+  }))
+
+  const readText = vi.fn(async () => ({
+    path: filePath,
+    name: filePath.split('/').pop() ?? filePath,
+    extension: getFileExtension(filePath),
+    size: diskContent.length,
+    mtimeMs: 1000,
+    hash: diskHash,
+    content: diskContent
+  }))
+
+  const readBytes = vi.fn(async () => ({
+    path: filePath,
+    name: filePath.split('/').pop() ?? filePath,
+    extension: getFileExtension(filePath),
+    size: diskContent.length,
+    mtimeMs: 1000,
+    hash: diskHash,
+    bytes: new TextEncoder().encode(diskContent)
+  }))
+
+  const writeText = vi.fn(async (_relPath: string, content: string, expectedHash?: string | null) => {
+    if (options.writeResult) {
+      return typeof options.writeResult === 'function'
+        ? options.writeResult(content, expectedHash)
+        : options.writeResult
+    }
+    if (expectedHash && expectedHash !== diskHash) {
+      return {
+        status: 'conflict' as const,
+        diskContent,
+        diskHash,
+        diskMtimeMs: 2000
+      }
+    }
+    diskContent = content
+    diskHash = `hash-${content.length}-${Date.now()}`
+    return {
+      status: 'ok' as const,
+      mtimeMs: 2000,
+      hash: diskHash
+    }
+  })
+
+  const askAbout = vi.fn()
+  const onUpdateTextScale = vi.fn()
+  const onRevealInFinder = vi.fn()
+  const onOpenSettings = vi.fn()
+
+  const ctx: FileHandlerContext = {
+    kind: 'fileHandler',
+    extensionId: 'piframe-text-editor',
+    vaultPath: '/vault',
+    filePath,
+    externalChangeVersion: 0,
+    theme: DEFAULT_THEME,
+    textScale: 1,
+    files: { stat, readText, readBytes, writeText },
+    chat: { askAbout },
+    onExternalChange: (handler) => {
+      externalListeners.add(handler)
+      return () => externalListeners.delete(handler)
+    },
+    onThemeChange: (handler) => {
+      themeListeners.add(handler)
+      return () => themeListeners.delete(handler)
+    },
+    onTextScaleChange: (handler) => {
+      scaleListeners.add(handler)
+      return () => scaleListeners.delete(handler)
+    },
+    onUpdateTextScale,
+    onRevealInFinder,
+    onOpenSettings
+  }
+
+  return {
+    ctx,
+    spies: { stat, readText, writeText, askAbout, onUpdateTextScale, onRevealInFinder },
+    setDisk: (nextContent: string, nextHash: string) => {
+      diskContent = nextContent
+      diskHash = nextHash
+    },
+    triggerExternalChange: () => {
+      for (const listener of externalListeners) listener()
+    },
+    triggerThemeChange: (theme: ThemeState) => {
+      for (const listener of themeListeners) listener(theme)
+    },
+    triggerScaleChange: (scale: number) => {
+      for (const listener of scaleListeners) listener(scale)
+    }
+  }
+}
+
+describe('piframe-text-editor helpers and Pi extension entry', () => {
+  it('detects tabs and space indentation units', () => {
+    expect(detectIndentUnit('fn main() {\n\treturn 1\n}\n')).toBe('\t')
+    expect(detectIndentUnit('function a() {\n  return 1\n}\n')).toBe('  ')
+    expect(detectIndentUnit('def foo():\n    return 1\n')).toBe('    ')
+    expect(detectIndentUnit('plain line\nanother line\n')).toBeNull()
+  })
+
+  it('detects languages for extensions and exact filenames', () => {
+    expect(detectLanguage('src/app.tsx')).toBe('tsx')
+    expect(detectLanguage('scripts/build.py')).toBe('python')
+    expect(detectLanguage('Dockerfile')).toBe('dockerfile')
+    expect(detectLanguage('Makefile')).toBe('makefile')
+    expect(detectLanguage('.gitignore')).toBe('plaintext')
+    expect(detectLanguage('notes/scratch')).toBe('plaintext')
+    expect(formatLanguageLabel('typescript')).toBe('TypeScript')
+    expect(formatLanguageLabel('plaintext')).toBe('Plain Text')
+  })
+
+  it('registers a vanilla-Pi-compatible /text-editor command', () => {
+    const commands = new Map<string, { description?: string; handler: (args: string, ctx: { ui?: { notify?: (m: string, t?: string) => void } }) => void }>()
+    piframeTextEditorExtension({
+      registerCommand: (name, opts) => {
+        commands.set(name, opts)
+      }
+    })
+
+    expect(commands.has('text-editor')).toBe(true)
+    const notify = vi.fn()
+    commands.get('text-editor')!.handler('', { ui: { notify } })
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining('piframe-text-editor'), 'info')
+  })
+})
+
+describe('piframe-text-editor mount lifecycle', () => {
+  let container: HTMLDivElement
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    container.remove()
+  })
+
+  it('loads a text file into CodeMirror 6 and displays title, language chip, and Saved status', async () => {
+    const { ctx, spies } = createMockContext({
+      filePath: 'src/hello.py',
+      content: 'def greet():\n    return "hi"\n'
+    })
+
+    const cleanup = mount(container, ctx)
+    await flushMicrotasks()
+
+    expect(spies.stat).toHaveBeenCalledWith('src/hello.py')
+    expect(spies.readText).toHaveBeenCalledWith('src/hello.py')
+    expect(container.querySelector('.writing-file-title')?.textContent).toBe('hello.py')
+    expect(container.querySelector('.pte-lang-chip')?.textContent).toBe('Python')
+    expect(container.querySelector('.workspace-save-status')?.textContent).toBe('Saved')
+    expect(container.querySelector('.cm-editor')).not.toBeNull()
+    expect(container.querySelector('.cm-content')?.textContent).toContain('def greet():')
+
+    cleanup()
+    expect(container.querySelector('.pte-page')).toBeNull()
+  })
+
+  it('supports options menu actions (word wrap, save now, reveal in finder) and text scale pill', async () => {
+    const { ctx, spies } = createMockContext({
+      filePath: 'notes.txt',
+      content: 'hello world'
+    })
+
+    const cleanup = mount(container, ctx)
+    await flushMicrotasks()
+
+    // Open options menu and toggle word wrap
+    const menuTrigger = container.querySelector<HTMLButtonElement>('.workspace-menu-trigger')!
+    menuTrigger.click()
+    const menuItems = Array.from(container.querySelectorAll<HTMLButtonElement>('.workspace-menu-item'))
+    const wrapBtn = menuItems.find((b) => b.textContent?.includes('Word wrap'))!
+    expect(wrapBtn.getAttribute('aria-checked')).toBe('false')
+    wrapBtn.click()
+    expect(wrapBtn.getAttribute('aria-checked')).toBe('true')
+
+    // Reveal in Finder
+    menuTrigger.click()
+    const revealBtn = menuItems.find((b) => b.textContent?.includes('Reveal in Finder'))!
+    revealBtn.click()
+    expect(spies.onRevealInFinder).toHaveBeenCalledTimes(1)
+
+    // Reading scale pill A+
+    const largerBtn = container.querySelector<HTMLButtonElement>('.reading-size-larger')!
+    largerBtn.click()
+    expect(spies.onUpdateTextScale).toHaveBeenCalledWith(1.1)
+    expect(container.querySelector('.reading-size-value')?.textContent).toBe('110%')
+
+    cleanup()
+  })
+
+  it('autosaves edits with expectedHash and resolves save conflicts via Keep my edits / Reload from disk', async () => {
+    const { ctx, spies, setDisk, triggerExternalChange } = createMockContext({
+      filePath: 'app.ts',
+      content: 'const x = 1\n',
+      hash: 'h1'
+    })
+
+    const cleanup = mount(container, ctx)
+    await flushMicrotasks()
+
+    const cmEl = container.querySelector<HTMLElement>('.cm-editor')!
+    const view = EditorView.findFromDOM(cmEl)!
+    expect(view).not.toBeNull()
+
+    // 1. Clean external change -> silent reload
+    setDisk('const x = 2\n', 'h2')
+    triggerExternalChange()
+    await flushMicrotasks()
+    expect(view.state.doc.toString()).toBe('const x = 2\n')
+    expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('none')
+
+    // 2. Edit document and save immediately via "Save now" menu item
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 3\n' } })
+    expect(container.querySelector('.workspace-save-status')?.textContent).toBe('Saving…')
+
+    const saveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.workspace-menu-item')).find(
+      (b) => b.textContent?.includes('Save now')
+    )!
+    saveBtn.click()
+    await flushMicrotasks()
+
+    expect(spies.writeText).toHaveBeenCalledWith('app.ts', 'const x = 3\n', 'h2')
+    expect(container.querySelector('.workspace-save-status')?.textContent).toBe('Saved')
+
+    // 3. Make dirty edit while disk changes externally -> triggers conflict banner
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 4\n' } })
+    setDisk('const x = 99\n', 'h-external')
+    triggerExternalChange()
+    await flushMicrotasks()
+
+    expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('flex')
+    expect(view.state.doc.toString()).toBe('const x = 4\n')
+
+    // 4. Reload from disk replaces local edits and clears conflict
+    const reloadBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('Reload from disk')
+    )!
+    reloadBtn.click()
+    await flushMicrotasks()
+
+    expect(view.state.doc.toString()).toBe('const x = 99\n')
+    expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('none')
+    expect(container.querySelector('.workspace-save-status')?.textContent).toBe('Saved')
+
+    // 5. Conflict during write -> Keep my edits forces overwrite with expectedHash = null
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 100\n' } })
+    setDisk('const x = 200\n', 'h-disk-2')
+    saveBtn.click()
+    await flushMicrotasks()
+
+    expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('flex')
+    const keepBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('Keep my edits')
+    )!
+    keepBtn.click()
+    await flushMicrotasks()
+
+    expect(spies.writeText).toHaveBeenLastCalledWith('app.ts', 'const x = 100\n', null)
+    expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('none')
+    expect(container.querySelector('.workspace-save-status')?.textContent).toBe('Saved')
+
+    // 6. Unmount flushes pending dirty non-conflicted draft
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 101\n' } })
+    cleanup()
+    expect(spies.writeText).toHaveBeenLastCalledWith('app.ts', 'const x = 101\n', expect.any(String))
+  })
+
+  it('shows binary warning card for files containing NUL bytes and lets user force open as UTF-8', async () => {
+    const { ctx } = createMockContext({
+      filePath: 'weird.txt',
+      content: 'abc\u0000def'
+    })
+
+    const cleanup = mount(container, ctx)
+    await flushMicrotasks()
+
+    expect(container.textContent).toContain('looks like a binary file')
+    expect(container.querySelector<HTMLElement>('.writing-file-editor')?.style.display).toBe('none')
+
+    const forceBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Open anyway as UTF-8')
+    )!
+    forceBtn.click()
+    await flushMicrotasks()
+
+    expect(container.querySelector<HTMLElement>('.writing-file-editor')?.style.display).toBe('')
+    expect(container.querySelector('.cm-editor')).not.toBeNull()
+
+    cleanup()
+  })
+
+  it('shows large-file warning card for files exceeding 5 MB before calling readText', async () => {
+    const { ctx, spies } = createMockContext({
+      filePath: 'huge.log',
+      content: 'log line\n',
+      size: 6 * 1024 * 1024
+    })
+
+    const cleanup = mount(container, ctx)
+    await flushMicrotasks()
+
+    expect(spies.readText).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('huge.log is large')
+
+    const forceBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Open anyway as UTF-8')
+    )!
+    forceBtn.click()
+    await flushMicrotasks()
+
+    expect(spies.readText).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.cm-content')?.textContent).toContain('log line')
+
+    cleanup()
+  })
+
+  it('opens an extensionless file in Plain Text mode', async () => {
+    const { ctx } = createMockContext({
+      filePath: 'notes/scratch',
+      content: 'quick note\n'
+    })
+
+    const cleanup = mount(container, ctx)
+    await flushMicrotasks()
+
+    expect(container.querySelector('.writing-file-title')?.textContent).toBe('scratch')
+    expect(container.querySelector('.pte-lang-chip')?.textContent).toBe('Plain Text')
+    expect(container.querySelector('.cm-content')?.textContent).toContain('quick note')
+
+    cleanup()
+  })
+})

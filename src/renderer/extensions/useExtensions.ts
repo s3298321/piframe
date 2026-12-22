@@ -4,6 +4,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  createFileHandlerLookup,
+  createFileHandlerResolver,
+  type FileHandlerResolution
+} from '@shared/file-handlers'
 import type {
   PiframeChatBlockContribution,
   PiframeExtensionDescriptor,
@@ -11,11 +16,17 @@ import type {
   PiframeWorkspaceContribution
 } from '@shared/types'
 
+export { createFileHandlerLookup, createFileHandlerResolver }
+
 export interface ExtensionRegistryState {
   extensions: PiframeExtensionDescriptor[]
   loading: boolean
   workspaces: PiframeWorkspaceContribution[]
-  findFileHandler: (relPath: string | null) => PiframeFileHandlerContribution | null
+  findFileHandler: (
+    relPath: string | null,
+    fileOverride?: string | null
+  ) => PiframeFileHandlerContribution | null
+  findFileHandlers: (relPath: string | null, fileOverride?: string | null) => FileHandlerResolution
   findWorkspace: (workspaceId: string) => PiframeWorkspaceContribution | null
   findChatBlockForTool: (toolName: string) => PiframeChatBlockContribution | null
   findChatBlockForCustomType: (customType: string) => PiframeChatBlockContribution | null
@@ -23,15 +34,10 @@ export interface ExtensionRegistryState {
   refresh: () => Promise<void>
 }
 
-function fileExtensionWithDot(relPath: string): string {
-  const slashIdx = relPath.lastIndexOf('/')
-  const base = slashIdx >= 0 ? relPath.slice(slashIdx + 1) : relPath
-  const dotIdx = base.lastIndexOf('.')
-  if (dotIdx <= 0 || dotIdx === base.length - 1) return ''
-  return base.slice(dotIdx).toLowerCase()
-}
-
-export function useExtensions(vaultPath: string | null): ExtensionRegistryState {
+export function useExtensions(
+  vaultPath: string | null,
+  fileHandlerOverrides?: Record<string, string>
+): ExtensionRegistryState {
   const [extensions, setExtensions] = useState<PiframeExtensionDescriptor[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -73,17 +79,10 @@ export function useExtensions(vaultPath: string | null): ExtensionRegistryState 
     })
   }, [extensions])
 
-  const fileHandlerMap = useMemo(() => {
-    const map = new Map<string, PiframeFileHandlerContribution>()
-    for (const ext of extensions) {
-      for (const fh of ext.fileHandlers) {
-        for (const extWithDot of fh.extensions) {
-          map.set(extWithDot.toLowerCase(), fh)
-        }
-      }
-    }
-    return map
-  }, [extensions])
+  const fileHandlerLookup = useMemo(
+    () => createFileHandlerLookup(extensions, fileHandlerOverrides),
+    [extensions, fileHandlerOverrides]
+  )
 
   const chatBlocks = useMemo<PiframeChatBlockContribution[]>(() => {
     const all: PiframeChatBlockContribution[] = []
@@ -92,16 +91,6 @@ export function useExtensions(vaultPath: string | null): ExtensionRegistryState 
     }
     return all
   }, [extensions])
-
-  const findFileHandler = useCallback(
-    (relPath: string | null): PiframeFileHandlerContribution | null => {
-      if (!relPath) return null
-      const ext = fileExtensionWithDot(relPath)
-      if (!ext) return null
-      return fileHandlerMap.get(ext) ?? null
-    },
-    [fileHandlerMap]
-  )
 
   const findWorkspace = useCallback(
     (workspaceId: string): PiframeWorkspaceContribution | null =>
@@ -131,7 +120,8 @@ export function useExtensions(vaultPath: string | null): ExtensionRegistryState 
     extensions,
     loading,
     workspaces,
-    findFileHandler,
+    findFileHandler: fileHandlerLookup.findFileHandler,
+    findFileHandlers: fileHandlerLookup.findFileHandlers,
     findWorkspace,
     findChatBlockForTool,
     findChatBlockForCustomType,

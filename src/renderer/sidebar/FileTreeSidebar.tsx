@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type JSX } from 'react'
-import type { VaultInfo, VaultTreeNode } from '@shared/types'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type JSX } from 'react'
+import type { PiframeFileHandlerContribution, VaultInfo, VaultTreeNode } from '@shared/types'
 import { Icon, type ActionIcon } from '../components/ActionButton'
 import Menu, { ContextMenu, type MenuItem } from '../components/Menu'
 
@@ -7,6 +7,7 @@ export interface FileTreeSidebarProps {
   vault: VaultInfo
   recentVaults: VaultInfo[]
   tree: VaultTreeNode[]
+  showHiddenFiles?: boolean
   activeFilePath: string | null
   width: number
   busy?: boolean
@@ -21,6 +22,10 @@ export interface FileTreeSidebarProps {
   onImportDropped: (targetFolderRelPath: string, files: File[]) => Promise<void>
   onPickVault: () => void
   onSelectVault: (vaultPath: string) => void
+  /** Returns all matching file handlers for a file path; used to show "Open with…" when >1 match. */
+  getFileHandlers?: (relPath: string) => PiframeFileHandlerContribution[]
+  /** Triggered when the user clicks "Open with…" in a file's context menu. */
+  onOpenWith?: (node: VaultTreeNode) => void
 }
 
 type DraggedEntry = { path: string; kind: 'file' | 'folder' }
@@ -68,10 +73,32 @@ function displayLabel(node: VaultTreeNode): string {
   return node.name
 }
 
+/** Recursively filters out dotfiles and dot-directories when `showHiddenFiles` is false. */
+export function filterHiddenTreeNodes(
+  nodes: VaultTreeNode[],
+  showHiddenFiles: boolean
+): VaultTreeNode[] {
+  if (showHiddenFiles) return nodes
+  const result: VaultTreeNode[] = []
+  for (const node of nodes) {
+    if (node.name.startsWith('.')) continue
+    if (node.kind === 'folder' && node.children) {
+      result.push({
+        ...node,
+        children: filterHiddenTreeNodes(node.children, false)
+      })
+    } else {
+      result.push(node)
+    }
+  }
+  return result
+}
+
 export default function FileTreeSidebar({
   vault,
   recentVaults,
   tree,
+  showHiddenFiles = false,
   activeFilePath,
   width,
   busy = false,
@@ -85,7 +112,9 @@ export default function FileTreeSidebar({
   onRevealInFinder,
   onImportDropped,
   onPickVault,
-  onSelectVault
+  onSelectVault,
+  getFileHandlers,
+  onOpenWith
 }: FileTreeSidebarProps): JSX.Element {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [selectedFolder, setSelectedFolder] = useState('')
@@ -96,6 +125,10 @@ export default function FileTreeSidebar({
   const [rootMenuPoint, setRootMenuPoint] = useState<{ x: number; y: number } | null>(null)
   const closeRootMenu = useCallback((): void => setRootMenuPoint(null), [])
   const draggingRef = useRef<DraggedEntry | null>(null)
+  const visibleTree = useMemo(
+    () => filterHiddenTreeNodes(tree, showHiddenFiles),
+    [tree, showHiddenFiles]
+  )
 
   const toggleFolder = (path: string): void => {
     setCollapsed((current) => {
@@ -135,8 +168,7 @@ export default function FileTreeSidebar({
     setDraftFile(null)
     const trimmed = rawName.trim()
     if (!trimmed) return
-    const finalName = trimmed.includes('.') ? trimmed : `${trimmed}.md`
-    void onCreateFile(parent, finalName)
+    void onCreateFile(parent, trimmed)
   }
 
   const commitNewFolder = (rawName: string): void => {
@@ -150,13 +182,8 @@ export default function FileTreeSidebar({
   const commitRename = (node: VaultTreeNode, rawName: string): void => {
     setRenaming(null)
     const trimmed = rawName.trim()
-    if (!trimmed) return
-    const nextName =
-      node.kind === 'file' && node.extension.toLowerCase() === 'md' && !trimmed.includes('.')
-        ? `${trimmed}.md`
-        : trimmed
-    if (nextName === node.name) return
-    void onRename(node.path, nextName)
+    if (!trimmed || trimmed === node.name) return
+    void onRename(node.path, trimmed)
   }
 
   const startDrag = (event: DragEvent, entry: DraggedEntry): void => {
@@ -316,11 +343,25 @@ export default function FileTreeSidebar({
       ]
     }
 
+    const openWithItems: MenuItem[] =
+      onOpenWith && (getFileHandlers?.(node.path).length ?? 0) > 1
+        ? [
+            {
+              id: 'open-with',
+              label: 'Open with…',
+              icon: <Icon name="puzzle" />,
+              onSelect: () => onOpenWith(node)
+            }
+          ]
+        : []
+
     return [
+      ...openWithItems,
       {
         id: 'rename',
         label: 'Rename',
         icon: <Icon name="edit" />,
+        separatorBefore: openWithItems.length > 0,
         onSelect: () => setRenaming({ path: node.path })
       },
       {
@@ -370,14 +411,6 @@ export default function FileTreeSidebar({
                 onDragOver={(event) => overFolder(event, node.path)}
                 onDrop={(event) => dropOnFolder(event, node.path)}
               >
-                <button
-                  type="button"
-                  className="writing-tree-toggle"
-                  aria-label={`${open ? 'Collapse' : 'Expand'} ${node.name}`}
-                  onClick={() => toggleFolder(node.path)}
-                >
-                  <Icon name={open ? 'folderOpen' : 'folder'} />
-                </button>
                 <Menu
                   triggerMode="contextmenu"
                   className="writing-tree-label"
@@ -389,7 +422,14 @@ export default function FileTreeSidebar({
                     setSelectedFolder(node.path)
                     toggleFolder(node.path)
                   }}
-                  label={<span className="writing-tree-label-text">{node.name}</span>}
+                  label={
+                    <>
+                      <Icon name={open ? 'folderOpen' : 'folder'} className="writing-tree-icon" />
+                      <span className="writing-tree-label-text" title={node.path}>
+                        {node.name}
+                      </span>
+                    </>
+                  }
                   items={buildContextItems(node)}
                 />
               </div>
@@ -423,7 +463,7 @@ export default function FileTreeSidebar({
           <RenameDraft
             key={node.path}
             depth={depth}
-            initial={isMarkdown ? displayLabel(node) : node.name}
+            initial={node.name}
             onCommit={(name) => commitRename(node, name)}
             onCancel={() => setRenaming(null)}
           />
@@ -510,12 +550,12 @@ export default function FileTreeSidebar({
           if (!to || !event.currentTarget.contains(to)) setDropHint(null)
         }}
       >
-        {tree.length === 0 && !draftFile && !draftFolder ? (
+        {visibleTree.length === 0 && !draftFile && !draftFolder ? (
           <div className="writing-tree-empty">
             No files yet. Create a note or drop files here.
           </div>
         ) : (
-          renderNodes(tree, 0)
+          renderNodes(visibleTree, 0)
         )}
         {draftFolder?.parent === '' && (
           <FolderDraft depth={0} onCommit={commitNewFolder} onCancel={() => setDraftFolder(null)} />
@@ -673,7 +713,7 @@ function FileDraft({
         autoFocus
         type="text"
         aria-label="New file name"
-        placeholder="notes.md"
+        placeholder="File name"
         maxLength={255}
         value={value}
         onChange={(event) => setValue(event.target.value)}

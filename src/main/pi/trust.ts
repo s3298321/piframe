@@ -50,9 +50,6 @@ export function evaluateVaultTrust(
 
   const detectedPaths = detectTrustGatedResources(vaultPath)
   const needsTrust = detectedPaths.length > 0 || hasTrustRequiringProjectResources(vaultPath)
-  if (!needsTrust) {
-    return { state: 'not_needed', detectedPaths: [] }
-  }
 
   const { agentDir } = ensurePiAgentPaths(options?.piAgentDir)
   const store = new ProjectTrustStore(agentDir)
@@ -63,6 +60,9 @@ export function evaluateVaultTrust(
   }
   if (decision === false) {
     return { state: 'denied', detectedPaths, source: 'pi-trust-store' }
+  }
+  if (!needsTrust) {
+    return { state: 'not_needed', detectedPaths: [] }
   }
   return { state: 'pending', detectedPaths }
 }

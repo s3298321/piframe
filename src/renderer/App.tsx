@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, JSX } from 'react'
+import { getFileHandlerKey } from '@shared/file-handlers'
 import type {
   ChatQuote,
   ThemeId,
@@ -13,8 +14,10 @@ import { applyThemeVariables } from '../core'
 import ActionButton, { Icon } from './components/ActionButton'
 import ConfirmDialog, { type ConfirmRequest } from './components/ConfirmDialog'
 import LeftRibbon from './components/LeftRibbon'
+import OpenWithDialog from './components/OpenWithDialog'
 import PiframeLogo from './components/PiframeLogo'
 import TitleBar from './components/TitleBar'
+import VaultTrustDialog from './components/VaultTrustDialog'
 import {
   createExtensionFilesApi,
   createExtensionRpcApi,
@@ -23,7 +26,7 @@ import {
 } from './extensions/ExtensionHost'
 import { useExtensions } from './extensions/useExtensions'
 import SettingsModal, { type SettingsTab } from './settings/SettingsModal'
-import FileTreeSidebar from './sidebar/FileTreeSidebar'
+import FileTreeSidebar, { filterHiddenTreeNodes } from './sidebar/FileTreeSidebar'
 import SideChatPanel from './sidechat/SideChatPanel'
 import { usePiChat } from './sidechat/usePiChat'
 import { WorkspaceView } from './workspace/WorkspaceView'
@@ -64,6 +67,46 @@ function fileBasename(relPath: string | null): string | null {
   if (!relPath) return null
   const idx = relPath.lastIndexOf('/')
   return idx >= 0 ? relPath.slice(idx + 1) : relPath
+}
+
+function remapPathKeyedRecord(
+  record: Record<string, string>,
+  oldRelPath: string,
+  newRelPath: string
+): Record<string, string> {
+  if (oldRelPath === newRelPath) return record
+  let changed = false
+  const next: Record<string, string> = {}
+  const prefix = `${oldRelPath}/`
+  for (const [key, value] of Object.entries(record)) {
+    if (key === oldRelPath) {
+      next[newRelPath] = value
+      changed = true
+    } else if (key.startsWith(prefix)) {
+      next[`${newRelPath}/${key.slice(prefix.length)}`] = value
+      changed = true
+    } else {
+      next[key] = value
+    }
+  }
+  return changed ? next : record
+}
+
+function deletePathKeyedRecord(
+  record: Record<string, string>,
+  deletedRelPath: string
+): Record<string, string> {
+  let changed = false
+  const next: Record<string, string> = {}
+  const prefix = `${deletedRelPath}/`
+  for (const [key, value] of Object.entries(record)) {
+    if (key === deletedRelPath || key.startsWith(prefix)) {
+      changed = true
+    } else {
+      next[key] = value
+    }
+  }
+  return changed ? next : record
 }
 
 export function App(): JSX.Element {
@@ -285,20 +328,27 @@ function VaultWorkspaceShell({
   const [activeFilePath, setActiveFilePath] = useState<string | null>(() => {
     const saved = initialVaultState.settings.activeFilePath
     if (saved && findNode(initialVaultState.tree, saved)) return saved
-    return firstFileInTree(initialVaultState.tree)
+    return firstFileInTree(
+      filterHiddenTreeNodes(initialVaultState.tree, initialVaultState.settings.showHiddenFiles)
+    )
   })
   const [quote, setQuote] = useState<ChatQuote | null>(null)
   const [externalChangeVersion, setExternalChangeVersion] = useState(0)
   const [busy, setBusy] = useState(false)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<VaultTreeNode | null>(null)
+  const [pendingOpenWith, setPendingOpenWith] = useState<VaultTreeNode | null>(null)
+  const [sessionFileOverrides, setSessionFileOverrides] = useState<Record<string, string>>({})
+  const [trustDecisionBusy, setTrustDecisionBusy] = useState(false)
 
   const widthSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const activeFileRef = useRef<string | null>(activeFilePath)
   activeFileRef.current = activeFilePath
+  const showHiddenFilesRef = useRef(settings.showHiddenFiles)
+  showHiddenFilesRef.current = settings.showHiddenFiles
 
   const chat = usePiChat(vault.path, settings.chatOpen)
-  const extensions = useExtensions(vault.path)
+  const extensions = useExtensions(vault.path, settings.fileHandlerOverrides)
   const filesApi = useMemo(() => createExtensionFilesApi(), [])
 
   const activeExtensionWorkspace = useMemo(
@@ -352,7 +402,9 @@ function VaultWorkspaceShell({
         void refreshTree().then((nextTree) => {
           const current = activeFileRef.current
           if (current && !findNode(nextTree, current)) {
-            setActiveFilePath(firstFileInTree(nextTree))
+            setActiveFilePath(
+              firstFileInTree(filterHiddenTreeNodes(nextTree, showHiddenFilesRef.current))
+            )
           }
         })
       }
@@ -421,6 +473,7 @@ function VaultWorkspaceShell({
       setErrorBanner(null)
       try {
         const renamed = await window.piframe.files.rename(relPath, newName)
+        setSessionFileOverrides((prev) => remapPathKeyedRecord(prev, relPath, renamed.path))
         await refreshTree()
         if (activeFileRef.current === relPath) {
           selectFile(renamed.path)
@@ -442,12 +495,15 @@ function VaultWorkspaceShell({
       setErrorBanner(null)
       try {
         await window.piframe.files.delete(node.path)
+        setSessionFileOverrides((prev) => deletePathKeyedRecord(prev, node.path))
         const nextTree = await refreshTree()
         if (
           activeFileRef.current === node.path ||
           (activeFileRef.current && activeFileRef.current.startsWith(`${node.path}/`))
         ) {
-          const fallback = firstFileInTree(nextTree)
+          const fallback = firstFileInTree(
+            filterHiddenTreeNodes(nextTree, showHiddenFilesRef.current)
+          )
           setActiveFilePath(fallback)
           void window.piframe.vault
             .updateSettings({ activeFilePath: fallback })
@@ -468,6 +524,7 @@ function VaultWorkspaceShell({
       setErrorBanner(null)
       try {
         const moved = await window.piframe.files.move(sourceRelPath, targetFolderRelPath)
+        setSessionFileOverrides((prev) => remapPathKeyedRecord(prev, sourceRelPath, moved.path))
         await refreshTree()
         if (activeFileRef.current === sourceRelPath) {
           selectFile(moved.path)
@@ -513,8 +570,54 @@ function VaultWorkspaceShell({
   )
 
   const activeFileHandler = useMemo(
-    () => extensions.findFileHandler(activeFilePath),
-    [extensions, activeFilePath]
+    () =>
+      extensions.findFileHandler(
+        activeFilePath,
+        activeFilePath ? (sessionFileOverrides[activeFilePath] ?? null) : null
+      ),
+    [extensions, activeFilePath, sessionFileOverrides]
+  )
+
+  const getFileHandlersForPath = useCallback(
+    (relPath: string) => extensions.findFileHandlers(relPath).handlers,
+    [extensions]
+  )
+
+  const openWithResolution = useMemo(
+    () =>
+      pendingOpenWith
+        ? extensions.findFileHandlers(
+            pendingOpenWith.path,
+            sessionFileOverrides[pendingOpenWith.path] ?? null
+          )
+        : null,
+    [pendingOpenWith, extensions, sessionFileOverrides]
+  )
+
+  const handleOpenWithConfirm = useCallback(
+    (node: VaultTreeNode, handlerKey: string, setAsDefault: boolean): void => {
+      const resolution = extensions.findFileHandlers(node.path)
+      if (setAsDefault && resolution.overrideTarget) {
+        const nextOverrides = {
+          ...settings.fileHandlerOverrides,
+          [resolution.overrideTarget.key]: handlerKey
+        }
+        setSessionFileOverrides((prev) => {
+          if (!(node.path in prev)) return prev
+          const next = { ...prev }
+          delete next[node.path]
+          return next
+        })
+        void updateSettings({ fileHandlerOverrides: nextOverrides })
+      } else {
+        setSessionFileOverrides((prev) => ({
+          ...prev,
+          [node.path]: handlerKey
+        }))
+      }
+      selectFile(node.path)
+    },
+    [extensions, settings.fileHandlerOverrides, updateSettings, selectFile]
   )
 
   const workspaceExtensionContext = useMemo<WorkspaceExtensionContext | null>(() => {
@@ -551,6 +654,25 @@ function VaultWorkspaceShell({
     selectFile,
     onSetSettingsModal
   ])
+
+  const needsInitialTrustPrompt =
+    !chat.loading &&
+    chat.piEnvironment.agentDir.length > 0 &&
+    chat.piEnvironment.trust.state !== 'approved' &&
+    chat.piEnvironment.trust.state !== 'denied'
+
+  const handleInitialTrustDecision = useCallback(
+    async (decision: 'approved' | 'denied'): Promise<void> => {
+      setTrustDecisionBusy(true)
+      try {
+        await chat.setVaultTrust(decision)
+        await extensions.refresh()
+      } finally {
+        setTrustDecisionBusy(false)
+      }
+    },
+    [chat, extensions]
+  )
 
   const deleteRequest: ConfirmRequest | null = pendingDelete
     ? {
@@ -604,6 +726,7 @@ function VaultWorkspaceShell({
               vault={vault}
               recentVaults={recentVaults}
               tree={tree}
+              showHiddenFiles={settings.showHiddenFiles}
               activeFilePath={activeFilePath}
               width={settings.sidebarWidth}
               busy={busy}
@@ -618,15 +741,19 @@ function VaultWorkspaceShell({
               onImportDropped={handleImportDropped}
               onPickVault={() => void onPickVault()}
               onSelectVault={(path) => void onSelectVault(path)}
+              getFileHandlers={getFileHandlersForPath}
+              onOpenWith={(node) => setPendingOpenWith(node)}
             />
 
             <WorkspaceView
               vaultPath={vault.path}
               activeFilePath={activeFilePath}
               themeState={themeState}
+              textScale={settings.textScale}
               fileHandler={activeFileHandler}
               externalChangeVersion={externalChangeVersion}
               onAskAbout={handleAskAbout}
+              onUpdateTextScale={(textScale) => void updateSettings({ textScale })}
               onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
               onOpenSettings={(tab = 'extensions') => onSetSettingsModal({ open: true, tab })}
             />
@@ -668,6 +795,42 @@ function VaultWorkspaceShell({
           />
         </div>
       </div>
+
+      {pendingOpenWith &&
+        openWithResolution &&
+        openWithResolution.handlers.length > 1 &&
+        openWithResolution.overrideTarget && (
+          <OpenWithDialog
+            fileName={pendingOpenWith.name}
+            handlers={openWithResolution.handlers}
+            activeHandlerKey={
+              openWithResolution.active ? getFileHandlerKey(openWithResolution.active) : null
+            }
+            defaultHandlerKey={
+              openWithResolution.defaultHandler
+                ? getFileHandlerKey(openWithResolution.defaultHandler)
+                : null
+            }
+            overrideTargetLabel={openWithResolution.overrideTarget.label}
+            onConfirm={(handlerKey, setAsDefault) => {
+              const target = pendingOpenWith
+              setPendingOpenWith(null)
+              handleOpenWithConfirm(target, handlerKey, setAsDefault)
+            }}
+            onCancel={() => setPendingOpenWith(null)}
+          />
+        )}
+
+      {needsInitialTrustPrompt && (
+        <VaultTrustDialog
+          vaultName={vault.name}
+          vaultPath={vault.path}
+          detectedPaths={chat.piEnvironment.trust.detectedPaths}
+          busy={trustDecisionBusy}
+          onTrust={() => void handleInitialTrustDecision('approved')}
+          onDecline={() => void handleInitialTrustDecision('denied')}
+        />
+      )}
 
       {deleteRequest && pendingDelete && (
         <ConfirmDialog

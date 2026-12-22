@@ -68,11 +68,17 @@ export interface FileHandlerContext {
   readonly filePath: string
   readonly externalChangeVersion: number
   readonly theme: ThemeState
+  readonly textScale: number
   readonly files: ExtensionFilesApi
   readonly rpc: ExtensionRpcApi
   readonly chat: {
     askAbout: (quote: ChatQuote) => void
   }
+  readonly onExternalChange: (handler: () => void) => () => void
+  readonly onThemeChange: (handler: (theme: ThemeState) => void) => () => void
+  readonly onTextScaleChange: (handler: (scale: number) => void) => () => void
+  readonly onUpdateTextScale: (scale: number) => void
+  readonly onRevealInFinder: () => void
   readonly onOpenSettings: (tab?: 'providers' | 'extensions' | 'appearance' | 'about') => void
 }
 

@@ -23,8 +23,9 @@ describe('shared contracts', () => {
     expect(IPC_CHANNELS.extensions.callBackend).toBe('extensions:callBackend')
   })
 
-  it('defaults to files workspace and bond theme', () => {
+  it('defaults to files workspace, bond theme, and hidden dotfiles', () => {
     expect(DEFAULT_VAULT_SETTINGS.activeWorkspaceId).toBe('files')
     expect(DEFAULT_VAULT_SETTINGS.theme).toBe('bond')
+    expect(DEFAULT_VAULT_SETTINGS.showHiddenFiles).toBe(false)
   })
 })

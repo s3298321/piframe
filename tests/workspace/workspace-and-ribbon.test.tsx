@@ -8,6 +8,8 @@ import type {
   ThemeState
 } from '../../src/shared/types'
 import LeftRibbon from '../../src/renderer/components/LeftRibbon'
+import OpenWithDialog from '../../src/renderer/components/OpenWithDialog'
+import VaultTrustDialog from '../../src/renderer/components/VaultTrustDialog'
 import type {
   ExtensionModuleLoader,
   FileHandlerContext
@@ -141,6 +143,66 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     expect(cleanup).toHaveBeenCalledTimes(1)
   })
 
+  it('notifies mounted fileHandler via onExternalChange without remounting on external disk updates', async () => {
+    const mountCount = vi.fn()
+    const onExternal = vi.fn()
+    const fileHandler: PiframeFileHandlerContribution = {
+      extensionId: 'piframe-text-editor',
+      id: 'text-editor',
+      label: 'Text & Code Editor',
+      extensions: ['.ts'],
+      entryUrl: 'piframe-ext://piframe-text-editor/piframe/editor.mjs?v=1'
+    }
+
+    const loader: ExtensionModuleLoader = async () => ({
+      default: (el, rawCtx) => {
+        const ctx = rawCtx as FileHandlerContext
+        mountCount()
+        el.textContent = ctx.filePath
+        return ctx.onExternalChange(() => onExternal())
+      }
+    })
+
+    await act(async () => {
+      root.render(
+        <WorkspaceView
+          vaultPath="/vault"
+          activeFilePath="src/app.ts"
+          themeState={DEFAULT_THEME}
+          fileHandler={fileHandler}
+          externalChangeVersion={0}
+          onAskAbout={vi.fn()}
+          onRevealInFinder={vi.fn()}
+          onOpenSettings={vi.fn()}
+          moduleLoader={loader}
+        />
+      )
+    })
+    await flushReact()
+    expect(mountCount).toHaveBeenCalledTimes(1)
+    expect(onExternal).not.toHaveBeenCalled()
+
+    await act(async () => {
+      root.render(
+        <WorkspaceView
+          vaultPath="/vault"
+          activeFilePath="src/app.ts"
+          themeState={DEFAULT_THEME}
+          fileHandler={fileHandler}
+          externalChangeVersion={1}
+          onAskAbout={vi.fn()}
+          onRevealInFinder={vi.fn()}
+          onOpenSettings={vi.fn()}
+          moduleLoader={loader}
+        />
+      )
+    })
+    await flushReact()
+
+    expect(mountCount).toHaveBeenCalledTimes(1)
+    expect(onExternal).toHaveBeenCalledTimes(1)
+  })
+
   it('renders default Files button and extension workspaces in LeftRibbon', () => {
     const onSelectWorkspace = vi.fn()
     const workspaces: PiframeWorkspaceContribution[] = [
@@ -172,5 +234,130 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
       coursesBtn!.click()
     })
     expect(onSelectWorkspace).toHaveBeenCalledWith('courses')
+  })
+
+  it('OpenWithDialog defaults "Always use" to checked and supports persistent and one-off opens', () => {
+    const handlers: PiframeFileHandlerContribution[] = [
+      {
+        extensionId: 'csv-viewer',
+        id: 'table',
+        label: 'CSV Table Viewer',
+        extensions: ['.csv'],
+        entryUrl: 'piframe-ext://csv-viewer/table.mjs?v=1'
+      },
+      {
+        extensionId: 'piframe-text-editor',
+        id: 'text-editor',
+        label: 'Text & Code Editor',
+        extensions: ['.csv'],
+        priority: 'fallback',
+        entryUrl: 'piframe-ext://piframe-text-editor/editor.mjs?v=1'
+      }
+    ]
+
+    const onConfirm = vi.fn()
+    const onCancel = vi.fn()
+
+    act(() => {
+      root.render(
+        <OpenWithDialog
+          fileName="sales.csv"
+          handlers={handlers}
+          activeHandlerKey="csv-viewer:table"
+          defaultHandlerKey="csv-viewer:table"
+          overrideTargetLabel=".csv files"
+          onConfirm={onConfirm}
+          onCancel={onCancel}
+        />
+      )
+    })
+
+    const checkbox = document.body.querySelector<HTMLInputElement>(
+      '.open-with-default-toggle input[type="checkbox"]'
+    )!
+    expect(checkbox).not.toBeNull()
+    expect(checkbox.checked).toBe(true)
+    expect(document.body.textContent).toContain('Always use for .csv files in this vault')
+
+    const radios = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+    expect(radios).toHaveLength(2)
+    expect(radios[0]!.getAttribute('aria-checked')).toBe('true')
+    expect(radios[0]!.textContent).toContain('Default')
+
+    // Select second handler and submit with default checkbox still checked -> setAsDefault = true
+    act(() => {
+      radios[1]!.click()
+    })
+    expect(radios[1]!.getAttribute('aria-checked')).toBe('true')
+
+    const openBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.trim() === 'Open'
+    )!
+    act(() => {
+      openBtn.click()
+    })
+    expect(onConfirm).toHaveBeenCalledWith('piframe-text-editor:text-editor', true)
+
+    // Uncheck "Always use" and submit -> setAsDefault = false
+    act(() => {
+      checkbox.click()
+    })
+    expect(checkbox.checked).toBe(false)
+    act(() => {
+      openBtn.click()
+    })
+    expect(onConfirm).toHaveBeenLastCalledWith('piframe-text-editor:text-editor', false)
+
+    // Escape cancels
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(onCancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('VaultTrustDialog asks to trust a vault on first open and handles Trust / Don\'t trust / Escape', () => {
+    const onTrust = vi.fn()
+    const onDecline = vi.fn()
+
+    act(() => {
+      root.render(
+        <VaultTrustDialog
+          vaultName="research-vault"
+          vaultPath="/Users/dev/research-vault"
+          detectedPaths={['.pi/extensions']}
+          onTrust={onTrust}
+          onDecline={onDecline}
+        />
+      )
+    })
+
+    expect(document.body.textContent).toContain('Trust this vault?')
+    expect(document.body.textContent).toContain('research-vault')
+    expect(document.body.textContent).toContain('Existing Pi extensions')
+    expect(document.body.textContent).toContain('accessed by the agent and by installed extensions')
+    expect(document.body.textContent).toContain('.pi/extensions')
+
+    const declineBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes("Don't trust")
+    )!
+    const trustBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('Trust vault')
+    )!
+    expect(document.activeElement).toBe(declineBtn)
+
+    act(() => {
+      trustBtn.click()
+    })
+    expect(onTrust).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      declineBtn.click()
+    })
+    expect(onDecline).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(onDecline).toHaveBeenCalledTimes(2)
   })
 })

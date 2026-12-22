@@ -96,7 +96,9 @@ export default function SettingsModal({
   const [packages, setPackages] = useState<PiPackageInfo[]>([])
   const [extensions, setExtensions] = useState<PiframeExtensionDescriptor[]>([])
   const [installSource, setInstallSource] = useState('')
-  const [installScope, setInstallScope] = useState<PiPackageScope>('user')
+  const [installScope, setInstallScope] = useState<PiPackageScope>(() =>
+    vaultPath ? 'project' : 'user'
+  )
   const [pkgProgress, setPkgProgress] = useState<string | null>(null)
 
   // Pi environment info (shown on About & Providers/Extensions)
@@ -459,9 +461,9 @@ export default function SettingsModal({
   const handleTrustChange = async (decision: 'approved' | 'denied' | null): Promise<void> => {
     setBusy(true)
     setError(null)
+    setNotice(null)
     try {
       await window.piframe.pi.setVaultTrust(decision)
-      setNotice('Updated vault trust in ~/.pi/agent/trust.json.')
       await refreshAll()
       onPiStateChanged?.()
     } catch (err) {
@@ -887,35 +889,40 @@ export default function SettingsModal({
                   staying compatible with vanilla <code>pi</code> TUI.
                 </p>
 
-                {vaultPath && envInfo && envInfo.trust.state !== 'not_needed' && (
-                  <div className="settings-card">
-                    <div className="settings-row-between">
-                      <div>
-                        <strong>Vault .pi/ Project Trust</strong>
-                        <p className="meta" style={{ margin: '0.15rem 0 0' }}>
-                          Status: <code>{envInfo.trust.state}</code> · Detected:{' '}
-                          {envInfo.trust.detectedPaths.join(', ')}
-                        </p>
-                      </div>
-                      <div style={{ display: 'flex', gap: '0.4rem' }}>
-                        <ActionButton
-                          icon="check"
-                          className={envInfo.trust.state === 'approved' ? '' : 'secondary'}
-                          disabled={busy}
-                          onClick={() => void handleTrustChange('approved')}
-                        >
-                          Trust
-                        </ActionButton>
-                        <ActionButton
-                          icon="close"
-                          className="secondary"
-                          disabled={busy}
-                          onClick={() => void handleTrustChange('denied')}
-                        >
-                          Ignore
-                        </ActionButton>
-                      </div>
+                {vaultPath && envInfo && (
+                  <div
+                    className={`settings-trust-banner ${
+                      envInfo.trust.state === 'approved' ? 'trusted' : 'untrusted'
+                    }`}
+                    role="status"
+                  >
+                    <div className="settings-trust-banner-label">
+                      <Icon name={envInfo.trust.state === 'approved' ? 'check' : 'warning'} />
+                      <span>
+                        {envInfo.trust.state === 'approved'
+                          ? 'Vault is trusted'
+                          : 'Vault is not trusted'}
+                      </span>
                     </div>
+                    {envInfo.trust.state === 'approved' ? (
+                      <button
+                        type="button"
+                        className="settings-trust-banner-btn"
+                        disabled={busy}
+                        onClick={() => void handleTrustChange('denied')}
+                      >
+                        Revoke trust
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="settings-trust-banner-btn"
+                        disabled={busy}
+                        onClick={() => void handleTrustChange('approved')}
+                      >
+                        Trust
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -942,8 +949,8 @@ export default function SettingsModal({
                       disabled={busy}
                       onChange={(e) => setInstallScope(e.target.value as PiPackageScope)}
                     >
-                      <option value="user">Global (~/.pi/agent)</option>
                       {vaultPath && <option value="project">This Vault (.pi/)</option>}
+                      <option value="user">Global (~/.pi/agent)</option>
                     </select>
                     <ActionButton
                       type="submit"
@@ -1051,11 +1058,26 @@ export default function SettingsModal({
                         }}
                       >
                         {ext.hasPiExtension && <span className="plugin-chip">Pi Extension</span>}
-                        {ext.fileHandlers.map((fh) => (
-                          <span key={fh.id} className="plugin-chip">
-                            Files: {fh.extensions.join(', ')}
-                          </span>
-                        ))}
+                        {ext.fileHandlers.map((fh) => {
+                          const allTargets = [
+                            ...fh.extensions,
+                            ...(fh.filenames ?? []),
+                            ...(fh.extensionless ? ['no extension'] : [])
+                          ]
+                          const preview =
+                            allTargets.length <= 6
+                              ? allTargets.join(', ')
+                              : `${allTargets.slice(0, 6).join(', ')} +${allTargets.length - 6} more`
+                          return (
+                            <span
+                              key={fh.id}
+                              className="plugin-chip"
+                              title={`${fh.label}: ${allTargets.join(', ')}`}
+                            >
+                              Files: {preview}
+                            </span>
+                          )
+                        })}
                         {ext.workspaces.map((ws) => (
                           <span key={ws.id} className="plugin-chip">
                             Workspace: {ws.label}
@@ -1185,6 +1207,32 @@ export default function SettingsModal({
                           +
                         </button>
                       </div>
+                    </div>
+                  </div>
+                )}
+
+                {settings && (
+                  <div className="settings-card">
+                    <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
+                      <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                        <strong>Show hidden files</strong>
+                        <p className="meta" style={{ margin: '0.15rem 0 0' }}>
+                          Display files and folders starting with a dot (e.g. <code>.pi</code>,{' '}
+                          <code>.gitignore</code>) in the file tree.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={settings.showHiddenFiles}
+                        aria-label="Show hidden files"
+                        className={`settings-switch${settings.showHiddenFiles ? ' checked' : ''}`}
+                        onClick={() =>
+                          void onUpdateSettings({ showHiddenFiles: !settings.showHiddenFiles })
+                        }
+                      >
+                        <span className="settings-switch-thumb" />
+                      </button>
                     </div>
                   </div>
                 )}

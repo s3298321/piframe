@@ -7,6 +7,7 @@
 
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
+import type { PiframeFileHandlerPriority } from '../../shared/types'
 
 export const SUPPORTED_PIFRAME_API_VERSION = 1
 
@@ -14,6 +15,9 @@ export interface RawPiframeFileHandler {
   id: string
   label: string
   extensions: string[]
+  filenames?: string[]
+  extensionless?: boolean
+  priority?: PiframeFileHandlerPriority
   entry: string
 }
 
@@ -120,6 +124,20 @@ function normalizeExtensionList(raw: unknown): string[] {
   return out
 }
 
+function normalizeFilenameList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim().toLowerCase()
+    if (!trimmed || trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('\0')) {
+      continue
+    }
+    if (!out.includes(trimmed)) out.push(trimmed)
+  }
+  return out.length > 0 ? out : undefined
+}
+
 function normalizeStringList(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined
   const out: string[] = []
@@ -162,12 +180,28 @@ export function parsePiframeManifestObject(
       const label =
         typeof item.label === 'string' && item.label.trim() ? item.label.trim() : id
       const extensions = normalizeExtensionList(item.extensions)
-      if (extensions.length === 0) continue
+      const filenames = normalizeFilenameList(item.filenames)
+      const extensionless = item.extensionless === true
+      const priority: PiframeFileHandlerPriority | undefined =
+        item.priority === 'fallback'
+          ? 'fallback'
+          : item.priority === 'default'
+            ? 'default'
+            : undefined
+      if (extensions.length === 0 && !filenames && !extensionless) continue
       if (typeof item.entry !== 'string') {
         throw new Error(`piframe.fileHandlers[${i}].entry must be a string path.`)
       }
       const entry = resolveExtensionRelativePath(rootDir, item.entry)
-      fileHandlers.push({ id, label, extensions, entry })
+      fileHandlers.push({
+        id,
+        label,
+        extensions,
+        ...(filenames ? { filenames } : {}),
+        ...(extensionless ? { extensionless: true } : {}),
+        ...(priority ? { priority } : {}),
+        entry
+      })
     }
   }
 

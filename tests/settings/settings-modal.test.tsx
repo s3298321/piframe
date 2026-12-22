@@ -60,13 +60,24 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         isCustom: false
       }
     ]
+    let currentEnv: PiEnvironmentInfo = { ...env }
+    const setVaultTrust = vi.fn(async (decision: 'approved' | 'denied' | null) => {
+      currentEnv = {
+        ...currentEnv,
+        trust: {
+          ...currentEnv.trust,
+          state: decision === 'approved' ? 'approved' : decision === 'denied' ? 'denied' : 'pending'
+        }
+      }
+      return currentEnv
+    })
     const installPackage = vi.fn(async () => [])
 
     ;(window as unknown as { piframe: unknown }).piframe = {
       pi: {
-        getEnvironment: vi.fn(async () => env),
-        setVaultTrust: vi.fn(async () => env),
-        reloadResources: vi.fn(async () => env),
+        getEnvironment: vi.fn(async () => currentEnv),
+        setVaultTrust,
+        reloadResources: vi.fn(async () => currentEnv),
         listProviders: vi.fn(async () => providers),
         setApiKey: vi.fn(),
         logoutProvider: vi.fn(),
@@ -104,6 +115,14 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
                 label: 'Markdown',
                 extensions: ['.md'],
                 entryUrl: 'piframe-ext://pi-md/ui.mjs?v=1'
+              },
+              {
+                extensionId: 'pi-md',
+                id: 'plain',
+                label: 'Plain',
+                extensions: [],
+                extensionless: true,
+                entryUrl: 'piframe-ext://pi-md/plain.mjs?v=1'
               }
             ],
             workspaces: [],
@@ -168,6 +187,42 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
 
     expect(document.body.textContent).toContain('pi-md')
     expect(document.body.textContent).toContain('Files: .md')
+    expect(document.body.textContent).toContain('Files: no extension')
+
+    const scopeSelect = document.body.querySelector<HTMLSelectElement>(
+      'select[aria-label="Install scope"]'
+    )!
+    expect(scopeSelect.value).toBe('project')
+    expect(Array.from(scopeSelect.options).map((o) => o.value)).toEqual(['project', 'user'])
+
+    // Thin green trust banner when approved -> click "Revoke trust" -> thin red banner -> click "Trust"
+    let trustBanner = document.body.querySelector('.settings-trust-banner') as HTMLDivElement
+    expect(trustBanner).not.toBeNull()
+    expect(trustBanner.classList.contains('trusted')).toBe(true)
+    expect(trustBanner.textContent).toContain('Vault is trusted')
+    const revokeBtn = trustBanner.querySelector('button.settings-trust-banner-btn') as HTMLButtonElement
+    expect(revokeBtn.textContent?.trim()).toBe('Revoke trust')
+
+    await act(async () => {
+      revokeBtn.click()
+    })
+    await flushReact()
+    expect(setVaultTrust).toHaveBeenCalledWith('denied')
+
+    trustBanner = document.body.querySelector('.settings-trust-banner') as HTMLDivElement
+    expect(trustBanner.classList.contains('untrusted')).toBe(true)
+    expect(trustBanner.textContent).toContain('Vault is not trusted')
+    const trustBtn = trustBanner.querySelector('button.settings-trust-banner-btn') as HTMLButtonElement
+    expect(trustBtn.textContent?.trim()).toBe('Trust')
+
+    await act(async () => {
+      trustBtn.click()
+    })
+    await flushReact()
+    expect(setVaultTrust).toHaveBeenCalledWith('approved')
+    trustBanner = document.body.querySelector('.settings-trust-banner') as HTMLDivElement
+    expect(trustBanner.classList.contains('trusted')).toBe(true)
+    expect(trustBanner.textContent).toContain('Vault is trusted')
 
     // Switch to Appearance tab and verify theme swatch cards and editable Text Size control
     const appearanceTab = Array.from(
@@ -215,6 +270,16 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     })
     expect(onUpdateSettings).toHaveBeenCalledWith({ textScale: 1.35 })
     expect(sizeInput.value).toBe('135%')
+
+    const hiddenFilesSwitch = document.body.querySelector(
+      'button[role="switch"][aria-label="Show hidden files"]'
+    ) as HTMLButtonElement
+    expect(hiddenFilesSwitch).not.toBeNull()
+    expect(hiddenFilesSwitch.getAttribute('aria-checked')).toBe('false')
+    await act(async () => {
+      hiddenFilesSwitch.click()
+    })
+    expect(onUpdateSettings).toHaveBeenCalledWith({ showHiddenFiles: true })
 
     // Switch to About tab
     const aboutTab = Array.from(document.body.querySelectorAll('button.settings-modal-tab')).find(

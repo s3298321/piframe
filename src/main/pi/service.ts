@@ -389,6 +389,16 @@ export class PiSdkService {
 
   async installPackage(source: string, scope: PiPackageScope): Promise<PiPackageInfo[]> {
     const pkgSvc = this.ensurePackageService()
+    if (scope === 'project') {
+      const vaultPath = this.requireVaultPath()
+      const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
+      if (trust.state === 'not_needed') {
+        // Clean vault with no pre-existing untrusted .pi/ resources: installing into
+        // "This Vault (.pi/)" explicitly initializes and trusts this vault's .pi/ folder.
+        setVaultTrustDecision(vaultPath, 'approved', { piAgentDir: this.agentDir })
+        pkgSvc.setProjectTrusted(true)
+      }
+    }
     const list = await pkgSvc.install(source, scope)
     await this.reloadResources()
     return list

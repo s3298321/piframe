@@ -33,6 +33,13 @@ export interface VaultSettings {
   activeFilePath: string | null
   /** Active left-ribbon workspace ID ('files' by default, or an extension workspace ID). */
   activeWorkspaceId: string
+  /** Whether dotfiles and dot-directories (e.g. `.pi`, `.gitignore`) are shown in the file tree. */
+  showHiddenFiles: boolean
+  /**
+   * Per-vault default file handler overrides mapping format key
+   * (e.g. ".md", "name:makefile", "extensionless") to "<extensionId>:<handlerId>".
+   */
+  fileHandlerOverrides: Record<string, string>
 }
 
 export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
@@ -42,7 +49,9 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   chatWidth: 420,
   sidebarWidth: 230,
   activeFilePath: null,
-  activeWorkspaceId: 'files'
+  activeWorkspaceId: 'files',
+  showHiddenFiles: false,
+  fileHandlerOverrides: {}
 }
 
 export interface VaultTreeNode {
@@ -442,12 +451,20 @@ export interface ExtensionUiStatePatch {
 // Unified Pi + piframe Extension Contributions
 // =============================================================================
 
+export type PiframeFileHandlerPriority = 'default' | 'fallback'
+
 export interface PiframeFileHandlerContribution {
   extensionId: string
   id: string
   label: string
   /** Lowercase extensions with leading dot, e.g. [".md", ".markdown"]. */
   extensions: string[]
+  /** Optional lowercase exact basenames (e.g. ["dockerfile", "makefile", ".gitignore"]). */
+  filenames?: string[]
+  /** When true, claims files that have no extension (e.g. "README", "notes"). */
+  extensionless?: boolean
+  /** Optional precedence tier: `'default'` (specialized, implicit) or `'fallback'` (generic editor). */
+  priority?: PiframeFileHandlerPriority
   /** Resolved `piframe-ext://<extensionId>/<entry>?v=<rev>` URL. */
   entryUrl: string
 }
