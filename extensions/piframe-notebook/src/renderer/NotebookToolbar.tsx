@@ -268,7 +268,13 @@ export function NotebookToolbar({
       <span className="nb-toolbar-sep" aria-hidden="true" />
 
       <div className="nb-toolbar-group">
-        <button type="button" className="pnb-btn secondary" onClick={onRunAll}>
+        <button
+          type="button"
+          className="pnb-btn secondary"
+          disabled={!readySelected}
+          title={readySelected ? 'Run all code cells' : 'Select a Python environment first'}
+          onClick={onRunAll}
+        >
           <Icon name="play" size={12} />
           <span>Run All</span>
         </button>

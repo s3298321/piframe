@@ -18,6 +18,7 @@ export interface NotebookCellProps {
   active: boolean
   running: boolean
   queued: boolean
+  canRunPython: boolean
   editingMarkdown: boolean
   autoFocusEditor: boolean
   themeState: ThemeState
@@ -45,6 +46,7 @@ export function NotebookCell({
   active,
   running,
   queued,
+  canRunPython,
   editingMarkdown,
   autoFocusEditor,
   themeState,
@@ -112,7 +114,10 @@ export function NotebookCell({
                   type="button"
                   className="nb-cell-run-btn"
                   aria-label="Run cell"
-                  title="Run cell (Shift+Enter)"
+                  title={
+                    canRunPython ? 'Run cell (Shift+Enter)' : 'Select a Python environment first'
+                  }
+                  disabled={!canRunPython}
                   onClick={(event) => {
                     event.stopPropagation()
                     onRun()

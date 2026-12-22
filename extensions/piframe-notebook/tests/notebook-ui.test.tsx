@@ -303,19 +303,28 @@ describe('piframe-notebook renderer UI (mount)', () => {
     // Must NEVER show bundled Python or create venv controls
     expect(container.textContent).not.toMatch(/Bundled Py|New venv/i)
 
-    // Clicking Run cell before selecting an env opens picker with gate alert and does NOT run
+    // Run cell and Run All buttons are disabled (grayed out) until a Python environment is selected
     const runBtn = container.querySelector('button[aria-label="Run cell"]') as HTMLButtonElement
+    const runAllBtn = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === 'Run All'
+    ) as HTMLButtonElement
+    expect(runBtn.disabled).toBe(true)
+    expect(runAllBtn.disabled).toBe(true)
+
     await act(async () => {
       runBtn.click()
+      runAllBtn.click()
+    })
+    await flushUi()
+    expect(mock.rpcCall).not.toHaveBeenCalledWith('kernel.runCell', expect.anything())
+
+    // Open the environment picker pill and select an existing discovered environment
+    const envPill = container.querySelector('.nb-venv-pill') as HTMLButtonElement
+    await act(async () => {
+      envPill.click()
     })
     await flushUi()
 
-    expect(mock.rpcCall).not.toHaveBeenCalledWith('kernel.runCell', expect.anything())
-    expect(container.querySelector('.nb-venv-popover-alert')?.textContent).toMatch(
-      /Select an existing Python 3 environment/i
-    )
-
-    // Selecting an existing discovered environment binds the interpreter and allows running cells
     const envBtn = container.querySelector(
       '[data-python-path="/vault/.venv/bin/python3"] .nb-venv-item-select'
     ) as HTMLButtonElement
@@ -329,6 +338,8 @@ describe('piframe-notebook renderer UI (mount)', () => {
       pythonPath: '/vault/.venv/bin/python3'
     })
     expect(container.querySelector('.nb-venv-pill')?.textContent).toContain('.venv')
+    expect(runBtn.disabled).toBe(false)
+    expect(runAllBtn.disabled).toBe(false)
 
     // Now clicking Run cell invokes kernel.runCell and streams output events into the cell
     await act(async () => {

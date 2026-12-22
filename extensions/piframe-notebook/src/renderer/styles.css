@@ -668,6 +668,12 @@
   border-color: var(--accent);
 }
 
+.nb-cell-run-btn:disabled {
+  opacity: 0.4;
+  color: var(--muted);
+  cursor: default;
+}
+
 .nb-cell-run-btn.running {
   background: var(--err-bg);
   color: var(--err);

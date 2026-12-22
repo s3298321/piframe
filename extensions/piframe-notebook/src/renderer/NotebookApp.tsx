@@ -1095,6 +1095,7 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
                       active={activeCellId === cell.id}
                       running={kernelStatus?.runningCellId === cell.id}
                       queued={queuedSet.has(cell.id)}
+                      canRunPython={Boolean(selectedEnv && selectedEnv.status === 'ready')}
                       editingMarkdown={editingMarkdownIds.has(cell.id)}
                       autoFocusEditor={focusCellId === cell.id}
                       themeState={themeState}
