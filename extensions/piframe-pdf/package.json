@@ -1,0 +1,45 @@
+{
+  "name": "piframe-pdf",
+  "version": "0.1.0",
+  "description": "PDF viewer extension for Pi and piframe powered by PDF.js",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "index.ts",
+    "dist/piframe/",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "piframe": {
+    "apiVersion": 1,
+    "fileHandlers": [
+      {
+        "id": "pdf-viewer",
+        "label": "PDF Viewer",
+        "extensions": [
+          ".pdf"
+        ],
+        "entry": "./dist/piframe/pdf-viewer.mjs"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "vite build",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "jsdom": "^29.1.1",
+    "pdfjs-dist": "^6.4.299",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.6",
+    "vitest": "^3.2.4"
+  }
+}

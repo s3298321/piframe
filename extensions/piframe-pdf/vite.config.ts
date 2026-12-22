@@ -1,0 +1,44 @@
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { defineConfig, type Plugin } from 'vite'
+
+function copyPdfWorkerPlugin(): Plugin {
+  return {
+    name: 'piframe-pdf-copy-worker',
+    closeBundle() {
+      const outDir = resolve(__dirname, 'dist/piframe')
+      mkdirSync(outDir, { recursive: true })
+      const candidates = [
+        resolve(__dirname, 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'),
+        resolve(__dirname, 'node_modules/pdfjs-dist/build/pdf.worker.mjs')
+      ]
+      const source = candidates.find((candidate) => existsSync(candidate))
+      if (!source) {
+        throw new Error(
+          `Could not locate PDF.js worker bundle in node_modules/pdfjs-dist/build/ (checked: ${candidates.join(', ')})`
+        )
+      }
+      copyFileSync(source, resolve(outDir, 'pdf.worker.mjs'))
+    }
+  }
+}
+
+export default defineConfig({
+  build: {
+    outDir: resolve(__dirname, 'dist/piframe'),
+    emptyOutDir: true,
+    target: 'es2022',
+    minify: 'esbuild',
+    lib: {
+      entry: resolve(__dirname, 'src/pdf-viewer.ts'),
+      formats: ['es'],
+      fileName: () => 'pdf-viewer.mjs'
+    },
+    rollupOptions: {
+      output: {
+        inlineDynamicImports: true
+      }
+    }
+  },
+  plugins: [copyPdfWorkerPlugin()]
+})

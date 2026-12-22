@@ -1,0 +1,428 @@
+/* piframe-pdf styles — recovered from piframe commit 2017510 and adapted for Bond/Panda themes. */
+
+.piframe-pdf-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg, #111110);
+  color: var(--fg, #e6e4e0);
+  font-family: var(--font-ui, system-ui, -apple-system, sans-serif);
+}
+
+.piframe-pdf-root[data-appearance='dark'] {
+  color-scheme: dark;
+  --pdf-backdrop: color-mix(in srgb, var(--bg, #111110) 85%, #888);
+  --pdf-page-shadow: 0 2px 12px rgb(0 0 0 / 0.36);
+}
+
+.piframe-pdf-root[data-appearance='light'] {
+  color-scheme: light;
+  --pdf-backdrop: color-mix(in srgb, var(--bg, #faf8f5) 88%, #888);
+  --pdf-page-shadow: 0 2px 10px rgb(0 0 0 / 0.16);
+}
+
+/* ---------- header ---------- */
+.piframe-pdf-root .pdf-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 14px;
+  min-width: 0;
+  background: var(--bg, #111110);
+}
+
+.piframe-pdf-root .pdf-file-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: var(--heading-weight, 650);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg, inherit);
+}
+
+.piframe-pdf-root .pdf-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--chip-bg, #2b2b30);
+  color: var(--chip-fg, var(--muted, #9a9a9e));
+  border: 1px solid var(--border, #393940);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
+}
+
+/* ---------- toolbar ---------- */
+.piframe-pdf-root .pdf-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--border, #393940);
+  border-bottom: 1px solid var(--border, #393940);
+  background: var(--card, #232323);
+  font-size: 12px;
+  flex: none;
+}
+
+.piframe-pdf-root .pdf-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.piframe-pdf-root .pdf-toolbar-right {
+  margin-left: auto;
+}
+
+.piframe-pdf-root .pdf-tool-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted, #9a9a9e);
+  cursor: pointer;
+}
+
+.piframe-pdf-root .pdf-tool-btn:hover:not(:disabled),
+.piframe-pdf-root .pdf-tool-btn.active {
+  background: var(--chip-bg, #2b2b30);
+  color: var(--fg, inherit);
+}
+
+.piframe-pdf-root .pdf-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.piframe-pdf-root .pdf-page-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+}
+
+.piframe-pdf-root .pdf-page-form input,
+.piframe-pdf-root .pdf-zoom-input {
+  width: 48px;
+  min-width: 0;
+  padding: 2px 5px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border, #393940);
+  border-radius: 4px;
+  background: var(--bg, #111110);
+  color: var(--fg, inherit);
+}
+
+.piframe-pdf-root .pdf-page-count {
+  color: var(--muted, #9a9a9e);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.piframe-pdf-root .pdf-zoom-value,
+.piframe-pdf-root .pdf-tool-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg, inherit);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.piframe-pdf-root .pdf-tool-text-btn {
+  color: var(--muted, #9a9a9e);
+}
+
+.piframe-pdf-root .pdf-zoom-value:hover,
+.piframe-pdf-root .pdf-tool-text-btn:hover,
+.piframe-pdf-root .pdf-tool-text-btn.active {
+  background: var(--chip-bg, #2b2b30);
+  color: var(--fg, inherit);
+}
+
+/* ---------- search overlay ---------- */
+.piframe-pdf-root .document-find {
+  position: absolute;
+  z-index: 15;
+  top: 86px;
+  right: 16px;
+  width: min(380px, calc(100% - 32px));
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--card, #232323);
+  border: 1px solid var(--border, #393940);
+  box-shadow: 0 8px 32px rgb(var(--shadow-rgb, 0 0 0) / 0.28);
+}
+
+.piframe-pdf-root .document-find-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.piframe-pdf-root .document-find-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border, #393940);
+  border-radius: 6px;
+  background: var(--bg, #111110);
+  color: var(--fg, inherit);
+  font-size: 12.5px;
+}
+
+.piframe-pdf-root .document-find-results {
+  max-height: 320px;
+  overflow: auto;
+  margin-top: 8px;
+}
+
+.piframe-pdf-root .pdf-search-status {
+  margin: 4px 2px;
+  font-size: 12px;
+  color: var(--muted, #9a9a9e);
+}
+
+.piframe-pdf-root .document-search-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 8px;
+  color: var(--fg, inherit);
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--border, #393940);
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.piframe-pdf-root .document-search-hit:hover {
+  background: var(--chip-bg, #2b2b30);
+}
+
+.piframe-pdf-root .document-search-hit span {
+  color: var(--muted, #9a9a9e);
+}
+
+/* ---------- scroll viewport & pages ---------- */
+.piframe-pdf-root .pdf-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--pdf-backdrop, color-mix(in srgb, var(--bg, #111110) 85%, #888));
+  overflow-anchor: none;
+}
+
+.piframe-pdf-root .pdf-pages {
+  position: relative;
+  min-width: 100%;
+}
+
+.piframe-pdf-root .pdf-page {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #fff;
+  color: #111;
+  box-shadow: var(--pdf-page-shadow, 0 2px 10px rgb(0 0 0 / 0.22));
+}
+
+.piframe-pdf-root .pdf-page canvas {
+  display: block;
+  user-select: none;
+}
+
+.piframe-pdf-root .pdf-page-error {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 12px 16px;
+  background: #fff;
+  color: #a00;
+  font-size: 12.5px;
+}
+
+.piframe-pdf-root .pdf-loading {
+  padding: 36px 24px;
+  text-align: center;
+  color: var(--muted, #9a9a9e);
+  font-size: 13px;
+}
+
+/* ---------- error & empty state cards ---------- */
+.piframe-pdf-root .pdf-state-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.piframe-pdf-root .pdf-state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  padding: 28px 32px;
+  border: 1px solid var(--border, #393940);
+  border-radius: 12px;
+  background: var(--card, #232323);
+  text-align: center;
+}
+
+.piframe-pdf-root .pdf-state-icon {
+  color: var(--muted, #9a9a9e);
+}
+
+.piframe-pdf-root .pdf-state-card h2 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--fg, inherit);
+  overflow-wrap: anywhere;
+}
+
+.piframe-pdf-root .pdf-state-card p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted, #9a9a9e);
+  line-height: 1.5;
+}
+
+.piframe-pdf-root .pdf-btn {
+  margin-top: 6px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #393940);
+  background: var(--card, #232323);
+  color: var(--fg, inherit);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.piframe-pdf-root .pdf-btn:hover {
+  background: var(--chip-bg, #2b2b30);
+}
+
+/* ---------- PDF.js TextLayer geometry scoped to PDF pages ---------- */
+.piframe-pdf-root .pdf-page .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  text-align: initial;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: #111;
+  color-scheme: only light;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor, 1) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.piframe-pdf-root .pdf-page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+  user-select: text;
+}
+
+.piframe-pdf-root .pdf-page .textLayer > :not(.markedContent),
+.piframe-pdf-root .pdf-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.piframe-pdf-root .pdf-page .textLayer .markedContent {
+  display: contents;
+}
+
+.piframe-pdf-root .pdf-page .textLayer ::selection {
+  background: rgb(80 120 240 / 0.3);
+  color: transparent;
+}
+
+.piframe-pdf-root .pdf-page .textLayer br::selection {
+  background: transparent;
+}
+
+/* ---------- floating Ask-about-this offer ---------- */
+.piframe-pdf-root .ask-about {
+  position: fixed;
+  transform: translate(-50%, -125%);
+  z-index: 25;
+  white-space: nowrap;
+  padding: 0.34rem 0.72rem;
+  border: 1px solid var(--border, #393940);
+  border-radius: 999px;
+  background: var(--accent, #e6e4e0);
+  color: var(--accent-fg, #111110);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgb(var(--shadow-rgb, 0 0 0) / 0.28);
+  animation: piframe-pdf-ask-pop 160ms var(--ease, cubic-bezier(0.2, 0.7, 0.2, 1));
+}
+
+.piframe-pdf-root .ask-about:hover {
+  filter: brightness(1.06);
+}
+
+::highlight(piframe-pdf-ask-quote) {
+  background: var(--accent-ring, rgba(196, 196, 205, 0.28));
+}
+
+@keyframes piframe-pdf-ask-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -110%) scale(0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .piframe-pdf-root .ask-about {
+    animation: none;
+  }
+}
