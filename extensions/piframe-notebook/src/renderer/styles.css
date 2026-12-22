@@ -523,23 +523,36 @@
 
 .nb-custom-env-row {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 6px;
 }
 
-.nb-custom-env-input {
+.nb-custom-env-row input.nb-custom-env-input {
   flex: 1;
   min-width: 0;
-  padding: 5px 8px;
+  height: 28px;
+  min-height: 28px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11.5px;
+  line-height: 1;
 }
 
-.nb-custom-env-input:focus {
+.nb-custom-env-row .pnb-btn {
+  height: 28px;
+  min-height: 28px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 10px;
+}
+
+.nb-custom-env-row input.nb-custom-env-input:focus {
   outline: none;
   border-color: var(--accent);
 }
@@ -548,44 +561,6 @@
   font-size: 11.5px;
   color: var(--err);
   line-height: 1.35;
-}
-
-/* Inline prompt banner when no Python environment is selected */
-.nb-env-banner {
-  margin-bottom: 14px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--status-awaiting, #e5a93c) 45%, var(--border));
-  background: color-mix(in srgb, var(--status-awaiting, #e5a93c) 10%, var(--card));
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 12.5px;
-}
-
-.nb-env-banner-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.nb-env-banner-title {
-  font-weight: 650;
-  color: var(--fg);
-}
-
-.nb-env-banner-sub {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.nb-env-banner-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
 }
 
 /* Notebook scroll & cells */

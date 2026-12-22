@@ -88,7 +88,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
 
   const [environments, setEnvironments] = useState<PythonEnvironment[]>([])
   const [selectedEnvRecord, setSelectedEnvRecord] = useState<PythonEnvironment | null>(null)
-  const [envsLoaded, setEnvsLoaded] = useState(false)
   const [kernelStatus, setKernelStatus] = useState<NotebookKernelStatus | null>(null)
 
   const [activeCellId, setActiveCellId] = useState<string | null>(null)
@@ -360,7 +359,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
       setEnvironments(listed)
       setSelectedEnvRecord(resolvedSelected)
       setKernelStatus(status)
-      setEnvsLoaded(true)
     }
     return {
       environments: listed,
@@ -376,7 +374,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
 
     void refreshEnvironmentState().catch((cause: unknown) => {
       if (!cancelled) {
-        setEnvsLoaded(true)
         setErrorMessage(cause instanceof Error ? cause.message : String(cause))
       }
     })
@@ -545,11 +542,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
       selectedEnvRecord
     )
   }, [selectedEnvRecord, environments])
-
-  const readyEnvs = useMemo(
-    () => environments.filter((env) => env.status === 'ready'),
-    [environments]
-  )
 
   const openEnvGatePrompt = useCallback((env: PythonEnvironment | null): void => {
     if (!env) {
@@ -929,7 +921,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
   const hasOutputs = Boolean(doc?.cells.some((cell) => cell.outputs.length > 0))
   const queuedSet = new Set(kernelStatus?.queuedCellIds ?? [])
   const activeCellIndex = doc ? doc.cells.findIndex((cell) => cell.id === activeCellId) : -1
-  const needsEnvBanner = envsLoaded && (!selectedEnv || selectedEnv.status !== 'ready')
 
   return (
     <div
@@ -1076,43 +1067,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
 
           <div className="nb-scroll">
             <div className="nb-canvas">
-              {needsEnvBanner && (
-                <div className="nb-env-banner" role="status" data-testid="env-prompt-banner">
-                  <div className="nb-env-banner-text">
-                    <span className="nb-env-banner-title">
-                      {selectedEnv
-                        ? `Selected Python interpreter "${selectedEnv.name}" is ${selectedEnv.status}`
-                        : 'Select an existing Python 3 environment to run cells'}
-                    </span>
-                    <span className="nb-env-banner-sub">
-                      {readyEnvs.length > 0
-                        ? `Found ${readyEnvs.length} existing Python ${readyEnvs.length === 1 ? 'environment' : 'environments'} on this machine.`
-                        : 'No Python 3 environments were auto-detected. Enter a custom Python executable or venv path.'}
-                    </span>
-                  </div>
-                  <div className="nb-env-banner-actions">
-                    {readyEnvs.slice(0, 2).map((env) => (
-                      <button
-                        key={env.pythonPath}
-                        type="button"
-                        className="pnb-btn secondary"
-                        disabled={busyAction !== null}
-                        onClick={() => void handleSelectEnv(env.pythonPath)}
-                      >
-                        Use {env.name} (Py {env.pythonVersion})
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className="pnb-btn"
-                      onClick={() => setPickerOpen(true)}
-                    >
-                      Choose Environment…
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {errorMessage && (
                 <div className="nb-error-bar" role="alert">
                   <span>{errorMessage}</span>

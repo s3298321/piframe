@@ -295,10 +295,11 @@ describe('piframe-notebook renderer UI (mount)', () => {
     expect(htmlOut?.innerHTML).not.toContain('<script')
     expect(htmlOut?.innerHTML).not.toContain('onerror')
 
-    // Inline environment prompt banner is visible when no Python environment is selected yet
-    const banner = container.querySelector('[data-testid="env-prompt-banner"]')
-    expect(banner).not.toBeNull()
-    expect(banner?.textContent).toContain('Select an existing Python 3 environment')
+    // No warning banner is shown above cells — environment is selected solely via the toolbar pill
+    expect(container.querySelector('[data-testid="env-prompt-banner"]')).toBeNull()
+    expect(container.querySelector('.nb-venv-pill')?.textContent).toContain(
+      'Select Python Environment'
+    )
     // Must NEVER show bundled Python or create venv controls
     expect(container.textContent).not.toMatch(/Bundled Py|New venv/i)
 
@@ -314,7 +315,7 @@ describe('piframe-notebook renderer UI (mount)', () => {
       /Select an existing Python 3 environment/i
     )
 
-    // Selecting an existing discovered environment clears the banner and allows running cells
+    // Selecting an existing discovered environment binds the interpreter and allows running cells
     const envBtn = container.querySelector(
       '[data-python-path="/vault/.venv/bin/python3"] .nb-venv-item-select'
     ) as HTMLButtonElement
@@ -327,7 +328,7 @@ describe('piframe-notebook renderer UI (mount)', () => {
       relPath: 'notes/demo.ipynb',
       pythonPath: '/vault/.venv/bin/python3'
     })
-    expect(container.querySelector('[data-testid="env-prompt-banner"]')).toBeNull()
+    expect(container.querySelector('.nb-venv-pill')?.textContent).toContain('.venv')
 
     // Now clicking Run cell invokes kernel.runCell and streams output events into the cell
     await act(async () => {
