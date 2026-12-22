@@ -951,18 +951,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
           {menuOpen && (
             <div className="workspace-options-panel" role="menu">
               <div className="workspace-menu-heading">Notebook options</div>
-              <button
-                type="button"
-                className="workspace-menu-item"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false)
-                  void flush()
-                }}
-              >
-                <span>Save now</span>
-                <span className="workspace-menu-hint">⌘S</span>
-              </button>
               {ctx.onRevealInFinder && (
                 <button
                   type="button"

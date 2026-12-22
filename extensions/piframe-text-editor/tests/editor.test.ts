@@ -206,7 +206,7 @@ describe('piframe-text-editor mount lifecycle', () => {
     expect(container.querySelector('.pte-page')).toBeNull()
   })
 
-  it('supports options menu actions (word wrap, save now, reveal in finder) and text scale pill', async () => {
+  it('supports options menu actions (word wrap, reveal in finder) and text scale pill', async () => {
     const { ctx, spies } = createMockContext({
       filePath: 'notes.txt',
       content: 'hello world'
@@ -260,14 +260,16 @@ describe('piframe-text-editor mount lifecycle', () => {
     expect(view.state.doc.toString()).toBe('const x = 2\n')
     expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('none')
 
-    // 2. Edit document and save immediately via "Save now" menu item
+    // 2. Edit document and save immediately via Cmd+S (no redundant "Save now" menu item)
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 3\n' } })
     expect(container.querySelector('.workspace-save-status')?.textContent).toBe('Saving…')
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.workspace-menu-item')).some((b) =>
+        b.textContent?.includes('Save now')
+      )
+    ).toBe(false)
 
-    const saveBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.workspace-menu-item')).find(
-      (b) => b.textContent?.includes('Save now')
-    )!
-    saveBtn.click()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }))
     await flushMicrotasks()
 
     expect(spies.writeText).toHaveBeenCalledWith('app.ts', 'const x = 3\n', 'h2')
@@ -296,7 +298,7 @@ describe('piframe-text-editor mount lifecycle', () => {
     // 5. Conflict during write -> Keep my edits forces overwrite with expectedHash = null
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 100\n' } })
     setDisk('const x = 200\n', 'h-disk-2')
-    saveBtn.click()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }))
     await flushMicrotasks()
 
     expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('flex')

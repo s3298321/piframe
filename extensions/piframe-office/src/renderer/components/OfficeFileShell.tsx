@@ -697,20 +697,6 @@ export function OfficeFileShell({
           {menuOpen && (
             <div className="workspace-options-panel" role="menu">
               <div className="workspace-menu-heading">File options</div>
-              {isEditable && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="workspace-menu-item"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    void flush()
-                  }}
-                >
-                  <span className="workspace-menu-label">Save now</span>
-                  <span className="workspace-menu-hint">⌘S</span>
-                </button>
-              )}
               {isDocument && (
                 <button
                   type="button"

@@ -156,19 +156,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   wrapItem.append(wrapLabel, wrapHint)
   menuPanel.appendChild(wrapItem)
 
-  const saveItem = document.createElement('button')
-  saveItem.type = 'button'
-  saveItem.className = 'workspace-menu-item'
-  saveItem.setAttribute('role', 'menuitem')
-  const saveLabel = document.createElement('span')
-  saveLabel.className = 'workspace-menu-label'
-  saveLabel.textContent = 'Save now'
-  const saveHint = document.createElement('span')
-  saveHint.className = 'workspace-menu-hint'
-  saveHint.textContent = '⌘S'
-  saveItem.append(saveLabel, saveHint)
-  menuPanel.appendChild(saveItem)
-
   const revealItem = document.createElement('button')
   revealItem.type = 'button'
   revealItem.className = 'workspace-menu-item'
@@ -543,11 +530,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     setMenuOpen(false)
   })
 
-  saveItem.addEventListener('click', () => {
-    setMenuOpen(false)
-    void flush()
-  })
-
   revealItem.addEventListener('click', () => {
     setMenuOpen(false)
     if (ctx.onRevealInFinder) {
@@ -619,6 +601,13 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   }
 
   const onWindowKeyDown = (event: KeyboardEvent): void => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      if (!event.defaultPrevented) {
+        event.preventDefault()
+        void flush()
+      }
+      return
+    }
     if (event.key === 'Escape' && menuOpen) {
       setMenuOpen(false)
     }
