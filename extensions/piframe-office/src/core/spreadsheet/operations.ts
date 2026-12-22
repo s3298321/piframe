@@ -440,7 +440,19 @@ export function duplicateSheet(
     colWidths: { ...source.colWidths },
     rowHeights: { ...source.rowHeights },
     rowCount: source.rowCount,
-    colCount: source.colCount
+    colCount: source.colCount,
+    ...(source.autoFilter
+      ? {
+          autoFilter: {
+            range: { ...source.autoFilter.range },
+            columns: { ...source.autoFilter.columns },
+            ...(source.autoFilter.sort ? { sort: { ...source.autoFilter.sort } } : {})
+          }
+        }
+      : {}),
+    ...(source.hiddenRows && source.hiddenRows.length > 0
+      ? { hiddenRows: [...source.hiddenRows] }
+      : {})
   }
 
   const nextSheets = [
@@ -521,10 +533,19 @@ export function setRowHeight(
  * Serialize a cell range to TSV interoperable with Excel and Google Sheets.
  * Fields containing tabs, newlines, or double quotes are quoted with doubled internal quotes.
  */
-export function serializeRangeToTsv(sheet: SpreadsheetSheetData, range: CellRange): string {
+export function serializeRangeToTsv(
+  sheet: SpreadsheetSheetData,
+  range: CellRange,
+  options?: { skipHiddenRows?: boolean }
+): string {
   const norm = normalizeCellRange(range)
+  const hiddenSet =
+    options?.skipHiddenRows && sheet.hiddenRows && sheet.hiddenRows.length > 0
+      ? new Set(sheet.hiddenRows)
+      : null
   const lines: string[] = []
   for (let r = norm.startRow; r <= norm.endRow; r++) {
+    if (hiddenSet?.has(r)) continue
     const cols: string[] = []
     for (let c = norm.startCol; c <= norm.endCol; c++) {
       const cell = sheet.cells[formatCellRef(r, c)]
@@ -653,7 +674,13 @@ function shiftSheetAxis(
           : Math.max(1, sheet.colCount + delta)
         : sheet.colCount
 
-    return {
+    const shiftedAutoFilter = shiftAutoFilter(sheet.autoFilter, axis, atIndex, delta)
+    const shiftedHiddenRows =
+      axis === 'row' && sheet.hiddenRows
+        ? shiftRowIndexList(sheet.hiddenRows, atIndex, delta)
+        : sheet.hiddenRows
+
+    const nextSheet: SpreadsheetSheetData = {
       ...sheet,
       cells: shiftedCells,
       merges: shiftedMerges,
@@ -662,6 +689,17 @@ function shiftSheetAxis(
       rowCount: nextRowCount,
       colCount: nextColCount
     }
+    if (shiftedAutoFilter) {
+      nextSheet.autoFilter = shiftedAutoFilter
+    } else {
+      delete nextSheet.autoFilter
+    }
+    if (shiftedHiddenRows && shiftedHiddenRows.length > 0) {
+      nextSheet.hiddenRows = shiftedHiddenRows
+    } else {
+      delete nextSheet.hiddenRows
+    }
+    return nextSheet
   })
 
   return recalculateWorkbook({
@@ -725,6 +763,86 @@ function shiftDimensionMap(
     }
   }
   return next
+}
+
+function shiftRowIndexList(rows: number[], atIndex: number, delta: number): number[] {
+  const next: number[] = []
+  for (const r of rows) {
+    if (!Number.isInteger(r) || r < 0) continue
+    if (delta > 0) {
+      next.push(r >= atIndex ? r + delta : r)
+    } else {
+      if (r === atIndex) continue
+      next.push(r > atIndex ? r + delta : r)
+    }
+  }
+  return next
+}
+
+function shiftAutoFilter(
+  autoFilter: SpreadsheetSheetData['autoFilter'],
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number
+): SpreadsheetSheetData['autoFilter'] {
+  if (!autoFilter) return undefined
+  const { range } = autoFilter
+  const start = axis === 'row' ? range.startRow : range.startCol
+  const end = axis === 'row' ? range.endRow : range.endCol
+  let nextStart = start
+  let nextEnd = end
+
+  if (delta > 0) {
+    if (start >= atIndex) {
+      nextStart = start + delta
+      nextEnd = end + delta
+    } else if (end >= atIndex) {
+      nextEnd = end + delta
+    }
+  } else {
+    if (start > atIndex) nextStart = start + delta
+    if (end >= atIndex) nextEnd = end + delta
+    if (nextEnd < nextStart) return undefined
+  }
+
+  const nextRange: SpreadsheetMergeRange =
+    axis === 'row'
+      ? { ...range, startRow: nextStart, endRow: nextEnd }
+      : { ...range, startCol: nextStart, endCol: nextEnd }
+
+  const nextColumns: NonNullable<SpreadsheetSheetData['autoFilter']>['columns'] = {}
+  for (const [colStr, filter] of Object.entries(autoFilter.columns)) {
+    const col = Number(colStr)
+    if (!Number.isInteger(col)) continue
+    if (axis === 'col') {
+      if (delta > 0) {
+        nextColumns[col >= atIndex ? col + delta : col] = filter
+      } else {
+        if (col === atIndex) continue
+        nextColumns[col > atIndex ? col + delta : col] = filter
+      }
+    } else {
+      nextColumns[col] = filter
+    }
+  }
+
+  let nextSort = autoFilter.sort
+  if (nextSort && axis === 'col') {
+    if (delta > 0) {
+      nextSort =
+        nextSort.col >= atIndex ? { ...nextSort, col: nextSort.col + delta } : nextSort
+    } else if (nextSort.col === atIndex) {
+      nextSort = undefined
+    } else if (nextSort.col > atIndex) {
+      nextSort = { ...nextSort, col: nextSort.col + delta }
+    }
+  }
+
+  return {
+    range: nextRange,
+    columns: nextColumns,
+    ...(nextSort ? { sort: nextSort } : {})
+  }
 }
 
 function applyRawInputToCellMap(

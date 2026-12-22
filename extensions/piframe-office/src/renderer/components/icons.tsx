@@ -34,6 +34,34 @@ const ICONS = {
   minus: <path d="M5 12h14" />,
   chevronUp: <path d="m18 15-6-6-6 6" />,
   chevronDown: <path d="m6 9 6 6 6-6" />,
+  chevronRight: <path d="m9 6 6 6-6 6" />,
+  filter: <path d="M3 5h18l-7 8v5l-4 2v-7L3 5Z" />,
+  filterOff: (
+    <>
+      <path d="M3 5h18l-7 8v5l-4 2v-7L3 5Z" />
+      <path d="M4 20 20 4" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M20 11a8 8 0 0 0-14.5-4.5L3 9" />
+      <path d="M3 4v5h5" />
+      <path d="M4 13a8 8 0 0 0 14.5 4.5L21 15" />
+      <path d="M21 20v-5h-5" />
+    </>
+  ),
+  sortAsc: (
+    <>
+      <path d="M12 19V5" />
+      <path d="m7 10 5-5 5 5" />
+    </>
+  ),
+  sortDesc: (
+    <>
+      <path d="M12 5v14" />
+      <path d="m7 14 5 5 5-5" />
+    </>
+  ),
   more: (
     <>
       <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" />

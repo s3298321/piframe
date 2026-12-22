@@ -10,12 +10,39 @@ export {
   parseRangeRef,
   formatSheetPrefix,
   shiftFormulaRefs,
+  shiftRelativeRowRefs,
   shiftSheetFormulaRefs,
   renameSheetInFormula,
   type CellCoord,
   type CellRange,
   type ShiftAxis
 } from './refs'
+
+export {
+  detectAutoFilterRange,
+  enableAutoFilter,
+  disableAutoFilter,
+  toggleAutoFilter,
+  evaluateAutoFilterHiddenRows,
+  getAutoFilterColumnStats,
+  setAutoFilterColumnFilter,
+  clearAllAutoFilters,
+  reapplyAutoFilter,
+  filterByCellValue,
+  sortAutoFilterByColumn,
+  sortAutoFilterByColor,
+  hasActiveColumnFilters,
+  getAutoFilterStatusSummary,
+  matchesExcelWildcard,
+  matchesFilterSearchQuery,
+  getAutoFilterCellDisplay,
+  normalizeFilterColor,
+  isNumericConditionOp,
+  type AutoFilterUniqueValue,
+  type AutoFilterColorOption,
+  type AutoFilterColumnStats,
+  type AutoFilterStatusSummary
+} from './autofilter'
 
 export {
   CYCLE_ERROR_CODE,

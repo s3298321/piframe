@@ -419,4 +419,137 @@ describe('piframe-office renderer mount bundles', () => {
     })
     expect(document.getElementById('piframe-office-spreadsheet-styles')).toBeNull()
   })
+
+  it('supports Excel-style Filter button, header dropdown sort & value filtering, Clear, and toggle off', async () => {
+    const tableSheet: SpreadsheetFileContentResult = makeSpreadsheetDoc({
+      hash: 'filter-v1',
+      workbook: {
+        activeSheetIndex: 0,
+        sheets: [
+          {
+            name: 'Items',
+            cells: {
+              A1: { value: 'Name', display: 'Name' },
+              B1: { value: 'Group', display: 'Group' },
+              C1: { value: 'Qty', display: 'Qty' },
+              A2: { value: 'Apple', display: 'Apple' },
+              B2: { value: 'Fruit', display: 'Fruit' },
+              C2: { value: 5, display: '5' },
+              A3: { value: 'Bread', display: 'Bread' },
+              B3: { value: 'Bakery', display: 'Bakery' },
+              C3: { value: 20, display: '20' },
+              A4: { value: 'Apricot', display: 'Apricot' },
+              B4: { value: 'Fruit', display: 'Fruit' },
+              C4: { value: 12, display: '12' }
+            },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 20,
+            colCount: 10
+          }
+        ]
+      }
+    })
+
+    const mock = createMockContext(tableSheet.path, async (method) => {
+      if (method === 'office.readSpreadsheet') return tableSheet
+      if (method === 'office.writeSpreadsheet') {
+        return { status: 'ok', hash: 'filter-v2', mtimeMs: Date.now() }
+      }
+      throw new Error(`Unexpected RPC: ${method}`)
+    })
+
+    await act(async () => {
+      activeCleanup = mountSpreadsheetEditor(container, mock.ctx)
+    })
+    await flushUi()
+
+    // Click Filter toolbar button while A1 is selected -> enables header filter triggers on A1:C1
+    const filterBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Filter"]')!
+    expect(filterBtn).not.toBeNull()
+    await act(async () => {
+      filterBtn.click()
+    })
+    await flushUi()
+
+    const triggers = container.querySelectorAll<HTMLButtonElement>('button.sheet-filter-trigger')
+    expect(triggers).toHaveLength(3)
+
+    // Open Qty column (C1) filter popover and Sort Largest to Smallest -> header stays fixed
+    const qtyTrigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Filter column Qty"]'
+    )!
+    await act(async () => {
+      qtyTrigger.click()
+    })
+    await flushUi()
+
+    const popover = container.querySelector('[role="dialog"]')!
+    expect(popover).not.toBeNull()
+    const sortDescBtn = Array.from(popover.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Sort Largest to Smallest')
+    )!
+    expect(sortDescBtn).toBeDefined()
+    await act(async () => {
+      sortDescBtn.click()
+    })
+    await flushUi()
+
+    // Header A1 is still "Name", and first data row A2 is now "Bread" (Qty 20)
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('Name')
+    expect(container.querySelector('[data-cell="A2"] .sheet-cell-text')?.textContent).toBe('Bread')
+
+    // Open Group column (B1) filter popover, uncheck "Bakery", click OK -> hides row 2 (Bread)
+    const groupTrigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Filter column Group"]'
+    )!
+    await act(async () => {
+      groupTrigger.click()
+    })
+    await flushUi()
+
+    const groupDialog = container.querySelector('[role="dialog"]')!
+    const bakeryLabel = Array.from(groupDialog.querySelectorAll('label.sheet-af-check-row')).find(
+      (l) => l.textContent?.includes('Bakery')
+    )!
+    const bakeryCheckbox = bakeryLabel.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    await act(async () => {
+      bakeryCheckbox.click()
+    })
+    const okBtn = Array.from(groupDialog.querySelectorAll('button')).find(
+      (b) => b.textContent === 'OK'
+    )!
+    await act(async () => {
+      okBtn.click()
+    })
+    await flushUi()
+
+    // Bread row (A2) is hidden; status pill shows "2 of 3 rows"
+    expect(container.querySelector('[data-cell="A2"]')).toBeNull()
+    expect(container.querySelector('[data-cell="A3"] .sheet-cell-text')?.textContent).toBe('Apricot')
+    expect(container.querySelector('.sheet-filter-status')?.textContent).toContain('2 of 3 rows')
+
+    // Clear all filters restores row A2 while keeping filter triggers active
+    const clearBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear all filters"]'
+    )!
+    expect(clearBtn.disabled).toBe(false)
+    await act(async () => {
+      clearBtn.click()
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A2"] .sheet-cell-text')?.textContent).toBe('Bread')
+    expect(container.querySelectorAll('button.sheet-filter-trigger')).toHaveLength(3)
+
+    // Turn off Filter removes triggers completely
+    const turnOffBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Turn off filter"]'
+    )!
+    await act(async () => {
+      turnOffBtn.click()
+    })
+    await flushUi()
+    expect(container.querySelectorAll('button.sheet-filter-trigger')).toHaveLength(0)
+  })
 })

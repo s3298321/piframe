@@ -6,7 +6,10 @@
  */
 
 import type {
+  SpreadsheetAutoFilter,
   SpreadsheetCellData,
+  SpreadsheetColumnFilter,
+  SpreadsheetFilterCriterion,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
@@ -639,10 +642,20 @@ function patchWorksheetXml(
     recordBounds(m.endRow, m.endCol)
   }
 
-  // Collect all row numbers that have cells, custom row heights, or preserved row metadata.
+  // Collect all row numbers that have cells, custom row heights, hidden flags, or preserved row metadata.
   const allRowNumbers = new Set<number>()
   for (const rowNum of cellsByRow.keys()) {
     allRowNumbers.add(rowNum)
+  }
+  const targetHiddenRowNums = new Set<number>()
+  if (sheet.hiddenRows !== undefined) {
+    for (const row0 of sheet.hiddenRows) {
+      if (Number.isInteger(row0) && row0 >= 0) {
+        const rowNum = row0 + 1
+        targetHiddenRowNums.add(rowNum)
+        allRowNumbers.add(rowNum)
+      }
+    }
   }
   const targetRowHeights = new Map<number, number>()
   for (const [rowKey, heightPx] of Object.entries(sheet.rowHeights)) {
@@ -677,6 +690,11 @@ function patchWorksheetXml(
       attrs.ht = String(targetHt)
       attrs.customHeight = '1'
     }
+    if (targetHiddenRowNums.has(rowNum)) {
+      attrs.hidden = '1'
+    } else if (sheet.hiddenRows !== undefined || sheet.autoFilter !== undefined || existingWsRoot !== null) {
+      delete attrs.hidden
+    }
 
     if (bucket !== undefined && bucket.length > 0) {
       bucket.sort((a, b) => a.col0 - b.col0)
@@ -700,7 +718,11 @@ function patchWorksheetXml(
 
   wsChildren = upsertWorksheetChild(wsChildren, 'sheetData', el('sheetData', null, rowElements))
 
-  // 6. Patch <mergeCells>.
+  // 6. Patch <autoFilter>.
+  const autoFilterEl = sheet.autoFilter ? buildAutoFilterElement(sheet.autoFilter) : undefined
+  wsChildren = upsertWorksheetChild(wsChildren, 'autoFilter', autoFilterEl)
+
+  // 7. Patch <mergeCells>.
   const mergeCellsEl =
     targetMerges.length > 0
       ? el(
@@ -711,7 +733,7 @@ function patchWorksheetXml(
       : undefined
   wsChildren = upsertWorksheetChild(wsChildren, 'mergeCells', mergeCellsEl)
 
-  // 7. Update <dimension ref="..."/>.
+  // 8. Update <dimension ref="..."/>.
   const dimRef =
     maxRow0 >= 0 && maxCol0 >= 0
       ? minRow0 === maxRow0 && minCol0 === maxCol0
@@ -725,6 +747,129 @@ function patchWorksheetXml(
     wsRoot.attrs.xmlns = NS_SPREADSHEETML
   }
   return wsRoot
+}
+
+function buildCustomFilterElements(criterion: SpreadsheetFilterCriterion): XmlElement[] {
+  const val = criterion.value ?? ''
+  switch (criterion.op) {
+    case 'equals':
+      return [el('customFilter', { operator: 'equal', val })]
+    case 'notEquals':
+      return [el('customFilter', { operator: 'notEqual', val })]
+    case 'beginsWith':
+      return [el('customFilter', { operator: 'equal', val: `${val}*` })]
+    case 'endsWith':
+      return [el('customFilter', { operator: 'equal', val: `*${val}` })]
+    case 'contains':
+      return [el('customFilter', { operator: 'equal', val: `*${val}*` })]
+    case 'notContains':
+      return [el('customFilter', { operator: 'notEqual', val: `*${val}*` })]
+    case 'gt':
+      return [el('customFilter', { operator: 'greaterThan', val })]
+    case 'gte':
+      return [el('customFilter', { operator: 'greaterThanOrEqual', val })]
+    case 'lt':
+      return [el('customFilter', { operator: 'lessThan', val })]
+    case 'lte':
+      return [el('customFilter', { operator: 'lessThanOrEqual', val })]
+    case 'between':
+      return [
+        el('customFilter', { operator: 'greaterThanOrEqual', val }),
+        el('customFilter', { operator: 'lessThanOrEqual', val: criterion.value2 ?? '' })
+      ]
+    default:
+      return []
+  }
+}
+
+function buildFilterColumnElement(colId: number, filter: SpreadsheetColumnFilter): XmlElement | null {
+  if (filter.kind === 'values') {
+    const hasBlank = filter.values.includes('')
+    const nonBlank = filter.values.filter((v) => v !== '')
+    const attrs: Record<string, string | number | undefined> = hasBlank ? { blank: 1 } : {}
+    return el(
+      'filterColumn',
+      { colId },
+      [el('filters', attrs, nonBlank.map((val) => el('filter', { val })))]
+    )
+  }
+
+  if (filter.kind === 'condition') {
+    const { first, second, logic } = filter
+    if (!second && (first.op === 'topN' || first.op === 'bottomN')) {
+      return el('filterColumn', { colId }, [
+        el('top10', {
+          top: first.op === 'topN' ? 1 : 0,
+          percent: first.value2 === 'percent' ? 1 : 0,
+          val: first.value ?? '10'
+        })
+      ])
+    }
+    if (!second && (first.op === 'aboveAverage' || first.op === 'belowAverage')) {
+      return el('filterColumn', { colId }, [el('dynamicFilter', { type: first.op })])
+    }
+    const items = [
+      ...buildCustomFilterElements(first),
+      ...(second ? buildCustomFilterElements(second) : [])
+    ]
+    if (items.length === 0) return null
+    const useAnd = first.op === 'between' || (second !== undefined && logic === 'and')
+    return el('filterColumn', { colId }, [
+      el('customFilters', useAnd ? { and: 1 } : null, items)
+    ])
+  }
+
+  // Color filters stay active via row hidden="1" in sheetData; skip custom dxfId reference in OOXML.
+  return null
+}
+
+function buildAutoFilterElement(autoFilter: SpreadsheetAutoFilter): XmlElement {
+  const children: XmlElement[] = []
+  const sortedCols = Object.keys(autoFilter.columns)
+    .map((k) => Number(k))
+    .filter(
+      (col) =>
+        Number.isInteger(col) &&
+        col >= autoFilter.range.startCol &&
+        col <= autoFilter.range.endCol
+    )
+    .sort((a, b) => a - b)
+
+  for (const col of sortedCols) {
+    const filter = autoFilter.columns[col]
+    if (!filter) continue
+    const fcEl = buildFilterColumnElement(col - autoFilter.range.startCol, filter)
+    if (fcEl !== null) children.push(fcEl)
+  }
+
+  if (
+    autoFilter.sort &&
+    autoFilter.sort.kind === 'value' &&
+    autoFilter.range.endRow > autoFilter.range.startRow
+  ) {
+    const dataRangeRef = formatRangeA1({
+      startRow: autoFilter.range.startRow + 1,
+      startCol: autoFilter.range.startCol,
+      endRow: autoFilter.range.endRow,
+      endCol: autoFilter.range.endCol
+    })
+    const colRangeRef = formatRangeA1({
+      startRow: autoFilter.range.startRow + 1,
+      startCol: autoFilter.sort.col,
+      endRow: autoFilter.range.endRow,
+      endCol: autoFilter.sort.col
+    })
+    children.push(
+      el('sortState', { ref: dataRangeRef }, [
+        el('sortCondition', {
+          ref: colRangeRef,
+          ...(autoFilter.sort.direction === 'desc' ? { descending: 1 } : {})
+        })
+      ])
+    )
+  }
+
+  return el('autoFilter', { ref: formatRangeA1(autoFilter.range) }, children)
 }
 
 function allocateNextId(usedIds: Set<string>, prefix: string): string {

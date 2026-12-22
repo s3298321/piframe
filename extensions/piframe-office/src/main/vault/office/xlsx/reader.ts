@@ -6,8 +6,11 @@
 import { formatCellDisplay } from '../../../../core/spreadsheet/formulas'
 import type {
   OfficeFormatWarning,
+  SpreadsheetAutoFilter,
   SpreadsheetCellData,
   SpreadsheetCellValue,
+  SpreadsheetColumnFilter,
+  SpreadsheetFilterCriterion,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
@@ -271,6 +274,7 @@ function parseWorksheet(
 
   // Parse <sheetData> rows & cells.
   const sharedFormulas = new Map<string, SharedFormulaMaster>()
+  const hiddenRows: number[] = []
   const sheetDataEl = findChildLocal(wsRoot, 'sheetData')
   if (sheetDataEl !== undefined) {
     let prevRowNumber = 0
@@ -281,6 +285,10 @@ function parseWorksheet(
       const rowNumber =
         Number.isInteger(parsedRowNum) && parsedRowNum >= 1 ? parsedRowNum : prevRowNumber + 1
       prevRowNumber = rowNumber
+
+      if (parseOoxmlBool(getAttrLocal(rowEl, 'hidden'), false)) {
+        hiddenRows.push(rowNumber - 1)
+      }
 
       const htRaw = getAttrLocal(rowEl, 'ht')
       if (htRaw !== undefined) {
@@ -451,7 +459,13 @@ function parseWorksheet(
     }
   }
 
-  return {
+  const autoFilter = parseWorksheetAutoFilter(wsRoot)
+  if (autoFilter !== undefined) {
+    maxRow = Math.max(maxRow, autoFilter.range.endRow + 1)
+    maxCol = Math.max(maxCol, autoFilter.range.endCol + 1)
+  }
+
+  const sheetData: SpreadsheetSheetData = {
     name: sheetName,
     cells,
     merges,
@@ -459,6 +473,159 @@ function parseWorksheet(
     rowHeights,
     rowCount: Math.max(maxRow, DEFAULT_MIN_ROWS),
     colCount: Math.max(maxCol, DEFAULT_MIN_COLS)
+  }
+  if (autoFilter !== undefined) {
+    sheetData.autoFilter = autoFilter
+  }
+  if (hiddenRows.length > 0) {
+    sheetData.hiddenRows = [...new Set(hiddenRows)].sort((a, b) => a - b)
+  }
+  return sheetData
+}
+
+function parseOoxmlCustomCriterion(customEl: XmlElement): SpreadsheetFilterCriterion | null {
+  const op = getAttrLocal(customEl, 'operator') ?? 'equal'
+  const val = getAttrLocal(customEl, 'val') ?? ''
+  if (op === 'equal' || op === 'notEqual') {
+    const negated = op === 'notEqual'
+    if (val.startsWith('*') && val.endsWith('*') && val.length >= 2) {
+      return { op: negated ? 'notContains' : 'contains', value: val.slice(1, -1) }
+    }
+    if (!negated && val.endsWith('*') && !val.startsWith('*')) {
+      return { op: 'beginsWith', value: val.slice(0, -1) }
+    }
+    if (!negated && val.startsWith('*') && !val.endsWith('*')) {
+      return { op: 'endsWith', value: val.slice(1) }
+    }
+    return { op: negated ? 'notEquals' : 'equals', value: val }
+  }
+  if (op === 'greaterThan') return { op: 'gt', value: val }
+  if (op === 'greaterThanOrEqual') return { op: 'gte', value: val }
+  if (op === 'lessThan') return { op: 'lt', value: val }
+  if (op === 'lessThanOrEqual') return { op: 'lte', value: val }
+  return null
+}
+
+function parseWorksheetAutoFilter(wsRoot: XmlElement): SpreadsheetAutoFilter | undefined {
+  const afEl = findChildLocal(wsRoot, 'autoFilter')
+  if (afEl === undefined) return undefined
+  const refAttr = getAttrLocal(afEl, 'ref')
+  if (refAttr === undefined) return undefined
+  const parsedRange = parseRangeA1(refAttr)
+  if (parsedRange === null) return undefined
+
+  const columns: Record<number, SpreadsheetColumnFilter> = {}
+  for (const fcEl of findChildrenLocal(afEl, 'filterColumn')) {
+    const colIdRaw = getAttrLocal(fcEl, 'colId')
+    if (colIdRaw === undefined) continue
+    const colId = Number.parseInt(colIdRaw, 10)
+    if (!Number.isInteger(colId) || colId < 0) continue
+    const sheetCol = parsedRange.startCol + colId
+    if (sheetCol > parsedRange.endCol) continue
+
+    const filtersEl = findChildLocal(fcEl, 'filters')
+    if (filtersEl !== undefined) {
+      const values: string[] = []
+      if (parseOoxmlBool(getAttrLocal(filtersEl, 'blank'), false)) {
+        values.push('')
+      }
+      for (const fEl of findChildrenLocal(filtersEl, 'filter')) {
+        const val = getAttrLocal(fEl, 'val')
+        if (val !== undefined) values.push(decodeXstring(val))
+      }
+      columns[sheetCol] = { kind: 'values', values }
+      continue
+    }
+
+    const customFiltersEl = findChildLocal(fcEl, 'customFilters')
+    if (customFiltersEl !== undefined) {
+      const items = findChildrenLocal(customFiltersEl, 'customFilter')
+        .map(parseOoxmlCustomCriterion)
+        .filter((c): c is SpreadsheetFilterCriterion => c !== null)
+      if (items.length > 0) {
+        const andAttr = getAttrLocal(customFiltersEl, 'and')
+        const logic =
+          andAttr !== undefined
+            ? parseOoxmlBool(andAttr, false)
+              ? 'and'
+              : 'or'
+            : items.length === 1
+              ? 'and'
+              : 'or'
+        // Recognize standard Excel `between` (gte AND lte).
+        if (
+          logic === 'and' &&
+          items.length === 2 &&
+          items[0]!.op === 'gte' &&
+          items[1]!.op === 'lte'
+        ) {
+          columns[sheetCol] = {
+            kind: 'condition',
+            logic: 'and',
+            first: { op: 'between', value: items[0]!.value, value2: items[1]!.value }
+          }
+        } else {
+          columns[sheetCol] = {
+            kind: 'condition',
+            logic,
+            first: items[0]!,
+            ...(items[1] ? { second: items[1] } : {})
+          }
+        }
+      }
+      continue
+    }
+
+    const top10El = findChildLocal(fcEl, 'top10')
+    if (top10El !== undefined) {
+      const isTop = parseOoxmlBool(getAttrLocal(top10El, 'top'), true)
+      const isPercent = parseOoxmlBool(getAttrLocal(top10El, 'percent'), false)
+      const val = getAttrLocal(top10El, 'val') ?? '10'
+      columns[sheetCol] = {
+        kind: 'condition',
+        logic: 'and',
+        first: {
+          op: isTop ? 'topN' : 'bottomN',
+          value: val,
+          value2: isPercent ? 'percent' : 'items'
+        }
+      }
+      continue
+    }
+
+    const dynamicEl = findChildLocal(fcEl, 'dynamicFilter')
+    if (dynamicEl !== undefined) {
+      const dynType = getAttrLocal(dynamicEl, 'type')
+      if (dynType === 'aboveAverage' || dynType === 'belowAverage') {
+        columns[sheetCol] = {
+          kind: 'condition',
+          logic: 'and',
+          first: { op: dynType }
+        }
+      }
+    }
+  }
+
+  let sort: SpreadsheetAutoFilter['sort']
+  const sortStateEl = findChildLocal(afEl, 'sortState')
+  if (sortStateEl !== undefined) {
+    const condEl = findChildLocal(sortStateEl, 'sortCondition')
+    const condRef = getAttrLocal(condEl, 'ref')
+    const condRange = condRef ? parseRangeA1(condRef) : null
+    if (condRange) {
+      const descending = parseOoxmlBool(getAttrLocal(condEl, 'descending'), false)
+      sort = {
+        col: condRange.startCol,
+        kind: 'value',
+        direction: descending ? 'desc' : 'asc'
+      }
+    }
+  }
+
+  return {
+    range: parsedRange,
+    columns,
+    ...(sort ? { sort } : {})
   }
 }
 

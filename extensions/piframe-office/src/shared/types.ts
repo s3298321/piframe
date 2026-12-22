@@ -69,6 +69,67 @@ export interface SpreadsheetMergeRange {
   endCol: number
 }
 
+export type SpreadsheetFilterConditionOp =
+  | 'equals'
+  | 'notEquals'
+  | 'beginsWith'
+  | 'endsWith'
+  | 'contains'
+  | 'notContains'
+  | 'gt'
+  | 'gte'
+  | 'lt'
+  | 'lte'
+  | 'between'
+  | 'topN'
+  | 'bottomN'
+  | 'aboveAverage'
+  | 'belowAverage'
+
+export interface SpreadsheetFilterCriterion {
+  op: SpreadsheetFilterConditionOp
+  value?: string
+  /** Second bound for `between`, or unit (`'items'` | `'percent'`) for `topN`/`bottomN`. */
+  value2?: string
+}
+
+export type SpreadsheetColumnFilter =
+  | {
+      kind: 'values'
+      /** Allowed formatted display values (empty string `''` represents `(Blanks)`). */
+      values: string[]
+    }
+  | {
+      kind: 'condition'
+      logic: 'and' | 'or'
+      first: SpreadsheetFilterCriterion
+      second?: SpreadsheetFilterCriterion
+    }
+  | {
+      kind: 'color'
+      target: 'fill' | 'font'
+      /** Normalized lowercase hex color string, or `''` for No Fill / Automatic font. */
+      color: string
+    }
+
+export interface SpreadsheetAutoFilterSort {
+  /** 0-based sheet column index. */
+  col: number
+  kind: 'value' | 'fill' | 'font'
+  direction?: 'asc' | 'desc'
+  /** For color sort: normalized color hex string (or `''` for No Fill / Automatic) placed on top. */
+  color?: string
+}
+
+export interface SpreadsheetAutoFilter {
+  /** 0-based inclusive AutoFilter zone; `startRow` is the header row, `startRow + 1 .. endRow` are data rows. */
+  range: SpreadsheetMergeRange
+  /** Active column filters keyed by 0-based sheet column index. */
+  columns: Record<number, SpreadsheetColumnFilter>
+  /** Last applied sort state within the AutoFilter range (drives header sort arrow indicator). */
+  sort?: SpreadsheetAutoFilterSort
+}
+
 export interface SpreadsheetSheetData {
   name: string
   /** Cells keyed by A1 address (e.g. "A1"). */
@@ -78,6 +139,10 @@ export interface SpreadsheetSheetData {
   rowHeights: Record<number, number>
   rowCount: number
   colCount: number
+  /** Active Excel-style AutoFilter definition for this sheet. */
+  autoFilter?: SpreadsheetAutoFilter
+  /** Sorted 0-based row indices currently hidden (e.g. by AutoFilter). */
+  hiddenRows?: number[]
 }
 
 export interface SpreadsheetWorkbookData {

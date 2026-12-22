@@ -14,6 +14,7 @@ import type {
   ChatQuote,
   SpreadsheetCellData,
   SpreadsheetCellStyle,
+  SpreadsheetColumnFilter,
   SpreadsheetFileContentResult,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
@@ -24,6 +25,7 @@ import {
   applyRangeStyle,
   canRedo,
   canUndo,
+  clearAllAutoFilters,
   clearRange,
   colIndexToLetters,
   createHistory,
@@ -31,22 +33,31 @@ import {
   deleteRow,
   deleteSheet,
   duplicateSheet,
+  filterByCellValue,
   formatCellDisplay,
   formatCellRef,
   formatRangeRef,
+  getAutoFilterColumnStats,
+  getAutoFilterStatusSummary,
+  hasActiveColumnFilters,
   insertCol,
   insertRow,
   normalizeRange,
   parseCellRef,
   pasteTsvIntoRange,
   pushHistory,
+  reapplyAutoFilter,
   recalculateWorkbook,
   redoHistory,
   renameSheet,
   serializeRangeToTsv,
+  setAutoFilterColumnFilter,
   setCellInput,
   setColWidth,
+  sortAutoFilterByColor,
+  sortAutoFilterByColumn,
   sortSheetByColumn,
+  toggleAutoFilter,
   toggleMergeRange,
   undoHistory,
   type CellCoord,
@@ -54,6 +65,7 @@ import {
   type SortDirection,
   type WorkbookHistory
 } from '../../core/spreadsheet'
+import { AutoFilterMenu } from './AutoFilterMenu'
 import { WorkspaceIcon } from './icons'
 
 const MIN_ROWS = 100
@@ -192,6 +204,25 @@ function findOffsetIndex(offsets: number[], position: number): number {
   return lo
 }
 
+function stepVisibleRow(
+  fromRow: number,
+  delta: number,
+  totalRows: number,
+  hiddenRows: ReadonlySet<number>
+): number {
+  const clampedStart = Math.min(Math.max(0, fromRow), Math.max(0, totalRows - 1))
+  if (delta === 0) return clampedStart
+  const step = delta > 0 ? 1 : -1
+  let r = clampedStart + step
+  while (r >= 0 && r < totalRows && hiddenRows.has(r)) {
+    r += step
+  }
+  if (r < 0 || r >= totalRows) {
+    return clampedStart
+  }
+  return r
+}
+
 function clampMenuCoords(x: number, y: number, width = 196, height = 260): { x: number; y: number } {
   if (typeof window === 'undefined') return { x, y }
   const maxX = Math.max(8, window.innerWidth - width - 8)
@@ -303,6 +334,11 @@ export function SpreadsheetEditor({
   const [findOpen, setFindOpen] = useState(false)
   const [findQuery, setFindQuery] = useState('')
   const [findMatchIdx, setFindMatchIdx] = useState(0)
+  const [autoFilterMenu, setAutoFilterMenu] = useState<{
+    col: number
+    x: number
+    y: number
+  } | null>(null)
 
   const [resizingCol, setResizingCol] = useState<{ col: number; width: number } | null>(null)
   const [viewport, setViewport] = useState({
@@ -356,15 +392,28 @@ export function SpreadsheetEditor({
     return offsets
   }, [totalCols, activeSheet.colWidths, resizingCol])
 
+  const hiddenRowSet = useMemo(() => new Set(activeSheet.hiddenRows ?? []), [activeSheet.hiddenRows])
+  const hiddenRowSetRef = useRef(hiddenRowSet)
+  hiddenRowSetRef.current = hiddenRowSet
+
+  const autoFilter = activeSheet.autoFilter
+  const autoFilterActive = Boolean(autoFilter)
+  const hasFiltersActive = useMemo(() => hasActiveColumnFilters(activeSheet), [activeSheet])
+  const autoFilterStatus = useMemo(() => getAutoFilterStatusSummary(activeSheet), [activeSheet])
+
   const rowOffsets = useMemo(() => {
     const offsets = new Array<number>(totalRows + 1)
     offsets[0] = 0
     for (let r = 0; r < totalRows; r++) {
-      const height = activeSheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT
-      offsets[r + 1] = offsets[r]! + Math.max(18, height)
+      if (hiddenRowSet.has(r)) {
+        offsets[r + 1] = offsets[r]!
+      } else {
+        const height = activeSheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT
+        offsets[r + 1] = offsets[r]! + Math.max(18, height)
+      }
     }
     return offsets
-  }, [totalRows, activeSheet.rowHeights])
+  }, [totalRows, activeSheet.rowHeights, hiddenRowSet])
 
   const totalGridWidth = colOffsets[totalCols] ?? 0
   const totalGridHeight = rowOffsets[totalRows] ?? 0
@@ -421,6 +470,7 @@ export function SpreadsheetEditor({
     setEditing(null)
     setColorMenu(null)
     setContextMenu(null)
+    setAutoFilterMenu(null)
     setRenamingSheetIdx(null)
     setBannerDismissed(false)
   }, [file.path, file.workbook, reloadVersion])
@@ -589,7 +639,10 @@ export function SpreadsheetEditor({
       setEditing(null)
 
       if (move) {
-        const nextRow = Math.min(Math.max(0, current.row + move.dRow), totalRows - 1)
+        const nextRow =
+          move.dRow !== 0
+            ? stepVisibleRow(current.row, move.dRow, totalRows, hiddenRowSetRef.current)
+            : Math.min(Math.max(0, current.row), totalRows - 1)
         const nextCol = Math.min(Math.max(0, current.col + move.dCol), totalCols - 1)
         setAnchor({ row: nextRow, col: nextCol })
         setFocusCell({ row: nextRow, col: nextCol })
@@ -643,9 +696,11 @@ export function SpreadsheetEditor({
     return () => window.removeEventListener('mouseup', onWindowMouseUp)
   }, [])
 
-  // Clipboard helpers (TSV interoperable with Excel / Google Sheets).
+  // Clipboard helpers (TSV interoperable with Excel / Google Sheets; skips hidden filtered rows).
   const copySelectionToClipboard = useCallback(async (): Promise<void> => {
-    const tsv = serializeRangeToTsv(activeSheetRef.current, selectionRef.current)
+    const tsv = serializeRangeToTsv(activeSheetRef.current, selectionRef.current, {
+      skipHiddenRows: true
+    })
     internalClipboardRef.current = tsv
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
@@ -735,11 +790,75 @@ export function SpreadsheetEditor({
     (direction: SortDirection, explicitCol?: number): void => {
       const range = selectionRef.current
       const col = explicitCol ?? range.startCol
+      const af = activeSheetRef.current.autoFilter
+      if (af && col >= af.range.startCol && col <= af.range.endCol) {
+        const next = sortAutoFilterByColumn(workbook, safeSheetIndex, col, direction)
+        commitWorkbook(next)
+        return
+      }
       const isSingleCell = range.startRow === range.endRow && range.startCol === range.endCol
       const isFullColumn = range.startRow === 0 && range.endRow >= totalRows - 1
       const sortRange = isSingleCell || isFullColumn ? undefined : range
       const next = sortSheetByColumn(workbook, safeSheetIndex, col, direction, sortRange)
       commitWorkbook(next)
+    },
+    [workbook, safeSheetIndex, commitWorkbook, totalRows]
+  )
+
+  const handleToggleAutoFilter = useCallback((): void => {
+    if (editingRef.current) commitInlineEdit()
+    setAutoFilterMenu(null)
+    const next = toggleAutoFilter(workbook, safeSheetIndex, selectionRef.current, totalRows)
+    commitWorkbook(next)
+    viewportRef.current?.focus()
+  }, [workbook, safeSheetIndex, commitWorkbook, totalRows, commitInlineEdit])
+
+  const handleClearAllAutoFilters = useCallback((): void => {
+    setAutoFilterMenu(null)
+    const next = clearAllAutoFilters(workbook, safeSheetIndex)
+    commitWorkbook(next)
+    viewportRef.current?.focus()
+  }, [workbook, safeSheetIndex, commitWorkbook])
+
+  const handleReapplyAutoFilter = useCallback((): void => {
+    if (editingRef.current) commitInlineEdit()
+    setAutoFilterMenu(null)
+    const next = reapplyAutoFilter(workbook, safeSheetIndex)
+    commitWorkbook(next)
+    viewportRef.current?.focus()
+  }, [workbook, safeSheetIndex, commitWorkbook, commitInlineEdit])
+
+  const handleApplyColumnFilter = useCallback(
+    (col: number, filter: SpreadsheetColumnFilter | null): void => {
+      const next = setAutoFilterColumnFilter(workbook, safeSheetIndex, col, filter)
+      commitWorkbook(next)
+      const updatedSheet = next.sheets[safeSheetIndex]
+      const updatedHidden = new Set(updatedSheet?.hiddenRows ?? [])
+      if (updatedSheet?.autoFilter && updatedHidden.has(anchor.row)) {
+        const headerRow = updatedSheet.autoFilter.range.startRow
+        setAnchor({ row: headerRow, col })
+        setFocusCell({ row: headerRow, col })
+      }
+      viewportRef.current?.focus()
+    },
+    [workbook, safeSheetIndex, commitWorkbook, anchor.row]
+  )
+
+  const handleSortByColor = useCallback(
+    (col: number, target: 'fill' | 'font', color: string): void => {
+      const next = sortAutoFilterByColor(workbook, safeSheetIndex, col, target, color)
+      commitWorkbook(next)
+      viewportRef.current?.focus()
+    },
+    [workbook, safeSheetIndex, commitWorkbook]
+  )
+
+  const handleFilterByCellValue = useCallback(
+    (row: number, col: number): void => {
+      setAutoFilterMenu(null)
+      const next = filterByCellValue(workbook, safeSheetIndex, row, col, totalRows)
+      commitWorkbook(next)
+      viewportRef.current?.focus()
     },
     [workbook, safeSheetIndex, commitWorkbook, totalRows]
   )
@@ -900,6 +1019,11 @@ export function SpreadsheetEditor({
         void pasteFromClipboard()
         return
       }
+      if (mod && event.shiftKey && lowerKey === 'l') {
+        event.preventDefault()
+        handleToggleAutoFilter()
+        return
+      }
       if (mod && lowerKey === 'b') {
         event.preventDefault()
         applyStyle({ bold: !activeStyle?.bold })
@@ -920,6 +1044,7 @@ export function SpreadsheetEditor({
         event.preventDefault()
         setContextMenu(null)
         setColorMenu(null)
+        setAutoFilterMenu(null)
         setFindOpen(false)
         return
       }
@@ -941,9 +1066,17 @@ export function SpreadsheetEditor({
         const dRow = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0
         const dCol = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0
         if (event.shiftKey) {
-          selectRange(anchor, { row: focusCell.row + dRow, col: focusCell.col + dCol })
+          const nextRow =
+            dRow !== 0
+              ? stepVisibleRow(focusCell.row, dRow, totalRows, hiddenRowSetRef.current)
+              : focusCell.row
+          selectRange(anchor, { row: nextRow, col: focusCell.col + dCol })
         } else {
-          const next = { row: anchor.row + dRow, col: anchor.col + dCol }
+          const nextRow =
+            dRow !== 0
+              ? stepVisibleRow(anchor.row, dRow, totalRows, hiddenRowSetRef.current)
+              : anchor.row
+          const next = { row: nextRow, col: anchor.col + dCol }
           selectRange(next, next)
         }
         return
@@ -960,7 +1093,8 @@ export function SpreadsheetEditor({
       if (key === 'Enter') {
         event.preventDefault()
         const dRow = event.shiftKey ? -1 : 1
-        const next = { row: anchor.row + dRow, col: anchor.col }
+        const nextRow = stepVisibleRow(anchor.row, dRow, totalRows, hiddenRowSetRef.current)
+        const next = { row: nextRow, col: anchor.col }
         selectRange(next, next)
         return
       }
@@ -985,6 +1119,8 @@ export function SpreadsheetEditor({
       applyStyle,
       startInlineEdit,
       handleClearSelection,
+      handleToggleAutoFilter,
+      totalRows,
       selectRange
     ]
   )
@@ -1031,6 +1167,7 @@ export function SpreadsheetEditor({
     setAnchor({ row: 0, col: 0 })
     setFocusCell({ row: 0, col: 0 })
     setContextMenu(null)
+    setAutoFilterMenu(null)
     setRenamingSheetIdx(null)
     if (viewportRef.current) {
       viewportRef.current.scrollLeft = 0
@@ -1134,6 +1271,7 @@ export function SpreadsheetEditor({
       const top = rowOffsets[row] ?? 0
       const width = (colOffsets[endCol + 1] ?? left + DEFAULT_COL_WIDTH) - left
       const height = (rowOffsets[endRow + 1] ?? top + DEFAULT_ROW_HEIGHT) - top
+      if (height <= 0) return
       items.push({
         row,
         col,
@@ -1162,6 +1300,7 @@ export function SpreadsheetEditor({
     }
 
     for (let r = visibleWindow.startRow; r <= visibleWindow.endRow; r++) {
+      if (hiddenRowSet.has(r)) continue
       for (let c = visibleWindow.startCol; c <= visibleWindow.endCol; c++) {
         const key = `${r}:${c}`
         if (addedAnchors.has(key) || mergeLookup.coveredSet.has(key)) continue
@@ -1171,7 +1310,16 @@ export function SpreadsheetEditor({
     }
 
     return items
-  }, [visibleWindow, activeSheet.merges, mergeLookup, colOffsets, rowOffsets, totalRows, totalCols])
+  }, [
+    visibleWindow,
+    activeSheet.merges,
+    mergeLookup,
+    colOffsets,
+    rowOffsets,
+    totalRows,
+    totalCols,
+    hiddenRowSet
+  ])
 
   const visibleCols = useMemo(() => {
     const cols: number[] = []
@@ -1181,9 +1329,11 @@ export function SpreadsheetEditor({
 
   const visibleRows = useMemo(() => {
     const rows: number[] = []
-    for (let r = visibleWindow.startRow; r <= visibleWindow.endRow; r++) rows.push(r)
+    for (let r = visibleWindow.startRow; r <= visibleWindow.endRow; r++) {
+      if (!hiddenRowSet.has(r)) rows.push(r)
+    }
     return rows
-  }, [visibleWindow.startRow, visibleWindow.endRow])
+  }, [visibleWindow.startRow, visibleWindow.endRow, hiddenRowSet])
 
   // Selection and active cell geometry inside cells layer.
   const selectionBox = useMemo(() => {
@@ -1560,22 +1710,48 @@ export function SpreadsheetEditor({
           >
             -Col
           </button>
+        </div>
+
+        <span className="sheet-toolbar-sep" aria-hidden="true" />
+
+        <div className="sheet-toolbar-group">
           <button
             type="button"
-            className="sheet-tool-btn"
-            title="Sort ascending (A to Z)"
-            onClick={() => handleSort('asc')}
+            className={`sheet-tool-btn${autoFilterActive ? ' active' : ''}`}
+            aria-label={autoFilterActive ? 'Turn off filter' : 'Filter'}
+            aria-pressed={autoFilterActive}
+            title={`Toggle filter & sort dropdowns (${modSymbol}Shift+L)`}
+            onClick={handleToggleAutoFilter}
           >
-            A-Z
+            <WorkspaceIcon name="filter" size={13} />
+            <span>Filter</span>
           </button>
-          <button
-            type="button"
-            className="sheet-tool-btn"
-            title="Sort descending (Z to A)"
-            onClick={() => handleSort('desc')}
-          >
-            Z-A
-          </button>
+          {autoFilterActive && (
+            <>
+              <button
+                type="button"
+                className="sheet-tool-btn"
+                aria-label="Clear all filters"
+                title="Clear all active column filters"
+                disabled={!hasFiltersActive}
+                onClick={handleClearAllAutoFilters}
+              >
+                <WorkspaceIcon name="filterOff" size={13} />
+                <span>Clear</span>
+              </button>
+              <button
+                type="button"
+                className="sheet-tool-btn"
+                aria-label="Reapply filters"
+                title="Reapply active filters to updated cell values"
+                disabled={!hasFiltersActive}
+                onClick={handleReapplyAutoFilter}
+              >
+                <WorkspaceIcon name="refresh" size={13} />
+                <span>Reapply</span>
+              </button>
+            </>
+          )}
         </div>
 
         <div className="sheet-toolbar-group sheet-toolbar-right">
@@ -1587,7 +1763,7 @@ export function SpreadsheetEditor({
               title="Ask about selected cells in chat"
               onClick={() => {
                 const rangeRef = formatRangeRef(selection)
-                const tsv = serializeRangeToTsv(activeSheet, selection)
+                const tsv = serializeRangeToTsv(activeSheet, selection, { skipHiddenRows: true })
                 const body = tsv.trim().length > 0 ? tsv : '(empty selection)'
                 onAskAbout({
                   text: `Sheet "${activeSheet.name}" (${rangeRef}):\n${body}`,
@@ -1819,10 +1995,18 @@ export function SpreadsheetEditor({
               const top = rowOffsets[r] ?? 0
               const height = (rowOffsets[r + 1] ?? top + DEFAULT_ROW_HEIGHT) - top
               const isSelected = r >= selection.startRow && r <= selection.endRow
+              const isFilteredRow =
+                hasFiltersActive &&
+                autoFilter !== undefined &&
+                r > autoFilter.range.startRow &&
+                r <= autoFilter.range.endRow
+              const hasHiddenBelow = hiddenRowSet.has(r + 1)
               return (
                 <div
                   key={r}
-                  className={`sheet-row-header${isSelected ? ' selected' : ''}`}
+                  className={`sheet-row-header${isSelected ? ' selected' : ''}${
+                    isFilteredRow ? ' filtered' : ''
+                  }${hasHiddenBelow ? ' hidden-gap-below' : ''}`}
                   style={{ top, width: ROW_HEADER_WIDTH, height }}
                   role="rowheader"
                   data-row-header={r}
@@ -1888,10 +2072,21 @@ export function SpreadsheetEditor({
                 backgroundColor: style?.fill || undefined
               }
 
+              const isFilterHeader =
+                autoFilter !== undefined &&
+                item.row === autoFilter.range.startRow &&
+                item.col >= autoFilter.range.startCol &&
+                item.col <= autoFilter.range.endCol
+              const colHasFilter = isFilterHeader && Boolean(autoFilter.columns[item.col])
+              const colSort =
+                isFilterHeader && autoFilter.sort?.col === item.col ? autoFilter.sort : undefined
+              const colFilterMenuOpen = isFilterHeader && autoFilterMenu?.col === item.col
+
               const classNames = [
                 'sheet-cell',
                 `align-${align}`,
                 style?.wrap ? 'wrap' : '',
+                isFilterHeader ? 'has-filter-btn' : '',
                 isCurrentMatch ? 'match-current' : isMatch ? 'match' : ''
               ]
                 .filter(Boolean)
@@ -1912,6 +2107,7 @@ export function SpreadsheetEditor({
                     event.preventDefault()
                     setContextMenu(null)
                     setColorMenu(null)
+                    setAutoFilterMenu(null)
                     if (editingRef.current) {
                       if (editingRef.current.row === item.row && editingRef.current.col === item.col) {
                         return
@@ -1974,6 +2170,52 @@ export function SpreadsheetEditor({
                   }}
                 >
                   <span className="sheet-cell-text">{display}</span>
+                  {isFilterHeader && (
+                    <button
+                      type="button"
+                      className={`sheet-filter-trigger${colHasFilter ? ' filtered' : ''}${
+                        colSort ? ' sorted' : ''
+                      }${colFilterMenuOpen ? ' open' : ''}`}
+                      aria-label={`Filter column ${display || colIndexToLetters(item.col)}`}
+                      aria-expanded={colFilterMenuOpen}
+                      aria-haspopup="dialog"
+                      title={
+                        colHasFilter
+                          ? 'Filter active — click to edit filter or sort'
+                          : 'Click to filter or sort column'
+                      }
+                      onMouseDown={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                      }}
+                      onClick={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        if (editingRef.current) commitInlineEdit()
+                        setContextMenu(null)
+                        setColorMenu(null)
+                        if (autoFilterMenu?.col === item.col) {
+                          setAutoFilterMenu(null)
+                          return
+                        }
+                        const rect = (
+                          event.currentTarget as HTMLButtonElement
+                        ).getBoundingClientRect()
+                        const pos = clampMenuCoords(rect.right - 268, rect.bottom + 4, 276, 440)
+                        setAutoFilterMenu({ col: item.col, x: pos.x, y: pos.y })
+                      }}
+                    >
+                      {colHasFilter ? (
+                        <WorkspaceIcon name="filter" size={11} />
+                      ) : colSort?.kind === 'value' && colSort.direction === 'asc' ? (
+                        <WorkspaceIcon name="sortAsc" size={11} />
+                      ) : colSort?.kind === 'value' && colSort.direction === 'desc' ? (
+                        <WorkspaceIcon name="sortDesc" size={11} />
+                      ) : (
+                        <WorkspaceIcon name="chevronDown" size={11} />
+                      )}
+                    </button>
+                  )}
                 </div>
               )
             })}
@@ -2101,7 +2343,39 @@ export function SpreadsheetEditor({
             </button>
           )
         })}
+
+        {autoFilterStatus && autoFilterStatus.hasActiveFilters && (
+          <div className="sheet-filter-status" role="status" aria-live="polite">
+            <WorkspaceIcon name="filter" size={11} />
+            <span>
+              {autoFilterStatus.visibleCount} of {autoFilterStatus.totalCount} rows
+            </span>
+          </div>
+        )}
       </div>
+
+      {autoFilterMenu &&
+        (() => {
+          const stats = getAutoFilterColumnStats(activeSheet, autoFilterMenu.col)
+          if (!stats) return null
+          return (
+            <AutoFilterMenu
+              key={`${safeSheetIndex}:${autoFilterMenu.col}`}
+              stats={stats}
+              x={autoFilterMenu.x}
+              y={autoFilterMenu.y}
+              onSort={(direction) => handleSort(direction, autoFilterMenu.col)}
+              onSortByColor={(target, color) =>
+                handleSortByColor(autoFilterMenu.col, target, color)
+              }
+              onApplyFilter={(filter) => handleApplyColumnFilter(autoFilterMenu.col, filter)}
+              onClose={() => {
+                setAutoFilterMenu(null)
+                viewportRef.current?.focus()
+              }}
+            />
+          )
+        })()}
 
       {contextMenu && (
         <div
@@ -2258,6 +2532,29 @@ export function SpreadsheetEditor({
               >
                 Sort Z to A
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                onClick={() => {
+                  setContextMenu(null)
+                  handleFilterByCellValue(contextMenu.row, contextMenu.col)
+                }}
+              >
+                Filter by Selected Cell&apos;s Value
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                onClick={() => {
+                  setContextMenu(null)
+                  handleToggleAutoFilter()
+                }}
+              >
+                <span>{autoFilterActive ? 'Turn Off Filter' : 'Filter'}</span>
+                <span className="workspace-menu-hint">{modSymbol}⇧L</span>
+              </button>
               {onAskAbout && (
                 <>
                   <div className="sheet-context-sep" />
@@ -2268,7 +2565,7 @@ export function SpreadsheetEditor({
                     onClick={() => {
                       setContextMenu(null)
                       const rangeRef = formatRangeRef(selection)
-                      const tsv = serializeRangeToTsv(activeSheet, selection)
+                      const tsv = serializeRangeToTsv(activeSheet, selection, { skipHiddenRows: true })
                       const body = tsv.trim().length > 0 ? tsv : '(empty selection)'
                       onAskAbout({
                         text: `Sheet "${activeSheet.name}" (${rangeRef}):\n${body}`,
@@ -2395,6 +2692,18 @@ export function SpreadsheetEditor({
                 }}
               >
                 Sort Z to A
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                onClick={() => {
+                  setContextMenu(null)
+                  handleToggleAutoFilter()
+                }}
+              >
+                <span>{autoFilterActive ? 'Turn Off Filter' : 'Filter'}</span>
+                <span className="workspace-menu-hint">{modSymbol}⇧L</span>
               </button>
               <div className="sheet-context-sep" />
               <button

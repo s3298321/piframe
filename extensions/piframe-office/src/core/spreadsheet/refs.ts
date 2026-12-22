@@ -146,6 +146,66 @@ export function shiftSheetFormulaRefs(
   )
 }
 
+/**
+ * Shift relative (non-`$`) local row references in a formula by `rowDelta` when a row is
+ * relocated (e.g. during AutoFilter sorting). Absolute `$`-anchored row refs stay fixed.
+ */
+export function shiftRelativeRowRefs(formula: string, rowDelta: number): string {
+  if (rowDelta === 0 || !formula || !formula.startsWith('=')) return formula
+  let out = ''
+  let i = 0
+  while (i < formula.length) {
+    const ch = formula[i]!
+    if (ch === '"') {
+      const end = scanStringLiteral(formula, i)
+      out += formula.slice(i, end)
+      i = end
+      continue
+    }
+    if (!isIdentChar(formula[i - 1])) {
+      SHEET_PREFIX_RE.lastIndex = i
+      const sheetMatch = SHEET_PREFIX_RE.exec(formula)
+      if (sheetMatch) {
+        const afterPrefix = SHEET_PREFIX_RE.lastIndex
+        const token = matchCellOrRange(formula, afterPrefix)
+        if (token) {
+          out += formula.slice(i, token.nextIndex)
+          i = token.nextIndex
+          continue
+        }
+        out += sheetMatch[0]
+        i = afterPrefix
+        continue
+      }
+
+      const token = matchCellOrRange(formula, i)
+      if (token) {
+        const shiftEnd = (ref: ParsedTokenRef): ParsedTokenRef | null => {
+          if (ref.rowAbs) return ref
+          const nextRow = ref.row + rowDelta
+          return nextRow < 0 ? null : { ...ref, row: nextRow }
+        }
+        if (!token.end) {
+          const moved = shiftEnd(token.start)
+          out += moved ? formatTokenRef(moved) : '#REF!'
+        } else {
+          const movedStart = shiftEnd(token.start)
+          const movedEnd = shiftEnd(token.end)
+          out +=
+            movedStart && movedEnd
+              ? `${formatTokenRef(movedStart)}:${formatTokenRef(movedEnd)}`
+              : '#REF!'
+        }
+        i = token.nextIndex
+        continue
+      }
+    }
+    out += ch
+    i++
+  }
+  return out
+}
+
 /** Update explicit sheet prefixes in a formula when a sheet is renamed. */
 export function renameSheetInFormula(formula: string, oldName: string, newName: string): string {
   if (!formula || oldName.toLowerCase() === newName.toLowerCase()) return formula
