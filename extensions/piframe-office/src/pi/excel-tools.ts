@@ -1,0 +1,1583 @@
+/**
+ * Specialized Excel Pi tools (`excel_read`, `excel_edit`) powered by piframe-office's
+ * native zero-dependency OOXML/BIFF8 engine, formula evaluator, and AutoFilter engine.
+ */
+
+import { existsSync } from 'node:fs'
+import {
+  addSheet,
+  applyRangeStyle,
+  autoFitColumnWidths,
+  clearAllAutoFilters,
+  clearRange,
+  colIndexToLetters,
+  colLettersToIndex,
+  copyRangeWithFormulaShift,
+  deleteCol,
+  deleteRow,
+  deleteSheet,
+  disableAutoFilter,
+  duplicateSheet,
+  enableAutoFilter,
+  formatCellDisplay,
+  formatCellRef,
+  formatRangeRef,
+  getAutoFilterStatusSummary,
+  insertCol,
+  insertRow,
+  parseCellRef,
+  parseRangeRef,
+  reapplyAutoFilter,
+  recalculateWorkbook,
+  renameSheet,
+  reorderSheet,
+  setAutoFilterColumnFilter,
+  setCellInput,
+  setColWidth,
+  setRowHeight,
+  sortAutoFilterByColor,
+  sortAutoFilterByColumn,
+  sortSheetByColumn,
+  toggleMergeRange,
+  type CellRange
+} from '../core/spreadsheet'
+import { readOfficeFile, writeOfficeSpreadsheet } from '../main/vault/office/index'
+import type {
+  SpreadsheetCellData,
+  SpreadsheetCellStyle,
+  SpreadsheetColumnFilter,
+  SpreadsheetSheetData,
+  SpreadsheetWorkbookData
+} from '../shared/types'
+import {
+  errorResult,
+  formatErrorMessage,
+  okResult,
+  resolveToolFilePath,
+  truncateToolText,
+  withFileLock,
+  type PiToolDefinition
+} from './tool-utils'
+
+const EXCEL_EXTENSIONS = ['xlsx', 'xls'] as const
+const EXCEL_ERROR_RE = /^#[A-Z0-9/!]+[?!]?$/
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function escapeMdCell(text: string): string {
+  return text.replaceAll('|', '\\|').replace(/\r?\n/g, ' ').trim()
+}
+
+function getDisplayText(cell: SpreadsheetCellData | undefined): string {
+  if (!cell) return ''
+  if (cell.display !== undefined) return cell.display
+  if (cell.value !== undefined && cell.value !== null) {
+    return formatCellDisplay(cell.value, cell.style?.numFmt)
+  }
+  return ''
+}
+
+function computePopulatedBounds(sheet: SpreadsheetSheetData): {
+  bounds: CellRange | null
+  cellCount: number
+  formulaCount: number
+} {
+  let minRow = Infinity
+  let maxRow = -1
+  let minCol = Infinity
+  let maxCol = -1
+  let cellCount = 0
+  let formulaCount = 0
+
+  for (const [addr, cell] of Object.entries(sheet.cells)) {
+    const hasFormula = typeof cell.formula === 'string' && cell.formula.length > 0
+    const hasValue = cell.value !== undefined && cell.value !== null && cell.value !== ''
+    const hasDisplay = cell.display !== undefined && cell.display !== ''
+    if (!hasFormula && !hasValue && !hasDisplay) continue
+    const coord = parseCellRef(addr)
+    if (!coord) continue
+    cellCount++
+    if (hasFormula) formulaCount++
+    if (coord.row < minRow) minRow = coord.row
+    if (coord.row > maxRow) maxRow = coord.row
+    if (coord.col < minCol) minCol = coord.col
+    if (coord.col > maxCol) maxCol = coord.col
+  }
+
+  return {
+    bounds: maxRow >= 0 ? { startRow: minRow, startCol: minCol, endRow: maxRow, endCol: maxCol } : null,
+    cellCount,
+    formulaCount
+  }
+}
+
+function resolveSheetIndex(
+  wb: SpreadsheetWorkbookData,
+  selector: string | number | undefined,
+  fallbackIndex?: number
+): number {
+  if (selector === undefined) {
+    const idx = fallbackIndex ?? wb.activeSheetIndex ?? 0
+    return Math.min(Math.max(0, idx), Math.max(0, wb.sheets.length - 1))
+  }
+  if (typeof selector === 'number') {
+    if (!Number.isInteger(selector) || selector < 0 || selector >= wb.sheets.length) {
+      throw new Error(
+        `Sheet index ${selector} out of range (0..${Math.max(0, wb.sheets.length - 1)}). Available sheets: ${wb.sheets.map((s, i) => `[${i}] ${s.name}`).join(', ')}`
+      )
+    }
+    return selector
+  }
+  const exact = wb.sheets.findIndex((s) => s.name === selector)
+  if (exact >= 0) return exact
+  const lower = selector.trim().toLowerCase()
+  const ci = wb.sheets.findIndex((s) => s.name.trim().toLowerCase() === lower)
+  if (ci >= 0) return ci
+  throw new Error(
+    `Sheet "${selector}" not found. Available sheets: ${wb.sheets.map((s, i) => `[${i}] "${s.name}"`).join(', ')}`
+  )
+}
+
+function parseColumnSelector(raw: unknown, label: string): number {
+  if (typeof raw === 'string') {
+    const idx = colLettersToIndex(raw)
+    if (idx >= 0) return idx
+    const asNum = Number.parseInt(raw.trim(), 10)
+    if (Number.isInteger(asNum) && asNum >= 1 && /^\d+$/.test(raw.trim())) {
+      return asNum - 1
+    }
+    throw new Error(`Invalid column "${raw}" for ${label}. Use column letters like "A", "B", "AA".`)
+  }
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1) {
+    return raw - 1
+  }
+  throw new Error(`Invalid column for ${label}. Use column letters like "A", "B", "AA".`)
+}
+
+function parseOneBasedRow(raw: unknown, label: string): number {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1) {
+    return raw - 1
+  }
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+    const n = Number.parseInt(raw.trim(), 10)
+    if (n >= 1) return n - 1
+  }
+  throw new Error(`Invalid row for ${label}. Expected a 1-based positive integer (e.g. 1 for row 1).`)
+}
+
+function parseRequiredRange(raw: unknown, label: string): CellRange {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error(`${label} must be an A1 cell or range string (e.g. "A1:D10").`)
+  }
+  const parsed = parseRangeRef(raw.trim())
+  if (!parsed) {
+    throw new Error(`Invalid A1 range "${raw}" for ${label}.`)
+  }
+  return parsed
+}
+
+function formatSheetOverviewLine(
+  sheet: SpreadsheetSheetData,
+  index: number,
+  activeIndex: number
+): string {
+  const { bounds, cellCount, formulaCount } = computePopulatedBounds(sheet)
+  const activeTag = index === activeIndex ? ' (active)' : ''
+  const boundsStr = bounds ? formatRangeRef(bounds) : 'empty'
+  const parts = [
+    `${boundsStr}`,
+    `${cellCount} cell${cellCount === 1 ? '' : 's'}`
+  ]
+  if (formulaCount > 0) parts.push(`${formulaCount} formula${formulaCount === 1 ? '' : 's'}`)
+  if (sheet.merges.length > 0) parts.push(`${sheet.merges.length} merge${sheet.merges.length === 1 ? '' : 's'}`)
+  if (sheet.autoFilter) {
+    const summary = getAutoFilterStatusSummary(sheet)
+    const afRange = formatRangeRef(sheet.autoFilter.range)
+    const afExtra = summary?.hasActiveFilters
+      ? ` [${summary.visibleCount}/${summary.totalCount} rows visible]`
+      : ''
+    const sortExtra = sheet.autoFilter.sort
+      ? `, sorted ${colIndexToLetters(sheet.autoFilter.sort.col)} ${sheet.autoFilter.sort.direction ?? sheet.autoFilter.sort.kind}`
+      : ''
+    parts.push(`AutoFilter ${afRange}${afExtra}${sortExtra}`)
+  } else if (sheet.hiddenRows && sheet.hiddenRows.length > 0) {
+    parts.push(`${sheet.hiddenRows.length} hidden row${sheet.hiddenRows.length === 1 ? '' : 's'}`)
+  }
+  return `- [${index}] **${sheet.name}**${activeTag}: ${parts.join(', ')}`
+}
+
+function buildSheetTableView(
+  sheet: SpreadsheetSheetData,
+  windowRange: CellRange,
+  options: {
+    includeFormulas: boolean
+    includeHiddenRows: boolean
+    maxRows: number
+    maxCols: number
+    rowOffset: number
+    colOffset: number
+  }
+): { markdown: string; rowsReturned: number; hiddenSkipped: number; hasMoreRows: boolean; hasMoreCols: boolean } {
+  const hiddenSet = new Set(sheet.hiddenRows ?? [])
+  const totalWindowCols = windowRange.endCol - windowRange.startCol + 1
+  const colStart = windowRange.startCol + Math.min(options.colOffset, Math.max(0, totalWindowCols))
+  const colEnd = Math.min(windowRange.endCol, colStart + options.maxCols - 1)
+  const hasMoreCols = colEnd < windowRange.endCol
+
+  const colLetters: string[] = []
+  for (let c = colStart; c <= colEnd; c++) colLetters.push(colIndexToLetters(c))
+
+  const lines: string[] = []
+  lines.push(`| Row | ${colLetters.join(' | ')} |`)
+  lines.push(`| --- | ${colLetters.map(() => '---').join(' | ')} |`)
+
+  const formulasInWindow: string[] = []
+  let skippedByOffset = 0
+  let rowsReturned = 0
+  let hiddenSkipped = 0
+  let hasMoreRows = false
+
+  for (let r = windowRange.startRow; r <= windowRange.endRow; r++) {
+    const isHidden = hiddenSet.has(r)
+    if (isHidden && !options.includeHiddenRows) {
+      hiddenSkipped++
+      continue
+    }
+    if (skippedByOffset < options.rowOffset) {
+      skippedByOffset++
+      continue
+    }
+    if (rowsReturned >= options.maxRows) {
+      hasMoreRows = true
+      break
+    }
+
+    const rowCells: string[] = []
+    for (let c = colStart; c <= colEnd; c++) {
+      const addr = formatCellRef(r, c)
+      const cell = sheet.cells[addr]
+      const text = getDisplayText(cell)
+      rowCells.push(escapeMdCell(text))
+      if (options.includeFormulas && cell?.formula) {
+        formulasInWindow.push(`- ${addr}: \`${cell.formula}\` => ${text || '(empty)'}`)
+      }
+    }
+    const rowLabel = isHidden ? `${r + 1} [hidden]` : `${r + 1}`
+    lines.push(`| ${rowLabel} | ${rowCells.join(' | ')} |`)
+    rowsReturned++
+  }
+
+  const sections: string[] = [lines.join('\n')]
+
+  if (hiddenSkipped > 0) {
+    sections.push(
+      `_(${hiddenSkipped} hidden/filtered row${hiddenSkipped === 1 ? '' : 's'} omitted; pass includeHiddenRows: true to view them)_`
+    )
+  }
+  if (hasMoreRows || hasMoreCols) {
+    const hints: string[] = []
+    if (hasMoreRows) hints.push(`rowOffset: ${options.rowOffset + rowsReturned}`)
+    if (hasMoreCols) hints.push(`colOffset: ${options.colOffset + colLetters.length}`)
+    sections.push(`_(More cells available in range — continue with ${hints.join(', ')})_`)
+  }
+  if (options.includeFormulas && formulasInWindow.length > 0) {
+    const cap = 60
+    const shown = formulasInWindow.slice(0, cap)
+    if (formulasInWindow.length > cap) {
+      shown.push(`- ... (${formulasInWindow.length - cap} more formulas in this window)`)
+    }
+    sections.push(`### Formulas\n${shown.join('\n')}`)
+  }
+
+  return {
+    markdown: sections.join('\n\n'),
+    rowsReturned,
+    hiddenSkipped,
+    hasMoreRows,
+    hasMoreCols
+  }
+}
+
+export interface ExcelReadParams {
+  path: string
+  mode?: 'table' | 'overview' | 'cells'
+  sheet?: string | number
+  range?: string
+  rowOffset?: number
+  maxRows?: number
+  colOffset?: number
+  maxCols?: number
+  includeFormulas?: boolean
+  includeStyles?: boolean
+  includeHiddenRows?: boolean
+  search?: string
+  matchCase?: boolean
+  searchFormulas?: boolean
+}
+
+export const EXCEL_READ_PARAMETERS: Record<string, unknown> = {
+  type: 'object',
+  required: ['path'],
+  properties: {
+    path: {
+      type: 'string',
+      description: 'Path to the .xlsx or .xls workbook relative to the workspace root.'
+    },
+    mode: {
+      type: 'string',
+      enum: ['table', 'overview', 'cells'],
+      description:
+        'View mode: "table" (default, Markdown grid with explicit Row & A/B/C headers), "overview" (sheet metadata, bounds, merges, AutoFilter only), or "cells" (JSON cell map with values, formulas, and optional styles).'
+    },
+    sheet: {
+      anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }],
+      description: 'Sheet name or 0-based index (defaults to the active sheet).'
+    },
+    range: {
+      type: 'string',
+      description: 'Optional A1 range to inspect (e.g. "A1:H50"). Defaults to populated bounds.'
+    },
+    rowOffset: {
+      type: 'integer',
+      minimum: 0,
+      description: '0-based visible row offset for pagination (default: 0).'
+    },
+    maxRows: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 500,
+      description: 'Maximum rows to return in one call (default: 100, max: 500).'
+    },
+    colOffset: {
+      type: 'integer',
+      minimum: 0,
+      description: '0-based column offset for pagination (default: 0).'
+    },
+    maxCols: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 100,
+      description: 'Maximum columns to return in one call (default: 30, max: 100).'
+    },
+    includeFormulas: {
+      type: 'boolean',
+      description: 'Include formula definitions alongside computed values (default: true).'
+    },
+    includeStyles: {
+      type: 'boolean',
+      description: 'Include cell styles (bold, colors, numFmt, alignment) in "cells" mode (default: false).'
+    },
+    includeHiddenRows: {
+      type: 'boolean',
+      description: 'Include rows currently hidden by AutoFilter (default: false).'
+    },
+    search: {
+      type: 'string',
+      description: 'Optional search text to find matching cells across the selected sheet (or all sheets if sheet is omitted).'
+    },
+    matchCase: {
+      type: 'boolean',
+      description: 'Case-sensitive search (default: false).'
+    },
+    searchFormulas: {
+      type: 'boolean',
+      description: 'Also match inside formula strings when searching (default: true).'
+    }
+  }
+}
+
+export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<string, unknown>> {
+  return {
+    name: 'excel_read',
+    label: 'Read Excel',
+    description:
+      'Inspect an Excel (.xlsx or .xls) workbook: sheet overview, A1-indexed table view with computed values & formulas, detailed JSON cell map, AutoFilter/merge metadata, or cross-sheet search.',
+    promptSnippet:
+      'Inspect Excel (.xlsx, .xls) workbooks: sheets, A1-indexed ranges, values, formulas, styles, AutoFilters, and search.',
+    promptGuidelines: [
+      'Use excel_read instead of read or bash scripts when inspecting .xlsx or .xls files.',
+      'For large workbooks, start with mode="overview" or search, then read specific ranges.'
+    ],
+    parameters: EXCEL_READ_PARAMETERS,
+    annotations: {
+      readOnlyHint: true,
+      idempotentHint: true,
+      openWorldHint: false
+    },
+    executionMode: 'parallel',
+    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+      try {
+        const resolved = resolveToolFilePath(ctx, params?.path, EXCEL_EXTENSIONS, {
+          mustExist: true
+        })
+        const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
+        if (loaded.kind === 'binary') {
+          return errorResult(
+            `Workbook "${resolved.relPath}" exceeds the maximum readable size (${loaded.size} bytes).`
+          )
+        }
+        if (loaded.kind !== 'spreadsheet') {
+          return errorResult(`"${resolved.relPath}" is not a spreadsheet file.`)
+        }
+
+        const wb = recalculateWorkbook(loaded.workbook)
+        const activeIdx = Math.min(
+          Math.max(0, wb.activeSheetIndex ?? 0),
+          Math.max(0, wb.sheets.length - 1)
+        )
+        const mode = params.mode ?? 'table'
+        const includeFormulas = params.includeFormulas ?? true
+        const includeStyles = params.includeStyles ?? false
+        const includeHiddenRows = params.includeHiddenRows ?? false
+        const rowOffset = Math.max(0, Math.floor(params.rowOffset ?? 0))
+        const maxRows = Math.min(500, Math.max(1, Math.floor(params.maxRows ?? 100)))
+        const colOffset = Math.max(0, Math.floor(params.colOffset ?? 0))
+        const maxCols = Math.min(100, Math.max(1, Math.floor(params.maxCols ?? 30)))
+
+        const headerLines: string[] = [
+          `**Workbook:** \`${loaded.path}\` (${loaded.format.toUpperCase()}, hash: \`${loaded.hash}\`)`,
+          `**Sheets (${wb.sheets.length}):**`,
+          ...wb.sheets.map((s, idx) => formatSheetOverviewLine(s, idx, activeIdx))
+        ]
+        if (loaded.warnings.length > 0) {
+          headerLines.push(
+            `**Warnings:** ${loaded.warnings.map((w) => w.message).join(' | ')}`
+          )
+        }
+
+        // Search mode
+        if (typeof params.search === 'string' && params.search.trim().length > 0) {
+          const needle = params.matchCase ? params.search : params.search.toLowerCase()
+          const searchFormulas = params.searchFormulas ?? true
+          const targetSheetIndices =
+            params.sheet !== undefined
+              ? [resolveSheetIndex(wb, params.sheet, activeIdx)]
+              : wb.sheets.map((_, idx) => idx)
+
+          const hits: Array<{
+            sheet: string
+            address: string
+            display: string
+            formula?: string
+            hidden: boolean
+          }> = []
+
+          for (const sIdx of targetSheetIndices) {
+            const sheet = wb.sheets[sIdx]!
+            const hiddenSet = new Set(sheet.hiddenRows ?? [])
+            const entries = Object.entries(sheet.cells)
+              .map(([addr, cell]) => ({ addr, coord: parseCellRef(addr), cell }))
+              .filter((e): e is { addr: string; coord: { row: number; col: number }; cell: SpreadsheetCellData } => e.coord !== null)
+              .sort((a, b) =>
+                a.coord.row !== b.coord.row ? a.coord.row - b.coord.row : a.coord.col - b.coord.col
+              )
+
+            for (const { addr, coord, cell } of entries) {
+              const hidden = hiddenSet.has(coord.row)
+              if (hidden && !includeHiddenRows) continue
+              const display = getDisplayText(cell)
+              const hayDisplay = params.matchCase ? display : display.toLowerCase()
+              const hayFormula =
+                searchFormulas && cell.formula
+                  ? params.matchCase
+                    ? cell.formula
+                    : cell.formula.toLowerCase()
+                  : ''
+              if (hayDisplay.includes(needle) || hayFormula.includes(needle)) {
+                hits.push({
+                  sheet: sheet.name,
+                  address: addr,
+                  display,
+                  ...(cell.formula ? { formula: cell.formula } : {}),
+                  hidden
+                })
+              }
+            }
+          }
+
+          const capped = hits.slice(0, 150)
+          const matchLines =
+            capped.length === 0
+              ? ['_(No matching cells found)_']
+              : capped.map((h) => {
+                  const fPart = h.formula ? ` (formula: \`${h.formula}\`)` : ''
+                  const hPart = h.hidden ? ' [hidden]' : ''
+                  return `- \`${h.sheet}!${h.address}\`: ${h.display || '(empty)'}${fPart}${hPart}`
+                })
+          if (hits.length > capped.length) {
+            matchLines.push(`- ... (${hits.length - capped.length} more matches)`)
+          }
+
+          const body = `${headerLines.join('\n')}\n\n### Search Matches for "${params.search}" (${hits.length})\n${matchLines.join('\n')}`
+          const bounded = truncateToolText(body)
+          return okResult(bounded.text, {
+            path: loaded.path,
+            hash: loaded.hash,
+            matchCount: hits.length,
+            truncated: bounded.truncated
+          })
+        }
+
+        // Overview mode
+        if (mode === 'overview') {
+          const mergeNotes: string[] = []
+          for (const sheet of wb.sheets) {
+            if (sheet.merges.length > 0) {
+              mergeNotes.push(
+                `- **${sheet.name}** merges: ${sheet.merges.map(formatRangeRef).join(', ')}`
+              )
+            }
+          }
+          const extra = mergeNotes.length > 0 ? `\n\n**Merged Ranges:**\n${mergeNotes.join('\n')}` : ''
+          return okResult(`${headerLines.join('\n')}${extra}`, {
+            path: loaded.path,
+            hash: loaded.hash,
+            sheetCount: wb.sheets.length,
+            sheets: wb.sheets.map((s) => s.name)
+          })
+        }
+
+        // Table or Cells mode for one sheet
+        const targetIdx = resolveSheetIndex(wb, params.sheet, activeIdx)
+        const sheet = wb.sheets[targetIdx]!
+        const { bounds } = computePopulatedBounds(sheet)
+        const requestedRange = params.range ? parseRequiredRange(params.range, 'range') : bounds
+
+        if (!requestedRange) {
+          return okResult(
+            `${headerLines.join('\n')}\n\n### Sheet: ${sheet.name}\n_(empty sheet)_`,
+            {
+              path: loaded.path,
+              hash: loaded.hash,
+              sheet: sheet.name,
+              rowsReturned: 0
+            }
+          )
+        }
+
+        const rangeLabel = formatRangeRef(requestedRange)
+        const mergesInRange = sheet.merges
+          .filter(
+            (m) =>
+              m.startRow <= requestedRange.endRow &&
+              m.endRow >= requestedRange.startRow &&
+              m.startCol <= requestedRange.endCol &&
+              m.endCol >= requestedRange.startCol
+          )
+          .map(formatRangeRef)
+        const mergeLine = mergesInRange.length > 0 ? `\n**Merges in range:** ${mergesInRange.join(', ')}` : ''
+
+        if (mode === 'cells') {
+          const hiddenSet = new Set(sheet.hiddenRows ?? [])
+          const cellsOut: Record<string, Record<string, unknown>> = {}
+          let skippedByOffset = 0
+          let rowsReturned = 0
+          let hasMoreRows = false
+          const colStart = requestedRange.startCol + colOffset
+          const colEnd = Math.min(requestedRange.endCol, colStart + maxCols - 1)
+
+          for (let r = requestedRange.startRow; r <= requestedRange.endRow; r++) {
+            const isHidden = hiddenSet.has(r)
+            if (isHidden && !includeHiddenRows) continue
+            if (skippedByOffset < rowOffset) {
+              skippedByOffset++
+              continue
+            }
+            if (rowsReturned >= maxRows) {
+              hasMoreRows = true
+              break
+            }
+            rowsReturned++
+            for (let c = colStart; c <= colEnd; c++) {
+              const addr = formatCellRef(r, c)
+              const cell = sheet.cells[addr]
+              if (!cell) continue
+              const entry: Record<string, unknown> = {}
+              if (cell.value !== undefined) entry.value = cell.value
+              const disp = getDisplayText(cell)
+              if (disp !== '' && String(cell.value ?? '') !== disp) entry.display = disp
+              if (includeFormulas && cell.formula) entry.formula = cell.formula
+              if (includeStyles && cell.style && Object.keys(cell.style).length > 0) {
+                entry.style = cell.style
+              }
+              if (isHidden) entry.hidden = true
+              if (Object.keys(entry).length > 0) {
+                cellsOut[addr] = entry
+              }
+            }
+          }
+
+          const moreNote = hasMoreRows
+            ? `\n_(More rows available — pass rowOffset: ${rowOffset + rowsReturned})_`
+            : ''
+          const body = `${headerLines.join('\n')}${mergeLine}\n\n### Sheet: ${sheet.name} (${rangeLabel})\n\`\`\`json\n${JSON.stringify(cellsOut, null, 2)}\n\`\`\`${moreNote}`
+          const bounded = truncateToolText(body)
+          return okResult(bounded.text, {
+            path: loaded.path,
+            hash: loaded.hash,
+            sheet: sheet.name,
+            range: rangeLabel,
+            cellCount: Object.keys(cellsOut).length,
+            truncated: bounded.truncated
+          })
+        }
+
+        // Default: 'table' mode
+        const view = buildSheetTableView(sheet, requestedRange, {
+          includeFormulas,
+          includeHiddenRows,
+          maxRows,
+          maxCols,
+          rowOffset,
+          colOffset
+        })
+        const body = `${headerLines.join('\n')}${mergeLine}\n\n### Sheet: ${sheet.name} (${rangeLabel})\n\n${view.markdown}`
+        const bounded = truncateToolText(body)
+        return okResult(bounded.text, {
+          path: loaded.path,
+          hash: loaded.hash,
+          sheet: sheet.name,
+          range: rangeLabel,
+          rowsReturned: view.rowsReturned,
+          hiddenSkipped: view.hiddenSkipped,
+          hasMoreRows: view.hasMoreRows,
+          hasMoreCols: view.hasMoreCols,
+          truncated: bounded.truncated
+        })
+      } catch (cause: unknown) {
+        return errorResult(formatErrorMessage(cause))
+      }
+    }
+  }
+}
+
+// =============================================================================
+// excel_edit
+// =============================================================================
+
+type PrimitiveCellInput = string | number | boolean | null
+type CellInputSpec =
+  | PrimitiveCellInput
+  | {
+      value?: PrimitiveCellInput
+      formula?: string
+      style?: Record<string, unknown>
+    }
+
+interface ExcelEditParams {
+  path: string
+  createIfMissing?: boolean
+  expectedHash?: string
+  dryRun?: boolean
+  defaultSheet?: string | number
+  operations: Array<Record<string, unknown>>
+}
+
+function normalizeStylePatch(raw: unknown, label: string): Partial<SpreadsheetCellStyle> {
+  if (!isRecord(raw)) {
+    throw new Error(`${label}: style must be an object.`)
+  }
+  const patch: Partial<SpreadsheetCellStyle> = {}
+  const boolKeys = ['bold', 'italic', 'underline', 'wrap'] as const
+  for (const key of boolKeys) {
+    if (Object.prototype.hasOwnProperty.call(raw, key)) {
+      const val = raw[key]
+      if (val === null || val === undefined || val === false) patch[key] = false
+      else if (val === true) patch[key] = true
+      else throw new Error(`${label}: style.${key} must be a boolean or null.`)
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'color')) {
+    const v = raw.color
+    if (v === null || v === '' || v === undefined) patch.color = undefined
+    else if (typeof v === 'string') patch.color = v.trim()
+    else throw new Error(`${label}: style.color must be a hex color string or null.`)
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'fill')) {
+    const v = raw.fill
+    if (v === null || v === '' || v === undefined) patch.fill = undefined
+    else if (typeof v === 'string') patch.fill = v.trim()
+    else throw new Error(`${label}: style.fill must be a hex color string or null.`)
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'align')) {
+    const v = raw.align
+    if (v === null || v === '' || v === undefined) patch.align = undefined
+    else if (v === 'left' || v === 'center' || v === 'right') patch.align = v
+    else throw new Error(`${label}: style.align must be "left", "center", "right", or null.`)
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'numFmt')) {
+    const v = raw.numFmt
+    if (v === null || v === '' || v === undefined) patch.numFmt = undefined
+    else if (typeof v === 'string') patch.numFmt = v
+    else throw new Error(`${label}: style.numFmt must be a format string (e.g. "$#,##0.00") or null.`)
+  }
+  return patch
+}
+
+function primitiveToRawInput(val: unknown): string {
+  if (val === null || val === undefined) return ''
+  if (typeof val === 'string') return val
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : ''
+  if (typeof val === 'boolean') return val ? 'TRUE' : 'FALSE'
+  throw new Error(`Unsupported cell value type: ${typeof val}`)
+}
+
+function createFreshWorkbook(): SpreadsheetWorkbookData {
+  return {
+    activeSheetIndex: 0,
+    sheets: [
+      {
+        name: 'Sheet1',
+        cells: {},
+        merges: [],
+        colWidths: {},
+        rowHeights: {},
+        rowCount: 100,
+        colCount: 26
+      }
+    ]
+  }
+}
+
+export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
+  type: 'object',
+  required: ['path', 'operations'],
+  properties: {
+    path: {
+      type: 'string',
+      description: 'Path to the .xlsx or .xls workbook relative to the workspace root.'
+    },
+    createIfMissing: {
+      type: 'boolean',
+      description: 'If true, creates a new workbook when the file does not yet exist (default: false).'
+    },
+    expectedHash: {
+      type: 'string',
+      description: 'Optional SHA-256 hash from excel_read for optimistic concurrency protection.'
+    },
+    dryRun: {
+      type: 'boolean',
+      description: 'If true, validates operations and evaluates formulas without writing to disk (default: false).'
+    },
+    defaultSheet: {
+      anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }],
+      description: 'Optional default sheet (name or 0-based index) for operations that omit "sheet".'
+    },
+    operations: {
+      type: 'array',
+      minItems: 1,
+      description:
+        'Ordered list of transactional workbook operations. All operations validate and execute atomically; if any fails, nothing is written. Rows are 1-based Excel row numbers; columns use letters ("A", "B", "AA").',
+      items: {
+        type: 'object',
+        required: ['op'],
+        properties: {
+          op: {
+            type: 'string',
+            enum: [
+              'setCells',
+              'setRange',
+              'appendRows',
+              'fillRange',
+              'clearRange',
+              'styleRange',
+              'mergeCells',
+              'unmergeCells',
+              'insertRows',
+              'deleteRows',
+              'insertCols',
+              'deleteCols',
+              'setColWidths',
+              'setRowHeights',
+              'addSheet',
+              'renameSheet',
+              'deleteSheet',
+              'duplicateSheet',
+              'reorderSheet',
+              'setActiveSheet',
+              'sort',
+              'setAutoFilter'
+            ],
+            description: 'Operation kind.'
+          },
+          sheet: {
+            anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }],
+            description: 'Target sheet name or 0-based index (overrides defaultSheet).'
+          },
+          cells: {
+            type: 'object',
+            description:
+              'For setCells: map of A1 cell address -> primitive value (string, number, boolean, null, "=formula") or { value?, formula?, style? }.'
+          },
+          startCell: {
+            type: 'string',
+            description: 'For setRange: top-left A1 anchor (e.g. "A1").'
+          },
+          values: {
+            type: 'array',
+            description: 'For setRange: 2D array of rows of cell values (strings, numbers, booleans, "=formulas", or null).',
+            items: { type: 'array' }
+          },
+          startCol: {
+            type: 'string',
+            description: 'For appendRows: starting column letter (default: "A").'
+          },
+          rows: {
+            type: 'array',
+            description: 'For appendRows: 2D array of rows to append after the last populated row.',
+            items: { type: 'array' }
+          },
+          sourceRange: {
+            type: 'string',
+            description: 'For fillRange: source A1 cell or range to copy/tile (e.g. "D2" or "D2:E2").'
+          },
+          targetRange: {
+            type: 'string',
+            description: 'For fillRange: destination A1 range (e.g. "D3:D20"). Relative formulas shift automatically.'
+          },
+          copyStyles: {
+            type: 'boolean',
+            description: 'For fillRange: whether to copy source cell formatting (default: true).'
+          },
+          range: {
+            type: 'string',
+            description: 'A1 range (e.g. "A1:E10") for clearRange, styleRange, mergeCells, unmergeCells, sort, or setAutoFilter.'
+          },
+          clearStyles: {
+            type: 'boolean',
+            description: 'For clearRange: also strip formatting from the range (default: false).'
+          },
+          style: {
+            type: 'object',
+            description:
+              'Formatting patch: { bold?, italic?, underline?, wrap?, color?, fill?, align?: "left"|"center"|"right", numFmt? }. Pass null for a field to clear it.'
+          },
+          atRow: {
+            type: 'integer',
+            minimum: 1,
+            description: 'For insertRows / deleteRows: 1-based Excel row number.'
+          },
+          atCol: {
+            anyOf: [{ type: 'string' }, { type: 'integer', minimum: 1 }],
+            description: 'For insertCols / deleteCols: column letter (e.g. "B").'
+          },
+          count: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 500,
+            description: 'Number of rows or columns to insert/delete (default: 1).'
+          },
+          widths: {
+            type: 'object',
+            description: 'For setColWidths: map of column letter -> pixel width (e.g. { "A": 180, "B": 120 }).'
+          },
+          autoFit: {
+            anyOf: [{ type: 'boolean' }, { type: 'array', items: { type: 'string' } }],
+            description: 'For setColWidths: true to auto-fit all populated columns, or an array of column letters like ["A", "B"].'
+          },
+          heights: {
+            type: 'object',
+            description: 'For setRowHeights: map of 1-based row number string -> pixel height (e.g. { "1": 34 }).'
+          },
+          name: {
+            type: 'string',
+            description: 'For addSheet: optional new sheet name.'
+          },
+          activate: {
+            type: 'boolean',
+            description: 'For addSheet: whether to make the new sheet active (default: true).'
+          },
+          newName: {
+            type: 'string',
+            description: 'For renameSheet or duplicateSheet: target sheet name.'
+          },
+          toIndex: {
+            type: 'integer',
+            minimum: 0,
+            description: 'For reorderSheet: 0-based destination sheet tab index.'
+          },
+          col: {
+            anyOf: [{ type: 'string' }, { type: 'integer', minimum: 1 }],
+            description: 'For sort or setAutoFilter: column letter (e.g. "C").'
+          },
+          direction: {
+            type: 'string',
+            enum: ['asc', 'desc'],
+            description: 'For sort: "asc" (A-Z / smallest-largest) or "desc" (Z-A / largest-smallest).'
+          },
+          hasHeader: {
+            type: 'boolean',
+            description: 'For sort: keep first row of range fixed as header (default: true when sorting AutoFilter or explicit multi-row range with text header).'
+          },
+          byColor: {
+            type: 'object',
+            description: 'For sort (when AutoFilter is active): { target: "fill" | "font", color: "#hex" | "" } to move matching rows to top.'
+          },
+          action: {
+            type: 'string',
+            enum: ['enable', 'disable', 'setColumn', 'clearColumn', 'clearAll', 'reapply'],
+            description: 'For setAutoFilter: AutoFilter command to apply.'
+          },
+          filter: {
+            type: 'object',
+            description:
+              'For setAutoFilter(action="setColumn"): SpreadsheetColumnFilter object — { kind: "values", values: [...] } | { kind: "condition", logic: "and"|"or", first: { op, value?, value2? }, second? } | { kind: "color", target: "fill"|"font", color }.'
+          }
+        }
+      }
+    }
+  }
+}
+
+export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<string, unknown>> {
+  return {
+    name: 'excel_edit',
+    label: 'Edit Excel',
+    description:
+      'Create or edit an Excel (.xlsx or .xls) workbook transactionally with a batch of operations (cells, 2D ranges, append rows, fill/copy formulas, formatting, merges, insert/delete rows & columns, column auto-fit, sheet management, sorting, and Excel AutoFilter). Recalculates all formulas and patches existing .xlsx files in place.',
+    promptSnippet:
+      'Create or edit Excel (.xlsx, .xls) workbooks transactionally: cells, ranges, formulas, formatting, rows/cols, sheets, sorting, and AutoFilter.',
+    promptGuidelines: [
+      'Always use excel_edit instead of bash/Python scripts to create or modify .xlsx/.xls files; it preserves existing formatting, recalculates formulas, and live-reloads open sheets.',
+      'Batch related edits into a single excel_edit call (use setRange/appendRows for tables, fillRange for formula columns, and setColWidths with autoFit: true for readable layouts).'
+    ],
+    parameters: EXCEL_EDIT_PARAMETERS,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false
+    },
+    executionMode: 'sequential',
+    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+      try {
+        if (!Array.isArray(params?.operations) || params.operations.length === 0) {
+          return errorResult('"operations" must be a non-empty array of edit operations.')
+        }
+
+        const createIfMissing = Boolean(params.createIfMissing)
+        const dryRun = Boolean(params.dryRun)
+        const resolved = resolveToolFilePath(ctx, params.path, EXCEL_EXTENSIONS, {
+          mustExist: !createIfMissing
+        })
+
+        return await withFileLock(resolved.absPath, async () => {
+          const existed = existsSync(resolved.absPath)
+          let wb: SpreadsheetWorkbookData
+          let initialHash: string | null = null
+          let format: 'xlsx' | 'xls' = resolved.ext === 'xls' ? 'xls' : 'xlsx'
+
+          if (existed) {
+            const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
+            if (loaded.kind !== 'spreadsheet') {
+              return errorResult(`Cannot edit "${resolved.relPath}": file is not a readable spreadsheet.`)
+            }
+            if (params.expectedHash && loaded.hash !== params.expectedHash) {
+              return errorResult(
+                `Conflict: "${resolved.relPath}" changed on disk (expected hash ${params.expectedHash}, current hash ${loaded.hash}). Re-read with excel_read first.`,
+                { conflict: true, diskHash: loaded.hash }
+              )
+            }
+            wb = structuredClone(loaded.workbook)
+            initialHash = loaded.hash
+            format = loaded.format
+          } else {
+            wb = createFreshWorkbook()
+          }
+
+          const touchedSheetIndices = new Set<number>()
+          const touchedFormulaCoords = new Set<string>()
+          const opSummaries: string[] = []
+
+          const getTargetSheetIdx = (opSheet: unknown): number => {
+            const fallback =
+              params.defaultSheet !== undefined
+                ? resolveSheetIndex(wb, params.defaultSheet)
+                : wb.activeSheetIndex ?? 0
+            return resolveSheetIndex(
+              wb,
+              opSheet as string | number | undefined,
+              fallback
+            )
+          }
+
+          for (let i = 0; i < params.operations.length; i++) {
+            const rawOp = params.operations[i]
+            const tag = `operations[${i}]`
+            if (!isRecord(rawOp) || typeof rawOp.op !== 'string') {
+              throw new Error(`${tag}: must be an object with a string "op" field.`)
+            }
+            const op = rawOp.op
+
+            switch (op) {
+              case 'setCells': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                if (!isRecord(rawOp.cells)) {
+                  throw new Error(`${tag} (setCells): "cells" must be an object mapping A1 addresses to values.`)
+                }
+                let count = 0
+                for (const [addr, spec] of Object.entries(rawOp.cells)) {
+                  const coord = parseCellRef(addr)
+                  if (!coord) throw new Error(`${tag} (setCells): invalid cell address "${addr}".`)
+                  if (isRecord(spec)) {
+                    const obj = spec as Extract<CellInputSpec, Record<string, unknown>>
+                    if (typeof obj.formula === 'string') {
+                      const f = obj.formula.startsWith('=') ? obj.formula : `=${obj.formula}`
+                      wb = setCellInput(wb, sIdx, coord.row, coord.col, f)
+                      touchedFormulaCoords.add(`${sIdx}:${formatCellRef(coord.row, coord.col)}`)
+                    } else if (Object.prototype.hasOwnProperty.call(obj, 'value')) {
+                      const rawStr = primitiveToRawInput(obj.value)
+                      wb = setCellInput(wb, sIdx, coord.row, coord.col, rawStr)
+                      if (rawStr.startsWith('=')) {
+                        touchedFormulaCoords.add(`${sIdx}:${formatCellRef(coord.row, coord.col)}`)
+                      }
+                    }
+                    if (obj.style !== undefined) {
+                      const patch = normalizeStylePatch(obj.style, `${tag} (setCells ${addr})`)
+                      wb = applyRangeStyle(
+                        wb,
+                        sIdx,
+                        { startRow: coord.row, startCol: coord.col, endRow: coord.row, endCol: coord.col },
+                        patch
+                      )
+                    }
+                  } else {
+                    const rawStr = primitiveToRawInput(spec)
+                    wb = setCellInput(wb, sIdx, coord.row, coord.col, rawStr)
+                    if (rawStr.startsWith('=')) {
+                      touchedFormulaCoords.add(`${sIdx}:${formatCellRef(coord.row, coord.col)}`)
+                    }
+                  }
+                  count++
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`setCells(${count} cell${count === 1 ? '' : 's'})`)
+                break
+              }
+
+              case 'setRange': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const anchor =
+                  typeof rawOp.startCell === 'string' ? parseCellRef(rawOp.startCell) : null
+                if (!anchor) {
+                  throw new Error(`${tag} (setRange): "startCell" must be a valid A1 cell address (e.g. "A1").`)
+                }
+                if (!Array.isArray(rawOp.values) || rawOp.values.length === 0) {
+                  throw new Error(`${tag} (setRange): "values" must be a non-empty 2D array.`)
+                }
+                let maxColOffset = 0
+                for (let rOff = 0; rOff < rawOp.values.length; rOff++) {
+                  const rowVals = rawOp.values[rOff]
+                  if (!Array.isArray(rowVals)) {
+                    throw new Error(`${tag} (setRange): values[${rOff}] must be an array.`)
+                  }
+                  if (rowVals.length > maxColOffset) maxColOffset = rowVals.length
+                  for (let cOff = 0; cOff < rowVals.length; cOff++) {
+                    const rawStr = primitiveToRawInput(rowVals[cOff])
+                    wb = setCellInput(wb, sIdx, anchor.row + rOff, anchor.col + cOff, rawStr)
+                    if (rawStr.startsWith('=')) {
+                      touchedFormulaCoords.add(
+                        `${sIdx}:${formatCellRef(anchor.row + rOff, anchor.col + cOff)}`
+                      )
+                    }
+                  }
+                }
+                if (rawOp.style !== undefined && maxColOffset > 0) {
+                  const patch = normalizeStylePatch(rawOp.style, `${tag} (setRange)`)
+                  wb = applyRangeStyle(
+                    wb,
+                    sIdx,
+                    {
+                      startRow: anchor.row,
+                      startCol: anchor.col,
+                      endRow: anchor.row + rawOp.values.length - 1,
+                      endCol: anchor.col + maxColOffset - 1
+                    },
+                    patch
+                  )
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(
+                  `setRange(${formatCellRef(anchor.row, anchor.col)}, ${rawOp.values.length}x${maxColOffset})`
+                )
+                break
+              }
+
+              case 'appendRows': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                if (!Array.isArray(rawOp.rows) || rawOp.rows.length === 0) {
+                  throw new Error(`${tag} (appendRows): "rows" must be a non-empty 2D array.`)
+                }
+                const startCol =
+                  rawOp.startCol !== undefined ? parseColumnSelector(rawOp.startCol, `${tag}.startCol`) : 0
+                const { bounds } = computePopulatedBounds(wb.sheets[sIdx]!)
+                const startRow = bounds ? bounds.endRow + 1 : 0
+                let maxColOffset = 0
+                for (let rOff = 0; rOff < rawOp.rows.length; rOff++) {
+                  const rowVals = rawOp.rows[rOff]
+                  if (!Array.isArray(rowVals)) {
+                    throw new Error(`${tag} (appendRows): rows[${rOff}] must be an array.`)
+                  }
+                  if (rowVals.length > maxColOffset) maxColOffset = rowVals.length
+                  for (let cOff = 0; cOff < rowVals.length; cOff++) {
+                    const rawStr = primitiveToRawInput(rowVals[cOff])
+                    wb = setCellInput(wb, sIdx, startRow + rOff, startCol + cOff, rawStr)
+                    if (rawStr.startsWith('=')) {
+                      touchedFormulaCoords.add(
+                        `${sIdx}:${formatCellRef(startRow + rOff, startCol + cOff)}`
+                      )
+                    }
+                  }
+                }
+                if (rawOp.style !== undefined && maxColOffset > 0) {
+                  const patch = normalizeStylePatch(rawOp.style, `${tag} (appendRows)`)
+                  wb = applyRangeStyle(
+                    wb,
+                    sIdx,
+                    {
+                      startRow,
+                      startCol,
+                      endRow: startRow + rawOp.rows.length - 1,
+                      endCol: startCol + maxColOffset - 1
+                    },
+                    patch
+                  )
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`appendRows(${rawOp.rows.length} row(s) at row ${startRow + 1})`)
+                break
+              }
+
+              case 'fillRange': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const src = parseRequiredRange(rawOp.sourceRange, `${tag}.sourceRange`)
+                const dst = parseRequiredRange(rawOp.targetRange, `${tag}.targetRange`)
+                const copyStyles = rawOp.copyStyles !== false
+                wb = copyRangeWithFormulaShift(wb, sIdx, src, dst, { copyStyles })
+                for (let r = dst.startRow; r <= dst.endRow; r++) {
+                  for (let c = dst.startCol; c <= dst.endCol; c++) {
+                    const addr = formatCellRef(r, c)
+                    if (wb.sheets[sIdx]!.cells[addr]?.formula) {
+                      touchedFormulaCoords.add(`${sIdx}:${addr}`)
+                    }
+                  }
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`fillRange(${formatRangeRef(src)} -> ${formatRangeRef(dst)})`)
+                break
+              }
+
+              case 'clearRange': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const range = parseRequiredRange(rawOp.range, `${tag}.range`)
+                wb = clearRange(wb, sIdx, range, { clearStyles: Boolean(rawOp.clearStyles) })
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`clearRange(${formatRangeRef(range)})`)
+                break
+              }
+
+              case 'styleRange': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const range = parseRequiredRange(rawOp.range, `${tag}.range`)
+                const patch = normalizeStylePatch(rawOp.style, `${tag} (styleRange)`)
+                wb = applyRangeStyle(wb, sIdx, range, patch)
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`styleRange(${formatRangeRef(range)})`)
+                break
+              }
+
+              case 'mergeCells': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const range = parseRequiredRange(rawOp.range, `${tag}.range`)
+                if (range.startRow === range.endRow && range.startCol === range.endCol) {
+                  throw new Error(`${tag} (mergeCells): range must span at least 2 cells.`)
+                }
+                // Unmerge any overlapping first so mergeCells is idempotent (never accidentally toggles off).
+                const hasOverlap = wb.sheets[sIdx]!.merges.some(
+                  (m) =>
+                    m.startRow <= range.endRow &&
+                    m.endRow >= range.startRow &&
+                    m.startCol <= range.endCol &&
+                    m.endCol >= range.startCol
+                )
+                if (hasOverlap) {
+                  wb = toggleMergeRange(wb, sIdx, range)
+                }
+                wb = toggleMergeRange(wb, sIdx, range)
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`mergeCells(${formatRangeRef(range)})`)
+                break
+              }
+
+              case 'unmergeCells': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const range = parseRequiredRange(rawOp.range, `${tag}.range`)
+                const hasOverlap = wb.sheets[sIdx]!.merges.some(
+                  (m) =>
+                    m.startRow <= range.endRow &&
+                    m.endRow >= range.startRow &&
+                    m.startCol <= range.endCol &&
+                    m.endCol >= range.startCol
+                )
+                if (hasOverlap) {
+                  wb = toggleMergeRange(wb, sIdx, range)
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`unmergeCells(${formatRangeRef(range)})`)
+                break
+              }
+
+              case 'insertRows': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const row0 = parseOneBasedRow(rawOp.atRow, `${tag}.atRow`)
+                const count =
+                  rawOp.count !== undefined ? Math.min(500, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
+                for (let k = 0; k < count; k++) {
+                  wb = insertRow(wb, sIdx, row0)
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`insertRows(${count} at row ${row0 + 1})`)
+                break
+              }
+
+              case 'deleteRows': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const row0 = parseOneBasedRow(rawOp.atRow, `${tag}.atRow`)
+                const count =
+                  rawOp.count !== undefined ? Math.min(500, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
+                for (let k = 0; k < count; k++) {
+                  wb = deleteRow(wb, sIdx, row0)
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`deleteRows(${count} at row ${row0 + 1})`)
+                break
+              }
+
+              case 'insertCols': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const col0 = parseColumnSelector(rawOp.atCol, `${tag}.atCol`)
+                const count =
+                  rawOp.count !== undefined ? Math.min(200, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
+                for (let k = 0; k < count; k++) {
+                  wb = insertCol(wb, sIdx, col0)
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`insertCols(${count} at col ${colIndexToLetters(col0)})`)
+                break
+              }
+
+              case 'deleteCols': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const col0 = parseColumnSelector(rawOp.atCol, `${tag}.atCol`)
+                const count =
+                  rawOp.count !== undefined ? Math.min(200, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
+                for (let k = 0; k < count; k++) {
+                  wb = deleteCol(wb, sIdx, col0)
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`deleteCols(${count} at col ${colIndexToLetters(col0)})`)
+                break
+              }
+
+              case 'setColWidths': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                if (isRecord(rawOp.widths)) {
+                  for (const [colKey, px] of Object.entries(rawOp.widths)) {
+                    const col0 = parseColumnSelector(colKey, `${tag}.widths`)
+                    if (typeof px !== 'number' || !Number.isFinite(px) || px <= 0) {
+                      throw new Error(`${tag} (setColWidths): invalid width for column "${colKey}".`)
+                    }
+                    wb = setColWidth(wb, sIdx, col0, px)
+                  }
+                }
+                if (rawOp.autoFit === true) {
+                  wb = autoFitColumnWidths(wb, sIdx)
+                } else if (Array.isArray(rawOp.autoFit)) {
+                  const cols = rawOp.autoFit.map((c) => parseColumnSelector(c, `${tag}.autoFit`))
+                  wb = autoFitColumnWidths(wb, sIdx, cols)
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push('setColWidths')
+                break
+              }
+
+              case 'setRowHeights': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                if (!isRecord(rawOp.heights)) {
+                  throw new Error(`${tag} (setRowHeights): "heights" must be an object mapping 1-based row numbers to pixels.`)
+                }
+                for (const [rowKey, px] of Object.entries(rawOp.heights)) {
+                  const row0 = parseOneBasedRow(rowKey, `${tag}.heights`)
+                  if (typeof px !== 'number' || !Number.isFinite(px) || px <= 0) {
+                    throw new Error(`${tag} (setRowHeights): invalid height for row "${rowKey}".`)
+                  }
+                  wb = setRowHeight(wb, sIdx, row0, px)
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push('setRowHeights')
+                break
+              }
+
+              case 'addSheet': {
+                const prevActive = wb.activeSheetIndex ?? 0
+                const name = typeof rawOp.name === 'string' ? rawOp.name : undefined
+                wb = addSheet(wb, name)
+                const newIdx = wb.sheets.length - 1
+                if (rawOp.activate === false) {
+                  wb = { ...wb, activeSheetIndex: prevActive }
+                }
+                touchedSheetIndices.add(newIdx)
+                opSummaries.push(`addSheet("${wb.sheets[newIdx]!.name}")`)
+                break
+              }
+
+              case 'renameSheet': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                if (typeof rawOp.newName !== 'string' || !rawOp.newName.trim()) {
+                  throw new Error(`${tag} (renameSheet): "newName" must be a non-empty string.`)
+                }
+                const oldName = wb.sheets[sIdx]!.name
+                wb = renameSheet(wb, sIdx, rawOp.newName.trim())
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`renameSheet("${oldName}" -> "${wb.sheets[sIdx]!.name}")`)
+                break
+              }
+
+              case 'deleteSheet': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                if (wb.sheets.length <= 1) {
+                  throw new Error(`${tag} (deleteSheet): cannot delete the last remaining sheet.`)
+                }
+                const oldName = wb.sheets[sIdx]!.name
+                wb = deleteSheet(wb, sIdx)
+                opSummaries.push(`deleteSheet("${oldName}")`)
+                break
+              }
+
+              case 'duplicateSheet': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                wb = duplicateSheet(wb, sIdx)
+                const dupIdx = sIdx + 1
+                if (typeof rawOp.newName === 'string' && rawOp.newName.trim()) {
+                  wb = renameSheet(wb, dupIdx, rawOp.newName.trim())
+                }
+                touchedSheetIndices.add(dupIdx)
+                opSummaries.push(`duplicateSheet("${wb.sheets[dupIdx]!.name}")`)
+                break
+              }
+
+              case 'reorderSheet': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                if (typeof rawOp.toIndex !== 'number' || !Number.isInteger(rawOp.toIndex)) {
+                  throw new Error(`${tag} (reorderSheet): "toIndex" must be a 0-based integer.`)
+                }
+                wb = reorderSheet(wb, sIdx, rawOp.toIndex)
+                opSummaries.push(`reorderSheet(${sIdx} -> ${rawOp.toIndex})`)
+                break
+              }
+
+              case 'setActiveSheet': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                wb = { ...wb, activeSheetIndex: sIdx }
+                opSummaries.push(`setActiveSheet("${wb.sheets[sIdx]!.name}")`)
+                break
+              }
+
+              case 'sort': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const col0 = parseColumnSelector(rawOp.col, `${tag}.col`)
+                const sheet = wb.sheets[sIdx]!
+                if (isRecord(rawOp.byColor)) {
+                  const target = rawOp.byColor.target === 'font' ? 'font' : 'fill'
+                  const color = typeof rawOp.byColor.color === 'string' ? rawOp.byColor.color : ''
+                  if (!sheet.autoFilter) {
+                    throw new Error(`${tag} (sort byColor): AutoFilter must be enabled on this sheet first.`)
+                  }
+                  wb = sortAutoFilterByColor(wb, sIdx, col0, target, color)
+                  touchedSheetIndices.add(sIdx)
+                  opSummaries.push(`sort(${colIndexToLetters(col0)} by ${target} color)`)
+                  break
+                }
+                const direction = rawOp.direction === 'desc' ? 'desc' : 'asc'
+                if (
+                  rawOp.range === undefined &&
+                  sheet.autoFilter &&
+                  col0 >= sheet.autoFilter.range.startCol &&
+                  col0 <= sheet.autoFilter.range.endCol
+                ) {
+                  wb = sortAutoFilterByColumn(wb, sIdx, col0, direction)
+                } else {
+                  const range = rawOp.range
+                    ? parseRequiredRange(rawOp.range, `${tag}.range`)
+                    : computePopulatedBounds(sheet).bounds
+                  if (range) {
+                    const effectiveRange =
+                      rawOp.hasHeader && range.endRow > range.startRow
+                        ? { ...range, startRow: range.startRow + 1 }
+                        : range
+                    wb = sortSheetByColumn(wb, sIdx, col0, direction, effectiveRange)
+                  }
+                }
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`sort(${colIndexToLetters(col0)} ${direction})`)
+                break
+              }
+
+              case 'setAutoFilter': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const action = rawOp.action
+                if (action === 'enable') {
+                  const sheet = wb.sheets[sIdx]!
+                  const range = rawOp.range
+                    ? parseRequiredRange(rawOp.range, `${tag}.range`)
+                    : computePopulatedBounds(sheet).bounds ?? {
+                        startRow: 0,
+                        startCol: 0,
+                        endRow: 0,
+                        endCol: 0
+                      }
+                  wb = enableAutoFilter(wb, sIdx, range, Math.max(sheet.rowCount, 100))
+                  opSummaries.push(`setAutoFilter(enable ${formatRangeRef(wb.sheets[sIdx]!.autoFilter!.range)})`)
+                } else if (action === 'disable') {
+                  wb = disableAutoFilter(wb, sIdx)
+                  opSummaries.push('setAutoFilter(disable)')
+                } else if (action === 'clearAll') {
+                  wb = clearAllAutoFilters(wb, sIdx)
+                  opSummaries.push('setAutoFilter(clearAll)')
+                } else if (action === 'reapply') {
+                  wb = reapplyAutoFilter(wb, sIdx)
+                  opSummaries.push('setAutoFilter(reapply)')
+                } else if (action === 'clearColumn') {
+                  const col0 = parseColumnSelector(rawOp.col, `${tag}.col`)
+                  wb = setAutoFilterColumnFilter(wb, sIdx, col0, null)
+                  opSummaries.push(`setAutoFilter(clearColumn ${colIndexToLetters(col0)})`)
+                } else if (action === 'setColumn') {
+                  if (!wb.sheets[sIdx]!.autoFilter) {
+                    const sheet = wb.sheets[sIdx]!
+                    const range = rawOp.range
+                      ? parseRequiredRange(rawOp.range, `${tag}.range`)
+                      : computePopulatedBounds(sheet).bounds ?? {
+                          startRow: 0,
+                          startCol: 0,
+                          endRow: 0,
+                          endCol: 0
+                        }
+                    wb = enableAutoFilter(wb, sIdx, range, Math.max(sheet.rowCount, 100))
+                  }
+                  const col0 = parseColumnSelector(rawOp.col, `${tag}.col`)
+                  if (!isRecord(rawOp.filter) || typeof rawOp.filter.kind !== 'string') {
+                    throw new Error(`${tag} (setAutoFilter): "filter" must be a valid SpreadsheetColumnFilter object.`)
+                  }
+                  wb = setAutoFilterColumnFilter(
+                    wb,
+                    sIdx,
+                    col0,
+                    rawOp.filter as unknown as SpreadsheetColumnFilter
+                  )
+                  opSummaries.push(`setAutoFilter(setColumn ${colIndexToLetters(col0)})`)
+                } else {
+                  throw new Error(`${tag} (setAutoFilter): unsupported action "${String(action)}".`)
+                }
+                touchedSheetIndices.add(sIdx)
+                break
+              }
+
+              default:
+                throw new Error(`${tag}: unknown operation "${op}".`)
+            }
+          }
+
+          wb = recalculateWorkbook(wb)
+
+          // Collect recalculated results for touched formulas and scan touched sheets for formula errors.
+          const formulaResults: string[] = []
+          for (const key of touchedFormulaCoords) {
+            const [sIdxStr, addr] = key.split(':')
+            const sIdx = Number(sIdxStr)
+            const sheet = wb.sheets[sIdx]
+            const cell = sheet?.cells[addr!]
+            if (!sheet || !cell?.formula) continue
+            const disp = getDisplayText(cell)
+            formulaResults.push(`- \`${sheet.name}!${addr}\`: ${disp} (\`${cell.formula}\`)`)
+          }
+
+          const formulaErrors: string[] = []
+          const scanSheets =
+            touchedSheetIndices.size > 0
+              ? [...touchedSheetIndices]
+              : wb.sheets.map((_, idx) => idx)
+          for (const sIdx of scanSheets) {
+            const sheet = wb.sheets[sIdx]
+            if (!sheet) continue
+            for (const [addr, cell] of Object.entries(sheet.cells)) {
+              if (
+                cell.formula &&
+                typeof cell.value === 'string' &&
+                EXCEL_ERROR_RE.test(cell.value)
+              ) {
+                formulaErrors.push(`- \`${sheet.name}!${addr}\`: **${cell.value}** (\`${cell.formula}\`)`)
+              }
+            }
+          }
+
+          let nextHash = initialHash
+          if (!dryRun) {
+            const writeRes = await writeOfficeSpreadsheet(
+              resolved.vaultPath,
+              resolved.relPath,
+              wb,
+              params.expectedHash ?? null
+            )
+            if (writeRes.status === 'conflict') {
+              return errorResult(
+                `Conflict while writing "${resolved.relPath}" (disk hash ${writeRes.diskHash}). Re-read with excel_read first.`,
+                { conflict: true, diskHash: writeRes.diskHash }
+              )
+            }
+            nextHash = writeRes.hash
+          }
+
+          const activeIdx = Math.min(
+            Math.max(0, wb.activeSheetIndex ?? 0),
+            Math.max(0, wb.sheets.length - 1)
+          )
+          const lines: string[] = [
+            dryRun
+              ? `**Dry run succeeded** for \`${resolved.relPath}\` (${format.toUpperCase()}, no file written)`
+              : `**${existed ? 'Updated' : 'Created'}** \`${resolved.relPath}\` (${format.toUpperCase()}, hash: \`${nextHash}\`)`,
+            `**Applied (${opSummaries.length}):** ${opSummaries.join(', ')}`,
+            `**Sheets (${wb.sheets.length}):**`,
+            ...wb.sheets.map((s, idx) => formatSheetOverviewLine(s, idx, activeIdx))
+          ]
+
+          if (formulaResults.length > 0) {
+            const shown = formulaResults.slice(0, 30)
+            if (formulaResults.length > 30) {
+              shown.push(`- ... (${formulaResults.length - 30} more formulas recalculated)`)
+            }
+            lines.push(`**Recalculated Formulas:**\n${shown.join('\n')}`)
+          }
+          if (formulaErrors.length > 0) {
+            lines.push(
+              `**Formula Errors Detected (${formulaErrors.length}):**\n${formulaErrors.slice(0, 20).join('\n')}`
+            )
+          }
+
+          const bounded = truncateToolText(lines.join('\n\n'))
+          return okResult(bounded.text, {
+            path: resolved.relPath,
+            created: !existed && !dryRun,
+            dryRun,
+            hash: nextHash,
+            operationsApplied: opSummaries.length,
+            formulaErrorCount: formulaErrors.length
+          })
+        })
+      } catch (cause: unknown) {
+        return errorResult(formatErrorMessage(cause))
+      }
+    }
+  }
+}

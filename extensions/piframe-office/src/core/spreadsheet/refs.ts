@@ -147,11 +147,16 @@ export function shiftSheetFormulaRefs(
 }
 
 /**
- * Shift relative (non-`$`) local row references in a formula by `rowDelta` when a row is
- * relocated (e.g. during AutoFilter sorting). Absolute `$`-anchored row refs stay fixed.
+ * Shift relative (non-`$`) local row and/or column references in a formula by `(rowDelta, colDelta)`
+ * when a cell or row is copied or relocated (e.g. fill-down, copy/paste, or AutoFilter sorting).
+ * Absolute `$`-anchored row or column components remain fixed.
  */
-export function shiftRelativeRowRefs(formula: string, rowDelta: number): string {
-  if (rowDelta === 0 || !formula || !formula.startsWith('=')) return formula
+export function shiftRelativeCellRefs(
+  formula: string,
+  rowDelta: number,
+  colDelta: number
+): string {
+  if ((rowDelta === 0 && colDelta === 0) || !formula || !formula.startsWith('=')) return formula
   let out = ''
   let i = 0
   while (i < formula.length) {
@@ -169,6 +174,7 @@ export function shiftRelativeRowRefs(formula: string, rowDelta: number): string 
         const afterPrefix = SHEET_PREFIX_RE.lastIndex
         const token = matchCellOrRange(formula, afterPrefix)
         if (token) {
+          // Preserve cross-sheet reference targets unchanged on local copy/sort.
           out += formula.slice(i, token.nextIndex)
           i = token.nextIndex
           continue
@@ -181,9 +187,10 @@ export function shiftRelativeRowRefs(formula: string, rowDelta: number): string 
       const token = matchCellOrRange(formula, i)
       if (token) {
         const shiftEnd = (ref: ParsedTokenRef): ParsedTokenRef | null => {
-          if (ref.rowAbs) return ref
-          const nextRow = ref.row + rowDelta
-          return nextRow < 0 ? null : { ...ref, row: nextRow }
+          const nextRow = ref.rowAbs ? ref.row : ref.row + rowDelta
+          const nextCol = ref.colAbs ? ref.col : ref.col + colDelta
+          if (nextRow < 0 || nextCol < 0) return null
+          return { ...ref, row: nextRow, col: nextCol }
         }
         if (!token.end) {
           const moved = shiftEnd(token.start)
@@ -204,6 +211,14 @@ export function shiftRelativeRowRefs(formula: string, rowDelta: number): string 
     i++
   }
   return out
+}
+
+/**
+ * Shift relative (non-`$`) local row references in a formula by `rowDelta` when a row is
+ * relocated (e.g. during AutoFilter sorting). Absolute `$`-anchored row refs stay fixed.
+ */
+export function shiftRelativeRowRefs(formula: string, rowDelta: number): string {
+  return shiftRelativeCellRefs(formula, rowDelta, 0)
 }
 
 /** Update explicit sheet prefixes in a formula when a sheet is renamed. */

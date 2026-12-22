@@ -11,7 +11,7 @@
   ],
   "pi": {
     "extensions": [
-      "./index.ts"
+      "./dist/piframe/pi-extension.mjs"
     ]
   },
   "piframe": {

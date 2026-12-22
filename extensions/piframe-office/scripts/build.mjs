@@ -108,3 +108,32 @@ await build({
     }
   }
 })
+
+// 4. Build Node ESM Pi extension bundle (`dist/piframe/pi-extension.mjs`)
+await build({
+  configFile: false,
+  root: rootDir,
+  resolve: {
+    alias: {
+      '@shared': resolve(rootDir, 'src/shared')
+    }
+  },
+  ssr: {
+    noExternal: true
+  },
+  build: {
+    outDir,
+    emptyOutDir: false,
+    target: 'node22',
+    minify: 'esbuild',
+    ssr: resolve(rootDir, 'src/pi/index.ts'),
+    rollupOptions: {
+      external: (id) => id === 'electron' || id.startsWith('node:') || nodeBuiltins.has(id),
+      output: {
+        format: 'es',
+        entryFileNames: 'pi-extension.mjs',
+        inlineDynamicImports: true
+      }
+    }
+  }
+})

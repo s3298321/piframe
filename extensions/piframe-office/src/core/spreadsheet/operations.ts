@@ -18,6 +18,7 @@ import {
   parseCellRef,
   renameSheetInFormula,
   shiftFormulaRefs,
+  shiftRelativeCellRefs,
   shiftSheetFormulaRefs
 } from './refs'
 
@@ -128,13 +129,15 @@ export function setCellInput(
 export function clearRange(
   wb: SpreadsheetWorkbookData,
   sheetIndex: number,
-  range: CellRange
+  range: CellRange,
+  options?: { clearStyles?: boolean }
 ): SpreadsheetWorkbookData {
   const sheet = wb.sheets[sheetIndex]
   if (!sheet) return wb
 
   const norm = normalizeCellRange(range)
   const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  const clearStyles = Boolean(options?.clearStyles)
   let changed = false
 
   for (let r = norm.startRow; r <= norm.endRow; r++) {
@@ -142,6 +145,11 @@ export function clearRange(
       const address = formatCellRef(r, c)
       const existing = nextCells[address]
       if (!existing) continue
+      if (clearStyles) {
+        changed = true
+        delete nextCells[address]
+        continue
+      }
       if (
         existing.value === undefined &&
         existing.formula === undefined &&
@@ -526,6 +534,157 @@ export function setRowHeight(
   return replaceSheet(wb, sheetIndex, {
     ...sheet,
     rowHeights: { ...sheet.rowHeights, [row]: clamped }
+  })
+}
+
+/**
+ * Copy or tile `sourceRange` into `targetRange` (Excel-style drag-fill / copy-paste),
+ * automatically shifting relative (non-`$`) row & column references in formulas.
+ */
+export function copyRangeWithFormulaShift(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  sourceRange: CellRange,
+  targetRange: CellRange,
+  options?: { copyStyles?: boolean }
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+
+  const src = normalizeCellRange(sourceRange)
+  const dst = normalizeCellRange(targetRange)
+  const srcRows = src.endRow - src.startRow + 1
+  const srcCols = src.endCol - src.startCol + 1
+  const copyStyles = options?.copyStyles ?? true
+
+  // Snapshot source cells first so overlapping source/target ranges work cleanly.
+  const snapshot: Array<Array<SpreadsheetCellData | undefined>> = []
+  for (let dr = 0; dr < srcRows; dr++) {
+    const rowArr: Array<SpreadsheetCellData | undefined> = []
+    for (let dc = 0; dc < srcCols; dc++) {
+      rowArr.push(sheet.cells[formatCellRef(src.startRow + dr, src.startCol + dc)])
+    }
+    snapshot.push(rowArr)
+  }
+
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  let maxRow = sheet.rowCount
+  let maxCol = sheet.colCount
+
+  for (let r = dst.startRow; r <= dst.endRow; r++) {
+    const srOffset = (r - dst.startRow) % srcRows
+    const srcRow = src.startRow + srOffset
+    const rowDelta = r - srcRow
+    for (let c = dst.startCol; c <= dst.endCol; c++) {
+      const scOffset = (c - dst.startCol) % srcCols
+      const srcCol = src.startCol + scOffset
+      const colDelta = c - srcCol
+      const srcCell = snapshot[srOffset]![scOffset]
+      const dstAddr = formatCellRef(r, c)
+      const existingDst = nextCells[dstAddr]
+
+      if (!srcCell) {
+        if (!copyStyles && existingDst?.style && Object.keys(existingDst.style).length > 0) {
+          nextCells[dstAddr] = { style: { ...existingDst.style } }
+        } else {
+          delete nextCells[dstAddr]
+        }
+        continue
+      }
+
+      const nextStyle = copyStyles
+        ? srcCell.style
+          ? { ...srcCell.style }
+          : undefined
+        : existingDst?.style
+          ? { ...existingDst.style }
+          : undefined
+
+      const nextCell: SpreadsheetCellData = {}
+      if (srcCell.formula !== undefined && srcCell.formula.startsWith('=')) {
+        nextCell.formula = shiftRelativeCellRefs(srcCell.formula, rowDelta, colDelta)
+      } else {
+        if (srcCell.value !== undefined) nextCell.value = srcCell.value
+        if (srcCell.display !== undefined) nextCell.display = srcCell.display
+      }
+      if (nextStyle && Object.keys(nextStyle).length > 0) {
+        nextCell.style = nextStyle
+      }
+
+      if (isCellCompletelyEmpty(nextCell)) {
+        delete nextCells[dstAddr]
+      } else {
+        nextCells[dstAddr] = nextCell
+      }
+
+      if (r + 1 > maxRow) maxRow = r + 1
+      if (c + 1 > maxCol) maxCol = c + 1
+    }
+  }
+
+  return recalculateWorkbook(
+    replaceSheet(wb, sheetIndex, {
+      ...sheet,
+      cells: nextCells,
+      rowCount: maxRow,
+      colCount: maxCol
+    })
+  )
+}
+
+/**
+ * Estimate and set comfortable column pixel widths from populated cell display text.
+ * If `cols` is omitted, auto-fits every column with at least one populated cell.
+ */
+export function autoFitColumnWidths(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  cols?: number[]
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+
+  const targetColSet = cols ? new Set(cols.filter((c) => Number.isInteger(c) && c >= 0)) : null
+  const maxLenByCol = new Map<number, number>()
+  const headerFilterCols = sheet.autoFilter
+    ? new Set<number>(
+        Array.from(
+          { length: sheet.autoFilter.range.endCol - sheet.autoFilter.range.startCol + 1 },
+          (_, i) => sheet.autoFilter!.range.startCol + i
+        )
+      )
+    : null
+
+  for (const [address, cell] of Object.entries(sheet.cells)) {
+    const coord = parseCellRef(address)
+    if (!coord) continue
+    if (targetColSet && !targetColSet.has(coord.col)) continue
+    const text =
+      cell.display !== undefined
+        ? cell.display
+        : cell.value !== undefined && cell.value !== null
+          ? formatCellDisplay(cell.value, cell.style?.numFmt)
+          : ''
+    if (!text) continue
+    const longestLine = text
+      .split(/\r?\n/)
+      .reduce((acc, line) => Math.max(acc, line.length), 0)
+    const prev = maxLenByCol.get(coord.col) ?? 0
+    if (longestLine > prev) maxLenByCol.set(coord.col, longestLine)
+  }
+
+  if (maxLenByCol.size === 0) return wb
+
+  const nextWidths: Record<number, number> = { ...sheet.colWidths }
+  for (const [col, charLen] of maxLenByCol.entries()) {
+    const extraFilterPx = headerFilterCols?.has(col) ? 22 : 0
+    const estimated = Math.round(charLen * 7.8 + 26 + extraFilterPx)
+    nextWidths[col] = Math.min(420, Math.max(64, estimated))
+  }
+
+  return replaceSheet(wb, sheetIndex, {
+    ...sheet,
+    colWidths: nextWidths
   })
 }
 
