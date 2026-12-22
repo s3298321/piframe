@@ -295,4 +295,145 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(document.body.textContent).toContain('1.10.0')
     expect(document.body.textContent).toContain('Loaded: 1 extension(s)')
   })
+
+  it('shows extension install feedback floating under the install block, auto-dismisses success after 3s, and keeps errors', async () => {
+    vi.useFakeTimers()
+    try {
+      const env: PiEnvironmentInfo = {
+        agentDir: '/Users/dev/.pi/agent',
+        sdkVersion: '1.10.0',
+        trust: { state: 'approved', detectedPaths: [], source: 'pi-trust-store' },
+        loadedExtensionCount: 0,
+        loadedSkillCount: 0,
+        loadedPromptCount: 0,
+        diagnostics: []
+      }
+      const installPackage = vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(new Error('Package not found'))
+
+      ;(window as unknown as { piframe: unknown }).piframe = {
+        pi: {
+          getEnvironment: vi.fn(async () => env),
+          setVaultTrust: vi.fn(async () => env),
+          reloadResources: vi.fn(async () => env),
+          listProviders: vi.fn(async () => []),
+          setApiKey: vi.fn(),
+          logoutProvider: vi.fn(),
+          startOAuthLogin: vi.fn(),
+          submitOAuthCode: vi.fn(),
+          cancelOAuthFlow: vi.fn(),
+          onAuthFlowEvent: vi.fn(() => () => {}),
+          listCustomProviders: vi.fn(async () => []),
+          saveCustomProvider: vi.fn(),
+          deleteCustomProvider: vi.fn(),
+          discoverEndpointModels: vi.fn(async () => []),
+          listPackages: vi.fn(async () => []),
+          installPackage,
+          removePackage: vi.fn(async () => []),
+          updatePackages: vi.fn(async () => []),
+          onPackageProgress: vi.fn(() => () => {}),
+          listCommands: vi.fn(async () => [])
+        },
+        extensions: {
+          list: vi.fn(async () => [])
+        },
+        app: {
+          openExternal: vi.fn(async () => undefined)
+        }
+      }
+
+      await act(async () => {
+        root.render(
+          <SettingsModal
+            initialTab="extensions"
+            vaultPath="/vault"
+            settings={DEFAULT_VAULT_SETTINGS}
+            theme="bond"
+            onThemeChange={vi.fn(async () => undefined)}
+            onUpdateSettings={vi.fn(async () => undefined)}
+            onClose={vi.fn()}
+          />
+        )
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      const installBlock = document.body.querySelector('.settings-install-block')!
+      const input = installBlock.querySelector('input[type="text"]') as HTMLInputElement
+      const form = installBlock.querySelector('form') as HTMLFormElement
+      const setInputValue = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value'
+      )?.set
+
+      // 1. Success install -> renders under install block (not top notice) and leaves after 3s
+      await act(async () => {
+        setInputValue?.call(input, './extensions/piframe-notebook')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(document.body.querySelector('.sidechat-dictation-notice')).toBeNull()
+      let drawer = installBlock.querySelector('.settings-install-drawer')
+      expect(drawer).not.toBeNull()
+      expect(drawer!.classList.contains('visible')).toBe(true)
+      expect(drawer!.querySelector('.settings-install-feedback.success')?.textContent).toContain(
+        'Installed ./extensions/piframe-notebook (this vault).'
+      )
+
+      // Still visible at 2900ms
+      await act(async () => {
+        vi.advanceTimersByTime(2900)
+      })
+      expect(installBlock.querySelector('.settings-install-drawer.visible')).not.toBeNull()
+
+      // Transitions to leaving at 3000ms, then removed after exit transition
+      await act(async () => {
+        vi.advanceTimersByTime(100)
+      })
+      expect(installBlock.querySelector('.settings-install-drawer.leaving')).not.toBeNull()
+
+      await act(async () => {
+        vi.advanceTimersByTime(260)
+      })
+      expect(installBlock.querySelector('.settings-install-drawer')).toBeNull()
+
+      // 2. Failed install -> renders error under install block and does NOT expire
+      await act(async () => {
+        setInputValue?.call(input, 'npm:does-not-exist')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(document.body.querySelector('.sidechat-error')).toBeNull()
+      drawer = installBlock.querySelector('.settings-install-drawer')
+      expect(drawer).not.toBeNull()
+      expect(drawer!.classList.contains('visible')).toBe(true)
+      expect(drawer!.querySelector('.settings-install-feedback.error')?.textContent).toContain(
+        'Package not found'
+      )
+
+      // Still present well after 3 seconds
+      await act(async () => {
+        vi.advanceTimersByTime(15000)
+      })
+      expect(installBlock.querySelector('.settings-install-drawer.visible')).not.toBeNull()
+      expect(installBlock.querySelector('.settings-install-feedback.error')?.textContent).toContain(
+        'Package not found'
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

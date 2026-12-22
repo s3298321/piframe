@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import type {
   CustomProviderApi,
@@ -48,6 +48,16 @@ const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; label: string; icon: Actio
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
   { id: 'about', label: 'About', icon: 'info' }
 ]
+
+interface InstallFeedbackState {
+  id: number
+  kind: 'success' | 'error'
+  message: string
+  phase: 'visible' | 'leaving'
+}
+
+const INSTALL_SUCCESS_TTL_MS = 3000
+const INSTALL_DRAWER_EXIT_MS = 260
 
 interface ActiveOAuthUi {
   flowId: string
@@ -100,6 +110,48 @@ export default function SettingsModal({
     vaultPath ? 'project' : 'user'
   )
   const [pkgProgress, setPkgProgress] = useState<string | null>(null)
+  const [installFeedback, setInstallFeedback] = useState<InstallFeedbackState | null>(null)
+  const installFeedbackSeqRef = useRef(0)
+  const installFeedbackTimersRef = useRef<{
+    hide?: ReturnType<typeof setTimeout>
+    remove?: ReturnType<typeof setTimeout>
+  }>({})
+
+  const clearInstallFeedbackTimers = useCallback(() => {
+    if (installFeedbackTimersRef.current.hide) {
+      clearTimeout(installFeedbackTimersRef.current.hide)
+      installFeedbackTimersRef.current.hide = undefined
+    }
+    if (installFeedbackTimersRef.current.remove) {
+      clearTimeout(installFeedbackTimersRef.current.remove)
+      installFeedbackTimersRef.current.remove = undefined
+    }
+  }, [])
+
+  const showInstallFeedback = useCallback(
+    (kind: 'success' | 'error', message: string) => {
+      clearInstallFeedbackTimers()
+      const id = ++installFeedbackSeqRef.current
+      setInstallFeedback({ id, kind, message, phase: 'visible' })
+      if (kind === 'success') {
+        installFeedbackTimersRef.current.hide = setTimeout(() => {
+          setInstallFeedback((prev) =>
+            prev && prev.id === id ? { ...prev, phase: 'leaving' } : prev
+          )
+          installFeedbackTimersRef.current.remove = setTimeout(() => {
+            setInstallFeedback((prev) => (prev && prev.id === id ? null : prev))
+          }, INSTALL_DRAWER_EXIT_MS)
+        }, INSTALL_SUCCESS_TTL_MS)
+      }
+    },
+    [clearInstallFeedbackTimers]
+  )
+
+  useEffect(() => {
+    return () => {
+      clearInstallFeedbackTimers()
+    }
+  }, [clearInstallFeedbackTimers])
 
   // Pi environment info (shown on About & Providers/Extensions)
   const [envInfo, setEnvInfo] = useState<PiEnvironmentInfo | null>(null)
@@ -395,16 +447,19 @@ export default function SettingsModal({
     setBusy(true)
     setError(null)
     setNotice(null)
+    clearInstallFeedbackTimers()
+    setInstallFeedback(null)
     try {
       await window.piframe.pi.installPackage(src, installScope)
       setInstallSource('')
-      setNotice(
+      showInstallFeedback(
+        'success',
         `Installed ${src} (${installScope === 'project' ? 'this vault' : 'global ~/.pi/agent'}).`
       )
       await refreshAll()
       onPiStateChanged?.()
     } catch (err) {
-      setError((err as Error).message)
+      showInstallFeedback('error', (err as Error).message)
     } finally {
       setBusy(false)
     }
@@ -515,6 +570,8 @@ export default function SettingsModal({
                   setTab(item.id)
                   setError(null)
                   setNotice(null)
+                  clearInstallFeedbackTimers()
+                  setInstallFeedback(null)
                 }}
               >
                 <Icon name={item.icon} />
@@ -926,44 +983,63 @@ export default function SettingsModal({
                   </div>
                 )}
 
-                <div className="settings-card">
-                  <strong>Install Pi Package / Extension</strong>
-                  <form
-                    className="settings-inline-form"
-                    style={{ marginTop: '0.5rem' }}
-                    onSubmit={(e) => {
-                      e.preventDefault()
-                      void handleInstallPackage()
-                    }}
-                  >
-                    <input
-                      type="text"
-                      placeholder="npm:pkg, git:github.com/user/repo, or /local/path"
-                      value={installSource}
-                      disabled={busy}
-                      onChange={(e) => setInstallSource(e.target.value)}
-                    />
-                    <select
-                      aria-label="Install scope"
-                      value={installScope}
-                      disabled={busy}
-                      onChange={(e) => setInstallScope(e.target.value as PiPackageScope)}
+                <div className="settings-install-block">
+                  <div className="settings-card settings-install-card">
+                    <strong>Install Pi Package / Extension</strong>
+                    <form
+                      className="settings-inline-form"
+                      style={{ marginTop: '0.5rem' }}
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        void handleInstallPackage()
+                      }}
                     >
-                      {vaultPath && <option value="project">This Vault (.pi/)</option>}
-                      <option value="user">Global (~/.pi/agent)</option>
-                    </select>
-                    <ActionButton
-                      type="submit"
-                      icon="download"
-                      disabled={busy || !installSource.trim()}
+                      <input
+                        type="text"
+                        placeholder="npm:pkg, git:github.com/user/repo, or /local/path"
+                        value={installSource}
+                        disabled={busy}
+                        onChange={(e) => setInstallSource(e.target.value)}
+                      />
+                      <select
+                        aria-label="Install scope"
+                        value={installScope}
+                        disabled={busy}
+                        onChange={(e) => setInstallScope(e.target.value as PiPackageScope)}
+                      >
+                        {vaultPath && <option value="project">This Vault (.pi/)</option>}
+                        <option value="user">Global (~/.pi/agent)</option>
+                      </select>
+                      <ActionButton
+                        type="submit"
+                        icon="download"
+                        disabled={busy || !installSource.trim()}
+                      >
+                        Install
+                      </ActionButton>
+                    </form>
+                    {pkgProgress && (
+                      <p className="meta" style={{ margin: '0.45rem 0 0' }}>
+                        {pkgProgress}
+                      </p>
+                    )}
+                  </div>
+
+                  {installFeedback && (
+                    <div
+                      key={installFeedback.id}
+                      className={`settings-install-drawer ${installFeedback.phase}`}
                     >
-                      Install
-                    </ActionButton>
-                  </form>
-                  {pkgProgress && (
-                    <p className="meta" style={{ margin: '0.45rem 0 0' }}>
-                      {pkgProgress}
-                    </p>
+                      <div className="settings-install-drawer-inner">
+                        <div
+                          className={`settings-install-feedback ${installFeedback.kind}`}
+                          role={installFeedback.kind === 'error' ? 'alert' : 'status'}
+                        >
+                          <Icon name={installFeedback.kind === 'error' ? 'warning' : 'check'} />
+                          <span>{installFeedback.message}</span>
+                        </div>
+                      </div>
+                    </div>
                   )}
                 </div>
 
