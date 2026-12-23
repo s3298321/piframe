@@ -8,6 +8,12 @@ import type {
   ChatQuote,
   CustomProviderApi,
   CustomProviderConfig,
+  DictationBeginResult,
+  DictationConnectArgs,
+  DictationConnectResult,
+  DictationProviderInfo,
+  DictationTranscribeArgs,
+  DictationTranscribeResult,
   DiscoveredEndpointModel,
   ExtensionCommandInfo,
   ExtensionDialogResponse,
@@ -177,6 +183,14 @@ export const IPC_CHANNELS = {
     cancelDelegation: 'voice:cancelDelegation',
     commitTurn: 'voice:commitTurn',
     onEnded: 'voice:ended'
+  },
+  dictation: {
+    listProviders: 'dictation:listProviders',
+    begin: 'dictation:begin',
+    connect: 'dictation:connect',
+    transcribe: 'dictation:transcribe',
+    end: 'dictation:end',
+    onEnded: 'dictation:ended'
   }
 } as const
 
@@ -350,6 +364,14 @@ export interface PiframeApi {
     }) => Promise<VoiceDelegationResult>
     cancelDelegation: (args: { sessionId: string; callId?: string }) => Promise<void>
     commitTurn: (args: { sessionId: string; turn: VoiceTurnCommit }) => Promise<PiChatMessage[]>
+    onEnded: (handler: () => void) => () => void
+  }
+  dictation: {
+    listProviders: () => Promise<DictationProviderInfo[]>
+    begin: (id: string) => Promise<DictationBeginResult>
+    connect: (id: string, args?: DictationConnectArgs) => Promise<DictationConnectResult>
+    transcribe: (id: string, args: DictationTranscribeArgs) => Promise<DictationTranscribeResult>
+    end: (id: string) => Promise<void>
     onEnded: (handler: () => void) => () => void
   }
 }

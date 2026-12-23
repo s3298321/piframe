@@ -27,12 +27,20 @@ describe('shared contracts', () => {
     expect(IPC_CHANNELS.extensions.setSecret).toBe('extensions:secrets:set')
     expect(IPC_CHANNELS.extensions.onSettingsChanged).toBe('extensions:settings:changed')
     expect(IPC_CHANNELS.app.windowReady).toBe('app:windowReady')
+    expect(IPC_CHANNELS.dictation.listProviders).toBe('dictation:listProviders')
+    expect(IPC_CHANNELS.dictation.begin).toBe('dictation:begin')
+    expect(IPC_CHANNELS.dictation.connect).toBe('dictation:connect')
+    expect(IPC_CHANNELS.dictation.transcribe).toBe('dictation:transcribe')
+    expect(IPC_CHANNELS.dictation.end).toBe('dictation:end')
+    expect(IPC_CHANNELS.dictation.onEnded).toBe('dictation:ended')
   })
 
   it('defaults to files workspace, bond theme, and hidden dotfiles', () => {
     expect(DEFAULT_VAULT_SETTINGS.activeWorkspaceId).toBe('files')
     expect(DEFAULT_VAULT_SETTINGS.theme).toBe('bond')
     expect(DEFAULT_VAULT_SETTINGS.showHiddenFiles).toBe(false)
+    expect(DEFAULT_VAULT_SETTINGS.dictationProvider).toBeNull()
+    expect(DEFAULT_VAULT_SETTINGS.dictationModel).toBeNull()
   })
 
   it('allows module/blob Web Workers and WASM codecs in renderer CSP without loosening eval', () => {

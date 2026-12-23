@@ -373,4 +373,84 @@ describe('SideChatPanel', () => {
 
     delete (window as unknown as { piframe?: unknown }).piframe
   })
+
+  it('renders the dictation mic button only when a dictation provider is available', () => {
+    const unavailableChat = makeChatState({
+      dictationProviders: [
+        {
+          id: 'openai',
+          name: 'OpenAI',
+          transport: 'webrtc-sdp',
+          available: false,
+          unavailableReason: 'Add an OpenAI API key',
+          defaultModel: 'gpt-live-transcribe',
+          models: [
+            { id: 'gpt-live-transcribe', name: 'GPT Live Transcribe', transport: 'webrtc-sdp' }
+          ]
+        }
+      ]
+    })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault-dict"
+          visible
+          width={420}
+          textScale={1}
+          chat={unavailableChat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    expect(container.querySelector('.sidechat-dictate')).toBeNull()
+
+    const availableChat = makeChatState({
+      dictationProviders: [
+        {
+          id: 'groq',
+          name: 'Groq',
+          transport: 'batch-audio',
+          available: true,
+          defaultModel: 'whisper-large-v3-turbo',
+          models: [
+            {
+              id: 'whisper-large-v3-turbo',
+              name: 'Whisper Large v3 Turbo',
+              transport: 'batch-audio'
+            }
+          ]
+        }
+      ]
+    })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault-dict"
+          visible
+          width={420}
+          textScale={1}
+          chat={availableChat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const micBtn = container.querySelector('.sidechat-dictate') as HTMLButtonElement | null
+    expect(micBtn).not.toBeNull()
+    expect(micBtn?.getAttribute('data-phase')).toBe('idle')
+    expect(micBtn?.getAttribute('aria-label')).toBe('Dictate')
+    expect(micBtn?.disabled).toBe(false)
+    expect(container.querySelector('.sidechat-box')?.getAttribute('data-dictation')).toBe('idle')
+  })
 })

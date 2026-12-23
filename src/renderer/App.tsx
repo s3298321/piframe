@@ -1106,6 +1106,8 @@ function VaultWorkspaceShell({
             voiceProvider={settings.voiceProvider}
             voiceModel={settings.voiceModel}
             voiceId={settings.voiceId}
+            dictationProvider={settings.dictationProvider}
+            dictationModel={settings.dictationModel}
             quote={quote}
             extensions={extensions}
             themeState={themeState}

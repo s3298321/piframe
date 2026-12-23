@@ -6,6 +6,8 @@ import type {
   ChatQuote,
   CustomProviderApi,
   CustomProviderConfig,
+  DictationConnectArgs,
+  DictationTranscribeArgs,
   ExtensionDialogResponse,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
@@ -306,6 +308,24 @@ const api: PiframeApi = {
       ipcRenderer.on(IPC_CHANNELS.voice.onEnded, listener)
       return () => {
         ipcRenderer.removeListener(IPC_CHANNELS.voice.onEnded, listener)
+      }
+    }
+  },
+  dictation: {
+    listProviders: () => ipcRenderer.invoke(IPC_CHANNELS.dictation.listProviders),
+    begin: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.dictation.begin, id),
+    connect: (id: string, args?: DictationConnectArgs) =>
+      ipcRenderer.invoke(IPC_CHANNELS.dictation.connect, id, args),
+    transcribe: (id: string, args: DictationTranscribeArgs) =>
+      ipcRenderer.invoke(IPC_CHANNELS.dictation.transcribe, id, args),
+    end: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.dictation.end, id),
+    onEnded: (handler: () => void) => {
+      const listener = (): void => {
+        handler()
+      }
+      ipcRenderer.on(IPC_CHANNELS.dictation.onEnded, listener)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.dictation.onEnded, listener)
       }
     }
   }

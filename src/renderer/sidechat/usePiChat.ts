@@ -3,6 +3,7 @@ import type {
   ChatAttachment,
   ChatBlockResponse,
   ChatQuote,
+  DictationProviderInfo,
   ExtensionCommandInfo,
   ExtensionDialogResponse,
   ExtensionNotification,
@@ -71,6 +72,7 @@ export interface PiChatState {
   streaming: boolean
   models: PiModelInfo[]
   voiceProviders: VoiceProviderInfo[]
+  dictationProviders?: DictationProviderInfo[]
   loading: boolean
   error: string | null
   openSession: (id: string) => void
@@ -141,6 +143,7 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
   const [extensionCommands, setExtensionCommands] = useState<ExtensionCommandInfo[]>([])
   const [models, setModels] = useState<PiModelInfo[]>([])
   const [voiceProviders, setVoiceProviders] = useState<VoiceProviderInfo[]>([])
+  const [dictationProviders, setDictationProviders] = useState<DictationProviderInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -238,18 +241,22 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
       const env = envOverride ?? (await window.piframe.pi.getEnvironment())
       setPiEnvironment(env)
       const targetId = sessionId && !isDraftSession(sessionId) ? sessionId : undefined
-      const [modelList, cmds, live, voiceList] = await Promise.all([
+      const [modelList, cmds, live, voiceList, dictationList] = await Promise.all([
         window.piframe.pi.listModels(targetId).catch(() => [] as PiModelInfo[]),
         window.piframe.pi.listCommands(targetId).catch(() => [] as ExtensionCommandInfo[]),
         window.piframe.pi.getLiveState(targetId).catch(() => null),
         typeof window.piframe.voice?.listProviders === 'function'
           ? window.piframe.voice.listProviders().catch(() => [] as VoiceProviderInfo[])
-          : Promise.resolve([] as VoiceProviderInfo[])
+          : Promise.resolve([] as VoiceProviderInfo[]),
+        typeof window.piframe.dictation?.listProviders === 'function'
+          ? window.piframe.dictation.listProviders().catch(() => [] as DictationProviderInfo[])
+          : Promise.resolve([] as DictationProviderInfo[])
       ])
       setModels(modelList)
       setExtensionCommands(cmds)
       if (live) setLiveState(live)
       setVoiceProviders(voiceList)
+      setDictationProviders(dictationList)
     },
     []
   )
@@ -949,6 +956,7 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
     streaming,
     models,
     voiceProviders,
+    dictationProviders,
     loading,
     error,
     openSession,

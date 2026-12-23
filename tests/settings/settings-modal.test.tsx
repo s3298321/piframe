@@ -1316,4 +1316,103 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(unconfiguredOpenaiCard.textContent).toContain('Not configured')
     expect(unconfiguredOpenaiCard.textContent).not.toContain('Remove')
   })
+
+  it('renders the Dictation card in the Chat tab and persists provider/model selection', async () => {
+    const onUpdateSettings = vi.fn(async () => undefined)
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => ({
+          agentDir: '/tmp/.pi/agent',
+          sdkVersion: '1.11.0',
+          trust: { state: 'not_needed', detectedPaths: [] },
+          loadedExtensionCount: 0,
+          loadedSkillCount: 0,
+          loadedPromptCount: 0,
+          diagnostics: []
+        })),
+        listProviders: vi.fn(async () => []),
+        listModels: vi.fn(async () => []),
+        listCustomProviders: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        listCommands: vi.fn(async () => []),
+        onAuthFlowEvent: vi.fn(() => () => {})
+      },
+      extensions: {
+        list: vi.fn(async () => [])
+      },
+      voice: {
+        listProviders: vi.fn(async () => [])
+      },
+      dictation: {
+        listProviders: vi.fn(async () => [
+          {
+            id: 'openai',
+            name: 'OpenAI',
+            transport: 'webrtc-sdp',
+            available: true,
+            defaultModel: 'gpt-live-transcribe',
+            models: [
+              { id: 'gpt-live-transcribe', name: 'GPT Live Transcribe', transport: 'webrtc-sdp' },
+              { id: 'gpt-4o-transcribe', name: 'GPT-4o Transcribe', transport: 'webrtc-sdp' }
+            ]
+          },
+          {
+            id: 'groq',
+            name: 'Groq',
+            transport: 'batch-audio',
+            available: true,
+            defaultModel: 'whisper-large-v3-turbo',
+            models: [
+              {
+                id: 'whisper-large-v3-turbo',
+                name: 'Whisper Large v3 Turbo',
+                transport: 'batch-audio'
+              },
+              { id: 'whisper-large-v3', name: 'Whisper Large v3', transport: 'batch-audio' }
+            ]
+          }
+        ])
+      },
+      app: {
+        openExternal: vi.fn(async () => undefined)
+      }
+    }
+
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="chat"
+          vaultPath="/tmp/vault"
+          settings={{ ...DEFAULT_VAULT_SETTINGS }}
+          theme="bond"
+          onThemeChange={async () => undefined}
+          onUpdateSettings={onUpdateSettings}
+          onClose={() => undefined}
+        />
+      )
+    })
+    await flushReact()
+
+    const providerSelect = document.body.querySelector(
+      'select[aria-label="Dictation provider"]'
+    ) as HTMLSelectElement | null
+    const modelSelect = document.body.querySelector(
+      'select[aria-label="Dictation model"]'
+    ) as HTMLSelectElement | null
+
+    expect(providerSelect).not.toBeNull()
+    expect(modelSelect).not.toBeNull()
+    expect(providerSelect?.value).toBe('openai')
+    expect(modelSelect?.value).toBe('gpt-live-transcribe')
+
+    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    await act(async () => {
+      selectSetter?.call(providerSelect, 'groq')
+      providerSelect?.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(onUpdateSettings).toHaveBeenCalledWith({
+      dictationProvider: 'groq',
+      dictationModel: 'whisper-large-v3-turbo'
+    })
+  })
 })

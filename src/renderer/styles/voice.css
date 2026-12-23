@@ -100,19 +100,33 @@
 .sidechat-dictate.connecting {
   background: var(--chip-bg);
   color: var(--fg);
-  animation: voice-subtle-pulse 1.2s ease-in-out infinite;
+}
+
+.dictation-spinner {
+  animation: dictation-spin 0.8s linear infinite;
+}
+
+@keyframes dictation-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .sidechat-dictate[data-phase='listening'],
 .sidechat-dictate.listening {
-  background: var(--fg);
-  color: var(--bg);
+  background: #e53945;
+  color: #ffffff;
 }
 
 .sidechat-dictate[data-phase='listening']:hover:not(:disabled),
 .sidechat-dictate.listening:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--fg) 88%, var(--bg));
-  color: var(--bg);
+  background: #f04753;
+  color: #ffffff;
+}
+
+.sidechat-dictate[data-phase='listening']:focus-visible,
+.sidechat-dictate.listening:focus-visible {
+  box-shadow: 0 0 0 3px rgba(229, 57, 69, 0.4);
 }
 
 .sidechat-dictate[data-phase='finishing'],
@@ -487,6 +501,7 @@
 
   .sidechat-dictate[data-phase='connecting'],
   .sidechat-dictate.connecting,
+  .dictation-spinner,
   .voice-bottom-bar-wrap,
   .voice-transcript-token,
   .voice-turn {

@@ -43,6 +43,42 @@ export interface PiAuthManagerOptions {
   fetchImpl?: typeof fetch
 }
 
+export interface ProviderAuthCredentials {
+  apiKey: string | null
+  env: Record<string, string>
+  usingOAuth: boolean
+}
+
+const PROVIDER_API_KEY_ENV_FALLBACKS: Readonly<Record<string, readonly string[]>> = {
+  openai: ['OPENAI_API_KEY'],
+  google: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+  'google-vertex': ['GOOGLE_CLOUD_API_KEY'],
+  groq: ['GROQ_API_KEY'],
+  mistral: ['MISTRAL_API_KEY'],
+  fireworks: ['FIREWORKS_API_KEY'],
+  together: ['TOGETHER_API_KEY'],
+  xai: ['XAI_API_KEY'],
+  huggingface: ['HF_TOKEN'],
+  openrouter: ['OPENROUTER_API_KEY'],
+  'cloudflare-workers-ai': ['CLOUDFLARE_API_KEY'],
+  azure: ['AZURE_OPENAI_API_KEY'],
+  zai: ['ZAI_API_KEY'],
+  'zai-coding-cn': ['ZAI_CODING_CN_API_KEY'],
+  minimax: ['MINIMAX_API_KEY'],
+  'minimax-cn': ['MINIMAX_CN_API_KEY']
+}
+
+const PROVIDER_EXTRA_ENV_KEYS: Readonly<Record<string, readonly string[]>> = {
+  'cloudflare-workers-ai': ['CLOUDFLARE_ACCOUNT_ID'],
+  azure: [
+    'AZURE_OPENAI_BASE_URL',
+    'AZURE_OPENAI_RESOURCE_NAME',
+    'AZURE_OPENAI_API_VERSION',
+    'AZURE_OPENAI_DEPLOYMENT_NAME_MAP'
+  ],
+  'google-vertex': ['GOOGLE_CLOUD_PROJECT', 'GCLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION']
+}
+
 export function normalizeModelModalities(raw?: readonly string[]): PiModelInputModality[] {
   const out: PiModelInputModality[] = ['text']
   if (Array.isArray(raw) && raw.includes('image')) {
@@ -331,28 +367,64 @@ export class PiAuthManager {
   }
 
   /**
+   * Resolves credentials (API key + provider-specific env metadata) for any Pi provider
+   * from `ModelRuntime` (`~/.pi/agent/auth.json` or environment variables).
+   * Rejects OAuth tokens by default unless `allowOAuthApiKey` is explicitly enabled
+   * (e.g. OpenRouter OAuth PKCE, which mints a permanent API key).
+   */
+  async resolveProviderCredentials(
+    providerId: string,
+    options?: { allowOAuthApiKey?: boolean }
+  ): Promise<ProviderAuthCredentials> {
+    const rt = await this.getRuntime()
+    const usingOAuth = rt.isUsingOAuth(providerId)
+    const check = await rt.checkAuth(providerId).catch(() => undefined)
+    const isOAuth = check?.type === 'oauth' || usingOAuth
+
+    const env: Record<string, string> = {}
+    const extraKeys = PROVIDER_EXTRA_ENV_KEYS[providerId] ?? []
+    for (const key of extraKeys) {
+      const val = process.env[key]?.trim()
+      if (val) env[key] = val
+    }
+
+    if (isOAuth && !options?.allowOAuthApiKey) {
+      return { apiKey: null, env, usingOAuth: true }
+    }
+
+    if (check?.type === 'api_key' || (isOAuth && options?.allowOAuthApiKey)) {
+      const resolved = await rt.getAuth(providerId).catch(() => undefined)
+      if (resolved?.env) {
+        for (const [k, v] of Object.entries(resolved.env)) {
+          if (typeof v === 'string' && v.trim().length > 0) {
+            env[k] = v.trim()
+          }
+        }
+      }
+      const key = resolved?.auth.apiKey?.trim()
+      if (key && key.length > 0) {
+        return { apiKey: key, env, usingOAuth: isOAuth }
+      }
+    }
+
+    const fallbackEnvNames = PROVIDER_API_KEY_ENV_FALLBACKS[providerId] ?? []
+    for (const envName of fallbackEnvNames) {
+      const val = process.env[envName]?.trim()
+      if (val && val.length > 0) {
+        return { apiKey: val, env, usingOAuth: false }
+      }
+    }
+
+    return { apiKey: null, env, usingOAuth: isOAuth }
+  }
+
+  /**
    * Resolves a real API key (`type === 'api_key'`) for a provider from `ModelRuntime`
    * (`~/.pi/agent/auth.json` or provider environment variables). Never returns an OAuth token.
    */
   async resolveApiKey(providerId: 'openai' | 'google'): Promise<string | null> {
-    const rt = await this.getRuntime()
-    const check = await rt.checkAuth(providerId).catch(() => undefined)
-    if (check?.type === 'oauth') {
-      return null
-    }
-    if (check?.type === 'api_key') {
-      const resolved = await rt.getAuth(providerId).catch(() => undefined)
-      const key = resolved?.auth.apiKey?.trim()
-      if (key && key.length > 0) {
-        return key
-      }
-    }
-    if (providerId === 'openai') {
-      const envKey = process.env.OPENAI_API_KEY?.trim()
-      return envKey && envKey.length > 0 ? envKey : null
-    }
-    const geminiKey = process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim()
-    return geminiKey && geminiKey.length > 0 ? geminiKey : null
+    const creds = await this.resolveProviderCredentials(providerId)
+    return creds.apiKey
   }
 
   /** Returns true if the given provider is currently authenticated via OAuth. */

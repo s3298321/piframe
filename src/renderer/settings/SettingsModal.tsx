@@ -6,6 +6,7 @@ import {
   type BuiltinSettingsTab,
   type CustomProviderApi,
   type CustomProviderConfig,
+  type DictationProviderInfo,
   type DiscoveredEndpointModel,
   type ExtensionCommandInfo,
   type PiAuthFlowEvent,
@@ -201,6 +202,7 @@ export default function SettingsModal({
   const [providers, setProviders] = useState<PiProviderInfo[]>([])
   const [models, setModels] = useState<PiModelInfo[]>([])
   const [voiceProviders, setVoiceProviders] = useState<VoiceProviderInfo[]>([])
+  const [dictationProviders, setDictationProviders] = useState<DictationProviderInfo[]>([])
   const [customProviders, setCustomProviders] = useState<CustomProviderConfig[]>([])
   const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<string, string>>({})
   const [activeOAuth, setActiveOAuth] = useState<ActiveOAuthUi | null>(null)
@@ -325,23 +327,28 @@ export default function SettingsModal({
     setLoading(true)
     setError(null)
     try {
-      const [env, provList, modelList, voiceList, customList, pkgList, extList] = await Promise.all([
-        window.piframe.pi.getEnvironment().catch(() => null),
-        window.piframe.pi.listProviders().catch(() => [] as PiProviderInfo[]),
-        typeof window.piframe.pi.listModels === 'function'
-          ? window.piframe.pi.listModels().catch(() => [] as PiModelInfo[])
-          : Promise.resolve([] as PiModelInfo[]),
-        typeof window.piframe.voice?.listProviders === 'function'
-          ? window.piframe.voice.listProviders().catch(() => [] as VoiceProviderInfo[])
-          : Promise.resolve([] as VoiceProviderInfo[]),
-        window.piframe.pi.listCustomProviders().catch(() => [] as CustomProviderConfig[]),
-        window.piframe.pi.listPackages().catch(() => [] as PiPackageInfo[]),
-        window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
-      ])
+      const [env, provList, modelList, voiceList, dictationList, customList, pkgList, extList] =
+        await Promise.all([
+          window.piframe.pi.getEnvironment().catch(() => null),
+          window.piframe.pi.listProviders().catch(() => [] as PiProviderInfo[]),
+          typeof window.piframe.pi.listModels === 'function'
+            ? window.piframe.pi.listModels().catch(() => [] as PiModelInfo[])
+            : Promise.resolve([] as PiModelInfo[]),
+          typeof window.piframe.voice?.listProviders === 'function'
+            ? window.piframe.voice.listProviders().catch(() => [] as VoiceProviderInfo[])
+            : Promise.resolve([] as VoiceProviderInfo[]),
+          typeof window.piframe.dictation?.listProviders === 'function'
+            ? window.piframe.dictation.listProviders().catch(() => [] as DictationProviderInfo[])
+            : Promise.resolve([] as DictationProviderInfo[]),
+          window.piframe.pi.listCustomProviders().catch(() => [] as CustomProviderConfig[]),
+          window.piframe.pi.listPackages().catch(() => [] as PiPackageInfo[]),
+          window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
+        ])
       setEnvInfo(env)
       setProviders(provList)
       setModels(modelList)
       setVoiceProviders(voiceList)
+      setDictationProviders(dictationList)
       setCustomProviders(customList)
       setPackages(pkgList)
       setExtensions(extList)
@@ -1866,6 +1873,125 @@ export default function SettingsModal({
                               </label>
                             </div>
                           </div>
+                        </>
+                      )
+                    })()}
+                  </div>
+                )}
+
+                {settings && (
+                  <div className="settings-card settings-dictation-card">
+                    {(() => {
+                      const configuredDictationProviders = dictationProviders.filter(
+                        (p) => p.available
+                      )
+                      const activeDictationProvider =
+                        (settings.dictationProvider
+                          ? configuredDictationProviders.find(
+                              (p) => p.id === settings.dictationProvider
+                            )
+                          : null) ??
+                        configuredDictationProviders[0] ??
+                        null
+                      const dictationModels = activeDictationProvider?.models ?? []
+                      const activeDictationModel = activeDictationProvider
+                        ? settings.dictationModel &&
+                          dictationModels.some((m) => m.id === settings.dictationModel)
+                          ? settings.dictationModel
+                          : activeDictationProvider.defaultModel
+                        : ''
+
+                      return (
+                        <>
+                          <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
+                            <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                              <strong>Dictation</strong>
+                              <p className="meta" style={{ margin: '0.15rem 0 0' }}>
+                                Speech-to-text dictation in the chat composer. Live streaming with
+                                OpenAI and Mistral; fast clip transcription with Google, Groq,
+                                Fireworks, xAI, Together, OpenRouter, Hugging Face, Cloudflare,
+                                Azure, Z.AI, and MiniMax.
+                              </p>
+                            </div>
+                          </div>
+
+                          {configuredDictationProviders.length === 0 ? (
+                            <div className="settings-title-gen-callout" role="status">
+                              <span className="meta">
+                                Configure an API key for a transcription-capable provider to enable
+                                dictation.
+                              </span>
+                              <ActionButton
+                                icon="key"
+                                className="secondary"
+                                onClick={() => selectSettingsTab('providers')}
+                              >
+                                Configure providers
+                              </ActionButton>
+                            </div>
+                          ) : (
+                            <div className="settings-title-gen-fields">
+                              <div
+                                className="settings-form-grid"
+                                style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}
+                              >
+                                <label>
+                                  <span>Provider</span>
+                                  <select
+                                    aria-label="Dictation provider"
+                                    value={activeDictationProvider?.id ?? ''}
+                                    onChange={(e) => {
+                                      const nextProviderId = e.target.value || null
+                                      const nextProvider = nextProviderId
+                                        ? configuredDictationProviders.find(
+                                            (p) => p.id === nextProviderId
+                                          ) ?? null
+                                        : null
+                                      void onUpdateSettings({
+                                        dictationProvider: nextProvider?.id ?? null,
+                                        dictationModel: nextProvider
+                                          ? nextProvider.defaultModel
+                                          : null
+                                      })
+                                    }}
+                                  >
+                                    {configuredDictationProviders.map((prov) => (
+                                      <option key={prov.id} value={prov.id}>
+                                        {prov.name}
+                                        {prov.transport !== 'batch-audio' ? ' (Live)' : ''}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+
+                                <label>
+                                  <span>Model</span>
+                                  <select
+                                    aria-label="Dictation model"
+                                    value={activeDictationModel}
+                                    disabled={
+                                      !activeDictationProvider || dictationModels.length === 0
+                                    }
+                                    onChange={(e) => {
+                                      const nextModel = e.target.value || null
+                                      void onUpdateSettings({
+                                        ...(activeDictationProvider
+                                          ? { dictationProvider: activeDictationProvider.id }
+                                          : {}),
+                                        dictationModel: nextModel
+                                      })
+                                    }}
+                                  >
+                                    {dictationModels.map((model) => (
+                                      <option key={model.id} value={model.id}>
+                                        {model.name || model.id}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              </div>
+                            </div>
+                          )}
                         </>
                       )
                     })()}

@@ -211,6 +211,22 @@ function applySettingValue(target: VaultSettings, key: string, value: unknown): 
         target.voiceId = trimmed.length > 0 ? trimmed : null
       }
       break
+    case 'dictationProvider':
+      if (value === null) {
+        target.dictationProvider = null
+      } else if (typeof value === 'string') {
+        const trimmed = value.trim()
+        target.dictationProvider = trimmed.length > 0 ? trimmed : null
+      }
+      break
+    case 'dictationModel':
+      if (value === null) {
+        target.dictationModel = null
+      } else if (typeof value === 'string') {
+        const trimmed = value.trim()
+        target.dictationModel = trimmed.length > 0 ? trimmed : null
+      }
+      break
     default:
       break
   }

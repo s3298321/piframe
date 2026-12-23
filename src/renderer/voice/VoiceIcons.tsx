@@ -108,6 +108,37 @@ export function DictationStopIcon({ size = 16, className }: VoiceIconProps): JSX
   )
 }
 
+/** Circular spinner loader icon for dictation connecting state. */
+export function DictationSpinnerIcon({ size = 16, className }: VoiceIconProps): JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width={size}
+      height={size}
+      className={className ? `dictation-spinner ${className}` : 'dictation-spinner'}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle
+        cx="8"
+        cy="8"
+        r="5.5"
+        fill="none"
+        stroke="currentColor"
+        strokeOpacity="0.25"
+        strokeWidth="1.8"
+      />
+      <path
+        d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
 /** Vertical audio-wave bars icon for the voice-mode entry button and transition orb. */
 export function VoiceModeIcon({ size = 16, className }: VoiceIconProps): JSX.Element {
   return (

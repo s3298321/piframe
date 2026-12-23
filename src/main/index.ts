@@ -35,6 +35,7 @@ import type {
   VaultState,
   VaultTreeNode
 } from '../shared/types'
+import { DictationService } from './dictation'
 import {
   PIFRAME_EXT_SCHEME_PRIVILEGE,
   PiframeExtensionManager,
@@ -102,6 +103,7 @@ let authManager: PiAuthManager | null = null
 let extensionManager: PiframeExtensionManager | null = null
 let piService: PiSdkService | null = null
 let voiceService: VoiceService | null = null
+let dictationService: DictationService | null = null
 let unsubPiEvents: (() => void) | null = null
 let unsubPkgProgress: (() => void) | null = null
 let unsubExtEvents: (() => void) | null = null
@@ -431,6 +433,7 @@ async function openVaultWithLifecycleInner(vaultPath: string): Promise<VaultStat
   }
 
   const hadVaultOpen = vm.getVaultPath() !== null
+  dictationService?.stop(true)
   await voiceService?.stopAllVoice(true)
   await disposePiService()
 
@@ -579,11 +582,21 @@ function initializeServices(): void {
       ensurePiService().cancelVoiceDelegation(sessionId, callId),
     commitTurn: (sessionId, turn) => ensurePiService().commitVoiceTurn(sessionId, turn)
   })
+
+  dictationService = new DictationService({
+    getAuth: async () => requireAuthManager(),
+    getSettings: () => (vm.getVaultPath() === null ? null : vm.getSettings())
+  })
 }
 
 async function shutdownServices(): Promise<void> {
   if (shutdownPromise) return shutdownPromise
   shutdownPromise = (async () => {
+    try {
+      dictationService?.stop(false)
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
     try {
       await voiceService?.stopAllVoice(false)
     } catch {
@@ -656,6 +669,9 @@ function registerIpcHandlers(): void {
       const updated = requireVaultManager().updateSettings(patch)
       if (patch.theme !== undefined) {
         applyTheme(updated.theme, false)
+      }
+      if (patch.dictationProvider !== undefined || patch.dictationModel !== undefined) {
+        dictationService?.stop(true)
       }
       return updated
     }
@@ -1010,8 +1026,9 @@ function registerIpcHandlers(): void {
     }
   })
 
-  // --- voice.* ---
+  // --- voice.* & dictation.* ---
   voiceService?.registerIpc()
+  dictationService?.registerIpc()
 }
 
 interface CreateWindowOptions {

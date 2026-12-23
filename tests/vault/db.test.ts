@@ -49,7 +49,9 @@ describe('vault/db (VaultDatabase)', () => {
       },
       voiceProvider: 'google',
       voiceModel: 'gemini-live-duplex-1',
-      voiceId: 'Aoede'
+      voiceId: 'Aoede',
+      dictationProvider: 'groq',
+      dictationModel: 'whisper-large-v3-turbo'
     })
 
     expect(updated.theme).toBe('panda')
@@ -72,6 +74,8 @@ describe('vault/db (VaultDatabase)', () => {
     expect(updated.voiceProvider).toBe('google')
     expect(updated.voiceModel).toBe('gemini-live-duplex-1')
     expect(updated.voiceId).toBe('Aoede')
+    expect(updated.dictationProvider).toBe('groq')
+    expect(updated.dictationModel).toBe('whisper-large-v3-turbo')
 
     db.close()
     db = new VaultDatabase(vaultDir)

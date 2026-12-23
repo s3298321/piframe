@@ -64,6 +64,10 @@ export interface VaultSettings {
   voiceModel: string | null
   /** Preferred voice persona ID for the active provider, or null for provider default. */
   voiceId: string | null
+  /** Preferred speech-to-text dictation provider ID, or null for auto. */
+  dictationProvider: string | null
+  /** Preferred dictation model ID for the active provider, or null for provider default. */
+  dictationModel: string | null
 }
 
 export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
@@ -80,7 +84,9 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS },
   voiceProvider: null,
   voiceModel: null,
-  voiceId: null
+  voiceId: null,
+  dictationProvider: null,
+  dictationModel: null
 }
 
 export interface VaultTreeNode {
@@ -733,4 +739,68 @@ export interface VoiceTurnCommit {
   voiceProvider: string
   voiceModel: string
   timestamp: number
+}
+
+// =============================================================================
+// Speech-to-Text Dictation Contracts
+// =============================================================================
+
+export type DictationTransportKind = 'webrtc-sdp' | 'websocket-pcm' | 'batch-audio'
+
+export interface DictationModelOption {
+  id: string
+  name: string
+  description?: string
+  /** Transport protocol used by this dictation model. */
+  transport: DictationTransportKind
+}
+
+export interface DictationProviderInfo {
+  id: string
+  name: string
+  transport: DictationTransportKind
+  available: boolean
+  unavailableReason?: string
+  defaultModel: string
+  models: DictationModelOption[]
+}
+
+export interface DictationBeginResult {
+  ok: true
+  providerId: string
+  model: string
+  transport: DictationTransportKind
+}
+
+export interface DictationConnectArgs {
+  offerSdp?: string
+}
+
+export type DictationConnectResult =
+  | {
+      transport: 'webrtc-sdp'
+      answerSdp: string
+      providerId: string
+      model: string
+    }
+  | {
+      transport: 'websocket-pcm'
+      url: string
+      protocols?: string[]
+      protocol: 'mistral-realtime'
+      sampleRate: number
+      providerId: string
+      model: string
+    }
+
+export interface DictationTranscribeArgs {
+  audio: Uint8Array
+  mimeType: string
+  filename?: string
+}
+
+export interface DictationTranscribeResult {
+  text: string
+  providerId: string
+  model: string
 }

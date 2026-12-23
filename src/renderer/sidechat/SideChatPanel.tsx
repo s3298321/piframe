@@ -40,10 +40,16 @@ import { useComposerDraft } from './useComposerDraft'
 import { isDraftSession, type PiChatState } from './usePiChat'
 import SessionsView from './SessionsView'
 import ExtensionDialog from './ExtensionDialog'
-import { VoiceModeIcon } from '../voice/VoiceIcons'
+import {
+  DictationSpinnerIcon,
+  DictationStopIcon,
+  MicIcon,
+  VoiceModeIcon
+} from '../voice/VoiceIcons'
 import { VoiceBottomBar } from '../voice/VoiceBottomBar'
 import { VoiceTransitionOverlay, warmVoiceTransition } from '../voice/VoiceTransitionOverlay'
 import { warmWebRtcFactory } from '../voice/transport'
+import { useDictation } from '../dictation/useDictation'
 import { useVoiceSession, type VoiceLiveTurn } from '../voice/useVoiceSession'
 
 export interface SideChatPanelProps {
@@ -55,6 +61,8 @@ export interface SideChatPanelProps {
   voiceProvider?: string | null
   voiceModel?: string | null
   voiceId?: string | null
+  dictationProvider?: string | null
+  dictationModel?: string | null
   quote: ChatQuote | null
   extensions?: ExtensionRegistryState
   themeState?: ThemeState
@@ -698,6 +706,8 @@ export default function SideChatPanel({
   voiceProvider = null,
   voiceModel = null,
   voiceId = null,
+  dictationProvider: _dictationProvider = null,
+  dictationModel: _dictationModel = null,
   quote,
   extensions,
   themeState,
@@ -916,6 +926,25 @@ export default function SideChatPanel({
     voiceId,
     ensureMaterialized: chat.ensureMaterialized,
     onSessionMessagesSynced: chat.syncSessionMessages
+  })
+
+  const dictationAvailable = useMemo(
+    () => (chat.dictationProviders ?? []).some((p) => p.available),
+    [chat.dictationProviders]
+  )
+
+  const dictation = useDictation({
+    enabled:
+      visible &&
+      view === 'chat' &&
+      dictationAvailable &&
+      piReady &&
+      !answering &&
+      voice.mode === 'idle',
+    scope: chat.activeId,
+    draft,
+    setDraft,
+    field
   })
 
   useEffect(() => {
@@ -1268,6 +1297,7 @@ export default function SideChatPanel({
   )
 
   const submit = useCallback(async (): Promise<void> => {
+    if (dictation.locked()) return
     const text = draft.trim()
     const attachedMedia = pendingAttachments
     const sessionKey = chat.activeId
@@ -1310,6 +1340,7 @@ export default function SideChatPanel({
       submittingRef.current = false
     }
   }, [
+    dictation,
     piReady,
     draft,
     pendingAttachments,
@@ -1411,7 +1442,7 @@ export default function SideChatPanel({
   }, [voice.hangUp])
 
   const handleEnterVoice = useCallback((): void => {
-    if (answering || voice.mode !== 'idle') return
+    if (dictation.locked() || answering || voice.mode !== 'idle') return
     const pane = paneRef.current?.getBoundingClientRect()
     const btn = voiceBtnRef.current?.getBoundingClientRect()
     const origin =
@@ -1426,11 +1457,12 @@ export default function SideChatPanel({
           }
         : null
     void voice.enter(origin)
-  }, [answering, voice.mode, voice.enter])
+  }, [dictation, answering, voice.mode, voice.enter])
 
   const hasComposerContent = draft.trim().length > 0 || pendingAttachments.length > 0
 
-  const showVoiceButton = !hasComposerContent && !answering && piReady && voiceAvailable
+  const showVoiceButton =
+    !hasComposerContent && !answering && piReady && dictation.phase === 'idle' && voiceAvailable
 
   const sidechatClass = `sidechat${
     voice.mode === 'entering'
@@ -1955,6 +1987,11 @@ export default function SideChatPanel({
             })}
           </div>
         )}
+        {dictation.notice && (
+          <div className="sidechat-dictation-notice" role="status">
+            {dictation.notice}
+          </div>
+        )}
         {(unsupportedMediaMessage || mediaNotice) && (
           <div
             className={`sidechat-media-notice${unsupportedMediaMessage ? ' warn' : ''}`}
@@ -1975,6 +2012,8 @@ export default function SideChatPanel({
         )}
         <div
           className={`sidechat-box${!piReady ? ' disabled' : ''}`}
+          data-dictation={dictation.phase}
+          data-speaking={dictation.speaking}
           aria-disabled={!piReady || undefined}
           onMouseDown={(event) => {
             if (!piReady) return
@@ -2003,6 +2042,7 @@ export default function SideChatPanel({
               value={draft}
               rows={1}
               disabled={!piReady}
+              readOnly={dictation.phase !== 'idle'}
               placeholder={
                 quote
                   ? 'Ask about the highlighted passage…'
@@ -2013,6 +2053,7 @@ export default function SideChatPanel({
                       : 'Ask anything, / for commands…'
               }
               onChange={(event) => {
+                if (dictation.notice) dictation.clearNotice()
                 setDraft(event.target.value)
               }}
               onPaste={handleComposerPaste}
@@ -2133,6 +2174,49 @@ export default function SideChatPanel({
 
             <span className="sidechat-actions-spacer" />
 
+            {dictationAvailable && (
+              <button
+                type="button"
+                className="sidechat-dictate"
+                data-phase={dictation.phase}
+                aria-pressed={dictation.phase !== 'idle'}
+                aria-label={
+                  dictation.phase === 'idle'
+                    ? 'Dictate'
+                    : dictation.phase === 'connecting'
+                      ? 'Connecting dictation…'
+                      : dictation.phase === 'finishing'
+                        ? 'Finishing dictation…'
+                        : 'Stop dictation'
+                }
+                title={
+                  dictation.phase === 'idle'
+                    ? 'Dictate'
+                    : dictation.phase === 'connecting'
+                      ? 'Connecting dictation… (click to cancel)'
+                      : dictation.phase === 'finishing'
+                        ? 'Finishing dictation…'
+                        : 'Stop dictation'
+                }
+                disabled={
+                  !piReady ||
+                  !chat.activeId ||
+                  answering ||
+                  voice.mode !== 'idle' ||
+                  dictation.phase === 'finishing'
+                }
+                onClick={dictation.toggle}
+              >
+                {dictation.phase === 'idle' ? (
+                  <MicIcon size={16} />
+                ) : dictation.phase === 'connecting' ? (
+                  <DictationSpinnerIcon size={16} />
+                ) : (
+                  <DictationStopIcon size={16} />
+                )}
+              </button>
+            )}
+
             {answering && !hasComposerContent ? (
               <button
                 key="stop"
@@ -2169,7 +2253,8 @@ export default function SideChatPanel({
                   !hasComposerContent ||
                   !chat.activeId ||
                   stagingMedia ||
-                  Boolean(unsupportedMediaMessage)
+                  Boolean(unsupportedMediaMessage) ||
+                  dictation.phase !== 'idle'
                 }
                 onClick={() => void submit()}
               >
