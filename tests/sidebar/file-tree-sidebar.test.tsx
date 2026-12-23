@@ -89,6 +89,8 @@ describe('FileTreeSidebar', () => {
   function renderSidebar(
     showHiddenFiles?: boolean,
     callbacks?: {
+      width?: number
+      onWidthChange?: (width: number) => void
       expandedFolders?: string[]
       onExpandedFoldersChange?: (expandedFolders: string[]) => void
       onCreateFile?: (parentRelPath: string, name: string) => Promise<void>
@@ -107,8 +109,8 @@ describe('FileTreeSidebar', () => {
           expandedFolders={callbacks?.expandedFolders}
           onExpandedFoldersChange={callbacks?.onExpandedFoldersChange}
           activeFilePath="test.txt"
-          width={230}
-          onWidthChange={vi.fn()}
+          width={callbacks?.width ?? 230}
+          onWidthChange={callbacks?.onWidthChange ?? vi.fn()}
           onSelectFile={vi.fn()}
           onCreateFile={callbacks?.onCreateFile ?? vi.fn(async () => undefined)}
           onCreateFolder={vi.fn(async () => undefined)}
@@ -438,5 +440,61 @@ describe('FileTreeSidebar', () => {
       'make-file-public',
       expect.objectContaining({ path: 'personal/diary.md' })
     )
+  })
+
+  it('resizes smoothly relative to the drag delta without jumping when offset by a left ribbon', () => {
+    const onWidthChange = vi.fn()
+    renderSidebar(false, { width: 230, onWidthChange })
+
+    const aside = container.querySelector('aside.writing-sidebar') as HTMLElement
+    vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue({
+      x: 44,
+      y: 38,
+      left: 44,
+      top: 38,
+      width: 230,
+      height: 600,
+      right: 274,
+      bottom: 638,
+      toJSON: () => ({})
+    })
+
+    const grip = container.querySelector('.sidebar-grip') as HTMLDivElement
+    expect(grip).not.toBeNull()
+
+    // Start dragging from the grip at x = 274 (44px left ribbon + 230px sidebar)
+    const PointerEventCtor = window.PointerEvent ?? MouseEvent
+    act(() => {
+      grip.dispatchEvent(new PointerEventCtor('pointerdown', { bubbles: true, button: 0, clientX: 274 }))
+    })
+    act(() => {
+      window.dispatchEvent(new PointerEventCtor('pointermove', { bubbles: true, clientX: 275 }))
+    })
+    expect(onWidthChange).toHaveBeenLastCalledWith(231)
+
+    act(() => {
+      window.dispatchEvent(new PointerEventCtor('pointermove', { bubbles: true, clientX: 254 }))
+    })
+    expect(onWidthChange).toHaveBeenLastCalledWith(210)
+
+    // Clamps to MIN_SIDEBAR_WIDTH (170) and MAX_SIDEBAR_WIDTH (420)
+    act(() => {
+      window.dispatchEvent(new PointerEventCtor('pointermove', { bubbles: true, clientX: 100 }))
+    })
+    expect(onWidthChange).toHaveBeenLastCalledWith(170)
+
+    act(() => {
+      window.dispatchEvent(new PointerEventCtor('pointermove', { bubbles: true, clientX: 800 }))
+    })
+    expect(onWidthChange).toHaveBeenLastCalledWith(420)
+
+    act(() => {
+      window.dispatchEvent(new PointerEventCtor('pointerup', { bubbles: true }))
+    })
+    onWidthChange.mockClear()
+    act(() => {
+      window.dispatchEvent(new PointerEventCtor('pointermove', { bubbles: true, clientX: 300 }))
+    })
+    expect(onWidthChange).not.toHaveBeenCalled()
   })
 })

@@ -88,6 +88,7 @@ interface ActiveVaultContext {
 function defaultSettingsCopy(): VaultSettings {
   return {
     ...DEFAULT_VAULT_SETTINGS,
+    hiddenRibbonWorkspaces: [],
     expandedFolders: [],
     fileHandlerOverrides: {},
     threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS }

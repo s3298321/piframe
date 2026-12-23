@@ -432,7 +432,7 @@ button.sidechat-close:hover { color: var(--fg); background: var(--chip-bg); }
   padding: 0 1.85rem 0 1.85rem;
   font-size: 0.8rem;
   border-radius: 7px;
-  background: var(--card);
+  background: color-mix(in srgb, var(--card) 50%, transparent);
 }
 .sidechat-sessions-search input[type=search]::-webkit-search-cancel-button {
   -webkit-appearance: none;
@@ -503,9 +503,16 @@ button.sidechat-close:hover { color: var(--fg); background: var(--chip-bg); }
 .sidechat-session-row:hover {
   background: color-mix(in srgb, var(--fg) 7%, transparent);
 }
-.sidechat-session-row.active {
-  background: var(--selected);
-  box-shadow: inset 0 0 0 1px var(--selected-edge);
+.sidechat-session-row-owned-wrap > .pf-tooltip-trigger {
+  display: block;
+  width: 100%;
+}
+.sidechat-session-row.owned-by-other {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.sidechat-session-row.owned-by-other:hover {
+  background: transparent;
 }
 .sidechat-session-row:focus-visible {
   outline: none;

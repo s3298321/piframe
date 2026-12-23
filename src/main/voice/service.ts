@@ -42,7 +42,7 @@ export interface VoiceServiceDeps {
   registry?: VoiceProviderRegistry
   getAuth: () => Promise<VoiceAuthResolver | null>
   getSettings: () => VaultSettings | null
-  getVoiceContext: (sessionId: string) => Promise<PiVoiceContext>
+  getVoiceContext: (sessionId: string, windowId?: number) => Promise<PiVoiceContext>
   runDelegation: (
     sessionId: string,
     callId: string,
@@ -212,7 +212,7 @@ export class VoiceService {
           ? requestedVoice
           : provider.defaultVoice
 
-      const voiceContext = await this.deps.getVoiceContext(args.sessionId)
+      const voiceContext = await this.deps.getVoiceContext(args.sessionId, sender.id)
       const instructions = buildVoiceSystemInstructions(voiceContext, provider.id)
 
       const connected = await provider.connect(

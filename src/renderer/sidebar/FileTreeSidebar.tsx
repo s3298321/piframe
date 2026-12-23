@@ -151,6 +151,7 @@ export default function FileTreeSidebar({
   const [rootMenuPoint, setRootMenuPoint] = useState<{ x: number; y: number } | null>(null)
   const closeRootMenu = useCallback((): void => setRootMenuPoint(null), [])
   const draggingRef = useRef<DraggedEntry | null>(null)
+  const sidebarRef = useRef<HTMLElement>(null)
   const visibleTree = useMemo(
     () => filterHiddenTreeNodes(tree, showHiddenFiles),
     [tree, showHiddenFiles]
@@ -282,19 +283,26 @@ export default function FileTreeSidebar({
 
   const startResize = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return
       event.preventDefault()
+      const startX = event.clientX
+      const renderedWidth = sidebarRef.current?.getBoundingClientRect().width ?? 0
+      const startWidth = renderedWidth > 0 ? renderedWidth : width
       const onMovePointer = (move: PointerEvent): void => {
-        const clamped = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, move.clientX))
+        const nextWidth = Math.round(startWidth + (move.clientX - startX))
+        const clamped = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, nextWidth))
         onWidthChange(clamped)
       }
       const onUp = (): void => {
         window.removeEventListener('pointermove', onMovePointer)
         window.removeEventListener('pointerup', onUp)
+        window.removeEventListener('pointercancel', onUp)
       }
       window.addEventListener('pointermove', onMovePointer)
       window.addEventListener('pointerup', onUp)
+      window.addEventListener('pointercancel', onUp)
     },
-    [onWidthChange]
+    [onWidthChange, width]
   )
 
   const vaultMenuItems: MenuItem[] = [
@@ -562,6 +570,7 @@ export default function FileTreeSidebar({
 
   return (
     <aside
+      ref={sidebarRef}
       className="sidebar writing-sidebar"
       style={{ width }}
       onContextMenu={(event) => {

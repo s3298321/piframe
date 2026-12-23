@@ -116,8 +116,9 @@ function MenuPortal({
 
   useEffect(() => {
     if (!open) return
-    const checked = itemsRef.current.findIndex((item) => item.checked)
-    setActive(checked >= 0 ? checked : 0)
+    const checked = itemsRef.current.findIndex((item) => item.checked && !item.disabled)
+    const firstEnabled = itemsRef.current.findIndex((item) => !item.disabled)
+    setActive(checked >= 0 ? checked : firstEnabled)
     panel.current?.focus()
   }, [open, point])
 
@@ -163,20 +164,39 @@ function MenuPortal({
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
-      if (!items.length) return
+      if (!items.length || items.every((item) => item.disabled)) return
       const step = event.key === 'ArrowDown' ? 1 : -1
-      setActive((i) => (i + step + items.length) % items.length)
+      setActive((current) => {
+        let next = current < 0 ? (step > 0 ? 0 : items.length - 1) : (current + step + items.length) % items.length
+        for (let tries = 0; tries < items.length; tries += 1) {
+          if (!items[next]?.disabled) return next
+          next = (next + step + items.length) % items.length
+        }
+        return -1
+      })
       return
     }
     if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault()
       if (!items.length) return
-      setActive(event.key === 'Home' ? 0 : items.length - 1)
+      if (event.key === 'Home') {
+        const first = items.findIndex((item) => !item.disabled)
+        setActive(first)
+      } else {
+        let last = -1
+        for (let idx = items.length - 1; idx >= 0; idx -= 1) {
+          if (!items[idx]?.disabled) {
+            last = idx
+            break
+          }
+        }
+        setActive(last)
+      }
       return
     }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
-      const item = items[active]
+      const item = active >= 0 ? items[active] : undefined
       if (item) choose(item)
       return
     }
@@ -185,7 +205,9 @@ function MenuPortal({
       const text =
         (now - typed.current.at < 700 ? typed.current.text : '') + event.key.toLowerCase()
       typed.current = { text, at: now }
-      const found = items.findIndex((item) => item.label.toLowerCase().startsWith(text))
+      const found = items.findIndex(
+        (item) => !item.disabled && item.label.toLowerCase().startsWith(text)
+      )
       if (found >= 0) setActive(found)
     }
   }
@@ -229,10 +251,10 @@ function MenuPortal({
                   : 'menuitemradio'
             }
             {...(item.checked === undefined ? {} : { 'aria-checked': item.checked })}
-            className={`pf-menu-item menu-item${i === active ? ' active' : ''}${
+            className={`pf-menu-item menu-item${!item.disabled && i === active ? ' active' : ''}${
               item.danger ? ' danger' : ''
             }${item.checked ? ' checked' : ''}${item.className ? ` ${item.className}` : ''}`}
-            onMouseEnter={() => setActive(i)}
+            onMouseEnter={() => setActive(item.disabled ? -1 : i)}
             onClick={() => choose(item)}
           >
             {item.icon && (

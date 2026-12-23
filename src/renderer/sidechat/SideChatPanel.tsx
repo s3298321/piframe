@@ -1498,7 +1498,7 @@ export default function SideChatPanel({
       {view === 'sessions' ? (
         <SessionsView
           sessions={chat.sessions}
-          activeId={chat.activeId}
+          currentWindowId={chat.currentWindowId ?? null}
           onSelectSession={(id) => {
             chat.openSession(id)
             setView('chat')

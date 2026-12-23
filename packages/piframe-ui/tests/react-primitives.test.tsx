@@ -6,6 +6,7 @@ import {
   Banner,
   Button,
   ConfirmDialog,
+  ContextMenu,
   Disclosure,
   FilePaneHeader,
   FindBar,
@@ -190,5 +191,38 @@ describe('@piframe/ui React primitives', () => {
     expect(menuItem.textContent).toContain('Reveal in Finder')
     act(() => menuItem.click())
     expect(onReveal).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps disabled ContextMenu items unhighlighted and unselectable, and dismisses Tooltip on right-click', () => {
+    const onSelect = vi.fn()
+    const onClose = vi.fn()
+    const host = mount(
+      <div>
+        <IconButton icon="folder" aria-label="Files" tooltip="Files" />
+        <ContextMenu
+          point={{ x: 20, y: 20 }}
+          items={[{ id: 'hide', label: 'Hide', disabled: true, onSelect }]}
+          onClose={onClose}
+        />
+      </div>
+    )
+
+    const disabledItem = document.body.querySelector<HTMLButtonElement>('.pf-menu-item')!
+    expect(disabledItem.disabled).toBe(true)
+    expect(disabledItem.classList.contains('active')).toBe(false)
+    act(() => disabledItem.click())
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+
+    const filesBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Files"]')!
+    act(() => {
+      filesBtn.focus()
+    })
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe('Files')
+
+    act(() => {
+      filesBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    })
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
   })
 })

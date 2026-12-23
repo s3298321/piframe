@@ -47,6 +47,8 @@ export interface VaultSettings {
   activeFilePath: string | null
   /** Active left-ribbon workspace ID ('files' by default, or an extension workspace ID). */
   activeWorkspaceId: string
+  /** Extension workspace keys (`<extensionId>:<workspaceId>`) hidden from the left ribbon. */
+  hiddenRibbonWorkspaces: string[]
   /** Whether dotfiles and dot-directories (e.g. `.pi`, `.gitignore`) are shown in the file tree. */
   showHiddenFiles: boolean
   /** Vault-relative paths of folders currently expanded in the file tree sidebar. */
@@ -78,6 +80,7 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   sidebarWidth: 230,
   activeFilePath: null,
   activeWorkspaceId: 'files',
+  hiddenRibbonWorkspaces: [],
   showHiddenFiles: false,
   expandedFolders: [],
   fileHandlerOverrides: {},
@@ -87,6 +90,36 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   voiceId: null,
   dictationProvider: null,
   dictationModel: null
+}
+
+/**
+ * Vault-wide settings synchronized across all open windows in the same vault.
+ * Per-window layout/navigation fields (`activeWorkspaceId`, `activeFilePath`, `chatOpen`,
+ * `chatWidth`, `sidebarWidth`, `expandedFolders`) remain independent per open window.
+ */
+export const SHARED_VAULT_SETTING_KEYS = [
+  'theme',
+  'textScale',
+  'hiddenRibbonWorkspaces',
+  'showHiddenFiles',
+  'fileHandlerOverrides',
+  'threadTitleGeneration',
+  'voiceProvider',
+  'voiceModel',
+  'voiceId',
+  'dictationProvider',
+  'dictationModel'
+] as const satisfies ReadonlyArray<keyof VaultSettings>
+
+export interface WindowContextInfo {
+  windowId: number
+  initialWorkspaceId: string | null
+  isSecondaryWindow: boolean
+}
+
+export interface SessionClaimResult {
+  claimed: boolean
+  ownerWindowId: number | null
 }
 
 export interface VaultTreeNode {
@@ -291,6 +324,8 @@ export interface PiSessionSummary {
   modelId: string | null
   thinkingLevel: PiThinkingLevel
   status: PiSessionStatus
+  /** WebContents ID of the window that currently owns this session, or null if unowned. */
+  ownerWindowId?: number | null
 }
 
 export type PiModelInputModality = 'text' | 'image'
@@ -840,6 +875,7 @@ export type PiStreamEvent =
   | { sessionId: string; type: 'compaction_start'; reason: string }
   | { sessionId: string; type: 'compaction_end'; aborted?: boolean; errorMessage?: string }
   | { sessionId: string; type: 'session_updated'; session: PiSessionSummary }
+  | { sessionId: string; type: 'session_deleted' }
   | { sessionId: string; type: 'state_changed'; state: PiLiveState }
   | { sessionId: string; type: 'environment_changed'; environment: PiEnvironmentInfo }
   | { sessionId: string; type: 'extensions_changed'; extensions: PiframeExtensionDescriptor[] }

@@ -53,6 +53,7 @@ const DEFAULT_PI_ENVIRONMENT: PiEnvironmentInfo = {
 }
 
 export interface PiChatState {
+  currentWindowId?: number | null
   piEnvironment: PiEnvironmentInfo
   liveState: PiLiveState | null
   sessions: PiSessionSummary[]
@@ -111,7 +112,33 @@ function readSavedActiveSession(storageKey: string): string | null {
   }
 }
 
-export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
+export interface UsePiChatOptions {
+  windowId?: number | null
+  isSecondaryWindow?: boolean
+}
+
+function isOwnedByOtherWindow(
+  session: Pick<PiSessionSummary, 'ownerWindowId'>,
+  currentWindowId: number | null
+): boolean {
+  return (
+    session.ownerWindowId != null &&
+    currentWindowId != null &&
+    session.ownerWindowId !== currentWindowId
+  )
+}
+
+export function usePiChat(
+  vaultPath: string,
+  visible: boolean,
+  options?: UsePiChatOptions
+): PiChatState {
+  const currentWindowId = options?.windowId ?? null
+  const isSecondaryWindow = Boolean(options?.isSecondaryWindow)
+  const currentWindowIdRef = useRef<number | null>(currentWindowId)
+  currentWindowIdRef.current = currentWindowId
+  const isSecondaryWindowRef = useRef(isSecondaryWindow)
+  isSecondaryWindowRef.current = isSecondaryWindow
   const storageKey = `piframe:active-session:${vaultPath}`
   const [piEnvironment, setPiEnvironment] = useState<PiEnvironmentInfo>(DEFAULT_PI_ENVIRONMENT)
   const [liveState, setLiveState] = useState<PiLiveState | null>(null)
@@ -332,8 +359,27 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
         const sorted = sortSessions(list)
         setSessions(sorted)
 
-        const saved = readSavedActiveSession(storageKey)
-        const chosen = saved ? sorted.find((s) => s.id === saved) ?? null : sorted[0] ?? null
+        const winId = currentWindowIdRef.current
+        const secondary = isSecondaryWindowRef.current
+        const saved = secondary ? null : readSavedActiveSession(storageKey)
+        const candidate = secondary
+          ? null
+          : saved
+            ? sorted.find((s) => s.id === saved && !isOwnedByOtherWindow(s, winId)) ?? null
+            : sorted.find((s) => !isOwnedByOtherWindow(s, winId)) ?? null
+
+        let chosen: PiSessionSummary | null = candidate
+        if (chosen && typeof window.piframe.pi.claimSession === 'function') {
+          const claim = await window.piframe.pi.claimSession(chosen.id).catch(() => ({
+            claimed: true,
+            ownerWindowId: winId
+          }))
+          if (cancelled) return
+          if (!claim.claimed) {
+            chosen = null
+          }
+        }
+
         if (chosen) {
           setCurrentDraft(null)
           setActiveId(chosen.id)
@@ -394,7 +440,9 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
           break
 
         case 'state_changed':
-          setLiveState(event.state)
+          if (!sid || activeRef.current === sid) {
+            setLiveState(event.state)
+          }
           break
 
         case 'agent_start':
@@ -622,6 +670,36 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
           break
         }
 
+        case 'session_deleted': {
+          activeTextRuns.current.delete(sid)
+          textBuffers.current.delete(sid)
+          thinkingBuffers.current.delete(sid)
+          toolsBySession.current.delete(sid)
+          pendingDialogsBySession.current.delete(sid)
+          pendingChatBlocksBySession.current.delete(sid)
+          setBusy((current) => {
+            if (!current.has(sid)) return current
+            const next = new Set(current)
+            next.delete(sid)
+            return next
+          })
+          setSessions((current) => current.filter((s) => s.id !== sid))
+          setMessagesBySession((current) => {
+            if (!current.has(sid)) return current
+            const next = new Map(current)
+            next.delete(sid)
+            return next
+          })
+          if (activeRef.current === sid) {
+            const nextDraft = makeDraft()
+            setCurrentDraft(nextDraft)
+            setActiveId(nextDraft.id)
+            activeRef.current = nextDraft.id
+            syncVisibleStream(nextDraft.id)
+          }
+          break
+        }
+
         case 'error':
           if (!sid || activeRef.current === sid) {
             setError(event.message)
@@ -641,10 +719,26 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
       }
       notificationTimers.current.clear()
     }
-  }, [loadMessages])
+  }, [loadMessages, makeDraft, setCurrentDraft, syncVisibleStream])
+
+  const startNew = useCallback((): void => {
+    setError(null)
+    if (typeof window.piframe.pi.claimSession === 'function') {
+      void window.piframe.pi.claimSession(null).catch(() => undefined)
+    }
+    const nextDraft = makeDraft()
+    setCurrentDraft(nextDraft)
+    setActiveId(nextDraft.id)
+    activeRef.current = nextDraft.id
+    syncVisibleStream(nextDraft.id)
+  }, [makeDraft, setCurrentDraft, syncVisibleStream])
 
   const openSession = useCallback(
     (id: string): void => {
+      const target = sessionsRef.current.find((s) => s.id === id)
+      if (target && isOwnedByOtherWindow(target, currentWindowIdRef.current)) {
+        return
+      }
       setError(null)
       setCurrentDraft(null)
       setActiveId(id)
@@ -655,20 +749,42 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
         // Ignore storage errors.
       }
       syncVisibleStream(id)
+      if (typeof window.piframe.pi.claimSession === 'function') {
+        void window.piframe.pi
+          .claimSession(id)
+          .then((result) => {
+            if (!result.claimed) {
+              if (activeRef.current === id) {
+                startNew()
+              }
+              void refreshSessions().catch(() => undefined)
+            }
+          })
+          .catch(() => undefined)
+      }
       void loadMessages(id)
       void loadPendingExtensionDialog(id)
+      if (typeof window.piframe.pi.getLiveState === 'function') {
+        void window.piframe.pi
+          .getLiveState(id)
+          .then((live) => {
+            if (live && activeRef.current === id) {
+              setLiveState(live)
+            }
+          })
+          .catch(() => undefined)
+      }
     },
-    [storageKey, setCurrentDraft, syncVisibleStream, loadMessages, loadPendingExtensionDialog]
+    [
+      storageKey,
+      setCurrentDraft,
+      syncVisibleStream,
+      startNew,
+      refreshSessions,
+      loadMessages,
+      loadPendingExtensionDialog
+    ]
   )
-
-  const startNew = useCallback((): void => {
-    setError(null)
-    const nextDraft = makeDraft()
-    setCurrentDraft(nextDraft)
-    setActiveId(nextDraft.id)
-    activeRef.current = nextDraft.id
-    syncVisibleStream(nextDraft.id)
-  }, [makeDraft, setCurrentDraft, syncVisibleStream])
 
   const ensureMaterialized = useCallback(
     async (id: string, titleHint?: string): Promise<PiSessionSummary> => {
@@ -750,7 +866,8 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
           return next
         })
         if (activeRef.current === id) {
-          const nextSession = remaining[0] ?? null
+          const nextSession =
+            remaining.find((s) => !isOwnedByOtherWindow(s, currentWindowIdRef.current)) ?? null
           if (nextSession) {
             openSession(nextSession.id)
           } else {
@@ -937,6 +1054,7 @@ export function usePiChat(vaultPath: string, visible: boolean): PiChatState {
   const streaming = activeId !== null && (busy.has(activeId) || streamingText !== null)
 
   return {
+    currentWindowId,
     piEnvironment,
     liveState,
     sessions,

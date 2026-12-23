@@ -12,13 +12,14 @@ import type {
   VaultInfo,
   VaultSettings,
   VaultState,
-  VaultTreeNode
+  VaultTreeNode,
+  WindowContextInfo
 } from '@shared/types'
 import { Banner } from '@piframe/ui/react'
 import { applyThemeVariables } from '../core'
 import ActionButton, { Icon } from './components/ActionButton'
 import ConfirmDialog, { type ConfirmRequest } from './components/ConfirmDialog'
-import LeftRibbon from './components/LeftRibbon'
+import LeftRibbon, { getRibbonWorkspaceKey } from './components/LeftRibbon'
 import OpenWithDialog from './components/OpenWithDialog'
 import PiframeLogo from './components/PiframeLogo'
 import TitleBar from './components/TitleBar'
@@ -223,6 +224,11 @@ export function App(): JSX.Element {
     effectiveAppearance: 'dark',
     reducedTransparency: false
   })
+  const [windowContext, setWindowContext] = useState<WindowContextInfo>({
+    windowId: 0,
+    initialWorkspaceId: null,
+    isSecondaryWindow: false
+  })
   const [booting, setBooting] = useState(true)
   const [bootError, setBootError] = useState<string | null>(null)
   const [openingVault, setOpeningVault] = useState<{ path: string; name: string } | null>(null)
@@ -239,15 +245,19 @@ export function App(): JSX.Element {
     let cancelled = false
     void (async () => {
       try {
-        const [theme, state, recent] = await Promise.all([
+        const [theme, state, recent, ctx] = await Promise.all([
           window.piframe.app.getTheme(),
           window.piframe.vault.getState(),
-          window.piframe.vault.getRecent()
+          window.piframe.vault.getRecent(),
+          typeof window.piframe.app.getWindowContext === 'function'
+            ? window.piframe.app.getWindowContext().catch(() => null)
+            : Promise.resolve(null)
         ])
         const exts = state
           ? await window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
           : undefined
         if (cancelled) return
+        if (ctx) setWindowContext(ctx)
         setThemeState(theme)
         applyDocumentTheme(theme)
         setInitialExtensions(exts)
@@ -328,6 +338,11 @@ export function App(): JSX.Element {
       if (recent !== null) {
         setRecentVaults(recent)
       }
+      setWindowContext((current) => ({
+        ...current,
+        initialWorkspaceId: null,
+        isSecondaryWindow: false
+      }))
       setVaultState(opened)
       setOpeningVault(null)
     } catch (err) {
@@ -445,6 +460,7 @@ export function App(): JSX.Element {
       key={vaultState.vault.path}
       initialVaultState={vaultState}
       initialExtensions={initialExtensions}
+      windowContext={windowContext}
       recentVaults={recentVaults}
       themeState={themeState}
       settingsModal={settingsModal}
@@ -459,6 +475,7 @@ export function App(): JSX.Element {
 function VaultWorkspaceShell({
   initialVaultState,
   initialExtensions,
+  windowContext,
   recentVaults,
   themeState,
   settingsModal,
@@ -469,6 +486,7 @@ function VaultWorkspaceShell({
 }: {
   initialVaultState: VaultState
   initialExtensions?: PiframeExtensionDescriptor[]
+  windowContext: WindowContextInfo
   recentVaults: VaultInfo[]
   themeState: ThemeState
   settingsModal: { open: boolean; tab: SettingsTab }
@@ -478,7 +496,12 @@ function VaultWorkspaceShell({
   onSelectVault: (vaultPath: string) => Promise<void>
 }): JSX.Element {
   const vault = initialVaultState.vault
-  const [settings, setSettings] = useState<VaultSettings>(initialVaultState.settings)
+  const [settings, setSettings] = useState<VaultSettings>(() => ({
+    ...initialVaultState.settings,
+    ...(windowContext.initialWorkspaceId
+      ? { activeWorkspaceId: windowContext.initialWorkspaceId }
+      : {})
+  }))
   const [tree, setTree] = useState<VaultTreeNode[]>(initialVaultState.tree)
   const [activeFilePath, setActiveFilePath] = useState<string | null>(() => {
     const saved = initialVaultState.settings.activeFilePath
@@ -509,19 +532,26 @@ function VaultWorkspaceShell({
   const showHiddenFilesRef = useRef(settings.showHiddenFiles)
   showHiddenFilesRef.current = settings.showHiddenFiles
 
-  const chat = usePiChat(vault.path, settings.chatOpen)
+  const chat = usePiChat(vault.path, settings.chatOpen, {
+    windowId: windowContext.windowId > 0 ? windowContext.windowId : null,
+    isSecondaryWindow: windowContext.isSecondaryWindow
+  })
   const extensions = useExtensions(vault.path, settings.fileHandlerOverrides, initialExtensions)
   const filesApi = useMemo(() => createExtensionFilesApi(), [])
 
-  const activeExtensionWorkspace = useMemo(
-    () =>
-      settings.activeWorkspaceId !== 'files'
-        ? extensions.findWorkspace(settings.activeWorkspaceId)
-        : null,
-    [settings.activeWorkspaceId, extensions]
+  const hiddenRibbonWorkspaceSet = useMemo(
+    () => new Set(settings.hiddenRibbonWorkspaces),
+    [settings.hiddenRibbonWorkspaces]
   )
 
-  // Fall back to 'files' if a previously selected extension workspace is no longer installed.
+  const activeExtensionWorkspace = useMemo(() => {
+    if (settings.activeWorkspaceId === 'files') return null
+    const ws = extensions.findWorkspace(settings.activeWorkspaceId)
+    if (!ws || hiddenRibbonWorkspaceSet.has(getRibbonWorkspaceKey(ws))) return null
+    return ws
+  }, [settings.activeWorkspaceId, extensions, hiddenRibbonWorkspaceSet])
+
+  // Fall back to 'files' if a previously selected extension workspace is hidden or no longer installed.
   const effectiveWorkspaceId = activeExtensionWorkspace ? activeExtensionWorkspace.id : 'files'
 
   // Keep visited extension workspaces mounted (parked) so switching between spaces
@@ -556,9 +586,28 @@ function VaultWorkspaceShell({
     setSettings((current) => ({ ...current, ...patch }))
     try {
       const persisted = await window.piframe.vault.updateSettings(patch)
-      setSettings(persisted)
+      setSettings((current) => {
+        // Apply only the patched keys from the persisted response so per-window layout
+        // fields (`activeWorkspaceId`, `activeFilePath`, etc.) are not overwritten by another window.
+        const next: VaultSettings = { ...current }
+        for (const key of Object.keys(patch) as Array<keyof VaultSettings>) {
+          if (patch[key] !== undefined) {
+            ;(next as unknown as Record<string, unknown>)[key] = persisted[key]
+          }
+        }
+        return next
+      })
     } catch (err) {
       setErrorBanner((err as Error).message)
+    }
+  }, [])
+
+  useEffect(() => {
+    const offShared = window.piframe.vault.onSettingsChanged?.((patch) => {
+      setSettings((current) => ({ ...current, ...patch }))
+    })
+    return () => {
+      offShared?.()
     }
   }, [])
 
@@ -635,6 +684,28 @@ function VaultWorkspaceShell({
     },
     [updateSettings]
   )
+
+  const handleHideRibbonWorkspace = useCallback(
+    (workspaceKey: string): void => {
+      const nextHidden = settings.hiddenRibbonWorkspaces.includes(workspaceKey)
+        ? settings.hiddenRibbonWorkspaces
+        : [...settings.hiddenRibbonWorkspaces, workspaceKey]
+      const patch: Partial<VaultSettings> = { hiddenRibbonWorkspaces: nextHidden }
+      if (
+        activeExtensionWorkspace &&
+        getRibbonWorkspaceKey(activeExtensionWorkspace) === workspaceKey
+      ) {
+        patch.activeWorkspaceId = 'files'
+      }
+      void updateSettings(patch)
+    },
+    [settings.hiddenRibbonWorkspaces, activeExtensionWorkspace, updateSettings]
+  )
+
+  const handleShowAllHiddenRibbonWorkspaces = useCallback((): void => {
+    if (settings.hiddenRibbonWorkspaces.length === 0) return
+    void updateSettings({ hiddenRibbonWorkspaces: [] })
+  }, [settings.hiddenRibbonWorkspaces.length, updateSettings])
 
   const handleCreateFile = useCallback(
     async (parentRelPath: string, name: string): Promise<void> => {
@@ -1102,7 +1173,13 @@ function VaultWorkspaceShell({
         <LeftRibbon
           activeWorkspaceId={effectiveWorkspaceId}
           workspaces={extensions.workspaces}
+          hiddenWorkspaceKeys={settings.hiddenRibbonWorkspaces}
           onSelectWorkspace={handleSelectWorkspace}
+          onOpenInNewWindow={(workspaceId) =>
+            void window.piframe.app.openWorkspaceWindow?.(workspaceId)
+          }
+          onHideWorkspace={handleHideRibbonWorkspace}
+          onShowAllHidden={handleShowAllHiddenRibbonWorkspaces}
           onOpenSettings={() => onSetSettingsModal({ open: true, tab: 'providers' })}
         />
 

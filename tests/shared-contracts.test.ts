@@ -11,6 +11,7 @@ describe('shared contracts', () => {
     expect(new Set(channels).size).toBe(channels.length)
 
     expect(IPC_CHANNELS.vault.removeRecent).toBe('vault:removeRecent')
+    expect(IPC_CHANNELS.vault.onSettingsChanged).toBe('vault:settingsChanged')
     expect(IPC_CHANNELS.files.stat).toBe('files:stat')
     expect(IPC_CHANNELS.files.readText).toBe('files:readText')
     expect(IPC_CHANNELS.files.readBytes).toBe('files:readBytes')
@@ -21,12 +22,15 @@ describe('shared contracts', () => {
     expect(IPC_CHANNELS.pi.listProviders).toBe('pi:listProviders')
     expect(IPC_CHANNELS.pi.installPackage).toBe('pi:installPackage')
     expect(IPC_CHANNELS.pi.respondChatBlockRequest).toBe('pi:respondChatBlockRequest')
+    expect(IPC_CHANNELS.pi.claimSession).toBe('pi:claimSession')
     expect(IPC_CHANNELS.extensions.list).toBe('extensions:list')
     expect(IPC_CHANNELS.extensions.callBackend).toBe('extensions:callBackend')
     expect(IPC_CHANNELS.extensions.getAllSettings).toBe('extensions:settings:getAll')
     expect(IPC_CHANNELS.extensions.setSecret).toBe('extensions:secrets:set')
     expect(IPC_CHANNELS.extensions.onSettingsChanged).toBe('extensions:settings:changed')
     expect(IPC_CHANNELS.app.windowReady).toBe('app:windowReady')
+    expect(IPC_CHANNELS.app.getWindowContext).toBe('app:getWindowContext')
+    expect(IPC_CHANNELS.app.openWorkspaceWindow).toBe('app:openWorkspaceWindow')
     expect(IPC_CHANNELS.dictation.listProviders).toBe('dictation:listProviders')
     expect(IPC_CHANNELS.dictation.begin).toBe('dictation:begin')
     expect(IPC_CHANNELS.dictation.connect).toBe('dictation:connect')
@@ -37,6 +41,7 @@ describe('shared contracts', () => {
 
   it('defaults to files workspace, bond theme, and hidden dotfiles', () => {
     expect(DEFAULT_VAULT_SETTINGS.activeWorkspaceId).toBe('files')
+    expect(DEFAULT_VAULT_SETTINGS.hiddenRibbonWorkspaces).toEqual([])
     expect(DEFAULT_VAULT_SETTINGS.theme).toBe('bond')
     expect(DEFAULT_VAULT_SETTINGS.showHiddenFiles).toBe(false)
     expect(DEFAULT_VAULT_SETTINGS.dictationProvider).toBeNull()

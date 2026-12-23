@@ -55,10 +55,26 @@ export interface SessionMetaInput {
 function defaultVaultSettings(): VaultSettings {
   return {
     ...DEFAULT_VAULT_SETTINGS,
+    hiddenRibbonWorkspaces: [],
     expandedFolders: [],
     fileHandlerOverrides: {},
     threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS }
   }
+}
+
+function sanitizeHiddenRibbonWorkspaces(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) {
+    return null
+  }
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue
+    const trimmed = entry.trim()
+    if (trimmed.length > 0) {
+      seen.add(trimmed)
+    }
+  }
+  return [...seen]
 }
 
 function sanitizeExpandedFolders(raw: unknown): string[] | null {
@@ -161,6 +177,13 @@ function applySettingValue(target: VaultSettings, key: string, value: unknown): 
         target.activeWorkspaceId = value.trim()
       }
       break
+    case 'hiddenRibbonWorkspaces': {
+      const sanitized = sanitizeHiddenRibbonWorkspaces(value)
+      if (sanitized !== null) {
+        target.hiddenRibbonWorkspaces = sanitized
+      }
+      break
+    }
     case 'showHiddenFiles':
       if (typeof value === 'boolean') {
         target.showHiddenFiles = value

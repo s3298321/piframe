@@ -12,7 +12,7 @@ import {
 
 export interface SessionsViewProps {
   sessions: PiSessionSummary[]
-  activeId: string | null
+  currentWindowId?: number | null
   onSelectSession: (id: string) => void
   onStartNew: () => void
   onRenameSession: (id: string, title: string) => Promise<void>
@@ -46,9 +46,9 @@ function prefersReducedMotion(): boolean {
 
 interface SessionRowItemProps {
   session: PiSessionSummary
-  isActive: boolean
   nowMs: number
   snippet?: string
+  ownedByOther?: boolean
   onSelect: (id: string) => void
   onContextMenu: (session: PiSessionSummary, event: ReactMouseEvent<HTMLButtonElement>) => void
   onKeyDown: (session: PiSessionSummary, event: ReactKeyboardEvent<HTMLButtonElement>) => void
@@ -56,9 +56,9 @@ interface SessionRowItemProps {
 
 function SessionRowItem({
   session,
-  isActive,
   nowMs,
   snippet,
+  ownedByOther = false,
   onSelect,
   onContextMenu,
   onKeyDown
@@ -103,19 +103,34 @@ function SessionRowItem({
   const orderTs = sessionOrderTimestamp(session)
   const time = session.status === 'idle' ? formatSessionRelativeTime(orderTs, nowMs) : null
 
-  return (
+  const rowButton = (
     <button
       type="button"
-      className={`sidechat-session-row${isActive ? ' active' : ''}${transition ? ' title-updated' : ''}`}
-      aria-current={isActive ? 'true' : undefined}
-      onClick={() => onSelect(session.id)}
-      onContextMenu={(event) => onContextMenu(session, event)}
-      onKeyDown={(event) => onKeyDown(session, event)}
+      className={`sidechat-session-row${transition ? ' title-updated' : ''}${
+        ownedByOther ? ' owned-by-other' : ''
+      }`}
+      aria-disabled={ownedByOther ? 'true' : undefined}
+      tabIndex={ownedByOther ? -1 : undefined}
+      onClick={() => {
+        if (!ownedByOther) onSelect(session.id)
+      }}
+      onContextMenu={(event) => {
+        if (ownedByOther) {
+          event.preventDefault()
+          event.stopPropagation()
+          return
+        }
+        onContextMenu(session, event)
+      }}
+      onKeyDown={(event) => {
+        if (ownedByOther) return
+        onKeyDown(session, event)
+      }}
     >
       <span className="sidechat-session-top">
         <span
           className={`sidechat-session-title${transition ? ' is-updating' : ''}`}
-          title={displayTitle}
+          title={ownedByOther ? undefined : displayTitle}
           data-outgoing-title={transition ? transition.outgoing : undefined}
         >
           {transition ? (
@@ -127,13 +142,13 @@ function SessionRowItem({
           )}
         </span>
         {session.status !== 'idle' ? (
-          <SessionStatusIndicator status={session.status} />
+          <SessionStatusIndicator status={session.status} disableTooltip={ownedByOther} />
         ) : (
           time?.short && (
             <time
               className="sidechat-session-time"
               dateTime={new Date(orderTs).toISOString()}
-              title={time.full}
+              title={ownedByOther ? undefined : time.full}
             >
               {time.short}
             </time>
@@ -143,6 +158,16 @@ function SessionRowItem({
       {snippet && <span className="sidechat-session-snippet">{snippet}</span>}
     </button>
   )
+
+  if (ownedByOther) {
+    return (
+      <div className="sidechat-session-row-owned-wrap">
+        <Tooltip label="Owned by another window">{rowButton}</Tooltip>
+      </div>
+    )
+  }
+
+  return rowButton
 }
 
 function searchableSessionsChanged(
@@ -165,57 +190,63 @@ function searchableSessionsChanged(
   return false
 }
 
-function SessionStatusIndicator({ status }: { status: PiSessionStatus }): JSX.Element | null {
+function SessionStatusIndicator({
+  status,
+  disableTooltip = false
+}: {
+  status: PiSessionStatus
+  disableTooltip?: boolean
+}): JSX.Element | null {
+  const wrap = (label: string, el: JSX.Element): JSX.Element =>
+    disableTooltip ? el : <Tooltip label={label}>{el}</Tooltip>
+
   switch (status) {
     case 'working':
-      return (
-        <Tooltip label="Working">
-          <span className="sidechat-session-status working" role="status" aria-label="Working">
-            <svg
-              className="sidechat-session-spinner"
-              viewBox="0 0 16 16"
-              width="13"
-              height="13"
-              aria-hidden="true"
-            >
-              <circle
-                className="sidechat-session-spinner-track"
-                cx="8"
-                cy="8"
-                r="5.5"
-                fill="none"
-                strokeWidth="1.8"
-              />
-              <path
-                className="sidechat-session-spinner-arc"
-                d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5"
-                fill="none"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              />
-            </svg>
-          </span>
-        </Tooltip>
+      return wrap(
+        'Working',
+        <span className="sidechat-session-status working" role="status" aria-label="Working">
+          <svg
+            className="sidechat-session-spinner"
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            aria-hidden="true"
+          >
+            <circle
+              className="sidechat-session-spinner-track"
+              cx="8"
+              cy="8"
+              r="5.5"
+              fill="none"
+              strokeWidth="1.8"
+            />
+            <path
+              className="sidechat-session-spinner-arc"
+              d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5"
+              fill="none"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+          </svg>
+        </span>
       )
     case 'awaiting_input':
-      return (
-        <Tooltip label="Awaiting your input">
-          <span
-            className="sidechat-session-status awaiting"
-            role="status"
-            aria-label="Awaiting user input"
-          >
-            <span className="sidechat-session-dot awaiting" aria-hidden="true" />
-          </span>
-        </Tooltip>
+      return wrap(
+        'Awaiting your input',
+        <span
+          className="sidechat-session-status awaiting"
+          role="status"
+          aria-label="Awaiting user input"
+        >
+          <span className="sidechat-session-dot awaiting" aria-hidden="true" />
+        </span>
       )
     case 'unread':
-      return (
-        <Tooltip label="Unread response">
-          <span className="sidechat-session-status unread" role="status" aria-label="Unread">
-            <span className="sidechat-session-dot unread" aria-hidden="true" />
-          </span>
-        </Tooltip>
+      return wrap(
+        'Unread response',
+        <span className="sidechat-session-status unread" role="status" aria-label="Unread">
+          <span className="sidechat-session-dot unread" aria-hidden="true" />
+        </span>
       )
     case 'idle':
       return null
@@ -277,7 +308,7 @@ function SessionRenameRow({
 /** Full-pane Sessions manager view with title+content search, date grouping, live statuses, and context menu. */
 export default function SessionsView({
   sessions,
-  activeId,
+  currentWindowId = null,
   onSelectSession,
   onStartNew,
   onRenameSession,
@@ -510,7 +541,12 @@ export default function SessionsView({
             <h3 className="sidechat-sessions-group-title">{group.label}</h3>
             <div className="sidechat-sessions-group-items">
               {group.sessions.map((session) => {
-                if (renamingId === session.id) {
+                const ownedByOther =
+                  session.ownerWindowId != null &&
+                  currentWindowId != null &&
+                  session.ownerWindowId !== currentWindowId
+
+                if (renamingId === session.id && !ownedByOther) {
                   return (
                     <SessionRenameRow
                       key={session.id}
@@ -534,9 +570,9 @@ export default function SessionsView({
                   <SessionRowItem
                     key={session.id}
                     session={session}
-                    isActive={session.id === activeId}
                     nowMs={nowMs}
                     snippet={snippet}
+                    ownedByOther={ownedByOther}
                     onSelect={onSelectSession}
                     onContextMenu={openContextMenuForRow}
                     onKeyDown={handleRowKeyDown}

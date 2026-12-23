@@ -110,7 +110,7 @@
   cursor: not-allowed;
 }
 
-.pf-menu-item.active,
+.pf-menu-item:not(:disabled).active,
 .pf-menu-item.checked {
   background: var(--selected);
   color: var(--fg);

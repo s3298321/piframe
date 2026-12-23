@@ -59,6 +59,7 @@ import type {
   PiThinkingLevel,
   PiToolActivity,
   PiframeExtensionDescriptor,
+  SessionClaimResult,
   StagedChatMediaResult,
   ThreadTitleGenerationSettings,
   VoiceDelegationResult,
@@ -492,7 +493,9 @@ export class PiSdkService {
   private readonly listeners = new Set<(event: PiStreamEvent) => void>()
   private readonly pkgProgressListeners = new Set<(event: PiPackageProgressEvent) => void>()
   private readonly mcpAuthListeners = new Set<(event: PiMcpAuthFlowEvent) => void>()
-  private viewedSessionId: string | null = null
+  private readonly sessionOwners = new Map<string, number>()
+  private readonly windowOwnedSession = new Map<number, string>()
+  private readonly viewedSessionByWindow = new Map<number, string | null>()
   private disposed = false
 
   constructor(vault: VaultAccessPort, options: PiSdkServiceOptions) {
@@ -1037,7 +1040,8 @@ export class PiSdkService {
       const summary: PiSessionSummary = {
         ...disk,
         title,
-        status
+        status,
+        ownerWindowId: this.sessionOwners.get(disk.id) ?? null
       }
       this.vault.upsertSessionMeta(summary)
       result.push(summary)
@@ -1055,7 +1059,8 @@ export class PiSdkService {
               ? 'awaiting_input'
               : managed.busy || this.hasActiveVoiceDelegation(managed.id)
                 ? 'working'
-                : cached.status
+                : cached.status,
+          ownerWindowId: this.sessionOwners.get(managed.id) ?? null
         })
       }
     }
@@ -1063,7 +1068,78 @@ export class PiSdkService {
     return result
   }
 
-  async createSession(title?: string): Promise<PiSessionSummary> {
+  getSessionOwner(sessionId: string): number | null {
+    return this.sessionOwners.get(sessionId) ?? null
+  }
+
+  private isSessionViewed(sessionId: string): boolean {
+    for (const viewed of this.viewedSessionByWindow.values()) {
+      if (viewed === sessionId) return true
+    }
+    return false
+  }
+
+  private assertSessionAccessible(sessionId: string, windowId?: number): void {
+    if (windowId === undefined) return
+    const owner = this.sessionOwners.get(sessionId)
+    if (owner !== undefined && owner !== windowId) {
+      throw new Error('This session is currently open in another window.')
+    }
+  }
+
+  private emitOwnershipUpdateIfExists(sessionId: string): void {
+    if (
+      !this.sessions.has(sessionId) &&
+      !this.vault.getSessionMeta(sessionId) &&
+      !this.resolveSessionFile(sessionId)
+    ) {
+      return
+    }
+    const updated = this.refreshSessionSummary(sessionId)
+    this.emit({ sessionId, type: 'session_updated', session: updated })
+  }
+
+  claimSession(windowId: number, sessionId: string | null): SessionClaimResult {
+    const previousId = this.windowOwnedSession.get(windowId) ?? null
+
+    if (sessionId === null) {
+      if (previousId) {
+        this.windowOwnedSession.delete(windowId)
+        if (this.sessionOwners.get(previousId) === windowId) {
+          this.sessionOwners.delete(previousId)
+          this.emitOwnershipUpdateIfExists(previousId)
+        }
+      }
+      return { claimed: true, ownerWindowId: null }
+    }
+
+    const existingOwner = this.sessionOwners.get(sessionId)
+    if (existingOwner !== undefined && existingOwner !== windowId) {
+      return { claimed: false, ownerWindowId: existingOwner }
+    }
+
+    if (previousId && previousId !== sessionId) {
+      this.windowOwnedSession.delete(windowId)
+      if (this.sessionOwners.get(previousId) === windowId) {
+        this.sessionOwners.delete(previousId)
+        this.emitOwnershipUpdateIfExists(previousId)
+      }
+    }
+
+    this.windowOwnedSession.set(windowId, sessionId)
+    this.sessionOwners.set(sessionId, windowId)
+    if (existingOwner !== windowId) {
+      this.emitOwnershipUpdateIfExists(sessionId)
+    }
+    return { claimed: true, ownerWindowId: windowId }
+  }
+
+  releaseWindow(windowId: number): void {
+    this.viewedSessionByWindow.delete(windowId)
+    this.claimSession(windowId, null)
+  }
+
+  async createSession(title?: string, ownerWindowId?: number): Promise<PiSessionSummary> {
     const vaultPath = this.requireVaultPath()
     const sessionsDir = ensureVaultSessionsDir(vaultPath)
     const sessionManager = SessionManager.create(vaultPath, sessionsDir)
@@ -1076,6 +1152,19 @@ export class PiSdkService {
     const cleanTitle = title?.trim() || 'New chat'
     if (title?.trim()) {
       sessionManager.appendSessionInfo(cleanTitle)
+    }
+
+    if (ownerWindowId !== undefined) {
+      const previousId = this.windowOwnedSession.get(ownerWindowId)
+      if (previousId && previousId !== sessionId) {
+        this.windowOwnedSession.delete(ownerWindowId)
+        if (this.sessionOwners.get(previousId) === ownerWindowId) {
+          this.sessionOwners.delete(previousId)
+          this.emitOwnershipUpdateIfExists(previousId)
+        }
+      }
+      this.windowOwnedSession.set(ownerWindowId, sessionId)
+      this.sessionOwners.set(sessionId, ownerWindowId)
     }
 
     const now = Date.now()
@@ -1092,7 +1181,8 @@ export class PiSdkService {
       provider: settings.getDefaultProvider() ?? null,
       modelId: settings.getDefaultModel() ?? null,
       thinkingLevel: asThinkingLevel(settings.getDefaultThinkingLevel() ?? 'medium'),
-      status: 'idle'
+      status: 'idle',
+      ownerWindowId: ownerWindowId ?? null
     }
     this.vault.upsertSessionMeta(summary)
 
@@ -1108,7 +1198,8 @@ export class PiSdkService {
     return readSessionMessagesFromDisk(sessionFile)
   }
 
-  async deleteSession(sessionId: string): Promise<void> {
+  async deleteSession(sessionId: string, windowId?: number): Promise<void> {
+    this.assertSessionAccessible(sessionId, windowId)
     await this.cancelVoiceDelegation(sessionId)
     const managed = this.sessions.get(sessionId)
     if (managed) {
@@ -1121,12 +1212,23 @@ export class PiSdkService {
     }
     this.searchIndex.invalidate(sessionId)
     this.vault.deleteSessionMeta(sessionId)
-    if (this.viewedSessionId === sessionId) {
-      this.viewedSessionId = null
+    const owner = this.sessionOwners.get(sessionId)
+    if (owner !== undefined) {
+      this.sessionOwners.delete(sessionId)
+      if (this.windowOwnedSession.get(owner) === sessionId) {
+        this.windowOwnedSession.delete(owner)
+      }
     }
+    for (const [winId, viewedId] of this.viewedSessionByWindow.entries()) {
+      if (viewedId === sessionId) {
+        this.viewedSessionByWindow.delete(winId)
+      }
+    }
+    this.emit({ sessionId, type: 'session_deleted' })
   }
 
-  async renameSession(sessionId: string, title: string): Promise<PiSessionSummary> {
+  async renameSession(sessionId: string, title: string, windowId?: number): Promise<PiSessionSummary> {
+    this.assertSessionAccessible(sessionId, windowId)
     const cleanTitle = title.trim() || 'New chat'
     const managed = this.sessions.get(sessionId)
     if (managed) {
@@ -1156,12 +1258,24 @@ export class PiSdkService {
     return this.searchIndex.search(query, sessions)
   }
 
-  async setViewedSession(sessionId: string | null): Promise<void> {
-    this.viewedSessionId = sessionId
-    if (!sessionId) return
+  async setViewedSession(sessionId: string | null, windowId = 0): Promise<void> {
+    if (sessionId === null) {
+      this.viewedSessionByWindow.delete(windowId)
+      return
+    }
+    const owner = this.sessionOwners.get(sessionId)
+    if (owner !== undefined && owner !== windowId) {
+      this.viewedSessionByWindow.delete(windowId)
+      return
+    }
+    this.viewedSessionByWindow.set(windowId, sessionId)
     const cached = this.vault.getSessionMeta(sessionId)
     if (cached && cached.status === 'unread') {
-      const updated: PiSessionSummary = { ...cached, status: 'idle' }
+      const updated: PiSessionSummary = {
+        ...cached,
+        status: 'idle',
+        ownerWindowId: this.sessionOwners.get(sessionId) ?? null
+      }
       this.vault.upsertSessionMeta(updated)
       this.emit({ sessionId, type: 'session_updated', session: updated })
     }
@@ -1195,8 +1309,13 @@ export class PiSdkService {
     text: string,
     quote?: ChatQuote,
     attachments?: ChatAttachment[],
-    streamingBehavior?: PiStreamingBehavior
+    streamingBehavior?: PiStreamingBehavior,
+    windowId?: number
   ): Promise<void> {
+    this.assertSessionAccessible(sessionId, windowId)
+    if (windowId !== undefined && !this.sessionOwners.has(sessionId)) {
+      this.claimSession(windowId, sessionId)
+    }
     const vaultPath = this.requireVaultPath()
     const managed = await this.ensureManagedSession(sessionId)
 
@@ -1254,14 +1373,19 @@ export class PiSdkService {
       })
   }
 
-  async abort(sessionId: string): Promise<void> {
+  async abort(sessionId: string, windowId?: number): Promise<void> {
+    this.assertSessionAccessible(sessionId, windowId)
     const managed = this.sessions.get(sessionId)
     if (!managed) return
     this.cancelPendingPrompts(managed)
     await managed.session.abort()
   }
 
-  async clearQueue(sessionId: string): Promise<{ steering: string[]; followUp: string[] }> {
+  async clearQueue(
+    sessionId: string,
+    windowId?: number
+  ): Promise<{ steering: string[]; followUp: string[] }> {
+    this.assertSessionAccessible(sessionId, windowId)
     const managed = this.sessions.get(sessionId)
     if (!managed) return { steering: [], followUp: [] }
     const cleared = managed.session.clearQueue()
@@ -1276,8 +1400,10 @@ export class PiSdkService {
   async respondExtensionDialog(
     sessionId: string,
     requestId: string,
-    response: ExtensionDialogResponse
+    response: ExtensionDialogResponse,
+    windowId?: number
   ): Promise<boolean> {
+    this.assertSessionAccessible(sessionId, windowId)
     const managed = this.sessions.get(sessionId)
     if (!managed?.pendingDialog || managed.pendingDialog.pending.requestId !== requestId) {
       return false
@@ -1297,8 +1423,10 @@ export class PiSdkService {
   async respondChatBlockRequest(
     sessionId: string,
     requestId: string,
-    response: ChatBlockResponse
+    response: ChatBlockResponse,
+    windowId?: number
   ): Promise<boolean> {
+    this.assertSessionAccessible(sessionId, windowId)
     const managed = this.sessions.get(sessionId)
     if (!managed?.pendingChatBlock || managed.pendingChatBlock.pending.requestId !== requestId) {
       return false
@@ -1356,7 +1484,13 @@ export class PiSdkService {
     return this.authManager.listModels()
   }
 
-  async setModel(sessionId: string, provider: string, modelId: string): Promise<PiSessionSummary> {
+  async setModel(
+    sessionId: string,
+    provider: string,
+    modelId: string,
+    windowId?: number
+  ): Promise<PiSessionSummary> {
+    this.assertSessionAccessible(sessionId, windowId)
     const rt = await this.authManager.getRuntime()
     const model = rt.getModel(provider, modelId)
     if (!model) {
@@ -1378,7 +1512,12 @@ export class PiSdkService {
     return updated
   }
 
-  async setThinkingLevel(sessionId: string, level: PiThinkingLevel): Promise<PiSessionSummary> {
+  async setThinkingLevel(
+    sessionId: string,
+    level: PiThinkingLevel,
+    windowId?: number
+  ): Promise<PiSessionSummary> {
+    this.assertSessionAccessible(sessionId, windowId)
     const pkgSvc = this.ensurePackageService()
     pkgSvc.getSettingsManager().setDefaultThinkingLevel(level as ThinkingLevel)
     await pkgSvc.getSettingsManager().flush()
@@ -1392,7 +1531,12 @@ export class PiSdkService {
     return updated
   }
 
-  async setSteeringMode(sessionId: string, mode: PiQueueMode): Promise<PiLiveState | null> {
+  async setSteeringMode(
+    sessionId: string,
+    mode: PiQueueMode,
+    windowId?: number
+  ): Promise<PiLiveState | null> {
+    this.assertSessionAccessible(sessionId, windowId)
     const pkgSvc = this.ensurePackageService()
     pkgSvc.getSettingsManager().setSteeringMode(mode)
     await pkgSvc.getSettingsManager().flush()
@@ -1407,7 +1551,12 @@ export class PiSdkService {
     return this.getLiveState(sessionId)
   }
 
-  async setFollowUpMode(sessionId: string, mode: PiQueueMode): Promise<PiLiveState | null> {
+  async setFollowUpMode(
+    sessionId: string,
+    mode: PiQueueMode,
+    windowId?: number
+  ): Promise<PiLiveState | null> {
+    this.assertSessionAccessible(sessionId, windowId)
     const pkgSvc = this.ensurePackageService()
     pkgSvc.getSettingsManager().setFollowUpMode(mode)
     await pkgSvc.getSettingsManager().flush()
@@ -1422,7 +1571,12 @@ export class PiSdkService {
     return this.getLiveState(sessionId)
   }
 
-  async setAutoCompaction(sessionId: string, enabled: boolean): Promise<PiLiveState | null> {
+  async setAutoCompaction(
+    sessionId: string,
+    enabled: boolean,
+    windowId?: number
+  ): Promise<PiLiveState | null> {
+    this.assertSessionAccessible(sessionId, windowId)
     const pkgSvc = this.ensurePackageService()
     pkgSvc.getSettingsManager().setCompactionEnabled(enabled)
     await pkgSvc.getSettingsManager().flush()
@@ -1437,7 +1591,12 @@ export class PiSdkService {
     return this.getLiveState(sessionId)
   }
 
-  async compact(sessionId: string, customInstructions?: string): Promise<void> {
+  async compact(
+    sessionId: string,
+    customInstructions?: string,
+    windowId?: number
+  ): Promise<void> {
+    this.assertSessionAccessible(sessionId, windowId)
     const managed = await this.ensureManagedSession(sessionId)
     await managed.session.compact(customInstructions)
     this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
@@ -1514,7 +1673,8 @@ export class PiSdkService {
     return false
   }
 
-  async getVoiceContext(sessionId: string): Promise<PiVoiceContext> {
+  async getVoiceContext(sessionId: string, windowId?: number): Promise<PiVoiceContext> {
+    this.assertSessionAccessible(sessionId, windowId)
     const vaultPath = this.requireVaultPath()
     const managed = await this.ensureManagedSession(sessionId)
     if (managed.busy || managed.session.isStreaming) {
@@ -1983,7 +2143,7 @@ export class PiSdkService {
       this.finalizePendingAutoTitle(managed)
     }
 
-    const unread = this.viewedSessionId !== sessionId ? 'unread' : 'idle'
+    const unread = !this.isSessionViewed(sessionId) ? 'unread' : 'idle'
     const updated = this.refreshSessionSummary(sessionId, {
       title: managed.title,
       ...(userText ? { lastUserMessageAt: baseTs } : {}),
@@ -1998,6 +2158,9 @@ export class PiSdkService {
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
+    this.sessionOwners.clear()
+    this.windowOwnedSession.clear()
+    this.viewedSessionByWindow.clear()
     for (const delegation of [...this.activeVoiceDelegations.values()]) {
       delegation.aborted = true
       await delegation.abort().catch(() => undefined)
@@ -2369,7 +2532,7 @@ export class PiSdkService {
         managed.busy = false
         this.cancelPendingPrompts(managed)
         this.emit({ sessionId, type: 'agent_end' })
-        const unread = this.viewedSessionId !== sessionId ? 'unread' : 'idle'
+        const unread = !this.isSessionViewed(sessionId) ? 'unread' : 'idle'
         const updated = this.refreshSessionSummary(sessionId, { status: unread })
         this.emit({ sessionId, type: 'session_updated', session: updated })
         this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
@@ -2639,7 +2802,8 @@ export class PiSdkService {
     const merged: PiSessionSummary = {
       ...base,
       ...overrides,
-      updatedAt: now
+      updatedAt: now,
+      ownerWindowId: this.sessionOwners.get(sessionId) ?? null
     }
     this.vault.upsertSessionMeta(merged)
     return merged

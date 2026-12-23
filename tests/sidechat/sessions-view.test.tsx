@@ -7,6 +7,7 @@ import type {
   PiSessionSummary,
   PiStreamEvent
 } from '../../src/shared/types'
+import SessionsView from '../../src/renderer/sidechat/SessionsView'
 import SideChatPanel from '../../src/renderer/sidechat/SideChatPanel'
 import {
   formatSessionRelativeTime,
@@ -362,6 +363,10 @@ describe('SideChatPanel sessions view and navigation', () => {
 
     const rows = Array.from(container.querySelectorAll('.sidechat-session-row'))
     expect(rows).toHaveLength(5)
+
+    // No session row is highlighted as active/last-opened.
+    expect(container.querySelectorAll('.sidechat-session-row.active')).toHaveLength(0)
+    expect(container.querySelectorAll('.sidechat-session-row[aria-current]')).toHaveLength(0)
 
     // No inline edit/delete buttons and no leading status slot preceding the title.
     expect(container.querySelectorAll('.sidechat-session-row button')).toHaveLength(0)
@@ -1061,5 +1066,185 @@ describe('usePiChat session status and viewed sync', () => {
     })
 
     expect(callOrder).toEqual(['setViewedSession:s-new', 'sendMessage:s-new'])
+  })
+
+  it('starts secondary windows on a fresh draft, isolates state_changed, blocks owned sessions, and handles session_deleted', async () => {
+    function SecondaryHarness(): null {
+      latestChat = usePiChat('/vault-test', true, { windowId: 2, isSecondaryWindow: true })
+      return null
+    }
+
+    await act(async () => {
+      root.render(<SecondaryHarness />)
+    })
+
+    // Secondary window always starts on a fresh draft chat
+    expect(latestChat?.activeId?.startsWith('draft:')).toBe(true)
+    expect(latestChat?.currentWindowId).toBe(2)
+
+    // Mark s-1 as owned by window 1
+    act(() => {
+      for (const fn of listeners) {
+        fn({
+          sessionId: 's-1',
+          type: 'session_updated',
+          session: makeSession({ id: 's-1', title: 'Owned by W1', status: 'working', ownerWindowId: 1 })
+        })
+      }
+    })
+
+    // Attempt to open s-1 in window 2 is rejected
+    const draftIdBefore = latestChat?.activeId
+    act(() => {
+      latestChat!.openSession('s-1')
+    })
+    expect(latestChat?.activeId).toBe(draftIdBefore)
+
+    // state_changed from s-1 does not overwrite window 2's liveState
+    const liveBefore = latestChat?.liveState
+    act(() => {
+      for (const fn of listeners) {
+        fn({
+          sessionId: 's-1',
+          type: 'state_changed',
+          state: {
+            sessionId: 's-1',
+            sessionFile: '/vault-test/.piframe/sessions/s-1.jsonl',
+            sessionName: 'Owned by W1',
+            model: null,
+            thinkingLevel: 'max',
+            availableThinkingLevels: ['max'],
+            isStreaming: true,
+            isCompacting: false,
+            steeringMode: 'one-at-a-time',
+            followUpMode: 'one-at-a-time',
+            autoCompactionEnabled: true,
+            pendingMessageCount: 0
+          }
+        })
+      }
+    })
+    expect(latestChat?.liveState).toBe(liveBefore)
+
+    // session_deleted removes s-2 from sessions list
+    expect(latestChat?.sessions.some((s) => s.id === 's-2')).toBe(true)
+    act(() => {
+      for (const fn of listeners) {
+        fn({ sessionId: 's-2', type: 'session_deleted' })
+      }
+    })
+    expect(latestChat?.sessions.some((s) => s.id === 's-2')).toBe(false)
+  })
+})
+
+describe('SessionsView window ownership UI', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => {
+      root.unmount()
+    })
+    container.remove()
+  })
+
+  it('grays out sessions owned by another window, blocks click/contextmenu, keeps live status, and shows ownership tooltip', () => {
+    const now = Date.now()
+    const onSelectSession = vi.fn()
+    const onDeleteSession = vi.fn()
+    const sessions: PiSessionSummary[] = [
+      makeSession({
+        id: 's-other-working',
+        title: 'Running in Window 1',
+        lastUserMessageAt: now - 5_000,
+        status: 'working',
+        ownerWindowId: 1
+      }),
+      makeSession({
+        id: 's-other-awaiting',
+        title: 'Waiting in Window 1',
+        lastUserMessageAt: now - 10_000,
+        status: 'awaiting_input',
+        ownerWindowId: 1
+      }),
+      makeSession({
+        id: 's-mine',
+        title: 'Owned by this window',
+        lastUserMessageAt: now - 15_000,
+        status: 'idle',
+        ownerWindowId: 2
+      }),
+      makeSession({
+        id: 's-free',
+        title: 'Available session',
+        lastUserMessageAt: now - 20_000,
+        status: 'idle',
+        ownerWindowId: null
+      })
+    ]
+
+    act(() => {
+      root.render(
+        <SessionsView
+          sessions={sessions}
+          currentWindowId={2}
+          onSelectSession={onSelectSession}
+          onStartNew={vi.fn()}
+          onRenameSession={vi.fn(async () => undefined)}
+          onDeleteSession={onDeleteSession}
+          onSearchSessions={vi.fn(async () => [])}
+          onExitToChat={vi.fn()}
+        />
+      )
+    })
+
+    const rows = Array.from(container.querySelectorAll<HTMLButtonElement>('.sidechat-session-row'))
+    expect(rows).toHaveLength(4)
+
+    const otherWorking = rows[0]!
+    const otherAwaiting = rows[1]!
+    const mine = rows[2]!
+    const free = rows[3]!
+
+    // Owned-by-other rows are grayed out, non-clickable, and still show live status indicators
+    expect(otherWorking.classList.contains('owned-by-other')).toBe(true)
+    expect(otherWorking.getAttribute('aria-disabled')).toBe('true')
+    expect(otherWorking.querySelector('.sidechat-session-status.working')).not.toBeNull()
+
+    expect(otherAwaiting.classList.contains('owned-by-other')).toBe(true)
+    expect(otherAwaiting.getAttribute('aria-disabled')).toBe('true')
+    expect(otherAwaiting.querySelector('.sidechat-session-status.awaiting')).not.toBeNull()
+
+    // Clicking or right-clicking an owned-by-other row does nothing
+    act(() => {
+      otherWorking.click()
+      otherWorking.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    })
+    expect(onSelectSession).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[role="menu"]')).toBeNull()
+
+    // Focusing/hovering the owned row trigger reveals the "Owned by another window" tooltip
+    act(() => {
+      otherWorking.focus()
+    })
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe(
+      'Owned by another window'
+    )
+
+    // Own session and free session remain clickable
+    expect(mine.classList.contains('owned-by-other')).toBe(false)
+    expect(free.classList.contains('owned-by-other')).toBe(false)
+    act(() => {
+      mine.click()
+      free.click()
+    })
+    expect(onSelectSession).toHaveBeenCalledWith('s-mine')
+    expect(onSelectSession).toHaveBeenCalledWith('s-free')
   })
 })

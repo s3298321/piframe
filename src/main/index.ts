@@ -15,30 +15,32 @@ import {
   shell
 } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc'
-import type {
-  ChatAttachment,
-  ChatBlockResponse,
-  ChatQuote,
-  CustomProviderApi,
-  CustomProviderConfig,
-  ExtensionDialogResponse,
-  ExtensionSettingsReadScope,
-  ExtensionSettingsScope,
-  FileWriteContext,
-  PiBuiltinExtensionId,
-  PiCodemodeSettingsPatch,
-  PiExtensionOverrideState,
-  PiMcpServerConfigInput,
-  PiMcpServerPatch,
-  PiPackageScope,
-  PiQueueMode,
-  PiStreamingBehavior,
-  PiThinkingLevel,
-  ThemeId,
-  ThemeState,
-  VaultSettings,
-  VaultState,
-  VaultTreeNode
+import {
+  SHARED_VAULT_SETTING_KEYS,
+  type ChatAttachment,
+  type ChatBlockResponse,
+  type ChatQuote,
+  type CustomProviderApi,
+  type CustomProviderConfig,
+  type ExtensionDialogResponse,
+  type ExtensionSettingsReadScope,
+  type ExtensionSettingsScope,
+  type FileWriteContext,
+  type PiBuiltinExtensionId,
+  type PiCodemodeSettingsPatch,
+  type PiExtensionOverrideState,
+  type PiMcpServerConfigInput,
+  type PiMcpServerPatch,
+  type PiPackageScope,
+  type PiQueueMode,
+  type PiStreamingBehavior,
+  type PiThinkingLevel,
+  type ThemeId,
+  type ThemeState,
+  type VaultSettings,
+  type VaultState,
+  type VaultTreeNode,
+  type WindowContextInfo
 } from '../shared/types'
 import { DictationService } from './dictation'
 import {
@@ -97,7 +99,9 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
-let mainWindow: BrowserWindow | null = null
+const windows = new Set<BrowserWindow>()
+const windowContexts = new Map<number, WindowContextInfo>()
+const activeFileByWindow = new Map<number, string | null>()
 let transitioningWelcomeWindow: BrowserWindow | null = null
 const opaqueWindows = new WeakSet<BrowserWindow>()
 let vaultOpenInFlight: Promise<VaultState> | null = null
@@ -139,10 +143,46 @@ function allowPermission(permission: string, details: unknown, senderId?: number
   )
 }
 
-function sendToMainWindow(channel: string, payload: unknown): void {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send(channel, payload)
+function broadcastToWindows(
+  channel: string,
+  payload: unknown,
+  options?: { excludeWindow?: BrowserWindow | null; excludeSenderId?: number }
+): void {
+  for (const win of windows) {
+    if (win.isDestroyed() || win === transitioningWelcomeWindow) continue
+    if (options?.excludeWindow && win === options.excludeWindow) continue
+    if (
+      options?.excludeSenderId !== undefined &&
+      win.webContents.id === options.excludeSenderId
+    ) {
+      continue
+    }
+    win.webContents.send(channel, payload)
   }
+}
+
+function getFocusedOrLatestActiveFile(): { path: string } | null {
+  const focused = BrowserWindow.getFocusedWindow()
+  if (focused && !focused.isDestroyed()) {
+    const focusedPath = activeFileByWindow.get(focused.webContents.id)
+    if (focusedPath !== undefined) {
+      return focusedPath === null ? null : { path: focusedPath }
+    }
+  }
+  return vaultManager?.getActiveFile() ?? null
+}
+
+function extractSharedSettingsPatch(
+  patch: Partial<VaultSettings>,
+  updated: VaultSettings
+): Partial<VaultSettings> {
+  const shared: Partial<VaultSettings> = {}
+  for (const key of SHARED_VAULT_SETTING_KEYS) {
+    if (patch[key] !== undefined) {
+      ;(shared as Record<string, unknown>)[key] = updated[key]
+    }
+  }
+  return shared
 }
 
 function validateExternalHttpUrl(rawUrl: string): string {
@@ -198,17 +238,19 @@ function syncWindowAppearance(win: BrowserWindow | null, state: ThemeState): voi
 function applyTheme(
   theme: ThemeId,
   persistToVault: boolean,
-  options?: { syncMainWindow?: boolean }
+  options?: { syncWindows?: boolean }
 ): ThemeState {
   currentTheme = theme
   nativeTheme.themeSource =
     theme === 'system' ? 'system' : theme === 'panda' ? 'light' : 'dark'
 
   const state = resolveThemeState()
-  const shouldSyncMainWindow =
-    options?.syncMainWindow !== false && mainWindow !== transitioningWelcomeWindow
-  if (shouldSyncMainWindow) {
-    syncWindowAppearance(mainWindow, state)
+  const shouldSyncWindows = options?.syncWindows !== false
+  if (shouldSyncWindows) {
+    for (const win of windows) {
+      if (win === transitioningWelcomeWindow) continue
+      syncWindowAppearance(win, state)
+    }
   }
 
   if (
@@ -220,8 +262,8 @@ function applyTheme(
     vaultManager.updateSettings({ theme })
   }
 
-  if (shouldSyncMainWindow) {
-    sendToMainWindow(IPC_CHANNELS.app.onThemeChanged, state)
+  if (shouldSyncWindows) {
+    broadcastToWindows(IPC_CHANNELS.app.onThemeChanged, state)
   }
   return state
 }
@@ -237,7 +279,7 @@ function requireAuthManager(): PiAuthManager {
   if (!authManager) {
     authManager = new PiAuthManager({
       onAuthFlowEvent: (event) => {
-        sendToMainWindow(IPC_CHANNELS.pi.onAuthFlowEvent, event)
+        broadcastToWindows(IPC_CHANNELS.pi.onAuthFlowEvent, event)
       },
       openExternal: openValidatedExternalUrl
     })
@@ -249,7 +291,7 @@ function requireExtensionManager(): PiframeExtensionManager {
   if (!extensionManager) {
     extensionManager = new PiframeExtensionManager({
       navigation: {
-        getActiveFile: () => vaultManager?.getActiveFile() ?? null,
+        getActiveFile: () => getFocusedOrLatestActiveFile(),
         getNavigationHistory: (limit) => vaultManager?.getNavigationHistory(limit) ?? []
       },
       vault: {
@@ -268,10 +310,10 @@ function requireExtensionManager(): PiframeExtensionManager {
       }
     })
     unsubExtEvents = extensionManager.onEvent((event) => {
-      sendToMainWindow(IPC_CHANNELS.extensions.onEvent, event)
+      broadcastToWindows(IPC_CHANNELS.extensions.onEvent, event)
     })
     unsubExtSettingsEvents = extensionManager.onSettingsChanged((event) => {
-      sendToMainWindow(IPC_CHANNELS.extensions.onSettingsChanged, event)
+      broadcastToWindows(IPC_CHANNELS.extensions.onSettingsChanged, event)
     })
   }
   return extensionManager
@@ -338,13 +380,13 @@ function createPiService(vm: VaultManager): PiSdkService {
     openExternal: openValidatedExternalUrl
   })
   unsubPiEvents = service.onEvent((event) => {
-    sendToMainWindow(IPC_CHANNELS.pi.onEvent, event)
+    broadcastToWindows(IPC_CHANNELS.pi.onEvent, event)
   })
   unsubPkgProgress = service.onPackageProgress((event) => {
-    sendToMainWindow(IPC_CHANNELS.pi.onPackageProgress, event)
+    broadcastToWindows(IPC_CHANNELS.pi.onPackageProgress, event)
   })
   unsubMcpAuthEvents = service.onMcpAuthFlowEvent((event) => {
-    sendToMainWindow(IPC_CHANNELS.pi.onMcpAuthFlowEvent, event)
+    broadcastToWindows(IPC_CHANNELS.pi.onMcpAuthFlowEvent, event)
   })
   return service
 }
@@ -418,7 +460,6 @@ function transitionWelcomeToWorkspace(welcomeWin: BrowserWindow): Promise<void> 
           return
         }
 
-        mainWindow = win
         win.show()
         win.focus()
         finish()
@@ -437,7 +478,55 @@ function transitionWelcomeToWorkspace(welcomeWin: BrowserWindow): Promise<void> 
   })
 }
 
-async function openVaultWithLifecycleInner(vaultPath: string): Promise<VaultState> {
+function computeCascadedWorkspaceBounds(
+  sourceWin: BrowserWindow | null,
+  workArea: Electron.Rectangle
+): Electron.Rectangle {
+  if (!sourceWin || sourceWin.isDestroyed() || sourceWin.isFullScreen() || sourceWin.isMaximized()) {
+    return workArea
+  }
+  const source = sourceWin.getBounds()
+  const fillsWorkArea =
+    Math.abs(source.width - workArea.width) <= 8 && Math.abs(source.height - workArea.height) <= 8
+  if (fillsWorkArea) {
+    return workArea
+  }
+  const width = Math.min(source.width, workArea.width)
+  const height = Math.min(source.height, workArea.height)
+  const offset = 28
+  const maxX = workArea.x + Math.max(0, workArea.width - width)
+  const maxY = workArea.y + Math.max(0, workArea.height - height)
+  const nextX = source.x + offset <= maxX ? source.x + offset : workArea.x + Math.min(offset, maxX - workArea.x)
+  const nextY = source.y + offset <= maxY ? source.y + offset : workArea.y + Math.min(offset, maxY - workArea.y)
+  return { x: Math.round(nextX), y: Math.round(nextY), width, height }
+}
+
+function openWorkspaceWindow(sourceWin: BrowserWindow | null, workspaceId: string): void {
+  const vm = requireVaultManager()
+  if (vm.getVaultPath() === null) {
+    throw new Error('No vault is currently open.')
+  }
+  const cleanWorkspaceId =
+    typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : 'files'
+  const workArea =
+    sourceWin && !sourceWin.isDestroyed()
+      ? screen.getDisplayMatching(sourceWin.getBounds()).workArea
+      : screen.getPrimaryDisplay().workArea
+  const bounds = computeCascadedWorkspaceBounds(sourceWin, workArea)
+
+  createWindow({
+    mode: 'workspace',
+    workArea,
+    bounds,
+    initialWorkspaceId: cleanWorkspaceId,
+    isSecondaryWindow: true
+  })
+}
+
+async function openVaultWithLifecycleInner(
+  vaultPath: string,
+  requestingWindow?: BrowserWindow | null
+): Promise<VaultState> {
   const vm = requireVaultManager()
   if (typeof vaultPath !== 'string' || vaultPath.trim().length === 0) {
     throw new VaultPathError('EINVAL', 'Vault path must not be empty.')
@@ -447,6 +536,29 @@ async function openVaultWithLifecycleInner(vaultPath: string): Promise<VaultStat
   }
 
   const hadVaultOpen = vm.getVaultPath() !== null
+  const targetWin =
+    requestingWindow && !requestingWindow.isDestroyed()
+      ? requestingWindow
+      : [...windows].find((w) => !w.isDestroyed()) ?? null
+
+  if (hadVaultOpen) {
+    // Option B: switching vaults switches the requesting window and closes all other windows from the previous vault.
+    for (const win of [...windows]) {
+      if (win !== targetWin && !win.isDestroyed()) {
+        win.close()
+      }
+    }
+    if (targetWin && !targetWin.isDestroyed()) {
+      const targetWcId = targetWin.webContents.id
+      windowContexts.set(targetWcId, {
+        windowId: targetWcId,
+        initialWorkspaceId: null,
+        isSecondaryWindow: false
+      })
+      activeFileByWindow.delete(targetWcId)
+    }
+  }
+
   dictationService?.stop(true)
   await voiceService?.stopAllVoice(true)
   await disposePiService()
@@ -463,11 +575,11 @@ async function openVaultWithLifecycleInner(vaultPath: string): Promise<VaultStat
   // Re-read state so `state.tree` reflects any registered file layer (e.g. lock badges, suffix mapping).
   state = vm.getState() ?? state
 
-  if (!hadVaultOpen && mainWindow && !mainWindow.isDestroyed()) {
-    const welcomeWin = mainWindow
+  if (!hadVaultOpen && targetWin && !targetWin.isDestroyed()) {
+    const welcomeWin = targetWin
     transitioningWelcomeWindow = welcomeWin
     try {
-      applyTheme(state.settings.theme, false, { syncMainWindow: false })
+      applyTheme(state.settings.theme, false, { syncWindows: false })
       await transitionWelcomeToWorkspace(welcomeWin)
     } finally {
       if (transitioningWelcomeWindow === welcomeWin) {
@@ -476,19 +588,22 @@ async function openVaultWithLifecycleInner(vaultPath: string): Promise<VaultStat
     }
   } else {
     applyTheme(state.settings.theme, false)
-    if (!hadVaultOpen && (!mainWindow || mainWindow.isDestroyed())) {
-      mainWindow = createWindow({ mode: 'workspace' })
+    if (!hadVaultOpen && (!targetWin || targetWin.isDestroyed())) {
+      createWindow({ mode: 'workspace' })
     }
   }
 
   return state
 }
 
-async function openVaultWithLifecycle(vaultPath: string): Promise<VaultState> {
+async function openVaultWithLifecycle(
+  vaultPath: string,
+  requestingWindow?: BrowserWindow | null
+): Promise<VaultState> {
   if (vaultOpenInFlight) {
     return vaultOpenInFlight
   }
-  const run = openVaultWithLifecycleInner(vaultPath).finally(() => {
+  const run = openVaultWithLifecycleInner(vaultPath, requestingWindow).finally(() => {
     if (vaultOpenInFlight === run) {
       vaultOpenInFlight = null
     }
@@ -575,10 +690,10 @@ function initializeServices(): void {
   vaultManager = vm
 
   unsubWatchEvents = vm.onWatchEvent((event) => {
-    sendToMainWindow(IPC_CHANNELS.vault.onWatchEvent, event)
+    broadcastToWindows(IPC_CHANNELS.vault.onWatchEvent, event)
   })
   unsubFileLayerStatus = vm.onFileLayerStatusChanged((status) => {
-    sendToMainWindow(IPC_CHANNELS.vault.onFileLayerStatusChanged, status)
+    broadcastToWindows(IPC_CHANNELS.vault.onFileLayerStatusChanged, status)
   })
 
   requireAuthManager()
@@ -589,7 +704,7 @@ function initializeServices(): void {
   voiceService = new VoiceService({
     getAuth: async () => requireAuthManager(),
     getSettings: () => (vm.getVaultPath() === null ? null : vm.getSettings()),
-    getVoiceContext: (sessionId) => ensurePiService().getVoiceContext(sessionId),
+    getVoiceContext: (sessionId, windowId) => ensurePiService().getVoiceContext(sessionId, windowId),
     runDelegation: (sessionId, callId, task) =>
       ensurePiService().runVoiceDelegation(sessionId, callId, task),
     cancelDelegation: (sessionId, callId) =>
@@ -658,19 +773,20 @@ async function shutdownServices(): Promise<void> {
 
 function registerIpcHandlers(): void {
   // --- vault.* ---
-  ipcMain.handle(IPC_CHANNELS.vault.pickFolder, async () => {
+  ipcMain.handle(IPC_CHANNELS.vault.pickFolder, async (event) => {
     const options: Electron.OpenDialogOptions = {
       properties: ['openDirectory', 'createDirectory']
     }
+    const parentWin = BrowserWindow.fromWebContents(event.sender)
     const result =
-      mainWindow && !mainWindow.isDestroyed()
-        ? await dialog.showOpenDialog(mainWindow, options)
+      parentWin && !parentWin.isDestroyed()
+        ? await dialog.showOpenDialog(parentWin, options)
         : await dialog.showOpenDialog(options)
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
-  ipcMain.handle(IPC_CHANNELS.vault.open, async (_event, vaultPath: string) =>
-    openVaultWithLifecycle(vaultPath)
+  ipcMain.handle(IPC_CHANNELS.vault.open, async (event, vaultPath: string) =>
+    openVaultWithLifecycle(vaultPath, BrowserWindow.fromWebContents(event.sender))
   )
   ipcMain.handle(IPC_CHANNELS.vault.getRecent, () => requireVaultManager().getRecent())
   ipcMain.handle(IPC_CHANNELS.vault.removeRecent, (_event, vaultPath: string) =>
@@ -679,13 +795,19 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.vault.getState, () => requireVaultManager().getState())
   ipcMain.handle(
     IPC_CHANNELS.vault.updateSettings,
-    (_event, patch: Partial<VaultSettings>) => {
+    (event, patch: Partial<VaultSettings>) => {
       const updated = requireVaultManager().updateSettings(patch)
       if (patch.theme !== undefined) {
         applyTheme(updated.theme, false)
       }
       if (patch.dictationProvider !== undefined || patch.dictationModel !== undefined) {
         dictationService?.stop(true)
+      }
+      const sharedPatch = extractSharedSettingsPatch(patch, updated)
+      if (Object.keys(sharedPatch).length > 0) {
+        broadcastToWindows(IPC_CHANNELS.vault.onSettingsChanged, sharedPatch, {
+          excludeSenderId: event.sender.id
+        })
       }
       return updated
     }
@@ -773,9 +895,10 @@ function registerIpcHandlers(): void {
   )
 
   // --- nav.* ---
-  ipcMain.handle(IPC_CHANNELS.nav.setActiveFile, (_event, relPath: string | null) => {
+  ipcMain.handle(IPC_CHANNELS.nav.setActiveFile, (event, relPath: string | null) => {
     const vm = requireVaultManager()
     if (vm.getVaultPath() === null) return
+    activeFileByWindow.set(event.sender.id, relPath)
     vm.setActiveFile(relPath)
   })
   ipcMain.handle(IPC_CHANNELS.nav.getHistory, (_event, limit?: number) =>
@@ -928,25 +1051,31 @@ function registerIpcHandlers(): void {
     if (requireVaultManager().getVaultPath() === null) return []
     return ensurePiService().listSessions()
   })
-  ipcMain.handle(IPC_CHANNELS.pi.createSession, async (_event, title?: string) =>
-    ensurePiService().createSession(title)
+  ipcMain.handle(IPC_CHANNELS.pi.createSession, async (event, title?: string) =>
+    ensurePiService().createSession(title, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.getSessionMessages, async (_event, sessionId: string) =>
     ensurePiService().getSessionMessages(sessionId)
   )
-  ipcMain.handle(IPC_CHANNELS.pi.deleteSession, async (_event, sessionId: string) =>
-    ensurePiService().deleteSession(sessionId)
+  ipcMain.handle(IPC_CHANNELS.pi.deleteSession, async (event, sessionId: string) =>
+    ensurePiService().deleteSession(sessionId, event.sender.id)
   )
-  ipcMain.handle(IPC_CHANNELS.pi.renameSession, async (_event, sessionId: string, title: string) =>
-    ensurePiService().renameSession(sessionId, title)
+  ipcMain.handle(IPC_CHANNELS.pi.renameSession, async (event, sessionId: string, title: string) =>
+    ensurePiService().renameSession(sessionId, title, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.searchSessions, async (_event, query: string) => {
     if (requireVaultManager().getVaultPath() === null) return []
     return ensurePiService().searchSessions(query)
   })
-  ipcMain.handle(IPC_CHANNELS.pi.setViewedSession, async (_event, sessionId: string | null) => {
+  ipcMain.handle(IPC_CHANNELS.pi.claimSession, (event, sessionId: string | null) => {
+    if (requireVaultManager().getVaultPath() === null) {
+      return { claimed: false, ownerWindowId: null }
+    }
+    return ensurePiService().claimSession(event.sender.id, sessionId)
+  })
+  ipcMain.handle(IPC_CHANNELS.pi.setViewedSession, async (event, sessionId: string | null) => {
     if (requireVaultManager().getVaultPath() === null) return
-    await ensurePiService().setViewedSession(sessionId)
+    await ensurePiService().setViewedSession(sessionId, event.sender.id)
   })
   ipcMain.handle(IPC_CHANNELS.pi.stageMedia, async (_event, entries: DroppedFilePayload[]) =>
     ensurePiService().stageChatMedia(Array.isArray(entries) ? entries : [])
@@ -971,19 +1100,27 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.pi.sendMessage,
     async (
-      _event,
+      event,
       sessionId: string,
       text: string,
       quote?: ChatQuote,
       attachments?: ChatAttachment[],
       streamingBehavior?: PiStreamingBehavior
-    ) => ensurePiService().sendMessage(sessionId, text, quote, attachments, streamingBehavior)
+    ) =>
+      ensurePiService().sendMessage(
+        sessionId,
+        text,
+        quote,
+        attachments,
+        streamingBehavior,
+        event.sender.id
+      )
   )
-  ipcMain.handle(IPC_CHANNELS.pi.abort, async (_event, sessionId: string) =>
-    ensurePiService().abort(sessionId)
+  ipcMain.handle(IPC_CHANNELS.pi.abort, async (event, sessionId: string) =>
+    ensurePiService().abort(sessionId, event.sender.id)
   )
-  ipcMain.handle(IPC_CHANNELS.pi.clearQueue, async (_event, sessionId: string) =>
-    ensurePiService().clearQueue(sessionId)
+  ipcMain.handle(IPC_CHANNELS.pi.clearQueue, async (event, sessionId: string) =>
+    ensurePiService().clearQueue(sessionId, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.getPendingExtensionDialog, (_event, sessionId: string) => {
     if (requireVaultManager().getVaultPath() === null) return null
@@ -991,8 +1128,8 @@ function registerIpcHandlers(): void {
   })
   ipcMain.handle(
     IPC_CHANNELS.pi.respondExtensionDialog,
-    async (_event, sessionId: string, requestId: string, response: ExtensionDialogResponse) =>
-      ensurePiService().respondExtensionDialog(sessionId, requestId, response)
+    async (event, sessionId: string, requestId: string, response: ExtensionDialogResponse) =>
+      ensurePiService().respondExtensionDialog(sessionId, requestId, response, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.getPendingChatBlockRequest, (_event, sessionId: string) => {
     if (requireVaultManager().getVaultPath() === null) return null
@@ -1000,8 +1137,8 @@ function registerIpcHandlers(): void {
   })
   ipcMain.handle(
     IPC_CHANNELS.pi.respondChatBlockRequest,
-    async (_event, sessionId: string, requestId: string, response: ChatBlockResponse) =>
-      ensurePiService().respondChatBlockRequest(sessionId, requestId, response)
+    async (event, sessionId: string, requestId: string, response: ChatBlockResponse) =>
+      ensurePiService().respondChatBlockRequest(sessionId, requestId, response, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.getLiveState, async (_event, sessionId?: string) => {
     if (requireVaultManager().getVaultPath() === null) return null
@@ -1010,33 +1147,33 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.pi.listModels, async () => ensurePiService().listModels())
   ipcMain.handle(
     IPC_CHANNELS.pi.setModel,
-    async (_event, sessionId: string, provider: string, modelId: string) =>
-      ensurePiService().setModel(sessionId, provider, modelId)
+    async (event, sessionId: string, provider: string, modelId: string) =>
+      ensurePiService().setModel(sessionId, provider, modelId, event.sender.id)
   )
   ipcMain.handle(
     IPC_CHANNELS.pi.setThinkingLevel,
-    async (_event, sessionId: string, level: PiThinkingLevel) =>
-      ensurePiService().setThinkingLevel(sessionId, level)
+    async (event, sessionId: string, level: PiThinkingLevel) =>
+      ensurePiService().setThinkingLevel(sessionId, level, event.sender.id)
   )
   ipcMain.handle(
     IPC_CHANNELS.pi.setSteeringMode,
-    async (_event, sessionId: string, mode: PiQueueMode) =>
-      ensurePiService().setSteeringMode(sessionId, mode)
+    async (event, sessionId: string, mode: PiQueueMode) =>
+      ensurePiService().setSteeringMode(sessionId, mode, event.sender.id)
   )
   ipcMain.handle(
     IPC_CHANNELS.pi.setFollowUpMode,
-    async (_event, sessionId: string, mode: PiQueueMode) =>
-      ensurePiService().setFollowUpMode(sessionId, mode)
+    async (event, sessionId: string, mode: PiQueueMode) =>
+      ensurePiService().setFollowUpMode(sessionId, mode, event.sender.id)
   )
   ipcMain.handle(
     IPC_CHANNELS.pi.setAutoCompaction,
-    async (_event, sessionId: string, enabled: boolean) =>
-      ensurePiService().setAutoCompaction(sessionId, enabled)
+    async (event, sessionId: string, enabled: boolean) =>
+      ensurePiService().setAutoCompaction(sessionId, enabled, event.sender.id)
   )
   ipcMain.handle(
     IPC_CHANNELS.pi.compact,
-    async (_event, sessionId: string, customInstructions?: string) =>
-      ensurePiService().compact(sessionId, customInstructions)
+    async (event, sessionId: string, customInstructions?: string) =>
+      ensurePiService().compact(sessionId, customInstructions, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.listCommands, async (_event, sessionId?: string) => {
     if (requireVaultManager().getVaultPath() === null) return []
@@ -1110,6 +1247,18 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.app.openExternal, async (_event, rawUrl: string) => {
     await openValidatedExternalUrl(rawUrl)
   })
+  ipcMain.handle(IPC_CHANNELS.app.getWindowContext, (event): WindowContextInfo => {
+    return (
+      windowContexts.get(event.sender.id) ?? {
+        windowId: event.sender.id,
+        initialWorkspaceId: null,
+        isSecondaryWindow: false
+      }
+    )
+  })
+  ipcMain.handle(IPC_CHANNELS.app.openWorkspaceWindow, (event, workspaceId: string) => {
+    openWorkspaceWindow(BrowserWindow.fromWebContents(event.sender), workspaceId)
+  })
   ipcMain.on(IPC_CHANNELS.app.windowReady, (event) => {
     const onReady = pendingWindowReadyCallbacks.get(event.sender.id)
     if (onReady) {
@@ -1126,6 +1275,9 @@ function registerIpcHandlers(): void {
 interface CreateWindowOptions {
   mode?: 'welcome' | 'workspace'
   workArea?: Electron.Rectangle
+  bounds?: Electron.Rectangle
+  initialWorkspaceId?: string | null
+  isSecondaryWindow?: boolean
   onReadyToReveal?: (win: BrowserWindow) => void
 }
 
@@ -1141,7 +1293,7 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
   const mode: WindowMode = isWorkspace ? 'workspace' : 'welcome'
   const recentCount = isWorkspace ? 0 : (vaultManager?.getRecent().length ?? 0)
   const initialBounds = isWorkspace
-    ? workArea
+    ? (options?.bounds ?? workArea)
     : computeWelcomeWindowBounds(workArea, recentCount)
   const initialMinSize = isWorkspace
     ? computeWorkspaceMinimumSize(workArea)
@@ -1177,11 +1329,18 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
     }
   })
 
+  windows.add(win)
   if (!isWorkspace) {
     opaqueWindows.add(win)
   }
 
   const wcId = win.webContents.id
+  windowContexts.set(wcId, {
+    windowId: wcId,
+    initialWorkspaceId: options?.initialWorkspaceId ?? null,
+    isSecondaryWindow: Boolean(options?.isSecondaryWindow)
+  })
+
   const revealGate = createWindowRevealGate({
     onReveal: () => {
       pendingWindowReadyCallbacks.delete(wcId)
@@ -1199,6 +1358,11 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
     revealGate.markRendererReady()
   })
 
+  const releaseWindowState = (): void => {
+    activeFileByWindow.delete(wcId)
+    piService?.releaseWindow(wcId)
+  }
+
   win.once('ready-to-show', () => {
     revealGate.markReadyToShow()
   })
@@ -1207,6 +1371,12 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
   })
   win.webContents.once('render-process-gone', () => {
     revealGate.markFailed()
+    releaseWindowState()
+  })
+  win.webContents.on('did-start-navigation', (navEvent) => {
+    if (navEvent.isMainFrame && !navEvent.isSameDocument) {
+      releaseWindowState()
+    }
   })
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -1242,10 +1412,10 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
 
   win.on('closed', () => {
     pendingWindowReadyCallbacks.delete(wcId)
+    windowContexts.delete(wcId)
+    releaseWindowState()
     revealGate.dispose()
-    if (mainWindow === win) {
-      mainWindow = null
-    }
+    windows.delete(win)
   })
 
   return win
@@ -1282,17 +1452,18 @@ app.whenReady().then(() => {
 
   nativeTheme.on('updated', () => {
     const state = resolveThemeState()
-    if (mainWindow && mainWindow !== transitioningWelcomeWindow) {
-      syncWindowAppearance(mainWindow, state)
-      sendToMainWindow(IPC_CHANNELS.app.onThemeChanged, state)
+    for (const win of windows) {
+      if (win === transitioningWelcomeWindow) continue
+      syncWindowAppearance(win, state)
     }
+    broadcastToWindows(IPC_CHANNELS.app.onThemeChanged, state)
   })
 
-  mainWindow = createWindow()
+  createWindow()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      mainWindow = createWindow()
+      createWindow()
     }
   })
 })

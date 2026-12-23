@@ -34,6 +34,7 @@ describe('vault/db (VaultDatabase)', () => {
       chatOpen: true,
       activeFilePath: 'notes/welcome.md',
       activeWorkspaceId: 'courses',
+      hiddenRibbonWorkspaces: ['opencourse:courses', '  ', 'opencourse:courses', 'notes-ext:graph'],
       showHiddenFiles: true,
       expandedFolders: ['notes', './notes/sub/', 'notes', '../escape', ''],
       fileHandlerOverrides: {
@@ -59,6 +60,7 @@ describe('vault/db (VaultDatabase)', () => {
     expect(updated.chatOpen).toBe(true)
     expect(updated.activeFilePath).toBe('notes/welcome.md')
     expect(updated.activeWorkspaceId).toBe('courses')
+    expect(updated.hiddenRibbonWorkspaces).toEqual(['opencourse:courses', 'notes-ext:graph'])
     expect(updated.showHiddenFiles).toBe(true)
     expect(updated.expandedFolders).toEqual(['notes', 'notes/sub'])
     expect(updated.fileHandlerOverrides).toEqual({

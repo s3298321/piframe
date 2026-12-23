@@ -257,6 +257,128 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     expect(onSelectWorkspace).toHaveBeenCalledWith('courses')
   })
 
+  it('supports right-click Open in new window / Hide on workspaces, no menu on Settings, and Show all hidden on empty ribbon space', () => {
+    const onOpenInNewWindow = vi.fn()
+    const onHideWorkspace = vi.fn()
+    const onShowAllHidden = vi.fn()
+    const workspaces: PiframeWorkspaceContribution[] = [
+      {
+        extensionId: 'opencourse',
+        id: 'courses',
+        label: 'Courses',
+        entryUrl: 'piframe-ext://opencourse/piframe/ws.mjs?v=1'
+      },
+      {
+        extensionId: 'notes-ext',
+        id: 'graph',
+        label: 'Graph',
+        entryUrl: 'piframe-ext://notes-ext/piframe/ws.mjs?v=1'
+      }
+    ]
+
+    const renderRibbon = (hiddenWorkspaceKeys: string[] = []): void => {
+      act(() => {
+        root.render(
+          <LeftRibbon
+            activeWorkspaceId="files"
+            workspaces={workspaces}
+            hiddenWorkspaceKeys={hiddenWorkspaceKeys}
+            onSelectWorkspace={vi.fn()}
+            onOpenInNewWindow={onOpenInNewWindow}
+            onHideWorkspace={onHideWorkspace}
+            onShowAllHidden={onShowAllHidden}
+            onOpenSettings={vi.fn()}
+          />
+        )
+      })
+    }
+
+    renderRibbon([])
+
+    // Right-click default "Files" -> enabled "Open in new window" + disabled "Hide"
+    const filesBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Files"]')!
+    act(() => {
+      filesBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
+    })
+    let menuItems = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    expect(menuItems.map((el) => el.textContent?.trim())).toEqual(['Open in new window', 'Hide'])
+    expect(menuItems[0]!.disabled).toBe(false)
+    expect(menuItems[1]!.disabled).toBe(true)
+    expect(menuItems[1]!.classList.contains('active')).toBe(false)
+    act(() => {
+      menuItems[1]!.click()
+    })
+    expect(onHideWorkspace).not.toHaveBeenCalled()
+    act(() => {
+      menuItems[0]!.click()
+    })
+    expect(onOpenInNewWindow).toHaveBeenCalledWith('files')
+
+    // Right-click "Settings" -> opens no context menu (neither item menu nor empty-space menu)
+    const settingsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!
+    act(() => {
+      settingsBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 400 }))
+    })
+    menuItems = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    expect(menuItems).toHaveLength(0)
+
+    // Right-click empty ribbon space with nothing hidden -> "Show all hidden" disabled
+    const nav = container.querySelector<HTMLElement>('nav.left-ribbon')!
+    act(() => {
+      nav.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 200 }))
+    })
+    menuItems = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    expect(menuItems.map((el) => el.textContent?.trim())).toEqual(['Show all hidden'])
+    expect(menuItems[0]!.disabled).toBe(true)
+    act(() => {
+      menuItems[0]!.click()
+    })
+    expect(onShowAllHidden).not.toHaveBeenCalled()
+
+    // Right-click an extension workspace -> enabled "Open in new window" + enabled "Hide"
+    const coursesBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Courses"]')!
+    act(() => {
+      coursesBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 70 }))
+    })
+    menuItems = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    expect(menuItems.map((el) => el.textContent?.trim())).toEqual(['Open in new window', 'Hide'])
+    expect(menuItems[0]!.disabled).toBe(false)
+    expect(menuItems[1]!.disabled).toBe(false)
+    act(() => {
+      menuItems[0]!.click()
+    })
+    expect(onOpenInNewWindow).toHaveBeenCalledWith('courses')
+
+    // Re-open context menu and click "Hide"
+    act(() => {
+      coursesBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 70 }))
+    })
+    menuItems = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    act(() => {
+      menuItems[1]!.click()
+    })
+    expect(onHideWorkspace).toHaveBeenCalledWith('opencourse:courses')
+
+    // Re-render with Courses hidden -> button is visually removed, Graph still shown
+    renderRibbon(['opencourse:courses'])
+    expect(container.querySelector('button[aria-label="Courses"]')).toBeNull()
+    expect(container.querySelector('button[aria-label="Graph"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Files"]')).not.toBeNull()
+    expect(container.querySelector('button[aria-label="Settings"]')).not.toBeNull()
+
+    // Right-click empty space now -> "Show all hidden" is enabled and restores all hidden items
+    act(() => {
+      nav.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 200 }))
+    })
+    menuItems = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    expect(menuItems.map((el) => el.textContent?.trim())).toEqual(['Show all hidden'])
+    expect(menuItems[0]!.disabled).toBe(false)
+    act(() => {
+      menuItems[0]!.click()
+    })
+    expect(onShowAllHidden).toHaveBeenCalledTimes(1)
+  })
+
   it('OpenWithDialog defaults "Always use" to checked and supports persistent and one-off opens', () => {
     const handlers: PiframeFileHandlerContribution[] = [
       {

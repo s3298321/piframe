@@ -60,6 +60,7 @@ import type {
   PiframeExtensionDescriptor,
   PiframeExtensionEvent,
   PiframeExtensionSettingsChangedEvent,
+  SessionClaimResult,
   StagedChatMediaResult,
   ThemeId,
   ThemeState,
@@ -73,7 +74,8 @@ import type {
   VoiceConnectResult,
   VoiceDelegationResult,
   VoiceProviderInfo,
-  VoiceTurnCommit
+  VoiceTurnCommit,
+  WindowContextInfo
 } from './types'
 
 export const IPC_CHANNELS = {
@@ -84,6 +86,7 @@ export const IPC_CHANNELS = {
     removeRecent: 'vault:removeRecent',
     getState: 'vault:getState',
     updateSettings: 'vault:updateSettings',
+    onSettingsChanged: 'vault:settingsChanged',
     getTree: 'vault:getTree',
     watch: 'vault:watch',
     onWatchEvent: 'vault:watchEvent',
@@ -161,6 +164,7 @@ export const IPC_CHANNELS = {
     deleteSession: 'pi:deleteSession',
     renameSession: 'pi:renameSession',
     searchSessions: 'pi:searchSessions',
+    claimSession: 'pi:claimSession',
     setViewedSession: 'pi:setViewedSession',
     stageMedia: 'pi:stageMedia',
     stageVaultMedia: 'pi:stageVaultMedia',
@@ -203,7 +207,9 @@ export const IPC_CHANNELS = {
     setTheme: 'app:setTheme',
     onThemeChanged: 'app:themeChanged',
     openExternal: 'app:openExternal',
-    windowReady: 'app:windowReady'
+    windowReady: 'app:windowReady',
+    getWindowContext: 'app:getWindowContext',
+    openWorkspaceWindow: 'app:openWorkspaceWindow'
   },
   voice: {
     listProviders: 'voice:listProviders',
@@ -233,6 +239,7 @@ export interface PiframeApi {
     removeRecent: (vaultPath: string) => Promise<VaultInfo[]>
     getState: () => Promise<VaultState | null>
     updateSettings: (patch: Partial<VaultSettings>) => Promise<VaultSettings>
+    onSettingsChanged: (handler: (patch: Partial<VaultSettings>) => void) => () => void
     getTree: () => Promise<VaultTreeNode[]>
     watch: (handler: (event: VaultWatchEvent) => void) => () => void
     getFileLayerStatus: () => Promise<VaultFileLayerStatus>
@@ -349,6 +356,7 @@ export interface PiframeApi {
     deleteSession: (sessionId: string) => Promise<void>
     renameSession: (sessionId: string, title: string) => Promise<PiSessionSummary>
     searchSessions: (query: string) => Promise<PiSessionSearchMatch[]>
+    claimSession: (sessionId: string | null) => Promise<SessionClaimResult>
     setViewedSession: (sessionId: string | null) => Promise<void>
     stageMedia: (files: File[]) => Promise<StagedChatMediaResult>
     stageVaultMedia: (relPath: string) => Promise<StagedChatMediaResult>
@@ -428,6 +436,8 @@ export interface PiframeApi {
     onThemeChanged: (handler: (state: ThemeState) => void) => () => void
     openExternal: (url: string) => Promise<void>
     windowReady: () => void
+    getWindowContext: () => Promise<WindowContextInfo>
+    openWorkspaceWindow: (workspaceId: string) => Promise<void>
   }
   voice: {
     listProviders: () => Promise<VoiceProviderInfo[]>

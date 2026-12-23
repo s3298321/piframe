@@ -84,6 +84,8 @@ const api: PiframeApi = {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getState),
     updateSettings: (patch: Partial<VaultSettings>) =>
       ipcRenderer.invoke(IPC_CHANNELS.vault.updateSettings, patch),
+    onSettingsChanged: (handler: (patch: Partial<VaultSettings>) => void) =>
+      subscribe<Partial<VaultSettings>>(IPC_CHANNELS.vault.onSettingsChanged, handler),
     getTree: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getTree),
     watch: (handler: (event: VaultWatchEvent) => void) =>
       subscribe<VaultWatchEvent>(IPC_CHANNELS.vault.onWatchEvent, handler),
@@ -232,6 +234,8 @@ const api: PiframeApi = {
     renameSession: (sessionId: string, title: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.renameSession, sessionId, title),
     searchSessions: (query: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.searchSessions, query),
+    claimSession: (sessionId: string | null) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.claimSession, sessionId),
     setViewedSession: (sessionId: string | null) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.setViewedSession, sessionId),
     stageMedia: async (files: File[]) => {
@@ -336,7 +340,10 @@ const api: PiframeApi = {
     onThemeChanged: (handler: (state: ThemeState) => void) =>
       subscribe<ThemeState>(IPC_CHANNELS.app.onThemeChanged, handler),
     openExternal: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.app.openExternal, url),
-    windowReady: () => ipcRenderer.send(IPC_CHANNELS.app.windowReady)
+    windowReady: () => ipcRenderer.send(IPC_CHANNELS.app.windowReady),
+    getWindowContext: () => ipcRenderer.invoke(IPC_CHANNELS.app.getWindowContext),
+    openWorkspaceWindow: (workspaceId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.app.openWorkspaceWindow, workspaceId)
   },
   voice: {
     listProviders: () => ipcRenderer.invoke(IPC_CHANNELS.voice.listProviders),

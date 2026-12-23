@@ -1,34 +1,40 @@
 import { useEffect, useState } from 'react'
 
-/** Keeps per-tab composer drafts in memory and persists the active vault draft across reloads. */
+function persistKeyForTab(storageKey: string | undefined, tab: string | null): string | null {
+  if (!storageKey || !tab || tab.startsWith('draft:')) return null
+  return `${storageKey}:composer:${tab}`
+}
+
+function readPersistedDraft(key: string | null): string {
+  if (!key) return ''
+  try {
+    return localStorage.getItem(key) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** Keeps per-tab composer drafts in memory and persists drafts per session across reloads. */
 export function useComposerDraft(tab: string | null, storageKey?: string) {
   const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const [initial] = useState(() => {
-    try {
-      return storageKey ? localStorage.getItem(`${storageKey}:composer`) ?? '' : ''
-    } catch {
-      return ''
-    }
-  })
-  const [firstTab, setFirstTab] = useState(tab)
-  if (tab && !firstTab) setFirstTab(tab)
-  const text = tab ? drafts[tab] ?? (tab === firstTab ? initial : '') : ''
+  const key = persistKeyForTab(storageKey, tab)
+  const text = tab ? (drafts[tab] ?? readPersistedDraft(key)) : ''
 
   useEffect(() => {
-    if (tab && storageKey) {
-      try {
-        localStorage.setItem(`${storageKey}:composer`, text)
-      } catch {
-        // Optional persistence.
-      }
+    if (!key) return
+    try {
+      if (text) localStorage.setItem(key, text)
+      else localStorage.removeItem(key)
+    } catch {
+      // Optional persistence.
     }
-  }, [storageKey, tab, text])
+  }, [key, text])
 
   function setText(value: string | ((previous: string) => string)): void {
     if (!tab) return
     setDrafts((previous) => ({
       ...previous,
-      [tab]: typeof value === 'function' ? value(previous[tab] ?? text) : value
+      [tab]: typeof value === 'function' ? value(previous[tab] ?? readPersistedDraft(key)) : value
     }))
   }
 

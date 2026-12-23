@@ -1,0 +1,128 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { PiframeExtensionManager } from '../../src/main/extensions'
+import { PiAuthManager, PiSdkService } from '../../src/main/pi'
+import { VaultManager } from '../../src/main/vault'
+import type { PiStreamEvent } from '../../src/shared/types'
+
+describe('PiSdkService window session ownership', () => {
+  let vaultDir: string
+  let agentDir: string
+  let userDataDir: string
+  let vaultManager: VaultManager
+  let authManager: PiAuthManager
+  let extensionManager: PiframeExtensionManager
+  let piService: PiSdkService
+  let events: PiStreamEvent[]
+  let unsub: () => void
+
+  beforeEach(() => {
+    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-owner-vault-'))
+    agentDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-owner-agent-'))
+    userDataDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-owner-user-'))
+
+    vaultManager = new VaultManager({ userDataDir })
+    vaultManager.open(vaultDir)
+
+    authManager = new PiAuthManager({ agentDir })
+    extensionManager = new PiframeExtensionManager()
+    piService = new PiSdkService(vaultManager, {
+      authManager,
+      extensionManager,
+      agentDir
+    })
+
+    events = []
+    unsub = piService.onEvent((event) => {
+      events.push(event)
+    })
+  })
+
+  afterEach(async () => {
+    unsub()
+    await piService.dispose()
+    await extensionManager.dispose()
+    await authManager.dispose()
+    vaultManager.close()
+    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(agentDir, { recursive: true, force: true })
+    rmSync(userDataDir, { recursive: true, force: true })
+  })
+
+  it('claims ownership on createSession, blocks conflicting windows, and releases on switch or window close', async () => {
+    const s1 = await piService.createSession('Session 1', 101)
+    expect(s1.ownerWindowId).toBe(101)
+    expect(piService.getSessionOwner(s1.id)).toBe(101)
+
+    // Window 202 cannot claim s1 while window 101 owns it
+    const conflict = piService.claimSession(202, s1.id)
+    expect(conflict).toEqual({ claimed: false, ownerWindowId: 101 })
+
+    // Mutating operations from non-owning window 202 are rejected
+    await expect(piService.renameSession(s1.id, 'Hijack', 202)).rejects.toThrow(
+      'This session is currently open in another window.'
+    )
+    await expect(piService.deleteSession(s1.id, 202)).rejects.toThrow(
+      'This session is currently open in another window.'
+    )
+    await expect(piService.sendMessage(s1.id, 'hi', undefined, undefined, undefined, 202)).rejects.toThrow(
+      'This session is currently open in another window.'
+    )
+    await expect(piService.getVoiceContext(s1.id, 202)).rejects.toThrow(
+      'This session is currently open in another window.'
+    )
+
+    // Creating a second session in window 101 releases s1 and claims s2
+    events = []
+    const s2 = await piService.createSession('Session 2', 101)
+    expect(s2.ownerWindowId).toBe(101)
+    expect(piService.getSessionOwner(s1.id)).toBeNull()
+    expect(piService.getSessionOwner(s2.id)).toBe(101)
+
+    // Emitted session_updated for released s1 with ownerWindowId: null
+    const releasedEvent = events.find(
+      (e) => e.type === 'session_updated' && e.sessionId === s1.id
+    )
+    expect(releasedEvent?.type === 'session_updated' && releasedEvent.session.ownerWindowId).toBeNull()
+
+    // Now window 202 can claim s1
+    const claimed = piService.claimSession(202, s1.id)
+    expect(claimed).toEqual({ claimed: true, ownerWindowId: 202 })
+
+    // listSessions reports live ownerWindowId for both sessions
+    const listed = await piService.listSessions()
+    const byId = new Map(listed.map((s) => [s.id, s]))
+    expect(byId.get(s1.id)?.ownerWindowId).toBe(202)
+    expect(byId.get(s2.id)?.ownerWindowId).toBe(101)
+
+    // Releasing window 101 (e.g. closing window) frees s2 and broadcasts session_updated
+    events = []
+    piService.releaseWindow(101)
+    expect(piService.getSessionOwner(s2.id)).toBeNull()
+    const freedEvent = events.find(
+      (e) => e.type === 'session_updated' && e.sessionId === s2.id
+    )
+    expect(freedEvent?.type === 'session_updated' && freedEvent.session.ownerWindowId).toBeNull()
+
+    // Deleting s1 by its owner emits session_deleted and clears ownership
+    events = []
+    await piService.deleteSession(s1.id, 202)
+    expect(piService.getSessionOwner(s1.id)).toBeNull()
+    expect(events.some((e) => e.type === 'session_deleted' && e.sessionId === s1.id)).toBe(true)
+  })
+
+  it('tracks viewed sessions independently per window and prevents non-owners from clearing unread', async () => {
+    const s1 = await piService.createSession('Unread test', 101)
+    vaultManager.upsertSessionMeta({ ...s1, status: 'unread' })
+
+    // Non-owner window 202 calling setViewedSession cannot clear unread on window 101's session
+    await piService.setViewedSession(s1.id, 202)
+    expect(vaultManager.getSessionMeta(s1.id)?.status).toBe('unread')
+
+    // Owner window 101 viewing s1 clears unread -> idle
+    await piService.setViewedSession(s1.id, 101)
+    expect(vaultManager.getSessionMeta(s1.id)?.status).toBe('idle')
+  })
+})

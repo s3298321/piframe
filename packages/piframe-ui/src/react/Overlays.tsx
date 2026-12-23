@@ -116,6 +116,7 @@ export function Tooltip({ label, delayMs = 150, children }: TooltipProps): JSX.E
         hide()
       }}
       onClickCapture={hide}
+      onContextMenuCapture={hide}
     >
       {cloneElement(child, { 'aria-describedby': open ? id : child.props['aria-describedby'] })}
       {open &&
