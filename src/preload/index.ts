@@ -13,6 +13,12 @@ import type {
   ExtensionSettingsScope,
   FileWriteContext,
   PiAuthFlowEvent,
+  PiBuiltinExtensionId,
+  PiCodemodeSettingsPatch,
+  PiExtensionOverrideState,
+  PiMcpAuthFlowEvent,
+  PiMcpServerConfigInput,
+  PiMcpServerPatch,
   PiPackageProgressEvent,
   PiPackageScope,
   PiQueueMode,
@@ -175,6 +181,46 @@ const api: PiframeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.pi.updatePackages, source),
     onPackageProgress: (handler: (event: PiPackageProgressEvent) => void) =>
       subscribe<PiPackageProgressEvent>(IPC_CHANNELS.pi.onPackageProgress, handler),
+    listBuiltinExtensions: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listBuiltinExtensions),
+    setBuiltinExtensionState: (
+      id: PiBuiltinExtensionId,
+      scope: PiPackageScope,
+      state: PiExtensionOverrideState
+    ) => ipcRenderer.invoke(IPC_CHANNELS.pi.setBuiltinExtensionState, id, scope, state),
+    setExtensionEnabled: (extensionId: string, scope: PiPackageScope, enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.setExtensionEnabled, extensionId, scope, enabled),
+    getCodemodeSettings: () => ipcRenderer.invoke(IPC_CHANNELS.pi.getCodemodeSettings),
+    updateCodemodeSettings: (scope: PiPackageScope, patch: PiCodemodeSettingsPatch) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.updateCodemodeSettings, scope, patch),
+    getMcpState: () => ipcRenderer.invoke(IPC_CHANNELS.pi.getMcpState),
+    probeMcpServers: (serverName?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.probeMcpServers, serverName),
+    closeMcpProbes: () => ipcRenderer.invoke(IPC_CHANNELS.pi.closeMcpProbes),
+    saveMcpServer: (
+      name: string,
+      scope: PiPackageScope,
+      config: PiMcpServerConfigInput,
+      previousName?: string
+    ) => ipcRenderer.invoke(IPC_CHANNELS.pi.saveMcpServer, name, scope, config, previousName),
+    removeMcpServer: (name: string, scope: PiPackageScope) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.removeMcpServer, name, scope),
+    updateMcpServerPatch: (
+      name: string,
+      patch: PiMcpServerPatch,
+      asProjectOverride?: boolean
+    ) => ipcRenderer.invoke(IPC_CHANNELS.pi.updateMcpServerPatch, name, patch, asProjectOverride),
+    setMcpAutoEnableCodemode: (scope: PiPackageScope, value: boolean | null) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.setMcpAutoEnableCodemode, scope, value),
+    startMcpOAuthLogin: (serverName: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.startMcpOAuthLogin, serverName),
+    submitMcpOAuthRedirect: (flowId: string, redirectUrl: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.submitMcpOAuthRedirect, flowId, redirectUrl),
+    cancelMcpOAuthLogin: (flowId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.cancelMcpOAuthLogin, flowId),
+    logoutMcpServer: (serverName: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.logoutMcpServer, serverName),
+    onMcpAuthFlowEvent: (handler: (event: PiMcpAuthFlowEvent) => void) =>
+      subscribe<PiMcpAuthFlowEvent>(IPC_CHANNELS.pi.onMcpAuthFlowEvent, handler),
     listSessions: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listSessions),
     createSession: (title?: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.createSession, title),
     getSessionMessages: (sessionId: string) =>

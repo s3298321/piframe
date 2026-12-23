@@ -560,7 +560,15 @@ export interface PiframeChatBlockContribution {
   entryUrl: string
 }
 
-export const BUILTIN_SETTINGS_TAB_IDS = ['providers', 'chat', 'appearance', 'extensions', 'about'] as const
+export const BUILTIN_SETTINGS_TAB_IDS = [
+  'providers',
+  'chat',
+  'appearance',
+  'extensions',
+  'mcp',
+  'codemode',
+  'about'
+] as const
 export type BuiltinSettingsTab = (typeof BUILTIN_SETTINGS_TAB_IDS)[number]
 export type SettingsTabId = BuiltinSettingsTab | `ext:${string}:${string}`
 
@@ -609,6 +617,14 @@ export interface PiframeExtensionDescriptor {
   scope: PiPackageScope
   source: string
   rootDir: string
+  /** Whether the extension is currently enabled (defaults to true when omitted). */
+  enabled?: boolean
+  /** Resolved Pi extension entry paths owned by this extension (for pi config toggle parity). */
+  piResourcePaths?: string[]
+  /** Discovery origin for pi config persistence. */
+  origin?: 'package' | 'top-level'
+  /** Package source string when `origin === 'package'`. */
+  packageSource?: string
   hasPiExtension: boolean
   hasPiframeManifest: boolean
   hasBackend: boolean
@@ -618,6 +634,164 @@ export interface PiframeExtensionDescriptor {
   settingsTabs: PiframeSettingsTabContribution[]
   fileLayer?: PiframeFileLayerContribution
   error?: string
+}
+
+// =============================================================================
+// Pi Built-in Extensions, Codemode & MCP Configuration
+// =============================================================================
+
+export type PiBuiltinExtensionId = 'mcp' | 'codemode' | 'tool-search'
+export type PiExtensionOverrideState = 'inherit' | 'enabled' | 'disabled'
+
+export interface PiBuiltinExtensionStatus {
+  id: PiBuiltinExtensionId
+  name: string
+  description: string
+  globalEnabled: boolean
+  projectOverride: PiExtensionOverrideState
+  effectiveEnabled: boolean
+  replacedBy?: string
+  settingsTabId?: 'mcp' | 'codemode'
+}
+
+export type PiCodemodeMode = 'on' | 'only'
+
+export interface PiCodemodeScopeSettings {
+  mode?: PiCodemodeMode
+  inlineBudget?: number
+  /** `true` = `+codemode`, `false` = `-codemode`, `null` = unset/inherit. */
+  defaultActiveCodemode: boolean | null
+  /** `true` = `+tool_search`, `false` = `-tool_search`, `null` = unset/inherit. */
+  defaultActiveToolSearch: boolean | null
+}
+
+export interface PiCodemodeSettingsState {
+  hasVault: boolean
+  projectTrusted: boolean
+  global: PiCodemodeScopeSettings
+  project: PiCodemodeScopeSettings
+  effective: {
+    mode: PiCodemodeMode
+    inlineBudget: number
+    defaultActiveCodemode: boolean
+    defaultActiveToolSearch: boolean
+    defaultToolsConfigured: string[]
+  }
+}
+
+export interface PiCodemodeSettingsPatch {
+  mode?: PiCodemodeMode | null
+  inlineBudget?: number | null
+  defaultActiveCodemode?: boolean | null
+  defaultActiveToolSearch?: boolean | null
+}
+
+export type PiMcpExposure = 'codemode' | 'deferred' | 'direct' | 'hidden'
+export type PiMcpProtocol = 'auto' | '2026-07-28'
+export type PiMcpOAuthClientRegistration = 'auto' | 'cimd' | 'dcr'
+
+export interface PiMcpOAuthConfig {
+  clientId?: string
+  clientSecret?: string
+  callbackPort?: number
+  callbackUrl?: string
+  scope?: string
+  clientName?: string
+  clientRegistration?: PiMcpOAuthClientRegistration
+  authServerMetadataUrl?: string
+}
+
+export interface PiMcpServerBaseInput {
+  enabled?: boolean
+  exposure?: PiMcpExposure
+  toolExposure?: Record<string, PiMcpExposure>
+  description?: string
+  timeout?: number
+  protocol?: PiMcpProtocol
+}
+
+export interface PiMcpStdioServerInput extends PiMcpServerBaseInput {
+  transport: 'stdio'
+  command: string
+  args?: string[]
+  env?: Record<string, string>
+  cwd?: string
+}
+
+export interface PiMcpHttpServerInput extends PiMcpServerBaseInput {
+  transport: 'http'
+  url: string
+  headers?: Record<string, string>
+  authProvider?: string
+  oauth?: PiMcpOAuthConfig
+}
+
+export type PiMcpServerConfigInput = PiMcpStdioServerInput | PiMcpHttpServerInput
+
+export interface PiMcpToolInfo {
+  name: string
+  description?: string
+  effectiveExposure: PiMcpExposure
+  overridden: boolean
+}
+
+export type PiMcpConnectionState =
+  | 'idle'
+  | 'connecting'
+  | 'connected'
+  | 'needs-auth'
+  | 'failed'
+  | 'disabled'
+
+export interface PiMcpServerStatus {
+  name: string
+  scope: 'global' | 'project'
+  source: string
+  overridePath?: string
+  enabled: boolean
+  exposure: PiMcpExposure
+  toolExposure?: Record<string, PiMcpExposure>
+  description?: string
+  transportSummary: string
+  config: PiMcpServerConfigInput
+  connectionState: PiMcpConnectionState
+  error?: string
+  stderrTail?: string
+  tools: PiMcpToolInfo[]
+  hasResources: boolean
+  usesOAuth: boolean
+  hasStoredOAuthCredentials: boolean
+  authProvider?: string
+}
+
+export interface PiMcpServerPatch {
+  enabled?: boolean
+  exposure?: PiMcpExposure
+  toolExposure?: Record<string, PiMcpExposure>
+}
+
+export interface PiMcpState {
+  globalConfigPath: string
+  projectConfigPath?: string
+  hasVault: boolean
+  projectTrusted: boolean
+  builtinMcpEnabled: boolean
+  replacedBy?: string
+  autoEnableCodemode: {
+    global?: boolean
+    project?: boolean
+    effective: boolean
+  }
+  servers: PiMcpServerStatus[]
+  errors: string[]
+}
+
+export interface PiMcpAuthFlowEvent {
+  flowId: string
+  serverName: string
+  type: 'status' | 'auth_url' | 'done' | 'error' | 'cancelled'
+  message?: string
+  url?: string
 }
 
 export interface PiframeExtensionEvent {

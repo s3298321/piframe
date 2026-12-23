@@ -386,15 +386,60 @@ export class PiframeExtensionManager {
     }
 
     // 2. Resolved extension resources from DefaultPackageManager.resolve()
+    // Collect both enabled and disabled Pi extension entries so disabled extensions stay visible
+    // in Settings → Extensions (with `enabled: false`) and can be re-enabled in `settings.json`.
+    const resolvedByKey = new Map<
+      string,
+      {
+        enabledCount: number
+        totalCount: number
+        piResourcePaths: string[]
+        origin: 'package' | 'top-level'
+        packageSource?: string
+      }
+    >()
+
+    const recordResolved = (
+      key: string,
+      res: NonNullable<ExtensionDiscoveryInput['resolvedPaths']>['extensions'][number]
+    ): void => {
+      const existing = resolvedByKey.get(key)
+      const origin: 'package' | 'top-level' =
+        res.metadata.origin === 'package' ? 'package' : 'top-level'
+      const packageSource = origin === 'package' ? res.metadata.source : undefined
+      if (existing) {
+        existing.totalCount += 1
+        if (res.enabled) existing.enabledCount += 1
+        if (!existing.piResourcePaths.includes(res.path)) {
+          existing.piResourcePaths.push(res.path)
+        }
+        if (origin === 'package' && packageSource) {
+          existing.origin = 'package'
+          existing.packageSource = packageSource
+        }
+      } else {
+        resolvedByKey.set(key, {
+          enabledCount: res.enabled ? 1 : 0,
+          totalCount: 1,
+          piResourcePaths: [res.path],
+          origin,
+          ...(packageSource ? { packageSource } : {})
+        })
+      }
+    }
+
     for (const res of input.resolvedPaths?.extensions ?? []) {
-      if (!res.enabled) continue
       const scope: PiPackageScope = res.metadata.scope === 'project' ? 'project' : 'user'
       if (scope === 'project' && !input.projectTrusted) continue
-      if (!existsSync(res.path)) continue
+      if (res.path.startsWith('builtin:') || !existsSync(res.path)) continue
 
       const rootDir = res.metadata.packageRoot
         ? safeRealpath(res.metadata.packageRoot)
         : findPackageRootForResource(res.path, res.metadata.baseDir)
+      const realResPath = safeRealpath(res.path)
+      recordResolved(rootDir, res)
+      recordResolved(realResPath, res)
+
       candidates.push({
         rootDir,
         scope,
@@ -434,12 +479,18 @@ export class PiframeExtensionManager {
       if (isLooseFile) {
         const stem = path.basename(candidate.source, path.extname(candidate.source))
         const id = stem.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+        const resolvedMeta = resolvedByKey.get(dedupeKey)
+        const enabled = resolvedMeta ? resolvedMeta.enabledCount > 0 : true
         const descriptor: PiframeExtensionDescriptor = {
           id,
           name: path.basename(candidate.source),
           scope: candidate.scope,
           source: candidate.source,
           rootDir: candidate.rootDir,
+          enabled,
+          ...(resolvedMeta ? { piResourcePaths: resolvedMeta.piResourcePaths } : {}),
+          origin: resolvedMeta?.origin ?? 'top-level',
+          ...(resolvedMeta?.packageSource ? { packageSource: resolvedMeta.packageSource } : {}),
           hasPiExtension: true,
           hasPiframeManifest: false,
           hasBackend: false,
@@ -524,6 +575,9 @@ export class PiframeExtensionManager {
           }
         : undefined
 
+      const resolvedMeta = resolvedByKey.get(candidate.rootDir)
+      const enabled = resolvedMeta ? resolvedMeta.enabledCount > 0 : true
+
       const descriptor: PiframeExtensionDescriptor = {
         id: meta.id,
         name: meta.name,
@@ -532,6 +586,10 @@ export class PiframeExtensionManager {
         scope: candidate.scope,
         source: candidate.source,
         rootDir: candidate.rootDir,
+        enabled,
+        ...(resolvedMeta ? { piResourcePaths: resolvedMeta.piResourcePaths } : {}),
+        origin: resolvedMeta?.origin ?? 'top-level',
+        ...(resolvedMeta?.packageSource ? { packageSource: resolvedMeta.packageSource } : {}),
         hasPiExtension: hasPi,
         hasPiframeManifest: meta.piframe !== null,
         hasBackend: Boolean(meta.piframe?.main),
@@ -552,7 +610,7 @@ export class PiframeExtensionManager {
     for (const [id, entry] of byId.entries()) {
       this.rootDirById.set(id, entry.descriptor.rootDir)
 
-      if (entry.manifest?.main) {
+      if (entry.descriptor.enabled !== false && entry.manifest?.main) {
         try {
           await this.loadMainBackend(
             id,

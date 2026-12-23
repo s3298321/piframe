@@ -26,6 +26,7 @@ export function collectSortedExtensionSettingsTabs(
   const all: PiframeSettingsTabContribution[] = []
   const seenKeys = new Set<string>()
   for (const ext of extensions) {
+    if (ext.enabled === false) continue
     for (const tab of ext.settingsTabs ?? []) {
       if (RESERVED_SETTINGS_TAB_IDS.has(tab.id)) continue
       if (seenKeys.has(tab.tabKey)) continue
@@ -102,9 +103,14 @@ export function useExtensions(
     return off
   }, [])
 
+  const activeExtensions = useMemo(
+    () => extensions.filter((ext) => ext.enabled !== false),
+    [extensions]
+  )
+
   const workspaces = useMemo<PiframeWorkspaceContribution[]>(() => {
     const all: PiframeWorkspaceContribution[] = []
-    for (const ext of extensions) {
+    for (const ext of activeExtensions) {
       all.push(...ext.workspaces)
     }
     return all.sort((a, b) => {
@@ -112,20 +118,20 @@ export function useExtensions(
       if (orderDiff !== 0) return orderDiff
       return a.label.localeCompare(b.label)
     })
-  }, [extensions])
+  }, [activeExtensions])
 
   const fileHandlerLookup = useMemo(
-    () => createFileHandlerLookup(extensions, fileHandlerOverrides),
-    [extensions, fileHandlerOverrides]
+    () => createFileHandlerLookup(activeExtensions, fileHandlerOverrides),
+    [activeExtensions, fileHandlerOverrides]
   )
 
   const chatBlocks = useMemo<PiframeChatBlockContribution[]>(() => {
     const all: PiframeChatBlockContribution[] = []
-    for (const ext of extensions) {
+    for (const ext of activeExtensions) {
       all.push(...ext.chatBlocks)
     }
     return all
-  }, [extensions])
+  }, [activeExtensions])
 
   const settingsTabs = useMemo<PiframeSettingsTabContribution[]>(
     () => collectSortedExtensionSettingsTabs(extensions),

@@ -21,6 +21,7 @@ import {
   DefaultResourceLoader,
   type ExtensionUIContext,
   SessionManager,
+  type SettingsManager,
   VERSION as PI_SDK_VERSION
 } from '@earendil-works/pi-coding-agent'
 import type {
@@ -31,9 +32,18 @@ import type {
   ExtensionDialogResponse,
   PendingChatBlockRequest,
   PendingExtensionDialog,
+  PiBuiltinExtensionId,
+  PiBuiltinExtensionStatus,
   PiChatMessage,
+  PiCodemodeSettingsPatch,
+  PiCodemodeSettingsState,
   PiEnvironmentInfo,
+  PiExtensionOverrideState,
   PiLiveState,
+  PiMcpAuthFlowEvent,
+  PiMcpServerConfigInput,
+  PiMcpServerPatch,
+  PiMcpState,
   PiModelInfo,
   PiPackageInfo,
   PiPackageProgressEvent,
@@ -56,6 +66,14 @@ import type {
 import type { PiframeExtensionManager } from '../extensions/manager'
 import { ensurePiAgentPaths } from './agent-dir'
 import { normalizeModelModalities, type PiAuthManager } from './auth'
+import { createPiBuiltInExtensions } from './builtin-extensions'
+import {
+  getCodemodeSettings,
+  listBuiltinExtensions,
+  setBuiltinExtensionState,
+  setExtensionEnabled,
+  updateCodemodeSettings
+} from './builtin-settings'
 import {
   discardChatMedia,
   type MediaStagingInput,
@@ -63,7 +81,8 @@ import {
   stageChatMediaEntries,
   stageVaultChatMedia
 } from './media-attachments'
-import { PiPackageService } from './packages'
+import { PiMcpService } from './mcp-service'
+import { PiPackageService, resolveHostPath } from './packages'
 import { SessionSearchIndex } from './session-search'
 import {
   deleteSessionFileOnDisk,
@@ -105,6 +124,8 @@ export interface PiSdkServiceOptions {
   extensionManager: PiframeExtensionManager
   agentDir?: string
   normalizeImage?: PiImageNormalizer
+  /** Optional platform URL opener (used by built-in MCP OAuth sign-in). */
+  openExternal?: (url: string) => Promise<void> | void
   /** Optional test seam overriding the default Pi ModelRuntime title generator. */
   generateTitle?: PiThreadTitleGenerator
 }
@@ -445,7 +466,9 @@ export class PiSdkService {
   private readonly extensionManager: PiframeExtensionManager
   private readonly agentDir: string
   private readonly normalizeImage?: PiImageNormalizer
+  private readonly openExternal?: (url: string) => Promise<void> | void
   private readonly generateTitleOverride?: PiThreadTitleGenerator
+  private readonly mcpService: PiMcpService
 
   private packageService: PiPackageService | null = null
   private resourceLoader: DefaultResourceLoader | null = null
@@ -458,6 +481,7 @@ export class PiSdkService {
   private readonly searchIndex = new SessionSearchIndex()
   private readonly listeners = new Set<(event: PiStreamEvent) => void>()
   private readonly pkgProgressListeners = new Set<(event: PiPackageProgressEvent) => void>()
+  private readonly mcpAuthListeners = new Set<(event: PiMcpAuthFlowEvent) => void>()
   private viewedSessionId: string | null = null
   private disposed = false
 
@@ -467,7 +491,29 @@ export class PiSdkService {
     this.extensionManager = options.extensionManager
     this.agentDir = ensurePiAgentPaths(options.agentDir).agentDir
     this.normalizeImage = options.normalizeImage
+    this.openExternal = options.openExternal
     this.generateTitleOverride = options.generateTitle
+    this.mcpService = new PiMcpService({
+      agentDir: this.agentDir,
+      authManager: this.authManager,
+      openExternal: this.openExternal,
+      onAuthFlowEvent: (event) => {
+        for (const listener of this.mcpAuthListeners) {
+          try {
+            listener(event)
+          } catch {
+            // Isolate listener errors.
+          }
+        }
+      }
+    })
+  }
+
+  onMcpAuthFlowEvent(handler: (event: PiMcpAuthFlowEvent) => void): () => void {
+    this.mcpAuthListeners.add(handler)
+    return () => {
+      this.mcpAuthListeners.delete(handler)
+    }
   }
 
   onEvent(handler: (event: PiStreamEvent) => void): () => void {
@@ -538,6 +584,30 @@ export class PiSdkService {
     return this.resourcesReadyPromise
   }
 
+  private ensureHostPath(): void {
+    const hostPath = resolveHostPath()
+    if (hostPath && hostPath !== process.env.PATH) {
+      process.env.PATH = hostPath
+    }
+  }
+
+  private createResourceLoader(
+    vaultPath: string,
+    settingsManager: SettingsManager
+  ): DefaultResourceLoader {
+    this.ensureHostPath()
+    return new DefaultResourceLoader({
+      cwd: vaultPath,
+      agentDir: this.agentDir,
+      settingsManager,
+      packageCommandOutput: 'capture',
+      extensionFactories: createPiBuiltInExtensions({
+        agentDir: this.agentDir,
+        openExternal: this.openExternal
+      })
+    })
+  }
+
   private async loadResourcesInternal(): Promise<void> {
     const vaultPath = this.vault.getVaultPath()
     const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
@@ -558,12 +628,7 @@ export class PiSdkService {
     })
 
     if (vaultPath) {
-      const loader = new DefaultResourceLoader({
-        cwd: vaultPath,
-        agentDir: this.agentDir,
-        settingsManager: pkgSvc.getSettingsManager(),
-        packageCommandOutput: 'capture'
-      })
+      const loader = this.createResourceLoader(vaultPath, pkgSvc.getSettingsManager())
       await loader.reload()
       this.resourceLoader = loader
     } else {
@@ -586,6 +651,9 @@ export class PiSdkService {
     for (const err of extRes?.errors ?? []) {
       diagnostics.push({ level: 'error', message: err.error, path: err.path })
     }
+    for (const warn of extRes?.warnings ?? []) {
+      diagnostics.push({ level: 'warning', message: warn.warning, path: warn.path })
+    }
     for (const diag of [...(skillsRes?.diagnostics ?? []), ...(promptsRes?.diagnostics ?? [])]) {
       diagnostics.push({
         level: diag.type === 'collision' ? 'warning' : 'error',
@@ -598,7 +666,8 @@ export class PiSdkService {
       agentDir: this.agentDir,
       sdkVersion: PI_SDK_VERSION,
       trust,
-      loadedExtensionCount: extRes?.extensions.length ?? 0,
+      loadedExtensionCount:
+        extRes?.extensions.filter((extension) => !extension.hidden).length ?? 0,
       loadedSkillCount: skillsRes?.skills.length ?? 0,
       loadedPromptCount: promptsRes?.prompts.length ?? 0,
       diagnostics
@@ -658,6 +727,233 @@ export class PiSdkService {
     const list = await pkgSvc.update(source)
     await this.reloadResources()
     return list
+  }
+
+  private ensureVaultTrustForExplicitWrite(scope: PiPackageScope): boolean {
+    const vaultPath = this.vault.getVaultPath()
+    if (!vaultPath) {
+      if (scope === 'project') {
+        throw new Error('No vault is currently open.')
+      }
+      return false
+    }
+    const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
+    if (scope === 'project' && trust.state === 'not_needed') {
+      setVaultTrustDecision(vaultPath, 'approved', { piAgentDir: this.agentDir })
+      this.ensurePackageService().setProjectTrusted(true)
+      return true
+    }
+    return trust.state === 'approved'
+  }
+
+  // ===========================================================================
+  // Built-in Extensions, Extension Enablement & Codemode Settings
+  // ===========================================================================
+
+  async listBuiltinExtensions(): Promise<PiBuiltinExtensionStatus[]> {
+    await this.ensureResourcesLoaded()
+    const pkgSvc = this.ensurePackageService()
+    await pkgSvc.getSettingsManager().reload()
+    return listBuiltinExtensions(pkgSvc.getSettingsManager(), this.resourceLoader)
+  }
+
+  async setBuiltinExtensionState(
+    id: PiBuiltinExtensionId,
+    scope: PiPackageScope,
+    state: PiExtensionOverrideState
+  ): Promise<PiBuiltinExtensionStatus[]> {
+    this.ensureVaultTrustForExplicitWrite(scope)
+    const pkgSvc = this.ensurePackageService()
+    await pkgSvc.getSettingsManager().reload()
+    await setBuiltinExtensionState(pkgSvc.getSettingsManager(), id, scope, state)
+    await this.reloadResources()
+    return listBuiltinExtensions(pkgSvc.getSettingsManager(), this.resourceLoader)
+  }
+
+  async setExtensionEnabled(
+    extensionId: string,
+    scope: PiPackageScope,
+    enabled: boolean
+  ): Promise<PiframeExtensionDescriptor[]> {
+    this.ensureVaultTrustForExplicitWrite(scope)
+    await this.ensureResourcesLoaded()
+    const pkgSvc = this.ensurePackageService()
+    await pkgSvc.getSettingsManager().reload()
+    const descriptor = this.extensionManager
+      .getExtensions()
+      .find((ext) => ext.id === extensionId && ext.scope === scope)
+    if (!descriptor) {
+      throw new Error(`Extension "${extensionId}" not found in ${scope} scope.`)
+    }
+    const resolvedPaths = await pkgSvc.resolveResources().catch(() => null)
+    await setExtensionEnabled({
+      settingsManager: pkgSvc.getSettingsManager(),
+      descriptor,
+      resolvedPaths,
+      cwd: pkgSvc.cwd,
+      agentDir: this.agentDir,
+      enabled
+    })
+    await this.reloadResources()
+    return this.extensionManager.getExtensions()
+  }
+
+  async getCodemodeSettings(): Promise<PiCodemodeSettingsState> {
+    await this.ensureResourcesLoaded()
+    const pkgSvc = this.ensurePackageService()
+    await pkgSvc.getSettingsManager().reload()
+    return getCodemodeSettings(pkgSvc.getSettingsManager(), this.vault.getVaultPath() !== null)
+  }
+
+  async updateCodemodeSettings(
+    scope: PiPackageScope,
+    patch: PiCodemodeSettingsPatch
+  ): Promise<PiCodemodeSettingsState> {
+    this.ensureVaultTrustForExplicitWrite(scope)
+    const pkgSvc = this.ensurePackageService()
+    await pkgSvc.getSettingsManager().reload()
+    const next = await updateCodemodeSettings({
+      settingsManager: pkgSvc.getSettingsManager(),
+      agentDir: this.agentDir,
+      vaultPath: this.vault.getVaultPath(),
+      scope,
+      patch
+    })
+    await this.reloadResources()
+    return next
+  }
+
+  // ===========================================================================
+  // MCP Configuration, On-Demand Inspection & OAuth
+  // ===========================================================================
+
+  private async getMcpContext(): Promise<{
+    vaultPath: string | null
+    projectTrusted: boolean
+    builtinMcpEnabled: boolean
+    replacedBy?: string
+  }> {
+    await this.ensureResourcesLoaded()
+    const vaultPath = this.vault.getVaultPath()
+    const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
+    const pkgSvc = this.ensurePackageService()
+    await pkgSvc.getSettingsManager().reload()
+    const builtins = listBuiltinExtensions(pkgSvc.getSettingsManager(), this.resourceLoader)
+    const mcp = builtins.find((b) => b.id === 'mcp')
+    return {
+      vaultPath,
+      projectTrusted: trust.state === 'approved',
+      builtinMcpEnabled: mcp?.effectiveEnabled ?? true,
+      ...(mcp?.replacedBy ? { replacedBy: mcp.replacedBy } : {})
+    }
+  }
+
+  async getMcpState(): Promise<PiMcpState> {
+    const context = await this.getMcpContext()
+    return this.mcpService.getState(context)
+  }
+
+  async probeMcpServers(serverName?: string): Promise<PiMcpState> {
+    const context = await this.getMcpContext()
+    return this.mcpService.probeServers({ ...context, ...(serverName ? { serverName } : {}) })
+  }
+
+  async closeMcpProbes(): Promise<void> {
+    await this.mcpService.closeProbes()
+  }
+
+  async saveMcpServer(
+    name: string,
+    scope: PiPackageScope,
+    config: PiMcpServerConfigInput,
+    previousName?: string
+  ): Promise<PiMcpState> {
+    const projectTrusted = this.ensureVaultTrustForExplicitWrite(scope)
+    this.mcpService.saveServer({
+      vaultPath: this.vault.getVaultPath(),
+      projectTrusted,
+      name,
+      scope,
+      config,
+      previousName
+    })
+    await this.reloadResources()
+    return this.getMcpState()
+  }
+
+  async removeMcpServer(name: string, scope: PiPackageScope): Promise<PiMcpState> {
+    const projectTrusted = this.ensureVaultTrustForExplicitWrite(scope)
+    this.mcpService.removeServer({
+      vaultPath: this.vault.getVaultPath(),
+      projectTrusted,
+      name,
+      scope
+    })
+    await this.reloadResources()
+    return this.getMcpState()
+  }
+
+  async updateMcpServerPatch(
+    name: string,
+    patch: PiMcpServerPatch,
+    asProjectOverride = false
+  ): Promise<PiMcpState> {
+    const projectTrusted = asProjectOverride
+      ? this.ensureVaultTrustForExplicitWrite('project')
+      : evaluateVaultTrust(this.vault.getVaultPath(), { piAgentDir: this.agentDir }).state ===
+        'approved'
+    this.mcpService.patchServer({
+      vaultPath: this.vault.getVaultPath(),
+      projectTrusted,
+      name,
+      patch,
+      asProjectOverride
+    })
+    await this.reloadResources()
+    return this.getMcpState()
+  }
+
+  async setMcpAutoEnableCodemode(
+    scope: PiPackageScope,
+    value: boolean | null
+  ): Promise<PiMcpState> {
+    const projectTrusted = this.ensureVaultTrustForExplicitWrite(scope)
+    this.mcpService.setAutoEnableCodemode({
+      vaultPath: this.vault.getVaultPath(),
+      projectTrusted,
+      scope,
+      value
+    })
+    await this.reloadResources()
+    return this.getMcpState()
+  }
+
+  async startMcpOAuthLogin(serverName: string): Promise<{ flowId: string }> {
+    const context = await this.getMcpContext()
+    return this.mcpService.startOAuthLogin({
+      vaultPath: context.vaultPath,
+      projectTrusted: context.projectTrusted,
+      serverName
+    })
+  }
+
+  submitMcpOAuthRedirect(flowId: string, redirectUrl: string): void {
+    this.mcpService.submitOAuthRedirect(flowId, redirectUrl)
+  }
+
+  cancelMcpOAuthLogin(flowId: string): void {
+    this.mcpService.cancelOAuthLogin(flowId)
+  }
+
+  async logoutMcpServer(serverName: string): Promise<PiMcpState> {
+    const context = await this.getMcpContext()
+    this.mcpService.logoutServer({
+      vaultPath: context.vaultPath,
+      projectTrusted: context.projectTrusted,
+      serverName
+    })
+    await this.reloadResources()
+    return this.getMcpState()
   }
 
   getDiscoveredExtensions(): PiframeExtensionDescriptor[] {
@@ -1256,13 +1552,16 @@ export class PiSdkService {
       }
     }
 
+    const childResourceLoader = this.createResourceLoader(vaultPath, settingsManager)
+    await childResourceLoader.reload()
+
     const { session: childSession } = await createAgentSession({
       cwd: vaultPath,
       agentDir: this.agentDir,
       modelRuntime,
       model: managed.session.model,
       thinkingLevel: managed.session.thinkingLevel,
-      resourceLoader: this.resourceLoader ?? undefined,
+      resourceLoader: childResourceLoader,
       sessionManager: childSessionManager,
       settingsManager
     })
@@ -1487,11 +1786,7 @@ export class PiSdkService {
       this.cancelPendingPrompts(managed)
       this.emitSessionStatus(managed)
       unsubChild()
-      try {
-        childSession.dispose()
-      } catch {
-        // Best-effort cleanup.
-      }
+      await this.shutdownAndDisposeSession(childSession)
     }
   }
 
@@ -1667,6 +1962,8 @@ export class PiSdkService {
     this.activeVoiceDelegations.clear()
     this.unsubPkgProgress?.()
     this.unsubPkgProgress = null
+    this.mcpAuthListeners.clear()
+    await this.mcpService.dispose()
     await this.disposeActiveSessions()
     this.resourceLoader = null
     this.packageService = null
@@ -1739,11 +2036,14 @@ export class PiSdkService {
     const settingsManager = pkgSvc.getSettingsManager()
     const modelRuntime = await this.authManager.getRuntime()
 
+    const sessionResourceLoader = this.createResourceLoader(vaultPath, settingsManager)
+    await sessionResourceLoader.reload()
+
     const { session } = await createAgentSession({
       cwd: vaultPath,
       agentDir: this.agentDir,
       modelRuntime,
-      resourceLoader: this.resourceLoader ?? undefined,
+      resourceLoader: sessionResourceLoader,
       sessionManager,
       settingsManager
     })
@@ -2416,6 +2716,27 @@ export class PiSdkService {
     }
   }
 
+  private async shutdownAndDisposeSession(session: AgentSession): Promise<void> {
+    try {
+      await session.abort()
+    } catch {
+      // Best-effort abort before extension shutdown.
+    }
+    try {
+      const runner = session.extensionRunner
+      if (runner?.hasHandlers('session_shutdown')) {
+        await runner.emit({ type: 'session_shutdown', reason: 'quit' })
+      }
+    } catch {
+      // Best-effort extension shutdown (e.g. closing MCP server connections).
+    }
+    try {
+      session.dispose()
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+
   private async disposeManagedSession(managed: ManagedSession): Promise<void> {
     this.sessions.delete(managed.id)
     managed.pendingAutoTitle = null
@@ -2423,11 +2744,7 @@ export class PiSdkService {
     managed.titleAbortController = null
     this.cancelPendingPrompts(managed)
     managed.unsubscribe()
-    try {
-      managed.session.dispose()
-    } catch {
-      // Best-effort cleanup.
-    }
+    await this.shutdownAndDisposeSession(managed.session)
   }
 
   private async disposeActiveSessions(): Promise<void> {

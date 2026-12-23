@@ -10,7 +10,10 @@ import {
   type DiscoveredEndpointModel,
   type ExtensionCommandInfo,
   type PiAuthFlowEvent,
+  type PiBuiltinExtensionId,
+  type PiBuiltinExtensionStatus,
   type PiEnvironmentInfo,
+  type PiExtensionOverrideState,
   type PiModelInfo,
   type PiPackageInfo,
   type PiPackageScope,
@@ -43,6 +46,8 @@ import {
   type SettingsTabExtensionContext
 } from '../extensions/ExtensionHost'
 import { collectSortedExtensionSettingsTabs } from '../extensions/useExtensions'
+import CodemodeSettingsTab from './CodemodeSettingsTab'
+import McpSettingsTab from './McpSettingsTab'
 
 export type SettingsTab = SettingsTabId
 
@@ -73,7 +78,9 @@ const LEADING_BUILTIN_TABS: ReadonlyArray<{
   { id: 'providers', label: 'Providers', icon: 'key' },
   { id: 'chat', label: 'Chat', icon: 'sparkles' },
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
-  { id: 'extensions', label: 'Extensions', icon: 'puzzle' }
+  { id: 'extensions', label: 'Extensions', icon: 'puzzle' },
+  { id: 'mcp', label: 'MCP', icon: 'server' },
+  { id: 'codemode', label: 'Codemode', icon: 'terminal' }
 ]
 
 const THINKING_LEVEL_LABELS: Record<PiThinkingLevel, string> = {
@@ -221,6 +228,7 @@ export default function SettingsModal({
   // Extensions & Packages state
   const [packages, setPackages] = useState<PiPackageInfo[]>([])
   const [extensions, setExtensions] = useState<PiframeExtensionDescriptor[]>([])
+  const [builtinExtensions, setBuiltinExtensions] = useState<PiBuiltinExtensionStatus[]>([])
   const [installSource, setInstallSource] = useState('')
   const [extensionsScope, setExtensionsScope] = useState<PiPackageScope>(() =>
     vaultPath ? 'project' : 'user'
@@ -327,23 +335,35 @@ export default function SettingsModal({
     setLoading(true)
     setError(null)
     try {
-      const [env, provList, modelList, voiceList, dictationList, customList, pkgList, extList] =
-        await Promise.all([
-          window.piframe.pi.getEnvironment().catch(() => null),
-          window.piframe.pi.listProviders().catch(() => [] as PiProviderInfo[]),
-          typeof window.piframe.pi.listModels === 'function'
-            ? window.piframe.pi.listModels().catch(() => [] as PiModelInfo[])
-            : Promise.resolve([] as PiModelInfo[]),
-          typeof window.piframe.voice?.listProviders === 'function'
-            ? window.piframe.voice.listProviders().catch(() => [] as VoiceProviderInfo[])
-            : Promise.resolve([] as VoiceProviderInfo[]),
-          typeof window.piframe.dictation?.listProviders === 'function'
-            ? window.piframe.dictation.listProviders().catch(() => [] as DictationProviderInfo[])
-            : Promise.resolve([] as DictationProviderInfo[]),
-          window.piframe.pi.listCustomProviders().catch(() => [] as CustomProviderConfig[]),
-          window.piframe.pi.listPackages().catch(() => [] as PiPackageInfo[]),
-          window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
-        ])
+      const [
+        env,
+        provList,
+        modelList,
+        voiceList,
+        dictationList,
+        customList,
+        pkgList,
+        extList,
+        builtinList
+      ] = await Promise.all([
+        window.piframe.pi.getEnvironment().catch(() => null),
+        window.piframe.pi.listProviders().catch(() => [] as PiProviderInfo[]),
+        typeof window.piframe.pi.listModels === 'function'
+          ? window.piframe.pi.listModels().catch(() => [] as PiModelInfo[])
+          : Promise.resolve([] as PiModelInfo[]),
+        typeof window.piframe.voice?.listProviders === 'function'
+          ? window.piframe.voice.listProviders().catch(() => [] as VoiceProviderInfo[])
+          : Promise.resolve([] as VoiceProviderInfo[]),
+        typeof window.piframe.dictation?.listProviders === 'function'
+          ? window.piframe.dictation.listProviders().catch(() => [] as DictationProviderInfo[])
+          : Promise.resolve([] as DictationProviderInfo[]),
+        window.piframe.pi.listCustomProviders().catch(() => [] as CustomProviderConfig[]),
+        window.piframe.pi.listPackages().catch(() => [] as PiPackageInfo[]),
+        window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[]),
+        typeof window.piframe.pi.listBuiltinExtensions === 'function'
+          ? window.piframe.pi.listBuiltinExtensions().catch(() => [] as PiBuiltinExtensionStatus[])
+          : Promise.resolve([] as PiBuiltinExtensionStatus[])
+      ])
       setEnvInfo(env)
       setProviders(provList)
       setModels(modelList)
@@ -352,6 +372,7 @@ export default function SettingsModal({
       setCustomProviders(customList)
       setPackages(pkgList)
       setExtensions(extList)
+      setBuiltinExtensions(builtinList)
 
       if (vaultPath) {
         const cmdList = await window.piframe.pi.listCommands().catch(() => [] as ExtensionCommandInfo[])
@@ -674,14 +695,90 @@ export default function SettingsModal({
     }
   }
 
+  const handleSetBuiltinExtensionState = async (
+    id: PiBuiltinExtensionId,
+    scope: PiPackageScope,
+    state: PiExtensionOverrideState
+  ): Promise<void> => {
+    if (typeof window.piframe.pi.setBuiltinExtensionState !== 'function') return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const next = await window.piframe.pi.setBuiltinExtensionState(id, scope, state)
+      setBuiltinExtensions(next)
+      await refreshAll()
+      onPiStateChanged?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSetExtensionEnabled = async (
+    ext: PiframeExtensionDescriptor,
+    nextEnabled: boolean
+  ): Promise<void> => {
+    if (typeof window.piframe.pi.setExtensionEnabled !== 'function') return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const next = await window.piframe.pi.setExtensionEnabled(ext.id, ext.scope, nextEnabled)
+      setExtensions(next)
+      await refreshAll()
+      onPiStateChanged?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const filteredProviders = providers.filter((p) => {
     const q = providerSearch.trim().toLowerCase()
     if (!q) return true
     return p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)
   })
 
-  const configuredProviders = filteredProviders.filter((p) => p.configured)
-  const unconfiguredProviders = filteredProviders.filter((p) => !p.configured)
+  type ProviderCardEntry = {
+    provider: PiProviderInfo
+    mode: 'oauth' | 'apikey' | 'none'
+    split: boolean
+    configured: boolean
+  }
+
+  const providerCards = filteredProviders.flatMap((provider): ProviderCardEntry[] => {
+    const hasOAuth = provider.supportsOAuth
+    const hasApiKey = provider.supportsApiKey && !provider.isCustom
+    if (hasOAuth && hasApiKey) {
+      return [
+        {
+          provider,
+          mode: 'oauth',
+          split: true,
+          configured: provider.configured && provider.usingOAuth
+        },
+        {
+          provider,
+          mode: 'apikey',
+          split: true,
+          configured: provider.configured && !provider.usingOAuth
+        }
+      ]
+    }
+    if (hasOAuth) {
+      return [{ provider, mode: 'oauth', split: false, configured: provider.configured }]
+    }
+    if (hasApiKey) {
+      return [{ provider, mode: 'apikey', split: false, configured: provider.configured }]
+    }
+    return [{ provider, mode: 'none', split: false, configured: provider.configured }]
+  })
+
+  const connectedProviderCards = providerCards.filter((card) => card.configured)
+  const availableProviderCards = providerCards.filter((card) => !card.configured)
 
   // Title generation provider/model/reasoning resolution (only connected providers with models)
   const availableModelsByProvider = useMemo(() => {
@@ -956,7 +1053,10 @@ export default function SettingsModal({
           </nav>
 
           <div className="settings-modal-content">
-            {activeBuiltinTab && tab !== 'extensions' && <h3>{activeBuiltinTab.label}</h3>}
+            {activeBuiltinTab &&
+              tab !== 'extensions' &&
+              tab !== 'mcp' &&
+              tab !== 'codemode' && <h3>{activeBuiltinTab.label}</h3>}
             {tab === 'extensions' && (
               <div className="settings-tab-header">
                 <div>
@@ -1095,176 +1195,172 @@ export default function SettingsModal({
 
                 {loading && providers.length === 0 ? (
                   <p className="meta">Loading providers…</p>
+                ) : connectedProviderCards.length === 0 && availableProviderCards.length === 0 ? (
+                  providerSearch.trim() ? (
+                    <p className="meta">
+                      No providers match &ldquo;{providerSearch.trim()}&rdquo;.
+                    </p>
+                  ) : null
                 ) : (
-                  <>
-                    {[...configuredProviders, ...unconfiguredProviders]
-                      .flatMap(
-                        (
-                          provider
-                        ): Array<{
-                          provider: PiProviderInfo
-                          mode: 'oauth' | 'apikey' | 'none'
-                          split: boolean
-                        }> => {
-                          const hasOAuth = provider.supportsOAuth
-                          const hasApiKey = provider.supportsApiKey && !provider.isCustom
-                          if (hasOAuth && hasApiKey) {
-                            return [
-                              { provider, mode: 'oauth', split: true },
-                              { provider, mode: 'apikey', split: true }
-                            ]
-                          }
-                          if (hasOAuth) return [{ provider, mode: 'oauth', split: false }]
-                          if (hasApiKey) return [{ provider, mode: 'apikey', split: false }]
-                          return [{ provider, mode: 'none', split: false }]
-                        }
+                  (() => {
+                    const renderProviderCard = ({
+                      provider,
+                      mode,
+                      split,
+                      configured: cardConfigured
+                    }: ProviderCardEntry) => {
+                      const isApiKeyCard = mode === 'apikey'
+                      const hasApiKeyDraft = Object.prototype.hasOwnProperty.call(
+                        apiKeyDrafts,
+                        provider.id
                       )
-                      .sort((a, b) => {
-                        const aActive =
-                          a.provider.configured &&
-                          (!a.split ||
-                            (a.mode === 'oauth' ? a.provider.usingOAuth : !a.provider.usingOAuth))
-                        const bActive =
-                          b.provider.configured &&
-                          (!b.split ||
-                            (b.mode === 'oauth' ? b.provider.usingOAuth : !b.provider.usingOAuth))
-                        return Number(bActive) - Number(aActive)
-                      })
-                      .map(({ provider, mode, split }) => {
-                        const cardConfigured =
-                          provider.configured &&
-                          (!split || (mode === 'oauth' ? provider.usingOAuth : !provider.usingOAuth))
-                        const isApiKeyCard = mode === 'apikey'
-                        const hasApiKeyDraft = Object.prototype.hasOwnProperty.call(
-                          apiKeyDrafts,
-                          provider.id
-                        )
-                        const showMaskedApiKey = isApiKeyCard && cardConfigured && !hasApiKeyDraft
-                        const apiKeyInputValue = showMaskedApiKey
-                          ? MASKED_API_KEY_VALUE
-                          : (apiKeyDrafts[provider.id] ?? '')
-                        const canSaveApiKey =
-                          !busy && !showMaskedApiKey && Boolean((apiKeyDrafts[provider.id] ?? '').trim())
-                        return (
-                          <div key={`${provider.id}:${mode}`} className="settings-card">
-                            <div className="settings-row-between">
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                <ProviderLogo
-                                  providerId={provider.id}
-                                  name={provider.name}
-                                  size={18}
-                                />
-                                <div>
-                                  <strong>{provider.name}</strong>
-                                  <span className="meta" style={{ marginLeft: '0.45rem' }}>
-                                    {provider.id}
-                                    {split
-                                      ? mode === 'oauth'
-                                        ? ' · OAuth'
-                                        : ' · API Key'
-                                      : ''}
-                                  </span>
-                                </div>
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                                {cardConfigured ? (
-                                  <>
-                                    <span className="plugin-chip">
-                                      {provider.usingOAuth
-                                        ? 'OAuth'
-                                        : provider.authSource === 'environment'
-                                          ? 'Env'
-                                          : 'Connected'}
-                                    </span>
-                                    {provider.authSource === 'stored' && (
-                                      <ActionButton
-                                        icon={isApiKeyCard ? 'close' : 'signOut'}
-                                        className="ghost"
-                                        disabled={busy}
-                                        onClick={() => void handleLogout(provider.id, isApiKeyCard)}
-                                      >
-                                        {isApiKeyCard ? 'Remove' : 'Sign out'}
-                                      </ActionButton>
-                                    )}
-                                  </>
-                                ) : (
-                                  <span className="meta">Not configured</span>
-                                )}
+                      const showMaskedApiKey = isApiKeyCard && cardConfigured && !hasApiKeyDraft
+                      const apiKeyInputValue = showMaskedApiKey
+                        ? MASKED_API_KEY_VALUE
+                        : (apiKeyDrafts[provider.id] ?? '')
+                      const canSaveApiKey =
+                        !busy && !showMaskedApiKey && Boolean((apiKeyDrafts[provider.id] ?? '').trim())
+                      return (
+                        <div key={`${provider.id}:${mode}`} className="settings-card">
+                          <div className="settings-row-between">
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                              <ProviderLogo
+                                providerId={provider.id}
+                                name={provider.name}
+                                size={18}
+                              />
+                              <div>
+                                <strong>{provider.name}</strong>
+                                <span className="meta" style={{ marginLeft: '0.45rem' }}>
+                                  {provider.id}
+                                  {split
+                                    ? mode === 'oauth'
+                                      ? ' · OAuth'
+                                      : ' · API Key'
+                                    : ''}
+                                </span>
                               </div>
                             </div>
-
-                            {mode !== 'none' && (
-                              <div className="settings-provider-controls">
-                                {mode === 'oauth' && (
-                                  <ActionButton
-                                    icon="signIn"
-                                    className="secondary"
-                                    disabled={busy || Boolean(activeOAuth)}
-                                    onClick={() => void handleStartOAuth(provider.id)}
-                                  >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                              {cardConfigured ? (
+                                <>
+                                  <span className="plugin-chip">
                                     {provider.usingOAuth
-                                      ? 'Reconnect OAuth'
-                                      : 'Sign in with OAuth'}
-                                  </ActionButton>
-                                )}
-                                {mode === 'apikey' && (
-                                  <form
-                                    className="settings-inline-form"
-                                    onSubmit={(e) => {
-                                      e.preventDefault()
-                                      void handleSaveApiKey(provider.id)
-                                    }}
-                                  >
-                                    <input
-                                      type="password"
-                                      placeholder={`Enter ${provider.name} API key…`}
-                                      value={apiKeyInputValue}
-                                      disabled={busy}
-                                      onFocus={() => {
-                                        if (showMaskedApiKey) {
-                                          setApiKeyDrafts((cur) => ({ ...cur, [provider.id]: '' }))
-                                        }
-                                      }}
-                                      onBlur={() => {
-                                        if (
-                                          hasApiKeyDraft &&
-                                          !(apiKeyDrafts[provider.id] ?? '').trim()
-                                        ) {
-                                          setApiKeyDrafts((cur) => {
-                                            if (
-                                              !Object.prototype.hasOwnProperty.call(cur, provider.id)
-                                            ) {
-                                              return cur
-                                            }
-                                            const next = { ...cur }
-                                            delete next[provider.id]
-                                            return next
-                                          })
-                                        }
-                                      }}
-                                      onChange={(e) =>
-                                        setApiKeyDrafts((cur) => ({
-                                          ...cur,
-                                          [provider.id]: e.target.value
-                                        }))
-                                      }
-                                    />
+                                      ? 'OAuth'
+                                      : provider.authSource === 'environment'
+                                        ? 'Env'
+                                        : 'Connected'}
+                                  </span>
+                                  {provider.authSource === 'stored' && (
                                     <ActionButton
-                                      type="submit"
-                                      icon="save"
-                                      className="secondary"
-                                      disabled={!canSaveApiKey}
+                                      icon={isApiKeyCard ? 'close' : 'signOut'}
+                                      className="ghost"
+                                      disabled={busy}
+                                      onClick={() => void handleLogout(provider.id, isApiKeyCard)}
                                     >
-                                      Save
+                                      {isApiKeyCard ? 'Remove' : 'Sign out'}
                                     </ActionButton>
-                                  </form>
-                                )}
-                              </div>
-                            )}
+                                  )}
+                                </>
+                              ) : (
+                                <span className="meta">Not configured</span>
+                              )}
+                            </div>
                           </div>
-                        )
-                      })}
-                  </>
+
+                          {mode !== 'none' && (
+                            <div className="settings-provider-controls">
+                              {mode === 'oauth' && (
+                                <ActionButton
+                                  icon="signIn"
+                                  className="secondary"
+                                  disabled={busy || Boolean(activeOAuth)}
+                                  onClick={() => void handleStartOAuth(provider.id)}
+                                >
+                                  {provider.usingOAuth
+                                    ? 'Reconnect OAuth'
+                                    : 'Sign in with OAuth'}
+                                </ActionButton>
+                              )}
+                              {mode === 'apikey' && (
+                                <form
+                                  className="settings-inline-form"
+                                  onSubmit={(e) => {
+                                    e.preventDefault()
+                                    void handleSaveApiKey(provider.id)
+                                  }}
+                                >
+                                  <input
+                                    type="password"
+                                    placeholder={`Enter ${provider.name} API key…`}
+                                    value={apiKeyInputValue}
+                                    disabled={busy}
+                                    onFocus={() => {
+                                      if (showMaskedApiKey) {
+                                        setApiKeyDrafts((cur) => ({ ...cur, [provider.id]: '' }))
+                                      }
+                                    }}
+                                    onBlur={() => {
+                                      if (
+                                        hasApiKeyDraft &&
+                                        !(apiKeyDrafts[provider.id] ?? '').trim()
+                                      ) {
+                                        setApiKeyDrafts((cur) => {
+                                          if (
+                                            !Object.prototype.hasOwnProperty.call(cur, provider.id)
+                                          ) {
+                                            return cur
+                                          }
+                                          const next = { ...cur }
+                                          delete next[provider.id]
+                                          return next
+                                        })
+                                      }
+                                    }}
+                                    onChange={(e) =>
+                                      setApiKeyDrafts((cur) => ({
+                                        ...cur,
+                                        [provider.id]: e.target.value
+                                      }))
+                                    }
+                                  />
+                                  <ActionButton
+                                    type="submit"
+                                    icon="save"
+                                    className="secondary"
+                                    disabled={!canSaveApiKey}
+                                  >
+                                    Save
+                                  </ActionButton>
+                                </form>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    }
+
+                    return (
+                      <>
+                        {connectedProviderCards.length > 0 && (
+                          <div className="settings-block" data-provider-section="connected">
+                            <strong>Connected ({connectedProviderCards.length})</strong>
+                            <div className="settings-card-list">
+                              {connectedProviderCards.map(renderProviderCard)}
+                            </div>
+                          </div>
+                        )}
+                        {availableProviderCards.length > 0 && (
+                          <div className="settings-block" data-provider-section="available">
+                            <strong>Available ({availableProviderCards.length})</strong>
+                            <div className="settings-card-list">
+                              {availableProviderCards.map(renderProviderCard)}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )
+                  })()
                 )}
 
                 <div className="settings-divider" />
@@ -1469,7 +1565,7 @@ export default function SettingsModal({
 
                 <div className="settings-block">
                   <div className="settings-row-between">
-                    <strong>Packages ({scopedPackages.length})</strong>
+                    <strong>Installed Packages ({scopedPackages.length})</strong>
                     <div style={{ display: 'flex', gap: '0.4rem' }}>
                       <ActionButton
                         icon="refresh"
@@ -1493,8 +1589,8 @@ export default function SettingsModal({
                   {scopedPackages.length === 0 ? (
                     <p className="meta">
                       {activeExtensionsScope === 'project'
-                        ? 'No packages configured for this vault yet.'
-                        : 'No global packages configured yet.'}
+                        ? 'No installed packages for this vault yet.'
+                        : 'No global installed packages yet.'}
                     </p>
                   ) : (
                     <div className="settings-card-list">
@@ -1540,9 +1636,9 @@ export default function SettingsModal({
                 <div className="settings-divider" />
 
                 <div className="settings-block">
-                  <strong>Extensions ({scopedExtensions.length})</strong>
+                  <strong>Extensions ({builtinExtensions.length + scopedExtensions.length})</strong>
 
-                  {scopedExtensions.length === 0 ? (
+                  {builtinExtensions.length === 0 && scopedExtensions.length === 0 ? (
                     <p className="meta">
                       {activeExtensionsScope === 'project' ? (
                         <>
@@ -1558,8 +1654,102 @@ export default function SettingsModal({
                     </p>
                   ) : (
                     <div className="settings-card-list">
+                      {builtinExtensions.map((builtin) => {
+                        const isVaultScope = activeExtensionsScope === 'project'
+                        const vaultUntrusted =
+                          isVaultScope &&
+                          Boolean(vaultPath) &&
+                          (envInfo?.trust.state === 'pending' || envInfo?.trust.state === 'denied')
+                        const isEnabled = isVaultScope
+                          ? builtin.effectiveEnabled
+                          : builtin.globalEnabled
+                        return (
+                          <div
+                            key={`builtin:${builtin.id}`}
+                            className={`settings-card${!isEnabled ? ' settings-card-disabled' : ''}`}
+                          >
+                            <div className="settings-row-between" style={{ alignItems: 'flex-start' }}>
+                              <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                                <div className="settings-ext-title-row">
+                                  <strong>{builtin.name}</strong>
+                                  <span className="plugin-chip plugin-chip-builtin">Built-in</span>
+                                  {!isEnabled && <span className="plugin-chip">Disabled</span>}
+                                  {builtin.replacedBy && (
+                                    <span
+                                      className="plugin-chip plugin-chip-warning"
+                                      title={builtin.replacedBy}
+                                    >
+                                      Replaced
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="settings-ext-description">{builtin.description}</p>
+                                <div className="settings-ext-path">builtin:{builtin.id}</div>
+                                <div className="settings-ext-chips">
+                                  <span className="plugin-chip">Pi Extension</span>
+                                  {builtin.settingsTabId && (
+                                    <button
+                                      type="button"
+                                      className="plugin-chip plugin-chip-link"
+                                      onClick={() => selectSettingsTab(builtin.settingsTabId!)}
+                                    >
+                                      Settings: {builtin.name}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isVaultScope ? (
+                                <select
+                                  className="settings-override-select"
+                                  aria-label={`Vault override for built-in ${builtin.name}`}
+                                  disabled={busy || vaultUntrusted}
+                                  value={builtin.projectOverride}
+                                  onChange={(e) =>
+                                    void handleSetBuiltinExtensionState(
+                                      builtin.id,
+                                      'project',
+                                      e.target.value as PiExtensionOverrideState
+                                    )
+                                  }
+                                >
+                                  <option value="inherit">
+                                    Inherit ({builtin.globalEnabled ? 'On' : 'Off'})
+                                  </option>
+                                  <option value="enabled">Enabled</option>
+                                  <option value="disabled">Disabled</option>
+                                </select>
+                              ) : (
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={builtin.globalEnabled}
+                                  aria-label={`${builtin.globalEnabled ? 'Disable' : 'Enable'} built-in extension ${builtin.name}`}
+                                  disabled={busy}
+                                  className={`settings-switch${builtin.globalEnabled ? ' checked' : ''}`}
+                                  onClick={() =>
+                                    void handleSetBuiltinExtensionState(
+                                      builtin.id,
+                                      'user',
+                                      builtin.globalEnabled ? 'disabled' : 'enabled'
+                                    )
+                                  }
+                                >
+                                  <span className="settings-switch-thumb" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+
                       {scopedExtensions.map((ext) => {
                         const packagePath = getExtensionPackagePath(ext)
+                        const isEnabled = ext.enabled !== false
+                        const vaultUntrusted =
+                          ext.scope === 'project' &&
+                          Boolean(vaultPath) &&
+                          (envInfo?.trust.state === 'pending' || envInfo?.trust.state === 'denied')
                         const hasChips =
                           ext.hasPiExtension ||
                           ext.fileHandlers.length > 0 ||
@@ -1567,67 +1757,93 @@ export default function SettingsModal({
                           ext.chatBlocks.length > 0 ||
                           (ext.settingsTabs ?? []).length > 0
                         return (
-                          <div key={`${ext.scope}:${ext.id}`} className="settings-card">
-                            <div className="settings-ext-title-row">
-                              <strong>{ext.name}</strong>
-                              {ext.version && <span className="meta">v{ext.version}</span>}
-                            </div>
-                            {ext.description && (
-                              <p className="settings-ext-description">{ext.description}</p>
-                            )}
-                            {packagePath && (
-                              <div className="settings-ext-path" title={packagePath}>
-                                {packagePath}
-                              </div>
-                            )}
-                            {hasChips && (
-                              <div className="settings-ext-chips">
-                                {ext.hasPiExtension && (
-                                  <span className="plugin-chip">Pi Extension</span>
+                          <div
+                            key={`${ext.scope}:${ext.id}`}
+                            className={`settings-card${!isEnabled ? ' settings-card-disabled' : ''}`}
+                          >
+                            <div className="settings-row-between" style={{ alignItems: 'flex-start' }}>
+                              <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                                <div className="settings-ext-title-row">
+                                  <strong>{ext.name}</strong>
+                                  {ext.version && <span className="meta">v{ext.version}</span>}
+                                  {!isEnabled && <span className="plugin-chip">Disabled</span>}
+                                </div>
+                                {ext.description && (
+                                  <p className="settings-ext-description">{ext.description}</p>
                                 )}
-                                {ext.fileHandlers.map((fh) => {
-                                  const allTargets = [
-                                    ...fh.extensions,
-                                    ...(fh.filenames ?? []),
-                                    ...(fh.extensionless ? ['no extension'] : [])
-                                  ]
-                                  const preview =
-                                    allTargets.length <= 6
-                                      ? allTargets.join(', ')
-                                      : `${allTargets.slice(0, 6).join(', ')} +${allTargets.length - 6} more`
-                                  return (
-                                    <span
-                                      key={fh.id}
-                                      className="plugin-chip"
-                                      title={`${fh.label}: ${allTargets.join(', ')}`}
-                                    >
-                                      Files: {preview}
-                                    </span>
-                                  )
-                                })}
-                                {ext.workspaces.map((ws) => (
-                                  <span key={ws.id} className="plugin-chip">
-                                    Workspace: {ws.label}
-                                  </span>
-                                ))}
-                                {ext.chatBlocks.map((cb) => (
-                                  <span key={cb.id} className="plugin-chip">
-                                    Chat Block: {cb.id}
-                                  </span>
-                                ))}
-                                {(ext.settingsTabs ?? []).map((st) => (
-                                  <button
-                                    key={st.tabKey}
-                                    type="button"
-                                    className="plugin-chip plugin-chip-link"
-                                    onClick={() => selectSettingsTab(st.tabKey)}
-                                  >
-                                    Settings: {st.label}
-                                  </button>
-                                ))}
+                                {packagePath && (
+                                  <div className="settings-ext-path" title={packagePath}>
+                                    {packagePath}
+                                  </div>
+                                )}
+                                {hasChips && (
+                                  <div className="settings-ext-chips">
+                                    {ext.hasPiExtension && (
+                                      <span className="plugin-chip">Pi Extension</span>
+                                    )}
+                                    {ext.fileHandlers.map((fh) => {
+                                      const allTargets = [
+                                        ...fh.extensions,
+                                        ...(fh.filenames ?? []),
+                                        ...(fh.extensionless ? ['no extension'] : [])
+                                      ]
+                                      const preview =
+                                        allTargets.length <= 6
+                                          ? allTargets.join(', ')
+                                          : `${allTargets.slice(0, 6).join(', ')} +${allTargets.length - 6} more`
+                                      return (
+                                        <span
+                                          key={fh.id}
+                                          className="plugin-chip"
+                                          title={`${fh.label}: ${allTargets.join(', ')}`}
+                                        >
+                                          Files: {preview}
+                                        </span>
+                                      )
+                                    })}
+                                    {ext.workspaces.map((ws) => (
+                                      <span key={ws.id} className="plugin-chip">
+                                        Workspace: {ws.label}
+                                      </span>
+                                    ))}
+                                    {ext.chatBlocks.map((cb) => (
+                                      <span key={cb.id} className="plugin-chip">
+                                        Chat Block: {cb.id}
+                                      </span>
+                                    ))}
+                                    {(ext.settingsTabs ?? []).map((st) =>
+                                      isEnabled ? (
+                                        <button
+                                          key={st.tabKey}
+                                          type="button"
+                                          className="plugin-chip plugin-chip-link"
+                                          onClick={() => selectSettingsTab(st.tabKey)}
+                                        >
+                                          Settings: {st.label}
+                                        </button>
+                                      ) : (
+                                        <span key={st.tabKey} className="plugin-chip">
+                                          Settings: {st.label}
+                                        </span>
+                                      )
+                                    )}
+                                  </div>
+                                )}
+                                {ext.error && <p className="settings-ext-error">{ext.error}</p>}
                               </div>
-                            )}
-                            {ext.error && <p className="settings-ext-error">{ext.error}</p>}
+
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={isEnabled}
+                                aria-label={`${isEnabled ? 'Disable' : 'Enable'} extension ${ext.name}`}
+                                disabled={busy || vaultUntrusted}
+                                className={`settings-switch${isEnabled ? ' checked' : ''}`}
+                                onClick={() => void handleSetExtensionEnabled(ext, !isEnabled)}
+                              >
+                                <span className="settings-switch-thumb" />
+                              </button>
+                            </div>
                           </div>
                         )
                       })}
@@ -1635,6 +1851,38 @@ export default function SettingsModal({
                   )}
                 </div>
               </div>
+            )}
+
+            {/* ==================== MCP TAB ==================== */}
+            {tab === 'mcp' && (
+              <McpSettingsTab
+                vaultPath={vaultPath}
+                envInfo={envInfo}
+                providers={providers}
+                busy={busy}
+                onTrustChange={(decision) => handleTrustChange(decision)}
+                onJumpToTab={selectSettingsTab}
+                onPiStateChanged={() => {
+                  void refreshAll()
+                  onPiStateChanged?.()
+                }}
+              />
+            )}
+
+            {/* ==================== CODEMODE TAB ==================== */}
+            {tab === 'codemode' && (
+              <CodemodeSettingsTab
+                vaultPath={vaultPath}
+                envInfo={envInfo}
+                builtinExtensions={builtinExtensions}
+                busy={busy}
+                onTrustChange={(decision) => handleTrustChange(decision)}
+                onJumpToTab={selectSettingsTab}
+                onPiStateChanged={() => {
+                  void refreshAll()
+                  onPiStateChanged?.()
+                }}
+              />
             )}
 
             {/* ==================== CHAT TAB ==================== */}

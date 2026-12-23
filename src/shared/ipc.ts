@@ -33,9 +33,18 @@ import type {
   PendingChatBlockRequest,
   PendingExtensionDialog,
   PiAuthFlowEvent,
+  PiBuiltinExtensionId,
+  PiBuiltinExtensionStatus,
   PiChatMessage,
+  PiCodemodeSettingsPatch,
+  PiCodemodeSettingsState,
   PiEnvironmentInfo,
+  PiExtensionOverrideState,
   PiLiveState,
+  PiMcpAuthFlowEvent,
+  PiMcpServerConfigInput,
+  PiMcpServerPatch,
+  PiMcpState,
   PiModelInfo,
   PiPackageInfo,
   PiPackageProgressEvent,
@@ -123,6 +132,25 @@ export const IPC_CHANNELS = {
     removePackage: 'pi:removePackage',
     updatePackages: 'pi:updatePackages',
     onPackageProgress: 'pi:packageProgress',
+    listBuiltinExtensions: 'pi:listBuiltinExtensions',
+    setBuiltinExtensionState: 'pi:setBuiltinExtensionState',
+    setExtensionEnabled: 'pi:setExtensionEnabled',
+    // Codemode & Tool Search settings (global ~/.pi/agent/settings.json & <vault>/.pi/settings.json)
+    getCodemodeSettings: 'pi:getCodemodeSettings',
+    updateCodemodeSettings: 'pi:updateCodemodeSettings',
+    // MCP servers (global ~/.pi/agent/mcp.json & <vault>/.pi/mcp.json)
+    getMcpState: 'pi:getMcpState',
+    probeMcpServers: 'pi:probeMcpServers',
+    closeMcpProbes: 'pi:closeMcpProbes',
+    saveMcpServer: 'pi:saveMcpServer',
+    removeMcpServer: 'pi:removeMcpServer',
+    updateMcpServerPatch: 'pi:updateMcpServerPatch',
+    setMcpAutoEnableCodemode: 'pi:setMcpAutoEnableCodemode',
+    startMcpOAuthLogin: 'pi:startMcpOAuthLogin',
+    submitMcpOAuthRedirect: 'pi:submitMcpOAuthRedirect',
+    cancelMcpOAuthLogin: 'pi:cancelMcpOAuthLogin',
+    logoutMcpServer: 'pi:logoutMcpServer',
+    onMcpAuthFlowEvent: 'pi:mcpAuthFlowEvent',
     // Sessions & live chat
     listSessions: 'pi:listSessions',
     createSession: 'pi:createSession',
@@ -266,6 +294,46 @@ export interface PiframeApi {
     removePackage: (source: string, scope: PiPackageScope) => Promise<PiPackageInfo[]>
     updatePackages: (source?: string) => Promise<PiPackageInfo[]>
     onPackageProgress: (handler: (event: PiPackageProgressEvent) => void) => () => void
+    listBuiltinExtensions: () => Promise<PiBuiltinExtensionStatus[]>
+    setBuiltinExtensionState: (
+      id: PiBuiltinExtensionId,
+      scope: PiPackageScope,
+      state: PiExtensionOverrideState
+    ) => Promise<PiBuiltinExtensionStatus[]>
+    setExtensionEnabled: (
+      extensionId: string,
+      scope: PiPackageScope,
+      enabled: boolean
+    ) => Promise<PiframeExtensionDescriptor[]>
+    getCodemodeSettings: () => Promise<PiCodemodeSettingsState>
+    updateCodemodeSettings: (
+      scope: PiPackageScope,
+      patch: PiCodemodeSettingsPatch
+    ) => Promise<PiCodemodeSettingsState>
+    getMcpState: () => Promise<PiMcpState>
+    probeMcpServers: (serverName?: string) => Promise<PiMcpState>
+    closeMcpProbes: () => Promise<void>
+    saveMcpServer: (
+      name: string,
+      scope: PiPackageScope,
+      config: PiMcpServerConfigInput,
+      previousName?: string
+    ) => Promise<PiMcpState>
+    removeMcpServer: (name: string, scope: PiPackageScope) => Promise<PiMcpState>
+    updateMcpServerPatch: (
+      name: string,
+      patch: PiMcpServerPatch,
+      asProjectOverride?: boolean
+    ) => Promise<PiMcpState>
+    setMcpAutoEnableCodemode: (
+      scope: PiPackageScope,
+      value: boolean | null
+    ) => Promise<PiMcpState>
+    startMcpOAuthLogin: (serverName: string) => Promise<{ flowId: string }>
+    submitMcpOAuthRedirect: (flowId: string, redirectUrl: string) => Promise<void>
+    cancelMcpOAuthLogin: (flowId: string) => Promise<void>
+    logoutMcpServer: (serverName: string) => Promise<PiMcpState>
+    onMcpAuthFlowEvent: (handler: (event: PiMcpAuthFlowEvent) => void) => () => void
     listSessions: () => Promise<PiSessionSummary[]>
     createSession: (title?: string) => Promise<PiSessionSummary>
     getSessionMessages: (sessionId: string) => Promise<PiChatMessage[]>

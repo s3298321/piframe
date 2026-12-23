@@ -3165,6 +3165,7 @@ button.ghost.settings-disclosure-toggle {
 }
 
 .settings-inline-form input[type='text'],
+.settings-inline-form input[type='number'],
 .settings-inline-form input[type='password'],
 .settings-inline-form input[type='search'],
 .settings-inline-form select:not([multiple]):not([size]) {
@@ -3178,6 +3179,7 @@ button.ghost.settings-disclosure-toggle {
 }
 
 .settings-inline-form input[type='text'],
+.settings-inline-form input[type='number'],
 .settings-inline-form input[type='password'],
 .settings-inline-form input[type='search'] {
   flex: 1 1 auto;
@@ -3473,4 +3475,222 @@ button.settings-switch.checked .settings-switch-thumb {
   font-size: 0.84rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Built-in Extensions, MCP & Codemode Settings ---------- */
+.settings-card-disabled {
+  opacity: 0.7;
+}
+
+.plugin-chip-builtin {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.plugin-chip-warning {
+  border-color: var(--warn, #b45309);
+  color: var(--warn, #b45309);
+}
+
+select.settings-override-select:not([multiple]):not([size]) {
+  flex-shrink: 0;
+  width: auto;
+  height: 30px;
+  padding: 0 28px 0 0.55rem;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+  color: var(--fg);
+  font-size: 0.78rem;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+select.settings-override-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.settings-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 0.82rem;
+}
+
+.settings-banner-error {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+.settings-banner-notice {
+  border-color: var(--border);
+  color: var(--fg);
+}
+
+.settings-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.settings-status-pill.tone-connected {
+  border-color: var(--ok, #15803d);
+  color: var(--ok, #15803d);
+}
+
+.settings-status-pill.tone-warning {
+  border-color: var(--warn, #b45309);
+  color: var(--warn, #b45309);
+}
+
+.settings-status-pill.tone-error {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+.settings-mcp-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-top: 0.65rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+
+.settings-mcp-exposure-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.settings-mcp-exposure-select select {
+  height: 28px;
+  padding: 0 26px 0 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+  color: var(--fg);
+  font-size: 0.78rem;
+}
+
+.settings-mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.settings-mcp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.settings-mcp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+}
+
+.settings-mcp-field textarea,
+.settings-mcp-field select {
+  width: 100%;
+  padding: 0.4rem 0.55rem;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.settings-mcp-kv-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.settings-mcp-kv-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.settings-mcp-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.settings-mcp-oauth-box,
+.settings-mcp-error-box {
+  margin-top: 0.6rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.settings-mcp-stderr {
+  margin: 0;
+  padding: 0.45rem 0.55rem;
+  border-radius: 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.settings-mcp-tools-list {
+  margin-top: 0.65rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.settings-mcp-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.35rem 0.45rem;
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.settings-mcp-tool-row select {
+  height: 26px;
+  padding: 0 24px 0 0.45rem;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  color: var(--fg);
+  font-size: 0.75rem;
 }

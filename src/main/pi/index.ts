@@ -5,6 +5,29 @@
 export { ensurePiAgentPaths, type PiAgentPaths, resolvePiAgentDir } from './agent-dir'
 export { normalizeModelModalities, PiAuthManager, type PiAuthManagerOptions } from './auth'
 export {
+  createPiBuiltInExtensions,
+  type PiBuiltInExtensionsOptions
+} from './builtin-extensions'
+export {
+  getCodemodeSettings,
+  listBuiltinExtensions,
+  PI_BUILTIN_EXTENSION_CATALOG,
+  setBuiltinExtensionState,
+  setExtensionEnabled,
+  updateCodemodeSettings
+} from './builtin-settings'
+export {
+  getMcpToolExposure,
+  loadPiMcpConfig,
+  MCP_EXPOSURES,
+  patchPiMcpServer,
+  removePiMcpServer,
+  savePiMcpServer,
+  setPiMcpAutoEnableCodemode,
+  validatePiMcpServerEntry
+} from './mcp-config'
+export { PiMcpAuthStore, PiMcpService, type PiMcpServiceOptions } from './mcp-service'
+export {
   deleteCustomProvider,
   discoverEndpointModels,
   getCustomProviderIds,

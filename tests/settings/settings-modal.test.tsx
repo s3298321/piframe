@@ -219,10 +219,9 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     })
     await flushReact()
 
-    // Labels are "Packages (N)" and "Extensions (N)" (not Installed Packages / Discovered Extensions)
-    expect(document.body.textContent).toContain('Packages (1)')
+    // Labels are "Installed Packages (N)" and "Extensions (N)"
+    expect(document.body.textContent).toContain('Installed Packages (1)')
     expect(document.body.textContent).toContain('Extensions (1)')
-    expect(document.body.textContent).not.toContain('Installed Packages')
     expect(document.body.textContent).not.toContain('Discovered Extensions')
 
     // Top scope switch defaults to "This Vault", no inline scope <select>
@@ -684,12 +683,14 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       document.body.querySelectorAll<HTMLButtonElement>('button.settings-modal-tab')
     ).map((b) => b.textContent?.trim())
 
-    // Exact requested order: Providers, Chat, Appearance, Extensions, alphabetically sorted extension tabs, About
+    // Exact requested order: Providers, Chat, Appearance, Extensions, built-in extension tabs (MCP, Codemode), alphabetically sorted custom extension tabs, About
     expect(tabLabels).toEqual([
       'Providers',
       'Chat',
       'Appearance',
       'Extensions',
+      'MCP',
+      'Codemode',
       'Alpha Analytics',
       'Zebra Search',
       'About'
@@ -1414,5 +1415,426 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       dictationProvider: 'groq',
       dictationModel: 'whisper-large-v3-turbo'
     })
+  })
+
+  it('separates providers into Connected and Available sections and keeps unconfigured split modes in order', async () => {
+    const env: PiEnvironmentInfo = {
+      agentDir: '/Users/dev/.pi/agent',
+      sdkVersion: '1.11.0',
+      trust: { state: 'approved', detectedPaths: [], source: 'pi-trust-store' },
+      loadedExtensionCount: 0,
+      loadedSkillCount: 0,
+      loadedPromptCount: 0,
+      diagnostics: []
+    }
+    const providers: PiProviderInfo[] = [
+      {
+        id: 'amazon-bedrock',
+        name: 'Amazon Bedrock',
+        configured: false,
+        authSource: 'none',
+        usingOAuth: false,
+        supportsOAuth: false,
+        supportsApiKey: true,
+        isSubscription: false,
+        isCustom: false
+      },
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        configured: false,
+        authSource: 'none',
+        usingOAuth: false,
+        supportsOAuth: true,
+        supportsApiKey: true,
+        isSubscription: false,
+        isCustom: false
+      },
+      {
+        id: 'openai',
+        name: 'OpenAI',
+        configured: true,
+        authSource: 'stored',
+        usingOAuth: false,
+        supportsOAuth: true,
+        supportsApiKey: true,
+        isSubscription: false,
+        isCustom: false
+      },
+      {
+        id: 'openai-codex',
+        name: 'OpenAI Codex',
+        configured: true,
+        authSource: 'stored',
+        usingOAuth: true,
+        supportsOAuth: true,
+        supportsApiKey: false,
+        isSubscription: true,
+        isCustom: false
+      }
+    ]
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => env),
+        setVaultTrust: vi.fn(async () => env),
+        reloadResources: vi.fn(async () => env),
+        listProviders: vi.fn(async () => providers),
+        setApiKey: vi.fn(),
+        logoutProvider: vi.fn(),
+        startOAuthLogin: vi.fn(),
+        submitOAuthCode: vi.fn(),
+        cancelOAuthFlow: vi.fn(),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        listCustomProviders: vi.fn(async () => []),
+        saveCustomProvider: vi.fn(),
+        deleteCustomProvider: vi.fn(),
+        discoverEndpointModels: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        installPackage: vi.fn(async () => []),
+        removePackage: vi.fn(async () => []),
+        updatePackages: vi.fn(async () => []),
+        onPackageProgress: vi.fn(() => () => {}),
+        listCommands: vi.fn(async () => [])
+      },
+      extensions: {
+        list: vi.fn(async () => [])
+      },
+      app: {
+        openExternal: vi.fn(async () => undefined)
+      }
+    }
+
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="providers"
+          vaultPath="/vault"
+          settings={DEFAULT_VAULT_SETTINGS}
+          theme="bond"
+          onThemeChange={vi.fn(async () => undefined)}
+          onUpdateSettings={vi.fn(async () => undefined)}
+          onClose={vi.fn()}
+        />
+      )
+    })
+    await flushReact()
+
+    const connectedSection = document.body.querySelector<HTMLElement>(
+      '[data-provider-section="connected"]'
+    )
+    const availableSection = document.body.querySelector<HTMLElement>(
+      '[data-provider-section="available"]'
+    )
+    expect(connectedSection).not.toBeNull()
+    expect(availableSection).not.toBeNull()
+
+    expect(connectedSection!.querySelector('strong')?.textContent).toBe('Connected (2)')
+    expect(availableSection!.querySelector('strong')?.textContent).toBe('Available (4)')
+
+    const cardSubtitles = (section: HTMLElement): string[] =>
+      Array.from(section.querySelectorAll('.settings-card')).map(
+        (card) => card.querySelector('.meta')?.textContent?.trim() ?? ''
+      )
+
+    expect(cardSubtitles(connectedSection!)).toEqual(['openai · API Key', 'openai-codex'])
+    expect(cardSubtitles(availableSection!)).toEqual([
+      'amazon-bedrock',
+      'anthropic · OAuth',
+      'anthropic · API Key',
+      'openai · OAuth'
+    ])
+
+    // Filtering hides empty sections and shows empty state when nothing matches
+    const searchInput = document.body.querySelector('input.settings-search') as HTMLInputElement
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+      valueSetter?.call(searchInput, 'bedrock')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    expect(document.body.querySelector('[data-provider-section="connected"]')).toBeNull()
+    expect(
+      document.body
+        .querySelector('[data-provider-section="available"] strong')
+        ?.textContent
+    ).toBe('Available (1)')
+
+    await act(async () => {
+      valueSetter?.call(searchInput, 'nonexistent-provider')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    expect(document.body.querySelector('[data-provider-section="connected"]')).toBeNull()
+    expect(document.body.querySelector('[data-provider-section="available"]')).toBeNull()
+    expect(document.body.textContent).toContain('No providers match')
+  })
+
+  it('shows built-in extensions in both Vault and Global Extensions sub-tabs on a clean vault, keeps MCP static until Check is clicked, and supports Vault/Global Codemode settings', async () => {
+    const env: PiEnvironmentInfo = {
+      agentDir: '/Users/dev/.pi/agent',
+      sdkVersion: '1.11.0',
+      trust: { state: 'approved', detectedPaths: [], source: 'pi-trust-store' },
+      loadedExtensionCount: 0,
+      loadedSkillCount: 0,
+      loadedPromptCount: 0,
+      diagnostics: []
+    }
+
+    const builtins = [
+      {
+        id: 'mcp' as const,
+        name: 'MCP',
+        description: 'Connects MCP servers',
+        globalEnabled: true,
+        projectOverride: 'inherit' as const,
+        effectiveEnabled: true,
+        settingsTabId: 'mcp' as const
+      },
+      {
+        id: 'codemode' as const,
+        name: 'Codemode',
+        description: 'Sandboxed JS tool scripting',
+        globalEnabled: true,
+        projectOverride: 'inherit' as const,
+        effectiveEnabled: true,
+        settingsTabId: 'codemode' as const
+      },
+      {
+        id: 'tool-search' as const,
+        name: 'Tool Search',
+        description: 'Deferred tool loading',
+        globalEnabled: true,
+        projectOverride: 'inherit' as const,
+        effectiveEnabled: true
+      }
+    ]
+
+    const probeMcpServers = vi.fn(async () => ({
+      globalConfigPath: '/Users/dev/.pi/agent/mcp.json',
+      projectConfigPath: '/Users/dev/vault/.pi/mcp.json',
+      hasVault: true,
+      projectTrusted: true,
+      builtinMcpEnabled: true,
+      autoEnableCodemode: { effective: true },
+      servers: [
+        {
+          name: 'docs',
+          scope: 'global' as const,
+          source: '/Users/dev/.pi/agent/mcp.json',
+          enabled: true,
+          exposure: 'codemode' as const,
+          transportSummary: 'npx docs-mcp',
+          config: { transport: 'stdio' as const, command: 'npx', args: ['docs-mcp'] },
+          connectionState: 'connected' as const,
+          tools: [
+            {
+              name: 'search',
+              description: 'Search docs',
+              effectiveExposure: 'codemode' as const,
+              overridden: false
+            }
+          ],
+          hasResources: false,
+          usesOAuth: false,
+          hasStoredOAuthCredentials: false
+        }
+      ],
+      errors: []
+    }))
+
+    const getMcpState = vi.fn(async () => ({
+      globalConfigPath: '/Users/dev/.pi/agent/mcp.json',
+      projectConfigPath: '/Users/dev/vault/.pi/mcp.json',
+      hasVault: true,
+      projectTrusted: true,
+      builtinMcpEnabled: true,
+      autoEnableCodemode: { effective: true },
+      servers: [
+        {
+          name: 'docs',
+          scope: 'global' as const,
+          source: '/Users/dev/.pi/agent/mcp.json',
+          enabled: true,
+          exposure: 'codemode' as const,
+          transportSummary: 'npx docs-mcp',
+          config: { transport: 'stdio' as const, command: 'npx', args: ['docs-mcp'] },
+          connectionState: 'idle' as const,
+          tools: [],
+          hasResources: false,
+          usesOAuth: false,
+          hasStoredOAuthCredentials: false
+        }
+      ],
+      errors: []
+    }))
+
+    const setBuiltinExtensionState = vi.fn(async () => builtins)
+    const updateCodemodeSettings = vi.fn(async () => ({
+      hasVault: true,
+      projectTrusted: true,
+      global: { defaultActiveCodemode: null, defaultActiveToolSearch: null },
+      project: { mode: 'only' as const, defaultActiveCodemode: null, defaultActiveToolSearch: null },
+      effective: {
+        mode: 'only' as const,
+        inlineBudget: 0,
+        defaultActiveCodemode: false,
+        defaultActiveToolSearch: false,
+        defaultToolsConfigured: ['read', 'bash', 'edit', 'write']
+      }
+    }))
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => env),
+        setVaultTrust: vi.fn(async () => env),
+        reloadResources: vi.fn(async () => env),
+        listProviders: vi.fn(async () => []),
+        setApiKey: vi.fn(),
+        logoutProvider: vi.fn(),
+        startOAuthLogin: vi.fn(),
+        submitOAuthCode: vi.fn(),
+        cancelOAuthFlow: vi.fn(),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        listCustomProviders: vi.fn(async () => []),
+        saveCustomProvider: vi.fn(),
+        deleteCustomProvider: vi.fn(),
+        discoverEndpointModels: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        installPackage: vi.fn(async () => []),
+        removePackage: vi.fn(async () => []),
+        updatePackages: vi.fn(async () => []),
+        onPackageProgress: vi.fn(() => () => {}),
+        listBuiltinExtensions: vi.fn(async () => builtins),
+        setBuiltinExtensionState,
+        setExtensionEnabled: vi.fn(async () => []),
+        getCodemodeSettings: vi.fn(async () => ({
+          hasVault: true,
+          projectTrusted: true,
+          global: { defaultActiveCodemode: null, defaultActiveToolSearch: null },
+          project: { defaultActiveCodemode: null, defaultActiveToolSearch: null },
+          effective: {
+            mode: 'on' as const,
+            inlineBudget: 0,
+            defaultActiveCodemode: false,
+            defaultActiveToolSearch: false,
+            defaultToolsConfigured: ['read', 'bash', 'edit', 'write']
+          }
+        })),
+        updateCodemodeSettings,
+        getMcpState,
+        probeMcpServers,
+        closeMcpProbes: vi.fn(async () => undefined),
+        saveMcpServer: vi.fn(),
+        removeMcpServer: vi.fn(),
+        updateMcpServerPatch: vi.fn(),
+        setMcpAutoEnableCodemode: vi.fn(),
+        startMcpOAuthLogin: vi.fn(),
+        submitMcpOAuthRedirect: vi.fn(),
+        cancelMcpOAuthLogin: vi.fn(),
+        logoutMcpServer: vi.fn(),
+        onMcpAuthFlowEvent: vi.fn(() => () => {}),
+        listCommands: vi.fn(async () => [])
+      },
+      extensions: {
+        list: vi.fn(async () => [])
+      }
+    }
+
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="extensions"
+          vaultPath="/Users/dev/vault"
+          settings={DEFAULT_VAULT_SETTINGS}
+          theme="bond"
+          onThemeChange={vi.fn(async () => undefined)}
+          onUpdateSettings={vi.fn(async () => undefined)}
+          onClose={vi.fn()}
+        />
+      )
+    })
+    await flushReact()
+
+    // Clean vault: 0 Installed Packages, but 3 Built-in Extensions listed in This Vault sub-tab
+    expect(document.body.textContent).toContain('Installed Packages (0)')
+    expect(document.body.textContent).toContain('Extensions (3)')
+    expect(document.body.textContent).toContain('Built-in')
+    expect(document.body.textContent).toContain('builtin:mcp')
+    expect(document.body.textContent).toContain('builtin:codemode')
+    expect(document.body.textContent).toContain('builtin:tool-search')
+
+    // Switch Extensions to Global sub-tab -> built-ins also appear with global switch
+    const globalBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('.settings-scope-switch button')
+    ).find((b) => b.textContent?.trim() === 'Global')!
+    await act(async () => {
+      globalBtn.click()
+    })
+    await flushReact()
+    expect(document.body.textContent).toContain('Extensions (3)')
+    const mcpSwitch = document.body.querySelector(
+      'button[role="switch"][aria-label="Disable built-in extension MCP"]'
+    ) as HTMLButtonElement
+    expect(mcpSwitch).not.toBeNull()
+    await act(async () => {
+      mcpSwitch.click()
+    })
+    await flushReact()
+    expect(setBuiltinExtensionState).toHaveBeenCalledWith('mcp', 'user', 'disabled')
+
+    // Switch to MCP tab -> loads static state ONLY, never probes until user clicks Check
+    const mcpTab = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('button.settings-modal-tab')
+    ).find((b) => b.textContent?.trim() === 'MCP')!
+    await act(async () => {
+      mcpTab.click()
+    })
+    await flushReact()
+    expect(getMcpState).toHaveBeenCalled()
+    expect(probeMcpServers).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('Not checked')
+
+    // MCP tab has This Vault / Global sub-tabs
+    const mcpScopes = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('.settings-scope-switch button')
+    ).map((b) => b.textContent?.trim())
+    expect(mcpScopes).toEqual(['This Vault', 'Global'])
+
+    // Clicking Check triggers on-demand probe
+    const checkBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.trim() === 'Check'
+    )!
+    await act(async () => {
+      checkBtn.click()
+    })
+    await flushReact()
+    expect(probeMcpServers).toHaveBeenCalledWith('docs')
+    expect(document.body.textContent).toContain('Connected · 1 tool')
+
+    // Switch to Codemode tab -> has This Vault / Global sub-tabs and updates codemode.mode
+    const codemodeTab = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('button.settings-modal-tab')
+    ).find((b) => b.textContent?.trim() === 'Codemode')!
+    await act(async () => {
+      codemodeTab.click()
+    })
+    await flushReact()
+    const codemodeScopes = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('.settings-scope-switch button')
+    ).map((b) => b.textContent?.trim())
+    expect(codemodeScopes).toEqual(['This Vault', 'Global'])
+
+    const modeSelect = document.body.querySelector(
+      'select[aria-label="Codemode mode"]'
+    ) as HTMLSelectElement
+    expect(modeSelect).not.toBeNull()
+    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    await act(async () => {
+      selectSetter?.call(modeSelect, 'only')
+      modeSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushReact()
+    expect(updateCodemodeSettings).toHaveBeenCalledWith('project', { mode: 'only' })
   })
 })

@@ -25,6 +25,11 @@ import type {
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
   FileWriteContext,
+  PiBuiltinExtensionId,
+  PiCodemodeSettingsPatch,
+  PiExtensionOverrideState,
+  PiMcpServerConfigInput,
+  PiMcpServerPatch,
   PiPackageScope,
   PiQueueMode,
   PiStreamingBehavior,
@@ -106,6 +111,7 @@ let voiceService: VoiceService | null = null
 let dictationService: DictationService | null = null
 let unsubPiEvents: (() => void) | null = null
 let unsubPkgProgress: (() => void) | null = null
+let unsubMcpAuthEvents: (() => void) | null = null
 let unsubExtEvents: (() => void) | null = null
 let unsubExtSettingsEvents: (() => void) | null = null
 let unsubWatchEvents: (() => void) | null = null
@@ -328,13 +334,17 @@ function createPiService(vm: VaultManager): PiSdkService {
   const service = new PiSdkService(vm, {
     authManager: requireAuthManager(),
     extensionManager: requireExtensionManager(),
-    normalizeImage: normalizeImageWithElectron
+    normalizeImage: normalizeImageWithElectron,
+    openExternal: openValidatedExternalUrl
   })
   unsubPiEvents = service.onEvent((event) => {
     sendToMainWindow(IPC_CHANNELS.pi.onEvent, event)
   })
   unsubPkgProgress = service.onPackageProgress((event) => {
     sendToMainWindow(IPC_CHANNELS.pi.onPackageProgress, event)
+  })
+  unsubMcpAuthEvents = service.onMcpAuthFlowEvent((event) => {
+    sendToMainWindow(IPC_CHANNELS.pi.onMcpAuthFlowEvent, event)
   })
   return service
 }
@@ -347,6 +357,10 @@ async function disposePiService(): Promise<void> {
   if (unsubPkgProgress) {
     unsubPkgProgress()
     unsubPkgProgress = null
+  }
+  if (unsubMcpAuthEvents) {
+    unsubMcpAuthEvents()
+    unsubMcpAuthEvents = null
   }
   if (piService) {
     const current = piService
@@ -829,6 +843,78 @@ function registerIpcHandlers(): void {
   )
   ipcMain.handle(IPC_CHANNELS.pi.updatePackages, async (_event, source?: string) =>
     ensurePiService().updatePackages(source)
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.listBuiltinExtensions, async () =>
+    ensurePiService().listBuiltinExtensions()
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.setBuiltinExtensionState,
+    async (_event, id: PiBuiltinExtensionId, scope: PiPackageScope, state: PiExtensionOverrideState) =>
+      ensurePiService().setBuiltinExtensionState(id, scope, state)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.setExtensionEnabled,
+    async (_event, extensionId: string, scope: PiPackageScope, enabled: boolean) =>
+      ensurePiService().setExtensionEnabled(extensionId, scope, enabled)
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.getCodemodeSettings, async () =>
+    ensurePiService().getCodemodeSettings()
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.updateCodemodeSettings,
+    async (_event, scope: PiPackageScope, patch: PiCodemodeSettingsPatch) =>
+      ensurePiService().updateCodemodeSettings(scope, patch)
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.getMcpState, async () => ensurePiService().getMcpState())
+  ipcMain.handle(IPC_CHANNELS.pi.probeMcpServers, async (_event, serverName?: string) =>
+    ensurePiService().probeMcpServers(serverName)
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.closeMcpProbes, async () =>
+    ensurePiService().closeMcpProbes()
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.saveMcpServer,
+    async (
+      _event,
+      name: string,
+      scope: PiPackageScope,
+      config: PiMcpServerConfigInput,
+      previousName?: string
+    ) => ensurePiService().saveMcpServer(name, scope, config, previousName)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.removeMcpServer,
+    async (_event, name: string, scope: PiPackageScope) =>
+      ensurePiService().removeMcpServer(name, scope)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.updateMcpServerPatch,
+    async (
+      _event,
+      name: string,
+      patch: PiMcpServerPatch,
+      asProjectOverride?: boolean
+    ) => ensurePiService().updateMcpServerPatch(name, patch, asProjectOverride)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.setMcpAutoEnableCodemode,
+    async (_event, scope: PiPackageScope, value: boolean | null) =>
+      ensurePiService().setMcpAutoEnableCodemode(scope, value)
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.startMcpOAuthLogin, async (_event, serverName: string) =>
+    ensurePiService().startMcpOAuthLogin(serverName)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.submitMcpOAuthRedirect,
+    async (_event, flowId: string, redirectUrl: string) => {
+      ensurePiService().submitMcpOAuthRedirect(flowId, redirectUrl)
+    }
+  )
+  ipcMain.handle(IPC_CHANNELS.pi.cancelMcpOAuthLogin, async (_event, flowId: string) => {
+    ensurePiService().cancelMcpOAuthLogin(flowId)
+  })
+  ipcMain.handle(IPC_CHANNELS.pi.logoutMcpServer, async (_event, serverName: string) =>
+    ensurePiService().logoutMcpServer(serverName)
   )
 
   // Sessions & chat
