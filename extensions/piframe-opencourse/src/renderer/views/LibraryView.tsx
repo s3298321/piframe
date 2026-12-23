@@ -1,0 +1,254 @@
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import type { CourseProgressStatus, CourseSummary, ImportResult } from '../../shared/types'
+import ActionButton from '../components/ActionButton'
+import CourseCardMedia from '../components/CourseCardMedia'
+import { Html } from '../components/Html'
+import { compareLibraryCourses, courseStatus } from '../library-courses'
+import type { Screen } from '../routes'
+import type { OpenCourseClient } from '../rpc-client'
+
+const statusFilters: { id: CourseProgressStatus; label: string }[] = [
+  { id: 'in-progress', label: 'In progress' },
+  { id: 'not-started', label: 'Not started' },
+  { id: 'completed', label: 'Completed' }
+]
+
+function describe(result: ImportResult): string | null {
+  switch (result.status) {
+    case 'ok':
+      return `Imported “${result.title}”.`
+    case 'invalid':
+      return `That archive isn't a valid course: ${result.message}`
+    case 'rejected':
+      return `That archive was refused: ${result.message}`
+  }
+}
+
+export function LibraryView({
+  client,
+  navigate
+}: {
+  client: OpenCourseClient
+  navigate: (screen: Screen) => void
+}): JSX.Element {
+  const [courses, setCourses] = useState<CourseSummary[] | null>(null)
+  const [status, setStatus] = useState<CourseProgressStatus | null>(null)
+  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const refresh = useCallback(() => {
+    void client
+      .listCourses()
+      .then(setCourses)
+      .catch((error: Error) =>
+        setNote({
+          text: `The library could not be loaded. Your data is retained. ${error.message}`,
+          error: true
+        })
+      )
+  }, [client])
+
+  useEffect(() => {
+    refresh()
+    return client.onCoursesChanged(refresh)
+  }, [client, refresh])
+
+  const handleFile = async (file: File): Promise<void> => {
+    setBusy(true)
+    setNote(null)
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const result = await client.importCourseBytes(bytes)
+      const text = describe(result)
+      if (text) setNote({ text, error: result.status !== 'ok' })
+      if (result.status === 'ok') refresh()
+    } catch (err) {
+      setNote({ text: (err as Error).message, error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const allCourses = courses ?? []
+  const visibleCourses = allCourses
+    .filter((course) => status === null || courseStatus(course) === status)
+    .sort(compareLibraryCourses)
+
+  const empty = courses?.length === 0
+
+  return (
+    <div className="body">
+      <div className="content content-glass scroll courses-library">
+        <div className="library">
+          <div className="library-head">
+            <div>
+              <h1>Courses</h1>
+            </div>
+            <div className="actions">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".zip,application/zip"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) void handleFile(file)
+                }}
+              />
+              <ActionButton
+                icon="upload"
+                disabled={busy}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {busy ? 'Importing…' : 'Import course'}
+              </ActionButton>
+            </div>
+          </div>
+
+          <div className="course-source-bar">
+            <div className="course-source-tabs" role="tablist" aria-label="Course source">
+              <button
+                type="button"
+                id="course-source-0"
+                role="tab"
+                aria-selected="true"
+                tabIndex={0}
+              >
+                Local
+                <span
+                  className="course-source-count"
+                  aria-label={`${allCourses.length} ${allCourses.length === 1 ? 'course' : 'courses'}`}
+                >
+                  {allCourses.length}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {note && <p className={`import-note${note.error ? ' error' : ''}`}>{note.text}</p>}
+          {courses === null &&
+            (note?.error ? (
+              <ActionButton icon="refresh" className="secondary" onClick={refresh}>
+                Retry loading library
+              </ActionButton>
+            ) : (
+              <p className="meta">Loading…</p>
+            ))}
+
+          <div className="course-library-list">
+            <div className="course-status-filters" role="group" aria-label="Filter courses by status">
+              {statusFilters.map((filter) => (
+                <button
+                  key={filter.id}
+                  type="button"
+                  className="course-status-filter"
+                  aria-label={filter.label}
+                  aria-pressed={status === filter.id}
+                  title={
+                    status === filter.id
+                      ? `${filter.label} · Click to show all courses`
+                      : filter.label
+                  }
+                  disabled={courses === null}
+                  onClick={() => setStatus(status === filter.id ? null : filter.id)}
+                >
+                  <span className={`course-status-circle ${filter.id}`} aria-hidden="true">
+                    {filter.id === 'completed' && (
+                      <svg viewBox="0 0 16 16">
+                        <path d="m4 8 3 3 5-6" />
+                      </svg>
+                    )}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="course-library-cards">
+              {empty && (
+                <div className="empty-library">
+                  <h3>No courses yet</h3>
+                  <p>
+                    Import a <code>.zip</code> course archive to add a local course.
+                  </p>
+                </div>
+              )}
+
+              {courses !== null && allCourses.length > 0 && visibleCourses.length === 0 && (
+                <div className="empty-library">
+                  <h3>
+                    No {statusFilters.find((filter) => filter.id === status)?.label.toLowerCase()}{' '}
+                    courses
+                  </h3>
+                  <ActionButton icon="book" className="secondary" onClick={() => setStatus(null)}>
+                    Show all courses
+                  </ActionButton>
+                </div>
+              )}
+
+              {visibleCourses.map((course) =>
+                course.error ? (
+                  <div key={course.courseId} className="course-card broken">
+                    <div className="course-card-content">
+                      <h3 title={course.title}>{course.title}</h3>
+                      <p>This course could not be loaded: {course.error}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    key={course.courseId}
+                    role="button"
+                    tabIndex={0}
+                    className="course-card"
+                    onClick={() => navigate({ name: 'course', courseId: course.courseId })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        navigate({ name: 'course', courseId: course.courseId })
+                      }
+                    }}
+                  >
+                    <CourseCardMedia coverUrl={course.coverUrl} tags={course.tags} />
+                    <div className="course-card-content">
+                      <h3 title={course.title}>{course.title}</h3>
+                      <div className="meta course-card-meta">
+                        {course.subject ? `${course.subject} · ` : ''}
+                        {course.difficulty ?? 'beginner'} · {course.lessonCount} lessons
+                        {course.projectCount ? ` · ${course.projectCount} projects` : ''}
+                        {course.estimated_hours ? ` · ~${course.estimated_hours}h` : ''}
+                        {course.author ? ` · ${course.author}` : ''}
+                      </div>
+                      <div className="course-card-origin">
+                        <span className="origin-badge">Local</span>
+                        {course.version && <span className="version-badge">v{course.version}</span>}
+                      </div>
+                      {course.description && (
+                        <Html
+                          as="p"
+                          className="course-card-description"
+                          inline
+                          source={course.description}
+                        />
+                      )}
+                      <div className="course-card-footer">
+                        {course.progressPercent !== undefined && course.progressPercent > 0 && (
+                          <div className="card-progress">
+                            <div className="progress-bar">
+                              <span style={{ width: `${course.progressPercent}%` }} />
+                            </div>
+                            <span className="meta">{course.progressPercent}%</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

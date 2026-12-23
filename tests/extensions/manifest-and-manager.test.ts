@@ -1,7 +1,15 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { DefaultResourceLoader } from '@earendil-works/pi-coding-agent'
+import { DefaultResourceLoader, SettingsManager } from '@earendil-works/pi-coding-agent'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   createPiframeExtHandler,
@@ -741,6 +749,256 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     } finally {
       await manager.dispose()
       vm.close()
+    }
+  })
+
+  it('discovers, activates, and loads extensions/piframe-opencourse via PiframeExtensionManager and Pi DefaultResourceLoader', async () => {
+    const extRoot = path.resolve(process.cwd(), 'extensions/piframe-opencourse')
+    const meta = inspectExtensionDirectory(extRoot)
+    expect(meta.error).toBeUndefined()
+    expect(meta.id).toBe('piframe-opencourse')
+    expect(meta.hasPiExtension).toBe(true)
+
+    const manager = new PiframeExtensionManager()
+    try {
+      const discovered = await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: false,
+        configuredPackages: [
+          {
+            source: extRoot,
+            scope: 'user',
+            filtered: false,
+            installedPath: extRoot,
+            version: meta.version
+          }
+        ]
+      })
+      const oc = discovered.find((e) => e.id === 'piframe-opencourse')
+      expect(oc).toBeDefined()
+      expect(oc?.error).toBeUndefined()
+      expect(oc?.workspaces).toHaveLength(1)
+      expect(oc?.workspaces[0]?.id).toBe('opencourse')
+      expect(oc?.chatBlocks).toHaveLength(1)
+      expect(oc?.chatBlocks[0]?.id).toBe('flashcard-proposals')
+      expect(oc?.settingsTabs).toHaveLength(1)
+      expect(oc?.settingsTabs[0]?.id).toBe('opencourse')
+
+      // Backend RPC responds cleanly on a fresh vault with zero DB
+      const courses = await manager.callBackend('piframe-opencourse', 'courses.list')
+      expect(courses).toEqual([])
+      const docs = await manager.callBackend('piframe-opencourse', 'documents.list')
+      expect(docs).toEqual([])
+
+      // Pi's DefaultResourceLoader loads extensions/piframe-opencourse with zero errors and all 10 tools
+      const loader = new DefaultResourceLoader({
+        cwd: vaultDir,
+        agentDir,
+        additionalExtensionPaths: [extRoot]
+      })
+      await loader.reload()
+      const extRes = loader.getExtensions()
+      expect(extRes.errors).toEqual([])
+      const loaded = extRes.extensions.find((e) => e.path.includes('piframe-opencourse'))
+      expect(loaded).toBeDefined()
+      expect([...loaded!.tools.keys()].sort()).toEqual([
+        'opencourse_get_active_context',
+        'opencourse_list_course_sections',
+        'opencourse_list_document_sections',
+        'opencourse_list_library',
+        'opencourse_read_course_section',
+        'opencourse_read_document_pages',
+        'opencourse_read_notebook',
+        'opencourse_search_course',
+        'opencourse_search_document',
+        'propose_flashcards'
+      ])
+    } finally {
+      await manager.dispose()
+    }
+  })
+
+  it('discovers and loads extensions/piframe-memory in global and project scopes with strict store isolation', async () => {
+    const extRoot = path.resolve(process.cwd(), 'extensions/piframe-memory')
+    const meta = inspectExtensionDirectory(extRoot)
+    expect(meta.error).toBeUndefined()
+    expect(meta.id).toBe('piframe-memory')
+    expect(meta.hasPiExtension).toBe(true)
+
+    const manager = new PiframeExtensionManager()
+    const prevEnvAgentDir = process.env.PI_CODING_AGENT_DIR
+    process.env.PI_CODING_AGENT_DIR = agentDir
+
+    try {
+      const discovered = await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: false,
+        configuredPackages: [
+          {
+            source: extRoot,
+            scope: 'user',
+            filtered: false,
+            installedPath: extRoot,
+            version: meta.version
+          }
+        ]
+      })
+      const memDesc = discovered.find((e) => e.id === 'piframe-memory')
+      expect(memDesc).toBeDefined()
+      expect(memDesc?.error).toBeUndefined()
+      expect(memDesc?.hasPiExtension).toBe(true)
+
+      // 1. Global (`user`) scope via agentDir/settings.json
+      const globalAgentDir = path.join(tempDir, 'memory-global-agent')
+      const globalVaultDir = path.join(tempDir, 'memory-global-vault')
+      mkdirSync(globalAgentDir, { recursive: true })
+      mkdirSync(globalVaultDir, { recursive: true })
+      writeFileSync(
+        path.join(globalAgentDir, 'settings.json'),
+        JSON.stringify({ packages: [extRoot] }, null, 2),
+        'utf-8'
+      )
+      process.env.PI_CODING_AGENT_DIR = globalAgentDir
+
+      const globalSettings = SettingsManager.create(globalVaultDir, globalAgentDir, {
+        projectTrusted: false
+      })
+      const globalLoader = new DefaultResourceLoader({
+        cwd: globalVaultDir,
+        agentDir: globalAgentDir,
+        settingsManager: globalSettings
+      })
+      await globalLoader.reload()
+      const globalExtRes = globalLoader.getExtensions()
+      expect(globalExtRes.errors).toEqual([])
+      const globalLoaded = globalExtRes.extensions.find((e) => e.path.includes('piframe-memory'))
+      expect(globalLoaded).toBeDefined()
+      expect(globalLoaded!.sourceInfo.scope).toBe('user')
+      expect([...globalLoaded!.tools.keys()].sort()).toEqual([
+        'memory_delete',
+        'memory_edit',
+        'memory_list',
+        'memory_read',
+        'memory_search',
+        'memory_write'
+      ])
+      expect(globalLoaded!.commands.has('memory')).toBe(true)
+      expect(globalLoaded!.handlers.get('before_agent_start')).toHaveLength(1)
+
+      // Bind runtime getAllTools() to return the loaded extension's real sourceInfo
+      globalExtRes.runtime.getAllTools = () =>
+        [...globalLoaded!.tools.values()].map((t) => ({
+          name: t.definition.name,
+          description: t.definition.description,
+          parameters: t.definition.parameters,
+          exposure: 'direct' as const,
+          sourceInfo: t.sourceInfo
+        }))
+
+      const globalWrite = globalLoaded!.tools.get('memory_write')!.definition
+      await globalWrite.execute(
+        'global-call-1',
+        {
+          category: 'user',
+          slug: 'dossier',
+          title: 'Global Dossier',
+          summary: 'Global preference',
+          content: 'Prefers concise answers.'
+        },
+        undefined,
+        undefined,
+        { cwd: globalVaultDir } as any
+      )
+      expect(
+        existsSync(
+          path.join(globalAgentDir, 'extension-data', 'piframe-memory', 'user', 'dossier.md')
+        )
+      ).toBe(true)
+      expect(
+        existsSync(path.join(globalVaultDir, '.pi', 'extension-data', 'piframe-memory'))
+      ).toBe(false)
+
+      // 2. Project/vault (`project`) scope via <vault>/.pi/settings.json
+      const projAgentDir = path.join(tempDir, 'memory-proj-agent')
+      const projVaultDir = path.join(tempDir, 'memory-proj-vault')
+      mkdirSync(projAgentDir, { recursive: true })
+      mkdirSync(path.join(projVaultDir, '.pi'), { recursive: true })
+      writeFileSync(
+        path.join(projVaultDir, '.pi', 'settings.json'),
+        JSON.stringify({ packages: [extRoot] }, null, 2),
+        'utf-8'
+      )
+      process.env.PI_CODING_AGENT_DIR = projAgentDir
+
+      const projSettings = SettingsManager.create(projVaultDir, projAgentDir, {
+        projectTrusted: true
+      })
+      const projLoader = new DefaultResourceLoader({
+        cwd: projVaultDir,
+        agentDir: projAgentDir,
+        settingsManager: projSettings
+      })
+      await projLoader.reload()
+      const projExtRes = projLoader.getExtensions()
+      expect(projExtRes.errors).toEqual([])
+      const projLoaded = projExtRes.extensions.find((e) => e.path.includes('piframe-memory'))
+      expect(projLoaded).toBeDefined()
+      expect(projLoaded!.sourceInfo.scope).toBe('project')
+
+      projExtRes.runtime.getAllTools = () =>
+        [...projLoaded!.tools.values()].map((t) => ({
+          name: t.definition.name,
+          description: t.definition.description,
+          parameters: t.definition.parameters,
+          exposure: 'direct' as const,
+          sourceInfo: t.sourceInfo
+        }))
+
+      const projWrite = projLoaded!.tools.get('memory_write')!.definition
+      await projWrite.execute(
+        'proj-call-1',
+        {
+          category: 'projects',
+          slug: 'alpha',
+          title: 'Project Alpha',
+          summary: 'Vault-local project notes',
+          content: 'Strictly stored inside this vault.'
+        },
+        undefined,
+        undefined,
+        { cwd: projVaultDir } as any
+      )
+      expect(
+        existsSync(
+          path.join(projVaultDir, '.pi', 'extension-data', 'piframe-memory', 'projects', 'alpha.md')
+        )
+      ).toBe(true)
+      expect(
+        existsSync(path.join(projAgentDir, 'extension-data', 'piframe-memory'))
+      ).toBe(false)
+
+      // Verify before_agent_start injects compact index into systemPromptOptions.sections
+      const beforeStart = projLoaded!.handlers.get('before_agent_start')![0]!
+      const promptEvent = {
+        type: 'before_agent_start',
+        systemPromptOptions: { sections: {} as Record<string, string> }
+      }
+      await beforeStart(promptEvent, { cwd: projVaultDir })
+      expect(promptEvent.systemPromptOptions.sections.piframe_memory).toContain(
+        'projects/alpha — Project Alpha'
+      )
+      expect(promptEvent.systemPromptOptions.sections.piframe_memory).not.toContain(
+        'Global Dossier'
+      )
+    } finally {
+      if (prevEnvAgentDir === undefined) {
+        delete process.env.PI_CODING_AGENT_DIR
+      } else {
+        process.env.PI_CODING_AGENT_DIR = prevEnvAgentDir
+      }
+      await manager.dispose()
     }
   })
 })

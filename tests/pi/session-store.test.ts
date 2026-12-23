@@ -2,9 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { formatQuotePrefix } from '../../src/main/pi/service'
 import { SessionSearchIndex } from '../../src/main/pi/session-search'
 import {
   buildMessagesFromBranch,
+  extractInlineQuoteFromPrompt,
   parseSessionJsonl,
   readSessionMessagesFromDisk,
   scanVaultSessions,
@@ -202,5 +204,36 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
     expect(hits[0]!.sessionId).toBe('s1')
     expect(hits[0]!.matchedIn).toBe('both')
     expect(hits[0]!.snippet).toContain('quantum')
+  })
+
+  it('formats and parses extension quotes with rich label and context metadata', () => {
+    const prompt = `${formatQuotePrefix({
+      text: 'Readable syntax\nDynamic typing',
+      source: 'extension',
+      meta: {
+        courseId: 'c1',
+        moduleId: 'basics',
+        lessonId: 'hello-python',
+        label: 'Python 101 — Hello, Python',
+        context:
+          'OpenCourse lesson in "Python 101" (course_id="c1"), module "Basics" (module_id="basics"), lesson "Hello, Python" (lesson_id="hello-python").'
+      }
+    })}Can you explain dynamic typing?`
+
+    expect(prompt).toContain('Regarding (Python 101 — Hello, Python):')
+    expect(prompt).toContain('[Context: OpenCourse lesson in "Python 101" (course_id="c1")')
+    expect(prompt).toContain('> Readable syntax\n> Dynamic typing')
+
+    const parsed = extractInlineQuoteFromPrompt(prompt)
+    expect(parsed.text).toBe('Can you explain dynamic typing?')
+    expect(parsed.quote).toEqual({
+      source: 'extension',
+      text: 'Readable syntax\nDynamic typing',
+      meta: {
+        label: 'Python 101 — Hello, Python',
+        context:
+          'OpenCourse lesson in "Python 101" (course_id="c1"), module "Basics" (module_id="basics"), lesson "Hello, Python" (lesson_id="hello-python").'
+      }
+    })
   })
 })

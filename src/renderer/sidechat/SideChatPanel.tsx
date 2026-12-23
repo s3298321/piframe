@@ -156,6 +156,8 @@ export function quoteLabelText(quote: ChatQuote): string {
         : ''
     return `${file}${lines}`
   }
+  const metaLabel = typeof quote.meta?.['label'] === 'string' ? quote.meta['label'].trim() : ''
+  if (metaLabel) return metaLabel
   return 'From selection'
 }
 

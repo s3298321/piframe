@@ -35,6 +35,24 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges'
 }
 
+/**
+ * Strict no-network CSP for HTML assets (e.g. sandboxed interactive visualizations)
+ * served over `piframe-asset://vault/...`.
+ */
+const SANDBOXED_HTML_CSP = [
+  "default-src 'self' piframe-asset:",
+  "script-src 'self' 'unsafe-inline' piframe-asset:",
+  "style-src 'self' 'unsafe-inline' piframe-asset:",
+  "img-src 'self' data: blob: piframe-asset:",
+  "media-src 'self' blob: piframe-asset:",
+  "font-src 'self' data: piframe-asset:",
+  "connect-src 'none'"
+].join('; ')
+
+function isHtmlAssetExtension(ext: string): boolean {
+  return ext === 'html' || ext === 'htm'
+}
+
 export interface ProtocolLike {
   handle(scheme: string, handler: (request: Request) => Promise<Response> | Response): void
 }
@@ -87,7 +105,8 @@ function buildBufferAssetResponse(
   request: Request,
   bytes: Uint8Array,
   contentType: string,
-  cacheControl: string
+  cacheControl: string,
+  csp?: string
 ): Response {
   const totalSize = bytes.byteLength
   const baseHeaders = new Headers({
@@ -95,7 +114,8 @@ function buildBufferAssetResponse(
     'Content-Type': contentType,
     'Accept-Ranges': 'bytes',
     'Cache-Control': cacheControl,
-    'X-Content-Type-Options': 'nosniff'
+    'X-Content-Type-Options': 'nosniff',
+    ...(csp ? { 'Content-Security-Policy': csp } : {})
   })
 
   if (request.method === 'HEAD') {
@@ -183,7 +203,8 @@ export function createPiframeAssetHandler(
           request,
           protectedResult.bytes,
           contentType,
-          protectedResult.isProtected ? 'no-store' : 'no-cache'
+          protectedResult.isProtected ? 'no-store' : 'no-cache',
+          isHtmlAssetExtension(ext) ? SANDBOXED_HTML_CSP : undefined
         )
       }
     }
@@ -219,7 +240,8 @@ export function createPiframeAssetHandler(
       'Content-Type': contentType,
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'no-cache',
-      'X-Content-Type-Options': 'nosniff'
+      'X-Content-Type-Options': 'nosniff',
+      ...(isHtmlAssetExtension(ext) ? { 'Content-Security-Policy': SANDBOXED_HTML_CSP } : {})
     })
 
     if (request.method === 'HEAD') {

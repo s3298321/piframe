@@ -5,6 +5,7 @@ import { getFileHandlerKey } from '@shared/file-handlers'
 import type {
   ChatQuote,
   PiframeExtensionDescriptor,
+  PiframeWorkspaceContribution,
   ThemeId,
   ThemeState,
   VaultFileLayerStatus,
@@ -522,6 +523,28 @@ function VaultWorkspaceShell({
   // Fall back to 'files' if a previously selected extension workspace is no longer installed.
   const effectiveWorkspaceId = activeExtensionWorkspace ? activeExtensionWorkspace.id : 'files'
 
+  // Keep visited extension workspaces mounted (parked) so switching between spaces
+  // preserves exact navigation, scroll positions, editors, and iframes.
+  const [visitedWorkspaceIds, setVisitedWorkspaceIds] = useState<string[]>(() =>
+    effectiveWorkspaceId !== 'files' ? [effectiveWorkspaceId] : []
+  )
+  useEffect(() => {
+    setVisitedWorkspaceIds(effectiveWorkspaceId !== 'files' ? [effectiveWorkspaceId] : [])
+  }, [vault.path])
+  useEffect(() => {
+    if (effectiveWorkspaceId === 'files') return
+    setVisitedWorkspaceIds((prev) =>
+      prev.includes(effectiveWorkspaceId) ? prev : [...prev, effectiveWorkspaceId]
+    )
+  }, [effectiveWorkspaceId])
+  const mountedExtensionWorkspaces = useMemo(
+    () =>
+      visitedWorkspaceIds
+        .map((id) => extensions.findWorkspace(id))
+        .filter((ws): ws is NonNullable<typeof ws> => ws !== null),
+    [visitedWorkspaceIds, extensions]
+  )
+
   const refreshTree = useCallback(async (): Promise<VaultTreeNode[]> => {
     const next = await window.piframe.vault.getTree()
     setTree(next)
@@ -921,41 +944,104 @@ function VaultWorkspaceShell({
     [extensions, settings.fileHandlerOverrides, updateSettings, selectFile]
   )
 
-  const workspaceExtensionContext = useMemo<WorkspaceExtensionContext | null>(() => {
-    if (!activeExtensionWorkspace) return null
-    return {
+  const workspaceThemeListeners = useRef(new Set<(theme: ThemeState) => void>())
+  const workspaceTextScaleListeners = useRef(new Set<(scale: number) => void>())
+
+  const prevWorkspaceTheme = useRef(themeState)
+  useEffect(() => {
+    if (
+      prevWorkspaceTheme.current.theme === themeState.theme &&
+      prevWorkspaceTheme.current.effectiveAppearance === themeState.effectiveAppearance &&
+      prevWorkspaceTheme.current.reducedTransparency === themeState.reducedTransparency
+    ) {
+      return
+    }
+    prevWorkspaceTheme.current = themeState
+    for (const listener of workspaceThemeListeners.current) {
+      try {
+        listener(themeState)
+      } catch {
+        // Isolate extension listener failures.
+      }
+    }
+  }, [themeState])
+
+  const prevWorkspaceTextScale = useRef(settings.textScale)
+  useEffect(() => {
+    if (prevWorkspaceTextScale.current === settings.textScale) return
+    prevWorkspaceTextScale.current = settings.textScale
+    for (const listener of workspaceTextScaleListeners.current) {
+      try {
+        listener(settings.textScale)
+      } catch {
+        // Isolate extension listener failures.
+      }
+    }
+  }, [settings.textScale])
+
+  const makeWorkspaceContext = useCallback(
+    (ws: PiframeWorkspaceContribution): WorkspaceExtensionContext => ({
       kind: 'workspace',
-      extensionId: activeExtensionWorkspace.extensionId,
-      workspaceId: activeExtensionWorkspace.id,
+      extensionId: ws.extensionId,
+      workspaceId: ws.id,
       vaultPath: vault.path,
       theme: themeState,
+      textScale: settings.textScale,
       vault: {
         getTree: () => window.piframe.vault.getTree(),
         watch: (handler) => window.piframe.vault.watch(handler)
       },
       files: filesApi,
-      rpc: createExtensionRpcApi(activeExtensionWorkspace.extensionId),
-      settings: createExtensionSettingsApi(activeExtensionWorkspace.extensionId),
+      rpc: createExtensionRpcApi(ws.extensionId),
+      settings: createExtensionSettingsApi(ws.extensionId),
       chat: {
         askAbout: handleAskAbout,
         openChat: () => {
           if (!settings.chatOpen) void updateSettings({ chatOpen: true })
         }
       },
+      onThemeChange: (handler) => {
+        workspaceThemeListeners.current.add(handler)
+        return () => {
+          workspaceThemeListeners.current.delete(handler)
+        }
+      },
+      onTextScaleChange: (handler) => {
+        workspaceTextScaleListeners.current.add(handler)
+        return () => {
+          workspaceTextScaleListeners.current.delete(handler)
+        }
+      },
+      onUpdateTextScale: (textScale) => {
+        void updateSettings({ textScale })
+      },
+      onRevealInFinder: (relPath) => {
+        void window.piframe.files.revealInFinder(relPath)
+      },
+      onOpenExternal: (url) => window.piframe.app.openExternal(url),
       onSelectFile: selectFile,
       onOpenSettings: (tab = 'extensions') => onSetSettingsModal({ open: true, tab })
+    }),
+    [
+      vault.path,
+      themeState,
+      settings.textScale,
+      filesApi,
+      handleAskAbout,
+      settings.chatOpen,
+      updateSettings,
+      selectFile,
+      onSetSettingsModal
+    ]
+  )
+
+  const workspaceContextsById = useMemo(() => {
+    const map = new Map<string, WorkspaceExtensionContext>()
+    for (const ws of mountedExtensionWorkspaces) {
+      map.set(ws.id, makeWorkspaceContext(ws))
     }
-  }, [
-    activeExtensionWorkspace,
-    vault.path,
-    themeState,
-    filesApi,
-    handleAskAbout,
-    settings.chatOpen,
-    updateSettings,
-    selectFile,
-    onSetSettingsModal
-  ])
+    return map
+  }, [mountedExtensionWorkspaces, makeWorkspaceContext])
 
   const needsInitialTrustPrompt =
     !chat.loading &&
@@ -1022,8 +1108,13 @@ function VaultWorkspaceShell({
           onOpenSettings={() => onSetSettingsModal({ open: true, tab: 'providers' })}
         />
 
-        {effectiveWorkspaceId === 'files' ? (
-          <>
+        <div className="piframe-workspace-stage">
+          <div
+            className="piframe-space-host"
+            data-active={String(effectiveWorkspaceId === 'files')}
+            inert={effectiveWorkspaceId !== 'files'}
+            aria-hidden={effectiveWorkspaceId !== 'files'}
+          >
             <FileTreeSidebar
               vault={vault}
               recentVaults={recentVaults}
@@ -1075,21 +1166,33 @@ function VaultWorkspaceShell({
               onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
               onOpenSettings={(tab = 'extensions') => onSetSettingsModal({ open: true, tab })}
             />
-          </>
-        ) : (
-          activeExtensionWorkspace &&
-          workspaceExtensionContext && (
-            <main className="workspace-pane workspace-extension-pane" aria-label={activeExtensionWorkspace.label}>
-              <ExtensionMount
-                entryUrl={activeExtensionWorkspace.entryUrl}
-                label={activeExtensionWorkspace.label}
-                context={workspaceExtensionContext}
-                mountKey={`ws:${activeExtensionWorkspace.extensionId}:${activeExtensionWorkspace.id}:${vault.path}`}
-                className="workspace-extension-mount"
-              />
-            </main>
-          )
-        )}
+          </div>
+
+          {mountedExtensionWorkspaces.map((ws) => {
+            const wsCtx = workspaceContextsById.get(ws.id)
+            if (!wsCtx) return null
+            const isWsActive = effectiveWorkspaceId === ws.id
+            return (
+              <div
+                key={`space:${ws.extensionId}:${ws.id}:${vault.path}`}
+                className="piframe-space-host"
+                data-active={String(isWsActive)}
+                inert={!isWsActive}
+                aria-hidden={!isWsActive}
+              >
+                <main className="workspace-pane workspace-extension-pane" aria-label={ws.label}>
+                  <ExtensionMount
+                    entryUrl={ws.entryUrl}
+                    label={ws.label}
+                    context={wsCtx}
+                    mountKey={`ws:${ws.extensionId}:${ws.id}:${vault.path}`}
+                    className="workspace-extension-mount"
+                  />
+                </main>
+              </div>
+            )
+          })}
+        </div>
 
         <div
           className="piframe-chat-host"

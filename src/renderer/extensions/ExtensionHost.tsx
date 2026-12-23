@@ -108,6 +108,7 @@ export interface WorkspaceExtensionContext {
   readonly workspaceId: string
   readonly vaultPath: string
   readonly theme: ThemeState
+  readonly textScale: number
   readonly vault: {
     getTree: () => Promise<VaultTreeNode[]>
     watch: (handler: (event: VaultWatchEvent) => void) => () => void
@@ -119,6 +120,11 @@ export interface WorkspaceExtensionContext {
     askAbout: (quote: ChatQuote) => void
     openChat: () => void
   }
+  readonly onThemeChange: (handler: (theme: ThemeState) => void) => () => void
+  readonly onTextScaleChange: (handler: (scale: number) => void) => () => void
+  readonly onUpdateTextScale: (scale: number) => void
+  readonly onRevealInFinder: (relPath: string) => void
+  readonly onOpenExternal: (url: string) => Promise<void>
   readonly onSelectFile: (relPath: string) => void
   readonly onOpenSettings: (tab?: SettingsTabId) => void
 }

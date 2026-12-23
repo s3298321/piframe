@@ -414,12 +414,18 @@ export function mapAgentMessage(
   }
 }
 
-function formatQuotePrefix(quote: ChatQuote): string {
+export function formatQuotePrefix(quote: ChatQuote): string {
   const headerParts: string[] = []
+  const metaLabel = typeof quote.meta?.['label'] === 'string' ? quote.meta['label'].trim() : ''
+  const metaContext =
+    typeof quote.meta?.['context'] === 'string' ? quote.meta['context'].trim() : ''
+
   if (quote.filePath) {
     headerParts.push(quote.filePath)
   } else if (quote.source === 'answer') {
     headerParts.push('previous assistant answer')
+  } else if (metaLabel) {
+    headerParts.push(metaLabel)
   }
   if (typeof quote.lineStart === 'number') {
     headerParts.push(
@@ -429,12 +435,13 @@ function formatQuotePrefix(quote: ChatQuote): string {
     )
   }
   const label = headerParts.length > 0 ? `Regarding (${headerParts.join(', ')}):` : 'Regarding:'
+  const contextLine = metaContext ? `[Context: ${metaContext}]\n` : ''
   const quotedLines = quote.text
     .trim()
     .split(/\r?\n/u)
     .map((line) => `> ${line}`)
     .join('\n')
-  return `${label}\n${quotedLines}\n\n`
+  return `${label}\n${contextLine}${quotedLines}\n\n`
 }
 
 function deriveTitleFromPrompt(text: string): string {

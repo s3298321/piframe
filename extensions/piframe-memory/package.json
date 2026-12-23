@@ -1,0 +1,27 @@
+{
+  "name": "piframe-memory",
+  "version": "0.1.0",
+  "description": "Structured plaintext memory extension for Pi and piframe (user dossier, ongoing projects, knowledge base, and events)",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "index.ts",
+    "src/",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "name": "piframe-opencourse",
+  "version": "0.1.0",
+  "description": "Local-only, file-backed OpenCourse workspace for Pi and piframe — courses, PDFs, FSRS flashcards, Python notebooks, exercises, and projects",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "index.ts",
+    "dist/piframe/",
+    "resources/",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "piframe": {
+    "apiVersion": 1,
+    "main": "./dist/piframe/main.mjs",
+    "workspaces": [
+      {
+        "id": "opencourse",
+        "label": "OpenCourse",
+        "icon": "./resources/opencourse-icon.svg",
+        "entry": "./dist/piframe/workspace.mjs",
+        "order": 20
+      }
+    ],
+    "chatBlocks": [
+      {
+        "id": "flashcard-proposals",
+        "toolNames": [
+          "propose_flashcards"
+        ],
+        "requestTypes": [
+          "opencourse.propose_flashcards"
+        ],
+        "entry": "./dist/piframe/flashcard-block.mjs"
+      }
+    ],
+    "settingsTabs": [
+      {
+        "id": "opencourse",
+        "label": "OpenCourse",
+        "icon": "./resources/opencourse-icon.svg",
+        "entry": "./dist/piframe/settings.mjs"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "vite build && vite build --config vite.chatblock.config.ts && vite build --config vite.settings.config.ts && vite build --config vite.main.config.ts && vite build --config vite.worker.config.ts",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.11.0",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.12.4",
+    "@codemirror/state": "^6.7.4",
+    "@codemirror/view": "^6.44.4",
+    "@lezer/highlight": "^1.2.3",
+    "@types/node": "^22.20.0",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
+    "@types/yauzl": "^3.4.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "ajv": "^8.20.0",
+    "dompurify": "^3.5.2",
+    "jsdom": "^31.3.0",
+    "katex": "^0.19.1",
+    "markdown-it": "^15.2.0",
+    "pdfjs-dist": "^6.4.299",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "shiki": "^4.8.2",
+    "ts-fsrs": "5.4.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "yauzl": "^3.4.0"
+  }
+}

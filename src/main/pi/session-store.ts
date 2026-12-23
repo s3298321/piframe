@@ -233,7 +233,10 @@ function parseLegacyDisplayRecord(data: unknown): DisplayRecord | null {
         source: q.source as ChatQuote['source'],
         ...(typeof q.filePath === 'string' ? { filePath: q.filePath } : {}),
         ...(typeof q.lineStart === 'number' ? { lineStart: q.lineStart } : {}),
-        ...(typeof q.lineEnd === 'number' ? { lineEnd: q.lineEnd } : {})
+        ...(typeof q.lineEnd === 'number' ? { lineEnd: q.lineEnd } : {}),
+        ...(q.meta && typeof q.meta === 'object' && !Array.isArray(q.meta)
+          ? { meta: q.meta as Record<string, unknown> }
+          : {})
       }
     }
   }
@@ -302,6 +305,45 @@ export function extractInlineQuoteFromPrompt(prompt: string): { text: string; qu
       }
     }
     return parseBlockquoteBody(normalized.slice(fileHeaderMatch[0].length), quoteMeta)
+  }
+  const regardingMatch = /^Regarding(?: \(([^\n]+)\))?:\n(?:\[Context: ([^\n]+)\]\n)?/.exec(
+    normalized
+  )
+  if (regardingMatch) {
+    const rawHeader = regardingMatch[1]?.trim() ?? ''
+    const rawContext = regardingMatch[2]?.trim() ?? ''
+    const body = normalized.slice(regardingMatch[0].length)
+    if (body.startsWith('>')) {
+      const quoteMeta: Omit<ChatQuote, 'text'> = { source: 'editor' }
+      if (rawHeader === 'previous assistant answer') {
+        quoteMeta.source = 'answer'
+      } else if (rawContext) {
+        quoteMeta.source = 'extension'
+        quoteMeta.meta = {
+          ...(rawHeader ? { label: rawHeader } : {}),
+          context: rawContext
+        }
+      } else if (rawHeader) {
+        const lineRangeMatch = /^(.*), lines (\d+)-(\d+)$/.exec(rawHeader)
+        const singleLineMatch = /^(.*), line (\d+)$/.exec(rawHeader)
+        if (lineRangeMatch) {
+          quoteMeta.filePath = lineRangeMatch[1]!.trim()
+          quoteMeta.lineStart = Number.parseInt(lineRangeMatch[2]!, 10)
+          quoteMeta.lineEnd = Number.parseInt(lineRangeMatch[3]!, 10)
+        } else if (singleLineMatch) {
+          quoteMeta.filePath = singleLineMatch[1]!.trim()
+          const lineNum = Number.parseInt(singleLineMatch[2]!, 10)
+          quoteMeta.lineStart = lineNum
+          quoteMeta.lineEnd = lineNum
+        } else if (rawHeader.includes('/') || /^[^\s]+\.[a-z0-9]+$/i.test(rawHeader)) {
+          quoteMeta.filePath = rawHeader
+        } else {
+          quoteMeta.source = 'extension'
+          quoteMeta.meta = { label: rawHeader }
+        }
+      }
+      return parseBlockquoteBody(body, quoteMeta)
+    }
   }
   return { text: prompt }
 }
