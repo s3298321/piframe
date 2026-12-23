@@ -123,13 +123,15 @@ export class CourseService {
     if (!doc) return null
     const pkgDir = coursePackageDir(this.vaultPath, courseId)
     const nbExists = existsSync(courseNotebookDocPath(this.vaultPath, courseId))
+    const source = doc.source === 'created' ? 'created' : 'imported'
     return buildCourse(
       doc.manifest,
       pkgDir,
       (rel) => coursePackageAssetUrl(courseId, rel),
       doc.courseId,
       doc.revision,
-      nbExists
+      nbExists,
+      source
     )
   }
 
@@ -162,6 +164,7 @@ export class CourseService {
         out.push({
           courseId: view.courseId,
           version: view.version,
+          source: view.source,
           slug: view.slug,
           title: view.title,
           description: view.description,
@@ -253,7 +256,8 @@ export class CourseService {
         courseId,
         revision: 1,
         manifest: identified,
-        importedAt: new Date().toISOString()
+        importedAt: new Date().toISOString(),
+        source: 'imported'
       }
       atomicWriteJson(courseDocumentPath(this.vaultPath, courseId), doc)
       atomicWriteJson(courseProgressPath(this.vaultPath, courseId), emptyProgress(courseId))

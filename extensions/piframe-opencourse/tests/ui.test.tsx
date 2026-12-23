@@ -781,4 +781,134 @@ describe('piframe-opencourse UI & ChatBlock components', () => {
       unmount()
     })
   })
+
+  it('displays Created vs Imported badges on library cards and overview with no edit button', async () => {
+    const rpcCall = vi.fn(async (method: string) => {
+      switch (method) {
+        case 'context.setActiveView':
+          return { ok: true }
+        case 'courses.list':
+          return [
+            {
+              courseId: 'c-created',
+              slug: 'authored-course',
+              title: 'Authored Course',
+              version: '0.1.0',
+              source: 'created',
+              lessonCount: 1,
+              projectCount: 0,
+              progressPercent: 0,
+              progressStatus: 'not-started',
+              hasNotebook: false,
+              hasPythonContent: false
+            },
+            {
+              courseId: 'c-imported',
+              slug: 'zip-course',
+              title: 'ZIP Course',
+              version: '1.0.0',
+              source: 'imported',
+              lessonCount: 1,
+              projectCount: 0,
+              progressPercent: 0,
+              progressStatus: 'not-started',
+              hasNotebook: false,
+              hasPythonContent: false
+            }
+          ]
+        case 'courses.get':
+          return {
+            courseId: 'c-created',
+            revision: 1,
+            source: 'created',
+            schema_version: '1.9',
+            slug: 'authored-course',
+            title: 'Authored Course',
+            version: '0.1.0',
+            hasNotebook: false,
+            hasPythonContent: false,
+            flatLessons: [{ moduleId: 'm1', moduleTitle: 'M1', lessonId: 'l1', title: 'L1', index: 0 }],
+            flatItems: [{ kind: 'lesson', moduleId: 'm1', moduleTitle: 'M1', lessonId: 'l1', title: 'L1', index: 0 }],
+            totalMinutes: 10,
+            quizIds: [],
+            exerciseIds: [],
+            modules: [{ slug: 'm1', title: 'M1', lessons: [{ slug: 'l1', title: 'L1', blocks: [] }] }]
+          }
+        case 'progress.get':
+        case 'progress.touchCourse':
+          return {
+            courseId: 'c-created',
+            completedLessons: [],
+            quizAttempts: {},
+            exercises: {},
+            projects: {}
+          }
+        case 'review.getSummary':
+          return {
+            defaultCount: 0,
+            personalCount: 0,
+            total: 0,
+            eligible: 0,
+            due: 0,
+            new: 0,
+            practiced: 0,
+            estimatedRecall: null,
+            nextDue: null
+          }
+        case 'env.getSelection':
+          return { pythonPath: null, source: 'none', environment: null }
+        case 'documents.list':
+          return []
+        default:
+          return null
+      }
+    })
+
+    const ctx: WorkspaceExtensionContext = {
+      kind: 'workspace',
+      extensionId: 'piframe-opencourse',
+      workspaceId: 'opencourse',
+      vaultPath: '/tmp/vault',
+      theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
+      textScale: 1,
+      rpc: {
+        call: rpcCall as WorkspaceExtensionContext['rpc']['call'],
+        onEvent: () => () => {}
+      },
+      settings: {
+        getAll: async () => ({}),
+        get: async () => undefined,
+        set: async () => {},
+        delete: async () => {},
+        reset: async () => {}
+      },
+      chat: { askAbout: vi.fn(), openChat: vi.fn() },
+      onSelectFile: vi.fn(),
+      onOpenSettings: vi.fn()
+    }
+
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, ctx)
+    })
+    await flush()
+
+    expect(container.textContent).toContain('Created')
+    expect(container.textContent).toContain('Imported')
+
+    const createdCard = Array.from(container.querySelectorAll<HTMLElement>('.course-card')).find(
+      (c) => c.textContent?.includes('Authored Course')
+    )!
+    act(() => {
+      createdCard.click()
+    })
+    await flush()
+
+    expect(container.textContent).toContain('Created')
+    expect(container.textContent).not.toContain('Edit course')
+
+    act(() => {
+      unmount()
+    })
+  })
 })

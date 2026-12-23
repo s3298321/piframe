@@ -857,6 +857,12 @@ function registerIpcHandlers(): void {
     async (_event, extensionId: string, scope: PiPackageScope, enabled: boolean) =>
       ensurePiService().setExtensionEnabled(extensionId, scope, enabled)
   )
+  ipcMain.handle(IPC_CHANNELS.pi.listSkills, async () => ensurePiService().listSkills())
+  ipcMain.handle(
+    IPC_CHANNELS.pi.setSkillEnabled,
+    async (_event, filePath: string, scope: PiPackageScope, enabled: boolean) =>
+      ensurePiService().setSkillEnabled(filePath, scope, enabled)
+  )
   ipcMain.handle(IPC_CHANNELS.pi.getCodemodeSettings, async () =>
     ensurePiService().getCodemodeSettings()
   )

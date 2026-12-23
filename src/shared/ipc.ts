@@ -53,6 +53,7 @@ import type {
   PiQueueMode,
   PiSessionSearchMatch,
   PiSessionSummary,
+  PiSkillDescriptor,
   PiStreamEvent,
   PiStreamingBehavior,
   PiThinkingLevel,
@@ -135,6 +136,8 @@ export const IPC_CHANNELS = {
     listBuiltinExtensions: 'pi:listBuiltinExtensions',
     setBuiltinExtensionState: 'pi:setBuiltinExtensionState',
     setExtensionEnabled: 'pi:setExtensionEnabled',
+    listSkills: 'pi:listSkills',
+    setSkillEnabled: 'pi:setSkillEnabled',
     // Codemode & Tool Search settings (global ~/.pi/agent/settings.json & <vault>/.pi/settings.json)
     getCodemodeSettings: 'pi:getCodemodeSettings',
     updateCodemodeSettings: 'pi:updateCodemodeSettings',
@@ -305,6 +308,12 @@ export interface PiframeApi {
       scope: PiPackageScope,
       enabled: boolean
     ) => Promise<PiframeExtensionDescriptor[]>
+    listSkills: () => Promise<PiSkillDescriptor[]>
+    setSkillEnabled: (
+      filePath: string,
+      scope: PiPackageScope,
+      enabled: boolean
+    ) => Promise<PiSkillDescriptor[]>
     getCodemodeSettings: () => Promise<PiCodemodeSettingsState>
     updateCodemodeSettings: (
       scope: PiPackageScope,

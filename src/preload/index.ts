@@ -189,6 +189,9 @@ const api: PiframeApi = {
     ) => ipcRenderer.invoke(IPC_CHANNELS.pi.setBuiltinExtensionState, id, scope, state),
     setExtensionEnabled: (extensionId: string, scope: PiPackageScope, enabled: boolean) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.setExtensionEnabled, extensionId, scope, enabled),
+    listSkills: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listSkills),
+    setSkillEnabled: (filePath: string, scope: PiPackageScope, enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.setSkillEnabled, filePath, scope, enabled),
     getCodemodeSettings: () => ipcRenderer.invoke(IPC_CHANNELS.pi.getCodemodeSettings),
     updateCodemodeSettings: (scope: PiPackageScope, patch: PiCodemodeSettingsPatch) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.updateCodemodeSettings, scope, patch),

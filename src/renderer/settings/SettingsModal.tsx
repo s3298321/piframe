@@ -18,6 +18,7 @@ import {
   type PiPackageInfo,
   type PiPackageScope,
   type PiProviderInfo,
+  type PiSkillDescriptor,
   type PiThinkingLevel,
   type PiframeExtensionDescriptor,
   type SettingsTabId,
@@ -226,10 +227,11 @@ export default function SettingsModal({
   const [customModelsText, setCustomModelsText] = useState('')
   const [discoveredModels, setDiscoveredModels] = useState<DiscoveredEndpointModel[]>([])
 
-  // Extensions & Packages state
+  // Extensions, Packages & Skills state
   const [packages, setPackages] = useState<PiPackageInfo[]>([])
   const [extensions, setExtensions] = useState<PiframeExtensionDescriptor[]>([])
   const [builtinExtensions, setBuiltinExtensions] = useState<PiBuiltinExtensionStatus[]>([])
+  const [skills, setSkills] = useState<PiSkillDescriptor[]>([])
   const [installSource, setInstallSource] = useState('')
   const [extensionsScope, setExtensionsScope] = useState<PiPackageScope>(() =>
     vaultPath ? 'project' : 'user'
@@ -345,7 +347,8 @@ export default function SettingsModal({
         customList,
         pkgList,
         extList,
-        builtinList
+        builtinList,
+        skillList
       ] = await Promise.all([
         window.piframe.pi.getEnvironment().catch(() => null),
         window.piframe.pi.listProviders().catch(() => [] as PiProviderInfo[]),
@@ -363,7 +366,10 @@ export default function SettingsModal({
         window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[]),
         typeof window.piframe.pi.listBuiltinExtensions === 'function'
           ? window.piframe.pi.listBuiltinExtensions().catch(() => [] as PiBuiltinExtensionStatus[])
-          : Promise.resolve([] as PiBuiltinExtensionStatus[])
+          : Promise.resolve([] as PiBuiltinExtensionStatus[]),
+        typeof window.piframe.pi.listSkills === 'function'
+          ? window.piframe.pi.listSkills().catch(() => [] as PiSkillDescriptor[])
+          : Promise.resolve([] as PiSkillDescriptor[])
       ])
       setEnvInfo(env)
       setProviders(provList)
@@ -374,6 +380,7 @@ export default function SettingsModal({
       setPackages(pkgList)
       setExtensions(extList)
       setBuiltinExtensions(builtinList)
+      setSkills(skillList)
 
       if (vaultPath) {
         const cmdList = await window.piframe.pi.listCommands().catch(() => [] as ExtensionCommandInfo[])
@@ -737,6 +744,26 @@ export default function SettingsModal({
     }
   }
 
+  const handleSetSkillEnabled = async (
+    skill: PiSkillDescriptor,
+    nextEnabled: boolean
+  ): Promise<void> => {
+    if (typeof window.piframe.pi.setSkillEnabled !== 'function') return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const next = await window.piframe.pi.setSkillEnabled(skill.filePath, skill.scope, nextEnabled)
+      setSkills(next)
+      await refreshAll()
+      onPiStateChanged?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const filteredProviders = providers.filter((p) => {
     const q = providerSearch.trim().toLowerCase()
     if (!q) return true
@@ -914,6 +941,10 @@ export default function SettingsModal({
   const scopedExtensions = useMemo(
     () => extensions.filter((ext) => ext.scope === activeExtensionsScope),
     [extensions, activeExtensionsScope]
+  )
+  const scopedSkills = useMemo(
+    () => skills.filter((skill) => skill.scope === activeExtensionsScope),
+    [skills, activeExtensionsScope]
   )
 
   const extensionSettingsTabs = useMemo(
@@ -1815,6 +1846,85 @@ export default function SettingsModal({
                                 disabled={busy || vaultUntrusted}
                                 onCheckedChange={(checked) =>
                                   void handleSetExtensionEnabled(ext, checked)
+                                }
+                              />
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="settings-divider" />
+
+                <div className="settings-block">
+                  <strong>Skills ({scopedSkills.length})</strong>
+
+                  {scopedSkills.length === 0 ? (
+                    <p className="meta">
+                      {activeExtensionsScope === 'project' ? (
+                        <>
+                          No skills found in trusted <code>.pi/skills/</code>,{' '}
+                          <code>.agents/skills/</code>, or vault packages.
+                        </>
+                      ) : (
+                        <>
+                          No skills found in <code>~/.pi/agent/skills/</code>,{' '}
+                          <code>~/.agents/skills/</code>, or global packages.
+                        </>
+                      )}
+                    </p>
+                  ) : (
+                    <div className="settings-card-list">
+                      {scopedSkills.map((skill) => {
+                        const isEnabled = skill.enabled !== false
+                        const vaultUntrusted =
+                          skill.scope === 'project' &&
+                          Boolean(vaultPath) &&
+                          (envInfo?.trust.state === 'pending' || envInfo?.trust.state === 'denied')
+                        return (
+                          <div
+                            key={skill.id}
+                            className={`settings-card${!isEnabled ? ' settings-card-disabled' : ''}`}
+                          >
+                            <div
+                              className="settings-row-between"
+                              style={{ alignItems: 'flex-start' }}
+                            >
+                              <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                                <div className="settings-ext-title-row">
+                                  <strong>{skill.name}</strong>
+                                  {!isEnabled && <span className="plugin-chip">Disabled</span>}
+                                  {skill.disableModelInvocation && (
+                                    <span className="plugin-chip">Manual only</span>
+                                  )}
+                                </div>
+                                {skill.description && (
+                                  <p className="settings-ext-description">{skill.description}</p>
+                                )}
+                                <div className="settings-ext-path" title={skill.filePath}>
+                                  {skill.filePath}
+                                </div>
+                                <div className="settings-ext-chips">
+                                  <span className="plugin-chip">Pi Skill</span>
+                                  {skill.origin === 'package' && skill.packageSource && (
+                                    <span
+                                      className="plugin-chip"
+                                      title={`Bundled by ${skill.packageSource}`}
+                                    >
+                                      Package: {skill.packageSource}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <Switch
+                                checked={isEnabled}
+                                aria-label={`${isEnabled ? 'Disable' : 'Enable'} skill ${skill.name}`}
+                                disabled={busy || vaultUntrusted}
+                                onCheckedChange={(checked) =>
+                                  void handleSetSkillEnabled(skill, checked)
                                 }
                               />
                             </div>

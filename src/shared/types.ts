@@ -406,6 +406,24 @@ export interface PiPackageInfo {
   version?: string
 }
 
+export interface PiSkillDescriptor {
+  /** Stable identifier scoped to filePath (`<scope>:<realPath>`). */
+  id: string
+  /** Skill name from frontmatter or parent directory / filename. */
+  name: string
+  /** Skill description from frontmatter. */
+  description: string
+  /** Absolute path to the SKILL.md or .md file. */
+  filePath: string
+  /** Directory containing the skill file. */
+  baseDir: string
+  scope: PiPackageScope
+  origin: 'package' | 'top-level'
+  packageSource?: string
+  enabled: boolean
+  disableModelInvocation: boolean
+}
+
 export interface PiPackageProgressEvent {
   type: 'start' | 'progress' | 'complete' | 'error' | 'result'
   action: 'install' | 'remove' | 'update' | 'clone' | 'pull'

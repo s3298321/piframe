@@ -22,6 +22,7 @@ import type {
   PiCodemodeSettingsState,
   PiExtensionOverrideState,
   PiPackageScope,
+  PiSkillDescriptor,
   PiframeExtensionDescriptor
 } from '../../shared/types'
 
@@ -330,6 +331,282 @@ export async function setExtensionEnabled(options: {
     settingsManager.setProjectExtensionPaths(updatedEntries)
   } else {
     settingsManager.setExtensionPaths(updatedEntries)
+  }
+  await settingsManager.flush()
+}
+
+// =============================================================================
+// Skills Discovery & Enablement (`packages[].skills` & top-level `skills`)
+// =============================================================================
+
+interface ParsedSkillMeta {
+  name: string
+  description: string
+  disableModelInvocation: boolean
+}
+
+function unquoteYamlScalar(raw: string): string {
+  const trimmed = raw.trim()
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\n/g, '\n')
+  }
+  return trimmed
+}
+
+function parseSkillFrontmatter(filePath: string): ParsedSkillMeta | null {
+  if (!existsSync(filePath)) return null
+  let raw: string
+  try {
+    raw = readFileSync(filePath, 'utf8')
+  } catch {
+    return null
+  }
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(raw)
+  const fields: Record<string, string> = {}
+  if (match) {
+    const lines = match[1]!.split(/\r?\n/u)
+    let currentKey: string | null = null
+    let blockLines: string[] = []
+
+    const flushBlock = (): void => {
+      if (currentKey && blockLines.length > 0) {
+        fields[currentKey] = blockLines.join(' ').trim()
+      }
+      currentKey = null
+      blockLines = []
+    }
+
+    for (const line of lines) {
+      if (currentKey && (/^\s+/u.test(line) || line.trim() === '')) {
+        if (line.trim()) blockLines.push(line.trim())
+        continue
+      }
+      flushBlock()
+      const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/u.exec(line)
+      if (!kv) continue
+      const key = kv[1]!
+      const val = kv[2]!.trim()
+      if (val === '|' || val === '>' || val === '|-' || val === '>-') {
+        currentKey = key
+        blockLines = []
+      } else {
+        fields[key] = unquoteYamlScalar(val)
+      }
+    }
+    flushBlock()
+  }
+
+  const baseName = path.basename(filePath)
+  const isDeclaredSkill = baseName === 'SKILL.md'
+  const description = (fields.description ?? '').trim()
+  if (!isDeclaredSkill && !description) return null
+  const fallbackName = isDeclaredSkill
+    ? path.basename(path.dirname(filePath))
+    : path.basename(filePath, path.extname(filePath))
+  const name = (fields.name ?? '').trim() || fallbackName
+  const disableModelInvocation = fields['disable-model-invocation'] === 'true'
+  return { name, description, disableModelInvocation }
+}
+
+/**
+ * Lists all discovered Pi skills (both enabled and disabled) from `DefaultPackageManager.resolve()`
+ * so `Settings → Extensions` can display and toggle skills using standard `settings.json` filters.
+ */
+export function listDiscoveredSkills(
+  resolvedPaths: ResolvedPaths | null,
+  projectTrusted: boolean
+): PiSkillDescriptor[] {
+  const byKey = new Map<string, PiSkillDescriptor>()
+
+  for (const res of resolvedPaths?.skills ?? []) {
+    const scope: PiPackageScope = res.metadata.scope === 'project' ? 'project' : 'user'
+    if (scope === 'project' && !projectTrusted) continue
+    if (!existsSync(res.path)) continue
+
+    let targetFile = res.path
+    try {
+      const stat = existsSync(targetFile) ? path.extname(targetFile) : ''
+      if (!stat && existsSync(path.join(targetFile, 'SKILL.md'))) {
+        targetFile = path.join(targetFile, 'SKILL.md')
+      }
+    } catch {
+      continue
+    }
+
+    const meta = parseSkillFrontmatter(targetFile)
+    if (!meta) continue
+
+    const realPath = safeRealpath(targetFile)
+    const key = `${scope}:${realPath}`
+    const origin: 'package' | 'top-level' =
+      res.metadata.origin === 'package' ? 'package' : 'top-level'
+    const packageSource = origin === 'package' ? res.metadata.source : undefined
+
+    const existing = byKey.get(key)
+    if (existing) {
+      if (res.enabled) existing.enabled = true
+      continue
+    }
+
+    byKey.set(key, {
+      id: key,
+      name: meta.name,
+      description: meta.description,
+      filePath: realPath,
+      baseDir: path.dirname(realPath),
+      scope,
+      origin,
+      ...(packageSource ? { packageSource } : {}),
+      enabled: res.enabled,
+      disableModelInvocation: meta.disableModelInvocation
+    })
+  }
+
+  return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/**
+ * Enables or disables a discovered Pi skill (package-provided or top-level loose)
+ * using the exact `settings.json` format written by `pi config`.
+ */
+export async function setSkillEnabled(options: {
+  settingsManager: SettingsManager
+  filePath: string
+  scope: PiPackageScope
+  resolvedPaths: ResolvedPaths | null
+  cwd: string
+  agentDir: string
+  enabled: boolean
+}): Promise<void> {
+  const { settingsManager, filePath, scope, resolvedPaths, cwd, agentDir, enabled } = options
+  if (scope === 'project' && !settingsManager.isProjectTrusted()) {
+    throw new Error('Trust this vault’s .pi/ folder before editing vault skill settings.')
+  }
+
+  const targetReal = safeRealpath(filePath)
+  const matched = (resolvedPaths?.skills ?? []).filter((res) => {
+    const resScope: PiPackageScope = res.metadata.scope === 'project' ? 'project' : 'user'
+    if (resScope !== scope) return false
+    const candidate =
+      existsSync(path.join(res.path, 'SKILL.md')) && !res.path.endsWith('.md')
+        ? path.join(res.path, 'SKILL.md')
+        : res.path
+    return safeRealpath(candidate) === targetReal || safeRealpath(res.path) === targetReal
+  })
+
+  const packageResources = matched.filter((res) => res.metadata.origin === 'package')
+  const topLevelResources = matched.filter((res) => res.metadata.origin !== 'package')
+
+  if (packageResources.length > 0) {
+    const currentSettings =
+      scope === 'project'
+        ? settingsManager.getProjectSettings()
+        : settingsManager.getGlobalSettings()
+    const packages: PackageSource[] = [...(currentSettings.packages ?? [])]
+
+    const byPackageSource = new Map<string, typeof packageResources>()
+    for (const res of packageResources) {
+      const list = byPackageSource.get(res.metadata.source) ?? []
+      list.push(res)
+      byPackageSource.set(res.metadata.source, list)
+    }
+
+    for (const [pkgSource, resources] of byPackageSource.entries()) {
+      const pkgIndex = packages.findIndex(
+        (pkg) => (typeof pkg === 'string' ? pkg : pkg.source) === pkgSource
+      )
+      if (pkgIndex === -1) continue
+
+      const existing = packages[pkgIndex]!
+      const pkgObj = typeof existing === 'string' ? { source: existing } : { ...existing }
+      const currentEntries = [...(pkgObj.skills ?? [])]
+      const patterns = resources.map((res) => {
+        const baseDir = res.metadata.baseDir ?? path.dirname(res.path)
+        return normalizeExactPattern(path.relative(baseDir, res.path))
+      })
+      const patternSet = new Set(patterns)
+
+      const updatedEntries = currentEntries.filter(
+        (entry) => !patternSet.has(normalizeExactPattern(stripPrefix(entry)))
+      )
+
+      const hasExplicitIncludes = updatedEntries.some(
+        (entry) => !entry.startsWith('!') && !entry.startsWith('+') && !entry.startsWith('-')
+      )
+      const hasGlobExcludes = updatedEntries.some((entry) => entry.startsWith('!'))
+
+      for (const pattern of patterns) {
+        if (!enabled) {
+          updatedEntries.push(`-${pattern}`)
+        } else if (hasExplicitIncludes || hasGlobExcludes) {
+          updatedEntries.push(`+${pattern}`)
+        }
+      }
+
+      if (updatedEntries.length > 0) {
+        pkgObj.skills = updatedEntries
+      } else {
+        delete pkgObj.skills
+      }
+
+      const hasFilters =
+        pkgObj.extensions !== undefined ||
+        pkgObj.skills !== undefined ||
+        pkgObj.prompts !== undefined ||
+        pkgObj.themes !== undefined
+      packages[pkgIndex] = hasFilters ? pkgObj : pkgObj.source
+    }
+
+    if (scope === 'project') {
+      settingsManager.setProjectPackages(packages)
+    } else {
+      settingsManager.setPackages(packages)
+    }
+    await settingsManager.flush()
+    return
+  }
+
+  const baseDir = scope === 'project' ? path.join(cwd, '.pi') : agentDir
+  const patterns: string[] = []
+  if (topLevelResources.length > 0) {
+    for (const res of topLevelResources) {
+      const resBase = res.metadata.baseDir ?? baseDir
+      patterns.push(normalizeExactPattern(path.relative(resBase, res.path)))
+    }
+  } else if (existsSync(filePath)) {
+    patterns.push(normalizeExactPattern(path.relative(baseDir, filePath)))
+  }
+
+  if (patterns.length === 0) {
+    throw new Error(`Could not resolve settings path for skill "${filePath}".`)
+  }
+
+  const currentEntries =
+    scope === 'project'
+      ? [...(settingsManager.getProjectSettings().skills ?? [])]
+      : [...(settingsManager.getGlobalSettings().skills ?? [])]
+  const patternSet = new Set(patterns)
+
+  const updatedEntries = currentEntries.filter(
+    (entry) => !patternSet.has(normalizeExactPattern(stripPrefix(entry)))
+  )
+  const hasGlobExcludes = updatedEntries.some((entry) => entry.startsWith('!'))
+
+  for (const pattern of patterns) {
+    if (!enabled) {
+      updatedEntries.push(`-${pattern}`)
+    } else if (hasGlobExcludes) {
+      updatedEntries.push(`+${pattern}`)
+    }
+  }
+
+  if (scope === 'project') {
+    settingsManager.setProjectSkillPaths(updatedEntries)
+  } else {
+    settingsManager.setSkillPaths(updatedEntries)
   }
   await settingsManager.flush()
 }

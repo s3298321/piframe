@@ -53,6 +53,7 @@ import type {
   PiSessionStats,
   PiSessionStatus,
   PiSessionSummary,
+  PiSkillDescriptor,
   PiStreamEvent,
   PiStreamingBehavior,
   PiThinkingLevel,
@@ -70,8 +71,10 @@ import { createPiBuiltInExtensions } from './builtin-extensions'
 import {
   getCodemodeSettings,
   listBuiltinExtensions,
+  listDiscoveredSkills,
   setBuiltinExtensionState,
   setExtensionEnabled,
+  setSkillEnabled,
   updateCodemodeSettings
 } from './builtin-settings'
 import {
@@ -803,6 +806,39 @@ export class PiSdkService {
     })
     await this.reloadResources()
     return this.extensionManager.getExtensions()
+  }
+
+  async listSkills(): Promise<PiSkillDescriptor[]> {
+    await this.ensureResourcesLoaded()
+    const pkgSvc = this.ensurePackageService()
+    const resolvedPaths = await pkgSvc.resolveResources().catch(() => null)
+    const vaultPath = this.vault.getVaultPath()
+    const projectTrusted =
+      evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir }).state === 'approved'
+    return listDiscoveredSkills(resolvedPaths, projectTrusted)
+  }
+
+  async setSkillEnabled(
+    filePath: string,
+    scope: PiPackageScope,
+    enabled: boolean
+  ): Promise<PiSkillDescriptor[]> {
+    this.ensureVaultTrustForExplicitWrite(scope)
+    await this.ensureResourcesLoaded()
+    const pkgSvc = this.ensurePackageService()
+    await pkgSvc.getSettingsManager().reload()
+    const resolvedPaths = await pkgSvc.resolveResources().catch(() => null)
+    await setSkillEnabled({
+      settingsManager: pkgSvc.getSettingsManager(),
+      filePath,
+      scope,
+      resolvedPaths,
+      cwd: pkgSvc.cwd,
+      agentDir: this.agentDir,
+      enabled
+    })
+    await this.reloadResources()
+    return this.listSkills()
   }
 
   async getCodemodeSettings(): Promise<PiCodemodeSettingsState> {

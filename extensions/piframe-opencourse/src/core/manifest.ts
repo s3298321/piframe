@@ -3,6 +3,7 @@ import type {
   Course,
   CourseItemRef,
   CourseManifest,
+  CourseSource,
   CourseView,
   LearnerLesson,
   Lesson,
@@ -105,7 +106,8 @@ export function buildCourse(
   resolve: AssetResolver,
   courseId: string,
   revision = 1,
-  notebookExistsOnDisk = false
+  notebookExistsOnDisk = false,
+  source: CourseSource = 'imported'
 ): Course {
   const manifest = learningManifest(rawManifest)
   const flatLessons = flattenLessons(manifest)
@@ -147,6 +149,7 @@ export function buildCourse(
     ...manifest,
     courseId,
     revision,
+    source,
     modules,
     root,
     coverUrl: manifest.cover_image ? resolve(manifest.cover_image) : undefined,

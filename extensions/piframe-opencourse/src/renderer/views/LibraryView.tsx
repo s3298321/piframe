@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
-import { Badge, Banner, Button, IconButton, LoadingState, Tabs } from '@piframe/ui/react'
+import { Badge, Banner, Button, IconButton, LoadingState, SearchInput, Tabs } from '@piframe/ui/react'
 import type { CourseProgressStatus, CourseSummary, ImportResult } from '../../shared/types'
 import CourseCardMedia from '../components/CourseCardMedia'
 import { Html } from '../components/Html'
@@ -40,6 +40,7 @@ export function LibraryView({
   onCountChange?: (count: number) => void
 }): JSX.Element {
   const [courses, setCourses] = useState<CourseSummary[] | null>(null)
+  const [query, setQuery] = useState('')
   const [status, setStatus] = useState<CourseProgressStatus | null>(null)
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -62,7 +63,12 @@ export function LibraryView({
 
   useEffect(() => {
     refresh()
-    return client.onCoursesChanged(refresh)
+    const off = client.onCoursesChanged(refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      off()
+      window.removeEventListener('focus', refresh)
+    }
   }, [client, refresh])
 
   const handleFile = async (file: File): Promise<void> => {
@@ -82,8 +88,22 @@ export function LibraryView({
   }
 
   const allCourses = courses ?? []
+  const normalizedQuery = query.trim().toLocaleLowerCase()
   const visibleCourses = allCourses
-    .filter((course) => status === null || courseStatus(course) === status)
+    .filter((course) => {
+      if (status !== null && courseStatus(course) !== status) return false
+      if (!normalizedQuery) return true
+      const haystack = [
+        course.title,
+        course.description ?? '',
+        course.subject ?? '',
+        course.author ?? '',
+        ...(course.tags ?? [])
+      ]
+        .join(' ')
+        .toLocaleLowerCase()
+      return haystack.includes(normalizedQuery)
+    })
     .sort(compareLibraryCourses)
 
   const empty = courses?.length === 0
@@ -108,6 +128,16 @@ export function LibraryView({
             <div>
               <h1>Your content</h1>
             </div>
+          </div>
+
+          <div className="library-search">
+            <SearchInput
+              surface="card"
+              aria-label="Search courses"
+              placeholder="Search courses…"
+              value={query}
+              onValueChange={setQuery}
+            />
           </div>
 
           <div className="course-source-bar">
@@ -177,10 +207,18 @@ export function LibraryView({
               {courses !== null && allCourses.length > 0 && visibleCourses.length === 0 && (
                 <div className="empty-library">
                   <h3>
-                    No {statusFilters.find((filter) => filter.id === status)?.label.toLowerCase()}{' '}
-                    courses
+                    {normalizedQuery
+                      ? `No courses matching “${query.trim()}”`
+                      : `No ${statusFilters.find((filter) => filter.id === status)?.label.toLowerCase()} courses`}
                   </h3>
-                  <Button icon="book" variant="secondary" onClick={() => setStatus(null)}>
+                  <Button
+                    icon="book"
+                    variant="secondary"
+                    onClick={() => {
+                      setQuery('')
+                      setStatus(null)
+                    }}
+                  >
                     Show all courses
                   </Button>
                 </div>
@@ -219,7 +257,7 @@ export function LibraryView({
                         {course.author ? ` · ${course.author}` : ''}
                       </div>
                       <div className="course-card-origin">
-                        <Badge>Local</Badge>
+                        <Badge>{course.source === 'created' ? 'Created' : 'Imported'}</Badge>
                         {course.version && <Badge mono>v{course.version}</Badge>}
                       </div>
                       {course.description && (

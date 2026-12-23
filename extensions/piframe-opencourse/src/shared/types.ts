@@ -324,12 +324,26 @@ export interface CourseManifest {
   modules: Module[]
 }
 
+export type CourseSource = 'created' | 'imported'
+
+export interface CourseAttachment {
+  id: string
+  entry: string
+  files: string[]
+  managed: boolean
+  attribution?: ImageAttribution
+  image_url?: string
+}
+
 export interface CourseDocument {
   version: 1
   courseId: string
   revision: number
   manifest: CourseManifest
   importedAt: string
+  source?: CourseSource
+  attachments?: CourseAttachment[]
+  nodeRefMap?: Record<string, string>
 }
 
 export interface LessonRef {
@@ -352,6 +366,7 @@ export type CourseItemRef = (LessonRef & { kind: 'lesson' }) | ProjectRef
 export interface Course extends CourseManifest {
   courseId: string
   revision: number
+  source: CourseSource
   root: string
   coverUrl?: string
   flatLessons: LessonRef[]
@@ -377,6 +392,7 @@ export type CourseProgressStatus = 'not-started' | 'in-progress' | 'completed'
 export interface CourseSummary {
   courseId: string
   version?: string
+  source?: CourseSource
   slug: string
   title: string
   description?: string

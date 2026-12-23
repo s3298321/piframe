@@ -129,7 +129,7 @@ export function CourseDetailView({
         <div className="detail">
           <div className="course-server-toolbar">
             <div className="course-card-origin course-origin-line">
-              <Badge>Local</Badge>
+              <Badge>{course.source === 'created' ? 'Created' : 'Imported'}</Badge>
               {course.version && <Badge mono>v{course.version}</Badge>}
             </div>
             <div className="actions course-server-actions">

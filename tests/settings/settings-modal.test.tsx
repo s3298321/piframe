@@ -1837,4 +1837,97 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     await flushReact()
     expect(updateCodemodeSettings).toHaveBeenCalledWith('project', { mode: 'only' })
   })
+
+  it('lists discovered Pi skills in Settings → Extensions and toggles them via setSkillEnabled', async () => {
+    const env = {
+      agentDir: '/Users/dev/.pi/agent',
+      sdkVersion: '1.11.0',
+      trust: { state: 'approved' as const, detectedPaths: [] },
+      loadedExtensionCount: 0,
+      loadedSkillCount: 1,
+      loadedPromptCount: 0,
+      diagnostics: []
+    }
+
+    const skillEntry = {
+      id: 'user:/Users/dev/.pi/agent/skills/opencourse-authoring/SKILL.md',
+      name: 'opencourse-authoring',
+      description: 'Pedagogical guidance for creating OpenCourse courses.',
+      filePath: '/Users/dev/.pi/agent/skills/opencourse-authoring/SKILL.md',
+      baseDir: '/Users/dev/.pi/agent/skills/opencourse-authoring',
+      scope: 'user' as const,
+      origin: 'package' as const,
+      packageSource: 'piframe-opencourse-creator',
+      enabled: true,
+      disableModelInvocation: false
+    }
+
+    const setSkillEnabled = vi.fn(async () => [{ ...skillEntry, enabled: false }])
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => env),
+        setVaultTrust: vi.fn(async () => env),
+        reloadResources: vi.fn(async () => env),
+        listProviders: vi.fn(async () => []),
+        listModels: vi.fn(async () => []),
+        setApiKey: vi.fn(),
+        logoutProvider: vi.fn(),
+        startOAuthLogin: vi.fn(),
+        submitOAuthCode: vi.fn(),
+        cancelOAuthFlow: vi.fn(),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        listCustomProviders: vi.fn(async () => []),
+        saveCustomProvider: vi.fn(),
+        deleteCustomProvider: vi.fn(),
+        discoverEndpointModels: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        installPackage: vi.fn(async () => []),
+        removePackage: vi.fn(async () => []),
+        updatePackages: vi.fn(async () => []),
+        onPackageProgress: vi.fn(() => () => {}),
+        listBuiltinExtensions: vi.fn(async () => []),
+        setBuiltinExtensionState: vi.fn(async () => []),
+        setExtensionEnabled: vi.fn(async () => []),
+        listSkills: vi.fn(async () => [skillEntry]),
+        setSkillEnabled,
+        listCommands: vi.fn(async () => [])
+      },
+      extensions: {
+        list: vi.fn(async () => []),
+        onChanged: vi.fn(() => () => {}),
+        callBackend: vi.fn(),
+        onEvent: vi.fn(() => () => {})
+      }
+    }
+
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="extensions"
+          vaultPath={null}
+          settings={null}
+          theme="bond"
+          onThemeChange={async () => {}}
+          onUpdateSettings={async () => {}}
+          onClose={() => {}}
+        />
+      )
+    })
+    await flushReact()
+
+    expect(document.body.textContent).toContain('Skills (1)')
+    expect(document.body.textContent).toContain('opencourse-authoring')
+    expect(document.body.textContent).toContain('Package: piframe-opencourse-creator')
+
+    const toggle = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Disable skill opencourse-authoring"]'
+    )
+    expect(toggle).not.toBeNull()
+    await act(async () => {
+      toggle!.click()
+    })
+    await flushReact()
+    expect(setSkillEnabled).toHaveBeenCalledWith(skillEntry.filePath, 'user', false)
+  })
 })

@@ -38,6 +38,8 @@ export interface OpenCourseHostHook {
   vaultPath: string
   getActiveView: () => ActiveOpenCourseView
   notifyReviewChanged: (target: ReviewTarget) => void
+  notifyCoursesChanged: () => void
+  prepareCourseMutation: (courseId: string) => Promise<void>
 }
 
 declare global {
@@ -136,7 +138,13 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   const hook: OpenCourseHostHook = {
     vaultPath,
     getActiveView: () => activeView,
-    notifyReviewChanged: (target) => ctx.emit(EVENT_REVIEW_CHANGED, target)
+    notifyReviewChanged: (target) => ctx.emit(EVENT_REVIEW_CHANGED, target),
+    notifyCoursesChanged: () => ctx.emit(EVENT_COURSES_CHANGED),
+    prepareCourseMutation: async (courseId: string) => {
+      reviews.invalidateTarget(courseId)
+      await exercises.stopCourse(courseId)
+      await notebooks.stopCourse(courseId)
+    }
   }
   globalThis.__PIFRAME_OPENCOURSE__ = hook
 

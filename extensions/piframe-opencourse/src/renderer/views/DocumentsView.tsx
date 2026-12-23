@@ -107,6 +107,16 @@ export function DocumentsView({
             </div>
           </div>
 
+          <div className="library-search">
+            <SearchInput
+              surface="card"
+              aria-label="Find a document"
+              placeholder="Search documents…"
+              value={query}
+              onValueChange={setQuery}
+            />
+          </div>
+
           <div className="course-source-bar">
             <Tabs
               value="documents"
@@ -123,18 +133,6 @@ export function DocumentsView({
             <Banner tone="err" onDismiss={() => setError(null)}>
               {error}
             </Banner>
-          )}
-
-          {allDocs.length > 0 && (
-            <div className="documents-search">
-              <SearchInput
-                surface="card"
-                aria-label="Find a document"
-                placeholder="Find a document…"
-                value={query}
-                onValueChange={setQuery}
-              />
-            </div>
           )}
 
           <div className="documents-library-list">

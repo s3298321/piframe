@@ -1,0 +1,1201 @@
+/* OpenCourse Creator extension UI — scoped under .occ-root.
+   Generic controls, tokens, dialogs, tabs, and segmented controls come from @piframe/ui. */
+
+@property --author-mode-progress {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+
+.occ-root {
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ui-size: 15px;
+  --ui-line-height: 1.55;
+  --reading-size: 15px;
+  --reading-line-height: 1.65;
+
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  color: var(--fg);
+  background: transparent;
+  font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+  font-size: var(--ui-size);
+  line-height: var(--ui-line-height);
+  -webkit-font-smoothing: antialiased;
+  position: relative;
+  overflow: hidden;
+}
+
+.occ-root * {
+  box-sizing: border-box;
+}
+
+/* ---------- top bar ---------- */
+.occ-root .occ-topbar {
+  position: relative;
+  z-index: 30;
+  height: var(--pane-heading-height, 52px);
+  flex: 0 0 var(--pane-heading-height, 52px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--chrome);
+  min-width: 0;
+}
+
+.occ-root .occ-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.occ-root .occ-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex: none;
+}
+
+.occ-root .crumbs > a {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.occ-root .crumbs > a:hover {
+  color: var(--fg);
+}
+
+.occ-root .occ-workspace-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* ---------- shared layout containers ---------- */
+.occ-root .body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+
+.occ-root .scroll {
+  overflow-y: auto;
+  height: 100%;
+}
+
+.occ-root .content {
+  flex: 1;
+  min-width: 280px;
+  background-color: var(--bg);
+}
+
+.occ-root .content-glass {
+  background-color: var(--sidebar-bg, var(--glass));
+  background-image: var(--sidebar-image, var(--glass-grain, none));
+  background-size: var(--sidebar-image-size, var(--grain-size, 160px 160px));
+}
+
+.occ-root .content-inner {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 1.75rem 2rem 5rem;
+}
+
+.occ-root .meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.occ-root .error {
+  color: var(--err);
+  font-size: 0.82rem;
+  margin: 0;
+}
+
+.occ-root .actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.occ-root .panel {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1.1rem 1.25rem;
+  background: var(--card);
+  margin: 1rem 0;
+}
+
+.occ-root .panel h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.08rem;
+}
+
+/* ---------- library view (matching piframe-opencourse) ---------- */
+.occ-root .library {
+  max-width: calc(836px + 7rem);
+  margin: 0 auto;
+  padding: 2rem 3.5rem;
+}
+
+.occ-root .library-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0;
+}
+
+.occ-root .library-head h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.6rem;
+}
+
+.occ-root .library-head p {
+  margin: 0;
+}
+
+.occ-root .library-search {
+  margin: 0.9rem 0 1.1rem;
+}
+
+.occ-root .library-search .pf-input {
+  height: 42px;
+  border-radius: 999px;
+  padding-left: 2.35rem;
+  padding-right: 2.35rem;
+  font-size: 0.92rem;
+}
+
+.occ-root .library-search .pf-search-icon {
+  left: 0.85rem;
+}
+
+.occ-root .library-search .pf-search-clear {
+  right: 0.45rem;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+}
+
+.occ-root .course-library-list {
+  position: relative;
+}
+
+.occ-root .course-library-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.occ-root .library-add-rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(100% + 0.8rem);
+  min-height: 36px;
+  pointer-events: none;
+}
+
+.occ-root .library-add-sticky {
+  position: sticky;
+  top: 1rem;
+  pointer-events: auto;
+}
+
+.occ-root .library-add-button {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent);
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg);
+  backdrop-filter: blur(8px);
+  transition:
+    background-color var(--pf-dur-fast) ease,
+    border-color var(--pf-dur-fast) ease,
+    color var(--pf-dur-fast) ease,
+    transform var(--pf-dur-fast) var(--ease);
+}
+
+.occ-root .library-add-button:not(:disabled):hover {
+  background: color-mix(in srgb, var(--fg) 16%, transparent);
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--fg) 22%, transparent);
+  transform: translateY(-1px);
+}
+
+.occ-root .library-add-button:not(:disabled):active {
+  transform: scale(0.95);
+}
+
+.occ-root .library-add-button:disabled {
+  opacity: 0.45;
+  transform: none;
+}
+
+.occ-root .empty-library {
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  padding: 2.25rem 1.75rem;
+  text-align: center;
+  background: var(--card);
+}
+
+.occ-root .empty-library h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.occ-root .empty-library p {
+  margin: 0 auto 1rem;
+  max-width: 48ch;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.occ-root .course-card {
+  display: flex;
+  gap: 1.15rem;
+  padding: 1rem 1.15rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  cursor: pointer;
+  transition: border-color 140ms var(--ease), transform 140ms var(--ease), background 140ms var(--ease);
+}
+
+.occ-root .course-card:hover {
+  border-color: var(--border-strong, var(--accent));
+  background: var(--card-hover, var(--card));
+}
+
+.occ-root .course-card.broken {
+  cursor: default;
+  border-color: var(--err);
+}
+
+.occ-root .course-card-media {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: none;
+  width: 160px;
+  min-height: 0;
+}
+
+.occ-root .course-card-media-tags {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.occ-root .course-card-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  gap: 0.3rem;
+}
+
+.occ-root .course-card-media .pf-badge {
+  flex: none;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.occ-root .course-card-tag-measure {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.occ-root .course-card-media img {
+  width: 160px;
+  height: 90px;
+  object-fit: cover;
+  flex: none;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
+  display: block;
+}
+
+.occ-root .course-card-content {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.occ-root .course-card-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.occ-root .course-card-content h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.occ-root .course-card-edit-btn {
+  flex: none;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.occ-root .course-card-edit-btn:hover {
+  background: transparent;
+  border-color: transparent;
+}
+
+.occ-root .course-card-origin {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.occ-root .course-card-description {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---------- overview view ---------- */
+.occ-root .detail {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 2rem 2rem 4rem;
+}
+
+.occ-root .detail h1 {
+  margin: 0.5rem 0 0.4rem;
+  font-size: 1.85rem;
+  line-height: 1.2;
+}
+
+.occ-root .course-server-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+  padding-bottom: 0.85rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.occ-root .overview-cover,
+.occ-root .author-cover {
+  width: 100%;
+  max-height: 260px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  margin-bottom: 1rem;
+}
+
+.occ-root .overview-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.75rem 0;
+}
+
+.occ-root .course-description {
+  margin: 1rem 0 1.25rem;
+}
+
+.occ-root .module-block {
+  margin: 1rem 0;
+}
+
+.occ-root .module-block h3 {
+  margin: 0 0 0.45rem;
+  font-size: 0.98rem;
+}
+
+.occ-root .lesson-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 120ms var(--ease);
+}
+
+.occ-root .lesson-row:hover {
+  background: var(--hover, rgba(255, 255, 255, 0.05));
+}
+
+.occ-root .lesson-row .num {
+  width: 24px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.82rem;
+  flex: none;
+}
+
+.occ-root .lesson-row .mins {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* ---------- course editor ---------- */
+.occ-root .course-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+}
+
+.occ-root .author-header {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 16px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface, var(--chrome));
+}
+
+.occ-root .author-title {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.occ-root .author-title h1 {
+  min-width: 0;
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.occ-root .author-mode-slot {
+  justify-self: center;
+}
+
+.occ-root .author-header-actions {
+  justify-self: end;
+}
+
+.occ-root .author-save-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.occ-root .author-save-state {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.occ-root .author-save-state.unsaved {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.occ-root .author-notice {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.65rem;
+}
+
+/* Resizable editor grid */
+.occ-root .author-layout {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: 'outline outline-div form right-div preview';
+  --author-mode-progress: 0;
+  --author-switch-duration: 240ms;
+  transition: --author-mode-progress var(--author-switch-duration) var(--ease);
+}
+
+.occ-root .course-editor.ai-mode .author-layout {
+  --author-mode-progress: 1;
+}
+
+.occ-root .author-outline {
+  grid-area: outline;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--sidebar-bg, var(--surface));
+  overflow: hidden;
+}
+
+.occ-root .author-sidebar-tabs {
+  padding: 0.5rem 0.65rem 0;
+  flex: none;
+}
+
+.occ-root .author-sidebar-content {
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.occ-root .author-tab-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.65rem 0.55rem 1.5rem;
+  position: relative;
+}
+
+.occ-root .author-tab-panel[hidden] {
+  display: none;
+}
+
+.occ-root .outline-entry {
+  display: flex;
+  align-items: center;
+  position: relative;
+  margin: 1px 0;
+}
+
+.occ-root .outline-toggle {
+  flex: none;
+  width: 20px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 0;
+}
+
+.occ-root .outline-toggle:hover {
+  color: var(--fg);
+  background: var(--hover, rgba(255, 255, 255, 0.06));
+}
+
+.occ-root .outline-toggle-space {
+  width: 20px;
+  flex: none;
+}
+
+.occ-root .outline-row {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.36rem 0.55rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.occ-root .outline-row:hover {
+  background: var(--hover, rgba(255, 255, 255, 0.06));
+}
+
+.occ-root .outline-row.selected {
+  background: var(--accent-soft, rgba(120, 140, 255, 0.16));
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.occ-root .outline-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  opacity: 0.78;
+}
+
+.occ-root .outline-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.occ-root .outline-control-slot {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 150ms var(--ease), opacity 150ms var(--ease);
+}
+
+.occ-root .outline-control-slot[inert] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.occ-root .outline-control-slot > div {
+  overflow: hidden;
+}
+
+.occ-root .outline-add {
+  display: block;
+  margin: 2px 0 6px 34px;
+  padding: 3px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.occ-root .outline-add:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--hover, rgba(255, 255, 255, 0.06));
+}
+
+.occ-root .outline-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.9rem;
+  padding: 0 0.25rem;
+}
+
+/* Elements palette */
+.occ-root .elements-palette {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.25rem;
+}
+
+.occ-root .element-palette-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.occ-root .element-palette-drag {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0.65rem;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.84rem;
+  cursor: grab;
+  text-align: left;
+}
+
+.occ-root .element-palette-drag span:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.occ-root .element-palette-drag:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Dividers */
+.occ-root .author-divider {
+  position: relative;
+  z-index: 3;
+  width: 9px;
+  justify-self: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.occ-root .outline-divider {
+  grid-area: outline-div;
+}
+
+.occ-root .right-divider {
+  grid-area: right-div;
+}
+
+.occ-root .author-divider::before {
+  content: '';
+  position: absolute;
+  inset: 0 4px;
+  background: var(--border);
+}
+
+.occ-root .author-divider:is(:hover, :active, :focus-visible)::before {
+  background: var(--accent);
+}
+
+/* Form pane */
+.occ-root .author-form {
+  grid-area: form;
+  min-width: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.occ-root .author-form[hidden] {
+  display: none;
+}
+
+.occ-root .author-form fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.occ-root .author-form > fieldset {
+  min-width: 320px;
+  padding: 20px 24px 64px;
+}
+
+.occ-root .author-form h2 {
+  margin: 10px 0 18px;
+  font-size: 1.18rem;
+}
+
+.occ-root .author-element-actions {
+  margin-bottom: 14px;
+}
+
+.occ-root .author-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 16px;
+  min-width: 0;
+}
+
+.occ-root .author-label {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.occ-root .author-field.invalid input,
+.occ-root .author-field.invalid textarea {
+  border-color: var(--err);
+}
+
+.occ-root .author-section {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 0.9rem;
+  margin: 0 0 1rem;
+  background: var(--card);
+}
+
+.occ-root .author-section summary {
+  cursor: pointer;
+  font-weight: 500;
+  font-size: 0.88rem;
+  margin-bottom: 0.5rem;
+}
+
+.occ-root .author-list-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem;
+  margin: 0.65rem 0;
+  background: var(--bg);
+}
+
+.occ-root .quiz-option-editor {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.occ-root .attachment-current {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8rem;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.occ-root .author-code {
+  min-height: 180px;
+  max-height: 280px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: auto;
+}
+
+/* Lesson workspace & drag zones */
+.occ-root .lesson-element {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  background: var(--card);
+  margin: 0.5rem 0;
+}
+
+.occ-root .lesson-element-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.occ-root .lesson-element-heading strong {
+  font-size: 0.92rem;
+}
+
+.occ-root .lesson-element-heading > button:last-child {
+  margin-left: auto;
+}
+
+.occ-root .element-drag-handle {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+  padding: 2px 4px;
+  font-size: 0.9rem;
+}
+
+.occ-root .lesson-drop-zone {
+  height: 10px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.76rem;
+  color: transparent;
+  transition: height 120ms var(--ease), background 120ms var(--ease), border-color 120ms var(--ease);
+}
+
+.occ-root .lesson-workspace.dragging .lesson-drop-zone,
+.occ-root .lesson-drop-zone.append {
+  height: 36px;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  margin: 0.35rem 0;
+}
+
+.occ-root .lesson-drop-zone.active {
+  height: 44px;
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft, rgba(120, 140, 255, 0.14));
+  color: var(--fg);
+}
+
+.occ-root .lesson-flashcards {
+  margin-top: 1.75rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+/* Preview pane */
+.occ-root .author-preview {
+  grid-area: preview;
+  position: relative;
+  min-width: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.occ-root .author-preview-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.occ-root .author-preview-label .meta {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.78rem;
+}
+
+.occ-root .author-preview-part {
+  display: contents;
+}
+
+/* Preview blocks & prose */
+.occ-root .prose {
+  font-size: var(--reading-size);
+  line-height: var(--reading-line-height);
+}
+
+.occ-root .prose pre {
+  padding: 0.85rem 1rem;
+  border-radius: 8px;
+  overflow-x: auto;
+  background: var(--code-bg, var(--surface));
+  border: 1px solid var(--border);
+}
+
+.occ-root .prose code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.88em;
+}
+
+.occ-root .block {
+  margin: 1rem 0;
+}
+
+.occ-root figure.block img {
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  display: block;
+}
+
+.occ-root figure.block figcaption {
+  margin-top: 0.45rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.occ-root .image-credit {
+  font-size: 0.78rem;
+}
+
+.occ-root .viz-frame {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.occ-root .viz-frame iframe {
+  width: 100%;
+  border: 0;
+  display: block;
+}
+
+.occ-root .viz-title {
+  font-size: 0.88rem;
+  font-weight: 500;
+  margin-bottom: 0.4rem;
+}
+
+.occ-root .python-cell-preview-code {
+  margin: 0.45rem 0 0;
+  padding: 0.75rem;
+  border-radius: 6px;
+  background: var(--code-bg, var(--surface));
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.86rem;
+  overflow-x: auto;
+}
+
+.occ-root .quiz-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin: 0.65rem 0;
+}
+
+.occ-root .quiz-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.occ-root .quiz-verdict {
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.occ-root .quiz-verdict.ok {
+  border-color: var(--ok, #4ade80);
+}
+
+.occ-root .quiz-verdict.err {
+  border-color: var(--err, #f87171);
+}
+
+.occ-root .exercise-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.occ-root .author-preset-files {
+  margin: 0.85rem 0 0;
+  min-width: 0;
+}
+
+.occ-root .author-preset-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.occ-root .author-preset-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  margin: 8px 0 4px;
+}
+
+.occ-root .author-preset-tabs button {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  cursor: pointer;
+}
+
+.occ-root .author-preset-tabs button.active {
+  background: var(--surface);
+  color: var(--fg);
+  border-color: var(--accent);
+}
+
+.occ-root .flashcard-preview .review-label {
+  display: inline-block;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: 0.4rem;
+}
+
+.occ-root .flashcard-preview .review-answer {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.occ-root .flashcard-preview .review-image {
+  max-width: 100%;
+  border-radius: 8px;
+  margin: 0.5rem 0;
+}
+
+/* Authoring motion overlays */
+::highlight(authoring-arriving) {
+  color: transparent;
+}
+
+.occ-root .authoring-motion-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 10;
+}
+
+.occ-root .authoring-motion-word,
+.occ-root .authoring-motion-box,
+.occ-root .authoring-motion-media,
+.occ-root .authoring-motion-row {
+  position: absolute;
+  pointer-events: none;
+  white-space: pre;
+}
+
+.occ-root .authoring-motion-badge {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(120, 140, 255, 0.2));
+  color: var(--fg);
+  pointer-events: none;
+}
+
+.occ-root .authoring-motion-edge {
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
