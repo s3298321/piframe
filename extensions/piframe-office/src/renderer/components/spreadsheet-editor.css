@@ -1,4 +1,4 @@
-/* Virtualized Spreadsheet Editor styles — Bond (dark) & Panda (light) themed. */
+/* Virtualized Spreadsheet Editor domain styles — generic chrome comes from @piframe/ui */
 
 .sheet-editor {
   --sheet-default-fg: #ffffff;
@@ -19,98 +19,16 @@
   --sheet-default-fg: #000000;
 }
 
-/* ---------- info / fidelity warning strip ---------- */
-.sheet-banner {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 14px;
-  border-top: 1px solid var(--border);
-  background: var(--code-bg);
-  color: var(--fg);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.sheet-banner-warn {
-  background: color-mix(in srgb, var(--status-awaiting, #f1be58) 10%, var(--card));
-}
-
-.sheet-banner-body {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.sheet-banner-icon {
-  flex: none;
-  color: var(--muted);
-}
-
-.sheet-banner-warn .sheet-banner-icon {
-  color: var(--status-awaiting, #f1be58);
-}
-
 .sheet-banner-text {
+  display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.sheet-banner-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.sheet-banner-btn {
-  min-height: 24px;
-  padding: 2px 10px;
-  font-size: 11.5px;
-  font-weight: 550;
-  border-radius: 5px;
-}
-
-.sheet-banner-dismiss {
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.sheet-banner-dismiss:hover {
-  background: var(--chip-bg);
-  color: var(--fg);
-}
-
-/* ---------- formatting & actions toolbar ---------- */
-.sheet-toolbar {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--card);
-  font-size: 12px;
-}
-
-.sheet-toolbar-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+/* ---------- toolbar domain helpers ---------- */
+.sheet-toolbar-popover-group {
   position: relative;
 }
 
@@ -118,54 +36,21 @@
   margin-left: auto;
 }
 
-.sheet-toolbar-sep {
-  width: 1px;
-  height: 18px;
-  margin: 0 3px;
-  background: var(--border);
-  flex: none;
-}
-
-.sheet-tool-btn {
+.sheet-tool-swatch-btn {
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-width: 26px;
-  height: 26px;
-  padding: 0 6px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.sheet-tool-btn:hover:not(:disabled) {
-  background: var(--chip-bg);
-  color: var(--fg);
-}
-
-.sheet-tool-btn.active {
-  background: var(--chip-bg);
-  color: var(--fg);
-  border-color: var(--border);
-}
-
-.sheet-tool-btn:disabled {
-  opacity: 0.38;
-  cursor: default;
-}
-
-.sheet-tool-swatch-btn {
-  position: relative;
-  flex-direction: column;
   gap: 1px;
-  padding: 0 6px;
+  padding: 2px 5px;
+}
+
+.sheet-swatch-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  line-height: 1;
 }
 
 .sheet-tool-swatch-bar {
@@ -174,20 +59,6 @@
   border-radius: 1px;
   background: var(--sheet-default-fg);
   border: 1px solid var(--border);
-}
-
-.sheet-editor .sheet-toolbar select.sheet-numfmt-select {
-  height: 26px;
-  padding: 0 24px 0 8px;
-  font-size: 11.5px;
-  line-height: 1.2;
-  border-radius: 5px;
-  background-color: var(--bg);
-  background-position: right 7px center;
-  background-size: 10px 10px;
-  color: var(--fg);
-  border: 1px solid var(--border);
-  cursor: pointer;
 }
 
 /* ---------- color popover ---------- */
@@ -199,9 +70,9 @@
   width: 188px;
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--pf-radius-md);
   background: var(--card);
-  box-shadow: 0 10px 28px rgb(var(--shadow-rgb, 0 0 0) / 0.32);
+  box-shadow: var(--pf-shadow-lg);
 }
 
 .sheet-color-popover-title {
@@ -232,62 +103,14 @@
   border-color: var(--accent);
 }
 
-.sheet-color-reset {
-  width: 100%;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--chip-bg);
-  color: var(--fg);
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.sheet-color-reset:hover {
-  border-color: var(--accent);
-}
-
-/* ---------- inline find bar ---------- */
-.sheet-find-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--code-bg);
-  font-size: 12px;
-}
-
-.sheet-find-bar input.sheet-find-input {
-  width: 220px;
-  max-width: 50%;
-  height: 24px;
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--fg);
-  font-size: 12px;
-}
-
-.sheet-find-count {
-  color: var(--muted);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  min-width: 68px;
-}
-
 /* ---------- formula bar ---------- */
 .sheet-formula-bar {
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 42px;
-  padding: 7px 12px;
+  min-height: 40px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
@@ -296,13 +119,13 @@
   flex: none;
   min-width: 72px;
   max-width: 120px;
-  height: 26px;
+  height: 24px;
   padding: 0 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--pf-radius-sm);
   background: var(--card);
   color: var(--fg);
   font-family: var(--font-mono);
@@ -323,22 +146,9 @@
   font-weight: 600;
 }
 
-.sheet-formula-bar input.sheet-formula-input {
+.sheet-formula-bar .sheet-formula-input {
   flex: 1;
   min-width: 0;
-  height: 26px;
-  padding: 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--fg);
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.sheet-formula-bar input.sheet-formula-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 /* ---------- virtualized grid viewport ---------- */
@@ -554,7 +364,7 @@
   color: var(--sheet-default-fg);
   font-family: var(--font-ui);
   font-size: 12.5px;
-  box-shadow: 0 4px 14px rgb(var(--shadow-rgb, 0 0 0) / 0.25);
+  box-shadow: var(--pf-shadow-md);
   outline: none;
 }
 
@@ -565,9 +375,9 @@
   min-width: 184px;
   padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--pf-radius-md);
   background: var(--card);
-  box-shadow: 0 12px 36px rgb(var(--shadow-rgb, 0 0 0) / 0.34);
+  box-shadow: var(--pf-shadow-lg);
 }
 
 .sheet-context-item {
@@ -619,25 +429,6 @@
   overflow-x: auto;
 }
 
-.sheet-tab-add {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.sheet-tab-add:hover {
-  background: var(--chip-bg);
-  color: var(--fg);
-}
-
 .sheet-tab {
   flex: none;
   display: inline-flex;
@@ -682,12 +473,12 @@
 
 /* ---------- AutoFilter header triggers, filtered row indicators & popover ---------- */
 .sheet-row-header.filtered {
-  color: #60a5fa;
+  color: var(--status-unread);
   font-weight: 600;
 }
 
 .sheet-row-header.hidden-gap-below {
-  box-shadow: inset 0 -2px 0 0 #60a5fa;
+  box-shadow: inset 0 -2px 0 0 var(--status-unread);
 }
 
 .sheet-cell.has-filter-btn {
@@ -723,23 +514,14 @@
 .sheet-filter-trigger.filtered,
 .sheet-filter-trigger.sorted {
   background: var(--selected);
-  color: #60a5fa;
-  border-color: #60a5fa;
+  color: var(--status-unread);
+  border-color: var(--status-unread);
 }
 
 .sheet-filter-status {
   margin-left: auto;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--chip-bg);
-  color: #60a5fa;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
+  color: var(--status-unread);
+  border-color: color-mix(in srgb, var(--status-unread) 42%, var(--border));
 }
 
 .sheet-autofilter-popover {
@@ -751,10 +533,10 @@
   flex-direction: column;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--pf-radius-md);
   background: var(--card);
   color: var(--fg);
-  box-shadow: 0 14px 40px rgb(var(--shadow-rgb, 0 0 0) / 0.42);
+  box-shadow: var(--pf-shadow-xl);
   font-size: 12px;
   overflow: hidden;
 }
@@ -781,22 +563,8 @@
 }
 
 .sheet-af-close {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
   width: 20px;
   height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.sheet-af-close:hover {
-  background: var(--chip-bg);
-  color: var(--fg);
 }
 
 .sheet-af-actions {
@@ -826,8 +594,8 @@
 }
 
 .sheet-af-action-btn.active {
-  background: var(--chip-bg);
-  color: #60a5fa;
+  background: var(--selected);
+  color: var(--status-unread);
 }
 
 .sheet-af-action-btn:disabled {
@@ -978,7 +746,7 @@
   border: 0;
   padding: 0;
   background: transparent;
-  color: #60a5fa;
+  color: var(--status-unread);
   font-size: 11px;
   cursor: pointer;
 }
@@ -1005,28 +773,6 @@
   flex: none;
 }
 
-.sheet-af-select,
-.sheet-af-input,
-.sheet-af-search {
-  width: 100%;
-  box-sizing: border-box;
-  height: 26px;
-  padding: 2px 7px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg);
-  color: var(--fg);
-  font-size: 12px;
-}
-
-.sheet-af-select:focus,
-.sheet-af-input:focus,
-.sheet-af-search:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
-}
-
 .sheet-af-logic-bar {
   display: flex;
   align-items: center;
@@ -1035,12 +781,7 @@
 }
 
 .sheet-af-check-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   font-size: 11.5px;
-  color: var(--muted);
-  cursor: pointer;
 }
 
 .sheet-af-logic-toggle {
@@ -1070,13 +811,8 @@
 }
 
 .sheet-af-add-current {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   padding: 2px 4px 5px;
   font-size: 11.5px;
-  color: var(--muted);
-  cursor: pointer;
 }
 
 .sheet-af-checklist {
@@ -1099,8 +835,7 @@
   gap: 7px;
   padding: 3px 5px;
   border-radius: 4px;
-  cursor: pointer;
-  user-select: none;
+  font-size: 12px;
 }
 
 .sheet-af-check-row:hover {
@@ -1151,48 +886,4 @@
   margin-top: 6px;
   border-top: 1px solid var(--border);
   flex: none;
-}
-
-.sheet-af-btn {
-  height: 26px;
-  padding: 0 12px;
-  border-radius: 5px;
-  border: 1px solid var(--border);
-  background-clip: padding-box;
-  font-size: 12px;
-  font-weight: 550;
-  cursor: pointer;
-}
-
-.sheet-af-btn.secondary {
-  background: transparent;
-  color: var(--fg);
-}
-
-.sheet-af-btn.secondary:hover {
-  background: var(--chip-bg);
-  border-color: color-mix(in srgb, var(--border) 75%, var(--fg));
-}
-
-.sheet-af-btn.primary {
-  background: var(--accent);
-  color: var(--accent-fg);
-  border-color: var(--border);
-}
-
-.sheet-af-btn.primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-  border-color: color-mix(in srgb, var(--border) 75%, var(--fg));
-}
-
-.sheet-af-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.sheet-af-btn.primary:disabled {
-  opacity: 1;
-  background: color-mix(in srgb, var(--accent) 50%, var(--card));
-  color: color-mix(in srgb, var(--accent-fg) 50%, var(--card));
-  border-color: var(--border);
 }

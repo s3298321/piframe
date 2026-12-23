@@ -1,12 +1,17 @@
+import { clampReadingScale, createStyleManager } from '@piframe/ui/core'
+import {
+  attachTooltip,
+  createAskAboutPill,
+  createBadge,
+  createBanner,
+  createButton,
+  createFilePaneHeader,
+  createLoadingState,
+  createReadingSizePill,
+  createStateCard
+} from '@piframe/ui/dom'
 import { createCodeEditor, type CodeEditorHandle } from './code-editor'
 import { detectLanguage, formatLanguageLabel, getFileBasename } from './languages'
-import {
-  canStepReadingScale,
-  clampReadingScale,
-  formatReadingScale,
-  parseReadingPercent,
-  stepReadingScale
-} from './reading-scale'
 import stylesCss from './styles.css?inline'
 import type { FileHandlerContext, FloatingAskOffer, ThemeState } from './types'
 
@@ -31,27 +36,7 @@ interface ConflictState {
   diskMtimeMs: number
 }
 
-let activeStyleMountCount = 0
-
-function acquireStyles(): void {
-  activeStyleMountCount += 1
-  if (typeof document === 'undefined') return
-  const existing = document.getElementById(STYLE_ELEMENT_ID)
-  if (existing) {
-    existing.textContent = stylesCss
-    return
-  }
-  const style = document.createElement('style')
-  style.id = STYLE_ELEMENT_ID
-  style.textContent = stylesCss
-  document.head.appendChild(style)
-}
-
-function releaseStyles(): void {
-  activeStyleMountCount = Math.max(0, activeStyleMountCount - 1)
-  if (activeStyleMountCount > 0 || typeof document === 'undefined') return
-  document.getElementById(STYLE_ELEMENT_ID)?.remove()
-}
+const styleManager = createStyleManager(STYLE_ELEMENT_ID, stylesCss)
 
 function formatByteSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -64,34 +49,13 @@ function containsBinaryNul(text: string): boolean {
   return sample.includes('\u0000')
 }
 
-function createMoreIcon(): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  svg.setAttribute('width', '16')
-  svg.setAttribute('height', '16')
-  svg.setAttribute('viewBox', '0 0 24 24')
-  svg.setAttribute('fill', 'none')
-  svg.setAttribute('stroke', 'currentColor')
-  svg.setAttribute('stroke-width', '2')
-  svg.setAttribute('stroke-linecap', 'round')
-  svg.setAttribute('stroke-linejoin', 'round')
-  svg.setAttribute('aria-hidden', 'true')
-  for (const cx of ['12', '19', '5']) {
-    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
-    circle.setAttribute('cx', cx)
-    circle.setAttribute('cy', '12')
-    circle.setAttribute('r', '1')
-    svg.appendChild(circle)
-  }
-  return svg
-}
-
 /**
  * Mounts the CodeMirror 6 text/code viewer & editor into a piframe WorkspaceView container.
  * Reuses the autosave, SHA-256 conflict detection, external change reload, reading scale,
  * and floating "Ask about this" quote workflow from piframe's original built-in workspace.
  */
 export function mount(container: HTMLElement, ctx: FileHandlerContext): () => void {
-  acquireStyles()
+  const releaseStyles = styleManager.acquire()
 
   const filePath = ctx.filePath
   const fileName = getFileBasename(filePath)
@@ -104,261 +68,198 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   let savingPromise: Promise<void> | null = null
   let editorHandle: CodeEditorHandle | null = null
   let wordWrap = false
-  let menuOpen = false
   let textScale = clampReadingScale(ctx.textScale ?? 1)
   let currentTheme: ThemeState = ctx.theme
   let askOffer: FloatingAskOffer | null = null
+  let warningEl: HTMLDivElement | null = null
 
   // --- Root layout ---
   const root = document.createElement('div')
-  root.className = 'pte-page writing-page'
+  root.className = 'pf-pane pte-page'
   root.dataset.layout = 'wide'
   root.style.setProperty('--reading-scale', String(textScale))
 
   // Header
-  const heading = document.createElement('div')
-  heading.className = 'writing-page-heading'
+  const header = createFilePaneHeader({
+    title: fileName,
+    titleTooltip: filePath,
+    menuHeading: 'File options',
+    menuLabel: 'File options',
+    getMenuItems: () => [
+      {
+        id: 'word-wrap',
+        label: 'Word wrap',
+        hint: wordWrap ? 'On' : 'Off',
+        checked: wordWrap,
+        checkType: 'checkbox',
+        onSelect: () => {
+          wordWrap = !wordWrap
+          editorHandle?.setWordWrap(wordWrap)
+        }
+      },
+      {
+        id: 'reveal',
+        label: 'Reveal in Finder',
+        onSelect: () => {
+          if (ctx.onRevealInFinder) {
+            ctx.onRevealInFinder()
+            return
+          }
+          const winPiframe = (
+            window as unknown as {
+              piframe?: { files?: { revealInFinder?: (p: string) => Promise<void> } }
+            }
+          ).piframe
+          void winPiframe?.files?.revealInFinder?.(filePath).catch((cause: unknown) => {
+            setError(cause instanceof Error ? cause.message : String(cause))
+          })
+        }
+      }
+    ]
+  })
+  header.statusEl.setAttribute('role', 'status')
 
-  const titleEl = document.createElement('h1')
-  titleEl.className = 'writing-file-title'
-  titleEl.textContent = fileName
-  titleEl.title = filePath
+  const langBadge = createBadge({
+    label: formatLanguageLabel(language),
+    className: 'pte-lang-chip'
+  })
+  header.titleEl.after(langBadge)
 
-  const langChip = document.createElement('span')
-  langChip.className = 'pte-lang-chip'
-  langChip.textContent = formatLanguageLabel(language)
-
-  const statusEl = document.createElement('span')
-  statusEl.className = 'meta workspace-save-status'
-  statusEl.setAttribute('role', 'status')
-  statusEl.style.display = 'none'
-
-  const menuHost = document.createElement('div')
-  menuHost.className = 'workspace-menu-host'
-
-  const menuTrigger = document.createElement('button')
-  menuTrigger.type = 'button'
-  menuTrigger.className = 'ghost workspace-menu-trigger'
-  menuTrigger.setAttribute('aria-label', 'File options')
-  menuTrigger.setAttribute('aria-expanded', 'false')
-  menuTrigger.setAttribute('aria-haspopup', 'menu')
-  menuTrigger.appendChild(createMoreIcon())
-  menuHost.appendChild(menuTrigger)
-
-  const menuPanel = document.createElement('div')
-  menuPanel.className = 'workspace-options-panel'
-  menuPanel.setAttribute('role', 'menu')
-  menuPanel.style.display = 'none'
-
-  const menuHeading = document.createElement('div')
-  menuHeading.className = 'workspace-menu-heading'
-  menuHeading.textContent = 'File options'
-  menuPanel.appendChild(menuHeading)
-
-  const wrapItem = document.createElement('button')
-  wrapItem.type = 'button'
-  wrapItem.className = 'workspace-menu-item'
-  wrapItem.setAttribute('role', 'menuitemcheckbox')
-  wrapItem.setAttribute('aria-checked', 'false')
-  const wrapLabel = document.createElement('span')
-  wrapLabel.className = 'workspace-menu-label'
-  wrapLabel.textContent = 'Word wrap'
-  const wrapHint = document.createElement('span')
-  wrapHint.className = 'workspace-menu-hint'
-  wrapHint.textContent = 'Off'
-  wrapItem.append(wrapLabel, wrapHint)
-  menuPanel.appendChild(wrapItem)
-
-  const revealItem = document.createElement('button')
-  revealItem.type = 'button'
-  revealItem.className = 'workspace-menu-item'
-  revealItem.setAttribute('role', 'menuitem')
-  const revealLabel = document.createElement('span')
-  revealLabel.className = 'workspace-menu-label'
-  revealLabel.textContent = 'Reveal in Finder'
-  revealItem.appendChild(revealLabel)
-  menuPanel.appendChild(revealItem)
-
-  menuHost.appendChild(menuPanel)
-  heading.append(titleEl, langChip, statusEl, menuHost)
+  const menuTooltip = header.menuTrigger ? attachTooltip(header.menuTrigger, 'File options') : null
 
   // Error banner
-  const errorBanner = document.createElement('div')
-  errorBanner.className = 'writing-error'
-  errorBanner.setAttribute('role', 'alert')
+  const retryBtn = createButton({
+    label: 'Retry save',
+    variant: 'secondary',
+    size: 'sm',
+    onClick: () => {
+      void flush()
+    }
+  })
+  retryBtn.hidden = true
+  retryBtn.style.display = 'none'
+
+  const errorBanner = createBanner({
+    message: '',
+    tone: 'err',
+    variant: 'bar',
+    actions: [retryBtn],
+    className: 'pte-error-banner'
+  })
+  errorBanner.hidden = true
   errorBanner.style.display = 'none'
-  const errorText = document.createElement('span')
-  const retryBtn = document.createElement('button')
-  retryBtn.type = 'button'
-  retryBtn.className = 'pte-btn secondary'
-  retryBtn.textContent = 'Retry save'
-  errorBanner.append(errorText, retryBtn)
+  const errorText = errorBanner.querySelector<HTMLSpanElement>('.pf-banner-main > span')!
 
   // Conflict banner
-  const conflictBanner = document.createElement('div')
-  conflictBanner.className = 'writing-conflict-banner'
-  conflictBanner.setAttribute('role', 'alert')
+  const keepLocalBtn = createButton({
+    label: 'Keep my edits',
+    variant: 'secondary',
+    size: 'sm',
+    onClick: () => resolveConflict(true)
+  })
+  const reloadDiskBtn = createButton({
+    label: 'Reload from disk',
+    variant: 'primary',
+    size: 'sm',
+    onClick: () => resolveConflict(false)
+  })
+  const conflictBanner = createBanner({
+    message: 'External change detected on disk.',
+    tone: 'warn',
+    variant: 'bar',
+    actions: [keepLocalBtn, reloadDiskBtn],
+    className: 'pte-conflict-banner'
+  })
+  conflictBanner.hidden = true
   conflictBanner.style.display = 'none'
-  const conflictMsg = document.createElement('span')
-  conflictMsg.textContent = 'External change detected on disk.'
-  const conflictActions = document.createElement('div')
-  conflictActions.className = 'writing-conflict-actions'
-  const keepLocalBtn = document.createElement('button')
-  keepLocalBtn.type = 'button'
-  keepLocalBtn.className = 'pte-btn secondary'
-  keepLocalBtn.textContent = 'Keep my edits'
-  const reloadDiskBtn = document.createElement('button')
-  reloadDiskBtn.type = 'button'
-  reloadDiskBtn.className = 'pte-btn'
-  reloadDiskBtn.textContent = 'Reload from disk'
-  conflictActions.append(keepLocalBtn, reloadDiskBtn)
-  conflictBanner.append(conflictMsg, conflictActions)
 
   // Body area (loading / warning card / editor)
-  const loadingEl = document.createElement('div')
-  loadingEl.className = 'pte-loading'
-  loadingEl.textContent = 'Opening file…'
-
-  const warningView = document.createElement('div')
-  warningView.className = 'writing-file-view'
-  warningView.style.display = 'none'
+  const loadingEl = createLoadingState('Opening file…')
 
   const editorContainer = document.createElement('div')
   editorContainer.className = 'writing-file-editor'
+  editorContainer.hidden = true
   editorContainer.style.display = 'none'
   const editorHost = document.createElement('div')
   editorHost.className = 'editor-host'
   editorContainer.appendChild(editorHost)
 
   // Floating reading-size pill (bottom-left)
-  const readingStrip = document.createElement('div')
-  readingStrip.className = 'reading-size-strip'
-  readingStrip.style.display = 'none'
+  const readingPill = createReadingSizePill({
+    scale: textScale,
+    onChange: (nextScale) => {
+      applyLocalTextScale(nextScale, true)
+    }
+  })
+  readingPill.element.hidden = true
+  readingPill.element.style.display = 'none'
 
-  const readingGroup = document.createElement('div')
-  readingGroup.className = 'reading-size'
-  readingGroup.setAttribute('role', 'group')
-  readingGroup.setAttribute('aria-label', 'Text size')
-  readingGroup.addEventListener('mousedown', (event) => {
-    if (!(event.target instanceof HTMLInputElement)) {
-      event.preventDefault()
+  // Floating Ask-about-this pill
+  const askPill = createAskAboutPill({
+    onAsk: () => {
+      if (!askOffer) return
+      const current = askOffer
+      renderAskOffer(null)
+      current.onAttach?.()
+      ctx.chat.askAbout(current.quote)
     }
   })
 
-  const largerBtn = document.createElement('button')
-  largerBtn.type = 'button'
-  largerBtn.className = 'reading-size-larger'
-  largerBtn.setAttribute('aria-label', 'Larger text')
-  largerBtn.title = 'Larger text'
-  largerBtn.innerHTML = 'A<span aria-hidden="true">+</span>'
-
-  const valueBtn = document.createElement('button')
-  valueBtn.type = 'button'
-  valueBtn.className = 'reading-size-value'
-  valueBtn.title = 'Type a text size'
-
-  const valueInput = document.createElement('input')
-  valueInput.type = 'text'
-  valueInput.inputMode = 'numeric'
-  valueInput.maxLength = 5
-  valueInput.className = 'reading-size-field'
-  valueInput.setAttribute('aria-label', 'Text size in percent, from 50 to 200')
-  valueInput.style.display = 'none'
-
-  const smallerBtn = document.createElement('button')
-  smallerBtn.type = 'button'
-  smallerBtn.className = 'reading-size-smaller'
-  smallerBtn.setAttribute('aria-label', 'Smaller text')
-  smallerBtn.title = 'Smaller text'
-  smallerBtn.innerHTML = 'A<span aria-hidden="true">−</span>'
-
-  readingGroup.append(largerBtn, valueBtn, valueInput, smallerBtn)
-  readingStrip.appendChild(readingGroup)
-
-  // Floating Ask-about-this button
-  const askButton = document.createElement('button')
-  askButton.type = 'button'
-  askButton.className = 'ask-about'
-  askButton.textContent = 'Ask about this'
-  askButton.style.display = 'none'
-  askButton.addEventListener('mousedown', (event) => {
-    event.preventDefault()
-  })
-  askButton.addEventListener('click', () => {
-    if (!askOffer) return
-    const current = askOffer
-    renderAskOffer(null)
-    current.onAttach?.()
-    ctx.chat.askAbout(current.quote)
-  })
-
   root.append(
-    heading,
+    header.element,
     errorBanner,
     conflictBanner,
     loadingEl,
-    warningView,
     editorContainer,
-    readingStrip,
-    askButton
+    readingPill.element,
+    askPill.element
   )
   container.appendChild(root)
 
   // --- UI state helpers ---
   const setStatus = (next: SaveStatus): void => {
     if (disposed) return
-    statusEl.textContent = next
-    statusEl.style.display = next ? '' : 'none'
+    const tone = next === 'Not saved' ? 'err' : next === 'Saving…' ? 'dirty' : 'muted'
+    header.setStatus(next, tone)
   }
 
   const setError = (message: string): void => {
     if (disposed) return
     errorText.textContent = message
-    errorBanner.style.display = message ? 'flex' : 'none'
-    retryBtn.style.display = message && !conflict && draft ? '' : 'none'
+    errorBanner.hidden = !message
+    errorBanner.style.display = message ? '' : 'none'
+    const showRetry = Boolean(message && !conflict && draft)
+    retryBtn.hidden = !showRetry
+    retryBtn.style.display = showRetry ? '' : 'none'
   }
 
   const setConflict = (next: ConflictState | null): void => {
     conflict = next
     if (disposed) return
-    conflictBanner.style.display = next ? 'flex' : 'none'
-    retryBtn.style.display = errorText.textContent && !next && draft ? '' : 'none'
-  }
-
-  const setMenuOpen = (open: boolean): void => {
-    menuOpen = open
-    menuTrigger.setAttribute('aria-expanded', String(open))
-    menuTrigger.classList.toggle('open', open)
-    menuPanel.style.display = open ? '' : 'none'
+    conflictBanner.hidden = !next
+    conflictBanner.style.display = next ? '' : 'none'
+    const showRetry = Boolean(errorText.textContent && !next && draft)
+    retryBtn.hidden = !showRetry
+    retryBtn.style.display = showRetry ? '' : 'none'
   }
 
   const renderAskOffer = (offer: FloatingAskOffer | null): void => {
     askOffer = offer
     if (disposed || !offer) {
-      askButton.style.display = 'none'
+      askPill.hide()
       return
     }
     const clampedX = Math.min(Math.max(offer.x, 72), Math.max(72, window.innerWidth - 72))
     const clampedY = Math.max(52, offer.y)
-    askButton.style.left = `${clampedX}px`
-    askButton.style.top = `${clampedY}px`
-    askButton.style.display = ''
-  }
-
-  const syncReadingScaleUi = (): void => {
-    root.style.setProperty('--reading-scale', String(textScale))
-    const formatted = formatReadingScale(textScale)
-    valueBtn.textContent = formatted
-    valueBtn.setAttribute('aria-label', `Text size ${formatted}. Press to type a size`)
-    largerBtn.disabled = !canStepReadingScale(textScale, 1)
-    smallerBtn.disabled = !canStepReadingScale(textScale, -1)
-    editorHandle?.setTextScale(textScale)
+    askPill.show(clampedX, clampedY)
   }
 
   const applyLocalTextScale = (nextScale: number, notifyHost: boolean): void => {
     const clamped = clampReadingScale(nextScale)
     textScale = clamped
-    syncReadingScaleUi()
+    root.style.setProperty('--reading-scale', String(clamped))
+    readingPill.update(clamped)
+    editorHandle?.setTextScale(clamped)
     if (notifyHost) {
       ctx.onUpdateTextScale?.(clamped)
     }
@@ -454,10 +355,14 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
 
   const mountEditorWithContent = (content: string, hash: string): void => {
     if (disposed) return
+    loadingEl.hidden = true
     loadingEl.style.display = 'none'
-    warningView.style.display = 'none'
+    warningEl?.remove()
+    warningEl = null
+    editorContainer.hidden = false
     editorContainer.style.display = ''
-    readingStrip.style.display = ''
+    readingPill.element.hidden = false
+    readingPill.element.style.display = ''
 
     draft = {
       path: filePath,
@@ -493,136 +398,46 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     onOpenAnyway: () => Promise<void>
   ): void => {
     if (disposed) return
+    loadingEl.hidden = true
     loadingEl.style.display = 'none'
+    editorContainer.hidden = true
     editorContainer.style.display = 'none'
-    readingStrip.style.display = 'none'
-    warningView.style.display = 'flex'
-    warningView.innerHTML = ''
+    readingPill.element.hidden = true
+    readingPill.element.style.display = 'none'
+    warningEl?.remove()
 
-    const card = document.createElement('div')
-    card.className = 'writing-file-card'
-
-    const h2 = document.createElement('h2')
-    h2.textContent = headingText
-
-    const p = document.createElement('p')
-    p.textContent = detailText
-
-    const actions = document.createElement('div')
-    actions.className = 'writing-file-card-actions'
-
-    const openBtn = document.createElement('button')
-    openBtn.type = 'button'
-    openBtn.className = 'pte-btn secondary'
-    openBtn.textContent = 'Open anyway as UTF-8'
-    openBtn.addEventListener('click', () => {
-      openBtn.disabled = true
-      openBtn.textContent = 'Opening…'
-      void onOpenAnyway().catch((cause: unknown) => {
-        openBtn.disabled = false
-        openBtn.textContent = 'Open anyway as UTF-8'
-        setError(cause instanceof Error ? cause.message : String(cause))
-      })
+    const openBtn = createButton({
+      label: 'Open anyway as UTF-8',
+      variant: 'secondary',
+      onClick: () => {
+        openBtn.disabled = true
+        const lbl = openBtn.querySelector('.pf-btn-label')
+        if (lbl) lbl.textContent = 'Opening…'
+        void onOpenAnyway().catch((cause: unknown) => {
+          openBtn.disabled = false
+          if (lbl) lbl.textContent = 'Open anyway as UTF-8'
+          setError(cause instanceof Error ? cause.message : String(cause))
+        })
+      }
     })
 
-    actions.appendChild(openBtn)
-    card.append(h2, p, actions)
-    warningView.appendChild(card)
-  }
-
-  // --- Wire UI interactions ---
-  menuTrigger.addEventListener('click', () => {
-    setMenuOpen(!menuOpen)
-  })
-
-  wrapItem.addEventListener('click', () => {
-    wordWrap = !wordWrap
-    wrapItem.setAttribute('aria-checked', String(wordWrap))
-    wrapHint.textContent = wordWrap ? 'On' : 'Off'
-    editorHandle?.setWordWrap(wordWrap)
-    setMenuOpen(false)
-  })
-
-  revealItem.addEventListener('click', () => {
-    setMenuOpen(false)
-    if (ctx.onRevealInFinder) {
-      ctx.onRevealInFinder()
-      return
-    }
-    const winPiframe = (
-      window as unknown as { piframe?: { files?: { revealInFinder?: (p: string) => Promise<void> } } }
-    ).piframe
-    void winPiframe?.files?.revealInFinder?.(filePath).catch((cause: unknown) => {
-      setError(cause instanceof Error ? cause.message : String(cause))
+    warningEl = createStateCard({
+      icon: 'warning',
+      title: headingText,
+      description: detailText,
+      actions: [openBtn],
+      centered: true
     })
-  })
-
-  retryBtn.addEventListener('click', () => {
-    void flush()
-  })
-
-  keepLocalBtn.addEventListener('click', () => {
-    resolveConflict(true)
-  })
-
-  reloadDiskBtn.addEventListener('click', () => {
-    resolveConflict(false)
-  })
-
-  largerBtn.addEventListener('click', () => {
-    applyLocalTextScale(stepReadingScale(textScale, 1), true)
-  })
-
-  smallerBtn.addEventListener('click', () => {
-    applyLocalTextScale(stepReadingScale(textScale, -1), true)
-  })
-
-  const commitScaleInput = (): void => {
-    const parsed = parseReadingPercent(valueInput.value)
-    valueInput.style.display = 'none'
-    valueBtn.style.display = ''
-    if (parsed !== null && parsed !== textScale) {
-      applyLocalTextScale(parsed, true)
-    }
+    root.insertBefore(warningEl, editorContainer)
   }
 
-  valueBtn.addEventListener('click', () => {
-    valueInput.value = String(Math.round(textScale * 100))
-    valueBtn.style.display = 'none'
-    valueInput.style.display = ''
-    valueInput.focus()
-    valueInput.select()
-  })
-
-  valueInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      commitScaleInput()
-    } else if (event.key === 'Escape') {
-      event.preventDefault()
-      valueInput.style.display = 'none'
-      valueBtn.style.display = ''
-    }
-  })
-
-  valueInput.addEventListener('blur', commitScaleInput)
-
-  const onDocumentPointerDown = (event: PointerEvent): void => {
-    if (menuOpen && !menuHost.contains(event.target as Node)) {
-      setMenuOpen(false)
-    }
-  }
-
+  // --- Wire global listeners ---
   const onWindowKeyDown = (event: KeyboardEvent): void => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
       if (!event.defaultPrevented) {
         event.preventDefault()
         void flush()
       }
-      return
-    }
-    if (event.key === 'Escape' && menuOpen) {
-      setMenuOpen(false)
     }
   }
 
@@ -630,7 +445,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     editorHandle?.setTheme()
   }
 
-  document.addEventListener('pointerdown', onDocumentPointerDown, true)
   window.addEventListener('keydown', onWindowKeyDown)
   window.addEventListener(THEME_APPLIED_EVENT, onThemeApplied)
 
@@ -672,8 +486,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
       })
   })
 
-  syncReadingScaleUi()
-
   // --- Initial file load ---
   const loadTextNow = async (): Promise<void> => {
     const loaded = await ctx.files.readText(filePath)
@@ -711,6 +523,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
       mountEditorWithContent(loaded.content, loaded.hash)
     } catch (cause: unknown) {
       if (!disposed) {
+        loadingEl.hidden = true
         loadingEl.style.display = 'none'
         setError(cause instanceof Error ? cause.message : String(cause))
       }
@@ -720,12 +533,13 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   // --- Cleanup ---
   return () => {
     disposed = true
-    document.removeEventListener('pointerdown', onDocumentPointerDown, true)
     window.removeEventListener('keydown', onWindowKeyDown)
     window.removeEventListener(THEME_APPLIED_EVENT, onThemeApplied)
     offThemeChange?.()
     offTextScaleChange?.()
     offExternalChange?.()
+    menuTooltip?.destroy()
+    header.destroy()
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = null

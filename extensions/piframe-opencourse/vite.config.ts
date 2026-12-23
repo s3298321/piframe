@@ -26,6 +26,13 @@ function copyPdfWorkerPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), copyPdfWorkerPlugin()],
+  resolve: {
+    dedupe: ['react', 'react-dom'],
+    alias: {
+      react: resolve(import.meta.dirname, 'node_modules/react'),
+      'react-dom': resolve(import.meta.dirname, 'node_modules/react-dom')
+    }
+  },
   define: {
     'process.env.NODE_ENV': JSON.stringify('production')
   },

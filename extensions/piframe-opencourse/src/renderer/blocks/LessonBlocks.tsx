@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
+import { Button, Input } from '@piframe/ui/react'
 import { renderFormula } from '../../core/formula'
 import { APP_SOURCE, parseVizMessage, type AppToViz } from '../../core/vizbridge'
 import type {
@@ -16,10 +17,9 @@ import type {
   VideoBlock,
   VisualizationBlock
 } from '../../shared/types'
-import ActionButton from '../components/ActionButton'
 import { CellOutputView } from '../components/CellOutputView'
 import { Html } from '../components/Html'
-import { PythonCodeEditor } from '../components/PythonCodeEditor'
+import { PythonCodeEditor, type CodeTextSelection } from '../components/PythonCodeEditor'
 import type { OpenCourseClient } from '../rpc-client'
 
 export interface VizSelectionOffer {
@@ -268,8 +268,9 @@ export function QuizBlockView({
       <Html className="question" lesson source={block.question} onOpenExternal={onOpenExternal} />
 
       {block.kind === 'text' ? (
-        <input
+        <Input
           type="text"
+          surface="card"
           value={selected[0] ?? ''}
           placeholder="Your answer"
           onChange={(e) => {
@@ -302,13 +303,14 @@ export function QuizBlockView({
       )}
 
       <div className="actions">
-        <ActionButton
+        <Button
           icon="check"
+          variant="primary"
           onClick={() => void submit()}
           disabled={busy || selected.length === 0}
         >
           {block.kind === 'multiple' ? 'Check answers' : 'Check answer'}
-        </ActionButton>
+        </Button>
         {answeredEarlier && (
           <span className="meta">
             Last attempt: {attempt.isCorrect ? 'correct' : 'incorrect'}
@@ -394,30 +396,31 @@ export function ExerciseBlockView({
 
       <div className="actions">
         {!brief && onOpenWorkbench && (
-          <ActionButton
+          <Button
             icon="terminal"
+            variant="primary"
             onClick={() => onOpenWorkbench(block.id)}
             disabled={isOpen}
           >
             {isOpen ? 'Editor open →' : 'Open editor'}
-          </ActionButton>
+          </Button>
         )}
-        <ActionButton
+        <Button
           icon="eye"
-          className="secondary"
+          variant="secondary"
           onClick={() => void showSolution()}
           disabled={solution !== null}
         >
           Show solution
-        </ActionButton>
-        <ActionButton
+        </Button>
+        <Button
           icon="check"
-          className={done ? 'secondary' : ''}
+          variant={done ? 'secondary' : 'primary'}
           onClick={() => onToggleDone(block.id, !done)}
           style={{ marginLeft: 'auto' }}
         >
           {done ? 'Completed' : 'Mark completed'}
-        </ActionButton>
+        </Button>
       </div>
 
       {solution !== null && (
@@ -438,7 +441,8 @@ export function LessonPythonCellView({
   appearance,
   client,
   envSelection,
-  onOpenEnvPicker
+  onOpenEnvPicker,
+  onCodeSelection
 }: {
   courseId: string
   block: PythonCellBlock
@@ -446,6 +450,7 @@ export function LessonPythonCellView({
   client: OpenCourseClient
   envSelection: PythonEnvSelection | null
   onOpenEnvPicker: () => void
+  onCodeSelection?: (selection: CodeTextSelection | null) => void
 }): JSX.Element {
   const cellId = block.nodeId ?? block.slug ?? 'python-cell'
   const [content, setContent] = useState(block.content)
@@ -517,28 +522,38 @@ export function LessonPythonCellView({
             {execution ? `[${execution.count}] · ${execution.status}` : 'Python'}
           </span>
           <span className="spacer" />
-          <ActionButton
+          <Button
             icon="reset"
-            className="secondary python-cell-reset"
+            variant="secondary"
+            size="sm"
+            className="python-cell-reset"
             disabled={!busy && !execution && !error && content === block.content}
             onClick={reset}
           >
             Reset
-          </ActionButton>
+          </Button>
           {busy ? (
-            <ActionButton icon="stop" className="secondary python-cell-stop" onClick={stop}>
+            <Button
+              icon="stop"
+              variant="secondary"
+              size="sm"
+              className="python-cell-stop"
+              onClick={stop}
+            >
               Stop
-            </ActionButton>
+            </Button>
           ) : (
-            <ActionButton
+            <Button
               icon="play"
+              variant="primary"
+              size="sm"
               className="python-cell-run"
               disabled={!envReady}
-              title={envReady ? 'Run cell (Shift+Enter)' : undefined}
+              tooltip={envReady ? 'Run cell (Shift+Enter)' : undefined}
               onClick={() => void run()}
             >
               Run
-            </ActionButton>
+            </Button>
           )}
         </div>
 
@@ -548,6 +563,7 @@ export function LessonPythonCellView({
             appearance={appearance}
             onChange={setContent}
             onRun={() => void run()}
+            onTextSelection={onCodeSelection}
           />
         </div>
 
@@ -580,6 +596,7 @@ export function renderLessonBlock(
     onOpenWorkbench: (blockId: string) => void
     openExerciseId: string | null
     onVizSelection: (offer: VizSelectionOffer | null) => void
+    onCodeSelection?: (selection: CodeTextSelection | null) => void
     onAskDirect?: (text: string) => void
     onOpenExternal?: (url: string) => Promise<void>
   }
@@ -647,6 +664,7 @@ export function renderLessonBlock(
           client={opts.client}
           envSelection={opts.envSelection}
           onOpenEnvPicker={opts.onOpenEnvPicker}
+          onCodeSelection={opts.onCodeSelection}
         />
       )
   }

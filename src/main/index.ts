@@ -1159,8 +1159,7 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
     show: false,
     ...(isMac
       ? {
-          titleBarStyle: 'hiddenInset' as const,
-          trafficLightPosition: { x: 14, y: 15 }
+          titleBarStyle: 'hiddenInset' as const
         }
       : {}),
     ...surface,

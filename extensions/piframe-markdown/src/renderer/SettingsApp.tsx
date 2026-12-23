@@ -1,4 +1,21 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import {
+  Banner,
+  Button,
+  Field,
+  FormGrid,
+  Input,
+  LoadingState,
+  Select,
+  SettingsCard,
+  SettingsDivider,
+  SettingsHeader,
+  SettingsRow,
+  SettingsScopeSwitch,
+  SettingsStack,
+  SettingsToggleRow,
+  ShortcutRecorder
+} from '@piframe/ui/react'
 import { normalizeMarkdownSettings } from '../core/settings'
 import {
   formatShortcutLabel,
@@ -14,7 +31,6 @@ import {
   type SettingsTabExtensionContext,
   type TextLayout
 } from '../shared/types'
-import { MarkdownIcon } from './icons'
 
 export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.Element {
   const canUseProjectScope = Boolean(ctx.vaultPath && ctx.projectTrusted)
@@ -28,7 +44,6 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   const [sketchWidth, setSketchWidth] = useState(DEFAULT_MARKDOWN_SETTINGS.sketch.width)
   const [sketchHeight, setSketchHeight] = useState(DEFAULT_MARKDOWN_SETTINGS.sketch.height)
   const [sketchShortcut, setSketchShortcut] = useState(DEFAULT_MARKDOWN_SETTINGS.sketch.shortcut)
-  const [recordingShortcut, setRecordingShortcut] = useState(false)
   const [statusMsg, setStatusMsg] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
   const [saving, setSaving] = useState(false)
@@ -63,6 +78,25 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
       off()
     }
   }, [ctx.settings, loadSettings])
+
+  const captureSketchShortcut = useCallback((event: KeyboardEvent): string | null => {
+    if (['Meta', 'Control', 'Shift', 'Alt', 'Tab'].includes(event.key)) return null
+    const key = event.code.replace(/^(Key|Digit)/, '').toLowerCase()
+    const combo = [
+      event.metaKey || event.ctrlKey ? 'Mod' : '',
+      event.altKey ? 'Alt' : '',
+      event.shiftKey ? 'Shift' : '',
+      key
+    ]
+      .filter(Boolean)
+      .join('-')
+    if (validShortcut(combo)) {
+      setErrorMsg('')
+      return combo
+    }
+    setErrorMsg('Use Cmd/Ctrl + a non-reserved letter or digit (e.g. Cmd/Ctrl+E).')
+    return null
+  }, [])
 
   const saveAll = async (): Promise<void> => {
     setSaving(true)
@@ -113,191 +147,119 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   }
 
   if (!loaded) {
-    return <div className="pmd-settings meta">Loading Markdown settings…</div>
+    return <LoadingState label="Loading Markdown settings…" className="pmd-settings" />
   }
 
   return (
-    <div className="pmd-settings settings-section-stack">
-      <div className="pmd-settings-header">
-        <div>
-          <h3>Markdown</h3>
-          <p className="settings-modal-lead">
-            Configure live-preview editor defaults, pasted image &amp; sketch storage, and inline vector sketch settings.
-          </p>
-        </div>
-        {canUseProjectScope && (
-          <div className="pmd-scope-switch" role="group" aria-label="Settings scope">
-            <button
-              type="button"
-              className={`action-button${scope === 'project' ? '' : ' secondary'}`}
-              aria-pressed={scope === 'project'}
-              onClick={() => setScope('project')}
-            >
-              <MarkdownIcon name="folder" className="action-button-icon" size={14} />
-              <span className="action-button-label">This Vault</span>
-            </button>
-            <button
-              type="button"
-              className={`action-button${scope === 'user' ? '' : ' secondary'}`}
-              aria-pressed={scope === 'user'}
-              onClick={() => setScope('user')}
-            >
-              <MarkdownIcon name="globe" className="action-button-icon" size={14} />
-              <span className="action-button-label">Global</span>
-            </button>
-          </div>
-        )}
-      </div>
+    <SettingsStack className="pmd-settings">
+      <SettingsHeader
+        title="Markdown"
+        lead="Configure live-preview editor defaults, pasted image & sketch storage, and inline vector sketch settings."
+        actions={
+          canUseProjectScope ? (
+            <SettingsScopeSwitch value={scope} onChange={setScope} />
+          ) : undefined
+        }
+      />
 
-      <div className="settings-card">
+      <SettingsCard>
         <h4>Vault Assets Folder</h4>
-        <p className="meta pmd-help">
+        <p className="pf-settings-row-desc pmd-help">
           Vault-relative folder where pasted images and inline sketches (<code>.sketch.svg</code>) are saved.
         </p>
-        <div className="pmd-field-row">
-          <input
-            type="text"
-            aria-label="Assets folder path"
-            value={assetsDir}
-            placeholder=".assets"
-            onChange={(event) => setAssetsDir(event.target.value)}
-          />
-        </div>
-      </div>
+        <Input
+          type="text"
+          aria-label="Assets folder path"
+          value={assetsDir}
+          placeholder=".assets"
+          onChange={(event) => setAssetsDir(event.target.value)}
+        />
+      </SettingsCard>
 
-      <div className="settings-card">
+      <SettingsCard>
         <h4>Editor &amp; Sketches</h4>
 
-        <div className="settings-toggle-row">
-          <div>
-            <div className="pmd-row-title">Text layout</div>
-            <div className="meta">Centered 680px reading column (Thin) or full pane width (Wide)</div>
-          </div>
-          <select
+        <SettingsRow
+          title="Text layout"
+          description="Centered 680px reading column (Thin) or full pane width (Wide)"
+          className="pmd-layout-row"
+        >
+          <Select
             aria-label="Text layout"
+            autoWidth
             value={textLayout}
             onChange={(event) => setTextLayout(event.target.value === 'wide' ? 'wide' : 'thin')}
           >
             <option value="thin">Thin (centered)</option>
             <option value="wide">Wide (full width)</option>
-          </select>
-        </div>
+          </Select>
+        </SettingsRow>
 
-        <div className="settings-toggle-row">
-          <div>
-            <div className="pmd-row-title">Line numbers</div>
-            <div className="meta">Show line numbers in the Markdown editor gutter</div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={showLineNumbers}
-            aria-label="Show line numbers"
-            className={`settings-switch${showLineNumbers ? ' checked' : ''}`}
-            onClick={() => setShowLineNumbers((v) => !v)}
-          >
-            <span className="settings-switch-thumb" />
-          </button>
-        </div>
+        <SettingsDivider />
 
-        <div className="pmd-grid-2">
-          <label className="pmd-field">
-            <span>Sketch default width (px)</span>
-            <input
+        <SettingsToggleRow
+          title="Line numbers"
+          description="Show line numbers in the Markdown editor gutter"
+          ariaLabel="Show line numbers"
+          checked={showLineNumbers}
+          onCheckedChange={setShowLineNumbers}
+        />
+
+        <SettingsDivider />
+
+        <FormGrid className="pmd-sketch-grid">
+          <Field label="Sketch default width (px)">
+            <Input
               type="number"
               min={MIN_SKETCH_SIZE}
               max={MAX_SKETCH_SIZE}
               value={sketchWidth}
               onChange={(event) => setSketchWidth(Number(event.target.value))}
             />
-          </label>
-          <label className="pmd-field">
-            <span>Sketch default height (px)</span>
-            <input
+          </Field>
+          <Field label="Sketch default height (px)">
+            <Input
               type="number"
               min={MIN_SKETCH_SIZE}
               max={MAX_SKETCH_SIZE}
               value={sketchHeight}
               onChange={(event) => setSketchHeight(Number(event.target.value))}
             />
-          </label>
-          <div className="pmd-field">
-            <span>Insert sketch shortcut</span>
-            <button
-              type="button"
-              className="action-button secondary pmd-shortcut-btn"
-              aria-pressed={recordingShortcut}
-              onClick={() => {
+          </Field>
+          <Field label="Insert sketch shortcut">
+            <ShortcutRecorder
+              value={sketchShortcut}
+              displayValue={formatShortcutLabel(sketchShortcut)}
+              ariaLabel="Insert sketch shortcut"
+              onCapture={captureSketchShortcut}
+              onChange={(next) => {
+                setSketchShortcut(next)
                 setErrorMsg('')
-                setRecordingShortcut((r) => !r)
               }}
-              onBlur={() => setRecordingShortcut(false)}
-              onKeyDown={(event) => {
-                if (!recordingShortcut || event.key === 'Tab') return
-                event.preventDefault()
-                event.stopPropagation()
-                if (event.key === 'Escape') {
-                  setRecordingShortcut(false)
-                  return
-                }
-                if (['Meta', 'Control', 'Shift', 'Alt'].includes(event.key)) return
-                const key = event.code.replace(/^(Key|Digit)/, '').toLowerCase()
-                const combo = [
-                  event.metaKey || event.ctrlKey ? 'Mod' : '',
-                  event.altKey ? 'Alt' : '',
-                  event.shiftKey ? 'Shift' : '',
-                  key
-                ]
-                  .filter(Boolean)
-                  .join('-')
-                if (validShortcut(combo)) {
-                  setSketchShortcut(combo)
-                  setErrorMsg('')
-                  setRecordingShortcut(false)
-                } else {
-                  setErrorMsg('Use Cmd/Ctrl + a non-reserved letter or digit (e.g. Cmd/Ctrl+E).')
-                }
-              }}
-            >
-              <MarkdownIcon name="keyboard" className="action-button-icon" size={14} />
-              <span className="action-button-label">
-                {recordingShortcut ? 'Press shortcut…' : formatShortcutLabel(sketchShortcut)}
-              </span>
-            </button>
-          </div>
-        </div>
+            />
+          </Field>
+        </FormGrid>
 
         <div className="pmd-actions">
-          <button
-            type="button"
-            className="action-button"
-            disabled={saving}
-            onClick={() => void saveAll()}
-          >
-            <MarkdownIcon name="save" className="action-button-icon" size={14} />
-            <span className="action-button-label">{saving ? 'Saving…' : 'Save settings'}</span>
-          </button>
-          <button
-            type="button"
-            className="action-button secondary"
-            disabled={saving}
-            onClick={() => void resetDefaults()}
-          >
-            <MarkdownIcon name="reset" className="action-button-icon" size={14} />
-            <span className="action-button-label">Reset defaults</span>
-          </button>
-          {statusMsg && (
-            <span className="meta" role="status">
-              {statusMsg}
-            </span>
-          )}
-          {errorMsg && (
-            <span className="pmd-error" role="alert">
-              {errorMsg}
-            </span>
-          )}
+          <Button icon="save" disabled={saving} onClick={() => void saveAll()}>
+            {saving ? 'Saving…' : 'Save settings'}
+          </Button>
+          <Button variant="secondary" icon="reset" disabled={saving} onClick={() => void resetDefaults()}>
+            Reset defaults
+          </Button>
         </div>
-      </div>
-    </div>
+
+        {statusMsg && (
+          <Banner tone="ok" className="pmd-settings-banner">
+            {statusMsg}
+          </Banner>
+        )}
+        {errorMsg && (
+          <Banner tone="err" className="pmd-settings-banner">
+            {errorMsg}
+          </Banner>
+        )}
+      </SettingsCard>
+    </SettingsStack>
   )
 }

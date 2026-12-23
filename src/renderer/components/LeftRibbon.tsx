@@ -6,7 +6,7 @@
 
 import type { JSX } from 'react'
 import type { PiframeWorkspaceContribution } from '@shared/types'
-import { Icon } from './ActionButton'
+import { IconButton } from '@piframe/ui/react'
 
 export interface LeftRibbonProps {
   activeWorkspaceId: string
@@ -24,49 +24,48 @@ export default function LeftRibbon({
   return (
     <nav className="left-ribbon" aria-label="Workspaces">
       <div className="left-ribbon-group">
-        <button
-          type="button"
+        <IconButton
+          icon="folder"
+          size="lg"
+          active={activeWorkspaceId === 'files'}
           className={`left-ribbon-btn${activeWorkspaceId === 'files' ? ' active' : ''}`}
           aria-label="Files"
           aria-pressed={activeWorkspaceId === 'files'}
-          title="Files"
+          tooltip="Files"
           onClick={() => onSelectWorkspace('files')}
-        >
-          <Icon name="folder" className="left-ribbon-icon" />
-        </button>
+        />
 
         {workspaces.map((ws) => {
           const active = activeWorkspaceId === ws.id
           return (
-            <button
+            <IconButton
               key={`${ws.extensionId}:${ws.id}`}
-              type="button"
+              icon={ws.iconUrl ? undefined : 'puzzle'}
+              size="lg"
+              active={active}
               className={`left-ribbon-btn${active ? ' active' : ''}`}
               aria-label={ws.label}
               aria-pressed={active}
-              title={ws.label}
+              tooltip={ws.label}
               onClick={() => onSelectWorkspace(ws.id)}
             >
-              {ws.iconUrl ? (
+              {ws.iconUrl && (
                 <img src={ws.iconUrl} alt="" className="left-ribbon-custom-icon" />
-              ) : (
-                <Icon name="puzzle" className="left-ribbon-icon" />
               )}
-            </button>
+            </IconButton>
           )
         })}
       </div>
 
       <div className="left-ribbon-group left-ribbon-bottom">
-        <button
-          type="button"
+        <IconButton
+          icon="settings"
+          size="lg"
           className="left-ribbon-btn"
           aria-label="Settings"
-          title="Settings (⌘,)"
+          tooltip="Settings (⌘,)"
           onClick={onOpenSettings}
-        >
-          <Icon name="settings" className="left-ribbon-icon" />
-        </button>
+        />
       </div>
     </nav>
   )

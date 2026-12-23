@@ -9,12 +9,14 @@ import {
   type Range
 } from '@codemirror/state'
 import {
+  BlockType,
   Decoration,
   EditorView,
   GutterMarker,
   WidgetType,
   keymap,
   lineNumberMarkers,
+  lineNumberWidgetMarker,
   lineNumbers,
   type DecorationSet
 } from '@codemirror/view'
@@ -113,22 +115,65 @@ const headingNumbers = StateField.define<RangeSet<GutterMarker>>({
   provide: (field) => lineNumberMarkers.from(field)
 })
 
-const notebookLineNumbers = [lineNumbers(), headingNumbers]
+class BlockLineNumbersMarker extends GutterMarker {
+  readonly elementClass = 'writing-block-line-numbers'
+  constructor(
+    readonly startLine: number,
+    readonly endLine: number
+  ) {
+    super()
+  }
+  eq(other: BlockLineNumbersMarker): boolean {
+    return this.startLine === other.startLine && this.endLine === other.endLine
+  }
+  toDOM(): HTMLElement {
+    const list = document.createElement('div')
+    list.className = 'writing-block-line-number-list'
+    for (let line = this.startLine; line <= this.endLine; line++) {
+      const item = document.createElement('div')
+      item.className = 'writing-block-line-number'
+      item.textContent = String(line)
+      list.append(item)
+    }
+    return list
+  }
+}
+
+const blockLineNumbers = lineNumberWidgetMarker.of((view, widget, block) => {
+  if (block.type !== BlockType.WidgetRange) return null
+  const startLine = view.state.doc.lineAt(block.from).number
+  if (widget instanceof FrontmatterWidget) {
+    return new BlockLineNumbersMarker(startLine, startLine)
+  }
+  const endLine = view.state.doc.lineAt(block.to).number
+  return new BlockLineNumbersMarker(startLine, endLine)
+})
+
+const notebookLineNumbers = [lineNumbers(), headingNumbers, blockLineNumbers]
 
 class HtmlPreviewWidget extends WidgetType {
   constructor(
     readonly html: string,
     readonly className = 'writing-preview',
-    readonly block = false
+    readonly block = false,
+    readonly lineCount = 1
   ) {
     super()
   }
   eq(other: HtmlPreviewWidget): boolean {
-    return other.html === this.html && other.className === this.className && other.block === this.block
+    return (
+      other.html === this.html &&
+      other.className === this.className &&
+      other.block === this.block &&
+      other.lineCount === this.lineCount
+    )
   }
   toDOM(): HTMLElement {
     const element = document.createElement(this.block ? 'div' : 'span')
     element.className = this.block ? `${this.className} writing-preview-block` : this.className
+    if (this.block) {
+      element.style.setProperty('--block-lines', String(this.lineCount))
+    }
     element.innerHTML = this.html
     return element
   }
@@ -204,16 +249,20 @@ class ImagePreviewWidget extends WidgetType {
 class MathPreviewWidget extends WidgetType {
   constructor(
     readonly tex: string,
-    readonly mode: 'inline' | 'display'
+    readonly mode: 'inline' | 'display',
+    readonly lineCount = 1
   ) {
     super()
   }
   eq(other: MathPreviewWidget): boolean {
-    return other.tex === this.tex && other.mode === this.mode
+    return other.tex === this.tex && other.mode === this.mode && other.lineCount === this.lineCount
   }
   toDOM(): HTMLElement {
     const el = document.createElement(this.mode === 'display' ? 'div' : 'span')
     el.className = this.mode === 'display' ? 'writing-math-block' : 'writing-math-inline'
+    if (this.mode === 'display') {
+      el.style.setProperty('--math-lines', String(this.lineCount))
+    }
     el.innerHTML = renderFormula(this.tex, this.mode)
     return el
   }
@@ -245,6 +294,8 @@ class FrontmatterWidget extends WidgetType {
     )
   }
   toDOM(): HTMLElement {
+    const host = document.createElement('div')
+    host.className = 'writing-frontmatter-block'
     const wrap = document.createElement('div')
     wrap.className = 'writing-frontmatter'
     wrap.setAttribute('role', 'region')
@@ -280,7 +331,8 @@ class FrontmatterWidget extends WidgetType {
         wrap.append(more)
       }
     }
-    return wrap
+    host.append(wrap)
+    return host
   }
   ignoreEvent(): boolean {
     return false
@@ -339,7 +391,7 @@ function collectMathDecorations(
         if (tex && !active(line.from, line.to)) {
           results.push(
             Decoration.replace({
-              widget: new MathPreviewWidget(tex, 'display'),
+              widget: new MathPreviewWidget(tex, 'display', 1),
               block: true
             }).range(line.from, line.to)
           )
@@ -362,7 +414,7 @@ function collectMathDecorations(
           if (tex && !active(line.from, endLine.to)) {
             results.push(
               Decoration.replace({
-                widget: new MathPreviewWidget(tex, 'display'),
+                widget: new MathPreviewWidget(tex, 'display', endLineNum - lineNum + 1),
                 block: true
               }).range(line.from, endLine.to)
             )
@@ -469,9 +521,10 @@ function livePreview(filePath: string) {
         if (name === 'Table') {
           excludedForMath.push({ from, to })
           if (!editing) {
+            const lineCount = state.doc.lineAt(to).number - state.doc.lineAt(from).number + 1
             decorations.push(
               Decoration.replace({
-                widget: new HtmlPreviewWidget(renderMarkdown(source), 'writing-preview', true),
+                widget: new HtmlPreviewWidget(renderMarkdown(source), 'writing-preview', true, lineCount),
                 block: true
               }).range(from, to)
             )
@@ -504,7 +557,10 @@ function livePreview(filePath: string) {
 
         if (name === 'HorizontalRule' && !editing) {
           decorations.push(
-            Decoration.replace({ widget: new HtmlPreviewWidget('<hr>') }).range(from, to)
+            Decoration.replace({ widget: new HtmlPreviewWidget('<hr>', 'writing-preview writing-hr') }).range(
+              from,
+              to
+            )
           )
           return false
         }

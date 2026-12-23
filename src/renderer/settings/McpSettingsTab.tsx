@@ -13,7 +13,8 @@ import type {
   PiProviderInfo,
   SettingsTabId
 } from '@shared/types'
-import ActionButton, { Icon } from '../components/ActionButton'
+import { Badge, Banner, Button, IconButton, SettingsScopeSwitch, Switch } from '@piframe/ui/react'
+import ActionButton from '../components/ActionButton'
 
 const EXPOSURES: ReadonlyArray<{ value: PiMcpExposure; label: string; hint: string }> = [
   { value: 'codemode', label: 'codemode', hint: 'Callable from codemode scripts (default)' },
@@ -583,92 +584,66 @@ export default function McpSettingsTab({
           </p>
         </div>
         {vaultPath && (
-          <div className="settings-scope-switch" role="group" aria-label="MCP scope">
-            <ActionButton
-              icon="folder"
-              className={activeScope === 'project' ? '' : 'secondary'}
-              aria-pressed={activeScope === 'project'}
-              onClick={() => {
-                setScope('project')
-                setDraft(null)
-              }}
-            >
-              This Vault
-            </ActionButton>
-            <ActionButton
-              icon="globe"
-              className={activeScope === 'user' ? '' : 'secondary'}
-              aria-pressed={activeScope === 'user'}
-              onClick={() => {
-                setScope('user')
-                setDraft(null)
-              }}
-            >
-              Global
-            </ActionButton>
-          </div>
+          <SettingsScopeSwitch
+            value={activeScope}
+            ariaLabel="MCP scope"
+            onChange={(nextScope) => {
+              setScope(nextScope)
+              setDraft(null)
+            }}
+          />
         )}
       </div>
 
       {vaultBlockedByTrust && (
-        <div className="settings-trust-banner untrusted" role="status">
-          <div className="settings-trust-banner-label">
-            <Icon name="warning" />
-            <span>Vault is not trusted — trust it to read or edit .pi/mcp.json</span>
-          </div>
-          <button
-            type="button"
-            className="settings-trust-banner-btn"
-            disabled={isBusy}
-            onClick={() => void onTrustChange('approved')}
-          >
-            Trust
-          </button>
-        </div>
+        <Banner
+          tone="err"
+          actions={
+            <Button
+              size="sm"
+              variant="danger-subtle"
+              disabled={isBusy}
+              onClick={() => void onTrustChange('approved')}
+            >
+              Trust
+            </Button>
+          }
+        >
+          Vault is not trusted — trust it to read or edit .pi/mcp.json
+        </Banner>
       )}
 
       {state && (!state.builtinMcpEnabled || state.replacedBy) && (
-        <div className="settings-banner settings-banner-notice" role="status">
-          <span>
-            {state.replacedBy
-              ? `Built-in MCP is replaced by ${state.replacedBy}.`
-              : 'Built-in MCP extension is currently disabled in Extensions.'}
-          </span>
-          <ActionButton
-            icon="puzzle"
-            className="secondary"
-            onClick={() => onJumpToTab('extensions')}
-          >
-            Open Extensions
-          </ActionButton>
-        </div>
+        <Banner
+          tone="info"
+          actions={
+            <Button
+              icon="puzzle"
+              variant="secondary"
+              onClick={() => onJumpToTab('extensions')}
+            >
+              Open Extensions
+            </Button>
+          }
+        >
+          {state.replacedBy
+            ? `Built-in MCP is replaced by ${state.replacedBy}.`
+            : 'Built-in MCP extension is currently disabled in Extensions.'}
+        </Banner>
       )}
 
-      {error && (
-        <div className="settings-banner settings-banner-error" role="alert">
-          <Icon name="warning" />
-          <span>{error}</span>
-        </div>
-      )}
-      {notice && (
-        <div className="settings-banner settings-banner-notice" role="status">
-          <Icon name="check" />
-          <span>{notice}</span>
-        </div>
-      )}
+      {error && <Banner tone="err">{error}</Banner>}
+      {notice && <Banner tone="ok">{notice}</Banner>}
 
       {state && state.errors.length > 0 && (
-        <div className="settings-banner settings-banner-error" role="alert">
-          <Icon name="warning" />
-          <div>
-            <strong>mcp.json warnings</strong>
-            {state.errors.map((errLine, idx) => (
-              <div key={idx} className="meta">
-                {errLine}
-              </div>
-            ))}
-          </div>
-        </div>
+        <Banner tone="err">
+          <strong>mcp.json warnings</strong>
+          {state.errors.map((errLine, idx) => (
+            <div key={idx} className="pf-meta">
+              {errLine}
+            </div>
+          ))}
+        </Banner>
       )}
 
       <div className="settings-card">
@@ -681,17 +656,12 @@ export default function McpSettingsTab({
             </p>
           </div>
           {activeScope === 'user' ? (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoEnableGlobal}
+            <Switch
+              checked={autoEnableGlobal}
               aria-label="Auto-enable Codemode for MCP"
               disabled={isBusy}
-              className={`settings-switch${autoEnableGlobal ? ' checked' : ''}`}
-              onClick={() => void handleSetAutoEnableCodemode(!autoEnableGlobal)}
-            >
-              <span className="settings-switch-thumb" />
-            </button>
+              onCheckedChange={(checked) => void handleSetAutoEnableCodemode(checked)}
+            />
           ) : (
             <select
               className="settings-override-select"
@@ -745,14 +715,11 @@ export default function McpSettingsTab({
               {draft.editingName ? `Edit "${draft.editingName}"` : 'Add MCP Server'} (
               {draft.scope === 'project' ? '.pi/mcp.json' : '~/.pi/agent/mcp.json'})
             </strong>
-            <button
-              type="button"
-              className="ghost"
+            <IconButton
+              icon="close"
               aria-label="Cancel server form"
               onClick={() => setDraft(null)}
-            >
-              <Icon name="close" />
-            </button>
+            />
           </div>
 
           <div className="settings-form-grid">
@@ -848,9 +815,9 @@ export default function McpSettingsTab({
                         setDraft({ ...draft, envRows: next })
                       }}
                     />
-                    <button
-                      type="button"
-                      className="ghost"
+                    <IconButton
+                      icon="trash"
+                      variant="danger"
                       aria-label="Remove env variable"
                       onClick={() =>
                         setDraft({
@@ -858,9 +825,7 @@ export default function McpSettingsTab({
                           envRows: draft.envRows.filter((_, i) => i !== idx)
                         })
                       }
-                    >
-                      <Icon name="trash" />
-                    </button>
+                    />
                   </div>
                 ))}
               </div>
@@ -952,9 +917,9 @@ export default function McpSettingsTab({
                         setDraft({ ...draft, headerRows: next })
                       }}
                     />
-                    <button
-                      type="button"
-                      className="ghost"
+                    <IconButton
+                      icon="trash"
+                      variant="danger"
                       aria-label="Remove header"
                       onClick={() =>
                         setDraft({
@@ -962,9 +927,7 @@ export default function McpSettingsTab({
                           headerRows: draft.headerRows.filter((_, i) => i !== idx)
                         })
                       }
-                    >
-                      <Icon name="trash" />
-                    </button>
+                    />
                   </div>
                 ))}
               </div>
@@ -1043,9 +1006,9 @@ export default function McpSettingsTab({
                     </option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  className="ghost"
+                <IconButton
+                  icon="trash"
+                  variant="danger"
                   aria-label="Remove tool exposure rule"
                   onClick={() =>
                     setDraft({
@@ -1053,22 +1016,19 @@ export default function McpSettingsTab({
                       toolExposureRows: draft.toolExposureRows.filter((_, i) => i !== idx)
                     })
                   }
-                >
-                  <Icon name="trash" />
-                </button>
+                />
               </div>
             ))}
           </div>
 
           <div>
-            <button
-              type="button"
-              className="ghost"
-              style={{ fontSize: '0.78rem', padding: '0.2rem 0.4rem' }}
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => setDraft({ ...draft, showAdvanced: !draft.showAdvanced })}
             >
               {draft.showAdvanced ? 'Hide advanced options' : 'Show advanced OAuth & protocol options'}
-            </button>
+            </Button>
           </div>
 
           {draft.showAdvanced && (
@@ -1240,16 +1200,26 @@ export default function McpSettingsTab({
                   <div style={{ flex: '1 1 0', minWidth: 0 }}>
                     <div className="settings-ext-title-row">
                       <strong>{server.name}</strong>
-                      <span className={`settings-status-pill tone-${status.tone}`}>
+                      <Badge
+                        tone={
+                          status.tone === 'connected'
+                            ? 'ok'
+                            : status.tone === 'warning'
+                              ? 'warn'
+                              : status.tone === 'error'
+                                ? 'err'
+                                : 'neutral'
+                        }
+                      >
                         {status.text}
-                      </span>
-                      <span className="plugin-chip">
+                      </Badge>
+                      <Badge mono>
                         {server.overridePath
                           ? 'Global · Vault override'
                           : server.scope === 'project'
                             ? 'This Vault'
                             : 'Global'}
-                      </span>
+                      </Badge>
                     </div>
                     <div className="settings-ext-path" title={server.transportSummary}>
                       {server.transportSummary}
@@ -1259,23 +1229,18 @@ export default function McpSettingsTab({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={server.enabled}
+                  <Switch
+                    checked={server.enabled}
                     aria-label={`${server.enabled ? 'Disable' : 'Enable'} MCP server ${server.name}`}
                     disabled={isBusy || (activeScope === 'project' && vaultBlockedByTrust)}
-                    className={`settings-switch${server.enabled ? ' checked' : ''}`}
-                    onClick={() =>
+                    onCheckedChange={(checked) =>
                       void handlePatchServer(
                         server,
-                        { enabled: !server.enabled },
+                        { enabled: checked },
                         isVaultOverrideContext
                       )
                     }
-                  >
-                    <span className="settings-switch-thumb" />
-                  </button>
+                  />
                 </div>
 
                 <div className="settings-mcp-controls">

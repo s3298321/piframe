@@ -1,8 +1,8 @@
 import type { JSX } from 'react'
+import { Icon } from '@piframe/ui/react'
 import { lessonKey } from '../../core/manifest'
 import type { CourseProgress, CourseView } from '../../shared/types'
 import type { Screen } from '../routes'
-import { Icon } from './ActionButton'
 import CompletionMark from './CompletionMark'
 
 export function CourseSidebar({

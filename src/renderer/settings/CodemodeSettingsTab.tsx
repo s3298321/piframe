@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { JSX } from 'react'
+import { useCallback, useEffect, useState, type JSX } from 'react'
 import type {
   PiBuiltinExtensionStatus,
   PiCodemodeMode,
@@ -9,7 +8,20 @@ import type {
   PiPackageScope,
   SettingsTabId
 } from '@shared/types'
-import ActionButton, { Icon } from '../components/ActionButton'
+import {
+  Badge,
+  Banner,
+  Button,
+  Input,
+  Select,
+  SettingsCard,
+  SettingsDivider,
+  SettingsHeader,
+  SettingsRow,
+  SettingsScopeSwitch,
+  SettingsStack,
+  Switch
+} from '@piframe/ui/react'
 
 export interface CodemodeSettingsTabProps {
   vaultPath: string | null
@@ -122,103 +134,91 @@ export default function CodemodeSettingsTab({
   const globalBudget = state?.global.inlineBudget ?? 0
 
   return (
-    <div className="settings-section-stack">
-      <div className="settings-tab-header">
-        <div>
-          <h3>Codemode</h3>
-          <p className="settings-modal-lead">
+    <SettingsStack>
+      <SettingsHeader
+        title="Codemode"
+        lead={
+          <>
             Configure sandboxed JavaScript tool scripting and startup tool activation in{' '}
             <code>
               {activeScope === 'project' ? '.pi/settings.json' : '~/.pi/agent/settings.json'}
             </code>
             .
-          </p>
-        </div>
-        {vaultPath && (
-          <div className="settings-scope-switch" role="group" aria-label="Codemode scope">
-            <ActionButton
-              icon="folder"
-              className={activeScope === 'project' ? '' : 'secondary'}
-              aria-pressed={activeScope === 'project'}
-              onClick={() => setScope('project')}
-            >
-              This Vault
-            </ActionButton>
-            <ActionButton
-              icon="globe"
-              className={activeScope === 'user' ? '' : 'secondary'}
-              aria-pressed={activeScope === 'user'}
-              onClick={() => setScope('user')}
-            >
-              Global
-            </ActionButton>
-          </div>
-        )}
-      </div>
+          </>
+        }
+        actions={
+          vaultPath ? (
+            <SettingsScopeSwitch
+              value={activeScope}
+              onChange={setScope}
+              ariaLabel="Codemode scope"
+            />
+          ) : undefined
+        }
+      />
 
       {vaultBlockedByTrust && (
-        <div className="settings-trust-banner untrusted" role="status">
-          <div className="settings-trust-banner-label">
-            <Icon name="warning" />
-            <span>Vault is not trusted — trust it to read or edit .pi/settings.json</span>
-          </div>
-          <button
-            type="button"
-            className="settings-trust-banner-btn"
-            disabled={isBusy}
-            onClick={() => void onTrustChange('approved')}
-          >
-            Trust
-          </button>
-        </div>
+        <Banner
+          tone="err"
+          actions={
+            <Button
+              size="sm"
+              variant="danger-subtle"
+              disabled={isBusy}
+              onClick={() => void onTrustChange('approved')}
+            >
+              Trust
+            </Button>
+          }
+        >
+          Vault is not trusted — trust it to read or edit .pi/settings.json
+        </Banner>
       )}
 
       {codemodeBuiltin && (!codemodeBuiltin.effectiveEnabled || codemodeBuiltin.replacedBy) && (
-        <div className="settings-banner settings-banner-notice" role="status">
-          <span>
-            {codemodeBuiltin.replacedBy
-              ? `Built-in Codemode is replaced by ${codemodeBuiltin.replacedBy}.`
-              : 'Built-in Codemode extension is currently disabled in Extensions.'}
-          </span>
-          <ActionButton
-            icon="puzzle"
-            className="secondary"
-            onClick={() => onJumpToTab('extensions')}
-          >
-            Open Extensions
-          </ActionButton>
-        </div>
+        <Banner
+          tone="info"
+          actions={
+            <Button
+              icon="puzzle"
+              variant="secondary"
+              onClick={() => onJumpToTab('extensions')}
+            >
+              Open Extensions
+            </Button>
+          }
+        >
+          {codemodeBuiltin.replacedBy
+            ? `Built-in Codemode is replaced by ${codemodeBuiltin.replacedBy}.`
+            : 'Built-in Codemode extension is currently disabled in Extensions.'}
+        </Banner>
       )}
 
-      {error && (
-        <div className="settings-banner settings-banner-error" role="alert">
-          <Icon name="warning" />
-          <span>{error}</span>
-        </div>
-      )}
-      {notice && (
-        <div className="settings-banner settings-banner-notice" role="status">
-          <Icon name="check" />
-          <span>{notice}</span>
-        </div>
-      )}
+      {error && <Banner tone="err">{error}</Banner>}
+      {notice && <Banner tone="ok">{notice}</Banner>}
 
       {loading && !state ? (
-        <p className="meta">Loading Codemode settings…</p>
+        <p className="pf-meta">Loading Codemode settings…</p>
       ) : state && scoped ? (
         <>
-          <div className="settings-card">
-            <div className="settings-row-between" style={{ alignItems: 'flex-start' }}>
-              <div style={{ flex: '1 1 0', minWidth: 0 }}>
-                <strong>Tool presentation mode (<code>codemode.mode</code>)</strong>
-                <p className="meta" style={{ margin: '0.15rem 0 0' }}>
+          <SettingsCard>
+            <SettingsRow
+              align="top"
+              title={
+                <>
+                  Tool presentation mode (<code>codemode.mode</code>)
+                </>
+              }
+              description={
+                <>
                   <code>on</code> keeps built-in and direct tools callable alongside scripts.{' '}
                   <code>only</code> hides direct tools from declarations so the model calls them
                   through <code>codemode</code>.
-                </p>
-              </div>
-              <select
-                className="settings-override-select"
+                </>
+              }
+            >
+              <Select
+                autoWidth
                 aria-label="Codemode mode"
                 disabled={isBusy || vaultBlockedByTrust}
                 value={
@@ -243,29 +243,34 @@ export default function CodemodeSettingsTab({
                 )}
                 <option value="on">on</option>
                 <option value="only">only</option>
-              </select>
-            </div>
-          </div>
+              </Select>
+            </SettingsRow>
+          </SettingsCard>
 
-          <div className="settings-card">
-            <div className="settings-row-between" style={{ alignItems: 'flex-start' }}>
-              <div style={{ flex: '1 1 0', minWidth: 0 }}>
-                <strong>Inline declaration budget (<code>codemode.inlineBudget</code>)</strong>
-                <p className="meta" style={{ margin: '0.15rem 0 0' }}>
+          <SettingsCard>
+            <SettingsRow
+              align="top"
+              title={
+                <>
+                  Inline declaration budget (<code>codemode.inlineBudget</code>)
+                </>
+              }
+              description={
+                <>
                   Estimated tokens the <code>codemode</code> prompt section may spend on inline tool
                   declarations (default <code>0</code>; scripts look up signatures with{' '}
                   <code>api()</code>).
-                </p>
-              </div>
+                </>
+              }
+            >
               <form
-                className="settings-inline-form"
-                style={{ flex: '0 0 auto' }}
+                className="pf-inline-form"
                 onSubmit={(e) => {
                   e.preventDefault()
                   void handleCommitBudget()
                 }}
               >
-                <input
+                <Input
                   type="number"
                   min={0}
                   step={100}
@@ -276,43 +281,47 @@ export default function CodemodeSettingsTab({
                   disabled={isBusy || vaultBlockedByTrust}
                   onChange={(e) => setBudgetDraft(e.target.value)}
                 />
-                <ActionButton
+                <Button
                   type="submit"
                   icon="save"
-                  className="secondary"
+                  variant="secondary"
                   disabled={isBusy || vaultBlockedByTrust}
                 >
                   Save
-                </ActionButton>
+                </Button>
               </form>
-            </div>
-          </div>
+            </SettingsRow>
+          </SettingsCard>
 
-          <div className="settings-card">
-            <strong>Startup tool activation (<code>defaultTools</code>)</strong>
-            <p className="meta" style={{ margin: '0.2rem 0 0.65rem' }}>
+          <SettingsCard>
+            <h4>
+              Startup tool activation (<code>defaultTools</code>)
+            </h4>
+            <p className="pf-settings-row-desc" style={{ marginBottom: '0.65rem' }}>
               By default, <code>codemode</code> and <code>tool_search</code> activate automatically
               when MCP servers need them. Enable them here to keep them active at startup even
               without MCP servers.
             </p>
 
-            <div className="settings-section-stack" style={{ gap: '0.65rem' }}>
-              <div className="settings-row-between">
-                <div>
-                  <div>
-                    <strong>Always activate <code>codemode</code> at startup</strong>
-                  </div>
-                  <div className="meta">Writes <code>+codemode</code> in <code>defaultTools</code>.</div>
-                </div>
+            <SettingsStack>
+              <SettingsRow
+                title={
+                  <>
+                    Always activate <code>codemode</code> at startup
+                  </>
+                }
+                description={
+                  <>
+                    Writes <code>+codemode</code> in <code>defaultTools</code>.
+                  </>
+                }
+              >
                 {activeScope === 'user' ? (
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={state.global.defaultActiveCodemode === true}
+                  <Switch
+                    checked={state.global.defaultActiveCodemode === true}
                     aria-label="Always activate codemode at startup"
                     disabled={isBusy}
-                    className={`settings-switch${state.global.defaultActiveCodemode === true ? ' checked' : ''}`}
-                    onClick={() =>
+                    onCheckedChange={() =>
                       void applyPatch(
                         {
                           defaultActiveCodemode:
@@ -323,12 +332,10 @@ export default function CodemodeSettingsTab({
                           : 'Added +codemode to global defaultTools.'
                       )
                     }
-                  >
-                    <span className="settings-switch-thumb" />
-                  </button>
+                  />
                 ) : (
-                  <select
-                    className="settings-override-select"
+                  <Select
+                    autoWidth
                     aria-label="Vault codemode startup"
                     disabled={isBusy || vaultBlockedByTrust}
                     value={
@@ -353,35 +360,35 @@ export default function CodemodeSettingsTab({
                     </option>
                     <option value="enabled">Enabled</option>
                     <option value="disabled">Disabled</option>
-                  </select>
+                  </Select>
                 )}
-              </div>
+              </SettingsRow>
 
-              <div className="settings-divider" />
+              <SettingsDivider />
 
-              <div className="settings-row-between">
-                <div>
-                  <div>
-                    <strong>Always activate <code>tool_search</code> at startup</strong>
+              <SettingsRow
+                title={
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    <span>
+                      Always activate <code>tool_search</code> at startup
+                    </span>
                     {toolSearchBuiltin && !toolSearchBuiltin.effectiveEnabled && (
-                      <span className="plugin-chip" style={{ marginLeft: '0.4rem' }}>
-                        Extension disabled
-                      </span>
+                      <Badge mono>Extension disabled</Badge>
                     )}
-                  </div>
-                  <div className="meta">
+                  </span>
+                }
+                description={
+                  <>
                     Writes <code>+tool_search</code> in <code>defaultTools</code>.
-                  </div>
-                </div>
+                  </>
+                }
+              >
                 {activeScope === 'user' ? (
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={state.global.defaultActiveToolSearch === true}
+                  <Switch
+                    checked={state.global.defaultActiveToolSearch === true}
                     aria-label="Always activate tool_search at startup"
                     disabled={isBusy}
-                    className={`settings-switch${state.global.defaultActiveToolSearch === true ? ' checked' : ''}`}
-                    onClick={() =>
+                    onCheckedChange={() =>
                       void applyPatch(
                         {
                           defaultActiveToolSearch:
@@ -392,12 +399,10 @@ export default function CodemodeSettingsTab({
                           : 'Added +tool_search to global defaultTools.'
                       )
                     }
-                  >
-                    <span className="settings-switch-thumb" />
-                  </button>
+                  />
                 ) : (
-                  <select
-                    className="settings-override-select"
+                  <Select
+                    autoWidth
                     aria-label="Vault tool_search startup"
                     disabled={isBusy || vaultBlockedByTrust}
                     value={
@@ -422,22 +427,22 @@ export default function CodemodeSettingsTab({
                     </option>
                     <option value="enabled">Enabled</option>
                     <option value="disabled">Disabled</option>
-                  </select>
+                  </Select>
                 )}
-              </div>
+              </SettingsRow>
 
               <div className="settings-ext-chips" style={{ marginTop: '0.2rem' }}>
-                <span className="meta">Effective startup tools:</span>
+                <span className="pf-meta">Effective startup tools:</span>
                 {state.effective.defaultToolsConfigured.map((tool) => (
-                  <span key={tool} className="plugin-chip">
+                  <Badge key={tool} mono>
                     {tool}
-                  </span>
+                  </Badge>
                 ))}
               </div>
-            </div>
-          </div>
+            </SettingsStack>
+          </SettingsCard>
         </>
       ) : null}
-    </div>
+    </SettingsStack>
   )
 }

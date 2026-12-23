@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { Button, Checkbox, Icon, IconButton, Input, Select } from '@piframe/ui/react'
 import {
   matchesFilterSearchQuery,
   type AutoFilterColumnStats
@@ -8,7 +9,6 @@ import type {
   SpreadsheetFilterConditionOp,
   SpreadsheetFilterCriterion
 } from '../../shared/types'
-import { WorkspaceIcon } from './icons'
 
 export interface AutoFilterMenuProps {
   stats: AutoFilterColumnStats
@@ -323,14 +323,14 @@ export function AutoFilterMenu({
         <span className="sheet-af-title" title={stats.headerLabel}>
           {stats.headerLabel}
         </span>
-        <button
-          type="button"
+        <IconButton
+          icon="close"
+          iconSize={12}
+          size="sm"
           className="sheet-af-close"
           aria-label="Close filter menu"
           onClick={onClose}
-        >
-          <WorkspaceIcon name="close" size={12} />
-        </button>
+        />
       </div>
 
       <div className="sheet-af-actions">
@@ -342,9 +342,9 @@ export function AutoFilterMenu({
             onClose()
           }}
         >
-          <WorkspaceIcon name="sortAsc" size={13} />
+          <Icon name="sortAsc" size={13} />
           <span className="sheet-af-action-label">{sortAscLabel}</span>
-          {isAscActive && <WorkspaceIcon name="check" size={12} />}
+          {isAscActive && <Icon name="check" size={12} />}
         </button>
         <button
           type="button"
@@ -354,9 +354,9 @@ export function AutoFilterMenu({
             onClose()
           }}
         >
-          <WorkspaceIcon name="sortDesc" size={13} />
+          <Icon name="sortDesc" size={13} />
           <span className="sheet-af-action-label">{sortDescLabel}</span>
-          {isDescActive && <WorkspaceIcon name="check" size={12} />}
+          {isDescActive && <Icon name="check" size={12} />}
         </button>
 
         {hasColors && (
@@ -371,7 +371,7 @@ export function AutoFilterMenu({
             >
               <span className="sheet-af-color-dot-icon" aria-hidden="true" />
               <span className="sheet-af-action-label">Sort by Color</span>
-              <WorkspaceIcon
+              <Icon
                 name={expandedSection === 'sortColor' ? 'chevronDown' : 'chevronRight'}
                 size={12}
               />
@@ -448,7 +448,7 @@ export function AutoFilterMenu({
             onClose()
           }}
         >
-          <WorkspaceIcon name="filterOff" size={13} />
+          <Icon name="filterOff" size={13} />
           <span className="sheet-af-action-label">
             Clear Filter From &ldquo;{stats.headerLabel}&rdquo;
           </span>
@@ -470,7 +470,7 @@ export function AutoFilterMenu({
             >
               <span className="sheet-af-color-dot-icon" aria-hidden="true" />
               <span className="sheet-af-action-label">Filter by Color</span>
-              <WorkspaceIcon
+              <Icon
                 name={expandedSection === 'filterColor' ? 'chevronDown' : 'chevronRight'}
                 size={12}
               />
@@ -566,9 +566,9 @@ export function AutoFilterMenu({
             )
           }
         >
-          <WorkspaceIcon name="filter" size={13} />
+          <Icon name="filter" size={13} />
           <span className="sheet-af-action-label">{conditionMenuLabel}</span>
-          <WorkspaceIcon
+          <Icon
             name={
               expandedSection === 'conditionPresets' || expandedSection === 'conditionEditor'
                 ? 'chevronDown'
@@ -620,8 +620,8 @@ export function AutoFilterMenu({
               </button>
             </div>
             <div className="sheet-af-cond-row">
-              <select
-                className="sheet-af-select"
+              <Select
+                controlSize="sm"
                 aria-label="Filter condition operator"
                 value={condOp1}
                 onChange={(event) => {
@@ -641,12 +641,12 @@ export function AutoFilterMenu({
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </Select>
 
               {!isNoValueOp(condOp1) && condOp1 !== 'between' && condOp1 !== 'topN' && condOp1 !== 'bottomN' && (
-                <input
+                <Input
                   type="text"
-                  className="sheet-af-input"
+                  controlSize="sm"
                   aria-label="Filter condition value"
                   placeholder="Value (supports * and ?)"
                   value={condVal1}
@@ -662,9 +662,9 @@ export function AutoFilterMenu({
 
               {condOp1 === 'between' && (
                 <div className="sheet-af-between-row">
-                  <input
+                  <Input
                     type="text"
-                    className="sheet-af-input"
+                    controlSize="sm"
                     aria-label="Minimum value"
                     placeholder="Min"
                     value={condVal1}
@@ -677,9 +677,9 @@ export function AutoFilterMenu({
                     }}
                   />
                   <span className="sheet-af-between-and">and</span>
-                  <input
+                  <Input
                     type="text"
-                    className="sheet-af-input"
+                    controlSize="sm"
                     aria-label="Maximum value"
                     placeholder="Max"
                     value={condVal1Extra}
@@ -696,10 +696,10 @@ export function AutoFilterMenu({
 
               {(condOp1 === 'topN' || condOp1 === 'bottomN') && (
                 <div className="sheet-af-between-row">
-                  <input
+                  <Input
                     type="number"
                     min={1}
-                    className="sheet-af-input"
+                    controlSize="sm"
                     aria-label="Top or bottom count"
                     value={condVal1 || '10'}
                     onChange={(event) => setCondVal1(event.target.value)}
@@ -710,15 +710,15 @@ export function AutoFilterMenu({
                       }
                     }}
                   />
-                  <select
-                    className="sheet-af-select"
+                  <Select
+                    controlSize="sm"
                     aria-label="Top or bottom unit"
                     value={condVal1Extra === 'percent' ? 'percent' : 'items'}
                     onChange={(event) => setCondVal1Extra(event.target.value)}
                   >
                     <option value="items">Items</option>
                     <option value="percent">Percent</option>
-                  </select>
+                  </Select>
                 </div>
               )}
             </div>
@@ -726,14 +726,13 @@ export function AutoFilterMenu({
             {!isSingleClauseSpecialOp(condOp1) && (
               <>
                 <div className="sheet-af-logic-bar">
-                  <label className="sheet-af-check-inline">
-                    <input
-                      type="checkbox"
-                      checked={condUseSecond}
-                      onChange={(event) => setCondUseSecond(event.target.checked)}
-                    />
-                    <span>Second condition</span>
-                  </label>
+                  <Checkbox
+                    muted
+                    wrapperClassName="sheet-af-check-inline"
+                    label="Second condition"
+                    checked={condUseSecond}
+                    onChange={(event) => setCondUseSecond(event.target.checked)}
+                  />
                   {condUseSecond && (
                     <div className="sheet-af-logic-toggle" role="radiogroup" aria-label="Combine conditions">
                       <button
@@ -760,8 +759,8 @@ export function AutoFilterMenu({
 
                 {condUseSecond && (
                   <div className="sheet-af-cond-row">
-                    <select
-                      className="sheet-af-select"
+                    <Select
+                      controlSize="sm"
                       aria-label="Second filter condition operator"
                       value={condOp2}
                       onChange={(event) =>
@@ -775,10 +774,10 @@ export function AutoFilterMenu({
                           </option>
                         )
                       )}
-                    </select>
-                    <input
+                    </Select>
+                    <Input
                       type="text"
-                      className="sheet-af-input"
+                      controlSize="sm"
                       aria-label="Second filter condition value"
                       placeholder="Value (supports * and ?)"
                       value={condVal2}
@@ -803,10 +802,10 @@ export function AutoFilterMenu({
           <div className="sheet-af-sep" />
 
           <div className="sheet-af-search-wrap">
-            <input
+            <Input
               ref={searchInputRef}
               type="search"
-              className="sheet-af-search"
+              controlSize="sm"
               aria-label="Search filter values"
               placeholder="Search (supports * and ?)"
               value={searchQuery}
@@ -821,28 +820,27 @@ export function AutoFilterMenu({
           </div>
 
           {isSearching && stats.activeFilter && (
-            <label className="sheet-af-add-current">
-              <input
-                type="checkbox"
-                checked={addToFilter}
-                onChange={(event) => setAddToFilter(event.target.checked)}
-              />
-              <span>Add current selection to filter</span>
-            </label>
+            <Checkbox
+              muted
+              wrapperClassName="sheet-af-add-current"
+              label="Add current selection to filter"
+              checked={addToFilter}
+              onChange={(event) => setAddToFilter(event.target.checked)}
+            />
           )}
 
           <div className="sheet-af-checklist" role="group" aria-label="Filter values">
-            <label className="sheet-af-check-row select-all">
-              <input
-                ref={selectAllRef}
-                type="checkbox"
-                checked={allVisibleChecked}
-                onChange={toggleSelectAll}
-              />
-              <span className="sheet-af-check-label">
-                {isSearching ? '(Select All Search Results)' : '(Select All)'}
-              </span>
-            </label>
+            <Checkbox
+              ref={selectAllRef}
+              wrapperClassName="sheet-af-check-row select-all"
+              checked={allVisibleChecked}
+              onChange={toggleSelectAll}
+              label={
+                <span className="sheet-af-check-label">
+                  {isSearching ? '(Select All Search Results)' : '(Select All)'}
+                </span>
+              }
+            />
 
             {filteredValues.length === 0 ? (
               <div className="sheet-af-empty">No matches</div>
@@ -852,7 +850,7 @@ export function AutoFilterMenu({
                 return (
                   <label
                     key={item.isBlank ? '__BLANK__' : `v:${item.key}`}
-                    className={`sheet-af-check-row${item.isBlank ? ' blank' : ''}`}
+                    className={`pf-checkbox sheet-af-check-row${item.isBlank ? ' blank' : ''}`}
                   >
                     <input
                       type="checkbox"
@@ -872,12 +870,12 @@ export function AutoFilterMenu({
       )}
 
       <div className="sheet-af-footer">
-        <button type="button" className="sheet-af-btn secondary" onClick={onClose}>
+        <Button variant="secondary" size="sm" onClick={onClose}>
           Cancel
-        </button>
-        <button
-          type="button"
-          className="sheet-af-btn primary"
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
           onClick={handleConfirm}
           disabled={
             expandedSection !== 'conditionEditor' &&
@@ -887,7 +885,7 @@ export function AutoFilterMenu({
           }
         >
           OK
-        </button>
+        </Button>
       </div>
     </div>
   )

@@ -1,16 +1,24 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { Badge, Banner, IconButton, LoadingState, SearchInput, Tabs } from '@piframe/ui/react'
 import { documentProgressPercent } from '../../core/documents/progress'
 import type { DocumentSummary } from '../../shared/types'
-import ActionButton from '../components/ActionButton'
 import type { Screen } from '../routes'
 import type { OpenCourseClient } from '../rpc-client'
 
 export function DocumentsView({
   client,
-  navigate
+  navigate,
+  coursesCount,
+  documentsCount,
+  onSelectTab,
+  onCountChange
 }: {
   client: OpenCourseClient
   navigate: (screen: Screen) => void
+  coursesCount?: number
+  documentsCount?: number
+  onSelectTab: (tab: 'courses' | 'documents') => void
+  onCountChange?: (count: number) => void
 }): JSX.Element {
   const [documents, setDocuments] = useState<DocumentSummary[] | null>(null)
   const [query, setQuery] = useState('')
@@ -23,9 +31,12 @@ export function DocumentsView({
   const refresh = useCallback(() => {
     void client
       .listDocuments()
-      .then(setDocuments)
+      .then((list) => {
+        setDocuments(list)
+        onCountChange?.(list.length)
+      })
       .catch((err: Error) => setError(err.message))
-  }, [client])
+  }, [client, onCountChange])
 
   useEffect(() => {
     refresh()
@@ -78,66 +89,50 @@ export function DocumentsView({
         }}
       >
         <div className="library">
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (file) void importPdfFile(file)
+            }}
+          />
+
           <div className="library-head">
             <div>
-              <h1>Documents</h1>
-            </div>
-            <div className="actions">
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".pdf,application/pdf"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  e.target.value = ''
-                  if (file) void importPdfFile(file)
-                }}
-              />
-              <ActionButton
-                icon="upload"
-                disabled={busy}
-                onClick={() => fileRef.current?.click()}
-              >
-                {busy ? 'Importing…' : 'Import PDF'}
-              </ActionButton>
+              <h1>Your content</h1>
             </div>
           </div>
 
           <div className="course-source-bar">
-            <div className="course-source-tabs" role="tablist" aria-label="Document source">
-              <button
-                type="button"
-                id="document-source-0"
-                role="tab"
-                aria-selected="true"
-                tabIndex={0}
-              >
-                Local
-                <span
-                  className="course-source-count"
-                  aria-label={`${allDocs.length} ${allDocs.length === 1 ? 'document' : 'documents'}`}
-                >
-                  {allDocs.length}
-                </span>
-              </button>
-            </div>
+            <Tabs
+              value="documents"
+              items={[
+                { id: 'courses', label: 'Courses', count: coursesCount },
+                { id: 'documents', label: 'Documents', count: documents !== null ? allDocs.length : documentsCount }
+              ]}
+              onChange={onSelectTab}
+              ariaLabel="Your content"
+            />
           </div>
 
           {error && (
-            <p className="import-note error" role="alert">
+            <Banner tone="err" onDismiss={() => setError(null)}>
               {error}
-            </p>
+            </Banner>
           )}
 
           {allDocs.length > 0 && (
             <div className="documents-search">
-              <input
-                type="search"
+              <SearchInput
+                surface="card"
                 aria-label="Find a document"
                 placeholder="Find a document…"
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onValueChange={setQuery}
               />
             </div>
           )}
@@ -176,7 +171,7 @@ export function DocumentsView({
 
             <div>
               {documents === null ? (
-                <p className="meta">Loading documents…</p>
+                <LoadingState label="Loading documents…" />
               ) : allDocs.length === 0 ? (
                 <div className="empty-library document-empty">
                   <span className="document-glyph" aria-hidden="true">
@@ -204,7 +199,7 @@ export function DocumentsView({
                         <div>
                           <h3>{document.title}</h3>
                           <div className="course-card-origin">
-                            <span className="origin-badge">Local</span>
+                            <Badge>Local</Badge>
                           </div>
                           <div className="meta">
                             {document.pages ? `${document.pages} pages · ` : ''}
@@ -226,6 +221,21 @@ export function DocumentsView({
                   ))}
                 </div>
               )}
+            </div>
+
+            <div className="library-add-rail">
+              <div className="library-add-sticky">
+                <IconButton
+                  icon="plus"
+                  iconSize={16}
+                  pill
+                  className="library-add-button"
+                  disabled={busy}
+                  aria-label={busy ? 'Importing document…' : 'Import document'}
+                  tooltip={busy ? 'Importing document…' : 'Import document'}
+                  onClick={() => fileRef.current?.click()}
+                />
+              </div>
             </div>
           </div>
         </div>

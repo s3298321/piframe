@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
+import {
+  Badge,
+  Banner,
+  Button,
+  Icon,
+  IconButton,
+  Input,
+  StatusDot,
+  Toolbar,
+  ToolbarGroup,
+  ToolbarSeparator,
+  type StatusDotTone
+} from '@piframe/ui/react'
 import type {
   NotebookCellType,
   NotebookKernelStatus,
   PythonEnvStatus,
   PythonEnvironment
 } from '../shared/types'
-import { Icon } from './icons'
 
 function statusBadgeLabel(status: PythonEnvStatus): string {
   switch (status) {
@@ -18,13 +30,23 @@ function statusBadgeLabel(status: PythonEnvStatus): string {
   }
 }
 
-function kernelDotClass(
+function kernelDotProps(
   selectedEnv: PythonEnvironment | null,
   kernelStatus: NotebookKernelStatus | null
-): string {
-  if (!selectedEnv) return 'none'
-  if (selectedEnv.status !== 'ready') return 'error'
-  return kernelStatus?.state ?? 'stopped'
+): { tone: StatusDotTone; outline?: boolean; pulse?: boolean } {
+  if (!selectedEnv) return { tone: 'warn', outline: true }
+  if (selectedEnv.status !== 'ready') return { tone: 'err' }
+  switch (kernelStatus?.state) {
+    case 'idle':
+      return { tone: 'ok' }
+    case 'starting':
+    case 'busy':
+      return { tone: 'warn', pulse: true }
+    case 'error':
+      return { tone: 'err' }
+    default:
+      return { tone: 'muted' }
+  }
 }
 
 export interface NotebookToolbarProps {
@@ -105,7 +127,7 @@ export function NotebookToolbar({
 
   const isBusy = kernelStatus?.state === 'busy' || kernelStatus?.state === 'starting'
   const readySelected = selectedEnv !== null && selectedEnv.status === 'ready'
-  const dotClass = kernelDotClass(selectedEnv, kernelStatus)
+  const dot = kernelDotProps(selectedEnv, kernelStatus)
 
   const handleCustomSubmit = async (event: FormEvent): Promise<void> => {
     event.preventDefault()
@@ -127,7 +149,7 @@ export function NotebookToolbar({
   }
 
   return (
-    <div className="nb-toolbar" role="toolbar" aria-label="Notebook controls">
+    <Toolbar className="nb-toolbar" ariaLabel="Notebook controls">
       <div className="nb-venv-switcher" ref={switcherRef}>
         <button
           type="button"
@@ -139,7 +161,7 @@ export function NotebookToolbar({
           aria-label="Python environment"
           onClick={onTogglePicker}
         >
-          <span className={`nb-venv-dot ${dotClass}`} aria-hidden="true" />
+          <StatusDot tone={dot.tone} outline={dot.outline} pulse={dot.pulse} />
           <span className="nb-venv-pill-name">
             {selectedEnv ? selectedEnv.name : 'Select Python Environment'}
           </span>
@@ -157,22 +179,20 @@ export function NotebookToolbar({
           >
             <div className="nb-venv-popover-head">
               <span className="nb-venv-popover-title">Existing Python Environments</span>
-              <button
-                type="button"
-                className="nb-cell-icon-btn"
+              <IconButton
+                icon="refresh"
+                size="sm"
                 aria-label="Rescan Python environments"
-                title="Rescan existing Python environments"
+                tooltip="Rescan existing Python environments"
                 disabled={busyAction !== null}
                 onClick={onRefreshEnvs}
-              >
-                <Icon name="refresh" size={13} />
-              </button>
+              />
             </div>
 
             {gateMessage && (
-              <div className="nb-venv-popover-alert" role="alert">
+              <Banner tone="warn" role="alert" className="nb-venv-popover-alert">
                 {gateMessage}
-              </div>
+              </Banner>
             )}
 
             <div className="nb-venv-popover-list">
@@ -199,13 +219,15 @@ export function NotebookToolbar({
                       >
                         <span className="nb-venv-item-top">
                           <span className="nb-venv-item-name">{env.name}</span>
-                          <span className="nb-env-kind-tag">{env.kind}</span>
+                          <Badge variant="tag" mono>
+                            {env.kind}
+                          </Badge>
                           {env.pythonVersion && (
                             <span className="nb-venv-item-version">Py {env.pythonVersion}</span>
                           )}
-                          <span className={`nb-venv-badge ${env.status}`}>
+                          <Badge tone={env.status === 'ready' ? 'ok' : 'err'}>
                             {statusBadgeLabel(env.status)}
-                          </span>
+                          </Badge>
                         </span>
                         <span className="nb-venv-item-path" title={env.pythonPath}>
                           {env.pythonPath}
@@ -214,16 +236,15 @@ export function NotebookToolbar({
 
                       {env.isCustom && (
                         <div className="nb-venv-item-actions">
-                          <button
-                            type="button"
-                            className="nb-cell-icon-btn danger"
+                          <IconButton
+                            icon="close"
+                            variant="danger"
+                            size="sm"
                             aria-label={`Remove ${env.name}`}
-                            title="Remove custom interpreter from list"
+                            tooltip="Remove custom interpreter from list"
                             disabled={disabledBusy}
                             onClick={() => onRemoveCustomEnv(env.pythonPath)}
-                          >
-                            <Icon name="close" size={13} />
-                          </button>
+                          />
                         </div>
                       )}
                     </div>
@@ -237,10 +258,10 @@ export function NotebookToolbar({
                 Custom existing Python path (executable or venv folder)
               </label>
               <div className="nb-custom-env-row">
-                <input
+                <Input
                   id="pnb-custom-python-path"
                   type="text"
-                  className="nb-custom-env-input"
+                  mono
                   value={customPath}
                   onChange={(e) => {
                     setCustomPath(e.target.value)
@@ -249,13 +270,13 @@ export function NotebookToolbar({
                   placeholder="/path/to/python3 or /path/to/.venv"
                   disabled={submittingCustom || busyAction !== null}
                 />
-                <button
+                <Button
                   type="submit"
-                  className="pnb-btn"
+                  variant="primary"
                   disabled={submittingCustom || busyAction !== null}
                 >
                   {submittingCustom ? 'Checking…' : 'Use path'}
-                </button>
+                </Button>
               </div>
               {customError && (
                 <div className="nb-custom-env-error" role="alert">
@@ -267,66 +288,73 @@ export function NotebookToolbar({
         )}
       </div>
 
-      <span className="nb-toolbar-sep" aria-hidden="true" />
+      <ToolbarSeparator />
 
-      <div className="nb-toolbar-group">
-        <button
-          type="button"
-          className="pnb-btn secondary"
+      <ToolbarGroup>
+        <Button
+          variant="secondary"
+          size="sm"
+          icon="playFilled"
+          iconSize={12}
           disabled={!readySelected}
-          title={readySelected ? 'Run all code cells' : 'Select a Python environment first'}
+          tooltip={readySelected ? 'Run all code cells' : 'Select a Python environment first'}
           onClick={onRunAll}
         >
-          <Icon name="play" size={12} />
-          <span>Run All</span>
-        </button>
+          Run All
+        </Button>
         {isBusy && (
-          <button type="button" className="pnb-btn danger" onClick={onInterrupt}>
-            <Icon name="stop" size={12} />
-            <span>Interrupt</span>
-          </button>
+          <Button
+            variant="danger-subtle"
+            size="sm"
+            icon="stopFilled"
+            iconSize={12}
+            onClick={onInterrupt}
+          >
+            Interrupt
+          </Button>
         )}
-        <button
-          type="button"
-          className="pnb-btn ghost"
+        <Button
+          variant="ghost"
+          ink
+          size="sm"
+          icon="restart"
           disabled={!readySelected}
           onClick={onRestart}
         >
-          <Icon name="restart" size={13} />
-          <span>Restart Kernel</span>
-        </button>
-        <button
-          type="button"
-          className="pnb-btn ghost"
+          Restart Kernel
+        </Button>
+        <Button
+          variant="ghost"
+          ink
+          size="sm"
+          icon="power"
           disabled={!kernelStatus || kernelStatus.state === 'stopped'}
           onClick={onShutdown}
         >
-          <Icon name="power" size={13} />
-          <span>Shutdown Kernel</span>
-        </button>
-        <button
-          type="button"
-          className="pnb-btn ghost"
+          Shutdown Kernel
+        </Button>
+        <Button
+          variant="ghost"
+          ink
+          size="sm"
+          icon="eraser"
           disabled={!hasOutputs}
           onClick={onClearOutputs}
         >
-          <Icon name="eraser" size={13} />
-          <span>Clear Outputs</span>
-        </button>
-      </div>
+          Clear Outputs
+        </Button>
+      </ToolbarGroup>
 
-      <span className="nb-toolbar-spacer" />
+      <span className="pf-toolbar-spacer" />
 
-      <div className="nb-toolbar-group">
-        <button type="button" className="pnb-btn ghost" onClick={() => onAddCell('code')}>
-          <Icon name="plus" size={13} />
-          <span>Code</span>
-        </button>
-        <button type="button" className="pnb-btn ghost" onClick={() => onAddCell('markdown')}>
-          <Icon name="plus" size={13} />
-          <span>Markdown</span>
-        </button>
-      </div>
-    </div>
+      <ToolbarGroup>
+        <Button variant="ghost" ink size="sm" icon="plus" onClick={() => onAddCell('code')}>
+          Code
+        </Button>
+        <Button variant="ghost" ink size="sm" icon="plus" onClick={() => onAddCell('markdown')}>
+          Markdown
+        </Button>
+      </ToolbarGroup>
+    </Toolbar>
   )
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
+import { Badge, Banner, Button, ConfirmDialog, LoadingState, Select } from '@piframe/ui/react'
 import { lessonKey } from '../../core/manifest'
 import { summarizeProgress } from '../../core/progress'
 import { runtimeLabel } from '../../core/toolchains/python'
@@ -9,7 +10,6 @@ import type {
   ReviewCount,
   ReviewSummary
 } from '../../shared/types'
-import ActionButton from '../components/ActionButton'
 import CompletionMark from '../components/CompletionMark'
 import CourseDescription from '../components/CourseDescription'
 import CoursePrerequisites from '../components/CoursePrerequisites'
@@ -37,6 +37,7 @@ export function CourseDetailView({
   const [reviewCount, setReviewCount] = useState<ReviewCount>(10)
   const [reviewBusy, setReviewBusy] = useState(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [note, setNote] = useState<string | null>(null)
 
   useEffect(() => {
@@ -84,17 +85,8 @@ export function CourseDetailView({
     [course, progress]
   )
 
-  const deleteCourse = async (): Promise<void> => {
+  const performDeleteCourse = async (): Promise<void> => {
     if (!course || deleteBusy) return
-    if (
-      !window.confirm(
-        `Delete “${course.title}” from your library?\n\n` +
-          `This permanently deletes all progress, flashcards, notebook cells, exercise files and project folders for this course. ` +
-          `Importing it again will start fresh.`
-      )
-    ) {
-      return
-    }
     setDeleteBusy(true)
     setNote(null)
     try {
@@ -112,7 +104,7 @@ export function CourseDetailView({
       <div className="body">
         <div className="content scroll">
           <div className="detail">
-            <p className="meta">Loading…</p>
+            <LoadingState label="Loading course…" />
           </div>
         </div>
       </div>
@@ -137,18 +129,18 @@ export function CourseDetailView({
         <div className="detail">
           <div className="course-server-toolbar">
             <div className="course-card-origin course-origin-line">
-              <span className="origin-badge">Local</span>
-              {course.version && <span className="version-badge">v{course.version}</span>}
+              <Badge>Local</Badge>
+              {course.version && <Badge mono>v{course.version}</Badge>}
             </div>
             <div className="actions course-server-actions">
-              <ActionButton
+              <Button
                 icon="trash"
-                className="danger course-delete"
+                variant="danger"
                 disabled={deleteBusy}
-                onClick={() => void deleteCourse()}
+                onClick={() => setConfirmDeleteOpen(true)}
               >
                 Delete course
-              </ActionButton>
+              </Button>
             </div>
           </div>
 
@@ -165,7 +157,11 @@ export function CourseDetailView({
 
           {course.description && <CourseDescription key={courseId} source={course.description} />}
 
-          {note && <p role="status">{note}</p>}
+          {note && (
+            <Banner tone="info" onDismiss={() => setNote(null)}>
+              {note}
+            </Banner>
+          )}
 
           <div className="summary">
             <div className="course-progress">
@@ -183,29 +179,30 @@ export function CourseDetailView({
             </div>
 
             <div className="course-continue-row">
-              <ActionButton
+              <Button
                 icon="play"
+                variant="primary"
                 className="course-continue"
                 onClick={() => resume && navigate(itemRoute(course.courseId, resume))}
               >
                 {progress.lastItem ? 'Continue' : 'Start course'}
-              </ActionButton>
+              </Button>
               {course.hasNotebook && (
-                <ActionButton
+                <Button
                   icon="notebook"
-                  className="secondary"
+                  variant="secondary"
                   onClick={() => navigate({ name: 'notebook', courseId })}
                 >
                   Python notebook
-                </ActionButton>
+                </Button>
               )}
             </div>
 
             <div className="course-review-row">
               <div className="course-review-control">
-                <ActionButton
+                <Button
                   icon="review"
-                  className="secondary"
+                  variant="secondary"
                   disabled={reviewBusy || !review?.eligible}
                   onClick={() => {
                     setReviewBusy(true)
@@ -220,8 +217,10 @@ export function CourseDetailView({
                   }}
                 >
                   {reviewBusy ? 'Starting' : 'Review'}
-                </ActionButton>
-                <select
+                </Button>
+                <Select
+                  controlSize="sm"
+                  autoWidth
                   aria-label="Number of flashcards"
                   value={reviewCount}
                   disabled={reviewBusy}
@@ -232,7 +231,7 @@ export function CourseDetailView({
                       {count} cards
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
               {review && (
                 <>
@@ -323,6 +322,24 @@ export function CourseDetailView({
           </div>
         </div>
       </div>
+
+      {confirmDeleteOpen && (
+        <ConfirmDialog
+          request={{
+            title: `Delete “${course.title}”?`,
+            detail:
+              'This permanently deletes all progress, flashcards, notebook cells, exercise files and project folders for this course. Importing it again will start fresh.',
+            confirmLabel: 'Delete course',
+            cancelLabel: 'Cancel',
+            confirmIcon: 'trash',
+            danger: true
+          }}
+          onResult={(confirmed) => {
+            setConfirmDeleteOpen(false)
+            if (confirmed) void performDeleteCourse()
+          }}
+        />
+      )}
     </div>
   )
 }

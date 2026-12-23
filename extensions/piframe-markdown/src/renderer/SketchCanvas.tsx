@@ -8,17 +8,17 @@ import {
   type JSX,
   type PointerEvent as ReactPointerEvent
 } from 'react'
+import { Icon, Tooltip, type IconName } from '@piframe/ui/react'
 import type { SketchColors, SketchData, SketchMark, SketchMarkKind, SketchPoint } from '../shared/types'
 import { markGeometry, MAX_SKETCH_SIZE, MIN_SKETCH_SIZE, sketchSvg } from '../core/sketch'
 import { eraseSketchMarks } from '../core/sketch-eraser'
-import { MarkdownIcon, type MarkdownIconName } from './icons'
 import { currentSketchColors, type SketchAssets } from './sketch-assets'
 
 const THEME_APPLIED_EVENT = 'piframe:theme-applied'
 
 type Tool = SketchMarkKind | 'eraser'
 
-const TOOLS: Array<[Tool, string, MarkdownIconName]> = [
+const TOOLS: Array<[Tool, string, IconName]> = [
   ['brush', 'Brush', 'edit'],
   ['rectangle', 'Rectangle', 'rectangle'],
   ['circle', 'Circle', 'circle'],
@@ -344,73 +344,75 @@ export function SketchCanvas({
       )}
       <span role="toolbar" aria-label="Sketch tools" className="sketch-tools">
         {TOOLS.map(([value, label, icon]) => (
-          <button
-            key={value}
-            type="button"
-            aria-label={label}
-            title={label}
-            aria-pressed={tool === value}
-            onClick={() => setTool(value)}
-          >
-            <MarkdownIcon name={icon} />
-          </button>
+          <Tooltip key={value} label={label}>
+            <button
+              type="button"
+              aria-label={label}
+              aria-pressed={tool === value}
+              onClick={() => setTool(value)}
+            >
+              <Icon name={icon} size={14} />
+            </button>
+          </Tooltip>
         ))}
-        <select
-          aria-label="Brush thickness"
-          title="Brush thickness"
-          value={width}
-          onChange={(event) => setWidth(Number(event.target.value))}
-        >
-          {[1, 2, 3, 5, 8, 12, 16].map((n) => (
-            <option key={n} value={n}>
-              {n} px
-            </option>
-          ))}
-        </select>
-        {(['undo', 'redo'] as const).map((dir) => (
-          <button
-            type="button"
-            key={dir}
-            disabled={!history[dir].length}
-            aria-label={dir === 'undo' ? 'Undo sketch edit' : 'Redo sketch edit'}
-            title={dir === 'undo' ? 'Undo' : 'Redo'}
-            onClick={() => step(dir)}
+        <Tooltip label="Brush thickness">
+          <select
+            aria-label="Brush thickness"
+            value={width}
+            onChange={(event) => setWidth(Number(event.target.value))}
           >
-            <MarkdownIcon name={dir} />
-          </button>
+            {[1, 2, 3, 5, 8, 12, 16].map((n) => (
+              <option key={n} value={n}>
+                {n} px
+              </option>
+            ))}
+          </select>
+        </Tooltip>
+        {(['undo', 'redo'] as const).map((dir) => (
+          <Tooltip key={dir} label={dir === 'undo' ? 'Undo' : 'Redo'}>
+            <button
+              type="button"
+              disabled={!history[dir].length}
+              aria-label={dir === 'undo' ? 'Undo sketch edit' : 'Redo sketch edit'}
+              onClick={() => step(dir)}
+            >
+              <Icon name={dir} size={14} />
+            </button>
+          </Tooltip>
         ))}
       </span>
-      <button
-        type="button"
-        className="sketch-resize"
-        aria-label="Resize sketch"
-        title="Resize sketch"
-        onPointerDown={(event) => begin(event, true)}
-        {...pointer}
-        onKeyDown={(event) => {
-          const base = currentAsset()
-          const current = base ? assets.cached(base) : undefined
-          if (!base || !current || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
-            return
-          }
-          event.preventDefault()
-          commit(base, {
-            ...current,
-            width: clamp(
-              current.width + (event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0),
-              MIN_SKETCH_SIZE,
-              MAX_SKETCH_SIZE
-            ),
-            height: clamp(
-              current.height + (event.key === 'ArrowDown' ? 10 : event.key === 'ArrowUp' ? -10 : 0),
-              MIN_SKETCH_SIZE,
-              MAX_SKETCH_SIZE
-            )
-          })
-        }}
-      >
-        <MarkdownIcon name="resize" />
-      </button>
+      <Tooltip label="Resize sketch">
+        <button
+          type="button"
+          className="sketch-resize"
+          aria-label="Resize sketch"
+          onPointerDown={(event) => begin(event, true)}
+          {...pointer}
+          onKeyDown={(event) => {
+            const base = currentAsset()
+            const current = base ? assets.cached(base) : undefined
+            if (!base || !current || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+              return
+            }
+            event.preventDefault()
+            commit(base, {
+              ...current,
+              width: clamp(
+                current.width + (event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0),
+                MIN_SKETCH_SIZE,
+                MAX_SKETCH_SIZE
+              ),
+              height: clamp(
+                current.height + (event.key === 'ArrowDown' ? 10 : event.key === 'ArrowUp' ? -10 : 0),
+                MIN_SKETCH_SIZE,
+                MAX_SKETCH_SIZE
+              )
+            })
+          }}
+        >
+          <Icon name="resize" size={14} />
+        </button>
+      </Tooltip>
     </span>
   )
 }

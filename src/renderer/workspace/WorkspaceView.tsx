@@ -4,15 +4,14 @@
  * show a clear empty state with a shortcut to Settings -> Extensions.
  */
 
-import { useEffect, useMemo, useRef } from 'react'
-import type { JSX } from 'react'
+import { useEffect, useMemo, useRef, type JSX } from 'react'
 import type {
   ChatQuote,
   PiframeFileHandlerContribution,
   SettingsTabId,
   ThemeState
 } from '@shared/types'
-import ActionButton, { Icon } from '../components/ActionButton'
+import { Button, StateCard } from '@piframe/ui/react'
 import {
   createExtensionFilesApi,
   createExtensionRpcApi,
@@ -204,13 +203,11 @@ export function WorkspaceView({
   if (!activeFilePath) {
     return (
       <main className="workspace-pane workspace-empty-state" aria-label="Workspace">
-        <div className="workspace-empty-card">
-          <Icon name="folderOpen" className="workspace-empty-icon" />
-          <h2>No file selected</h2>
-          <p className="meta">
-            Select a file in the sidebar, install an extension to view files, or chat with pi.
-          </p>
-        </div>
+        <StateCard
+          icon="folderOpen"
+          title="No file selected"
+          description="Select a file in the sidebar, install an extension to view files, or chat with pi."
+        />
       </main>
     )
   }
@@ -232,13 +229,15 @@ export function WorkspaceView({
     }
     return (
       <main className="workspace-pane workspace-empty-state" aria-label="Workspace">
-        <div className="workspace-empty-card">
-          <Icon name="lock" className="workspace-empty-icon" />
-          <h2>File locked</h2>
-          <p className="meta">
-            Unlock to view <code>{fileDisplayName(activeFilePath)}</code>.
-          </p>
-        </div>
+        <StateCard
+          icon="lock"
+          title="File locked"
+          description={
+            <>
+              Unlock to view <code>{fileDisplayName(activeFilePath)}</code>.
+            </>
+          }
+        />
       </main>
     )
   }
@@ -250,32 +249,36 @@ export function WorkspaceView({
     const extLabel = fileExtensionLabel(activeFilePath)
     return (
       <main className="workspace-pane workspace-unsupported-state" aria-label="Workspace">
-        <div className="workspace-empty-card">
-          <Icon name="file" className="workspace-empty-icon" />
-          <h2>This file format can&apos;t be opened</h2>
-          <p className="meta">
-            <code>{fileDisplayName(activeFilePath)}</code>
-            {extLabel ? (
-              <>
-                {' '}
-                (<code>{extLabel}</code>)
-              </>
-            ) : null}{' '}
-            has no installed extension registered to open it.
-          </p>
-          <div className="workspace-empty-actions">
-            <ActionButton icon="puzzle" onClick={() => onOpenSettings('extensions')}>
-              Manage Extensions
-            </ActionButton>
-            <ActionButton
-              icon="folderOpen"
-              className="secondary"
-              onClick={() => onRevealInFinder(activeFilePath)}
-            >
-              Reveal in Finder
-            </ActionButton>
-          </div>
-        </div>
+        <StateCard
+          icon="file"
+          title="This file format can't be opened"
+          description={
+            <>
+              <code>{fileDisplayName(activeFilePath)}</code>
+              {extLabel ? (
+                <>
+                  {' '}
+                  (<code>{extLabel}</code>)
+                </>
+              ) : null}{' '}
+              has no installed extension registered to open it.
+            </>
+          }
+          actions={
+            <>
+              <Button icon="puzzle" onClick={() => onOpenSettings('extensions')}>
+                Manage Extensions
+              </Button>
+              <Button
+                icon="folderOpen"
+                variant="secondary"
+                onClick={() => onRevealInFinder(activeFilePath)}
+              >
+                Reveal in Finder
+              </Button>
+            </>
+          }
+        />
       </main>
     )
   }

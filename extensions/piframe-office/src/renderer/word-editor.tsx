@@ -4,17 +4,19 @@
  */
 
 import { createRoot, type Root } from 'react-dom/client'
+import { createStyleManager } from '@piframe/ui/core'
+import { LoadingState } from '@piframe/ui/react'
 import type { FileHandlerContext } from '@shared/types'
 import { OfficeFileShell } from './components/OfficeFileShell'
 import shellCss from './components/shell.css?inline'
-import { injectStyles } from './components/style-injector'
 import { WordEditor } from './components/WordEditor'
 import wordEditorCss from './components/word-editor.css?inline'
 
 const STYLE_ID = 'piframe-office-word-styles'
+const wordStyles = createStyleManager(STYLE_ID, `${shellCss}\n${wordEditorCss}`)
 
 export function mount(container: HTMLElement, ctx: FileHandlerContext): () => void {
-  const removeStyles = injectStyles(STYLE_ID, `${shellCss}\n${wordEditorCss}`)
+  const removeStyles = wordStyles.acquire()
 
   const host = document.createElement('div')
   host.style.display = 'flex'
@@ -43,7 +45,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
         onError
       }) => {
         if (file.kind !== 'document') {
-          return <div className="po-loading">Unsupported document format.</div>
+          return <LoadingState label="Unsupported document format." />
         }
         return (
           <WordEditor

@@ -5,6 +5,8 @@
  */
 import { useMemo, useState, type JSX } from 'react'
 import { createRoot } from 'react-dom/client'
+import { createStyleManager } from '@piframe/ui/core'
+import { Badge, Banner, Button, Icon } from '@piframe/ui/react'
 import type { ChatBlockContext, FlashcardProposalPayload } from '../shared/types'
 import { renderMarkdown } from '../core/markdown'
 
@@ -21,7 +23,7 @@ const STYLE_ID = 'piframe-opencourse-flashcard-block-css'
 const BLOCK_CSS = `
 .oc-fc-block {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--pf-radius-lg);
   background: var(--card);
   padding: 0.75rem 0.85rem;
   color: var(--fg);
@@ -35,6 +37,9 @@ const BLOCK_CSS = `
   margin-bottom: 0.6rem;
 }
 .oc-fc-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   font-weight: 600;
   font-size: 0.9rem;
 }
@@ -49,7 +54,7 @@ const BLOCK_CSS = `
 }
 .oc-fc-item {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--pf-radius-md);
   background: var(--bg);
   padding: 0.55rem 0.7rem;
   transition: opacity 0.15s ease, border-color 0.15s ease;
@@ -67,6 +72,19 @@ const BLOCK_CSS = `
   color: var(--muted);
   margin-bottom: 0.15rem;
 }
+.oc-fc-label + .oc-fc-prose + .oc-fc-label {
+  margin-top: 0.35rem;
+}
+.oc-fc-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.2rem;
+}
+.oc-fc-item-head .oc-fc-label {
+  margin-bottom: 0;
+}
 .oc-fc-prose p {
   margin: 0.2rem 0;
 }
@@ -76,29 +94,12 @@ const BLOCK_CSS = `
   gap: 0.4rem;
   margin-top: 0.45rem;
 }
-.oc-fc-btn {
-  border: 1px solid var(--border);
-  background: var(--chip-bg);
-  color: var(--fg);
-  border-radius: 6px;
-  padding: 0.25rem 0.6rem;
-  font-size: 0.78rem;
-  cursor: pointer;
-}
-.oc-fc-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-.oc-fc-btn.primary {
-  background: var(--accent);
-  color: var(--accent-fg);
-  border-color: transparent;
-}
-.oc-fc-btn.selected-save {
+.oc-fc-btn-selected-save {
   background: var(--ok-bg);
   border-color: var(--ok-border);
   color: var(--ok);
 }
-.oc-fc-btn.selected-dismiss {
+.oc-fc-btn-selected-dismiss {
   background: var(--err-bg);
   border-color: var(--err-border);
   color: var(--err);
@@ -112,29 +113,9 @@ const BLOCK_CSS = `
   padding-top: 0.55rem;
   border-top: 1px solid var(--border);
 }
-.oc-fc-badge {
-  font-size: 0.75rem;
-  padding: 0.15rem 0.45rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-}
-.oc-fc-badge.saved {
-  background: var(--ok-bg);
-  border-color: var(--ok-border);
-  color: var(--ok);
-}
-.oc-fc-badge.dismissed {
-  color: var(--muted);
-}
 `
 
-function ensureBlockStyles(doc: Document): void {
-  if (doc.getElementById(STYLE_ID)) return
-  const style = doc.createElement('style')
-  style.id = STYLE_ID
-  style.textContent = BLOCK_CSS
-  doc.head.appendChild(style)
-}
+const blockStyles = createStyleManager(STYLE_ID, BLOCK_CSS)
 
 function MemoHtml({ source }: { source: string }): JSX.Element {
   const html = useMemo(() => ({ __html: renderMarkdown(source) }), [source])
@@ -152,14 +133,18 @@ function PendingProposalView({
     Object.fromEntries(payload.cards.map((c) => [c.id, 'save' as const]))
   )
   const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const saveCount = payload.cards.filter((c) => decisions[c.id] === 'save').length
 
   const submit = async (override?: Record<string, 'save' | 'dismiss'>): Promise<void> => {
     if (submitting || !ctx.respond) return
     setSubmitting(true)
+    setError(null)
     try {
       await ctx.respond({ decisions: override ?? decisions })
+    } catch (err) {
+      setError((err as Error).message)
     } finally {
       setSubmitting(false)
     }
@@ -169,13 +154,22 @@ function PendingProposalView({
     <div className="oc-fc-block" role="region" aria-label="Flashcard proposal">
       <div className="oc-fc-head">
         <div>
-          <div className="oc-fc-title">Proposed Flashcards</div>
+          <div className="oc-fc-title">
+            <Icon name="review" size={14} />
+            <span>Proposed Flashcards</span>
+          </div>
           <div className="oc-fc-sub">
             {payload.target.kind === 'document' ? 'Document' : 'Course'}: {payload.targetTitle}
           </div>
         </div>
-        <span className="oc-fc-sub">{payload.cards.length} cards</span>
+        <Badge>{payload.cards.length} cards</Badge>
       </div>
+
+      {error && (
+        <Banner tone="err" onDismiss={() => setError(null)}>
+          {error}
+        </Banner>
+      )}
 
       <div className="oc-fc-list">
         {payload.cards.map((card) => {
@@ -187,27 +181,29 @@ function PendingProposalView({
             >
               <div className="oc-fc-label">Question</div>
               <MemoHtml source={card.question} />
-              <div className="oc-fc-label" style={{ marginTop: '0.35rem' }}>
-                Answer
-              </div>
+              <div className="oc-fc-label">Answer</div>
               <MemoHtml source={card.answer} />
               <div className="oc-fc-item-actions">
-                <button
-                  type="button"
-                  className={`oc-fc-btn${state === 'save' ? ' selected-save' : ''}`}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon="check"
+                  className={state === 'save' ? 'oc-fc-btn-selected-save' : undefined}
                   disabled={submitting}
                   onClick={() => setDecisions((prev) => ({ ...prev, [card.id]: 'save' }))}
                 >
                   Save
-                </button>
-                <button
-                  type="button"
-                  className={`oc-fc-btn${state === 'dismiss' ? ' selected-dismiss' : ''}`}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon="close"
+                  className={state === 'dismiss' ? 'oc-fc-btn-selected-dismiss' : undefined}
                   disabled={submitting}
                   onClick={() => setDecisions((prev) => ({ ...prev, [card.id]: 'dismiss' }))}
                 >
                   Dismiss
-                </button>
+                </Button>
               </div>
             </div>
           )
@@ -215,9 +211,9 @@ function PendingProposalView({
       </div>
 
       <div className="oc-fc-foot">
-        <button
-          type="button"
-          className="oc-fc-btn"
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={submitting}
           onClick={() => {
             const allDismiss = Object.fromEntries(payload.cards.map((c) => [c.id, 'dismiss' as const]))
@@ -225,10 +221,10 @@ function PendingProposalView({
           }}
         >
           Dismiss all
-        </button>
-        <button
-          type="button"
-          className="oc-fc-btn primary"
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
           disabled={submitting}
           onClick={() => void submit()}
         >
@@ -237,7 +233,7 @@ function PendingProposalView({
             : saveCount === 0
               ? 'Dismiss all'
               : `Confirm (${saveCount} saved)`}
-        </button>
+        </Button>
       </div>
     </div>
   )
@@ -250,12 +246,16 @@ function CompletedProposalView({ details }: { details: CompletedProposalDetails 
       <div className="oc-fc-head">
         <div>
           <div className="oc-fc-title">
-            {details.cancelled
-              ? 'Flashcard proposal cancelled'
-              : `Saved ${details.savedCount ?? 0} flashcard${details.savedCount === 1 ? '' : 's'}`}
+            <Icon name="review" size={14} />
+            <span>
+              {details.cancelled
+                ? 'Flashcard proposal cancelled'
+                : `Saved ${details.savedCount ?? 0} flashcard${details.savedCount === 1 ? '' : 's'}`}
+            </span>
           </div>
           {details.targetTitle && <div className="oc-fc-sub">{details.targetTitle}</div>}
         </div>
+        {details.cancelled && <Badge tone="warn">Cancelled</Badge>}
       </div>
       {cards.length > 0 && (
         <div className="oc-fc-list">
@@ -264,13 +264,11 @@ function CompletedProposalView({ details }: { details: CompletedProposalDetails 
               key={card.id}
               className={`oc-fc-item ${card.decision === 'saved' ? 'saved' : 'dismissed'}`}
             >
-              <div className="oc-fc-head" style={{ marginBottom: '0.2rem' }}>
-                <div className="oc-fc-label" style={{ marginBottom: 0 }}>
-                  Question
-                </div>
-                <span className={`oc-fc-badge ${card.decision === 'saved' ? 'saved' : 'dismissed'}`}>
+              <div className="oc-fc-item-head">
+                <div className="oc-fc-label">Question</div>
+                <Badge tone={card.decision === 'saved' ? 'ok' : 'neutral'}>
                   {card.decision === 'saved' ? 'Saved' : 'Dismissed'}
-                </span>
+                </Badge>
               </div>
               <MemoHtml source={card.question} />
             </div>
@@ -295,10 +293,11 @@ function FlashcardBlockRoot({ ctx }: { ctx: ChatBlockContext }): JSX.Element {
 }
 
 export default function mount(container: HTMLElement, ctx: ChatBlockContext): () => void {
-  ensureBlockStyles(container.ownerDocument)
+  const removeStyles = blockStyles.acquire()
   const root = createRoot(container)
   root.render(<FlashcardBlockRoot ctx={ctx} />)
   return () => {
     root.unmount()
+    removeStyles()
   }
 }

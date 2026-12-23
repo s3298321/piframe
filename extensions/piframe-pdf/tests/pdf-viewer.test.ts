@@ -279,7 +279,7 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
 
     const cleanup = mount(container, ctx)
     expect(document.getElementById('piframe-pdf-styles')).not.toBeNull()
-    expect(container.querySelector('.pdf-loading')?.textContent).toContain('Opening PDF')
+    expect(container.querySelector('.pf-loading')?.textContent).toContain('Opening PDF')
 
     await flushMicrotasks()
 
@@ -292,7 +292,7 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
     expect(Array.from(pdfMockState.lastReceivedData!)).toEqual([1, 2, 3, 4, 5])
 
     // Header & toolbar state
-    expect(container.querySelector('.pdf-file-title')?.textContent).toBe('study.pdf')
+    expect(container.querySelector('.pf-pane-title')?.textContent).toBe('study.pdf')
     expect(container.querySelector('.pdf-page-count')?.textContent).toBe('/ 3')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Current page"]')?.value).toBe('1')
     expect(container.querySelector('.pdf-zoom-value')?.textContent).toBe('100%')
@@ -386,11 +386,11 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
     const scroller = container.querySelector<HTMLDivElement>('.pdf-scroll')!
 
     expect(zoomValueBtn.textContent).toBe('100%')
-    expect(fitWidthBtn.classList.contains('active')).toBe(true)
+    expect(fitWidthBtn.classList.contains('is-active')).toBe(true)
 
     zoomInBtn.click()
     expect(zoomValueBtn.textContent).toBe('125%')
-    expect(fitWidthBtn.classList.contains('active')).toBe(false)
+    expect(fitWidthBtn.classList.contains('is-active')).toBe(false)
 
     zoomOutBtn.click()
     expect(zoomValueBtn.textContent).toBe('100%')
@@ -411,7 +411,7 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
     // Fit width resets to 100%
     fitWidthBtn.click()
     expect(zoomValueBtn.textContent).toBe('100%')
-    expect(fitWidthBtn.classList.contains('active')).toBe(true)
+    expect(fitWidthBtn.classList.contains('is-active')).toBe(true)
 
     // Ctrl+wheel zooms smoothly
     const wheelEvent = new WheelEvent('wheel', {
@@ -516,8 +516,8 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
 
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
 
-    const askBtn = container.querySelector<HTMLButtonElement>('.ask-about')!
-    expect(askBtn.style.display).not.toBe('none')
+    const askBtn = container.querySelector<HTMLButtonElement>('.pf-ask-about')!
+    expect(askBtn.hidden).toBe(false)
     expect(askBtn.textContent).toBe('Ask about this')
 
     askBtn.click()
@@ -529,7 +529,7 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
       filePath: 'papers/attention.pdf',
       meta: { pageNumber: 2 }
     })
-    expect(askBtn.style.display).toBe('none')
+    expect(askBtn.hidden).toBe(true)
 
     cleanup()
   })
@@ -612,7 +612,7 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
 
     // Fix disk to empty PDF -> shows empty-PDF state
     setDisk(new Uint8Array(0), 'empty-hash', null)
-    container.querySelector<HTMLButtonElement>('.pdf-btn')!.click()
+    container.querySelector<HTMLButtonElement>('.pf-state-card .pf-btn')!.click()
     await flushMicrotasks()
     expect(container.textContent).toContain('empty')
 
@@ -628,7 +628,7 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Temporary IO error')
 
     setRetryDisk(new Uint8Array([1, 2, 3]), 'recovered-hash', null)
-    container.querySelector<HTMLButtonElement>('.pdf-btn')!.click()
+    container.querySelector<HTMLButtonElement>('.pf-state-card .pf-btn')!.click()
     await flushMicrotasks()
     expect(container.querySelector('.pdf-page[data-pdf-page="1"] .textLayer')?.textContent).toContain(
       'Recovered PDF'
@@ -650,7 +650,7 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
     await flushMicrotasks()
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }))
-    const findOverlay = container.querySelector<HTMLElement>('.document-find')!
+    const findOverlay = container.querySelector<HTMLElement>('.pf-find-bar')!
     expect(findOverlay.style.display).not.toBe('none')
 
     const findInput = container.querySelector<HTMLInputElement>('input[type="search"]')!
@@ -859,37 +859,37 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
     await flushMicrotasks()
 
     // Old direct Reveal in Finder button in header is replaced by the three-dot File options trigger
-    expect(container.querySelector('.pdf-header button[aria-label="Reveal in Finder"]')).toBeNull()
+    expect(container.querySelector('.pf-pane-header button[aria-label="Reveal in Finder"]')).toBeNull()
     const menuTrigger = container.querySelector<HTMLButtonElement>(
-      '.pdf-header button.workspace-menu-trigger[aria-label="File options"]'
+      '.pf-pane-header button.workspace-menu-trigger[aria-label="File options"]'
     )!
     expect(menuTrigger).not.toBeNull()
     expect(menuTrigger.getAttribute('aria-expanded')).toBe('false')
-
-    const menuPanel = container.querySelector<HTMLElement>('.workspace-options-panel')!
-    expect(menuPanel.style.display).toBe('none')
+    expect(document.body.querySelector('.pf-menu-panel')).toBeNull()
 
     // Open menu -> contains Print… and Reveal in Finder
     menuTrigger.click()
     expect(menuTrigger.getAttribute('aria-expanded')).toBe('true')
-    expect(menuPanel.style.display).not.toBe('none')
+    const menuPanel = document.body.querySelector<HTMLElement>('.pf-menu-panel')!
+    expect(menuPanel).not.toBeNull()
 
-    const items = Array.from(menuPanel.querySelectorAll<HTMLButtonElement>('.workspace-menu-item'))
-    const labels = items.map((el) => el.querySelector('.workspace-menu-label')?.textContent)
+    const items = Array.from(menuPanel.querySelectorAll<HTMLButtonElement>('.pf-menu-item'))
+    const labels = items.map((el) => el.querySelector('.pf-menu-item-label')?.textContent)
     expect(labels).toEqual(['Print…', 'Reveal in Finder'])
 
     // Click Reveal in Finder -> triggers callback and closes menu
     items[1]!.click()
     expect(spies.onRevealInFinder).toHaveBeenCalledTimes(1)
-    expect(menuPanel.style.display).toBe('none')
+    expect(document.body.querySelector('.pf-menu-panel')).toBeNull()
 
     // Reopen and close with outside click
     menuTrigger.click()
-    expect(menuPanel.style.display).not.toBe('none')
+    expect(document.body.querySelector('.pf-menu-panel')).not.toBeNull()
     document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    expect(menuPanel.style.display).toBe('none')
+    expect(document.body.querySelector('.pf-menu-panel')).toBeNull()
 
-    // Print via toolbar button -> renders all 3 pages into .piframe-pdf-print-root and invokes window.print()
+    // Print via toolbar button -> renders all 3 pages into .piframe-pdf-print-root, sets body print class, and invokes window.print()
+    expect(document.body.classList.contains('piframe-pdf-printing')).toBe(false)
     const printBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Print PDF"]')!
     expect(printBtn).not.toBeNull()
     expect(printBtn.disabled).toBe(false)
@@ -897,13 +897,15 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
     await vi.waitFor(() => {
       expect(printSpy).toHaveBeenCalledTimes(1)
     })
+    expect(document.body.classList.contains('piframe-pdf-printing')).toBe(true)
     const printRoot = document.body.querySelector('.piframe-pdf-print-root')
     expect(printRoot).not.toBeNull()
     expect(printRoot!.querySelectorAll('.piframe-pdf-print-page').length).toBe(3)
 
-    // afterprint cleans up the temporary print sheet
+    // afterprint cleans up the temporary print sheet and removes body print class
     window.dispatchEvent(new Event('afterprint'))
     expect(document.body.querySelector('.piframe-pdf-print-root')).toBeNull()
+    expect(document.body.classList.contains('piframe-pdf-printing')).toBe(false)
 
     // Cmd/Ctrl+P shortcut also triggers print
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', metaKey: true, bubbles: true }))
@@ -911,9 +913,11 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
       expect(printSpy).toHaveBeenCalledTimes(2)
     })
     expect(document.body.querySelector('.piframe-pdf-print-root')).not.toBeNull()
+    expect(document.body.classList.contains('piframe-pdf-printing')).toBe(true)
 
-    // Unmount cleans up any lingering print sheet
+    // Unmount cleans up any lingering print sheet and removes body print class
     cleanup()
     expect(document.body.querySelector('.piframe-pdf-print-root')).toBeNull()
+    expect(document.body.classList.contains('piframe-pdf-printing')).toBe(false)
   })
 })

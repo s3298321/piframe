@@ -1,9 +1,7 @@
-import { useEffect, useState } from 'react'
-import type { JSX } from 'react'
-import { createPortal } from 'react-dom'
+import { useState, type JSX } from 'react'
 import { getFileHandlerKey } from '@shared/file-handlers'
 import type { PiframeFileHandlerContribution } from '@shared/types'
-import ActionButton from './ActionButton'
+import { Badge, Button, Checkbox, Dialog } from '@piframe/ui/react'
 
 export interface OpenWithDialogProps {
   fileName: string
@@ -17,8 +15,7 @@ export interface OpenWithDialogProps {
 
 /**
  * Picker dialog for choosing which installed extension opens a file when multiple
- * file handlers claim the same format. Includes a "Set as default" option (checked by default)
- * persisted per vault.
+ * file handlers claim the same format.
  */
 export default function OpenWithDialog({
   fileName,
@@ -37,44 +34,26 @@ export default function OpenWithDialog({
   const [selectedKey, setSelectedKey] = useState<string>(initialKey)
   const [setAsDefault, setSetAsDefault] = useState<boolean>(true)
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onCancel()
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onCancel])
-
   const submit = (): void => {
     if (!selectedKey) return
     onConfirm(selectedKey, setAsDefault)
   }
 
-  return createPortal(
-    <div
-      className="dialog-backdrop"
-      role="presentation"
-      onPointerDown={(event) => {
-        if (event.target === event.currentTarget) {
-          event.preventDefault()
-          onCancel()
-        }
-      }}
+  return (
+    <Dialog
+      className="open-with-dialog"
+      ariaLabelledBy="piframe-open-with-title"
+      onClose={onCancel}
     >
       <form
-        className="dialog open-with-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="piframe-open-with-title"
         onSubmit={(event) => {
           event.preventDefault()
           submit()
         }}
       >
-        <h2 id="piframe-open-with-title">Open “{fileName}” with</h2>
+        <h2 id="piframe-open-with-title" className="pf-dialog-title">
+          Open “{fileName}” with
+        </h2>
 
         <div className="open-with-list" role="radiogroup" aria-label="Available file handlers">
           {handlers.map((handler) => {
@@ -99,31 +78,33 @@ export default function OpenWithDialog({
                   <span className="open-with-option-label">{handler.label}</span>
                   <span className="open-with-option-ext">{handler.extensionId}</span>
                 </span>
-                {badge && <span className="plugin-chip open-with-badge">{badge}</span>}
+                {badge && (
+                  <Badge mono className="open-with-badge">
+                    {badge}
+                  </Badge>
+                )}
               </button>
             )
           })}
         </div>
 
-        <label className="open-with-default-toggle">
-          <input
-            type="checkbox"
-            checked={setAsDefault}
-            onChange={(event) => setSetAsDefault(event.target.checked)}
-          />
-          <span>Always use for {overrideTargetLabel} in this vault</span>
-        </label>
+        <Checkbox
+          muted
+          wrapperClassName="open-with-default-toggle"
+          checked={setAsDefault}
+          onChange={(event) => setSetAsDefault(event.target.checked)}
+          label={`Always use for ${overrideTargetLabel} in this vault`}
+        />
 
-        <div className="actions">
-          <ActionButton icon="close" className="secondary dialog-cancel" onClick={onCancel}>
+        <div className="pf-dialog-actions actions">
+          <Button variant="secondary" icon="close" className="dialog-cancel" onClick={onCancel}>
             Cancel
-          </ActionButton>
-          <ActionButton type="submit" icon="check" disabled={!selectedKey}>
+          </Button>
+          <Button type="submit" icon="check" disabled={!selectedKey}>
             Open
-          </ActionButton>
+          </Button>
         </div>
       </form>
-    </div>,
-    document.body
+    </Dialog>
   )
 }

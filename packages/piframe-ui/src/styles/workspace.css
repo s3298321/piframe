@@ -1,0 +1,290 @@
+/* @piframe/ui — Workspace Chrome: File Pane Header, Toolbars, FindBar, ReadingSize, AskAbout */
+
+.pf-pane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  overflow: hidden;
+}
+
+.pf-pane--transparent {
+  background: transparent;
+}
+
+/* Standardized 52px File Pane Header */
+.pf-pane-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: var(--pane-heading-height, 52px);
+  height: var(--pane-heading-height, 52px);
+  padding: var(--pane-heading-padding-top, 12px) 20px var(--pane-heading-padding-bottom, 12px);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  min-width: 0;
+}
+
+.pf-pane-header--borderless {
+  border-bottom: 0;
+}
+
+.pf-pane-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.pf-pane-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(19px * var(--reading-scale, 1));
+  line-height: 1.3;
+  font-weight: var(--heading-weight);
+}
+
+.pf-pane-status {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.pf-pane-status--dirty {
+  color: var(--fg);
+}
+
+.pf-pane-status--err {
+  color: var(--err);
+}
+
+.pf-pane-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: none;
+}
+
+/* Secondary Toolbar */
+.pf-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding: 5px 14px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.pf-toolbar--nowrap {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.pf-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+
+.pf-toolbar-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 0.2rem;
+  background: var(--border);
+  flex: none;
+}
+
+.pf-toolbar-spacer {
+  flex: 1 1 0;
+  min-width: 8px;
+}
+
+/* Find Bar (inline bar & floating overlay variants) */
+.pf-find-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 6px 12px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.78rem;
+}
+
+.pf-find-bar--floating {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  z-index: 30;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.45rem;
+  width: min(380px, calc(100% - 32px));
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-lg);
+  box-shadow: var(--pf-shadow-lg);
+  animation: pf-surface-enter var(--pf-dur-fast) var(--ease);
+}
+
+.pf-find-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  width: 100%;
+}
+
+.pf-find-bar-row .pf-input {
+  flex: 1 1 0;
+}
+
+.pf-find-bar-count {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 0.25rem;
+}
+
+/* Reading Size Floating Pill */
+.pf-reading-size-strip {
+  position: sticky;
+  bottom: 0;
+  height: 0;
+  z-index: 4;
+}
+
+.pf-reading-size {
+  position: absolute;
+  left: 1rem;
+  bottom: 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-xl);
+  background-color: var(--card);
+  box-shadow: 0 6px 18px rgb(var(--shadow-rgb) / 0.28);
+}
+
+.pf-reading-size button {
+  background: none;
+  border: 0;
+  border-radius: 9px;
+  padding: 0.2rem 0.3rem;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.pf-reading-size button span {
+  margin-left: 1px;
+}
+
+.pf-reading-size-smaller {
+  font-size: 11px;
+}
+
+.pf-reading-size-larger {
+  font-size: 14px;
+}
+
+.pf-reading-size-value {
+  min-width: 3.2em;
+  font-size: 10.5px;
+  padding: 0.15rem 0.2rem;
+  cursor: text;
+}
+
+.pf-reading-size-field {
+  width: 3.6em;
+  min-width: 0;
+  margin: 1px 0;
+  padding: 0.12rem 0.2rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--pf-radius-control);
+  outline: none;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-reading-size button:not(:disabled):hover {
+  color: var(--fg);
+  background: var(--chip-bg);
+}
+
+.pf-reading-size button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pf-reading-size button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+/* Floating "Ask about this" selection pill */
+::highlight(ask-quote) {
+  background: var(--accent-ring);
+}
+
+::highlight(document-ask-quote) {
+  background: rgb(80 120 240 / 0.26);
+}
+
+.pf-ask-about {
+  position: fixed;
+  transform: translate(-50%, -125%);
+  z-index: 40;
+  white-space: nowrap;
+  padding: 0.3125rem 0.68rem 0.25rem;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.25;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-pill);
+  background: var(--accent);
+  color: var(--accent-fg);
+  background-clip: padding-box;
+  box-shadow: 0 6px 18px rgb(var(--shadow-rgb) / 0.26);
+  cursor: pointer;
+  animation: pf-surface-enter 160ms var(--ease);
+}
+
+.pf-ask-about:hover {
+  background: color-mix(in srgb, var(--accent) 92%, var(--accent-fg));
+}
+
+.pf-ask-about:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

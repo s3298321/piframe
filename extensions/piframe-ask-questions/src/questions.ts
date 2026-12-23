@@ -1,3 +1,11 @@
+import { createStyleManager } from '@piframe/ui/core'
+import {
+  createBanner,
+  createButton,
+  createIconButton,
+  createInput,
+  createTextarea
+} from '@piframe/ui/dom'
 import stylesCss from './styles.css?inline'
 import type {
   AskQuestionsPromptPayload,
@@ -12,24 +20,8 @@ import type {
 const STYLE_ELEMENT_ID = 'piframe-ask-questions-styles'
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
-let activeStyleMountCount = 0
+const styleManager = createStyleManager(STYLE_ELEMENT_ID, stylesCss)
 let historyPanelCounter = 0
-
-function acquireStyles(): void {
-  activeStyleMountCount += 1
-  if (typeof document === 'undefined') return
-  if (document.getElementById(STYLE_ELEMENT_ID)) return
-  const style = document.createElement('style')
-  style.id = STYLE_ELEMENT_ID
-  style.textContent = stylesCss
-  document.head.appendChild(style)
-}
-
-function releaseStyles(): void {
-  activeStyleMountCount = Math.max(0, activeStyleMountCount - 1)
-  if (activeStyleMountCount > 0 || typeof document === 'undefined') return
-  document.getElementById(STYLE_ELEMENT_ID)?.remove()
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -156,42 +148,6 @@ function parseToolDetails(raw: unknown): AskQuestionsToolDetails | null {
   }
 }
 
-function createBackIcon(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg')
-  svg.setAttribute('width', '16')
-  svg.setAttribute('height', '16')
-  svg.setAttribute('viewBox', '0 0 16 16')
-  svg.setAttribute('fill', 'none')
-  svg.setAttribute('aria-hidden', 'true')
-  const path = document.createElementNS(SVG_NS, 'path')
-  path.setAttribute('d', 'm10 3-5 5 5 5')
-  path.setAttribute('stroke', 'currentColor')
-  path.setAttribute('stroke-width', '1.7')
-  path.setAttribute('stroke-linecap', 'round')
-  path.setAttribute('stroke-linejoin', 'round')
-  svg.appendChild(path)
-  return svg
-}
-
-function createChevronRightIcon(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg')
-  svg.setAttribute('class', 'action-button-icon')
-  svg.setAttribute('viewBox', '0 0 24 24')
-  svg.setAttribute('width', '14')
-  svg.setAttribute('height', '14')
-  svg.setAttribute('aria-hidden', 'true')
-  svg.setAttribute('focusable', 'false')
-  svg.setAttribute('fill', 'none')
-  svg.setAttribute('stroke', 'currentColor')
-  svg.setAttribute('stroke-width', '1.7')
-  svg.setAttribute('stroke-linecap', 'round')
-  svg.setAttribute('stroke-linejoin', 'round')
-  const path = document.createElementNS(SVG_NS, 'path')
-  path.setAttribute('d', 'm9 5 7 7-7 7')
-  svg.appendChild(path)
-  return svg
-}
-
 function createHistoryChevronIcon(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg')
   svg.setAttribute('class', 'ask-question-chevron')
@@ -215,14 +171,17 @@ function createPreviousQuestionButton(
   disabled: boolean,
   onClick: () => void
 ): HTMLButtonElement {
-  const btn = document.createElement('button')
-  btn.type = 'button'
-  btn.className = 'ask-question-back'
-  btn.setAttribute('aria-label', 'Previous question')
+  const btn = createIconButton({
+    icon: 'chevronLeft',
+    iconSize: 15,
+    variant: 'secondary',
+    pill: true,
+    disabled,
+    ariaLabel: 'Previous question',
+    className: 'ask-question-back',
+    onClick
+  })
   btn.title = 'Previous question'
-  btn.disabled = disabled
-  btn.appendChild(createBackIcon())
-  btn.addEventListener('click', onClick)
   return btn
 }
 
@@ -293,10 +252,14 @@ function renderPendingWizard(container: HTMLElement, ctx: ChatBlockContext): () 
   const actionsEl = document.createElement('div')
   actionsEl.className = 'ask-question-actions'
 
-  const errorEl = document.createElement('p')
-  errorEl.setAttribute('role', 'alert')
-  errorEl.className = 'ask-question-error'
+  const errorEl = createBanner({
+    message: '',
+    tone: 'err',
+    className: 'ask-question-error'
+  })
   errorEl.hidden = true
+  errorEl.style.display = 'none'
+  const errorMessageEl = errorEl.querySelector<HTMLSpanElement>('.pf-banner-main > span')!
 
   section.append(positionEl, pageSlot, actionsEl, errorEl)
   container.appendChild(section)
@@ -326,11 +289,13 @@ function renderPendingWizard(container: HTMLElement, ctx: ChatBlockContext): () 
 
   const syncError = (): void => {
     if (errorText) {
-      errorEl.textContent = errorText
+      errorMessageEl.textContent = errorText
       errorEl.hidden = false
+      errorEl.style.display = ''
     } else {
-      errorEl.textContent = ''
+      errorMessageEl.textContent = ''
       errorEl.hidden = true
+      errorEl.style.display = 'none'
     }
   }
 
@@ -458,12 +423,13 @@ function renderPendingWizard(container: HTMLElement, ctx: ChatBlockContext): () 
     }
 
     if (isFreeText) {
-      const textarea = document.createElement('textarea')
-      textarea.rows = 3
+      const textarea = createTextarea({
+        value: draft.skipped ? '' : draft.customText,
+        placeholder: question.placeholder ?? 'Your answer…',
+        rows: 3,
+        ariaLabel: question.question
+      })
       textarea.maxLength = 2500
-      textarea.setAttribute('aria-label', question.question)
-      textarea.placeholder = question.placeholder ?? 'Your answer…'
-      textarea.value = draft.skipped ? '' : draft.customText
       textarea.addEventListener('input', () => {
         draft.customText = textarea.value
         draft.selected = []
@@ -599,13 +565,14 @@ function renderPendingWizard(container: HTMLElement, ctx: ChatBlockContext): () 
           customRow.appendChild(num)
         }
 
-        const input = document.createElement('input')
-        input.className = 'ask-custom-input'
-        input.type = 'text'
-        input.setAttribute('aria-label', 'Your own answer')
-        input.placeholder = question.placeholder ?? 'Your own answer…'
+        const input = createInput({
+          type: 'text',
+          value: draft.skipped ? '' : draft.customText,
+          placeholder: question.placeholder ?? 'Your own answer…',
+          ariaLabel: 'Your own answer',
+          className: 'ask-custom-input'
+        })
         input.maxLength = 2500
-        input.value = draft.skipped ? '' : draft.customText
         input.addEventListener('input', () => {
           draft.skipped = false
           draft.customText = input.value
@@ -645,27 +612,25 @@ function renderPendingWizard(container: HTMLElement, ctx: ChatBlockContext): () 
       actionsEl.appendChild(currentBackBtn)
     }
 
-    const skipBtn = document.createElement('button')
-    skipBtn.type = 'button'
-    skipBtn.className = 'action-button ghost ask-question-skip'
-    skipBtn.textContent = 'Skip'
-    skipBtn.disabled = changing
-    skipBtn.addEventListener('click', () => {
-      void move('skip')
+    const skipBtn = createButton({
+      label: 'Skip',
+      variant: 'ghost',
+      disabled: changing,
+      className: 'ask-question-skip',
+      onClick: () => {
+        void move('skip')
+      }
     })
     currentSkipBtn = skipBtn
 
-    const primaryBtn = document.createElement('button')
-    primaryBtn.type = 'button'
-    primaryBtn.className = 'action-button primary'
-    primaryBtn.disabled = changing || !hasDraftAnswer(draft)
-    if (last) {
-      primaryBtn.textContent = 'Send answers'
-    } else {
-      primaryBtn.append(document.createTextNode('Next'), createChevronRightIcon())
-    }
-    primaryBtn.addEventListener('click', () => {
-      void move('answer')
+    const primaryBtn = createButton({
+      label: last ? 'Send answers' : 'Next',
+      ...(last ? {} : { iconRight: 'chevronRight' as const }),
+      variant: 'primary',
+      disabled: changing || !hasDraftAnswer(draft),
+      onClick: () => {
+        void move('answer')
+      }
     })
     currentPrimaryBtn = primaryBtn
 
@@ -728,13 +693,14 @@ function renderToolSummary(container: HTMLElement, ctx: ChatBlockContext): () =>
     const card = document.createElement('div')
     card.className = 'ask-questions'
     card.dataset.ask = 'none'
-    const p = document.createElement('p')
-    p.className = 'ask-question-status'
-    p.textContent =
-      ctx.status === 'blocked'
-        ? 'Questions blocked before response.'
-        : 'Questions tool failed before receiving answers.'
-    card.appendChild(p)
+    const banner = createBanner({
+      message:
+        ctx.status === 'blocked'
+          ? 'Questions blocked before response.'
+          : 'Questions tool failed before receiving answers.',
+      tone: ctx.status === 'blocked' ? 'warn' : 'err'
+    })
+    card.appendChild(banner)
     container.appendChild(card)
     return () => {
       card.remove()
@@ -854,15 +820,16 @@ function renderToolSummary(container: HTMLElement, ctx: ChatBlockContext): () =>
         }
       })
 
-      const nextBtn = document.createElement('button')
-      nextBtn.type = 'button'
-      nextBtn.className = 'action-button ghost'
-      nextBtn.disabled = index === questions.length - 1
-      nextBtn.append(document.createTextNode('Next'), createChevronRightIcon())
-      nextBtn.addEventListener('click', () => {
-        if (index < questions.length - 1) {
-          index += 1
-          renderHistoryStep()
+      const nextBtn = createButton({
+        label: 'Next',
+        iconRight: 'chevronRight',
+        variant: 'ghost',
+        disabled: index === questions.length - 1,
+        onClick: () => {
+          if (index < questions.length - 1) {
+            index += 1
+            renderHistoryStep()
+          }
         }
       })
 
@@ -889,7 +856,7 @@ function renderToolSummary(container: HTMLElement, ctx: ChatBlockContext): () =>
 }
 
 export function mount(container: HTMLElement, ctx: ChatBlockContext): () => void {
-  acquireStyles()
+  const releaseStyles = styleManager.acquire()
   let innerCleanup: (() => void) | null = null
 
   if (ctx.mode === 'pending') {

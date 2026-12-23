@@ -14,6 +14,7 @@ import type {
   VaultState,
   VaultTreeNode
 } from '@shared/types'
+import { Banner } from '@piframe/ui/react'
 import { applyThemeVariables } from '../core'
 import ActionButton, { Icon } from './components/ActionButton'
 import ConfirmDialog, { type ConfirmRequest } from './components/ConfirmDialog'
@@ -1092,12 +1093,9 @@ function VaultWorkspaceShell({
       />
 
       {errorBanner && (
-        <div className="writing-error" role="alert">
-          <span>{errorBanner}</span>
-          <button type="button" className="ghost" onClick={() => setErrorBanner(null)}>
-            Dismiss
-          </button>
-        </div>
+        <Banner tone="err" variant="bar" onDismiss={() => setErrorBanner(null)}>
+          {errorBanner}
+        </Banner>
       )}
 
       <div className="body">

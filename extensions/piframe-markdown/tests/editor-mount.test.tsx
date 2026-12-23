@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act } from 'react'
+import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount as mountEditor } from '../src/renderer/editor'
 import { mount as mountSettings } from '../src/renderer/settings'
@@ -279,12 +282,19 @@ describe('piframe-markdown extension mount & settings tab', () => {
     await act(async () => {
       menuTrigger.click()
     })
-    const items = Array.from(container.querySelectorAll('.workspace-menu-item')) as HTMLButtonElement[]
-    const wideItem = items.find((el) => el.textContent?.includes('Wide text'))!
-    const lineNumItem = items.find((el) => el.textContent?.includes('Line numbers'))!
-
+    const wideItem = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
+      el.textContent?.includes('Wide text')
+    ) as HTMLButtonElement
     await act(async () => {
       wideItem.click()
+    })
+    await act(async () => {
+      menuTrigger.click()
+    })
+    const lineNumItem = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
+      el.textContent?.includes('Line numbers')
+    ) as HTMLButtonElement
+    await act(async () => {
       lineNumItem.click()
     })
     await flushUi()
@@ -381,7 +391,7 @@ describe('piframe-markdown extension mount & settings tab', () => {
     })
     await flushUi()
 
-    const vaultBtn = Array.from(container.querySelectorAll('.pmd-scope-switch button')).find((b) =>
+    const vaultBtn = Array.from(container.querySelectorAll('.pf-settings-scope-switch button')).find((b) =>
       b.textContent?.includes('This Vault')
     ) as HTMLButtonElement
     expect(vaultBtn.getAttribute('aria-pressed')).toBe('true')
@@ -441,7 +451,7 @@ describe('piframe-markdown extension mount & settings tab', () => {
     await act(async () => {
       menuTrigger.click()
     })
-    const insertSketchBtn = Array.from(container.querySelectorAll('.workspace-menu-item')).find((el) =>
+    const insertSketchBtn = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
       el.textContent?.includes('Insert sketch')
     ) as HTMLButtonElement
     await act(async () => {
@@ -503,5 +513,99 @@ describe('piframe-markdown extension mount & settings tab', () => {
     const sketchFilesAfterClose = [...mock.fileStore.keys()].filter((k) => k.endsWith('.sketch.svg'))
     expect(sketchFilesAfterClose).toHaveLength(1)
     expect(mock.fileStore.get('notes/demo.md')).toContain(sketchFilesAfterClose[0]!.split('/').pop()!)
+  })
+
+  it('keeps line numbers visible for rendered markdown blocks and sizes display math to its line span', async () => {
+    const doc = [
+      'Intro line',
+      '',
+      '$$',
+      '\\int_{-\\infty}^{\\infty} e^{-x^2} dx = \\sqrt{\\pi}',
+      '$$',
+      '',
+      '$$E = mc^2$$',
+      '',
+      '| A | B |',
+      '| - | - |',
+      '| 1 | 2 |',
+      '',
+      '---',
+      '',
+      'After blocks'
+    ].join('\n')
+
+    const mock = createMockFileContext(doc, { showLineNumbers: true })
+    let cleanup: (() => void) | undefined
+
+    await act(async () => {
+      cleanup = mountEditor(container, mock.ctx)
+    })
+    await flushUi()
+
+    const mathBlocks = Array.from(container.querySelectorAll('.writing-math-block')) as HTMLElement[]
+    expect(mathBlocks).toHaveLength(2)
+    expect(mathBlocks[0]!.style.getPropertyValue('--math-lines')).toBe('3')
+    expect(mathBlocks[1]!.style.getPropertyValue('--math-lines')).toBe('1')
+
+    const tableBlock = container.querySelector('.writing-preview-block') as HTMLElement | null
+    expect(tableBlock).not.toBeNull()
+    expect(tableBlock!.style.getPropertyValue('--block-lines')).toBe('3')
+
+    // Every line 1..15 is represented in the line-number gutter (none disappear beside rendered blocks)
+    const gutter = container.querySelector('.cm-lineNumbers') as HTMLElement | null
+    expect(gutter).not.toBeNull()
+    const visibleNumbers = Array.from(gutter!.querySelectorAll('.cm-gutterElement'))
+      .filter((el) => (el as HTMLElement).style.visibility !== 'hidden')
+      .flatMap((el) => {
+        const blockNums = Array.from(el.querySelectorAll('.writing-block-line-number'))
+        return blockNums.length > 0
+          ? blockNums.map((n) => n.textContent?.trim() ?? '')
+          : [el.textContent?.trim() ?? '']
+      })
+      .filter(Boolean)
+
+    expect(visibleNumbers).toEqual(Array.from({ length: 15 }, (_, i) => String(i + 1)))
+
+    // Block widgets must not carry outer vertical margins that CodeMirror cannot measure
+    const styleCss = readFileSync(resolve(import.meta.dirname, '../src/renderer/styles.css'), 'utf8')
+    expect(styleCss).toMatch(/\.writing-math-block\s*\{[^}]*margin:\s*0;/)
+    expect(styleCss).toMatch(/\.writing-preview-block\s*\{[^}]*margin:\s*0;/)
+    expect(styleCss).toMatch(/\.writing-frontmatter-block\s*\{[^}]*margin:\s*0;/)
+
+    await act(async () => {
+      cleanup?.()
+    })
+  })
+
+  it('keeps the starting line number visible beside collapsed frontmatter', async () => {
+    const doc = ['---', 'title: Notes', 'author: Ada', '---', '', 'Body line'].join('\n')
+    const mock = createMockFileContext(doc, { showLineNumbers: true })
+    let cleanup: (() => void) | undefined
+
+    await act(async () => {
+      cleanup = mountEditor(container, mock.ctx)
+    })
+    await flushUi()
+
+    // Move selection onto the body line so frontmatter collapses into its preview widget
+    const content = container.querySelector('.cm-content') as HTMLElement
+    const cmView = EditorView.findFromDOM(content)
+    expect(cmView).not.toBeNull()
+    await act(async () => {
+      cmView!.dispatch({ selection: { anchor: cmView!.state.doc.length } })
+    })
+    await flushUi()
+
+    expect(container.querySelector('.writing-frontmatter-block .writing-frontmatter')).not.toBeNull()
+    const gutter = container.querySelector('.cm-lineNumbers') as HTMLElement
+    const numbers = Array.from(gutter.querySelectorAll('.cm-gutterElement'))
+      .filter((el) => (el as HTMLElement).style.visibility !== 'hidden')
+      .map((el) => el.textContent?.trim())
+      .filter(Boolean)
+    expect(numbers).toEqual(['1', '5', '6'])
+
+    await act(async () => {
+      cleanup?.()
+    })
   })
 })

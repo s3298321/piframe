@@ -1,7 +1,5 @@
-import { useEffect, useRef } from 'react'
-import type { JSX } from 'react'
-import { createPortal } from 'react-dom'
-import ActionButton from './ActionButton'
+import { useEffect, useRef, type JSX } from 'react'
+import { Button, Dialog } from '@piframe/ui/react'
 
 export interface VaultTrustDialogProps {
   vaultName: string
@@ -28,61 +26,54 @@ export default function VaultTrustDialog({
 
   useEffect(() => {
     declineRef.current?.focus()
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault()
-        onDecline()
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [busy, onDecline])
+  }, [])
 
-  return createPortal(
-    <div className="dialog-backdrop" role="presentation">
-      <div
-        className="dialog vault-trust-dialog"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="piframe-vault-trust-title"
-        aria-describedby="piframe-vault-trust-detail"
-      >
-        <h2 id="piframe-vault-trust-title">Trust this vault?</h2>
-        <div className="vault-trust-path" title={vaultPath}>
-          <strong>{vaultName}</strong>
-          <span>{vaultPath}</span>
-        </div>
-        <p id="piframe-vault-trust-detail">
-          Existing Pi extensions in this vault will be loaded, and files in this folder can be
-          accessed by the agent and by installed extensions.
-        </p>
-        {detectedPaths.length > 0 && (
-          <p className="vault-trust-detected">
-            Detected in this vault:{' '}
-            {detectedPaths.map((rel, index) => (
-              <span key={rel}>
-                {index > 0 ? ', ' : ''}
-                <code>{rel}</code>
-              </span>
-            ))}
-          </p>
-        )}
-        <div className="actions">
-          <ActionButton
-            ref={declineRef}
-            icon="close"
-            className="secondary dialog-cancel"
-            disabled={busy}
-            onClick={onDecline}
-          >
-            Don&apos;t trust
-          </ActionButton>
-          <ActionButton icon="check" disabled={busy} onClick={onTrust}>
-            Trust vault
-          </ActionButton>
-        </div>
+  return (
+    <Dialog
+      role="alertdialog"
+      className="vault-trust-dialog"
+      ariaLabelledBy="piframe-vault-trust-title"
+      ariaDescribedBy="piframe-vault-trust-detail"
+      dismissible={!busy}
+      onClose={onDecline}
+    >
+      <h2 id="piframe-vault-trust-title" className="pf-dialog-title">
+        Trust this vault?
+      </h2>
+      <div className="vault-trust-path" title={vaultPath}>
+        <strong>{vaultName}</strong>
+        <span>{vaultPath}</span>
       </div>
-    </div>,
-    document.body
+      <p id="piframe-vault-trust-detail" className="pf-dialog-detail">
+        Existing Pi extensions in this vault will be loaded, and files in this folder can be
+        accessed by the agent and by installed extensions.
+      </p>
+      {detectedPaths.length > 0 && (
+        <p className="vault-trust-detected">
+          Detected in this vault:{' '}
+          {detectedPaths.map((rel, index) => (
+            <span key={rel}>
+              {index > 0 ? ', ' : ''}
+              <code>{rel}</code>
+            </span>
+          ))}
+        </p>
+      )}
+      <div className="pf-dialog-actions actions">
+        <Button
+          ref={declineRef}
+          variant="secondary"
+          icon="close"
+          className="dialog-cancel"
+          disabled={busy}
+          onClick={onDecline}
+        >
+          Don&apos;t trust
+        </Button>
+        <Button icon="check" disabled={busy} onClick={onTrust}>
+          Trust vault
+        </Button>
+      </div>
+    </Dialog>
   )
 }

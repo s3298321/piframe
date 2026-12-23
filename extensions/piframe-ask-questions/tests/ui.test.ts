@@ -103,7 +103,7 @@ describe('piframe-ask-questions UI — one-at-a-time QuestionWizard', () => {
     expect(container.querySelector('.ask-custom-option .ask-option-number')?.textContent).toBe('4.')
 
     // Next button disabled until answered
-    const nextBtn1 = container.querySelector<HTMLButtonElement>('.ask-question-actions .primary')!
+    const nextBtn1 = container.querySelector<HTMLButtonElement>('.ask-question-actions .pf-btn--primary')!
     expect(nextBtn1.disabled).toBe(true)
     expect(nextBtn1.textContent).toContain('Next')
 
@@ -133,7 +133,7 @@ describe('piframe-ask-questions UI — one-at-a-time QuestionWizard', () => {
     customInput2.value = 'Cycling'
     customInput2.dispatchEvent(new Event('input', { bubbles: true }))
 
-    const nextBtn2 = container.querySelector<HTMLButtonElement>('.ask-question-actions .primary')!
+    const nextBtn2 = container.querySelector<HTMLButtonElement>('.ask-question-actions .pf-btn--primary')!
     expect(nextBtn2.disabled).toBe(false)
     nextBtn2.click()
     await flushMicrotasks()
@@ -145,7 +145,7 @@ describe('piframe-ask-questions UI — one-at-a-time QuestionWizard', () => {
     )
     expect(container.querySelector('.ask-question-hint')).toBeNull()
 
-    const sendBtn = container.querySelector<HTMLButtonElement>('.ask-question-actions .primary')!
+    const sendBtn = container.querySelector<HTMLButtonElement>('.ask-question-actions .pf-btn--primary')!
     expect(sendBtn.textContent).toBe('Send answers')
     expect(sendBtn.disabled).toBe(true)
 
@@ -156,7 +156,7 @@ describe('piframe-ask-questions UI — one-at-a-time QuestionWizard', () => {
     expect(container.querySelector<HTMLInputElement>('.ask-custom-input')?.value).toBe('Cycling')
 
     // Go forward again to Q3 and type answer
-    container.querySelector<HTMLButtonElement>('.ask-question-actions .primary')!.click()
+    container.querySelector<HTMLButtonElement>('.ask-question-actions .pf-btn--primary')!.click()
     await flushMicrotasks()
 
     const textarea = container.querySelector<HTMLTextAreaElement>('.ask-questions textarea')!
@@ -164,7 +164,7 @@ describe('piframe-ask-questions UI — one-at-a-time QuestionWizard', () => {
     textarea.dispatchEvent(new Event('input', { bubbles: true }))
 
     const finalSendBtn = container.querySelector<HTMLButtonElement>(
-      '.ask-question-actions .primary'
+      '.ask-question-actions .pf-btn--primary'
     )!
     expect(finalSendBtn.disabled).toBe(false)
     finalSendBtn.click()
@@ -291,7 +291,7 @@ describe('piframe-ask-questions UI — one-at-a-time QuestionWizard', () => {
                   textarea.value = 'Initial v0.1.0 release'
                   textarea.dispatchEvent(new Event('input', { bubbles: true }))
                   container
-                    .querySelector<HTMLButtonElement>('.ask-question-actions .primary')!
+                    .querySelector<HTMLButtonElement>('.ask-question-actions .pf-btn--primary')!
                     .click()
                 }, 0)
               })
@@ -340,7 +340,7 @@ describe('piframe-ask-questions UI — one-at-a-time QuestionWizard', () => {
 
     // Click Next inside history -> shows Question 2 of 2
     const historyNextBtn = container.querySelector<HTMLButtonElement>(
-      '.ask-question-history .ask-question-actions button.action-button'
+      '.ask-question-history .ask-question-actions button.pf-btn'
     )!
     historyNextBtn.click()
     expect(container.querySelector('.ask-question-position')?.textContent).toBe('Question 2 of 2')

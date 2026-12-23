@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { quoteSelectionText } from '@piframe/ui/core'
+import { AskAboutPill, Button, LoadingState, ReadingSizePill } from '@piframe/ui/react'
 import { findLesson, itemSiblings, lessonKey } from '../../core/manifest'
-import { quoteSelectionText } from '../../core/quote-selection'
 import { QUOTE_HIGHLIGHT } from '../../core/vizbridge'
 import type {
   ChatQuote,
@@ -11,10 +12,9 @@ import type {
   QuizAttempt
 } from '../../shared/types'
 import { ExerciseBlockView, renderLessonBlock, type VizSelectionOffer } from '../blocks/LessonBlocks'
-import ActionButton from '../components/ActionButton'
 import { CourseSidebar } from '../components/CourseSidebar'
 import LessonHeader from '../components/LessonHeader'
-import ReadingSize from '../components/ReadingSize'
+import type { CodeTextSelection } from '../components/PythonCodeEditor'
 import { isElementActive, loadViewState, saveViewState } from '../nav-state'
 import { itemRoute, type Screen } from '../routes'
 import type { OpenCourseClient } from '../rpc-client'
@@ -29,6 +29,8 @@ interface AskOffer {
   text: string
   x: number
   y: number
+  lineStart?: number
+  lineEnd?: number
   mark: () => void
   unmark: () => void
 }
@@ -140,9 +142,10 @@ export function LessonView({
   }, [])
 
   useEffect(() => {
+    const toEl = (node: Node): Element | null => (node instanceof Element ? node : node.parentElement)
     const onUp = (event: MouseEvent): void => {
       if (!active || !isElementActive(bodyRef.current)) return
-      if ((event.target as Element | null)?.closest('.ask-about')) return
+      if ((event.target as Element | null)?.closest('.ask-about, .cm-editor')) return
       const sel = window.getSelection()
       const text = quoteSelectionText(sel).trim()
       if (!sel || !text || sel.rangeCount === 0) {
@@ -150,9 +153,13 @@ export function LessonView({
         return
       }
       const range = sel.getRangeAt(0)
-      const node = range.commonAncestorContainer
-      const el = node instanceof Element ? node : node.parentElement
-      if (el?.closest('.python-cell .cm-editor')) return
+      if (
+        toEl(range.startContainer)?.closest('.cm-editor') ||
+        toEl(range.endContainer)?.closest('.cm-editor')
+      ) {
+        return
+      }
+      const el = toEl(range.commonAncestorContainer)
       if (!el?.closest('[data-ask="lesson"]') || !bodyRef.current?.contains(el)) {
         setOffer(null)
         return
@@ -163,7 +170,7 @@ export function LessonView({
       setOffer({
         text,
         x: box.left + box.width / 2,
-        y: box.top,
+        y: Math.max(60, box.top),
         mark: () => markPassage(kept),
         unmark: () => markPassage(null)
       })
@@ -204,7 +211,27 @@ export function LessonView({
     setOffer(vizOffer)
   }, [])
 
-  const askNow = (text: string): void => {
+  const handleCodeSelection = useCallback(
+    (selection: CodeTextSelection | null): void => {
+      if (!active || !isElementActive(bodyRef.current)) return
+      if (!selection) {
+        setOffer(null)
+        return
+      }
+      setOffer({
+        text: selection.text,
+        x: selection.x,
+        y: selection.y,
+        lineStart: selection.lineStart,
+        lineEnd: selection.lineEnd,
+        mark: selection.collapse,
+        unmark: () => undefined
+      })
+    },
+    [active]
+  )
+
+  const askNow = (text: string, lineStart?: number, lineEnd?: number): void => {
     const courseTitle = course?.title ?? courseId
     const moduleTitle = found?.ref.moduleTitle ?? moduleId
     const lessonTitle = found?.lesson.title ?? lessonId
@@ -217,6 +244,8 @@ export function LessonView({
     onAskAbout({
       text,
       source: 'extension',
+      ...(lineStart !== undefined ? { lineStart } : {}),
+      ...(lineEnd !== undefined ? { lineEnd } : {}),
       meta: {
         courseId,
         moduleId,
@@ -248,7 +277,7 @@ export function LessonView({
       <div className="body">
         <div className="content scroll">
           <div className="content-inner">
-            <p className="meta">Loading lesson…</p>
+            <LoadingState label="Loading lesson…" />
           </div>
         </div>
       </div>
@@ -306,49 +335,51 @@ export function LessonView({
               },
               openExerciseId,
               onVizSelection: handleVizSelection,
+              onCodeSelection: handleCodeSelection,
               onAskDirect: askNow,
               onOpenExternal
             })
           )}
 
           <div className="lesson-nav">
-            <ActionButton
+            <Button
               icon="check"
-              className={completed ? 'secondary' : ''}
+              variant={completed ? 'secondary' : 'primary'}
               onClick={() =>
                 void client.toggleLesson(courseId, moduleId, lessonId).then(setProgress)
               }
             >
               {completed ? 'Lesson completed' : 'Mark lesson completed'}
-            </ActionButton>
+            </Button>
           </div>
 
           <div className="lesson-nav">
             {neighbours.prev ? (
-              <ActionButton
+              <Button
                 icon="left"
-                className="secondary"
+                variant="secondary"
                 aria-label={`Previous: ${neighbours.prev.title}`}
                 onClick={() => navigate(itemRoute(courseId, neighbours.prev!))}
               >
                 {neighbours.prev.title}
-              </ActionButton>
+              </Button>
             ) : (
               <span />
             )}
             <span className="spacer" />
             {neighbours.next && (
-              <ActionButton
+              <Button
                 icon="right"
+                variant="primary"
                 aria-label={`Next: ${neighbours.next.title}`}
                 onClick={() => navigate(itemRoute(courseId, neighbours.next!))}
               >
                 {neighbours.next.title}
-              </ActionButton>
+              </Button>
             )}
           </div>
         </div>
-        <ReadingSize scale={readingScale} onChange={onReadingScaleChange} />
+        <ReadingSizePill scale={readingScale} onChange={onReadingScaleChange} />
       </div>
 
       {editorOpen && openExercise && (
@@ -379,31 +410,27 @@ export function LessonView({
           }
           onClose={() => {
             setOpenExerciseId(null)
+            setOffer(null)
             requestAnimationFrame(() => {
               if (contentRef.current) contentRef.current.scrollTop = savedScroll.current
             })
           }}
           onProgress={setProgress}
+          onCodeSelection={handleCodeSelection}
         />
       )}
 
       {offer && (
-        <button
-          type="button"
-          className="ask-about"
-          style={{
-            left: Math.min(Math.max(offer.x, 64), window.innerWidth - 64),
-            top: offer.y
-          }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            offer.mark()
-            askNow(offer.text)
+        <AskAboutPill
+          x={Math.min(Math.max(offer.x, 64), Math.max(64, window.innerWidth - 64))}
+          y={Math.max(52, offer.y)}
+          onAsk={() => {
+            const current = offer
             setOffer(null)
+            current.mark()
+            askNow(current.text, current.lineStart, current.lineEnd)
           }}
-        >
-          Ask about this
-        </button>
+        />
       )}
     </div>
   )

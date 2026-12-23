@@ -8,8 +8,21 @@ import {
   type CSSProperties,
   type JSX
 } from 'react'
+import { quoteSelectionText } from '@piframe/ui/core'
+import {
+  AskAboutPill,
+  Badge,
+  Banner,
+  Button,
+  Icon,
+  IconButton,
+  LoadingState,
+  ReadingSizePill,
+  Textarea,
+  Toolbar,
+  ToolbarGroup
+} from '@piframe/ui/react'
 import { renderMarkdown } from '../../core/markdown'
-import { quoteSelectionText } from '../../core/quote-selection'
 import {
   MAX_NOTEBOOK_CELLS,
   type ChatQuote,
@@ -21,8 +34,7 @@ import {
 } from '../../shared/types'
 import { CellOutputView } from '../components/CellOutputView'
 import { CourseSidebar } from '../components/CourseSidebar'
-import { PythonCodeEditor } from '../components/PythonCodeEditor'
-import ReadingSize from '../components/ReadingSize'
+import { PythonCodeEditor, type CodeTextSelection } from '../components/PythonCodeEditor'
 import { isElementActive, loadViewState, saveViewState } from '../nav-state'
 import type { Screen } from '../routes'
 import type { OpenCourseClient } from '../rpc-client'
@@ -32,121 +44,18 @@ interface NotebookViewSavedState extends Record<string, unknown> {
   activeCellId?: string | null
 }
 
-const AUTOSAVE_MS = 500
-
-type NbIconName =
-  | 'play'
-  | 'stop'
-  | 'restart'
-  | 'power'
-  | 'eraser'
-  | 'plus'
-  | 'trash'
-  | 'up'
-  | 'down'
-  | 'edit'
-  | 'fileCode'
-  | 'fileText'
-
-function NbIcon({ name, size = 14 }: { name: NbIconName; size?: number }): JSX.Element {
-  const common = {
-    width: size,
-    height: size,
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 2,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    'aria-hidden': true
-  }
-  switch (name) {
-    case 'play':
-      return (
-        <svg {...common}>
-          <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none" />
-        </svg>
-      )
-    case 'stop':
-      return (
-        <svg {...common}>
-          <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />
-        </svg>
-      )
-    case 'restart':
-      return (
-        <svg {...common}>
-          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-          <path d="M3 3v5h5" />
-        </svg>
-      )
-    case 'power':
-      return (
-        <svg {...common}>
-          <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
-          <line x1="12" y1="2" x2="12" y2="12" />
-        </svg>
-      )
-    case 'eraser':
-      return (
-        <svg {...common}>
-          <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
-          <path d="M22 21H7" />
-          <path d="m5 11 9 9" />
-        </svg>
-      )
-    case 'plus':
-      return (
-        <svg {...common}>
-          <line x1="12" y1="5" x2="12" y2="19" />
-          <line x1="5" y1="12" x2="19" y2="12" />
-        </svg>
-      )
-    case 'trash':
-      return (
-        <svg {...common}>
-          <polyline points="3 6 5 6 21 6" />
-          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-          <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-        </svg>
-      )
-    case 'up':
-      return (
-        <svg {...common}>
-          <polyline points="18 15 12 9 6 15" />
-        </svg>
-      )
-    case 'down':
-      return (
-        <svg {...common}>
-          <polyline points="6 9 12 15 18 9" />
-        </svg>
-      )
-    case 'edit':
-      return (
-        <svg {...common}>
-          <path d="M12 20h9" />
-          <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
-        </svg>
-      )
-    case 'fileCode':
-      return (
-        <svg {...common}>
-          <polyline points="16 18 22 12 16 6" />
-          <polyline points="8 6 2 12 8 18" />
-        </svg>
-      )
-    case 'fileText':
-      return (
-        <svg {...common}>
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-          <polyline points="14 2 14 8 20 8" />
-          <line x1="16" y1="13" x2="8" y2="13" />
-          <line x1="16" y1="17" x2="8" y2="17" />
-        </svg>
-      )
-  }
+interface NotebookAskOffer {
+  text: string
+  x: number
+  y: number
+  cellNumber?: number
+  part?: 'source' | 'output'
+  lineStart?: number
+  lineEnd?: number
+  onAttach?: () => void
 }
+
+const AUTOSAVE_MS = 500
 
 function formatExecutionCount(count: number | undefined, running: boolean): string {
   if (running) return '[*]'
@@ -191,7 +100,7 @@ export function NotebookView({
   const [dirty, setDirty] = useState(false)
   const [status, setStatus] = useState<NotebookStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [offer, setOffer] = useState<{ text: string; x: number; y: number } | null>(null)
+  const [offer, setOffer] = useState<NotebookAskOffer | null>(null)
 
   const cellsRef = useRef<NotebookCell[]>([])
   const revisionRef = useRef(0)
@@ -282,11 +191,39 @@ export function NotebookView({
     }
   }, [vaultPath, routeKey, activeCellId])
 
+  const handleCellEditorSelection = useCallback(
+    (cellId: string, selection: CodeTextSelection | null): void => {
+      if (!active || !isElementActive(rootRef.current)) return
+      if (!selection) {
+        setOffer(null)
+        return
+      }
+      const idx = cellsRef.current.findIndex((c) => c.id === cellId)
+      setOffer({
+        text: selection.text,
+        x: selection.x,
+        y: selection.y,
+        ...(idx >= 0 ? { cellNumber: idx + 1 } : {}),
+        part: 'source',
+        lineStart: selection.lineStart,
+        lineEnd: selection.lineEnd,
+        onAttach: selection.collapse
+      })
+    },
+    [active]
+  )
+
   useEffect(() => {
     const toEl = (node: Node): Element | null => (node instanceof Element ? node : node.parentElement)
     const onMouseUp = (event: MouseEvent): void => {
       if (!active || !isElementActive(rootRef.current)) return
-      if ((event.target as Element | null)?.closest('.ask-about, .nb-cell-editor-wrap')) return
+      if (
+        (event.target as Element | null)?.closest(
+          '.ask-about, .nb-cell-editor, .nb-markdown-textarea'
+        )
+      ) {
+        return
+      }
       const sel = window.getSelection()
       const text = quoteSelectionText(sel).trim()
       if (!sel || !text || sel.rangeCount === 0) {
@@ -294,6 +231,12 @@ export function NotebookView({
         return
       }
       const range = sel.getRangeAt(0)
+      if (
+        toEl(range.startContainer)?.closest('.nb-cell-editor, .cm-editor') ||
+        toEl(range.endContainer)?.closest('.nb-cell-editor, .cm-editor')
+      ) {
+        return
+      }
       const start = toEl(range.startContainer)?.closest('.nb-markdown-preview, .nb-outputs')
       const end = toEl(range.endContainer)?.closest('.nb-markdown-preview, .nb-outputs')
       if (!start || start !== end || !rootRef.current?.contains(start)) {
@@ -302,7 +245,16 @@ export function NotebookView({
       }
       const box = range.getBoundingClientRect()
       if (!box.width && !box.height) return
-      setOffer({ text, x: box.left + box.width / 2, y: Math.max(60, box.top) })
+      const cellId = start.closest('[data-cell-id]')?.getAttribute('data-cell-id') ?? null
+      const idx = cellId ? cellsRef.current.findIndex((c) => c.id === cellId) : -1
+      setOffer({
+        text,
+        x: box.left + box.width / 2,
+        y: Math.max(60, box.top),
+        ...(idx >= 0 ? { cellNumber: idx + 1 } : {}),
+        part: start.matches('.nb-outputs') ? 'output' : 'source',
+        onAttach: () => window.getSelection()?.removeAllRanges()
+      })
     }
     document.addEventListener('mouseup', onMouseUp)
     return () => document.removeEventListener('mouseup', onMouseUp)
@@ -505,8 +457,8 @@ export function NotebookView({
       <div className="body">
         <div className="content scroll">
           <div className="content-inner">
-            <p className="meta">Opening notebook…</p>
-            {error && <p className="error">{error}</p>}
+            <LoadingState label="Opening notebook…" />
+            {error && <Banner tone="err">{error}</Banner>}
           </div>
         </div>
       </div>
@@ -529,79 +481,83 @@ export function NotebookView({
       />
 
       <div className="nb-root" ref={rootRef}>
-        <div className="nb-toolbar" role="toolbar" aria-label="Notebook controls">
-          <div className="nb-toolbar-group">
-            <button
-              type="button"
-              className="pnb-btn secondary"
+        <Toolbar className="nb-toolbar" ariaLabel="Notebook controls">
+          <ToolbarGroup>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="playFilled"
               disabled={!envReady || isBusy}
               onClick={() => void runAll()}
             >
-              <NbIcon name="play" size={12} />
-              <span>Run All</span>
-            </button>
+              Run All
+            </Button>
             {isBusy && (
-              <button type="button" className="pnb-btn danger" onClick={interruptKernel}>
-                <NbIcon name="stop" size={12} />
-                <span>Interrupt</span>
-              </button>
+              <Button variant="danger-subtle" size="sm" icon="stopFilled" onClick={interruptKernel}>
+                Interrupt
+              </Button>
             )}
-            <button
-              type="button"
-              className="pnb-btn ghost"
+            <Button
+              variant="ghost"
+              ink
+              size="sm"
+              icon="restart"
               disabled={!envReady || status?.kernel === 'stopping'}
               onClick={restartKernel}
             >
-              <NbIcon name="restart" size={13} />
-              <span>Restart Kernel</span>
-            </button>
-            <button
-              type="button"
-              className="pnb-btn ghost"
+              Restart Kernel
+            </Button>
+            <Button
+              variant="ghost"
+              ink
+              size="sm"
+              icon="power"
               disabled={!status || status.kernel === 'stopped' || status.kernel === 'stopping'}
               onClick={shutdownKernel}
             >
-              <NbIcon name="power" size={13} />
-              <span>Shutdown Kernel</span>
-            </button>
-            <button
-              type="button"
-              className="pnb-btn ghost"
+              Shutdown Kernel
+            </Button>
+            <Button
+              variant="ghost"
+              ink
+              size="sm"
+              icon="eraser"
               disabled={!hasOutputs || isBusy}
               onClick={clearAllOutputs}
             >
-              <NbIcon name="eraser" size={13} />
-              <span>Clear Outputs</span>
-            </button>
-          </div>
+              Clear Outputs
+            </Button>
+          </ToolbarGroup>
 
-          <span className="nb-toolbar-spacer" />
+          <span className="pf-toolbar-spacer" />
 
           <span className="nb-save-status" role="status">
             {dirty ? 'Saving…' : 'Saved'}
           </span>
 
-          <div className="nb-toolbar-group">
-            <button
-              type="button"
-              className="pnb-btn ghost"
+          <ToolbarGroup>
+            <Button
+              variant="ghost"
+              ink
+              size="sm"
+              icon="plus"
               disabled={cells.length >= MAX_NOTEBOOK_CELLS}
               onClick={() => addCell('code', activeIndex >= 0 ? activeIndex : undefined)}
             >
-              <NbIcon name="plus" size={13} />
-              <span>Code</span>
-            </button>
-            <button
-              type="button"
-              className="pnb-btn ghost"
+              Code
+            </Button>
+            <Button
+              variant="ghost"
+              ink
+              size="sm"
+              icon="plus"
               disabled={cells.length >= MAX_NOTEBOOK_CELLS}
               onClick={() => addCell('markdown', activeIndex >= 0 ? activeIndex : undefined)}
             >
-              <NbIcon name="plus" size={13} />
-              <span>Markdown</span>
-            </button>
-          </div>
-        </div>
+              Markdown
+            </Button>
+          </ToolbarGroup>
+        </Toolbar>
 
         <div
           className="nb-scroll"
@@ -616,12 +572,9 @@ export function NotebookView({
         >
           <div className="nb-canvas">
             {error && (
-              <div className="nb-error-bar" role="alert">
-                <span>{error}</span>
-                <button type="button" className="pnb-btn ghost" onClick={() => setError(null)}>
-                  Dismiss
-                </button>
-              </div>
+              <Banner tone="err" className="nb-error-banner" onDismiss={() => setError(null)}>
+                {error}
+              </Banner>
             )}
 
             {cells.length === 0 ? (
@@ -669,7 +622,7 @@ export function NotebookView({
                                     interruptKernel()
                                   }}
                                 >
-                                  <NbIcon name="stop" />
+                                  <Icon name="stopFilled" size={13} />
                                 </button>
                               ) : (
                                 <button
@@ -683,13 +636,15 @@ export function NotebookView({
                                     void runCell(cell.id, false)
                                   }}
                                 >
-                                  <NbIcon name="play" />
+                                  <Icon name="playFilled" size={13} />
                                 </button>
                               )}
                               <span className="nb-cell-count" data-testid="cell-execution-count">
                                 {formatExecutionCount(cell.execution?.count, running)}
                               </span>
-                              <span className="nb-cell-type-badge">py</span>
+                              <Badge variant="tag" mono>
+                                py
+                              </Badge>
                             </>
                           ) : (
                             editingMd && (
@@ -704,9 +659,11 @@ export function NotebookView({
                                     finishEditMarkdown(cell.id, false)
                                   }}
                                 >
-                                  <NbIcon name="play" />
+                                  <Icon name="playFilled" size={13} />
                                 </button>
-                                <span className="nb-cell-type-badge">md</span>
+                                <Badge variant="tag" mono>
+                                  md
+                                </Badge>
                               </>
                             )
                           )}
@@ -717,73 +674,63 @@ export function NotebookView({
                           onClick={(e) => e.stopPropagation()}
                         >
                           {isMarkdown && !editingMd && (
-                            <button
-                              type="button"
-                              className="nb-cell-icon-btn"
+                            <IconButton
+                              icon="edit"
+                              size="sm"
                               aria-label="Edit markdown"
-                              title="Edit markdown"
+                              tooltip="Edit markdown"
                               onClick={() => {
                                 setActiveCellId(cell.id)
                                 setEditingMarkdownIds((prev) => new Set(prev).add(cell.id))
                               }}
-                            >
-                              <NbIcon name="edit" />
-                            </button>
+                            />
                           )}
-                          <button
-                            type="button"
-                            className="nb-cell-icon-btn"
+                          <IconButton
+                            icon="chevronUp"
+                            size="sm"
                             aria-label="Move cell up"
-                            title="Move cell up"
+                            tooltip="Move cell up"
                             disabled={index === 0}
                             onClick={() => {
                               const copy = [...cells]
                               ;[copy[index - 1], copy[index]] = [copy[index]!, copy[index - 1]!]
                               changeCells(copy)
                             }}
-                          >
-                            <NbIcon name="up" />
-                          </button>
-                          <button
-                            type="button"
-                            className="nb-cell-icon-btn"
+                          />
+                          <IconButton
+                            icon="chevronDown"
+                            size="sm"
                             aria-label="Move cell down"
-                            title="Move cell down"
+                            tooltip="Move cell down"
                             disabled={index === cells.length - 1}
                             onClick={() => {
                               const copy = [...cells]
                               ;[copy[index + 1], copy[index]] = [copy[index]!, copy[index + 1]!]
                               changeCells(copy)
                             }}
-                          >
-                            <NbIcon name="down" />
-                          </button>
-                          <button
-                            type="button"
-                            className="nb-cell-icon-btn"
+                          />
+                          <IconButton
+                            icon="fileCode"
+                            size="sm"
                             aria-label="Insert code cell below"
-                            title="Insert code cell below"
+                            tooltip="Insert code cell below"
                             disabled={cells.length >= MAX_NOTEBOOK_CELLS}
                             onClick={() => addCell('code', index)}
-                          >
-                            <NbIcon name="fileCode" />
-                          </button>
-                          <button
-                            type="button"
-                            className="nb-cell-icon-btn"
+                          />
+                          <IconButton
+                            icon="fileText"
+                            size="sm"
                             aria-label="Insert markdown cell below"
-                            title="Insert markdown cell below"
+                            tooltip="Insert markdown cell below"
                             disabled={cells.length >= MAX_NOTEBOOK_CELLS}
                             onClick={() => addCell('markdown', index)}
-                          >
-                            <NbIcon name="fileText" />
-                          </button>
+                          />
                           {isCode && (cell.execution?.outputs?.length ?? 0) > 0 && (
-                            <button
-                              type="button"
-                              className="nb-cell-icon-btn"
+                            <IconButton
+                              icon="eraser"
+                              size="sm"
                               aria-label="Clear cell output"
-                              title="Clear cell output"
+                              tooltip="Clear cell output"
                               disabled={running}
                               onClick={() => {
                                 void flush()
@@ -795,15 +742,14 @@ export function NotebookView({
                                   })
                                   .catch((err: Error) => setError(err.message))
                               }}
-                            >
-                              <NbIcon name="eraser" />
-                            </button>
+                            />
                           )}
-                          <button
-                            type="button"
-                            className="nb-cell-icon-btn danger"
+                          <IconButton
+                            icon="trash"
+                            variant="danger"
+                            size="sm"
                             aria-label="Delete cell"
-                            title="Delete cell"
+                            tooltip="Delete cell"
                             disabled={running}
                             onClick={() => {
                               const next = cells.filter((c) => c.id !== cell.id)
@@ -818,9 +764,7 @@ export function NotebookView({
                                 setActiveCellId(next[Math.min(index, next.length - 1)]?.id ?? null)
                               }
                             }}
-                          >
-                            <NbIcon name="trash" />
-                          </button>
+                          />
                         </div>
                       </div>
 
@@ -842,6 +786,9 @@ export function NotebookView({
                               onRunAdvance={() => void runCell(cell.id, true)}
                               onSave={() => void flush().catch(() => undefined)}
                               onFocus={() => setActiveCellId(cell.id)}
+                              onTextSelection={(selection) =>
+                                handleCellEditorSelection(cell.id, selection)
+                              }
                             />
                           </div>
                           {cell.execution && (
@@ -853,7 +800,7 @@ export function NotebookView({
                         </>
                       ) : editingMd ? (
                         <div className="nb-cell-editor-wrap">
-                          <textarea
+                          <Textarea
                             className="nb-markdown-textarea"
                             autoFocus
                             placeholder="Write Markdown or LaTeX ($...$)…"
@@ -866,6 +813,28 @@ export function NotebookView({
                                 )
                               )
                             }
+                            onMouseUp={(e) => {
+                              const ta = e.currentTarget
+                              const selected = ta.value
+                                .slice(ta.selectionStart, ta.selectionEnd)
+                                .trim()
+                              if (!selected) {
+                                setOffer(null)
+                                return
+                              }
+                              const rect = ta.getBoundingClientRect()
+                              setOffer({
+                                text: selected,
+                                x: e.clientX || rect.left + rect.width / 2,
+                                y: Math.max(60, (e.clientY || rect.top) - 8),
+                                cellNumber: index + 1,
+                                part: 'source',
+                                onAttach: () => {
+                                  const pos = ta.selectionEnd
+                                  ta.setSelectionRange(pos, pos)
+                                }
+                              })
+                            }}
                             onKeyDown={(e) => {
                               if (e.key === 'Escape') {
                                 e.preventDefault()
@@ -903,57 +872,58 @@ export function NotebookView({
             )}
 
             <div className="nb-bottom-actions">
-              <button
-                type="button"
-                className="pnb-btn secondary"
+              <Button
+                variant="secondary"
+                size="sm"
+                icon="plus"
                 disabled={cells.length >= MAX_NOTEBOOK_CELLS}
                 onClick={() => addCell('code')}
               >
-                <NbIcon name="plus" size={13} />
-                <span>Add Code Cell</span>
-              </button>
-              <button
-                type="button"
-                className="pnb-btn secondary"
+                Add Code Cell
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon="plus"
                 disabled={cells.length >= MAX_NOTEBOOK_CELLS}
                 onClick={() => addCell('markdown')}
               >
-                <NbIcon name="plus" size={13} />
-                <span>Add Markdown Cell</span>
-              </button>
+                Add Markdown Cell
+              </Button>
             </div>
           </div>
         </div>
 
-        <ReadingSize scale={readingScale} onChange={onReadingScaleChange} />
+        <ReadingSizePill scale={readingScale} onChange={onReadingScaleChange} />
       </div>
 
       {offer && (
-        <button
-          type="button"
-          className="ask-about"
-          style={{
-            left: Math.min(Math.max(offer.x, 72), window.innerWidth - 72),
-            top: offer.y
-          }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
+        <AskAboutPill
+          x={Math.min(Math.max(offer.x, 72), Math.max(72, window.innerWidth - 72))}
+          y={Math.max(52, offer.y)}
+          onAsk={() => {
+            const current = offer
+            setOffer(null)
+            current.onAttach?.()
+            const cellSuffix =
+              current.cellNumber !== undefined ? ` (cell ${current.cellNumber})` : ''
             onAskAbout({
-              text: offer.text,
+              text: current.text,
               source: 'extension',
+              ...(current.lineStart !== undefined ? { lineStart: current.lineStart } : {}),
+              ...(current.lineEnd !== undefined ? { lineEnd: current.lineEnd } : {}),
               meta: {
                 courseId,
-                label: `${course.title} — Python notebook`,
+                ...(current.cellNumber !== undefined ? { cellNumber: current.cellNumber } : {}),
+                ...(current.part ? { part: current.part } : {}),
+                label: `${course.title} — Python notebook${cellSuffix}`,
                 context:
-                  `OpenCourse Python notebook for "${course.title}" (course_id="${courseId}"). ` +
+                  `OpenCourse Python notebook for "${course.title}" (course_id="${courseId}")${cellSuffix}. ` +
                   `To inspect notebook cells and outputs or course lessons, call opencourse_read_notebook(course_id="${courseId}") or opencourse_list_course_sections(course_id="${courseId}").`
               }
             })
-            setOffer(null)
           }}
-        >
-          Ask about this
-        </button>
+        />
       )}
     </div>
   )

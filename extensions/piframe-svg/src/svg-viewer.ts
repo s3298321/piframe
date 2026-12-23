@@ -1,12 +1,23 @@
-import { createSvgCodeEditor, type SvgCodeEditorHandle } from './code-editor'
-import { createIcon } from './icons'
+import { clampReadingScale, createStyleManager } from '@piframe/ui/core'
 import {
-  canStepReadingScale,
-  clampReadingScale,
-  formatReadingScale,
-  parseReadingPercent,
-  stepReadingScale
-} from './reading-scale'
+  attachTooltip,
+  createAskAboutPill,
+  createBanner,
+  createButton,
+  createFilePaneHeader,
+  createIcon,
+  createIconButton,
+  createInput,
+  createLoadingState,
+  createReadingSizePill,
+  createSegmentedControl,
+  createStateCard,
+  createToolbar,
+  createToolbarGroup,
+  createToolbarSeparator,
+  type DomMenuItem
+} from '@piframe/ui/dom'
+import { createSvgCodeEditor, type SvgCodeEditorHandle } from './code-editor'
 import stylesCss from './styles.css?inline'
 import {
   clampZoom,
@@ -21,7 +32,6 @@ import {
   wheelZoom,
   type SvgMetadata
 } from './svg-utils'
-import { createTooltipController } from './tooltip'
 import type {
   FileHandlerContext,
   FloatingAskOffer,
@@ -34,6 +44,8 @@ const STYLE_ELEMENT_ID = 'piframe-svg-styles'
 const MAX_SVG_FILE_BYTES = 5 * 1024 * 1024
 const AUTOSAVE_DELAY_MS = 500
 const THEME_APPLIED_EVENT = 'piframe:theme-applied'
+
+const styleManager = createStyleManager(STYLE_ELEMENT_ID, stylesCss)
 
 type SaveStatus = 'Saved' | 'Saving…' | 'Not saved' | ''
 type ZoomMode = 'fit' | 'manual'
@@ -49,28 +61,6 @@ interface ConflictState {
   diskContent: string
   diskHash: string
   diskMtimeMs: number
-}
-
-let activeStyleMountCount = 0
-
-function acquireStyles(): void {
-  activeStyleMountCount += 1
-  if (typeof document === 'undefined') return
-  const existing = document.getElementById(STYLE_ELEMENT_ID)
-  if (existing) {
-    existing.textContent = stylesCss
-    return
-  }
-  const style = document.createElement('style')
-  style.id = STYLE_ELEMENT_ID
-  style.textContent = stylesCss
-  document.head.appendChild(style)
-}
-
-function releaseStyles(): void {
-  activeStyleMountCount = Math.max(0, activeStyleMountCount - 1)
-  if (activeStyleMountCount > 0 || typeof document === 'undefined') return
-  document.getElementById(STYLE_ELEMENT_ID)?.remove()
 }
 
 function createSvgPreviewUrl(renderableSource: string): { url: string; revoke: () => void } {
@@ -100,7 +90,7 @@ function createSvgPreviewUrl(renderableSource: string): { url: string; revoke: (
  * rendered view and syntax-highlighted code view.
  */
 export function mount(container: HTMLElement, ctx: FileHandlerContext): () => void {
-  acquireStyles()
+  const releaseStyles = styleManager.acquire()
 
   const filePath = ctx.filePath
   const fileName = getFileBasename(filePath)
@@ -124,13 +114,17 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
 
   let editorHandle: SvgCodeEditorHandle | null = null
   let wordWrap = false
-  let menuOpen = false
   let textScale = clampReadingScale(ctx.textScale ?? 1)
   let currentTheme: ThemeState = ctx.theme
   let askOffer: FloatingAskOffer | null = null
   let resizeObserver: ResizeObserver | null = null
-  let switchResizeObserver: ResizeObserver | null = null
-  const tooltips = createTooltipController()
+
+  const tooltipCleanups: Array<() => void> = []
+  const addTooltip = (target: HTMLElement, label: string) => {
+    const handle = attachTooltip(target, label)
+    tooltipCleanups.push(handle.destroy)
+    return handle
+  }
 
   // Drag-to-pan state
   let panning = false
@@ -142,7 +136,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
 
   // --- Root layout ---
   const root = document.createElement('div')
-  root.className = 'piframe-svg-root'
+  root.className = 'pf-pane piframe-svg-root'
   root.dataset.viewMode = viewMode
   root.style.setProperty('--reading-scale', String(textScale))
 
@@ -153,210 +147,188 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   }
   applyTheme(ctx.theme)
 
-  // --- Header ---
-  const header = document.createElement('div')
-  header.className = 'svg-header'
-
-  const titleEl = document.createElement('h1')
-  titleEl.className = 'svg-file-title'
-  titleEl.textContent = fileName
-  titleEl.title = filePath
-
-  const badgeEl = document.createElement('span')
-  badgeEl.className = 'svg-badge'
-  badgeEl.textContent = 'SVG'
-
-  const statusEl = document.createElement('span')
-  statusEl.className = 'meta workspace-save-status'
-  statusEl.setAttribute('role', 'status')
-  statusEl.style.display = 'none'
-
-  // Sliding pill Rendered / Code switch (matches opencourse .section-switch)
-  const modeSwitch = document.createElement('div')
-  modeSwitch.className = 'svg-mode-switch'
-  modeSwitch.dataset.at = viewMode
-  modeSwitch.setAttribute('role', 'radiogroup')
-  modeSwitch.setAttribute('aria-label', 'SVG view mode')
-
-  const modeThumb = document.createElement('span')
-  modeThumb.className = 'svg-mode-switch-thumb'
-  modeThumb.setAttribute('aria-hidden', 'true')
-
-  const renderedModeBtn = document.createElement('button')
-  renderedModeBtn.type = 'button'
-  renderedModeBtn.setAttribute('role', 'radio')
-  renderedModeBtn.setAttribute('aria-checked', 'true')
-  renderedModeBtn.tabIndex = 0
-  renderedModeBtn.dataset.mode = 'rendered'
-  renderedModeBtn.textContent = 'Rendered'
-  tooltips.attach(renderedModeBtn, 'Rendered image view (⇧⌘V)')
-
-  const codeModeBtn = document.createElement('button')
-  codeModeBtn.type = 'button'
-  codeModeBtn.setAttribute('role', 'radio')
-  codeModeBtn.setAttribute('aria-checked', 'false')
-  codeModeBtn.tabIndex = -1
-  codeModeBtn.dataset.mode = 'code'
-  codeModeBtn.textContent = 'Code'
-  tooltips.attach(codeModeBtn, 'SVG source code view (⇧⌘V)')
-
-  modeSwitch.append(modeThumb, renderedModeBtn, codeModeBtn)
-
-  // Options menu
-  const menuHost = document.createElement('div')
-  menuHost.className = 'workspace-menu-host'
-
-  const menuTrigger = document.createElement('button')
-  menuTrigger.type = 'button'
-  menuTrigger.className = 'ghost workspace-menu-trigger'
-  menuTrigger.setAttribute('aria-label', 'File options')
-  menuTrigger.setAttribute('aria-expanded', 'false')
-  menuTrigger.setAttribute('aria-haspopup', 'menu')
-  menuTrigger.appendChild(createIcon('moreHorizontal', 16))
-  tooltips.attach(menuTrigger, 'File options')
-  menuHost.appendChild(menuTrigger)
-
-  const menuPanel = document.createElement('div')
-  menuPanel.className = 'workspace-options-panel'
-  menuPanel.setAttribute('role', 'menu')
-  menuPanel.style.display = 'none'
-
-  const menuHeading = document.createElement('div')
-  menuHeading.className = 'workspace-menu-heading'
-  menuHeading.textContent = 'File options'
-  menuPanel.appendChild(menuHeading)
-
-  const wrapItem = document.createElement('button')
-  wrapItem.type = 'button'
-  wrapItem.className = 'workspace-menu-item'
-  wrapItem.setAttribute('role', 'menuitemcheckbox')
-  wrapItem.setAttribute('aria-checked', 'false')
-  const wrapLabel = document.createElement('span')
-  wrapLabel.className = 'workspace-menu-label'
-  wrapLabel.textContent = 'Word wrap'
-  const wrapHint = document.createElement('span')
-  wrapHint.className = 'workspace-menu-hint'
-  wrapHint.textContent = 'Off'
-  wrapItem.append(wrapLabel, wrapHint)
-  menuPanel.appendChild(wrapItem)
-
-  let revealMenuItem: HTMLButtonElement | null = null
-  if (ctx.onRevealInFinder) {
-    revealMenuItem = document.createElement('button')
-    revealMenuItem.type = 'button'
-    revealMenuItem.className = 'workspace-menu-item'
-    revealMenuItem.setAttribute('role', 'menuitem')
-    const revealLabel = document.createElement('span')
-    revealLabel.className = 'workspace-menu-label'
-    revealLabel.textContent = 'Reveal in Finder'
-    revealMenuItem.appendChild(revealLabel)
-    menuPanel.appendChild(revealMenuItem)
+  // --- Sliding Rendered / Code Segmented Control ---
+  const modeControl = createSegmentedControl<SvgViewMode>({
+    ariaLabel: 'SVG view mode',
+    value: viewMode,
+    className: 'svg-mode-switch',
+    items: [
+      { value: 'rendered', label: 'Rendered' },
+      { value: 'code', label: 'Code' }
+    ],
+    onChange: (next) => setViewMode(next)
+  })
+  const modeButtons = Array.from(
+    modeControl.element.querySelectorAll<HTMLButtonElement>('.pf-segmented-option')
+  )
+  const [renderedModeBtn, codeModeBtn] = modeButtons
+  if (renderedModeBtn) {
+    renderedModeBtn.dataset.mode = 'rendered'
+    addTooltip(renderedModeBtn, 'Rendered image view (⇧⌘V)')
+  }
+  if (codeModeBtn) {
+    codeModeBtn.dataset.mode = 'code'
+    addTooltip(codeModeBtn, 'SVG source code view (⇧⌘V)')
   }
 
-  menuHost.appendChild(menuPanel)
-  header.append(titleEl, badgeEl, statusEl, modeSwitch, menuHost)
+  // --- Standardized Pane Header + Options Menu ---
+  const headerHandle = createFilePaneHeader({
+    title: fileName,
+    titleTooltip: filePath,
+    badge: 'SVG',
+    center: modeControl.element,
+    menuHeading: 'File options',
+    menuLabel: 'File options',
+    getMenuItems: (): DomMenuItem[] => {
+      const items: DomMenuItem[] = [
+        {
+          id: 'word-wrap',
+          label: 'Word wrap',
+          checked: wordWrap,
+          checkType: 'checkbox',
+          hint: wordWrap ? 'On' : 'Off',
+          onSelect: () => {
+            wordWrap = !wordWrap
+            editorHandle?.setWordWrap(wordWrap)
+          }
+        }
+      ]
+      if (ctx.onRevealInFinder) {
+        items.push({
+          id: 'reveal',
+          label: 'Reveal in Finder',
+          icon: 'folderOpen',
+          onSelect: () => {
+            ctx.onRevealInFinder?.()
+          }
+        })
+      }
+      return items
+    }
+  })
+  headerHandle.statusEl.setAttribute('role', 'status')
+  if (headerHandle.menuTrigger) {
+    addTooltip(headerHandle.menuTrigger, 'File options')
+  }
 
-  // --- Error & Conflict banners ---
-  const errorBanner = document.createElement('div')
-  errorBanner.className = 'writing-error'
-  errorBanner.setAttribute('role', 'alert')
+  // --- Error & Conflict Banners ---
+  const retryBtn = createButton({
+    label: 'Retry save',
+    variant: 'secondary',
+    size: 'sm',
+    onClick: () => {
+      void flush()
+    }
+  })
+  const errorBanner = createBanner({
+    message: '',
+    tone: 'err',
+    variant: 'bar',
+    actions: [retryBtn],
+    className: 'svg-error-banner'
+  })
   errorBanner.style.display = 'none'
-  const errorText = document.createElement('span')
-  const retryBtn = document.createElement('button')
-  retryBtn.type = 'button'
-  retryBtn.className = 'svg-btn secondary'
-  retryBtn.textContent = 'Retry save'
-  errorBanner.append(errorText, retryBtn)
+  const errorText = errorBanner.querySelector<HTMLSpanElement>('.pf-banner-main > span')!
 
-  const conflictBanner = document.createElement('div')
-  conflictBanner.className = 'writing-conflict-banner'
+  const keepLocalBtn = createButton({
+    label: 'Keep my edits',
+    variant: 'secondary',
+    size: 'sm',
+    onClick: () => resolveConflict(true)
+  })
+  const reloadDiskBtn = createButton({
+    label: 'Reload from disk',
+    variant: 'primary',
+    size: 'sm',
+    onClick: () => resolveConflict(false)
+  })
+  const conflictBanner = createBanner({
+    message: 'External change detected on disk.',
+    tone: 'warn',
+    variant: 'bar',
+    actions: [keepLocalBtn, reloadDiskBtn],
+    className: 'svg-conflict-banner'
+  })
   conflictBanner.setAttribute('role', 'alert')
   conflictBanner.style.display = 'none'
-  const conflictMsg = document.createElement('span')
-  conflictMsg.textContent = 'External change detected on disk.'
-  const conflictActions = document.createElement('div')
-  conflictActions.className = 'writing-conflict-actions'
-  const keepLocalBtn = document.createElement('button')
-  keepLocalBtn.type = 'button'
-  keepLocalBtn.className = 'svg-btn secondary'
-  keepLocalBtn.textContent = 'Keep my edits'
-  const reloadDiskBtn = document.createElement('button')
-  reloadDiskBtn.type = 'button'
-  reloadDiskBtn.className = 'svg-btn'
-  reloadDiskBtn.textContent = 'Reload from disk'
-  conflictActions.append(keepLocalBtn, reloadDiskBtn)
-  conflictBanner.append(conflictMsg, conflictActions)
 
-  // --- Loading & Large-file Warning views ---
-  const loadingEl = document.createElement('div')
-  loadingEl.className = 'svg-loading'
-  loadingEl.textContent = 'Opening SVG…'
+  // --- Loading & Large-file Warning Views ---
+  const loadingEl = createLoadingState('Opening SVG…')
 
   const warningView = document.createElement('div')
-  warningView.className = 'svg-state-view'
+  warningView.className = 'pf-state-wrap'
   warningView.style.display = 'none'
 
-  // --- Rendered view (toolbar + image viewport) ---
+  // --- Rendered View (toolbar + image viewport) ---
   const renderedView = document.createElement('div')
   renderedView.className = 'svg-rendered-view'
   renderedView.style.display = 'none'
 
-  const toolbar = document.createElement('div')
-  toolbar.className = 'svg-toolbar'
+  const toolbar = createToolbar({ ariaLabel: 'SVG controls' })
 
   // Zoom group
-  const zoomGroup = document.createElement('div')
-  zoomGroup.className = 'svg-toolbar-group'
+  const zoomGroup = createToolbarGroup()
 
-  const zoomOutBtn = document.createElement('button')
-  zoomOutBtn.type = 'button'
-  zoomOutBtn.className = 'svg-tool-btn'
-  zoomOutBtn.setAttribute('aria-label', 'Zoom out')
-  zoomOutBtn.appendChild(createIcon('minus'))
-  tooltips.attach(zoomOutBtn, 'Zoom out (⌘−)')
+  const zoomOutBtn = createIconButton({
+    icon: 'minus',
+    size: 'sm',
+    ariaLabel: 'Zoom out',
+    onClick: () => setManualZoom(stepZoom(zoom, 'out'))
+  })
+  addTooltip(zoomOutBtn, 'Zoom out (⌘−)')
 
-  const zoomValueBtn = document.createElement('button')
-  zoomValueBtn.type = 'button'
-  zoomValueBtn.className = 'svg-zoom-value'
-  zoomValueBtn.textContent = formatZoomPercent(zoom)
-  tooltips.attach(zoomValueBtn, 'Click to enter a custom zoom percentage')
+  const zoomValueBtn = createButton({
+    label: formatZoomPercent(zoom),
+    variant: 'ghost',
+    size: 'sm',
+    className: 'pf-btn--ink svg-zoom-value',
+    ariaLabel: 'Zoom percentage'
+  })
+  addTooltip(zoomValueBtn, 'Click to enter a custom zoom percentage')
 
-  const zoomInput = document.createElement('input')
-  zoomInput.type = 'text'
-  zoomInput.className = 'svg-zoom-input'
-  zoomInput.setAttribute('aria-label', 'Zoom percentage')
+  const zoomInput = createInput({
+    type: 'text',
+    size: 'sm',
+    ariaLabel: 'Zoom percentage',
+    className: 'svg-zoom-input'
+  })
   zoomInput.style.display = 'none'
 
-  const zoomInBtn = document.createElement('button')
-  zoomInBtn.type = 'button'
-  zoomInBtn.className = 'svg-tool-btn'
-  zoomInBtn.setAttribute('aria-label', 'Zoom in')
-  zoomInBtn.appendChild(createIcon('plus'))
-  tooltips.attach(zoomInBtn, 'Zoom in (⌘+)')
+  const zoomInBtn = createIconButton({
+    icon: 'plus',
+    size: 'sm',
+    ariaLabel: 'Zoom in',
+    onClick: () => setManualZoom(stepZoom(zoom, 'in'))
+  })
+  addTooltip(zoomInBtn, 'Zoom in (⌘+)')
 
-  const fitBtn = document.createElement('button')
-  fitBtn.type = 'button'
-  fitBtn.className = 'svg-tool-text-btn active'
-  fitBtn.setAttribute('aria-label', 'Fit to viewport')
-  fitBtn.append(createIcon('fit', 13), document.createTextNode('Fit'))
-  tooltips.attach(fitBtn, 'Fit SVG to viewport (⌘0)')
+  const fitBtn = createButton({
+    label: 'Fit',
+    icon: 'fit',
+    iconSize: 13,
+    variant: 'ghost',
+    size: 'sm',
+    active: true,
+    ariaLabel: 'Fit to viewport',
+    onClick: () => setFitZoom()
+  })
+  fitBtn.setAttribute('aria-pressed', 'true')
+  addTooltip(fitBtn, 'Fit SVG to viewport (⌘0)')
 
-  const actualSizeBtn = document.createElement('button')
-  actualSizeBtn.type = 'button'
-  actualSizeBtn.className = 'svg-tool-text-btn'
-  actualSizeBtn.setAttribute('aria-label', 'Actual size')
-  actualSizeBtn.textContent = '100%'
-  tooltips.attach(actualSizeBtn, 'Actual size — 100% (⌘1)')
+  const actualSizeBtn = createButton({
+    label: '100%',
+    variant: 'ghost',
+    size: 'sm',
+    ariaLabel: 'Actual size',
+    onClick: () => setManualZoom(1)
+  })
+  actualSizeBtn.setAttribute('aria-pressed', 'false')
+  addTooltip(actualSizeBtn, 'Actual size — 100% (⌘1)')
 
   zoomGroup.append(zoomOutBtn, zoomValueBtn, zoomInput, zoomInBtn, fitBtn, actualSizeBtn)
 
-  const divider = document.createElement('div')
-  divider.className = 'svg-toolbar-divider'
-  divider.setAttribute('aria-hidden', 'true')
-
   // Backdrop group
-  const backdropGroup = document.createElement('div')
-  backdropGroup.className = 'svg-toolbar-group'
+  const backdropGroup = createToolbarGroup()
   backdropGroup.setAttribute('role', 'group')
   backdropGroup.setAttribute('aria-label', 'Canvas background')
 
@@ -366,14 +338,20 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     ariaLabel: string,
     tooltipText: string
   ): HTMLButtonElement => {
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'svg-tool-btn'
+    const btn = createIconButton({
+      icon: iconName,
+      iconSize: 14,
+      size: 'sm',
+      active: mode === backdropMode,
+      ariaLabel,
+      onClick: () => {
+        backdropMode = mode
+        syncBackdropUi()
+      }
+    })
     btn.dataset.backdrop = mode
-    btn.setAttribute('aria-label', ariaLabel)
     btn.setAttribute('aria-pressed', String(mode === backdropMode))
-    btn.appendChild(createIcon(iconName, 14))
-    tooltips.attach(btn, tooltipText)
+    addTooltip(btn, tooltipText)
     return btn
   }
 
@@ -398,22 +376,28 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   backdropGroup.append(checkerBtn, lightBgBtn, darkBgBtn)
 
   // Right toolbar group (dimensions + copy)
-  const rightGroup = document.createElement('div')
-  rightGroup.className = 'svg-toolbar-group svg-toolbar-right'
+  const toolbarSpacer = document.createElement('div')
+  toolbarSpacer.className = 'pf-toolbar-spacer'
+
+  const rightGroup = createToolbarGroup()
 
   const dimensionsEl = document.createElement('span')
   dimensionsEl.className = 'svg-dimensions'
-  const dimensionsTooltip = tooltips.attach(dimensionsEl, '')
+  const dimensionsTooltip = addTooltip(dimensionsEl, '')
 
-  const copyBtn = document.createElement('button')
-  copyBtn.type = 'button'
-  copyBtn.className = 'svg-tool-btn'
-  copyBtn.setAttribute('aria-label', 'Copy SVG code')
-  copyBtn.appendChild(createIcon('copy', 14))
-  const copyTooltip = tooltips.attach(copyBtn, 'Copy SVG source code')
+  const copyBtn = createIconButton({
+    icon: 'copy',
+    iconSize: 14,
+    size: 'sm',
+    ariaLabel: 'Copy SVG code',
+    onClick: () => {
+      void copySvgSource()
+    }
+  })
+  const copyTooltip = addTooltip(copyBtn, 'Copy SVG source code')
 
   rightGroup.append(dimensionsEl, copyBtn)
-  toolbar.append(zoomGroup, divider, backdropGroup, rightGroup)
+  toolbar.append(zoomGroup, createToolbarSeparator(), backdropGroup, toolbarSpacer, rightGroup)
 
   // Image viewport & error/empty state
   const scroller = document.createElement('div')
@@ -436,12 +420,12 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   scroller.appendChild(stage)
 
   const renderStateView = document.createElement('div')
-  renderStateView.className = 'svg-state-view'
+  renderStateView.className = 'pf-state-wrap'
   renderStateView.style.display = 'none'
 
   renderedView.append(toolbar, scroller, renderStateView)
 
-  // --- Code view ---
+  // --- Code View ---
   const codeView = document.createElement('div')
   codeView.className = 'svg-code-view'
   codeView.style.display = 'none'
@@ -451,120 +435,66 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   codeView.appendChild(editorHost)
 
   // Floating reading-size pill (bottom-left, visible in Code view)
-  const readingStrip = document.createElement('div')
-  readingStrip.className = 'reading-size-strip'
-  readingStrip.style.display = 'none'
+  const readingPill = createReadingSizePill({
+    scale: textScale,
+    onChange: (next) => applyLocalTextScale(next, true)
+  })
+  readingPill.element.style.display = 'none'
 
-  const readingGroup = document.createElement('div')
-  readingGroup.className = 'reading-size'
-  readingGroup.setAttribute('role', 'group')
-  readingGroup.setAttribute('aria-label', 'Text size')
-  readingGroup.addEventListener('mousedown', (event) => {
-    if (!(event.target instanceof HTMLInputElement)) {
-      event.preventDefault()
+  // Floating Ask-about-this pill (for Code view selection)
+  const askPill = createAskAboutPill({
+    onAsk: () => {
+      if (!askOffer) return
+      const current = askOffer
+      renderAskOffer(null)
+      current.onAttach?.()
+      ctx.chat.askAbout(current.quote)
     }
   })
 
-  const largerBtn = document.createElement('button')
-  largerBtn.type = 'button'
-  largerBtn.className = 'reading-size-larger'
-  largerBtn.setAttribute('aria-label', 'Larger text')
-  largerBtn.title = 'Larger text'
-  largerBtn.innerHTML = 'A<span aria-hidden="true">+</span>'
-
-  const valueBtn = document.createElement('button')
-  valueBtn.type = 'button'
-  valueBtn.className = 'reading-size-value'
-  valueBtn.title = 'Type a text size'
-
-  const valueInput = document.createElement('input')
-  valueInput.type = 'text'
-  valueInput.inputMode = 'numeric'
-  valueInput.maxLength = 5
-  valueInput.className = 'reading-size-field'
-  valueInput.setAttribute('aria-label', 'Text size in percent, from 50 to 200')
-  valueInput.style.display = 'none'
-
-  const smallerBtn = document.createElement('button')
-  smallerBtn.type = 'button'
-  smallerBtn.className = 'reading-size-smaller'
-  smallerBtn.setAttribute('aria-label', 'Smaller text')
-  smallerBtn.title = 'Smaller text'
-  smallerBtn.innerHTML = 'A<span aria-hidden="true">−</span>'
-
-  readingGroup.append(largerBtn, valueBtn, valueInput, smallerBtn)
-  readingStrip.appendChild(readingGroup)
-
-  // Floating Ask-about-this button (for Code view selection)
-  const askButton = document.createElement('button')
-  askButton.type = 'button'
-  askButton.className = 'ask-about'
-  askButton.textContent = 'Ask about this'
-  askButton.style.display = 'none'
-  askButton.addEventListener('mousedown', (event) => {
-    event.preventDefault()
-  })
-  askButton.addEventListener('click', () => {
-    if (!askOffer) return
-    const current = askOffer
-    renderAskOffer(null)
-    current.onAttach?.()
-    ctx.chat.askAbout(current.quote)
-  })
-
   root.append(
-    header,
+    headerHandle.element,
     errorBanner,
     conflictBanner,
     loadingEl,
     warningView,
     renderedView,
     codeView,
-    readingStrip,
-    askButton
+    readingPill.element,
+    askPill.element
   )
   container.appendChild(root)
 
   // --- Helpers ---
   const setStatus = (next: SaveStatus): void => {
     if (disposed) return
-    statusEl.textContent = next
-    statusEl.style.display = next ? '' : 'none'
+    headerHandle.setStatus(next, next === 'Not saved' ? 'err' : 'muted')
   }
 
   const setError = (message: string): void => {
     if (disposed) return
     errorText.textContent = message
-    errorBanner.style.display = message ? 'flex' : 'none'
+    errorBanner.style.display = message ? '' : 'none'
     retryBtn.style.display = message && !conflict && draft ? '' : 'none'
   }
 
   const setConflict = (next: ConflictState | null): void => {
     conflict = next
     if (disposed) return
-    conflictBanner.style.display = next ? 'flex' : 'none'
+    conflictBanner.style.display = next ? '' : 'none'
     retryBtn.style.display = errorText.textContent && !next && draft ? '' : 'none'
-  }
-
-  const setMenuOpen = (open: boolean): void => {
-    menuOpen = open
-    menuTrigger.setAttribute('aria-expanded', String(open))
-    menuTrigger.classList.toggle('open', open)
-    menuPanel.style.display = open ? '' : 'none'
   }
 
   const renderAskOffer = (offer: FloatingAskOffer | null): void => {
     askOffer = offer
     if (disposed || !offer || viewMode !== 'code') {
-      askButton.style.display = 'none'
+      askPill.hide()
       return
     }
     const maxX = Math.max(72, (typeof window !== 'undefined' ? window.innerWidth : 800) - 72)
     const clampedX = Math.min(Math.max(offer.x, 72), maxX)
     const clampedY = Math.max(52, offer.y)
-    askButton.style.left = `${clampedX}px`
-    askButton.style.top = `${clampedY}px`
-    askButton.style.display = ''
+    askPill.show(clampedX, clampedY)
   }
 
   const revokePreviewUrl = (): void => {
@@ -594,7 +524,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     canvasFrame.dataset.backdrop = backdropMode
     for (const btn of [checkerBtn, lightBgBtn, darkBgBtn]) {
       const active = btn.dataset.backdrop === backdropMode
-      btn.classList.toggle('active', active)
+      btn.classList.toggle('is-active', active)
       btn.setAttribute('aria-pressed', String(active))
     }
   }
@@ -608,27 +538,35 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     actualSizeBtn.disabled = !hasRender
     copyBtn.disabled = !draft
 
-    zoomValueBtn.textContent = formatZoomPercent(zoom)
+    const formatted = formatZoomPercent(zoom)
+    const zoomLabel = zoomValueBtn.querySelector('.pf-btn-label')
+    if (zoomLabel) {
+      zoomLabel.textContent = formatted
+    } else {
+      zoomValueBtn.textContent = formatted
+    }
     zoomValueBtn.style.display = editingZoom ? 'none' : ''
     zoomInput.style.display = editingZoom ? '' : 'none'
 
-    fitBtn.classList.toggle('active', hasRender && zoomMode === 'fit')
-    actualSizeBtn.classList.toggle(
-      'active',
-      hasRender && zoomMode === 'manual' && Math.abs(zoom - 1) <= 0.005
-    )
+    const isFit = hasRender && zoomMode === 'fit'
+    fitBtn.classList.toggle('is-active', isFit)
+    fitBtn.setAttribute('aria-pressed', String(isFit))
+
+    const isActual = hasRender && zoomMode === 'manual' && Math.abs(zoom - 1) <= 0.005
+    actualSizeBtn.classList.toggle('is-active', isActual)
+    actualSizeBtn.setAttribute('aria-pressed', String(isActual))
 
     if (metadata) {
       const dims = formatSvgDimensions(metadata)
       dimensionsEl.textContent = dims
-      dimensionsTooltip.setLabel(
+      dimensionsTooltip.update(
         metadata.viewBox
           ? `SVG dimensions (${dims}) · viewBox: ${metadata.viewBox.minX} ${metadata.viewBox.minY} ${metadata.viewBox.width} ${metadata.viewBox.height}`
           : `SVG dimensions (${dims})`
       )
     } else {
       dimensionsEl.textContent = ''
-      dimensionsTooltip.setLabel('')
+      dimensionsTooltip.update('')
     }
 
     syncBackdropUi()
@@ -666,36 +604,25 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     renderStateView.style.display = 'flex'
     renderStateView.replaceChildren()
 
-    const card = document.createElement('div')
-    card.className = 'svg-state-card'
-    if (options.isError) {
-      card.setAttribute('role', 'alert')
+    const actions: HTMLElement[] = []
+    if (options.showCodeAction !== false) {
+      actions.push(
+        createButton({
+          label: 'Switch to Code',
+          variant: 'primary',
+          onClick: () => setViewMode('code')
+        })
+      )
     }
 
-    const icon = createIcon(options.isError ? 'warning' : 'image', 28)
-    icon.classList.add('svg-state-icon')
-
-    const h2 = document.createElement('h2')
-    h2.textContent = headingText
-
-    const p = document.createElement('p')
-    p.textContent = detailText
-
-    card.append(icon, h2, p)
-
-    if (options.showCodeAction !== false) {
-      const actions = document.createElement('div')
-      actions.className = 'svg-state-actions'
-
-      const switchBtn = document.createElement('button')
-      switchBtn.type = 'button'
-      switchBtn.className = 'svg-btn'
-      switchBtn.textContent = 'Switch to Code'
-      switchBtn.addEventListener('click', () => {
-        setViewMode('code')
-      })
-      actions.appendChild(switchBtn)
-      card.appendChild(actions)
+    const card = createStateCard({
+      icon: options.isError ? 'warning' : 'image',
+      title: headingText,
+      description: detailText,
+      actions
+    })
+    if (options.isError) {
+      card.setAttribute('role', 'alert')
     }
 
     renderStateView.appendChild(card)
@@ -815,35 +742,12 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     }
   }
 
-  const measureModeThumb = (): void => {
-    const activeBtn = modeSwitch.querySelector<HTMLButtonElement>('[aria-checked="true"]')
-    if (!activeBtn) return
-    const bounds = activeBtn.getBoundingClientRect()
-    const switchBounds = modeSwitch.getBoundingClientRect()
-    if (bounds.width <= 0) return
-    modeSwitch.style.setProperty('--svg-mode-thumb-x', `${bounds.left - switchBounds.left - 2}px`)
-    modeSwitch.style.setProperty('--svg-mode-thumb-width', `${bounds.width}px`)
-    if (modeSwitch.dataset.ready !== 'true') {
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => {
-          if (!disposed) modeSwitch.dataset.ready = 'true'
-        })
-      } else {
-        modeSwitch.dataset.ready = 'true'
-      }
-    }
-  }
-
   const syncViewModeUi = (): void => {
     root.dataset.viewMode = viewMode
-    modeSwitch.dataset.at = viewMode
+    modeControl.setValue(viewMode)
     const isRendered = viewMode === 'rendered'
-
-    renderedModeBtn.setAttribute('aria-checked', String(isRendered))
-    renderedModeBtn.tabIndex = isRendered ? 0 : -1
-    codeModeBtn.setAttribute('aria-checked', String(!isRendered))
-    codeModeBtn.tabIndex = !isRendered ? 0 : -1
-    measureModeThumb()
+    if (renderedModeBtn) renderedModeBtn.tabIndex = isRendered ? 0 : -1
+    if (codeModeBtn) codeModeBtn.tabIndex = !isRendered ? 0 : -1
 
     if (!draft) return
 
@@ -851,7 +755,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     warningView.style.display = 'none'
     renderedView.style.display = isRendered ? 'flex' : 'none'
     codeView.style.display = isRendered ? 'none' : ''
-    readingStrip.style.display = isRendered ? 'none' : ''
+    readingPill.element.style.display = isRendered ? 'none' : ''
 
     if (isRendered) {
       renderAskOffer(null)
@@ -873,11 +777,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
 
   const syncReadingScaleUi = (): void => {
     root.style.setProperty('--reading-scale', String(textScale))
-    const formatted = formatReadingScale(textScale)
-    valueBtn.textContent = formatted
-    valueBtn.setAttribute('aria-label', `Text size ${formatted}. Press to type a size`)
-    largerBtn.disabled = !canStepReadingScale(textScale, 1)
-    smallerBtn.disabled = !canStepReadingScale(textScale, -1)
+    readingPill.update(textScale)
     editorHandle?.setTextScale(textScale)
   }
 
@@ -987,14 +887,14 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(draft.content)
       }
-      copyBtn.replaceChildren(createIcon('check', 14))
-      copyTooltip.setLabel('Copied SVG code!')
+      copyBtn.replaceChildren(createIcon('check', { size: 14 }))
+      copyTooltip.update('Copied SVG code!')
       if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer)
       copyFeedbackTimer = setTimeout(() => {
         copyFeedbackTimer = null
         if (!disposed) {
-          copyBtn.replaceChildren(createIcon('copy', 14))
-          copyTooltip.setLabel('Copy SVG source code')
+          copyBtn.replaceChildren(createIcon('copy', { size: 14 }))
+          copyTooltip.update('Copy SVG source code')
         }
       }, 1500)
     } catch {
@@ -1025,54 +925,36 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     loadingEl.style.display = 'none'
     renderedView.style.display = 'none'
     codeView.style.display = 'none'
-    readingStrip.style.display = 'none'
+    readingPill.element.style.display = 'none'
     warningView.style.display = 'flex'
     warningView.replaceChildren()
 
-    const card = document.createElement('div')
-    card.className = 'svg-state-card'
-
-    const icon = createIcon('warning', 28)
-    icon.classList.add('svg-state-icon')
-
-    const h2 = document.createElement('h2')
-    h2.textContent = headingText
-
-    const p = document.createElement('p')
-    p.textContent = detailText
-
-    const actions = document.createElement('div')
-    actions.className = 'svg-state-actions'
-
-    const openBtn = document.createElement('button')
-    openBtn.type = 'button'
-    openBtn.className = 'svg-btn secondary'
-    openBtn.textContent = 'Open anyway'
-    openBtn.addEventListener('click', () => {
-      openBtn.disabled = true
-      openBtn.textContent = 'Opening…'
-      void onOpenAnyway().catch((cause: unknown) => {
-        openBtn.disabled = false
-        openBtn.textContent = 'Open anyway'
-        setError(cause instanceof Error ? cause.message : String(cause))
-      })
+    const openBtn = createButton({
+      label: 'Open anyway',
+      variant: 'secondary',
+      onClick: () => {
+        openBtn.disabled = true
+        const lbl = openBtn.querySelector('.pf-btn-label')
+        if (lbl) lbl.textContent = 'Opening…'
+        void onOpenAnyway().catch((cause: unknown) => {
+          openBtn.disabled = false
+          if (lbl) lbl.textContent = 'Open anyway'
+          setError(cause instanceof Error ? cause.message : String(cause))
+        })
+      }
     })
 
-    actions.appendChild(openBtn)
-    card.append(icon, h2, p, actions)
+    const card = createStateCard({
+      icon: 'warning',
+      title: headingText,
+      description: detailText,
+      actions: [openBtn]
+    })
     warningView.appendChild(card)
   }
 
   // --- Wire UI interactions ---
-  renderedModeBtn.addEventListener('click', () => {
-    setViewMode('rendered')
-  })
-
-  codeModeBtn.addEventListener('click', () => {
-    setViewMode('code')
-  })
-
-  modeSwitch.addEventListener('keydown', (event) => {
+  modeControl.element.addEventListener('keydown', (event) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
     const modes: SvgViewMode[] = ['rendered', 'code']
@@ -1084,57 +966,12 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
           ? modes[modes.length - 1]!
           : modes[(currentIdx + (event.key === 'ArrowLeft' ? -1 : 1) + modes.length) % modes.length]!
     setViewMode(nextMode)
-    const nextBtn = modeSwitch.querySelector<HTMLButtonElement>(`[data-mode="${nextMode}"]`)
+    const nextBtn = modeControl.element.querySelector<HTMLButtonElement>(`[data-mode="${nextMode}"]`)
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => nextBtn?.focus())
     } else {
       nextBtn?.focus()
     }
-  })
-
-  menuTrigger.addEventListener('click', () => {
-    setMenuOpen(!menuOpen)
-  })
-
-  wrapItem.addEventListener('click', () => {
-    wordWrap = !wordWrap
-    wrapItem.setAttribute('aria-checked', String(wordWrap))
-    wrapHint.textContent = wordWrap ? 'On' : 'Off'
-    editorHandle?.setWordWrap(wordWrap)
-    setMenuOpen(false)
-  })
-
-  revealMenuItem?.addEventListener('click', () => {
-    setMenuOpen(false)
-    ctx.onRevealInFinder?.()
-  })
-
-  retryBtn.addEventListener('click', () => {
-    void flush()
-  })
-
-  keepLocalBtn.addEventListener('click', () => {
-    resolveConflict(true)
-  })
-
-  reloadDiskBtn.addEventListener('click', () => {
-    resolveConflict(false)
-  })
-
-  zoomOutBtn.addEventListener('click', () => {
-    setManualZoom(stepZoom(zoom, 'out'))
-  })
-
-  zoomInBtn.addEventListener('click', () => {
-    setManualZoom(stepZoom(zoom, 'in'))
-  })
-
-  fitBtn.addEventListener('click', () => {
-    setFitZoom()
-  })
-
-  actualSizeBtn.addEventListener('click', () => {
-    setManualZoom(1)
   })
 
   const commitZoomInput = (): void => {
@@ -1170,18 +1007,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
 
   zoomInput.addEventListener('blur', () => {
     commitZoomInput()
-  })
-
-  for (const btn of [checkerBtn, lightBgBtn, darkBgBtn]) {
-    btn.addEventListener('click', () => {
-      const mode = btn.dataset.backdrop as SvgBackdropMode
-      backdropMode = mode
-      syncBackdropUi()
-    })
-  }
-
-  copyBtn.addEventListener('click', () => {
-    void copySvgSource()
   })
 
   // Wheel zoom (Ctrl/Cmd + wheel) and double-click Fit / 100% toggle
@@ -1243,46 +1068,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   scroller.addEventListener('pointerup', endPan)
   scroller.addEventListener('pointercancel', endPan)
 
-  // Reading scale controls (Code view)
-  largerBtn.addEventListener('click', () => {
-    applyLocalTextScale(stepReadingScale(textScale, 1), true)
-  })
-
-  smallerBtn.addEventListener('click', () => {
-    applyLocalTextScale(stepReadingScale(textScale, -1), true)
-  })
-
-  const commitScaleInput = (): void => {
-    const parsed = parseReadingPercent(valueInput.value)
-    valueInput.style.display = 'none'
-    valueBtn.style.display = ''
-    if (parsed !== null && parsed !== textScale) {
-      applyLocalTextScale(parsed, true)
-    }
-  }
-
-  valueBtn.addEventListener('click', () => {
-    valueInput.value = String(Math.round(textScale * 100))
-    valueBtn.style.display = 'none'
-    valueInput.style.display = ''
-    valueInput.focus()
-    valueInput.select()
-  })
-
-  valueInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      commitScaleInput()
-    } else if (event.key === 'Escape') {
-      event.preventDefault()
-      valueInput.style.display = 'none'
-      valueBtn.style.display = ''
-    }
-  })
-
-  valueInput.addEventListener('blur', commitScaleInput)
-
-  // ResizeObserver for auto-fit updates & sliding mode switch thumb
+  // ResizeObserver for auto-fit updates
   if (typeof ResizeObserver === 'function') {
     resizeObserver = new ResizeObserver(() => {
       if (disposed || viewMode !== 'rendered') return
@@ -1293,34 +1079,13 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
       }
     })
     resizeObserver.observe(scroller)
-
-    switchResizeObserver = new ResizeObserver(() => {
-      if (!disposed) measureModeThumb()
-    })
-    switchResizeObserver.observe(modeSwitch)
-    switchResizeObserver.observe(renderedModeBtn)
-    switchResizeObserver.observe(codeModeBtn)
-  }
-
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => {
-      if (!disposed) measureModeThumb()
-    })
-  } else {
-    measureModeThumb()
   }
 
   // Document & window listeners
-  const onDocumentPointerDown = (event: PointerEvent): void => {
-    if (menuOpen && !menuHost.contains(event.target as Node)) {
-      setMenuOpen(false)
-    }
-  }
-
   const onWindowKeyDown = (event: KeyboardEvent): void => {
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v') {
       event.preventDefault()
-      setMenuOpen(false)
+      headerHandle.menuHandle?.close(false)
       setViewMode(viewMode === 'rendered' ? 'code' : 'rendered')
       return
     }
@@ -1334,7 +1099,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     }
 
     if (event.key === 'Escape') {
-      if (menuOpen) setMenuOpen(false)
+      headerHandle.menuHandle?.close(false)
       renderAskOffer(null)
       return
     }
@@ -1369,7 +1134,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     editorHandle?.setTheme()
   }
 
-  document.addEventListener('pointerdown', onDocumentPointerDown, true)
   window.addEventListener('keydown', onWindowKeyDown)
   window.addEventListener(THEME_APPLIED_EVENT, onThemeApplied)
 
@@ -1453,7 +1217,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   // --- Cleanup ---
   return () => {
     disposed = true
-    document.removeEventListener('pointerdown', onDocumentPointerDown, true)
     window.removeEventListener('keydown', onWindowKeyDown)
     window.removeEventListener(THEME_APPLIED_EVENT, onThemeApplied)
     offThemeChange?.()
@@ -1461,8 +1224,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     offExternalChange?.()
     resizeObserver?.disconnect()
     resizeObserver = null
-    switchResizeObserver?.disconnect()
-    switchResizeObserver = null
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = null
@@ -1478,7 +1239,12 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
         .catch(() => undefined)
     }
     revokePreviewUrl()
-    tooltips.destroy()
+    headerHandle.destroy()
+    modeControl.destroy()
+    for (const destroyTooltip of tooltipCleanups) {
+      destroyTooltip()
+    }
+    tooltipCleanups.length = 0
     editorHandle?.destroy()
     editorHandle = null
     root.remove()

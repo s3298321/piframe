@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { clampReadingScale } from '../core/reading-scale'
+import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { clampReadingScale } from '@piframe/ui/core'
 import type {
   ActiveOpenCourseView,
   NotebookStatus,
@@ -55,6 +55,8 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
   const [envPickerOpen, setEnvPickerOpen] = useState(false)
   const [activeExerciseBlockId, setActiveExerciseBlockId] = useState<string | null>(null)
   const [activeDocPage, setActiveDocPage] = useState<number>(1)
+  const [coursesCount, setCoursesCount] = useState<number | undefined>(undefined)
+  const [documentsCount, setDocumentsCount] = useState<number | undefined>(undefined)
 
   const navigate = useCallback((next: Screen): void => {
     if (next.name === 'review') {
@@ -74,14 +76,51 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
     setCoursesScreen((prev) => (sameScreen(prev, next) ? prev : next))
   }, [])
 
-  const switchSection = useCallback((section: 'courses' | 'documents'): void => {
-    setReviewState(null)
-    if (section === 'documents') {
-      setEnvPickerOpen(false)
-      setVisitedDocuments(true)
+  const selectContentTab = useCallback(
+    (tab: 'courses' | 'documents'): void => {
+      navigate(tab === 'documents' ? { name: 'documents' } : { name: 'library' })
+    },
+    [navigate]
+  )
+
+  // Keep both content tab counts live even when the other library view isn't mounted yet.
+  useEffect(() => {
+    if (coursesScreen.name === 'library') return
+    let alive = true
+    const refresh = (): void => {
+      void client
+        .listCourses()
+        .then((list) => {
+          if (alive) setCoursesCount(list.length)
+        })
+        .catch(() => undefined)
     }
-    setActiveSection(section)
-  }, [])
+    refresh()
+    const off = client.onCoursesChanged(refresh)
+    return () => {
+      alive = false
+      off()
+    }
+  }, [client, coursesScreen.name])
+
+  useEffect(() => {
+    if (visitedDocuments && documentsScreen.name === 'documents') return
+    let alive = true
+    const refresh = (): void => {
+      void client
+        .listDocuments()
+        .then((list) => {
+          if (alive) setDocumentsCount(list.length)
+        })
+        .catch(() => undefined)
+    }
+    refresh()
+    const off = client.onDocumentsChanged(refresh)
+    return () => {
+      alive = false
+      off()
+    }
+  }, [client, visitedDocuments, documentsScreen.name])
 
   // Persist navigation state per vault so reloads/restarts land in the exact same place.
   useEffect(() => {
@@ -207,30 +246,6 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
     [ctx]
   )
 
-  const switchRef = useRef<HTMLDivElement>(null)
-
-  useLayoutEffect(() => {
-    const workspaceSwitch = switchRef.current
-    if (!workspaceSwitch) return
-    const measure = (): void => {
-      const button = workspaceSwitch.querySelector<HTMLButtonElement>('[aria-checked="true"]')
-      if (!button) return
-      const bounds = button.getBoundingClientRect()
-      const switchBounds = workspaceSwitch.getBoundingClientRect()
-      workspaceSwitch.style.setProperty(
-        '--section-thumb-x',
-        `${bounds.left - switchBounds.left - 2}px`
-      )
-      workspaceSwitch.style.setProperty('--section-thumb-width', `${bounds.width}px`)
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(workspaceSwitch)
-    workspaceSwitch.querySelectorAll('button').forEach((button) => observer.observe(button))
-    return () => observer.disconnect()
-  }, [activeSection, reviewState])
-
   const backAction = (): { label: string; target: Screen } | null => {
     if (reviewState) return null
     if (activeSection === 'courses') {
@@ -262,7 +277,11 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
   const documentsActive = !reviewState && activeSection === 'documents'
 
   return (
-    <div className="oc-root" data-appearance={theme.effectiveAppearance}>
+    <div
+      className="oc-root"
+      data-pf-transparent-pane=""
+      data-appearance={theme.effectiveAppearance}
+    >
       {!reviewState && (
         <header className="oc-topbar">
           <div className="oc-topbar-left">
@@ -283,58 +302,6 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
                 </a>
               </div>
             )}
-          </div>
-
-          <div className="oc-topbar-center">
-            <div
-              className="section-switch"
-              ref={switchRef}
-              data-at={activeSection}
-              role="radiogroup"
-              aria-label="Workspace"
-              onKeyDown={(event) => {
-                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-                event.preventDefault()
-                const sections: Array<'courses' | 'documents'> = ['courses', 'documents']
-                const current = sections.indexOf(activeSection)
-                const next =
-                  event.key === 'Home'
-                    ? sections[0]!
-                    : event.key === 'End'
-                      ? sections[sections.length - 1]!
-                      : sections[
-                          (current + (event.key === 'ArrowLeft' ? -1 : 1) + sections.length) %
-                            sections.length
-                        ]!
-                switchSection(next)
-                const button = event.currentTarget.querySelector<HTMLButtonElement>(
-                  `[data-section="${next}"]`
-                )
-                requestAnimationFrame(() => button?.focus())
-              }}
-            >
-              <span className="section-switch-thumb" aria-hidden="true" />
-              <button
-                type="button"
-                data-section="courses"
-                role="radio"
-                aria-checked={activeSection === 'courses'}
-                tabIndex={activeSection === 'courses' ? 0 : -1}
-                onClick={() => switchSection('courses')}
-              >
-                Courses
-              </button>
-              <button
-                type="button"
-                data-section="documents"
-                role="radio"
-                aria-checked={activeSection === 'documents'}
-                tabIndex={activeSection === 'documents' ? 0 : -1}
-                onClick={() => switchSection('documents')}
-              >
-                Documents
-              </button>
-            </div>
           </div>
 
           <div className="oc-topbar-right">
@@ -361,7 +328,16 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
           inert={!coursesActive}
           aria-hidden={!coursesActive}
         >
-          {coursesScreen.name === 'library' && <LibraryView client={client} navigate={navigate} />}
+          {coursesScreen.name === 'library' && (
+            <LibraryView
+              client={client}
+              navigate={navigate}
+              coursesCount={coursesCount}
+              documentsCount={documentsCount}
+              onSelectTab={selectContentTab}
+              onCountChange={setCoursesCount}
+            />
+          )}
 
           {coursesScreen.name === 'course' && (
             <CourseDetailView
@@ -431,7 +407,14 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
             aria-hidden={!documentsActive}
           >
             {documentsScreen.name === 'documents' && (
-              <DocumentsView client={client} navigate={navigate} />
+              <DocumentsView
+                client={client}
+                navigate={navigate}
+                coursesCount={coursesCount}
+                documentsCount={documentsCount}
+                onSelectTab={selectContentTab}
+                onCountChange={setDocumentsCount}
+              />
             )}
 
             {documentsScreen.name === 'documentOverview' && (

@@ -147,6 +147,15 @@ function buildCellThemeExtensions(
   ]
 }
 
+export interface CodeTextSelection {
+  text: string
+  lineStart: number
+  lineEnd: number
+  x: number
+  y: number
+  collapse: () => void
+}
+
 export interface PythonCodeEditorProps {
   value: string
   revision?: number
@@ -163,6 +172,7 @@ export interface PythonCodeEditorProps {
   onRunAdvance?: () => void
   onSave?: () => void
   onFocus?: () => void
+  onTextSelection?: (selection: CodeTextSelection | null) => void
 }
 
 export function PythonCodeEditor({
@@ -180,7 +190,8 @@ export function PythonCodeEditor({
   onRun,
   onRunAdvance,
   onSave,
-  onFocus
+  onFocus,
+  onTextSelection
 }: PythonCodeEditorProps): JSX.Element {
   const [palette, setPalette] = useState<CellEditorThemePalette>(() =>
     readCellEditorTheme(appearance)
@@ -199,8 +210,8 @@ export function PythonCodeEditor({
   minHeightRef.current = minHeight
   const ariaLabelRef = useRef(ariaLabel)
   ariaLabelRef.current = ariaLabel
-  const callbacksRef = useRef({ onChange, onRun, onRunAdvance, onSave, onFocus })
-  callbacksRef.current = { onChange, onRun, onRunAdvance, onSave, onFocus }
+  const callbacksRef = useRef({ onChange, onRun, onRunAdvance, onSave, onFocus, onTextSelection })
+  callbacksRef.current = { onChange, onRun, onRunAdvance, onSave, onFocus, onTextSelection }
 
   useEffect(() => {
     setPalette(readCellEditorTheme(appearance))
@@ -215,6 +226,76 @@ export function PythonCodeEditor({
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
+
+    let offering = false
+    let rafId: number | null = null
+    const report = (selection: CodeTextSelection | null): void => {
+      offering = selection !== null
+      callbacksRef.current.onTextSelection?.(selection)
+    }
+    const reportSelection = (editor: EditorView): void => {
+      const run = (): void => {
+        rafId = null
+        if (viewRef.current !== editor) return
+        const range = editor.state.selection.main
+        if (range.empty) {
+          report(null)
+          return
+        }
+        const raw = editor.state.sliceDoc(range.from, range.to)
+        const text = raw.trim()
+        if (!text) {
+          report(null)
+          return
+        }
+        const leadWs = raw.length - raw.trimStart().length
+        const trailWs = raw.length - raw.trimEnd().length
+        const trimmedFrom = range.from + leadWs
+        const trimmedTo = Math.max(trimmedFrom, range.to - trailWs)
+        const start = editor.coordsAtPos(trimmedFrom)
+        const end = editor.coordsAtPos(trimmedTo)
+        let x: number
+        let y: number
+        if (start && end) {
+          x = (start.left + end.right) / 2
+          y = Math.max(60, Math.min(start.top, end.top))
+        } else {
+          const fallback = start ?? end ?? editor.coordsAtPos(range.head)
+          if (fallback) {
+            x = (fallback.left + fallback.right) / 2
+            y = Math.max(60, fallback.top)
+          } else {
+            const domSel = typeof window !== 'undefined' ? window.getSelection() : null
+            const box =
+              domSel && domSel.rangeCount > 0
+                ? domSel.getRangeAt(0).getBoundingClientRect()
+                : editor.dom.getBoundingClientRect()
+            if (!box.width && !box.height) return
+            x = box.left + box.width / 2
+            y = Math.max(60, box.top)
+          }
+        }
+        report({
+          text,
+          lineStart: editor.state.doc.lineAt(trimmedFrom).number,
+          lineEnd: editor.state.doc.lineAt(trimmedTo).number,
+          x,
+          y,
+          collapse: () => {
+            if (viewRef.current !== editor) return
+            editor.dispatch({ selection: { anchor: editor.state.selection.main.head } })
+          }
+        })
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId)
+        }
+        rafId = requestAnimationFrame(run)
+      } else {
+        run()
+      }
+    }
 
     const customKeys = keymap.of([
       {
@@ -280,6 +361,10 @@ export function PythonCodeEditor({
           focus: () => {
             callbacksRef.current.onFocus?.()
             return false
+          },
+          mouseup: (_event, editor) => {
+            reportSelection(editor)
+            return false
           }
         }),
         customKeys,
@@ -291,6 +376,9 @@ export function PythonCodeEditor({
           ) {
             callbacksRef.current.onChange(update.state.doc.toString())
           }
+          if (update.selectionSet && update.view.hasFocus) {
+            reportSelection(update.view)
+          }
         })
       ]
     })
@@ -299,6 +387,10 @@ export function PythonCodeEditor({
     viewRef.current = view
 
     return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId)
+      }
+      if (offering) callbacksRef.current.onTextSelection?.(null)
       view.destroy()
       viewRef.current = null
     }

@@ -5,13 +5,21 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   plugins: [react()],
   resolve: {
+    dedupe: ['react', 'react-dom'],
     alias: {
-      '@shared': resolve(import.meta.dirname, 'src/shared')
+      '@shared': resolve(import.meta.dirname, 'src/shared'),
+      react: resolve(import.meta.dirname, 'node_modules/react'),
+      'react-dom': resolve(import.meta.dirname, 'node_modules/react-dom')
     }
   },
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
-    globals: false
+    globals: false,
+    server: {
+      deps: {
+        inline: [/@piframe\/ui/]
+      }
+    }
   }
 })

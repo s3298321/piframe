@@ -238,35 +238,70 @@ export function CellCodeEditor({
   useEffect(() => {
     if (!host.current) return
     let offering = false
+    let rafId: number | null = null
     const report = (selection: CellTextSelection | null): void => {
       offering = selection !== null
       handlers.current.onTextSelection?.(selection)
     }
     const reportSelection = (editor: EditorView): void => {
       const run = (): void => {
+        rafId = null
         if (view.current !== editor) return
         const range = editor.state.selection.main
-        const text = range.empty ? '' : editor.state.sliceDoc(range.from, range.to).trim()
+        if (range.empty) {
+          report(null)
+          return
+        }
+        const raw = editor.state.sliceDoc(range.from, range.to)
+        const text = raw.trim()
         if (!text) {
           report(null)
           return
         }
-        const start = editor.coordsAtPos(range.from)
-        const end = editor.coordsAtPos(range.to)
-        if (!start || !end) return
+        const leadWs = raw.length - raw.trimStart().length
+        const trailWs = raw.length - raw.trimEnd().length
+        const trimmedFrom = range.from + leadWs
+        const trimmedTo = Math.max(trimmedFrom, range.to - trailWs)
+        const start = editor.coordsAtPos(trimmedFrom)
+        const end = editor.coordsAtPos(trimmedTo)
+        let x: number
+        let y: number
+        if (start && end) {
+          x = (start.left + end.right) / 2
+          y = Math.max(60, Math.min(start.top, end.top))
+        } else {
+          const fallback = start ?? end ?? editor.coordsAtPos(range.head)
+          if (fallback) {
+            x = (fallback.left + fallback.right) / 2
+            y = Math.max(60, fallback.top)
+          } else {
+            const domSel = typeof window !== 'undefined' ? window.getSelection() : null
+            const box =
+              domSel && domSel.rangeCount > 0
+                ? domSel.getRangeAt(0).getBoundingClientRect()
+                : editor.dom.getBoundingClientRect()
+            if (!box.width && !box.height) return
+            x = box.left + box.width / 2
+            y = Math.max(60, box.top)
+          }
+        }
         report({
           text,
-          lineStart: editor.state.doc.lineAt(range.from).number,
-          lineEnd: editor.state.doc.lineAt(range.to).number,
-          x: (start.left + end.right) / 2,
-          y: Math.max(60, start.top),
+          lineStart: editor.state.doc.lineAt(trimmedFrom).number,
+          lineEnd: editor.state.doc.lineAt(trimmedTo).number,
+          x,
+          y,
           collapse: () => {
+            if (view.current !== editor) return
             editor.dispatch({ selection: { anchor: editor.state.selection.main.head } })
           }
         })
       }
       if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(run)
+        if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId)
+        }
+        rafId = requestAnimationFrame(run)
       } else {
         run()
       }
@@ -368,6 +403,9 @@ export function CellCodeEditor({
       instance.focus()
     }
     return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId)
+      }
       if (offering) handlers.current.onTextSelection?.(null)
       view.current = null
       instance.destroy()

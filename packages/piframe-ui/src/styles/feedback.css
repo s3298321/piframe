@@ -1,0 +1,379 @@
+/* @piframe/ui — Feedback: Banners, Badges, Status Dots, State Cards, Spinners, Disclosures, Kbd */
+
+/* Banners & Notices */
+.pf-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.5rem 0.8rem;
+  border-radius: var(--pf-radius-md);
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
+  color: var(--fg);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.pf-banner--bar {
+  border-radius: 0;
+  border-inline: 0;
+  border-top: 0;
+  padding: 0.48rem 1.25rem;
+}
+
+.pf-banner--info {
+  background: var(--chip-bg);
+  border-color: var(--border);
+  color: var(--fg);
+}
+
+.pf-banner--ok {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+
+.pf-banner--warn {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+.pf-banner--err {
+  background: var(--err-bg);
+  border-color: var(--err-border);
+  color: var(--err);
+}
+
+.pf-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pf-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: none;
+}
+
+/* Badges & Chips */
+.pf-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.48rem;
+  border-radius: var(--pf-radius-pill);
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  font-size: 0.7rem;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  flex: none;
+}
+
+.pf-badge--tag {
+  border-radius: var(--pf-radius-xs);
+}
+
+.pf-badge--mono {
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+.pf-badge--accent {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--fg);
+}
+
+.pf-badge--ok {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+
+.pf-badge--warn {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+.pf-badge--err {
+  background: var(--err-bg);
+  border-color: var(--err-border);
+  color: var(--err);
+}
+
+.pf-badge--context {
+  background: var(--context-bg);
+  border-color: var(--context-border);
+  color: var(--context-accent);
+}
+
+.pf-badge--interactive {
+  cursor: pointer;
+  transition: background-color var(--pf-dur-fast) ease, border-color var(--pf-dur-fast) ease, color var(--pf-dur-fast) ease;
+}
+
+.pf-badge--interactive:hover {
+  background: var(--selected);
+  color: var(--fg);
+  border-color: var(--selected-edge);
+}
+
+/* Status Dots */
+@keyframes pf-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.pf-status-dot {
+  flex: none;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.pf-status-dot--ok {
+  background: var(--ok);
+}
+
+.pf-status-dot--warn {
+  background: var(--status-awaiting);
+  box-shadow: 0 0 0 3px var(--status-awaiting-ring);
+}
+
+.pf-status-dot--err {
+  background: var(--err);
+}
+
+.pf-status-dot--unread {
+  background: var(--status-unread);
+}
+
+.pf-status-dot--context {
+  background: var(--context-accent);
+}
+
+.pf-status-dot--outline {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.4px var(--status-awaiting);
+}
+
+.pf-status-dot--pulse {
+  animation: pf-dot-pulse 1.15s ease-in-out infinite;
+}
+
+/* State / Empty / Warning Cards */
+.pf-state-wrap {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.pf-state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+  width: min(440px, 100%);
+  padding: 1.75rem 2rem;
+  border-radius: var(--pf-radius-xl);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--fg);
+  text-align: center;
+}
+
+.pf-state-card-icon {
+  color: var(--muted);
+}
+
+.pf-state-card-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.pf-state-card-body {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pf-state-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.pf-empty-dashed {
+  padding: 1.75rem 1.25rem;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.84rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--pf-radius-lg);
+  background: var(--card);
+}
+
+/* Spinner & Loading State */
+@keyframes pf-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pf-spinner {
+  flex: none;
+  display: inline-block;
+  animation: pf-spin 0.85s linear infinite;
+}
+
+.pf-spinner-track {
+  stroke: color-mix(in srgb, var(--fg) 18%, transparent);
+}
+
+.pf-spinner-arc {
+  stroke: currentColor;
+}
+
+.pf-loading {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  padding: 2rem 1rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+/* Animated Disclosure (OpenCourse disclosure pattern) */
+.pf-disclosure {
+  border-top: 1px solid var(--border);
+}
+
+.pf-disclosure:first-child {
+  border-top: 0;
+}
+
+.pf-disclosure-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.78rem 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pf-disclosure-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.pf-disclosure-chevron {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--muted);
+}
+
+.pf-disclosure-chevron path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  transform-origin: 10px 10px;
+  transition: transform 240ms ease;
+}
+
+.pf-disclosure-chevron .chevron-left {
+  transform: rotate(35deg);
+}
+
+.pf-disclosure-chevron .chevron-right {
+  transform: rotate(-35deg);
+}
+
+.pf-disclosure.expanded .pf-disclosure-chevron path {
+  transform: rotate(0deg);
+}
+
+.pf-disclosure-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 240ms ease,
+    opacity 180ms ease,
+    visibility 0s 240ms;
+}
+
+.pf-disclosure.expanded .pf-disclosure-panel {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 240ms ease,
+    opacity 180ms ease,
+    visibility 0s;
+}
+
+.pf-disclosure-content {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Kbd */
+.pf-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.4em;
+  padding: 0.05rem 0.32rem;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: var(--pf-radius-xs);
+  background: var(--code-bg);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 0.68rem;
+  font-weight: 500;
+  line-height: 1.4;
+}

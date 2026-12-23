@@ -1,9 +1,9 @@
 import { useMemo, type JSX } from 'react'
+import { Badge, IconButton } from '@piframe/ui/react'
 import { renderMarkdown } from '../core/markdown'
 import type { NotebookCell as NotebookCellModel, NotebookCellType, ThemeState } from '../shared/types'
 import { CellCodeEditor, type CellTextSelection } from './CellCodeEditor'
 import { CellOutputView } from './CellOutputView'
-import { Icon } from './icons'
 
 function formatExecutionCount(count: number | null, running: boolean, queued: boolean): string {
   if (running) return '[*]'
@@ -97,24 +97,28 @@ export function NotebookCell({
           {isCode ? (
             <>
               {running ? (
-                <button
-                  type="button"
+                <IconButton
+                  icon="stopFilled"
+                  iconSize={12}
+                  variant="danger"
+                  size="sm"
                   className="nb-cell-run-btn running"
                   aria-label="Interrupt cell"
-                  title="Interrupt execution"
+                  tooltip="Interrupt execution"
                   onClick={(event) => {
                     event.stopPropagation()
                     onStop()
                   }}
-                >
-                  <Icon name="stop" />
-                </button>
+                />
               ) : (
-                <button
-                  type="button"
+                <IconButton
+                  icon="playFilled"
+                  iconSize={12}
+                  variant="secondary"
+                  size="sm"
                   className="nb-cell-run-btn"
                   aria-label="Run cell"
-                  title={
+                  tooltip={
                     canRunPython ? 'Run cell (Shift+Enter)' : 'Select a Python environment first'
                   }
                   disabled={!canRunPython}
@@ -122,110 +126,102 @@ export function NotebookCell({
                     event.stopPropagation()
                     onRun()
                   }}
-                >
-                  <Icon name="play" />
-                </button>
+                />
               )}
               <span className="nb-cell-count" data-testid="cell-execution-count">
                 {formatExecutionCount(cell.execution_count, running, queued)}
               </span>
-              <span className="nb-cell-type-badge">py</span>
+              <Badge variant="tag" mono className="nb-cell-type-badge">
+                py
+              </Badge>
             </>
           ) : isMarkdown ? (
             editingMarkdown && (
               <>
-                <button
-                  type="button"
+                <IconButton
+                  icon="playFilled"
+                  iconSize={12}
+                  variant="secondary"
+                  size="sm"
                   className="nb-cell-run-btn"
                   aria-label="Render markdown"
-                  title="Render markdown (Shift+Enter)"
+                  tooltip="Render markdown (Shift+Enter)"
                   onClick={(event) => {
                     event.stopPropagation()
                     onFinishEditMarkdown(false)
                   }}
-                >
-                  <Icon name="play" />
-                </button>
-                <span className="nb-cell-type-badge">md</span>
+                />
+                <Badge variant="tag" mono className="nb-cell-type-badge">
+                  md
+                </Badge>
               </>
             )
           ) : (
-            <span className="nb-cell-type-badge">raw</span>
+            <Badge variant="tag" mono className="nb-cell-type-badge">
+              raw
+            </Badge>
           )}
         </div>
 
         <div className="nb-cell-actions" onClick={(event) => event.stopPropagation()}>
           {isMarkdown && !editingMarkdown && (
-            <button
-              type="button"
-              className="nb-cell-icon-btn"
+            <IconButton
+              icon="edit"
+              size="sm"
               aria-label="Edit markdown"
-              title="Edit markdown"
+              tooltip="Edit markdown"
               onClick={onStartEditMarkdown}
-            >
-              <Icon name="edit" />
-            </button>
+            />
           )}
-          <button
-            type="button"
-            className="nb-cell-icon-btn"
+          <IconButton
+            icon="chevronUp"
+            size="sm"
             aria-label="Move cell up"
-            title="Move cell up"
+            tooltip="Move cell up"
             disabled={index === 0}
             onClick={onMoveUp}
-          >
-            <Icon name="up" />
-          </button>
-          <button
-            type="button"
-            className="nb-cell-icon-btn"
+          />
+          <IconButton
+            icon="chevronDown"
+            size="sm"
             aria-label="Move cell down"
-            title="Move cell down"
+            tooltip="Move cell down"
             disabled={index === totalCells - 1}
             onClick={onMoveDown}
-          >
-            <Icon name="down" />
-          </button>
-          <button
-            type="button"
-            className="nb-cell-icon-btn"
+          />
+          <IconButton
+            icon="fileCode"
+            size="sm"
             aria-label="Insert code cell below"
-            title="Insert code cell below"
+            tooltip="Insert code cell below"
             onClick={() => onInsertBelow('code')}
-          >
-            <Icon name="fileCode" />
-          </button>
-          <button
-            type="button"
-            className="nb-cell-icon-btn"
+          />
+          <IconButton
+            icon="fileText"
+            size="sm"
             aria-label="Insert markdown cell below"
-            title="Insert markdown cell below"
+            tooltip="Insert markdown cell below"
             onClick={() => onInsertBelow('markdown')}
-          >
-            <Icon name="fileText" />
-          </button>
+          />
           {isCode && cell.outputs.length > 0 && (
-            <button
-              type="button"
-              className="nb-cell-icon-btn"
+            <IconButton
+              icon="eraser"
+              size="sm"
               aria-label="Clear cell output"
-              title="Clear cell output"
+              tooltip="Clear cell output"
               disabled={running}
               onClick={onClearOutput}
-            >
-              <Icon name="eraser" />
-            </button>
+            />
           )}
-          <button
-            type="button"
-            className="nb-cell-icon-btn danger"
+          <IconButton
+            icon="trash"
+            variant="danger"
+            size="sm"
             aria-label="Delete cell"
-            title="Delete cell"
+            tooltip="Delete cell"
             disabled={running}
             onClick={onDelete}
-          >
-            <Icon name="trash" />
-          </button>
+          />
         </div>
       </div>
 

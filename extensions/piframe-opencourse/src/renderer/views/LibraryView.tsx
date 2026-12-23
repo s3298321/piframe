@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { Badge, Banner, Button, IconButton, LoadingState, Tabs } from '@piframe/ui/react'
 import type { CourseProgressStatus, CourseSummary, ImportResult } from '../../shared/types'
-import ActionButton from '../components/ActionButton'
 import CourseCardMedia from '../components/CourseCardMedia'
 import { Html } from '../components/Html'
 import { compareLibraryCourses, courseStatus } from '../library-courses'
@@ -26,10 +26,18 @@ function describe(result: ImportResult): string | null {
 
 export function LibraryView({
   client,
-  navigate
+  navigate,
+  coursesCount,
+  documentsCount,
+  onSelectTab,
+  onCountChange
 }: {
   client: OpenCourseClient
   navigate: (screen: Screen) => void
+  coursesCount?: number
+  documentsCount?: number
+  onSelectTab: (tab: 'courses' | 'documents') => void
+  onCountChange?: (count: number) => void
 }): JSX.Element {
   const [courses, setCourses] = useState<CourseSummary[] | null>(null)
   const [status, setStatus] = useState<CourseProgressStatus | null>(null)
@@ -40,14 +48,17 @@ export function LibraryView({
   const refresh = useCallback(() => {
     void client
       .listCourses()
-      .then(setCourses)
+      .then((list) => {
+        setCourses(list)
+        onCountChange?.(list.length)
+      })
       .catch((error: Error) =>
         setNote({
           text: `The library could not be loaded. Your data is retained. ${error.message}`,
           error: true
         })
       )
-  }, [client])
+  }, [client, onCountChange])
 
   useEffect(() => {
     refresh()
@@ -81,60 +92,48 @@ export function LibraryView({
     <div className="body">
       <div className="content content-glass scroll courses-library">
         <div className="library">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".zip,application/zip"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ''
+              if (file) void handleFile(file)
+            }}
+          />
+
           <div className="library-head">
             <div>
-              <h1>Courses</h1>
-            </div>
-            <div className="actions">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".zip,application/zip"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  e.target.value = ''
-                  if (file) void handleFile(file)
-                }}
-              />
-              <ActionButton
-                icon="upload"
-                disabled={busy}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                {busy ? 'Importing…' : 'Import course'}
-              </ActionButton>
+              <h1>Your content</h1>
             </div>
           </div>
 
           <div className="course-source-bar">
-            <div className="course-source-tabs" role="tablist" aria-label="Course source">
-              <button
-                type="button"
-                id="course-source-0"
-                role="tab"
-                aria-selected="true"
-                tabIndex={0}
-              >
-                Local
-                <span
-                  className="course-source-count"
-                  aria-label={`${allCourses.length} ${allCourses.length === 1 ? 'course' : 'courses'}`}
-                >
-                  {allCourses.length}
-                </span>
-              </button>
-            </div>
+            <Tabs
+              value="courses"
+              items={[
+                { id: 'courses', label: 'Courses', count: courses !== null ? allCourses.length : coursesCount },
+                { id: 'documents', label: 'Documents', count: documentsCount }
+              ]}
+              onChange={onSelectTab}
+              ariaLabel="Your content"
+            />
           </div>
 
-          {note && <p className={`import-note${note.error ? ' error' : ''}`}>{note.text}</p>}
+          {note && (
+            <Banner tone={note.error ? 'err' : 'ok'} onDismiss={() => setNote(null)}>
+              {note.text}
+            </Banner>
+          )}
           {courses === null &&
             (note?.error ? (
-              <ActionButton icon="refresh" className="secondary" onClick={refresh}>
+              <Button icon="refresh" variant="secondary" onClick={refresh}>
                 Retry loading library
-              </ActionButton>
+              </Button>
             ) : (
-              <p className="meta">Loading…</p>
+              <LoadingState label="Loading courses…" />
             ))}
 
           <div className="course-library-list">
@@ -181,9 +180,9 @@ export function LibraryView({
                     No {statusFilters.find((filter) => filter.id === status)?.label.toLowerCase()}{' '}
                     courses
                   </h3>
-                  <ActionButton icon="book" className="secondary" onClick={() => setStatus(null)}>
+                  <Button icon="book" variant="secondary" onClick={() => setStatus(null)}>
                     Show all courses
-                  </ActionButton>
+                  </Button>
                 </div>
               )}
 
@@ -220,8 +219,8 @@ export function LibraryView({
                         {course.author ? ` · ${course.author}` : ''}
                       </div>
                       <div className="course-card-origin">
-                        <span className="origin-badge">Local</span>
-                        {course.version && <span className="version-badge">v{course.version}</span>}
+                        <Badge>Local</Badge>
+                        {course.version && <Badge mono>v{course.version}</Badge>}
                       </div>
                       {course.description && (
                         <Html
@@ -245,6 +244,21 @@ export function LibraryView({
                   </div>
                 )
               )}
+            </div>
+
+            <div className="library-add-rail">
+              <div className="library-add-sticky">
+                <IconButton
+                  icon="plus"
+                  iconSize={16}
+                  pill
+                  className="library-add-button"
+                  disabled={busy}
+                  aria-label={busy ? 'Importing course…' : 'Import course'}
+                  tooltip={busy ? 'Importing course…' : 'Import course'}
+                  onClick={() => fileInputRef.current?.click()}
+                />
+              </div>
             </div>
           </div>
         </div>

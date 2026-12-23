@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { Badge } from '@piframe/ui/react'
 
 /** Covers and whole tag chips share the card's left column, matching OpenCourse desktop. */
 export default function CourseCardMedia({
@@ -61,16 +62,12 @@ export default function CourseCardMedia({
         <div ref={area} className="course-card-media-tags">
           <div ref={list} className="course-card-tag-list">
             {visible.map((tag, index) => (
-              <span className="tag" key={index}>
-                {tag}
-              </span>
+              <Badge key={index}>{tag}</Badge>
             ))}
           </div>
           <div ref={measure} className="course-card-tag-measure" aria-hidden="true">
             {tags.map((tag, index) => (
-              <span className="tag" key={index}>
-                {tag}
-              </span>
+              <Badge key={index}>{tag}</Badge>
             ))}
           </div>
         </div>

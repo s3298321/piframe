@@ -1,7 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
+import { Banner, Button, Select } from '@piframe/ui/react'
 import { findProject, itemSiblings } from '../../core/manifest'
 import type { CourseProgress, CourseView, ProjectWorkspace } from '../../shared/types'
-import ActionButton from '../components/ActionButton'
 import { CourseSidebar } from '../components/CourseSidebar'
 import { Html } from '../components/Html'
 import Objectives from '../components/Objectives'
@@ -98,16 +98,21 @@ export function ProjectView({
       <div className="content project-brief scroll">
         <div className="content-inner">
           {error && (
-            <div className="import-note error" role="alert">
-              {error}{' '}
-              <ActionButton
-                icon="refresh"
-                className="secondary"
-                onClick={() => setAttempt((n) => n + 1)}
-              >
-                Retry
-              </ActionButton>
-            </div>
+            <Banner
+              tone="err"
+              actions={
+                <Button
+                  icon="refresh"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setAttempt((n) => n + 1)}
+                >
+                  Retry
+                </Button>
+              }
+            >
+              {error}
+            </Banner>
           )}
 
           {!projectMod ? (
@@ -207,16 +212,17 @@ export function ProjectView({
                           The project folder is missing. Recreate it to start again from the course
                           files.
                         </p>
-                        <ActionButton icon="refresh" onClick={() => void recreate()}>
+                        <Button icon="refresh" variant="primary" onClick={() => void recreate()}>
                           Recreate workspace
-                        </ActionButton>
+                        </Button>
                       </>
                     ) : (
                       <>
                         <div className="project-editor-actions">
                           {!!workspace.editors.length && (
                             <>
-                              <select
+                              <Select
+                                autoWidth
                                 className="project-editor-select"
                                 aria-label="Project editor"
                                 value={editorId}
@@ -227,22 +233,23 @@ export function ProjectView({
                                     {ed.label}
                                   </option>
                                 ))}
-                              </select>
-                              <ActionButton
+                              </Select>
+                              <Button
                                 icon="terminal"
+                                variant="primary"
                                 disabled={openingEditor || !editorId}
                                 onClick={() => void openEditor()}
                               >
                                 {openingEditor
                                   ? 'Opening'
                                   : `Open in ${workspace.editors.find((e) => e.id === editorId)?.label ?? 'editor'}`}
-                              </ActionButton>
+                              </Button>
                             </>
                           )}
                           {onRevealInFinder && (
-                            <ActionButton
+                            <Button
                               icon="folder"
-                              className="secondary"
+                              variant="secondary"
                               onClick={() =>
                                 void Promise.resolve(onRevealInFinder(workspace.directory)).catch(
                                   (err: Error) => setError(err.message)
@@ -250,15 +257,15 @@ export function ProjectView({
                               }
                             >
                               Reveal in Finder
-                            </ActionButton>
+                            </Button>
                           )}
-                          <ActionButton
+                          <Button
                             icon="refresh"
-                            className="secondary"
+                            variant="secondary"
                             onClick={() => void recreate()}
                           >
                             Recreate workspace
-                          </ActionButton>
+                          </Button>
                         </div>
                         {!workspace.editors.length && (
                           <p className="meta">
@@ -275,9 +282,9 @@ export function ProjectView({
               </section>
 
               <div className="project-review-actions">
-                <ActionButton
+                <Button
                   icon="check"
-                  className={completed ? 'secondary' : ''}
+                  variant={completed ? 'secondary' : 'primary'}
                   onClick={() =>
                     void client
                       .setProjectDone({ courseId, moduleId }, !completed)
@@ -286,29 +293,30 @@ export function ProjectView({
                   }
                 >
                   {completed ? 'Project completed · Reopen' : 'Mark project complete'}
-                </ActionButton>
+                </Button>
               </div>
 
               <div className="lesson-nav">
                 {neighbours.prev ? (
-                  <ActionButton
+                  <Button
                     icon="left"
-                    className="secondary"
+                    variant="secondary"
                     onClick={() => navigate(itemRoute(courseId, neighbours.prev!))}
                   >
                     {neighbours.prev.title}
-                  </ActionButton>
+                  </Button>
                 ) : (
                   <span />
                 )}
                 <span className="spacer" />
                 {neighbours.next && (
-                  <ActionButton
+                  <Button
                     icon="right"
+                    variant="primary"
                     onClick={() => navigate(itemRoute(courseId, neighbours.next!))}
                   >
                     {neighbours.next.title}
-                  </ActionButton>
+                  </Button>
                 )}
               </div>
             </>

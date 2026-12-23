@@ -227,7 +227,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     // Top scope switch defaults to "This Vault", no inline scope <select>
     expect(document.body.querySelector('select[aria-label="Install scope"]')).toBeNull()
     const scopeButtons = Array.from(
-      document.body.querySelectorAll<HTMLButtonElement>('.settings-scope-switch button')
+      document.body.querySelectorAll<HTMLButtonElement>('.pf-settings-scope-switch button')
     )
     expect(scopeButtons.map((b) => b.textContent?.trim())).toEqual(['This Vault', 'Global'])
     const [vaultScopeBtn, globalScopeBtn] = scopeButtons
@@ -1766,7 +1766,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
 
     // Switch Extensions to Global sub-tab -> built-ins also appear with global switch
     const globalBtn = Array.from(
-      document.body.querySelectorAll<HTMLButtonElement>('.settings-scope-switch button')
+      document.body.querySelectorAll<HTMLButtonElement>('.pf-settings-scope-switch button')
     ).find((b) => b.textContent?.trim() === 'Global')!
     await act(async () => {
       globalBtn.click()
@@ -1797,7 +1797,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
 
     // MCP tab has This Vault / Global sub-tabs
     const mcpScopes = Array.from(
-      document.body.querySelectorAll<HTMLButtonElement>('.settings-scope-switch button')
+      document.body.querySelectorAll<HTMLButtonElement>('.pf-settings-scope-switch button')
     ).map((b) => b.textContent?.trim())
     expect(mcpScopes).toEqual(['This Vault', 'Global'])
 
@@ -1821,7 +1821,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     })
     await flushReact()
     const codemodeScopes = Array.from(
-      document.body.querySelectorAll<HTMLButtonElement>('.settings-scope-switch button')
+      document.body.querySelectorAll<HTMLButtonElement>('.pf-settings-scope-switch button')
     ).map((b) => b.textContent?.trim())
     expect(codemodeScopes).toEqual(['This Vault', 'Global'])
 

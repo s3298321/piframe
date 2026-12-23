@@ -1,0 +1,194 @@
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  Badge,
+  Banner,
+  Button,
+  ConfirmDialog,
+  Disclosure,
+  FilePaneHeader,
+  FindBar,
+  Icon,
+  IconButton,
+  PasswordInput,
+  ReadingSizePill,
+  SearchInput,
+  SegmentedControl,
+  SettingsCard,
+  SettingsHeader,
+  SettingsScopeSwitch,
+  SettingsStack,
+  Switch
+} from '../src/react/index'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let cleanupFns: Array<() => void> = []
+
+function mount(element: React.ReactElement): HTMLDivElement {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  act(() => {
+    root.render(element)
+  })
+  cleanupFns.push(() => {
+    act(() => root.unmount())
+    host.remove()
+  })
+  return host
+}
+
+afterEach(() => {
+  for (const fn of cleanupFns) fn()
+  cleanupFns = []
+  document.body.innerHTML = ''
+})
+
+describe('@piframe/ui React primitives', () => {
+  it('renders Button and IconButton with canonical .pf-* classes and 1.7 stroke icons', () => {
+    const onClick = vi.fn()
+    const host = mount(
+      <div>
+        <Button variant="secondary" size="sm" icon="save" onClick={onClick}>
+          Save
+        </Button>
+        <IconButton icon="close" aria-label="Close" onClick={onClick} />
+      </div>
+    )
+    const btn = host.querySelector('.pf-btn--secondary.pf-btn--sm') as HTMLButtonElement
+    expect(btn).not.toBeNull()
+    expect(btn.textContent).toBe('Save')
+    expect(btn.querySelector('svg')?.getAttribute('stroke-width')).toBe('1.7')
+    act(() => btn.click())
+    expect(onClick).toHaveBeenCalledTimes(1)
+
+    const iconBtn = host.querySelector('.pf-icon-btn') as HTMLButtonElement
+    expect(iconBtn.getAttribute('aria-label')).toBe('Close')
+  })
+
+  it('supports Switch, SearchInput clear button, and PasswordInput visibility toggle', () => {
+    const onChecked = vi.fn()
+    const onSearch = vi.fn()
+    const host = mount(
+      <div>
+        <Switch checked={false} aria-label="Wrap" onCheckedChange={onChecked} />
+        <SearchInput value="abc" onValueChange={onSearch} />
+        <PasswordInput defaultValue="secret" aria-label="Password" />
+      </div>
+    )
+
+    const sw = host.querySelector('[role="switch"]') as HTMLButtonElement
+    act(() => sw.click())
+    expect(onChecked).toHaveBeenCalledWith(true)
+
+    const clear = host.querySelector('.pf-search-clear') as HTMLButtonElement
+    act(() => clear.click())
+    expect(onSearch).toHaveBeenCalledWith('')
+
+    const pwd = host.querySelector('input[aria-label="Password"]') as HTMLInputElement
+    expect(pwd.type).toBe('password')
+    const toggle = host.querySelector('.pf-password .pf-icon-btn') as HTMLButtonElement
+    act(() => toggle.click())
+    expect(pwd.type).toBe('text')
+  })
+
+  it('renders SegmentedControl, Disclosure, Banner, Badge, and Settings layout', () => {
+    const onSeg = vi.fn()
+    const onScope = vi.fn()
+    const host = mount(
+      <SettingsStack>
+        <SettingsHeader
+          title="Markdown"
+          lead="Configure markdown options."
+          actions={<SettingsScopeSwitch value="project" onChange={onScope} />}
+        />
+        <SettingsCard>
+          <SegmentedControl
+            ariaLabel="View mode"
+            value="rendered"
+            options={[
+              { value: 'rendered', label: 'Rendered' },
+              { value: 'code', label: 'Code' }
+            ]}
+            onChange={onSeg}
+          />
+          <Banner tone="warn">Heads up</Banner>
+          <Badge tone="ok">Ready</Badge>
+          <Disclosure title="Advanced">
+            <p>Hidden details</p>
+          </Disclosure>
+        </SettingsCard>
+      </SettingsStack>
+    )
+
+    const codeRadio = Array.from(host.querySelectorAll('[role="radio"]')).find(
+      (el) => el.textContent === 'Code'
+    ) as HTMLButtonElement
+    act(() => codeRadio.click())
+    expect(onSeg).toHaveBeenCalledWith('code')
+
+    const disclosureBtn = host.querySelector('.pf-disclosure-toggle') as HTMLButtonElement
+    expect(disclosureBtn.getAttribute('aria-expanded')).toBe('false')
+    act(() => disclosureBtn.click())
+    expect(disclosureBtn.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('renders ConfirmDialog via portal with Escape cancel and safe focus on Cancel', () => {
+    const onResult = vi.fn()
+    mount(
+      <ConfirmDialog
+        request={{
+          title: 'Delete file?',
+          detail: 'Cannot be undone.',
+          confirmLabel: 'Delete',
+          cancelLabel: 'Cancel',
+          danger: true
+        }}
+        onResult={onResult}
+      />
+    )
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+    expect(onResult).toHaveBeenCalledWith(false)
+  })
+
+  it('renders FilePaneHeader, ReadingSizePill, and FindBar', () => {
+    const onScale = vi.fn()
+    const onFindClose = vi.fn()
+    const onReveal = vi.fn()
+    const host = mount(
+      <div>
+        <FilePaneHeader
+          title="notes.md"
+          badge="MD"
+          status="Saved"
+          menuItems={[{ id: 'reveal', label: 'Reveal in Finder', icon: <Icon name="folderOpen" />, onSelect: onReveal }]}
+        />
+        <FindBar
+          value="hello"
+          onChange={() => {}}
+          onNext={() => {}}
+          onPrev={() => {}}
+          onClose={onFindClose}
+          matchCountText="1 / 3"
+        />
+        <ReadingSizePill scale={1} onChange={onScale} />
+      </div>
+    )
+
+    const larger = host.querySelector('.pf-reading-size-larger') as HTMLButtonElement
+    act(() => larger.click())
+    expect(onScale).toHaveBeenCalledWith(1.1)
+
+    const menuTrigger = host.querySelector('.workspace-menu-trigger') as HTMLButtonElement
+    act(() => menuTrigger.click())
+    const menuItem = document.body.querySelector('.pf-menu-item') as HTMLButtonElement
+    expect(menuItem.textContent).toContain('Reveal in Finder')
+    act(() => menuItem.click())
+    expect(onReveal).toHaveBeenCalledTimes(1)
+  })
+})

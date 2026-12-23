@@ -65,8 +65,20 @@ import {
   type SortDirection,
   type WorkbookHistory
 } from '../../core/spreadsheet'
+import {
+  Badge,
+  Banner,
+  Button,
+  FindBar,
+  Icon,
+  IconButton,
+  Input,
+  Select,
+  Toolbar,
+  ToolbarGroup,
+  ToolbarSeparator
+} from '@piframe/ui/react'
 import { AutoFilterMenu } from './AutoFilterMenu'
-import { WorkspaceIcon } from './icons'
 
 const MIN_ROWS = 100
 const MIN_COLS = 26
@@ -348,10 +360,10 @@ export function SpreadsheetEditor({
     height: FALLBACK_VIEWPORT_HEIGHT
   })
 
+  const editorRootRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const cellEditorRef = useRef<HTMLInputElement | null>(null)
   const formulaInputRef = useRef<HTMLInputElement | null>(null)
-  const findInputRef = useRef<HTMLInputElement | null>(null)
   const toolbarRef = useRef<HTMLDivElement | null>(null)
   const contextMenuRef = useRef<HTMLDivElement | null>(null)
 
@@ -922,8 +934,9 @@ export function SpreadsheetEditor({
   const openFindBar = useCallback((): void => {
     setFindOpen(true)
     requestAnimationFrame(() => {
-      findInputRef.current?.focus()
-      findInputRef.current?.select()
+      const input = editorRootRef.current?.querySelector<HTMLInputElement>('.sheet-find-bar input')
+      input?.focus()
+      input?.select()
     })
   }, [])
 
@@ -1386,479 +1399,428 @@ export function SpreadsheetEditor({
         : file.warnings.map((w) => w.message).join(' · ')
 
   return (
-    <div className="sheet-editor">
+    <div className="sheet-editor" ref={editorRootRef}>
       {showBanner && (
-        <div
-          className={`sheet-banner${file.format === 'xlsx' && file.warnings.length > 0 ? ' sheet-banner-warn' : ''}`}
-          role="status"
+        <Banner
+          tone={file.format === 'xlsx' && file.warnings.length > 0 ? 'warn' : 'info'}
+          variant="bar"
+          icon="warning"
+          onDismiss={() => setBannerDismissed(true)}
+          actions={
+            <>
+              {file.format === 'xls' && onConvertToModern && (
+                <Button variant="secondary" size="sm" onClick={onConvertToModern}>
+                  Convert to .xlsx
+                </Button>
+              )}
+              {file.format === 'xlsx' && file.warnings.length > 0 && onSaveAsCopy && (
+                <Button variant="secondary" size="sm" onClick={onSaveAsCopy}>
+                  Save a copy
+                </Button>
+              )}
+            </>
+          }
         >
-          <div className="sheet-banner-body">
-            <WorkspaceIcon name="warning" className="sheet-banner-icon" size={14} />
-            <span className="sheet-banner-text" title={bannerSummary}>
-              {bannerSummary}
-            </span>
-          </div>
-          <div className="sheet-banner-actions">
-            {file.format === 'xls' && onConvertToModern && (
-              <button
-                type="button"
-                className="action-button secondary sheet-banner-btn"
-                onClick={onConvertToModern}
-              >
-                Convert to .xlsx
-              </button>
-            )}
-            {file.format === 'xlsx' && file.warnings.length > 0 && onSaveAsCopy && (
-              <button
-                type="button"
-                className="action-button secondary sheet-banner-btn"
-                onClick={onSaveAsCopy}
-              >
-                Save a copy
-              </button>
-            )}
-            <button
-              type="button"
-              className="sheet-banner-dismiss"
-              aria-label="Dismiss notice"
-              title="Dismiss notice"
-              onClick={() => setBannerDismissed(true)}
-            >
-              <WorkspaceIcon name="close" size={13} />
-            </button>
-          </div>
-        </div>
+          <span className="sheet-banner-text" title={bannerSummary}>
+            {bannerSummary}
+          </span>
+        </Banner>
       )}
 
       <div
-        className="sheet-toolbar"
         ref={toolbarRef}
-        role="toolbar"
-        aria-label="Spreadsheet formatting"
         onMouseDown={(event) => {
           if ((event.target as Element | null)?.closest('button')) {
             event.preventDefault()
           }
         }}
       >
-        <div className="sheet-toolbar-group">
-          <button
-            type="button"
-            className="sheet-tool-btn"
-            aria-label="Undo"
-            title={`Undo (${modSymbol}Z)`}
-            disabled={!canUndo(history)}
-            onClick={handleUndo}
-          >
-            <WorkspaceIcon name="undo" size={14} />
-          </button>
-          <button
-            type="button"
-            className="sheet-tool-btn"
-            aria-label="Redo"
-            title={`Redo (${modSymbol}Shift+Z)`}
-            disabled={!canRedo(history)}
-            onClick={handleRedo}
-          >
-            <WorkspaceIcon name="redo" size={14} />
-          </button>
-        </div>
-
-        <span className="sheet-toolbar-sep" aria-hidden="true" />
-
-        <div className="sheet-toolbar-group">
-          <button
-            type="button"
-            className={`sheet-tool-btn${activeStyle?.bold ? ' active' : ''}`}
-            aria-label="Bold"
-            aria-pressed={Boolean(activeStyle?.bold)}
-            title={`Bold (${modSymbol}B)`}
-            onClick={() => applyStyle({ bold: !activeStyle?.bold })}
-          >
-            <strong>B</strong>
-          </button>
-          <button
-            type="button"
-            className={`sheet-tool-btn${activeStyle?.italic ? ' active' : ''}`}
-            aria-label="Italic"
-            aria-pressed={Boolean(activeStyle?.italic)}
-            title={`Italic (${modSymbol}I)`}
-            onClick={() => applyStyle({ italic: !activeStyle?.italic })}
-          >
-            <em>I</em>
-          </button>
-          <button
-            type="button"
-            className={`sheet-tool-btn${activeStyle?.underline ? ' active' : ''}`}
-            aria-label="Underline"
-            aria-pressed={Boolean(activeStyle?.underline)}
-            title={`Underline (${modSymbol}U)`}
-            onClick={() => applyStyle({ underline: !activeStyle?.underline })}
-          >
-            <span style={{ textDecoration: 'underline' }}>U</span>
-          </button>
-        </div>
-
-        <span className="sheet-toolbar-sep" aria-hidden="true" />
-
-        <div className="sheet-toolbar-group">
-          <button
-            type="button"
-            className={`sheet-tool-btn sheet-tool-swatch-btn${colorMenu === 'color' ? ' active' : ''}`}
-            aria-label="Text color"
-            aria-expanded={colorMenu === 'color'}
-            title="Text color"
-            onClick={() => setColorMenu((prev) => (prev === 'color' ? null : 'color'))}
-          >
-            <span>A</span>
-            <span
-              className="sheet-tool-swatch-bar"
-              style={activeStyle?.color ? { background: activeStyle.color } : undefined}
+        <Toolbar className="sheet-toolbar" ariaLabel="Spreadsheet formatting">
+          <ToolbarGroup>
+            <IconButton
+              icon="undo"
+              size="sm"
+              aria-label="Undo"
+              tooltip={`Undo (${modSymbol}Z)`}
+              disabled={!canUndo(history)}
+              onClick={handleUndo}
             />
-          </button>
-          {colorMenu === 'color' && (
-            <div className="sheet-color-popover" role="dialog" aria-label="Text color palette">
-              <div className="sheet-color-popover-title">Text color</div>
-              <div className="sheet-color-grid">
-                {TEXT_COLOR_SWATCHES.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    className="sheet-color-swatch"
-                    style={{ background: hex }}
-                    aria-label={`Text color ${hex}`}
-                    onClick={() => {
-                      applyStyle({ color: hex })
-                      setColorMenu(null)
-                    }}
-                  />
-                ))}
-              </div>
-              <button
-                type="button"
-                className="sheet-color-reset"
-                onClick={() => {
-                  applyStyle({ color: undefined })
-                  setColorMenu(null)
-                }}
-              >
-                Reset
-              </button>
-            </div>
-          )}
-
-          <button
-            type="button"
-            className={`sheet-tool-btn sheet-tool-swatch-btn${colorMenu === 'fill' ? ' active' : ''}`}
-            aria-label="Fill color"
-            aria-expanded={colorMenu === 'fill'}
-            title="Fill color"
-            onClick={() => setColorMenu((prev) => (prev === 'fill' ? null : 'fill'))}
-          >
-            <span>Fill</span>
-            <span
-              className="sheet-tool-swatch-bar"
-              style={{ background: activeStyle?.fill ?? 'transparent' }}
+            <IconButton
+              icon="redo"
+              size="sm"
+              aria-label="Redo"
+              tooltip={`Redo (${modSymbol}Shift+Z)`}
+              disabled={!canRedo(history)}
+              onClick={handleRedo}
             />
-          </button>
-          {colorMenu === 'fill' && (
-            <div className="sheet-color-popover" role="dialog" aria-label="Fill color palette">
-              <div className="sheet-color-popover-title">Fill color</div>
-              <div className="sheet-color-grid">
-                {FILL_COLOR_SWATCHES.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    className="sheet-color-swatch"
-                    style={{ background: hex }}
-                    aria-label={`Fill color ${hex}`}
-                    onClick={() => {
-                      applyStyle({ fill: hex })
-                      setColorMenu(null)
-                    }}
-                  />
-                ))}
+          </ToolbarGroup>
+
+          <ToolbarSeparator />
+
+          <ToolbarGroup>
+            <IconButton
+              size="sm"
+              active={Boolean(activeStyle?.bold)}
+              aria-label="Bold"
+              aria-pressed={Boolean(activeStyle?.bold)}
+              tooltip={`Bold (${modSymbol}B)`}
+              onClick={() => applyStyle({ bold: !activeStyle?.bold })}
+            >
+              <strong>B</strong>
+            </IconButton>
+            <IconButton
+              size="sm"
+              active={Boolean(activeStyle?.italic)}
+              aria-label="Italic"
+              aria-pressed={Boolean(activeStyle?.italic)}
+              tooltip={`Italic (${modSymbol}I)`}
+              onClick={() => applyStyle({ italic: !activeStyle?.italic })}
+            >
+              <em>I</em>
+            </IconButton>
+            <IconButton
+              size="sm"
+              active={Boolean(activeStyle?.underline)}
+              aria-label="Underline"
+              aria-pressed={Boolean(activeStyle?.underline)}
+              tooltip={`Underline (${modSymbol}U)`}
+              onClick={() => applyStyle({ underline: !activeStyle?.underline })}
+            >
+              <span style={{ textDecoration: 'underline' }}>U</span>
+            </IconButton>
+          </ToolbarGroup>
+
+          <ToolbarSeparator />
+
+          <ToolbarGroup className="sheet-toolbar-popover-group">
+            <IconButton
+              size="sm"
+              className="sheet-tool-swatch-btn"
+              active={colorMenu === 'color'}
+              aria-label="Text color"
+              aria-expanded={colorMenu === 'color'}
+              tooltip="Text color"
+              onClick={() => setColorMenu((prev) => (prev === 'color' ? null : 'color'))}
+            >
+              <span>A</span>
+              <span
+                className="sheet-tool-swatch-bar"
+                style={activeStyle?.color ? { background: activeStyle.color } : undefined}
+              />
+            </IconButton>
+            {colorMenu === 'color' && (
+              <div className="sheet-color-popover" role="dialog" aria-label="Text color palette">
+                <div className="sheet-color-popover-title">Text color</div>
+                <div className="sheet-color-grid">
+                  {TEXT_COLOR_SWATCHES.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      className="sheet-color-swatch"
+                      style={{ background: hex }}
+                      aria-label={`Text color ${hex}`}
+                      onClick={() => {
+                        applyStyle({ color: hex })
+                        setColorMenu(null)
+                      }}
+                    />
+                  ))}
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  block
+                  onClick={() => {
+                    applyStyle({ color: undefined })
+                    setColorMenu(null)
+                  }}
+                >
+                  Reset
+                </Button>
               </div>
-              <button
-                type="button"
-                className="sheet-color-reset"
-                onClick={() => {
-                  applyStyle({ fill: undefined })
-                  setColorMenu(null)
-                }}
-              >
-                Reset
-              </button>
-            </div>
-          )}
-        </div>
+            )}
 
-        <span className="sheet-toolbar-sep" aria-hidden="true" />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="sheet-tool-swatch-btn"
+              active={colorMenu === 'fill'}
+              aria-label="Fill color"
+              aria-expanded={colorMenu === 'fill'}
+              tooltip="Fill color"
+              onClick={() => setColorMenu((prev) => (prev === 'fill' ? null : 'fill'))}
+            >
+              <span className="sheet-swatch-stack">
+                <span>Fill</span>
+                <span
+                  className="sheet-tool-swatch-bar"
+                  style={{ background: activeStyle?.fill ?? 'transparent' }}
+                />
+              </span>
+            </Button>
+            {colorMenu === 'fill' && (
+              <div className="sheet-color-popover" role="dialog" aria-label="Fill color palette">
+                <div className="sheet-color-popover-title">Fill color</div>
+                <div className="sheet-color-grid">
+                  {FILL_COLOR_SWATCHES.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      className="sheet-color-swatch"
+                      style={{ background: hex }}
+                      aria-label={`Fill color ${hex}`}
+                      onClick={() => {
+                        applyStyle({ fill: hex })
+                        setColorMenu(null)
+                      }}
+                    />
+                  ))}
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  block
+                  onClick={() => {
+                    applyStyle({ fill: undefined })
+                    setColorMenu(null)
+                  }}
+                >
+                  Reset
+                </Button>
+              </div>
+            )}
+          </ToolbarGroup>
 
-        <div className="sheet-toolbar-group">
-          <button
-            type="button"
-            className={`sheet-tool-btn${activeStyle?.align === 'left' ? ' active' : ''}`}
-            aria-label="Align left"
-            aria-pressed={activeStyle?.align === 'left'}
-            title="Align left"
-            onClick={() => applyStyle({ align: 'left' })}
-          >
-            <AlignIcon kind="left" />
-          </button>
-          <button
-            type="button"
-            className={`sheet-tool-btn${activeStyle?.align === 'center' ? ' active' : ''}`}
-            aria-label="Align center"
-            aria-pressed={activeStyle?.align === 'center'}
-            title="Align center"
-            onClick={() => applyStyle({ align: 'center' })}
-          >
-            <AlignIcon kind="center" />
-          </button>
-          <button
-            type="button"
-            className={`sheet-tool-btn${activeStyle?.align === 'right' ? ' active' : ''}`}
-            aria-label="Align right"
-            aria-pressed={activeStyle?.align === 'right'}
-            title="Align right"
-            onClick={() => applyStyle({ align: 'right' })}
-          >
-            <AlignIcon kind="right" />
-          </button>
-          <button
-            type="button"
-            className={`sheet-tool-btn${activeStyle?.wrap ? ' active' : ''}`}
-            aria-label="Wrap text"
-            aria-pressed={Boolean(activeStyle?.wrap)}
-            title="Wrap text"
-            onClick={() => applyStyle({ wrap: !activeStyle?.wrap })}
-          >
-            Wrap
-          </button>
-        </div>
+          <ToolbarSeparator />
 
-        <span className="sheet-toolbar-sep" aria-hidden="true" />
+          <ToolbarGroup>
+            <IconButton
+              size="sm"
+              active={activeStyle?.align === 'left'}
+              aria-label="Align left"
+              aria-pressed={activeStyle?.align === 'left'}
+              tooltip="Align left"
+              onClick={() => applyStyle({ align: 'left' })}
+            >
+              <AlignIcon kind="left" />
+            </IconButton>
+            <IconButton
+              size="sm"
+              active={activeStyle?.align === 'center'}
+              aria-label="Align center"
+              aria-pressed={activeStyle?.align === 'center'}
+              tooltip="Align center"
+              onClick={() => applyStyle({ align: 'center' })}
+            >
+              <AlignIcon kind="center" />
+            </IconButton>
+            <IconButton
+              size="sm"
+              active={activeStyle?.align === 'right'}
+              aria-label="Align right"
+              aria-pressed={activeStyle?.align === 'right'}
+              tooltip="Align right"
+              onClick={() => applyStyle({ align: 'right' })}
+            >
+              <AlignIcon kind="right" />
+            </IconButton>
+            <Button
+              variant="ghost"
+              size="sm"
+              active={Boolean(activeStyle?.wrap)}
+              aria-label="Wrap text"
+              aria-pressed={Boolean(activeStyle?.wrap)}
+              tooltip="Wrap text"
+              onClick={() => applyStyle({ wrap: !activeStyle?.wrap })}
+            >
+              Wrap
+            </Button>
+          </ToolbarGroup>
 
-        <div className="sheet-toolbar-group">
-          <select
-            className="sheet-numfmt-select"
-            aria-label="Number format"
-            value={activeStyle?.numFmt ?? ''}
-            onChange={(event) => {
-              const nextFmt = event.target.value
-              applyStyle({ numFmt: nextFmt || undefined })
-              viewportRef.current?.focus()
-            }}
-          >
-            {NUMBER_FORMAT_OPTIONS.map((opt) => (
-              <option key={opt.label} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-            {activeStyle?.numFmt &&
-              !NUMBER_FORMAT_OPTIONS.some((opt) => opt.value === activeStyle.numFmt) && (
-                <option value={activeStyle.numFmt}>{activeStyle.numFmt}</option>
-              )}
-          </select>
+          <ToolbarSeparator />
 
-          <button
-            type="button"
-            className={`sheet-tool-btn${isMergedSelected ? ' active' : ''}`}
-            aria-label={isMergedSelected ? 'Unmerge cells' : 'Merge cells'}
-            aria-pressed={isMergedSelected}
-            title={isMergedSelected ? 'Unmerge cells' : 'Merge selected cells'}
-            disabled={!isMergedSelected && !isMultiCellSelection}
-            onClick={handleToggleMerge}
-          >
-            {isMergedSelected ? 'Unmerge' : 'Merge'}
-          </button>
-        </div>
-
-        <span className="sheet-toolbar-sep" aria-hidden="true" />
-
-        <div className="sheet-toolbar-group">
-          <button
-            type="button"
-            className="sheet-tool-btn"
-            title="Insert row above"
-            onClick={() => handleInsertRowAt(selection.startRow)}
-          >
-            +Row
-          </button>
-          <button
-            type="button"
-            className="sheet-tool-btn"
-            title="Delete row"
-            onClick={() => handleDeleteRowAt(selection.startRow)}
-          >
-            -Row
-          </button>
-          <button
-            type="button"
-            className="sheet-tool-btn"
-            title="Insert column left"
-            onClick={() => handleInsertColAt(selection.startCol)}
-          >
-            +Col
-          </button>
-          <button
-            type="button"
-            className="sheet-tool-btn"
-            title="Delete column"
-            onClick={() => handleDeleteColAt(selection.startCol)}
-          >
-            -Col
-          </button>
-        </div>
-
-        <span className="sheet-toolbar-sep" aria-hidden="true" />
-
-        <div className="sheet-toolbar-group">
-          <button
-            type="button"
-            className={`sheet-tool-btn${autoFilterActive ? ' active' : ''}`}
-            aria-label={autoFilterActive ? 'Turn off filter' : 'Filter'}
-            aria-pressed={autoFilterActive}
-            title={`Toggle filter & sort dropdowns (${modSymbol}Shift+L)`}
-            onClick={handleToggleAutoFilter}
-          >
-            <WorkspaceIcon name="filter" size={13} />
-            <span>Filter</span>
-          </button>
-          {autoFilterActive && (
-            <>
-              <button
-                type="button"
-                className="sheet-tool-btn"
-                aria-label="Clear all filters"
-                title="Clear all active column filters"
-                disabled={!hasFiltersActive}
-                onClick={handleClearAllAutoFilters}
-              >
-                <WorkspaceIcon name="filterOff" size={13} />
-                <span>Clear</span>
-              </button>
-              <button
-                type="button"
-                className="sheet-tool-btn"
-                aria-label="Reapply filters"
-                title="Reapply active filters to updated cell values"
-                disabled={!hasFiltersActive}
-                onClick={handleReapplyAutoFilter}
-              >
-                <WorkspaceIcon name="refresh" size={13} />
-                <span>Reapply</span>
-              </button>
-            </>
-          )}
-        </div>
-
-        <div className="sheet-toolbar-group sheet-toolbar-right">
-          {onAskAbout && (
-            <button
-              type="button"
-              className="sheet-tool-btn"
-              aria-label="Ask about selection"
-              title="Ask about selected cells in chat"
-              onClick={() => {
-                const rangeRef = formatRangeRef(selection)
-                const tsv = serializeRangeToTsv(activeSheet, selection, { skipHiddenRows: true })
-                const body = tsv.trim().length > 0 ? tsv : '(empty selection)'
-                onAskAbout({
-                  text: `Sheet "${activeSheet.name}" (${rangeRef}):\n${body}`,
-                  source: 'spreadsheet',
-                  filePath: file.path,
-                  meta: {
-                    sheet: activeSheet.name,
-                    range: rangeRef
-                  }
-                })
+          <ToolbarGroup>
+            <Select
+              controlSize="sm"
+              autoWidth
+              aria-label="Number format"
+              value={activeStyle?.numFmt ?? ''}
+              onChange={(event) => {
+                const nextFmt = event.target.value
+                applyStyle({ numFmt: nextFmt || undefined })
+                viewportRef.current?.focus()
               }}
             >
-              <WorkspaceIcon name="sparkles" size={14} />
-              <span>Ask</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className={`sheet-tool-btn${findOpen ? ' active' : ''}`}
-            aria-label="Find in sheet"
-            title={`Find in sheet (${modSymbol}F)`}
-            onClick={() => {
-              if (findOpen) {
-                setFindOpen(false)
-                viewportRef.current?.focus()
-              } else {
-                openFindBar()
-              }
-            }}
-          >
-            <WorkspaceIcon name="search" size={14} />
-          </button>
-        </div>
+              {NUMBER_FORMAT_OPTIONS.map((opt) => (
+                <option key={opt.label} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+              {activeStyle?.numFmt &&
+                !NUMBER_FORMAT_OPTIONS.some((opt) => opt.value === activeStyle.numFmt) && (
+                  <option value={activeStyle.numFmt}>{activeStyle.numFmt}</option>
+                )}
+            </Select>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              active={isMergedSelected}
+              aria-label={isMergedSelected ? 'Unmerge cells' : 'Merge cells'}
+              aria-pressed={isMergedSelected}
+              tooltip={isMergedSelected ? 'Unmerge cells' : 'Merge selected cells'}
+              disabled={!isMergedSelected && !isMultiCellSelection}
+              onClick={handleToggleMerge}
+            >
+              {isMergedSelected ? 'Unmerge' : 'Merge'}
+            </Button>
+          </ToolbarGroup>
+
+          <ToolbarSeparator />
+
+          <ToolbarGroup>
+            <Button
+              variant="ghost"
+              size="sm"
+              tooltip="Insert row above"
+              onClick={() => handleInsertRowAt(selection.startRow)}
+            >
+              +Row
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              tooltip="Delete row"
+              onClick={() => handleDeleteRowAt(selection.startRow)}
+            >
+              -Row
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              tooltip="Insert column left"
+              onClick={() => handleInsertColAt(selection.startCol)}
+            >
+              +Col
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              tooltip="Delete column"
+              onClick={() => handleDeleteColAt(selection.startCol)}
+            >
+              -Col
+            </Button>
+          </ToolbarGroup>
+
+          <ToolbarSeparator />
+
+          <ToolbarGroup>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="filter"
+              active={autoFilterActive}
+              aria-label={autoFilterActive ? 'Turn off filter' : 'Filter'}
+              aria-pressed={autoFilterActive}
+              tooltip={`Toggle filter & sort dropdowns (${modSymbol}Shift+L)`}
+              onClick={handleToggleAutoFilter}
+            >
+              Filter
+            </Button>
+            {autoFilterActive && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon="filterOff"
+                  aria-label="Clear all filters"
+                  tooltip="Clear all active column filters"
+                  disabled={!hasFiltersActive}
+                  onClick={handleClearAllAutoFilters}
+                >
+                  Clear
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon="refresh"
+                  aria-label="Reapply filters"
+                  tooltip="Reapply active filters to updated cell values"
+                  disabled={!hasFiltersActive}
+                  onClick={handleReapplyAutoFilter}
+                >
+                  Reapply
+                </Button>
+              </>
+            )}
+          </ToolbarGroup>
+
+          <ToolbarGroup className="sheet-toolbar-right">
+            {onAskAbout && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="sparkles"
+                aria-label="Ask about selection"
+                tooltip="Ask about selected cells in chat"
+                onClick={() => {
+                  const rangeRef = formatRangeRef(selection)
+                  const tsv = serializeRangeToTsv(activeSheet, selection, { skipHiddenRows: true })
+                  const body = tsv.trim().length > 0 ? tsv : '(empty selection)'
+                  onAskAbout({
+                    text: `Sheet "${activeSheet.name}" (${rangeRef}):\n${body}`,
+                    source: 'spreadsheet',
+                    filePath: file.path,
+                    meta: {
+                      sheet: activeSheet.name,
+                      range: rangeRef
+                    }
+                  })
+                }}
+              >
+                Ask
+              </Button>
+            )}
+            <IconButton
+              icon="search"
+              size="sm"
+              active={findOpen}
+              aria-label="Find in sheet"
+              tooltip={`Find in sheet (${modSymbol}F)`}
+              onClick={() => {
+                if (findOpen) {
+                  setFindOpen(false)
+                  viewportRef.current?.focus()
+                } else {
+                  openFindBar()
+                }
+              }}
+            />
+          </ToolbarGroup>
+        </Toolbar>
       </div>
 
       {findOpen && (
-        <div className="sheet-find-bar" role="search" aria-label="Find in sheet">
-          <input
-            ref={findInputRef}
-            className="sheet-find-input"
-            type="search"
-            aria-label="Find query"
-            placeholder="Find in sheet..."
-            value={findQuery}
-            onChange={(event) => setFindQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                jumpToFindMatch(findMatchIdx + (event.shiftKey ? -1 : 1))
-              } else if (event.key === 'Escape') {
-                event.preventDefault()
-                setFindOpen(false)
-                viewportRef.current?.focus()
-              }
-            }}
-          />
-          <span className="sheet-find-count">
-            {findQuery.trim()
+        <FindBar
+          className="sheet-find-bar"
+          value={findQuery}
+          onChange={setFindQuery}
+          onPrev={() => jumpToFindMatch(findMatchIdx - 1)}
+          onNext={() => jumpToFindMatch(findMatchIdx + 1)}
+          onClose={() => {
+            setFindOpen(false)
+            viewportRef.current?.focus()
+          }}
+          placeholder="Find in sheet…"
+          matchCountText={
+            findQuery.trim()
               ? findMatches.length > 0
                 ? `${(findMatchIdx % findMatches.length) + 1} / ${findMatches.length}`
                 : 'No matches'
-              : ''}
-          </span>
-          <button
-            type="button"
-            className="sheet-tool-btn"
-            aria-label="Previous match"
-            title="Previous match (Shift+Enter)"
-            disabled={findMatches.length === 0}
-            onClick={() => jumpToFindMatch(findMatchIdx - 1)}
-          >
-            <WorkspaceIcon name="chevronUp" size={13} />
-          </button>
-          <button
-            type="button"
-            className="sheet-tool-btn"
-            aria-label="Next match"
-            title="Next match (Enter)"
-            disabled={findMatches.length === 0}
-            onClick={() => jumpToFindMatch(findMatchIdx + 1)}
-          >
-            <WorkspaceIcon name="chevronDown" size={13} />
-          </button>
-          <button
-            type="button"
-            className="sheet-tool-btn"
-            aria-label="Close find"
-            onClick={() => {
-              setFindOpen(false)
-              viewportRef.current?.focus()
-            }}
-          >
-            <WorkspaceIcon name="close" size={13} />
-          </button>
-        </div>
+              : ''
+          }
+        />
       )}
 
       <div className="sheet-formula-bar">
@@ -1868,9 +1830,11 @@ export function SpreadsheetEditor({
         <span className="sheet-fx-label" aria-hidden="true">
           fx
         </span>
-        <input
+        <Input
           ref={formulaInputRef}
           className="sheet-formula-input"
+          controlSize="sm"
+          mono
           type="text"
           aria-label="Formula bar"
           value={formulaDraft}
@@ -2206,13 +2170,13 @@ export function SpreadsheetEditor({
                       }}
                     >
                       {colHasFilter ? (
-                        <WorkspaceIcon name="filter" size={11} />
+                        <Icon name="filter" size={11} />
                       ) : colSort?.kind === 'value' && colSort.direction === 'asc' ? (
-                        <WorkspaceIcon name="sortAsc" size={11} />
+                        <Icon name="sortAsc" size={11} />
                       ) : colSort?.kind === 'value' && colSort.direction === 'desc' ? (
-                        <WorkspaceIcon name="sortDesc" size={11} />
+                        <Icon name="sortDesc" size={11} />
                       ) : (
-                        <WorkspaceIcon name="chevronDown" size={11} />
+                        <Icon name="chevronDown" size={11} />
                       )}
                     </button>
                   )}
@@ -2288,15 +2252,13 @@ export function SpreadsheetEditor({
       </div>
 
       <div className="sheet-tab-bar" role="tablist" aria-label="Workbook sheets">
-        <button
-          type="button"
-          className="sheet-tab-add"
+        <IconButton
+          icon="plus"
+          size="sm"
           aria-label="Add sheet"
-          title="Add sheet"
+          tooltip="Add sheet"
           onClick={handleAddSheet}
-        >
-          <WorkspaceIcon name="plus" size={14} />
-        </button>
+        />
 
         {workbook.sheets.map((sheet, idx) => {
           const isActive = idx === safeSheetIndex
@@ -2345,12 +2307,12 @@ export function SpreadsheetEditor({
         })}
 
         {autoFilterStatus && autoFilterStatus.hasActiveFilters && (
-          <div className="sheet-filter-status" role="status" aria-live="polite">
-            <WorkspaceIcon name="filter" size={11} />
+          <Badge className="sheet-filter-status" tone="accent">
+            <Icon name="filter" size={11} />
             <span>
               {autoFilterStatus.visibleCount} of {autoFilterStatus.totalCount} rows
             </span>
-          </div>
+          </Badge>
         )}
       </div>
 

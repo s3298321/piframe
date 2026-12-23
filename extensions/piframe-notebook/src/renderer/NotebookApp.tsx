@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { createCell, parseNotebook, serializeNotebook } from '../core/notebook'
-import { quoteSelectionText } from '../core/quote-selection'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { clampReadingScale, quoteSelectionText } from '@piframe/ui/core'
 import {
-  canStepReadingScale,
-  clampReadingScale,
-  formatReadingScale,
-  parseReadingPercent,
-  stepReadingScale
-} from '../core/reading-scale'
+  AskAboutPill,
+  Banner,
+  Button,
+  FilePaneHeader,
+  LoadingState,
+  ReadingSizePill,
+  StateCard,
+  type MenuItem
+} from '@piframe/ui/react'
+import { createCell, parseNotebook, serializeNotebook } from '../core/notebook'
 import {
   NOTEBOOK_EVENT_NAME,
   type ChatQuote,
@@ -25,7 +28,6 @@ import {
   type ThemeState
 } from '../shared/types'
 import type { CellTextSelection } from './CellCodeEditor'
-import { Icon } from './icons'
 import { NotebookCell } from './NotebookCell'
 import { NotebookToolbar } from './NotebookToolbar'
 
@@ -79,12 +81,9 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('')
   const [saveError, setSaveError] = useState<string | null>(null)
   const [conflict, setConflict] = useState<ConflictState | null>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
 
   const [themeState, setThemeState] = useState<ThemeState>(ctx.theme)
   const [textScale, setTextScale] = useState<number>(() => clampReadingScale(ctx.textScale ?? 1))
-  const [editingScale, setEditingScale] = useState(false)
-  const [scaleInput, setScaleInput] = useState('')
 
   const [environments, setEnvironments] = useState<PythonEnvironment[]>([])
   const [selectedEnvRecord, setSelectedEnvRecord] = useState<PythonEnvironment | null>(null)
@@ -110,8 +109,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
   const disposedRef = useRef(false)
   const runAllTokenRef = useRef(0)
   const rootRef = useRef<HTMLDivElement>(null)
-  const menuHostRef = useRef<HTMLDivElement>(null)
-  const scaleFieldRef = useRef<HTMLInputElement>(null)
 
   const isDirty = (d: DraftState | null): boolean => Boolean(d && d.content !== d.savedContent)
 
@@ -316,28 +313,19 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
     return ctx.onTextScaleChange?.((next) => setTextScale(clampReadingScale(next)))
   }, [ctx])
 
-  // Global Cmd/Ctrl+S + Escape for menu
+  // Global Cmd/Ctrl+S
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
         void flush()
-      } else if (event.key === 'Escape' && menuOpen) {
-        setMenuOpen(false)
-      }
-    }
-    const onPointerDown = (event: PointerEvent): void => {
-      if (menuOpen && menuHostRef.current && !menuHostRef.current.contains(event.target as Node)) {
-        setMenuOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
-    document.addEventListener('pointerdown', onPointerDown, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
-      document.removeEventListener('pointerdown', onPointerDown, true)
     }
-  }, [flush, menuOpen])
+  }, [flush])
 
   // Discover existing Python environments, current selection, and kernel status
   const refreshEnvironmentState = useCallback(async (): Promise<{
@@ -469,8 +457,15 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
     [filePath]
   )
 
+  const isNotebookActive = (): boolean => {
+    const el = rootRef.current
+    if (!el || !el.isConnected) return false
+    return !el.closest('[inert], [aria-hidden="true"], .piframe-space-host[data-active="false"]')
+  }
+
   const handleCellEditorSelection = useCallback(
     (cellId: string, source: 'code' | 'editor', selection: CellTextSelection | null): void => {
+      if (!isNotebookActive()) return
       if (!selection) {
         setAskOffer(null)
         return
@@ -497,14 +492,21 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
       node instanceof Element ? node : node.parentElement
     const rendered = '.nb-markdown-preview, .nb-outputs'
     const onMouseUp = (event: MouseEvent): void => {
+      if (!isNotebookActive()) return
       if ((event.target as Element | null)?.closest?.('.ask-about, .nb-cell-editor')) return
       const selection = window.getSelection()
       const text = quoteSelectionText(selection).trim()
-      if (!selection || !text) {
+      if (!selection || !text || selection.rangeCount === 0) {
         setAskOffer(null)
         return
       }
       const range = selection.getRangeAt(0)
+      if (
+        toElement(range.startContainer)?.closest('.nb-cell-editor, .cm-editor') ||
+        toElement(range.endContainer)?.closest('.nb-cell-editor, .cm-editor')
+      ) {
+        return
+      }
       const region = toElement(range.startContainer)?.closest(rendered)
       const endRegion = toElement(range.endContainer)?.closest(rendered)
       const box = range.getBoundingClientRect()
@@ -910,13 +912,16 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
     [ctx]
   )
 
-  const commitScaleInput = useCallback((): void => {
-    const parsed = parseReadingPercent(scaleInput)
-    setEditingScale(false)
-    if (parsed !== null && parsed !== textScale) {
-      applyScale(parsed)
-    }
-  }, [applyScale, scaleInput, textScale])
+  const menuItems = useMemo<MenuItem[]>(() => {
+    if (!ctx.onRevealInFinder) return []
+    return [
+      {
+        id: 'reveal-in-finder',
+        label: 'Reveal in Finder',
+        onSelect: () => ctx.onRevealInFinder?.()
+      }
+    ]
+  }, [ctx])
 
   const hasOutputs = Boolean(doc?.cells.some((cell) => cell.outputs.length > 0))
   const queuedSet = new Set(kernelStatus?.queuedCellIds ?? [])
@@ -924,90 +929,66 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
 
   return (
     <div
-      className="pnb-page writing-page"
+      className="pnb-page pnb-root pf-pane writing-page"
       data-layout="wide"
-      style={{ '--reading-scale': String(textScale) } as React.CSSProperties}
+      style={{ '--reading-scale': String(textScale) } as CSSProperties}
     >
-      <div className="writing-page-heading">
-        <h1 className="writing-file-title" title={filePath}>
-          {fileName}
-        </h1>
-        {saveStatus && (
-          <span className="meta workspace-save-status" role="status">
-            {saveStatus}
-          </span>
-        )}
-        <div className="workspace-menu-host" ref={menuHostRef}>
-          <button
-            type="button"
-            className={`workspace-menu-trigger${menuOpen ? ' open' : ''}`}
-            aria-label="Notebook options"
-            aria-expanded={menuOpen}
-            aria-haspopup="menu"
-            onClick={() => setMenuOpen((o) => !o)}
-          >
-            <Icon name="more" size={16} />
-          </button>
-          {menuOpen && (
-            <div className="workspace-options-panel" role="menu">
-              <div className="workspace-menu-heading">Notebook options</div>
-              {ctx.onRevealInFinder && (
-                <button
-                  type="button"
-                  className="workspace-menu-item"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    ctx.onRevealInFinder?.()
-                  }}
-                >
-                  <span>Reveal in Finder</span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
+      <FilePaneHeader
+        title={fileName}
+        titleTooltip={filePath}
+        status={saveStatus || undefined}
+        statusTone={saveStatus === 'Not saved' ? 'err' : saveStatus === 'Saving…' ? 'dirty' : 'muted'}
+        menuHeading="Notebook options"
+        menuLabel="Notebook options"
+        menuItems={menuItems}
+      />
 
       {saveError && (
-        <div className="writing-error" role="alert">
-          <span>{saveError}</span>
-          {!conflict && draftRef.current && (
-            <button type="button" className="pnb-btn secondary" onClick={() => void flush()}>
-              Retry save
-            </button>
-          )}
-        </div>
+        <Banner
+          tone="err"
+          variant="bar"
+          actions={
+            !conflict && draftRef.current ? (
+              <Button variant="secondary" size="sm" onClick={() => void flush()}>
+                Retry save
+              </Button>
+            ) : undefined
+          }
+        >
+          {saveError}
+        </Banner>
       )}
 
       {conflict && (
-        <div className="writing-conflict-banner" role="alert">
-          <span>External change detected on disk.</span>
-          <div className="writing-conflict-actions">
-            <button
-              type="button"
-              className="pnb-btn secondary"
-              onClick={() => resolveConflict(true)}
-            >
-              Keep my edits
-            </button>
-            <button type="button" className="pnb-btn" onClick={() => resolveConflict(false)}>
-              Reload from disk
-            </button>
-          </div>
-        </div>
+        <Banner
+          tone="warn"
+          variant="bar"
+          role="alert"
+          className="writing-conflict-banner"
+          actions={
+            <div className="writing-conflict-actions">
+              <Button variant="secondary" size="sm" onClick={() => resolveConflict(true)}>
+                Keep my edits
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => resolveConflict(false)}>
+                Reload from disk
+              </Button>
+            </div>
+          }
+        >
+          External change detected on disk.
+        </Banner>
       )}
 
       {loading ? (
-        <div className="pnb-loading">Opening notebook…</div>
+        <LoadingState label="Opening notebook…" />
       ) : loadError || parseError || !doc ? (
-        <div className="writing-file-view">
-          <div className="writing-file-card">
-            <Icon name="warning" size={24} />
-            <h2>Unable to open notebook</h2>
-            <p>{loadError || parseError || 'This file is not a valid Jupyter notebook (.ipynb).'}</p>
-          </div>
-        </div>
+        <StateCard
+          centered
+          icon="warning"
+          title="Unable to open notebook"
+          description={loadError || parseError || 'This file is not a valid Jupyter notebook (.ipynb).'}
+        />
       ) : (
         <div className="nb-root" data-notebook-path={filePath} ref={rootRef}>
           <NotebookToolbar
@@ -1045,20 +1026,17 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
           <div className="nb-scroll">
             <div className="nb-canvas">
               {errorMessage && (
-                <div className="nb-error-bar" role="alert">
-                  <span>{errorMessage}</span>
-                  <button
-                    type="button"
-                    className="pnb-btn ghost"
-                    onClick={() => setErrorMessage(null)}
-                  >
-                    Dismiss
-                  </button>
-                </div>
+                <Banner
+                  tone="err"
+                  className="nb-error-banner"
+                  onDismiss={() => setErrorMessage(null)}
+                >
+                  {errorMessage}
+                </Banner>
               )}
 
               {doc.cells.length === 0 ? (
-                <div className="nb-empty-cells">
+                <div className="pf-empty-dashed">
                   This notebook has no cells yet. Add a Code or Markdown cell below.
                 </div>
               ) : (
@@ -1108,116 +1086,36 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
               )}
 
               <div className="nb-bottom-actions">
-                <button
-                  type="button"
-                  className="pnb-btn secondary"
-                  onClick={() => handleAddCell('code')}
-                >
-                  <Icon name="plus" size={13} />
-                  <span>Add Code Cell</span>
-                </button>
-                <button
-                  type="button"
-                  className="pnb-btn secondary"
+                <Button variant="secondary" size="sm" icon="plus" onClick={() => handleAddCell('code')}>
+                  Add Code Cell
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon="plus"
                   onClick={() => handleAddCell('markdown')}
                 >
-                  <Icon name="plus" size={13} />
-                  <span>Add Markdown Cell</span>
-                </button>
+                  Add Markdown Cell
+                </Button>
               </div>
             </div>
           </div>
 
-          <div className="reading-size-strip">
-            <div
-              className="reading-size"
-              role="group"
-              aria-label="Text size"
-              onMouseDown={(event) => {
-                if (!(event.target instanceof HTMLInputElement)) {
-                  event.preventDefault()
-                }
-              }}
-            >
-              <button
-                type="button"
-                className="reading-size-larger"
-                aria-label="Larger text"
-                title="Larger text"
-                disabled={!canStepReadingScale(textScale, 1)}
-                onClick={() => applyScale(stepReadingScale(textScale, 1))}
-              >
-                A<span aria-hidden="true">+</span>
-              </button>
-              {editingScale ? (
-                <input
-                  ref={scaleFieldRef}
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={5}
-                  className="reading-size-field"
-                  aria-label="Text size in percent, from 50 to 200"
-                  value={scaleInput}
-                  autoFocus
-                  onChange={(e) => setScaleInput(e.target.value)}
-                  onBlur={commitScaleInput}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      commitScaleInput()
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault()
-                      setEditingScale(false)
-                    }
-                  }}
-                />
-              ) : (
-                <button
-                  type="button"
-                  className="reading-size-value"
-                  title="Type a text size"
-                  aria-label={`Text size ${formatReadingScale(textScale)}. Press to type a size`}
-                  onClick={() => {
-                    setScaleInput(String(Math.round(textScale * 100)))
-                    setEditingScale(true)
-                  }}
-                >
-                  {formatReadingScale(textScale)}
-                </button>
-              )}
-              <button
-                type="button"
-                className="reading-size-smaller"
-                aria-label="Smaller text"
-                title="Smaller text"
-                disabled={!canStepReadingScale(textScale, -1)}
-                onClick={() => applyScale(stepReadingScale(textScale, -1))}
-              >
-                A<span aria-hidden="true">−</span>
-              </button>
-            </div>
-          </div>
+          <ReadingSizePill scale={textScale} onChange={applyScale} />
         </div>
       )}
 
       {askOffer && (
-        <button
-          type="button"
-          className="ask-about"
-          style={{
-            left: `${Math.min(Math.max(askOffer.x, 72), Math.max(72, window.innerWidth - 72))}px`,
-            top: `${Math.max(52, askOffer.y)}px`
-          }}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => {
+        <AskAboutPill
+          x={Math.min(Math.max(askOffer.x, 72), Math.max(72, window.innerWidth - 72))}
+          y={Math.max(52, askOffer.y)}
+          onAsk={() => {
             const current = askOffer
             setAskOffer(null)
             current.onAttach?.()
             ctx.chat.askAbout(current.quote)
           }}
-        >
-          Ask about this
-        </button>
+        />
       )}
     </div>
   )

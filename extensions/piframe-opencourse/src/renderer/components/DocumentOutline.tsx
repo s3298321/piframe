@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { Button } from '@piframe/ui/react'
 import type { DocumentSection } from '../../shared/types'
 
 interface Heading {
@@ -172,22 +173,22 @@ export default function DocumentOutline({
     <>
       {branches.length > 0 && (
         <div className="document-outline-actions">
-          <button
-            type="button"
-            className="ghost"
+          <Button
+            variant="ghost"
+            size="sm"
             disabled={!branches.some((heading) => collapsed.has(heading.section.id))}
             onClick={() => setCollapsed(new Set())}
           >
             Expand all
-          </button>
-          <button
-            type="button"
-            className="ghost"
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
             disabled={branches.every((heading) => collapsed.has(heading.section.id))}
             onClick={() => setCollapsed(new Set(branches.map((heading) => heading.section.id)))}
           >
             Collapse all
-          </button>
+          </Button>
         </div>
       )}
       <div className="document-outline-scroll">

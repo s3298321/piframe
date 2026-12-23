@@ -46,6 +46,7 @@
     "test:watch": "vitest"
   },
   "devDependencies": {
+    "@piframe/ui": "file:../../packages/piframe-ui",
     "@tiptap/core": "3.35.3",
     "@tiptap/extension-highlight": "3.35.3",
     "@tiptap/extension-image": "3.35.3",

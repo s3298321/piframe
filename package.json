@@ -10,11 +10,13 @@
   },
   "scripts": {
     "dev": "node scripts/electron.mjs dev",
-    "build": "node scripts/electron.mjs build",
+    "build": "npm run build:ui && node scripts/electron.mjs build",
     "preview": "node scripts/electron.mjs preview",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "typecheck": "tsc --noEmit -p packages/piframe-ui/tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "build:ui": "node packages/piframe-ui/scripts/build.mjs",
+    "test:ui": "vitest run --config packages/piframe-ui/vitest.config.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.11.0",
@@ -23,6 +25,7 @@
     "@earendil-works/pi-mcp": "1.11.0"
   },
   "devDependencies": {
+    "@piframe/ui": "file:./packages/piframe-ui",
     "@types/node": "^22.20.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",

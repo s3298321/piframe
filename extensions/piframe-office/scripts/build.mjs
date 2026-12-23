@@ -54,8 +54,11 @@ await build({
     'process.env.NODE_ENV': JSON.stringify('production')
   },
   resolve: {
+    dedupe: ['react', 'react-dom'],
     alias: {
-      '@shared': resolve(rootDir, 'src/shared')
+      '@shared': resolve(rootDir, 'src/shared'),
+      react: resolve(rootDir, 'node_modules/react'),
+      'react-dom': resolve(rootDir, 'node_modules/react-dom')
     }
   },
   build: {
@@ -86,8 +89,11 @@ await build({
     'process.env.NODE_ENV': JSON.stringify('production')
   },
   resolve: {
+    dedupe: ['react', 'react-dom'],
     alias: {
-      '@shared': resolve(rootDir, 'src/shared')
+      '@shared': resolve(rootDir, 'src/shared'),
+      react: resolve(rootDir, 'node_modules/react'),
+      'react-dom': resolve(rootDir, 'node_modules/react-dom')
     }
   },
   build: {

@@ -40,6 +40,7 @@
     "test:watch": "vitest"
   },
   "devDependencies": {
+    "@piframe/ui": "file:../../packages/piframe-ui",
     "@types/node": "^22.20.0",
     "jsdom": "^31.3.0",
     "typescript": "^5.9.3",

@@ -9,11 +9,21 @@ import {
 } from 'react'
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
+import { quoteSelectionText } from '@piframe/ui/core'
+import {
+  AskAboutPill,
+  Banner,
+  Button,
+  FindBar,
+  IconButton,
+  Input,
+  LoadingState,
+  PasswordInput,
+  Toolbar
+} from '@piframe/ui/react'
 import { documentProgressPercent } from '../../core/documents/progress'
 import { parsePageNumber, parseZoomPercent, stepZoom } from '../../core/documents/view'
-import { quoteSelectionText } from '../../core/quote-selection'
 import type { ChatQuote, DocumentSearch, DocumentView } from '../../shared/types'
-import ActionButton from '../components/ActionButton'
 import DocumentOutline from '../components/DocumentOutline'
 import { DocumentReviewControls } from '../components/PersonalCardsModal'
 import { isElementActive, loadViewState, saveViewState } from '../nav-state'
@@ -164,12 +174,12 @@ export function DocumentReaderView({
   const [findOpen, setFindOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState<DocumentSearch | null>(null)
+  const [activeHitIndex, setActiveHitIndex] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [offer, setOffer] = useState<{ text: string; x: number; y: number } | null>(null)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const readerRef = useRef<HTMLDivElement>(null)
-  const findFieldRef = useRef<HTMLInputElement>(null)
   const savedPageRef = useRef(1)
   const scrollSaveTimer = useRef<number | undefined>(undefined)
 
@@ -340,12 +350,9 @@ export function DocumentReaderView({
   }, [positionReady, doc, pdf, initialPage, onPageChange, vaultPath, routeKey, offsets])
 
   useEffect(() => {
-    if (findOpen) findFieldRef.current?.focus()
-  }, [findOpen])
-
-  useEffect(() => {
     if (!findOpen || !query.trim()) {
       setSearch(null)
+      setActiveHitIndex(0)
       return
     }
     let cancelled = false
@@ -353,7 +360,10 @@ export function DocumentReaderView({
       void client
         .searchDocument(documentId, query)
         .then((res) => {
-          if (!cancelled) setSearch(res)
+          if (!cancelled) {
+            setSearch(res)
+            setActiveHitIndex(0)
+          }
         })
         .catch((err: Error) => {
           if (!cancelled) setError(err.message)
@@ -453,6 +463,18 @@ export function DocumentReaderView({
     }
   }
 
+  const stepSearchHit = useCallback(
+    (delta: 1 | -1) => {
+      const hits = search?.hits ?? []
+      if (!hits.length) return
+      const nextIndex = (activeHitIndex + delta + hits.length) % hits.length
+      setActiveHitIndex(nextIndex)
+      const hit = hits[nextIndex]
+      if (hit) jump(hit.page)
+    },
+    [activeHitIndex, jump, search?.hits]
+  )
+
   return (
     <div className="body document-reader" ref={rootRef}>
       <aside className="document-sidebar">
@@ -460,8 +482,9 @@ export function DocumentReaderView({
           {doc ? (
             editingTitle ? (
               <div className="document-title-edit">
-                <input
+                <Input
                   type="text"
+                  controlSize="sm"
                   autoFocus
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
@@ -513,29 +536,29 @@ export function DocumentReaderView({
       </aside>
 
       <main className="document-center">
-        <div className="document-toolbar">
+        <Toolbar nowrap className="document-toolbar" ariaLabel="Document controls">
           <DocumentReviewControls
             client={client}
             documentId={documentId}
             navigate={navigate}
             from={{ name: 'document', documentId }}
           />
-          <button
-            type="button"
-            className="ghost"
+          <IconButton
+            icon="chevronLeft"
+            size="sm"
             onClick={() => jump(page - 1)}
             disabled={page <= 1}
             aria-label="Previous page"
-          >
-            ←
-          </button>
+            tooltip="Previous page"
+          />
           <form onSubmit={(e) => e.preventDefault()}>
             <label className="sr-only" htmlFor="document-page">
               Page
             </label>
-            <input
+            <Input
               id="document-page"
               type="text"
+              controlSize="sm"
               inputMode="numeric"
               autoComplete="off"
               value={pageInput}
@@ -556,15 +579,14 @@ export function DocumentReaderView({
             />
             <span className="meta">/ {count}</span>
           </form>
-          <button
-            type="button"
-            className="ghost"
+          <IconButton
+            icon="chevronRight"
+            size="sm"
             onClick={() => jump(page + 1)}
             disabled={page >= count}
             aria-label="Next page"
-          >
-            →
-          </button>
+            tooltip="Next page"
+          />
 
           <div className="document-reading-progress">
             <button
@@ -592,29 +614,30 @@ export function DocumentReaderView({
             <span className="document-progress-percent" title={progressDescription}>
               {progressPercent}%
             </span>
-            <ActionButton
+            <Button
               icon="check"
-              className="secondary"
+              variant="secondary"
+              size="sm"
               disabled={!doc || !pdf || savingProgress}
               onClick={() => void markProgress()}
-              title={`Mark page ${page} as the last page read`}
+              tooltip={`Mark page ${page} as the last page read`}
             >
               {savingProgress ? 'Saving…' : 'Mark progress'}
-            </ActionButton>
+            </Button>
           </div>
 
-          <button
-            type="button"
-            className="ghost"
+          <IconButton
+            icon="minus"
+            size="sm"
             aria-label="Zoom out"
+            tooltip="Zoom out"
             onClick={() => setZoom((v) => stepZoom(v, 'out'))}
-          >
-            −
-          </button>
+          />
           {editingZoom ? (
-            <input
+            <Input
               aria-label="Zoom percentage"
               type="text"
+              controlSize="sm"
               inputMode="decimal"
               defaultValue={zoomPercent}
               autoFocus
@@ -633,78 +656,85 @@ export function DocumentReaderView({
               }}
             />
           ) : (
-            <button
-              type="button"
-              className="ghost"
+            <Button
+              variant="ghost"
+              size="sm"
               aria-label="Edit zoom percentage"
               onClick={() => setEditingZoom(true)}
             >
               {zoomPercent}%
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            className="ghost"
+          <IconButton
+            icon="plus"
+            size="sm"
             aria-label="Zoom in"
+            tooltip="Zoom in"
             disabled={zoom >= 3}
             onClick={() => setZoom((v) => stepZoom(v, 'in'))}
-          >
-            +
-          </button>
-          <button
-            type="button"
-            className="action-button secondary"
+          />
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={() => {
               setZoom(1)
               if (readerRef.current) readerRef.current.scrollLeft = 0
             }}
-            title="Fit page width"
+            tooltip="Fit page width"
           >
             Fit
-          </button>
-          <button
-            type="button"
-            className="action-button secondary"
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon="search"
+            active={findOpen}
             aria-pressed={findOpen}
             onClick={() => setFindOpen((v) => !v)}
           >
             Find
-          </button>
-        </div>
+          </Button>
+        </Toolbar>
 
         {(error || pdfError) && (
-          <p className="document-notice error" role="alert">
+          <Banner tone="err" variant="bar">
             {error ?? pdfError}
-          </p>
+          </Banner>
         )}
         {doc?.status === 'indexing' && (
-          <p className="document-notice">
+          <Banner tone="info" variant="bar">
             Building text search · {doc.indexedPages}
             {doc.pages ? ` of ${doc.pages}` : ''} pages indexed. You can read now.
-          </p>
+          </Banner>
         )}
         {doc?.status === 'error' && !needsPassword && (
-          <div className="document-notice">
-            {doc.error}{' '}
-            <button
-              type="button"
-              className="ghost"
-              onClick={() =>
-                void client
-                  .retryDocumentIndex(documentId)
-                  .then(refresh)
-                  .catch((err: Error) => setError(err.message))
-              }
-            >
-              Retry text index
-            </button>
-          </div>
+          <Banner
+            tone="warn"
+            variant="bar"
+            actions={
+              <Button
+                variant="secondary"
+                size="sm"
+                icon="refresh"
+                onClick={() =>
+                  void client
+                    .retryDocumentIndex(documentId)
+                    .then(refresh)
+                    .catch((err: Error) => setError(err.message))
+                }
+              >
+                Retry text index
+              </Button>
+            }
+          >
+            {doc.error}
+          </Banner>
         )}
         {doc?.status === 'ready' && doc.searchablePages === 0 && (
-          <p className="document-notice">
+          <Banner tone="info" variant="bar">
             This PDF contains images without extractable text. You can read it; text selection and
             document search need OCR.
-          </p>
+          </Banner>
         )}
 
         {needsPassword && (
@@ -719,63 +749,58 @@ export function DocumentReaderView({
           >
             <label>
               This PDF needs a password
-              <input
-                type="password"
+              <PasswordInput
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoFocus
               />
             </label>
-            <ActionButton type="submit" icon="lock">
+            <Button type="submit" variant="primary" icon="lock">
               Unlock PDF
-            </ActionButton>
+            </Button>
           </form>
         )}
 
         {findOpen && (
-          <div className="document-find">
-            <div className="document-find-field">
-              <input
-                ref={findFieldRef}
-                type="search"
-                aria-label="Find in document"
-                placeholder="Find in document…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              <button
-                type="button"
-                className="ghost"
-                onClick={() => setFindOpen(false)}
-                aria-label="Close document search"
-              >
-                ✕
-              </button>
-            </div>
+          <FindBar
+            variant="floating"
+            className="document-find-floating"
+            value={query}
+            onChange={setQuery}
+            onPrev={() => stepSearchHit(-1)}
+            onNext={() => stepSearchHit(1)}
+            onClose={() => setFindOpen(false)}
+            placeholder="Find in document…"
+            matchCountText={
+              search
+                ? search.complete
+                  ? search.hits.length
+                    ? `${search.hits.length}${search.more ? '+' : ''} results`
+                    : 'No matches'
+                  : `${search.indexedPages}/${search.pages} indexed`
+                : undefined
+            }
+          >
             {search && (
               <div className="document-find-results">
-                <p className="meta">
-                  {search.complete
-                    ? search.hits.length
-                      ? `${search.hits.length}${search.more ? '+' : ''} results`
-                      : 'No matches'
-                    : `Search index incomplete · ${search.indexedPages} of ${search.pages} pages`}
-                </p>
-                {search.hits.map((hit) => (
+                {search.hits.map((hit, idx) => (
                   <button
                     type="button"
                     key={hit.page}
-                    className="document-search-hit"
-                    onClick={() => jump(hit.page)}
+                    className={`document-search-hit${idx === activeHitIndex ? ' active' : ''}`}
+                    onClick={() => {
+                      setActiveHitIndex(idx)
+                      jump(hit.page)
+                    }}
                   >
                     <strong>Page {hit.page}</strong>
                     <span>{hit.excerpt}</span>
                   </button>
                 ))}
                 {search.more && (
-                  <button
-                    type="button"
-                    className="ghost"
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() =>
                       void client
                         .searchDocument(documentId, query, search.hits.length)
@@ -788,11 +813,11 @@ export function DocumentReaderView({
                     }
                   >
                     More results
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
-          </div>
+          </FindBar>
         )}
 
         <div
@@ -827,7 +852,7 @@ export function DocumentReaderView({
             setOffer(null)
           }}
         >
-          {!pdf && !needsPassword && !pdfError && <p className="meta pdf-loading">Opening PDF…</p>}
+          {!pdf && !needsPassword && !pdfError && <LoadingState label="Opening PDF…" />}
           {pdf && (
             <div
               className="pdf-pages"
@@ -852,15 +877,10 @@ export function DocumentReaderView({
       </main>
 
       {offer && (
-        <button
-          type="button"
-          className="ask-about"
-          style={{
-            left: Math.min(Math.max(offer.x, 64), window.innerWidth - 64),
-            top: offer.y
-          }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
+        <AskAboutPill
+          x={Math.min(Math.max(offer.x, 64), window.innerWidth - 64)}
+          y={offer.y}
+          onAsk={() => {
             const docTitle = doc?.title ?? documentId
             onAskAbout({
               text: offer.text,
@@ -876,9 +896,7 @@ export function DocumentReaderView({
             })
             setOffer(null)
           }}
-        >
-          Ask about this
-        </button>
+        />
       )}
     </div>
   )

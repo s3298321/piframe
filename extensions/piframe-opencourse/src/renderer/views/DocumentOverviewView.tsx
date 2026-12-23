@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import { Badge, Banner, Button, ConfirmDialog, Input, LoadingState } from '@piframe/ui/react'
 import { documentProgressPercent } from '../../core/documents/progress'
 import type { DocumentView } from '../../shared/types'
-import ActionButton from '../components/ActionButton'
 import { DocumentReviewControls } from '../components/PersonalCardsModal'
 import type { Screen } from '../routes'
 import type { OpenCourseClient } from '../rpc-client'
@@ -20,6 +20,7 @@ export function DocumentOverviewView({
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
   const [removing, setRemoving] = useState(false)
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(() => {
@@ -39,11 +40,8 @@ export function DocumentOverviewView({
     })
   }, [client, documentId, load])
 
-  const remove = async (): Promise<void> => {
+  const performRemove = async (): Promise<void> => {
     if (!doc || removing) return
-    if (!window.confirm(`Delete “${doc.title}” from this library? The original PDF is kept.`)) {
-      return
-    }
     setRemoving(true)
     setError(null)
     try {
@@ -79,13 +77,7 @@ export function DocumentOverviewView({
       <div className="body">
         <div className="content scroll">
           <div className="detail">
-            {error ? (
-              <p className="import-note error" role="alert">
-                {error}
-              </p>
-            ) : (
-              <p className="meta">Loading…</p>
-            )}
+            {error ? <Banner tone="err">{error}</Banner> : <LoadingState label="Loading document…" />}
           </div>
         </div>
       </div>
@@ -101,32 +93,32 @@ export function DocumentOverviewView({
         <div className="detail document-detail">
           <div className="course-server-toolbar">
             <div className="course-card-origin course-origin-line">
-              <span className="origin-badge">Local</span>
+              <Badge>Local</Badge>
             </div>
             <div className="actions course-server-actions">
-              <ActionButton
+              <Button
                 icon="edit"
-                className="secondary"
+                variant="secondary"
                 onClick={() => setEditingTitle((v) => !v)}
               >
                 {editingTitle ? 'Cancel rename' : 'Rename'}
-              </ActionButton>
-              <ActionButton
+              </Button>
+              <Button
                 icon="trash"
-                className="secondary danger"
+                variant="danger-subtle"
                 disabled={removing}
-                onClick={() => void remove()}
+                onClick={() => setConfirmDeleteOpen(true)}
               >
                 Delete document
-              </ActionButton>
+              </Button>
             </div>
           </div>
 
           {editingTitle ? (
-            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.75rem' }}>
-              <input
+            <div className="pf-inline-form" style={{ marginBottom: '0.75rem' }}>
+              <Input
                 type="text"
-                style={{ flex: 1, minWidth: 0 }}
+                surface="card"
                 value={titleDraft}
                 onChange={(e) => setTitleDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -134,9 +126,9 @@ export function DocumentOverviewView({
                   if (e.key === 'Escape') setEditingTitle(false)
                 }}
               />
-              <ActionButton icon="check" onClick={() => void saveTitle()}>
+              <Button icon="check" variant="primary" onClick={() => void saveTitle()}>
                 Save
-              </ActionButton>
+              </Button>
             </div>
           ) : (
             <h1>{doc.title}</h1>
@@ -164,9 +156,9 @@ export function DocumentOverviewView({
           </div>
 
           {error && (
-            <p className="import-note error" role="alert">
+            <Banner tone="err" onDismiss={() => setError(null)}>
               {error}
-            </p>
+            </Banner>
           )}
 
           <div className="summary">
@@ -179,13 +171,14 @@ export function DocumentOverviewView({
                 {doc.readPage ? ` · read to page ${doc.readPage} of ${doc.pages}` : ''}
               </div>
             </div>
-            <ActionButton
+            <Button
               icon="play"
+              variant="primary"
               className="course-continue"
               onClick={() => navigate({ name: 'document', documentId })}
             >
               {started ? 'Continue reading' : 'Start reading'}
-            </ActionButton>
+            </Button>
           </div>
 
           {doc.sections.length > 0 && (
@@ -207,6 +200,23 @@ export function DocumentOverviewView({
           )}
         </div>
       </div>
+
+      {confirmDeleteOpen && (
+        <ConfirmDialog
+          request={{
+            title: `Delete “${doc.title}”?`,
+            detail: 'This removes the document from your library. The original PDF is kept.',
+            confirmLabel: 'Delete document',
+            cancelLabel: 'Cancel',
+            confirmIcon: 'trash',
+            danger: true
+          }}
+          onResult={(confirmed) => {
+            setConfirmDeleteOpen(false)
+            if (confirmed) void performRemove()
+          }}
+        />
+      )}
     </div>
   )
 }

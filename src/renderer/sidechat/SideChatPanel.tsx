@@ -18,6 +18,7 @@ import type {
   PiToolActivity,
   ThemeState
 } from '@shared/types'
+import { Button, IconButton } from '@piframe/ui/react'
 import { highlightCodeBlocks, quoteSelectionText, renderMarkdown } from '../../core'
 import ActionButton, { Icon } from '../components/ActionButton'
 import ConfirmDialog, { type ConfirmRequest } from '../components/ConfirmDialog'
@@ -170,15 +171,13 @@ function QuoteCard({ quote, onRemove }: { quote: ChatQuote; onRemove?: () => voi
           <span className="sidechat-quote-label">{quoteLabelText(quote)}</span>
         </div>
         {onRemove && (
-          <button
-            type="button"
-            className="ghost"
-            title="Remove attached passage"
+          <IconButton
+            icon="close"
+            size="sm"
             aria-label="Remove attached passage"
+            tooltip="Remove attached passage"
             onClick={onRemove}
-          >
-            ✕
-          </button>
+          />
         )}
       </div>
       <blockquote>{quote.text}</blockquote>
@@ -1830,14 +1829,12 @@ export default function SideChatPanel({
                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}
                   >
                     <span>{note.message}</span>
-                    <button
-                      type="button"
-                      className="ghost"
+                    <IconButton
+                      icon="close"
+                      size="sm"
                       aria-label="Dismiss notification"
                       onClick={() => chat.dismissExtensionNotification(note.id)}
-                    >
-                      ✕
-                    </button>
+                    />
                   </div>
                 ))}
               </div>
@@ -1846,9 +1843,9 @@ export default function SideChatPanel({
             {chat.error && (
               <div className="sidechat-error" role="alert">
                 {chat.error}{' '}
-                <button type="button" className="ghost" onClick={chat.clearError}>
+                <Button variant="ghost" size="sm" onClick={chat.clearError}>
                   Dismiss
-                </button>
+                </Button>
               </div>
             )}
           </div>
@@ -1879,7 +1876,7 @@ export default function SideChatPanel({
       {answerOffer && (
         <button
           type="button"
-          className="ask-about"
+          className="pf-ask-about ask-about"
           style={{
             left: Math.min(Math.max(answerOffer.x, 64), window.innerWidth - 64),
             top: answerOffer.y
@@ -1951,18 +1948,12 @@ export default function SideChatPanel({
                   type="button"
                   role="option"
                   aria-selected={isSelected}
-                  className="ghost"
+                  className={`pf-menu-item${isSelected ? ' active' : ''}`}
                   style={{
-                    display: 'flex',
                     justifyContent: 'space-between',
-                    alignItems: 'center',
                     gap: '0.6rem',
-                    textAlign: 'left',
-                    padding: '0.32rem 0.55rem',
-                    borderRadius: '9px',
-                    fontSize: '0.8rem',
-                    background: isSelected ? 'var(--chip-bg)' : undefined,
-                    color: isSelected ? 'var(--fg)' : undefined
+                    borderRadius: '7px',
+                    fontSize: '0.8rem'
                   }}
                   onMouseEnter={() => setSlashIndex(index)}
                   onMouseDown={(e) => {
@@ -2001,14 +1992,12 @@ export default function SideChatPanel({
           >
             <span>{unsupportedMediaMessage ?? mediaNotice}</span>
             {!unsupportedMediaMessage && mediaNotice && (
-              <button
-                type="button"
-                className="ghost"
+              <IconButton
+                icon="close"
+                size="sm"
                 aria-label="Dismiss attachment notice"
                 onClick={() => setMediaNotice(null)}
-              >
-                ✕
-              </button>
+              />
             )}
           </div>
         )}
@@ -2346,14 +2335,12 @@ export default function SideChatPanel({
             <img src={lightboxImage.url} alt={lightboxImage.name} />
             <div className="sidechat-lightbox-bar">
               <span>{lightboxImage.name}</span>
-              <button
-                type="button"
-                className="ghost"
+              <IconButton
+                icon="close"
+                size="sm"
                 aria-label="Close image preview"
                 onClick={() => setLightboxImage(null)}
-              >
-                ✕
-              </button>
+              />
             </div>
           </div>
         </div>

@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
+import {
+  Banner,
+  Button,
+  Dialog,
+  IconButton,
+  LoadingState,
+  Select,
+  Textarea
+} from '@piframe/ui/react'
 import type { PersonalCard, ReviewCount, ReviewSummary, ReviewTarget } from '../../shared/types'
 import type { Screen } from '../routes'
 import type { OpenCourseClient } from '../rpc-client'
-import ActionButton from './ActionButton'
 
 export function PersonalCardManager({
   client,
@@ -65,89 +73,80 @@ export function PersonalCardManager({
       <button type="button" className="personal-card-count" onClick={() => setOpen(true)}>
         {count} personal
       </button>
-      {open && (
-        <div
-          className="oc-modal-backdrop"
-          role="presentation"
-          onPointerDown={(e) => {
-            if (e.target === e.currentTarget) setOpen(false)
-          }}
-        >
-          <div className="oc-modal" role="dialog" aria-modal="true" aria-label="Personal flashcards">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem' }}>
-              <h2>Personal flashcards</h2>
-              <button
-                type="button"
-                className="ghost"
-                aria-label="Close personal flashcards"
-                onClick={() => setOpen(false)}
-              >
-                ✕
-              </button>
-            </div>
-            {error && <p className="import-note error" role="alert">{error}</p>}
+      <Dialog
+        open={open}
+        size="md"
+        ariaLabel="Personal flashcards"
+        className="oc-personal-cards-dialog"
+        onClose={() => setOpen(false)}
+      >
+        <div className="oc-dialog-head">
+          <h2 className="pf-dialog-title">Personal flashcards</h2>
+          <IconButton
+            icon="close"
+            size="sm"
+            aria-label="Close personal flashcards"
+            onClick={() => setOpen(false)}
+          />
+        </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '1rem' }}>
-              <textarea
-                rows={2}
-                placeholder="Question…"
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-              />
-              <textarea
-                rows={2}
-                placeholder="Answer…"
-                value={answer}
-                onChange={(e) => setAnswer(e.target.value)}
-              />
-              <div>
-                <ActionButton
-                  icon="plus"
-                  disabled={busy || !question.trim() || !answer.trim()}
-                  onClick={() => void create()}
-                >
-                  Add flashcard
-                </ActionButton>
-              </div>
-            </div>
+        {error && (
+          <Banner tone="err" onDismiss={() => setError(null)}>
+            {error}
+          </Banner>
+        )}
 
-            {cards === null ? (
-              <p className="meta">Loading…</p>
-            ) : cards.length === 0 ? (
-              <p className="meta">No personal flashcards yet. Add one above or ask Pi chat to propose some.</p>
-            ) : (
-              <ul className="oc-modal-list">
-                {cards.map((card) => (
-                  <li key={card.id}>
-                    <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                      {card.question}
-                    </span>
-                    <button
-                      type="button"
-                      className="ghost"
-                      disabled={busy}
-                      aria-label={`Delete card: ${card.question}`}
-                      onClick={() => void remove(card.id)}
-                    >
-                      <svg
-                        aria-hidden="true"
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.7"
-                      >
-                        <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />
-                      </svg>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+        <div className="oc-personal-card-form">
+          <Textarea
+            rows={2}
+            placeholder="Question…"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+          />
+          <Textarea
+            rows={2}
+            placeholder="Answer…"
+            value={answer}
+            onChange={(e) => setAnswer(e.target.value)}
+          />
+          <div>
+            <Button
+              variant="primary"
+              icon="plus"
+              disabled={busy || !question.trim() || !answer.trim()}
+              onClick={() => void create()}
+            >
+              Add flashcard
+            </Button>
           </div>
         </div>
-      )}
+
+        <div className="oc-personal-cards-scroll">
+          {cards === null ? (
+            <LoadingState label="Loading flashcards…" />
+          ) : cards.length === 0 ? (
+            <p className="pf-meta">
+              No personal flashcards yet. Add one above or ask Pi chat to propose some.
+            </p>
+          ) : (
+            <ul className="oc-personal-cards-list">
+              {cards.map((card) => (
+                <li key={card.id}>
+                  <span className="oc-personal-card-text">{card.question}</span>
+                  <IconButton
+                    icon="trash"
+                    variant="danger"
+                    size="sm"
+                    disabled={busy}
+                    aria-label={`Delete card: ${card.question}`}
+                    onClick={() => void remove(card.id)}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Dialog>
     </>
   )
 }
@@ -191,9 +190,9 @@ export function DocumentReviewControls({
 
   return (
     <div className="document-review-controls">
-      <ActionButton
+      <Button
         icon="review"
-        className="secondary"
+        variant="secondary"
         disabled={busy || summary.personalCount === 0}
         onClick={() => {
           setBusy(true)
@@ -206,8 +205,10 @@ export function DocumentReviewControls({
         }}
       >
         Review
-      </ActionButton>
-      <select
+      </Button>
+      <Select
+        controlSize="sm"
+        autoWidth
         aria-label="Number of flashcards"
         value={count}
         onChange={(e) => setCount(Number(e.target.value) as ReviewCount)}
@@ -217,18 +218,22 @@ export function DocumentReviewControls({
             {n} cards
           </option>
         ))}
-      </select>
+      </Select>
       <PersonalCardManager
         client={client}
         target={{ kind: 'document', id: documentId }}
         count={summary.personalCount}
       />
       {summary.personalCount > 0 && (
-        <span className="meta">
+        <span className="pf-meta">
           {summary.due} due · {summary.new} new
         </span>
       )}
-      {error && <span className="error" role="alert">{error}</span>}
+      {error && (
+        <span className="error" role="alert">
+          {error}
+        </span>
+      )}
     </div>
   )
 }

@@ -197,9 +197,9 @@ describe('piframe-text-editor mount lifecycle', () => {
 
     expect(spies.stat).toHaveBeenCalledWith('src/hello.py')
     expect(spies.readText).toHaveBeenCalledWith('src/hello.py')
-    expect(container.querySelector('.writing-file-title')?.textContent).toBe('hello.py')
+    expect(container.querySelector('.pf-pane-title')?.textContent).toBe('hello.py')
     expect(container.querySelector('.pte-lang-chip')?.textContent).toBe('Python')
-    expect(container.querySelector('.workspace-save-status')?.textContent).toBe('Saved')
+    expect(container.querySelector('.pf-pane-status')?.textContent).toBe('Saved')
     expect(container.querySelector('.cm-editor')).not.toBeNull()
     expect(container.querySelector('.cm-content')?.textContent).toContain('def greet():')
 
@@ -219,15 +219,19 @@ describe('piframe-text-editor mount lifecycle', () => {
     // Open options menu and toggle word wrap
     const menuTrigger = container.querySelector<HTMLButtonElement>('.workspace-menu-trigger')!
     menuTrigger.click()
-    const menuItems = Array.from(container.querySelectorAll<HTMLButtonElement>('.workspace-menu-item'))
-    const wrapBtn = menuItems.find((b) => b.textContent?.includes('Word wrap'))!
+    const firstMenuItems = Array.from(document.querySelectorAll<HTMLButtonElement>('.pf-menu-item'))
+    const wrapBtn = firstMenuItems.find((b) => b.textContent?.includes('Word wrap'))!
     expect(wrapBtn.getAttribute('aria-checked')).toBe('false')
     wrapBtn.click()
-    expect(wrapBtn.getAttribute('aria-checked')).toBe('true')
 
-    // Reveal in Finder
+    // Reopen menu to verify checked state and trigger Reveal in Finder
     menuTrigger.click()
-    const revealBtn = menuItems.find((b) => b.textContent?.includes('Reveal in Finder'))!
+    const secondMenuItems = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.pf-menu-item')
+    )
+    const wrapBtnAfter = secondMenuItems.find((b) => b.textContent?.includes('Word wrap'))!
+    expect(wrapBtnAfter.getAttribute('aria-checked')).toBe('true')
+    const revealBtn = secondMenuItems.find((b) => b.textContent?.includes('Reveal in Finder'))!
     revealBtn.click()
     expect(spies.onRevealInFinder).toHaveBeenCalledTimes(1)
 
@@ -259,13 +263,13 @@ describe('piframe-text-editor mount lifecycle', () => {
     triggerExternalChange()
     await flushMicrotasks()
     expect(view.state.doc.toString()).toBe('const x = 2\n')
-    expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('none')
+    expect(container.querySelector<HTMLElement>('.pte-conflict-banner')?.hidden).toBe(true)
 
     // 2. Edit document and save immediately via Cmd+S (no redundant "Save now" menu item)
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 3\n' } })
-    expect(container.querySelector('.workspace-save-status')?.textContent).toBe('Saving…')
+    expect(container.querySelector('.pf-pane-status')?.textContent).toBe('Saving…')
     expect(
-      Array.from(container.querySelectorAll<HTMLButtonElement>('.workspace-menu-item')).some((b) =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('.pf-menu-item')).some((b) =>
         b.textContent?.includes('Save now')
       )
     ).toBe(false)
@@ -274,7 +278,7 @@ describe('piframe-text-editor mount lifecycle', () => {
     await flushMicrotasks()
 
     expect(spies.writeText).toHaveBeenCalledWith('app.ts', 'const x = 3\n', 'h2')
-    expect(container.querySelector('.workspace-save-status')?.textContent).toBe('Saved')
+    expect(container.querySelector('.pf-pane-status')?.textContent).toBe('Saved')
 
     // 3. Make dirty edit while disk changes externally -> triggers conflict banner
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 4\n' } })
@@ -282,7 +286,7 @@ describe('piframe-text-editor mount lifecycle', () => {
     triggerExternalChange()
     await flushMicrotasks()
 
-    expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('flex')
+    expect(container.querySelector<HTMLElement>('.pte-conflict-banner')?.hidden).toBe(false)
     expect(view.state.doc.toString()).toBe('const x = 4\n')
 
     // 4. Reload from disk replaces local edits and clears conflict
@@ -293,8 +297,8 @@ describe('piframe-text-editor mount lifecycle', () => {
     await flushMicrotasks()
 
     expect(view.state.doc.toString()).toBe('const x = 99\n')
-    expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('none')
-    expect(container.querySelector('.workspace-save-status')?.textContent).toBe('Saved')
+    expect(container.querySelector<HTMLElement>('.pte-conflict-banner')?.hidden).toBe(true)
+    expect(container.querySelector('.pf-pane-status')?.textContent).toBe('Saved')
 
     // 5. Conflict during write -> Keep my edits forces overwrite with expectedHash = null
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 100\n' } })
@@ -302,7 +306,7 @@ describe('piframe-text-editor mount lifecycle', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }))
     await flushMicrotasks()
 
-    expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('flex')
+    expect(container.querySelector<HTMLElement>('.pte-conflict-banner')?.hidden).toBe(false)
     const keepBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
       b.textContent?.includes('Keep my edits')
     )!
@@ -310,8 +314,8 @@ describe('piframe-text-editor mount lifecycle', () => {
     await flushMicrotasks()
 
     expect(spies.writeText).toHaveBeenLastCalledWith('app.ts', 'const x = 100\n', null)
-    expect(container.querySelector<HTMLElement>('.writing-conflict-banner')?.style.display).toBe('none')
-    expect(container.querySelector('.workspace-save-status')?.textContent).toBe('Saved')
+    expect(container.querySelector<HTMLElement>('.pte-conflict-banner')?.hidden).toBe(true)
+    expect(container.querySelector('.pf-pane-status')?.textContent).toBe('Saved')
 
     // 6. Unmount flushes pending dirty non-conflicted draft
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 101\n' } })
@@ -377,7 +381,7 @@ describe('piframe-text-editor mount lifecycle', () => {
     const cleanup = mount(container, ctx)
     await flushMicrotasks()
 
-    expect(container.querySelector('.writing-file-title')?.textContent).toBe('scratch')
+    expect(container.querySelector('.pf-pane-title')?.textContent).toBe('scratch')
     expect(container.querySelector('.pte-lang-chip')?.textContent).toBe('Plain Text')
     expect(container.querySelector('.cm-content')?.textContent).toContain('quick note')
 

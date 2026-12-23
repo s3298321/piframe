@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react'
+import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
@@ -515,5 +516,64 @@ describe('piframe-notebook renderer UI (mount)', () => {
     expect(container.querySelector('.writing-conflict-banner')?.textContent).toContain(
       'External change detected'
     )
+  })
+
+  it('supports Ask about this in Python code cells even when releasing mouse outside the editor or when one endpoint is unmeasured', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const mock = createMockContext()
+
+    await act(async () => {
+      cleanups.push(mount(container, mock.ctx))
+    })
+    await flushUi()
+
+    const cmEl = container.querySelector<HTMLElement>('[data-cell-id="code-cell"] .cm-editor')!
+    expect(cmEl).toBeTruthy()
+    const view = EditorView.findFromDOM(cmEl)!
+    expect(view).toBeTruthy()
+
+    // Simulate one endpoint scrolled out of view (coordsAtPos returns null for start, valid rect for end)
+    vi.spyOn(view, 'coordsAtPos').mockImplementation((pos) =>
+      pos === 0 ? null : { left: 160, right: 170, top: 180, bottom: 200 }
+    )
+
+    // Select first line including trailing newline — trimmed range should report line 1 only
+    await act(async () => {
+      view.dispatch({ selection: { anchor: 0, head: 12 } })
+      view.contentDOM.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+      await new Promise((r) => setTimeout(r, 25))
+    })
+
+    // Releasing mouse on outer canvas while selection is inside CodeMirror must keep the pill open
+    const sel = window.getSelection()
+    const lineNode = view.contentDOM.querySelector('.cm-line')?.firstChild ?? view.contentDOM
+    if (sel) {
+      const r = document.createRange()
+      r.selectNodeContents(lineNode)
+      sel.removeAllRanges()
+      sel.addRange(r)
+    }
+    await act(async () => {
+      container.querySelector('.nb-canvas')!.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+
+    const askBtn = container.querySelector<HTMLButtonElement>('button.ask-about')
+    expect(askBtn).toBeTruthy()
+
+    await act(async () => {
+      askBtn!.click()
+    })
+
+    expect(mock.askAbout).toHaveBeenCalledWith({
+      text: 'print("hi")',
+      source: 'code',
+      filePath: 'notes/demo.ipynb',
+      lineStart: 1,
+      lineEnd: 1,
+      meta: { cellNumber: 2, part: 'source' }
+    })
+    expect(view.state.selection.main.empty).toBe(true)
+    expect(container.querySelector('button.ask-about')).toBeNull()
   })
 })

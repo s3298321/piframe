@@ -23,10 +23,22 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
+import { quoteSelectionText } from '@piframe/ui/core'
+import {
+  Badge,
+  Banner,
+  Button,
+  FindBar,
+  Icon,
+  IconButton,
+  Input,
+  Select,
+  Toolbar,
+  ToolbarGroup,
+  ToolbarSeparator
+} from '@piframe/ui/react'
 import type { DocumentFileContentResult, TextLayout } from '@shared/types'
-import { quoteSelectionText } from '../../core/quote-selection'
-import type { FloatingAskOffer } from './AskOfferButton'
-import { WorkspaceIcon } from './icons'
+import type { FloatingAskOffer } from './OfficeFileShell'
 
 export interface WordEditorProps {
   file: DocumentFileContentResult
@@ -177,9 +189,6 @@ type WordIconName =
   | 'bulletList'
   | 'orderedList'
   | 'link'
-  | 'image'
-  | 'table'
-  | 'code'
   | 'highlight'
 
 const WORD_ICONS: Record<WordIconName, ReactNode> = {
@@ -207,20 +216,6 @@ const WORD_ICONS: Record<WordIconName, ReactNode> = {
       <path d="M14 11a5 5 0 0 0-7.07 0L4.8 13.12a5 5 0 0 0 7.07 7.07L13.3 18.8" />
     </>
   ),
-  image: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <circle cx="8.5" cy="9.5" r="1.5" />
-      <path d="m21 16-5-5-6 6-2-2-5 5" />
-    </>
-  ),
-  table: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M3 9.5h18M3 14.5h18M9 4v16M15 4v16" />
-    </>
-  ),
-  code: <path d="m8 8-4 4 4 4m8-8 4 4-4 4m-5.5 2 3-12" />,
   highlight: (
     <>
       <path d="m14 4 6 6-9 9H5v-6l9-9Z" />
@@ -232,7 +227,7 @@ const WORD_ICONS: Record<WordIconName, ReactNode> = {
 function WordIcon({ name, size = 14 }: { name: WordIconName; size?: number }): JSX.Element {
   return (
     <svg
-      className="workspace-icon"
+      className="pf-icon"
       viewBox="0 0 24 24"
       width={size}
       height={size}
@@ -461,7 +456,6 @@ export function WordEditor({
   const surfaceRef = useRef<HTMLDivElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const findInputRef = useRef<HTMLInputElement>(null)
   const linkInputRef = useRef<HTMLInputElement>(null)
 
   const suppressUpdateRef = useRef(false)
@@ -744,8 +738,9 @@ export function WordEditor({
         }
         setFindOpen(true)
         requestAnimationFrame(() => {
-          findInputRef.current?.focus()
-          findInputRef.current?.select()
+          const input = rootRef.current?.querySelector<HTMLInputElement>('.word-find-bar input')
+          input?.focus()
+          input?.select()
         })
         return
       }
@@ -976,714 +971,646 @@ export function WordEditor({
       />
 
       {file.readOnly ? (
-        <div className="word-toolbar" role="toolbar" aria-label="Document controls">
-          <span className="word-toolbar-readonly-badge">
-            <WorkspaceIcon name="lock" size={12} />
+        <Toolbar className="word-toolbar" ariaLabel="Document controls">
+          <Badge>
+            <Icon name="lock" size={12} />
             <span>Read-only</span>
-          </span>
-          <div className="word-toolbar-group word-toolbar-right">
-            <button
-              type="button"
-              className={`word-tool-btn${findOpen ? ' active' : ''}`}
+          </Badge>
+          <ToolbarGroup className="word-toolbar-right">
+            <IconButton
+              icon="search"
+              size="sm"
+              active={findOpen}
               aria-label="Find in document"
-              title="Find (⌘F)"
+              tooltip="Find (⌘F)"
               onMouseDown={preventFocusLoss}
-              onClick={() => {
-                setFindOpen((open) => !open)
-                if (!findOpen) requestAnimationFrame(() => findInputRef.current?.focus())
-              }}
-            >
-              <WorkspaceIcon name="search" size={14} />
-            </button>
-          </div>
-        </div>
+              onClick={() => setFindOpen((open) => !open)}
+            />
+          </ToolbarGroup>
+        </Toolbar>
       ) : (
-        <div className="word-toolbar" role="toolbar" aria-label="Formatting toolbar" ref={popoverRef}>
-          <div className="word-toolbar-group">
-            <button
-              type="button"
-              className="word-tool-btn"
-              aria-label="Undo"
-              title="Undo (⌘Z)"
-              disabled={!editor?.can().undo()}
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().undo().run()}
-            >
-              <WorkspaceIcon name="undo" size={14} />
-            </button>
-            <button
-              type="button"
-              className="word-tool-btn"
-              aria-label="Redo"
-              title="Redo (⇧⌘Z)"
-              disabled={!editor?.can().redo()}
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().redo().run()}
-            >
-              <WorkspaceIcon name="redo" size={14} />
-            </button>
-          </div>
-
-          <span className="word-toolbar-sep" aria-hidden="true" />
-
-          <select
-            className="word-block-select"
-            aria-label="Block style"
-            value={blockStyle}
-            onChange={(event) => handleBlockStyleChange(event.target.value as BlockStyleValue)}
-          >
-            <option value="paragraph">Paragraph</option>
-            <option value="h1">Heading 1</option>
-            <option value="h2">Heading 2</option>
-            <option value="h3">Heading 3</option>
-            <option value="h4">Heading 4</option>
-            <option value="blockquote">Blockquote</option>
-          </select>
-
-          <span className="word-toolbar-sep" aria-hidden="true" />
-
-          <div className="word-toolbar-group">
-            <button
-              type="button"
-              className={`word-tool-btn${editor?.isActive('bold') ? ' active' : ''}`}
-              aria-label="Bold"
-              aria-pressed={Boolean(editor?.isActive('bold'))}
-              title="Bold (⌘B)"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().toggleBold().run()}
-            >
-              <strong>B</strong>
-            </button>
-            <button
-              type="button"
-              className={`word-tool-btn${editor?.isActive('italic') ? ' active' : ''}`}
-              aria-label="Italic"
-              aria-pressed={Boolean(editor?.isActive('italic'))}
-              title="Italic (⌘I)"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().toggleItalic().run()}
-            >
-              <em>I</em>
-            </button>
-            <button
-              type="button"
-              className={`word-tool-btn${editor?.isActive('underline') ? ' active' : ''}`}
-              aria-label="Underline"
-              aria-pressed={Boolean(editor?.isActive('underline'))}
-              title="Underline (⌘U)"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().toggleUnderline().run()}
-            >
-              <span style={{ textDecoration: 'underline' }}>U</span>
-            </button>
-            <button
-              type="button"
-              className={`word-tool-btn${editor?.isActive('strike') ? ' active' : ''}`}
-              aria-label="Strikethrough"
-              aria-pressed={Boolean(editor?.isActive('strike'))}
-              title="Strikethrough"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().toggleStrike().run()}
-            >
-              <span style={{ textDecoration: 'line-through' }}>S</span>
-            </button>
-            <button
-              type="button"
-              className={`word-tool-btn${editor?.isActive('code') ? ' active' : ''}`}
-              aria-label="Inline code"
-              aria-pressed={Boolean(editor?.isActive('code'))}
-              title="Inline code"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().toggleCode().run()}
-            >
-              <WordIcon name="code" />
-            </button>
-            <button
-              type="button"
-              className={`word-tool-btn${editor?.isActive('subscript') ? ' active' : ''}`}
-              aria-label="Subscript"
-              aria-pressed={Boolean(editor?.isActive('subscript'))}
-              title="Subscript"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().toggleSubscript().run()}
-            >
-              <span>
-                x<sub>2</sub>
-              </span>
-            </button>
-            <button
-              type="button"
-              className={`word-tool-btn${editor?.isActive('superscript') ? ' active' : ''}`}
-              aria-label="Superscript"
-              aria-pressed={Boolean(editor?.isActive('superscript'))}
-              title="Superscript"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().toggleSuperscript().run()}
-            >
-              <span>
-                x<sup>2</sup>
-              </span>
-            </button>
-          </div>
-
-          <span className="word-toolbar-sep" aria-hidden="true" />
-
-          <div className="word-toolbar-group">
-            <div className="word-popover-anchor">
-              <button
-                type="button"
-                className={`word-tool-btn word-color-btn${activePopover === 'text-color' ? ' active' : ''}`}
-                aria-label="Text color"
-                aria-expanded={activePopover === 'text-color'}
-                title="Text color"
+        <div ref={popoverRef}>
+          <Toolbar className="word-toolbar" ariaLabel="Formatting toolbar">
+            <ToolbarGroup>
+              <IconButton
+                icon="undo"
+                size="sm"
+                aria-label="Undo"
+                tooltip="Undo (⌘Z)"
+                disabled={!editor?.can().undo()}
                 onMouseDown={preventFocusLoss}
-                onClick={() =>
-                  setActivePopover((cur) => (cur === 'text-color' ? 'none' : 'text-color'))
-                }
-              >
-                <span className="word-color-glyph">A</span>
-                <span
-                  className="word-color-bar"
-                  style={{ backgroundColor: currentTextColor || 'currentColor' }}
-                />
-              </button>
-              {activePopover === 'text-color' && (
-                <div className="word-popover" role="dialog" aria-label="Text color swatches">
-                  <div className="word-popover-title">Text color</div>
-                  <div className="word-swatch-grid">
-                    {TEXT_COLOR_SWATCHES.map((swatch) => (
-                      <button
-                        key={swatch}
-                        type="button"
-                        className={`word-swatch${currentTextColor.toLowerCase() === swatch.toLowerCase() ? ' selected' : ''}`}
-                        style={{ backgroundColor: swatch }}
-                        aria-label={`Set text color ${swatch}`}
-                        onMouseDown={preventFocusLoss}
-                        onClick={() => {
-                          editor?.chain().focus().setColor(swatch).run()
-                          setActivePopover('none')
-                        }}
-                      />
-                    ))}
-                  </div>
-                  <div className="word-popover-footer">
-                    <label className="word-custom-color-label">
-                      <span>Custom</span>
-                      <input
-                        type="color"
-                        className="word-custom-color-input"
-                        value={currentTextColor.startsWith('#') ? currentTextColor : '#dedee3'}
-                        onChange={(event) => {
-                          editor?.chain().focus().setColor(event.target.value).run()
-                        }}
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      className="word-popover-reset"
-                      onMouseDown={preventFocusLoss}
-                      onClick={() => {
-                        editor?.chain().focus().unsetColor().run()
-                        setActivePopover('none')
-                      }}
-                    >
-                      Reset color
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="word-popover-anchor">
-              <button
-                type="button"
-                className={`word-tool-btn word-color-btn${activePopover === 'highlight-color' || editor?.isActive('highlight') ? ' active' : ''}`}
-                aria-label="Highlight color"
-                aria-expanded={activePopover === 'highlight-color'}
-                title="Highlight color"
+                onClick={() => editor?.chain().focus().undo().run()}
+              />
+              <IconButton
+                icon="redo"
+                size="sm"
+                aria-label="Redo"
+                tooltip="Redo (⇧⌘Z)"
+                disabled={!editor?.can().redo()}
                 onMouseDown={preventFocusLoss}
-                onClick={() =>
-                  setActivePopover((cur) => (cur === 'highlight-color' ? 'none' : 'highlight-color'))
-                }
-              >
-                <WordIcon name="highlight" size={13} />
-                <span
-                  className="word-color-bar"
-                  style={{ backgroundColor: currentHighlightColor || 'transparent' }}
-                />
-              </button>
-              {activePopover === 'highlight-color' && (
-                <div className="word-popover" role="dialog" aria-label="Highlight color swatches">
-                  <div className="word-popover-title">Highlight</div>
-                  <div className="word-swatch-grid">
-                    {HIGHLIGHT_SWATCHES.map((swatch) => (
-                      <button
-                        key={swatch}
-                        type="button"
-                        className={`word-swatch${currentHighlightColor === swatch ? ' selected' : ''}`}
-                        style={{ backgroundColor: swatch }}
-                        aria-label={`Set highlight ${swatch}`}
-                        onMouseDown={preventFocusLoss}
-                        onClick={() => {
-                          editor?.chain().focus().setHighlight({ color: swatch }).run()
-                          setActivePopover('none')
-                        }}
-                      />
-                    ))}
-                  </div>
-                  <div className="word-popover-footer">
-                    <button
-                      type="button"
-                      className="word-popover-reset"
-                      onMouseDown={preventFocusLoss}
-                      onClick={() => {
-                        editor?.chain().focus().unsetHighlight().run()
-                        setActivePopover('none')
-                      }}
-                    >
-                      Reset color
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+                onClick={() => editor?.chain().focus().redo().run()}
+              />
+            </ToolbarGroup>
 
-          <span className="word-toolbar-sep" aria-hidden="true" />
+            <ToolbarSeparator />
 
-          <div className="word-toolbar-group">
-            <button
-              type="button"
-              className={`word-tool-btn${activeAlign === 'left' ? ' active' : ''}`}
-              aria-label="Align left"
-              aria-pressed={activeAlign === 'left'}
-              title="Align left"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().setTextAlign('left').run()}
+            <Select
+              controlSize="sm"
+              autoWidth
+              className="word-block-select"
+              aria-label="Block style"
+              value={blockStyle}
+              onChange={(event) => handleBlockStyleChange(event.target.value as BlockStyleValue)}
             >
-              <WordIcon name="alignLeft" />
-            </button>
-            <button
-              type="button"
-              className={`word-tool-btn${activeAlign === 'center' ? ' active' : ''}`}
-              aria-label="Align center"
-              aria-pressed={activeAlign === 'center'}
-              title="Align center"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().setTextAlign('center').run()}
-            >
-              <WordIcon name="alignCenter" />
-            </button>
-            <button
-              type="button"
-              className={`word-tool-btn${activeAlign === 'right' ? ' active' : ''}`}
-              aria-label="Align right"
-              aria-pressed={activeAlign === 'right'}
-              title="Align right"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().setTextAlign('right').run()}
-            >
-              <WordIcon name="alignRight" />
-            </button>
-            <button
-              type="button"
-              className={`word-tool-btn${activeAlign === 'justify' ? ' active' : ''}`}
-              aria-label="Justify"
-              aria-pressed={activeAlign === 'justify'}
-              title="Justify"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().setTextAlign('justify').run()}
-            >
-              <WordIcon name="alignJustify" />
-            </button>
-          </div>
+              <option value="paragraph">Paragraph</option>
+              <option value="h1">Heading 1</option>
+              <option value="h2">Heading 2</option>
+              <option value="h3">Heading 3</option>
+              <option value="h4">Heading 4</option>
+              <option value="blockquote">Blockquote</option>
+            </Select>
 
-          <span className="word-toolbar-sep" aria-hidden="true" />
+            <ToolbarSeparator />
 
-          <div className="word-toolbar-group">
-            <button
-              type="button"
-              className={`word-tool-btn${editor?.isActive('bulletList') ? ' active' : ''}`}
-              aria-label="Bullet list"
-              aria-pressed={Boolean(editor?.isActive('bulletList'))}
-              title="Bullet list"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().toggleBulletList().run()}
-            >
-              <WordIcon name="bulletList" />
-            </button>
-            <button
-              type="button"
-              className={`word-tool-btn${editor?.isActive('orderedList') ? ' active' : ''}`}
-              aria-label="Numbered list"
-              aria-pressed={Boolean(editor?.isActive('orderedList'))}
-              title="Numbered list"
-              onMouseDown={preventFocusLoss}
-              onClick={() => editor?.chain().focus().toggleOrderedList().run()}
-            >
-              <WordIcon name="orderedList" />
-            </button>
-          </div>
-
-          <span className="word-toolbar-sep" aria-hidden="true" />
-
-          <div className="word-toolbar-group">
-            <div className="word-popover-anchor">
-              <button
-                type="button"
-                className={`word-tool-btn${activePopover === 'link' || editor?.isActive('link') ? ' active' : ''}`}
-                aria-label="Insert or edit link"
-                aria-expanded={activePopover === 'link'}
-                title="Link (⌘K)"
+            <ToolbarGroup>
+              <IconButton
+                size="sm"
+                active={Boolean(editor?.isActive('bold'))}
+                aria-label="Bold"
+                aria-pressed={Boolean(editor?.isActive('bold'))}
+                tooltip="Bold (⌘B)"
                 onMouseDown={preventFocusLoss}
-                onClick={handleOpenLinkPopover}
+                onClick={() => editor?.chain().focus().toggleBold().run()}
               >
-                <WordIcon name="link" />
-              </button>
-              {activePopover === 'link' && (
-                <div className="word-popover word-link-popover" role="dialog" aria-label="Edit link">
-                  <div className="word-popover-title">Link URL</div>
-                  <form className="word-link-form" onSubmit={handleApplyLink}>
-                    <input
-                      ref={linkInputRef}
-                      type="text"
-                      className="word-link-input"
-                      placeholder="https://example.com"
-                      aria-label="Link URL"
-                      value={linkDraft}
-                      onChange={(event) => setLinkDraft(event.target.value)}
-                    />
-                    <div className="word-link-actions">
-                      {editor?.isActive('link') && (
+                <strong>B</strong>
+              </IconButton>
+              <IconButton
+                size="sm"
+                active={Boolean(editor?.isActive('italic'))}
+                aria-label="Italic"
+                aria-pressed={Boolean(editor?.isActive('italic'))}
+                tooltip="Italic (⌘I)"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().toggleItalic().run()}
+              >
+                <em>I</em>
+              </IconButton>
+              <IconButton
+                size="sm"
+                active={Boolean(editor?.isActive('underline'))}
+                aria-label="Underline"
+                aria-pressed={Boolean(editor?.isActive('underline'))}
+                tooltip="Underline (⌘U)"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().toggleUnderline().run()}
+              >
+                <span style={{ textDecoration: 'underline' }}>U</span>
+              </IconButton>
+              <IconButton
+                size="sm"
+                active={Boolean(editor?.isActive('strike'))}
+                aria-label="Strikethrough"
+                aria-pressed={Boolean(editor?.isActive('strike'))}
+                tooltip="Strikethrough"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().toggleStrike().run()}
+              >
+                <span style={{ textDecoration: 'line-through' }}>S</span>
+              </IconButton>
+              <IconButton
+                icon="code"
+                size="sm"
+                active={Boolean(editor?.isActive('code'))}
+                aria-label="Inline code"
+                aria-pressed={Boolean(editor?.isActive('code'))}
+                tooltip="Inline code"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().toggleCode().run()}
+              />
+              <IconButton
+                size="sm"
+                active={Boolean(editor?.isActive('subscript'))}
+                aria-label="Subscript"
+                aria-pressed={Boolean(editor?.isActive('subscript'))}
+                tooltip="Subscript"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().toggleSubscript().run()}
+              >
+                <span>
+                  x<sub>2</sub>
+                </span>
+              </IconButton>
+              <IconButton
+                size="sm"
+                active={Boolean(editor?.isActive('superscript'))}
+                aria-label="Superscript"
+                aria-pressed={Boolean(editor?.isActive('superscript'))}
+                tooltip="Superscript"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().toggleSuperscript().run()}
+              >
+                <span>
+                  x<sup>2</sup>
+                </span>
+              </IconButton>
+            </ToolbarGroup>
+
+            <ToolbarSeparator />
+
+            <ToolbarGroup>
+              <div className="word-popover-anchor">
+                <IconButton
+                  size="sm"
+                  className="word-color-btn"
+                  active={activePopover === 'text-color'}
+                  aria-label="Text color"
+                  aria-expanded={activePopover === 'text-color'}
+                  tooltip="Text color"
+                  onMouseDown={preventFocusLoss}
+                  onClick={() =>
+                    setActivePopover((cur) => (cur === 'text-color' ? 'none' : 'text-color'))
+                  }
+                >
+                  <span className="word-color-glyph">A</span>
+                  <span
+                    className="word-color-bar"
+                    style={{ backgroundColor: currentTextColor || 'currentColor' }}
+                  />
+                </IconButton>
+                {activePopover === 'text-color' && (
+                  <div className="word-popover" role="dialog" aria-label="Text color swatches">
+                    <div className="word-popover-title">Text color</div>
+                    <div className="word-swatch-grid">
+                      {TEXT_COLOR_SWATCHES.map((swatch) => (
                         <button
+                          key={swatch}
                           type="button"
-                          className="action-button secondary danger word-notice-btn"
-                          onClick={handleRemoveLink}
-                        >
-                          Remove
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="action-button secondary word-notice-btn"
-                        onClick={() => setActivePopover('none')}
-                      >
-                        Cancel
-                      </button>
-                      <button type="submit" className="action-button word-notice-btn">
-                        Apply
-                      </button>
+                          className={`word-swatch${currentTextColor.toLowerCase() === swatch.toLowerCase() ? ' selected' : ''}`}
+                          style={{ backgroundColor: swatch }}
+                          aria-label={`Set text color ${swatch}`}
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => {
+                            editor?.chain().focus().setColor(swatch).run()
+                            setActivePopover('none')
+                          }}
+                        />
+                      ))}
                     </div>
-                  </form>
-                </div>
-              )}
-            </div>
+                    <div className="word-popover-footer">
+                      <label className="word-custom-color-label">
+                        <span>Custom</span>
+                        <input
+                          type="color"
+                          className="word-custom-color-input"
+                          value={currentTextColor.startsWith('#') ? currentTextColor : '#dedee3'}
+                          onChange={(event) => {
+                            editor?.chain().focus().setColor(event.target.value).run()
+                          }}
+                        />
+                      </label>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onMouseDown={preventFocusLoss}
+                        onClick={() => {
+                          editor?.chain().focus().unsetColor().run()
+                          setActivePopover('none')
+                        }}
+                      >
+                        Reset color
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
 
-            <button
-              type="button"
-              className="word-tool-btn"
-              aria-label="Insert image"
-              title="Insert image"
-              onMouseDown={preventFocusLoss}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <WordIcon name="image" />
-            </button>
+              <div className="word-popover-anchor">
+                <IconButton
+                  size="sm"
+                  className="word-color-btn"
+                  active={activePopover === 'highlight-color' || Boolean(editor?.isActive('highlight'))}
+                  aria-label="Highlight color"
+                  aria-expanded={activePopover === 'highlight-color'}
+                  tooltip="Highlight color"
+                  onMouseDown={preventFocusLoss}
+                  onClick={() =>
+                    setActivePopover((cur) => (cur === 'highlight-color' ? 'none' : 'highlight-color'))
+                  }
+                >
+                  <WordIcon name="highlight" size={12} />
+                  <span
+                    className="word-color-bar"
+                    style={{ backgroundColor: currentHighlightColor || 'transparent' }}
+                  />
+                </IconButton>
+                {activePopover === 'highlight-color' && (
+                  <div className="word-popover" role="dialog" aria-label="Highlight color swatches">
+                    <div className="word-popover-title">Highlight</div>
+                    <div className="word-swatch-grid">
+                      {HIGHLIGHT_SWATCHES.map((swatch) => (
+                        <button
+                          key={swatch}
+                          type="button"
+                          className={`word-swatch${currentHighlightColor === swatch ? ' selected' : ''}`}
+                          style={{ backgroundColor: swatch }}
+                          aria-label={`Set highlight ${swatch}`}
+                          onMouseDown={preventFocusLoss}
+                          onClick={() => {
+                            editor?.chain().focus().setHighlight({ color: swatch }).run()
+                            setActivePopover('none')
+                          }}
+                        />
+                      ))}
+                    </div>
+                    <div className="word-popover-footer">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onMouseDown={preventFocusLoss}
+                        onClick={() => {
+                          editor?.chain().focus().unsetHighlight().run()
+                          setActivePopover('none')
+                        }}
+                      >
+                        Reset color
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </ToolbarGroup>
 
-            <button
-              type="button"
-              className={`word-tool-btn${inTable ? ' active' : ''}`}
-              aria-label="Insert table"
-              title="Insert 3x3 table"
-              onMouseDown={preventFocusLoss}
-              onClick={() =>
-                editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
-              }
-            >
-              <WordIcon name="table" />
-            </button>
-          </div>
+            <ToolbarSeparator />
 
-          <div className="word-toolbar-group word-toolbar-right">
-            <button
-              type="button"
-              className={`word-tool-btn${findOpen ? ' active' : ''}`}
-              aria-label="Find and replace"
-              aria-pressed={findOpen}
-              title="Find & Replace (⌘F)"
-              onMouseDown={preventFocusLoss}
-              onClick={() => {
-                setFindOpen((open) => !open)
-                if (!findOpen) requestAnimationFrame(() => findInputRef.current?.focus())
-              }}
-            >
-              <WorkspaceIcon name="search" size={14} />
-            </button>
-          </div>
+            <ToolbarGroup>
+              <IconButton
+                size="sm"
+                active={activeAlign === 'left'}
+                aria-label="Align left"
+                aria-pressed={activeAlign === 'left'}
+                tooltip="Align left"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().setTextAlign('left').run()}
+              >
+                <WordIcon name="alignLeft" />
+              </IconButton>
+              <IconButton
+                size="sm"
+                active={activeAlign === 'center'}
+                aria-label="Align center"
+                aria-pressed={activeAlign === 'center'}
+                tooltip="Align center"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().setTextAlign('center').run()}
+              >
+                <WordIcon name="alignCenter" />
+              </IconButton>
+              <IconButton
+                size="sm"
+                active={activeAlign === 'right'}
+                aria-label="Align right"
+                aria-pressed={activeAlign === 'right'}
+                tooltip="Align right"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().setTextAlign('right').run()}
+              >
+                <WordIcon name="alignRight" />
+              </IconButton>
+              <IconButton
+                size="sm"
+                active={activeAlign === 'justify'}
+                aria-label="Justify"
+                aria-pressed={activeAlign === 'justify'}
+                tooltip="Justify"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().setTextAlign('justify').run()}
+              >
+                <WordIcon name="alignJustify" />
+              </IconButton>
+            </ToolbarGroup>
+
+            <ToolbarSeparator />
+
+            <ToolbarGroup>
+              <IconButton
+                size="sm"
+                active={Boolean(editor?.isActive('bulletList'))}
+                aria-label="Bullet list"
+                aria-pressed={Boolean(editor?.isActive('bulletList'))}
+                tooltip="Bullet list"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().toggleBulletList().run()}
+              >
+                <WordIcon name="bulletList" />
+              </IconButton>
+              <IconButton
+                size="sm"
+                active={Boolean(editor?.isActive('orderedList'))}
+                aria-label="Numbered list"
+                aria-pressed={Boolean(editor?.isActive('orderedList'))}
+                tooltip="Numbered list"
+                onMouseDown={preventFocusLoss}
+                onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+              >
+                <WordIcon name="orderedList" />
+              </IconButton>
+            </ToolbarGroup>
+
+            <ToolbarSeparator />
+
+            <ToolbarGroup>
+              <div className="word-popover-anchor">
+                <IconButton
+                  size="sm"
+                  active={activePopover === 'link' || Boolean(editor?.isActive('link'))}
+                  aria-label="Insert or edit link"
+                  aria-expanded={activePopover === 'link'}
+                  tooltip="Link (⌘K)"
+                  onMouseDown={preventFocusLoss}
+                  onClick={handleOpenLinkPopover}
+                >
+                  <WordIcon name="link" />
+                </IconButton>
+                {activePopover === 'link' && (
+                  <div className="word-popover word-link-popover" role="dialog" aria-label="Edit link">
+                    <div className="word-popover-title">Link URL</div>
+                    <form className="word-link-form" onSubmit={handleApplyLink}>
+                      <Input
+                        ref={linkInputRef}
+                        type="text"
+                        controlSize="sm"
+                        placeholder="https://example.com"
+                        aria-label="Link URL"
+                        value={linkDraft}
+                        onChange={(event) => setLinkDraft(event.target.value)}
+                      />
+                      <div className="word-link-actions">
+                        {editor?.isActive('link') && (
+                          <Button
+                            variant="danger-subtle"
+                            size="sm"
+                            onClick={handleRemoveLink}
+                          >
+                            Remove
+                          </Button>
+                        )}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setActivePopover('none')}
+                        >
+                          Cancel
+                        </Button>
+                        <Button type="submit" variant="primary" size="sm">
+                          Apply
+                        </Button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+              </div>
+
+              <IconButton
+                icon="image"
+                size="sm"
+                aria-label="Insert image"
+                tooltip="Insert image"
+                onMouseDown={preventFocusLoss}
+                onClick={() => fileInputRef.current?.click()}
+              />
+
+              <IconButton
+                icon="table"
+                size="sm"
+                active={inTable}
+                aria-label="Insert table"
+                tooltip="Insert 3x3 table"
+                onMouseDown={preventFocusLoss}
+                onClick={() =>
+                  editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+                }
+              />
+            </ToolbarGroup>
+
+            <ToolbarGroup className="word-toolbar-right">
+              <IconButton
+                icon="search"
+                size="sm"
+                active={findOpen}
+                aria-label="Find and replace"
+                aria-pressed={findOpen}
+                tooltip="Find & Replace (⌘F)"
+                onMouseDown={preventFocusLoss}
+                onClick={() => setFindOpen((open) => !open)}
+              />
+            </ToolbarGroup>
+          </Toolbar>
         </div>
       )}
 
       {inTable && editor && (
-        <div className="word-table-bar" role="toolbar" aria-label="Table controls">
+        <Toolbar className="word-table-bar" ariaLabel="Table controls">
           <span className="word-table-bar-label">Table</span>
-          <button
-            type="button"
-            className="word-tool-btn word-tool-btn-text"
+          <Button
+            variant="ghost"
+            size="sm"
             onMouseDown={preventFocusLoss}
             onClick={() => editor.chain().focus().addRowBefore().run()}
           >
             + Row above
-          </button>
-          <button
-            type="button"
-            className="word-tool-btn word-tool-btn-text"
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
             onMouseDown={preventFocusLoss}
             onClick={() => editor.chain().focus().addRowAfter().run()}
           >
             + Row below
-          </button>
-          <button
-            type="button"
-            className="word-tool-btn word-tool-btn-text"
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
             onMouseDown={preventFocusLoss}
             onClick={() => editor.chain().focus().deleteRow().run()}
           >
             Delete row
-          </button>
+          </Button>
 
-          <span className="word-toolbar-sep" aria-hidden="true" />
+          <ToolbarSeparator />
 
-          <button
-            type="button"
-            className="word-tool-btn word-tool-btn-text"
+          <Button
+            variant="ghost"
+            size="sm"
             onMouseDown={preventFocusLoss}
             onClick={() => editor.chain().focus().addColumnBefore().run()}
           >
             + Col left
-          </button>
-          <button
-            type="button"
-            className="word-tool-btn word-tool-btn-text"
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
             onMouseDown={preventFocusLoss}
             onClick={() => editor.chain().focus().addColumnAfter().run()}
           >
             + Col right
-          </button>
-          <button
-            type="button"
-            className="word-tool-btn word-tool-btn-text"
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
             onMouseDown={preventFocusLoss}
             onClick={() => editor.chain().focus().deleteColumn().run()}
           >
             Delete col
-          </button>
+          </Button>
 
-          <span className="word-toolbar-sep" aria-hidden="true" />
+          <ToolbarSeparator />
 
-          <button
-            type="button"
-            className="word-tool-btn word-tool-btn-text"
+          <Button
+            variant="ghost"
+            size="sm"
             disabled={!editor.can().mergeCells()}
             onMouseDown={preventFocusLoss}
             onClick={() => editor.chain().focus().mergeCells().run()}
           >
             Merge
-          </button>
-          <button
-            type="button"
-            className="word-tool-btn word-tool-btn-text"
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
             disabled={!editor.can().splitCell()}
             onMouseDown={preventFocusLoss}
             onClick={() => editor.chain().focus().splitCell().run()}
           >
             Split
-          </button>
-          <button
-            type="button"
-            className="word-tool-btn word-tool-btn-text"
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
             onMouseDown={preventFocusLoss}
             onClick={() => editor.chain().focus().toggleHeaderRow().run()}
           >
             Header row
-          </button>
+          </Button>
 
-          <span className="word-toolbar-sep" aria-hidden="true" />
+          <ToolbarSeparator />
 
-          <button
-            type="button"
-            className="word-tool-btn word-tool-btn-text word-tool-btn-danger"
+          <Button
+            variant="danger-subtle"
+            size="sm"
             onMouseDown={preventFocusLoss}
             onClick={() => editor.chain().focus().deleteTable().run()}
           >
             Delete table
-          </button>
-        </div>
+          </Button>
+        </Toolbar>
       )}
 
       {findOpen && (
-        <div className="word-find-bar" role="search" aria-label="Find and replace">
-          <div className="word-find-group">
-            <input
-              ref={findInputRef}
-              type="text"
-              className="word-find-input"
-              placeholder="Find…"
-              aria-label="Find in document"
-              value={findQuery}
-              onChange={(event) => setFindQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  stepMatch(event.shiftKey ? -1 : 1)
-                } else if (event.key === 'Escape') {
-                  event.preventDefault()
-                  setFindOpen(false)
-                  editor?.commands.focus()
-                }
-              }}
-            />
-            <span className="word-find-count" aria-live="polite">
-              {matches.length > 0 ? `${activeMatchIndex + 1} / ${matches.length}` : '0 / 0'}
-            </span>
-            <button
-              type="button"
-              className="word-tool-btn"
-              aria-label="Previous match"
-              title="Previous match (⇧Enter)"
-              disabled={matches.length === 0}
-              onClick={() => stepMatch(-1)}
-            >
-              <WorkspaceIcon name="chevronUp" size={14} />
-            </button>
-            <button
-              type="button"
-              className="word-tool-btn"
-              aria-label="Next match"
-              title="Next match (Enter)"
-              disabled={matches.length === 0}
-              onClick={() => stepMatch(1)}
-            >
-              <WorkspaceIcon name="chevronDown" size={14} />
-            </button>
-          </div>
-
-          {!file.readOnly && (
-            <div className="word-find-group">
-              <input
-                type="text"
-                className="word-find-input"
-                placeholder="Replace with…"
-                aria-label="Replace with"
-                value={replaceText}
-                onChange={(event) => setReplaceText(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    handleReplaceCurrent()
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault()
-                    setFindOpen(false)
-                    editor?.commands.focus()
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="word-tool-btn word-tool-btn-text"
-                disabled={matches.length === 0}
-                onClick={handleReplaceCurrent}
-              >
-                Replace
-              </button>
-              <button
-                type="button"
-                className="word-tool-btn word-tool-btn-text"
-                disabled={matches.length === 0}
-                onClick={handleReplaceAll}
-              >
-                Replace All
-              </button>
-            </div>
-          )}
-
-          <div className="word-toolbar-group word-toolbar-right">
-            <button
-              type="button"
-              className="word-tool-btn"
-              aria-label="Close find and replace"
-              title="Close (Esc)"
-              onClick={() => {
-                setFindOpen(false)
-                editor?.commands.focus()
-              }}
-            >
-              <WorkspaceIcon name="close" size={14} />
-            </button>
-          </div>
-        </div>
+        <FindBar
+          className="word-find-bar"
+          value={findQuery}
+          onChange={setFindQuery}
+          onPrev={() => stepMatch(-1)}
+          onNext={() => stepMatch(1)}
+          onClose={() => {
+            setFindOpen(false)
+            editor?.commands.focus()
+          }}
+          placeholder="Find…"
+          matchCountText={
+            matches.length > 0 ? `${activeMatchIndex + 1} / ${matches.length}` : '0 / 0'
+          }
+          extra={
+            !file.readOnly ? (
+              <div className="word-find-replace-group">
+                <Input
+                  type="text"
+                  controlSize="sm"
+                  className="word-find-replace-input"
+                  placeholder="Replace with…"
+                  aria-label="Replace with"
+                  value={replaceText}
+                  onChange={(event) => setReplaceText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      handleReplaceCurrent()
+                    }
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={matches.length === 0}
+                  onClick={handleReplaceCurrent}
+                >
+                  Replace
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={matches.length === 0}
+                  onClick={handleReplaceAll}
+                >
+                  Replace All
+                </Button>
+              </div>
+            ) : undefined
+          }
+        />
       )}
 
       {showNoticeStrip && (
-        <div className={`word-notice-strip${file.readOnly ? ' readonly' : ''}`} role="status">
-          <div className="word-notice-main">
-            <WorkspaceIcon
-              name={file.readOnly ? 'lock' : 'warning'}
-              className="word-notice-icon"
-              size={14}
-            />
-            <div className="word-notice-copy">
-              {file.format === 'doc' && (
-                <span className="word-notice-title">
-                  {file.readOnly
-                    ? (file.readOnlyReason ??
-                      'Legacy .doc file opened in read-only fallback mode.')
-                    : 'Legacy .doc format — edits are saved via conversion. Convert to .docx for best fidelity.'}
-                </span>
+        <Banner
+          tone={file.readOnly ? 'info' : 'warn'}
+          variant="bar"
+          icon={file.readOnly ? 'lock' : 'warning'}
+          actions={
+            <>
+              {file.format === 'doc' && onConvertToModern && (
+                <Button variant="primary" size="sm" onClick={onConvertToModern}>
+                  Convert to .docx
+                </Button>
               )}
-              {file.format === 'docx' && file.readOnly && (
-                <span className="word-notice-title">
-                  {file.readOnlyReason ?? 'This document is opened in read-only mode.'}
-                </span>
+              {uniqueWarnings.length > 0 && onSaveAsCopy && (
+                <Button variant="secondary" size="sm" onClick={onSaveAsCopy}>
+                  Save a copy
+                </Button>
               )}
-              {file.format === 'docx' && !file.readOnly && uniqueWarnings.length > 0 && (
-                <span className="word-notice-title">
-                  Some advanced Word elements may not round-trip identically on save.
-                </span>
-              )}
-              {uniqueWarnings.length === 1 && (
-                <span className="word-notice-inline-warnings">{uniqueWarnings[0]}</span>
-              )}
-              {uniqueWarnings.length > 1 && (
-                <ul className="word-notice-warnings">
-                  {uniqueWarnings.map((message) => (
-                    <li key={message}>{message}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-
-          <div className="word-notice-actions">
-            {file.format === 'doc' && onConvertToModern && (
-              <button
-                type="button"
-                className="action-button word-notice-btn"
-                onClick={onConvertToModern}
-              >
-                Convert to .docx
-              </button>
+            </>
+          }
+        >
+          <div className="word-notice-copy">
+            {file.format === 'doc' && (
+              <span className="word-notice-title">
+                {file.readOnly
+                  ? (file.readOnlyReason ??
+                    'Legacy .doc file opened in read-only fallback mode.')
+                  : 'Legacy .doc format — edits are saved via conversion. Convert to .docx for best fidelity.'}
+              </span>
             )}
-            {uniqueWarnings.length > 0 && onSaveAsCopy && (
-              <button
-                type="button"
-                className="action-button secondary word-notice-btn"
-                onClick={onSaveAsCopy}
-              >
-                Save a copy
-              </button>
+            {file.format === 'docx' && file.readOnly && (
+              <span className="word-notice-title">
+                {file.readOnlyReason ?? 'This document is opened in read-only mode.'}
+              </span>
+            )}
+            {file.format === 'docx' && !file.readOnly && uniqueWarnings.length > 0 && (
+              <span className="word-notice-title">
+                Some advanced Word elements may not round-trip identically on save.
+              </span>
+            )}
+            {uniqueWarnings.length === 1 && (
+              <span className="word-notice-inline-warnings">{uniqueWarnings[0]}</span>
+            )}
+            {uniqueWarnings.length > 1 && (
+              <ul className="word-notice-warnings">
+                {uniqueWarnings.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
             )}
           </div>
-        </div>
+        </Banner>
       )}
 
       <div className="word-editor-scroll">

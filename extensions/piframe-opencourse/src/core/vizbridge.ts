@@ -1,5 +1,6 @@
-import { MAX_QUOTE_CHARS } from './quote-selection'
 import { OPENCOURSE_REL_ROOT } from '../shared/types'
+
+const MAX_QUOTE_CHARS = 4_000
 
 export const VIZ_SOURCE = 'opencourse-viz'
 export const APP_SOURCE = 'opencourse-app'

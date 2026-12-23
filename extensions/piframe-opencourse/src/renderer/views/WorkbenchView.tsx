@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { Badge, Banner, Button, ConfirmDialog, ReadingSizePill } from '@piframe/ui/react'
 import type {
   CourseProgress,
   ExerciseSession,
   ExerciseTarget,
   PythonEnvSelection
 } from '../../shared/types'
-import ActionButton from '../components/ActionButton'
 import { AnsiText } from '../components/CellOutputView'
-import { PythonCodeEditor } from '../components/PythonCodeEditor'
-import ReadingSize from '../components/ReadingSize'
+import { PythonCodeEditor, type CodeTextSelection } from '../components/PythonCodeEditor'
 import type { OpenCourseClient } from '../rpc-client'
 
 type Status =
@@ -40,7 +39,8 @@ export function WorkbenchView({
   envSelection,
   brief,
   onClose,
-  onProgress
+  onProgress,
+  onCodeSelection
 }: {
   target: ExerciseTarget
   title: string
@@ -55,6 +55,7 @@ export function WorkbenchView({
   brief: ReactNode
   onClose: () => void
   onProgress: (progress: CourseProgress) => void
+  onCodeSelection?: (selection: CodeTextSelection | null) => void
 }): JSX.Element {
   const [session, setSession] = useState<ExerciseSession | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -63,6 +64,7 @@ export function WorkbenchView({
   const [running, setRunning] = useState(false)
   const [output, setOutput] = useState('')
   const [conflict, setConflict] = useState<{ content: string; mtimeMs: number } | null>(null)
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false)
   const [editorRevision, setEditorRevision] = useState(0)
   const [bottomHeight, setBottomHeight] = useState(220)
   const [briefWidth, setBriefWidth] = useState(initialBriefWidth)
@@ -202,11 +204,8 @@ export function WorkbenchView({
     }
   }, [client, envReady, onProgress, running, session, target])
 
-  const resetToStarter = async (): Promise<void> => {
+  const performResetToStarter = async (): Promise<void> => {
     if (!session) return
-    if (!window.confirm('Replace your code with the original starter? This cannot be undone.')) {
-      return
-    }
     bufferRef.current = starterCode
     setCode(starterCode)
     setEditorRevision((n) => n + 1)
@@ -258,17 +257,18 @@ export function WorkbenchView({
         aria-label="Exercise"
       >
         <div className="workbench-brief-content scroll">
-          <ActionButton
+          <Button
             icon="left"
-            className="secondary workbench-back"
+            variant="secondary"
+            className="workbench-back"
             onClick={onClose}
-            title="Back to the lesson"
+            tooltip="Back to the lesson"
           >
             Back to lesson
-          </ActionButton>
+          </Button>
           {brief}
         </div>
-        <ReadingSize scale={readingScale} onChange={onReadingScaleChange} />
+        <ReadingSizePill scale={readingScale} onChange={onReadingScaleChange} />
       </section>
       <div
         className="workbench-grip"
@@ -303,12 +303,13 @@ export function WorkbenchView({
         <div className="workbench-head">
           <strong title={title}>{title}</strong>
           {session && (
-            <span
-              className="workbench-lang"
+            <Badge
+              variant="tag"
+              mono
               title={`${session.languageLabel} — editing ${session.learnerFile}`}
             >
               {session.languageLabel}
-            </span>
+            </Badge>
           )}
           <span className={`save-state${dirty ? ' dirty' : ''}`}>
             {dirty ? 'Unsaved' : 'Saved'}
@@ -316,25 +317,39 @@ export function WorkbenchView({
         </div>
 
         {conflict && (
-          <div className="workbench-conflict">
-            <span>{session?.learnerFile ?? 'File'} changed outside the app.</span>
-            <ActionButton
-              icon="download"
-              onClick={() => {
-                bufferRef.current = conflict.content
-                mtimeRef.current = conflict.mtimeMs
-                setCode(conflict.content)
-                setEditorRevision((n) => n + 1)
-                setDirty(false)
-                setConflict(null)
-              }}
-            >
-              Load theirs
-            </ActionButton>
-            <ActionButton icon="save" className="secondary" onClick={() => void save(true)}>
-              Keep mine
-            </ActionButton>
-          </div>
+          <Banner
+            tone="warn"
+            variant="bar"
+            actions={
+              <>
+                <Button
+                  icon="download"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    bufferRef.current = conflict.content
+                    mtimeRef.current = conflict.mtimeMs
+                    setCode(conflict.content)
+                    setEditorRevision((n) => n + 1)
+                    setDirty(false)
+                    setConflict(null)
+                  }}
+                >
+                  Load theirs
+                </Button>
+                <Button
+                  icon="save"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void save(true)}
+                >
+                  Keep mine
+                </Button>
+              </>
+            }
+          >
+            {session?.learnerFile ?? 'File'} changed outside the app.
+          </Banner>
         )}
 
         <div className="workbench-editor">
@@ -346,15 +361,17 @@ export function WorkbenchView({
               onChange={handleChange}
               onSave={() => void save()}
               onRun={() => void runChecks()}
+              onTextSelection={onCodeSelection}
             />
           )}
         </div>
 
         <div className="workbench-actions">
-          <ActionButton
+          <Button
             icon="play"
+            variant="primary"
             disabled={!session || running || !session.canRun || !envReady}
-            title={
+            tooltip={
               !envReady
                 ? 'Select an existing Python 3 environment first'
                 : !session?.canRun
@@ -364,24 +381,24 @@ export function WorkbenchView({
             onClick={() => void runChecks()}
           >
             {running ? 'Running' : 'Run checks'}
-          </ActionButton>
+          </Button>
           {running && (
-            <ActionButton
+            <Button
               icon="stop"
-              className="secondary"
+              variant="secondary"
               onClick={() => void client.cancelExerciseRun()}
             >
               Stop
-            </ActionButton>
+            </Button>
           )}
-          <ActionButton
+          <Button
             icon="refresh"
-            className="secondary"
+            variant="secondary"
             disabled={!session}
-            onClick={() => void resetToStarter()}
+            onClick={() => setConfirmResetOpen(true)}
           >
             Reset
-          </ActionButton>
+          </Button>
           <span className={`run-status ${status.kind}`}>
             {status.kind !== 'idle' && status.message}
           </span>
@@ -400,7 +417,7 @@ export function WorkbenchView({
               Checks
             </button>
           </div>
-          <div className="workbench-panes">
+          <div className="workbench-panes" data-ask="lesson">
             {output ? (
               <AnsiText text={output} />
             ) : (
@@ -413,6 +430,23 @@ export function WorkbenchView({
           </div>
         </div>
       </div>
+
+      {confirmResetOpen && (
+        <ConfirmDialog
+          request={{
+            title: 'Reset exercise to starter?',
+            detail: 'Replace your code with the original starter? This cannot be undone.',
+            confirmLabel: 'Reset code',
+            cancelLabel: 'Cancel',
+            confirmIcon: 'refresh',
+            danger: true
+          }}
+          onResult={(confirmed) => {
+            setConfirmResetOpen(false)
+            if (confirmed) void performResetToStarter()
+          }}
+        />
+      )}
     </aside>
   )
 }

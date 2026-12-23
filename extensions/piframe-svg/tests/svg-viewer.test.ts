@@ -196,7 +196,7 @@ describe('piframe-svg viewer', () => {
     expect(renderedTab.getAttribute('role')).toBe('radio')
     expect(renderedTab.getAttribute('aria-checked')).toBe('true')
     expect(codeTab.getAttribute('aria-checked')).toBe('false')
-    expect(container.querySelector('.svg-mode-switch-thumb')).not.toBeNull()
+    expect(container.querySelector('.pf-segmented-thumb')).not.toBeNull()
 
     const renderedView = container.querySelector('.svg-rendered-view') as HTMLElement
     const codeView = container.querySelector('.svg-code-view') as HTMLElement
@@ -312,8 +312,8 @@ describe('piframe-svg viewer', () => {
     // Click 100% actual size
     actualBtn.click()
     expect(zoomValueBtn.textContent).toBe('100%')
-    expect(actualBtn.classList.contains('active')).toBe(true)
-    expect(fitBtn.classList.contains('active')).toBe(false)
+    expect(actualBtn.classList.contains('is-active')).toBe(true)
+    expect(fitBtn.classList.contains('is-active')).toBe(false)
     expect(img.style.width).toBe('200px')
     expect(img.style.height).toBe('100px')
 
@@ -380,8 +380,8 @@ describe('piframe-svg viewer', () => {
     mock.emitExternalChange()
     await flushMicrotasks()
 
-    const conflictBanner = container.querySelector('.writing-conflict-banner') as HTMLElement
-    expect(conflictBanner.style.display).toBe('flex')
+    const conflictBanner = container.querySelector('.svg-conflict-banner') as HTMLElement
+    expect(conflictBanner.style.display).not.toBe('none')
 
     // Reload from disk resolves conflict and updates doc
     const reloadBtn = Array.from(conflictBanner.querySelectorAll('button')).find(
@@ -401,7 +401,7 @@ describe('piframe-svg viewer', () => {
     const cleanup = mount(container, mock.ctx)
     await flushMicrotasks()
 
-    const stateCard = container.querySelector('.svg-state-card') as HTMLElement
+    const stateCard = container.querySelector('.pf-state-card') as HTMLElement
     expect(stateCard).not.toBeNull()
     expect(stateCard.textContent).toContain('Invalid SVG markup')
 
@@ -421,7 +421,7 @@ describe('piframe-svg viewer', () => {
     const cleanup = mount(container, mock.ctx)
     await flushMicrotasks()
 
-    const stateCard = container.querySelector('.svg-state-card') as HTMLElement
+    const stateCard = container.querySelector('.pf-state-card') as HTMLElement
     expect(stateCard).not.toBeNull()
     expect(stateCard.textContent).toContain('empty')
 
@@ -434,7 +434,7 @@ describe('piframe-svg viewer', () => {
     await flushMicrotasks()
 
     expect(mock.readText).not.toHaveBeenCalled()
-    const openBtn = container.querySelector('.svg-state-card button') as HTMLButtonElement
+    const openBtn = container.querySelector('.pf-state-card button') as HTMLButtonElement
     expect(openBtn.textContent).toBe('Open anyway')
 
     openBtn.click()
@@ -493,30 +493,33 @@ describe('piframe-svg viewer', () => {
     // Hover checkerboard button
     checkerBtn.dispatchEvent(new Event('pointerenter'))
     await vi.advanceTimersByTimeAsync(160)
-    const bubble = document.body.querySelector('.piframe-svg-tooltip') as HTMLElement
-    expect(bubble).not.toBeNull()
-    expect(bubble.style.display).toBe('')
-    expect(bubble.textContent).toBe('Checkerboard background (shows transparent areas)')
+    const checkerBubble = document.body.querySelector('.pf-tooltip') as HTMLElement
+    expect(checkerBubble).not.toBeNull()
+    expect(checkerBubble.textContent).toBe('Checkerboard background (shows transparent areas)')
 
     // Hover light & dark & copy buttons
     lightBtn.dispatchEvent(new Event('pointerenter'))
     await vi.advanceTimersByTimeAsync(160)
-    expect(bubble.textContent).toBe('Light background (white canvas)')
+    expect(document.body.querySelector('.pf-tooltip')?.textContent).toBe(
+      'Light background (white canvas)'
+    )
 
     darkBtn.dispatchEvent(new Event('pointerenter'))
     await vi.advanceTimersByTimeAsync(160)
-    expect(bubble.textContent).toBe('Dark background (dark canvas)')
+    expect(document.body.querySelector('.pf-tooltip')?.textContent).toBe(
+      'Dark background (dark canvas)'
+    )
 
     copyBtn.dispatchEvent(new Event('pointerenter'))
     await vi.advanceTimersByTimeAsync(160)
-    expect(bubble.textContent).toBe('Copy SVG source code')
+    expect(document.body.querySelector('.pf-tooltip')?.textContent).toBe('Copy SVG source code')
 
     // Pointer leave hides tooltip
     copyBtn.dispatchEvent(new Event('pointerleave'))
-    expect(bubble.style.display).toBe('none')
+    expect(document.body.querySelector('.pf-tooltip')).toBeNull()
 
     // Cleanup removes tooltip element from document.body
     cleanup()
-    expect(document.body.querySelector('.piframe-svg-tooltip')).toBeNull()
+    expect(document.body.querySelector('.pf-tooltip')).toBeNull()
   })
 })

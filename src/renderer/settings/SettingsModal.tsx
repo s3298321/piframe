@@ -35,6 +35,7 @@ import {
   parseReadingPercent,
   stepReadingScale
 } from '../../core'
+import { Button, IconButton, SettingsScopeSwitch, Switch } from '@piframe/ui/react'
 import ActionButton, { Icon, type ActionIcon } from '../components/ActionButton'
 import PiframeLogo from '../components/PiframeLogo'
 import { ProviderLogo } from '../components/ProviderLogo'
@@ -986,14 +987,12 @@ export default function SettingsModal({
       <div className="settings-modal" role="dialog" aria-modal="true" aria-label="Settings">
         <div className="settings-modal-head">
           <h2>Settings</h2>
-          <button
-            type="button"
-            className="ghost sidechat-close"
+          <IconButton
+            icon="close"
+            className="sidechat-close"
             aria-label="Close settings"
             onClick={onClose}
-          >
-            <Icon name="close" />
-          </button>
+          />
         </div>
 
         <div className="settings-modal-body">
@@ -1069,28 +1068,11 @@ export default function SettingsModal({
                   </p>
                 </div>
                 {vaultPath && (
-                  <div
-                    className="settings-scope-switch"
-                    role="group"
-                    aria-label="Extensions scope"
-                  >
-                    <ActionButton
-                      icon="folder"
-                      className={activeExtensionsScope === 'project' ? '' : 'secondary'}
-                      aria-pressed={activeExtensionsScope === 'project'}
-                      onClick={() => handleSelectExtensionsScope('project')}
-                    >
-                      This Vault
-                    </ActionButton>
-                    <ActionButton
-                      icon="globe"
-                      className={activeExtensionsScope === 'user' ? '' : 'secondary'}
-                      aria-pressed={activeExtensionsScope === 'user'}
-                      onClick={() => handleSelectExtensionsScope('user')}
-                    >
-                      Global
-                    </ActionButton>
-                  </div>
+                  <SettingsScopeSwitch
+                    value={activeExtensionsScope}
+                    ariaLabel="Extensions scope"
+                    onChange={handleSelectExtensionsScope}
+                  />
                 )}
               </div>
             )}
@@ -1151,14 +1133,14 @@ export default function SettingsModal({
                         {activeOAuth.prompt.options ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                             {activeOAuth.prompt.options.map((opt) => (
-                              <button
+                              <Button
                                 key={opt.id}
-                                type="button"
-                                className="secondary"
+                                variant="secondary"
+                                block
                                 onClick={() => void handleSubmitOAuthPrompt(opt.id)}
                               >
                                 {opt.label}
-                              </button>
+                              </Button>
                             ))}
                           </div>
                         ) : (
@@ -1720,23 +1702,18 @@ export default function SettingsModal({
                                   <option value="disabled">Disabled</option>
                                 </select>
                               ) : (
-                                <button
-                                  type="button"
-                                  role="switch"
-                                  aria-checked={builtin.globalEnabled}
+                                <Switch
+                                  checked={builtin.globalEnabled}
                                   aria-label={`${builtin.globalEnabled ? 'Disable' : 'Enable'} built-in extension ${builtin.name}`}
                                   disabled={busy}
-                                  className={`settings-switch${builtin.globalEnabled ? ' checked' : ''}`}
-                                  onClick={() =>
+                                  onCheckedChange={(checked) =>
                                     void handleSetBuiltinExtensionState(
                                       builtin.id,
                                       'user',
-                                      builtin.globalEnabled ? 'disabled' : 'enabled'
+                                      checked ? 'enabled' : 'disabled'
                                     )
                                   }
-                                >
-                                  <span className="settings-switch-thumb" />
-                                </button>
+                                />
                               )}
                             </div>
                           </div>
@@ -1832,17 +1809,14 @@ export default function SettingsModal({
                                 {ext.error && <p className="settings-ext-error">{ext.error}</p>}
                               </div>
 
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={isEnabled}
+                              <Switch
+                                checked={isEnabled}
                                 aria-label={`${isEnabled ? 'Disable' : 'Enable'} extension ${ext.name}`}
                                 disabled={busy || vaultUntrusted}
-                                className={`settings-switch${isEnabled ? ' checked' : ''}`}
-                                onClick={() => void handleSetExtensionEnabled(ext, !isEnabled)}
-                              >
-                                <span className="settings-switch-thumb" />
-                              </button>
+                                onCheckedChange={(checked) =>
+                                  void handleSetExtensionEnabled(ext, checked)
+                                }
+                              />
                             </div>
                           </div>
                         )
@@ -1898,17 +1872,12 @@ export default function SettingsModal({
                           concise title automatically once the first response finishes.
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={titleGen.enabled}
+                      <Switch
+                        checked={titleGen.enabled}
                         aria-label="Automatic thread title generation"
                         disabled={!hasConnectedTitleProvider && !titleGen.enabled}
-                        className={`settings-switch${titleGen.enabled ? ' checked' : ''}`}
-                        onClick={handleToggleTitleGeneration}
-                      >
-                        <span className="settings-switch-thumb" />
-                      </button>
+                        onCheckedChange={() => handleToggleTitleGeneration()}
+                      />
                     </div>
 
                     {!hasConnectedTitleProvider && (
@@ -2307,16 +2276,16 @@ export default function SettingsModal({
                     <div className="settings-row-between">
                       <strong>Text Size</strong>
                       <div className="settings-text-size-control">
-                        <button
-                          type="button"
-                          className="secondary settings-text-size-btn"
+                        <Button
+                          variant="secondary"
+                          className="settings-text-size-btn"
                           aria-label="Decrease text size"
                           title="Decrease text size"
                           disabled={!canStepReadingScale(settings.textScale, -1)}
                           onClick={() => handleStepTextSize(-1)}
                         >
                           −
-                        </button>
+                        </Button>
                         <input
                           type="text"
                           inputMode="numeric"
@@ -2344,16 +2313,16 @@ export default function SettingsModal({
                             }
                           }}
                         />
-                        <button
-                          type="button"
-                          className="secondary settings-text-size-btn"
+                        <Button
+                          variant="secondary"
+                          className="settings-text-size-btn"
                           aria-label="Increase text size"
                           title="Increase text size"
                           disabled={!canStepReadingScale(settings.textScale, 1)}
                           onClick={() => handleStepTextSize(1)}
                         >
                           +
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   </div>
@@ -2369,18 +2338,13 @@ export default function SettingsModal({
                           <code>.gitignore</code>) in the file tree.
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={settings.showHiddenFiles}
+                      <Switch
+                        checked={settings.showHiddenFiles}
                         aria-label="Show hidden files"
-                        className={`settings-switch${settings.showHiddenFiles ? ' checked' : ''}`}
-                        onClick={() =>
-                          void onUpdateSettings({ showHiddenFiles: !settings.showHiddenFiles })
+                        onCheckedChange={(checked) =>
+                          void onUpdateSettings({ showHiddenFiles: checked })
                         }
-                      >
-                        <span className="settings-switch-thumb" />
-                      </button>
+                      />
                     </div>
                   </div>
                 )}

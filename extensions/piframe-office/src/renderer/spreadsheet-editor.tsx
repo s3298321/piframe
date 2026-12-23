@@ -4,17 +4,19 @@
  */
 
 import { createRoot, type Root } from 'react-dom/client'
+import { createStyleManager } from '@piframe/ui/core'
+import { LoadingState } from '@piframe/ui/react'
 import type { FileHandlerContext } from '@shared/types'
 import { OfficeFileShell } from './components/OfficeFileShell'
 import shellCss from './components/shell.css?inline'
 import { SpreadsheetEditor } from './components/SpreadsheetEditor'
 import spreadsheetEditorCss from './components/spreadsheet-editor.css?inline'
-import { injectStyles } from './components/style-injector'
 
 const STYLE_ID = 'piframe-office-spreadsheet-styles'
+const spreadsheetStyles = createStyleManager(STYLE_ID, `${shellCss}\n${spreadsheetEditorCss}`)
 
 export function mount(container: HTMLElement, ctx: FileHandlerContext): () => void {
-  const removeStyles = injectStyles(STYLE_ID, `${shellCss}\n${spreadsheetEditorCss}`)
+  const removeStyles = spreadsheetStyles.acquire()
 
   const host = document.createElement('div')
   host.style.display = 'flex'
@@ -42,7 +44,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
         onError
       }) => {
         if (file.kind !== 'spreadsheet') {
-          return <div className="po-loading">Unsupported spreadsheet format.</div>
+          return <LoadingState label="Unsupported spreadsheet format." />
         }
         return (
           <SpreadsheetEditor

@@ -219,7 +219,7 @@ describe('piframe-office renderer mount bundles', () => {
     await act(async () => {
       menuTrigger.click()
     })
-    const wideToggle = Array.from(container.querySelectorAll('.workspace-menu-item')).find((el) =>
+    const wideToggle = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
       el.textContent?.includes('Wide text')
     ) as HTMLButtonElement
     expect(wideToggle).toBeDefined()

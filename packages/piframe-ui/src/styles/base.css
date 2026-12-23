@@ -1,0 +1,249 @@
+/* @piframe/ui — Base Reset, Scrollbars, Typography & Prose */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+#root {
+  background: transparent;
+  height: 100%;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--window-bg);
+}
+
+body {
+  margin: 0;
+  height: 100%;
+  font-family: var(--font-ui);
+  color: var(--fg);
+  background: transparent;
+  line-height: var(--ui-line-height);
+  font-size: var(--ui-size);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--font-heading);
+  font-weight: var(--heading-weight);
+  letter-spacing: var(--heading-letter-spacing);
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* Custom 10px pill scrollbars (4px painted via 3px transparent border). */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  min-width: 32px;
+  min-height: 32px;
+  background-color: var(--scrollbar);
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-hover);
+  border-width: 2px;
+}
+
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--accent);
+  border-width: 2px;
+}
+
+/* Utilities */
+.pf-meta,
+.meta {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.pf-sr-only,
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pf-icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+}
+
+/* Prose & Markdown tables */
+.pf-prose,
+.prose {
+  font-family: var(--font-reading);
+  font-size: calc(var(--reading-size) * var(--reading-scale, 1));
+  line-height: 1.65;
+}
+
+:is(.pf-prose, .prose) h1 {
+  font-size: calc(1.5rem * var(--reading-scale, 1));
+  margin: 0 0 0.85rem;
+}
+
+:is(.pf-prose, .prose) h2 {
+  font-size: calc(1.22rem * var(--reading-scale, 1));
+  margin: 1.4rem 0 0.5rem;
+}
+
+:is(.pf-prose, .prose) h3 {
+  font-size: calc(1.04rem * var(--reading-scale, 1));
+  margin: 1.1rem 0 0.4rem;
+}
+
+:is(.pf-prose, .prose) p {
+  margin: 0.65em 0;
+}
+
+:is(.pf-prose, .prose) ul,
+:is(.pf-prose, .prose) ol {
+  margin: 0.55em 0;
+  padding-left: 1.35rem;
+}
+
+:is(.pf-prose, .prose) li + li {
+  margin-top: 0.25em;
+}
+
+:is(.pf-prose, .prose) table {
+  display: table;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.85rem 0;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control);
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+  white-space: normal;
+}
+
+:is(.pf-prose, .prose) tr > * + * {
+  border-inline-start: 1px solid var(--border);
+}
+
+:is(.pf-prose, .prose) tr + tr > *,
+:is(.pf-prose, .prose) thead + tbody > tr:first-child > * {
+  border-block-start: 1px solid var(--border);
+}
+
+:is(.pf-prose, .prose) th,
+:is(.pf-prose, .prose) td {
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+  font-size: calc(0.88rem * var(--reading-scale, 1));
+}
+
+:is(.pf-prose, .prose) th {
+  background: var(--chip-bg);
+}
+
+:is(.pf-prose, .prose) blockquote {
+  margin: 0.85rem 0;
+  padding: 0.45rem 0.9rem;
+  border-left: 3px solid var(--accent);
+  background: var(--chip-bg);
+  border-radius: 0 var(--pf-radius-control) var(--pf-radius-control) 0;
+}
+
+:is(.pf-prose, .prose) code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--chip-bg);
+  padding: 0.1em 0.35em;
+  border-radius: var(--pf-radius-xs);
+}
+
+:is(.pf-prose, .prose) pre {
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--pf-radius-md);
+  overflow: auto hidden;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+}
+
+:is(.pf-prose, .prose) pre code {
+  background: none;
+  padding: 0;
+  font-size: calc(0.82rem * var(--reading-scale, 1));
+}
+
+:is(.pf-prose, .prose) img {
+  max-width: 100%;
+  border-radius: var(--pf-radius-control);
+}
+
+:is(.pf-prose, .prose) hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.25rem 0;
+}
+
+.shiki,
+.shiki span {
+  color: var(--shiki-dark) !important;
+  background-color: var(--code-bg) !important;
+}
+
+:root[data-appearance='light'] .shiki,
+:root[data-appearance='light'] .shiki span {
+  color: var(--shiki-light) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

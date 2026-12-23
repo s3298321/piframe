@@ -1,0 +1,272 @@
+/* @piframe/ui — Canonical Design Tokens (Bond dark & Panda light)
+   Aligned with OpenCourse's visual language: near-black / warm off-white opaque
+   reading surfaces, silver / graphite controls, grained translucent chrome over
+   macOS vibrancy, and piframe purple context-inclusion accents. */
+
+:root {
+  /* Core surfaces & ink — Bond (dark) */
+  --fg: #dedee3;
+  --muted: #a5a5af;
+  --bg: #111110;
+  --card: #232323;
+  --code-bg: #1d1d21;
+  --accent: #e4e4e8;
+  --accent-fg: #202024;
+  --accent-ring: rgba(196, 196, 205, 0.15);
+  --border: #393940;
+  --border-strong: #4e4e58;
+  --selected: linear-gradient(160deg, #38383f 0%, #2c2c32 100%);
+  --selected-edge: rgba(222, 222, 227, 0.10);
+  --hover-bg: rgba(222, 222, 227, 0.07);
+  --hover-ring: rgba(238, 238, 239, 0.12);
+  --check-accent: #565660;
+  --chip-bg: #2b2b30;
+  --chip-fg: #c5c5cd;
+
+  /* Semantic states — Bond (dark) */
+  --ok: #78bd91;
+  --ok-bg: #13231a;
+  --ok-border: #2b4b35;
+  --warn: #f1be58;
+  --warn-bg: #292112;
+  --warn-border: #59441e;
+  --err: #ee9292;
+  --err-fg: #ffffff;
+  --err-bg: #2b1719;
+  --err-border: #563036;
+  --danger-solid-bg: #6b2430;
+  --danger-solid-fg: #fff0f1;
+  --danger-solid-border: #8c3341;
+
+  /* Chat & editor surfaces — Bond (dark) */
+  --bubble: #232323;
+  --bubble-border: #42424a;
+  --composer-bg: #232323;
+  --scrollbar: rgba(222, 222, 227, 0.18);
+  --scrollbar-hover: rgba(222, 222, 227, 0.36);
+  --chrome: rgba(0, 0, 0, 0.36);
+  --glass: rgba(0, 0, 0, 0.17);
+  --popover: rgba(0, 0, 0, 0.65);
+  --overlay: rgba(0, 0, 0, 0.62);
+  --shadow-rgb: 0 0 0;
+  --editor-active-line: rgba(255, 255, 255, 0.04);
+  --terminal-selection: rgba(196, 196, 205, 0.18);
+
+  /* Inline sketch surfaces — Bond (dark) */
+  --sketch-background: #252525;
+  --sketch-brush: #ffffff;
+  --sketch-cursor-border: #929298;
+  --sketch-cursor-shadow: rgba(0, 0, 0, 0.32);
+
+  /* Context inclusion (purple) — Bond (dark) */
+  --context-bg: rgba(154, 114, 245, 0.16);
+  --context-bg-hover: rgba(154, 114, 245, 0.24);
+  --context-bg-active: rgba(154, 114, 245, 0.30);
+  --context-accent: #b898ff;
+  --context-border: rgba(168, 132, 255, 0.32);
+
+  /* Session & indicator status — Bond (dark) */
+  --status-awaiting: #f1be58;
+  --status-awaiting-ring: rgba(241, 190, 88, 0.25);
+  --status-unread: #5ea8ff;
+
+  /* Brand logo accents — Bond (dark) */
+  --logo-coral: #f08f88;
+  --logo-blue: #4d9abf;
+  --logo-yellow: #f1be58;
+
+  /* Textures & assets */
+  --glass-grain: url('./assets/glass-grain.svg');
+  --grain-size: 160px 160px;
+  --select-chevron: url('./assets/select-chevron.svg');
+  --done-mark: url('./assets/done-mark.svg');
+
+  /* Region layers */
+  --window-bg: transparent;
+  --titlebar-image: none;
+  --titlebar-image-size: auto;
+  --titlebar-image-position: 0% 0%;
+  --titlebar-image-repeat: repeat;
+  --sidebar-bg: var(--glass);
+  --sidebar-image: var(--glass-grain);
+  --sidebar-image-size: var(--grain-size);
+  --sidebar-image-position: 0% 0%;
+  --sidebar-image-repeat: repeat;
+  --sidechat-bg: var(--glass);
+  --sidechat-image: var(--glass-grain);
+  --sidechat-image-size: var(--grain-size);
+  --sidechat-image-position: 0% 0%;
+  --sidechat-image-repeat: repeat;
+  --popover-image: var(--glass-grain);
+  --popover-image-size: var(--grain-size);
+  --popover-image-position: 0% 0%;
+  --popover-image-repeat: repeat;
+  --popover-blur: 20px;
+
+  /* Typography */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-reading: var(--font-ui);
+  --font-heading: var(--font-ui);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, "Courier New", monospace;
+  --ui-size: 15px;
+  --ui-line-height: 1.55;
+  --reading-size: 15px;
+  --reading-line-height: 1.75;
+  --heading-weight: 700;
+  --heading-letter-spacing: -0.015em;
+  --brand-weight: 600;
+  --brand-letter-spacing: -0.025em;
+
+  /* Unified control sizing & geometry */
+  --pf-control-h-sm: 24px;
+  --pf-control-h-md: 28px;
+  --pf-control-h-lg: 36px;
+  --pane-heading-padding-top: 12px;
+  --pane-heading-padding-bottom: 12px;
+  --pane-heading-height: calc(
+    var(--pane-heading-padding-top)
+    + max(28px, 19px * 1.3 * var(--reading-scale, 1))
+    + var(--pane-heading-padding-bottom)
+  );
+
+  --pf-radius-xs: 4px;
+  --pf-radius-sm: 5px;
+  --pf-radius-control: 6px;
+  --pf-radius-md: 8px;
+  --pf-radius-lg: 10px;
+  --pf-radius-xl: 12px;
+  --pf-radius-modal: 14px;
+  --pf-radius-pill: 999px;
+
+  /* Shadows & motion */
+  --pf-shadow-sm: 0 2px 8px rgb(var(--shadow-rgb) / 0.16);
+  --pf-shadow-md: 0 6px 20px rgb(var(--shadow-rgb) / 0.24);
+  --pf-shadow-lg: 0 12px 38px rgb(var(--shadow-rgb) / 0.34);
+  --pf-shadow-xl: 0 20px 56px rgb(var(--shadow-rgb) / 0.42);
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --pf-dur-fast: 140ms;
+  --pf-dur: 200ms;
+  --pf-dur-slow: 320ms;
+
+  --color-scheme: dark;
+  color-scheme: var(--color-scheme);
+}
+
+/* Panda (light) theme variables */
+:root[data-appearance='light'],
+:root[data-theme='panda'] {
+  --fg: #252529;
+  --muted: #686873;
+  --bg: #faf8f5;
+  --card: #f2f0ec;
+  --code-bg: #f6f4f0;
+  --accent: #35353c;
+  --accent-fg: #ffffff;
+  --accent-ring: rgba(53, 53, 60, 0.12);
+  --border: #d9d7d3;
+  --border-strong: #bebcb6;
+  --selected: linear-gradient(160deg, #e8e6e2 0%, #f0eeea 100%);
+  --selected-edge: rgba(53, 53, 60, 0.10);
+  --hover-bg: rgba(53, 53, 60, 0.06);
+  --hover-ring: rgba(53, 53, 60, 0.12);
+  --check-accent: #565660;
+  --chip-bg: #eceae6;
+  --chip-fg: #53535e;
+
+  --ok: #287345;
+  --ok-bg: #edf7f0;
+  --ok-border: #c3dfcb;
+  --warn: #b45309;
+  --warn-bg: #fef7eb;
+  --warn-border: #ebd1a0;
+  --err: #b73542;
+  --err-fg: #ffffff;
+  --err-bg: #fff0f1;
+  --err-border: #ebc4ca;
+  --danger-solid-bg: #6b2430;
+  --danger-solid-fg: #fff0f1;
+  --danger-solid-border: #8c3341;
+
+  --bubble: #f2f0ec;
+  --bubble-border: #d9d7d3;
+  --composer-bg: #faf8f5;
+  --scrollbar: rgba(53, 53, 60, 0.20);
+  --scrollbar-hover: rgba(53, 53, 60, 0.38);
+  --chrome: rgba(250, 248, 245, 0.72);
+  --glass: rgba(250, 248, 245, 0.55);
+  --popover: rgba(250, 248, 245, 0.92);
+  --overlay: rgba(25, 25, 30, 0.48);
+  --shadow-rgb: 53 53 60;
+  --editor-active-line: rgba(53, 53, 60, 0.04);
+  --terminal-selection: rgba(53, 53, 60, 0.16);
+
+  --sketch-background: #eeeeee;
+  --sketch-brush: #242428;
+  --sketch-cursor-border: #87878e;
+  --sketch-cursor-shadow: rgba(53, 53, 60, 0.16);
+
+  --context-bg: rgba(124, 77, 232, 0.11);
+  --context-bg-hover: rgba(124, 77, 232, 0.17);
+  --context-bg-active: rgba(124, 77, 232, 0.22);
+  --context-accent: #6b3fd4;
+  --context-border: rgba(124, 77, 232, 0.28);
+
+  --status-awaiting: #c9881c;
+  --status-awaiting-ring: rgba(201, 136, 28, 0.22);
+  --status-unread: #2f78c4;
+
+  --logo-coral: #e48a7a;
+  --logo-blue: #4f8eb3;
+  --logo-yellow: #eab65d;
+
+  --select-chevron: url('./assets/select-chevron-light.svg');
+
+  --color-scheme: light;
+}
+
+/* Reduced transparency overrides */
+:root[data-reduced-transparency='true'] {
+  --chrome: #1c1c20;
+  --glass: #141416;
+  --popover: #232323;
+  --glass-grain: none;
+  --window-bg: var(--bg);
+}
+
+:root[data-appearance='light'][data-reduced-transparency='true'] {
+  --chrome: #f2f0ec;
+  --glass: #f6f4f0;
+  --popover: #faf8f5;
+  --glass-grain: none;
+  --window-bg: var(--bg);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --chrome: #1c1c20;
+    --glass: #111110;
+    --popover: #232323;
+    --glass-grain: none;
+  }
+  :root[data-appearance='light'] {
+    --chrome: #f2f0ec;
+    --glass: #f6f4f0;
+    --popover: #faf8f5;
+    --glass-grain: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --border: #74747c;
+    --border-strong: #92929c;
+    --muted: #c5c5cd;
+    --selected-edge: rgba(222, 222, 227, 0.55);
+  }
+  :root[data-appearance='light'] {
+    --border: #85858f;
+    --border-strong: #62626c;
+    --muted: #53535e;
+    --selected-edge: rgba(53, 53, 60, 0.55);
+  }
+}

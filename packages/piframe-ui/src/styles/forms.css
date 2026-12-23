@@ -1,0 +1,316 @@
+/* @piframe/ui — Form Controls (Inputs, Search, Password, Select, Textarea, Checkbox, Switch) */
+
+.pf-input,
+.pf-textarea,
+.pf-select {
+  width: 100%;
+  min-width: 0;
+  background-color: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control);
+  font-family: inherit;
+  font-size: 0.82rem;
+  line-height: 1.3;
+  transition:
+    background-color var(--pf-dur-fast) ease,
+    border-color var(--pf-dur-fast) ease,
+    box-shadow var(--pf-dur-fast) ease;
+}
+
+.pf-input {
+  height: var(--pf-control-h-md);
+  padding: 0 0.6rem;
+}
+
+.pf-input--sm {
+  height: var(--pf-control-h-sm);
+  padding: 0 0.45rem;
+  border-radius: var(--pf-radius-sm);
+  font-size: 0.76rem;
+}
+
+.pf-input--lg {
+  height: var(--pf-control-h-lg);
+  padding: 0 0.75rem;
+  border-radius: var(--pf-radius-md);
+  font-size: 0.88rem;
+}
+
+.pf-input--surface-card,
+.pf-select--surface-card,
+.pf-textarea--surface-card {
+  background-color: var(--card);
+}
+
+.pf-input--mono,
+.pf-textarea--mono {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.pf-input::placeholder,
+.pf-textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+.pf-input:focus,
+.pf-textarea:focus,
+.pf-select:focus,
+.pf-select:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.pf-input[aria-invalid='true'],
+.pf-textarea[aria-invalid='true'],
+.pf-select[aria-invalid='true'] {
+  border-color: var(--err);
+}
+
+.pf-input:disabled,
+.pf-textarea:disabled,
+.pf-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pf-textarea {
+  display: block;
+  min-height: 5.5rem;
+  padding: 0.5rem 0.65rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.pf-select {
+  appearance: none;
+  height: var(--pf-control-h-md);
+  padding: 0 28px 0 0.6rem;
+  cursor: pointer;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
+  text-overflow: ellipsis;
+}
+
+.pf-select--sm {
+  height: var(--pf-control-h-sm);
+  padding: 0 24px 0 0.45rem;
+  border-radius: var(--pf-radius-sm);
+  background-position: right 7px center;
+  font-size: 0.75rem;
+}
+
+.pf-select--auto {
+  width: auto;
+  flex: none;
+}
+
+/* Search Input wrapper */
+.pf-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.pf-search-icon {
+  position: absolute;
+  left: 0.55rem;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.pf-search .pf-input {
+  padding-left: 1.85rem;
+  padding-right: 1.85rem;
+}
+
+.pf-search .pf-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.pf-search-clear {
+  position: absolute;
+  right: 0.2rem;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--pf-radius-sm);
+  background: transparent;
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.pf-search-clear:hover {
+  color: var(--fg);
+  background: var(--hover-bg);
+}
+
+/* Password Input with integrated Show/Hide toggle */
+.pf-password {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.pf-password .pf-input {
+  flex: 1 1 0;
+}
+
+/* Checkbox */
+.pf-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.48rem;
+  font-size: 0.82rem;
+  color: var(--fg);
+  cursor: pointer;
+  user-select: none;
+}
+
+.pf-checkbox input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.pf-checkbox--muted {
+  color: var(--muted);
+}
+
+/* Switch (36x20 pill) */
+.pf-switch {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border-radius: var(--pf-radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: pointer;
+  transition:
+    background-color var(--pf-dur-fast) ease,
+    border-color var(--pf-dur-fast) ease,
+    box-shadow var(--pf-dur-fast) ease;
+}
+
+.pf-switch.is-checked,
+.pf-switch[aria-checked='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.pf-switch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.pf-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pf-switch-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transform: translateX(0);
+  transition:
+    transform var(--pf-dur-fast) ease,
+    background-color var(--pf-dur-fast) ease;
+}
+
+.pf-switch.is-checked .pf-switch-thumb,
+.pf-switch[aria-checked='true'] .pf-switch-thumb {
+  background: var(--accent-fg);
+  transform: translateX(16px);
+}
+
+/* Field, FormGrid, InlineForm */
+.pf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  font-size: 0.82rem;
+}
+
+.pf-field-label {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.pf-field-hint {
+  font-size: 0.76rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.pf-field-error {
+  font-size: 0.76rem;
+  color: var(--err);
+  line-height: 1.4;
+}
+
+.pf-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.65rem;
+}
+
+.pf-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.pf-inline-form .pf-input {
+  flex: 1 1 0;
+}
+
+/* Shortcut recorder button */
+.pf-shortcut-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  height: var(--pf-control-h-md);
+  padding: 0 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--pf-dur-fast) ease, box-shadow var(--pf-dur-fast) ease;
+}
+
+.pf-shortcut-btn[aria-pressed='true'],
+.pf-shortcut-btn:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}

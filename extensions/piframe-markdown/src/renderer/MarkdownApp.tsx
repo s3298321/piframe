@@ -1,18 +1,23 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type JSX
 } from 'react'
+import { clampReadingScale } from '@piframe/ui/core'
 import {
-  canStepReadingScale,
-  clampReadingScale,
-  formatReadingScale,
-  parseReadingPercent,
-  stepReadingScale
-} from '../core/reading-scale'
+  AskAboutPill,
+  Banner,
+  Button,
+  FilePaneHeader,
+  LoadingState,
+  ReadingSizePill,
+  StateCard,
+  type MenuItem
+} from '@piframe/ui/react'
 import { normalizeMarkdownSettings } from '../core/settings'
 import { formatShortcutLabel } from '../core/sketch'
 import {
@@ -22,7 +27,6 @@ import {
   type MarkdownExtensionSettings,
   type ThemeState
 } from '../shared/types'
-import { MarkdownIcon } from './icons'
 import { MarkdownEditor, type MarkdownEditorHandle } from './MarkdownEditor'
 
 const MAX_MARKDOWN_FILE_BYTES = 5 * 1024 * 1024
@@ -81,17 +85,12 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
   const [status, setStatus] = useState<SaveStatus>('')
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState<ConflictState | null>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
   const [theme, setTheme] = useState<ThemeState>(ctx.theme)
   const [textScale, setTextScale] = useState<number>(() => clampReadingScale(ctx.textScale ?? 1))
-  const [editingScale, setEditingScale] = useState(false)
-  const [scaleInput, setScaleInput] = useState('')
   const [askOffer, setAskOffer] = useState<FloatingAskOffer | null>(null)
   const [settings, setSettings] = useState<MarkdownExtensionSettings>(DEFAULT_MARKDOWN_SETTINGS)
 
   const editorRef = useRef<MarkdownEditorHandle>(null)
-  const menuRef = useRef<HTMLDivElement>(null)
-  const scaleInputRef = useRef<HTMLInputElement>(null)
   const disposedRef = useRef(false)
   const draftRef = useRef<DraftState | null>(null)
   const conflictRef = useRef<ConflictState | null>(null)
@@ -410,71 +409,57 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
     }
   }, [applyLocalTextScale, ctx, filePath, setConflictState])
 
-  // Menu dismiss & global Cmd/Ctrl+S
+  // Global Cmd/Ctrl+S
   useEffect(() => {
-    const onPointerDown = (event: PointerEvent): void => {
-      if (menuOpen && menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setMenuOpen(false)
-      }
-    }
     const onKeyDown = (event: KeyboardEvent): void => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         if (!event.defaultPrevented) {
           event.preventDefault()
           void flush()
         }
-        return
-      }
-      if (event.key === 'Escape' && menuOpen) {
-        setMenuOpen(false)
       }
     }
-    document.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('keydown', onKeyDown)
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [flush, menuOpen])
+  }, [flush])
 
-  useEffect(() => {
-    if (editingScale) {
-      scaleInputRef.current?.focus()
-      scaleInputRef.current?.select()
-    }
-  }, [editingScale])
+  const persistSetting = useCallback(
+    (key: string, value: unknown): void => {
+      if (!ctx.settings) return
+      void ctx.settings.set(key, value, 'project').catch(() => {
+        void ctx.settings?.set(key, value, 'user').catch(() => undefined)
+      })
+    },
+    [ctx.settings]
+  )
 
-  const persistSetting = (key: string, value: unknown): void => {
-    if (!ctx.settings) return
-    void ctx.settings.set(key, value, 'project').catch(() => {
-      void ctx.settings?.set(key, value, 'user').catch(() => undefined)
+  const toggleLineNumbers = useCallback((): void => {
+    setSettings((prev) => {
+      const next = !prev.showLineNumbers
+      persistSetting('showLineNumbers', next)
+      return { ...prev, showLineNumbers: next }
     })
-  }
+  }, [persistSetting])
 
-  const toggleLineNumbers = (): void => {
-    const next = !settings.showLineNumbers
-    setSettings((prev) => ({ ...prev, showLineNumbers: next }))
-    persistSetting('showLineNumbers', next)
-  }
+  const toggleWideText = useCallback((): void => {
+    setSettings((prev) => {
+      const next = prev.textLayout === 'wide' ? 'thin' : 'wide'
+      persistSetting('textLayout', next)
+      return { ...prev, textLayout: next }
+    })
+  }, [persistSetting])
 
-  const toggleWideText = (): void => {
-    const next = settings.textLayout === 'wide' ? 'thin' : 'wide'
-    setSettings((prev) => ({ ...prev, textLayout: next }))
-    persistSetting('textLayout', next)
-  }
-
-  const handleInsertSketch = (): void => {
-    setMenuOpen(false)
+  const handleInsertSketch = useCallback((): void => {
     editorRef.current?.insertSketch()
-  }
+  }, [])
 
-  const handleOpenSettings = (): void => {
-    setMenuOpen(false)
+  const handleOpenSettings = useCallback((): void => {
     ctx.onOpenSettings?.(`ext:${ctx.extensionId}:markdown`)
-  }
+  }, [ctx])
 
-  const handleRevealInFinder = (): void => {
-    setMenuOpen(false)
+  const handleRevealInFinder = useCallback((): void => {
     if (ctx.onRevealInFinder) {
       ctx.onRevealInFinder()
       return
@@ -485,15 +470,7 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
     void winPiframe?.files?.revealInFinder?.(filePath).catch((cause: unknown) => {
       setError(cause instanceof Error ? cause.message : String(cause))
     })
-  }
-
-  const commitScaleInput = (): void => {
-    const parsed = parseReadingPercent(scaleInput)
-    setEditingScale(false)
-    if (parsed !== null && parsed !== textScale) {
-      applyLocalTextScale(parsed, true)
-    }
-  }
+  }, [ctx, filePath])
 
   const handleAttachAskOffer = (): void => {
     if (!askOffer) return
@@ -503,150 +480,146 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
     ctx.chat.askAbout(current.quote)
   }
 
-  const formattedScale = formatReadingScale(textScale)
+  const menuItems = useMemo<MenuItem[]>(() => {
+    const items: MenuItem[] = [
+      {
+        id: 'line-numbers',
+        label: 'Line numbers',
+        hint: settings.showLineNumbers ? 'On' : 'Off',
+        checked: settings.showLineNumbers,
+        checkType: 'checkbox',
+        className: 'workspace-menu-item',
+        onSelect: toggleLineNumbers
+      },
+      {
+        id: 'wide-text',
+        label: 'Wide text',
+        hint: settings.textLayout === 'wide' ? 'On' : 'Off',
+        checked: settings.textLayout === 'wide',
+        checkType: 'checkbox',
+        className: 'workspace-menu-item',
+        onSelect: toggleWideText
+      }
+    ]
+    if (initialDoc !== null) {
+      items.push({
+        id: 'insert-sketch',
+        label: 'Insert sketch',
+        hint: formatShortcutLabel(settings.sketch.shortcut),
+        separatorBefore: true,
+        className: 'workspace-menu-item',
+        onSelect: handleInsertSketch
+      })
+    }
+    if (ctx.onOpenSettings) {
+      items.push({
+        id: 'markdown-settings',
+        label: 'Markdown settings…',
+        separatorBefore: initialDoc === null,
+        className: 'workspace-menu-item',
+        onSelect: handleOpenSettings
+      })
+    }
+    items.push({
+      id: 'reveal-in-finder',
+      label: 'Reveal in Finder',
+      className: 'workspace-menu-item',
+      onSelect: handleRevealInFinder
+    })
+    return items
+  }, [
+    ctx.onOpenSettings,
+    handleInsertSketch,
+    handleOpenSettings,
+    handleRevealInFinder,
+    initialDoc,
+    settings.showLineNumbers,
+    settings.sketch.shortcut,
+    settings.textLayout,
+    toggleLineNumbers,
+    toggleWideText
+  ])
+
   const askX = askOffer ? Math.min(Math.max(askOffer.x, 72), Math.max(72, window.innerWidth - 72)) : 0
   const askY = askOffer ? Math.max(52, askOffer.y) : 0
 
   return (
     <div
-      className="pmd-page writing-page"
+      className="pmd-page pf-pane writing-page"
       data-layout="wide"
       style={{ '--reading-scale': String(textScale) } as CSSProperties}
     >
-      <div className="writing-page-heading">
-        <h1 className="writing-file-title" title={filePath}>
-          {fileName}
-        </h1>
-
-        {status && (
-          <span className="meta workspace-save-status" role="status">
-            {status}
-          </span>
-        )}
-
-        <div className="workspace-menu-host" ref={menuRef}>
-          <button
-            type="button"
-            className={`ghost workspace-menu-trigger${menuOpen ? ' open' : ''}`}
-            aria-label="Note options"
-            aria-expanded={menuOpen}
-            aria-haspopup="menu"
-            onClick={() => setMenuOpen((open) => !open)}
-          >
-            <MarkdownIcon name="more" size={16} />
-          </button>
-
-          {menuOpen && (
-            <div className="workspace-options-panel" role="menu">
-              <div className="workspace-menu-heading">Note options</div>
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={settings.showLineNumbers}
-                className={`workspace-menu-item${settings.showLineNumbers ? ' checked' : ''}`}
-                onClick={toggleLineNumbers}
-              >
-                <span className="workspace-menu-label">Line numbers</span>
-                <span className="workspace-menu-hint">{settings.showLineNumbers ? 'On' : 'Off'}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={settings.textLayout === 'wide'}
-                className={`workspace-menu-item${settings.textLayout === 'wide' ? ' checked' : ''}`}
-                onClick={toggleWideText}
-              >
-                <span className="workspace-menu-label">Wide text</span>
-                <span className="workspace-menu-hint">
-                  {settings.textLayout === 'wide' ? 'On' : 'Off'}
-                </span>
-              </button>
-              {initialDoc !== null && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="workspace-menu-item"
-                  onClick={handleInsertSketch}
-                >
-                  <span className="workspace-menu-label">Insert sketch</span>
-                  <span className="workspace-menu-hint">
-                    {formatShortcutLabel(settings.sketch.shortcut)}
-                  </span>
-                </button>
-              )}
-              {ctx.onOpenSettings && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="workspace-menu-item"
-                  onClick={handleOpenSettings}
-                >
-                  <span className="workspace-menu-label">Markdown settings…</span>
-                </button>
-              )}
-              <button
-                type="button"
-                role="menuitem"
-                className="workspace-menu-item"
-                onClick={handleRevealInFinder}
-              >
-                <span className="workspace-menu-label">Reveal in Finder</span>
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+      <FilePaneHeader
+        title={fileName}
+        titleTooltip={filePath}
+        status={status || undefined}
+        statusTone={status === 'Not saved' ? 'err' : status === 'Saving…' ? 'dirty' : 'muted'}
+        menuHeading="Note options"
+        menuLabel="Note options"
+        menuItems={menuItems}
+      />
 
       {error && (
-        <div className="writing-error" role="alert">
-          <span>{error}</span>
-          {!conflict && draftRef.current && (
-            <button type="button" className="pmd-btn secondary" onClick={() => void flush()}>
-              Retry save
-            </button>
-          )}
-        </div>
+        <Banner
+          tone="err"
+          variant="bar"
+          actions={
+            !conflict && draftRef.current ? (
+              <Button variant="secondary" size="sm" onClick={() => void flush()}>
+                Retry save
+              </Button>
+            ) : undefined
+          }
+        >
+          {error}
+        </Banner>
       )}
 
       {conflict && (
-        <div className="writing-conflict-banner" role="alert">
-          <span>External change detected on disk.</span>
-          <div className="writing-conflict-actions">
-            <button type="button" className="pmd-btn secondary" onClick={() => resolveConflict(true)}>
-              Keep my edits
-            </button>
-            <button type="button" className="pmd-btn" onClick={() => resolveConflict(false)}>
-              Reload from disk
-            </button>
-          </div>
-        </div>
+        <Banner
+          tone="warn"
+          variant="bar"
+          role="alert"
+          className="writing-conflict-banner"
+          actions={
+            <div className="writing-conflict-actions">
+              <Button variant="secondary" size="sm" onClick={() => resolveConflict(true)}>
+                Keep my edits
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => resolveConflict(false)}>
+                Reload from disk
+              </Button>
+            </div>
+          }
+        >
+          External change detected on disk.
+        </Banner>
       )}
 
-      {loading && <div className="pmd-loading">Opening file…</div>}
+      {loading && <LoadingState label="Opening file…" />}
 
       {!loading && warning && (
-        <div className="writing-file-view">
-          <div className="writing-file-card">
-            <h2>{warning.heading}</h2>
-            <p>{warning.detail}</p>
-            <div className="writing-file-card-actions">
-              <button
-                type="button"
-                className="pmd-btn secondary"
-                disabled={openingWarning}
-                onClick={() => {
-                  setOpeningWarning(true)
-                  void warning.onOpenAnyway().catch((cause: unknown) => {
-                    setOpeningWarning(false)
-                    setError(cause instanceof Error ? cause.message : String(cause))
-                  })
-                }}
-              >
-                {openingWarning ? 'Opening…' : 'Open anyway as UTF-8'}
-              </button>
-            </div>
-          </div>
-        </div>
+        <StateCard
+          centered
+          icon="warning"
+          title={warning.heading}
+          description={warning.detail}
+          actions={
+            <Button
+              variant="secondary"
+              disabled={openingWarning}
+              onClick={() => {
+                setOpeningWarning(true)
+                void warning.onOpenAnyway().catch((cause: unknown) => {
+                  setOpeningWarning(false)
+                  setError(cause instanceof Error ? cause.message : String(cause))
+                })
+              }}
+            >
+              {openingWarning ? 'Opening…' : 'Open anyway as UTF-8'}
+            </Button>
+          }
+        />
       )}
 
       {!loading && initialDoc !== null && (
@@ -667,88 +640,14 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
             onSave={() => void flush()}
           />
 
-          <div className="reading-size-strip">
-            <div
-              className="reading-size"
-              role="group"
-              aria-label="Text size"
-              onMouseDown={(event) => {
-                if (!(event.target instanceof HTMLInputElement)) {
-                  event.preventDefault()
-                }
-              }}
-            >
-              <button
-                type="button"
-                className="reading-size-larger"
-                aria-label="Larger text"
-                title="Larger text"
-                disabled={!canStepReadingScale(textScale, 1)}
-                onClick={() => applyLocalTextScale(stepReadingScale(textScale, 1), true)}
-              >
-                A<span aria-hidden="true">+</span>
-              </button>
-              {editingScale ? (
-                <input
-                  ref={scaleInputRef}
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={5}
-                  className="reading-size-field"
-                  aria-label="Text size in percent, from 50 to 200"
-                  value={scaleInput}
-                  onChange={(event) => setScaleInput(event.target.value)}
-                  onBlur={commitScaleInput}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault()
-                      commitScaleInput()
-                    } else if (event.key === 'Escape') {
-                      event.preventDefault()
-                      setEditingScale(false)
-                    }
-                  }}
-                />
-              ) : (
-                <button
-                  type="button"
-                  className="reading-size-value"
-                  title="Type a text size"
-                  aria-label={`Text size ${formattedScale}. Press to type a size`}
-                  onClick={() => {
-                    setScaleInput(String(Math.round(textScale * 100)))
-                    setEditingScale(true)
-                  }}
-                >
-                  {formattedScale}
-                </button>
-              )}
-              <button
-                type="button"
-                className="reading-size-smaller"
-                aria-label="Smaller text"
-                title="Smaller text"
-                disabled={!canStepReadingScale(textScale, -1)}
-                onClick={() => applyLocalTextScale(stepReadingScale(textScale, -1), true)}
-              >
-                A<span aria-hidden="true">−</span>
-              </button>
-            </div>
-          </div>
+          <ReadingSizePill
+            scale={textScale}
+            onChange={(next) => applyLocalTextScale(next, true)}
+          />
         </>
       )}
 
-      {askOffer && (
-        <button
-          type="button"
-          className="ask-about"
-          style={{ left: `${askX}px`, top: `${askY}px` }}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={handleAttachAskOffer}
-        >
-          Ask about this
-        </button>
-      )}
+      {askOffer && <AskAboutPill x={askX} y={askY} onAsk={handleAttachAskOffer} />}
     </div>
   )
 }

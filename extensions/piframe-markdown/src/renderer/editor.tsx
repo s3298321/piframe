@@ -1,36 +1,16 @@
 import { createRoot, type Root } from 'react-dom/client'
+import { createStyleManager } from '@piframe/ui/core'
 import type { FileHandlerContext } from '../shared/types'
 import { MarkdownApp } from './MarkdownApp'
 import stylesCss from './styles.css?inline'
 
-const STYLE_ELEMENT_ID = 'piframe-markdown-styles'
-let activeStyleMountCount = 0
-
-function acquireStyles(): void {
-  activeStyleMountCount += 1
-  if (typeof document === 'undefined') return
-  const existing = document.getElementById(STYLE_ELEMENT_ID)
-  if (existing) {
-    existing.textContent = stylesCss
-    return
-  }
-  const style = document.createElement('style')
-  style.id = STYLE_ELEMENT_ID
-  style.textContent = stylesCss
-  document.head.appendChild(style)
-}
-
-function releaseStyles(): void {
-  activeStyleMountCount = Math.max(0, activeStyleMountCount - 1)
-  if (activeStyleMountCount > 0 || typeof document === 'undefined') return
-  document.getElementById(STYLE_ELEMENT_ID)?.remove()
-}
+const styleManager = createStyleManager('piframe-markdown-styles', stylesCss)
 
 /**
  * Mounts the live enhanced Markdown file handler into a piframe WorkspaceView container.
  */
 export function mount(container: HTMLElement, ctx: FileHandlerContext): () => void {
-  acquireStyles()
+  const releaseStyles = styleManager.acquire()
 
   let flushOnUnmount: (() => void) | null = null
   const host = document.createElement('div')

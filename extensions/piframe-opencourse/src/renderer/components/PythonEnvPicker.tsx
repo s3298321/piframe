@@ -1,4 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
+import {
+  Badge,
+  Banner,
+  Button,
+  Icon,
+  IconButton,
+  Input,
+  StatusDot,
+  type StatusDotProps
+} from '@piframe/ui/react'
 import type {
   NotebookStatus,
   PythonEnvironment,
@@ -18,85 +28,28 @@ function statusBadgeLabel(status: PythonEnvStatus): string {
   }
 }
 
-function kernelDotClass(
+function kernelDotProps(
   selectedEnv: PythonEnvironment | null,
   kernelStatus: NotebookStatus | null
-): string {
-  if (!selectedEnv) return 'none'
-  if (selectedEnv.status !== 'ready') return 'error'
-  if (!kernelStatus) return 'idle'
+): StatusDotProps {
+  if (!selectedEnv) return { tone: 'warn', outline: true }
+  if (selectedEnv.status !== 'ready') return { tone: 'err' }
+  if (!kernelStatus) return { tone: 'ok' }
   switch (kernelStatus.kernel) {
     case 'busy':
-      return 'busy'
+      return { tone: 'warn', pulse: true }
     case 'starting':
-      return 'starting'
+      return { tone: 'warn', pulse: true }
     case 'idle':
-      return 'idle'
+      return { tone: 'ok' }
     case 'stopped':
     case 'stopping':
-      return 'stopped'
+      return { tone: 'muted' }
   }
 }
 
-function ChevronDownIcon(): JSX.Element {
-  return (
-    <svg
-      width={12}
-      height={12}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <polyline points="6 9 12 15 18 9" />
-    </svg>
-  )
-}
-
-function RefreshIcon(): JSX.Element {
-  return (
-    <svg
-      width={13}
-      height={13}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-      <polyline points="21 3 21 9 15 9" />
-    </svg>
-  )
-}
-
-function CloseIcon(): JSX.Element {
-  return (
-    <svg
-      width={13}
-      height={13}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <line x1="18" y1="6" x2="6" y2="18" />
-      <line x1="6" y1="6" x2="18" y2="18" />
-    </svg>
-  )
-}
-
 /**
- * Global course Python environment switcher matching `piframe-notebook`'s exact
- * pill + dropdown popover UI/UX.
+ * Global course Python environment switcher pill + dropdown popover.
  */
 export function PythonEnvSwitcher({
   client,
@@ -166,7 +119,7 @@ export function PythonEnvSwitcher({
       selection.environment)
     : null
 
-  const dotClass = kernelDotClass(selectedEnv, kernelStatus)
+  const dotProps = kernelDotProps(selectedEnv, kernelStatus)
 
   const handleSelectEnv = async (pythonPath: string): Promise<void> => {
     setBusy(true)
@@ -236,14 +189,14 @@ export function PythonEnvSwitcher({
         aria-label="Python environment"
         onClick={() => onOpenChange(!open)}
       >
-        <span className={`nb-venv-dot ${dotClass}`} aria-hidden="true" />
+        <StatusDot {...dotProps} />
         <span className="nb-venv-pill-name">
           {selectedEnv ? selectedEnv.name : 'Select Python Environment'}
         </span>
         {selectedEnv?.pythonVersion && (
           <span className="nb-venv-pill-version">Py {selectedEnv.pythonVersion}</span>
         )}
-        <ChevronDownIcon />
+        <Icon name="chevronDown" size={12} />
       </button>
 
       {open && (
@@ -254,16 +207,14 @@ export function PythonEnvSwitcher({
         >
           <div className="nb-venv-popover-head">
             <span className="nb-venv-popover-title">Existing Python Environments</span>
-            <button
-              type="button"
-              className="nb-cell-icon-btn"
+            <IconButton
+              icon="refresh"
+              size="sm"
               aria-label="Rescan Python environments"
-              title="Rescan existing Python environments"
+              tooltip="Rescan existing Python environments"
               disabled={busy || loading}
               onClick={() => void refreshEnvs()}
-            >
-              <RefreshIcon />
-            </button>
+            />
           </div>
 
           <div className="nb-venv-popover-list">
@@ -292,13 +243,15 @@ export function PythonEnvSwitcher({
                     >
                       <span className="nb-venv-item-top">
                         <span className="nb-venv-item-name">{env.name}</span>
-                        <span className="nb-env-kind-tag">{env.kind}</span>
+                        <Badge variant="tag" mono>
+                          {env.kind}
+                        </Badge>
                         {env.pythonVersion && (
                           <span className="nb-venv-item-version">Py {env.pythonVersion}</span>
                         )}
-                        <span className={`nb-venv-badge ${env.status}`}>
+                        <Badge tone={env.status === 'ready' ? 'ok' : 'err'}>
                           {statusBadgeLabel(env.status)}
-                        </span>
+                        </Badge>
                       </span>
                       <span className="nb-venv-item-path" title={env.pythonPath}>
                         {env.pythonPath}
@@ -307,16 +260,15 @@ export function PythonEnvSwitcher({
 
                     {env.isCustom && (
                       <div className="nb-venv-item-actions">
-                        <button
-                          type="button"
-                          className="nb-cell-icon-btn danger"
+                        <IconButton
+                          icon="close"
+                          variant="danger"
+                          size="sm"
                           aria-label={`Remove ${env.name}`}
-                          title="Remove custom interpreter from list"
+                          tooltip="Remove custom interpreter from list"
                           disabled={disabledBusy}
                           onClick={() => void handleRemoveCustomEnv(env.pythonPath)}
-                        >
-                          <CloseIcon />
-                        </button>
+                        />
                       </div>
                     )}
                   </div>
@@ -330,10 +282,11 @@ export function PythonEnvSwitcher({
               Custom existing Python path (executable or venv folder)
             </label>
             <div className="nb-custom-env-row">
-              <input
+              <Input
                 id="oc-custom-python-path"
                 type="text"
-                className="nb-custom-env-input"
+                controlSize="sm"
+                mono
                 value={customPath}
                 onChange={(e) => {
                   setCustomPath(e.target.value)
@@ -342,15 +295,11 @@ export function PythonEnvSwitcher({
                 placeholder="/path/to/python3 or /path/to/.venv"
                 disabled={submittingCustom || busy}
               />
-              <button type="submit" className="pnb-btn" disabled={submittingCustom || busy}>
+              <Button type="submit" variant="primary" size="sm" disabled={submittingCustom || busy}>
                 {submittingCustom ? 'Checking…' : 'Use path'}
-              </button>
+              </Button>
             </div>
-            {customError && (
-              <div className="nb-custom-env-error" role="alert">
-                {customError}
-              </div>
-            )}
+            {customError && <Banner tone="err">{customError}</Banner>}
           </form>
         </div>
       )}

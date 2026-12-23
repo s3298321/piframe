@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { Badge, Banner, Button, Icon, Kbd } from '@piframe/ui/react'
 import type { ReviewAnswer, ReviewRating, ReviewSession } from '../../shared/types'
-import ActionButton, { Icon } from '../components/ActionButton'
 import { Html } from '../components/Html'
 import { ratingLabels } from '../review-display'
 import type { Screen } from '../routes'
@@ -135,9 +135,10 @@ export function ReviewView({
             <strong>{session.title}</strong>
           </div>
         </div>
-        <ActionButton
+        <Button
           icon={session.card ? 'close' : 'left'}
-          className="secondary review-exit"
+          variant="ghost"
+          className="review-exit"
           disabled={busy}
           onClick={exit}
         >
@@ -146,7 +147,7 @@ export function ReviewView({
             : session.target.kind === 'document'
               ? 'Back to document'
               : 'Back to course'}
-        </ActionButton>
+        </Button>
       </header>
 
       <div className="review-progress">
@@ -168,9 +169,9 @@ export function ReviewView({
       </div>
 
       {error && (
-        <p className="error review-error" role="alert">
+        <Banner tone="err" className="review-error" onDismiss={() => setError('')}>
           {error} Your saved ratings are retained.
-        </p>
+        </Banner>
       )}
 
       <div className="review-content scroll" ref={content}>
@@ -189,7 +190,7 @@ export function ReviewView({
             <div className="review-question">
               <div className="review-question-label">
                 <span className="review-label">Question</span>
-                {session.card.early && <span className="review-early">Early review</span>}
+                {session.card.early && <Badge tone="warn">Early review</Badge>}
               </div>
               <Html className="prose" lesson source={session.card.question} />
               {session.card.image && (
@@ -225,9 +226,9 @@ export function ReviewView({
                 </div>
               ))}
             </div>
-            <ActionButton icon="left" onClick={exit}>
+            <Button icon="left" variant="primary" onClick={exit}>
               {session.target.kind === 'document' ? 'Back to document' : 'Back to course'}
-            </ActionButton>
+            </Button>
           </div>
         )}
       </div>
@@ -252,7 +253,7 @@ export function ReviewView({
                         <span className="review-rating-dot" />
                         {ratingLabels[rating]}
                       </span>
-                      <kbd>{index + 1}</kbd>
+                      <Kbd>{index + 1}</Kbd>
                     </strong>
                   </button>
                 ))}
@@ -260,24 +261,28 @@ export function ReviewView({
             </div>
           ) : (
             <div className="review-reveal">
-              <ActionButton
+              <Button
                 icon="eye"
+                variant="primary"
+                size="lg"
                 ref={primary}
                 disabled={busy}
                 aria-keyshortcuts="Space"
                 onClick={() => void reveal()}
               >
-                <span>{busy ? 'Revealing…' : 'Reveal answer'}</span>
-                <kbd aria-hidden="true">Space</kbd>
-              </ActionButton>
+                <span className="review-reveal-inner">
+                  <span>{busy ? 'Revealing…' : 'Reveal answer'}</span>
+                  <Kbd aria-hidden="true">Space</Kbd>
+                </span>
+              </Button>
             </div>
           )}
           <div className="review-shortcuts">
             <span>
-              <kbd>{answer ? '1–4' : 'Space'}</kbd> {answer ? 'to rate' : 'to reveal'}
+              <Kbd>{answer ? '1–4' : 'Space'}</Kbd> {answer ? 'to rate' : 'to reveal'}
             </span>
             <span>
-              <kbd>Esc</kbd> to end review
+              <Kbd>Esc</Kbd> to end review
             </span>
           </div>
         </footer>

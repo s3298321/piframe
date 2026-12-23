@@ -1,5 +1,5 @@
-/* Exact original piframe UserQuestions styles (recovered from commit c202aa6 chat-presentation.css)
- * with an inline done-mark SVG mask data URI so it works identically in piframe and standalone hosts. */
+/* Domain styles for piframe-ask-questions (step wizard & collapsible Q&A history).
+ * Shared buttons, inputs, textareas, icon buttons, and banners come from @piframe/ui. */
 
 .ask-questions {
   box-sizing: border-box;
@@ -9,7 +9,7 @@
   color: var(--fg);
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--pf-radius-xl, 12px);
   box-shadow: 0 4px 16px rgb(var(--shadow-rgb, 0 0 0) / 0.14);
 }
 
@@ -125,7 +125,7 @@ button.ask-question-option:focus-visible {
   display: block;
   width: 100%;
   height: 100%;
-  background: #c4c4cc;
+  background: var(--accent);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cmask id='tick'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cpath d='M4.7 8.4 7 10.6l4.3-4.9' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Ccircle cx='8' cy='8' r='8' mask='url(%23tick)'/%3E%3C/svg%3E")
     center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cmask id='tick'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cpath d='M4.7 8.4 7 10.6l4.3-4.9' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Ccircle cx='8' cy='8' r='8' mask='url(%23tick)'/%3E%3C/svg%3E")
@@ -135,11 +135,6 @@ button.ask-question-option:focus-visible {
   transition:
     transform 140ms ease-out,
     opacity 140ms ease-out;
-}
-
-:root[data-appearance='light'] .ask-option-mark::after,
-:root[data-theme='panda'] .ask-option-mark::after {
-  background: var(--accent);
 }
 
 .ask-question-option[data-selected='true'] .ask-option-mark {
@@ -160,68 +155,13 @@ button.ask-question-option:focus-visible {
   margin-top: 0;
 }
 
-.ask-custom-option input.ask-custom-input {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--code-bg);
-  color: var(--fg);
-  font: inherit;
-}
-
-.ask-custom-input::placeholder {
-  color: var(--muted);
-}
-
-.ask-question-actions .primary {
-  border: 1px solid var(--border);
-  background-clip: padding-box;
-}
-
-.ask-question-actions .primary:disabled {
-  background: var(--chip-bg);
-  color: var(--muted);
-  border-color: var(--border);
-  opacity: 1;
-}
-
-.ask-questions textarea {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  color: var(--fg);
-  background: var(--code-bg);
-  padding: 9px 10px;
-  font: inherit;
+.ask-questions .pf-textarea {
   font-size: 13px;
   line-height: 1.55;
   field-sizing: fixed;
   resize: none;
+  min-height: auto;
   overflow-y: auto;
-}
-
-.ask-questions textarea:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
-}
-
-.ask-questions textarea::-webkit-scrollbar {
-  width: 7px;
-}
-
-.ask-questions textarea::-webkit-scrollbar-thumb {
-  border-width: 2px;
-}
-
-.ask-questions textarea::placeholder {
-  color: var(--muted);
 }
 
 .ask-question-actions {
@@ -229,31 +169,6 @@ button.ask-question-option:focus-visible {
   align-items: center;
   gap: 8px;
   margin-top: 14px;
-}
-
-.ask-question-back {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  background: var(--chip-bg);
-  background-clip: padding-box;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.ask-question-back:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--chip-bg) 85%, var(--fg));
-  border-color: color-mix(in srgb, var(--border) 75%, var(--fg));
-  color: var(--fg);
-}
-
-.ask-question-back:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .ask-question-skip {
@@ -347,13 +262,11 @@ button.ask-question-option:focus-visible {
 }
 
 .ask-question-error {
-  margin: 10px 0 0;
-  padding: 0.45rem 0.6rem;
-  border-radius: 6px;
-  font-size: 0.78rem;
-  background: var(--err-bg);
-  color: var(--err);
-  border: 1px solid var(--err-border);
+  margin-top: 10px;
+}
+
+.ask-question-error[hidden] {
+  display: none;
 }
 
 .ask-question-status {

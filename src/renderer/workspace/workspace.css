@@ -1,4 +1,4 @@
-/* Minimal WorkspaceView & Direct ESM Extension Mount styles */
+/* WorkspaceView & Direct ESM Extension Mount host layout */
 
 .piframe-workspace-stage {
   position: relative;
@@ -49,45 +49,8 @@
   padding: 2rem;
 }
 
-.workspace-empty-card {
-  max-width: 440px;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.7rem;
-  padding: 1.75rem 2rem;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  background: var(--card);
-}
-
-.workspace-empty-card h2 {
-  margin: 0;
-  font-size: 1.05rem;
-  font-weight: 600;
-}
-
-.workspace-empty-card p {
-  margin: 0;
-  line-height: 1.5;
-}
-
-.workspace-empty-icon {
-  width: 28px;
-  height: 28px;
-  color: var(--muted);
-}
-
-.workspace-empty-actions {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  justify-content: center;
-  margin-top: 0.35rem;
-}
-
-.workspace-pane.workspace-extension-pane:has(.oc-root) {
+/* Generic opt-in for workspace extensions that paint their own vibrancy/translucent backdrop. */
+.workspace-pane.workspace-extension-pane:has([data-pf-transparent-pane]) {
   background: transparent;
 }
 
@@ -107,7 +70,7 @@
 }
 
 .extension-mount-host.file-layer-prompt-workspace {
-  width: min(380px, 100%);
+  width: min(420px, 100%);
   height: auto;
 }
 
@@ -115,12 +78,6 @@
 .extension-mount-host.file-layer-prompt-modal-mount,
 .extension-mount-host.file-layer-prompt-modal-mount .extension-mount-canvas {
   height: auto;
-}
-
-.file-layer-prompt-dialog .pf-priv-card {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
 }
 
 .extension-mount-loading {
@@ -131,15 +88,15 @@
 .extension-mount-error {
   margin: 0.75rem;
   padding: 0.85rem 1rem;
-  border-radius: 10px;
-  border: 1px solid var(--err, #d9534f);
-  background: color-mix(in srgb, var(--err, #d9534f) 10%, var(--surface));
-  color: var(--text);
+  border-radius: var(--pf-radius-lg);
+  border: 1px solid var(--err-border);
+  background: var(--err-bg);
+  color: var(--err);
   font-size: 0.84rem;
 }
 
 .extension-mount-error p {
   margin: 0.35rem 0 0;
-  color: var(--text-muted);
+  color: var(--fg);
   white-space: pre-wrap;
 }

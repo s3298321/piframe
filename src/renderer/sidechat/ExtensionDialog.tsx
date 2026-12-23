@@ -3,9 +3,9 @@
  * displayed in SideChat whenever a sandboxed pi extension calls `ctx.ui.*`.
  */
 
-import { useEffect, useState } from 'react'
-import type { JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import type { ExtensionDialogResponse, PendingExtensionDialog } from '@shared/types'
+import { Badge, Button, Input, Textarea } from '@piframe/ui/react'
 
 export interface ExtensionDialogProps {
   dialog: PendingExtensionDialog
@@ -37,164 +37,117 @@ export default function ExtensionDialog({
   }
 
   return (
-    <div
-      className="extension-dialog-card"
-      role="dialog"
-      aria-label={dialog.title}
-      style={{
-        margin: '0.6rem 0',
-        padding: '0.85rem 0.95rem',
-        borderRadius: '10px',
-        border: '1px solid var(--border-strong, var(--border))',
-        background: 'var(--bg-elevated, var(--surface))',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '0.6rem'
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-        <strong style={{ fontSize: '0.88rem' }}>{dialog.title}</strong>
-        <span
-          className="plugin-chip"
-          style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}
-        >
-          Extension
-        </span>
+    <div className="extension-dialog-card pf-settings-card" role="dialog" aria-label={dialog.title}>
+      <div className="extension-dialog-head">
+        <strong>{dialog.title}</strong>
+        <Badge className="extension-dialog-badge">Extension</Badge>
       </div>
 
-      {dialog.message && (
-        <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-muted)', whiteSpace: 'pre-wrap' }}>
-          {dialog.message}
-        </p>
-      )}
+      {dialog.message && <p className="extension-dialog-message">{dialog.message}</p>}
 
       {dialog.kind === 'confirm' && (
-        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
-          <button
-            type="button"
-            className="secondary"
+        <div className="extension-dialog-actions">
+          <Button
+            variant="secondary"
             disabled={submitting || disabled}
             onClick={() => void sendResponse({ confirmed: false })}
           >
             Cancel
-          </button>
-          <button
-            type="button"
-            className="primary"
+          </Button>
+          <Button
+            variant="primary"
             disabled={submitting || disabled}
             onClick={() => void sendResponse({ confirmed: true })}
           >
             Confirm
-          </button>
+          </Button>
         </div>
       )}
 
       {dialog.kind === 'select' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+        <div className="extension-dialog-options">
           {(dialog.options ?? []).map((opt) => (
-            <button
+            <Button
               key={opt}
-              type="button"
-              className="secondary"
-              style={{ textAlign: 'left', justifyContent: 'flex-start' }}
+              variant="secondary"
+              block
+              className="extension-dialog-select-btn"
               disabled={submitting || disabled}
               onClick={() => void sendResponse({ value: opt })}
             >
               {opt}
-            </button>
+            </Button>
           ))}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.2rem' }}>
-            <button
-              type="button"
-              className="ghost"
+          <div className="extension-dialog-actions">
+            <Button
+              variant="ghost"
               disabled={submitting || disabled}
               onClick={() => void sendResponse({ cancelled: true })}
             >
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       )}
 
       {dialog.kind === 'input' && (
         <form
+          className="extension-dialog-form"
           onSubmit={(e) => {
             e.preventDefault()
             void sendResponse({ value: textValue })
           }}
-          style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}
         >
-          <input
+          <Input
             type="text"
             value={textValue}
             placeholder={dialog.placeholder ?? ''}
             disabled={submitting || disabled}
             autoFocus
             onChange={(e) => setTextValue(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '0.45rem 0.6rem',
-              borderRadius: '6px',
-              border: '1px solid var(--border)',
-              background: 'var(--bg)',
-              color: 'var(--text)',
-              fontSize: '0.85rem'
-            }}
           />
-          <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
-            <button
-              type="button"
-              className="secondary"
+          <div className="extension-dialog-actions">
+            <Button
+              variant="secondary"
               disabled={submitting || disabled}
               onClick={() => void sendResponse({ cancelled: true })}
             >
               Cancel
-            </button>
-            <button type="submit" className="primary" disabled={submitting || disabled}>
+            </Button>
+            <Button type="submit" variant="primary" disabled={submitting || disabled}>
               Submit
-            </button>
+            </Button>
           </div>
         </form>
       )}
 
       {dialog.kind === 'editor' && (
         <form
+          className="extension-dialog-form"
           onSubmit={(e) => {
             e.preventDefault()
             void sendResponse({ value: textValue })
           }}
-          style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}
         >
-          <textarea
+          <Textarea
+            mono
             value={textValue}
             rows={5}
             disabled={submitting || disabled}
             autoFocus
             onChange={(e) => setTextValue(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '0.5rem 0.6rem',
-              borderRadius: '6px',
-              border: '1px solid var(--border)',
-              background: 'var(--bg)',
-              color: 'var(--text)',
-              fontSize: '0.84rem',
-              fontFamily: 'var(--font-mono, monospace)',
-              resize: 'vertical'
-            }}
           />
-          <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
-            <button
-              type="button"
-              className="secondary"
+          <div className="extension-dialog-actions">
+            <Button
+              variant="secondary"
               disabled={submitting || disabled}
               onClick={() => void sendResponse({ cancelled: true })}
             >
               Cancel
-            </button>
-            <button type="submit" className="primary" disabled={submitting || disabled}>
+            </Button>
+            <Button type="submit" variant="primary" disabled={submitting || disabled}>
               Save
-            </button>
+            </Button>
           </div>
         </form>
       )}

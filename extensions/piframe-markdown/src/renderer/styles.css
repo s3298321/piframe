@@ -1,255 +1,13 @@
-/* piframe-markdown styles — faithful live-preview Markdown editor, KaTeX math,
-   frontmatter, inline SVG sketches, and unified piframe pane header.
-   Inherits host reading-size.css for the floating bottom-left reading scale pill. */
+/* piframe-markdown domain styles — live-preview Markdown editor, KaTeX math,
+   frontmatter, and inline SVG sketches. Generic chrome (pane header, menus,
+   banners, buttons, state cards, loading, reading-size, ask-about) comes from @piframe/ui. */
 
 .pmd-page {
   --writing-text-width: 680px;
-  width: 100%;
-  height: 100%;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg);
-  color: var(--fg);
-}
-
-.pmd-loading {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-/* ---------- unified corner-anchored pane header ---------- */
-.pmd-page .writing-page-heading,
-.pmd-page.writing-page[data-layout] .writing-page-heading {
-  box-sizing: border-box;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: var(--pane-heading-height, 52px);
-  min-height: var(--pane-heading-height, 52px);
-  padding: var(--pane-heading-padding-top, 12px) 20px var(--pane-heading-padding-bottom, 12px);
-  border-bottom: 1px solid var(--border);
-  min-width: 0;
-}
-
-.pmd-page .writing-page-heading h1 {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-size: calc(19px * var(--reading-scale, 1));
-  font-weight: var(--heading-weight, 700);
-  line-height: 1.3;
-}
-
-.pmd-page .writing-file-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pmd-page .workspace-save-status {
-  flex: none;
-  white-space: nowrap;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-/* ---------- workspace options menu ---------- */
-.pmd-page .workspace-menu-host {
-  position: relative;
-  flex: none;
-  display: flex;
-}
-
-.pmd-page .workspace-menu-trigger {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.pmd-page .workspace-menu-trigger:hover,
-.pmd-page .workspace-menu-trigger.open {
-  background: var(--chip-bg);
-  color: var(--fg);
-}
-
-.pmd-page .workspace-options-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 60;
-  min-width: 204px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--card);
-  box-shadow: 0 12px 36px rgb(var(--shadow-rgb, 0 0 0) / 0.34);
-}
-
-.pmd-page .workspace-menu-heading {
-  padding: 4px 8px 6px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.pmd-page .workspace-menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--fg);
-  font-size: 12.5px;
-  font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-}
-
-.pmd-page .workspace-menu-item:hover {
-  background: var(--selected);
-}
-
-.pmd-page .workspace-menu-item + .workspace-menu-item {
-  margin-top: 2px;
-}
-
-.pmd-page .workspace-menu-hint {
-  color: var(--muted);
-  font-size: 11.5px;
-}
-
-/* ---------- banners ---------- */
-.pmd-page .writing-error {
-  padding: 8px 20px;
-  color: var(--err);
-  background: var(--err-bg);
-  border-block: 1px solid var(--err-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 12px;
-}
-
-.pmd-page .writing-conflict-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 20px;
-  background: var(--chip-bg);
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
 }
 
 .pmd-page .writing-conflict-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.pmd-btn {
-  padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--accent);
-  background-clip: padding-box;
-  color: var(--accent-fg);
-  font-size: 12px;
-  font-weight: 550;
-  cursor: pointer;
-}
-
-.pmd-btn.secondary {
-  background: var(--card);
-  color: var(--fg);
-}
-
-.pmd-btn:hover:not(:disabled) {
-  filter: brightness(1.06);
-  border-color: color-mix(in srgb, var(--border) 75%, var(--fg));
-}
-
-.pmd-btn:not(.secondary):disabled {
-  opacity: 1;
-  background: color-mix(in srgb, var(--accent) 50%, var(--card));
-  color: color-mix(in srgb, var(--accent-fg) 50%, var(--card));
-  border-color: var(--border);
-  cursor: default;
-}
-
-.pmd-btn.secondary:disabled {
-  opacity: 1;
-  background: color-mix(in srgb, var(--card) 50%, var(--bg));
-  color: color-mix(in srgb, var(--fg) 50%, var(--card));
-  border-color: var(--border);
-  cursor: default;
-}
-
-/* ---------- binary / large file warning card ---------- */
-.pmd-page .writing-file-view {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  overflow: auto;
-}
-
-.pmd-page .writing-file-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  max-width: 420px;
-  padding: 28px 32px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--card);
-  text-align: center;
-}
-
-.pmd-page .writing-file-card h2 {
-  margin: 0;
-  font-size: 15px;
-  overflow-wrap: anywhere;
-}
-
-.pmd-page .writing-file-card p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--muted);
-  line-height: 1.5;
-}
-
-.pmd-page .writing-file-card-actions {
-  margin-top: 6px;
-  display: flex;
-  gap: 8px;
+  display: contents;
 }
 
 /* ---------- live-preview markdown editor ---------- */
@@ -270,8 +28,8 @@
 .pmd-page .writing-editor .cm-scroller {
   overflow: auto;
   padding-inline: 20px;
-  font-family: var(--font-reading, var(--font-ui, system-ui));
-  line-height: var(--reading-line-height, 1.75);
+  font-family: var(--font-reading);
+  line-height: var(--reading-line-height);
 }
 
 .pmd-page .writing-editor[data-layout='thin'] .cm-scroller {
@@ -292,7 +50,7 @@
 }
 
 .pmd-page .writing-editor .cm-lineNumbers {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
 }
 
 .pmd-page .writing-editor .cm-lineNumbers .cm-gutterElement {
@@ -304,6 +62,16 @@
   font-size: calc(16px * var(--reading-scale, 1));
   font-weight: 400;
   line-height: 1;
+}
+
+.pmd-page .writing-block-line-number-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.pmd-page .writing-block-line-number {
+  height: calc(1em * var(--reading-line-height, 1.75));
+  line-height: var(--reading-line-height);
 }
 
 .pmd-page .writing-editor .cm-focused {
@@ -319,7 +87,7 @@
 }
 
 .pmd-page .writing-editor .cm-selectionBackground {
-  background: var(--terminal-selection, rgba(196, 196, 205, 0.18)) !important;
+  background: var(--terminal-selection) !important;
 }
 
 .pmd-page .writing-bold {
@@ -336,7 +104,7 @@
 
 .pmd-page .writing-code,
 .pmd-page .writing-code-line {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
   background: var(--code-bg);
 }
 
@@ -420,8 +188,10 @@
 .pmd-page .writing-preview-block {
   display: block;
   max-width: 100%;
+  min-height: calc(var(--block-lines, 1) * 1em * var(--reading-line-height, 1.75));
   overflow-x: auto;
-  margin: 10px 0;
+  margin: 0;
+  padding: 10px 0;
 }
 
 .pmd-page .writing-editor .writing-preview table {
@@ -456,10 +226,19 @@
   font-weight: 600;
 }
 
+.pmd-page .writing-hr {
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  height: calc(1em * var(--reading-line-height, 1.75));
+  vertical-align: top;
+}
+
 .pmd-page .writing-preview hr {
+  width: 100%;
   border: 0;
   border-top: 1px solid var(--border);
-  margin: 20px 0;
+  margin: 0;
 }
 
 /* ---------- math & frontmatter live-preview widgets ---------- */
@@ -470,12 +249,37 @@
 }
 
 .pmd-page .writing-math-block {
-  display: block;
-  margin: 12px 0;
-  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  min-height: calc(var(--math-lines, 1) * 1em * var(--reading-line-height, 1.75));
+  margin: 0;
+  padding: 0 12px;
   overflow-x: auto;
+  overflow-y: hidden;
   text-align: center;
   white-space: normal;
+}
+
+.pmd-page .writing-math-block .course-formula {
+  flex: 0 0 auto;
+  margin: 0 auto;
+  max-width: none;
+  overflow: visible;
+}
+
+.pmd-page .writing-math-block .course-formula.formula-error {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.pmd-page .writing-math-block .course-formula > .katex {
+  padding: 0.2em 0.25em;
+  overflow-y: visible;
+}
+
+.pmd-page .writing-frontmatter-block {
+  margin: 0;
+  padding: 4px 0 14px;
 }
 
 .pmd-page .writing-frontmatter {
@@ -483,7 +287,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin: 4px 0 14px;
+  margin: 0;
   padding: 7px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -540,8 +344,8 @@
   border-radius: 6px;
   overflow: hidden;
   max-width: 100%;
-  background: var(--sketch-background, #252525);
-  color: var(--sketch-brush, #ffffff);
+  background: var(--sketch-background);
+  color: var(--sketch-brush);
   user-select: none;
 }
 
@@ -554,8 +358,8 @@
 }
 
 .pmd-page .writing-editor .cm-focused .writing-sketch-cursor :is(.sketch-preview, .sketch-error) {
-  outline: 1px solid var(--sketch-cursor-border, #929298);
-  box-shadow: 0 2px 5px var(--sketch-cursor-shadow, rgba(0, 0, 0, 0.32));
+  outline: 1px solid var(--sketch-cursor-border);
+  box-shadow: 0 2px 5px var(--sketch-cursor-shadow);
 }
 
 .pmd-page .sketch-preview img,
@@ -647,40 +451,4 @@
 .pmd-page .sketch-error {
   color: var(--err);
   font-size: 0.85em;
-}
-
-/* ---------- floating Ask-about-this offer ---------- */
-.pmd-page .ask-about {
-  position: fixed;
-  transform: translate(-50%, -125%);
-  z-index: 25;
-  white-space: nowrap;
-  padding: 0.34rem 0.72rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--accent);
-  background-clip: padding-box;
-  color: var(--accent-fg);
-  font-size: 0.76rem;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 6px 18px rgb(var(--shadow-rgb, 0 0 0) / 0.28);
-  animation: pmd-ask-pop 160ms var(--ease, cubic-bezier(0.2, 0.7, 0.2, 1));
-}
-
-.pmd-page .ask-about:hover {
-  filter: brightness(1.06);
-}
-
-@keyframes pmd-ask-pop {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -110%) scale(0.95);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pmd-page .ask-about {
-    animation: none;
-  }
 }

@@ -1,0 +1,429 @@
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type JSX,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject
+} from 'react'
+import { createPortal } from 'react-dom'
+
+export interface MenuItem {
+  id: string
+  label: string
+  icon?: ReactNode
+  hint?: string
+  className?: string
+  separatorBefore?: boolean
+  headingBefore?: string
+  checked?: boolean
+  checkType?: 'checkbox' | 'radio'
+  danger?: boolean
+  disabled?: boolean
+  onSelect: () => void
+}
+
+interface MenuPortalProps {
+  open: boolean
+  point: { x: number; y: number } | null
+  anchorRef?: RefObject<HTMLElement | null>
+  align?: 'left' | 'right'
+  side?: 'auto' | 'above'
+  heading?: string
+  panelClassName?: string
+  disabled?: boolean
+  closeOnSelect?: boolean
+  items: MenuItem[]
+  onClose: (restoreFocus?: boolean) => void
+}
+
+function MenuPortal({
+  open,
+  point,
+  anchorRef,
+  align = 'right',
+  side = 'auto',
+  heading,
+  panelClassName,
+  disabled = false,
+  closeOnSelect = true,
+  items,
+  onClose
+}: MenuPortalProps): JSX.Element | null {
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null)
+  const [active, setActive] = useState(0)
+  const panel = useRef<HTMLDivElement | null>(null)
+  const typed = useRef<{ text: string; at: number }>({ text: '', at: 0 })
+  const itemsRef = useRef(items)
+  itemsRef.current = items
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setAt(null)
+      return
+    }
+    const width = panel.current?.offsetWidth ?? 0
+    const height = panel.current?.offsetHeight ?? 0
+    if (point) {
+      setAt({
+        top: Math.max(8, Math.min(point.y, window.innerHeight - height - 8)),
+        left: Math.max(8, Math.min(point.x, window.innerWidth - width - 8))
+      })
+      return
+    }
+    const button = anchorRef?.current
+    if (!button) return
+    const position = (): void => {
+      const box = button.getBoundingClientRect()
+      const left = align === 'right' ? box.right - width : box.left
+      const below = box.bottom + 4
+      const flip =
+        side === 'above' ||
+        (below + height > window.innerHeight - 8 && box.top > window.innerHeight - box.bottom)
+      const next = {
+        top: flip ? Math.max(8, box.top - 4 - height) : below,
+        left: Math.max(8, Math.min(left, window.innerWidth - width - 8))
+      }
+      setAt((current) =>
+        current?.top === next.top && current.left === next.left ? current : next
+      )
+    }
+    const animations: Animation[] = []
+    for (let node: HTMLElement | null = button; node; node = node.parentElement) {
+      if (typeof node.getAnimations === 'function') {
+        animations.push(...node.getAnimations())
+      }
+    }
+    let frame = 0
+    const follow = (): void => {
+      position()
+      if (
+        animations.some(
+          (animation) => animation.playState === 'running' || animation.pending
+        )
+      ) {
+        frame = requestAnimationFrame(follow)
+      }
+    }
+    follow()
+    return () => cancelAnimationFrame(frame)
+  }, [open, align, side, items.length, point, anchorRef])
+
+  useEffect(() => {
+    if (!open) return
+    const checked = itemsRef.current.findIndex((item) => item.checked)
+    setActive(checked >= 0 ? checked : 0)
+    panel.current?.focus()
+  }, [open, point])
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: MouseEvent): void => {
+      const target = event.target as Node
+      if (panel.current?.contains(target) || anchorRef?.current?.contains(target)) return
+      onClose(false)
+    }
+    const onMove = (): void => onClose(false)
+    const onScroll = (event: Event): void => {
+      const target = event.target as Node | null
+      if (target && panel.current?.contains(target)) return
+      if (target instanceof Element && target.closest('[hidden]')) return
+      if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return
+      onClose(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    window.addEventListener('resize', onMove)
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  }, [open, anchorRef, onClose])
+
+  if (!open) return null
+
+  const choose = (item: MenuItem): void => {
+    if (item.disabled || disabled) return
+    if (closeOnSelect) onClose(true)
+    else panel.current?.focus({ preventScroll: true })
+    item.onSelect()
+  }
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      onClose(true)
+      return
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (!items.length) return
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      setActive((i) => (i + step + items.length) % items.length)
+      return
+    }
+    if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      if (!items.length) return
+      setActive(event.key === 'Home' ? 0 : items.length - 1)
+      return
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      const item = items[active]
+      if (item) choose(item)
+      return
+    }
+    if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const now = Date.now()
+      const text =
+        (now - typed.current.at < 700 ? typed.current.text : '') + event.key.toLowerCase()
+      typed.current = { text, at: now }
+      const found = items.findIndex((item) => item.label.toLowerCase().startsWith(text))
+      if (found >= 0) setActive(found)
+    }
+  }
+
+  return createPortal(
+    <div
+      ref={panel}
+      className={`pf-menu-panel menu-panel shared-menu${panelClassName ? ` ${panelClassName}` : ''}`}
+      role="menu"
+      tabIndex={-1}
+      style={{
+        top: at?.top ?? -9999,
+        left: at?.left ?? -9999,
+        visibility: at ? 'visible' : 'hidden'
+      }}
+      onKeyDown={onKeyDown}
+    >
+      {heading && (
+        <div className="pf-menu-heading menu-heading" role="presentation">
+          {heading}
+        </div>
+      )}
+      {items.map((item, i) => (
+        <Fragment key={item.id}>
+          {i > 0 && item.separatorBefore && (
+            <div className="pf-menu-separator menu-separator" role="separator" />
+          )}
+          {item.headingBefore && (
+            <div className="pf-menu-heading menu-heading" role="presentation">
+              {item.headingBefore}
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={item.disabled}
+            role={
+              item.checked === undefined
+                ? 'menuitem'
+                : item.checkType === 'checkbox'
+                  ? 'menuitemcheckbox'
+                  : 'menuitemradio'
+            }
+            {...(item.checked === undefined ? {} : { 'aria-checked': item.checked })}
+            className={`pf-menu-item menu-item${i === active ? ' active' : ''}${
+              item.danger ? ' danger' : ''
+            }${item.checked ? ' checked' : ''}${item.className ? ` ${item.className}` : ''}`}
+            onMouseEnter={() => setActive(i)}
+            onClick={() => choose(item)}
+          >
+            {item.icon && (
+              <span className="pf-menu-item-icon menu-item-icon" aria-hidden="true">
+                {item.icon}
+              </span>
+            )}
+            <span className="pf-menu-item-label menu-item-label">{item.label}</span>
+            {item.hint && <span className="pf-menu-item-hint menu-item-hint">{item.hint}</span>}
+          </button>
+        </Fragment>
+      ))}
+    </div>,
+    document.body
+  )
+}
+
+export interface ContextMenuProps {
+  point: { x: number; y: number } | null
+  items: MenuItem[]
+  heading?: string
+  panelClassName?: string
+  disabled?: boolean
+  closeOnSelect?: boolean
+  onClose: () => void
+}
+
+export function ContextMenu({
+  point,
+  items,
+  heading,
+  panelClassName,
+  disabled = false,
+  closeOnSelect = true,
+  onClose
+}: ContextMenuProps): JSX.Element | null {
+  const handleClose = useCallback((): void => {
+    onClose()
+  }, [onClose])
+
+  return (
+    <MenuPortal
+      open={point !== null}
+      point={point}
+      heading={heading}
+      panelClassName={panelClassName}
+      disabled={disabled}
+      closeOnSelect={closeOnSelect}
+      items={items}
+      onClose={handleClose}
+    />
+  )
+}
+
+export interface MenuProps {
+  screenActive?: boolean
+  label: ReactNode
+  className?: string
+  panelClassName?: string
+  title?: string
+  ariaLabel?: string
+  'aria-describedby'?: string
+  disabled?: boolean
+  align?: 'left' | 'right'
+  side?: 'auto' | 'above'
+  heading?: string
+  resetKey?: unknown
+  triggerMode?: 'click' | 'contextmenu'
+  showCaret?: boolean
+  closeOnSelect?: boolean
+  draggable?: boolean
+  onDragStart?: (event: DragEvent<HTMLButtonElement>) => void
+  onDragEnd?: (event: DragEvent<HTMLButtonElement>) => void
+  onClick?: () => void
+  'aria-current'?: 'page'
+  items: MenuItem[]
+}
+
+export function Menu({
+  screenActive = true,
+  label,
+  className,
+  panelClassName,
+  title,
+  ariaLabel,
+  'aria-describedby': ariaDescribedBy,
+  disabled = false,
+  align = 'right',
+  side = 'auto',
+  heading,
+  resetKey,
+  triggerMode = 'click',
+  showCaret = true,
+  closeOnSelect = true,
+  draggable = false,
+  onDragStart,
+  onDragEnd,
+  onClick,
+  'aria-current': ariaCurrent,
+  items
+}: MenuProps): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const [point, setPoint] = useState<{ x: number; y: number } | null>(null)
+  const trigger = useRef<HTMLButtonElement | null>(null)
+
+  const close = useCallback((restoreFocus = true): void => {
+    setOpen(false)
+    if (restoreFocus) trigger.current?.focus()
+  }, [])
+
+  useLayoutEffect(() => {
+    close(false)
+  }, [screenActive, resetKey, close])
+
+  const show = (nextPoint: { x: number; y: number } | null = null): void => {
+    setPoint(nextPoint)
+    setOpen(true)
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        ref={trigger}
+        disabled={disabled}
+        className={`pf-menu-trigger menu-trigger shared-menu${className ? ` ${className}` : ''}${
+          open ? ' open' : ''
+        }`}
+        {...(title ? { title } : {})}
+        {...(ariaLabel ? { 'aria-label': ariaLabel } : {})}
+        aria-describedby={ariaDescribedBy}
+        aria-current={ariaCurrent}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        draggable={draggable || undefined}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        onClick={() => {
+          if (triggerMode === 'contextmenu') {
+            close(false)
+            onClick?.()
+          } else if (open) {
+            close()
+          } else {
+            show()
+          }
+        }}
+        onContextMenu={(event) => {
+          if (triggerMode !== 'contextmenu' || disabled) return
+          event.preventDefault()
+          event.stopPropagation()
+          show({ x: event.clientX, y: event.clientY })
+        }}
+        onKeyDown={(event) => {
+          if (
+            triggerMode === 'contextmenu' &&
+            (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+          ) {
+            event.preventDefault()
+            show()
+            return
+          }
+          if (
+            !open &&
+            triggerMode === 'click' &&
+            (event.key === 'ArrowDown' || event.key === 'ArrowUp')
+          ) {
+            event.preventDefault()
+            show()
+          }
+        }}
+      >
+        {label}
+        {triggerMode === 'click' && showCaret && (
+          <span className="pf-menu-caret menu-caret" aria-hidden="true" />
+        )}
+      </button>
+
+      <MenuPortal
+        open={open}
+        point={point}
+        anchorRef={trigger}
+        align={align}
+        side={side}
+        heading={heading}
+        panelClassName={panelClassName}
+        disabled={disabled}
+        closeOnSelect={closeOnSelect}
+        items={items}
+        onClose={close}
+      />
+    </>
+  )
+}
