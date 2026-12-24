@@ -19,17 +19,10 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
 
   beforeEach(() => {
     vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-oc-tools-'))
-    const coursePath = path.join(vaultDir, '.pi/extension-data/piframe-opencourse/courses', courseId)
-    const docPath = path.join(vaultDir, '.pi/extension-data/piframe-opencourse/documents', docId)
+    const coursePath = path.join(vaultDir, '.pi/piframe-extension-data/piframe-opencourse/courses', courseId)
+    const docPath = path.join(vaultDir, '.pi/piframe-extension-data/piframe-opencourse/documents', docId)
     mkdirSync(path.join(coursePath, 'notebook'), { recursive: true })
     mkdirSync(docPath, { recursive: true })
-
-    writeFileSync(
-      path.join(vaultDir, '.pi/extension-data/piframe-opencourse/state.json'),
-      JSON.stringify({
-        view: { kind: 'lesson', courseId, moduleId: modId, lessonId }
-      })
-    )
 
     writeFileSync(
       path.join(coursePath, 'document.json'),
@@ -129,11 +122,38 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
   })
 
   afterEach(() => {
+    delete (globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE__
     rmSync(vaultDir, { recursive: true, force: true })
+  })
+
+  it('returns activeView null in vanilla pi (no live piframe hook) and never reads .piframe/ state', async () => {
+    // Simulate a stale file left behind by an older piframe build: it must be ignored.
+    const staleDir = path.join(vaultDir, '.piframe/extension-data/piframe-opencourse')
+    mkdirSync(staleDir, { recursive: true })
+    writeFileSync(
+      path.join(staleDir, 'state.json'),
+      JSON.stringify({ view: { kind: 'lesson', courseId, moduleId: modId, lessonId } })
+    )
+
+    const res = await getTool('opencourse_get_active_context').execute(
+      't0',
+      {},
+      undefined,
+      undefined,
+      { cwd: vaultDir }
+    )
+    const details = res.details as { activeView: unknown; courses: unknown[] }
+    expect(details.activeView).toBeNull()
+    expect(details.courses).toHaveLength(1)
+    expect(res.content[0]!.text).not.toContain('Quicksort partitions around a pivot')
   })
 
   it('reads active context, course sections, search, notebook, and PDF pages without ever leaking quiz/exercise spoilers', async () => {
     const ctx = { cwd: vaultDir }
+    ;(globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE__ = {
+      vaultPath: vaultDir,
+      getActiveView: () => ({ kind: 'lesson', courseId, moduleId: modId, lessonId })
+    }
 
     const activeRes = await getTool('opencourse_get_active_context').execute('t1', {}, undefined, undefined, ctx)
     const activeText = activeRes.content[0]!.text
@@ -232,7 +252,7 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
     expect(res.content[0]!.text).toContain('Saved 1 of 2')
 
     const saved = JSON.parse(
-      readFileSync(path.join(vaultDir, '.pi/extension-data/piframe-opencourse/courses', courseId, 'flashcards.json'), 'utf8')
+      readFileSync(path.join(vaultDir, '.pi/piframe-extension-data/piframe-opencourse/courses', courseId, 'flashcards.json'), 'utf8')
     ) as { personal: Array<{ question: string }> }
     expect(saved.personal).toHaveLength(1)
     expect(saved.personal[0]?.question).toBe('What is a pivot?')

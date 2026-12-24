@@ -16,6 +16,7 @@ import {
 } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipc'
 import {
+  PROVIDER_SETTING_KEYS,
   SHARED_VAULT_SETTING_KEYS,
   type ChatAttachment,
   type ChatBlockResponse,
@@ -25,6 +26,7 @@ import {
   type ExtensionDialogResponse,
   type ExtensionSettingsReadScope,
   type ExtensionSettingsScope,
+  type ExtensionSettingsTarget,
   type FileWriteContext,
   type PiBuiltinExtensionId,
   type PiCodemodeSettingsPatch,
@@ -883,6 +885,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.vault.updateSettings,
     (event, patch: Partial<VaultSettings>, scope?: PiframeSettingsScope) => {
+      if (
+        scope === 'vault' &&
+        PROVIDER_SETTING_KEYS.some((key) => patch[key] !== undefined)
+      ) {
+        ensurePiService().ensureVaultTrustForExplicitWrite('project')
+      }
       const updated = requireVaultManager().updateSettings(patch, scope)
       if (patch.theme !== undefined) {
         applyTheme(updated.theme, false)
@@ -1313,13 +1321,22 @@ function registerIpcHandlers(): void {
   )
   ipcMain.handle(
     IPC_CHANNELS.extensions.getAllSettings,
-    async (_event, extensionId: string, scope?: ExtensionSettingsReadScope) =>
-      requireExtensionManager().getSettingsStore().getAll(extensionId, scope)
+    async (
+      _event,
+      extensionId: string,
+      scope?: ExtensionSettingsReadScope,
+      target?: ExtensionSettingsTarget
+    ) => requireExtensionManager().getSettingsStore().getAll(extensionId, scope, target)
   )
   ipcMain.handle(
     IPC_CHANNELS.extensions.getSetting,
-    async (_event, extensionId: string, key: string, scope?: ExtensionSettingsReadScope) =>
-      requireExtensionManager().getSettingsStore().get(extensionId, key, scope)
+    async (
+      _event,
+      extensionId: string,
+      key: string,
+      scope?: ExtensionSettingsReadScope,
+      target?: ExtensionSettingsTarget
+    ) => requireExtensionManager().getSettingsStore().get(extensionId, key, scope, target)
   )
   ipcMain.handle(
     IPC_CHANNELS.extensions.setSetting,
@@ -1328,38 +1345,59 @@ function registerIpcHandlers(): void {
       extensionId: string,
       key: string,
       value: unknown,
-      scope?: ExtensionSettingsScope
-    ) => requireExtensionManager().getSettingsStore().set(extensionId, key, value, scope)
+      scope?: ExtensionSettingsScope,
+      target?: ExtensionSettingsTarget
+    ) => requireExtensionManager().getSettingsStore().set(extensionId, key, value, scope, target)
   )
   ipcMain.handle(
     IPC_CHANNELS.extensions.deleteSetting,
-    async (_event, extensionId: string, key: string, scope?: ExtensionSettingsScope) =>
-      requireExtensionManager().getSettingsStore().delete(extensionId, key, scope)
+    async (
+      _event,
+      extensionId: string,
+      key: string,
+      scope?: ExtensionSettingsScope,
+      target?: ExtensionSettingsTarget
+    ) => requireExtensionManager().getSettingsStore().delete(extensionId, key, scope, target)
   )
   ipcMain.handle(
     IPC_CHANNELS.extensions.resetSettings,
-    async (_event, extensionId: string, scope?: ExtensionSettingsScope) =>
-      requireExtensionManager().getSettingsStore().reset(extensionId, scope)
+    async (
+      _event,
+      extensionId: string,
+      scope?: ExtensionSettingsScope,
+      target?: ExtensionSettingsTarget
+    ) => requireExtensionManager().getSettingsStore().reset(extensionId, scope, target)
   )
   ipcMain.handle(
     IPC_CHANNELS.extensions.getSecretStatus,
-    async (_event, extensionId: string, key: string, envVar?: string) =>
-      requireExtensionManager().getSettingsStore().getSecretStatus(extensionId, key, envVar)
+    async (
+      _event,
+      extensionId: string,
+      key: string,
+      envVar?: string,
+      target?: ExtensionSettingsTarget
+    ) =>
+      requireExtensionManager().getSettingsStore().getSecretStatus(extensionId, key, envVar, target)
   )
   ipcMain.handle(
     IPC_CHANNELS.extensions.listSecrets,
-    async (_event, extensionId: string) =>
-      requireExtensionManager().getSettingsStore().listSecrets(extensionId)
+    async (_event, extensionId: string, target?: ExtensionSettingsTarget) =>
+      requireExtensionManager().getSettingsStore().listSecrets(extensionId, target)
   )
   ipcMain.handle(
     IPC_CHANNELS.extensions.setSecret,
-    async (_event, extensionId: string, key: string, value: string) =>
-      requireExtensionManager().getSettingsStore().setSecret(extensionId, key, value)
+    async (
+      _event,
+      extensionId: string,
+      key: string,
+      value: string,
+      target?: ExtensionSettingsTarget
+    ) => requireExtensionManager().getSettingsStore().setSecret(extensionId, key, value, target)
   )
   ipcMain.handle(
     IPC_CHANNELS.extensions.deleteSecret,
-    async (_event, extensionId: string, key: string) =>
-      requireExtensionManager().getSettingsStore().deleteSecret(extensionId, key)
+    async (_event, extensionId: string, key: string, target?: ExtensionSettingsTarget) =>
+      requireExtensionManager().getSettingsStore().deleteSecret(extensionId, key, target)
   )
 
   // --- app.* ---

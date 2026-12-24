@@ -54,6 +54,7 @@ import {
   coursePackageDir,
   courseProgressPath,
   coursesRoot,
+  ensureOpenCourseGitignore,
   readJsonFile,
   vizBridgeFilePath
 } from './paths'
@@ -71,18 +72,30 @@ export class CourseService {
   constructor(vaultPath: string, callbacks?: CourseServiceCallbacks) {
     this.vaultPath = vaultPath
     this.callbacks = callbacks ?? {}
-    this.ensureVizBridge()
   }
 
   private ensureVizBridge(): void {
     try {
+      ensureOpenCourseGitignore(this.vaultPath)
       const target = vizBridgeFilePath(this.vaultPath)
       if (!existsSync(target) || readFileSync(target, 'utf8') !== VIZ_BRIDGE_SCRIPT) {
         atomicWriteText(target, VIZ_BRIDGE_SCRIPT)
       }
     } catch {
-      // Non-fatal; retried on import.
+      // Non-fatal; retried on import or open.
     }
+  }
+
+  private modulesHaveVisualizations(modules: ReadonlyArray<{ type?: string; lessons?: ReadonlyArray<{ blocks: ReadonlyArray<{ type: string }> }> }>): boolean {
+    for (const mod of modules) {
+      if (mod.type === 'project' || !mod.lessons) continue
+      for (const lesson of mod.lessons) {
+        if (lesson.blocks.some((block) => block.type === 'visualization')) {
+          return true
+        }
+      }
+    }
+    return false
   }
 
   private injectVizBridgesInDir(pkgDir: string, manifest: CourseManifest): void {
@@ -95,6 +108,8 @@ export class CourseService {
         }
       }
     }
+    if (vizPaths.size === 0) return
+    this.ensureVizBridge()
     for (const rel of vizPaths) {
       const abs = resolveInside(pkgDir, rel)
       if (!abs) continue
@@ -137,7 +152,11 @@ export class CourseService {
 
   getCourseView(courseId: string): CourseView | null {
     const course = this.getFullCourse(courseId)
-    return course ? toCourseView(course) : null
+    if (!course) return null
+    if (this.modulesHaveVisualizations(course.modules)) {
+      this.ensureVizBridge()
+    }
+    return toCourseView(course)
   }
 
   listCourses(): CourseSummary[] {
@@ -248,7 +267,6 @@ export class CourseService {
         cpSync(stagingDir, pkgDir, { recursive: true })
       }
       rmSync(path.join(pkgDir, 'course.json'), { force: true })
-      this.ensureVizBridge()
       this.injectVizBridgesInDir(pkgDir, identified)
 
       const doc: CourseDocument = {

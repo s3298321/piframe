@@ -34,6 +34,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   const service = new NotebookService({
     vaultPath: ctx.vaultPath,
     workerPath,
+    settings: ctx.settings,
     onEvent: (event) => {
       ctx.emit(NOTEBOOK_EVENT_NAME, event)
     }

@@ -1,7 +1,7 @@
 /**
  * Core backend service for `piframe-opencourse-creator`.
  *
- * Manages created courses under `<vault>/.pi/extension-data/piframe-opencourse/courses/<courseId>/`
+ * Manages created courses under `<vault>/.pi/piframe-extension-data/piframe-opencourse/courses/<courseId>/`
  * (the exact shared directory used by `piframe-opencourse`), in-memory edit sessions,
  * crash recovery journals, attachments, portable ZIP exports, and live Pi authoring tools.
  */
@@ -89,7 +89,7 @@ import {
   courseProjectDir,
   courseProjectStatePath,
   coursesRoot,
-  creatorStatePath,
+  ensureOpenCoursePiframeGitignore,
   readJsonFile,
   vizBridgeFilePath
 } from './paths'
@@ -183,7 +183,6 @@ export class CreatorService {
     this.vaultPath = vaultPath
     this.specDir = specDir
     this.callbacks = callbacks ?? {}
-    this.ensureVizBridge()
     this.sweepStaleEdits()
   }
 
@@ -197,14 +196,6 @@ export class CreatorService {
 
   setActiveView(view: ActiveCreatorView): void {
     this.activeView = view
-    try {
-      atomicWriteJson(creatorStatePath(this.vaultPath), {
-        updatedAt: new Date().toISOString(),
-        view
-      })
-    } catch {
-      // Non-fatal.
-    }
   }
 
   // ===========================================================================
@@ -213,13 +204,26 @@ export class CreatorService {
 
   private ensureVizBridge(): void {
     try {
+      ensureOpenCoursePiframeGitignore(this.vaultPath)
       const target = vizBridgeFilePath(this.vaultPath)
       if (!existsSync(target) || readFileSync(target, 'utf8') !== VIZ_BRIDGE_SCRIPT) {
         atomicWriteText(target, VIZ_BRIDGE_SCRIPT)
       }
     } catch {
-      // Non-fatal; retried on save.
+      // Non-fatal; retried on save or open.
     }
+  }
+
+  private manifestHasVisualizations(manifest: CourseManifest): boolean {
+    for (const mod of manifest.modules) {
+      if (mod.type === 'project') continue
+      for (const lesson of mod.lessons) {
+        if (lesson.blocks.some((block) => block.type === 'visualization' && Boolean(block.src))) {
+          return true
+        }
+      }
+    }
+    return false
   }
 
   private injectVizBridgesInDir(pkgDir: string, manifest: CourseManifest): void {
@@ -232,6 +236,8 @@ export class CreatorService {
         }
       }
     }
+    if (vizPaths.size === 0) return
+    this.ensureVizBridge()
     for (const rel of vizPaths) {
       const abs = resolveInside(pkgDir, rel)
       if (!abs) continue
@@ -579,6 +585,9 @@ export class CreatorService {
     const session = this.sessions.get(courseId)
     const document = this.readDocumentOrSession(courseId)
     if (document.error) throw new Error(document.error)
+    if (document.manifest && this.manifestHasVisualizations(document.manifest)) {
+      this.ensureVizBridge()
+    }
     const baseAttachments = this.deriveAttachments(courseId, document)
     if (session) {
       return {
@@ -785,7 +794,6 @@ export class CreatorService {
       const upgraded = currentFormat(materialized.manifest)
       const pkgDir = coursePackageDir(this.vaultPath, courseId)
       mkdirSync(pkgDir, { recursive: true })
-      this.ensureVizBridge()
       this.injectVizBridgesInDir(pkgDir, upgraded)
 
       const referenced = new Set(referencedAssets(upgraded))

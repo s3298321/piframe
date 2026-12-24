@@ -1,8 +1,14 @@
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { ProjectTrustStore } from '@earendil-works/pi-coding-agent'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ExtensionSettingsStore } from '../../src/main/extensions/settings-store'
+import { PiframeExtensionManager } from '../../src/main/extensions/manager'
+import { PiAuthManager } from '../../src/main/pi/auth'
+import { PiSdkService } from '../../src/main/pi/service'
+import { evaluateVaultTrust, setVaultTrustDecision } from '../../src/main/pi/trust'
+import { VaultManager } from '../../src/main/vault/manager'
 
 const tempDirs: string[] = []
 
@@ -20,11 +26,12 @@ afterEach(() => {
 })
 
 describe('ExtensionSettingsStore', () => {
-  it('stores global settings in <agentDir>/extension-settings and trusted vault overrides in <vault>/.pi/extension-settings', () => {
+  it('defaults to piframe target under <piframeHome>/extension-settings and <vault>/.piframe/extension-settings without touching .pi', () => {
     const agentDir = makeTempDir('piframe-agent-')
+    const piframeHomeDir = makeTempDir('piframe-home-')
     const vaultDir = makeTempDir('piframe-vault-')
-    const store = new ExtensionSettingsStore({ agentDir })
-    const changes: Array<{ extensionId: string; scope: string; key?: string }> = []
+    const store = new ExtensionSettingsStore({ agentDir, piframeHomeDir })
+    const changes: Array<{ extensionId: string; target: string; scope: string; key?: string }> = []
     store.onChange((ev) => changes.push(ev))
 
     store.updateContext({ vaultPath: vaultDir, projectTrusted: false })
@@ -33,19 +40,24 @@ describe('ExtensionSettingsStore', () => {
     store.set('my-ext', 'theme', 'compact', 'user')
     store.set('my-ext', 'tabSize', 4, 'user')
 
-    expect(existsSync(path.join(agentDir, 'extension-settings', 'my-ext.json'))).toBe(true)
+    expect(existsSync(path.join(piframeHomeDir, 'extension-settings', 'my-ext.json'))).toBe(true)
+    expect(existsSync(path.join(agentDir, 'piframe-extension-settings'))).toBe(false)
+    expect(existsSync(path.join(vaultDir, '.pi'))).toBe(false)
     expect(store.getAll('my-ext', 'user')).toEqual({ theme: 'compact', tabSize: 4 })
     expect(store.get('my-ext', 'tabSize')).toBe(4)
 
     // Untrusted vault cannot write project-scoped settings
     expect(() => store.set('my-ext', 'tabSize', 2, 'project')).toThrow(/not trusted/i)
 
-    // Trust vault -> vault settings saved under <vault>/.pi/extension-settings/<extId>.json and override global
+    // Trust vault -> vault settings saved under <vault>/.piframe/extension-settings/<extId>.json and override global
     store.updateContext({ vaultPath: vaultDir, projectTrusted: true })
     store.set('my-ext', 'tabSize', 2, 'project')
 
-    const vaultFile = path.join(vaultDir, '.pi', 'extension-settings', 'my-ext.json')
+    const vaultFile = path.join(vaultDir, '.piframe', 'extension-settings', 'my-ext.json')
     expect(existsSync(vaultFile)).toBe(true)
+    expect(existsSync(path.join(vaultDir, '.pi'))).toBe(false)
+    // Writing vault-scoped piframe settings also ensures <vault>/.piframe/.gitignore exists
+    expect(readFileSync(path.join(vaultDir, '.piframe', '.gitignore'), 'utf8')).toBe('state.json\n')
     expect(store.getAll('my-ext', 'project')).toEqual({ tabSize: 2 })
     expect(store.getAll('my-ext', 'effective')).toEqual({ theme: 'compact', tabSize: 2 })
     expect(store.get('my-ext', 'tabSize', 'effective')).toBe(2)
@@ -65,20 +77,83 @@ describe('ExtensionSettingsStore', () => {
     store.reset('my-ext', 'user')
     expect(store.getAll('my-ext', 'effective')).toEqual({})
     expect(changes.length).toBeGreaterThanOrEqual(4)
+    expect(changes.every((c) => c.target === 'piframe')).toBe(true)
   })
 
-  it('stores secrets strictly globally with 0o600 permissions and supports Pi literal, $ENV_VAR, and !command resolution', () => {
+  it('stores pi-target settings under <agentDir>/piframe-extension-settings and <vault>/.pi/piframe-extension-settings', () => {
     const agentDir = makeTempDir('piframe-agent-')
+    const piframeHomeDir = makeTempDir('piframe-home-')
+    const vaultDir = makeTempDir('piframe-vault-')
+    const store = new ExtensionSettingsStore({ agentDir, piframeHomeDir })
+    store.updateContext({ vaultPath: vaultDir, projectTrusted: true })
+
+    store.set('search-ext', 'provider', 'exa', 'user', 'pi')
+    store.set('search-ext', 'maxResults', 10, 'project', 'pi')
+
+    expect(
+      existsSync(path.join(agentDir, 'piframe-extension-settings', 'search-ext.json'))
+    ).toBe(true)
+    expect(
+      existsSync(path.join(vaultDir, '.pi', 'piframe-extension-settings', 'search-ext.json'))
+    ).toBe(true)
+    expect(existsSync(path.join(piframeHomeDir, 'extension-settings'))).toBe(false)
+    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
+
+    expect(store.getAll('search-ext', 'effective', 'pi')).toEqual({
+      provider: 'exa',
+      maxResults: 10
+    })
+    expect(store.getAll('search-ext', 'effective', 'piframe')).toEqual({})
+  })
+
+  it('keeps piframe and pi targets completely independent (non-merged) without touching agentDir on piframe writes', () => {
+    const baseDir = makeTempDir('piframe-isolation-')
+    const nonExistentAgentDir = path.join(baseDir, 'never-created-pi-agent')
+    const piframeHomeDir = path.join(baseDir, 'piframe-home')
+    const vaultDir = makeTempDir('piframe-vault-')
+    const store = new ExtensionSettingsStore({
+      agentDir: nonExistentAgentDir,
+      piframeHomeDir
+    })
+    store.updateContext({ vaultPath: vaultDir, projectTrusted: true })
+
+    // Writing piframe settings/secrets must NOT touch or create agentDir
+    store.set('dual-ext', 'version', 1, 'user', 'piframe')
+    store.set('dual-ext', 'mode', 'ui-compact', 'project', 'piframe')
+    store.setSecret('dual-ext', 'apiKey', 'sk-pf-87654321', 'piframe')
+    expect(existsSync(nonExistentAgentDir)).toBe(false)
+
+    // Same key names can coexist independently in pi target without colliding or shadowing
+    store.set('dual-ext', 'version', 2, 'user', 'pi')
+    store.set('dual-ext', 'mode', 'cli-fast', 'project', 'pi')
+    store.setSecret('dual-ext', 'apiKey', 'sk-pi-12345678', 'pi')
+
+    expect(store.getAll('dual-ext', 'effective', 'piframe')).toEqual({
+      version: 1,
+      mode: 'ui-compact'
+    })
+    expect(store.getAll('dual-ext', 'effective', 'pi')).toEqual({
+      version: 2,
+      mode: 'cli-fast'
+    })
+    expect(store.resolveSecret('dual-ext', 'apiKey', undefined, 'piframe')).toBe('sk-pf-87654321')
+    expect(store.resolveSecret('dual-ext', 'apiKey', undefined, 'pi')).toBe('sk-pi-12345678')
+  })
+
+  it('stores secrets strictly globally with 0o600 permissions per target and supports Pi literal, $ENV_VAR, and !command resolution', () => {
+    const agentDir = makeTempDir('piframe-agent-')
+    const piframeHomeDir = makeTempDir('piframe-home-')
     const vaultDir = makeTempDir('piframe-vault-')
     const commandRunner = vi.fn((cmd: string) => (cmd === 'echo secret-from-op' ? 'op-token-99' : undefined))
     const store = new ExtensionSettingsStore({
       agentDir,
+      piframeHomeDir,
       env: { EXA_API_KEY: 'exa-env-12345', CUSTOM_TOKEN: 'tok-from-env' },
       commandRunner
     })
     store.updateContext({ vaultPath: vaultDir, projectTrusted: true })
 
-    // 1. Literal secret -> saved to <agentDir>/extension-secrets/<id>.json (0o600), NEVER in vault/.pi
+    // 1. Default piframe literal secret -> <piframeHome>/extension-secrets/<id>.json (0o600), NEVER in vault
     const literalStatus = store.setSecret('search-ext', 'apiKey', 'sk-live-12345678abcd')
     expect(literalStatus).toEqual({
       key: 'apiKey',
@@ -87,13 +162,27 @@ describe('ExtensionSettingsStore', () => {
       maskedPreview: '••••abcd'
     })
 
-    const secretsFile = path.join(agentDir, 'extension-secrets', 'search-ext.json')
-    expect(existsSync(secretsFile)).toBe(true)
-    expect(existsSync(path.join(vaultDir, '.pi', 'extension-secrets'))).toBe(false)
+    const pfSecretsFile = path.join(piframeHomeDir, 'extension-secrets', 'search-ext.json')
+    expect(existsSync(pfSecretsFile)).toBe(true)
+    expect(existsSync(path.join(vaultDir, '.piframe', 'extension-secrets'))).toBe(false)
+    expect(existsSync(path.join(vaultDir, '.pi', 'piframe-extension-secrets'))).toBe(false)
     if (process.platform !== 'win32') {
-      expect(statSync(secretsFile).mode & 0o777).toBe(0o600)
+      expect(statSync(pfSecretsFile).mode & 0o777).toBe(0o600)
     }
     expect(store.resolveSecret('search-ext', 'apiKey')).toBe('sk-live-12345678abcd')
+
+    // 1b. Pi-shared secret -> <agentDir>/piframe-extension-secrets/<id>.json (0o600)
+    const piSecretStatus = store.setSecret('search-ext', 'sharedKey', 'sk-shared-99998888', 'pi')
+    expect(piSecretStatus.configured).toBe(true)
+    const piSecretsFile = path.join(agentDir, 'piframe-extension-secrets', 'search-ext.json')
+    expect(existsSync(piSecretsFile)).toBe(true)
+    if (process.platform !== 'win32') {
+      expect(statSync(piSecretsFile).mode & 0o777).toBe(0o600)
+    }
+    expect(store.resolveSecret('search-ext', 'sharedKey', undefined, 'pi')).toBe(
+      'sk-shared-99998888'
+    )
+    expect(store.resolveSecret('search-ext', 'sharedKey', undefined, 'piframe')).toBeUndefined()
 
     // 2. $ENV_VAR reference stored in secrets file
     const envRefStatus = store.setSecret('search-ext', 'token', '$CUSTOM_TOKEN')
@@ -138,19 +227,155 @@ describe('ExtensionSettingsStore', () => {
       'opSecret',
       'token'
     ])
+    expect(store.listSecrets('search-ext', 'pi').map((s) => s.key)).toEqual(['sharedKey'])
     store.deleteSecret('search-ext', 'apiKey')
     expect(store.getSecretStatus('search-ext', 'apiKey').configured).toBe(false)
     expect(store.resolveSecret('search-ext', 'apiKey')).toBeUndefined()
   })
 
-  it('rejects invalid extension IDs and forbidden prototype keys', () => {
+  it('rejects invalid extension IDs, targets, and forbidden prototype keys', () => {
     const agentDir = makeTempDir('piframe-agent-')
-    const store = new ExtensionSettingsStore({ agentDir })
+    const piframeHomeDir = makeTempDir('piframe-home-')
+    const store = new ExtensionSettingsStore({ agentDir, piframeHomeDir })
 
     expect(() => store.getAll('../escape')).toThrow(/Invalid extension ID/i)
     expect(() => store.set('a/b', 'k', 1)).toThrow(/Invalid extension ID/i)
     expect(() => store.set('my-ext', '__proto__', 1)).toThrow(/Forbidden setting key/i)
     expect(() => store.set('my-ext', 'constructor', 1)).toThrow(/Forbidden setting key/i)
     expect(() => store.setSecret('my-ext', 'apiKey', '   ')).toThrow(/non-empty/i)
+    expect(() => store.getAll('my-ext', 'effective', 'invalid' as 'pi')).toThrow(
+      /Invalid extension settings target/i
+    )
+  })
+
+  it('auto-approves a clean not_needed vault on explicit project write via ensureProjectTrust, but still blocks pending and denied vaults', () => {
+    const agentDir = makeTempDir('piframe-agent-')
+    const piframeHomeDir = makeTempDir('piframe-home-')
+
+    const makeEnsurer = () => (vaultPath: string) => {
+      const trust = evaluateVaultTrust(vaultPath, { piAgentDir: agentDir })
+      if (trust.state === 'not_needed') {
+        setVaultTrustDecision(vaultPath, 'approved', { piAgentDir: agentDir })
+        return true
+      }
+      return trust.state === 'approved'
+    }
+
+    // 1. Fresh clean vault (`not_needed`) -> explicit write auto-approves trust and saves
+    const freshVault = makeTempDir('piframe-fresh-vault-')
+    const store = new ExtensionSettingsStore({
+      agentDir,
+      piframeHomeDir,
+      ensureProjectTrust: makeEnsurer()
+    })
+    store.updateContext({ vaultPath: freshVault, projectTrusted: false })
+    expect(evaluateVaultTrust(freshVault, { piAgentDir: agentDir }).state).toBe('not_needed')
+
+    store.set('piframe-notebook', 'defaultPythonPath', '.venv/bin/python', 'project')
+    expect(
+      existsSync(path.join(freshVault, '.piframe', 'extension-settings', 'piframe-notebook.json'))
+    ).toBe(true)
+    expect(new ProjectTrustStore(agentDir).get(freshVault)).toBe(true)
+    expect(store.get('piframe-notebook', 'defaultPythonPath', 'project')).toBe('.venv/bin/python')
+
+    // 2. Pending vault (pre-existing untrusted .pi/settings.json) -> write is still blocked
+    const pendingVault = makeTempDir('piframe-pending-vault-')
+    mkdirSync(path.join(pendingVault, '.pi'), { recursive: true })
+    writeFileSync(path.join(pendingVault, '.pi', 'settings.json'), '{}', 'utf8')
+    store.updateContext({ vaultPath: pendingVault, projectTrusted: false })
+    expect(evaluateVaultTrust(pendingVault, { piAgentDir: agentDir }).state).toBe('pending')
+    expect(() =>
+      store.set('piframe-notebook', 'defaultPythonPath', '.venv/bin/python', 'project')
+    ).toThrow(/not trusted/i)
+    expect(
+      existsSync(path.join(pendingVault, '.piframe', 'extension-settings', 'piframe-notebook.json'))
+    ).toBe(false)
+
+    // 3. Explicitly denied vault -> write is still blocked
+    const deniedVault = makeTempDir('piframe-denied-vault-')
+    setVaultTrustDecision(deniedVault, 'denied', { piAgentDir: agentDir })
+    store.updateContext({ vaultPath: deniedVault, projectTrusted: false })
+    expect(() =>
+      store.set('piframe-notebook', 'defaultPythonPath', '.venv/bin/python', 'project')
+    ).toThrow(/not trusted/i)
+  })
+
+  it('does not auto-approve trust on project-scoped delete or reset, and survives PiSdkService resource loads & vault switches', async () => {
+    const agentDir = makeTempDir('piframe-svc-agent-')
+    const piframeHomeDir = makeTempDir('piframe-svc-home-')
+    const vault1 = makeTempDir('piframe-svc-vault1-')
+    const vault2 = makeTempDir('piframe-svc-vault2-')
+
+    const vm = new VaultManager({ piframeHomeDir })
+    const authManager = new PiAuthManager({ agentDir })
+    const extManager = new PiframeExtensionManager({ piframeHomeDir })
+    const piService = new PiSdkService(vm, {
+      agentDir,
+      authManager,
+      extensionManager: extManager
+    })
+
+    try {
+      // Open fresh vault 1 and run full resource load (initializes packageService)
+      vm.open(vault1)
+      await piService.ensureResourcesLoaded()
+      expect(evaluateVaultTrust(vault1, { piAgentDir: agentDir }).state).toBe('not_needed')
+
+      // No-op delete & reset on project scope must NOT write approval to trust.json
+      extManager.getSettingsStore().delete('piframe-notebook', 'defaultPythonPath', 'project')
+      extManager.getSettingsStore().reset('piframe-notebook', 'project')
+      expect(new ProjectTrustStore(agentDir).get(vault1)).toBeNull()
+      expect(evaluateVaultTrust(vault1, { piAgentDir: agentDir }).state).toBe('not_needed')
+
+      // Explicit set on project scope auto-approves trust via PiSdkService and persists file
+      extManager
+        .getSettingsStore()
+        .set('piframe-notebook', 'defaultPythonPath', '.venv/bin/python', 'project')
+      expect(new ProjectTrustStore(agentDir).get(vault1)).toBe(true)
+      expect(
+        existsSync(path.join(vault1, '.piframe', 'extension-settings', 'piframe-notebook.json'))
+      ).toBe(true)
+
+      // Switch to fresh vault 2 -> ensurePackageService creates a new PiPackageService;
+      // callback must stay registered so explicit set in vault 2 also auto-approves!
+      vm.open(vault2)
+      await piService.reloadResources()
+      expect(evaluateVaultTrust(vault2, { piAgentDir: agentDir }).state).toBe('not_needed')
+
+      extManager
+        .getSettingsStore()
+        .set('piframe-opencourse', 'defaultPythonPath', '.venv/bin/python', 'project')
+      expect(new ProjectTrustStore(agentDir).get(vault2)).toBe(true)
+      expect(
+        existsSync(path.join(vault2, '.piframe', 'extension-settings', 'piframe-opencourse.json'))
+      ).toBe(true)
+
+      // Untrusted vault with an existing project settings file -> delete & reset must throw without approving
+      const pendingVault = makeTempDir('piframe-svc-pending-')
+      const existingFile = path.join(
+        pendingVault,
+        '.piframe',
+        'extension-settings',
+        'piframe-notebook.json'
+      )
+      mkdirSync(path.dirname(existingFile), { recursive: true })
+      writeFileSync(existingFile, JSON.stringify({ defaultPythonPath: '.venv/bin/python' }), 'utf8')
+      vm.open(pendingVault)
+      await piService.reloadResources()
+      expect(evaluateVaultTrust(pendingVault, { piAgentDir: agentDir }).state).toBe('pending')
+
+      expect(() =>
+        extManager.getSettingsStore().delete('piframe-notebook', 'defaultPythonPath', 'project')
+      ).toThrow(/not trusted/i)
+      expect(() => extManager.getSettingsStore().reset('piframe-notebook', 'project')).toThrow(
+        /not trusted/i
+      )
+      expect(existsSync(existingFile)).toBe(true)
+      expect(new ProjectTrustStore(agentDir).get(pendingVault)).toBeNull()
+    } finally {
+      await piService.dispose()
+      await extManager.dispose()
+      vm.close()
+    }
   })
 })

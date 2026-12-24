@@ -175,7 +175,7 @@ describe('existing Python environment discovery & validation (NO bundled Python)
     }
   )
 
-  it('persists per-notebook and vault-default selections atomically in <vault>/.pi/extension-data/piframe-notebook/env.json with portable vault-relative paths', () => {
+  it('persists per-notebook and vault-default selections atomically in <vault>/.piframe/extension-settings/piframe-notebook.json with portable vault-relative paths', () => {
     const vault = makeTempDir('pnb-store-')
     const store = new NotebookEnvStore(vault)
 
@@ -190,7 +190,9 @@ describe('existing Python environment discovery & validation (NO bundled Python)
     store.setNotebookPython('notes/a.ipynb', inVaultPy)
 
     const diskPath = getNotebookEnvConfigPath(vault)
-    expect(diskPath).toBe(path.join(vault, '.pi', 'extension-data', 'piframe-notebook', 'env.json'))
+    expect(diskPath).toBe(
+      path.join(vault, '.piframe', 'extension-settings', 'piframe-notebook.json')
+    )
     expect(existsSync(diskPath)).toBe(true)
     const rawInVault = JSON.parse(readFileSync(diskPath, 'utf-8')) as {
       defaultPythonPath: string | null

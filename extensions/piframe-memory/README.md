@@ -10,8 +10,8 @@ Works identically inside **piframe** and standalone **`pi` CLI**.
 
 | Install Scope | Storage Directory |
 |---|---|
-| **Global (`user`)** | `~/.pi/agent/extension-data/piframe-memory/` (honors `PI_CODING_AGENT_DIR`) |
-| **Vault / Project (`project`)** | `<cwd>/.pi/extension-data/piframe-memory/` |
+| **Global (`user`)** | `~/.pi/agent/piframe-extension-data/piframe-memory/` (honors `PI_CODING_AGENT_DIR`) |
+| **Vault / Project (`project`)** | `<cwd>/.pi/piframe-extension-data/piframe-memory/` |
 
 Each session uses only its single active store (no cross-scope mixing). Directories are created lazily on first write.
 
@@ -20,7 +20,7 @@ Each session uses only its single active store (no cross-scope mixing). Director
 Memories are stored as plain Markdown files with YAML frontmatter under four category folders:
 
 ```text
-extension-data/piframe-memory/
+piframe-extension-data/piframe-memory/
   user/          # User dossier: background, preferences, tools, communication style
   projects/      # Ongoing & past projects: goals, architecture, status, decisions
   knowledge/     # General knowledge base: discoveries, conventions, troubleshooting

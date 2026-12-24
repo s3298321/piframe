@@ -543,6 +543,10 @@ export class PiSdkService {
         }
       }
     })
+    this.extensionManager.getSettingsStore().setProjectTrustEnsurer((vaultPath) => {
+      if (this.vault.getVaultPath() !== vaultPath) return false
+      return this.ensureVaultTrustForExplicitWrite('project')
+    })
   }
 
   onMcpAuthFlowEvent(handler: (event: PiMcpAuthFlowEvent) => void): () => void {
@@ -771,7 +775,7 @@ export class PiSdkService {
     return list
   }
 
-  private ensureVaultTrustForExplicitWrite(scope: PiPackageScope): boolean {
+  ensureVaultTrustForExplicitWrite(scope: PiPackageScope): boolean {
     const vaultPath = this.vault.getVaultPath()
     if (!vaultPath) {
       if (scope === 'project') {
@@ -783,6 +787,12 @@ export class PiSdkService {
     if (scope === 'project' && trust.state === 'not_needed') {
       setVaultTrustDecision(vaultPath, 'approved', { piAgentDir: this.agentDir })
       this.ensurePackageService().setProjectTrusted(true)
+      this.vault.setProjectTrusted?.(vaultPath, true)
+      this.extensionManager.getSettingsStore().updateContext({
+        agentDir: this.agentDir,
+        vaultPath,
+        projectTrusted: true
+      })
       return true
     }
     return trust.state === 'approved'
@@ -2219,6 +2229,7 @@ export class PiSdkService {
       await delegation.abort().catch(() => undefined)
     }
     this.activeVoiceDelegations.clear()
+    this.extensionManager.getSettingsStore().setProjectTrustEnsurer(undefined)
     this.unsubPkgProgress?.()
     this.unsubPkgProgress = null
     this.mcpAuthListeners.clear()

@@ -1,6 +1,7 @@
 /**
- * Shared vault storage paths and atomic JSON persistence under `<vault>/.pi/extension-data/piframe-opencourse/`.
- * Created courses live in the exact same directory that `piframe-opencourse` reads from.
+ * Shared vault storage paths and atomic JSON persistence:
+ * - Pi-shared courses: `<vault>/.pi/piframe-extension-data/piframe-opencourse/`
+ * - Piframe-only generated viz-bridge: `<vault>/.piframe/extension-data/piframe-opencourse/`
  */
 import { randomUUID } from 'node:crypto'
 import {
@@ -12,7 +13,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import path from 'node:path'
-import { CREATOR_REL_ROOT, OPENCOURSE_REL_ROOT } from '../shared/types'
+import { OPENCOURSE_PIFRAME_REL_ROOT, OPENCOURSE_REL_ROOT } from '../shared/types'
 import { isInside } from '../core/safepath'
 import { assertSafeSegment } from '../core/scaffold'
 
@@ -20,16 +21,21 @@ export function opencourseRoot(vaultPath: string): string {
   return path.join(vaultPath, OPENCOURSE_REL_ROOT)
 }
 
-export function creatorRoot(vaultPath: string): string {
-  return path.join(vaultPath, CREATOR_REL_ROOT)
+export function opencoursePiframeRoot(vaultPath: string): string {
+  return path.join(vaultPath, OPENCOURSE_PIFRAME_REL_ROOT)
 }
 
-export function creatorStatePath(vaultPath: string): string {
-  return path.join(creatorRoot(vaultPath), 'state.json')
+export function ensureOpenCoursePiframeGitignore(vaultPath: string): void {
+  const dir = opencoursePiframeRoot(vaultPath)
+  mkdirSync(dir, { recursive: true })
+  const gitignorePath = path.join(dir, '.gitignore')
+  if (!existsSync(gitignorePath)) {
+    writeFileSync(gitignorePath, 'viz-bridge.js\n', 'utf8')
+  }
 }
 
 export function vizBridgeFilePath(vaultPath: string): string {
-  return path.join(opencourseRoot(vaultPath), 'viz-bridge.js')
+  return path.join(opencoursePiframeRoot(vaultPath), 'viz-bridge.js')
 }
 
 export function coursesRoot(vaultPath: string): string {

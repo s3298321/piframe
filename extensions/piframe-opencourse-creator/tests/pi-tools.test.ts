@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -179,6 +179,29 @@ describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
       ctx
     )
     expect(ssrf.isError).toBe(true)
+  })
+
+  it('returns activeView null in vanilla pi (no live bridge) and never reads or writes .piframe/ state', async () => {
+    delete (globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE_CREATOR__
+    // A live service view change must not be persisted to disk any more.
+    service.setActiveView({ kind: 'library' })
+    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
+
+    // Simulate a stale file from an older piframe build: it must be ignored.
+    const staleDir = path.join(vaultDir, '.piframe', 'extension-data', 'piframe-opencourse-creator')
+    mkdirSync(staleDir, { recursive: true })
+    writeFileSync(
+      path.join(staleDir, 'state.json'),
+      JSON.stringify({ view: { kind: 'editor', courseId: 'stale-course' } })
+    )
+
+    const tools = new Map(createCourseCreatorTools().map((t) => [t.name, t]))
+    const res = await tools
+      .get('course_creator_get_active_context')!
+      .execute('1', {}, undefined, undefined, { cwd: vaultDir })
+    expect(res.isError).toBeFalsy()
+    expect((res.details as { activeView: unknown }).activeView).toBeNull()
+    expect(res.content[0]!.text).not.toContain('stale-course')
   })
 
   it('ships valid SKILL.md files with required Agent Skills frontmatter', () => {

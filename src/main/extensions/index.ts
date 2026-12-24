@@ -36,6 +36,7 @@ export {
   ExtensionSettingsStore,
   validateExtensionId,
   validateSettingKey,
+  validateSettingsTarget,
   type ExtensionSettingsContextState,
   type ExtensionSettingsStoreOptions
 } from './settings-store'

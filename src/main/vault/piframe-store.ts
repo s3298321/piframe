@@ -481,8 +481,8 @@ function atomicWriteJson(filePath: string, payload: unknown): void {
   }
 }
 
-/** Ensures `<vault>/.piframe/` and its `.gitignore` (`state.json`) exist without overwriting user edits. */
-function ensureVaultPiframeDir(vaultPath: string): void {
+/** Ensures `<vault>/.piframe/` and its `.gitignore` exist without overwriting user edits. */
+export function ensureVaultPiframeDir(vaultPath: string): void {
   const dir = getVaultPiframeDir(vaultPath)
   mkdirSync(dir, { recursive: true })
   const gitignorePath = getVaultGitignorePath(vaultPath)

@@ -24,6 +24,10 @@ describe('piframe-opencourse-creator backend service', () => {
   })
 
   it('creates, edits, validates, saves to shared OpenCourse storage with source=created, and excludes imported courses', async () => {
+    // Instantiating CreatorService on a clean vault must NOT eagerly create .piframe/ or viz-bridge.js
+    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
+    expect(existsSync(path.join(vaultDir, '.pi'))).toBe(false)
+
     // Seed an imported course in the shared courses folder — Creator must NOT list it.
     const importedId = '11111111-1111-4111-8111-111111111111'
     mkdirSync(path.dirname(courseDocumentPath(vaultDir, importedId)), { recursive: true })
@@ -113,7 +117,7 @@ describe('piframe-opencourse-creator backend service', () => {
       expect(prepareCourseMutation).toHaveBeenCalledWith(courseId)
       expect(notifyCoursesChanged).toHaveBeenCalled()
 
-      // Saved directly in <vault>/.pi/extension-data/piframe-opencourse/courses/<courseId>/document.json
+      // Saved directly in <vault>/.pi/piframe-extension-data/piframe-opencourse/courses/<courseId>/document.json
       const savedDoc = JSON.parse(readFileSync(courseDocumentPath(vaultDir, courseId), 'utf8'))
       expect(savedDoc.source).toBe('created')
       expect(savedDoc.manifest.version).toBe('0.2.0')

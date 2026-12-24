@@ -20,6 +20,7 @@ import type {
   ExtensionSecretStatus,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
+  ExtensionSettingsTarget,
   FileBinaryWriteResult,
   FileBytesResult,
   FileStatResult,
@@ -46,16 +47,44 @@ import { ExtensionSettingsStore } from './settings-store'
 export type BackendRpcHandler = (params: unknown) => Promise<unknown> | unknown
 
 export interface ExtensionBackendSettingsApi {
-  getAll: (scope?: ExtensionSettingsReadScope) => Record<string, unknown>
-  get: (key: string, scope?: ExtensionSettingsReadScope) => unknown
-  set: (key: string, value: unknown, scope?: ExtensionSettingsScope) => void
-  delete: (key: string, scope?: ExtensionSettingsScope) => void
-  reset: (scope?: ExtensionSettingsScope) => void
-  getSecretStatus: (key: string, envVar?: string) => ExtensionSecretStatus
-  listSecrets: () => ExtensionSecretStatus[]
-  setSecret: (key: string, value: string) => ExtensionSecretStatus
-  deleteSecret: (key: string) => void
-  resolveSecret: (key: string, envVar?: string) => string | undefined
+  getAll: (
+    scope?: ExtensionSettingsReadScope,
+    target?: ExtensionSettingsTarget
+  ) => Record<string, unknown>
+  get: (
+    key: string,
+    scope?: ExtensionSettingsReadScope,
+    target?: ExtensionSettingsTarget
+  ) => unknown
+  set: (
+    key: string,
+    value: unknown,
+    scope?: ExtensionSettingsScope,
+    target?: ExtensionSettingsTarget
+  ) => void
+  delete: (
+    key: string,
+    scope?: ExtensionSettingsScope,
+    target?: ExtensionSettingsTarget
+  ) => void
+  reset: (scope?: ExtensionSettingsScope, target?: ExtensionSettingsTarget) => void
+  getSecretStatus: (
+    key: string,
+    envVar?: string,
+    target?: ExtensionSettingsTarget
+  ) => ExtensionSecretStatus
+  listSecrets: (target?: ExtensionSettingsTarget) => ExtensionSecretStatus[]
+  setSecret: (
+    key: string,
+    value: string,
+    target?: ExtensionSettingsTarget
+  ) => ExtensionSecretStatus
+  deleteSecret: (key: string, target?: ExtensionSettingsTarget) => void
+  resolveSecret: (
+    key: string,
+    envVar?: string,
+    target?: ExtensionSettingsTarget
+  ) => string | undefined
   onChange: (handler: (event: PiframeExtensionSettingsChangedEvent) => void) => () => void
 }
 
@@ -100,6 +129,7 @@ export interface PiframeNavigationPort {
 export interface PiframeExtensionManagerOptions {
   navigation?: PiframeNavigationPort
   vault?: PiframeVaultPort
+  piframeHomeDir?: string
 }
 
 export interface PiframeGlobalHostBridge {
@@ -131,6 +161,7 @@ interface LoadedBackend {
 
 export interface ExtensionDiscoveryInput {
   agentDir?: string
+  piframeHomeDir?: string
   vaultPath: string | null
   projectTrusted: boolean
   configuredPackages?: PiPackageInfo[]
@@ -226,7 +257,7 @@ export class PiframeExtensionManager {
   private activeFileLayer: VaultFileLayer | null = null
   private readonly eventListeners = new Set<(event: PiframeExtensionEvent) => void>()
   private readonly changeListeners = new Set<(extensions: PiframeExtensionDescriptor[]) => void>()
-  private readonly settingsStore = new ExtensionSettingsStore()
+  private readonly settingsStore: ExtensionSettingsStore
   private navigationPort: PiframeNavigationPort | null = null
   private vaultPort: PiframeVaultPort | null = null
   private lifecycleQueue: Promise<void> = Promise.resolve()
@@ -234,6 +265,7 @@ export class PiframeExtensionManager {
   constructor(options?: PiframeExtensionManagerOptions) {
     this.navigationPort = options?.navigation ?? null
     this.vaultPort = options?.vault ?? null
+    this.settingsStore = new ExtensionSettingsStore({ piframeHomeDir: options?.piframeHomeDir })
     this.installGlobalHostBridge()
   }
 
@@ -285,16 +317,20 @@ export class PiframeExtensionManager {
 
   createBackendSettingsApi(extensionId: string): ExtensionBackendSettingsApi {
     return {
-      getAll: (scope) => this.settingsStore.getAll(extensionId, scope),
-      get: (key, scope) => this.settingsStore.get(extensionId, key, scope),
-      set: (key, value, scope) => this.settingsStore.set(extensionId, key, value, scope),
-      delete: (key, scope) => this.settingsStore.delete(extensionId, key, scope),
-      reset: (scope) => this.settingsStore.reset(extensionId, scope),
-      getSecretStatus: (key, envVar) => this.settingsStore.getSecretStatus(extensionId, key, envVar),
-      listSecrets: () => this.settingsStore.listSecrets(extensionId),
-      setSecret: (key, value) => this.settingsStore.setSecret(extensionId, key, value),
-      deleteSecret: (key) => this.settingsStore.deleteSecret(extensionId, key),
-      resolveSecret: (key, envVar) => this.settingsStore.resolveSecret(extensionId, key, envVar),
+      getAll: (scope, target) => this.settingsStore.getAll(extensionId, scope, target),
+      get: (key, scope, target) => this.settingsStore.get(extensionId, key, scope, target),
+      set: (key, value, scope, target) =>
+        this.settingsStore.set(extensionId, key, value, scope, target),
+      delete: (key, scope, target) => this.settingsStore.delete(extensionId, key, scope, target),
+      reset: (scope, target) => this.settingsStore.reset(extensionId, scope, target),
+      getSecretStatus: (key, envVar, target) =>
+        this.settingsStore.getSecretStatus(extensionId, key, envVar, target),
+      listSecrets: (target) => this.settingsStore.listSecrets(extensionId, target),
+      setSecret: (key, value, target) =>
+        this.settingsStore.setSecret(extensionId, key, value, target),
+      deleteSecret: (key, target) => this.settingsStore.deleteSecret(extensionId, key, target),
+      resolveSecret: (key, envVar, target) =>
+        this.settingsStore.resolveSecret(extensionId, key, envVar, target),
       onChange: (handler) =>
         this.settingsStore.onChange((event) => {
           if (event.extensionId === extensionId) {
@@ -366,6 +402,7 @@ export class PiframeExtensionManager {
     this.rootDirById.clear()
     this.settingsStore.updateContext({
       agentDir: input.agentDir,
+      piframeHomeDir: input.piframeHomeDir,
       vaultPath: input.vaultPath,
       projectTrusted: input.projectTrusted
     })

@@ -6,13 +6,13 @@
  * so piframe and the `pi` CLI stay 100% in sync.
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   hasTrustRequiringProjectResources,
   ProjectTrustStore
 } from '@earendil-works/pi-coding-agent'
-import type { PiVaultTrustStatus } from '../../shared/types'
+import { PROVIDER_SETTING_KEYS, type PiVaultTrustStatus } from '../../shared/types'
 import { ensurePiAgentPaths } from './agent-dir'
 
 /** Relative paths inside a vault that require pi project trust. */
@@ -28,13 +28,56 @@ const TRUST_GATED_REL_PATHS = [
   '.agents/skills'
 ] as const
 
-/** Returns vault-relative paths of any trust-gated `.pi/` or `.agents/skills` resources present. */
+/** Relative extension-settings directories that require trust when they contain any `.json` file. */
+const TRUST_GATED_JSON_DIRS = [
+  '.pi/piframe-extension-settings',
+  '.piframe/extension-settings'
+] as const
+
+function hasJsonFilesInDir(dirPath: string): boolean {
+  if (!existsSync(dirPath)) return false
+  try {
+    return readdirSync(dirPath, { withFileTypes: true }).some(
+      (entry) => entry.isFile() && entry.name.endsWith('.json')
+    )
+  } catch {
+    return false
+  }
+}
+
+function hasTrustRequiringPiframeSettings(vaultPath: string): boolean {
+  const settingsPath = path.join(vaultPath, '.piframe', 'settings.json')
+  if (!existsSync(settingsPath)) return false
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(settingsPath, 'utf8'))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false
+    const record = parsed as Record<string, unknown>
+    return PROVIDER_SETTING_KEYS.some(
+      (key) => Object.prototype.hasOwnProperty.call(record, key) && record[key] !== undefined
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Returns vault-relative paths of any trust-gated `.pi/`, `.agents/skills`, or `.piframe/`
+ * resources present.
+ */
 export function detectTrustGatedResources(vaultPath: string): string[] {
   const detected: string[] = []
   for (const rel of TRUST_GATED_REL_PATHS) {
     if (existsSync(path.join(vaultPath, rel))) {
       detected.push(rel)
     }
+  }
+  for (const rel of TRUST_GATED_JSON_DIRS) {
+    if (hasJsonFilesInDir(path.join(vaultPath, rel))) {
+      detected.push(rel)
+    }
+  }
+  if (hasTrustRequiringPiframeSettings(vaultPath)) {
+    detected.push('.piframe/settings.json')
   }
   return detected
 }

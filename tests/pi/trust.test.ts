@@ -59,4 +59,50 @@ describe('pi/trust (standard ~/.pi/agent/trust.json via ProjectTrustStore)', () 
     expect(denied.state).toBe('denied')
     expect(cliStore.get(vaultDir)).toBe(false)
   })
+
+  it('ignores benign .piframe/settings.json and empty extension-settings dirs, but requires trust for provider overrides and populated extension-settings dirs', () => {
+    // Benign UI overrides in .piframe/settings.json do not require trust
+    mkdirSync(path.join(vaultDir, '.piframe', 'extension-settings'), { recursive: true })
+    mkdirSync(path.join(vaultDir, '.pi', 'piframe-extension-settings'), { recursive: true })
+    writeFileSync(
+      path.join(vaultDir, '.piframe', 'settings.json'),
+      JSON.stringify({ theme: 'panda', textScale: 1.1 }),
+      'utf8'
+    )
+    expect(detectTrustGatedResources(vaultDir)).toEqual([])
+    expect(evaluateVaultTrust(vaultDir, { piAgentDir })).toEqual({
+      state: 'not_needed',
+      detectedPaths: []
+    })
+
+    // Adding a provider override in .piframe/settings.json triggers pending trust
+    writeFileSync(
+      path.join(vaultDir, '.piframe', 'settings.json'),
+      JSON.stringify({ theme: 'panda', voiceProvider: 'openai' }),
+      'utf8'
+    )
+    expect(detectTrustGatedResources(vaultDir)).toEqual(['.piframe/settings.json'])
+    expect(evaluateVaultTrust(vaultDir, { piAgentDir }).state).toBe('pending')
+
+    // Adding JSON files inside .piframe/extension-settings and .pi/piframe-extension-settings triggers trust
+    writeFileSync(
+      path.join(vaultDir, '.piframe', 'extension-settings', 'piframe-notebook.json'),
+      JSON.stringify({ defaultPythonPath: '.venv/bin/python' }),
+      'utf8'
+    )
+    writeFileSync(
+      path.join(vaultDir, '.pi', 'piframe-extension-settings', 'dual-ext.json'),
+      JSON.stringify({ mode: 'fast' }),
+      'utf8'
+    )
+    expect(detectTrustGatedResources(vaultDir)).toEqual([
+      '.pi/piframe-extension-settings',
+      '.piframe/extension-settings',
+      '.piframe/settings.json'
+    ])
+
+    const approved = setVaultTrustDecision(vaultDir, 'approved', { piAgentDir })
+    expect(approved.state).toBe('approved')
+    expect(new ProjectTrustStore(piAgentDir).get(vaultDir)).toBe(true)
+  })
 })

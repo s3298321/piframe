@@ -1,7 +1,11 @@
 /**
- * File-backed persistence for selected existing Python 3 environments at
- * `<vault>/.pi/extension-data/piframe-opencourse/env.json`.
+ * File-backed persistence for selected existing Python 3 environments in piframe-only
+ * trust-gated vault settings at `<vault>/.piframe/extension-settings/piframe-opencourse.json`
+ * (backed by `ctx.settings` in production).
  */
+import { realpathSync } from 'node:fs'
+import path from 'node:path'
+import type { ExtensionBackendSettingsApi } from '../shared/types'
 import { atomicWriteJson, envConfigPath, readJsonFile } from './paths'
 
 export interface CustomPythonEntry {
@@ -16,6 +20,11 @@ export interface PersistedEnvConfig {
   customEnvs: CustomPythonEntry[]
 }
 
+export type OpenCourseSettingsPort = Pick<
+  ExtensionBackendSettingsApi,
+  'getAll' | 'set' | 'delete'
+>
+
 function emptyConfig(): PersistedEnvConfig {
   return {
     version: 1,
@@ -29,27 +38,68 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export class OpenCourseEnvStore {
-  private readonly configPath: string
+function safeRealpath(target: string): string {
+  const resolved = path.resolve(target)
+  try {
+    return realpathSync(resolved)
+  } catch {
+    return resolved
+  }
+}
 
-  constructor(vaultPath: string) {
-    this.configPath = envConfigPath(vaultPath)
+function serializePythonPath(vaultPath: string, pythonPath: string): string {
+  const trimmed = pythonPath.trim()
+  if (!trimmed) return ''
+  if (!path.isAbsolute(trimmed)) {
+    return trimmed.replaceAll('\\', '/')
+  }
+  const realVault = safeRealpath(vaultPath)
+  const resolvedTarget = path.resolve(trimmed)
+  const relFromResolved = path.relative(path.resolve(vaultPath), resolvedTarget)
+  if (relFromResolved && !relFromResolved.startsWith('..') && !path.isAbsolute(relFromResolved)) {
+    return relFromResolved.split(path.sep).join('/')
+  }
+  const relFromReal = path.relative(realVault, resolvedTarget)
+  if (relFromReal && !relFromReal.startsWith('..') && !path.isAbsolute(relFromReal)) {
+    return relFromReal.split(path.sep).join('/')
+  }
+  return trimmed
+}
+
+function deserializePythonPath(vaultPath: string, storedPath: string): string {
+  const trimmed = storedPath.trim()
+  if (!trimmed) return ''
+  if (path.isAbsolute(trimmed)) return trimmed
+  return path.resolve(vaultPath, trimmed)
+}
+
+export class OpenCourseEnvStore {
+  private readonly vaultPath: string
+  private readonly configPath: string
+  private readonly settings?: OpenCourseSettingsPort
+
+  constructor(vaultPath: string, settings?: OpenCourseSettingsPort) {
+    this.vaultPath = path.resolve(vaultPath)
+    this.configPath = envConfigPath(this.vaultPath)
+    this.settings = settings
   }
 
   load(): PersistedEnvConfig {
-    const raw = readJsonFile<unknown>(this.configPath)
+    const raw = this.settings
+      ? this.settings.getAll('project')
+      : readJsonFile<unknown>(this.configPath)
     if (!isRecord(raw)) return emptyConfig()
 
     const defaultPythonPath =
       typeof raw.defaultPythonPath === 'string' && raw.defaultPythonPath.trim()
-        ? raw.defaultPythonPath.trim()
+        ? deserializePythonPath(this.vaultPath, raw.defaultPythonPath)
         : null
 
     const courses: Record<string, string> = {}
     if (isRecord(raw.courses)) {
       for (const [key, val] of Object.entries(raw.courses)) {
         if (typeof val === 'string' && val.trim()) {
-          courses[key] = val.trim()
+          courses[key] = deserializePythonPath(this.vaultPath, val)
         }
       }
     }
@@ -59,7 +109,9 @@ export class OpenCourseEnvStore {
     if (Array.isArray(raw.customEnvs)) {
       for (const item of raw.customEnvs) {
         if (!isRecord(item)) continue
-        const pythonPath = typeof item.pythonPath === 'string' ? item.pythonPath.trim() : ''
+        const rawPath = typeof item.pythonPath === 'string' ? item.pythonPath.trim() : ''
+        if (!rawPath) continue
+        const pythonPath = deserializePythonPath(this.vaultPath, rawPath)
         if (!pythonPath || seen.has(pythonPath)) continue
         seen.add(pythonPath)
         const label =
@@ -72,7 +124,30 @@ export class OpenCourseEnvStore {
   }
 
   save(config: PersistedEnvConfig): void {
-    atomicWriteJson(this.configPath, config)
+    const serialized: PersistedEnvConfig = {
+      version: 1,
+      defaultPythonPath: config.defaultPythonPath
+        ? serializePythonPath(this.vaultPath, config.defaultPythonPath)
+        : null,
+      courses: Object.fromEntries(
+        Object.entries(config.courses)
+          .filter(([, val]) => typeof val === 'string' && val.trim().length > 0)
+          .map(([key, val]) => [key, serializePythonPath(this.vaultPath, val)])
+      ),
+      customEnvs: config.customEnvs.map((entry) => ({
+        ...(entry.label ? { label: entry.label } : {}),
+        pythonPath: serializePythonPath(this.vaultPath, entry.pythonPath)
+      }))
+    }
+
+    if (this.settings) {
+      this.settings.set('version', serialized.version, 'project')
+      this.settings.set('defaultPythonPath', serialized.defaultPythonPath, 'project')
+      this.settings.set('courses', serialized.courses, 'project')
+      this.settings.set('customEnvs', serialized.customEnvs, 'project')
+      return
+    }
+    atomicWriteJson(this.configPath, serialized)
   }
 
   getVaultDefault(): string | null {
@@ -81,7 +156,10 @@ export class OpenCourseEnvStore {
 
   setVaultDefault(pythonPath: string | null): void {
     const cfg = this.load()
-    cfg.defaultPythonPath = pythonPath && pythonPath.trim() ? pythonPath.trim() : null
+    cfg.defaultPythonPath =
+      pythonPath && pythonPath.trim()
+        ? deserializePythonPath(this.vaultPath, pythonPath)
+        : null
     this.save(cfg)
   }
 
@@ -106,16 +184,17 @@ export class OpenCourseEnvStore {
     setAsVaultDefault = false
   ): void {
     const cfg = this.load()
-    const trimmed = pythonPath && pythonPath.trim() ? pythonPath.trim() : null
+    const trimmed = pythonPath?.trim() ?? ''
     if (!courseId) {
-      cfg.defaultPythonPath = trimmed
-    } else if (trimmed === null) {
+      cfg.defaultPythonPath = trimmed ? deserializePythonPath(this.vaultPath, trimmed) : null
+    } else if (!trimmed) {
       delete cfg.courses[courseId]
       if (setAsVaultDefault) cfg.defaultPythonPath = null
     } else {
-      cfg.courses[courseId] = trimmed
+      const resolved = deserializePythonPath(this.vaultPath, trimmed)
+      cfg.courses[courseId] = resolved
       if (setAsVaultDefault || cfg.defaultPythonPath === null) {
-        cfg.defaultPythonPath = trimmed
+        cfg.defaultPythonPath = resolved
       }
     }
     this.save(cfg)
@@ -135,12 +214,12 @@ export class OpenCourseEnvStore {
 
   upsertCustomEnv(pythonPath: string, label?: string): CustomPythonEntry {
     const cfg = this.load()
-    const trimmed = pythonPath.trim()
+    const resolved = deserializePythonPath(this.vaultPath, pythonPath)
     const cleanLabel = label?.trim() || undefined
-    const existing = cfg.customEnvs.find((e) => e.pythonPath === trimmed)
+    const existing = cfg.customEnvs.find((e) => e.pythonPath === resolved)
     const entry: CustomPythonEntry = cleanLabel
-      ? { pythonPath: trimmed, label: cleanLabel }
-      : { pythonPath: trimmed }
+      ? { pythonPath: resolved, label: cleanLabel }
+      : { pythonPath: resolved }
     if (existing) {
       existing.label = entry.label
     } else {
@@ -152,12 +231,12 @@ export class OpenCourseEnvStore {
 
   removeCustomEnv(pythonPath: string): boolean {
     const cfg = this.load()
-    const trimmed = pythonPath.trim()
+    const resolved = deserializePythonPath(this.vaultPath, pythonPath)
     const before = cfg.customEnvs.length
-    cfg.customEnvs = cfg.customEnvs.filter((e) => e.pythonPath !== trimmed)
-    if (cfg.defaultPythonPath === trimmed) cfg.defaultPythonPath = null
+    cfg.customEnvs = cfg.customEnvs.filter((e) => e.pythonPath !== resolved)
+    if (cfg.defaultPythonPath === resolved) cfg.defaultPythonPath = null
     for (const [cid, bound] of Object.entries(cfg.courses)) {
-      if (bound === trimmed) delete cfg.courses[cid]
+      if (bound === resolved) delete cfg.courses[cid]
     }
     if (cfg.customEnvs.length !== before) {
       this.save(cfg)

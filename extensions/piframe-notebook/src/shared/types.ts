@@ -90,12 +90,21 @@ export interface FileHandlerContext {
 
 export type BackendRpcHandler = (params: unknown) => Promise<unknown> | unknown
 
+export interface ExtensionBackendSettingsApi {
+  getAll: (scope?: 'user' | 'project' | 'effective') => Record<string, unknown>
+  get: (key: string, scope?: 'user' | 'project' | 'effective') => unknown
+  set: (key: string, value: unknown, scope?: 'user' | 'project') => void
+  delete: (key: string, scope?: 'user' | 'project') => void
+  reset: (scope?: 'user' | 'project') => void
+}
+
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
   vaultPath: string | null
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
+  settings?: ExtensionBackendSettingsApi
 }
 
 export interface FloatingAskOffer {

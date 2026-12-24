@@ -4,7 +4,10 @@
  */
 
 export const EXTENSION_ID = 'piframe-opencourse'
-export const OPENCOURSE_REL_ROOT = '.pi/extension-data/piframe-opencourse'
+/** Pi-shared domain data (courses, documents, progress, flashcards, notebooks, exercises, projects). */
+export const OPENCOURSE_REL_ROOT = '.pi/piframe-extension-data/piframe-opencourse'
+/** Piframe-only generated assets (`viz-bridge.js`). The active view lives in memory only. */
+export const OPENCOURSE_PIFRAME_REL_ROOT = '.piframe/extension-data/piframe-opencourse'
 
 export const EVENT_COURSES_CHANGED = 'opencourse:coursesChanged'
 export const EVENT_DOCUMENTS_CHANGED = 'opencourse:documentsChanged'
@@ -106,12 +109,21 @@ export interface ChatBlockContext {
   readonly cancel?: () => Promise<boolean>
 }
 
+export interface ExtensionBackendSettingsApi {
+  getAll: (scope?: 'user' | 'project' | 'effective') => Record<string, unknown>
+  get: (key: string, scope?: 'user' | 'project' | 'effective') => unknown
+  set: (key: string, value: unknown, scope?: 'user' | 'project') => void
+  delete: (key: string, scope?: 'user' | 'project') => void
+  reset: (scope?: 'user' | 'project') => void
+}
+
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
   vaultPath: string | null
   registerRpc: (method: string, handler: (params: unknown) => Promise<unknown> | unknown) => void
   emit: (event: string, payload?: unknown) => void
+  settings?: ExtensionBackendSettingsApi
 }
 
 // =============================================================================

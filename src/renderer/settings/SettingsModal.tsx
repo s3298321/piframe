@@ -331,7 +331,9 @@ export default function SettingsModal({
   }, [settings, scopedSettings, activePiframeScope])
 
   const providerOverridesBlocked =
-    activePiframeScope === 'vault' && scopedSettings?.providerOverridesAllowed === false
+    activePiframeScope === 'vault' &&
+    scopedSettings?.providerOverridesAllowed === false &&
+    (envInfo?.trust.state === 'pending' || envInfo?.trust.state === 'denied')
   const displayedTheme: ThemeId = displayedSettings?.theme ?? theme
 
   const overriddenKeySet = useMemo(
@@ -1119,7 +1121,8 @@ export default function SettingsModal({
       tabId: activeExtensionTab.id,
       tabKey: activeExtensionTab.tabKey,
       vaultPath,
-      projectTrusted: envInfo?.trust.state === 'approved',
+      projectTrusted:
+        envInfo?.trust.state === 'approved' || envInfo?.trust.state === 'not_needed',
       theme: effectiveThemeState,
       rpc: createExtensionRpcApi(activeExtensionTab.extensionId),
       settings: createExtensionSettingsApi(activeExtensionTab.extensionId),

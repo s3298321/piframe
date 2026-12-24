@@ -1,6 +1,7 @@
 /**
  * JSON persistence for selected existing Python interpreters per vault and per notebook.
- * Stored atomically at `<vault>/.pi/extension-data/piframe-notebook/env.json`.
+ * Stored in piframe-only trust-gated vault settings at
+ * `<vault>/.piframe/extension-settings/piframe-notebook.json` (via `ctx.settings` in production).
  *
  * Portability: interpreters located inside the vault (e.g. `.venv/bin/python`) are persisted
  * as vault-relative POSIX paths and resolved against `vaultPath` when loaded. Interpreters
@@ -9,13 +10,18 @@
 
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import type { ExtensionBackendSettingsApi } from '../shared/types'
 
 export const NOTEBOOK_ENV_CONFIG_RELPATH = path.join(
-  '.pi',
-  'extension-data',
-  'piframe-notebook',
-  'env.json'
+  '.piframe',
+  'extension-settings',
+  'piframe-notebook.json'
 )
+
+export type NotebookSettingsPort = Pick<
+  ExtensionBackendSettingsApi,
+  'getAll' | 'set' | 'delete'
+>
 
 export interface CustomPythonEntry {
   pythonPath: string
@@ -87,10 +93,12 @@ export function getNotebookEnvConfigPath(vaultPath: string): string {
 export class NotebookEnvStore {
   private readonly vaultPath: string
   private readonly configPath: string
+  private readonly settings?: NotebookSettingsPort
 
-  constructor(vaultPath: string) {
+  constructor(vaultPath: string, settings?: NotebookSettingsPort) {
     this.vaultPath = path.resolve(vaultPath)
     this.configPath = getNotebookEnvConfigPath(this.vaultPath)
+    this.settings = settings
   }
 
   getPath(): string {
@@ -98,53 +106,58 @@ export class NotebookEnvStore {
   }
 
   load(): PersistedNotebookEnvConfig {
-    if (!existsSync(this.configPath)) {
-      return emptyConfig()
+    let raw: unknown
+    if (this.settings) {
+      raw = this.settings.getAll('project')
+    } else {
+      if (!existsSync(this.configPath)) {
+        return emptyConfig()
+      }
+      try {
+        raw = JSON.parse(readFileSync(this.configPath, 'utf-8')) as unknown
+      } catch {
+        return emptyConfig()
+      }
     }
-    try {
-      const raw = JSON.parse(readFileSync(this.configPath, 'utf-8')) as unknown
-      if (!isRecord(raw)) return emptyConfig()
+    if (!isRecord(raw)) return emptyConfig()
 
-      const defaultPythonPath =
-        typeof raw.defaultPythonPath === 'string' && raw.defaultPythonPath.trim().length > 0
-          ? deserializePythonPath(this.vaultPath, raw.defaultPythonPath)
-          : null
+    const defaultPythonPath =
+      typeof raw.defaultPythonPath === 'string' && raw.defaultPythonPath.trim().length > 0
+        ? deserializePythonPath(this.vaultPath, raw.defaultPythonPath)
+        : null
 
-      const notebooks: Record<string, string> = {}
-      if (isRecord(raw.notebooks)) {
-        for (const [key, val] of Object.entries(raw.notebooks)) {
-          if (typeof val === 'string' && val.trim().length > 0) {
-            notebooks[key] = deserializePythonPath(this.vaultPath, val)
-          }
+    const notebooks: Record<string, string> = {}
+    if (isRecord(raw.notebooks)) {
+      for (const [key, val] of Object.entries(raw.notebooks)) {
+        if (typeof val === 'string' && val.trim().length > 0) {
+          notebooks[key] = deserializePythonPath(this.vaultPath, val)
         }
       }
+    }
 
-      const customEnvs: CustomPythonEntry[] = []
-      const seenCustom = new Set<string>()
-      if (Array.isArray(raw.customEnvs)) {
-        for (const item of raw.customEnvs) {
-          if (!isRecord(item)) continue
-          const rawPythonPath = typeof item.pythonPath === 'string' ? item.pythonPath.trim() : ''
-          if (!rawPythonPath) continue
-          const pythonPath = deserializePythonPath(this.vaultPath, rawPythonPath)
-          if (!pythonPath || seenCustom.has(pythonPath)) continue
-          seenCustom.add(pythonPath)
-          const label =
-            typeof item.label === 'string' && item.label.trim().length > 0
-              ? item.label.trim()
-              : undefined
-          customEnvs.push(label ? { pythonPath, label } : { pythonPath })
-        }
+    const customEnvs: CustomPythonEntry[] = []
+    const seenCustom = new Set<string>()
+    if (Array.isArray(raw.customEnvs)) {
+      for (const item of raw.customEnvs) {
+        if (!isRecord(item)) continue
+        const rawPythonPath = typeof item.pythonPath === 'string' ? item.pythonPath.trim() : ''
+        if (!rawPythonPath) continue
+        const pythonPath = deserializePythonPath(this.vaultPath, rawPythonPath)
+        if (!pythonPath || seenCustom.has(pythonPath)) continue
+        seenCustom.add(pythonPath)
+        const label =
+          typeof item.label === 'string' && item.label.trim().length > 0
+            ? item.label.trim()
+            : undefined
+        customEnvs.push(label ? { pythonPath, label } : { pythonPath })
       }
+    }
 
-      return {
-        version: 1,
-        defaultPythonPath,
-        notebooks,
-        customEnvs
-      }
-    } catch {
-      return emptyConfig()
+    return {
+      version: 1,
+      defaultPythonPath,
+      notebooks,
+      customEnvs
     }
   }
 
@@ -163,6 +176,14 @@ export class NotebookEnvStore {
         ...(entry.label ? { label: entry.label } : {}),
         pythonPath: serializePythonPath(this.vaultPath, entry.pythonPath)
       }))
+    }
+
+    if (this.settings) {
+      this.settings.set('version', serialized.version, 'project')
+      this.settings.set('defaultPythonPath', serialized.defaultPythonPath, 'project')
+      this.settings.set('notebooks', serialized.notebooks, 'project')
+      this.settings.set('customEnvs', serialized.customEnvs, 'project')
+      return
     }
 
     const dir = path.dirname(this.configPath)

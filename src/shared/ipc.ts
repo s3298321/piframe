@@ -20,6 +20,7 @@ import type {
   ExtensionSecretStatus,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
+  ExtensionSettingsTarget,
   FileBinaryWriteResult,
   FileBytesResult,
   FileLayerActionResult,
@@ -432,33 +433,54 @@ export interface PiframeApi {
     settings: {
       getAll: (
         extensionId: string,
-        scope?: ExtensionSettingsReadScope
+        scope?: ExtensionSettingsReadScope,
+        target?: ExtensionSettingsTarget
       ) => Promise<Record<string, unknown>>
       get: (
         extensionId: string,
         key: string,
-        scope?: ExtensionSettingsReadScope
+        scope?: ExtensionSettingsReadScope,
+        target?: ExtensionSettingsTarget
       ) => Promise<unknown>
       set: (
         extensionId: string,
         key: string,
         value: unknown,
-        scope?: ExtensionSettingsScope
+        scope?: ExtensionSettingsScope,
+        target?: ExtensionSettingsTarget
       ) => Promise<void>
       delete: (
         extensionId: string,
         key: string,
-        scope?: ExtensionSettingsScope
+        scope?: ExtensionSettingsScope,
+        target?: ExtensionSettingsTarget
       ) => Promise<void>
-      reset: (extensionId: string, scope?: ExtensionSettingsScope) => Promise<void>
+      reset: (
+        extensionId: string,
+        scope?: ExtensionSettingsScope,
+        target?: ExtensionSettingsTarget
+      ) => Promise<void>
       getSecretStatus: (
         extensionId: string,
         key: string,
-        envVar?: string
+        envVar?: string,
+        target?: ExtensionSettingsTarget
       ) => Promise<ExtensionSecretStatus>
-      listSecrets: (extensionId: string) => Promise<ExtensionSecretStatus[]>
-      setSecret: (extensionId: string, key: string, value: string) => Promise<ExtensionSecretStatus>
-      deleteSecret: (extensionId: string, key: string) => Promise<void>
+      listSecrets: (
+        extensionId: string,
+        target?: ExtensionSettingsTarget
+      ) => Promise<ExtensionSecretStatus[]>
+      setSecret: (
+        extensionId: string,
+        key: string,
+        value: string,
+        target?: ExtensionSettingsTarget
+      ) => Promise<ExtensionSecretStatus>
+      deleteSecret: (
+        extensionId: string,
+        key: string,
+        target?: ExtensionSettingsTarget
+      ) => Promise<void>
       onChange: (handler: (event: PiframeExtensionSettingsChangedEvent) => void) => () => void
     }
   }

@@ -3,7 +3,8 @@
  *
  * Self-contained with zero runtime npm dependencies so it works identically in:
  * - `piframe` desktop app (live active-view awareness + rich inline `propose_flashcards` chat block)
- * - vanilla `pi` TUI (reads `<cwd>/.pi/extension-data/piframe-opencourse/*.json` directly + `ctx.ui.confirm` fallback)
+ * - vanilla `pi` TUI (reads `<cwd>/.pi/piframe-extension-data/piframe-opencourse/` directly + `ctx.ui.confirm` fallback;
+ *   no active view, since that only exists while the piframe UI is running)
  *
  * CRITICAL INVARIANT: All course reading & search tools strictly strip quiz answers,
  * quiz explanations, exercise solutions, exercise tests, and expected outputs so the
@@ -25,7 +26,7 @@ import path from 'node:path'
 
 export const PROPOSE_FLASHCARDS_TOOL_NAME = 'propose_flashcards'
 export const PROPOSE_FLASHCARDS_REQUEST_TYPE = 'opencourse.propose_flashcards'
-const OPENCOURSE_REL_ROOT = '.pi/extension-data/piframe-opencourse'
+const OPENCOURSE_REL_ROOT = '.pi/piframe-extension-data/piframe-opencourse'
 const MAX_CHUNK_CHARS = 7_000
 const MAX_CARD_TEXT = 4_000
 const MAX_PROPOSAL_CARDS = 10
@@ -497,13 +498,9 @@ function formatNotebookOutput(output: NonNullable<RawNotebookDoc['cells'][number
   return lines.join('\n')
 }
 
+/** Live piframe UI view only; vanilla `pi` (no running piframe for this vault) has no active view. */
 function readActiveView(vaultPath: string): Record<string, unknown> | null {
-  const live = getLiveHook(vaultPath)
-  if (live?.getActiveView) return live.getActiveView()
-  const persisted = readJson<{ view?: Record<string, unknown> }>(
-    path.join(ocRoot(vaultPath), 'state.json')
-  )
-  return persisted?.view ?? null
+  return getLiveHook(vaultPath)?.getActiveView?.() ?? null
 }
 
 function okJson(payload: unknown): PiToolResult {

@@ -177,6 +177,10 @@ describe('piframe-opencourse file-backed backend integration', () => {
   })
 
   it('imports a course ZIP into plain files (zero DB), grades quizzes, enforces Python env gate, runs Python, scaffolds projects, and runs FSRS review', async () => {
+    // Opening a clean vault must NOT eagerly create .piframe/ or viz-bridge.js
+    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
+    expect(existsSync(path.join(vaultDir, '.pi'))).toBe(false)
+
     const manifest = {
       schema_version: '1.9',
       slug: 'async-mini',
@@ -261,10 +265,23 @@ describe('piframe-opencourse file-backed backend integration', () => {
     const allFiles = walkFiles(vaultDir)
     expect(allFiles.some((f) => f.endsWith('.db') || f.endsWith('.sqlite'))).toBe(false)
 
-    // Verify viz-bridge was written and injected into visualization HTML
-    expect(existsSync(path.join(vaultDir, '.pi/extension-data/piframe-opencourse/viz-bridge.js'))).toBe(true)
+    // Verify viz-bridge was lazily written with a .gitignore covering it
+    expect(
+      existsSync(path.join(vaultDir, '.piframe/extension-data/piframe-opencourse/viz-bridge.js'))
+    ).toBe(true)
+    expect(
+      readFileSync(
+        path.join(vaultDir, '.piframe/extension-data/piframe-opencourse/.gitignore'),
+        'utf8'
+      )
+    ).toBe('viz-bridge.js\n')
     const vizHtml = readFileSync(
-      path.join(vaultDir, '.pi/extension-data/piframe-opencourse/courses', courseId, 'package/assets/viz/demo/index.html'),
+      path.join(
+        vaultDir,
+        '.pi/piframe-extension-data/piframe-opencourse/courses',
+        courseId,
+        'package/assets/viz/demo/index.html'
+      ),
       'utf8'
     )
     expect(vizHtml).toContain('data-opencourse-bridge')
@@ -467,5 +484,77 @@ describe('piframe-opencourse file-backed backend integration', () => {
 
     await call('documents.remove', { id: docId })
     expect(await call('documents.list')).toEqual([])
+  })
+
+  it('enforces project trust via ctx.settings when reading and persisting Python interpreter config', async () => {
+    const trustedVault = mkdtempSync(path.join(tmpdir(), 'piframe-oc-trust-'))
+    const localRpc = new Map<string, (params: unknown) => Promise<unknown> | unknown>()
+    let trusted = false
+    const backing: Record<string, unknown> = {}
+    const mockSettings: NonNullable<PiframeMainContext['settings']> = {
+      getAll: (scope) => (scope === 'project' && !trusted ? {} : { ...backing }),
+      get: (key, scope) => (scope === 'project' && !trusted ? undefined : backing[key]),
+      set: (key, value, scope) => {
+        if (scope === 'project' && !trusted) {
+          throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+        }
+        backing[key] = value
+      },
+      delete: (key, scope) => {
+        if (scope === 'project' && !trusted) {
+          throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+        }
+        delete backing[key]
+      },
+      reset: (scope) => {
+        if (scope === 'project' && !trusted) {
+          throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+        }
+        for (const k of Object.keys(backing)) delete backing[k]
+      }
+    }
+
+    const localDispose = activate({
+      extensionId: 'piframe-opencourse',
+      extensionDir: path.resolve(import.meta.dirname, '..'),
+      vaultPath: trustedVault,
+      registerRpc: (method, handler) => {
+        localRpc.set(method, handler)
+      },
+      emit: () => {},
+      settings: mockSettings
+    })
+
+    const localCall = async <T = unknown>(method: string, params?: unknown): Promise<T> => {
+      const fn = localRpc.get(method)
+      if (!fn) throw new Error(`Missing RPC ${method}`)
+      return (await fn(params)) as T
+    }
+
+    try {
+      const discovered = await localCall<Array<{ pythonPath: string; status: string }>>(
+        'env.discover'
+      )
+      const readyPy = discovered.find((e) => e.status === 'ready')?.pythonPath
+      if (!readyPy) return
+
+      await expect(
+        localCall('env.select', { pythonPath: readyPy, setAsVaultDefault: true })
+      ).rejects.toThrow(/not trusted/i)
+
+      trusted = true
+      await localCall('env.select', { pythonPath: readyPy, setAsVaultDefault: true })
+      const selTrusted = await localCall<{ pythonPath: string | null; source: string }>('env.getSelection', {})
+      expect(selTrusted.source).toBe('vault')
+      expect(selTrusted.pythonPath).toBeTruthy()
+
+      trusted = false
+      const selUntrusted = await localCall<{ pythonPath: string | null; source: string }>('env.getSelection', {})
+      expect(selUntrusted.source).toBe('none')
+      expect(selUntrusted.pythonPath).toBeNull()
+    } finally {
+      await localDispose()
+      rmSync(trustedVault, { recursive: true, force: true })
+    }
   })
 })

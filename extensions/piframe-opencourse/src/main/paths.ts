@@ -1,6 +1,8 @@
 /**
- * Strict path helpers and atomic JSON persistence under `<vault>/.pi/extension-data/piframe-opencourse/`.
- * Zero database: every piece of OpenCourse data is stored as plain files on disk.
+ * Strict path helpers and atomic JSON persistence for `piframe-opencourse`:
+ * - Pi-shared domain data: `<vault>/.pi/piframe-extension-data/piframe-opencourse/`
+ * - Piframe-only generated viz-bridge: `<vault>/.piframe/extension-data/piframe-opencourse/`
+ * - Piframe-only Python config (trust-gated): `<vault>/.piframe/extension-settings/piframe-opencourse.json`
  */
 import { randomUUID } from 'node:crypto'
 import {
@@ -12,7 +14,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import path from 'node:path'
-import { OPENCOURSE_REL_ROOT } from '../shared/types'
+import { OPENCOURSE_PIFRAME_REL_ROOT, OPENCOURSE_REL_ROOT } from '../shared/types'
 import { assertSafeSegment } from '../core/scaffold'
 import { isInside } from '../core/safepath'
 
@@ -20,29 +22,29 @@ export function opencourseRoot(vaultPath: string): string {
   return path.join(vaultPath, OPENCOURSE_REL_ROOT)
 }
 
+export function opencoursePiframeRoot(vaultPath: string): string {
+  return path.join(vaultPath, OPENCOURSE_PIFRAME_REL_ROOT)
+}
+
 export function envConfigPath(vaultPath: string): string {
-  return path.join(opencourseRoot(vaultPath), 'env.json')
+  return path.join(vaultPath, '.piframe', 'extension-settings', 'piframe-opencourse.json')
 }
 
 export function opencourseGitignorePath(vaultPath: string): string {
-  return path.join(opencourseRoot(vaultPath), '.gitignore')
+  return path.join(opencoursePiframeRoot(vaultPath), '.gitignore')
 }
 
 export function ensureOpenCourseGitignore(vaultPath: string): void {
-  const dir = opencourseRoot(vaultPath)
+  const dir = opencoursePiframeRoot(vaultPath)
   mkdirSync(dir, { recursive: true })
   const gitignorePath = opencourseGitignorePath(vaultPath)
   if (!existsSync(gitignorePath)) {
-    writeFileSync(gitignorePath, 'state.json\n', 'utf8')
+    writeFileSync(gitignorePath, 'viz-bridge.js\n', 'utf8')
   }
 }
 
-export function activeStatePath(vaultPath: string): string {
-  return path.join(opencourseRoot(vaultPath), 'state.json')
-}
-
 export function vizBridgeFilePath(vaultPath: string): string {
-  return path.join(opencourseRoot(vaultPath), 'viz-bridge.js')
+  return path.join(opencoursePiframeRoot(vaultPath), 'viz-bridge.js')
 }
 
 export function coursesRoot(vaultPath: string): string {

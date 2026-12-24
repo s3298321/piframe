@@ -54,6 +54,6 @@ Research sources and verification notes belong ONLY in chat, never inside learne
 - Generate large courses incrementally by modules, lessons, and blocks to stay within context/tool limits.
 - Always run `course_creator_validate_course` before finishing and repair every error.
 - **Saving behavior**:
-  - When creating a brand-new course from chat (or when the user explicitly asks to save), call `course_creator_save_course` after `course_creator_validate_course` passes so the course is immediately saved into `<vault>/.pi/extension-data/piframe-opencourse/courses/` and ready in OpenCourse.
+  - When creating a brand-new course from chat (or when the user explicitly asks to save), call `course_creator_save_course` after `course_creator_validate_course` passes so the course is immediately saved into `<vault>/.pi/piframe-extension-data/piframe-opencourse/courses/` and ready in OpenCourse.
   - When editing an existing saved course inside the Course Creator editor, edits appear immediately in the live preview; call `course_creator_save_course` only if requested or safe (note that destructive edits removing elements with saved learner progress require user confirmation via the editor's Save button).
 - Keep the final chat reply concise: summarize completed changes, cite any research used, and note any verification gaps.

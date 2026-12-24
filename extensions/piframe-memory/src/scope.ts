@@ -1,8 +1,8 @@
 /**
  * Strict install-scope resolution for `piframe-memory`.
  *
- * - Global (`user`) install  -> `<agentDir>/extension-data/piframe-memory`
- * - Vault/project (`project`) install -> `<cwd>/.pi/extension-data/piframe-memory`
+ * - Global (`user`) install  -> `<agentDir>/piframe-extension-data/piframe-memory`
+ * - Vault/project (`project`) install -> `<cwd>/.pi/piframe-extension-data/piframe-memory`
  *
  * Follows Pi's `sourceInfo.scope` strictly with no cross-scope mixing.
  */
@@ -93,11 +93,11 @@ function normalizeUserBaseDir(baseDir: string): string {
 }
 
 export function getProjectMemoryRoot(cwd: string): string {
-  return path.join(path.resolve(cwd), '.pi', 'extension-data', EXTENSION_ID)
+  return path.join(path.resolve(cwd), '.pi', 'piframe-extension-data', EXTENSION_ID)
 }
 
 export function getGlobalMemoryRoot(agentDir: string): string {
-  return path.join(path.resolve(agentDir), 'extension-data', EXTENSION_ID)
+  return path.join(path.resolve(agentDir), 'piframe-extension-data', EXTENSION_ID)
 }
 
 export function resolveMemoryLocation(

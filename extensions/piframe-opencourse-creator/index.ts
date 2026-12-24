@@ -4,7 +4,8 @@
  * Zero runtime npm dependencies so it works identically in:
  * - `piframe` desktop app (bridges directly into live `CreatorService` edit sessions
  *   with real-time preview motion and instant OpenCourse library synchronization)
- * - vanilla `pi` TUI (direct file-backed fallback operating on `<cwd>/.pi/extension-data/piframe-opencourse/courses/`)
+ * - vanilla `pi` TUI (direct file-backed fallback operating on `<cwd>/.pi/piframe-extension-data/piframe-opencourse/courses/`;
+ *   no active view, since that only exists while the piframe Course Creator UI is running)
  */
 import { randomUUID } from 'node:crypto'
 import {
@@ -21,8 +22,7 @@ import {
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const OPENCOURSE_REL_ROOT = '.pi/extension-data/piframe-opencourse'
-const CREATOR_REL_ROOT = '.pi/extension-data/piframe-opencourse-creator'
+const OPENCOURSE_REL_ROOT = '.pi/piframe-extension-data/piframe-opencourse'
 const PAGE_CHARS = 24_000
 const CURRENT_SCHEMA_VERSION = '1.9'
 const DEFAULT_COURSE_VERSION = '0.1.0'
@@ -316,10 +316,8 @@ async function runStandaloneTool(
     }
 
     if (toolName === 'course_creator_get_active_context') {
-      const persisted = readJson<{ view?: Record<string, unknown> }>(
-        path.join(vaultPath, CREATOR_REL_ROOT, 'state.json')
-      )
-      return okJson({ activeView: persisted?.view ?? { kind: 'library' }, courses: listCreated() })
+      // No live piframe Course Creator for this vault: there is no active screen or selection.
+      return okJson({ activeView: null, courses: listCreated() })
     }
 
     if (toolName === 'course_creator_create_course') {

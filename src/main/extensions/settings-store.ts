@@ -1,10 +1,15 @@
 /**
- * Host-managed storage for Pi + piframe extension settings and secrets.
+ * Host-managed two-tier storage for piframe + Pi extension settings and secrets.
  *
- * Storage layout (100% compatible with vanilla `pi` CLI):
- * - Global regular settings: `<agentDir>/extension-settings/<extensionId>.json` (`0o644` inside `0o700` dir)
- * - Vault regular settings:  `<vault>/.pi/extension-settings/<extensionId>.json` (only when vault is trusted)
- * - Global secrets:          `<agentDir>/extension-secrets/<extensionId>.json` (`0o600` inside `0o700` dir; never in `<vault>/.pi/`)
+ * Storage layout (independent, non-merged `'piframe'` vs. `'pi'` channels):
+ * - `'piframe'` target (default — piframe-only UI / backend settings & secrets):
+ *   - Global regular settings: `<piframeHome>/extension-settings/<extensionId>.json` (`0o644` inside `0o700` dir)
+ *   - Vault regular settings:  `<vault>/.piframe/extension-settings/<extensionId>.json` (only when vault is trusted)
+ *   - Global secrets:          `<piframeHome>/extension-secrets/<extensionId>.json` (`0o600` inside `0o700` dir; never in vault)
+ * - `'pi'` target (shared with vanilla `pi` CLI extensions):
+ *   - Global regular settings: `<agentDir>/piframe-extension-settings/<extensionId>.json` (`0o644` inside `0o700` dir)
+ *   - Vault regular settings:  `<vault>/.pi/piframe-extension-settings/<extensionId>.json` (only when vault is trusted)
+ *   - Global secrets:          `<agentDir>/piframe-extension-secrets/<extensionId>.json` (`0o600` inside `0o700` dir; never in vault)
  *
  * Secret values follow Pi's `resolveConfigValue` convention:
  * - Literal string (`"sk-..."`)
@@ -28,9 +33,11 @@ import type {
   ExtensionSecretStatus,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
+  ExtensionSettingsTarget,
   PiframeExtensionSettingsChangedEvent
 } from '../../shared/types'
 import { ensurePiAgentPaths } from '../pi/agent-dir'
+import { ensureVaultPiframeDir, resolvePiframeHomeDir } from '../vault/piframe-store'
 
 const VALID_EXTENSION_ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/
 const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -39,14 +46,29 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 export interface ExtensionSettingsStoreOptions {
   agentDir?: string
+  piframeHomeDir?: string
   env?: Readonly<Record<string, string | undefined>>
   commandRunner?: (command: string) => string | undefined
+  /**
+   * Optional host callback invoked before a project-scoped write when `projectTrusted` is false.
+   * Returning `true` approves the vault (e.g. an explicit write in a clean `not_needed` vault).
+   */
+  ensureProjectTrust?: (vaultPath: string) => boolean
 }
 
 export interface ExtensionSettingsContextState {
   agentDir?: string
+  piframeHomeDir?: string
   vaultPath: string | null
   projectTrusted: boolean
+}
+
+export function validateSettingsTarget(
+  target?: ExtensionSettingsTarget
+): ExtensionSettingsTarget {
+  if (target === undefined || target === 'piframe') return 'piframe'
+  if (target === 'pi') return 'pi'
+  throw new Error(`Invalid extension settings target: '${String(target)}'.`)
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -225,10 +247,12 @@ function defaultRunSecretCommand(command: string): string | undefined {
 
 export class ExtensionSettingsStore {
   private agentDirOverride: string | undefined
+  private piframeHomeDirOverride: string | undefined
   private vaultPath: string | null = null
   private projectTrusted = false
   private readonly envOverride: Readonly<Record<string, string | undefined>> | undefined
   private readonly commandRunner: (command: string) => string | undefined
+  private ensureProjectTrust: ((vaultPath: string) => boolean) | undefined
   private readonly commandCache = new Map<string, string | undefined>()
   private readonly changeListeners = new Set<
     (event: PiframeExtensionSettingsChangedEvent) => void
@@ -236,13 +260,22 @@ export class ExtensionSettingsStore {
 
   constructor(options: ExtensionSettingsStoreOptions = {}) {
     this.agentDirOverride = options.agentDir
+    this.piframeHomeDirOverride = options.piframeHomeDir
     this.envOverride = options.env
     this.commandRunner = options.commandRunner ?? defaultRunSecretCommand
+    this.ensureProjectTrust = options.ensureProjectTrust
+  }
+
+  setProjectTrustEnsurer(fn: ((vaultPath: string) => boolean) | undefined): void {
+    this.ensureProjectTrust = fn
   }
 
   updateContext(state: ExtensionSettingsContextState): void {
     if (state.agentDir !== undefined) {
       this.agentDirOverride = state.agentDir
+    }
+    if (state.piframeHomeDir !== undefined) {
+      this.piframeHomeDirOverride = state.piframeHomeDir
     }
     this.vaultPath = state.vaultPath
     this.projectTrusted = state.projectTrusted
@@ -264,45 +297,70 @@ export class ExtensionSettingsStore {
     }
   }
 
-  getGlobalSettingsPath(extensionId: string): string {
+  getGlobalSettingsPath(
+    extensionId: string,
+    target: ExtensionSettingsTarget = 'piframe'
+  ): string {
     const safeId = validateExtensionId(extensionId)
-    const { agentDir } = ensurePiAgentPaths(this.agentDirOverride)
-    return path.join(agentDir, 'extension-settings', `${safeId}.json`)
+    const safeTarget = validateSettingsTarget(target)
+    if (safeTarget === 'pi') {
+      const { agentDir } = ensurePiAgentPaths(this.agentDirOverride)
+      return path.join(agentDir, 'piframe-extension-settings', `${safeId}.json`)
+    }
+    const piframeHome = resolvePiframeHomeDir(this.piframeHomeDirOverride)
+    return path.join(piframeHome, 'extension-settings', `${safeId}.json`)
   }
 
-  getVaultSettingsPath(extensionId: string): string | null {
+  getVaultSettingsPath(
+    extensionId: string,
+    target: ExtensionSettingsTarget = 'piframe'
+  ): string | null {
     if (!this.vaultPath) return null
     const safeId = validateExtensionId(extensionId)
-    return path.join(this.vaultPath, '.pi', 'extension-settings', `${safeId}.json`)
+    const safeTarget = validateSettingsTarget(target)
+    if (safeTarget === 'pi') {
+      return path.join(this.vaultPath, '.pi', 'piframe-extension-settings', `${safeId}.json`)
+    }
+    return path.join(this.vaultPath, '.piframe', 'extension-settings', `${safeId}.json`)
   }
 
-  getGlobalSecretsPath(extensionId: string): string {
+  getGlobalSecretsPath(
+    extensionId: string,
+    target: ExtensionSettingsTarget = 'piframe'
+  ): string {
     const safeId = validateExtensionId(extensionId)
-    const { agentDir } = ensurePiAgentPaths(this.agentDirOverride)
-    return path.join(agentDir, 'extension-secrets', `${safeId}.json`)
+    const safeTarget = validateSettingsTarget(target)
+    if (safeTarget === 'pi') {
+      const { agentDir } = ensurePiAgentPaths(this.agentDirOverride)
+      return path.join(agentDir, 'piframe-extension-secrets', `${safeId}.json`)
+    }
+    const piframeHome = resolvePiframeHomeDir(this.piframeHomeDirOverride)
+    return path.join(piframeHome, 'extension-secrets', `${safeId}.json`)
   }
 
   // --- Regular Settings ---
 
   getAll(
     extensionId: string,
-    scope: ExtensionSettingsReadScope = 'effective'
+    scope: ExtensionSettingsReadScope = 'effective',
+    target: ExtensionSettingsTarget = 'piframe'
   ): Record<string, unknown> {
     const safeId = validateExtensionId(extensionId)
+    const safeTarget = validateSettingsTarget(target)
     if (scope === 'user') {
-      return readJsonRecordFile(this.getGlobalSettingsPath(safeId))
+      return readJsonRecordFile(this.getGlobalSettingsPath(safeId, safeTarget))
     }
     if (scope === 'project') {
       if (!this.vaultPath || !this.projectTrusted) return {}
-      const vaultFile = this.getVaultSettingsPath(safeId)
+      const vaultFile = this.getVaultSettingsPath(safeId, safeTarget)
       return vaultFile ? readJsonRecordFile(vaultFile) : {}
     }
 
-    const globalValues = readJsonRecordFile(this.getGlobalSettingsPath(safeId))
+    const globalValues = readJsonRecordFile(this.getGlobalSettingsPath(safeId, safeTarget))
     if (!this.vaultPath || !this.projectTrusted) {
       return globalValues
     }
-    const vaultFile = this.getVaultSettingsPath(safeId)
+    const vaultFile = this.getVaultSettingsPath(safeId, safeTarget)
     const vaultValues = vaultFile ? readJsonRecordFile(vaultFile) : {}
     return { ...globalValues, ...vaultValues }
   }
@@ -310,10 +368,11 @@ export class ExtensionSettingsStore {
   get(
     extensionId: string,
     key: string,
-    scope: ExtensionSettingsReadScope = 'effective'
+    scope: ExtensionSettingsReadScope = 'effective',
+    target: ExtensionSettingsTarget = 'piframe'
   ): unknown {
     const safeKey = validateSettingKey(key)
-    const all = this.getAll(extensionId, scope)
+    const all = this.getAll(extensionId, scope, target)
     return Object.prototype.hasOwnProperty.call(all, safeKey) ? all[safeKey] : undefined
   }
 
@@ -321,11 +380,13 @@ export class ExtensionSettingsStore {
     extensionId: string,
     key: string,
     value: unknown,
-    scope: ExtensionSettingsScope = 'user'
+    scope: ExtensionSettingsScope = 'user',
+    target: ExtensionSettingsTarget = 'piframe'
   ): void {
     const safeId = validateExtensionId(extensionId)
     const safeKey = validateSettingKey(key)
-    const filePath = this.resolveWritableSettingsPath(safeId, scope)
+    const safeTarget = validateSettingsTarget(target)
+    const filePath = this.resolveWritableSettingsPath(safeId, scope, safeTarget, true)
     const current = readJsonRecordFile(filePath)
 
     if (value === undefined) {
@@ -334,20 +395,26 @@ export class ExtensionSettingsStore {
       current[safeKey] = sanitizeJsonValue(value)
     }
 
+    if (scope === 'project' && safeTarget === 'piframe' && this.vaultPath) {
+      ensureVaultPiframeDir(this.vaultPath)
+    }
     ensurePrivateDir(path.dirname(filePath))
     writeJsonRecordAtomically(filePath, current, 0o644)
-    this.emitChange({ extensionId: safeId, scope, key: safeKey })
+    this.emitChange({ extensionId: safeId, target: safeTarget, scope, key: safeKey })
   }
 
   delete(
     extensionId: string,
     key: string,
-    scope: ExtensionSettingsScope = 'user'
+    scope: ExtensionSettingsScope = 'user',
+    target: ExtensionSettingsTarget = 'piframe'
   ): void {
     const safeId = validateExtensionId(extensionId)
     const safeKey = validateSettingKey(key)
-    const filePath = this.resolveWritableSettingsPath(safeId, scope)
-    if (!existsSync(filePath)) return
+    const safeTarget = validateSettingsTarget(target)
+    const candidatePath = this.resolveSettingsPathIfOpen(safeId, scope, safeTarget)
+    if (!existsSync(candidatePath)) return
+    const filePath = this.resolveWritableSettingsPath(safeId, scope, safeTarget, false)
     const current = readJsonRecordFile(filePath)
     if (!Object.prototype.hasOwnProperty.call(current, safeKey)) return
     delete current[safeKey]
@@ -356,45 +423,63 @@ export class ExtensionSettingsStore {
     } else {
       writeJsonRecordAtomically(filePath, current, 0o644)
     }
-    this.emitChange({ extensionId: safeId, scope, key: safeKey })
+    this.emitChange({ extensionId: safeId, target: safeTarget, scope, key: safeKey })
   }
 
-  reset(extensionId: string, scope: ExtensionSettingsScope = 'user'): void {
+  reset(
+    extensionId: string,
+    scope: ExtensionSettingsScope = 'user',
+    target: ExtensionSettingsTarget = 'piframe'
+  ): void {
     const safeId = validateExtensionId(extensionId)
-    const filePath = this.resolveWritableSettingsPath(safeId, scope)
+    const safeTarget = validateSettingsTarget(target)
+    const candidatePath = this.resolveSettingsPathIfOpen(safeId, scope, safeTarget)
+    if (!existsSync(candidatePath)) return
+    const filePath = this.resolveWritableSettingsPath(safeId, scope, safeTarget, false)
     if (existsSync(filePath)) {
       unlinkSync(filePath)
     }
-    this.emitChange({ extensionId: safeId, scope })
+    this.emitChange({ extensionId: safeId, target: safeTarget, scope })
   }
 
   // --- Secret Settings (Global-only, 0o600, Pi resolveConfigValue semantics) ---
 
-  setSecret(extensionId: string, key: string, value: string): ExtensionSecretStatus {
+  setSecret(
+    extensionId: string,
+    key: string,
+    value: string,
+    target: ExtensionSettingsTarget = 'piframe'
+  ): ExtensionSecretStatus {
     const safeId = validateExtensionId(extensionId)
     const safeKey = validateSettingKey(key)
+    const safeTarget = validateSettingsTarget(target)
     if (typeof value !== 'string' || value.trim().length === 0) {
       throw new Error('Secret value must be a non-empty string. Use deleteSecret() to clear it.')
     }
     const trimmed = value.trim()
-    const filePath = this.getGlobalSecretsPath(safeId)
-    const current = this.readSecretsRecord(safeId)
+    const filePath = this.getGlobalSecretsPath(safeId, safeTarget)
+    const current = this.readSecretsRecord(safeId, safeTarget)
     current[safeKey] = trimmed
     if (trimmed.startsWith('!')) {
       this.commandCache.delete(trimmed)
     }
     ensurePrivateDir(path.dirname(filePath))
     writeJsonRecordAtomically(filePath, current, 0o600)
-    this.emitChange({ extensionId: safeId, scope: 'secret', key: safeKey })
-    return this.getSecretStatus(safeId, safeKey)
+    this.emitChange({ extensionId: safeId, target: safeTarget, scope: 'secret', key: safeKey })
+    return this.getSecretStatus(safeId, safeKey, undefined, safeTarget)
   }
 
-  deleteSecret(extensionId: string, key: string): void {
+  deleteSecret(
+    extensionId: string,
+    key: string,
+    target: ExtensionSettingsTarget = 'piframe'
+  ): void {
     const safeId = validateExtensionId(extensionId)
     const safeKey = validateSettingKey(key)
-    const filePath = this.getGlobalSecretsPath(safeId)
+    const safeTarget = validateSettingsTarget(target)
+    const filePath = this.getGlobalSecretsPath(safeId, safeTarget)
     if (!existsSync(filePath)) return
-    const current = this.readSecretsRecord(safeId)
+    const current = this.readSecretsRecord(safeId, safeTarget)
     if (!Object.prototype.hasOwnProperty.call(current, safeKey)) return
     const prev = current[safeKey]
     if (typeof prev === 'string' && prev.startsWith('!')) {
@@ -406,13 +491,19 @@ export class ExtensionSettingsStore {
     } else {
       writeJsonRecordAtomically(filePath, current, 0o600)
     }
-    this.emitChange({ extensionId: safeId, scope: 'secret', key: safeKey })
+    this.emitChange({ extensionId: safeId, target: safeTarget, scope: 'secret', key: safeKey })
   }
 
-  getSecretStatus(extensionId: string, key: string, envVar?: string): ExtensionSecretStatus {
+  getSecretStatus(
+    extensionId: string,
+    key: string,
+    envVar?: string,
+    target: ExtensionSettingsTarget = 'piframe'
+  ): ExtensionSecretStatus {
     const safeId = validateExtensionId(extensionId)
     const safeKey = validateSettingKey(key)
-    const secrets = this.readSecretsRecord(safeId)
+    const safeTarget = validateSettingsTarget(target)
+    const secrets = this.readSecretsRecord(safeId, safeTarget)
     const stored = secrets[safeKey]
 
     if (typeof stored === 'string' && stored.length > 0) {
@@ -468,21 +559,31 @@ export class ExtensionSettingsStore {
     }
   }
 
-  listSecrets(extensionId: string): ExtensionSecretStatus[] {
+  listSecrets(
+    extensionId: string,
+    target: ExtensionSettingsTarget = 'piframe'
+  ): ExtensionSecretStatus[] {
     const safeId = validateExtensionId(extensionId)
-    const secrets = this.readSecretsRecord(safeId)
+    const safeTarget = validateSettingsTarget(target)
+    const secrets = this.readSecretsRecord(safeId, safeTarget)
     return Object.keys(secrets)
       .sort((a, b) => a.localeCompare(b))
-      .map((k) => this.getSecretStatus(safeId, k))
+      .map((k) => this.getSecretStatus(safeId, k, undefined, safeTarget))
   }
 
   /**
    * Resolves a secret to its plaintext runtime value (backend / Pi extension process only).
    */
-  resolveSecret(extensionId: string, key: string, envVar?: string): string | undefined {
+  resolveSecret(
+    extensionId: string,
+    key: string,
+    envVar?: string,
+    target: ExtensionSettingsTarget = 'piframe'
+  ): string | undefined {
     const safeId = validateExtensionId(extensionId)
     const safeKey = validateSettingKey(key)
-    const secrets = this.readSecretsRecord(safeId)
+    const safeTarget = validateSettingsTarget(target)
+    const secrets = this.readSecretsRecord(safeId, safeTarget)
     const stored = secrets[safeKey]
 
     if (typeof stored === 'string' && stored.length > 0) {
@@ -524,8 +625,11 @@ export class ExtensionSettingsStore {
     return typeof val === 'string' && val.length > 0 ? val : undefined
   }
 
-  private readSecretsRecord(safeId: string): Record<string, string> {
-    const raw = readJsonRecordFile(this.getGlobalSecretsPath(safeId))
+  private readSecretsRecord(
+    safeId: string,
+    target: ExtensionSettingsTarget
+  ): Record<string, string> {
+    const raw = readJsonRecordFile(this.getGlobalSecretsPath(safeId, target))
     const out: Record<string, string> = {}
     for (const [k, v] of Object.entries(raw)) {
       if (typeof v === 'string' && v.length > 0) {
@@ -535,19 +639,48 @@ export class ExtensionSettingsStore {
     return out
   }
 
-  private resolveWritableSettingsPath(safeId: string, scope: ExtensionSettingsScope): string {
+  private resolveSettingsPathIfOpen(
+    safeId: string,
+    scope: ExtensionSettingsScope,
+    target: ExtensionSettingsTarget
+  ): string {
+    if (scope === 'project') {
+      const vaultFile = this.getVaultSettingsPath(safeId, target)
+      if (!vaultFile) {
+        throw new Error('Cannot save vault-local extension settings: no vault is open.')
+      }
+      return vaultFile
+    }
+    return this.getGlobalSettingsPath(safeId, target)
+  }
+
+  private resolveWritableSettingsPath(
+    safeId: string,
+    scope: ExtensionSettingsScope,
+    target: ExtensionSettingsTarget,
+    allowAutoApprove: boolean
+  ): string {
     if (scope === 'project') {
       if (!this.vaultPath) {
         throw new Error('Cannot save vault-local extension settings: no vault is open.')
       }
       if (!this.projectTrusted) {
-        throw new Error(
-          'Cannot save vault-local extension settings: the current vault is not trusted.'
-        )
+        const approved = allowAutoApprove && this.ensureProjectTrust?.(this.vaultPath) === true
+        if (approved) {
+          this.projectTrusted = true
+        } else {
+          throw new Error(
+            'Cannot save vault-local extension settings: the current vault is not trusted.'
+          )
+        }
       }
-      return path.join(this.vaultPath, '.pi', 'extension-settings', `${safeId}.json`)
+      const vaultFile = this.getVaultSettingsPath(safeId, target)
+      if (!vaultFile) {
+        throw new Error('Cannot save vault-local extension settings: no vault is open.')
+      }
+      return vaultFile
     }
-    return this.getGlobalSettingsPath(safeId)
+    return this.getGlobalSettingsPath(safeId, target)
   }
 
   private emitChange(event: PiframeExtensionSettingsChangedEvent): void {

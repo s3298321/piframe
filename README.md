@@ -29,9 +29,11 @@ Images are staged in a private temporary directory. Drafts and failed submission
 
 - Global preferences and recent folders live in `~/.piframe/settings.json` and `~/.piframe/recent-vaults.json`. Set `PIFRAME_HOME` to change the directory.
 - Folder overrides in `<vault>/.piframe/settings.json` take precedence over global preferences. Open With defaults and ribbon visibility apply to that folder. Voice, dictation and automatic title overrides require project approval in Pi. Unapproved folders use the global provider settings.
-- Settings changes update open windows while each keeps its own pane layout. `<vault>/.piframe/state.json` stores layout, navigation history and unread flags. `<vault>/.piframe/.gitignore` excludes it from Git.
+- Settings changes update open windows while each keeps its own pane layout. `<vault>/.piframe/state.json` stores layout, navigation history and unread flags. `<vault>/.piframe/.gitignore` excludes `state.json` from Git (extensions manage their own `.gitignore` under `extension-data/<ext-id>/` for generated or ephemeral files).
 - If a settings file contains invalid JSON, Settings identifies the file. Repair or move it and retry the change. piframe leaves the damaged file intact.
-- Vault-local extension data lives under `<vault>/.pi/extension-data/<ext>/`. The previous storage layout is left untouched.
+- Extension storage is split cleanly into two independent tiers:
+  - **Shared with vanilla `pi`** (for features active in both `pi` CLI and `piframe`): `<agentDir>/piframe-extension-{data,settings,secrets}/` and `<vault>/.pi/piframe-extension-{data,settings}/`.
+  - **Piframe-only** (for UI/backend features only used by `piframe`): `~/.piframe/extension-{data,settings,secrets}/` and `<vault>/.piframe/extension-{data,settings}/`.
 
 ### Unified Pi + piframe Extensions
 There is only one extension ecosystem: standard Pi extensions (in `~/.pi/agent/extensions/`, `<vault>/.pi/extensions/`, or installed via `pi install` / **Settings → Extensions**).
@@ -74,7 +76,9 @@ To progressively enhance `piframe` while remaining 100% compatible with vanilla 
 ```
 
 - **Renderer UI (`fileHandlers`, `workspaces`, `chatBlocks`, `settingsTabs`)**: Native ES modules served via `piframe-ext://<extensionId>/<path>` and mounted directly into the DOM via `export default function mount(container, ctx) { ... return () => cleanup() }`. Extension `settingsTabs` appear alphabetically after the built-in extension tabs (**MCP**, **Codemode**) and before **About** in Settings (extensions cannot modify built-in tabs).
-- **Extension Settings & Secrets (`ctx.settings`)**: Host-managed per-extension storage: global settings in `~/.pi/agent/extension-settings/<ext-id>.json`, trusted vault overrides in `<vault>/.pi/extension-settings/<ext-id>.json`, and global-only secrets (`0o600`, supporting Pi's `$ENV_VAR` and `!command` indirection) in `~/.pi/agent/extension-secrets/<ext-id>.json`.
+- **Extension Settings & Secrets (`ctx.settings`)**: Host-managed two-tier per-extension storage with independent, non-merged targets:
+  - Default `'piframe'` target (piframe-only UI/backend config): global settings in `~/.piframe/extension-settings/<ext-id>.json`, trusted vault overrides in `<vault>/.piframe/extension-settings/<ext-id>.json`, and global-only secrets (`0o600`, supporting Pi's `$ENV_VAR` and `!command` indirection) in `~/.piframe/extension-secrets/<ext-id>.json`.
+  - Shared `'pi'` target (for features active in both vanilla `pi` and `piframe`): global settings in `~/.pi/agent/piframe-extension-settings/<ext-id>.json`, trusted vault overrides in `<vault>/.pi/piframe-extension-settings/<ext-id>.json`, and global-only secrets (`0o600`) in `~/.pi/agent/piframe-extension-secrets/<ext-id>.json`.
 - **Pi Runtime Hooks**: Inside `index.ts`, check `ctx.ui?.piframe?.requestChatBlock(...)` for rich interactive chat blocks (falling back to standard `ctx.ui.*` in TUI), `globalThis.__PIFRAME__?.registerBackend(...)` for backend RPC handlers, and `globalThis.__PIFRAME__?.getSettings(extensionId)` for settings & secret resolution.
 
 ## Development

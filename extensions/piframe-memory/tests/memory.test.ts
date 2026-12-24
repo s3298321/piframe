@@ -186,7 +186,7 @@ describe('piframe-memory extension', () => {
   })
 
   describe('strict install-scope resolution', () => {
-    it('resolves project scope to <cwd>/.pi/extension-data/piframe-memory', () => {
+    it('resolves project scope to <cwd>/.pi/piframe-extension-data/piframe-memory', () => {
       const harness = createMockPi({
         scope: 'project',
         origin: 'package',
@@ -197,7 +197,7 @@ describe('piframe-memory extension', () => {
       const loc = resolveMemoryLocation(harness.pi, { cwd: vaultDir })
       expect(loc).toEqual({
         scope: 'project',
-        rootDir: path.join(vaultDir, '.pi', 'extension-data', 'piframe-memory'),
+        rootDir: path.join(vaultDir, '.pi', 'piframe-extension-data', 'piframe-memory'),
         reason: 'tool-source-info'
       })
     })
@@ -217,7 +217,7 @@ describe('piframe-memory extension', () => {
       )
       expect(loc).toEqual({
         scope: 'user',
-        rootDir: path.join(agentDir, 'extension-data', 'piframe-memory'),
+        rootDir: path.join(agentDir, 'piframe-extension-data', 'piframe-memory'),
         reason: 'tool-source-info'
       })
     })
@@ -235,7 +235,7 @@ describe('piframe-memory extension', () => {
       const loc = resolveMemoryLocation(harness.pi, { cwd: vaultDir })
       expect(loc).toEqual({
         scope: 'user',
-        rootDir: path.join(customAgent, 'extension-data', 'piframe-memory'),
+        rootDir: path.join(customAgent, 'piframe-extension-data', 'piframe-memory'),
         reason: 'tool-source-info'
       })
     })
@@ -252,7 +252,7 @@ describe('piframe-memory extension', () => {
       const projectLoc = resolveMemoryLocation(harness.pi, { cwd: vaultDir })
       expect(projectLoc).toEqual({
         scope: 'project',
-        rootDir: path.join(vaultDir, '.pi', 'extension-data', 'piframe-memory'),
+        rootDir: path.join(vaultDir, '.pi', 'piframe-extension-data', 'piframe-memory'),
         reason: 'module-path'
       })
 
@@ -270,7 +270,7 @@ describe('piframe-memory extension', () => {
       )
       expect(fallbackLoc).toEqual({
         scope: 'user',
-        rootDir: path.join(agentDir, 'extension-data', 'piframe-memory'),
+        rootDir: path.join(agentDir, 'piframe-extension-data', 'piframe-memory'),
         reason: 'default'
       })
     })
@@ -500,7 +500,7 @@ describe('piframe-memory extension', () => {
       const emptySection = ev1.systemPromptOptions?.sections?.[MEMORY_PROMPT_SECTION_NAME] ?? ''
       expect(emptySection).toContain('scope: project/vault')
       expect(emptySection).toContain('0 active entries')
-      expect(existsSync(path.join(vaultDir, '.pi', 'extension-data', 'piframe-memory'))).toBe(false)
+      expect(existsSync(path.join(vaultDir, '.pi', 'piframe-extension-data', 'piframe-memory'))).toBe(false)
 
       // Write via tool
       const writeRes = await harness.tools.get(MEMORY_WRITE_TOOL_NAME)!.execute(
@@ -582,7 +582,7 @@ describe('piframe-memory extension', () => {
       expect(notices[0]).toContain('archived/superseded=1')
       expect(notices[1]).toContain('projects/piframe-memory [archived]')
       expect(notices[2]).toContain(
-        path.join(vaultDir, '.pi', 'extension-data', 'piframe-memory')
+        path.join(vaultDir, '.pi', 'piframe-extension-data', 'piframe-memory')
       )
 
       // Completions

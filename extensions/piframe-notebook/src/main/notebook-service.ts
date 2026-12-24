@@ -17,7 +17,7 @@ import type {
   NotebookRunEvent,
   PythonEnvironment
 } from '../shared/types'
-import { NotebookEnvStore } from './env-store'
+import { NotebookEnvStore, type NotebookSettingsPort } from './env-store'
 import { PythonNotebookKernel } from './kernel'
 import {
   discoverPythonEnvironments,
@@ -29,6 +29,7 @@ import { normalizeRelPath, resolveVaultPath } from './vault-paths'
 export interface NotebookServiceOptions {
   vaultPath: string | null
   workerPath: string
+  settings?: NotebookSettingsPort
   onEvent?: (event: NotebookRunEvent) => void
   discoverOptions?: Omit<DiscoverPythonOptions, 'vaultPath' | 'customEnvs'>
 }
@@ -63,7 +64,7 @@ export class NotebookService {
   constructor(options: NotebookServiceOptions) {
     this.vaultPath = options.vaultPath
     this.workerPath = options.workerPath
-    this.store = options.vaultPath ? new NotebookEnvStore(options.vaultPath) : null
+    this.store = options.vaultPath ? new NotebookEnvStore(options.vaultPath, options.settings) : null
     this.onEvent = options.onEvent ?? (() => {})
     this.discoverOptions = options.discoverOptions
   }
@@ -132,7 +133,7 @@ export class NotebookService {
     })
   }
 
-  /** Validates and persists a custom existing Python interpreter in `<vault>/.pi/extension-data/piframe-notebook/env.json`. */
+  /** Validates and persists a custom existing Python interpreter in `<vault>/.piframe/extension-settings/piframe-notebook.json`. */
   async addCustomEnvironment(pythonPath: string, label?: string): Promise<PythonEnvironment> {
     const store = this.requireStore()
     const env = await validatePythonInterpreter(pythonPath, {

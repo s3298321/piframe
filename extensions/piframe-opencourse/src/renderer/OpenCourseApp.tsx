@@ -192,7 +192,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
       ? coursesScreen
       : documentsScreen
 
-  // Report live active view to backend `state.json` for Pi awareness tools
+  // Report live active view to the backend (in memory) for Pi awareness tools
   useEffect(() => {
     let view: ActiveOpenCourseView
     switch (activeScreen.name) {

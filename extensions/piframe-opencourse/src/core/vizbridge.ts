@@ -1,11 +1,11 @@
-import { OPENCOURSE_REL_ROOT } from '../shared/types'
+import { OPENCOURSE_PIFRAME_REL_ROOT } from '../shared/types'
 
 const MAX_QUOTE_CHARS = 4_000
 
 export const VIZ_SOURCE = 'opencourse-viz'
 export const APP_SOURCE = 'opencourse-app'
 export const QUOTE_HIGHLIGHT = 'oc-ask-quote'
-export const VIZ_BRIDGE_URL = `piframe-asset://vault/${OPENCOURSE_REL_ROOT}/viz-bridge.js`
+export const VIZ_BRIDGE_URL = `piframe-asset://vault/${OPENCOURSE_PIFRAME_REL_ROOT}/viz-bridge.js`
 
 export interface VizRect {
   left: number

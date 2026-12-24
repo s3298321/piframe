@@ -7,8 +7,8 @@
  * the `/memory` slash command.
  *
  * Strictly follows Pi's installation scope:
- * - Global (`user`) scope        -> `<agentDir>/extension-data/piframe-memory/`
- * - Vault/project (`project`) scope -> `<cwd>/.pi/extension-data/piframe-memory/`
+ * - Global (`user`) scope        -> `<agentDir>/piframe-extension-data/piframe-memory/`
+ * - Vault/project (`project`) scope -> `<cwd>/.pi/piframe-extension-data/piframe-memory/`
  */
 
 import { buildMemorySystemPromptSection } from './src/prompt'

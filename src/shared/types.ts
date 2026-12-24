@@ -675,6 +675,7 @@ export interface PiframeFileLayerContribution {
 
 export type ExtensionSettingsScope = 'user' | 'project'
 export type ExtensionSettingsReadScope = ExtensionSettingsScope | 'effective'
+export type ExtensionSettingsTarget = 'piframe' | 'pi'
 export type ExtensionSecretSource = 'stored' | 'env' | 'command' | 'none'
 
 export interface ExtensionSecretStatus {
@@ -687,6 +688,7 @@ export interface ExtensionSecretStatus {
 
 export interface PiframeExtensionSettingsChangedEvent {
   extensionId: string
+  target: ExtensionSettingsTarget
   scope: ExtensionSettingsScope | 'secret'
   key?: string
 }

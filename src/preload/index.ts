@@ -11,6 +11,7 @@ import type {
   ExtensionDialogResponse,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
+  ExtensionSettingsTarget,
   FileWriteContext,
   PiAuthFlowEvent,
   PiBuiltinExtensionId,
@@ -319,28 +320,74 @@ const api: PiframeApi = {
     onEvent: (handler: (event: PiframeExtensionEvent) => void) =>
       subscribe<PiframeExtensionEvent>(IPC_CHANNELS.extensions.onEvent, handler),
     settings: {
-      getAll: (extensionId: string, scope?: ExtensionSettingsReadScope) =>
-        ipcRenderer.invoke(IPC_CHANNELS.extensions.getAllSettings, extensionId, scope),
-      get: (extensionId: string, key: string, scope?: ExtensionSettingsReadScope) =>
-        ipcRenderer.invoke(IPC_CHANNELS.extensions.getSetting, extensionId, key, scope),
+      getAll: (
+        extensionId: string,
+        scope?: ExtensionSettingsReadScope,
+        target?: ExtensionSettingsTarget
+      ) => ipcRenderer.invoke(IPC_CHANNELS.extensions.getAllSettings, extensionId, scope, target),
+      get: (
+        extensionId: string,
+        key: string,
+        scope?: ExtensionSettingsReadScope,
+        target?: ExtensionSettingsTarget
+      ) =>
+        ipcRenderer.invoke(IPC_CHANNELS.extensions.getSetting, extensionId, key, scope, target),
       set: (
         extensionId: string,
         key: string,
         value: unknown,
-        scope?: ExtensionSettingsScope
-      ) => ipcRenderer.invoke(IPC_CHANNELS.extensions.setSetting, extensionId, key, value, scope),
-      delete: (extensionId: string, key: string, scope?: ExtensionSettingsScope) =>
-        ipcRenderer.invoke(IPC_CHANNELS.extensions.deleteSetting, extensionId, key, scope),
-      reset: (extensionId: string, scope?: ExtensionSettingsScope) =>
-        ipcRenderer.invoke(IPC_CHANNELS.extensions.resetSettings, extensionId, scope),
-      getSecretStatus: (extensionId: string, key: string, envVar?: string) =>
-        ipcRenderer.invoke(IPC_CHANNELS.extensions.getSecretStatus, extensionId, key, envVar),
-      listSecrets: (extensionId: string) =>
-        ipcRenderer.invoke(IPC_CHANNELS.extensions.listSecrets, extensionId),
-      setSecret: (extensionId: string, key: string, value: string) =>
-        ipcRenderer.invoke(IPC_CHANNELS.extensions.setSecret, extensionId, key, value),
-      deleteSecret: (extensionId: string, key: string) =>
-        ipcRenderer.invoke(IPC_CHANNELS.extensions.deleteSecret, extensionId, key),
+        scope?: ExtensionSettingsScope,
+        target?: ExtensionSettingsTarget
+      ) =>
+        ipcRenderer.invoke(
+          IPC_CHANNELS.extensions.setSetting,
+          extensionId,
+          key,
+          value,
+          scope,
+          target
+        ),
+      delete: (
+        extensionId: string,
+        key: string,
+        scope?: ExtensionSettingsScope,
+        target?: ExtensionSettingsTarget
+      ) =>
+        ipcRenderer.invoke(
+          IPC_CHANNELS.extensions.deleteSetting,
+          extensionId,
+          key,
+          scope,
+          target
+        ),
+      reset: (
+        extensionId: string,
+        scope?: ExtensionSettingsScope,
+        target?: ExtensionSettingsTarget
+      ) => ipcRenderer.invoke(IPC_CHANNELS.extensions.resetSettings, extensionId, scope, target),
+      getSecretStatus: (
+        extensionId: string,
+        key: string,
+        envVar?: string,
+        target?: ExtensionSettingsTarget
+      ) =>
+        ipcRenderer.invoke(
+          IPC_CHANNELS.extensions.getSecretStatus,
+          extensionId,
+          key,
+          envVar,
+          target
+        ),
+      listSecrets: (extensionId: string, target?: ExtensionSettingsTarget) =>
+        ipcRenderer.invoke(IPC_CHANNELS.extensions.listSecrets, extensionId, target),
+      setSecret: (
+        extensionId: string,
+        key: string,
+        value: string,
+        target?: ExtensionSettingsTarget
+      ) => ipcRenderer.invoke(IPC_CHANNELS.extensions.setSecret, extensionId, key, value, target),
+      deleteSecret: (extensionId: string, key: string, target?: ExtensionSettingsTarget) =>
+        ipcRenderer.invoke(IPC_CHANNELS.extensions.deleteSecret, extensionId, key, target),
       onChange: (handler: (event: PiframeExtensionSettingsChangedEvent) => void) =>
         subscribe<PiframeExtensionSettingsChangedEvent>(
           IPC_CHANNELS.extensions.onSettingsChanged,

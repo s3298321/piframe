@@ -10,6 +10,7 @@ import type {
   ExtensionSecretStatus,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
+  ExtensionSettingsTarget,
   FileBinaryWriteResult,
   FileBytesResult,
   FileStatResult,
@@ -68,15 +69,39 @@ export interface ExtensionRpcApi {
 }
 
 export interface ExtensionSettingsApi {
-  getAll: (scope?: ExtensionSettingsReadScope) => Promise<Record<string, unknown>>
-  get: <T = unknown>(key: string, scope?: ExtensionSettingsReadScope) => Promise<T | undefined>
-  set: (key: string, value: unknown, scope?: ExtensionSettingsScope) => Promise<void>
-  delete: (key: string, scope?: ExtensionSettingsScope) => Promise<void>
-  reset: (scope?: ExtensionSettingsScope) => Promise<void>
-  getSecretStatus: (key: string, envVar?: string) => Promise<ExtensionSecretStatus>
-  listSecrets: () => Promise<ExtensionSecretStatus[]>
-  setSecret: (key: string, value: string) => Promise<ExtensionSecretStatus>
-  deleteSecret: (key: string) => Promise<void>
+  getAll: (
+    scope?: ExtensionSettingsReadScope,
+    target?: ExtensionSettingsTarget
+  ) => Promise<Record<string, unknown>>
+  get: <T = unknown>(
+    key: string,
+    scope?: ExtensionSettingsReadScope,
+    target?: ExtensionSettingsTarget
+  ) => Promise<T | undefined>
+  set: (
+    key: string,
+    value: unknown,
+    scope?: ExtensionSettingsScope,
+    target?: ExtensionSettingsTarget
+  ) => Promise<void>
+  delete: (
+    key: string,
+    scope?: ExtensionSettingsScope,
+    target?: ExtensionSettingsTarget
+  ) => Promise<void>
+  reset: (scope?: ExtensionSettingsScope, target?: ExtensionSettingsTarget) => Promise<void>
+  getSecretStatus: (
+    key: string,
+    envVar?: string,
+    target?: ExtensionSettingsTarget
+  ) => Promise<ExtensionSecretStatus>
+  listSecrets: (target?: ExtensionSettingsTarget) => Promise<ExtensionSecretStatus[]>
+  setSecret: (
+    key: string,
+    value: string,
+    target?: ExtensionSettingsTarget
+  ) => Promise<ExtensionSecretStatus>
+  deleteSecret: (key: string, target?: ExtensionSettingsTarget) => Promise<void>
   onChange: (handler: (event: PiframeExtensionSettingsChangedEvent) => void) => () => void
 }
 
@@ -352,34 +377,66 @@ export function createExtensionRpcApi(extensionId: string): ExtensionRpcApi {
 export function createExtensionSettingsApi(extensionId: string): ExtensionSettingsApi {
   const api = () => window.piframe?.extensions?.settings
   return {
-    getAll: async (scope) => (await api()?.getAll(extensionId, scope)) ?? {},
-    get: async <T = unknown>(key: string, scope?: ExtensionSettingsReadScope) =>
-      (await api()?.get(extensionId, key, scope)) as T | undefined,
-    set: async (key, value, scope) => {
-      await api()?.set(extensionId, key, value, scope)
+    getAll: async (scope, target) =>
+      (await (target !== undefined
+        ? api()?.getAll(extensionId, scope, target)
+        : api()?.getAll(extensionId, scope))) ?? {},
+    get: async <T = unknown>(
+      key: string,
+      scope?: ExtensionSettingsReadScope,
+      target?: ExtensionSettingsTarget
+    ) =>
+      (await (target !== undefined
+        ? api()?.get(extensionId, key, scope, target)
+        : api()?.get(extensionId, key, scope))) as T | undefined,
+    set: async (key, value, scope, target) => {
+      if (target !== undefined) {
+        await api()?.set(extensionId, key, value, scope, target)
+      } else {
+        await api()?.set(extensionId, key, value, scope)
+      }
     },
-    delete: async (key, scope) => {
-      await api()?.delete(extensionId, key, scope)
+    delete: async (key, scope, target) => {
+      if (target !== undefined) {
+        await api()?.delete(extensionId, key, scope, target)
+      } else {
+        await api()?.delete(extensionId, key, scope)
+      }
     },
-    reset: async (scope) => {
-      await api()?.reset(extensionId, scope)
+    reset: async (scope, target) => {
+      if (target !== undefined) {
+        await api()?.reset(extensionId, scope, target)
+      } else {
+        await api()?.reset(extensionId, scope)
+      }
     },
-    getSecretStatus: async (key, envVar) =>
-      (await api()?.getSecretStatus(extensionId, key, envVar)) ?? {
+    getSecretStatus: async (key, envVar, target) =>
+      (await (target !== undefined
+        ? api()?.getSecretStatus(extensionId, key, envVar, target)
+        : api()?.getSecretStatus(extensionId, key, envVar))) ?? {
         key,
         configured: false,
         source: 'none'
       },
-    listSecrets: async () => (await api()?.listSecrets(extensionId)) ?? [],
-    setSecret: async (key, value) => {
-      const target = api()
-      if (!target) {
+    listSecrets: async (target) =>
+      (await (target !== undefined
+        ? api()?.listSecrets(extensionId, target)
+        : api()?.listSecrets(extensionId))) ?? [],
+    setSecret: async (key, value, target) => {
+      const targetApi = api()
+      if (!targetApi) {
         throw new Error('Extension settings API is unavailable.')
       }
-      return await target.setSecret(extensionId, key, value)
+      return target !== undefined
+        ? await targetApi.setSecret(extensionId, key, value, target)
+        : await targetApi.setSecret(extensionId, key, value)
     },
-    deleteSecret: async (key) => {
-      await api()?.deleteSecret(extensionId, key)
+    deleteSecret: async (key, target) => {
+      if (target !== undefined) {
+        await api()?.deleteSecret(extensionId, key, target)
+      } else {
+        await api()?.deleteSecret(extensionId, key)
+      }
     },
     onChange: (handler) => {
       const target = api()

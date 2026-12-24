@@ -39,11 +39,12 @@
 
 ## 3. Storage Layout, Sessions & Security
   
-- **Strict `.pi/` vs. `.piframe/` boundary:**
-  - `~/.pi/agent/` (or `PI_CODING_AGENT_DIR`): standard Pi global files (`auth.json` `0o600`, `models.json`, `settings.json`, `trust.json`, `mcp.json`, `mcp-auth.json`, `extensions/`, `skills/`, `extension-settings/`, and global-only `extension-secrets/` `0o600`).
-  - `<vault>/.pi/`: Pi project files (`settings.json`, `mcp.json`, `extensions/`, `skills/`, `extension-settings/`, and git-committable `extension-data/<ext-id>/`). Never store extension data inside `.pi/extensions/`. Store in-vault Python paths vault-relative.
-  - `~/.piframe/` (`PIFRAME_HOME` override): piframe-only global `settings.json` and `recent-vaults.json`.
-  - `<vault>/.piframe/`: piframe-only vault files ONLY — git-committable partial override `settings.json` (vault wins over global; sensitive provider overrides require Pi project trust) and auto-gitignored `state.json` (per-window UI layout, navigation history, unread flags; write lazily so opening a folder doesn't dirty it).
+- **Strict `.pi/` vs. `.piframe/` boundary (two-tier extension storage):**
+  - `~/.pi/agent/` (or `PI_CODING_AGENT_DIR`): standard Pi global files (`auth.json` `0o600`, `models.json`, `settings.json`, `trust.json`, `mcp.json`, `mcp-auth.json`, `extensions/`, `skills/`), plus Pi-shared extension tiers (`target: 'pi'`) strictly for features active in both vanilla `pi` and `piframe`: `piframe-extension-settings/`, global-only `piframe-extension-secrets/` (`0o600`), and `piframe-extension-data/<ext-id>/`.
+  - `<vault>/.pi/`: Pi project files (`settings.json`, `mcp.json`, `extensions/`, `skills/`), plus Pi-shared extension tiers (`target: 'pi'`): trust-gated `piframe-extension-settings/` and git-committable `piframe-extension-data/<ext-id>/`. Never store extension data inside `.pi/extensions/`.
+  - `~/.piframe/` (`PIFRAME_HOME` override): piframe-only global `settings.json`, `recent-vaults.json`, plus piframe-only extension tiers (`target: 'piframe'`, default for `ctx.settings`): `extension-settings/`, global-only `extension-secrets/` (`0o600`), and `extension-data/<ext-id>/`.
+  - `<vault>/.piframe/`: piframe-only vault files ONLY — git-committable partial override `settings.json` (vault wins over global; sensitive provider overrides require Pi project trust), auto-gitignored `state.json` (per-window UI layout, navigation history, unread flags; write lazily so opening a folder doesn't dirty it; core `.piframe/.gitignore` covers `state.json` only, and extensions manage their own `.gitignore` under `extension-data/<ext-id>/`), trust-gated `extension-settings/<ext-id>.json` (store in-vault Python paths vault-relative), and `extension-data/<ext-id>/` (piframe-only runtime state/assets, written lazily).
+  - `'piframe'` and `'pi'` targets are independent, non-merged channels (never merged across tiers). Vault trust detection (`src/main/pi/trust.ts`) gates `.pi/piframe-extension-settings/`, `.piframe/extension-settings/`, and provider overrides in `.piframe/settings.json` using upstream `trust.json`.
   - Never reintroduce SQLite (`node:sqlite`); use atomic JSON writes.
 - **Native Pi JSONL sessions:**
   - Resolve session dir with exact Pi CLI precedence: `PI_CODING_AGENT_SESSION_DIR` (expanding `~`) → `sessionDir` in Pi settings → `~/.pi/agent/sessions/<encoded-cwd>/`. Always filter by header `cwd` matching the open vault (custom `sessionDir` is flat).

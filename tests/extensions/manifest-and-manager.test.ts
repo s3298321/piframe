@@ -619,10 +619,12 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     expect(badMeta.piframe).toBeNull()
     expect(badMeta.error).toMatch(/reserved for built-in Settings tabs/i)
 
-    const manager = new PiframeExtensionManager()
+    const piframeHomeDir = path.join(tempDir, 'piframe-home')
+    const manager = new PiframeExtensionManager({ piframeHomeDir })
     try {
       const discovered = await manager.reload({
         agentDir,
+        piframeHomeDir,
         vaultPath: vaultDir,
         projectTrusted: true
       })
@@ -913,11 +915,11 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       )
       expect(
         existsSync(
-          path.join(globalAgentDir, 'extension-data', 'piframe-memory', 'user', 'dossier.md')
+          path.join(globalAgentDir, 'piframe-extension-data', 'piframe-memory', 'user', 'dossier.md')
         )
       ).toBe(true)
       expect(
-        existsSync(path.join(globalVaultDir, '.pi', 'extension-data', 'piframe-memory'))
+        existsSync(path.join(globalVaultDir, '.pi', 'piframe-extension-data', 'piframe-memory'))
       ).toBe(false)
 
       // 2. Project/vault (`project`) scope via <vault>/.pi/settings.json
@@ -972,11 +974,18 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       )
       expect(
         existsSync(
-          path.join(projVaultDir, '.pi', 'extension-data', 'piframe-memory', 'projects', 'alpha.md')
+          path.join(
+            projVaultDir,
+            '.pi',
+            'piframe-extension-data',
+            'piframe-memory',
+            'projects',
+            'alpha.md'
+          )
         )
       ).toBe(true)
       expect(
-        existsSync(path.join(projAgentDir, 'extension-data', 'piframe-memory'))
+        existsSync(path.join(projAgentDir, 'piframe-extension-data', 'piframe-memory'))
       ).toBe(false)
 
       // Verify before_agent_start injects compact index into systemPromptOptions.sections

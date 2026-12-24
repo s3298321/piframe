@@ -3,8 +3,8 @@
  */
 
 export const EXTENSION_ID = 'piframe-opencourse-creator'
-export const OPENCOURSE_REL_ROOT = '.pi/extension-data/piframe-opencourse'
-export const CREATOR_REL_ROOT = '.pi/extension-data/piframe-opencourse-creator'
+export const OPENCOURSE_REL_ROOT = '.pi/piframe-extension-data/piframe-opencourse'
+export const OPENCOURSE_PIFRAME_REL_ROOT = '.piframe/extension-data/piframe-opencourse'
 export const MAX_CELL_BYTES = 1024 * 1024
 
 export const EVENT_COURSES_CHANGED = 'creator:coursesChanged'

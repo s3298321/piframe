@@ -325,9 +325,9 @@ describe('PrivateFileLayer', () => {
   })
 
   it('forbids making .pi or anything inside .pi private and passes plaintext ops through', async () => {
-    mkdirSync(path.join(vaultDir, '.pi', 'extension-data'), { recursive: true })
+    mkdirSync(path.join(vaultDir, '.pi', 'piframe-extension-data'), { recursive: true })
     writeFileSync(path.join(vaultDir, '.pi', 'custom.txt'), 'internal', 'utf8')
-    writeFileSync(path.join(vaultDir, '.pi', 'extension-data', 'data.json'), '{}', 'utf8')
+    writeFileSync(path.join(vaultDir, '.pi', 'piframe-extension-data', 'data.json'), '{}', 'utf8')
     writeFileSync(path.join(vaultDir, 'secret.md'), '# Secret', 'utf8')
     mkdirSync(path.join(vaultDir, 'private-dir'), { recursive: true })
     writeFileSync(path.join(vaultDir, 'private-dir', 'item.md'), 'secret item', 'utf8')
@@ -359,7 +359,7 @@ describe('PrivateFileLayer', () => {
       message: expect.stringContaining('.pi')
     })
     expect(
-      await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PRIVATE, '.pi/extension-data')
+      await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PRIVATE, '.pi/piframe-extension-data')
     ).toEqual({
       status: 'error',
       message: expect.stringContaining('.pi')

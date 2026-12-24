@@ -31,7 +31,10 @@ function findTestPython(): string | null {
 const TEST_PYTHON = findTestPython()
 const EXTENSION_DIR = path.resolve(__dirname, '..')
 
-function createHarness(vaultPath: string | null) {
+function createHarness(
+  vaultPath: string | null,
+  options?: { settings?: PiframeMainContext['settings'] }
+) {
   const handlers = new Map<string, BackendRpcHandler>()
   const events: Array<{ event: string; payload?: unknown }> = []
 
@@ -44,7 +47,8 @@ function createHarness(vaultPath: string | null) {
     },
     emit: (event, payload) => {
       events.push({ event, payload })
-    }
+    },
+    ...(options?.settings ? { settings: options.settings } : {})
   }
 
   const dispose = activate(ctx)
@@ -220,5 +224,72 @@ describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
       await dispose()
     },
     20_000
+  )
+
+  it.skipIf(!TEST_PYTHON)(
+    'enforces project trust via ctx.settings when reading and persisting vault Python selection',
+    async () => {
+      const vault = makeTempDir('pnb-rpc-trust-')
+      const relPath = 'demo.ipynb'
+      writeFileSync(path.join(vault, relPath), '{"cells":[],"metadata":{},"nbformat":4,"nbformat_minor":5}\n')
+
+      let trusted = false
+      const backing: Record<string, unknown> = {}
+      const mockSettings: NonNullable<PiframeMainContext['settings']> = {
+        getAll: (scope) => (scope === 'project' && !trusted ? {} : { ...backing }),
+        get: (key, scope) => (scope === 'project' && !trusted ? undefined : backing[key]),
+        set: (key, value, scope) => {
+          if (scope === 'project' && !trusted) {
+            throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+          }
+          backing[key] = value
+        },
+        delete: (key, scope) => {
+          if (scope === 'project' && !trusted) {
+            throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+          }
+          delete backing[key]
+        },
+        reset: (scope) => {
+          if (scope === 'project' && !trusted) {
+            throw new Error('Cannot save vault-local extension settings: the current vault is not trusted.')
+          }
+          for (const k of Object.keys(backing)) delete backing[k]
+        }
+      }
+
+      const { call, dispose } = createHarness(vault, { settings: mockSettings })
+      try {
+        await expect(
+          call('env.select', { relPath, pythonPath: TEST_PYTHON! })
+        ).rejects.toThrow(/not trusted/i)
+        await expect(
+          call('env.addCustom', { pythonPath: TEST_PYTHON!, label: 'Local Py' })
+        ).rejects.toThrow(/not trusted/i)
+
+        // Trust vault -> saving succeeds and persists via ctx.settings
+        trusted = true
+        const selected = await call<{ environment: { pythonPath: string } | null }>('env.select', {
+          relPath,
+          pythonPath: TEST_PYTHON!
+        })
+        const selTrusted = await call<{ pythonPath: string | null; source: string }>('env.getSelection', {
+          relPath
+        })
+        expect(selTrusted.source).toBe('notebook')
+        expect(selTrusted.pythonPath).toBe(selected.environment?.pythonPath)
+
+        // Revoking trust hides vault Python selection again
+        trusted = false
+        const selUntrusted = await call<{ pythonPath: string | null; source: string }>(
+          'env.getSelection',
+          { relPath }
+        )
+        expect(selUntrusted.source).toBe('none')
+        expect(selUntrusted.pythonPath).toBeNull()
+      } finally {
+        await dispose()
+      }
+    }
   )
 })
