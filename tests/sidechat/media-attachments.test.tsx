@@ -207,10 +207,17 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     const sendBtn = container.querySelector<HTMLButtonElement>('button.sidechat-send')!
     expect(sendBtn.disabled).toBe(false)
 
-    await act(async () => {
-      sendBtn.click()
+    vi.mocked(chat.send).mockImplementationOnce(async (...args) => {
+      args[4]?.(chat.activeId!)
+      return false
     })
-    expect(chat.send).toHaveBeenCalledWith('', undefined, [imgAttachment], undefined)
+    await act(async () => { sendBtn.click() })
+    expect(chat.send).toHaveBeenCalledWith('', undefined, [imgAttachment], undefined, expect.any(Function))
+    expect(container.querySelector('.sidechat-attachment-chip')).not.toBeNull()
+    expect(discardMediaMock).not.toHaveBeenCalled()
+    await act(async () => { sendBtn.click() })
+    expect(chat.send).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(chat.send).mock.calls[1]?.[2]).toEqual([imgAttachment])
     expect(container.querySelector('.sidechat-attachment-chip')).toBeNull()
   })
 

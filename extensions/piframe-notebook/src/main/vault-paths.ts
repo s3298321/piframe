@@ -1,11 +1,12 @@
 /**
  * Strict vault path validation and canonicalization for `piframe-notebook` backend RPCs.
- * Rejects NUL bytes, absolute paths, `..` traversal, `.piframe/` paths, and escaping symlinks.
+ * Rejects NUL bytes, absolute paths, `..` traversal, `.pi/` and `.piframe/` paths, and escaping symlinks.
  */
 
 import { lstatSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
+export const PI_DIR = '.pi'
 export const PIFRAME_DIR = '.piframe'
 
 export type VaultPathErrorCode = 'EINVAL' | 'EACCES' | 'ENOENT'
@@ -26,7 +27,7 @@ export interface NormalizeRelPathOptions {
 
 export interface ResolveVaultPathOptions {
   allowEmpty?: boolean
-  allowPiframe?: boolean
+  allowPiDir?: boolean
   mustExist?: boolean
 }
 
@@ -72,8 +73,16 @@ export function normalizeRelPath(rawPath: string, options?: NormalizeRelPathOpti
   return normalized
 }
 
+export function isInsidePiDir(relPath: string): boolean {
+  return relPath === PI_DIR || relPath.startsWith(`${PI_DIR}/`)
+}
+
 export function isInsidePiframeDir(relPath: string): boolean {
   return relPath === PIFRAME_DIR || relPath.startsWith(`${PIFRAME_DIR}/`)
+}
+
+export function isInsideReservedDir(relPath: string): boolean {
+  return isInsidePiDir(relPath) || isInsidePiframeDir(relPath)
 }
 
 export function isPathInsideRoot(realRoot: string, candidate: string): boolean {
@@ -98,8 +107,9 @@ export function resolveVaultPath(
   options?: ResolveVaultPathOptions
 ): string {
   const normalized = normalizeRelPath(relPath, { allowEmpty: options?.allowEmpty })
-  if (!options?.allowPiframe && normalized.length > 0 && isInsidePiframeDir(normalized)) {
-    throw new VaultPathError('EACCES', `Access to ${PIFRAME_DIR} is not allowed: ${relPath}`)
+  if (!options?.allowPiDir && normalized.length > 0 && isInsideReservedDir(normalized)) {
+    const blocked = isInsidePiframeDir(normalized) ? PIFRAME_DIR : PI_DIR
+    throw new VaultPathError('EACCES', `Access to ${blocked} is not allowed: ${relPath}`)
   }
 
   const realRoot = realpathSync(vaultPath)

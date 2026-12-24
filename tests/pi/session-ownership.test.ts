@@ -1,16 +1,15 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
-import { PiAuthManager, PiSdkService } from '../../src/main/pi'
+import { getPiDefaultSessionDir, PiAuthManager, PiSdkService } from '../../src/main/pi'
 import { VaultManager } from '../../src/main/vault'
 import type { PiStreamEvent } from '../../src/shared/types'
 
 describe('PiSdkService window session ownership', () => {
   let vaultDir: string
   let agentDir: string
-  let userDataDir: string
   let vaultManager: VaultManager
   let authManager: PiAuthManager
   let extensionManager: PiframeExtensionManager
@@ -21,9 +20,8 @@ describe('PiSdkService window session ownership', () => {
   beforeEach(() => {
     vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-owner-vault-'))
     agentDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-owner-agent-'))
-    userDataDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-owner-user-'))
 
-    vaultManager = new VaultManager({ userDataDir })
+    vaultManager = new VaultManager({ piframeHomeDir: path.join(agentDir, 'piframe-home') })
     vaultManager.open(vaultDir)
 
     authManager = new PiAuthManager({ agentDir })
@@ -31,7 +29,8 @@ describe('PiSdkService window session ownership', () => {
     piService = new PiSdkService(vaultManager, {
       authManager,
       extensionManager,
-      agentDir
+      agentDir,
+      sessionsWatchDebounceMs: 30
     })
 
     events = []
@@ -48,7 +47,6 @@ describe('PiSdkService window session ownership', () => {
     vaultManager.close()
     rmSync(vaultDir, { recursive: true, force: true })
     rmSync(agentDir, { recursive: true, force: true })
-    rmSync(userDataDir, { recursive: true, force: true })
   })
 
   it('claims ownership on createSession, blocks conflicting windows, and releases on switch or window close', async () => {
@@ -115,14 +113,69 @@ describe('PiSdkService window session ownership', () => {
 
   it('tracks viewed sessions independently per window and prevents non-owners from clearing unread', async () => {
     const s1 = await piService.createSession('Unread test', 101)
-    vaultManager.upsertSessionMeta({ ...s1, status: 'unread' })
+    vaultManager.setSessionUnread(s1.id, true)
 
     // Non-owner window 202 calling setViewedSession cannot clear unread on window 101's session
     await piService.setViewedSession(s1.id, 202)
-    expect(vaultManager.getSessionMeta(s1.id)?.status).toBe('unread')
+    expect(vaultManager.isSessionUnread(s1.id)).toBe(true)
 
     // Owner window 101 viewing s1 clears unread -> idle
     await piService.setViewedSession(s1.id, 101)
-    expect(vaultManager.getSessionMeta(s1.id)?.status).toBe('idle')
+    expect(vaultManager.isSessionUnread(s1.id)).toBe(false)
+
+    // Stale unread ids not present on disk or in memory are pruned by listSessions (I1)
+    vaultManager.setSessionUnread('ghost-deleted-session', true)
+    expect(vaultManager.getUnreadSessionIds()).toContain('ghost-deleted-session')
+    await piService.listSessions()
+    expect(vaultManager.getUnreadSessionIds()).not.toContain('ghost-deleted-session')
+  })
+
+  it('stores sessions in Pi default <agentDir>/sessions/<encoded-cwd>/ with zero folder footprint and watches external CLI writes', async () => {
+    const realVault = vaultManager.getVaultPath()!
+    const expectedDir = getPiDefaultSessionDir(realVault, agentDir)
+    const created = await piService.createSession('CLI Coexistence', 101)
+    expect(path.dirname(created.sessionFile)).toBe(expectedDir)
+    expect(existsSync(path.join(vaultDir, '.piframe'))).toBe(false)
+
+    // Simulate standalone `pi` CLI creating a new session in the shared sessions directory
+    events = []
+    mkdirSync(expectedDir, { recursive: true })
+    const cliFile = path.join(expectedDir, '2026-12-23_cli-session.jsonl')
+    writeFileSync(
+      cliFile,
+      [
+        JSON.stringify({
+          type: 'session',
+          version: 3,
+          id: 'cli-sess-1',
+          timestamp: '2026-12-23T12:00:00.000Z',
+          cwd: realVault
+        }),
+        JSON.stringify({
+          type: 'message',
+          id: 'm1',
+          parentId: null,
+          timestamp: '2026-12-23T12:00:01.000Z',
+          message: { role: 'user', content: 'Hello from standalone pi CLI', timestamp: 1000 }
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    )
+
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    const cliEvent = events.find(
+      (e) => e.type === 'session_updated' && e.sessionId === 'cli-sess-1'
+    )
+    expect(cliEvent?.type === 'session_updated' && cliEvent.session.title).toBe(
+      'Hello from standalone pi CLI'
+    )
+
+    // Simulate external deletion of the CLI session file
+    events = []
+    rmSync(cliFile, { force: true })
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(events.some((e) => e.type === 'session_deleted' && e.sessionId === 'cli-sess-1')).toBe(
+      true
+    )
   })
 })

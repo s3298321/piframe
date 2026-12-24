@@ -1,6 +1,6 @@
 /**
  * File-backed persistence for selected existing Python 3 environments at
- * `<vault>/.piframe/opencourse/env.json`.
+ * `<vault>/.pi/extension-data/piframe-opencourse/env.json`.
  */
 import { atomicWriteJson, envConfigPath, readJsonFile } from './paths'
 

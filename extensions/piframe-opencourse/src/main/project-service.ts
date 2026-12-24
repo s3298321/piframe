@@ -1,6 +1,6 @@
 /**
  * Course project workspace scaffolding & external editor launching.
- * Zero database: project state lives in `<vault>/.piframe/opencourse/courses/<id>/projects/`.
+ * Zero database: project state lives in `<vault>/.pi/extension-data/piframe-opencourse/courses/<id>/projects/`.
  */
 import { spawn } from 'node:child_process'
 import {

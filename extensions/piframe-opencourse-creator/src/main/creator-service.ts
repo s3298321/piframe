@@ -1,7 +1,7 @@
 /**
  * Core backend service for `piframe-opencourse-creator`.
  *
- * Manages created courses under `<vault>/.piframe/opencourse/courses/<courseId>/`
+ * Manages created courses under `<vault>/.pi/extension-data/piframe-opencourse/courses/<courseId>/`
  * (the exact shared directory used by `piframe-opencourse`), in-memory edit sessions,
  * crash recovery journals, attachments, portable ZIP exports, and live Pi authoring tools.
  */

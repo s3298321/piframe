@@ -2,7 +2,7 @@
 
 A standard [Pi](https://github.com/earendil-works/pi) extension package with a `"piframe"` backend (`main`) and `.ipynb` file-handler UI for viewing, editing, and executing Python Jupyter notebooks using **existing Python 3 environments** already installed on your machine.
 
-- **No bundled or downloaded Python:** `piframe-notebook` never bundles, downloads, or provisions Python runtimes. It discovers and validates existing Python 3 interpreters on your machine (vault `.venv`/`venv`, Conda/Mamba, pyenv, Homebrew, system `python3`, or any custom path you enter) and persists your selection per notebook and per vault in `<vault>/.piframe/notebook-env.json`.
+- **No bundled or downloaded Python:** `piframe-notebook` never bundles, downloads, or provisions Python runtimes. It discovers and validates existing Python 3 interpreters on your machine (vault `.venv`/`venv`, Conda/Mamba, pyenv, Homebrew, system `python3`, or any custom path you enter) and persists your selection per notebook and per vault in `<vault>/.pi/extension-data/piframe-notebook/env.json`. Interpreters inside the vault (e.g. `.venv/bin/python`) are saved as portable vault-relative paths; interpreters outside the vault remain absolute paths (machine-specific).
 - **Vanilla `pi` TUI compatible:** Registers `./index.ts` with a `/notebook` command (zero runtime npm dependencies); vanilla `pi` ignores the `"piframe"` manifest field.
 - **piframe backend (`./dist/piframe/main.mjs`):**
   - Discovers and validates existing Python 3 environments (`env.discover`, `env.validate`, `env.addCustom`, `env.removeCustom`, `env.getSelection`, `env.select`)

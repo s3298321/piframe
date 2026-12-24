@@ -54,7 +54,7 @@ export function normalizeAssetsDir(dir: unknown): string {
     .replace(/^\/+|\/+$/g, '')
     .split('/')
     .filter((part) => part && part !== '.' && part !== '..')
-  if (segments.length === 0 || segments[0] === '.piframe') return '.assets'
+  if (segments.length === 0 || segments[0] === '.pi' || segments[0] === '.piframe') return '.assets'
   return segments.join('/')
 }
 

@@ -1,18 +1,18 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions/manager'
 import { PiAuthManager, PiSdkService } from '../../src/main/pi'
 import { parseSessionJsonl, summarizeSessionFile } from '../../src/main/pi/session-store'
-import { VaultDatabase } from '../../src/main/vault/db'
+import { PiframeStateStore } from '../../src/main/vault/piframe-store'
 import type { VaultAccessPort } from '../../src/main/pi/types'
 
 describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
   let tmpDir: string
   let vaultDir: string
   let agentDir: string
-  let db: VaultDatabase
+  let store: PiframeStateStore
   let authManager: PiAuthManager
   let extensionManager: PiframeExtensionManager
   let service: PiSdkService
@@ -21,16 +21,19 @@ describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
     tmpDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-voice-pi-'))
     vaultDir = path.join(tmpDir, 'vault')
     agentDir = path.join(tmpDir, 'agent')
-    db = new VaultDatabase(vaultDir)
-    db.updateSettings({ activeFilePath: 'notes/roadmap.md' })
+    mkdirSync(vaultDir, { recursive: true })
+    store = new PiframeStateStore(agentDir)
+    store.updateSettings(vaultDir, { activeFilePath: 'notes/roadmap.md' })
 
     const vaultPort: VaultAccessPort = {
       getVaultPath: () => vaultDir,
-      getSettings: () => db.getSettings(),
-      listSessionMeta: () => db.listSessionMeta(),
-      getSessionMeta: (id) => db.getSessionMeta(id),
-      upsertSessionMeta: (meta) => db.upsertSessionMeta(meta),
-      deleteSessionMeta: (id) => db.deleteSessionMeta(id)
+      getSettings: () => store.getMergedSettings(vaultDir).settings,
+      getUnreadSessionIds: () => store.getUnreadSessionIds(vaultDir),
+      isSessionUnread: (id) => store.isSessionUnread(vaultDir, id),
+      setSessionUnread: (id, unread) => store.setSessionUnread(vaultDir, id, unread),
+      pruneUnreadSessions: (validIds) => {
+        store.pruneUnreadSessions(vaultDir, validIds)
+      }
     }
 
     authManager = new PiAuthManager({ agentDir })
@@ -42,7 +45,6 @@ describe('PiSdkService voice-mode coexistence & JSONL safety', () => {
     await service.dispose()
     await extensionManager.dispose()
     await authManager.dispose()
-    db.close()
     rmSync(tmpDir, { recursive: true, force: true })
   })
 

@@ -9,7 +9,7 @@ A standard [Pi](https://github.com/earendil-works/pi) extension package that giv
 
 Both tools are read-only, parallel-safe, and have zero runtime npm dependencies:
 - Inside **piframe**, they read live state directly from the host bridge (`globalThis.__PIFRAME__`).
-- In standalone **`pi` CLI** sessions opened inside a piframe vault, they automatically fall back to reading `<cwd>/.piframe/piframe.db` in read-only mode.
+- In standalone **`pi` CLI** sessions opened inside a piframe workspace, they automatically fall back to reading `<cwd>/.piframe/state.json`.
 
 ## Slash Command
 

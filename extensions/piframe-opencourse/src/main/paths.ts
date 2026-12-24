@@ -1,5 +1,5 @@
 /**
- * Strict path helpers and atomic JSON persistence under `<vault>/.piframe/opencourse/`.
+ * Strict path helpers and atomic JSON persistence under `<vault>/.pi/extension-data/piframe-opencourse/`.
  * Zero database: every piece of OpenCourse data is stored as plain files on disk.
  */
 import { randomUUID } from 'node:crypto'
@@ -22,6 +22,19 @@ export function opencourseRoot(vaultPath: string): string {
 
 export function envConfigPath(vaultPath: string): string {
   return path.join(opencourseRoot(vaultPath), 'env.json')
+}
+
+export function opencourseGitignorePath(vaultPath: string): string {
+  return path.join(opencourseRoot(vaultPath), '.gitignore')
+}
+
+export function ensureOpenCourseGitignore(vaultPath: string): void {
+  const dir = opencourseRoot(vaultPath)
+  mkdirSync(dir, { recursive: true })
+  const gitignorePath = opencourseGitignorePath(vaultPath)
+  if (!existsSync(gitignorePath)) {
+    writeFileSync(gitignorePath, 'state.json\n', 'utf8')
+  }
 }
 
 export function activeStatePath(vaultPath: string): string {

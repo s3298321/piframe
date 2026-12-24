@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import activate from '../src/main/index'
 import {
   NOTEBOOK_EVENT_NAME,
@@ -61,6 +61,7 @@ function createHarness(vaultPath: string | null) {
 describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
   const tempDirs: string[] = []
   const disposers: Array<() => Promise<void>> = []
+  let prevAgentDir: string | undefined
 
   function makeTempDir(prefix: string): string {
     const dir = mkdtempSync(path.join(tmpdir(), prefix))
@@ -68,8 +69,18 @@ describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
     return dir
   }
 
+  beforeEach(() => {
+    prevAgentDir = process.env.PI_CODING_AGENT_DIR
+    process.env.PI_CODING_AGENT_DIR = makeTempDir('pnb-agent-')
+  })
+
   afterEach(async () => {
     await Promise.allSettled(disposers.splice(0).map((d) => d()))
+    if (prevAgentDir === undefined) {
+      delete process.env.PI_CODING_AGENT_DIR
+    } else {
+      process.env.PI_CODING_AGENT_DIR = prevAgentDir
+    }
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -89,7 +100,7 @@ describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
     )
   })
 
-  it('strictly validates relPath inside vaultPath (rejects traversal, absolute, .piframe, escaping symlinks)', async () => {
+  it('strictly validates relPath inside vaultPath (rejects traversal, absolute, .pi, .piframe, escaping symlinks)', async () => {
     const vault = makeTempDir('pnb-rpc-sec-')
     const outside = makeTempDir('pnb-rpc-outside-')
     const secretFile = path.join(outside, 'secret.ipynb')
@@ -103,7 +114,10 @@ describe('piframe-notebook backend RPC (src/main/index.ts)', () => {
       /traversal/i
     )
     await expect(call('kernel.status', { relPath: '/etc/passwd' })).rejects.toThrow(/Absolute/)
-    await expect(call('kernel.status', { relPath: '.piframe/notebook-env.json' })).rejects.toThrow(
+    await expect(call('kernel.status', { relPath: '.pi/settings.json' })).rejects.toThrow(
+      /\.pi/
+    )
+    await expect(call('kernel.status', { relPath: '.piframe/state.json' })).rejects.toThrow(
       /\.piframe/
     )
     await expect(call('kernel.status', { relPath: 'a\0b.ipynb' })).rejects.toThrow(/NUL/)

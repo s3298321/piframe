@@ -92,17 +92,9 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   dictationModel: null
 }
 
-/**
- * Vault-wide settings synchronized across all open windows in the same vault.
- * Per-window layout/navigation fields (`activeWorkspaceId`, `activeFilePath`, `chatOpen`,
- * `chatWidth`, `sidebarWidth`, `expandedFolders`) remain independent per open window.
- */
-export const SHARED_VAULT_SETTING_KEYS = [
-  'theme',
-  'textScale',
-  'hiddenRibbonWorkspaces',
-  'showHiddenFiles',
-  'fileHandlerOverrides',
+// Persistence and window broadcasts are different policies. Folder provider
+// preferences can affect where user content is sent and require project trust.
+export const PROVIDER_SETTING_KEYS = [
   'threadTitleGeneration',
   'voiceProvider',
   'voiceModel',
@@ -110,6 +102,37 @@ export const SHARED_VAULT_SETTING_KEYS = [
   'dictationProvider',
   'dictationModel'
 ] as const satisfies ReadonlyArray<keyof VaultSettings>
+
+export const PIFRAME_SETTING_KEYS = [
+  'theme',
+  'textScale',
+  'hiddenRibbonWorkspaces',
+  'showHiddenFiles',
+  'fileHandlerOverrides',
+  ...PROVIDER_SETTING_KEYS
+] as const satisfies ReadonlyArray<keyof VaultSettings>
+
+/**
+ * Vault-wide settings synchronized across all open windows in the same vault.
+ * Per-window layout/navigation fields (`activeWorkspaceId`, `activeFilePath`, `chatOpen`,
+ * `chatWidth`, `sidebarWidth`, `expandedFolders`) remain independent per open window.
+ */
+export const SHARED_VAULT_SETTING_KEYS = [
+  'theme', 'textScale', 'showHiddenFiles', 'hiddenRibbonWorkspaces', 'fileHandlerOverrides',
+  ...PROVIDER_SETTING_KEYS
+] as const satisfies ReadonlyArray<keyof VaultSettings>
+
+export type PiframeSettingsScope = 'global' | 'vault'
+
+export type PiframeSettingKey = (typeof PIFRAME_SETTING_KEYS)[number]
+
+export interface ResolvedPiframeSettings {
+  settings: VaultSettings
+  globalSettings: Pick<VaultSettings, PiframeSettingKey>
+  overriddenKeys: PiframeSettingKey[]
+  settingsWarnings?: string[]
+  providerOverridesAllowed?: boolean
+}
 
 export interface WindowContextInfo {
   windowId: number
@@ -263,7 +286,7 @@ export interface PiToolActivity {
 export type ChatAttachmentKind = 'image'
 
 export interface ChatAttachment {
-  /** Unique attachment ID (also filename stem in `.piframe/chat-media/`). */
+  /** Unique attachment ID (also filename stem in the ephemeral chat-media temp dir). */
   id: string
   kind: ChatAttachmentKind
   /** Display filename shown in composer previews and sent messages. */
@@ -272,7 +295,7 @@ export interface ChatAttachment {
   mimeType: string
   /** File size in bytes. */
   size: number
-  /** Stored filename inside `.piframe/chat-media/` (e.g. "<uuid>.png"). */
+  /** Stored filename inside the ephemeral chat-media temp dir (e.g. "<uuid>.png"). */
   storageName: string
   /** `piframe-asset://chat-media/<storageName>` URL (or data URL fallback) for UI display. */
   url: string
@@ -874,6 +897,7 @@ export type PiStreamEvent =
   | { sessionId: string; type: 'queue_update'; steering: string[]; followUp: string[] }
   | { sessionId: string; type: 'compaction_start'; reason: string }
   | { sessionId: string; type: 'compaction_end'; aborted?: boolean; errorMessage?: string }
+  | { sessionId: string; type: 'transcript_changed' }
   | { sessionId: string; type: 'session_updated'; session: PiSessionSummary }
   | { sessionId: string; type: 'session_deleted' }
   | { sessionId: string; type: 'state_changed'; state: PiLiveState }

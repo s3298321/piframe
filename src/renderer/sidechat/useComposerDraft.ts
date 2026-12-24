@@ -30,11 +30,13 @@ export function useComposerDraft(tab: string | null, storageKey?: string) {
     }
   }, [key, text])
 
-  function setText(value: string | ((previous: string) => string)): void {
-    if (!tab) return
+  function setText(value: string | ((previous: string) => string), target = tab): void {
+    if (!target) return
     setDrafts((previous) => ({
       ...previous,
-      [tab]: typeof value === 'function' ? value(previous[tab] ?? readPersistedDraft(key)) : value
+      [target]: typeof value === 'function'
+        ? value(previous[target] ?? readPersistedDraft(persistKeyForTab(storageKey, target)))
+        : value
     }))
   }
 

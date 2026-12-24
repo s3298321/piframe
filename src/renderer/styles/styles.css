@@ -1086,7 +1086,11 @@ button.sidechat-close:hover { color: var(--fg); background: var(--chip-bg); }
 }
 .settings-modal-content {
   flex: 1; min-width: 0; overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 1.15rem 1.35rem 1.5rem;
+}
+.settings-modal-content > .pf-settings-header {
+  margin-bottom: 1rem;
 }
 .settings-modal-content h3 { margin: 0 0 0.35rem; font-size: 1rem; }
 .settings-modal-lead { margin: 0 0 1rem; color: var(--muted); font-size: 0.84rem; line-height: 1.5; }
@@ -1683,22 +1687,24 @@ button.ghost.settings-disclosure-toggle {
 .settings-section-stack .settings-card {
   margin-bottom: 0;
 }
-
-.settings-tab-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 0.95rem;
-}
-.settings-tab-header .settings-modal-lead {
-  margin-bottom: 0;
-}
-
-.settings-scope-switch {
+.settings-card-title-row {
   display: inline-flex;
-  gap: 6px;
-  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.settings-override-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.settings-override-badge {
+  font-size: 0.7rem;
+  font-weight: 550;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(128, 128, 128, 0.16));
+  color: var(--text);
 }
 
 .settings-extensions-stack {

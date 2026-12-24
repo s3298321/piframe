@@ -1,9 +1,8 @@
 /**
- * Internal interfaces for the decoupled `pi --mode rpc` backend.
+ * Internal interfaces for the embedded Pi SDK backend.
  */
 
-import type { PiSessionSummary, VaultSettings } from '../../shared/types'
-import type { SessionMetaInput } from '../vault/db'
+import type { VaultSettings } from '../../shared/types'
 
 export interface ImageContent {
   type: 'image'
@@ -17,13 +16,14 @@ export type PiImageNormalizer = (
 ) => { bytes: Uint8Array; mimeType: string } | null
 
 /**
- * Minimal vault port required by `PiRpcService` (no Electron imports, easy to mock in tests).
+ * Minimal vault port required by `PiSdkService` (no Electron imports, easy to mock in tests).
  */
 export interface VaultAccessPort {
   getVaultPath(): string | null
   getSettings(): VaultSettings
-  listSessionMeta(): PiSessionSummary[]
-  getSessionMeta(sessionId: string): PiSessionSummary | null
-  upsertSessionMeta(meta: SessionMetaInput): void
-  deleteSessionMeta(sessionId: string): boolean
+  setProjectTrusted?(vaultPath: string, trusted: boolean): void
+  getUnreadSessionIds(): string[]
+  isSessionUnread(sessionId: string): boolean
+  setSessionUnread(sessionId: string, unread: boolean): void
+  pruneUnreadSessions(validSessionIds: ReadonlySet<string>): void
 }

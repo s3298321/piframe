@@ -3,13 +3,13 @@
  * Uses pure JSONL parsing (`session-store.ts`) with mtime/size cache validation.
  */
 
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, lstat } from 'node:fs/promises'
 import type {
   PiSessionSearchMatch,
   PiSessionSearchMatchSource,
   PiSessionSummary
 } from '../../shared/types'
-import { extractTextFromContent, parseSessionJsonl, type RawSessionEntry } from './session-store'
+import { cwdMatches, extractTextFromContent, parseSessionJsonl, type RawSessionEntry } from './session-store'
 
 interface IndexedMessage {
   text: string
@@ -19,6 +19,8 @@ interface IndexedMessage {
 interface CachedDiskContent {
   sessionFile: string
   mtimeMs: number
+  ctimeMs: number
+  vault?: string
   size: number
   messages: IndexedMessage[]
   combinedLower: string
@@ -120,7 +122,8 @@ export class SessionSearchIndex {
 
   async search(
     rawQuery: string,
-    sessions: readonly PiSessionSummary[]
+    sessions: readonly PiSessionSummary[],
+    vault?: string
   ): Promise<PiSessionSearchMatch[]> {
     const normalized = rawQuery.replace(/\s+/g, ' ').trim().toLowerCase()
     if (!normalized) return []
@@ -133,7 +136,7 @@ export class SessionSearchIndex {
       const lowerTitle = session.title.toLowerCase()
       const titleMatchesAll = terms.every((term) => lowerTitle.includes(term))
 
-      const content = await this.getSessionContent(session)
+      const content = await this.getSessionContent(session, vault)
       const contentMatchesAll =
         content.combinedLower.length > 0 && terms.every((term) => content.combinedLower.includes(term))
 
@@ -162,7 +165,8 @@ export class SessionSearchIndex {
   }
 
   private async getSessionContent(
-    session: PiSessionSummary
+    session: PiSessionSummary,
+    vault?: string
   ): Promise<{ messages: IndexedMessage[]; combinedLower: string }> {
     if (!session.sessionFile) {
       return { messages: [], combinedLower: '' }
@@ -170,10 +174,13 @@ export class SessionSearchIndex {
 
     const cached = this.cache.get(session.id)
     try {
-      const fileStat = await stat(session.sessionFile)
+      const fileStat = await lstat(session.sessionFile)
+      if (!fileStat.isFile()) return { messages: [], combinedLower: '' }
       if (
         cached &&
         cached.sessionFile === session.sessionFile &&
+        cached.vault === vault &&
+        cached.ctimeMs === fileStat.ctimeMs &&
         cached.mtimeMs === fileStat.mtimeMs &&
         cached.size === fileStat.size
       ) {
@@ -181,9 +188,15 @@ export class SessionSearchIndex {
       }
       const raw = await readFile(session.sessionFile, 'utf-8')
       const parsed = parseSessionJsonl(raw)
+      if (vault && (parsed.header?.id !== session.id || !cwdMatches(parsed.header.cwd, vault))) {
+        this.invalidate(session.id)
+        return { messages: [], combinedLower: '' }
+      }
       const indexed = indexBranchMessages(parsed.branch)
       const entry: CachedDiskContent = {
         sessionFile: session.sessionFile,
+        vault,
+        ctimeMs: fileStat.ctimeMs,
         mtimeMs: fileStat.mtimeMs,
         size: fileStat.size,
         ...indexed

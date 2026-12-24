@@ -1,12 +1,13 @@
 /**
  * Strict vault path validation, canonicalization, and symlink escape protection.
  * Rejects traversal (`..`), absolute paths, Windows drive prefixes, NUL bytes,
- * `.piframe` access, and symlinks resolving outside `vaultPath`.
+ * `.pi` and `.piframe` access, and symlinks resolving outside `vaultPath`.
  */
 
 import { lstatSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
+export const PI_DIR = '.pi'
 export const PIFRAME_DIR = '.piframe'
 
 export type VaultPathErrorCode = 'EINVAL' | 'EACCES' | 'ENOENT'
@@ -27,7 +28,7 @@ export interface NormalizeRelPathOptions {
 
 export interface ResolveVaultPathOptions {
   allowEmpty?: boolean
-  allowPiframe?: boolean
+  allowPiDir?: boolean
   mustExist?: boolean
 }
 
@@ -77,9 +78,19 @@ export function normalizeRelPath(rawPath: string, options?: NormalizeRelPathOpti
   return normalized
 }
 
+/** Returns true if the normalized relative path is `.pi` or inside `.pi/`. */
+export function isInsidePiDir(relPath: string): boolean {
+  return relPath === PI_DIR || relPath.startsWith(`${PI_DIR}/`)
+}
+
 /** Returns true if the normalized relative path is `.piframe` or inside `.piframe/`. */
 export function isInsidePiframeDir(relPath: string): boolean {
   return relPath === PIFRAME_DIR || relPath.startsWith(`${PIFRAME_DIR}/`)
+}
+
+/** Returns true if the normalized relative path is inside `.pi/` or `.piframe/`. */
+export function isInsideReservedDir(relPath: string): boolean {
+  return isInsidePiDir(relPath) || isInsidePiframeDir(relPath)
 }
 
 /** Returns true if `candidate` equals `realRoot` or is strictly inside `realRoot`. */
@@ -109,7 +120,7 @@ function getNodeErrorCode(err: unknown): string | undefined {
 
 /**
  * Resolves a vault-relative path to a canonical absolute path inside `vaultPath`,
- * enforcing lexical containment, `.piframe/` protection, and `fs.realpathSync` symlink checks.
+ * enforcing lexical containment, `.pi/` and `.piframe/` protection, and `fs.realpathSync` symlink checks.
  */
 export function resolveVaultPath(
   vaultPath: string,
@@ -117,8 +128,9 @@ export function resolveVaultPath(
   options?: ResolveVaultPathOptions
 ): string {
   const normalized = normalizeRelPath(relPath, { allowEmpty: options?.allowEmpty })
-  if (!options?.allowPiframe && normalized.length > 0 && isInsidePiframeDir(normalized)) {
-    throw new VaultPathError('EACCES', `Access to ${PIFRAME_DIR} is not allowed: ${relPath}`)
+  if (!options?.allowPiDir && normalized.length > 0 && isInsideReservedDir(normalized)) {
+    const blocked = isInsidePiframeDir(normalized) ? PIFRAME_DIR : PI_DIR
+    throw new VaultPathError('EACCES', `Access to ${blocked} is not allowed: ${relPath}`)
   }
 
   const realRoot = getRealVaultRoot(vaultPath)

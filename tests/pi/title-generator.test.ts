@@ -202,7 +202,7 @@ describe('PiSdkService automatic thread title generation lifecycle', () => {
     mkdirSync(userDataDir, { recursive: true })
     mkdirSync(vaultDir, { recursive: true })
     mkdirSync(piAgentDir, { recursive: true })
-    vm = new VaultManager({ userDataDir })
+    vm = new VaultManager({ piframeHomeDir: userDataDir })
     vm.open(vaultDir)
     authManager = new PiAuthManager({ agentDir: piAgentDir })
     extManager = new PiframeExtensionManager()
@@ -349,8 +349,9 @@ describe('PiSdkService automatic thread title generation lifecycle', () => {
           assistantResponse: '[Model error: 401 Unauthorized]'
         })
       )
-      await vi.waitFor(() => {
-        expect(vm.getSessionMeta(s1.id)?.title).toBe('API Auth Troubleshooting')
+      await vi.waitFor(async () => {
+        const listed = await service.listSessions()
+        expect(listed.find((s) => s.id === s1.id)?.title).toBe('API Auth Troubleshooting')
       })
 
       // Case B: assistant message ends with stopReason: 'error' + agent_end
@@ -387,7 +388,9 @@ describe('PiSdkService automatic thread title generation lifecycle', () => {
   })
 
   it('does not generate titles when disabled by default, and never overwrites a manual rename', async () => {
-    // Disabled by default:
+    // A denied folder cannot turn title generation on or redirect the provider.
+    vm.setProjectTrusted(vaultDir, true)
+    vm.updateSettings({ threadTitleGeneration: enabledConfig }, 'vault')
     const generateTitle = vi.fn<() => Promise<string | null>>(async () => 'Should Not Apply')
     const service = new PiSdkService(vm, {
       authManager,
@@ -397,6 +400,7 @@ describe('PiSdkService automatic thread title generation lifecycle', () => {
     })
 
     try {
+      await service.setVaultTrust('denied')
       const s1 = await service.createSession()
       const { managed: m1, emitAgentEvent: emit1 } = accessManaged(service, s1.id)
       m1.session.prompt = vi.fn(async () => {
@@ -410,7 +414,7 @@ describe('PiSdkService automatic thread title generation lifecycle', () => {
       await service.sendMessage(s1.id, 'hello there')
       await new Promise((resolve) => setTimeout(resolve, 20))
       expect(generateTitle).not.toHaveBeenCalled()
-      expect(vm.getSessionMeta(s1.id)?.title).toBe('hello there')
+      expect((await service.listSessions()).find((s) => s.id === s1.id)?.title).toBe('hello there')
 
       // Now enable, but manually rename while title generation is in flight:
       vm.updateSettings({ threadTitleGeneration: enabledConfig })
@@ -443,7 +447,7 @@ describe('PiSdkService automatic thread title generation lifecycle', () => {
       resolveTitle('Late Generated Title')
       await new Promise((resolve) => setTimeout(resolve, 20))
 
-      expect(vm.getSessionMeta(s2.id)?.title).toBe('My Custom Title')
+      expect((await service.listSessions()).find((s) => s.id === s2.id)?.title).toBe('My Custom Title')
     } finally {
       await service.dispose()
     }

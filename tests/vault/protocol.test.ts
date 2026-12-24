@@ -9,14 +9,16 @@ describe('createPiframeAssetHandler HTML CSP hardening', () => {
 
   beforeEach(() => {
     vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-protocol-test-'))
-    mkdirSync(path.join(vaultDir, '.piframe', 'opencourse', 'viz'), { recursive: true })
+    mkdirSync(path.join(vaultDir, '.pi', 'extension-data', 'piframe-opencourse', 'viz'), {
+      recursive: true
+    })
     writeFileSync(
-      path.join(vaultDir, '.piframe', 'opencourse', 'viz', 'index.html'),
+      path.join(vaultDir, '.pi', 'extension-data', 'piframe-opencourse', 'viz', 'index.html'),
       '<!doctype html><html><body>hi</body></html>',
       'utf8'
     )
     writeFileSync(
-      path.join(vaultDir, '.piframe', 'opencourse', 'viz', 'app.js'),
+      path.join(vaultDir, '.pi', 'extension-data', 'piframe-opencourse', 'viz', 'app.js'),
       'console.log("ok")',
       'utf8'
     )
@@ -29,7 +31,7 @@ describe('createPiframeAssetHandler HTML CSP hardening', () => {
   it('applies strict connect-src none CSP on HTML files served over piframe-asset://vault/', async () => {
     const handler = createPiframeAssetHandler(() => vaultDir)
     const htmlRes = await handler(
-      new Request('piframe-asset://vault/.piframe/opencourse/viz/index.html')
+      new Request('piframe-asset://vault/.pi/extension-data/piframe-opencourse/viz/index.html')
     )
     expect(htmlRes.status).toBe(200)
     expect(htmlRes.headers.get('content-type')).toContain('text/html')
@@ -37,7 +39,7 @@ describe('createPiframeAssetHandler HTML CSP hardening', () => {
     expect(htmlRes.headers.get('content-security-policy')).toContain("default-src 'self' piframe-asset:")
 
     const jsRes = await handler(
-      new Request('piframe-asset://vault/.piframe/opencourse/viz/app.js')
+      new Request('piframe-asset://vault/.pi/extension-data/piframe-opencourse/viz/app.js')
     )
     expect(jsRes.status).toBe(200)
     expect(jsRes.headers.get('content-type')).toContain('text/javascript')

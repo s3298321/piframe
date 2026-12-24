@@ -1,13 +1,25 @@
 /**
- * Pure Node.js reader/scanner for `pi` JSONL session files under `<vault>/.piframe/sessions/`.
+ * Pure Node.js reader/scanner for `pi` JSONL session files.
  * Zero dependency on `@earendil-works/pi-coding-agent`.
  *
  * Supports v1 (linear) and v2/v3 (tree via `id`/`parentId`), reconstructs the active branch,
- * pairs tool calls with tool results (preserving `details` for Phase 2 extension renderers),
+ * pairs tool calls with tool results (preserving `details` for extension renderers),
  * preserves `custom` entries (`customData`), and derives fallback titles from the first user message.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  type Stats
+} from 'node:fs'
 import path from 'node:path'
 import type {
   ChatAttachment,
@@ -17,7 +29,11 @@ import type {
   PiThinkingLevel,
   PiToolActivity
 } from '../../shared/types'
-import { isValidChatMediaFileName, PIFRAME_DIR, toChatMediaUrl } from '../vault/paths'
+import {
+  isValidChatMediaFileName,
+  peekChatMediaStagingDir,
+  toChatMediaUrl
+} from '../vault/paths'
 
 const VALID_THINKING_LEVELS = new Set<PiThinkingLevel>([
   'off',
@@ -55,14 +71,106 @@ export interface ParsedSessionFile {
   branch: RawSessionEntry[]
 }
 
-export function getVaultSessionsDir(vaultPath: string): string {
-  return path.join(vaultPath, PIFRAME_DIR, 'sessions')
+export interface UnifiedDiskSessionEntry {
+  sessionId: string
+  sessionFile: string
+  mtimeMs: number
+  ctimeMs: number
+  size: number
+  cwd?: string
+  lastEntryId: string | null
+  diskSummary: PiSessionSummary
 }
 
-export function ensureVaultSessionsDir(vaultPath: string): string {
-  const dir = getVaultSessionsDir(vaultPath)
-  mkdirSync(dir, { recursive: true })
-  return dir
+export interface ScanSessionsDirOptions {
+  /** Validate even in default directories since Pi encodes both slashes and hyphens as hyphens. */
+  filterCwd?: string
+  unreadSessionIds?: ReadonlySet<string>
+  onReadError?: (file: string) => void
+  /** Unified per-session disk cache keyed by `sessionId`. Only pure disk values are cached. */
+  cache?: Map<string, UnifiedDiskSessionEntry>
+}
+
+function canonicalCwd(target: string): string {
+  const resolved = path.resolve(target)
+  try {
+    return realpathSync(resolved)
+  } catch {
+    return resolved
+  }
+}
+
+export function cwdMatches(headerCwd: string | undefined, targetCwd: string): boolean {
+  if (typeof headerCwd !== 'string' || headerCwd.trim().length === 0) return false
+  if (headerCwd === targetCwd) return true
+  const a = canonicalCwd(headerCwd)
+  const b = canonicalCwd(targetCwd)
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+}
+
+/**
+ * Reads only the final non-empty JSONL line from `sessionFile` (scanning backward from EOF)
+ * and returns its entry `id` if it is a non-header session entry.
+ * Returns `null` when the file is empty, contains only a session header, or has an incomplete line.
+ */
+export function readLastEntryIdFromSessionFile(sessionFile: string): string | null {
+  if (!sessionFile || !existsSync(sessionFile)) return null
+  let fd: number | null = null
+  try {
+    fd = openSync(sessionFile, 'r')
+    const stat = statSync(sessionFile)
+    const fileSize = stat.size
+    if (fileSize === 0) return null
+
+    let chunkSize = Math.min(fileSize, 8192)
+    while (true) {
+      const start = Math.max(0, fileSize - chunkSize)
+      const length = fileSize - start
+      const buffer = Buffer.allocUnsafe(length)
+      const bytesRead = readSync(fd, buffer, 0, length, start)
+      const text = buffer.subarray(0, bytesRead).toString('utf8')
+
+      // Trim trailing whitespace/newlines to locate the last non-empty line.
+      let endIdx = text.length
+      while (endIdx > 0 && (text[endIdx - 1] === '\n' || text[endIdx - 1] === '\r' || text[endIdx - 1] === ' ' || text[endIdx - 1] === '\t')) {
+        endIdx -= 1
+      }
+      if (endIdx === 0) {
+        if (start === 0) return null
+        chunkSize = Math.min(fileSize, chunkSize * 2)
+        continue
+      }
+
+      const newlineIdx = text.lastIndexOf('\n', endIdx - 1)
+      if (newlineIdx === -1 && start > 0) {
+        // The last line is longer than the current chunk; expand window.
+        chunkSize = Math.min(fileSize, chunkSize * 2)
+        continue
+      }
+
+      const lastLine = text.slice(newlineIdx + 1, endIdx).trim()
+      if (!lastLine) return null
+      try {
+        const parsed: unknown = JSON.parse(lastLine)
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+        const obj = parsed as Record<string, unknown>
+        if (obj.type === 'session') return null
+        return typeof obj.id === 'string' && obj.id.length > 0 ? obj.id : null
+      } catch {
+        return null
+      }
+    }
+  } catch {
+    return null
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd)
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
 }
 
 /** Parses JSONL session text strictly on LF (`\n`), stripping optional CR (`\r`). */
@@ -611,7 +719,25 @@ export function buildMessagesFromBranch(branch: readonly RawSessionEntry[]): PiC
         converted.text = pendingDisplay.text
         if (pendingDisplay.quote) converted.quote = pendingDisplay.quote
         if (pendingDisplay.attachments && pendingDisplay.attachments.length > 0) {
-          converted.attachments = pendingDisplay.attachments
+          const inlineDataAttachments = converted.attachments ?? []
+          const stagingDir = peekChatMediaStagingDir()
+          converted.attachments = pendingDisplay.attachments.map((att, idx) => {
+            if (att.storageName) {
+              const stagedExists =
+                stagingDir !== null && existsSync(path.join(stagingDir, att.storageName))
+              if (!stagedExists) {
+                const inlineFallback = inlineDataAttachments[idx]
+                if (inlineFallback?.url.startsWith('data:')) {
+                  return {
+                    ...att,
+                    storageName: '',
+                    url: inlineFallback.url
+                  }
+                }
+              }
+            }
+            return att
+          })
         }
       }
       pendingDisplay = null
@@ -663,7 +789,12 @@ export function summarizeSessionFile(
     return null
   }
 
-  const parsed = parseSessionJsonl(raw)
+  return summarizeParsedSession(sessionFile, stat, parseSessionJsonl(raw), cachedMeta)
+}
+
+function summarizeParsedSession(
+  sessionFile: string, stat: Stats, parsed: ParsedSessionFile, cachedMeta?: PiSessionSummary | null
+): PiSessionSummary {
   const id =
     parsed.header?.id ||
     cachedMeta?.id ||
@@ -756,42 +887,100 @@ export function summarizeSessionFile(
   }
 }
 
-/** Scans `<vault>/.piframe/sessions/` for `.jsonl` session files and merges with cached metadata. */
-export function scanVaultSessions(
-  vaultPath: string,
-  storedMetaList: readonly PiSessionSummary[]
-): PiSessionSummary[] {
-  const sessionsDir = getVaultSessionsDir(vaultPath)
-  const storedById = new Map<string, PiSessionSummary>()
-  const storedByFile = new Map<string, PiSessionSummary>()
-  for (const meta of storedMetaList) {
-    storedById.set(meta.id, meta)
-    if (meta.sessionFile) storedByFile.set(meta.sessionFile, meta)
-  }
-
-  const summariesById = new Map<string, PiSessionSummary>()
-
-  if (existsSync(sessionsDir)) {
-    let entries: string[]
-    try {
-      entries = readdirSync(sessionsDir)
-    } catch {
-      entries = []
-    }
-    for (const name of entries) {
-      if (!name.endsWith('.jsonl')) continue
-      const fullPath = path.join(sessionsDir, name)
-      const cached = storedByFile.get(fullPath) ?? null
-      const summary = summarizeSessionFile(fullPath, cached)
-      if (!summary) continue
-      const byId = storedById.get(summary.id)
-      if (byId) {
-        if (byId.status === 'unread') summary.status = 'unread'
-        if (summary.title === 'New chat' && byId.title && byId.title !== 'New chat') {
-          summary.title = byId.title
-        }
+/** Bound discovery reads so foreign vaults and embedded images never require a full scan. */
+export function readSessionHeader(file: string): RawSessionHeader | null {
+  const fd = openSync(file, 'r')
+  try {
+    const chunk = Buffer.allocUnsafe(4096)
+    const parts: Buffer[] = []
+    for (let offset = 0; offset < 1024 * 1024; offset += chunk.length) {
+      const count = readSync(fd, chunk, 0, chunk.length, offset)
+      const bytes = chunk.subarray(0, count)
+      const end = bytes.indexOf(10)
+      if (end < 0 && count === chunk.length) {
+        parts.push(Buffer.from(bytes))
+        continue
       }
-      summariesById.set(summary.id, summary)
+      parts.push(end < 0 ? bytes : bytes.subarray(0, end))
+      try {
+        const header = JSON.parse(Buffer.concat(parts).toString('utf8'))
+        return header?.type === 'session' && typeof header.id === 'string' && header.id
+          ? header as RawSessionHeader : null
+      } catch {
+        return null
+      }
+    }
+    return null
+  } finally {
+    closeSync(fd)
+  }
+}
+
+export function readSessionHeaderCwd(file: string): string | undefined {
+  try {
+    return readSessionHeader(file)?.cwd
+  } catch {
+    return undefined
+  }
+}
+
+export function readDiskSession(
+  file: string, vault: string | undefined, previous?: UnifiedDiskSessionEntry
+): UnifiedDiskSessionEntry | null {
+  const stat = lstatSync(file)
+  if (!stat.isFile()) return null
+  const { size, mtimeMs, ctimeMs } = stat
+  if (previous && previous.sessionFile === file && previous.size === size &&
+      previous.mtimeMs === mtimeMs && previous.ctimeMs === ctimeMs) {
+    return !vault || cwdMatches(previous.cwd, vault) ? previous : null
+  }
+  const header = readSessionHeader(file)
+  if (!header || (vault && !cwdMatches(header.cwd, vault))) return null
+  const parsed = parseSessionJsonl(readFileSync(file, 'utf8'))
+  if (parsed.header?.id !== header.id || parsed.header.cwd !== header.cwd) return null
+  return {
+    sessionId: header.id, sessionFile: file, cwd: header.cwd, size, mtimeMs, ctimeMs,
+    lastEntryId: parsed.entries.at(-1)?.id ?? null,
+    diskSummary: summarizeParsedSession(file, stat, parsed)
+  }
+}
+
+/** Cache only records belonging to this vault. A failed enumeration is not a deletion. */
+export function scanSessionsDir(
+  sessionsDir: string,
+  options?: ScanSessionsDirOptions
+): PiSessionSummary[] {
+  const cache = options?.cache
+  const summariesById = new Map<string, PiSessionSummary>()
+  const byFile = new Map(Array.from(cache?.values() ?? [], entry => [entry.sessionFile, entry]))
+  let names: string[] = []
+  try {
+    names = readdirSync(sessionsDir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      options?.onReadError?.(sessionsDir)
+      return []
+    }
+  }
+  cache?.clear()
+  for (const name of names) {
+    if (!name.endsWith('.jsonl')) continue
+    const file = path.join(sessionsDir, name)
+    try {
+      const entry = readDiskSession(file, options?.filterCwd, byFile.get(file))
+      if (!entry) continue
+      cache?.set(entry.sessionId, entry)
+      summariesById.set(entry.sessionId, {
+        ...entry.diskSummary,
+        status: options?.unreadSessionIds?.has(entry.sessionId) ? 'unread' : 'idle'
+      })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      // Retain the previous fingerprint for reconciliation, but never expose an
+      // unreadable record as a validated result.
+      const previous = byFile.get(file)
+      if (previous) cache?.set(previous.sessionId, previous)
+      options?.onReadError?.(file)
     }
   }
 
@@ -804,23 +993,28 @@ export function scanVaultSessions(
 }
 
 /** Reads and parses all UI messages for a session file directly from disk. */
-export function readSessionMessagesFromDisk(sessionFile: string): PiChatMessage[] {
+export function readSessionMessagesFromDisk(
+  sessionFile: string, expected?: { id: string; vault: string }
+): PiChatMessage[] {
   if (!sessionFile || !existsSync(sessionFile)) return []
   try {
     const raw = readFileSync(sessionFile, 'utf8')
     const parsed = parseSessionJsonl(raw)
+    if (expected && (parsed.header?.id !== expected.id || !cwdMatches(parsed.header.cwd, expected.vault))) {
+      return []
+    }
     return buildMessagesFromBranch(parsed.branch)
   } catch {
     return []
   }
 }
 
-/** Safely deletes a `.jsonl` session file on disk if it exists inside the vault's sessions directory. */
-export function deleteSessionFileOnDisk(vaultPath: string, sessionFile: string): void {
-  if (!sessionFile) return
-  const sessionsDir = path.resolve(getVaultSessionsDir(vaultPath))
+/** Safely deletes a `.jsonl` session file on disk only if it resides strictly inside `sessionsDir`. */
+export function deleteSessionFileOnDisk(sessionsDir: string, sessionFile: string): void {
+  if (!sessionFile || !sessionsDir) return
+  const resolvedDir = path.resolve(sessionsDir)
   const resolved = path.resolve(sessionFile)
-  if (!resolved.startsWith(sessionsDir + path.sep)) return
+  if (!resolved.startsWith(resolvedDir + path.sep)) return
   try {
     if (existsSync(resolved)) {
       rmSync(resolved, { force: true })

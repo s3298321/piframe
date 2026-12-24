@@ -21,7 +21,7 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
   beforeEach(() => {
     vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-fl-vault-'))
     userDataDir = mkdtempSync(path.join(tmpdir(), 'piframe-fl-userdata-'))
-    vm = new VaultManager({ userDataDir })
+    vm = new VaultManager({ piframeHomeDir: userDataDir })
     layer = new PrivateFileLayer({ kdfParams: FAST_SCRYPT })
     vm.open(vaultDir)
     vm.setFileLayer(Object.assign(layer, { extensionId: 'piframe-private', promptEntryUrl: null }))
@@ -47,15 +47,13 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
       status: 'ok'
     })
 
-    // Tree includes .piframe (with no private actions) plus logical encrypted files with lock badges
+    // Tree contains only the logical encrypted files with lock badges (zero .piframe/ directory)
     const tree = vm.getTree()
     expect(tree.map((n) => ({ path: n.path, badge: n.badge, protected: n.protected }))).toEqual([
-      { path: '.piframe', badge: undefined, protected: undefined },
       { path: 'report.md', badge: 'lock', protected: true },
       { path: 'scan.pdf', badge: 'lock', protected: true }
     ])
-    expect(tree[0]!.contextActions).toBeUndefined()
-    expect(tree[1]!.contextActions?.[0]?.label).toBe('Make Non-Private')
+    expect(tree[0]!.contextActions?.[0]?.label).toBe('Make Non-Private')
 
     // Normal VaultManager read/write works transparently
     const text = vm.readText('report.md')
@@ -98,26 +96,27 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     expect(lockedRes.headers.get('cache-control')).toBe('no-store')
   })
 
-  it('allows reading and editing inside .piframe while forbidding making anything inside .piframe private', async () => {
+  it('allows reading and editing inside .pi while forbidding making anything inside .pi private', async () => {
     layer.setupPassword(vaultDir, 'vault-pass')
+    mkdirSync(path.join(vaultDir, '.pi'), { recursive: true })
 
-    const created = vm.createFile('.piframe', 'notes.txt', 'hello')
-    expect(created.path).toBe('.piframe/notes.txt')
-    expect(vm.readText('.piframe/notes.txt').content).toBe('hello')
-    expect(vm.writeText('.piframe/notes.txt', 'edited').status).toBe('ok')
-    expect(vm.readText('.piframe/notes.txt').content).toBe('edited')
+    const created = vm.createFile('.pi', 'notes.txt', 'hello')
+    expect(created.path).toBe('.pi/notes.txt')
+    expect(vm.readText('.pi/notes.txt').content).toBe('hello')
+    expect(vm.writeText('.pi/notes.txt', 'edited').status).toBe('ok')
+    expect(vm.readText('.pi/notes.txt').content).toBe('edited')
 
-    // Context menu omits Make Private / Make Folder Private for .piframe and its contents
-    expect(vm.getNodeContextActions('.piframe')).toEqual([])
-    expect(vm.getNodeContextActions('.piframe/notes.txt')).toEqual([])
+    // Context menu omits Make Private / Make Folder Private for .pi and its contents
+    expect(vm.getNodeContextActions('.pi')).toEqual([])
+    expect(vm.getNodeContextActions('.pi/notes.txt')).toEqual([])
 
-    // Direct action attempts against .piframe or children are rejected
-    const folderAttempt = await vm.runNodeContextAction(ACTION_MAKE_FOLDER_PRIVATE, '.piframe')
+    // Direct action attempts against .pi or children are rejected
+    const folderAttempt = await vm.runNodeContextAction(ACTION_MAKE_FOLDER_PRIVATE, '.pi')
     expect(folderAttempt.status).toBe('error')
-    const fileAttempt = await vm.runNodeContextAction(ACTION_MAKE_FILE_PRIVATE, '.piframe/notes.txt')
+    const fileAttempt = await vm.runNodeContextAction(ACTION_MAKE_FILE_PRIVATE, '.pi/notes.txt')
     expect(fileAttempt.status).toBe('error')
-    expect(existsSync(path.join(vaultDir, '.piframe', 'notes.txt'))).toBe(true)
-    expect(existsSync(path.join(vaultDir, '.piframe', 'notes.txt.pifenc'))).toBe(false)
+    expect(existsSync(path.join(vaultDir, '.pi', 'notes.txt'))).toBe(true)
+    expect(existsSync(path.join(vaultDir, '.pi', 'notes.txt.pifenc'))).toBe(false)
   })
 
   it('wipes key on vault switch / close', async () => {

@@ -32,7 +32,7 @@ describe('Pi skills discovery and enable/disable via settings.json', () => {
     mkdirSync(vaultDir, { recursive: true })
     mkdirSync(agentDir, { recursive: true })
 
-    vm = new VaultManager({ userDataDir })
+    vm = new VaultManager({ piframeHomeDir: userDataDir })
     vm.open(vaultDir)
     authManager = new PiAuthManager({ agentDir })
     extManager = new PiframeExtensionManager()

@@ -36,6 +36,7 @@ export {
   saveCustomProvider
 } from './custom-providers'
 export {
+  cleanupChatMediaStagingDir,
   discardChatMedia,
   MAX_CHAT_IMAGE_BYTES,
   type MediaStagingInput,
@@ -52,15 +53,28 @@ export {
   type PiSdkServiceOptions,
   type PiVoiceContext
 } from './service'
+export {
+  ensureSessionsDir,
+  expandTildePath,
+  getPiDefaultSessionDir,
+  pathsEqual,
+  PI_SESSION_DIR_ENV,
+  type ResolvedSessionDir,
+  resolveVaultSessionsDir,
+  type ResolveVaultSessionsDirOptions,
+  sessionCwdMatches
+} from './session-dir'
 export { SessionSearchIndex } from './session-search'
 export {
   deleteSessionFileOnDisk,
-  ensureVaultSessionsDir,
-  getVaultSessionsDir,
   parseSessionJsonl,
+  readLastEntryIdFromSessionFile,
+  readSessionHeaderCwd,
   readSessionMessagesFromDisk,
-  scanVaultSessions,
-  summarizeSessionFile
+  scanSessionsDir,
+  type ScanSessionsDirOptions,
+  summarizeSessionFile,
+  type UnifiedDiskSessionEntry
 } from './session-store'
 export {
   buildTitleGenerationPrompt,

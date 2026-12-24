@@ -3,7 +3,7 @@
  *
  * Self-contained with zero runtime npm dependencies so it works identically in:
  * - `piframe` desktop app (live active-view awareness + rich inline `propose_flashcards` chat block)
- * - vanilla `pi` TUI (reads `<cwd>/.piframe/opencourse/*.json` directly + `ctx.ui.confirm` fallback)
+ * - vanilla `pi` TUI (reads `<cwd>/.pi/extension-data/piframe-opencourse/*.json` directly + `ctx.ui.confirm` fallback)
  *
  * CRITICAL INVARIANT: All course reading & search tools strictly strip quiz answers,
  * quiz explanations, exercise solutions, exercise tests, and expected outputs so the
@@ -25,7 +25,7 @@ import path from 'node:path'
 
 export const PROPOSE_FLASHCARDS_TOOL_NAME = 'propose_flashcards'
 export const PROPOSE_FLASHCARDS_REQUEST_TYPE = 'opencourse.propose_flashcards'
-const OPENCOURSE_REL_ROOT = '.piframe/opencourse'
+const OPENCOURSE_REL_ROOT = '.pi/extension-data/piframe-opencourse'
 const MAX_CHUNK_CHARS = 7_000
 const MAX_CARD_TEXT = 4_000
 const MAX_PROPOSAL_CARDS = 10

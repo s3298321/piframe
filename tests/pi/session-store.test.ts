@@ -4,27 +4,32 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { formatQuotePrefix } from '../../src/main/pi/service'
 import { SessionSearchIndex } from '../../src/main/pi/session-search'
+import { ensureSessionsDir, getPiDefaultSessionDir } from '../../src/main/pi/session-dir'
 import {
   buildMessagesFromBranch,
   extractInlineQuoteFromPrompt,
   parseSessionJsonl,
   readSessionMessagesFromDisk,
-  scanVaultSessions,
+  scanSessionsDir,
   summarizeSessionFile
 } from '../../src/main/pi/session-store'
 
 describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
+  let tmpDir: string
   let vaultDir: string
+  let agentDir: string
   let sessionsDir: string
 
   beforeEach(() => {
-    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-sessions-'))
-    sessionsDir = path.join(vaultDir, '.piframe', 'sessions')
-    mkdirSync(sessionsDir, { recursive: true })
+    tmpDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-sessions-'))
+    vaultDir = path.join(tmpDir, 'vault')
+    agentDir = path.join(tmpDir, 'agent')
+    mkdirSync(vaultDir, { recursive: true })
+    sessionsDir = ensureSessionsDir(getPiDefaultSessionDir(vaultDir, agentDir))
   })
 
   afterEach(() => {
-    rmSync(vaultDir, { recursive: true, force: true })
+    rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('reconstructs active branch, pairs toolResults (preserving details), and keeps customData', () => {
@@ -194,7 +199,7 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
       'utf8'
     )
 
-    const sessions = scanVaultSessions(vaultDir, [])
+    const sessions = scanSessionsDir(sessionsDir)
     expect(sessions).toHaveLength(1)
     expect(sessions[0]!.title).toBe('Discuss quantum computing roadmap')
 
@@ -234,6 +239,66 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
         context:
           'OpenCourse lesson in "Python 101" (course_id="c1"), module "Basics" (module_id="basics"), lesson "Hello, Python" (lesson_id="hello-python").'
       }
+    })
+  })
+
+  it('falls back to embedded base64 data: URL when a legacy display record references a missing staged chat-media file (G3)', () => {
+    const sampleB64 = Buffer.from('fake-png-bytes').toString('base64')
+    const lines = [
+      JSON.stringify({
+        type: 'session',
+        version: 3,
+        id: 'sess-legacy-media',
+        timestamp: '2026-10-01T10:00:00.000Z',
+        cwd: vaultDir
+      }),
+      JSON.stringify({
+        type: 'custom',
+        id: 'c1',
+        parentId: null,
+        timestamp: '2026-10-01T10:00:01.000Z',
+        customType: 'piframe.message-media',
+        data: {
+          prompt: 'Describe this screenshot',
+          text: 'Describe this screenshot',
+          attachments: [
+            {
+              id: 'att-1',
+              kind: 'image',
+              name: 'screenshot.png',
+              mimeType: 'image/png',
+              size: 14,
+              storageName: 'missing123456.png'
+            }
+          ]
+        }
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'm1',
+        parentId: 'c1',
+        timestamp: '2026-10-01T10:00:02.000Z',
+        message: {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Describe this screenshot' },
+            { type: 'image', data: sampleB64, mimeType: 'image/png' }
+          ],
+          timestamp: 1000
+        }
+      })
+    ]
+
+    const parsed = parseSessionJsonl(lines.join('\n'))
+    const messages = buildMessagesFromBranch(parsed.branch)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.attachments).toHaveLength(1)
+    expect(messages[0]?.attachments?.[0]).toMatchObject({
+      id: 'att-1',
+      name: 'screenshot.png',
+      mimeType: 'image/png',
+      storageName: '',
+      url: `data:image/png;base64,${sampleB64}`
     })
   })
 })

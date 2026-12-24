@@ -21,6 +21,9 @@ import {
   type PiSkillDescriptor,
   type PiThinkingLevel,
   type PiframeExtensionDescriptor,
+  type PiframeSettingKey,
+  type PiframeSettingsScope,
+  type ResolvedPiframeSettings,
   type SettingsTabId,
   type ThemeId,
   type ThemeState,
@@ -36,7 +39,7 @@ import {
   parseReadingPercent,
   stepReadingScale
 } from '../../core'
-import { Button, IconButton, SettingsScopeSwitch, Switch } from '@piframe/ui/react'
+import { Button, IconButton, SettingsHeader, SettingsScopeSwitch, Switch } from '@piframe/ui/react'
 import ActionButton, { Icon, type ActionIcon } from '../components/ActionButton'
 import PiframeLogo from '../components/PiframeLogo'
 import { ProviderLogo } from '../components/ProviderLogo'
@@ -62,8 +65,8 @@ export interface SettingsModalProps {
   settings: VaultSettings | null
   theme: ThemeId
   themeState?: ThemeState
-  onThemeChange: (theme: ThemeId) => Promise<void>
-  onUpdateSettings: (patch: Partial<VaultSettings>) => Promise<void>
+  onThemeChange: (theme: ThemeId, scope?: PiframeSettingsScope) => Promise<void>
+  onUpdateSettings: (patch: Partial<VaultSettings>, scope?: PiframeSettingsScope) => Promise<void>
   onPiStateChanged?: () => void
   onClose: () => void
   /** Test seam for injecting a module loader in JSDOM/Vitest. */
@@ -304,33 +307,122 @@ export default function SettingsModal({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
+  // Piframe settings scope (Global ~/.piframe/settings.json vs This Vault <vault>/.piframe/settings.json)
+  const [piframeScope, setPiframeScope] = useState<PiframeSettingsScope>('global')
+  const activePiframeScope: PiframeSettingsScope = vaultPath ? piframeScope : 'global'
+  const [scopedSettings, setScopedSettings] = useState<ResolvedPiframeSettings | null>(null)
+
+  useEffect(() => {
+    if (!vaultPath && piframeScope === 'vault') {
+      setPiframeScope('global')
+    }
+  }, [vaultPath, piframeScope])
+
+  const displayedSettings: VaultSettings | null = useMemo(() => {
+    if (!settings && !scopedSettings) return null
+    if (activePiframeScope === 'global' && scopedSettings) {
+      const base = settings ?? scopedSettings.settings
+      return { ...base, ...scopedSettings.globalSettings }
+    }
+    if (scopedSettings) {
+      return { ...(settings ?? scopedSettings.settings), ...scopedSettings.settings }
+    }
+    return settings
+  }, [settings, scopedSettings, activePiframeScope])
+
+  const providerOverridesBlocked =
+    activePiframeScope === 'vault' && scopedSettings?.providerOverridesAllowed === false
+  const displayedTheme: ThemeId = displayedSettings?.theme ?? theme
+
+  const overriddenKeySet = useMemo(
+    () => new Set<PiframeSettingKey>(scopedSettings?.overriddenKeys ?? []),
+    [scopedSettings]
+  )
+
+  const settingsRequest = useRef(0)
+  const refreshScopedSettings = useCallback(async (): Promise<void> => {
+    const request = ++settingsRequest.current
+    if (typeof window.piframe?.vault?.getScopedSettings !== 'function') return
+    try {
+      const resolved = await window.piframe.vault.getScopedSettings()
+      if (resolved && request === settingsRequest.current) setScopedSettings(resolved)
+    } catch {
+      // Non-fatal in mock/test environments.
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshScopedSettings()
+    const off = window.piframe.vault?.onSettingsChanged?.(() => void refreshScopedSettings())
+    return () => {
+      settingsRequest.current++
+      off?.()
+    }
+  }, [vaultPath, refreshScopedSettings])
+
+  const applyPiframeSettingPatch = useCallback(
+    async (patch: Partial<VaultSettings>): Promise<void> => {
+      await onUpdateSettings(patch, activePiframeScope)
+      await refreshScopedSettings()
+    },
+    [onUpdateSettings, activePiframeScope, refreshScopedSettings]
+  )
+
+  const applyPiframeThemeChange = useCallback(
+    async (nextTheme: ThemeId): Promise<void> => {
+      try {
+        await onThemeChange(nextTheme, activePiframeScope)
+      } catch (err) {
+        setError((err as Error).message)
+      }
+      await refreshScopedSettings()
+    },
+    [onThemeChange, activePiframeScope, refreshScopedSettings]
+  )
+
+  const handleResetVaultOverride = useCallback(
+    async (keys: PiframeSettingKey[]): Promise<void> => {
+      if (typeof window.piframe?.vault?.resetVaultSettingOverride !== 'function') return
+      try {
+        const next = await window.piframe.vault.resetVaultSettingOverride(keys)
+        if (next) {
+          settingsRequest.current++
+          setScopedSettings(next)
+        }
+      } catch (err) {
+        setError((err as Error).message)
+      }
+    },
+    []
+  )
+
   // Editable text size percentage input
   const [textSizeDraft, setTextSizeDraft] = useState(() =>
-    formatReadingScale(settings?.textScale ?? 1)
+    formatReadingScale(displayedSettings?.textScale ?? 1)
   )
 
   useEffect(() => {
-    setTextSizeDraft(formatReadingScale(settings?.textScale ?? 1))
-  }, [settings?.textScale])
+    setTextSizeDraft(formatReadingScale(displayedSettings?.textScale ?? 1))
+  }, [displayedSettings?.textScale])
 
   const handleStepTextSize = (direction: 1 | -1): void => {
-    if (!settings) return
-    const next = stepReadingScale(settings.textScale, direction)
-    if (next === clampReadingScale(settings.textScale)) return
+    if (!displayedSettings) return
+    const next = stepReadingScale(displayedSettings.textScale, direction)
+    if (next === clampReadingScale(displayedSettings.textScale)) return
     setTextSizeDraft(formatReadingScale(next))
-    void onUpdateSettings({ textScale: next })
+    void applyPiframeSettingPatch({ textScale: next })
   }
 
   const handleCommitTextSize = (): void => {
-    if (!settings) return
+    if (!displayedSettings) return
     const parsed = parseReadingPercent(textSizeDraft)
     if (parsed === null) {
-      setTextSizeDraft(formatReadingScale(settings.textScale))
+      setTextSizeDraft(formatReadingScale(displayedSettings.textScale))
       return
     }
     setTextSizeDraft(formatReadingScale(parsed))
-    if (parsed !== clampReadingScale(settings.textScale)) {
-      void onUpdateSettings({ textScale: parsed })
+    if (parsed !== clampReadingScale(displayedSettings.textScale)) {
+      void applyPiframeSettingPatch({ textScale: parsed })
     }
   }
 
@@ -839,7 +931,7 @@ export default function SettingsModal({
 
   const hasConnectedTitleProvider = connectedTitleProviders.length > 0
   const titleGen: ThreadTitleGenerationSettings =
-    settings?.threadTitleGeneration ?? DEFAULT_THREAD_TITLE_GENERATION_SETTINGS
+    displayedSettings?.threadTitleGeneration ?? DEFAULT_THREAD_TITLE_GENERATION_SETTINGS
 
   const selectedTitleProviderId =
     titleGen.provider && availableModelsByProvider.has(titleGen.provider)
@@ -867,9 +959,9 @@ export default function SettingsModal({
     : pickDefaultThinkingLevel(selectedTitleModel)
 
   const handleToggleTitleGeneration = (): void => {
-    if (!settings) return
+    if (!displayedSettings) return
     if (titleGen.enabled) {
-      void onUpdateSettings({
+      void applyPiframeSettingPatch({
         threadTitleGeneration: { ...titleGen, enabled: false }
       })
       return
@@ -884,7 +976,7 @@ export default function SettingsModal({
       providerModels.find((m) => m.id === titleGen.modelId) ??
       pickDefaultTitleModel(providerModels)
     const nextThinkingLevel = pickDefaultThinkingLevel(nextModel, titleGen.thinkingLevel)
-    void onUpdateSettings({
+    void applyPiframeSettingPatch({
       threadTitleGeneration: {
         enabled: true,
         provider: nextProvider,
@@ -895,11 +987,11 @@ export default function SettingsModal({
   }
 
   const handleTitleProviderChange = (nextProvider: string): void => {
-    if (!settings) return
+    if (!displayedSettings) return
     const providerModels = availableModelsByProvider.get(nextProvider) ?? []
     const nextModel = pickDefaultTitleModel(providerModels)
     const nextThinkingLevel = pickDefaultThinkingLevel(nextModel, titleGen.thinkingLevel)
-    void onUpdateSettings({
+    void applyPiframeSettingPatch({
       threadTitleGeneration: {
         ...titleGen,
         provider: nextProvider,
@@ -910,10 +1002,10 @@ export default function SettingsModal({
   }
 
   const handleTitleModelChange = (nextModelId: string): void => {
-    if (!settings) return
+    if (!displayedSettings) return
     const nextModel = titleModelsForProvider.find((m) => m.id === nextModelId)
     const nextThinkingLevel = pickDefaultThinkingLevel(nextModel, titleGen.thinkingLevel)
-    void onUpdateSettings({
+    void applyPiframeSettingPatch({
       threadTitleGeneration: {
         ...titleGen,
         provider: selectedTitleProviderId ?? titleGen.provider,
@@ -924,13 +1016,58 @@ export default function SettingsModal({
   }
 
   const handleTitleThinkingLevelChange = (nextLevel: PiThinkingLevel): void => {
-    if (!settings) return
-    void onUpdateSettings({
+    if (!displayedSettings) return
+    void applyPiframeSettingPatch({
       threadTitleGeneration: {
         ...titleGen,
         thinkingLevel: nextLevel
       }
     })
+  }
+
+  const renderPiframeSettingsHeader = (title: string): JSX.Element => (
+    <SettingsHeader
+      title={title}
+      lead={
+        <>
+          Editing{' '}
+          <code>
+            {activePiframeScope === 'vault' ? '.piframe/settings.json' : '~/.piframe/settings.json'}
+          </code>
+          {activePiframeScope === 'vault' ? ' (overrides global)' : ''}.
+        </>
+      }
+      actions={
+        <SettingsScopeSwitch
+          value={activePiframeScope}
+          onChange={setPiframeScope}
+          vaultScopeValue="vault"
+          globalScopeValue="global"
+          disabled={!vaultPath}
+          vaultDisabled={!vaultPath}
+          ariaLabel="Settings scope"
+        />
+      }
+    />
+  )
+
+  const renderOverrideControls = (keys: PiframeSettingKey[], label: string): JSX.Element | null => {
+    if (activePiframeScope !== 'vault') return null
+    const isOverridden = keys.some((k) => overriddenKeySet.has(k))
+    if (!isOverridden) return null
+    return (
+      <span className="settings-override-meta">
+        <span className="settings-override-badge">Overridden</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={`Reset ${label} to global`}
+          onClick={() => void handleResetVaultOverride(keys)}
+        >
+          Reset to global
+        </Button>
+      </span>
+    )
   }
 
   const activeExtensionsScope: PiPackageScope = vaultPath ? extensionsScope : 'user'
@@ -1084,29 +1221,39 @@ export default function SettingsModal({
 
           <div className="settings-modal-content">
             {activeBuiltinTab &&
+              tab !== 'chat' &&
+              tab !== 'appearance' &&
               tab !== 'extensions' &&
               tab !== 'mcp' &&
               tab !== 'codemode' && <h3>{activeBuiltinTab.label}</h3>}
+            {(tab === 'chat' || tab === 'appearance') &&
+              activeBuiltinTab &&
+              renderPiframeSettingsHeader(activeBuiltinTab.label)}
             {tab === 'extensions' && (
-              <div className="settings-tab-header">
-                <div>
-                  <h3>Extensions</h3>
-                  <p className="settings-modal-lead">
+              <SettingsHeader
+                title="Extensions"
+                lead={
+                  <>
                     Install standard Pi extensions globally (<code>~/.pi/agent/</code>) or for this
                     vault (<code>.pi/</code>). Extensions declaring a <code>&quot;piframe&quot;</code>{' '}
                     manifest unlock file viewers, ribbon workspaces, and custom chat blocks while
                     staying compatible with vanilla <code>pi</code> TUI.
-                  </p>
-                </div>
-                {vaultPath && (
-                  <SettingsScopeSwitch
-                    value={activeExtensionsScope}
-                    ariaLabel="Extensions scope"
-                    onChange={handleSelectExtensionsScope}
-                  />
-                )}
-              </div>
+                  </>
+                }
+                actions={
+                  vaultPath ? (
+                    <SettingsScopeSwitch
+                      value={activeExtensionsScope}
+                      ariaLabel="Extensions scope"
+                      onChange={handleSelectExtensionsScope}
+                    />
+                  ) : undefined
+                }
+              />
             )}
+            {activeBuiltinTab && scopedSettings?.settingsWarnings?.map(warning => (
+              <div className="sidechat-error" role="alert" key={warning}>{warning}</div>
+            ))}
             {activeBuiltinTab && error && (
               <div className="sidechat-error" role="alert" style={{ marginBottom: '0.85rem' }}>
                 {error}
@@ -1972,11 +2119,20 @@ export default function SettingsModal({
             {/* ==================== CHAT TAB ==================== */}
             {tab === 'chat' && (
               <div className="settings-section-stack">
-                {settings && (
+                {providerOverridesBlocked && (
+                  <p className="meta">This vault uses global chat settings. Trust the vault in Extensions to enable provider overrides.</p>
+                )}
+                {!providerOverridesBlocked && displayedSettings && (
                   <div className="settings-card settings-title-gen-card">
                     <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
                       <div style={{ flex: '1 1 0', minWidth: 0 }}>
-                        <strong>Automatic thread title generation</strong>
+                        <div className="settings-card-title-row">
+                          <strong>Automatic thread title generation</strong>
+                          {renderOverrideControls(
+                            ['threadTitleGeneration'],
+                            'automatic thread title generation'
+                          )}
+                        </div>
                         <p className="meta" style={{ margin: '0.15rem 0 0' }}>
                           Start each thread with the trimmed initial message, then generate a
                           concise title automatically once the first response finishes.
@@ -2078,28 +2234,30 @@ export default function SettingsModal({
                   </div>
                 )}
 
-                {settings && (
+                {!providerOverridesBlocked && displayedSettings && (
                   <div className="settings-card settings-voice-card">
                     {(() => {
                       const configuredVoiceProviders = voiceProviders.filter((p) => p.available)
                       const activeVoiceProvider =
-                        (settings.voiceProvider
-                          ? configuredVoiceProviders.find((p) => p.id === settings.voiceProvider)
+                        (displayedSettings.voiceProvider
+                          ? configuredVoiceProviders.find(
+                              (p) => p.id === displayedSettings.voiceProvider
+                            )
                           : null) ??
                         configuredVoiceProviders[0] ??
                         null
                       const voiceModels = activeVoiceProvider?.models ?? []
                       const voiceOptions = activeVoiceProvider?.voices ?? []
                       const activeVoiceModel = activeVoiceProvider
-                        ? settings.voiceModel &&
-                          voiceModels.some((m) => m.id === settings.voiceModel)
-                          ? settings.voiceModel
+                        ? displayedSettings.voiceModel &&
+                          voiceModels.some((m) => m.id === displayedSettings.voiceModel)
+                          ? displayedSettings.voiceModel
                           : activeVoiceProvider.defaultModel
                         : ''
                       const activeVoiceId = activeVoiceProvider
-                        ? settings.voiceId &&
-                          voiceOptions.some((v) => v.id === settings.voiceId)
-                          ? settings.voiceId
+                        ? displayedSettings.voiceId &&
+                          voiceOptions.some((v) => v.id === displayedSettings.voiceId)
+                          ? displayedSettings.voiceId
                           : activeVoiceProvider.defaultVoice
                         : ''
 
@@ -2107,7 +2265,13 @@ export default function SettingsModal({
                         <>
                           <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
                             <div style={{ flex: '1 1 0', minWidth: 0 }}>
-                              <strong>Voice Mode</strong>
+                              <div className="settings-card-title-row">
+                                <strong>Voice Mode</strong>
+                                {renderOverrideControls(
+                                  ['voiceProvider', 'voiceModel', 'voiceId'],
+                                  'voice mode'
+                                )}
+                              </div>
                               <p className="meta" style={{ margin: '0.15rem 0 0' }}>
                                 Full-duplex speech-to-speech conversations delegating workspace
                                 tools to your pi session. Supported providers: OpenAI GPT-Live (API
@@ -2131,7 +2295,7 @@ export default function SettingsModal({
                                           (p) => p.id === nextProviderId
                                         ) ?? null
                                       : null
-                                    void onUpdateSettings({
+                                    void applyPiframeSettingPatch({
                                       voiceProvider: nextProvider?.id ?? null,
                                       voiceModel: nextProvider ? nextProvider.defaultModel : null,
                                       voiceId: nextProvider ? nextProvider.defaultVoice : null
@@ -2157,7 +2321,7 @@ export default function SettingsModal({
                                   disabled={!activeVoiceProvider || voiceModels.length === 0}
                                   onChange={(e) => {
                                     const nextModel = e.target.value || null
-                                    void onUpdateSettings({
+                                    void applyPiframeSettingPatch({
                                       ...(activeVoiceProvider
                                         ? { voiceProvider: activeVoiceProvider.id }
                                         : {}),
@@ -2182,7 +2346,7 @@ export default function SettingsModal({
                                   disabled={!activeVoiceProvider || voiceOptions.length === 0}
                                   onChange={(e) => {
                                     const nextVoice = e.target.value || null
-                                    void onUpdateSettings({
+                                    void applyPiframeSettingPatch({
                                       ...(activeVoiceProvider
                                         ? { voiceProvider: activeVoiceProvider.id }
                                         : {}),
@@ -2206,25 +2370,25 @@ export default function SettingsModal({
                   </div>
                 )}
 
-                {settings && (
+                {!providerOverridesBlocked && displayedSettings && (
                   <div className="settings-card settings-dictation-card">
                     {(() => {
                       const configuredDictationProviders = dictationProviders.filter(
                         (p) => p.available
                       )
                       const activeDictationProvider =
-                        (settings.dictationProvider
+                        (displayedSettings.dictationProvider
                           ? configuredDictationProviders.find(
-                              (p) => p.id === settings.dictationProvider
+                              (p) => p.id === displayedSettings.dictationProvider
                             )
                           : null) ??
                         configuredDictationProviders[0] ??
                         null
                       const dictationModels = activeDictationProvider?.models ?? []
                       const activeDictationModel = activeDictationProvider
-                        ? settings.dictationModel &&
-                          dictationModels.some((m) => m.id === settings.dictationModel)
-                          ? settings.dictationModel
+                        ? displayedSettings.dictationModel &&
+                          dictationModels.some((m) => m.id === displayedSettings.dictationModel)
+                          ? displayedSettings.dictationModel
                           : activeDictationProvider.defaultModel
                         : ''
 
@@ -2232,7 +2396,13 @@ export default function SettingsModal({
                         <>
                           <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
                             <div style={{ flex: '1 1 0', minWidth: 0 }}>
-                              <strong>Dictation</strong>
+                              <div className="settings-card-title-row">
+                                <strong>Dictation</strong>
+                                {renderOverrideControls(
+                                  ['dictationProvider', 'dictationModel'],
+                                  'dictation'
+                                )}
+                              </div>
                               <p className="meta" style={{ margin: '0.15rem 0 0' }}>
                                 Speech-to-text dictation in the chat composer. Live streaming with
                                 OpenAI and Mistral; fast clip transcription with Google, Groq,
@@ -2274,7 +2444,7 @@ export default function SettingsModal({
                                             (p) => p.id === nextProviderId
                                           ) ?? null
                                         : null
-                                      void onUpdateSettings({
+                                      void applyPiframeSettingPatch({
                                         dictationProvider: nextProvider?.id ?? null,
                                         dictationModel: nextProvider
                                           ? nextProvider.defaultModel
@@ -2301,7 +2471,7 @@ export default function SettingsModal({
                                     }
                                     onChange={(e) => {
                                       const nextModel = e.target.value || null
-                                      void onUpdateSettings({
+                                      void applyPiframeSettingPatch({
                                         ...(activeDictationProvider
                                           ? { dictationProvider: activeDictationProvider.id }
                                           : {}),
@@ -2331,7 +2501,10 @@ export default function SettingsModal({
             {tab === 'appearance' && (
               <div className="settings-section-stack">
                 <div className="settings-card">
-                  <strong>Theme</strong>
+                  <div className="settings-card-title-row">
+                    <strong>Theme</strong>
+                    {renderOverrideControls(['theme'], 'theme')}
+                  </div>
                   <div className="theme-picker-grid">
                     {(
                       [
@@ -2364,8 +2537,8 @@ export default function SettingsModal({
                       <button
                         key={opt.id}
                         type="button"
-                        className={`theme-option${theme === opt.id ? ' active' : ''}`}
-                        onClick={() => void onThemeChange(opt.id)}
+                        className={`theme-option${displayedTheme === opt.id ? ' active' : ''}`}
+                        onClick={() => void applyPiframeThemeChange(opt.id)}
                       >
                         <div className="theme-swatch-box">
                           <div className="swatch-side" style={{ background: opt.side }} />
@@ -2381,17 +2554,20 @@ export default function SettingsModal({
                   </div>
                 </div>
 
-                {settings && (
+                {displayedSettings && (
                   <div className="settings-card">
                     <div className="settings-row-between">
-                      <strong>Text Size</strong>
+                      <div className="settings-card-title-row">
+                        <strong>Text Size</strong>
+                        {renderOverrideControls(['textScale'], 'text size')}
+                      </div>
                       <div className="settings-text-size-control">
                         <Button
                           variant="secondary"
                           className="settings-text-size-btn"
                           aria-label="Decrease text size"
                           title="Decrease text size"
-                          disabled={!canStepReadingScale(settings.textScale, -1)}
+                          disabled={!canStepReadingScale(displayedSettings.textScale, -1)}
                           onClick={() => handleStepTextSize(-1)}
                         >
                           −
@@ -2412,7 +2588,7 @@ export default function SettingsModal({
                               e.currentTarget.blur()
                             } else if (e.key === 'Escape') {
                               e.preventDefault()
-                              setTextSizeDraft(formatReadingScale(settings.textScale))
+                              setTextSizeDraft(formatReadingScale(displayedSettings.textScale))
                               e.currentTarget.blur()
                             } else if (e.key === 'ArrowUp') {
                               e.preventDefault()
@@ -2428,7 +2604,7 @@ export default function SettingsModal({
                           className="settings-text-size-btn"
                           aria-label="Increase text size"
                           title="Increase text size"
-                          disabled={!canStepReadingScale(settings.textScale, 1)}
+                          disabled={!canStepReadingScale(displayedSettings.textScale, 1)}
                           onClick={() => handleStepTextSize(1)}
                         >
                           +
@@ -2438,21 +2614,24 @@ export default function SettingsModal({
                   </div>
                 )}
 
-                {settings && (
+                {displayedSettings && (
                   <div className="settings-card">
                     <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
                       <div style={{ flex: '1 1 0', minWidth: 0 }}>
-                        <strong>Show hidden files</strong>
+                        <div className="settings-card-title-row">
+                          <strong>Show hidden files</strong>
+                          {renderOverrideControls(['showHiddenFiles'], 'show hidden files')}
+                        </div>
                         <p className="meta" style={{ margin: '0.15rem 0 0' }}>
                           Display files and folders starting with a dot (e.g. <code>.pi</code>,{' '}
                           <code>.gitignore</code>) in the file tree.
                         </p>
                       </div>
                       <Switch
-                        checked={settings.showHiddenFiles}
+                        checked={displayedSettings.showHiddenFiles}
                         aria-label="Show hidden files"
                         onCheckedChange={(checked) =>
-                          void onUpdateSettings({ showHiddenFiles: checked })
+                          void applyPiframeSettingPatch({ showHiddenFiles: checked })
                         }
                       />
                     </div>

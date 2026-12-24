@@ -30,6 +30,7 @@ const STRIPPED_ENV_PREFIXES = ['npm_', 'ELECTRON_NO_', 'VSCODE_']
 
 const VAULT_SKIP_DIRS = new Set([
   '.git',
+  '.pi',
   '.piframe',
   'node_modules',
   'dist',

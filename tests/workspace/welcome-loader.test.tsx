@@ -134,7 +134,7 @@ describe('Welcome window vault selection loader', () => {
     expect(container.querySelector('.welcome-recent-row')).not.toBeNull()
   })
 
-  it('shows the loader after selecting a folder via Open Vault Folder', async () => {
+  it('shows the loader after selecting a folder via Open Vault', async () => {
     pickFolderMock.mockResolvedValue('/Users/tester/vaults/fresh-vault')
     openVaultMock.mockImplementation(() => new Promise<VaultState>(() => {}))
 

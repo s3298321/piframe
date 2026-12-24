@@ -4,7 +4,7 @@
  * Registers all RPC handlers for Courses, Documents, FSRS Flashcards, Python
  * Notebooks / Lesson Cells, Exercise Workbench, Course Projects, Existing
  * Python 3 Environment discovery/selection, and Active Learner Context.
- * Zero database: everything lives as files under `<vault>/.piframe/opencourse/`.
+ * Zero database: everything lives as files under `<vault>/.pi/extension-data/piframe-opencourse/`.
  */
 import path from 'node:path'
 import {
@@ -29,7 +29,7 @@ import { DocumentService } from './document-service'
 import { OpenCourseEnvStore } from './env-store'
 import { ExerciseService } from './exercise-service'
 import { NotebookService } from './notebook-service'
-import { activeStatePath, atomicWriteJson } from './paths'
+import { activeStatePath, atomicWriteJson, ensureOpenCourseGitignore } from './paths'
 import { ProjectService } from './project-service'
 import { discoverPythonEnvironments, validatePythonInterpreter } from './python-env'
 import { ReviewService } from './review-service'
@@ -153,6 +153,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const view = params as ActiveOpenCourseView
     if (view && typeof view === 'object' && typeof view.kind === 'string') {
       activeView = view
+      ensureOpenCourseGitignore(vaultPath)
       atomicWriteJson(activeStatePath(vaultPath), {
         updatedAt: new Date().toISOString(),
         view

@@ -35,6 +35,8 @@ import {
   type PiQueueMode,
   type PiStreamingBehavior,
   type PiThinkingLevel,
+  type PiframeSettingKey,
+  type PiframeSettingsScope,
   type ThemeId,
   type ThemeState,
   type VaultSettings,
@@ -48,7 +50,7 @@ import {
   PiframeExtensionManager,
   registerPiframeExtProtocol
 } from './extensions'
-import { PiAuthManager, PiSdkService } from './pi'
+import { cleanupChatMediaStagingDir, PiAuthManager, PiSdkService } from './pi'
 import {
   PIFRAME_ASSET_SCHEME_PRIVILEGE,
   registerPiframeAssetProtocol,
@@ -119,6 +121,7 @@ let unsubMcpAuthEvents: (() => void) | null = null
 let unsubExtEvents: (() => void) | null = null
 let unsubExtSettingsEvents: (() => void) | null = null
 let unsubWatchEvents: (() => void) | null = null
+let unsubSettingsEvents: (() => void) | null = null
 let unsubFileLayerStatus: (() => void) | null = null
 let shutdownPromise: Promise<void> | null = null
 const isDev = Boolean(process.env['ELECTRON_RENDERER_URL'])
@@ -682,7 +685,6 @@ function handleImportDropped(
 
 function initializeServices(): void {
   const vm = new VaultManager({
-    userDataDir: app.getPath('userData'),
     showItemInFolder: (fullPath) => {
       shell.showItemInFolder(fullPath)
     }
@@ -691,6 +693,14 @@ function initializeServices(): void {
 
   unsubWatchEvents = vm.onWatchEvent((event) => {
     broadcastToWindows(IPC_CHANNELS.vault.onWatchEvent, event)
+  })
+  unsubSettingsEvents = vm.onSettingsChanged(({ settings }) => {
+    applyTheme(settings.theme, false)
+    const sharedPatch: Partial<VaultSettings> = {}
+    for (const key of SHARED_VAULT_SETTING_KEYS) {
+      ;(sharedPatch as Record<string, unknown>)[key] = settings[key]
+    }
+    broadcastToWindows(IPC_CHANNELS.vault.onSettingsChanged, sharedPatch)
   })
   unsubFileLayerStatus = vm.onFileLayerStatusChanged((status) => {
     broadcastToWindows(IPC_CHANNELS.vault.onFileLayerStatusChanged, status)
@@ -758,6 +768,10 @@ async function shutdownServices(): Promise<void> {
       unsubWatchEvents()
       unsubWatchEvents = null
     }
+    if (unsubSettingsEvents) {
+      unsubSettingsEvents()
+      unsubSettingsEvents = null
+    }
     if (unsubFileLayerStatus) {
       unsubFileLayerStatus()
       unsubFileLayerStatus = null
@@ -767,6 +781,7 @@ async function shutdownServices(): Promise<void> {
     } catch {
       // Best-effort cleanup during shutdown.
     }
+    cleanupChatMediaStagingDir()
   })()
   return shutdownPromise
 }
@@ -793,10 +808,13 @@ function registerIpcHandlers(): void {
     requireVaultManager().removeRecent(vaultPath)
   )
   ipcMain.handle(IPC_CHANNELS.vault.getState, () => requireVaultManager().getState())
+  ipcMain.handle(IPC_CHANNELS.vault.getScopedSettings, () =>
+    requireVaultManager().getScopedSettings()
+  )
   ipcMain.handle(
     IPC_CHANNELS.vault.updateSettings,
-    (event, patch: Partial<VaultSettings>) => {
-      const updated = requireVaultManager().updateSettings(patch)
+    (event, patch: Partial<VaultSettings>, scope?: PiframeSettingsScope) => {
+      const updated = requireVaultManager().updateSettings(patch, scope)
       if (patch.theme !== undefined) {
         applyTheme(updated.theme, false)
       }
@@ -810,6 +828,27 @@ function registerIpcHandlers(): void {
         })
       }
       return updated
+    }
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.vault.resetVaultSettingOverride,
+    (_event, keys: PiframeSettingKey | PiframeSettingKey[]) => {
+      const resolved = requireVaultManager().resetVaultSettingOverride(keys)
+      const keyList = Array.isArray(keys) ? keys : [keys]
+      if (keyList.includes('theme')) {
+        applyTheme(resolved.settings.theme, false)
+      }
+      if (keyList.includes('dictationProvider') || keyList.includes('dictationModel')) {
+        dictationService?.stop(true)
+      }
+      const sharedPatch: Partial<VaultSettings> = {}
+      for (const key of keyList) {
+        ;(sharedPatch as Record<string, unknown>)[key] = resolved.settings[key]
+      }
+      if (Object.keys(sharedPatch).length > 0) {
+        broadcastToWindows(IPC_CHANNELS.vault.onSettingsChanged, sharedPatch)
+      }
+      return resolved
     }
   )
   ipcMain.handle(IPC_CHANNELS.vault.getTree, () => requireVaultManager().getTree())
@@ -1054,8 +1093,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.pi.createSession, async (event, title?: string) =>
     ensurePiService().createSession(title, event.sender.id)
   )
-  ipcMain.handle(IPC_CHANNELS.pi.getSessionMessages, async (_event, sessionId: string) =>
-    ensurePiService().getSessionMessages(sessionId)
+  ipcMain.handle(IPC_CHANNELS.pi.getSessionMessages, async (event, sessionId: string) =>
+    ensurePiService().getSessionMessages(sessionId, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.deleteSession, async (event, sessionId: string) =>
     ensurePiService().deleteSession(sessionId, event.sender.id)

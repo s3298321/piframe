@@ -132,7 +132,7 @@ export class NotebookService {
     })
   }
 
-  /** Validates and persists a custom existing Python interpreter in `<vault>/.piframe/notebook-env.json`. */
+  /** Validates and persists a custom existing Python interpreter in `<vault>/.pi/extension-data/piframe-notebook/env.json`. */
   async addCustomEnvironment(pythonPath: string, label?: string): Promise<PythonEnvironment> {
     const store = this.requireStore()
     const env = await validatePythonInterpreter(pythonPath, {

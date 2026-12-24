@@ -3,16 +3,51 @@
  * hidden system entry rules, and piframe-asset URL helpers.
  */
 
-import { lstatSync, realpathSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdtempSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-export const PIFRAME_DIR = '.piframe'
-export const PIFRAME_CHAT_MEDIA_DIR = '.piframe/chat-media'
 export const PIFRAME_ASSET_SCHEME = 'piframe-asset'
 export const PIFRAME_ASSET_HOST = 'vault'
 export const PIFRAME_CHAT_MEDIA_HOST = 'chat-media'
+export const PIFRAME_CHAT_MEDIA_TEMP_SUBDIR = 'piframe-chat-media'
 
 const CHAT_MEDIA_FILENAME_RE = /^[a-zA-Z0-9_-]+\.[a-z0-9]{2,6}$/
+
+let processChatMediaStagingDir: string | null = null
+
+/**
+ * Returns the per-process ephemeral OS temp directory (`0o700`) used to stage chat image
+ * attachments, lazily created on first use via `mkdtempSync`.
+ */
+export function getChatMediaStagingDir(overrideDir?: string): string {
+  if (overrideDir) {
+    return path.resolve(overrideDir)
+  }
+  if (processChatMediaStagingDir === null || !existsSync(processChatMediaStagingDir)) {
+    const dir = mkdtempSync(path.join(tmpdir(), `${PIFRAME_CHAT_MEDIA_TEMP_SUBDIR}-`))
+    try {
+      chmodSync(dir, 0o700)
+    } catch {
+      // Ignore chmod errors on non-POSIX filesystems.
+    }
+    processChatMediaStagingDir = dir
+  }
+  return processChatMediaStagingDir
+}
+
+/** Returns the active chat-media staging directory if already created, without creating one. */
+export function peekChatMediaStagingDir(overrideDir?: string): string | null {
+  if (overrideDir) {
+    return path.resolve(overrideDir)
+  }
+  return processChatMediaStagingDir
+}
+
+/** Resets the cached per-process chat-media staging path after cleanup. */
+export function resetChatMediaStagingDir(): void {
+  processChatMediaStagingDir = null
+}
 
 export type VaultPathErrorCode = 'EINVAL' | 'EACCES' | 'ENOENT'
 
@@ -100,11 +135,6 @@ export function validateEntryName(name: string): string {
     throw new VaultPathError('EINVAL', `Entry name must not contain path separators: ${name}`)
   }
   return trimmed
-}
-
-/** Returns true if the normalized relative path is `.piframe` or inside `.piframe/`. */
-export function isInsidePiframeDir(relPath: string): boolean {
-  return relPath === PIFRAME_DIR || relPath.startsWith(`${PIFRAME_DIR}/`)
 }
 
 /** Returns true if `candidate` equals `realRoot` or is strictly inside `realRoot`. */
@@ -247,7 +277,7 @@ export function isValidChatMediaFileName(fileName: string): boolean {
   return typeof fileName === 'string' && CHAT_MEDIA_FILENAME_RE.test(fileName)
 }
 
-/** Builds a `piframe-asset://chat-media/<fileName>` URL for a chat attachment stored in `.piframe/chat-media/`. */
+/** Builds a `piframe-asset://chat-media/<fileName>` URL for a staged chat attachment. */
 export function toChatMediaUrl(fileName: string): string {
   if (!isValidChatMediaFileName(fileName)) {
     throw new VaultPathError('EINVAL', `Invalid chat media filename: ${fileName}`)
@@ -307,7 +337,7 @@ export function fromChatMediaUrl(rawUrl: string): string | null {
 
 /**
  * Parses a `piframe-asset://vault/...` URL back to a validated vault-relative POSIX path.
- * Returns null if malformed, wrong scheme/host, traversal, or inside `.piframe/`.
+ * Returns null if malformed, wrong scheme/host, or containing path traversal.
  */
 export function fromAssetUrl(rawUrl: string): string | null {
   const schemePrefix = `${PIFRAME_ASSET_SCHEME}://${PIFRAME_ASSET_HOST}/`

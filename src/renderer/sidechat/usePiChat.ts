@@ -86,7 +86,8 @@ export interface PiChatState {
     text: string,
     quote?: ChatQuote,
     attachments?: ChatAttachment[],
-    streamingBehavior?: PiStreamingBehavior
+    streamingBehavior?: PiStreamingBehavior,
+    onTarget?: (id: string) => void
   ) => Promise<boolean>
   abort: () => Promise<void>
   respondExtensionDialog: (requestId: string, response: ExtensionDialogResponse) => Promise<boolean>
@@ -232,17 +233,25 @@ export function usePiChat(
     }
   }, [])
 
+  const messageRequests = useRef(new Map<string, symbol>())
   const loadMessages = useCallback(async (sessionId: string): Promise<void> => {
     if (isDraftSession(sessionId)) return
+    const token = Symbol()
+    messageRequests.current.set(sessionId, token)
     try {
       const list = await window.piframe.pi.getSessionMessages(sessionId)
+      if (messageRequests.current.get(sessionId) !== token) return
       setMessagesBySession((current) => {
         const next = new Map(current)
         next.set(sessionId, list)
         return next
       })
     } catch (err) {
-      if (activeRef.current === sessionId) setError((err as Error).message)
+      if (messageRequests.current.get(sessionId) === token && activeRef.current === sessionId) {
+        setError((err as Error).message)
+      }
+    } finally {
+      if (messageRequests.current.get(sessionId) === token) messageRequests.current.delete(sessionId)
     }
   }, [])
 
@@ -446,6 +455,7 @@ export function usePiChat(
           break
 
         case 'agent_start':
+          messageRequests.current.delete(sid)
           activeTextRuns.current.add(sid)
           textBuffers.current.set(sid, '')
           thinkingBuffers.current.set(sid, '')
@@ -670,7 +680,14 @@ export function usePiChat(
           break
         }
 
+        // Disk summaries can be for a different CLI branch. Only a local
+        // change or explicitly opening the chat should replace this transcript.
+        case 'transcript_changed':
+          if (sid === activeRef.current && !activeTextRuns.current.has(sid)) void loadMessages(sid)
+          break
+
         case 'session_deleted': {
+          messageRequests.current.delete(sid)
           activeTextRuns.current.delete(sid)
           textBuffers.current.delete(sid)
           thinkingBuffers.current.delete(sid)
@@ -812,6 +829,7 @@ export function usePiChat(
 
   const syncSessionMessages = useCallback(
     (sessionId: string, syncedMessages: PiChatMessage[]): void => {
+      messageRequests.current.delete(sessionId)
       if (!activeTextRuns.current.has(sessionId)) {
         toolsBySession.current.delete(sessionId)
         if (activeRef.current === sessionId) {
@@ -886,24 +904,28 @@ export function usePiChat(
       text: string,
       quote?: ChatQuote,
       attachments?: ChatAttachment[],
-      streamingBehavior?: PiStreamingBehavior
+      streamingBehavior?: PiStreamingBehavior,
+      onTarget?: (id: string) => void
     ): Promise<boolean> => {
       if (sendingRef.current) return false
       const currentId = activeRef.current
       if (!currentId) return false
+      const optimisticId = `${OPTIMISTIC_PREFIX}${++optimisticCounter}`
+      let targetId = currentId
       sendingRef.current = true
       setError(null)
 
       try {
         const wasDraft = isDraftSession(currentId)
         const session = await ensureMaterialized(currentId)
-        const targetId = session.id
+        targetId = session.id
+        onTarget?.(targetId)
         if (wasDraft) {
           viewedSessionIdRef.current = targetId
           await window.piframe.pi.setViewedSession(targetId).catch(() => undefined)
         }
 
-        const optimisticId = `${OPTIMISTIC_PREFIX}${++optimisticCounter}`
+        messageRequests.current.delete(targetId)
         const optimisticMessage: PiChatMessage = {
           id: optimisticId,
           role: 'user',
@@ -928,6 +950,11 @@ export function usePiChat(
         )
         return true
       } catch (err) {
+        setMessagesBySession(current => {
+          const list = current.get(targetId)
+          if (!list) return current
+          return new Map(current).set(targetId, list.filter(message => message.id !== optimisticId))
+        })
         setError((err as Error).message)
         return false
       } finally {

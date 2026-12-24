@@ -3,7 +3,8 @@
  * PDFs, images, videos, and inline sketch SVGs from the currently open vault.
  */
 
-import { createReadStream, statSync } from 'node:fs'
+import { createReadStream, realpathSync, statSync } from 'node:fs'
+import path from 'node:path'
 import { Readable } from 'node:stream'
 import * as electron from 'electron'
 import type { VaultFileLayerAssetResult } from './file-layer'
@@ -11,8 +12,9 @@ import { getFileExtension, getMediaMimeType } from './files'
 import {
   fromAssetUrl,
   fromChatMediaUrl,
+  isPathInsideRoot,
+  peekChatMediaStagingDir,
   PIFRAME_ASSET_SCHEME,
-  PIFRAME_CHAT_MEDIA_DIR,
   resolveVaultPath,
   VaultPathError
 } from './paths'
@@ -99,6 +101,8 @@ export type ProtectedAssetReader = (relPath: string) => VaultFileLayerAssetResul
 
 export interface PiframeAssetHandlerOptions {
   readProtectedAsset?: ProtectedAssetReader
+  /** Override for ephemeral chat-media temp directory (defaults to `os.tmpdir()/piframe-chat-media`). */
+  chatMediaDir?: string
 }
 
 function buildBufferAssetResponse(
@@ -165,22 +169,70 @@ export function createPiframeAssetHandler(
       return new Response(null, { status: 204, headers: CORS_HEADERS })
     }
 
+    const chatMediaFileName = fromChatMediaUrl(request.url)
+    if (chatMediaFileName !== null) {
+      const stagingDir = peekChatMediaStagingDir(options?.chatMediaDir)
+      if (!stagingDir) {
+        return new Response('Not found', { status: 404, headers: CORS_HEADERS })
+      }
+      let realStagingDir: string
+      try {
+        realStagingDir = realpathSync(stagingDir)
+      } catch {
+        return new Response('Not found', { status: 404, headers: CORS_HEADERS })
+      }
+      const candidate = path.resolve(realStagingDir, chatMediaFileName)
+      let realCandidate: string
+      try {
+        realCandidate = realpathSync(candidate)
+      } catch {
+        return new Response('Not found', { status: 404, headers: CORS_HEADERS })
+      }
+      if (!isPathInsideRoot(realStagingDir, realCandidate)) {
+        return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
+      }
+
+      let stat
+      try {
+        stat = statSync(realCandidate)
+      } catch {
+        return new Response('Not found', { status: 404, headers: CORS_HEADERS })
+      }
+      if (!stat.isFile()) {
+        return new Response('Not found', { status: 404, headers: CORS_HEADERS })
+      }
+
+      const ext = getFileExtension(chatMediaFileName)
+      const contentType = getMediaMimeType(ext) ?? 'application/octet-stream'
+      const baseHeaders = new Headers({
+        ...CORS_HEADERS,
+        'Content-Type': contentType,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff'
+      })
+      if (request.method === 'HEAD') {
+        baseHeaders.set('Content-Length', String(stat.size))
+        return new Response(null, { status: 200, headers: baseHeaders })
+      }
+      baseHeaders.set('Content-Length', String(stat.size))
+      const stream = createReadStream(realCandidate)
+      const webStream = Readable.toWeb(stream) as ReadableStream<Uint8Array>
+      return new Response(webStream, { status: 200, headers: baseHeaders })
+    }
+
     const vaultPath = getVaultPath()
     if (vaultPath === null) {
       return new Response('No active vault', { status: 404, headers: CORS_HEADERS })
     }
 
-    const chatMediaFileName = fromChatMediaUrl(request.url)
-    const relPath =
-      chatMediaFileName !== null
-        ? `${PIFRAME_CHAT_MEDIA_DIR}/${chatMediaFileName}`
-        : fromAssetUrl(request.url)
+    const relPath = fromAssetUrl(request.url)
     if (relPath === null) {
       return new Response('Forbidden asset URL', { status: 403, headers: CORS_HEADERS })
     }
 
-    // Intercept protected vault files before disk lookup (never applies to chat-media).
-    if (chatMediaFileName === null && options?.readProtectedAsset) {
+    // Intercept protected vault files before disk lookup.
+    if (options?.readProtectedAsset) {
       let protectedResult: VaultFileLayerAssetResult | null = null
       try {
         protectedResult = options.readProtectedAsset(relPath)

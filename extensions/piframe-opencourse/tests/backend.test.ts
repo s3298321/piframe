@@ -262,9 +262,9 @@ describe('piframe-opencourse file-backed backend integration', () => {
     expect(allFiles.some((f) => f.endsWith('.db') || f.endsWith('.sqlite'))).toBe(false)
 
     // Verify viz-bridge was written and injected into visualization HTML
-    expect(existsSync(path.join(vaultDir, '.piframe/opencourse/viz-bridge.js'))).toBe(true)
+    expect(existsSync(path.join(vaultDir, '.pi/extension-data/piframe-opencourse/viz-bridge.js'))).toBe(true)
     const vizHtml = readFileSync(
-      path.join(vaultDir, '.piframe/opencourse/courses', courseId, 'package/assets/viz/demo/index.html'),
+      path.join(vaultDir, '.pi/extension-data/piframe-opencourse/courses', courseId, 'package/assets/viz/demo/index.html'),
       'utf8'
     )
     expect(vizHtml).toContain('data-opencourse-bridge')

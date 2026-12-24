@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { NOTEBOOK_ENV_CONFIG_RELPATH, NotebookEnvStore } from '../src/main/env-store'
+import { getNotebookEnvConfigPath, NotebookEnvStore } from '../src/main/env-store'
 import {
   childEnv,
   discoverPythonEnvironments,
@@ -175,7 +175,7 @@ describe('existing Python environment discovery & validation (NO bundled Python)
     }
   )
 
-  it('persists per-notebook and vault-default selections atomically in .piframe/notebook-env.json', () => {
+  it('persists per-notebook and vault-default selections atomically in <vault>/.pi/extension-data/piframe-notebook/env.json with portable vault-relative paths', () => {
     const vault = makeTempDir('pnb-store-')
     const store = new NotebookEnvStore(vault)
 
@@ -184,11 +184,33 @@ describe('existing Python environment discovery & validation (NO bundled Python)
       source: 'none'
     })
 
-    store.upsertCustomEnv('/custom/bin/python3', 'Custom Env')
-    store.setNotebookPython('notes/a.ipynb', '/custom/bin/python3')
+    // In-vault interpreter is stored as a portable vault-relative path and resolved on load
+    const inVaultPy = path.join(vault, '.venv', 'bin', 'python3')
+    store.upsertCustomEnv(inVaultPy, 'Vault Venv')
+    store.setNotebookPython('notes/a.ipynb', inVaultPy)
 
-    const diskPath = path.join(vault, NOTEBOOK_ENV_CONFIG_RELPATH)
+    const diskPath = getNotebookEnvConfigPath(vault)
+    expect(diskPath).toBe(path.join(vault, '.pi', 'extension-data', 'piframe-notebook', 'env.json'))
     expect(existsSync(diskPath)).toBe(true)
+    const rawInVault = JSON.parse(readFileSync(diskPath, 'utf-8')) as {
+      defaultPythonPath: string | null
+      notebooks: Record<string, string>
+      customEnvs: Array<{ pythonPath: string; label?: string }>
+    }
+    expect(rawInVault.defaultPythonPath).toBe('.venv/bin/python3')
+    expect(rawInVault.notebooks['notes/a.ipynb']).toBe('.venv/bin/python3')
+    expect(rawInVault.customEnvs[0]?.pythonPath).toBe('.venv/bin/python3')
+
+    // Loading resolves relative path back to absolute inside vault
+    expect(store.getNotebookPython('notes/a.ipynb')).toEqual({
+      pythonPath: path.resolve(inVaultPy),
+      source: 'notebook'
+    })
+
+    // External interpreter stays absolute
+    store.upsertCustomEnv('/custom/bin/python3', 'Custom Env')
+    store.setNotebookPython('notes/a.ipynb', '/custom/bin/python3', true)
+
     const raw = JSON.parse(readFileSync(diskPath, 'utf-8')) as {
       defaultPythonPath: string | null
       notebooks: Record<string, string>

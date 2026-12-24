@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
-import { PiAuthManager, PiSdkService } from '../../src/main/pi'
+import { getPiDefaultSessionDir, PiAuthManager, PiSdkService } from '../../src/main/pi'
 import { VaultManager } from '../../src/main/vault'
 
 describe('integration: VaultManager + PiAuthManager + PiframeExtensionManager + PiSdkService', () => {
@@ -30,7 +30,7 @@ describe('integration: VaultManager + PiAuthManager + PiframeExtensionManager + 
   })
 
   it('shares global ~/.pi/agent/ auth & extensions, respects .pi/ trust, and isolates vault sessions', async () => {
-    const vm = new VaultManager({ userDataDir })
+    const vm = new VaultManager({ piframeHomeDir: userDataDir })
     const authManager = new PiAuthManager({ agentDir: piAgentDir })
     const extManager = new PiframeExtensionManager()
     const service = new PiSdkService(vm, {
@@ -78,9 +78,10 @@ describe('integration: VaultManager + PiAuthManager + PiframeExtensionManager + 
       expect(existsSync(path.join(piAgentDir, 'trust.json'))).toBe(true)
       expect(extManager.getExtensions().some((e) => e.id === 'demo-ext')).toBe(true)
 
-      // 3. Create & rename a vault-local session in vaultA.
+      // 3. Create & rename a session in vaultA (stored in Pi's <agentDir>/sessions/<encoded-cwd>/, zero .piframe/).
       const s1 = await service.createSession('Vault A Session')
-      expect(s1.sessionFile.startsWith(path.join(vaultA, '.piframe', 'sessions'))).toBe(true)
+      expect(path.dirname(s1.sessionFile)).toBe(getPiDefaultSessionDir(vaultA, piAgentDir))
+      expect(existsSync(path.join(vaultA, '.piframe'))).toBe(false)
       const renamed = await service.renameSession(s1.id, 'Renamed A')
       expect(renamed.title).toBe('Renamed A')
 

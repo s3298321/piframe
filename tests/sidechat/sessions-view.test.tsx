@@ -944,6 +944,32 @@ describe('usePiChat session status and viewed sync', () => {
     localStorage.clear()
   })
 
+  it('ignores disk-only updates and stale loads, even when the local branch has the same length', async () => {
+    const getMessages = vi.mocked(window.piframe.pi.getSessionMessages)
+    const message = { id: 'm1', role: 'user' as const, text: 'first', timestamp: 1 }
+    getMessages.mockResolvedValue([message])
+    await act(async () => { root.render(<Harness />) })
+    await act(async () => latestChat!.openSession('s-1'))
+    expect(latestChat!.messages[0]?.text).toBe('first')
+    getMessages.mockClear()
+    const emit = (event: PiStreamEvent) => listeners.forEach(fn => fn(event))
+    await act(async () => emit({ type: 'session_updated', sessionId: 's-1',
+      session: { ...currentSessions[0]!, messageCount: 19 } }))
+    expect(getMessages).not.toHaveBeenCalled()
+    let finish!: () => void
+    getMessages.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve([message])
+    })).mockResolvedValue([{ ...message, text: 'latest' }])
+    const changed = { type: 'transcript_changed' as const, sessionId: 's-1' }
+    await act(async () => emit(changed))
+    await act(async () => emit(changed))
+    await act(async () => finish())
+    expect(latestChat!.messages.map(m => m.text)).toEqual(['latest'])
+    sendMessageMock.mockRejectedValueOnce(new Error('Could not send'))
+    await act(async () => { expect(await latestChat!.send('retry')).toBe(false) })
+    expect(latestChat!.messages.map(m => m.text)).toEqual(['latest'])
+  })
+
   it('clears unread optimistically on setViewedSession and reorders on session_updated', async () => {
     await act(async () => {
       root.render(<Harness />)

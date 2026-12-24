@@ -48,6 +48,8 @@ export interface SettingsScopeSwitchProps<T extends string = 'project' | 'user'>
   vaultLabel?: string
   globalLabel?: string
   ariaLabel?: string
+  disabled?: boolean
+  vaultDisabled?: boolean
 }
 
 export function SettingsScopeSwitch<T extends string = 'project' | 'user'>({
@@ -57,7 +59,9 @@ export function SettingsScopeSwitch<T extends string = 'project' | 'user'>({
   globalScopeValue = 'user' as T,
   vaultLabel = 'This Vault',
   globalLabel = 'Global',
-  ariaLabel = 'Settings scope'
+  ariaLabel = 'Settings scope',
+  disabled = false,
+  vaultDisabled = false
 }: SettingsScopeSwitchProps<T>): JSX.Element {
   return (
     <div className="pf-settings-scope-switch" role="group" aria-label={ariaLabel}>
@@ -65,6 +69,7 @@ export function SettingsScopeSwitch<T extends string = 'project' | 'user'>({
         icon="folder"
         variant={value === vaultScopeValue ? 'primary' : 'secondary'}
         aria-pressed={value === vaultScopeValue}
+        disabled={disabled || vaultDisabled}
         onClick={() => onChange(vaultScopeValue)}
       >
         {vaultLabel}
@@ -73,6 +78,7 @@ export function SettingsScopeSwitch<T extends string = 'project' | 'user'>({
         icon="globe"
         variant={value === globalScopeValue ? 'primary' : 'secondary'}
         aria-pressed={value === globalScopeValue}
+        disabled={disabled}
         onClick={() => onChange(globalScopeValue)}
       >
         {globalLabel}

@@ -1,7 +1,8 @@
 /**
- * VaultManager: orchestrates opening a vault (`<vault>/.piframe/piframe.db`),
- * debounced recursive filesystem watching, recent vaults persistence,
- * generic file primitives, navigation history, and session metadata storage.
+ * VaultManager: orchestrates opening a folder/vault with global settings/recents in
+ * `~/.piframe/` (or `PIFRAME_HOME`), committable vault setting overrides in
+ * `<vault>/.piframe/settings.json`, gitignored per-user UI state in `<vault>/.piframe/state.json`,
+ * debounced recursive filesystem watching, and generic file primitives.
  */
 
 import {
@@ -15,27 +16,26 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import * as electron from 'electron'
-import {
-  DEFAULT_THREAD_TITLE_GENERATION_SETTINGS,
-  DEFAULT_VAULT_SETTINGS,
-  type FileBinaryWriteResult,
-  type FileBytesResult,
-  type FileLayerActionResult,
-  type FileStatResult,
-  type FileTextResult,
-  type FileTreeContextAction,
-  type FileWriteContext,
-  type FileWriteResult,
-  type NavigationEntry,
-  type PiSessionSummary,
-  type VaultFileLayerStatus,
-  type VaultInfo,
-  type VaultSettings,
-  type VaultState,
-  type VaultTreeNode,
-  type VaultWatchEvent
+import type {
+  FileBinaryWriteResult,
+  FileBytesResult,
+  FileLayerActionResult,
+  FileStatResult,
+  FileTextResult,
+  FileTreeContextAction,
+  FileWriteContext,
+  FileWriteResult,
+  NavigationEntry,
+  PiframeSettingKey,
+  PiframeSettingsScope,
+  ResolvedPiframeSettings,
+  VaultFileLayerStatus,
+  VaultInfo,
+  VaultSettings,
+  VaultState,
+  VaultTreeNode,
+  VaultWatchEvent
 } from '../../shared/types'
-import { type SessionMetaInput, VaultDatabase } from './db'
 import {
   UNREGISTERED_FILE_LAYER_STATUS,
   type VaultFileLayer,
@@ -60,19 +60,24 @@ import {
 import {
   getRealVaultRoot,
   normalizeRelPath,
-  PIFRAME_DIR,
   resolveVaultPath,
   toAssetUrl,
   VaultPathError
 } from './paths'
+import {
+  getRecentVaultsPath,
+  getVaultSettingsPath,
+  PIFRAME_VAULT_DIR,
+  PiframeStateStore
+} from './piframe-store'
 
 const MAX_RECENT_VAULTS = 20
 const DEFAULT_WATCH_DEBOUNCE_MS = 120
-const RECENT_VAULTS_FILENAME = 'recent-vaults.json'
+const PIFRAME_TMP_FILE_RE = /^\.piframe\/\.[^/]+\.tmp-/
 
 export interface VaultManagerOptions {
-  /** Directory where `recent-vaults.json` is stored (typically Electron `app.getPath('userData')`). */
-  userDataDir?: string
+  /** Override for global piframe home directory (`PIFRAME_HOME` / `~/.piframe`). */
+  piframeHomeDir?: string
   /** Debounce interval in milliseconds for `fs.watch` events. */
   watchDebounceMs?: number
   /** Optional override for `revealInFinder` (defaults to Electron `shell.showItemInFolder`). */
@@ -82,29 +87,6 @@ export interface VaultManagerOptions {
 interface ActiveVaultContext {
   vaultPath: string
   info: VaultInfo
-  db: VaultDatabase
-}
-
-function defaultSettingsCopy(): VaultSettings {
-  return {
-    ...DEFAULT_VAULT_SETTINGS,
-    hiddenRibbonWorkspaces: [],
-    expandedFolders: [],
-    fileHandlerOverrides: {},
-    threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS }
-  }
-}
-
-function resolveDefaultUserDataDir(): string | null {
-  const appModule = (electron as unknown as { app?: { getPath?: (name: string) => string } }).app
-  if (appModule && typeof appModule.getPath === 'function') {
-    try {
-      return appModule.getPath('userData')
-    } catch {
-      return null
-    }
-  }
-  return null
 }
 
 function defaultShowItemInFolder(fullPath: string): void {
@@ -117,22 +99,27 @@ function defaultShowItemInFolder(fullPath: string): void {
 }
 
 export class VaultManager {
-  private readonly userDataDir: string | null
+  private readonly piframeHomeDir?: string
+  private readonly store: PiframeStateStore
   private readonly watchDebounceMs: number
   private readonly showItemInFolderFn: (fullPath: string) => void
 
   private active: ActiveVaultContext | null = null
   private watcher: FSWatcher | null = null
+  private globalSettingsWatcher: FSWatcher | null = null
   private watchDebounceTimer: ReturnType<typeof setTimeout> | null = null
   private readonly pendingWatchPaths = new Set<string>()
   private readonly lastSelfWriteMtimeMs = new Map<string, number>()
+  private lastSelfVaultSettingsMtimeMs: number | null = null
   private readonly watchListeners = new Set<(event: VaultWatchEvent) => void>()
+  private readonly settingsListeners = new Set<(resolved: ResolvedPiframeSettings) => void>()
   private readonly fileLayerStatusListeners = new Set<(status: VaultFileLayerStatus) => void>()
   private fileLayer: VaultFileLayer | null = null
   private unsubFileLayerChange: (() => void) | null = null
 
   constructor(options?: VaultManagerOptions) {
-    this.userDataDir = options?.userDataDir ?? resolveDefaultUserDataDir()
+    this.piframeHomeDir = options?.piframeHomeDir
+    this.store = new PiframeStateStore(options?.piframeHomeDir)
     this.watchDebounceMs = options?.watchDebounceMs ?? DEFAULT_WATCH_DEBOUNCE_MS
     this.showItemInFolderFn = options?.showItemInFolder ?? defaultShowItemInFolder
   }
@@ -148,7 +135,6 @@ export class VaultManager {
     const realVaultPath = getRealVaultRoot(vaultPath)
     this.close()
 
-    const db = new VaultDatabase(realVaultPath)
     const info: VaultInfo = {
       path: realVaultPath,
       name: path.basename(realVaultPath),
@@ -157,14 +143,15 @@ export class VaultManager {
 
     this.active = {
       vaultPath: realVaultPath,
-      info,
-      db
+      info
     }
+    this.store.invalidateVaultCache(realVaultPath)
 
+    this.store.invalidateGlobalCache()
     this.recordRecentVault(info)
     this.startWatcher(realVaultPath)
 
-    const settings = db.getSettings()
+    const { settings } = this.store.getMergedSettings(realVaultPath)
     const tree = this.buildEffectiveTree(realVaultPath)
 
     this.emitFileLayerStatusChanged()
@@ -184,9 +171,11 @@ export class VaultManager {
       // Best-effort key wipe.
     }
     if (this.active !== null) {
-      this.active.db.close()
+      this.store.setProjectTrusted(this.active.vaultPath, false)
+      this.store.invalidateVaultCache(this.active.vaultPath)
       this.active = null
     }
+    this.lastSelfVaultSettingsMtimeMs = null
     this.emitFileLayerStatusChanged()
   }
 
@@ -198,7 +187,7 @@ export class VaultManager {
     if (this.active === null) {
       return null
     }
-    const settings = this.active.db.getSettings()
+    const { settings } = this.store.getMergedSettings(this.active.vaultPath)
     const tree = this.buildEffectiveTree(this.active.vaultPath)
     return {
       vault: { ...this.active.info },
@@ -208,15 +197,47 @@ export class VaultManager {
   }
 
   getSettings(): VaultSettings {
-    if (this.active === null) {
-      return defaultSettingsCopy()
-    }
-    return this.active.db.getSettings()
+    return this.store.getMergedSettings(this.active?.vaultPath ?? null).settings
   }
 
-  updateSettings(patch: Partial<VaultSettings>): VaultSettings {
+  setProjectTrusted(vaultPath: string, trusted: boolean): void {
+    if (!this.active || getRealVaultRoot(vaultPath) !== this.active.vaultPath) return
+    if (this.store.setProjectTrusted(this.active.vaultPath, trusted)) {
+      this.emitSettingsChanged(this.getScopedSettings())
+    }
+  }
+
+  getScopedSettings(): ResolvedPiframeSettings {
+    return this.store.getMergedSettings(this.active?.vaultPath ?? null)
+  }
+
+  updateSettings(
+    patch: Partial<VaultSettings>,
+    scope: PiframeSettingsScope = 'global'
+  ): VaultSettings {
+    const vaultPath = this.active?.vaultPath ?? null
+    const resolved = this.store.updateSettings(vaultPath, patch, scope)
+    if (scope === 'vault' && vaultPath) {
+      this.recordSelfVaultSettingsWrite(vaultPath)
+    }
+    return resolved.settings
+  }
+
+  resetVaultSettingOverride(
+    keys: PiframeSettingKey | readonly PiframeSettingKey[]
+  ): ResolvedPiframeSettings {
     const active = this.requireActive()
-    return active.db.updateSettings(patch)
+    const keyList = Array.isArray(keys) ? keys : [keys]
+    const resolved = this.store.resetVaultOverride(active.vaultPath, keyList)
+    this.recordSelfVaultSettingsWrite(active.vaultPath)
+    return resolved
+  }
+
+  onSettingsChanged(listener: (resolved: ResolvedPiframeSettings) => void): () => void {
+    this.settingsListeners.add(listener)
+    return () => {
+      this.settingsListeners.delete(listener)
+    }
   }
 
   getTree(): VaultTreeNode[] {
@@ -561,20 +582,20 @@ export class VaultManager {
   setActiveFile(relPath: string | null): void {
     const active = this.requireActive()
     if (relPath === null) {
-      active.db.updateSettings({ activeFilePath: null })
+      this.store.updateSettings(active.vaultPath, { activeFilePath: null })
       return
     }
     const normalized = normalizeRelPath(relPath)
     resolveVaultPath(active.vaultPath, normalized)
-    active.db.updateSettings({ activeFilePath: normalized })
-    active.db.recordNavigation(normalized)
+    this.store.updateSettings(active.vaultPath, { activeFilePath: normalized })
+    this.store.recordNavigation(active.vaultPath, normalized)
   }
 
   getActiveFile(): { path: string } | null {
     if (this.active === null) {
       return null
     }
-    const activePath = this.active.db.getSettings().activeFilePath
+    const activePath = this.store.getWorkspaceState(this.active.vaultPath).activeFilePath
     return activePath === null ? null : { path: activePath }
   }
 
@@ -582,36 +603,37 @@ export class VaultManager {
     if (this.active === null) {
       return []
     }
-    return this.active.db.getNavigationHistory(limit).map((record) => ({
-      path: record.path,
-      openedAt: record.openedAt
-    }))
+    return this.store.getNavigationHistory(this.active.vaultPath, limit)
   }
 
-  // --- session_meta & AI hooks ---
+  // --- unread sessions & AI hooks ---
 
-  listSessionMeta(): PiSessionSummary[] {
+  getUnreadSessionIds(): string[] {
     if (this.active === null) {
       return []
     }
-    return this.active.db.listSessionMeta()
+    return this.store.getUnreadSessionIds(this.active.vaultPath)
   }
 
-  getSessionMeta(sessionId: string): PiSessionSummary | null {
+  isSessionUnread(sessionId: string): boolean {
     if (this.active === null) {
-      return null
+      return false
     }
-    return this.active.db.getSessionMeta(sessionId)
+    return this.store.isSessionUnread(this.active.vaultPath, sessionId)
   }
 
-  upsertSessionMeta(meta: SessionMetaInput): void {
-    const active = this.requireActive()
-    active.db.upsertSessionMeta(meta)
+  setSessionUnread(sessionId: string, unread: boolean): void {
+    if (this.active === null) {
+      return
+    }
+    this.store.setSessionUnread(this.active.vaultPath, sessionId, unread)
   }
 
-  deleteSessionMeta(sessionId: string): boolean {
-    const active = this.requireActive()
-    return active.db.deleteSessionMeta(sessionId)
+  pruneUnreadSessions(validSessionIds: ReadonlySet<string>): void {
+    if (this.active === null) {
+      return
+    }
+    this.store.pruneUnreadSessions(this.active.vaultPath, validSessionIds)
   }
 
   onFilesModifiedByAi(relPaths: string[]): void {
@@ -701,8 +723,8 @@ export class VaultManager {
     oldRelPath: string,
     newRelPath: string
   ): void {
-    active.db.renameNavigationHistory(oldRelPath, newRelPath)
-    const currentSettings = active.db.getSettings()
+    this.store.renameNavigationHistory(active.vaultPath, oldRelPath, newRelPath)
+    const currentSettings = this.store.getWorkspaceState(active.vaultPath)
     const patch: Partial<VaultSettings> = {}
 
     const activeFile = currentSettings.activeFilePath
@@ -730,13 +752,13 @@ export class VaultManager {
     }
 
     if (Object.keys(patch).length > 0) {
-      active.db.updateSettings(patch)
+      this.store.updateSettings(active.vaultPath, patch)
     }
   }
 
   private syncDeletedReferences(active: ActiveVaultContext, deletedRelPath: string): void {
-    active.db.deleteNavigationHistory(deletedRelPath)
-    const currentSettings = active.db.getSettings()
+    this.store.deleteNavigationHistory(active.vaultPath, deletedRelPath)
+    const currentSettings = this.store.getWorkspaceState(active.vaultPath)
     const patch: Partial<VaultSettings> = {}
 
     const activeFile = currentSettings.activeFilePath
@@ -755,22 +777,58 @@ export class VaultManager {
     }
 
     if (Object.keys(patch).length > 0) {
-      active.db.updateSettings(patch)
+      this.store.updateSettings(active.vaultPath, patch)
     }
   }
 
-  private getRecentVaultsFilePath(): string | null {
-    if (this.userDataDir === null) {
-      return null
+  private getRecentVaultsFilePath(): string {
+    return getRecentVaultsPath(this.piframeHomeDir)
+  }
+
+  private recordSelfVaultSettingsWrite(vaultPath: string): void {
+    const settingsPath = getVaultSettingsPath(vaultPath)
+    try {
+      this.lastSelfVaultSettingsMtimeMs = existsSync(settingsPath)
+        ? statSync(settingsPath).mtimeMs
+        : null
+    } catch {
+      this.lastSelfVaultSettingsMtimeMs = null
     }
-    return path.join(this.userDataDir, RECENT_VAULTS_FILENAME)
+  }
+
+  private emitSettingsChanged(resolved: ResolvedPiframeSettings): void {
+    for (const listener of this.settingsListeners) {
+      try {
+        listener(resolved)
+      } catch {
+        // Isolate listener failures.
+      }
+    }
+  }
+
+  private handleExternalVaultSettingsChange(vaultPath: string): void {
+    const settingsPath = getVaultSettingsPath(vaultPath)
+    let currentMtimeMs: number | null = null
+    try {
+      currentMtimeMs = existsSync(settingsPath) ? statSync(settingsPath).mtimeMs : null
+    } catch {
+      currentMtimeMs = null
+    }
+    if (
+      currentMtimeMs !== null &&
+      this.lastSelfVaultSettingsMtimeMs !== null &&
+      currentMtimeMs === this.lastSelfVaultSettingsMtimeMs
+    ) {
+      this.lastSelfVaultSettingsMtimeMs = null
+      return
+    }
+    this.store.invalidateVaultCache(vaultPath)
+    const resolved = this.store.getMergedSettings(vaultPath)
+    this.emitSettingsChanged(resolved)
   }
 
   private recordRecentVault(info: VaultInfo): void {
     const recentFile = this.getRecentVaultsFilePath()
-    if (recentFile === null) {
-      return
-    }
     try {
       mkdirSync(path.dirname(recentFile), { recursive: true })
       const existing = this.getRecent().filter((item) => item.path !== info.path)
@@ -782,6 +840,19 @@ export class VaultManager {
   }
 
   private startWatcher(realVaultPath: string): void {
+    // Watch the containing directory so atomic replacements stay visible.
+    try {
+      this.globalSettingsWatcher = watch(this.store.getHomeDir(), (_, filename) => {
+        if (filename && filename !== 'settings.json') return
+        if (this.active?.vaultPath !== realVaultPath) return
+        this.store.invalidateGlobalCache()
+        this.emitSettingsChanged(this.getScopedSettings())
+      })
+      this.globalSettingsWatcher.on('error', () => this.globalSettingsWatcher?.close())
+    } catch {
+      // The global home can be unavailable even when the vault is readable.
+      this.globalSettingsWatcher = null
+    }
     try {
       this.watcher = watch(realVaultPath, { recursive: true }, (_eventType, filename) => {
         if (typeof filename !== 'string' || filename.length === 0) {
@@ -798,14 +869,16 @@ export class VaultManager {
         } catch {
           return
         }
-        // Ignore live SQLite database/WAL churn so routine settings/navigation writes
-        // do not trigger spurious file-tree reloads.
+        // Ignore per-user UI state churn and atomic temp files inside `.piframe/`
+        // so opening files and resizing panes never trigger file-tree reloads.
         if (
-          normalized === `${PIFRAME_DIR}/piframe.db` ||
-          normalized === `${PIFRAME_DIR}/piframe.db-wal` ||
-          normalized === `${PIFRAME_DIR}/piframe.db-shm`
+          normalized === `${PIFRAME_VAULT_DIR}/state.json` ||
+          PIFRAME_TMP_FILE_RE.test(normalized)
         ) {
           return
+        }
+        if (normalized === `${PIFRAME_VAULT_DIR}/settings.json`) {
+          this.handleExternalVaultSettingsChange(realVaultPath)
         }
         this.scheduleWatchFlush(normalized)
       })
@@ -819,6 +892,8 @@ export class VaultManager {
   }
 
   private stopWatcher(): void {
+    this.globalSettingsWatcher?.close()
+    this.globalSettingsWatcher = null
     if (this.watchDebounceTimer !== null) {
       clearTimeout(this.watchDebounceTimer)
       this.watchDebounceTimer = null

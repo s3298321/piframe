@@ -331,13 +331,13 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     await act(async () => {
       plusBtn.click()
     })
-    expect(onUpdateSettings).toHaveBeenCalledWith({ textScale: 1.1 })
+    expect(onUpdateSettings).toHaveBeenCalledWith({ textScale: 1.1 }, 'global')
     expect(sizeInput.value).toBe('110%')
 
     await act(async () => {
       minusBtn.click()
     })
-    expect(onUpdateSettings).toHaveBeenCalledWith({ textScale: 0.9 })
+    expect(onUpdateSettings).toHaveBeenCalledWith({ textScale: 0.9 }, 'global')
     expect(sizeInput.value).toBe('90%')
 
     const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
@@ -348,7 +348,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     await act(async () => {
       sizeInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
-    expect(onUpdateSettings).toHaveBeenCalledWith({ textScale: 1.35 })
+    expect(onUpdateSettings).toHaveBeenCalledWith({ textScale: 1.35 }, 'global')
     expect(sizeInput.value).toBe('135%')
 
     const hiddenFilesSwitch = document.body.querySelector(
@@ -359,7 +359,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     await act(async () => {
       hiddenFilesSwitch.click()
     })
-    expect(onUpdateSettings).toHaveBeenCalledWith({ showHiddenFiles: true })
+    expect(onUpdateSettings).toHaveBeenCalledWith({ showHiddenFiles: true }, 'global')
 
     // Switch to About tab
     const aboutTab = Array.from(document.body.querySelectorAll('button.settings-modal-tab')).find(
@@ -1126,11 +1126,14 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       selectSetter?.call(providerSelect, 'google')
       providerSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect(onUpdateSettings).toHaveBeenLastCalledWith({
-      voiceProvider: 'google',
-      voiceModel: 'gemini-live-duplex-1',
-      voiceId: 'Aoede'
-    })
+    expect(onUpdateSettings).toHaveBeenLastCalledWith(
+      {
+        voiceProvider: 'google',
+        voiceModel: 'gemini-live-duplex-1',
+        voiceId: 'Aoede'
+      },
+      'global'
+    )
   })
 
   it('prefills configured API key inputs with dots and renders x Remove instead of Sign out', async () => {
@@ -1411,10 +1414,13 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       selectSetter?.call(providerSelect, 'groq')
       providerSelect?.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    expect(onUpdateSettings).toHaveBeenCalledWith({
-      dictationProvider: 'groq',
-      dictationModel: 'whisper-large-v3-turbo'
-    })
+    expect(onUpdateSettings).toHaveBeenCalledWith(
+      {
+        dictationProvider: 'groq',
+        dictationModel: 'whisper-large-v3-turbo'
+      },
+      'global'
+    )
   })
 
   it('separates providers into Connected and Available sections and keeps unconfigured split modes in order', async () => {
@@ -1929,5 +1935,194 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     })
     await flushReact()
     expect(setSkillEnabled).toHaveBeenCalledWith(skillEntry.filePath, 'user', false)
+  })
+
+  it('switches between Global and This Vault scopes, aligns the header switch, shows override indicator, resets overrides, and disables switch without a vault (D1–D4)', async () => {
+    let resolvedState = {
+      settings: {
+        ...DEFAULT_VAULT_SETTINGS,
+        theme: 'panda' as 'bond' | 'panda',
+        showHiddenFiles: true
+      },
+      globalSettings: {
+        theme: 'bond' as const,
+        textScale: 1,
+        showHiddenFiles: false,
+        hiddenRibbonWorkspaces: [] as string[],
+        fileHandlerOverrides: {} as Record<string, string>,
+        threadTitleGeneration: { ...DEFAULT_VAULT_SETTINGS.threadTitleGeneration },
+        voiceProvider: null,
+        voiceModel: null,
+        voiceId: null,
+        dictationProvider: null,
+        dictationModel: null
+      },
+      overriddenKeys: ['theme', 'showHiddenFiles'] as Array<'theme' | 'showHiddenFiles'>
+    }
+
+    let notifySettings!: () => void
+    const getScopedSettings = vi.fn(async () => resolvedState)
+    const resetVaultSettingOverride = vi.fn(async (keys: string | string[]) => {
+      const list = Array.isArray(keys) ? keys : [keys]
+      resolvedState = {
+        ...resolvedState,
+        settings: {
+          ...resolvedState.settings,
+          ...(list.includes('showHiddenFiles') ? { showHiddenFiles: false } : {}),
+          ...(list.includes('theme') ? { theme: 'bond' } : {})
+        },
+        overriddenKeys: resolvedState.overriddenKeys.filter((k) => !list.includes(k))
+      }
+      return resolvedState
+    })
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      vault: {
+        getScopedSettings,
+        onSettingsChanged: (notify: () => void) => {
+          notifySettings = notify
+          return () => {}
+        },
+        resetVaultSettingOverride
+      },
+      pi: {
+        getEnvironment: vi.fn(async () => null),
+        setVaultTrust: vi.fn(),
+        reloadResources: vi.fn(),
+        listProviders: vi.fn(async () => []),
+        setApiKey: vi.fn(),
+        logoutProvider: vi.fn(),
+        startOAuthLogin: vi.fn(),
+        submitOAuthCode: vi.fn(),
+        cancelOAuthFlow: vi.fn(),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        listCustomProviders: vi.fn(async () => []),
+        saveCustomProvider: vi.fn(),
+        deleteCustomProvider: vi.fn(),
+        discoverEndpointModels: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        installPackage: vi.fn(async () => []),
+        removePackage: vi.fn(async () => []),
+        updatePackages: vi.fn(async () => []),
+        onPackageProgress: vi.fn(() => () => {}),
+        listCommands: vi.fn(async () => [])
+      },
+      extensions: {
+        list: vi.fn(async () => []),
+        onChanged: vi.fn(() => () => {}),
+        callBackend: vi.fn(),
+        onEvent: vi.fn(() => () => {})
+      }
+    }
+
+    const onUpdateSettings = vi.fn(async () => undefined)
+    const onThemeChange = vi.fn(async () => undefined)
+
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="appearance"
+          vaultPath="/vault"
+          settings={resolvedState.settings}
+          theme={resolvedState.settings.theme}
+          onThemeChange={onThemeChange}
+          onUpdateSettings={onUpdateSettings}
+          onClose={() => {}}
+        />
+      )
+    })
+    await flushReact()
+
+    // Starts in Global scope (~/.piframe/settings.json); override badges hidden in global view
+    expect(document.body.textContent).toContain('~/.piframe/settings.json')
+    expect(document.body.querySelector('.settings-override-badge')).toBeNull()
+
+    // Toggle Show hidden files in Global scope -> passes scope='global'
+    const hiddenSwitchGlobal = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Show hidden files"]'
+    )!
+    await act(async () => {
+      hiddenSwitchGlobal.click()
+    })
+    await flushReact()
+    expect(onUpdateSettings).toHaveBeenCalledWith({ showHiddenFiles: true }, 'global')
+
+    // Switch to "This Vault" scope inside the shared SettingsHeader -> shows .piframe/settings.json, Overridden badges, and Reset to global
+    const appearanceHeader = document.body.querySelector('.settings-modal-content > .pf-settings-header')!
+    expect(appearanceHeader).not.toBeNull()
+    expect(appearanceHeader.querySelector('h3')?.textContent).toBe('Appearance')
+    const scopeGroup = appearanceHeader.querySelector('[role="group"][aria-label="Settings scope"]')!
+    expect(scopeGroup).not.toBeNull()
+    const scopeLabels = Array.from(scopeGroup.querySelectorAll('button')).map((b) =>
+      b.textContent?.trim()
+    )
+    expect(scopeLabels).toEqual(['This Vault', 'Global'])
+    const vaultScopeBtn = Array.from(scopeGroup.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('This Vault')
+    )!
+    await act(async () => {
+      vaultScopeBtn.click()
+    })
+    await flushReact()
+
+    expect(document.body.textContent).toContain('.piframe/settings.json')
+    expect(document.body.querySelectorAll('.settings-override-badge').length).toBeGreaterThanOrEqual(
+      2
+    )
+
+    const original = resolvedState
+    resolvedState = { ...original, overriddenKeys: [] }
+    await act(async () => notifySettings())
+    expect(document.body.querySelector('.settings-override-badge')).toBeNull()
+    resolvedState = original
+    await act(async () => notifySettings())
+    expect(document.body.querySelector('.settings-override-badge')).not.toBeNull()
+
+    // Clicking a theme option in vault scope passes scope='vault'
+    const bondThemeBtn = Array.from(document.body.querySelectorAll('.theme-option')).find((b) =>
+      b.textContent?.includes('Bond')
+    ) as HTMLButtonElement
+    await act(async () => {
+      bondThemeBtn.click()
+    })
+    await flushReact()
+    expect(onThemeChange).toHaveBeenCalledWith('bond', 'vault')
+
+    // Resetting "show hidden files" override calls resetVaultSettingOverride and clears its badge
+    const resetBtn = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reset show hidden files to global"]'
+    )!
+    expect(resetBtn).not.toBeNull()
+    await act(async () => {
+      resetBtn.click()
+    })
+    await flushReact()
+    expect(resetVaultSettingOverride).toHaveBeenCalledWith(['showHiddenFiles'])
+    expect(
+      document.body.querySelector('button[aria-label="Reset show hidden files to global"]')
+    ).toBeNull()
+
+    // When no vault is open (vaultPath=null), the scope switch buttons are disabled
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="appearance"
+          vaultPath={null}
+          settings={DEFAULT_VAULT_SETTINGS}
+          theme="bond"
+          onThemeChange={onThemeChange}
+          onUpdateSettings={onUpdateSettings}
+          onClose={() => {}}
+        />
+      )
+    })
+    await flushReact()
+
+    const disabledGroup = document.body.querySelector(
+      '[role="group"][aria-label="Settings scope"]'
+    )!
+    const buttons = Array.from(disabledGroup.querySelectorAll('button'))
+    expect(buttons.length).toBe(2)
+    expect(buttons.every((b) => b.disabled)).toBe(true)
   })
 })

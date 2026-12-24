@@ -663,7 +663,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     expect(meta.id).toBe('piframe-awareness')
     expect(meta.hasPiExtension).toBe(true)
 
-    const vm = new VaultManager({ userDataDir: path.join(tempDir, 'user-data') })
+    const vm = new VaultManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
     const manager = new PiframeExtensionManager({
       navigation: {
         getActiveFile: () => vm.getActiveFile(),

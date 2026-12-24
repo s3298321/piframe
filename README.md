@@ -14,7 +14,24 @@ Extensions receive format-agnostic vault primitives (`stat`, `readText`, `readBy
 ### Embedded Pi SDK (Full TUI Parity via GUI)
 - **Global `~/.pi/agent/` compatibility:** API keys, OAuth/device-code logins, custom compatible endpoints (`models.json`), global packages (`settings.json`), and project trust (`trust.json`) are managed in **Settings → Providers** and **Settings → Extensions** using `pi`'s own `ModelRuntime`, `DefaultPackageManager`, `SettingsManager`, and `ProjectTrustStore`.
 - **Base Pi tools & built-in extensions:** Sessions run via `createAgentSession` with base Pi tools (`read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`), Pi's built-in replaceable extensions (`mcp`, `codemode`, `tool-search` — honoring `~/.pi/agent/mcp.json`, trusted `<vault>/.pi/mcp.json`, and `-builtin:*` overrides in `settings.json`), plus any tools registered by installed Pi extensions.
-- **Vault-local sessions:** Chat transcripts are saved as JSONL in `<vault>/.piframe/sessions/` with full-text search, renaming, deletion, model/thinking selectors, queue modes, image attachments, and compaction.
+
+### Sessions and windows
+
+piframe uses native Pi JSONL files. It checks `PI_CODING_AGENT_SESSION_DIR`, then `sessionDir` in Pi settings, then Pi’s default `~/.pi/agent/sessions/<encoded-cwd>/`. A macOS app launched from Finder may lack shell environment variables. Only sessions whose header identifies the open folder appear, even when two folders share a session directory.
+
+One piframe window can own a chat at a time. Switch chats or close the window to release it. A separate Pi terminal can still open that file. Each process continues from its own current entry. Both branches stay on disk. The list and search reflect disk changes while the open transcript stays on its current branch. Reopening an idle chat follows Pi’s last entry in file order.
+
+If a session disappears, piframe releases the claim, clears unread and search state, and blocks further edits. Pi can still write during a running turn, so wait for it to finish before deleting the file externally.
+
+Images are staged in a private temporary directory. Drafts and failed submissions keep their images for retry. Once Pi supplies an embedded preview, piframe releases the temporary copy. Reopened chats read the images from JSONL.
+
+### Settings and storage
+
+- Global preferences and recent folders live in `~/.piframe/settings.json` and `~/.piframe/recent-vaults.json`. Set `PIFRAME_HOME` to change the directory.
+- Folder overrides in `<vault>/.piframe/settings.json` take precedence over global preferences. Open With defaults and ribbon visibility apply to that folder. Voice, dictation and automatic title overrides require project approval in Pi. Unapproved folders use the global provider settings.
+- Settings changes update open windows while each keeps its own pane layout. `<vault>/.piframe/state.json` stores layout, navigation history and unread flags. `<vault>/.piframe/.gitignore` excludes it from Git.
+- If a settings file contains invalid JSON, Settings identifies the file. Repair or move it and retry the change. piframe leaves the damaged file intact.
+- Vault-local extension data lives under `<vault>/.pi/extension-data/<ext>/`. The previous storage layout is left untouched.
 
 ### Unified Pi + piframe Extensions
 There is only one extension ecosystem: standard Pi extensions (in `~/.pi/agent/extensions/`, `<vault>/.pi/extensions/`, or installed via `pi install` / **Settings → Extensions**).

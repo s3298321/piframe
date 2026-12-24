@@ -27,6 +27,8 @@ import type {
   PiThinkingLevel,
   PiframeExtensionEvent,
   PiframeExtensionSettingsChangedEvent,
+  PiframeSettingKey,
+  PiframeSettingsScope,
   ThemeId,
   ThemeState,
   VaultFileLayerStatus,
@@ -82,8 +84,11 @@ const api: PiframeApi = {
     removeRecent: (vaultPath: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.vault.removeRecent, vaultPath),
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getState),
-    updateSettings: (patch: Partial<VaultSettings>) =>
-      ipcRenderer.invoke(IPC_CHANNELS.vault.updateSettings, patch),
+    getScopedSettings: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getScopedSettings),
+    updateSettings: (patch: Partial<VaultSettings>, scope?: PiframeSettingsScope) =>
+      ipcRenderer.invoke(IPC_CHANNELS.vault.updateSettings, patch, scope),
+    resetVaultSettingOverride: (keys: PiframeSettingKey | PiframeSettingKey[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.vault.resetVaultSettingOverride, keys),
     onSettingsChanged: (handler: (patch: Partial<VaultSettings>) => void) =>
       subscribe<Partial<VaultSettings>>(IPC_CHANNELS.vault.onSettingsChanged, handler),
     getTree: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getTree),

@@ -1,9 +1,10 @@
 /**
- * Image-only chat attachment staging and base64 encoding for `pi --mode rpc` `prompt.images`.
+ * Image-only chat attachment staging and base64 encoding for `prompt.images`.
  *
- * Staged images are stored under `<vault>/.piframe/chat-media/` so the renderer can display
- * thumbnails via `piframe-asset://chat-media/<storageName>` while base64 `ImageContent`
- * payloads are forwarded over RPC.
+ * Staged images are stored ephemerally under `os.tmpdir()/piframe-chat-media/` so the
+ * renderer can display composer thumbnails via `piframe-asset://chat-media/<storageName>`
+ * without touching the opened folder. Once sent, base64 `ImageContent` is embedded directly
+ * in Pi's JSONL session file and temporary staged files are cleaned up.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -19,8 +20,10 @@ import {
 import { basename, join } from 'node:path'
 import type { ChatAttachment, StagedChatMediaResult } from '../../shared/types'
 import {
+  getChatMediaStagingDir,
   isValidChatMediaFileName,
-  PIFRAME_CHAT_MEDIA_DIR,
+  peekChatMediaStagingDir,
+  resetChatMediaStagingDir,
   resolveVaultPath,
   toChatMediaUrl
 } from '../vault/paths'
@@ -148,20 +151,20 @@ function normalizeBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
   throw new Error('Expected Uint8Array or ArrayBuffer.')
 }
 
-function ensureChatMediaDir(vaultPath: string): string {
-  const dir = join(vaultPath, PIFRAME_CHAT_MEDIA_DIR)
+function ensureChatMediaDir(stagingDirOverride?: string): string {
+  const dir = getChatMediaStagingDir(stagingDirOverride)
   mkdirSync(dir, { recursive: true })
   return dir
 }
 
-/** Stages dropped/pasted image entries into `<vault>/.piframe/chat-media/`. */
+/** Stages dropped/pasted image entries into the ephemeral OS temp chat-media directory. */
 export function stageChatMediaEntries(
-  vaultPath: string,
-  entries: readonly MediaStagingInput[]
+  entries: readonly MediaStagingInput[],
+  stagingDirOverride?: string
 ): StagedChatMediaResult {
   const attachments: ChatAttachment[] = []
   const rejected: Array<{ name: string; reason: string }> = []
-  const mediaDir = ensureChatMediaDir(vaultPath)
+  const mediaDir = ensureChatMediaDir(stagingDirOverride)
 
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]
@@ -243,7 +246,7 @@ export function stageChatMediaEntries(
         writeFileSync(destPath, bytes)
       }
     } catch {
-      rejected.push({ name: displayName, reason: 'Failed to stage image in vault.' })
+      rejected.push({ name: displayName, reason: 'Failed to stage image attachment.' })
       continue
     }
 
@@ -261,16 +264,25 @@ export function stageChatMediaEntries(
   return { attachments, rejected }
 }
 
-/** Stages an existing image file from the vault into `<vault>/.piframe/chat-media/`. */
-export function stageVaultChatMedia(vaultPath: string, relPath: string): StagedChatMediaResult {
+/** Stages an existing image file from the vault into the ephemeral OS temp chat-media directory. */
+export function stageVaultChatMedia(
+  vaultPath: string,
+  relPath: string,
+  stagingDirOverride?: string
+): StagedChatMediaResult {
   const absPath = resolveVaultPath(vaultPath, relPath, { mustExist: true })
-  return stageChatMediaEntries(vaultPath, [{ name: basename(absPath), sourcePath: absPath }])
+  return stageChatMediaEntries(
+    [{ name: basename(absPath), sourcePath: absPath }],
+    stagingDirOverride
+  )
 }
 
-/** Removes a previously staged image from `<vault>/.piframe/chat-media/`. */
-export function discardChatMedia(vaultPath: string, storageName: string): void {
+/** Removes a previously staged image from the per-process OS temp chat-media directory. */
+export function discardChatMedia(storageName: string, stagingDirOverride?: string): void {
   if (!isValidChatMediaFileName(storageName)) return
-  const target = join(vaultPath, PIFRAME_CHAT_MEDIA_DIR, storageName)
+  const dir = peekChatMediaStagingDir(stagingDirOverride)
+  if (!dir) return
+  const target = join(dir, storageName)
   try {
     if (existsSync(target)) rmSync(target, { force: true })
   } catch {
@@ -278,16 +290,34 @@ export function discardChatMedia(vaultPath: string, storageName: string): void {
   }
 }
 
-/** Reads staged chat image attachments and converts them to base64 `ImageContent` records for RPC `prompt.images`. */
+/** Removes the per-process staged chat media temp folder (called on app quit). */
+export function cleanupChatMediaStagingDir(stagingDirOverride?: string): void {
+  const dir = peekChatMediaStagingDir(stagingDirOverride)
+  if (!dir) return
+  try {
+    if (existsSync(dir)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  } catch {
+    // Best-effort cleanup.
+  }
+  if (!stagingDirOverride) {
+    resetChatMediaStagingDir()
+  }
+}
+
+/** Reads staged chat image attachments and converts them to base64 `ImageContent` records for `prompt.images`. */
 export function readChatImageContents(
-  vaultPath: string,
   attachments: readonly ChatAttachment[],
-  normalizeImage?: PiImageNormalizer
+  normalizeImage?: PiImageNormalizer,
+  stagingDirOverride?: string
 ): ImageContent[] {
+  const mediaDir = peekChatMediaStagingDir(stagingDirOverride)
+  if (!mediaDir) return []
   const out: ImageContent[] = []
   for (const att of attachments) {
     if (att.kind !== 'image' || !isValidChatMediaFileName(att.storageName)) continue
-    const absPath = join(vaultPath, PIFRAME_CHAT_MEDIA_DIR, att.storageName)
+    const absPath = join(mediaDir, att.storageName)
     if (!existsSync(absPath)) continue
     let bytes: Uint8Array = readFileSync(absPath)
     let mimeType = att.mimeType
@@ -305,4 +335,73 @@ export function readChatImageContents(
     })
   }
   return out
+}
+
+/** Drafts belong to the vault service. Only accepted prompts belong to a session. */
+export class ChatMediaStore {
+  private readonly drafts = new Set<string>()
+  private readonly pending = new Map<string, Map<string, string>>()
+
+  constructor(private readonly dir?: string, private readonly normalize?: PiImageNormalizer) {}
+
+  private remember(result: StagedChatMediaResult): StagedChatMediaResult {
+    for (const attachment of result.attachments) this.drafts.add(attachment.storageName)
+    return result
+  }
+
+  stage(entries: MediaStagingInput[]): StagedChatMediaResult {
+    return this.remember(stageChatMediaEntries(entries, this.dir))
+  }
+
+  stageVault(vault: string, file: string): StagedChatMediaResult {
+    return this.remember(stageVaultChatMedia(vault, file, this.dir))
+  }
+
+  discard(name: string): void {
+    this.drafts.delete(name)
+    discardChatMedia(name, this.dir)
+  }
+
+  prepare(attachments: ChatAttachment[]): ImageContent[] {
+    const images = readChatImageContents(attachments, this.normalize, this.dir)
+    if (images.length !== attachments.length) {
+      throw new Error('An attached image is unavailable. Remove it or attach it again.')
+    }
+    return images
+  }
+
+  // A queued steer may be accepted long before its user message is displayed.
+  accept(id: string, attachments: ChatAttachment[], images: ImageContent[]): void {
+    const pending = this.pending.get(id) ?? new Map<string, string>()
+    this.pending.set(id, pending)
+    attachments.forEach(({ storageName }, i) => {
+      this.drafts.delete(storageName)
+      pending.set(storageName, images[i]!.data)
+    })
+  }
+
+  previewReady(id: string, content: unknown): void {
+    const pending = this.pending.get(id)
+    if (!pending || !Array.isArray(content)) return
+    for (const block of content) {
+      if (block?.type !== 'image') continue
+      for (const [name, data] of pending) {
+        if (block.data !== data) continue
+        pending.delete(name)
+        this.discard(name)
+        break
+      }
+    }
+    if (!pending.size) this.pending.delete(id)
+  }
+
+  releaseSession(id: string): void {
+    for (const name of this.pending.get(id)?.keys() ?? []) this.discard(name)
+    this.pending.delete(id)
+  }
+
+  dispose(): void {
+    for (const id of this.pending.keys()) this.releaseSession(id)
+    for (const name of this.drafts) this.discard(name)
+  }
 }

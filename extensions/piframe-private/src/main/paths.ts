@@ -14,7 +14,9 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 
+export const PI_DIR = '.pi'
 export const PIFRAME_DIR = '.piframe'
+export const RESERVED_DIRS = new Set<string>([PI_DIR, PIFRAME_DIR])
 export const TEMP_FILE_SUFFIX = '.piframe.tmp'
 export const PIFRAME_FILE_LAYER_LOCKED_PREFIX = 'PIFRAME_FILE_LAYER_LOCKED:'
 
@@ -96,14 +98,22 @@ export function validateEntryName(name: string): string {
   if (trimmed.includes('/') || trimmed.includes('\\')) {
     throw new VaultPathError('EINVAL', `Entry name must not contain path separators: ${name}`)
   }
-  if (trimmed === PIFRAME_DIR) {
-    throw new VaultPathError('EACCES', `Reserved entry name: ${PIFRAME_DIR}`)
+  if (RESERVED_DIRS.has(trimmed)) {
+    throw new VaultPathError('EACCES', `Reserved entry name: ${trimmed}`)
   }
   return trimmed
 }
 
+export function isInsidePiDir(relPath: string): boolean {
+  return relPath === PI_DIR || relPath.startsWith(`${PI_DIR}/`)
+}
+
 export function isInsidePiframeDir(relPath: string): boolean {
   return relPath === PIFRAME_DIR || relPath.startsWith(`${PIFRAME_DIR}/`)
+}
+
+export function isInsideReservedDir(relPath: string): boolean {
+  return isInsidePiDir(relPath) || isInsidePiframeDir(relPath)
 }
 
 export function isPathInsideRoot(realRoot: string, candidate: string): boolean {
@@ -126,8 +136,9 @@ export function resolveVaultPath(
   options?: { allowEmpty?: boolean; mustExist?: boolean }
 ): string {
   const normalized = normalizeRelPath(relPath, { allowEmpty: options?.allowEmpty })
-  if (normalized.length > 0 && isInsidePiframeDir(normalized)) {
-    throw new VaultPathError('EACCES', `Access to ${PIFRAME_DIR} is not allowed: ${relPath}`)
+  if (normalized.length > 0 && isInsideReservedDir(normalized)) {
+    const blocked = isInsidePiframeDir(normalized) ? PIFRAME_DIR : PI_DIR
+    throw new VaultPathError('EACCES', `Access to ${blocked} is not allowed: ${relPath}`)
   }
 
   const realRoot = realpathSync(vaultPath)

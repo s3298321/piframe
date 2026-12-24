@@ -324,21 +324,21 @@ describe('PrivateFileLayer', () => {
     expect(existsSync(path.join(vaultDir, '.assets', `shared.sketch.svg${ENC_SUFFIX}`))).toBe(false)
   })
 
-  it('forbids making .piframe or anything inside .piframe private and passes plaintext ops through', async () => {
-    mkdirSync(path.join(vaultDir, '.piframe', 'sessions'), { recursive: true })
-    writeFileSync(path.join(vaultDir, '.piframe', 'custom.txt'), 'internal', 'utf8')
-    writeFileSync(path.join(vaultDir, '.piframe', 'sessions', 's1.jsonl'), '{}', 'utf8')
+  it('forbids making .pi or anything inside .pi private and passes plaintext ops through', async () => {
+    mkdirSync(path.join(vaultDir, '.pi', 'extension-data'), { recursive: true })
+    writeFileSync(path.join(vaultDir, '.pi', 'custom.txt'), 'internal', 'utf8')
+    writeFileSync(path.join(vaultDir, '.pi', 'extension-data', 'data.json'), '{}', 'utf8')
     writeFileSync(path.join(vaultDir, 'secret.md'), '# Secret', 'utf8')
     mkdirSync(path.join(vaultDir, 'private-dir'), { recursive: true })
     writeFileSync(path.join(vaultDir, 'private-dir', 'item.md'), 'secret item', 'utf8')
 
     layer.setupPassword(vaultDir, 'piframe-guard-pw')
 
-    // No context actions on .piframe or any descendant
+    // No context actions on .pi or any descendant
     expect(
       layer.getContextActions(vaultDir, {
-        path: '.piframe',
-        name: '.piframe',
+        path: '.pi',
+        name: '.pi',
         kind: 'folder',
         extension: '',
         children: []
@@ -346,54 +346,68 @@ describe('PrivateFileLayer', () => {
     ).toEqual([])
     expect(
       layer.getContextActions(vaultDir, {
-        path: '.piframe/custom.txt',
+        path: '.pi/custom.txt',
         name: 'custom.txt',
         kind: 'file',
         extension: 'txt'
       })
     ).toEqual([])
 
-    // Context actions attempting to encrypt .piframe or files inside it return error
+    // Context actions attempting to encrypt .pi or files inside it return error
+    expect(await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PRIVATE, '.pi')).toEqual({
+      status: 'error',
+      message: expect.stringContaining('.pi')
+    })
+    expect(
+      await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PRIVATE, '.pi/extension-data')
+    ).toEqual({
+      status: 'error',
+      message: expect.stringContaining('.pi')
+    })
+    expect(
+      await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PRIVATE, '.pi/custom.txt')
+    ).toEqual({
+      status: 'error',
+      message: expect.stringContaining('.pi')
+    })
+
+    // Normal read/write/create/rename/delete inside .pi fall through (return null)
+    expect(layer.readText(vaultDir, '.pi/custom.txt')).toBeNull()
+    expect(layer.writeText(vaultDir, '.pi/custom.txt', 'edited')).toBeNull()
+    expect(layer.createFile(vaultDir, '.pi', 'new.txt', 'hi')).toBeNull()
+    expect(layer.createFolder(vaultDir, '.pi', 'sub')).toBeNull()
+    expect(layer.rename(vaultDir, '.pi/custom.txt', 'renamed.txt')).toBeNull()
+    expect(layer.delete(vaultDir, '.pi/custom.txt')).toBeNull()
+
+    // Even companion writes originating from a private file cannot encrypt into .pi
+    expect(await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PRIVATE, 'secret.md')).toEqual({
+      status: 'ok'
+    })
+    expect(
+      layer.writeBytes(vaultDir, '.pi/companion.png', new Uint8Array([1, 2, 3]), null, {
+        sourceFilePath: 'secret.md'
+      })
+    ).toBeNull()
+
+    // Moving a private file or private folder into .pi or .piframe is blocked
+    mkdirSync(path.join(vaultDir, '.piframe'), { recursive: true })
+    writeFileSync(path.join(vaultDir, '.piframe', 'settings.json'), '{}', 'utf8')
     expect(await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PRIVATE, '.piframe')).toEqual({
       status: 'error',
       message: expect.stringContaining('.piframe')
     })
     expect(
-      await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PRIVATE, '.piframe/sessions')
+      await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PRIVATE, '.piframe/settings.json')
     ).toEqual({
       status: 'error',
       message: expect.stringContaining('.piframe')
     })
-    expect(
-      await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PRIVATE, '.piframe/custom.txt')
-    ).toEqual({
-      status: 'error',
-      message: expect.stringContaining('.piframe')
-    })
-
-    // Normal read/write/create/rename/delete inside .piframe fall through (return null)
-    expect(layer.readText(vaultDir, '.piframe/custom.txt')).toBeNull()
-    expect(layer.writeText(vaultDir, '.piframe/custom.txt', 'edited')).toBeNull()
-    expect(layer.createFile(vaultDir, '.piframe', 'new.txt', 'hi')).toBeNull()
-    expect(layer.createFolder(vaultDir, '.piframe', 'sub')).toBeNull()
-    expect(layer.rename(vaultDir, '.piframe/custom.txt', 'renamed.txt')).toBeNull()
-    expect(layer.delete(vaultDir, '.piframe/custom.txt')).toBeNull()
-
-    // Even companion writes originating from a private file cannot encrypt into .piframe
-    expect(await layer.runContextAction(vaultDir, ACTION_MAKE_FILE_PRIVATE, 'secret.md')).toEqual({
-      status: 'ok'
-    })
-    expect(
-      layer.writeBytes(vaultDir, '.piframe/companion.png', new Uint8Array([1, 2, 3]), null, {
-        sourceFilePath: 'secret.md'
-      })
-    ).toBeNull()
-
-    // Moving a private file or private folder into .piframe is blocked
+    expect(() => layer.move(vaultDir, 'secret.md', '.pi')).toThrow(/\.pi/)
     expect(() => layer.move(vaultDir, 'secret.md', '.piframe')).toThrow(/\.piframe/)
     expect(
       await layer.runContextAction(vaultDir, ACTION_MAKE_FOLDER_PRIVATE, 'private-dir')
     ).toEqual({ status: 'ok' })
+    expect(() => layer.move(vaultDir, 'private-dir', '.pi')).toThrow(/\.pi/)
     expect(() => layer.move(vaultDir, 'private-dir', '.piframe')).toThrow(/\.piframe/)
   })
 })

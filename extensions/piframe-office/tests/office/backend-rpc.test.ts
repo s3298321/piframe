@@ -116,6 +116,8 @@ describe('piframe-office backend RPC & path security', () => {
     const brokenLink = path.join(vault, 'broken.docx')
     symlinkSync(path.join(outside, 'does-not-exist.docx'), brokenLink)
 
+    mkdirSync(path.join(vault, '.pi'), { recursive: true })
+    writeFileSync(path.join(vault, '.pi', 'internal.docx'), await createEmptyDocxBuffer())
     mkdirSync(path.join(vault, '.piframe'), { recursive: true })
     writeFileSync(path.join(vault, '.piframe', 'internal.docx'), await createEmptyDocxBuffer())
 
@@ -127,6 +129,7 @@ describe('piframe-office backend RPC & path security', () => {
       '/etc/passwd.docx',
       'C:\\Windows\\system.docx',
       'bad\0name.docx',
+      '.pi/internal.docx',
       '.piframe/internal.docx',
       'escape.docx',
       'linked-dir/secret.docx',

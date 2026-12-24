@@ -134,7 +134,7 @@ describe('PiSdkService built-in Pi CLI extensions parity (mcp, codemode, tool-se
     mkdirSync(agentDir, { recursive: true })
     writeFileSync(serverScript, MOCK_STDIO_MCP_SERVER, 'utf8')
 
-    vm = new VaultManager({ userDataDir })
+    vm = new VaultManager({ piframeHomeDir: userDataDir })
     vm.open(vaultDir)
     authManager = new PiAuthManager({ agentDir })
     extManager = new PiframeExtensionManager()

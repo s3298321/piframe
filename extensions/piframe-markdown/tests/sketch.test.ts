@@ -67,6 +67,7 @@ describe('sketch serialization and validation', () => {
   it('normalizes assetsDir safely', () => {
     expect(normalizeAssetsDir('')).toBe('.assets')
     expect(normalizeAssetsDir('/media/images/')).toBe('media/images')
+    expect(normalizeAssetsDir('.pi/assets')).toBe('.assets')
     expect(normalizeAssetsDir('.piframe/assets')).toBe('.assets')
   })
 })

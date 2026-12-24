@@ -113,7 +113,7 @@ describe('piframe-opencourse-creator backend service', () => {
       expect(prepareCourseMutation).toHaveBeenCalledWith(courseId)
       expect(notifyCoursesChanged).toHaveBeenCalled()
 
-      // Saved directly in <vault>/.piframe/opencourse/courses/<courseId>/document.json
+      // Saved directly in <vault>/.pi/extension-data/piframe-opencourse/courses/<courseId>/document.json
       const savedDoc = JSON.parse(readFileSync(courseDocumentPath(vaultDir, courseId), 'utf8'))
       expect(savedDoc.source).toBe('created')
       expect(savedDoc.manifest.version).toBe('0.2.0')

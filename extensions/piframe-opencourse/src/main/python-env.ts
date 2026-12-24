@@ -26,7 +26,7 @@ const STRIPPED_ENV_KEYS = new Set([
 ])
 const STRIPPED_ENV_PREFIXES = ['npm_', 'ELECTRON_NO_', 'VSCODE_']
 const VAULT_SKIP_DIRS = new Set([
-  '.git', '.piframe', 'node_modules', 'dist', 'build', 'out',
+  '.git', '.pi', '.piframe', 'node_modules', 'dist', 'build', 'out',
   '__pycache__', '.mypy_cache', '.pytest_cache', '.ruff_cache'
 ])
 const COMMON_VENV_DIR_NAMES = new Set(['.venv', 'venv', 'env', '.env'])

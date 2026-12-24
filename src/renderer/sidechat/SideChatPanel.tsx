@@ -1321,19 +1321,21 @@ export default function SideChatPanel({
       setAttachmentsBySession((current) => ({ ...current, [sessionKey]: [] }))
     }
     try {
+      let target = sessionKey
       const ok = await chat.send(
         text,
         attachedQuote,
         attachedMedia.length > 0 ? attachedMedia : undefined,
-        streamingBehavior
+        streamingBehavior,
+        id => { target = id }
       )
       if (ok && attachedQuote) onQuoteClear()
       else if (!ok) {
-        setDraft((current) => current || text)
+        setDraft((current) => current || text, target)
         if (attachedMedia.length > 0) {
           setAttachmentsBySession((current) => ({
             ...current,
-            [sessionKey]: current[sessionKey]?.length ? current[sessionKey] : attachedMedia
+            [target]: [...attachedMedia, ...(current[target] ?? [])]
           }))
         }
       }
@@ -1709,7 +1711,7 @@ export default function SideChatPanel({
               <div className="sidechat-empty">
                 <p>Chat with pi about this vault.</p>
                 <p className="meta">
-                  Sessions live in <code>.piframe/sessions/</code>. Global logins, models, and extensions share <code>~/.pi/agent/</code> with pi CLI.
+                  Sessions, logins, models, and extensions share <code>~/.pi/agent/</code> with pi CLI.
                 </p>
               </div>
             )}

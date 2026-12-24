@@ -4,7 +4,7 @@
  * Zero runtime npm dependencies so it works identically in:
  * - `piframe` desktop app (bridges directly into live `CreatorService` edit sessions
  *   with real-time preview motion and instant OpenCourse library synchronization)
- * - vanilla `pi` TUI (direct file-backed fallback operating on `<cwd>/.piframe/opencourse/courses/`)
+ * - vanilla `pi` TUI (direct file-backed fallback operating on `<cwd>/.pi/extension-data/piframe-opencourse/courses/`)
  */
 import { randomUUID } from 'node:crypto'
 import {
@@ -21,8 +21,8 @@ import {
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const OPENCOURSE_REL_ROOT = '.piframe/opencourse'
-const CREATOR_REL_ROOT = '.piframe/opencourse-creator'
+const OPENCOURSE_REL_ROOT = '.pi/extension-data/piframe-opencourse'
+const CREATOR_REL_ROOT = '.pi/extension-data/piframe-opencourse-creator'
 const PAGE_CHARS = 24_000
 const CURRENT_SCHEMA_VERSION = '1.9'
 const DEFAULT_COURSE_VERSION = '0.1.0'

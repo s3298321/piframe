@@ -1,8 +1,7 @@
 /**
- * Public exports for the piframe Vault, SQLite & File System backend.
+ * Public exports for the piframe Vault & File System backend.
  */
 
-export { type RawNavigationRecord, type SessionMetaInput, VaultDatabase } from './db'
 export {
   atomicWriteBytes,
   buildSingleNode,
@@ -36,17 +35,18 @@ export { VaultManager, type VaultManagerOptions } from './manager'
 export {
   fromAssetUrl,
   fromChatMediaUrl,
+  getChatMediaStagingDir,
   getRealVaultRoot,
-  isInsidePiframeDir,
   isPathInsideRoot,
   isSymlinkEscapingVault,
   isValidChatMediaFileName,
   normalizeRelPath,
+  peekChatMediaStagingDir,
   PIFRAME_ASSET_HOST,
   PIFRAME_ASSET_SCHEME,
-  PIFRAME_CHAT_MEDIA_DIR,
   PIFRAME_CHAT_MEDIA_HOST,
-  PIFRAME_DIR,
+  PIFRAME_CHAT_MEDIA_TEMP_SUBDIR,
+  resetChatMediaStagingDir,
   resolveVaultPath,
   toAssetUrl,
   toChatMediaUrl,
@@ -55,6 +55,24 @@ export {
   VaultPathError,
   type VaultPathErrorCode
 } from './paths'
+export {
+  defaultGlobalSettings,
+  defaultWorkspaceUiState,
+  getGlobalSettingsPath,
+  getRecentVaultsPath,
+  getVaultGitignorePath,
+  getVaultPiframeDir,
+  getVaultSettingsPath,
+  getVaultStatePath,
+  type GlobalPiframeSettings,
+  mergeVaultSettings,
+  PIFRAME_GLOBAL_DIR_NAME,
+  PIFRAME_HOME_ENV,
+  PIFRAME_VAULT_DIR,
+  PiframeStateStore,
+  resolvePiframeHomeDir,
+  type WorkspaceUiState
+} from './piframe-store'
 export {
   createPiframeAssetHandler,
   PIFRAME_ASSET_SCHEME_PRIVILEGE,

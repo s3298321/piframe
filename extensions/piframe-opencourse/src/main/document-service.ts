@@ -1,5 +1,5 @@
 /**
- * Local PDF library stored purely as files under `<vault>/.piframe/opencourse/documents/<id>/`:
+ * Local PDF library stored purely as files under `<vault>/.pi/extension-data/piframe-opencourse/documents/<id>/`:
  *   - `document.pdf` — original imported PDF bytes
  *   - `meta.json`    — DocumentMeta (title, pages, sections, progress, overview, index status)
  *   - `pages.json`   — extracted page text map for file-based search & Pi reading tools

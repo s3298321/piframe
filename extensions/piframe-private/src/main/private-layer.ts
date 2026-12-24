@@ -54,9 +54,12 @@ import {
   computeSha256,
   getFileExtension,
   isInsidePiframeDir,
+  isInsideReservedDir,
   isSymlinkEscapingVault,
   normalizeRelPath,
+  PI_DIR,
   PIFRAME_DIR,
+  RESERVED_DIRS,
   resolveVaultPath,
   TEMP_FILE_SUFFIX,
   validateEntryName,
@@ -79,8 +82,8 @@ export const ACTION_MAKE_FILE_PUBLIC = 'make-file-public'
 export const ACTION_MAKE_FOLDER_PRIVATE = 'make-folder-private'
 export const ACTION_MAKE_FOLDER_PUBLIC = 'make-folder-public'
 
-const SKIP_DIRS = new Set<string>([PIFRAME_DIR])
-const PIFRAME_PRIVATE_FORBIDDEN_MSG = `Files and folders inside ${PIFRAME_DIR} cannot be made private.`
+const SKIP_DIRS = new Set<string>([PI_DIR, PIFRAME_DIR])
+const RESERVED_DIR_PRIVATE_FORBIDDEN_MSG = `Files and folders inside ${PI_DIR} or ${PIFRAME_DIR} cannot be made private.`
 const MARKDOWN_EXTENSIONS = new Set<string>(['md', 'markdown', 'mdx', 'mkd', 'mdown'])
 
 function isMarkdownPath(relPath: string): boolean {
@@ -448,7 +451,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
 
   isProtectedPath(vaultPath: string, logicalRelPath: string): boolean {
     const normalized = normalizeRelPath(logicalRelPath, { allowEmpty: true })
-    if (normalized.length === 0 || isInsidePiframeDir(normalized)) return false
+    if (normalized.length === 0 || isInsideReservedDir(normalized)) return false
     if (this.hasEncryptedSibling(vaultPath, normalized) !== null) {
       // If a plaintext sibling also exists (collision), logicalRelPath refers to the plaintext one.
       return !this.hasPlaintextFile(vaultPath, normalized)
@@ -515,7 +518,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
           continue
         }
 
-        if (isInsidePiframeDir(item.path)) {
+        if (isInsideReservedDir(item.path)) {
           out.push(item)
           continue
         }
@@ -549,7 +552,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     hash: string
   } | null {
     const normalized = normalizeRelPath(logicalRelPath)
-    if (isInsidePiframeDir(normalized)) return null
+    if (isInsideReservedDir(normalized)) return null
     // If plaintext file exists on disk (collision), let normal disk I/O handle it.
     if (this.hasPlaintextFile(vaultPath, normalized)) return null
     const encAbs = this.hasEncryptedSibling(vaultPath, normalized)
@@ -617,7 +620,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
 
   readAssetBytes(vaultPath: string, logicalRelPath: string): VaultFileLayerAssetResult | null {
     const normalized = normalizeRelPath(logicalRelPath)
-    if (isInsidePiframeDir(normalized)) return null
+    if (isInsideReservedDir(normalized)) return null
     if (this.hasPlaintextFile(vaultPath, normalized)) return null
     const encAbs = this.hasEncryptedSibling(vaultPath, normalized)
     if (!encAbs) return null
@@ -638,7 +641,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     normalized: string,
     context?: FileWriteContext
   ): boolean {
-    if (isInsidePiframeDir(normalized)) return false
+    if (isInsideReservedDir(normalized)) return false
     if (this.hasPlaintextFile(vaultPath, normalized)) return false
     if (this.hasEncryptedSibling(vaultPath, normalized) !== null) return true
     const parentDir = path.posix.dirname(normalized)
@@ -668,7 +671,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     context?: FileWriteContext
   ): FileWriteResult | null {
     const normalized = normalizeRelPath(logicalRelPath)
-    if (isInsidePiframeDir(normalized)) return null
+    if (isInsideReservedDir(normalized)) return null
     assertNotReservedName(path.posix.basename(normalized))
     if (!this.shouldInterceptWrite(vaultPath, normalized, context)) return null
 
@@ -710,7 +713,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     context?: FileWriteContext
   ): FileBinaryWriteResult | null {
     const normalized = normalizeRelPath(logicalRelPath)
-    if (isInsidePiframeDir(normalized)) return null
+    if (isInsideReservedDir(normalized)) return null
     assertNotReservedName(path.posix.basename(normalized))
     if (!this.shouldInterceptWrite(vaultPath, normalized, context)) return null
 
@@ -749,7 +752,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     initialContent?: string
   ): VaultTreeNode | null {
     const safeParent = normalizeRelPath(parentRelPath, { allowEmpty: true })
-    if (isInsidePiframeDir(safeParent) || (safeParent.length === 0 && name.trim() === PIFRAME_DIR)) {
+    if (isInsideReservedDir(safeParent) || (safeParent.length === 0 && RESERVED_DIRS.has(name.trim()))) {
       return null
     }
     if (!this.isFolderMarkedPrivate(vaultPath, safeParent)) {
@@ -788,7 +791,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
 
   createFolder(vaultPath: string, parentRelPath: string, name: string): VaultTreeNode | null {
     const safeParent = normalizeRelPath(parentRelPath, { allowEmpty: true })
-    if (isInsidePiframeDir(safeParent) || (safeParent.length === 0 && name.trim() === PIFRAME_DIR)) {
+    if (isInsideReservedDir(safeParent) || (safeParent.length === 0 && RESERVED_DIRS.has(name.trim()))) {
       return null
     }
     if (!this.isFolderMarkedPrivate(vaultPath, safeParent)) {
@@ -827,7 +830,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     newName: string
   ): { oldRelPath: string; newRelPath: string; node: VaultTreeNode } | null {
     const oldLogical = normalizeRelPath(logicalRelPath)
-    if (isInsidePiframeDir(oldLogical)) return null
+    if (isInsideReservedDir(oldLogical)) return null
 
     if (this.hasPlaintextFile(vaultPath, oldLogical)) return null
     const oldEncAbs = this.hasEncryptedSibling(vaultPath, oldLogical)
@@ -883,7 +886,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
 
   delete(vaultPath: string, logicalRelPath: string): string | null {
     const normalized = normalizeRelPath(logicalRelPath)
-    if (isInsidePiframeDir(normalized)) return null
+    if (isInsideReservedDir(normalized)) return null
     if (this.hasPlaintextFile(vaultPath, normalized)) return null
     const encAbs = this.hasEncryptedSibling(vaultPath, normalized)
     if (!encAbs) return null
@@ -937,21 +940,23 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     const targetFolder = normalizeRelPath(targetFolderRelPath, { allowEmpty: true })
 
     // Only intercept moving an encrypted file; public files and folders fall through normally.
-    if (isInsidePiframeDir(sourceLogical)) return null
+    if (isInsideReservedDir(sourceLogical)) return null
     if (this.hasPlaintextFile(vaultPath, sourceLogical)) return null
     const sourceEncAbs = this.hasEncryptedSibling(vaultPath, sourceLogical)
     if (!sourceEncAbs) {
-      if (isInsidePiframeDir(targetFolder) && this.folderContainsProtectedItems(vaultPath, sourceLogical)) {
+      if (isInsideReservedDir(targetFolder) && this.folderContainsProtectedItems(vaultPath, sourceLogical)) {
+        const blocked = isInsidePiframeDir(targetFolder) ? PIFRAME_DIR : PI_DIR
         throw new VaultPathError(
           'EACCES',
-          `Private files and folders cannot be moved into ${PIFRAME_DIR}.`
+          `Private files and folders cannot be moved into ${blocked}.`
         )
       }
       return null
     }
 
-    if (isInsidePiframeDir(targetFolder)) {
-      throw new VaultPathError('EACCES', `Private files cannot be moved into ${PIFRAME_DIR}.`)
+    if (isInsideReservedDir(targetFolder)) {
+      const blocked = isInsidePiframeDir(targetFolder) ? PIFRAME_DIR : PI_DIR
+      throw new VaultPathError('EACCES', `Private files cannot be moved into ${blocked}.`)
     }
 
     const targetFolderAbs = resolveVaultPath(vaultPath, targetFolder, {
@@ -1008,7 +1013,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
 
   resolveRevealPath(vaultPath: string, logicalRelPath: string): string | null {
     const normalized = normalizeRelPath(logicalRelPath, { allowEmpty: true })
-    if (normalized.length === 0 || isInsidePiframeDir(normalized)) return null
+    if (normalized.length === 0 || isInsideReservedDir(normalized)) return null
     if (this.hasPlaintextFile(vaultPath, normalized)) return null
     return this.hasEncryptedSibling(vaultPath, normalized)
   }
@@ -1019,7 +1024,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     sourcePaths: string[]
   ): VaultTreeNode[] | null {
     const targetFolder = normalizeRelPath(targetFolderRelPath, { allowEmpty: true })
-    if (isInsidePiframeDir(targetFolder) || !this.isFolderMarkedPrivate(vaultPath, targetFolder)) {
+    if (isInsideReservedDir(targetFolder) || !this.isFolderMarkedPrivate(vaultPath, targetFolder)) {
       return null
     }
 
@@ -1142,7 +1147,7 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     } catch {
       return []
     }
-    if (isInsidePiframeDir(normalized)) {
+    if (isInsideReservedDir(normalized)) {
       return []
     }
     if (node.kind === 'folder') {
@@ -1189,10 +1194,10 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     logicalRelPath: string
   ): Promise<FileLayerActionResult> {
     const normalized = normalizeRelPath(logicalRelPath)
-    if (isInsidePiframeDir(normalized)) {
+    if (isInsideReservedDir(normalized)) {
       return {
         status: 'error',
-        message: PIFRAME_PRIVATE_FORBIDDEN_MSG
+        message: RESERVED_DIR_PRIVATE_FORBIDDEN_MSG
       }
     }
     const initialized = this.isInitialized(vaultPath)
@@ -1254,8 +1259,8 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
   }
 
   private encryptSinglePlainFile(vaultPath: string, logicalRelPath: string): Buffer {
-    if (isInsidePiframeDir(logicalRelPath)) {
-      throw new VaultPathError('EACCES', PIFRAME_PRIVATE_FORBIDDEN_MSG)
+    if (isInsideReservedDir(logicalRelPath)) {
+      throw new VaultPathError('EACCES', RESERVED_DIR_PRIVATE_FORBIDDEN_MSG)
     }
     const vmk = this.requireVmk(vaultPath)
     const base = path.posix.basename(logicalRelPath)
@@ -1423,8 +1428,8 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
   }
 
   private encryptFolderRecursive(vaultPath: string, folderRelPath: string): void {
-    if (isInsidePiframeDir(folderRelPath)) {
-      throw new VaultPathError('EACCES', PIFRAME_PRIVATE_FORBIDDEN_MSG)
+    if (isInsideReservedDir(folderRelPath)) {
+      throw new VaultPathError('EACCES', RESERVED_DIR_PRIVATE_FORBIDDEN_MSG)
     }
     const vmk = this.requireVmk(vaultPath)
     const realRoot = realpathSync(vaultPath)

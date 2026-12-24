@@ -1,7 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import piframeAwarenessExtension, {
   createGetActiveFileTool,
@@ -11,7 +10,8 @@ import piframeAwarenessExtension, {
   MAX_NAVIGATION_TURNS,
   type NavigationEntry,
   type PiToolDefinition,
-  type PiToolExecutionContext
+  type PiToolExecutionContext,
+  resolveWorkspaceStatePath
 } from '../index'
 
 interface MockHostBridge {
@@ -30,41 +30,27 @@ function setHostBridge(bridge: MockHostBridge | undefined): void {
   }
 }
 
-function seedVaultDb(
+function seedWorkspaceState(
   vaultDir: string,
   options: {
     activeFilePath?: string | null
     history?: NavigationEntry[]
   }
 ): void {
-  const piframeDir = path.join(vaultDir, '.piframe')
-  mkdirSync(piframeDir, { recursive: true })
-  const db = new DatabaseSync(path.join(piframeDir, 'piframe.db'))
-  try {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS settings (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS navigation_history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        path TEXT NOT NULL,
-        opened_at INTEGER NOT NULL
-      );
-    `)
-    if (options.activeFilePath !== undefined) {
-      db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
-        'activeFilePath',
-        JSON.stringify(options.activeFilePath)
-      )
-    }
-    const insertNav = db.prepare('INSERT INTO navigation_history (path, opened_at) VALUES (?, ?)')
-    for (const entry of options.history ?? []) {
-      insertNav.run(entry.path, entry.openedAt)
-    }
-  } finally {
-    db.close()
-  }
+  const statePath = resolveWorkspaceStatePath(vaultDir)
+  mkdirSync(path.dirname(statePath), { recursive: true })
+  writeFileSync(
+    statePath,
+    JSON.stringify(
+      {
+        activeFilePath: options.activeFilePath ?? null,
+        navigationHistory: options.history ?? []
+      },
+      null,
+      2
+    ),
+    'utf8'
+  )
 }
 
 describe('piframe-awareness extension', () => {
@@ -213,17 +199,17 @@ describe('piframe-awareness extension', () => {
     })
   })
 
-  it('falls back to reading <cwd>/.piframe/piframe.db read-only when running outside piframe or in another vault', async () => {
+  it('falls back to reading <cwd>/.piframe/state.json when running outside piframe or in another vault', async () => {
     writeFileSync(path.join(vaultDir, 'draft.md'), 'hello', 'utf8')
 
-    // Seed 18 chronological navigation turns (1 = oldest, 18 = newest)
+    // Seed 18 navigation turns (most-recent first: turn-18 .. turn-1)
     const history: NavigationEntry[] = Array.from({ length: 18 }, (_, i) => ({
-      path: `turn-${i + 1}.md`,
-      openedAt: 1_700_000_000_000 + (i + 1) * 1000
+      path: `turn-${18 - i}.md`,
+      openedAt: 1_700_000_000_000 + (18 - i) * 1000
     }))
-    seedVaultDb(vaultDir, { activeFilePath: 'draft.md', history })
+    seedWorkspaceState(vaultDir, { activeFilePath: 'draft.md', history })
 
-    // Even if __PIFRAME__ points to some other directory, cwd mismatch falls back to vaultDir's DB
+    // Even if __PIFRAME__ points to some other directory, cwd mismatch falls back to workspace state JSON
     const otherVault = path.join(tmpDir, 'other-vault')
     mkdirSync(otherVault, { recursive: true })
     setHostBridge({
@@ -239,20 +225,20 @@ describe('piframe-awareness extension', () => {
     expect(activeRes.details).toEqual({
       activeFilePath: 'draft.md',
       exists: true,
-      source: 'vault-db'
+      source: 'workspace-state'
     })
     expect(activeRes.content[0]!.text).toBe('Currently open file: draft.md')
 
     const historyRes = await createGetNavigationHistoryTool().execute('c2', {}, undefined, undefined, {
       cwd: vaultDir
     })
-    expect(historyRes.details.source).toBe('vault-db')
+    expect(historyRes.details.source).toBe('workspace-state')
     expect(historyRes.details.count).toBe(15)
     expect(historyRes.details.entries[0]!.path).toBe('turn-18.md')
     expect(historyRes.details.entries[14]!.path).toBe('turn-4.md')
   })
 
-  it('reports unavailable gracefully when neither host bridge nor .piframe/piframe.db exists', async () => {
+  it('reports unavailable gracefully when neither host bridge nor workspace state JSON exists', async () => {
     const activeRes = await createGetActiveFileTool().execute('c1', {}, undefined, undefined, {
       cwd: vaultDir
     })

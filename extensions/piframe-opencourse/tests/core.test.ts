@@ -232,7 +232,7 @@ describe('piframe-opencourse pure core', () => {
 
     const patched = injectVizBridge('<html><body><div>viz</div></body></html>')
     expect(patched).toContain('data-opencourse-bridge')
-    expect(patched).toContain('piframe-asset://vault/.piframe/opencourse/viz-bridge.js')
+    expect(patched).toContain('piframe-asset://vault/.pi/extension-data/piframe-opencourse/viz-bridge.js')
 
     expect(
       parseVizMessage({

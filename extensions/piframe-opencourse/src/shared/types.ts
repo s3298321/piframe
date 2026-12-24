@@ -4,7 +4,7 @@
  */
 
 export const EXTENSION_ID = 'piframe-opencourse'
-export const OPENCOURSE_REL_ROOT = '.piframe/opencourse'
+export const OPENCOURSE_REL_ROOT = '.pi/extension-data/piframe-opencourse'
 
 export const EVENT_COURSES_CHANGED = 'opencourse:coursesChanged'
 export const EVENT_DOCUMENTS_CHANGED = 'opencourse:documentsChanged'

@@ -1,12 +1,21 @@
 /**
  * JSON persistence for selected existing Python interpreters per vault and per notebook.
- * Stored atomically at `<vault>/.piframe/notebook-env.json`.
+ * Stored atomically at `<vault>/.pi/extension-data/piframe-notebook/env.json`.
+ *
+ * Portability: interpreters located inside the vault (e.g. `.venv/bin/python`) are persisted
+ * as vault-relative POSIX paths and resolved against `vaultPath` when loaded. Interpreters
+ * outside the vault remain absolute paths (machine-specific).
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-export const NOTEBOOK_ENV_CONFIG_RELPATH = path.join('.piframe', 'notebook-env.json')
+export const NOTEBOOK_ENV_CONFIG_RELPATH = path.join(
+  '.pi',
+  'extension-data',
+  'piframe-notebook',
+  'env.json'
+)
 
 export interface CustomPythonEntry {
   pythonPath: string
@@ -33,11 +42,55 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function safeRealpath(target: string): string {
+  const resolved = path.resolve(target)
+  try {
+    return realpathSync(resolved)
+  } catch {
+    return resolved
+  }
+}
+
+/** Converts an interpreter path inside `vaultPath` to a portable vault-relative POSIX path. */
+function serializePythonPath(vaultPath: string, pythonPath: string): string {
+  const trimmed = pythonPath.trim()
+  if (!trimmed) return ''
+  if (!path.isAbsolute(trimmed)) {
+    return trimmed.replaceAll('\\', '/')
+  }
+
+  const realVault = safeRealpath(vaultPath)
+  const resolvedTarget = path.resolve(trimmed)
+  const relFromResolved = path.relative(path.resolve(vaultPath), resolvedTarget)
+  if (relFromResolved && !relFromResolved.startsWith('..') && !path.isAbsolute(relFromResolved)) {
+    return relFromResolved.split(path.sep).join('/')
+  }
+  const relFromReal = path.relative(realVault, resolvedTarget)
+  if (relFromReal && !relFromReal.startsWith('..') && !path.isAbsolute(relFromReal)) {
+    return relFromReal.split(path.sep).join('/')
+  }
+  return trimmed
+}
+
+/** Resolves a persisted vault-relative POSIX interpreter path back to an absolute path in `vaultPath`. */
+function deserializePythonPath(vaultPath: string, storedPath: string): string {
+  const trimmed = storedPath.trim()
+  if (!trimmed) return ''
+  if (path.isAbsolute(trimmed)) return trimmed
+  return path.resolve(vaultPath, trimmed)
+}
+
+export function getNotebookEnvConfigPath(vaultPath: string): string {
+  return path.join(vaultPath, NOTEBOOK_ENV_CONFIG_RELPATH)
+}
+
 export class NotebookEnvStore {
+  private readonly vaultPath: string
   private readonly configPath: string
 
   constructor(vaultPath: string) {
-    this.configPath = path.join(vaultPath, NOTEBOOK_ENV_CONFIG_RELPATH)
+    this.vaultPath = path.resolve(vaultPath)
+    this.configPath = getNotebookEnvConfigPath(this.vaultPath)
   }
 
   getPath(): string {
@@ -54,14 +107,14 @@ export class NotebookEnvStore {
 
       const defaultPythonPath =
         typeof raw.defaultPythonPath === 'string' && raw.defaultPythonPath.trim().length > 0
-          ? raw.defaultPythonPath.trim()
+          ? deserializePythonPath(this.vaultPath, raw.defaultPythonPath)
           : null
 
       const notebooks: Record<string, string> = {}
       if (isRecord(raw.notebooks)) {
         for (const [key, val] of Object.entries(raw.notebooks)) {
           if (typeof val === 'string' && val.trim().length > 0) {
-            notebooks[key] = val.trim()
+            notebooks[key] = deserializePythonPath(this.vaultPath, val)
           }
         }
       }
@@ -71,8 +124,9 @@ export class NotebookEnvStore {
       if (Array.isArray(raw.customEnvs)) {
         for (const item of raw.customEnvs) {
           if (!isRecord(item)) continue
-          const pythonPath =
-            typeof item.pythonPath === 'string' ? item.pythonPath.trim() : ''
+          const rawPythonPath = typeof item.pythonPath === 'string' ? item.pythonPath.trim() : ''
+          if (!rawPythonPath) continue
+          const pythonPath = deserializePythonPath(this.vaultPath, rawPythonPath)
           if (!pythonPath || seenCustom.has(pythonPath)) continue
           seenCustom.add(pythonPath)
           const label =
@@ -95,10 +149,26 @@ export class NotebookEnvStore {
   }
 
   save(config: PersistedNotebookEnvConfig): void {
+    const serialized: PersistedNotebookEnvConfig = {
+      version: 1,
+      defaultPythonPath: config.defaultPythonPath
+        ? serializePythonPath(this.vaultPath, config.defaultPythonPath)
+        : null,
+      notebooks: Object.fromEntries(
+        Object.entries(config.notebooks)
+          .filter(([, val]) => typeof val === 'string' && val.trim().length > 0)
+          .map(([key, val]) => [key, serializePythonPath(this.vaultPath, val)])
+      ),
+      customEnvs: config.customEnvs.map((entry) => ({
+        ...(entry.label ? { label: entry.label } : {}),
+        pythonPath: serializePythonPath(this.vaultPath, entry.pythonPath)
+      }))
+    }
+
     const dir = path.dirname(this.configPath)
     mkdirSync(dir, { recursive: true })
     const tmpPath = `${this.configPath}.${process.pid}.${Date.now()}.tmp`
-    writeFileSync(tmpPath, `${JSON.stringify(config, null, 2)}\n`, 'utf-8')
+    writeFileSync(tmpPath, `${JSON.stringify(serialized, null, 2)}\n`, 'utf-8')
     renameSync(tmpPath, this.configPath)
   }
 
@@ -108,7 +178,10 @@ export class NotebookEnvStore {
 
   setVaultDefault(pythonPath: string | null): void {
     const cfg = this.load()
-    cfg.defaultPythonPath = pythonPath && pythonPath.trim() ? pythonPath.trim() : null
+    cfg.defaultPythonPath =
+      pythonPath && pythonPath.trim()
+        ? deserializePythonPath(this.vaultPath, pythonPath)
+        : null
     this.save(cfg)
   }
 
@@ -132,10 +205,10 @@ export class NotebookEnvStore {
         cfg.defaultPythonPath = null
       }
     } else {
-      const trimmed = pythonPath.trim()
-      cfg.notebooks[relPath] = trimmed
+      const resolved = deserializePythonPath(this.vaultPath, pythonPath)
+      cfg.notebooks[relPath] = resolved
       if (setAsVaultDefault || cfg.defaultPythonPath === null) {
-        cfg.defaultPythonPath = trimmed
+        cfg.defaultPythonPath = resolved
       }
     }
     this.save(cfg)
@@ -147,12 +220,12 @@ export class NotebookEnvStore {
 
   upsertCustomEnv(pythonPath: string, label?: string): CustomPythonEntry {
     const cfg = this.load()
-    const trimmed = pythonPath.trim()
+    const resolved = deserializePythonPath(this.vaultPath, pythonPath)
     const cleanLabel = label?.trim() || undefined
-    const existing = cfg.customEnvs.find((entry) => entry.pythonPath === trimmed)
+    const existing = cfg.customEnvs.find((entry) => entry.pythonPath === resolved)
     const entry: CustomPythonEntry = cleanLabel
-      ? { pythonPath: trimmed, label: cleanLabel }
-      : { pythonPath: trimmed }
+      ? { pythonPath: resolved, label: cleanLabel }
+      : { pythonPath: resolved }
 
     if (existing) {
       existing.label = entry.label
@@ -165,14 +238,14 @@ export class NotebookEnvStore {
 
   removeCustomEnv(pythonPath: string): boolean {
     const cfg = this.load()
-    const trimmed = pythonPath.trim()
+    const resolved = deserializePythonPath(this.vaultPath, pythonPath)
     const before = cfg.customEnvs.length
-    cfg.customEnvs = cfg.customEnvs.filter((entry) => entry.pythonPath !== trimmed)
-    if (cfg.defaultPythonPath === trimmed) {
+    cfg.customEnvs = cfg.customEnvs.filter((entry) => entry.pythonPath !== resolved)
+    if (cfg.defaultPythonPath === resolved) {
       cfg.defaultPythonPath = null
     }
     for (const [nbPath, bound] of Object.entries(cfg.notebooks)) {
-      if (bound === trimmed) {
+      if (bound === resolved) {
         delete cfg.notebooks[nbPath]
       }
     }

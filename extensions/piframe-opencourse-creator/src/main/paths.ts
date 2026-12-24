@@ -1,5 +1,5 @@
 /**
- * Shared vault storage paths and atomic JSON persistence under `<vault>/.piframe/opencourse/`.
+ * Shared vault storage paths and atomic JSON persistence under `<vault>/.pi/extension-data/piframe-opencourse/`.
  * Created courses live in the exact same directory that `piframe-opencourse` reads from.
  */
 import { randomUUID } from 'node:crypto'

@@ -5,6 +5,7 @@ import { getFileHandlerKey } from '@shared/file-handlers'
 import type {
   ChatQuote,
   PiframeExtensionDescriptor,
+  PiframeSettingsScope,
   PiframeWorkspaceContribution,
   ThemeId,
   ThemeState,
@@ -369,18 +370,16 @@ export function App(): JSX.Element {
   }, [])
 
   const handleThemeChange = useCallback(
-    async (theme: ThemeId): Promise<void> => {
-      const next = await window.piframe.app.setTheme(theme)
-      setThemeState(next)
-      applyDocumentTheme(next)
+    async (theme: ThemeId, scope?: PiframeSettingsScope): Promise<void> => {
+      // The update IPC already applies the effective theme to every window.
+      const { theme: effectiveTheme } = await window.piframe.vault.updateSettings({ theme }, scope)
       setVaultState((current) =>
-        current ? { ...current, settings: { ...current.settings, theme } } : current
+        current
+          ? { ...current, settings: { ...current.settings, theme: effectiveTheme } }
+          : current
       )
-      if (vaultState) {
-        await window.piframe.vault.updateSettings({ theme }).catch(() => undefined)
-      }
     },
-    [vaultState]
+    []
   )
 
   if (booting) {
@@ -419,7 +418,7 @@ export function App(): JSX.Element {
               className="welcome-primary"
               onClick={() => void pickVault()}
             >
-              Open Vault Folder
+              Open Vault
             </ActionButton>
             {recentVaults.length > 0 && (
               <div className="welcome-recent">
@@ -491,7 +490,7 @@ function VaultWorkspaceShell({
   themeState: ThemeState
   settingsModal: { open: boolean; tab: SettingsTab }
   onSetSettingsModal: (next: { open: boolean; tab: SettingsTab }) => void
-  onThemeChange: (theme: ThemeId) => Promise<void>
+  onThemeChange: (theme: ThemeId, scope?: PiframeSettingsScope) => Promise<void>
   onPickVault: () => Promise<void>
   onSelectVault: (vaultPath: string) => Promise<void>
 }): JSX.Element {
@@ -582,25 +581,27 @@ function VaultWorkspaceShell({
     return next
   }, [])
 
-  const updateSettings = useCallback(async (patch: Partial<VaultSettings>): Promise<void> => {
-    setSettings((current) => ({ ...current, ...patch }))
-    try {
-      const persisted = await window.piframe.vault.updateSettings(patch)
-      setSettings((current) => {
-        // Apply only the patched keys from the persisted response so per-window layout
-        // fields (`activeWorkspaceId`, `activeFilePath`, etc.) are not overwritten by another window.
-        const next: VaultSettings = { ...current }
-        for (const key of Object.keys(patch) as Array<keyof VaultSettings>) {
-          if (patch[key] !== undefined) {
-            ;(next as unknown as Record<string, unknown>)[key] = persisted[key]
+  const updateSettings = useCallback(
+    async (patch: Partial<VaultSettings>, scope?: PiframeSettingsScope): Promise<void> => {
+      try {
+        const persisted = await window.piframe.vault.updateSettings(patch, scope)
+        setSettings((current) => {
+          // Apply only the patched keys from the persisted effective response so per-window layout
+          // fields (`activeWorkspaceId`, `activeFilePath`, etc.) are not overwritten by another window.
+          const next: VaultSettings = { ...current }
+          for (const key of Object.keys(patch) as Array<keyof VaultSettings>) {
+            if (patch[key] !== undefined) {
+              ;(next as unknown as Record<string, unknown>)[key] = persisted[key]
+            }
           }
-        }
-        return next
-      })
-    } catch (err) {
-      setErrorBanner((err as Error).message)
-    }
-  }, [])
+          return next
+        })
+      } catch (err) {
+        setErrorBanner((err as Error).message)
+      }
+    },
+    []
+  )
 
   useEffect(() => {
     const offShared = window.piframe.vault.onSettingsChanged?.((patch) => {
@@ -697,14 +698,14 @@ function VaultWorkspaceShell({
       ) {
         patch.activeWorkspaceId = 'files'
       }
-      void updateSettings(patch)
+      void updateSettings(patch, 'vault')
     },
     [settings.hiddenRibbonWorkspaces, activeExtensionWorkspace, updateSettings]
   )
 
   const handleShowAllHiddenRibbonWorkspaces = useCallback((): void => {
     if (settings.hiddenRibbonWorkspaces.length === 0) return
-    void updateSettings({ hiddenRibbonWorkspaces: [] })
+    void updateSettings({ hiddenRibbonWorkspaces: [] }, 'vault')
   }, [settings.hiddenRibbonWorkspaces.length, updateSettings])
 
   const handleCreateFile = useCallback(
@@ -1004,7 +1005,7 @@ function VaultWorkspaceShell({
           delete next[node.path]
           return next
         })
-        void updateSettings({ fileHandlerOverrides: nextOverrides })
+        void updateSettings({ fileHandlerOverrides: nextOverrides }, 'vault')
       } else {
         setSessionFileOverrides((prev) => ({
           ...prev,

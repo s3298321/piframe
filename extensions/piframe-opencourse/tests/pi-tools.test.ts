@@ -19,13 +19,13 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
 
   beforeEach(() => {
     vaultDir = mkdtempSync(path.join(tmpdir(), 'piframe-oc-tools-'))
-    const coursePath = path.join(vaultDir, '.piframe/opencourse/courses', courseId)
-    const docPath = path.join(vaultDir, '.piframe/opencourse/documents', docId)
+    const coursePath = path.join(vaultDir, '.pi/extension-data/piframe-opencourse/courses', courseId)
+    const docPath = path.join(vaultDir, '.pi/extension-data/piframe-opencourse/documents', docId)
     mkdirSync(path.join(coursePath, 'notebook'), { recursive: true })
     mkdirSync(docPath, { recursive: true })
 
     writeFileSync(
-      path.join(vaultDir, '.piframe/opencourse/state.json'),
+      path.join(vaultDir, '.pi/extension-data/piframe-opencourse/state.json'),
       JSON.stringify({
         view: { kind: 'lesson', courseId, moduleId: modId, lessonId }
       })
@@ -232,7 +232,7 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
     expect(res.content[0]!.text).toContain('Saved 1 of 2')
 
     const saved = JSON.parse(
-      readFileSync(path.join(vaultDir, '.piframe/opencourse/courses', courseId, 'flashcards.json'), 'utf8')
+      readFileSync(path.join(vaultDir, '.pi/extension-data/piframe-opencourse/courses', courseId, 'flashcards.json'), 'utf8')
     ) as { personal: Array<{ question: string }> }
     expect(saved.personal).toHaveLength(1)
     expect(saved.personal[0]?.question).toBe('What is a pivot?')

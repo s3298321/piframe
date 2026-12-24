@@ -60,6 +60,9 @@ import type {
   PiframeExtensionDescriptor,
   PiframeExtensionEvent,
   PiframeExtensionSettingsChangedEvent,
+  PiframeSettingKey,
+  PiframeSettingsScope,
+  ResolvedPiframeSettings,
   SessionClaimResult,
   StagedChatMediaResult,
   ThemeId,
@@ -85,7 +88,9 @@ export const IPC_CHANNELS = {
     getRecent: 'vault:getRecent',
     removeRecent: 'vault:removeRecent',
     getState: 'vault:getState',
+    getScopedSettings: 'vault:getScopedSettings',
     updateSettings: 'vault:updateSettings',
+    resetVaultSettingOverride: 'vault:resetVaultSettingOverride',
     onSettingsChanged: 'vault:settingsChanged',
     getTree: 'vault:getTree',
     watch: 'vault:watch',
@@ -238,7 +243,14 @@ export interface PiframeApi {
     getRecent: () => Promise<VaultInfo[]>
     removeRecent: (vaultPath: string) => Promise<VaultInfo[]>
     getState: () => Promise<VaultState | null>
-    updateSettings: (patch: Partial<VaultSettings>) => Promise<VaultSettings>
+    getScopedSettings: () => Promise<ResolvedPiframeSettings>
+    updateSettings: (
+      patch: Partial<VaultSettings>,
+      scope?: PiframeSettingsScope
+    ) => Promise<VaultSettings>
+    resetVaultSettingOverride: (
+      keys: PiframeSettingKey | PiframeSettingKey[]
+    ) => Promise<ResolvedPiframeSettings>
     onSettingsChanged: (handler: (patch: Partial<VaultSettings>) => void) => () => void
     getTree: () => Promise<VaultTreeNode[]>
     watch: (handler: (event: VaultWatchEvent) => void) => () => void

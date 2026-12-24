@@ -13,7 +13,7 @@ import type {
   PiProviderInfo,
   SettingsTabId
 } from '@shared/types'
-import { Badge, Banner, Button, IconButton, SettingsScopeSwitch, Switch } from '@piframe/ui/react'
+import { Badge, Banner, Button, IconButton, SettingsHeader, SettingsScopeSwitch, Switch } from '@piframe/ui/react'
 import ActionButton from '../components/ActionButton'
 
 const EXPOSURES: ReadonlyArray<{ value: PiMcpExposure; label: string; hint: string }> = [
@@ -574,26 +574,28 @@ export default function McpSettingsTab({
 
   return (
     <div className="settings-section-stack">
-      <div className="settings-tab-header">
-        <div>
-          <h3>MCP</h3>
-          <p className="settings-modal-lead">
+      <SettingsHeader
+        title="MCP"
+        lead={
+          <>
             Configure Model Context Protocol servers in{' '}
             <code>{activeScope === 'project' ? '.pi/mcp.json' : '~/.pi/agent/mcp.json'}</code>.
             Servers are read statically until you click <strong>Check</strong>.
-          </p>
-        </div>
-        {vaultPath && (
-          <SettingsScopeSwitch
-            value={activeScope}
-            ariaLabel="MCP scope"
-            onChange={(nextScope) => {
-              setScope(nextScope)
-              setDraft(null)
-            }}
-          />
-        )}
-      </div>
+          </>
+        }
+        actions={
+          vaultPath ? (
+            <SettingsScopeSwitch
+              value={activeScope}
+              ariaLabel="MCP scope"
+              onChange={(nextScope) => {
+                setScope(nextScope)
+                setDraft(null)
+              }}
+            />
+          ) : undefined
+        }
+      />
 
       {vaultBlockedByTrust && (
         <Banner

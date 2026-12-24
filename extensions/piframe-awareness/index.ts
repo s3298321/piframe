@@ -6,11 +6,11 @@
  * - `get_navigation_history`: returns up to the last 15 navigation turns (files opened).
  *
  * Works both inside the piframe desktop app (via `globalThis.__PIFRAME__`) and in
- * standalone `pi` CLI sessions opened in a piframe vault (via read-only fallback
- * against `<cwd>/.piframe/piframe.db`).
+ * standalone `pi` CLI sessions opened in a piframe workspace (via read-only fallback
+ * against `<cwd>/.piframe/state.json`).
  */
 
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
 export const GET_ACTIVE_FILE_TOOL_NAME = 'get_active_file'
@@ -18,7 +18,7 @@ export const GET_NAVIGATION_HISTORY_TOOL_NAME = 'get_navigation_history'
 export const MAX_NAVIGATION_TURNS = 15
 export const DEFAULT_NAVIGATION_TURNS = 15
 
-export type AwarenessSource = 'piframe-host' | 'vault-db' | 'unavailable'
+export type AwarenessSource = 'piframe-host' | 'workspace-state' | 'unavailable'
 
 export interface NavigationEntry {
   path: string
@@ -186,12 +186,24 @@ function getMatchingHostBridge(cwd: string | null): {
   return { bridge, vaultPath: hostVault }
 }
 
-async function openReadOnlyVaultDb(vaultPath: string) {
-  const dbPath = path.join(vaultPath, '.piframe', 'piframe.db')
-  if (!existsSync(dbPath)) return null
+export function resolveWorkspaceStatePath(vaultPath: string): string {
+  return path.join(path.resolve(vaultPath), '.piframe', 'state.json')
+}
+
+interface PersistedWorkspaceState {
+  activeFilePath?: unknown
+  navigationHistory?: unknown
+}
+
+function readWorkspaceStateJson(vaultPath: string): PersistedWorkspaceState | null {
+  const statePath = resolveWorkspaceStatePath(vaultPath)
+  if (!existsSync(statePath)) return null
   try {
-    const { DatabaseSync } = await import('node:sqlite')
-    return new DatabaseSync(dbPath, { readOnly: true, timeout: 2000 })
+    const parsed: unknown = JSON.parse(readFileSync(statePath, 'utf8'))
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as PersistedWorkspaceState
+    }
+    return null
   } catch {
     return null
   }
@@ -217,35 +229,19 @@ export async function readActiveFileState(
   }
 
   const fallbackVaultPath = cwd ?? process.cwd()
-  const db = await openReadOnlyVaultDb(fallbackVaultPath)
-  if (!db) {
+  const state = readWorkspaceStateJson(fallbackVaultPath)
+  if (!state) {
     return { activeFilePath: null, source: 'unavailable' }
   }
 
-  try {
-    const row = db
-      .prepare("SELECT value FROM settings WHERE key = 'activeFilePath'")
-      .get() as { value?: string } | undefined
-    let activeFilePath: string | null = null
-    if (typeof row?.value === 'string') {
-      try {
-        activeFilePath = normalizeActivePath(JSON.parse(row.value))
-      } catch {
-        activeFilePath = null
-      }
-    }
-    const exists = activeFilePath
-      ? existsSync(path.resolve(fallbackVaultPath, activeFilePath))
-      : undefined
-    return {
-      activeFilePath,
-      ...(exists !== undefined ? { exists } : {}),
-      source: 'vault-db'
-    }
-  } catch {
-    return { activeFilePath: null, source: 'vault-db' }
-  } finally {
-    db.close()
+  const activeFilePath = normalizeActivePath(state.activeFilePath)
+  const exists = activeFilePath
+    ? existsSync(path.resolve(fallbackVaultPath, activeFilePath))
+    : undefined
+  return {
+    activeFilePath,
+    ...(exists !== undefined ? { exists } : {}),
+    source: 'workspace-state'
   }
 }
 
@@ -268,8 +264,8 @@ export async function readNavigationHistoryState(
   }
 
   const fallbackVaultPath = cwd ?? process.cwd()
-  const db = await openReadOnlyVaultDb(fallbackVaultPath)
-  if (!db) {
+  const state = readWorkspaceStateJson(fallbackVaultPath)
+  if (!state) {
     return {
       entries: [],
       count: 0,
@@ -278,31 +274,12 @@ export async function readNavigationHistoryState(
     }
   }
 
-  try {
-    const rows = db
-      .prepare(
-        'SELECT path, opened_at FROM navigation_history ORDER BY opened_at DESC, id DESC LIMIT ?'
-      )
-      .all(limit) as Array<{ path: string; opened_at: number }>
-    const entries = normalizeNavigationEntries(
-      rows.map((row) => ({ path: row.path, openedAt: row.opened_at })),
-      limit
-    )
-    return {
-      entries,
-      count: entries.length,
-      limit,
-      source: 'vault-db'
-    }
-  } catch {
-    return {
-      entries: [],
-      count: 0,
-      limit,
-      source: 'vault-db'
-    }
-  } finally {
-    db.close()
+  const entries = normalizeNavigationEntries(state.navigationHistory, limit)
+  return {
+    entries,
+    count: entries.length,
+    limit,
+    source: 'workspace-state'
   }
 }
 
