@@ -65,6 +65,10 @@ import type {
   ResolvedPiframeSettings,
   SessionClaimResult,
   StagedChatMediaResult,
+  TerminalCreateOptions,
+  TerminalDataEvent,
+  TerminalExitEvent,
+  TerminalSessionInfo,
   ThemeId,
   ThemeState,
   VaultFileLayerStatus,
@@ -233,6 +237,16 @@ export const IPC_CHANNELS = {
     transcribe: 'dictation:transcribe',
     end: 'dictation:end',
     onEnded: 'dictation:ended'
+  },
+  terminal: {
+    create: 'terminal:create',
+    write: 'terminal:write',
+    resize: 'terminal:resize',
+    kill: 'terminal:kill',
+    onData: 'terminal:data',
+    onExit: 'terminal:exit',
+    onToggle: 'terminal:toggle',
+    setVisibility: 'terminal:setVisibility'
   }
 } as const
 
@@ -472,6 +486,16 @@ export interface PiframeApi {
     transcribe: (id: string, args: DictationTranscribeArgs) => Promise<DictationTranscribeResult>
     end: (id: string) => Promise<void>
     onEnded: (handler: () => void) => () => void
+  }
+  terminal: {
+    create: (options?: TerminalCreateOptions) => Promise<TerminalSessionInfo>
+    write: (id: string, data: string) => void
+    resize: (id: string, cols: number, rows: number) => void
+    kill: (id: string) => Promise<void>
+    setVisibility: (open: boolean) => void
+    onData: (handler: (event: TerminalDataEvent) => void) => () => void
+    onExit: (handler: (event: TerminalExitEvent) => void) => () => void
+    onToggle: (handler: () => void) => () => void
   }
 }
 

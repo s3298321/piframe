@@ -37,6 +37,7 @@ import {
   type PiThinkingLevel,
   type PiframeSettingKey,
   type PiframeSettingsScope,
+  type TerminalCreateOptions,
   type ThemeId,
   type ThemeState,
   type VaultSettings,
@@ -45,12 +46,14 @@ import {
   type WindowContextInfo
 } from '../shared/types'
 import { DictationService } from './dictation'
+import { createApplicationMenuController, type ApplicationMenuController } from './menu'
 import {
   PIFRAME_EXT_SCHEME_PRIVILEGE,
   PiframeExtensionManager,
   registerPiframeExtProtocol
 } from './extensions'
 import { cleanupChatMediaStagingDir, PiAuthManager, PiSdkService } from './pi'
+import { TerminalManager } from './terminal'
 import {
   PIFRAME_ASSET_SCHEME_PRIVILEGE,
   registerPiframeAssetProtocol,
@@ -104,6 +107,7 @@ protocol.registerSchemesAsPrivileged([
 const windows = new Set<BrowserWindow>()
 const windowContexts = new Map<number, WindowContextInfo>()
 const activeFileByWindow = new Map<number, string | null>()
+const terminalOpenByWindow = new Map<number, boolean>()
 let transitioningWelcomeWindow: BrowserWindow | null = null
 const opaqueWindows = new WeakSet<BrowserWindow>()
 let vaultOpenInFlight: Promise<VaultState> | null = null
@@ -115,6 +119,8 @@ let extensionManager: PiframeExtensionManager | null = null
 let piService: PiSdkService | null = null
 let voiceService: VoiceService | null = null
 let dictationService: DictationService | null = null
+let terminalManager: TerminalManager | null = null
+let menuController: ApplicationMenuController | null = null
 let unsubPiEvents: (() => void) | null = null
 let unsubPkgProgress: (() => void) | null = null
 let unsubMcpAuthEvents: (() => void) | null = null
@@ -162,6 +168,48 @@ function broadcastToWindows(
     }
     win.webContents.send(channel, payload)
   }
+}
+
+function sendToWindow(windowId: number, channel: string, payload: unknown): void {
+  for (const win of windows) {
+    if (win.isDestroyed() || win.webContents.id !== windowId) continue
+    win.webContents.send(channel, payload)
+    return
+  }
+}
+
+function isWorkspaceWindow(win: BrowserWindow | null): win is BrowserWindow {
+  return Boolean(
+    win &&
+      !win.isDestroyed() &&
+      !opaqueWindows.has(win) &&
+      win !== transitioningWelcomeWindow &&
+      vaultManager?.getVaultPath() !== null
+  )
+}
+
+function syncMenuForWindow(win: BrowserWindow | null): void {
+  if (!menuController) return
+  const target = win && !win.isDestroyed() ? win : BrowserWindow.getFocusedWindow()
+  if (!isWorkspaceWindow(target)) {
+    menuController.syncTerminalMenuState({ enabled: false, checked: false })
+    return
+  }
+  const open = terminalOpenByWindow.get(target.webContents.id) ?? false
+  menuController.syncTerminalMenuState({ enabled: true, checked: open })
+}
+
+function toggleTerminalInFocusedWindow(): void {
+  const focused = BrowserWindow.getFocusedWindow()
+  if (!isWorkspaceWindow(focused)) return
+  focused.webContents.send(IPC_CHANNELS.terminal.onToggle)
+}
+
+function requireTerminalManager(): TerminalManager {
+  if (!terminalManager) {
+    throw new Error('TerminalManager is not initialized.')
+  }
+  return terminalManager
 }
 
 function getFocusedOrLatestActiveFile(): { path: string } | null {
@@ -466,6 +514,7 @@ function transitionWelcomeToWorkspace(welcomeWin: BrowserWindow): Promise<void> 
         win.show()
         win.focus()
         finish()
+        syncMenuForWindow(win)
 
         if (!welcomeWin.isDestroyed()) {
           welcomeWin.destroy()
@@ -564,6 +613,8 @@ async function openVaultWithLifecycleInner(
 
   dictationService?.stop(true)
   await voiceService?.stopAllVoice(true)
+  terminalManager?.disposeAll()
+  terminalOpenByWindow.clear()
   await disposePiService()
 
   let state: VaultState
@@ -595,6 +646,8 @@ async function openVaultWithLifecycleInner(
       createWindow({ mode: 'workspace' })
     }
   }
+
+  syncMenuForWindow(BrowserWindow.getFocusedWindow())
 
   return state
 }
@@ -726,6 +779,16 @@ function initializeServices(): void {
     getAuth: async () => requireAuthManager(),
     getSettings: () => (vm.getVaultPath() === null ? null : vm.getSettings())
   })
+
+  terminalManager = new TerminalManager({
+    getVaultPath: () => vaultManager?.getVaultPath() ?? null,
+    onData: (ownerWindowId, event) => {
+      sendToWindow(ownerWindowId, IPC_CHANNELS.terminal.onData, event)
+    },
+    onExit: (ownerWindowId, event) => {
+      sendToWindow(ownerWindowId, IPC_CHANNELS.terminal.onExit, event)
+    }
+  })
 }
 
 async function shutdownServices(): Promise<void> {
@@ -733,6 +796,12 @@ async function shutdownServices(): Promise<void> {
   shutdownPromise = (async () => {
     try {
       dictationService?.stop(false)
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
+    try {
+      terminalManager?.disposeAll()
+      terminalOpenByWindow.clear()
     } catch {
       // Best-effort cleanup during shutdown.
     }
@@ -1309,6 +1378,27 @@ function registerIpcHandlers(): void {
   // --- voice.* & dictation.* ---
   voiceService?.registerIpc()
   dictationService?.registerIpc()
+
+  // --- terminal.* ---
+  ipcMain.handle(IPC_CHANNELS.terminal.create, (event, options?: TerminalCreateOptions) =>
+    requireTerminalManager().create(event.sender.id, options)
+  )
+  ipcMain.on(IPC_CHANNELS.terminal.write, (event, id: string, data: string) => {
+    terminalManager?.write(event.sender.id, id, data)
+  })
+  ipcMain.on(IPC_CHANNELS.terminal.resize, (event, id: string, cols: number, rows: number) => {
+    terminalManager?.resize(event.sender.id, id, cols, rows)
+  })
+  ipcMain.handle(IPC_CHANNELS.terminal.kill, (event, id: string) => {
+    terminalManager?.kill(event.sender.id, id)
+  })
+  ipcMain.on(IPC_CHANNELS.terminal.setVisibility, (event, open: boolean) => {
+    terminalOpenByWindow.set(event.sender.id, Boolean(open))
+    const focused = BrowserWindow.getFocusedWindow()
+    if (focused && !focused.isDestroyed() && focused.webContents.id === event.sender.id) {
+      syncMenuForWindow(focused)
+    }
+  })
 }
 
 interface CreateWindowOptions {
@@ -1399,6 +1489,8 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
 
   const releaseWindowState = (): void => {
     activeFileByWindow.delete(wcId)
+    terminalOpenByWindow.delete(wcId)
+    terminalManager?.disposeWindow(wcId)
     piService?.releaseWindow(wcId)
   }
 
@@ -1455,6 +1547,7 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
     releaseWindowState()
     revealGate.dispose()
     windows.delete(win)
+    syncMenuForWindow(BrowserWindow.getFocusedWindow())
   })
 
   return win
@@ -1485,6 +1578,19 @@ app.whenReady().then(() => {
   registerPiframeExtProtocol((extId) => requireExtensionManager().getExtensionRootDir(extId))
 
   registerIpcHandlers()
+
+  menuController = createApplicationMenuController({
+    appName: app.name,
+    platform: process.platform,
+    onToggleTerminal: toggleTerminalInFocusedWindow
+  })
+
+  app.on('browser-window-focus', (_event, win) => {
+    syncMenuForWindow(win)
+  })
+  app.on('browser-window-blur', () => {
+    syncMenuForWindow(BrowserWindow.getFocusedWindow())
+  })
 
   nativeTheme.themeSource =
     currentTheme === 'system' ? 'system' : currentTheme === 'panda' ? 'light' : 'dark'

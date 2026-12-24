@@ -29,6 +29,9 @@ import type {
   PiframeExtensionSettingsChangedEvent,
   PiframeSettingKey,
   PiframeSettingsScope,
+  TerminalCreateOptions,
+  TerminalDataEvent,
+  TerminalExitEvent,
   ThemeId,
   ThemeState,
   VaultFileLayerStatus,
@@ -387,6 +390,33 @@ const api: PiframeApi = {
       ipcRenderer.on(IPC_CHANNELS.dictation.onEnded, listener)
       return () => {
         ipcRenderer.removeListener(IPC_CHANNELS.dictation.onEnded, listener)
+      }
+    }
+  },
+  terminal: {
+    create: (options?: TerminalCreateOptions) =>
+      ipcRenderer.invoke(IPC_CHANNELS.terminal.create, options),
+    write: (id: string, data: string) => {
+      ipcRenderer.send(IPC_CHANNELS.terminal.write, id, data)
+    },
+    resize: (id: string, cols: number, rows: number) => {
+      ipcRenderer.send(IPC_CHANNELS.terminal.resize, id, cols, rows)
+    },
+    kill: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.terminal.kill, id),
+    setVisibility: (open: boolean) => {
+      ipcRenderer.send(IPC_CHANNELS.terminal.setVisibility, open)
+    },
+    onData: (handler: (event: TerminalDataEvent) => void) =>
+      subscribe<TerminalDataEvent>(IPC_CHANNELS.terminal.onData, handler),
+    onExit: (handler: (event: TerminalExitEvent) => void) =>
+      subscribe<TerminalExitEvent>(IPC_CHANNELS.terminal.onExit, handler),
+    onToggle: (handler: () => void) => {
+      const listener = (): void => {
+        handler()
+      }
+      ipcRenderer.on(IPC_CHANNELS.terminal.onToggle, listener)
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.terminal.onToggle, listener)
       }
     }
   }

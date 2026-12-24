@@ -72,6 +72,8 @@ export interface WorkspaceUiState {
   chatOpen: boolean
   chatWidth: number
   sidebarWidth: number
+  terminalOpen: boolean
+  terminalHeight: number
   navigationHistory: NavigationEntry[]
   unreadSessionIds: string[]
 }
@@ -86,7 +88,9 @@ const WORKSPACE_STATE_SETTING_KEYS = new Set<keyof WorkspaceUiState>([
   'expandedFolders',
   'chatOpen',
   'chatWidth',
-  'sidebarWidth'
+  'sidebarWidth',
+  'terminalOpen',
+  'terminalHeight'
 ])
 
 /** Resolves the global piframe home directory (`overrideDir` → `PIFRAME_HOME` → `~/.piframe`). */
@@ -146,6 +150,8 @@ export function defaultWorkspaceUiState(): WorkspaceUiState {
     chatOpen: DEFAULT_VAULT_SETTINGS.chatOpen,
     chatWidth: DEFAULT_VAULT_SETTINGS.chatWidth,
     sidebarWidth: DEFAULT_VAULT_SETTINGS.sidebarWidth,
+    terminalOpen: DEFAULT_VAULT_SETTINGS.terminalOpen,
+    terminalHeight: DEFAULT_VAULT_SETTINGS.terminalHeight,
     navigationHistory: [],
     unreadSessionIds: []
   }
@@ -212,6 +218,8 @@ export function mergeVaultSettings(
     chatOpen: ws.chatOpen,
     chatWidth: ws.chatWidth,
     sidebarWidth: ws.sidebarWidth,
+    terminalOpen: ws.terminalOpen,
+    terminalHeight: ws.terminalHeight,
     activeFilePath: ws.activeFilePath,
     activeWorkspaceId: ws.activeWorkspaceId,
     hiddenRibbonWorkspaces: [...effectiveGlobal.hiddenRibbonWorkspaces],
@@ -415,6 +423,14 @@ function applyWorkspaceSetting(
     case 'sidebarWidth':
       if (typeof value === 'number' && Number.isFinite(value) && value >= 140 && value <= 800) {
         target.sidebarWidth = value
+      }
+      break
+    case 'terminalOpen':
+      if (typeof value === 'boolean') target.terminalOpen = value
+      break
+    case 'terminalHeight':
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 120 && value <= 1200) {
+        target.terminalHeight = value
       }
       break
     case 'activeFilePath':

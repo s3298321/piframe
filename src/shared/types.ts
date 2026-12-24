@@ -44,6 +44,8 @@ export interface VaultSettings {
   chatOpen: boolean
   chatWidth: number
   sidebarWidth: number
+  terminalOpen: boolean
+  terminalHeight: number
   activeFilePath: string | null
   /** Active left-ribbon workspace ID ('files' by default, or an extension workspace ID). */
   activeWorkspaceId: string
@@ -78,6 +80,8 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   chatOpen: true,
   chatWidth: 420,
   sidebarWidth: 230,
+  terminalOpen: false,
+  terminalHeight: 260,
   activeFilePath: null,
   activeWorkspaceId: 'files',
   hiddenRibbonWorkspaces: [],
@@ -1055,4 +1059,34 @@ export interface DictationTranscribeResult {
   text: string
   providerId: string
   model: string
+}
+
+// =============================================================================
+// Integrated Vault Terminal Contracts
+// =============================================================================
+
+export interface TerminalSessionInfo {
+  id: string
+  title: string
+  shell: string
+  cwd: string
+  pid: number
+}
+
+export interface TerminalCreateOptions {
+  cols?: number
+  rows?: number
+  /** Optional vault-relative directory; defaults to vault root. */
+  cwdRelPath?: string
+}
+
+export interface TerminalDataEvent {
+  id: string
+  data: string
+}
+
+export interface TerminalExitEvent {
+  id: string
+  exitCode: number
+  signal?: number
 }

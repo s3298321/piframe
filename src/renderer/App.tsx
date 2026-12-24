@@ -38,6 +38,7 @@ import SettingsModal, { type SettingsTab } from './settings/SettingsModal'
 import FileTreeSidebar, { filterHiddenTreeNodes } from './sidebar/FileTreeSidebar'
 import SideChatPanel from './sidechat/SideChatPanel'
 import { usePiChat } from './sidechat/usePiChat'
+import TerminalPanel from './terminal/TerminalPanel'
 import { WorkspaceView } from './workspace/WorkspaceView'
 
 function applyDocumentTheme(state: ThemeState): void {
@@ -530,6 +531,8 @@ function VaultWorkspaceShell({
   activeFileRef.current = activeFilePath
   const showHiddenFilesRef = useRef(settings.showHiddenFiles)
   showHiddenFilesRef.current = settings.showHiddenFiles
+  const terminalOpenRef = useRef(settings.terminalOpen)
+  terminalOpenRef.current = settings.terminalOpen
 
   const chat = usePiChat(vault.path, settings.chatOpen, {
     windowId: windowContext.windowId > 0 ? windowContext.windowId : null,
@@ -629,6 +632,20 @@ function VaultWorkspaceShell({
   useEffect(() => {
     void window.piframe.nav.setActiveFile(activeFilePath).catch(() => undefined)
   }, [activeFilePath])
+
+  useEffect(() => {
+    window.piframe.terminal?.setVisibility?.(settings.terminalOpen)
+  }, [settings.terminalOpen])
+
+  useEffect(() => {
+    const offToggle = window.piframe.terminal?.onToggle?.(() => {
+      void updateSettings({ terminalOpen: !terminalOpenRef.current })
+    })
+    return () => {
+      offToggle?.()
+      window.piframe.terminal?.setVisibility?.(false)
+    }
+  }, [updateSettings])
 
   useEffect(() => {
     let cancelled = false
@@ -1184,90 +1201,102 @@ function VaultWorkspaceShell({
           onOpenSettings={() => onSetSettingsModal({ open: true, tab: 'providers' })}
         />
 
-        <div className="piframe-workspace-stage">
-          <div
-            className="piframe-space-host"
-            data-active={String(effectiveWorkspaceId === 'files')}
-            inert={effectiveWorkspaceId !== 'files'}
-            aria-hidden={effectiveWorkspaceId !== 'files'}
-          >
-            <FileTreeSidebar
-              vault={vault}
-              recentVaults={recentVaults}
-              tree={tree}
-              showHiddenFiles={settings.showHiddenFiles}
-              expandedFolders={settings.expandedFolders}
-              onExpandedFoldersChange={(expandedFolders) => void updateSettings({ expandedFolders })}
-              activeFilePath={activeFilePath}
-              width={settings.sidebarWidth}
-              busy={busy}
-              onWidthChange={(sidebarWidth) => persistWidthDebounced({ sidebarWidth })}
-              onSelectFile={selectFile}
-              onCreateFile={handleCreateFile}
-              onCreateFolder={handleCreateFolder}
-              onRename={handleRename}
-              onDelete={(node) => setPendingDelete(node)}
-              onMove={handleMove}
-              onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
-              onImportDropped={handleImportDropped}
-              onPickVault={() => void onPickVault()}
-              onSelectVault={(path) => void onSelectVault(path)}
-              getFileHandlers={getFileHandlersForPath}
-              onOpenWith={(node) => setPendingOpenWith(node)}
-              onRunNodeContextAction={(actionId, node) =>
-                void handleRunNodeContextAction(actionId, node)
-              }
-            />
+        <div className="piframe-center-column">
+          <div className="piframe-workspace-stage">
+            <div
+              className="piframe-space-host"
+              data-active={String(effectiveWorkspaceId === 'files')}
+              inert={effectiveWorkspaceId !== 'files'}
+              aria-hidden={effectiveWorkspaceId !== 'files'}
+            >
+              <FileTreeSidebar
+                vault={vault}
+                recentVaults={recentVaults}
+                tree={tree}
+                showHiddenFiles={settings.showHiddenFiles}
+                expandedFolders={settings.expandedFolders}
+                onExpandedFoldersChange={(expandedFolders) => void updateSettings({ expandedFolders })}
+                activeFilePath={activeFilePath}
+                width={settings.sidebarWidth}
+                busy={busy}
+                onWidthChange={(sidebarWidth) => persistWidthDebounced({ sidebarWidth })}
+                onSelectFile={selectFile}
+                onCreateFile={handleCreateFile}
+                onCreateFolder={handleCreateFolder}
+                onRename={handleRename}
+                onDelete={(node) => setPendingDelete(node)}
+                onMove={handleMove}
+                onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
+                onImportDropped={handleImportDropped}
+                onPickVault={() => void onPickVault()}
+                onSelectVault={(path) => void onSelectVault(path)}
+                getFileHandlers={getFileHandlersForPath}
+                onOpenWith={(node) => setPendingOpenWith(node)}
+                onRunNodeContextAction={(actionId, node) =>
+                  void handleRunNodeContextAction(actionId, node)
+                }
+              />
 
-            <WorkspaceView
-              vaultPath={vault.path}
-              activeFilePath={activeFilePath}
-              activeNodeLocked={activeNodeLocked}
-              fileLayerPrompt={fileLayerPrompt}
-              onFileLayerUnlocked={() => {
-                void window.piframe.vault
-                  .getFileLayerStatus?.()
-                  .then((status) => {
-                    if (status) setFileLayerStatus(status)
-                  })
-                  .catch(() => undefined)
-              }}
-              themeState={themeState}
-              textScale={settings.textScale}
-              fileHandler={activeFileHandler}
-              extensionsLoading={extensions.loading}
-              externalChangeVersion={externalChangeVersion}
-              onAskAbout={handleAskAbout}
-              onUpdateTextScale={(textScale) => void updateSettings({ textScale })}
-              onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
-              onOpenSettings={(tab = 'extensions') => onSetSettingsModal({ open: true, tab })}
-            />
+              <WorkspaceView
+                vaultPath={vault.path}
+                activeFilePath={activeFilePath}
+                activeNodeLocked={activeNodeLocked}
+                fileLayerPrompt={fileLayerPrompt}
+                onFileLayerUnlocked={() => {
+                  void window.piframe.vault
+                    .getFileLayerStatus?.()
+                    .then((status) => {
+                      if (status) setFileLayerStatus(status)
+                    })
+                    .catch(() => undefined)
+                }}
+                themeState={themeState}
+                textScale={settings.textScale}
+                fileHandler={activeFileHandler}
+                extensionsLoading={extensions.loading}
+                externalChangeVersion={externalChangeVersion}
+                onAskAbout={handleAskAbout}
+                onUpdateTextScale={(textScale) => void updateSettings({ textScale })}
+                onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
+                onOpenSettings={(tab = 'extensions') => onSetSettingsModal({ open: true, tab })}
+              />
+            </div>
+
+            {mountedExtensionWorkspaces.map((ws) => {
+              const wsCtx = workspaceContextsById.get(ws.id)
+              if (!wsCtx) return null
+              const isWsActive = effectiveWorkspaceId === ws.id
+              return (
+                <div
+                  key={`space:${ws.extensionId}:${ws.id}:${vault.path}`}
+                  className="piframe-space-host"
+                  data-active={String(isWsActive)}
+                  inert={!isWsActive}
+                  aria-hidden={!isWsActive}
+                >
+                  <main className="workspace-pane workspace-extension-pane" aria-label={ws.label}>
+                    <ExtensionMount
+                      entryUrl={ws.entryUrl}
+                      label={ws.label}
+                      context={wsCtx}
+                      mountKey={`ws:${ws.extensionId}:${ws.id}:${vault.path}`}
+                      className="workspace-extension-mount"
+                    />
+                  </main>
+                </div>
+              )
+            })}
           </div>
 
-          {mountedExtensionWorkspaces.map((ws) => {
-            const wsCtx = workspaceContextsById.get(ws.id)
-            if (!wsCtx) return null
-            const isWsActive = effectiveWorkspaceId === ws.id
-            return (
-              <div
-                key={`space:${ws.extensionId}:${ws.id}:${vault.path}`}
-                className="piframe-space-host"
-                data-active={String(isWsActive)}
-                inert={!isWsActive}
-                aria-hidden={!isWsActive}
-              >
-                <main className="workspace-pane workspace-extension-pane" aria-label={ws.label}>
-                  <ExtensionMount
-                    entryUrl={ws.entryUrl}
-                    label={ws.label}
-                    context={wsCtx}
-                    mountKey={`ws:${ws.extensionId}:${ws.id}:${vault.path}`}
-                    className="workspace-extension-mount"
-                  />
-                </main>
-              </div>
-            )
-          })}
+          <TerminalPanel
+            vaultPath={vault.path}
+            visible={settings.terminalOpen}
+            height={settings.terminalHeight}
+            themeState={themeState}
+            textScale={settings.textScale}
+            onHeightChange={(terminalHeight) => persistWidthDebounced({ terminalHeight })}
+            onHide={() => void updateSettings({ terminalOpen: false })}
+          />
         </div>
 
         <div

@@ -408,4 +408,25 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
     expect(reloaded.pruneUnreadSessions(vaultDir, new Set(['sess-2']))).toBe(true)
     expect(reloaded.getUnreadSessionIds(vaultDir)).toEqual(['sess-2'])
   })
+
+  it('persists per-vault terminalOpen and terminalHeight in state.json and clamps invalid heights', () => {
+    const initial = store.getMergedSettings(vaultDir)
+    expect(initial.settings.terminalOpen).toBe(false)
+    expect(initial.settings.terminalHeight).toBe(260)
+
+    const updated = store.updateSettings(vaultDir, { terminalOpen: true, terminalHeight: 340 })
+    expect(updated.settings.terminalOpen).toBe(true)
+    expect(updated.settings.terminalHeight).toBe(340)
+    expect(existsSync(getVaultSettingsPath(vaultDir))).toBe(false)
+    expect(existsSync(getVaultStatePath(vaultDir))).toBe(true)
+
+    // Out-of-range heights are ignored rather than corrupting persisted state.
+    const ignored = store.updateSettings(vaultDir, { terminalHeight: 40 })
+    expect(ignored.settings.terminalHeight).toBe(340)
+
+    const reloaded = new PiframeStateStore(piframeHomeDir)
+    expect(reloaded.getMergedSettings(vaultDir).settings.terminalOpen).toBe(true)
+    expect(reloaded.getMergedSettings(vaultDir).settings.terminalHeight).toBe(340)
+    expect(reloaded.getMergedSettings(vaultDirB).settings.terminalOpen).toBe(false)
+  })
 })

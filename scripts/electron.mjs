@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { readFileSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -126,7 +126,26 @@ function createRendererConfig(mode) {
   }
 }
 
+function ensureNodePtySpawnHelperExecutable() {
+  if (process.platform === 'win32') return
+  const prebuildsDir = resolve(rootDir, 'node_modules/node-pty/prebuilds')
+  if (!existsSync(prebuildsDir)) return
+  for (const entry of readdirSync(prebuildsDir)) {
+    const helper = resolve(prebuildsDir, entry, 'spawn-helper')
+    if (!existsSync(helper)) continue
+    try {
+      const mode = statSync(helper).mode
+      if ((mode & 0o111) === 0) {
+        chmodSync(helper, mode | 0o755)
+      }
+    } catch {
+      // Best-effort.
+    }
+  }
+}
+
 async function runBuild() {
+  ensureNodePtySpawnHelperExecutable()
   rmSync(outDir, { recursive: true, force: true })
   await build(createMainConfig('production', false))
   await build(createPreloadConfig('production', false))

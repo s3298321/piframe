@@ -37,6 +37,14 @@ describe('shared contracts', () => {
     expect(IPC_CHANNELS.dictation.transcribe).toBe('dictation:transcribe')
     expect(IPC_CHANNELS.dictation.end).toBe('dictation:end')
     expect(IPC_CHANNELS.dictation.onEnded).toBe('dictation:ended')
+    expect(IPC_CHANNELS.terminal.create).toBe('terminal:create')
+    expect(IPC_CHANNELS.terminal.write).toBe('terminal:write')
+    expect(IPC_CHANNELS.terminal.resize).toBe('terminal:resize')
+    expect(IPC_CHANNELS.terminal.kill).toBe('terminal:kill')
+    expect(IPC_CHANNELS.terminal.onData).toBe('terminal:data')
+    expect(IPC_CHANNELS.terminal.onExit).toBe('terminal:exit')
+    expect(IPC_CHANNELS.terminal.onToggle).toBe('terminal:toggle')
+    expect(IPC_CHANNELS.terminal.setVisibility).toBe('terminal:setVisibility')
   })
 
   it('defaults to files workspace, bond theme, and hidden dotfiles', () => {
@@ -46,6 +54,8 @@ describe('shared contracts', () => {
     expect(DEFAULT_VAULT_SETTINGS.showHiddenFiles).toBe(false)
     expect(DEFAULT_VAULT_SETTINGS.dictationProvider).toBeNull()
     expect(DEFAULT_VAULT_SETTINGS.dictationModel).toBeNull()
+    expect(DEFAULT_VAULT_SETTINGS.terminalOpen).toBe(false)
+    expect(DEFAULT_VAULT_SETTINGS.terminalHeight).toBe(260)
   })
 
   it('allows module/blob Web Workers and WASM codecs in renderer CSP without loosening eval', () => {
