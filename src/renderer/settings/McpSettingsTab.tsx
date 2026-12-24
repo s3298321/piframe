@@ -1269,6 +1269,16 @@ export default function McpSettingsTab({
                   </label>
 
                   <div className="settings-mcp-actions">
+                    {server.tools.length > 0 && (
+                      <ActionButton
+                        icon="terminal"
+                        className="secondary"
+                        onClick={() => setExpandedToolsServer(toolsOpen ? null : server.name)}
+                      >
+                        Tools ({server.tools.length})
+                      </ActionButton>
+                    )}
+
                     {server.enabled && (
                       <ActionButton
                         icon="refresh"
@@ -1299,16 +1309,6 @@ export default function McpSettingsTab({
                         onClick={() => void handleLogoutOAuth(server.name)}
                       >
                         Sign out
-                      </ActionButton>
-                    )}
-
-                    {server.tools.length > 0 && (
-                      <ActionButton
-                        icon="terminal"
-                        className="secondary"
-                        onClick={() => setExpandedToolsServer(toolsOpen ? null : server.name)}
-                      >
-                        Tools ({server.tools.length})
                       </ActionButton>
                     )}
 

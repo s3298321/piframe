@@ -433,8 +433,21 @@
 .occ-root .overview-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  margin: 0.75rem 0;
+  gap: 0.3rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.occ-root .overview-tags > li {
+  display: flex;
+  max-width: 100%;
+}
+
+.occ-root .overview-tags .pf-badge {
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .occ-root .course-description {

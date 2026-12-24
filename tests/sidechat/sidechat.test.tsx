@@ -817,4 +817,380 @@ describe('SideChatPanel', () => {
 
     delete (window as unknown as { piframe?: unknown }).piframe
   })
+
+  it('keeps provider, model, and reasoning menus inspectable with disabled options while the model is working', () => {
+    const models = [
+      {
+        provider: 'anthropic',
+        id: 'claude-sonnet-4-5',
+        name: 'Claude Sonnet 4.5',
+        reasoning: true,
+        input: ['text', 'image'] as Array<'text' | 'image'>,
+        contextWindow: 200000,
+        maxTokens: 8192,
+        available: true
+      },
+      {
+        provider: 'anthropic',
+        id: 'claude-opus-4-5',
+        name: 'Claude Opus 4.5',
+        reasoning: true,
+        input: ['text', 'image'] as Array<'text' | 'image'>,
+        contextWindow: 200000,
+        maxTokens: 8192,
+        available: true
+      },
+      {
+        provider: 'openai',
+        id: 'gpt-5',
+        name: 'GPT-5',
+        reasoning: true,
+        input: ['text', 'image'] as Array<'text' | 'image'>,
+        contextWindow: 200000,
+        maxTokens: 8192,
+        available: true
+      }
+    ]
+
+    const session = makeSession({
+      provider: 'anthropic',
+      modelId: 'claude-sonnet-4-5',
+      thinkingLevel: 'high',
+      status: 'working'
+    })
+    const chat = makeChatState({
+      activeSession: session,
+      sessions: [session],
+      busy: new Set([session.id]),
+      streaming: true,
+      models
+    })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const providerBtn = container.querySelector<HTMLButtonElement>('button.sidechat-provider')!
+    const modelBtn = container.querySelector<HTMLButtonElement>('button.sidechat-model')!
+    const reasoningBtn = container.querySelector<HTMLButtonElement>('button.sidechat-reasoning')!
+
+    // Triggers remain clickable and retain their tooltips while the model is working.
+    expect(providerBtn.disabled).toBe(false)
+    expect(modelBtn.disabled).toBe(false)
+    expect(reasoningBtn.disabled).toBe(false)
+    expect(providerBtn.title).toBe('Provider: anthropic')
+    expect(modelBtn.title).toBe('Choose model')
+    expect(reasoningBtn.title).toBe('Thinking level')
+
+    // 1. Provider menu opens with all items disabled, selected provider still marked checked.
+    act(() => providerBtn.click())
+    let items = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.chat-menu .pf-menu-item'))
+    expect(items.map((el) => el.textContent)).toEqual(['anthropic', 'openai'])
+    expect(items.every((el) => el.disabled)).toBe(true)
+    expect(items[0]!.classList.contains('checked')).toBe(true)
+    expect(items[0]!.getAttribute('aria-checked')).toBe('true')
+    expect(items[1]!.classList.contains('checked')).toBe(false)
+    act(() => items[1]!.click())
+    expect(chat.setModel).not.toHaveBeenCalled()
+
+    // Scrolling the transcript while streaming does not dismiss the open menu.
+    const scroller = container.querySelector('.sidechat-scroll')!
+    act(() => {
+      scroller.dispatchEvent(new Event('scroll', { bubbles: false }))
+    })
+    expect(document.body.querySelector('.chat-menu')).not.toBeNull()
+
+    // Close provider menu, open model menu.
+    act(() => providerBtn.click())
+    act(() => modelBtn.click())
+    items = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.chat-menu .pf-menu-item'))
+    expect(items.map((el) => el.textContent)).toEqual(['Claude Sonnet 4.5', 'Claude Opus 4.5'])
+    expect(items.every((el) => el.disabled)).toBe(true)
+    expect(items[0]!.classList.contains('checked')).toBe(true)
+    expect(items[1]!.classList.contains('checked')).toBe(false)
+    act(() => items[1]!.click())
+    expect(chat.setModel).not.toHaveBeenCalled()
+
+    // Close model menu, open reasoning menu.
+    act(() => modelBtn.click())
+    act(() => reasoningBtn.click())
+    items = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.chat-menu .pf-menu-item'))
+    expect(items.length).toBeGreaterThanOrEqual(4)
+    expect(items.every((el) => el.disabled)).toBe(true)
+    const highItem = items.find((el) => el.textContent === 'High')!
+    const lowItem = items.find((el) => el.textContent === 'Low')!
+    expect(highItem.classList.contains('checked')).toBe(true)
+    expect(highItem.getAttribute('aria-checked')).toBe('true')
+    expect(lowItem.classList.contains('checked')).toBe(false)
+    act(() => lowItem.click())
+    expect(chat.setThinkingLevel).not.toHaveBeenCalled()
+
+    // Once the model stops working, options become selectable again.
+    const idleSession = makeSession({
+      provider: 'anthropic',
+      modelId: 'claude-sonnet-4-5',
+      thinkingLevel: 'high',
+      status: 'idle'
+    })
+    const idleChat = makeChatState({
+      activeSession: idleSession,
+      sessions: [idleSession],
+      busy: new Set(),
+      streaming: false,
+      models
+    })
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={idleChat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    items = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.chat-menu .pf-menu-item'))
+    expect(items.every((el) => !el.disabled)).toBe(true)
+    const enabledLow = items.find((el) => el.textContent === 'Low')!
+    act(() => enabledLow.click())
+    expect(idleChat.setThinkingLevel).toHaveBeenCalledWith('low')
+  })
+
+  it('preserves typed input and pending attachments when changing reasoning, model, or provider on a new draft chat', async () => {
+    const models = [
+      {
+        provider: 'anthropic',
+        id: 'claude-sonnet-4-5',
+        name: 'Claude Sonnet 4.5',
+        reasoning: true,
+        input: ['text', 'image'] as Array<'text' | 'image'>,
+        contextWindow: 200000,
+        maxTokens: 8192,
+        available: true
+      },
+      {
+        provider: 'anthropic',
+        id: 'claude-opus-4-5',
+        name: 'Claude Opus 4.5',
+        reasoning: true,
+        input: ['text', 'image'] as Array<'text' | 'image'>,
+        contextWindow: 200000,
+        maxTokens: 8192,
+        available: true
+      },
+      {
+        provider: 'openai',
+        id: 'gpt-5',
+        name: 'GPT-5',
+        reasoning: true,
+        input: ['text', 'image'] as Array<'text' | 'image'>,
+        contextWindow: 200000,
+        maxTokens: 8192,
+        available: true
+      }
+    ]
+
+    let createdCount = 0
+    const createdSessions = new Map<string, PiSessionSummary>()
+    const setThinkingLevelMock = vi.fn(async (sessionId: string, level: PiSessionSummary['thinkingLevel']) => {
+      const current = createdSessions.get(sessionId) ?? makeSession({ id: sessionId })
+      const updated = { ...current, thinkingLevel: level }
+      createdSessions.set(sessionId, updated)
+      return updated
+    })
+    const setModelMock = vi.fn(async (sessionId: string, provider: string, modelId: string) => {
+      const current = createdSessions.get(sessionId) ?? makeSession({ id: sessionId })
+      const updated = { ...current, provider, modelId }
+      createdSessions.set(sessionId, updated)
+      return updated
+    })
+    const createSessionMock = vi.fn(async () => {
+      createdCount += 1
+      const created = makeSession({
+        id: `session-real-${createdCount}`,
+        title: 'New chat',
+        lastUserMessageAt: null,
+        provider: 'anthropic',
+        modelId: 'claude-sonnet-4-5',
+        thinkingLevel: 'medium'
+      })
+      createdSessions.set(created.id, created)
+      return created
+    })
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => makeReadyEnvironment()),
+        getLiveState: vi.fn(async () => ({
+          sessionId: null,
+          sessionFile: null,
+          sessionName: null,
+          model: models[0]!,
+          thinkingLevel: 'medium' as const,
+          availableThinkingLevels: ['off', 'low', 'medium', 'high'] as const,
+          isStreaming: false,
+          isCompacting: false,
+          steeringMode: 'one-at-a-time' as const,
+          followUpMode: 'one-at-a-time' as const,
+          autoCompactionEnabled: true,
+          pendingMessageCount: 0,
+          stats: {
+            userMessages: 0,
+            assistantMessages: 0,
+            toolCalls: 0,
+            toolResults: 0,
+            totalMessages: 0,
+            tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            cost: 0
+          }
+        })),
+        getPendingExtensionDialog: vi.fn(async () => null),
+        getPendingChatBlockRequest: vi.fn(async () => null),
+        listCommands: vi.fn(async () => []),
+        listSessions: vi.fn(async () => []),
+        createSession: createSessionMock,
+        claimSession: vi.fn(async () => ({ claimed: true, ownerWindowId: 1 })),
+        getSessionMessages: vi.fn(async () => []),
+        setViewedSession: vi.fn(async () => undefined),
+        listModels: vi.fn(async () => models),
+        setModel: setModelMock,
+        setThinkingLevel: setThinkingLevelMock,
+        sendMessage: vi.fn(async () => undefined),
+        abort: vi.fn(async () => undefined),
+        onEvent: () => () => undefined
+      }
+    }
+
+    const chatRef: { current: PiChatState | null } = { current: null }
+    function ConnectedPanel() {
+      const chat = usePiChat('/tmp/vault-draft-preserve', true)
+      chatRef.current = chat
+      return (
+        <SideChatPanel
+          vaultPath="/tmp/vault-draft-preserve"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    }
+
+    try {
+      await act(async () => {
+        root.render(<ConnectedPanel />)
+      })
+
+      // Starts on a draft session before any message is sent.
+      expect(chatRef.current?.activeId?.startsWith('draft:')).toBe(true)
+
+      const textarea = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
+      const setNativeValue = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value'
+      )!.set!
+
+      const typeText = async (value: string) => {
+        await act(async () => {
+          setNativeValue.call(textarea, value)
+          textarea.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+      }
+
+      await typeText('Keep this exact prompt while I adjust reasoning')
+      expect(textarea.value).toBe('Keep this exact prompt while I adjust reasoning')
+
+      // 1. Change reasoning on the draft chat (triggers materialization draft:* -> session-real-1).
+      const reasoningBtn = container.querySelector<HTMLButtonElement>('button.sidechat-reasoning')!
+      await act(async () => {
+        reasoningBtn.click()
+      })
+      const highItem = Array.from(
+        document.body.querySelectorAll<HTMLButtonElement>('.chat-menu .pf-menu-item')
+      ).find((el) => el.textContent === 'High')!
+      await act(async () => {
+        highItem.click()
+      })
+
+      expect(setThinkingLevelMock).toHaveBeenCalledWith('session-real-1', 'high')
+      expect(chatRef.current?.activeId).toBe('session-real-1')
+      expect(textarea.value).toBe('Keep this exact prompt while I adjust reasoning')
+
+      // 2. Change model on the materialized session — input stays intact.
+      const modelBtn = container.querySelector<HTMLButtonElement>('button.sidechat-model')!
+      await act(async () => {
+        modelBtn.click()
+      })
+      const opusItem = Array.from(
+        document.body.querySelectorAll<HTMLButtonElement>('.chat-menu .pf-menu-item')
+      ).find((el) => el.textContent === 'Claude Opus 4.5')!
+      await act(async () => {
+        opusItem.click()
+      })
+      expect(setModelMock).toHaveBeenCalledWith('session-real-1', 'anthropic', 'claude-opus-4-5')
+      expect(textarea.value).toBe('Keep this exact prompt while I adjust reasoning')
+
+      // 3. Start a brand-new draft chat, type a different prompt, and change provider first.
+      await act(async () => {
+        chatRef.current!.startNew()
+      })
+      expect(chatRef.current?.activeId?.startsWith('draft:')).toBe(true)
+      expect(textarea.value).toBe('')
+
+      await typeText('Second draft survives provider switch')
+      expect(textarea.value).toBe('Second draft survives provider switch')
+
+      const providerBtn = container.querySelector<HTMLButtonElement>('button.sidechat-provider')!
+      await act(async () => {
+        providerBtn.click()
+      })
+      const openaiItem = Array.from(
+        document.body.querySelectorAll<HTMLButtonElement>('.chat-menu .pf-menu-item')
+      ).find((el) => el.textContent === 'openai')!
+      await act(async () => {
+        openaiItem.click()
+      })
+      expect(setModelMock).toHaveBeenCalledWith('session-real-2', 'openai', 'gpt-5')
+      expect(chatRef.current?.activeId).toBe('session-real-2')
+      expect(textarea.value).toBe('Second draft survives provider switch')
+
+      // 4. Switching back to session-real-1 restores session-real-1's own draft without bleeding.
+      await act(async () => {
+        chatRef.current!.openSession('session-real-1')
+      })
+      expect(textarea.value).toBe('Keep this exact prompt while I adjust reasoning')
+    } finally {
+      act(() => {
+        root.unmount()
+      })
+      root = createRoot(container)
+      delete (window as unknown as { piframe?: unknown }).piframe
+      localStorage.clear()
+    }
+  })
 })

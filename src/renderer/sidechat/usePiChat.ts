@@ -59,6 +59,7 @@ export interface PiChatState {
   sessions: PiSessionSummary[]
   activeId: string | null
   activeSession: PiSessionSummary | null
+  lastMaterialized?: { from: string; to: string } | null
   messages: PiChatMessage[]
   streamingText: string | null
   streamingThinking: string | null
@@ -151,11 +152,15 @@ export function usePiChat(
   const [activeId, setActiveId] = useState<string | null>(null)
   const activeRef = useRef<string | null>(null)
   activeRef.current = activeId
+  const [lastMaterialized, setLastMaterialized] = useState<{ from: string; to: string } | null>(null)
+  const materializingRef = useRef(new Map<string, Promise<PiSessionSummary>>())
 
   const [messagesBySession, setMessagesBySession] = useState<
     ReadonlyMap<string, PiChatMessage[]>
   >(() => new Map())
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set())
+  const busyRef = useRef<ReadonlySet<string>>(busy)
+  busyRef.current = busy
   const [streamingText, setStreamingText] = useState<string | null>(null)
   const [streamingThinking, setStreamingThinking] = useState<string | null>(null)
   const [liveTools, setLiveTools] = useState<PiToolActivity[]>([])
@@ -748,6 +753,7 @@ export function usePiChat(
 
   const startNew = useCallback((): void => {
     setError(null)
+    setLastMaterialized(null)
     if (typeof window.piframe.pi.claimSession === 'function') {
       void window.piframe.pi.claimSession(null).catch(() => undefined)
     }
@@ -765,6 +771,7 @@ export function usePiChat(
         return
       }
       setError(null)
+      setLastMaterialized(null)
       setCurrentDraft(null)
       setActiveId(id)
       activeRef.current = id
@@ -817,20 +824,35 @@ export function usePiChat(
         const existing = sessionsRef.current.find((s) => s.id === id)
         if (existing) return existing
       }
-      const created = await window.piframe.pi.createSession(titleHint)
-      setCurrentDraft(null)
-      setSessions((current) => {
-        const filtered = current.filter((s) => s.id !== created.id)
-        return sortSessions([created, ...filtered])
-      })
-      setActiveId(created.id)
-      activeRef.current = created.id
+      const inFlight = materializingRef.current.get(id)
+      if (inFlight) return inFlight
+
+      const promise = (async (): Promise<PiSessionSummary> => {
+        const created = await window.piframe.pi.createSession(titleHint)
+        setCurrentDraft(null)
+        setSessions((current) => {
+          const filtered = current.filter((s) => s.id !== created.id)
+          return sortSessions([created, ...filtered])
+        })
+        if (created.id !== id) {
+          setLastMaterialized({ from: id, to: created.id })
+        }
+        setActiveId(created.id)
+        activeRef.current = created.id
+        try {
+          localStorage.setItem(storageKey, created.id)
+        } catch {
+          // Ignore storage errors.
+        }
+        return created
+      })()
+
+      materializingRef.current.set(id, promise)
       try {
-        localStorage.setItem(storageKey, created.id)
-      } catch {
-        // Ignore storage errors.
+        return await promise
+      } finally {
+        materializingRef.current.delete(id)
       }
-      return created
     },
     [setCurrentDraft, storageKey]
   )
@@ -1027,7 +1049,7 @@ export function usePiChat(
   const setModel = useCallback(
     async (provider: string, modelId: string): Promise<void> => {
       const id = activeRef.current
-      if (!id) return
+      if (!id || busyRef.current.has(id) || activeTextRuns.current.has(id)) return
       setError(null)
       try {
         const session = await ensureMaterialized(id)
@@ -1045,7 +1067,7 @@ export function usePiChat(
   const setThinkingLevel = useCallback(
     async (level: PiThinkingLevel): Promise<void> => {
       const id = activeRef.current
-      if (!id) return
+      if (!id || busyRef.current.has(id) || activeTextRuns.current.has(id)) return
       setError(null)
       try {
         const session = await ensureMaterialized(id)
@@ -1095,6 +1117,7 @@ export function usePiChat(
     sessions,
     activeId,
     activeSession,
+    lastMaterialized,
     messages,
     streamingText,
     streamingThinking,

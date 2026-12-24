@@ -2718,6 +2718,11 @@ select.settings-override-select:disabled {
   background: var(--bg);
 }
 
+.settings-mcp-tool-row code {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+
 .settings-mcp-tool-row select {
   height: 26px;
   padding: 0 24px 0 0.45rem;

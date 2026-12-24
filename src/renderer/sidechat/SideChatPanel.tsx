@@ -975,7 +975,7 @@ export default function SideChatPanel({
   onOpenVaultFile
 }: SideChatPanelProps): JSX.Element {
   const storageKey = `piframe:composer:${vaultPath}`
-  const [draft, setDraft] = useComposerDraft(chat.activeId, storageKey)
+  const [draft, setDraft] = useComposerDraft(chat.activeId, storageKey, chat.lastMaterialized)
   const [view, setView] = useState<SideChatView>('chat')
   const [confirmDelete, setConfirmDelete] = useState<PiSessionSummary | null>(null)
   const [answerOffer, setAnswerOffer] = useState<AnswerOffer | null>(null)
@@ -1125,9 +1125,41 @@ export default function SideChatPanel({
     }
   }, [targetSessionId])
 
+  const materializedAttachments =
+    chat.activeId &&
+    chat.lastMaterialized &&
+    chat.lastMaterialized.to === chat.activeId &&
+    chat.lastMaterialized.from !== chat.activeId
+      ? attachmentsBySession[chat.lastMaterialized.from]
+      : undefined
+
+  useEffect(() => {
+    const migration = chat.lastMaterialized
+    if (
+      !chat.activeId ||
+      !migration ||
+      migration.to !== chat.activeId ||
+      migration.from === chat.activeId
+    ) {
+      return
+    }
+    setAttachmentsBySession((current) => {
+      const source = current[migration.from]
+      if (!source || source.length === 0) return current
+      const next = { ...current }
+      delete next[migration.from]
+      const existing = next[migration.to] ?? []
+      next[migration.to] = [...source, ...existing]
+      return next
+    })
+  }, [chat.activeId, chat.lastMaterialized])
+
   const pendingAttachments = useMemo(
-    () => (chat.activeId ? attachmentsBySession[chat.activeId] ?? [] : []),
-    [attachmentsBySession, chat.activeId]
+    () =>
+      chat.activeId
+        ? attachmentsBySession[chat.activeId] ?? materializedAttachments ?? []
+        : [],
+    [attachmentsBySession, chat.activeId, materializedAttachments]
   )
 
   const answering = chat.streaming || (chat.activeId !== null && chat.busy.has(chat.activeId))
@@ -1661,12 +1693,14 @@ export default function SideChatPanel({
       label: model.name || model.id,
       checked: model.id === currentModelId && model.provider === currentProviderId,
       checkType: 'radio',
+      disabled: answering,
       onSelect: () => {
+        if (answering) return
         lastModelByProviderRef.current.set(model.provider, model.id)
         void chat.setModel(model.provider, model.id)
       }
     }))
-  }, [activeProviderId, modelsByProvider, chat, currentModelId, currentProviderId])
+  }, [activeProviderId, modelsByProvider, chat, currentModelId, currentProviderId, answering])
 
   const providerMenuItems = useMemo<MenuItem[]>(
     () =>
@@ -1676,7 +1710,9 @@ export default function SideChatPanel({
         icon: <ProviderLogo providerId={provider.id} name={provider.name} size={14} />,
         checked: provider.id === activeProviderId,
         checkType: 'radio',
+        disabled: answering,
         onSelect: () => {
+          if (answering) return
           if (provider.id === activeProviderId && currentProviderId === provider.id) return
           const group = modelsByProvider.get(provider.id)
           if (!group?.length) return
@@ -1685,7 +1721,7 @@ export default function SideChatPanel({
           void chat.setModel(provider.id, nextModel.id)
         }
       })),
-    [availableProviders, activeProviderId, currentProviderId, modelsByProvider, chat]
+    [availableProviders, activeProviderId, currentProviderId, modelsByProvider, chat, answering]
   )
 
   const thinkingOptions = useMemo<PiThinkingLevel[]>(() => {
@@ -2374,7 +2410,6 @@ export default function SideChatPanel({
               <Menu
                 className="sidechat-provider"
                 panelClassName="chat-menu"
-                disabled={answering}
                 title={`Provider: ${activeProviderInfo.name}`}
                 ariaLabel={`Choose provider (${activeProviderInfo.name})`}
                 align="left"
@@ -2396,7 +2431,6 @@ export default function SideChatPanel({
               <Menu
                 className="sidechat-model"
                 panelClassName="chat-menu"
-                disabled={answering}
                 title="Choose model"
                 ariaLabel="Choose model"
                 align="left"
@@ -2416,7 +2450,6 @@ export default function SideChatPanel({
               <Menu
                 className="sidechat-reasoning"
                 panelClassName="chat-menu"
-                disabled={answering}
                 title="Thinking level"
                 ariaLabel="Thinking level"
                 align="left"
@@ -2434,7 +2467,11 @@ export default function SideChatPanel({
                   label: THINKING_LABELS[level],
                   checked: level === currentThinking,
                   checkType: 'radio',
-                  onSelect: () => void chat.setThinkingLevel(level)
+                  disabled: answering,
+                  onSelect: () => {
+                    if (answering) return
+                    void chat.setThinkingLevel(level)
+                  }
                 }))}
               />
             )}

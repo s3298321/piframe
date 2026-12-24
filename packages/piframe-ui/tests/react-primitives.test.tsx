@@ -12,6 +12,7 @@ import {
   FindBar,
   Icon,
   IconButton,
+  Menu,
   PasswordInput,
   ReadingSizePill,
   SearchInput,
@@ -224,5 +225,54 @@ describe('@piframe/ui React primitives', () => {
       filesBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     })
     expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+  })
+
+  it('allows opening a Menu with all disabled items to inspect selection, and ignores unrelated sibling scroll events', () => {
+    const onSelect = vi.fn()
+    const host = mount(
+      <div className="ancestor-scroller">
+        <div className="sibling-scroller" />
+        <div className="anchor-wrapper">
+          <Menu
+            label="Model"
+            ariaLabel="Choose model"
+            items={[
+              { id: 'a', label: 'Model A', checked: true, checkType: 'radio', disabled: true, onSelect },
+              { id: 'b', label: 'Model B', checked: false, checkType: 'radio', disabled: true, onSelect }
+            ]}
+          />
+        </div>
+      </div>
+    )
+
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Choose model"]')!
+    expect(trigger.disabled).toBe(false)
+    act(() => trigger.click())
+
+    const items = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.pf-menu-item'))
+    expect(items).toHaveLength(2)
+    expect(items.every((el) => el.disabled)).toBe(true)
+    expect(items[0]!.classList.contains('checked')).toBe(true)
+    expect(items[0]!.getAttribute('aria-checked')).toBe('true')
+    expect(items[0]!.classList.contains('active')).toBe(false)
+    expect(items[1]!.classList.contains('checked')).toBe(false)
+
+    act(() => items[1]!.click())
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(document.body.querySelector('.pf-menu-panel')).not.toBeNull()
+
+    // Scrolling an unrelated sibling container should NOT dismiss the anchor-bound menu
+    const sibling = host.querySelector('.sibling-scroller')!
+    act(() => {
+      sibling.dispatchEvent(new Event('scroll', { bubbles: false }))
+    })
+    expect(document.body.querySelector('.pf-menu-panel')).not.toBeNull()
+
+    // Scrolling an ancestor of the trigger SHOULD dismiss the menu
+    const ancestor = host.querySelector('.ancestor-scroller')!
+    act(() => {
+      ancestor.dispatchEvent(new Event('scroll', { bubbles: false }))
+    })
+    expect(document.body.querySelector('.pf-menu-panel')).toBeNull()
   })
 })

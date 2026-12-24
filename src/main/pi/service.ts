@@ -1497,6 +1497,20 @@ export class PiSdkService {
     return this.authManager.listModels()
   }
 
+  private assertSessionNotWorking(
+    sessionId: string,
+    managed: ManagedSession | undefined,
+    what: 'model' | 'thinking level'
+  ): void {
+    if (
+      managed?.busy ||
+      managed?.session.isStreaming ||
+      this.hasActiveVoiceDelegation(sessionId)
+    ) {
+      throw new Error(`Cannot change ${what} while the assistant is working.`)
+    }
+  }
+
   async setModel(
     sessionId: string,
     provider: string,
@@ -1505,18 +1519,22 @@ export class PiSdkService {
   ): Promise<PiSessionSummary> {
     this.assertSessionAccessible(sessionId, windowId)
     this.requireSessionFile(sessionId)
+    this.assertSessionNotWorking(sessionId, this.sessions.get(sessionId), 'model')
     const rt = await this.authManager.getRuntime()
     const model = rt.getModel(provider, modelId)
     if (!model) {
       throw new Error(`Unknown model: ${provider}/${modelId}`)
     }
-    const pkgSvc = this.ensurePackageService()
-    pkgSvc.getSettingsManager().setDefaultModelAndProvider(provider, modelId)
-    await pkgSvc.getSettingsManager().flush()
 
     const managed = await this.ensureManagedSession(sessionId)
     this.assertSessionAccessible(sessionId, windowId)
     this.requireSessionFile(sessionId)
+    this.assertSessionNotWorking(sessionId, managed, 'model')
+
+    const pkgSvc = this.ensurePackageService()
+    pkgSvc.getSettingsManager().setDefaultModelAndProvider(provider, modelId)
+    await pkgSvc.getSettingsManager().flush()
+
     await managed.session.setModel(model)
 
     const updated = this.refreshSessionSummary(sessionId, {
@@ -1535,13 +1553,17 @@ export class PiSdkService {
   ): Promise<PiSessionSummary> {
     this.assertSessionAccessible(sessionId, windowId)
     this.requireSessionFile(sessionId)
-    const pkgSvc = this.ensurePackageService()
-    pkgSvc.getSettingsManager().setDefaultThinkingLevel(level as ThinkingLevel)
-    await pkgSvc.getSettingsManager().flush()
+    this.assertSessionNotWorking(sessionId, this.sessions.get(sessionId), 'thinking level')
 
     const managed = await this.ensureManagedSession(sessionId)
     this.assertSessionAccessible(sessionId, windowId)
     this.requireSessionFile(sessionId)
+    this.assertSessionNotWorking(sessionId, managed, 'thinking level')
+
+    const pkgSvc = this.ensurePackageService()
+    pkgSvc.getSettingsManager().setDefaultThinkingLevel(level as ThinkingLevel)
+    await pkgSvc.getSettingsManager().flush()
+
     managed.session.setThinkingLevel(level as ThinkingLevel)
 
     const updated = this.refreshSessionSummary(sessionId, { thinkingLevel: level })

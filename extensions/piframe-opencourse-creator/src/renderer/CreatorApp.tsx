@@ -79,7 +79,7 @@ export function CreatorApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Ele
       case 'overview':
         return { label: 'All courses', target: { name: 'library' } }
       case 'editor':
-        return editorDirty.neverSaved
+        return editorDirty.neverSaved || screen.from === 'library'
           ? { label: 'All courses', target: { name: 'library' } }
           : { label: 'Course overview', target: { name: 'overview', courseId: screen.courseId } }
       default:

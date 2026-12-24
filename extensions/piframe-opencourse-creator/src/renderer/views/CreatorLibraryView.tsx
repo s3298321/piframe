@@ -163,7 +163,11 @@ export function CreatorLibraryView({
                           className="course-card-edit-btn"
                           onClick={(e) => {
                             e.stopPropagation()
-                            navigate({ name: 'editor', courseId: course.courseId })
+                            navigate({
+                              name: 'editor',
+                              courseId: course.courseId,
+                              from: 'library'
+                            })
                           }}
                         >
                           Edit

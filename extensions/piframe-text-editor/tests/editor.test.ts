@@ -392,4 +392,74 @@ describe('piframe-text-editor mount lifecycle', () => {
 
     cleanup()
   })
+
+  it('inserts indentation at the cursor when pressing Tab at the end or middle of a line', async () => {
+    const { ctx } = createMockContext({
+      filePath: 'notes/scratch.txt',
+      content: 'hello world'
+    })
+
+    const cleanup = mount(container, ctx)
+    await flushMicrotasks()
+
+    const cmEl = container.querySelector<HTMLElement>('.cm-editor')!
+    const view = EditorView.findFromDOM(cmEl)!
+
+    // Cursor at end of line -> inserts 4 spaces at end, not beginning
+    view.dispatch({ selection: { anchor: view.state.doc.length } })
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    )
+    expect(view.state.doc.toString()).toBe('hello world    ')
+    expect(view.state.selection.main.head).toBe('hello world    '.length)
+
+    // Cursor in middle of line -> inserts 4 spaces at cursor
+    view.dispatch({ selection: { anchor: 5 } })
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    )
+    expect(view.state.doc.toString()).toBe('hello     world    ')
+    expect(view.state.selection.main.head).toBe(9)
+
+    cleanup()
+  })
+
+  it('inserts the detected indent unit at the cursor for tab-indented files and still indents multi-line selections', async () => {
+    const { ctx } = createMockContext({
+      filePath: 'src/main.go',
+      content: 'func main() {\n\treturn\n}\n'
+    })
+
+    const cleanup = mount(container, ctx)
+    await flushMicrotasks()
+
+    const cmEl = container.querySelector<HTMLElement>('.cm-editor')!
+    const view = EditorView.findFromDOM(cmEl)!
+
+    // Cursor at end of line 1 ("func main() {") -> inserts a tab at cursor
+    const line1End = view.state.doc.line(1).to
+    view.dispatch({ selection: { anchor: line1End } })
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    )
+    expect(view.state.doc.line(1).text).toBe('func main() {\t')
+
+    // Multi-line selection -> Tab indents all selected lines, Shift-Tab outdents them
+    const line1From = view.state.doc.line(1).from
+    const line2To = view.state.doc.line(2).to
+    view.dispatch({ selection: { anchor: line1From, head: line2To } })
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    )
+    expect(view.state.doc.line(1).text).toBe('\tfunc main() {\t')
+    expect(view.state.doc.line(2).text).toBe('\t\treturn')
+
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+    )
+    expect(view.state.doc.line(1).text).toBe('func main() {\t')
+    expect(view.state.doc.line(2).text).toBe('\treturn')
+
+    cleanup()
+  })
 })

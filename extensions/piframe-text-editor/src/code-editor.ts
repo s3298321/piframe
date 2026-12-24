@@ -1,6 +1,6 @@
-import { Annotation, Compartment, EditorState, type Extension } from '@codemirror/state'
+import { Annotation, Compartment, EditorState, type Extension, type StateCommand } from '@codemirror/state'
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 import { detectIndentUnit } from './indent'
@@ -122,6 +122,21 @@ function buildThemeExtensions(theme: EditorThemePalette, textScale: number): Ext
   ]
 }
 
+const insertIndentWithTab: StateCommand = (target) => {
+  const { state, dispatch } = target
+  if (state.readOnly) return false
+  if (state.selection.ranges.some((range) => !range.empty)) {
+    return indentMore(target)
+  }
+  dispatch(
+    state.update(state.replaceSelection(state.facet(indentUnit)), {
+      scrollIntoView: true,
+      userEvent: 'input'
+    })
+  )
+  return true
+}
+
 export interface CodeEditorOptions {
   parent: HTMLElement
   filePath: string
@@ -233,7 +248,11 @@ export function createCodeEditor(options: CodeEditorOptions): CodeEditorHandle {
             return true
           }
         },
-        indentWithTab,
+        {
+          key: 'Tab',
+          run: insertIndentWithTab,
+          shift: indentLess
+        },
         ...defaultKeymap,
         ...historyKeymap
       ]),

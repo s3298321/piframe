@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import mountWorkspace from '../src/renderer/workspace'
@@ -46,6 +48,7 @@ describe('piframe-opencourse-creator UI workspace', () => {
           slug: 'rust-basics',
           title: 'Rust Basics',
           version: '0.3.0',
+          tags: ['demo', 'probability', 'python'],
           description: 'Learn ownership and borrowing.',
           modules: [
             {
@@ -81,6 +84,7 @@ describe('piframe-opencourse-creator UI workspace', () => {
           slug: 'rust-basics',
           title: 'Rust Basics',
           version: '0.3.0',
+          tags: ['demo', 'probability', 'python'],
           description: 'Learn ownership and borrowing.',
           modules: [
             {
@@ -220,6 +224,8 @@ describe('piframe-opencourse-creator UI workspace', () => {
     expect(container.textContent).not.toContain('Start course')
     expect(container.textContent).not.toContain('Review')
     expect(container.textContent).not.toContain('Python notebook')
+    const overviewTagItems = Array.from(container.querySelectorAll('.overview-tags > li .pf-badge'))
+    expect(overviewTagItems.map((el) => el.textContent)).toEqual(['demo', 'probability', 'python'])
 
     // 3. Click Edit course -> Manual editor opens with Version field and Live Preview
     const editBtn = Array.from(container.querySelectorAll('button')).find((b) =>
@@ -234,6 +240,7 @@ describe('piframe-opencourse-creator UI workspace', () => {
     expect(versionInput).toBeTruthy()
     expect(versionInput.value).toBe('0.3.0')
     expect(container.querySelector<HTMLElement>('.author-form')?.hidden).toBe(false)
+    expect(container.querySelector('.crumbs a')?.textContent?.trim()).toBe('← Course overview')
 
     // 4. Switch to AI mode -> Form hides and piframe's Pi SideChatPanel opens automatically
     const aiRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(
@@ -247,8 +254,49 @@ describe('piframe-opencourse-creator UI workspace', () => {
     expect(openChat).toHaveBeenCalledTimes(1)
     expect(container.querySelector<HTMLElement>('.author-form')?.hidden).toBe(true)
 
+    // 5. Back from editor entered via overview returns to overview, then back to library
+    act(() => {
+      container.querySelector<HTMLElement>('.crumbs a')!.click()
+    })
+    await flush()
+    expect(container.textContent).toContain('Edit course')
+
+    act(() => {
+      container.querySelector<HTMLElement>('.crumbs a')!.click()
+    })
+    await flush()
+    expect(container.querySelector('.course-card-edit-btn')).not.toBeNull()
+
+    // 6. Entering edit mode directly from the course card Edit button returns to the library screen
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.course-card-edit-btn')!.click()
+    })
+    await flush()
+
+    expect(container.querySelector('input[aria-label="Course version"]')).not.toBeNull()
+    expect(container.querySelector('.crumbs a')?.textContent?.trim()).toBe('← All courses')
+
+    act(() => {
+      container.querySelector<HTMLElement>('.crumbs a')!.click()
+    })
+    await flush()
+
+    expect(container.textContent).toContain('Course Creator')
+    expect(container.querySelector('.course-card')).not.toBeNull()
+    expect(container.textContent).not.toContain('Edit course')
+
     act(() => {
       unmount()
     })
+  })
+
+  it('strips default list bullets and padding from overview tags in styles.css', () => {
+    const css = readFileSync(resolve(__dirname, '../src/renderer/styles.css'), 'utf8')
+    const match = css.match(/\.occ-root\s+\.overview-tags\s*\{([^}]*)\}/)
+    expect(match).not.toBeNull()
+    const ruleBody = match![1]
+    expect(ruleBody).toMatch(/list-style\s*:\s*none\b/)
+    expect(ruleBody).toMatch(/padding\s*:\s*0\b/)
+    expect(css).toMatch(/\.occ-root\s+\.overview-tags\s+\.pf-badge\s*\{[^}]*margin\s*:\s*0\b/)
   })
 })

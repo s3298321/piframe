@@ -136,6 +136,8 @@ function MenuPortal({
       if (target && panel.current?.contains(target)) return
       if (target instanceof Element && target.closest('[hidden]')) return
       if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return
+      const anchor = anchorRef?.current
+      if (anchor && target instanceof Element && !target.contains(anchor)) return
       onClose(false)
     }
     document.addEventListener('mousedown', onDown)
