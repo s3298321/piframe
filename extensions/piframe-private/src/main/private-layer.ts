@@ -196,11 +196,65 @@ export interface PrivateFileLayerOptions {
   kdfParams?: ScryptParams
 }
 
+function splitFileNameStemAndExt(fileName: string): { stem: string; ext: string } {
+  const dotIdx = fileName.lastIndexOf('.')
+  if (dotIdx <= 0 || dotIdx === fileName.length - 1) {
+    return { stem: fileName, ext: '' }
+  }
+  return {
+    stem: fileName.slice(0, dotIdx),
+    ext: fileName.slice(dotIdx)
+  }
+}
+
+const DUPLICATE_COPY_SUFFIX_RE = /^(.+?) - Copy(?: (\d+))?$/
+
+function uniqueDuplicateName(
+  baseName: string,
+  isTaken: (candidate: string) => boolean,
+  options?: { isFolder?: boolean }
+): string {
+  const safeBase = validateEntryName(baseName)
+  const { stem, ext } = options?.isFolder
+    ? { stem: safeBase, ext: '' }
+    : splitFileNameStemAndExt(safeBase)
+  const match = DUPLICATE_COPY_SUFFIX_RE.exec(stem)
+  const hasCopySuffix = Boolean(match && match[1]!.trim().length > 0)
+  const rootStem = hasCopySuffix ? match![1]! : stem
+
+  let startCounter = 2
+  if (hasCopySuffix) {
+    const existingNum = match![2] ? Number.parseInt(match![2], 10) : 1
+    startCounter = Number.isFinite(existingNum) && existingNum >= 1 ? existingNum + 1 : 2
+  } else {
+    const firstCandidate = `${rootStem} - Copy${ext}`
+    if (!isTaken(firstCandidate)) {
+      return firstCandidate
+    }
+  }
+
+  for (let counter = startCounter; counter < 10_000; counter += 1) {
+    const candidate = `${rootStem} - Copy ${counter}${ext}`
+    if (!isTaken(candidate)) {
+      return candidate
+    }
+  }
+  return `${rootStem} - Copy ${randomUUID().slice(0, 8)}${ext}`
+}
+
 function compareTreeNodes(a: VaultTreeNode, b: VaultTreeNode): number {
   if (a.kind !== b.kind) {
     return a.kind === 'folder' ? -1 : 1
   }
-  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+  if (a.kind === 'file') {
+    const stemCmp = splitFileNameStemAndExt(a.name).stem.localeCompare(
+      splitFileNameStemAndExt(b.name).stem,
+      undefined,
+      { sensitivity: 'base', numeric: true }
+    )
+    if (stemCmp !== 0) return stemCmp
+  }
+  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
 }
 
 function isEncryptedFilename(name: string): boolean {
@@ -882,6 +936,262 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
         protected: true
       }
     }
+  }
+
+  private copyDirectoryWithPrivacy(
+    vaultPath: string,
+    srcDirAbs: string,
+    destDirAbs: string,
+    forceEncrypt: boolean,
+    vmk: Buffer
+  ): void {
+    const realRoot = realpathSync(vaultPath)
+    const walk = (srcDir: string, destDir: string, encryptHere: boolean): void => {
+      mkdirSync(destDir, { recursive: true })
+      const srcHasMarker = existsSync(path.join(srcDir, FOLDER_MARKER_FILE))
+      const shouldEncrypt = encryptHere || srcHasMarker
+      if (shouldEncrypt) {
+        atomicWriteBytes(path.join(destDir, FOLDER_MARKER_FILE), FOLDER_MARKER_CONTENT)
+      }
+      for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+        if (
+          SKIP_DIRS.has(entry.name) ||
+          entry.name === VAULT_KEY_FILE ||
+          entry.name === FOLDER_MARKER_FILE ||
+          entry.name.endsWith(TEMP_FILE_SUFFIX)
+        ) {
+          continue
+        }
+        const srcChild = path.join(srcDir, entry.name)
+        if (isSymlinkEscapingVault(realRoot, srcChild)) continue
+        let stat
+        try {
+          stat = lstatSync(srcChild)
+        } catch {
+          continue
+        }
+        if (stat.isSymbolicLink()) continue
+        if (stat.isDirectory()) {
+          walk(srcChild, path.join(destDir, entry.name), shouldEncrypt)
+        } else if (stat.isFile()) {
+          if (isEncryptedFilename(entry.name)) {
+            const plain = decryptFileEnvelope(vmk, readFileSync(srcChild))
+            atomicWriteBytes(path.join(destDir, entry.name), encryptFileEnvelope(vmk, plain))
+          } else if (shouldEncrypt) {
+            const plain = readFileSync(srcChild)
+            atomicWriteBytes(
+              path.join(destDir, `${entry.name}${ENC_SUFFIX}`),
+              encryptFileEnvelope(vmk, plain)
+            )
+          } else {
+            atomicWriteBytes(path.join(destDir, entry.name), readFileSync(srcChild))
+          }
+        }
+      }
+    }
+    walk(srcDirAbs, destDirAbs, forceEncrypt)
+  }
+
+  duplicate(vaultPath: string, logicalRelPath: string): VaultTreeNode | null {
+    const sourceLogical = normalizeRelPath(logicalRelPath)
+    if (isInsideReservedDir(sourceLogical)) return null
+
+    const parentDir = path.posix.dirname(sourceLogical)
+    const targetFolder = parentDir === '.' ? '' : parentDir
+    const baseName = path.posix.basename(sourceLogical)
+
+    // Case 1: Encrypted file
+    if (!this.hasPlaintextFile(vaultPath, sourceLogical)) {
+      const sourceEncAbs = this.hasEncryptedSibling(vaultPath, sourceLogical)
+      if (sourceEncAbs) {
+        const vmk = this.requireVmk(vaultPath)
+        const plaintext = decryptFileEnvelope(vmk, readFileSync(sourceEncAbs))
+        const parentAbs = path.dirname(sourceEncAbs)
+        const destName = uniqueDuplicateName(baseName, (candidate) => {
+          return (
+            existsSync(path.join(parentAbs, candidate)) ||
+            existsSync(path.join(parentAbs, `${candidate}${ENC_SUFFIX}`))
+          )
+        })
+        assertNotReservedName(destName)
+        const destLogical = targetFolder.length > 0 ? `${targetFolder}/${destName}` : destName
+        const destEncAbs = resolveVaultPath(vaultPath, `${destLogical}${ENC_SUFFIX}`)
+        atomicWriteBytes(destEncAbs, encryptFileEnvelope(vmk, plaintext))
+        const stat = statSync(destEncAbs)
+        return {
+          path: destLogical,
+          name: destName,
+          kind: 'file',
+          extension: getFileExtension(destName),
+          size: plaintext.byteLength,
+          mtimeMs: stat.mtimeMs,
+          badge: 'lock',
+          protected: true
+        }
+      }
+    }
+
+    // Case 2: Folder containing protected items or inside a private folder
+    let sourceAbs: string | null = null
+    try {
+      const candidateAbs = resolveVaultPath(vaultPath, sourceLogical, { mustExist: true })
+      if (statSync(candidateAbs).isDirectory()) {
+        sourceAbs = candidateAbs
+      }
+    } catch {
+      sourceAbs = null
+    }
+
+    if (sourceAbs) {
+      const targetPrivate = this.isFolderMarkedPrivate(vaultPath, targetFolder)
+      const hasProtected = this.folderContainsProtectedItems(vaultPath, sourceLogical)
+      if (!targetPrivate && !hasProtected) return null
+      const vmk = this.requireVmk(vaultPath)
+      const parentAbs = path.dirname(sourceAbs)
+      const destName = uniqueDuplicateName(
+        baseName,
+        (candidate) =>
+          existsSync(path.join(parentAbs, candidate)) ||
+          existsSync(path.join(parentAbs, `${candidate}${ENC_SUFFIX}`)),
+        { isFolder: true }
+      )
+      assertNotReservedName(destName)
+      const destLogical = targetFolder.length > 0 ? `${targetFolder}/${destName}` : destName
+      const destAbs = resolveVaultPath(vaultPath, destLogical)
+      this.copyDirectoryWithPrivacy(vaultPath, sourceAbs, destAbs, targetPrivate, vmk)
+      const stat = statSync(destAbs)
+      const destPrivate = targetPrivate || this.isFolderMarkedPrivate(vaultPath, destLogical)
+      return {
+        path: destLogical,
+        name: destName,
+        kind: 'folder',
+        extension: '',
+        mtimeMs: stat.mtimeMs,
+        ...(destPrivate ? { badge: 'lock', protected: true } : {}),
+        children: []
+      }
+    }
+
+    return null
+  }
+
+  copy(
+    vaultPath: string,
+    sourceLogicalRelPath: string,
+    targetFolderRelPath: string
+  ): VaultTreeNode | null {
+    const sourceLogical = normalizeRelPath(sourceLogicalRelPath)
+    const targetFolder = normalizeRelPath(targetFolderRelPath, { allowEmpty: true })
+    if (isInsideReservedDir(sourceLogical)) return null
+
+    const targetFolderAbs = resolveVaultPath(vaultPath, targetFolder, {
+      allowEmpty: true,
+      mustExist: true
+    })
+    if (!statSync(targetFolderAbs).isDirectory()) {
+      throw new VaultPathError('EINVAL', `Copy target is not a folder: ${targetFolder}`)
+    }
+
+    const baseName = path.posix.basename(sourceLogical)
+    const isTaken = (candidate: string): boolean =>
+      existsSync(path.join(targetFolderAbs, candidate)) ||
+      existsSync(path.join(targetFolderAbs, `${candidate}${ENC_SUFFIX}`))
+    const pickDestName = (isFolder: boolean): string => {
+      const dest = isTaken(baseName)
+        ? uniqueDuplicateName(baseName, isTaken, { isFolder })
+        : validateEntryName(baseName)
+      assertNotReservedName(dest)
+      return dest
+    }
+
+    const targetIsPrivate =
+      !isInsideReservedDir(targetFolder) && this.isFolderMarkedPrivate(vaultPath, targetFolder)
+
+    // Case 1: Source is an encrypted file
+    if (!this.hasPlaintextFile(vaultPath, sourceLogical)) {
+      const sourceEncAbs = this.hasEncryptedSibling(vaultPath, sourceLogical)
+      if (sourceEncAbs) {
+        if (isInsideReservedDir(targetFolder)) {
+          const blocked = isInsidePiframeDir(targetFolder) ? PIFRAME_DIR : PI_DIR
+          throw new VaultPathError('EACCES', `Private files cannot be copied into ${blocked}.`)
+        }
+        const vmk = this.requireVmk(vaultPath)
+        const plaintext = decryptFileEnvelope(vmk, readFileSync(sourceEncAbs))
+        const destName = pickDestName(false)
+        const destLogical = targetFolder.length > 0 ? `${targetFolder}/${destName}` : destName
+        const destEncAbs = resolveVaultPath(vaultPath, `${destLogical}${ENC_SUFFIX}`)
+        atomicWriteBytes(destEncAbs, encryptFileEnvelope(vmk, plaintext))
+        const stat = statSync(destEncAbs)
+        return {
+          path: destLogical,
+          name: destName,
+          kind: 'file',
+          extension: getFileExtension(destName),
+          size: plaintext.byteLength,
+          mtimeMs: stat.mtimeMs,
+          badge: 'lock',
+          protected: true
+        }
+      }
+    }
+
+    // Case 2: Plaintext file or folder
+    const sourceAbs = resolveVaultPath(vaultPath, sourceLogical, { mustExist: true })
+    const sourceStat = statSync(sourceAbs)
+
+    if (sourceStat.isFile()) {
+      if (!targetIsPrivate) return null
+      const vmk = this.requireVmk(vaultPath)
+      const plaintext = readFileSync(sourceAbs)
+      const destName = pickDestName(false)
+      const destLogical = targetFolder.length > 0 ? `${targetFolder}/${destName}` : destName
+      const destEncAbs = resolveVaultPath(vaultPath, `${destLogical}${ENC_SUFFIX}`)
+      atomicWriteBytes(destEncAbs, encryptFileEnvelope(vmk, plaintext))
+      const stat = statSync(destEncAbs)
+      return {
+        path: destLogical,
+        name: destName,
+        kind: 'file',
+        extension: getFileExtension(destName),
+        size: plaintext.byteLength,
+        mtimeMs: stat.mtimeMs,
+        badge: 'lock',
+        protected: true
+      }
+    }
+
+    if (sourceStat.isDirectory()) {
+      const hasProtected = this.folderContainsProtectedItems(vaultPath, sourceLogical)
+      if (!targetIsPrivate && !hasProtected) return null
+      if (targetFolder === sourceLogical || targetFolder.startsWith(`${sourceLogical}/`)) {
+        throw new VaultPathError('EINVAL', `Cannot copy folder into itself: ${sourceLogical}`)
+      }
+      if (isInsideReservedDir(targetFolder)) {
+        const blocked = isInsidePiframeDir(targetFolder) ? PIFRAME_DIR : PI_DIR
+        throw new VaultPathError(
+          'EACCES',
+          `Private files and folders cannot be copied into ${blocked}.`
+        )
+      }
+      const vmk = this.requireVmk(vaultPath)
+      const destName = pickDestName(true)
+      const destLogical = targetFolder.length > 0 ? `${targetFolder}/${destName}` : destName
+      const destAbs = resolveVaultPath(vaultPath, destLogical)
+      this.copyDirectoryWithPrivacy(vaultPath, sourceAbs, destAbs, targetIsPrivate, vmk)
+      const stat = statSync(destAbs)
+      const destPrivate = targetIsPrivate || this.isFolderMarkedPrivate(vaultPath, destLogical)
+      return {
+        path: destLogical,
+        name: destName,
+        kind: 'folder',
+        extension: '',
+        mtimeMs: stat.mtimeMs,
+        ...(destPrivate ? { badge: 'lock', protected: true } : {}),
+        children: []
+      }
+    }
+
+    return null
   }
 
   delete(vaultPath: string, logicalRelPath: string): string | null {

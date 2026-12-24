@@ -32,6 +32,11 @@ import type {
   TextLayout,
   ThemeState
 } from '@shared/types'
+import {
+  loadCachedWordTextLayout,
+  normalizeTextLayout,
+  saveCachedWordTextLayout
+} from '../view-state'
 
 export interface FloatingAskOffer {
   quote: ChatQuote
@@ -171,7 +176,9 @@ export function OfficeFileShell({
   const [conflict, setConflict] = useState<ConflictState | null>(null)
   const [reloadVersion, setReloadVersion] = useState(0)
   const [exportingPdf, setExportingPdf] = useState(false)
-  const [textLayout, setTextLayout] = useState<TextLayout>('thin')
+  const [textLayout, setTextLayout] = useState<TextLayout>(
+    () => loadCachedWordTextLayout(ctx.vaultPath) ?? 'thin'
+  )
   const [theme, setTheme] = useState<ThemeState>(ctx.theme)
   const [textScale, setTextScale] = useState<number>(() => clampReadingScale(ctx.textScale ?? 1))
   const [offer, setOffer] = useState<FloatingAskOffer | null>(null)
@@ -416,6 +423,46 @@ export function OfficeFileShell({
       off?.()
     }
   }, [ctx])
+
+  // Load & subscribe to persisted Word textLayout from extension settings
+  useEffect(() => {
+    if (mode !== 'word' || !ctx.settings) return
+    let active = true
+    const loadLayout = async (): Promise<void> => {
+      try {
+        const raw = await ctx.settings!.getAll('effective')
+        if (!active || disposedRef.current) return
+        const resolved = normalizeTextLayout(raw.textLayout)
+        if (resolved) {
+          setTextLayout(resolved)
+          saveCachedWordTextLayout(ctx.vaultPath, resolved)
+        }
+      } catch {
+        // Fall back to local cached layout if settings storage is unavailable.
+      }
+    }
+    void loadLayout()
+    const off = ctx.settings.onChange?.(() => {
+      void loadLayout()
+    })
+    return () => {
+      active = false
+      off?.()
+    }
+  }, [ctx.settings, ctx.vaultPath, mode])
+
+  const handleToggleWideText = useCallback(() => {
+    setTextLayout((prev) => {
+      const next: TextLayout = prev === 'wide' ? 'thin' : 'wide'
+      saveCachedWordTextLayout(ctx.vaultPath, next)
+      if (ctx.settings) {
+        void ctx.settings.set('textLayout', next, 'project').catch(() => {
+          void ctx.settings?.set('textLayout', next, 'user').catch(() => undefined)
+        })
+      }
+      return next
+    })
+  }, [ctx.settings, ctx.vaultPath])
 
   // Subscribe to external disk changes (ignores our own backend-written hashes)
   useEffect(() => {
@@ -674,7 +721,7 @@ export function OfficeFileShell({
         hint: textLayout === 'wide' ? 'On' : 'Off',
         checked: textLayout === 'wide',
         checkType: 'checkbox',
-        onSelect: () => setTextLayout((prev) => (prev === 'wide' ? 'thin' : 'wide'))
+        onSelect: handleToggleWideText
       })
     }
     if (isDocument || isSpreadsheet) {
@@ -684,13 +731,6 @@ export function OfficeFileShell({
         disabled: exportingPdf,
         onSelect: () => {
           void handleExportPdf()
-        }
-      })
-      items.push({
-        id: 'save-copy',
-        label: 'Save a copy',
-        onSelect: () => {
-          void handleSaveAsCopy()
         }
       })
     }
@@ -726,7 +766,7 @@ export function OfficeFileShell({
     exportingPdf,
     handleConvertToModern,
     handleExportPdf,
-    handleSaveAsCopy,
+    handleToggleWideText,
     isDocument,
     isLegacyDoc,
     isLegacyXls,

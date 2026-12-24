@@ -44,9 +44,11 @@ import {
 import {
   atomicWriteBytes,
   buildVaultTree,
+  copyVaultEntry,
   createVaultFile,
   createVaultFolder,
   deleteVaultEntry,
+  duplicateVaultEntry,
   importDroppedEntries,
   moveVaultEntry,
   readVaultBytes,
@@ -523,6 +525,30 @@ export class VaultManager {
       this.syncRenamedReferences(active, oldRelPath, newRelPath)
     }
     return node
+  }
+
+  duplicate(relPath: string): VaultTreeNode {
+    const active = this.requireActive()
+    const intercepted = this.fileLayer?.duplicate?.(active.vaultPath, relPath)
+    if (intercepted) {
+      this.emitFileLayerStatusChanged()
+      return intercepted
+    }
+    return duplicateVaultEntry(active.vaultPath, relPath)
+  }
+
+  copy(sourceRelPath: string, targetFolderRelPath: string): VaultTreeNode {
+    const active = this.requireActive()
+    const intercepted = this.fileLayer?.copy?.(
+      active.vaultPath,
+      sourceRelPath,
+      targetFolderRelPath
+    )
+    if (intercepted) {
+      this.emitFileLayerStatusChanged()
+      return intercepted
+    }
+    return copyVaultEntry(active.vaultPath, sourceRelPath, targetFolderRelPath)
   }
 
   delete(relPath: string): void {

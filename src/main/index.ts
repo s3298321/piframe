@@ -985,6 +985,14 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.files.rename, (_event, relPath: string, newName: string) =>
     requireVaultManager().rename(relPath, newName)
   )
+  ipcMain.handle(IPC_CHANNELS.files.duplicate, (_event, relPath: string) =>
+    requireVaultManager().duplicate(relPath)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.files.copy,
+    (_event, sourceRelPath: string, targetFolderRelPath: string) =>
+      requireVaultManager().copy(sourceRelPath, targetFolderRelPath)
+  )
   ipcMain.handle(IPC_CHANNELS.files.delete, (_event, relPath: string) => {
     requireVaultManager().delete(relPath)
   })
@@ -1164,6 +1172,11 @@ function registerIpcHandlers(): void {
   )
   ipcMain.handle(IPC_CHANNELS.pi.getSessionMessages, async (event, sessionId: string) =>
     ensurePiService().getSessionMessages(sessionId, event.sender.id)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.pi.getToolResultOutput,
+    async (event, sessionId: string, toolCallId: string) =>
+      ensurePiService().getToolResultOutput(sessionId, toolCallId, event.sender.id)
   )
   ipcMain.handle(IPC_CHANNELS.pi.deleteSession, async (event, sessionId: string) =>
     ensurePiService().deleteSession(sessionId, event.sender.id)

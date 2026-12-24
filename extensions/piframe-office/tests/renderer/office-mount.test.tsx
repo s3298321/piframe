@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import mountSpreadsheetEditor from '../../src/renderer/spreadsheet-editor'
@@ -6,6 +8,7 @@ import mountWordEditor from '../../src/renderer/word-editor'
 import type {
   ChatQuote,
   DocumentFileContentResult,
+  ExtensionSettingsApi,
   FileHandlerContext,
   SpreadsheetFileContentResult,
   SpreadsheetWorkbookData,
@@ -72,9 +75,44 @@ function makeSpreadsheetDoc(
   }
 }
 
+function createMockSettings(options?: { rejectProject?: boolean }) {
+  const userData = new Map<string, unknown>()
+  const projectData = new Map<string, unknown>()
+  const listeners = new Set<(event: { extensionId: string; scope: string; key?: string }) => void>()
+
+  const api: ExtensionSettingsApi = {
+    getAll: async (scope = 'effective') => {
+      if (scope === 'user') return Object.fromEntries(userData.entries())
+      if (scope === 'project') return Object.fromEntries(projectData.entries())
+      return {
+        ...Object.fromEntries(userData.entries()),
+        ...Object.fromEntries(projectData.entries())
+      }
+    },
+    set: async (key, value, scope = 'user') => {
+      if (scope === 'project') {
+        if (options?.rejectProject) throw new Error('Vault is not trusted')
+        projectData.set(key, value)
+      } else {
+        userData.set(key, value)
+      }
+      for (const cb of listeners) {
+        cb({ extensionId: 'piframe-office', scope, key })
+      }
+    },
+    onChange: (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    }
+  }
+
+  return { api, userData, projectData }
+}
+
 function createMockContext(
   filePath: string,
-  rpcHandler: (method: string, params?: unknown) => Promise<unknown>
+  rpcHandler: (method: string, params?: unknown) => Promise<unknown>,
+  options?: { settings?: ExtensionSettingsApi; vaultPath?: string }
 ) {
   const themeListeners = new Set<(theme: ThemeState) => void>()
   const scaleListeners = new Set<(scale: number) => void>()
@@ -86,7 +124,7 @@ function createMockContext(
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-office',
-    vaultPath: '/mock-vault',
+    vaultPath: options?.vaultPath ?? '/mock-vault',
     filePath,
     externalChangeVersion: 0,
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
@@ -95,6 +133,7 @@ function createMockContext(
       call: <T = unknown>(method: string, params?: unknown) =>
         rpcHandler(method, params) as Promise<T>
     },
+    ...(options?.settings ? { settings: options.settings } : {}),
     chat: {
       askAbout: (quote) => {
         quotes.push(quote)
@@ -142,6 +181,7 @@ describe('piframe-office renderer mount bundles', () => {
   let activeCleanup: (() => void) | null = null
 
   beforeEach(() => {
+    window.localStorage.clear()
     container = document.createElement('div')
     document.body.appendChild(container)
 
@@ -219,6 +259,12 @@ describe('piframe-office renderer mount bundles', () => {
     await act(async () => {
       menuTrigger.click()
     })
+    const wordMenuLabels = Array.from(document.querySelectorAll('.pf-menu-item')).map((el) =>
+      el.textContent?.trim()
+    )
+    expect(wordMenuLabels.some((label) => label?.includes('Export as PDF'))).toBe(true)
+    expect(wordMenuLabels.some((label) => label?.includes('Reveal in Finder'))).toBe(true)
+    expect(wordMenuLabels.some((label) => label?.includes('Save a copy'))).toBe(false)
     const wideToggle = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
       el.textContent?.includes('Wide text')
     ) as HTMLButtonElement
@@ -349,6 +395,21 @@ describe('piframe-office renderer mount bundles', () => {
     // Formula value displayed
     expect(container.textContent).toContain('35')
     expect(container.textContent).toContain('Summary')
+
+    // File options menu omits "Save a copy" and keeps Export as PDF + Reveal in Finder
+    const sheetMenuTrigger = container.querySelector(
+      'button.workspace-menu-trigger'
+    ) as HTMLButtonElement
+    await act(async () => {
+      sheetMenuTrigger.click()
+    })
+    const sheetMenuLabels = Array.from(document.querySelectorAll('.pf-menu-item')).map((el) =>
+      el.textContent?.trim()
+    )
+    expect(sheetMenuLabels).toEqual(['Export as PDF', 'Reveal in Finder'])
+    await act(async () => {
+      sheetMenuTrigger.click()
+    })
 
     // Theme sync
     const page = container.querySelector('.po-page') as HTMLElement
@@ -551,5 +612,327 @@ describe('piframe-office renderer mount bundles', () => {
     })
     await flushUi()
     expect(container.querySelectorAll('button.sheet-filter-trigger')).toHaveLength(0)
+  })
+
+  it('persists Word wide text layout across unmount/remount via extension settings and falls back to user scope when untrusted', async () => {
+    const docA = makeWordDoc({ path: 'docs/a.docx', name: 'a.docx' })
+    const docB = makeWordDoc({ path: 'docs/b.docx', name: 'b.docx' })
+    const settings = createMockSettings()
+
+    const mockA = createMockContext(
+      docA.path,
+      async (method) => {
+        if (method === 'office.readDocument') return docA
+        return { status: 'ok', hash: 'hash-a-2', mtimeMs: Date.now() }
+      },
+      { settings: settings.api }
+    )
+
+    await act(async () => {
+      activeCleanup = mountWordEditor(container, mockA.ctx)
+    })
+    await flushUi()
+
+    expect(container.querySelector<HTMLElement>('.word-editor')?.dataset.layout).toBe('thin')
+
+    // Enable Wide text in docA
+    const trigger = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
+    await act(async () => {
+      trigger.click()
+    })
+    const wideToggle = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
+      el.textContent?.includes('Wide text')
+    ) as HTMLButtonElement
+    await act(async () => {
+      wideToggle.click()
+    })
+    await flushUi()
+
+    expect(container.querySelector<HTMLElement>('.word-editor')?.dataset.layout).toBe('wide')
+    expect(settings.projectData.get('textLayout')).toBe('wide')
+
+    // Unmount (navigate away) and remount docB, then back to docA (even after clearing localStorage)
+    const cleanupA = activeCleanup!
+    activeCleanup = null
+    await act(async () => {
+      cleanupA()
+    })
+
+    window.localStorage.clear()
+    const mockB = createMockContext(
+      docB.path,
+      async (method) => {
+        if (method === 'office.readDocument') return docB
+        return { status: 'ok', hash: 'hash-b-2', mtimeMs: Date.now() }
+      },
+      { settings: settings.api }
+    )
+
+    await act(async () => {
+      activeCleanup = mountWordEditor(container, mockB.ctx)
+    })
+    await flushUi()
+    expect(container.querySelector<HTMLElement>('.word-editor')?.dataset.layout).toBe('wide')
+
+    const cleanupB = activeCleanup!
+    activeCleanup = null
+    await act(async () => {
+      cleanupB()
+    })
+
+    // Untrusted vault rejects project scope and falls back to user scope
+    window.localStorage.clear()
+    const untrustedSettings = createMockSettings({ rejectProject: true })
+    const mockUntrusted = createMockContext(
+      docA.path,
+      async (method) => {
+        if (method === 'office.readDocument') return docA
+        return { status: 'ok', hash: 'hash-a-3', mtimeMs: Date.now() }
+      },
+      { settings: untrustedSettings.api }
+    )
+    await act(async () => {
+      activeCleanup = mountWordEditor(container, mockUntrusted.ctx)
+    })
+    await flushUi()
+
+    const trigger2 = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
+    await act(async () => {
+      trigger2.click()
+    })
+    const wideToggle2 = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
+      el.textContent?.includes('Wide text')
+    ) as HTMLButtonElement
+    await act(async () => {
+      wideToggle2.click()
+    })
+    await flushUi()
+    expect(untrustedSettings.userData.get('textLayout')).toBe('wide')
+  })
+
+  it('remembers active Excel sheet per file across unmount/remount and external reloads without writing to disk', async () => {
+    const makeMultiSheetDoc = (path = 'sheets/report.xlsx', reordered = false): SpreadsheetFileContentResult => {
+      const sheetSummary = {
+        name: 'Summary',
+        cells: { A1: { value: 'SummaryCell', display: 'SummaryCell' } },
+        merges: [],
+        colWidths: {},
+        rowHeights: {},
+        rowCount: 20,
+        colCount: 10
+      }
+      const sheetQ1 = {
+        name: 'Q1',
+        cells: { A1: { value: 'Q1Cell', display: 'Q1Cell' } },
+        merges: [],
+        colWidths: {},
+        rowHeights: {},
+        rowCount: 20,
+        colCount: 10
+      }
+      const sheetQ2 = {
+        name: 'Q2',
+        cells: { A1: { value: 'Q2Cell', display: 'Q2Cell' } },
+        merges: [],
+        colWidths: {},
+        rowHeights: {},
+        rowCount: 20,
+        colCount: 10
+      }
+      return makeSpreadsheetDoc({
+        path,
+        name: path.split('/').pop()!,
+        hash: reordered ? 'multi-v2' : 'multi-v1',
+        workbook: {
+          sheets: reordered ? [sheetSummary, sheetQ2, sheetQ1] : [sheetSummary, sheetQ1, sheetQ2],
+          activeSheetIndex: 0
+        }
+      })
+    }
+
+    let diskDoc = makeMultiSheetDoc()
+    let writeCount = 0
+    const rpc = async (method: string) => {
+      if (method === 'office.readSpreadsheet') return diskDoc
+      if (method === 'office.writeSpreadsheet') {
+        writeCount += 1
+        return { status: 'ok', hash: 'written', mtimeMs: Date.now() }
+      }
+      throw new Error(`Unexpected RPC: ${method}`)
+    }
+
+    // 1. Open report.xlsx -> opens on Summary (index 0)
+    const mock1 = createMockContext(diskDoc.path, rpc)
+    await act(async () => {
+      activeCleanup = mountSpreadsheetEditor(container, mock1.ctx)
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('SummaryCell')
+
+    // 2. Click Q2 tab -> displays Q2 without dirtying/writing the file
+    const q2Tab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      (btn) => btn.textContent?.trim() === 'Q2'
+    )!
+    expect(q2Tab).toBeDefined()
+    await act(async () => {
+      q2Tab.click()
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('Q2Cell')
+    expect(writeCount).toBe(0)
+
+    // 3. Unmount (navigate away to another file) and remount report.xlsx -> restores Q2
+    const cleanup1 = activeCleanup!
+    activeCleanup = null
+    await act(async () => {
+      cleanup1()
+    })
+    expect(writeCount).toBe(0)
+
+    const mock2 = createMockContext(diskDoc.path, rpc)
+    await act(async () => {
+      activeCleanup = mountSpreadsheetEditor(container, mock2.ctx)
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('Q2Cell')
+    const activeTabAfterRemount = container.querySelector('[role="tab"][aria-selected="true"]')
+    expect(activeTabAfterRemount?.textContent?.trim()).toBe('Q2')
+
+    // 4. External disk reload with reordered sheets still keeps Q2 selected by name
+    diskDoc = makeMultiSheetDoc('sheets/report.xlsx', true)
+    await act(async () => {
+      mock2.emitExternalChange()
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('Q2Cell')
+
+    // 5. A different spreadsheet file still opens on its own default sheet (Summary)
+    const cleanup2 = activeCleanup!
+    activeCleanup = null
+    await act(async () => {
+      cleanup2()
+    })
+    const otherDoc = makeMultiSheetDoc('sheets/other.xlsx')
+    const mockOther = createMockContext(otherDoc.path, async (method) => {
+      if (method === 'office.readSpreadsheet') return otherDoc
+      return { status: 'ok', hash: 'other-written', mtimeMs: Date.now() }
+    })
+    await act(async () => {
+      activeCleanup = mountSpreadsheetEditor(container, mockOther.ctx)
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('SummaryCell')
+  })
+
+  it('keeps Word inline padding inside .tiptap, defers Ask-about-this during drag, and clamps fast leftward drags to line start', async () => {
+    const doc = makeWordDoc({
+      path: 'docs/select.docx',
+      name: 'select.docx',
+      html: '<p>1. Un joueur appuie sur SW1 pour répondre.</p>'
+    })
+    const mock = createMockContext(doc.path, async (method) => {
+      if (method === 'office.readDocument') return doc
+      return { status: 'ok', hash: 'hash-select-2', mtimeMs: Date.now() }
+    })
+
+    await act(async () => {
+      activeCleanup = mountWordEditor(container, mock.ctx)
+    })
+    await flushUi()
+
+    // Inline layout padding lives on .tiptap (inside contenteditable), not .word-editor-scroll
+    const cssSource = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/components/word-editor.css'),
+      'utf8'
+    )
+    expect(cssSource).toContain(".word-editor[data-layout='thin'] .word-editor-surface .tiptap")
+    expect(cssSource).toContain(".word-editor[data-layout='wide'] .word-editor-surface .tiptap")
+    expect(cssSource).not.toContain(".word-editor[data-layout='thin'] .word-editor-scroll")
+
+    const scrollEl = container.querySelector('.word-editor-scroll') as HTMLElement
+    const tiptapEl = container.querySelector('.ProseMirror') as HTMLElement
+    const paragraph = container.querySelector('.ProseMirror p') as HTMLElement
+    const textNode = paragraph.firstChild as Text
+
+    // Mock bounding geometry: 1000px wide .tiptap with 160px left/right padding -> text column 160..840
+    vi.spyOn(scrollEl, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 50,
+      left: 0,
+      top: 50,
+      right: 1000,
+      bottom: 650,
+      width: 1000,
+      height: 600,
+      toJSON: () => ({})
+    } as DOMRect)
+    vi.spyOn(tiptapEl, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 50,
+      left: 0,
+      top: 50,
+      right: 1000,
+      bottom: 650,
+      width: 1000,
+      height: 600,
+      toJSON: () => ({})
+    } as DOMRect)
+    tiptapEl.style.paddingLeft = '160px'
+    tiptapEl.style.paddingRight = '160px'
+
+    // Mock caretRangeFromPoint so ProseMirror's posAtCoords resolves x<=161 to offset 0 ("1.") and x=400 to offset 20
+    const origCaretRange = (document as unknown as { caretRangeFromPoint?: unknown })
+      .caretRangeFromPoint
+    const mockCaretRange = (x: number) => {
+      const r = document.createRange()
+      const offset = x <= 162 ? 0 : 20
+      r.setStart(textNode, offset)
+      r.setEnd(textNode, offset)
+      return r
+    }
+    ;(document as unknown as { caretRangeFromPoint?: unknown }).caretRangeFromPoint = mockCaretRange
+    const origElemFromPoint = document.elementFromPoint
+    document.elementFromPoint = (x: number) => (x >= 160 && x <= 840 ? paragraph : tiptapEl)
+    const selProto = Object.getPrototypeOf(window.getSelection()) as { modify?: unknown }
+    const hadModify = typeof selProto.modify === 'function'
+    if (!hadModify) {
+      selProto.modify = () => {}
+    }
+
+    try {
+      // Simulate mousedown mid-line (x=400), then fast drag left into margin/sidebar (x=20, buttons=1)
+      await act(async () => {
+        paragraph.dispatchEvent(
+          new MouseEvent('mousedown', { bubbles: true, button: 0, buttons: 1, clientX: 400, clientY: 90 })
+        )
+        window.dispatchEvent(
+          new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: 20, clientY: 90 })
+        )
+      })
+      await flushUi()
+
+      // Ask-about-this pill stays hidden while pointer is still down
+      expect(container.querySelector('button.ask-about')).toBeNull()
+
+      // Releasing mouse reports selection starting all the way from "1. Un joueur..."
+      await act(async () => {
+        window.dispatchEvent(
+          new MouseEvent('mouseup', { bubbles: true, button: 0, buttons: 0, clientX: 20, clientY: 90 })
+        )
+      })
+      await flushUi()
+
+      const askBtn = container.querySelector('button.ask-about') as HTMLButtonElement | null
+      expect(askBtn).not.toBeNull()
+      await act(async () => {
+        askBtn!.click()
+      })
+      expect(mock.quotes).toHaveLength(1)
+      expect(mock.quotes[0]!.text.startsWith('1. Un joueur appuie')).toBe(true)
+    } finally {
+      if (!hadModify) delete selProto.modify
+      ;(document as unknown as { caretRangeFromPoint?: unknown }).caretRangeFromPoint = origCaretRange
+      document.elementFromPoint = origElemFromPoint
+    }
   })
 })

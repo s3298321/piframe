@@ -79,6 +79,7 @@ import {
   ToolbarSeparator
 } from '@piframe/ui/react'
 import { AutoFilterMenu } from './AutoFilterMenu'
+import { resolveSpreadsheetSheetIndex, saveSpreadsheetSheetState } from '../view-state'
 
 const MIN_ROWS = 100
 const MIN_COLS = 26
@@ -133,6 +134,7 @@ const NUMBER_FORMAT_OPTIONS: ReadonlyArray<{ label: string; value: string }> = [
 
 export interface SpreadsheetEditorProps {
   file: SpreadsheetFileContentResult
+  vaultPath?: string
   reloadVersion?: number
   onChange: (workbook: SpreadsheetWorkbookData) => void
   onSaveNow: () => void
@@ -184,6 +186,17 @@ function ensureNonEmptyWorkbook(workbook: SpreadsheetWorkbookData): SpreadsheetW
 function clampSheetIndex(workbook: SpreadsheetWorkbookData, index: number): number {
   if (workbook.sheets.length === 0) return 0
   return Math.min(Math.max(0, index), workbook.sheets.length - 1)
+}
+
+function initializeWorkbookWithSavedSheet(
+  vaultPath: string | undefined,
+  filePath: string,
+  workbook: SpreadsheetWorkbookData
+): SpreadsheetWorkbookData {
+  const base = ensureNonEmptyWorkbook(workbook)
+  const restoredIndex = resolveSpreadsheetSheetIndex(vaultPath, filePath, base)
+  if (restoredIndex === base.activeSheetIndex) return base
+  return { ...base, activeSheetIndex: restoredIndex }
 }
 
 function getRawCellText(cell: SpreadsheetCellData | undefined): string {
@@ -319,6 +332,7 @@ function AlignIcon({ kind }: { kind: 'left' | 'center' | 'right' }): JSX.Element
  */
 export function SpreadsheetEditor({
   file,
+  vaultPath,
   reloadVersion = 0,
   onChange,
   onSaveNow,
@@ -328,10 +342,13 @@ export function SpreadsheetEditor({
   onError
 }: SpreadsheetEditorProps): JSX.Element {
   const [history, setHistory] = useState<WorkbookHistory>(() =>
-    createHistory(ensureNonEmptyWorkbook(file.workbook))
+    createHistory(initializeWorkbookWithSavedSheet(vaultPath, file.path, file.workbook))
   )
   const [activeSheetIndex, setActiveSheetIndex] = useState<number>(() =>
-    clampSheetIndex(file.workbook, file.workbook.activeSheetIndex ?? 0)
+    clampSheetIndex(
+      history.present,
+      history.present.activeSheetIndex ?? 0
+    )
   )
   const [anchor, setAnchor] = useState<CellCoord>({ row: 0, col: 0 })
   const [focusCell, setFocusCell] = useState<CellCoord>({ row: 0, col: 0 })
@@ -472,7 +489,7 @@ export function SpreadsheetEditor({
     if (prevLoadKeyRef.current === nextKey) return
     prevLoadKeyRef.current = nextKey
 
-    const nextWorkbook = ensureNonEmptyWorkbook(file.workbook)
+    const nextWorkbook = initializeWorkbookWithSavedSheet(vaultPath, file.path, file.workbook)
     const nextHistory = createHistory(nextWorkbook)
     historyRef.current = nextHistory
     setHistory(nextHistory)
@@ -485,7 +502,7 @@ export function SpreadsheetEditor({
     setAutoFilterMenu(null)
     setRenamingSheetIdx(null)
     setBannerDismissed(false)
-  }, [file.path, file.workbook, reloadVersion])
+  }, [vaultPath, file.path, file.workbook, reloadVersion])
 
   // Keep formula bar synced with the active cell when not actively editing.
   useEffect(() => {
@@ -530,6 +547,19 @@ export function SpreadsheetEditor({
     onChangeRef.current(next)
   }, [])
 
+  const persistActiveSheet = useCallback(
+    (wb: SpreadsheetWorkbookData, index: number): void => {
+      const clamped = clampSheetIndex(wb, index)
+      const sheet = wb.sheets[clamped]
+      if (!sheet) return
+      saveSpreadsheetSheetState(vaultPath, file.path, {
+        sheetName: sheet.name,
+        sheetIndex: clamped
+      })
+    },
+    [vaultPath, file.path]
+  )
+
   const handleUndo = useCallback((): void => {
     const current = historyRef.current
     if (!canUndo(current)) return
@@ -537,11 +567,15 @@ export function SpreadsheetEditor({
     historyRef.current = next
     setHistory(next)
     if (next.present.activeSheetIndex !== undefined) {
-      setActiveSheetIndex(clampSheetIndex(next.present, next.present.activeSheetIndex))
+      const clamped = clampSheetIndex(next.present, next.present.activeSheetIndex)
+      setActiveSheetIndex(clamped)
+      if (clamped !== current.present.activeSheetIndex) {
+        persistActiveSheet(next.present, clamped)
+      }
     }
     setEditing(null)
     onChangeRef.current(next.present)
-  }, [])
+  }, [persistActiveSheet])
 
   const handleRedo = useCallback((): void => {
     const current = historyRef.current
@@ -550,11 +584,15 @@ export function SpreadsheetEditor({
     historyRef.current = next
     setHistory(next)
     if (next.present.activeSheetIndex !== undefined) {
-      setActiveSheetIndex(clampSheetIndex(next.present, next.present.activeSheetIndex))
+      const clamped = clampSheetIndex(next.present, next.present.activeSheetIndex)
+      setActiveSheetIndex(clamped)
+      if (clamped !== current.present.activeSheetIndex) {
+        persistActiveSheet(next.present, clamped)
+      }
     }
     setEditing(null)
     onChangeRef.current(next.present)
-  }, [])
+  }, [persistActiveSheet])
 
   const scrollCellIntoView = useCallback((row: number, col: number): void => {
     const el = viewportRef.current
@@ -1176,6 +1214,7 @@ export function SpreadsheetEditor({
       historyRef.current = nextHistory
       setHistory(nextHistory)
     }
+    persistActiveSheet(current.present, clamped)
     setActiveSheetIndex(clamped)
     setAnchor({ row: 0, col: 0 })
     setFocusCell({ row: 0, col: 0 })
@@ -1186,14 +1225,15 @@ export function SpreadsheetEditor({
       viewportRef.current.scrollLeft = 0
       viewportRef.current.scrollTop = 0
     }
-  }, [commitInlineEdit])
+  }, [commitInlineEdit, persistActiveSheet])
 
   const handleAddSheet = useCallback((): void => {
     const next = addSheet(workbook)
     commitWorkbook(next)
+    persistActiveSheet(next, next.activeSheetIndex ?? next.sheets.length - 1)
     setAnchor({ row: 0, col: 0 })
     setFocusCell({ row: 0, col: 0 })
-  }, [workbook, commitWorkbook])
+  }, [workbook, commitWorkbook, persistActiveSheet])
 
   const beginSheetRename = useCallback(
     (sheetIndex: number): void => {
@@ -1224,15 +1264,19 @@ export function SpreadsheetEditor({
     }
     const next = renameSheet(workbook, targetIdx, trimmed)
     commitWorkbook(next)
-  }, [renamingSheetIdx, renameDraft, workbook, commitWorkbook])
+    if (targetIdx === safeSheetIndex) {
+      persistActiveSheet(next, safeSheetIndex)
+    }
+  }, [renamingSheetIdx, renameDraft, workbook, commitWorkbook, safeSheetIndex, persistActiveSheet])
 
   const handleDuplicateSheet = useCallback(
     (sheetIndex: number): void => {
       setContextMenu(null)
       const next = duplicateSheet(workbook, sheetIndex)
       commitWorkbook(next)
+      persistActiveSheet(next, next.activeSheetIndex ?? sheetIndex + 1)
     },
-    [workbook, commitWorkbook]
+    [workbook, commitWorkbook, persistActiveSheet]
   )
 
   const handleDeleteSheet = useCallback(
@@ -1241,10 +1285,11 @@ export function SpreadsheetEditor({
       if (workbook.sheets.length <= 1) return
       const next = deleteSheet(workbook, sheetIndex)
       commitWorkbook(next)
+      persistActiveSheet(next, next.activeSheetIndex ?? 0)
       setAnchor({ row: 0, col: 0 })
       setFocusCell({ row: 0, col: 0 })
     },
-    [workbook, commitWorkbook]
+    [workbook, commitWorkbook, persistActiveSheet]
   )
 
   // Windowed visible row/column ranges.

@@ -8,6 +8,7 @@ import {
   type DragEvent,
   type JSX,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type RefObject
 } from 'react'
@@ -138,10 +139,12 @@ function MenuPortal({
       onClose(false)
     }
     document.addEventListener('mousedown', onDown)
+    document.addEventListener('contextmenu', onDown, true)
     window.addEventListener('resize', onMove)
     window.addEventListener('scroll', onScroll, true)
     return () => {
       document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('contextmenu', onDown, true)
       window.removeEventListener('resize', onMove)
       window.removeEventListener('scroll', onScroll, true)
     }
@@ -328,7 +331,8 @@ export interface MenuProps {
   draggable?: boolean
   onDragStart?: (event: DragEvent<HTMLButtonElement>) => void
   onDragEnd?: (event: DragEvent<HTMLButtonElement>) => void
-  onClick?: () => void
+  onClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void
+  onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void
   'aria-current'?: 'page'
   items: MenuItem[]
 }
@@ -353,6 +357,7 @@ export function Menu({
   onDragStart,
   onDragEnd,
   onClick,
+  onContextMenu,
   'aria-current': ariaCurrent,
   items
 }: MenuProps): JSX.Element {
@@ -392,10 +397,10 @@ export function Menu({
         draggable={draggable || undefined}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
-        onClick={() => {
+        onClick={(event) => {
           if (triggerMode === 'contextmenu') {
             close(false)
-            onClick?.()
+            onClick?.(event)
           } else if (open) {
             close()
           } else {
@@ -406,6 +411,7 @@ export function Menu({
           if (triggerMode !== 'contextmenu' || disabled) return
           event.preventDefault()
           event.stopPropagation()
+          onContextMenu?.(event)
           show({ x: event.clientX, y: event.clientY })
         }}
         onKeyDown={(event) => {

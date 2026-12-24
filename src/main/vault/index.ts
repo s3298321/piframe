@@ -7,9 +7,12 @@ export {
   buildSingleNode,
   buildVaultTree,
   computeSha256,
+  copyVaultEntry,
   createVaultFile,
   createVaultFolder,
   deleteVaultEntry,
+  duplicateVaultEntry,
+  duplicateVaultFile,
   getFileExtension,
   getMediaMimeType,
   importDroppedEntries,
@@ -17,8 +20,10 @@ export {
   readVaultBytes,
   readVaultText,
   renameVaultEntry,
+  splitFileNameStemAndExt,
   statVaultFile,
   TEMP_FILE_SUFFIX,
+  uniqueDuplicateName,
   writeVaultBytes,
   writeVaultText
 } from './files'

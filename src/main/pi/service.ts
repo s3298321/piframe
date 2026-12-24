@@ -86,8 +86,11 @@ import { SessionSearchIndex } from './session-search'
 import {
   buildMessagesFromBranch,
   convertRawAgentMessage,
+  extractFullToolResultText,
+  findToolResultOutputInBranch,
   type RawSessionEntry,
-  readSessionMessagesFromDisk
+  readSessionMessagesFromDisk,
+  readToolResultOutputFromDisk
 } from './session-store'
 import { generateThreadTitle } from './title-generator'
 import { evaluateVaultTrust, setVaultTrustDecision } from './trust'
@@ -217,6 +220,7 @@ interface ManagedSession {
   isCompacting: boolean
   isRetrying: boolean
   activeTools: Map<string, PiToolActivity>
+  toolOutputs: Map<string, string>
   pendingDialog: PendingDialogHandle | null
   pendingChatBlock: PendingChatBlockHandle | null
   composerEditorText: string
@@ -277,11 +281,22 @@ function extractThinkingFromContent(content: unknown): string | undefined {
   return joined.length > 0 ? joined : undefined
 }
 
+function extractToolResultOutput(result: unknown): {
+  fullText?: string
+  preview?: string
+  truncated: boolean
+} {
+  if (!isRecord(result)) return { truncated: false }
+  const fullText = extractFullToolResultText(result.content)
+  if (!fullText) return { truncated: false }
+  if (fullText.length > 600) {
+    return { fullText, preview: `${fullText.slice(0, 600)}…`, truncated: true }
+  }
+  return { fullText, preview: fullText, truncated: false }
+}
+
 function previewToolResult(result: unknown): string | undefined {
-  if (!isRecord(result)) return undefined
-  const text = extractTextFromContent(result.content).trim()
-  if (!text) return undefined
-  return text.length > 600 ? `${text.slice(0, 600)}…` : text
+  return extractToolResultOutput(result).preview
 }
 
 function asToolActivityStatus(value: unknown): PiToolActivity['status'] | null {
@@ -355,6 +370,9 @@ function extractToolCallsFromAssistantMessage(
                   live.outputPreview ??
                   (typeof item.outputPreview === 'string' ? item.outputPreview : undefined)
               }
+            : {}),
+          ...(live.outputTruncated ?? (typeof item.outputTruncated === 'boolean' ? item.outputTruncated : undefined)
+            ? { outputTruncated: true }
             : {})
         })
       } else {
@@ -365,6 +383,7 @@ function extractToolCallsFromAssistantMessage(
           ...(itemArgs ? { args: itemArgs } : {}),
           status: fallbackStatus,
           ...(typeof item.outputPreview === 'string' ? { outputPreview: item.outputPreview } : {}),
+          ...(item.outputTruncated === true ? { outputTruncated: true } : {}),
           ...(item.details !== undefined ? { details: item.details } : {}),
           ...(typeof item.isError === 'boolean' ? { isError: item.isError } : {}),
           startedAt: typeof item.startedAt === 'number' ? item.startedAt : timestamp,
@@ -1169,6 +1188,32 @@ export class PiSdkService {
     return manager
       ? buildMessagesFromBranch(manager.getBranch() as unknown as RawSessionEntry[])
       : readSessionMessagesFromDisk(file, { id: sessionId, vault: this.requireVaultPath() })
+  }
+
+  async getToolResultOutput(
+    sessionId: string,
+    toolCallId: string,
+    windowId?: number
+  ): Promise<string | null> {
+    this.assertSessionAccessible(sessionId, windowId)
+    if (!toolCallId) return null
+    const managed = this.sessions.get(sessionId)
+    const manager = managed?.sessionManager ?? this.registry.opened.get(sessionId)
+    if (manager) {
+      const fromBranch = findToolResultOutputInBranch(
+        manager.getBranch() as unknown as RawSessionEntry[],
+        toolCallId
+      )
+      if (fromBranch !== null) return fromBranch
+    }
+    const liveOutput = managed?.toolOutputs.get(toolCallId)
+    if (liveOutput !== undefined) return liveOutput
+    const file = this.resolveSessionFile(sessionId)
+    if (!file) return null
+    return readToolResultOutputFromDisk(file, toolCallId, {
+      id: sessionId,
+      vault: this.requireVaultPath()
+    })
   }
 
   private forgetSession(id: string): void {
@@ -2252,6 +2297,7 @@ export class PiSdkService {
       isCompacting: false,
       isRetrying: false,
       activeTools: new Map(),
+      toolOutputs: new Map(),
       pendingDialog: null,
       pendingChatBlock: null,
       composerEditorText: '',
@@ -2528,6 +2574,7 @@ export class PiSdkService {
       case 'agent_start': {
         managed.busy = true
         managed.activeTools.clear()
+        managed.toolOutputs.clear()
         this.emit({ sessionId, type: 'agent_start' })
         this.emitSessionStatus(managed)
         this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
@@ -2577,6 +2624,9 @@ export class PiSdkService {
           const isError = Boolean(event.message.isError)
           const now =
             typeof event.message.timestamp === 'number' ? event.message.timestamp : Date.now()
+          const out = extractToolResultOutput(event.message)
+          if (out.fullText !== undefined) managed.toolOutputs.set(toolCallId, out.fullText)
+          const outputTruncated = out.preview !== undefined ? out.truncated : prev?.outputTruncated
           const nextActivity: PiToolActivity = {
             toolCallId,
             toolName:
@@ -2586,7 +2636,8 @@ export class PiSdkService {
             args: prev?.args,
             status: isError ? 'error' : 'done',
             isError,
-            outputPreview: previewToolResult(event.message) ?? prev?.outputPreview,
+            outputPreview: out.preview ?? prev?.outputPreview,
+            ...(outputTruncated ? { outputTruncated: true } : {}),
             details:
               event.message.details !== undefined ? event.message.details : prev?.details,
             startedAt: prev?.startedAt ?? now,
@@ -2632,12 +2683,16 @@ export class PiSdkService {
 
       case 'tool_execution_update': {
         const prev = managed.activeTools.get(event.toolCallId)
+        const out = extractToolResultOutput(event.partialResult)
+        if (out.fullText !== undefined) managed.toolOutputs.set(event.toolCallId, out.fullText)
+        const outputTruncated = out.preview !== undefined ? out.truncated : prev?.outputTruncated
         const activity: PiToolActivity = {
           toolCallId: event.toolCallId,
           toolName: event.toolName,
           args: prev?.args ?? (isRecord(event.args) ? event.args : undefined),
           status: 'running',
-          outputPreview: previewToolResult(event.partialResult) ?? prev?.outputPreview,
+          outputPreview: out.preview ?? prev?.outputPreview,
+          ...(outputTruncated ? { outputTruncated: true } : {}),
           details: isRecord(event.partialResult) ? event.partialResult.details : prev?.details,
           startedAt: prev?.startedAt ?? Date.now()
         }
@@ -2648,13 +2703,17 @@ export class PiSdkService {
 
       case 'tool_execution_end': {
         const prev = managed.activeTools.get(event.toolCallId)
+        const out = extractToolResultOutput(event.result)
+        if (out.fullText !== undefined) managed.toolOutputs.set(event.toolCallId, out.fullText)
+        const outputTruncated = out.preview !== undefined ? out.truncated : prev?.outputTruncated
         const activity: PiToolActivity = {
           toolCallId: event.toolCallId,
           toolName: event.toolName,
           args: prev?.args,
           status: event.isError ? 'error' : 'done',
           isError: Boolean(event.isError),
-          outputPreview: previewToolResult(event.result) ?? prev?.outputPreview,
+          outputPreview: out.preview ?? prev?.outputPreview,
+          ...(outputTruncated ? { outputTruncated: true } : {}),
           details: isRecord(event.result) ? event.result.details : prev?.details,
           startedAt: prev?.startedAt ?? Date.now(),
           endedAt: Date.now()

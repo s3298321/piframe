@@ -3,6 +3,7 @@ import type { StateCore, StateInline, Token } from 'markdown-it'
 import DOMPurify from 'dompurify'
 import { renderFormula } from './formula'
 import { unescapeHtml } from './html'
+import { resolveVaultFileHref } from './vault-link'
 
 export const ALLOWED_TAGS = [
   'p', 'br', 'hr', 'strong', 'em', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li',
@@ -12,8 +13,16 @@ export const ALLOWED_TAGS = [
 
 export const ALLOWED_ATTR = ['href', 'title', 'rel', 'src', 'alt', 'class', 'style', 'align', 'tabindex']
 
-/** Allow http(s), mailto, and vault asset protocol links. */
-export const ALLOWED_URI_REGEXP = /^(?:https?|mailto|piframe-asset):/i
+/** Allow http(s), mailto, piframe-asset, and relative URIs (rejecting javascript:/vbscript:/file:/data:). */
+export const ALLOWED_URI_REGEXP =
+  /^(?:(?:https?|mailto|piframe-asset):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i
+
+const SAFE_IMAGE_SRC_REGEXP = /^(?:https?|piframe-asset):/i
+
+export interface RenderMarkdownOptions {
+  /** Active vault root path; allows `file://` links targeting files inside the vault to resolve safely. */
+  vaultPath?: string
+}
 
 function inlineFormula(state: StateInline, silent: boolean): boolean {
   const { src, pos, posMax } = state
@@ -91,6 +100,70 @@ function createMarkdownParser() {
     typographer: true
   })
   md.enable(['table', 'strikethrough'])
+
+  const defaultValidateLink = md.validateLink.bind(md)
+  md.validateLink = (url: string): boolean => {
+    if (/^file:\/\//i.test(url.trim())) return true
+    return defaultValidateLink(url)
+  }
+
+  const defaultLinkOpen = md.renderer.rules.link_open
+  const defaultLinkClose = md.renderer.rules.link_close
+
+  md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+    const token = tokens[idx]!
+    const href = String(token.attrGet('href') ?? '')
+    if (/^file:\/\//i.test(href.trim())) {
+      const vaultPath = typeof env?.vaultPath === 'string' ? env.vaultPath : ''
+      const relPath = vaultPath ? resolveVaultFileHref(href, vaultPath) : null
+      if (relPath) {
+        const encoded = relPath
+          .split('/')
+          .map((segment) => encodeURIComponent(segment))
+          .join('/')
+        token.attrSet('href', `piframe-asset://vault/${encoded}`)
+      } else {
+        token.meta = { ...(token.meta ?? {}), dropLink: true }
+        let depth = 1
+        for (let j = idx + 1; j < tokens.length; j++) {
+          if (tokens[j]!.type === 'link_open') depth++
+          else if (tokens[j]!.type === 'link_close') {
+            depth--
+            if (depth === 0) {
+              tokens[j]!.meta = { ...(tokens[j]!.meta ?? {}), dropLink: true }
+              break
+            }
+          }
+        }
+        return ''
+      }
+    }
+    return defaultLinkOpen
+      ? defaultLinkOpen(tokens, idx, options, env, self)
+      : self.renderToken(tokens, idx, options)
+  }
+
+  md.renderer.rules.link_close = (tokens, idx, options, env, self) => {
+    if (tokens[idx]?.meta?.dropLink) return ''
+    return defaultLinkClose
+      ? defaultLinkClose(tokens, idx, options, env, self)
+      : self.renderToken(tokens, idx, options)
+  }
+
+  const defaultImageRule = md.renderer.rules.image
+  md.renderer.rules.image = (tokens, idx, options, env, self) => {
+    const token = tokens[idx]!
+    const src = String(token.attrGet('src') ?? '')
+    if (!SAFE_IMAGE_SRC_REGEXP.test(src.trim())) {
+      const srcIdx = token.attrIndex('src')
+      if (srcIdx >= 0 && token.attrs) {
+        token.attrs.splice(srcIdx, 1)
+      }
+    }
+    return defaultImageRule
+      ? defaultImageRule(tokens, idx, options, env, self)
+      : self.renderToken(tokens, idx, options)
+  }
 
   md.core.ruler.before('block', 'piframe_table_math', protectTableMath)
 
@@ -174,13 +247,15 @@ function hydrateMathPlaceholders(html: string): string {
  * Synchronously render Markdown (CommonMark + GFM tables/strikethrough + KaTeX MathML)
  * into sanitized HTML for chat answers, tables, and prose views.
  */
-export function renderMarkdown(md: string): string {
-  const dirty = parser.render(md ?? '')
+export function renderMarkdown(md: string, options?: RenderMarkdownOptions): string {
+  const env = options?.vaultPath ? { vaultPath: options.vaultPath } : {}
+  const dirty = parser.render(md ?? '', env)
   return hydrateMathPlaceholders(sanitizeHtml(dirty))
 }
 
 /** Synchronously render inline Markdown (with inline KaTeX MathML) into sanitized HTML. */
-export function renderMarkdownInline(md: string): string {
-  const dirty = parser.renderInline(md ?? '')
+export function renderMarkdownInline(md: string, options?: RenderMarkdownOptions): string {
+  const env = options?.vaultPath ? { vaultPath: options.vaultPath } : {}
+  const dirty = parser.renderInline(md ?? '', env)
   return hydrateMathPlaceholders(sanitizeHtml(dirty))
 }

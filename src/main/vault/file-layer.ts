@@ -122,6 +122,12 @@ export interface VaultFileLayer {
     logicalRelPath: string,
     newName: string
   ) => { oldRelPath: string; newRelPath: string; node: VaultTreeNode } | null
+  duplicate?: (vaultPath: string, logicalRelPath: string) => VaultTreeNode | null
+  copy?: (
+    vaultPath: string,
+    sourceLogicalRelPath: string,
+    targetFolderRelPath: string
+  ) => VaultTreeNode | null
   delete?: (vaultPath: string, logicalRelPath: string) => string | null
   move?: (
     vaultPath: string,

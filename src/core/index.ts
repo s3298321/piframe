@@ -5,7 +5,8 @@ export {
   renderMarkdownInline,
   ALLOWED_TAGS,
   ALLOWED_ATTR,
-  ALLOWED_URI_REGEXP
+  ALLOWED_URI_REGEXP,
+  type RenderMarkdownOptions
 } from './markdown'
 export { loadCodeHighlighter, resolveCodeLanguage, highlightCodeBlocks } from './code-highlighter'
 export { quoteSelectionText } from './quote-selection'
@@ -29,3 +30,4 @@ export {
   parseReadingPercent
 } from './reading-scale'
 export { NEAR_BOTTOM_PX, atBottom, type ScrollMetrics } from './scroll'
+export { resolveVaultFileHref, findVaultFileNode } from './vault-link'

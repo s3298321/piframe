@@ -5,6 +5,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import {
+  constants as fsConstants,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -327,6 +328,136 @@ export function renameVaultEntry(
   }
 }
 
+/** Splits a filename into its stem (before the last dot) and extension (including leading dot). */
+export function splitFileNameStemAndExt(fileName: string): { stem: string; ext: string } {
+  const dotIdx = fileName.lastIndexOf('.')
+  if (dotIdx <= 0 || dotIdx === fileName.length - 1) {
+    return { stem: fileName, ext: '' }
+  }
+  return {
+    stem: fileName.slice(0, dotIdx),
+    ext: fileName.slice(dotIdx)
+  }
+}
+
+const DUPLICATE_COPY_SUFFIX_RE = /^(.+?) - Copy(?: (\d+))?$/
+
+/**
+ * Generates a unique sibling duplicate name using `" - Copy"` and `" - Copy N"` increments
+ * before the extension (or at the end for folders, extensionless files, and dotfiles).
+ */
+export function uniqueDuplicateName(
+  baseName: string,
+  isTaken: (candidate: string) => boolean,
+  options?: { isFolder?: boolean }
+): string {
+  const safeBase = validateEntryName(baseName)
+  const { stem, ext } = options?.isFolder
+    ? { stem: safeBase, ext: '' }
+    : splitFileNameStemAndExt(safeBase)
+  const match = DUPLICATE_COPY_SUFFIX_RE.exec(stem)
+  const hasCopySuffix = Boolean(match && match[1]!.trim().length > 0)
+  const rootStem = hasCopySuffix ? match![1]! : stem
+
+  let startCounter = 2
+  if (hasCopySuffix) {
+    const existingNum = match![2] ? Number.parseInt(match![2], 10) : 1
+    startCounter = Number.isFinite(existingNum) && existingNum >= 1 ? existingNum + 1 : 2
+  } else {
+    const firstCandidate = `${rootStem} - Copy${ext}`
+    if (!isTaken(firstCandidate)) {
+      return firstCandidate
+    }
+  }
+
+  for (let counter = startCounter; counter < 10_000; counter += 1) {
+    const candidate = `${rootStem} - Copy ${counter}${ext}`
+    if (!isTaken(candidate)) {
+      return candidate
+    }
+  }
+  return `${rootStem} - Copy ${randomUUID().slice(0, 8)}${ext}`
+}
+
+/** Duplicates a file or folder into the same parent folder using `" - Copy"` / `" - Copy N"`. */
+export function duplicateVaultEntry(vaultPath: string, relPath: string): VaultTreeNode {
+  const sourceRel = normalizeRelPath(relPath)
+  const sourceAbs = resolveVaultPath(vaultPath, sourceRel, { mustExist: true })
+  const sourceStat = statSync(sourceAbs)
+  if (!sourceStat.isFile() && !sourceStat.isDirectory()) {
+    throw new VaultPathError('EINVAL', `Cannot duplicate entry: ${sourceRel}`)
+  }
+
+  const isFolder = sourceStat.isDirectory()
+  const parentRel = path.posix.dirname(sourceRel)
+  const baseName = path.posix.basename(sourceRel)
+  const parentAbs = path.dirname(sourceAbs)
+  const destName = uniqueDuplicateName(
+    baseName,
+    (candidate) => existsSync(path.join(parentAbs, candidate)),
+    { isFolder }
+  )
+  const destRel = parentRel === '.' ? destName : `${parentRel}/${destName}`
+  const destAbs = resolveVaultPath(vaultPath, destRel)
+
+  if (isFolder) {
+    copyDirectoryRecursiveSafe(sourceAbs, destAbs)
+  } else {
+    copyFileSync(sourceAbs, destAbs, fsConstants.COPYFILE_EXCL)
+  }
+  return buildSingleNode(vaultPath, destRel)
+}
+
+/** Alias kept for callers importing `duplicateVaultFile`. */
+export const duplicateVaultFile = duplicateVaultEntry
+
+/** Copies a file or folder into `targetFolderRelPath` (empty string for vault root), keeping the original. */
+export function copyVaultEntry(
+  vaultPath: string,
+  sourceRelPath: string,
+  targetFolderRelPath: string
+): VaultTreeNode {
+  const sourceRel = normalizeRelPath(sourceRelPath)
+  const targetFolderRel = normalizeRelPath(targetFolderRelPath, { allowEmpty: true })
+
+  const sourceAbs = resolveVaultPath(vaultPath, sourceRel, { mustExist: true })
+  const sourceStat = statSync(sourceAbs)
+  if (!sourceStat.isFile() && !sourceStat.isDirectory()) {
+    throw new VaultPathError('EINVAL', `Cannot copy entry: ${sourceRel}`)
+  }
+
+  const isFolder = sourceStat.isDirectory()
+  if (isFolder && (targetFolderRel === sourceRel || targetFolderRel.startsWith(`${sourceRel}/`))) {
+    throw new VaultPathError('EINVAL', `Cannot copy folder into itself: ${sourceRel}`)
+  }
+
+  const targetFolderAbs = resolveVaultPath(vaultPath, targetFolderRel, {
+    allowEmpty: true,
+    mustExist: true
+  })
+  if (!statSync(targetFolderAbs).isDirectory()) {
+    throw new VaultPathError('EINVAL', `Copy target is not a folder: ${targetFolderRel}`)
+  }
+
+  const baseName = path.posix.basename(sourceRel)
+  const destName = existsSync(path.join(targetFolderAbs, baseName))
+    ? uniqueDuplicateName(
+        baseName,
+        (candidate) => existsSync(path.join(targetFolderAbs, candidate)),
+        { isFolder }
+      )
+    : baseName
+  const destRel = targetFolderRel.length > 0 ? `${targetFolderRel}/${destName}` : destName
+  const destAbs = resolveVaultPath(vaultPath, destRel)
+
+  if (isFolder) {
+    copyDirectoryRecursiveSafe(sourceAbs, destAbs)
+  } else {
+    copyFileSync(sourceAbs, destAbs, fsConstants.COPYFILE_EXCL)
+  }
+  return buildSingleNode(vaultPath, destRel)
+}
+
 /** Deletes a file or folder recursively. */
 export function deleteVaultEntry(vaultPath: string, relPath: string): string {
   const normalized = normalizeRelPath(relPath)
@@ -476,7 +607,15 @@ function compareTreeNodes(a: VaultTreeNode, b: VaultTreeNode): number {
   if (a.kind !== b.kind) {
     return a.kind === 'folder' ? -1 : 1
   }
-  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+  if (a.kind === 'file') {
+    const stemCmp = splitFileNameStemAndExt(a.name).stem.localeCompare(
+      splitFileNameStemAndExt(b.name).stem,
+      undefined,
+      { sensitivity: 'base', numeric: true }
+    )
+    if (stemCmp !== 0) return stemCmp
+  }
+  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
 }
 
 function scanDirectory(dirAbs: string, parentRel: string, realRoot: string): VaultTreeNode[] {

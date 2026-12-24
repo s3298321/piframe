@@ -19,7 +19,7 @@ import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 import TextAlign from '@tiptap/extension-text-align'
 import { Color, TextStyle } from '@tiptap/extension-text-style'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
@@ -453,6 +453,7 @@ export function WordEditor({
   const [docRevision, setDocRevision] = useState(0)
 
   const rootRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -464,6 +465,8 @@ export function WordEditor({
   const activeMatchIndexRef = useRef(activeMatchIndex)
   activeMatchIndexRef.current = activeMatchIndex
   const pointerDownInSurfaceRef = useRef(false)
+  const dragStartRef = useRef<{ x: number; y: number; anchorPos: number | null } | null>(null)
+  const dragMovedRef = useRef(false)
   const lastLoadedRef = useRef<{ path: string; reloadVersion: number }>({
     path: file.path,
     reloadVersion
@@ -643,6 +646,9 @@ export function WordEditor({
       callbacksRef.current.onChange(currentEditor.getHTML())
     },
     onSelectionUpdate: ({ editor: currentEditor }) => {
+      // Avoid re-rendering the floating "Ask about this" pill on every drag frame;
+      // mouseup reports the final selection once the drag finishes.
+      if (pointerDownInSurfaceRef.current) return
       reportSelection(currentEditor)
     }
   })
@@ -679,16 +685,171 @@ export function WordEditor({
     }
   }, [])
 
-  // Mouseup selection listener for Ask-about-this (works in editable, read-only, and jsdom).
+  // Pointer drag selection clamping (keeps fast left/right drags selecting cleanly to
+  // line borders even when the pointer enters margins or the sidebar) + Ask-about-this on mouseup.
   useEffect(() => {
+    const extendSelectionIfOutsideBounds = (event: MouseEvent): void => {
+      const currentEditor = editorRef.current
+      const scrollEl = scrollRef.current
+      if (!currentEditor || currentEditor.isDestroyed || !scrollEl) return
+      // Let prosemirror-tables own multi-cell CellSelection drags.
+      if (currentEditor.state.selection.ranges.length > 1) return
+
+      const editorDom = currentEditor.view.dom
+      const editorRect = editorDom.getBoundingClientRect()
+      if (editorRect.width <= 0 || editorRect.height <= 0) return
+
+      const computed = window.getComputedStyle(editorDom)
+      const padLeft = Number.parseFloat(computed.paddingLeft) || 0
+      const padRight = Number.parseFloat(computed.paddingRight) || 0
+      const contentLeft = editorRect.left + padLeft
+      const contentRight = editorRect.right - padRight
+      if (contentRight <= contentLeft) return
+
+      const outsideLeft = event.clientX < contentLeft
+      const outsideRight = event.clientX > contentRight
+      if (!outsideLeft && !outsideRight) return
+
+      const scrollRect = scrollEl.getBoundingClientRect()
+      const minTop = scrollRect.top + 2
+      const maxTop = Math.max(minTop, scrollRect.bottom - 2)
+      const clampedTop = Math.min(Math.max(event.clientY, minTop), maxTop)
+
+      // Probe the text block at the cursor's Y so indented blocks (lists, blockquotes,
+      // code blocks) and edge table cells clamp cleanly to that block's inner text edge.
+      let targetLeft = contentLeft
+      let targetRight = contentRight
+      if (typeof document.elementFromPoint === 'function') {
+        const edgeProbeX = outsideLeft
+          ? Math.min(contentRight, contentLeft + 2)
+          : Math.max(contentLeft, contentRight - 2)
+        const findBlockAt = (x: number): Element | null => {
+          const el = document.elementFromPoint(x, clampedTop)
+          if (!el || !editorDom.contains(el) || el === editorDom) return null
+          const block = el.closest('p, h1, h2, h3, h4, li, pre, td, th')
+          return block && editorDom.contains(block) ? block : null
+        }
+        const blockEl =
+          findBlockAt(edgeProbeX) ?? findBlockAt((contentLeft + contentRight) / 2)
+        if (blockEl) {
+          const blockRect = blockEl.getBoundingClientRect()
+          if (blockRect.width > 0) {
+            const blockStyle = window.getComputedStyle(blockEl)
+            const bPadLeft = Number.parseFloat(blockStyle.paddingLeft) || 0
+            const bPadRight = Number.parseFloat(blockStyle.paddingRight) || 0
+            const bLeft = blockRect.left + bPadLeft
+            const bRight = blockRect.right - bPadRight
+            if (bRight > bLeft) {
+              targetLeft = bLeft
+              targetRight = bRight
+            }
+          }
+        }
+      }
+
+      const clampedLeft = outsideLeft
+        ? Math.ceil(targetLeft)
+        : Math.max(Math.ceil(targetLeft), Math.floor(targetRight))
+
+      let hit: { pos: number; inside: number } | null = null
+      try {
+        hit = currentEditor.view.posAtCoords({ left: clampedLeft, top: clampedTop })
+      } catch {
+        return
+      }
+      if (!hit) return
+
+      let anchorPos: number | null = null
+      const domSel = window.getSelection()
+      if (domSel && domSel.anchorNode && editorDom.contains(domSel.anchorNode)) {
+        try {
+          anchorPos = currentEditor.view.posAtDOM(domSel.anchorNode, domSel.anchorOffset)
+        } catch {
+          anchorPos = null
+        }
+      }
+      if (anchorPos === null) {
+        anchorPos = dragStartRef.current?.anchorPos ?? currentEditor.state.selection.anchor
+      }
+
+      const docSize = currentEditor.state.doc.content.size
+      const safeAnchor = Math.min(Math.max(0, anchorPos), docSize)
+      const safeHead = Math.min(Math.max(0, hit.pos), docSize)
+      if (
+        currentEditor.state.selection.anchor === safeAnchor &&
+        currentEditor.state.selection.head === safeHead
+      ) {
+        return
+      }
+
+      try {
+        const nextSelection = TextSelection.create(currentEditor.state.doc, safeAnchor, safeHead)
+        currentEditor.view.dispatch(currentEditor.state.tr.setSelection(nextSelection))
+      } catch {
+        // Ignore non-text positions (e.g. void/atom nodes).
+      }
+    }
+
     const onMouseDown = (event: MouseEvent): void => {
       const target = event.target instanceof Node ? event.target : null
-      pointerDownInSurfaceRef.current = Boolean(target && surfaceRef.current?.contains(target))
+      const targetEl = target instanceof Element ? target : null
+      const isResizeHandle = Boolean(targetEl?.closest('.column-resize-handle'))
+      const inSurface = Boolean(
+        event.button === 0 && !isResizeHandle && target && surfaceRef.current?.contains(target)
+      )
+      pointerDownInSurfaceRef.current = inSurface
+      dragMovedRef.current = false
+      if (inSurface) {
+        callbacksRef.current.onOffer(null)
+        let anchorPos: number | null = null
+        const currentEditor = editorRef.current
+        if (currentEditor && !currentEditor.isDestroyed) {
+          try {
+            anchorPos =
+              currentEditor.view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ??
+              null
+          } catch {
+            anchorPos = null
+          }
+        }
+        dragStartRef.current = { x: event.clientX, y: event.clientY, anchorPos }
+      } else {
+        dragStartRef.current = null
+      }
+    }
+
+    const onMouseMove = (event: MouseEvent): void => {
+      if (!pointerDownInSurfaceRef.current) return
+      if ((event.buttons & 1) === 0) {
+        pointerDownInSurfaceRef.current = false
+        dragStartRef.current = null
+        dragMovedRef.current = false
+        return
+      }
+      const start = dragStartRef.current
+      if (start && !dragMovedRef.current) {
+        if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 3) {
+          dragMovedRef.current = true
+        }
+      }
+      if (dragMovedRef.current) {
+        extendSelectionIfOutsideBounds(event)
+      }
     }
 
     const onMouseUp = (event: MouseEvent): void => {
       const startedInSurface = pointerDownInSurfaceRef.current
+      const start = dragStartRef.current
+      const moved =
+        dragMovedRef.current ||
+        Boolean(start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 3)
+      if (startedInSurface && moved) {
+        extendSelectionIfOutsideBounds(event)
+      }
       pointerDownInSurfaceRef.current = false
+      dragStartRef.current = null
+      dragMovedRef.current = false
+
       const target = event.target instanceof Element ? event.target : null
       if (
         target?.closest('.ask-about') ||
@@ -707,11 +868,21 @@ export function WordEditor({
       reportSelection(editorRef.current)
     }
 
+    const onWindowBlur = (): void => {
+      pointerDownInSurfaceRef.current = false
+      dragStartRef.current = null
+      dragMovedRef.current = false
+    }
+
     document.addEventListener('mousedown', onMouseDown, true)
-    document.addEventListener('mouseup', onMouseUp)
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', onMouseUp)
+    window.addEventListener('blur', onWindowBlur)
     return () => {
       document.removeEventListener('mousedown', onMouseDown, true)
-      document.removeEventListener('mouseup', onMouseUp)
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', onMouseUp)
+      window.removeEventListener('blur', onWindowBlur)
     }
   }, [reportSelection])
 
@@ -1613,7 +1784,7 @@ export function WordEditor({
         </Banner>
       )}
 
-      <div className="word-editor-scroll">
+      <div className="word-editor-scroll" ref={scrollRef}>
         <div className="word-editor-surface" ref={surfaceRef} data-ask="document">
           <EditorContent editor={editor} />
         </div>

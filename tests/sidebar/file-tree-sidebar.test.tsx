@@ -8,7 +8,10 @@ import type {
   VaultTreeNode
 } from '../../src/shared/types'
 import FileTreeSidebar, {
-  filterHiddenTreeNodes
+  filterHiddenTreeNodes,
+  formatNodeAbsolutePath,
+  formatNodeRelativePath,
+  searchVaultTreeNodes
 } from '../../src/renderer/sidebar/FileTreeSidebar'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -89,12 +92,21 @@ describe('FileTreeSidebar', () => {
   function renderSidebar(
     showHiddenFiles?: boolean,
     callbacks?: {
+      tree?: VaultTreeNode[]
       width?: number
       onWidthChange?: (width: number) => void
       expandedFolders?: string[]
       onExpandedFoldersChange?: (expandedFolders: string[]) => void
       onCreateFile?: (parentRelPath: string, name: string) => Promise<void>
       onRename?: (relPath: string, newName: string) => Promise<void>
+      onDuplicate?: (relPath: string) => Promise<VaultTreeNode | null>
+      onDuplicateMany?: (relPaths: string[]) => Promise<VaultTreeNode[]>
+      onCopyEntries?: (sourceRelPaths: string[], targetFolderRelPath: string) => Promise<VaultTreeNode[]>
+      onDelete?: (node: VaultTreeNode) => void
+      onDeleteMany?: (nodes: VaultTreeNode[]) => void
+      onSelectFile?: (relPath: string) => void
+      onRunNodeContextAction?: (actionId: string, node: VaultTreeNode) => void
+      onRunBatchNodeContextAction?: (items: Array<{ actionId: string; node: VaultTreeNode }>) => void
       getFileHandlers?: (relPath: string) => PiframeFileHandlerContribution[]
       onOpenWith?: (node: VaultTreeNode) => void
     }
@@ -104,18 +116,22 @@ describe('FileTreeSidebar', () => {
         <FileTreeSidebar
           vault={VAULT}
           recentVaults={[VAULT]}
-          tree={SAMPLE_TREE}
+          tree={callbacks?.tree ?? SAMPLE_TREE}
           showHiddenFiles={showHiddenFiles}
           expandedFolders={callbacks?.expandedFolders}
           onExpandedFoldersChange={callbacks?.onExpandedFoldersChange}
           activeFilePath="test.txt"
           width={callbacks?.width ?? 230}
           onWidthChange={callbacks?.onWidthChange ?? vi.fn()}
-          onSelectFile={vi.fn()}
+          onSelectFile={callbacks?.onSelectFile ?? vi.fn()}
           onCreateFile={callbacks?.onCreateFile ?? vi.fn(async () => undefined)}
           onCreateFolder={vi.fn(async () => undefined)}
           onRename={callbacks?.onRename ?? vi.fn(async () => undefined)}
-          onDelete={vi.fn()}
+          onDuplicate={callbacks?.onDuplicate}
+          onDuplicateMany={callbacks?.onDuplicateMany}
+          onCopyEntries={callbacks?.onCopyEntries}
+          onDelete={callbacks?.onDelete ?? vi.fn()}
+          onDeleteMany={callbacks?.onDeleteMany}
           onMove={vi.fn(async () => undefined)}
           onRevealInFinder={vi.fn()}
           onImportDropped={vi.fn(async () => undefined)}
@@ -123,6 +139,8 @@ describe('FileTreeSidebar', () => {
           onSelectVault={vi.fn()}
           getFileHandlers={callbacks?.getFileHandlers}
           onOpenWith={callbacks?.onOpenWith}
+          onRunNodeContextAction={callbacks?.onRunNodeContextAction}
+          onRunBatchNodeContextAction={callbacks?.onRunBatchNodeContextAction}
         />
       )
     })
@@ -291,6 +309,503 @@ describe('FileTreeSidebar', () => {
     })
 
     expect(onRename).toHaveBeenCalledWith('notes/visible.md', 'visible')
+  })
+
+  it('places a duplicated file immediately below in rename state, selects only the name before extension, and uses "Delete" label', async () => {
+    const initialTree: VaultTreeNode[] = [
+      {
+        path: 'notes',
+        name: 'notes',
+        kind: 'folder',
+        extension: '',
+        children: [
+          { path: 'notes/alpha.md', name: 'alpha.md', kind: 'file', extension: 'md' },
+          { path: 'notes/alpha-notes.md', name: 'alpha-notes.md', kind: 'file', extension: 'md' },
+          { path: 'notes/zeta.md', name: 'zeta.md', kind: 'file', extension: 'md' }
+        ]
+      }
+    ]
+
+    const onRename = vi.fn(async () => undefined)
+    let currentTree = initialTree
+    const onDuplicate = vi.fn(async (relPath: string): Promise<VaultTreeNode | null> => {
+      const copyNode: VaultTreeNode = {
+        path: 'notes/alpha - Copy.md',
+        name: 'alpha - Copy.md',
+        kind: 'file',
+        extension: 'md'
+      }
+      currentTree = [
+        {
+          ...initialTree[0]!,
+          children: [
+            initialTree[0]!.children![0]!,
+            initialTree[0]!.children![1]!,
+            copyNode,
+            initialTree[0]!.children![2]!
+          ]
+        }
+      ]
+      renderSidebar(false, {
+        tree: currentTree,
+        expandedFolders: ['notes'],
+        onRename,
+        onDuplicate
+      })
+      expect(relPath).toBe('notes/alpha.md')
+      return copyNode
+    })
+
+    renderSidebar(false, {
+      tree: currentTree,
+      expandedFolders: ['notes'],
+      onRename,
+      onDuplicate
+    })
+
+    // Folder context menu uses "Delete" (not "Delete folder")
+    const folderTrigger = container
+      .querySelector('.writing-tree-row.folder')
+      ?.querySelector<HTMLButtonElement>('button.writing-tree-label')
+    act(() => {
+      folderTrigger?.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 15, clientY: 15 })
+      )
+    })
+    expect(
+      Array.from(document.body.querySelectorAll('[role="menuitem"]')).map((el) =>
+        el.textContent?.trim()
+      )
+    ).toContain('Delete')
+
+    // File context menu includes Duplicate and uses "Delete" (not "Delete file")
+    const alphaRow = Array.from(container.querySelectorAll('.writing-tree-row.file')).find((row) =>
+      row.textContent?.includes('alpha.md')
+    )
+    act(() => {
+      alphaRow
+        ?.querySelector<HTMLButtonElement>('button.writing-tree-label')
+        ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 25, clientY: 25 }))
+    })
+    const fileMenuItems = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    )
+    expect(fileMenuItems.map((el) => el.textContent?.trim())).toContain('Delete')
+    expect(fileMenuItems.map((el) => el.textContent?.trim())).not.toContain('Delete file')
+    const duplicateBtn = fileMenuItems.find((el) => el.textContent?.trim() === 'Duplicate')
+    expect(duplicateBtn).toBeDefined()
+
+    await act(async () => {
+      duplicateBtn!.click()
+      await Promise.resolve()
+    })
+
+    expect(onDuplicate).toHaveBeenCalledWith('notes/alpha.md')
+
+    // Rename row appears immediately below alpha.md (before alpha-notes.md)
+    const rows = Array.from(
+      container.querySelectorAll('.writing-tree-row.file, .writing-tree-row.rename')
+    )
+    expect(rows.map((r) => (r.classList.contains('rename') ? '<RENAME>' : r.textContent))).toEqual([
+      'alpha.md',
+      '<RENAME>',
+      'alpha-notes.md',
+      'zeta.md'
+    ])
+
+    // Input is focused with "alpha - Copy" selected and ".md" left unselected
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Rename alpha - Copy.md"]'
+    )
+    expect(input).not.toBeNull()
+    expect(document.activeElement).toBe(input)
+    expect(input!.value).toBe('alpha - Copy.md')
+    expect(input!.selectionStart).toBe(0)
+    expect(input!.selectionEnd).toBe('alpha - Copy'.length)
+
+    // Committing a new name calls onRename on the duplicated path
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    act(() => {
+      valueSetter?.call(input, 'beta.md')
+      input!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => {
+      input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(onRename).toHaveBeenCalledWith('notes/alpha - Copy.md', 'beta.md')
+  })
+
+  it('copies absolute and relative paths from file and folder context menus like VS Code', () => {
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    })
+
+    // Path formatting helpers handle POSIX and Windows vault paths
+    expect(formatNodeAbsolutePath('/Users/me/vault', 'notes/visible.md')).toBe(
+      '/Users/me/vault/notes/visible.md'
+    )
+    expect(formatNodeAbsolutePath('/Users/me/vault/', 'notes/visible.md')).toBe(
+      '/Users/me/vault/notes/visible.md'
+    )
+    expect(formatNodeRelativePath('/Users/me/vault', 'notes/visible.md')).toBe('notes/visible.md')
+    expect(formatNodeAbsolutePath('C:\\Users\\me\\vault', 'notes/visible.md')).toBe(
+      'C:\\Users\\me\\vault\\notes\\visible.md'
+    )
+    expect(formatNodeRelativePath('C:\\Users\\me\\vault', 'notes/visible.md')).toBe(
+      'notes\\visible.md'
+    )
+
+    renderSidebar(false, { expandedFolders: ['notes'] })
+
+    // Nested file: Copy path -> full path; Copy relative path -> vault-relative path
+    const fileRow = Array.from(container.querySelectorAll('.writing-tree-row.file')).find((row) =>
+      row.textContent?.includes('visible.md')
+    )
+    const fileTrigger = fileRow?.querySelector<HTMLButtonElement>('button.writing-tree-label')
+    act(() => {
+      fileTrigger?.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 })
+      )
+    })
+    const copyPathBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Copy path')
+    expect(copyPathBtn).toBeDefined()
+    act(() => {
+      copyPathBtn!.click()
+    })
+    expect(writeText).toHaveBeenLastCalledWith('/tmp/test-vault/notes/visible.md')
+
+    act(() => {
+      fileTrigger?.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 })
+      )
+    })
+    const copyRelBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Copy relative path')
+    expect(copyRelBtn).toBeDefined()
+    act(() => {
+      copyRelBtn!.click()
+    })
+    expect(writeText).toHaveBeenLastCalledWith('notes/visible.md')
+
+    // Folder: Copy path -> full folder path; Copy relative path -> folder relative path
+    const folderTrigger = container
+      .querySelector('.writing-tree-row.folder')
+      ?.querySelector<HTMLButtonElement>('button.writing-tree-label')
+    act(() => {
+      folderTrigger?.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 15, clientY: 15 })
+      )
+    })
+    const folderCopyPathBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Copy path')
+    expect(folderCopyPathBtn).toBeDefined()
+    act(() => {
+      folderCopyPathBtn!.click()
+    })
+    expect(writeText).toHaveBeenLastCalledWith('/tmp/test-vault/notes')
+
+    act(() => {
+      folderTrigger?.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 15, clientY: 15 })
+      )
+    })
+    const folderCopyRelBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Copy relative path')
+    expect(folderCopyRelBtn).toBeDefined()
+    act(() => {
+      folderCopyRelBtn!.click()
+    })
+    expect(writeText).toHaveBeenLastCalledWith('notes')
+  })
+
+  it('supports Copy and Paste (folders only) for files and folders', async () => {
+    const onCopyEntries = vi.fn(async () => [])
+    const tree: VaultTreeNode[] = [
+      {
+        path: 'src',
+        name: 'src',
+        kind: 'folder',
+        extension: '',
+        children: [{ path: 'src/app.ts', name: 'app.ts', kind: 'file', extension: 'ts' }]
+      },
+      {
+        path: 'dest',
+        name: 'dest',
+        kind: 'folder',
+        extension: '',
+        children: []
+      }
+    ]
+
+    renderSidebar(false, { tree, expandedFolders: ['src', 'dest'], onCopyEntries })
+
+    const rowTrigger = (name: string): HTMLButtonElement => {
+      const row = Array.from(container.querySelectorAll('.writing-tree-row')).find(
+        (r) => r.querySelector('.writing-tree-label-text')?.textContent === name
+      )
+      return row!.querySelector<HTMLButtonElement>('button.writing-tree-label')!
+    }
+
+    // Paste on folder is disabled before anything is copied
+    act(() => {
+      rowTrigger('dest').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 })
+      )
+    })
+    let pasteBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Paste')
+    expect(pasteBtn).toBeDefined()
+    expect(pasteBtn!.disabled).toBe(true)
+
+    // File context menu has Copy but does NOT have Paste
+    act(() => {
+      rowTrigger('app.ts').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 })
+      )
+    })
+    const fileItems = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    )
+    expect(fileItems.some((el) => el.textContent?.trim() === 'Paste')).toBe(false)
+    const copyBtn = fileItems.find((el) => el.textContent?.trim() === 'Copy')!
+    expect(copyBtn).toBeDefined()
+    act(() => {
+      copyBtn.click()
+    })
+
+    // Paste into dest folder calls onCopyEntries(['src/app.ts'], 'dest')
+    act(() => {
+      rowTrigger('dest').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 })
+      )
+    })
+    pasteBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Paste')
+    expect(pasteBtn!.disabled).toBe(false)
+    await act(async () => {
+      pasteBtn!.click()
+      await Promise.resolve()
+    })
+    expect(onCopyEntries).toHaveBeenCalledWith(['src/app.ts'], 'dest')
+
+    // Copying a folder disables pasting into itself, but allows pasting into another folder
+    act(() => {
+      rowTrigger('src').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 })
+      )
+    })
+    const copyFolderBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Copy')!
+    act(() => {
+      copyFolderBtn.click()
+    })
+
+    act(() => {
+      rowTrigger('src').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 })
+      )
+    })
+    const selfPasteBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Paste')!
+    expect(selfPasteBtn.disabled).toBe(true)
+
+    act(() => {
+      rowTrigger('dest').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 })
+      )
+    })
+    const destPasteBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Paste')!
+    expect(destPasteBtn.disabled).toBe(false)
+    await act(async () => {
+      destPasteBtn.click()
+      await Promise.resolve()
+    })
+    expect(onCopyEntries).toHaveBeenLastCalledWith(['src'], 'dest')
+  })
+
+  it('supports Cmd/Shift multi-selection and disables Rename, Reveal in Finder, Copy path, Copy relative path while allowing Make Private, Duplicate, Copy, and Delete', async () => {
+    const onSelectFile = vi.fn()
+    const onDuplicateMany = vi.fn(async () => [])
+    const onCopyEntries = vi.fn(async () => [])
+    const onDeleteMany = vi.fn()
+    const onRunBatchNodeContextAction = vi.fn()
+
+    const tree: VaultTreeNode[] = [
+      {
+        path: 'folderA',
+        name: 'folderA',
+        kind: 'folder',
+        extension: '',
+        contextActions: [
+          { id: 'make-folder-private', label: 'Make Folder Private', icon: 'lock', separatorBefore: true }
+        ],
+        children: [
+          {
+            path: 'folderA/child.md',
+            name: 'child.md',
+            kind: 'file',
+            extension: 'md',
+            contextActions: [
+              { id: 'make-file-private', label: 'Make Private', icon: 'lock', separatorBefore: true }
+            ]
+          }
+        ]
+      },
+      {
+        path: 'a.md',
+        name: 'a.md',
+        kind: 'file',
+        extension: 'md',
+        contextActions: [
+          { id: 'make-file-private', label: 'Make Private', icon: 'lock', separatorBefore: true }
+        ]
+      },
+      {
+        path: 'b.md',
+        name: 'b.md',
+        kind: 'file',
+        extension: 'md',
+        contextActions: [
+          { id: 'make-file-private', label: 'Make Private', icon: 'lock', separatorBefore: true }
+        ]
+      }
+    ]
+
+    renderSidebar(false, {
+      tree,
+      expandedFolders: ['folderA'],
+      onSelectFile,
+      onDuplicate: vi.fn(async () => null),
+      onDuplicateMany,
+      onCopyEntries,
+      onDeleteMany,
+      onRunNodeContextAction: vi.fn(),
+      onRunBatchNodeContextAction
+    })
+
+    const rowTrigger = (name: string): HTMLButtonElement => {
+      const row = Array.from(container.querySelectorAll('.writing-tree-row')).find(
+        (r) => r.querySelector('.writing-tree-label-text')?.textContent === name
+      )
+      return row!.querySelector<HTMLButtonElement>('button.writing-tree-label')!
+    }
+
+    // Plain click a.md -> selects anchor and opens file
+    act(() => {
+      rowTrigger('a.md').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(onSelectFile).toHaveBeenCalledWith('a.md')
+    onSelectFile.mockClear()
+
+    // Cmd+click b.md does NOT automatically select the currently opened file (a.md)
+    act(() => {
+      rowTrigger('b.md').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
+    })
+    expect(onSelectFile).not.toHaveBeenCalled()
+    expect(
+      Array.from(container.querySelectorAll('.writing-tree-row.multi-selected')).map(
+        (r) => r.querySelector('.writing-tree-label-text')?.textContent
+      )
+    ).toEqual(['b.md'])
+
+    // Plain click a.md again to reset anchor to the opened file, then Shift+click folderA
+    act(() => {
+      rowTrigger('a.md').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    onSelectFile.mockClear()
+
+    // Shift+click folderA -> selects range [folderA, child.md, a.md] starting from the opened file without opening/toggling
+    act(() => {
+      rowTrigger('folderA').dispatchEvent(
+        new MouseEvent('click', { bubbles: true, shiftKey: true })
+      )
+    })
+    expect(onSelectFile).not.toHaveBeenCalled()
+    expect(
+      Array.from(container.querySelectorAll('.writing-tree-row.multi-selected')).map(
+        (r) => r.querySelector('.writing-tree-label-text')?.textContent
+      )
+    ).toEqual(['folderA', 'child.md', 'a.md'])
+
+    // Cmd+click b.md -> toggles b.md into selection
+    act(() => {
+      rowTrigger('b.md').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
+    })
+    expect(
+      Array.from(container.querySelectorAll('.writing-tree-row.multi-selected')).map(
+        (r) => r.querySelector('.writing-tree-label-text')?.textContent
+      )
+    ).toEqual(['folderA', 'child.md', 'a.md', 'b.md'])
+
+    // Right-click one of the selected rows -> multi-select menu
+    act(() => {
+      rowTrigger('a.md').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 25, clientY: 25 })
+      )
+    })
+    const byLabel = (label: string): HTMLButtonElement | undefined =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+        (el) => el.textContent?.trim() === label
+      )
+
+    expect(byLabel('Rename')?.disabled).toBe(true)
+    expect(byLabel('Reveal in Finder')?.disabled).toBe(true)
+    expect(byLabel('Copy path')?.disabled).toBe(true)
+    expect(byLabel('Copy relative path')?.disabled).toBe(true)
+    expect(byLabel('Make Private')?.disabled).toBe(false)
+    expect(byLabel('Duplicate')?.disabled).toBe(false)
+    expect(byLabel('Copy')?.disabled).toBe(false)
+    expect(byLabel('Delete')?.disabled).toBe(false)
+
+    // Make Private prunes child.md because folderA is already selected
+    act(() => {
+      byLabel('Make Private')!.click()
+    })
+    expect(onRunBatchNodeContextAction).toHaveBeenCalledWith([
+      { actionId: 'make-folder-private', node: expect.objectContaining({ path: 'folderA' }) },
+      { actionId: 'make-file-private', node: expect.objectContaining({ path: 'a.md' }) },
+      { actionId: 'make-file-private', node: expect.objectContaining({ path: 'b.md' }) }
+    ])
+
+    // Delete prunes child.md and calls onDeleteMany with top-level selected nodes
+    act(() => {
+      rowTrigger('a.md').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 25, clientY: 25 })
+      )
+    })
+    act(() => {
+      byLabel('Delete')!.click()
+    })
+    expect(onDeleteMany).toHaveBeenCalledWith([
+      expect.objectContaining({ path: 'folderA' }),
+      expect.objectContaining({ path: 'a.md' }),
+      expect.objectContaining({ path: 'b.md' })
+    ])
+
+    // Duplicate prunes child.md and calls onDuplicateMany
+    act(() => {
+      rowTrigger('a.md').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 25, clientY: 25 })
+      )
+    })
+    await act(async () => {
+      byLabel('Duplicate')!.click()
+      await Promise.resolve()
+    })
+    expect(onDuplicateMany).toHaveBeenCalledWith(['folderA', 'a.md', 'b.md'])
   })
 
   it('shows "Open with…" in file context menu only when multiple handlers match', () => {
@@ -496,5 +1011,261 @@ describe('FileTreeSidebar', () => {
       window.dispatchEvent(new PointerEventCtor('pointermove', { bubbles: true, clientX: 300 }))
     })
     expect(onWidthChange).not.toHaveBeenCalled()
+  })
+
+  it('searches file and folder names only, ranks matches, and respects hidden-files filtering', () => {
+    const nestedTree: VaultTreeNode[] = [
+      {
+        path: 'alpha',
+        name: 'alpha',
+        kind: 'folder',
+        extension: '',
+        children: [
+          {
+            path: 'alpha/nested',
+            name: 'nested',
+            kind: 'folder',
+            extension: '',
+            children: [
+              { path: 'alpha/nested/readme.md', name: 'readme.md', kind: 'file', extension: 'md' },
+              { path: 'alpha/nested/my-alpha-doc.md', name: 'my-alpha-doc.md', kind: 'file', extension: 'md' }
+            ]
+          },
+          { path: 'alpha/alpha-guide.md', name: 'alpha-guide.md', kind: 'file', extension: 'md' }
+        ]
+      },
+      {
+        path: '.alpha-hidden',
+        name: '.alpha-hidden',
+        kind: 'file',
+        extension: ''
+      }
+    ]
+
+    // Empty or whitespace-only query returns no results
+    expect(searchVaultTreeNodes(nestedTree, '')).toEqual([])
+    expect(searchVaultTreeNodes(nestedTree, '   ')).toEqual([])
+
+    // Matches only node.name (does NOT match alpha/nested/readme.md when searching "alpha")
+    const visibleOnly = filterHiddenTreeNodes(nestedTree, false)
+    expect(searchVaultTreeNodes(visibleOnly, 'ALPHA').map((n) => n.path)).toEqual([
+      'alpha',
+      'alpha/alpha-guide.md',
+      'alpha/nested/my-alpha-doc.md'
+    ])
+
+    // Including hidden files surfaces dotfiles matching by name
+    expect(searchVaultTreeNodes(nestedTree, 'alpha').map((n) => n.path)).toEqual([
+      'alpha',
+      'alpha/alpha-guide.md',
+      '.alpha-hidden',
+      'alpha/nested/my-alpha-doc.md'
+    ])
+  })
+
+  it('toggles animated search, shows path tooltip on hover, reveals file or Cmd-selects folder on click, and preserves state until cleared', () => {
+    vi.useFakeTimers()
+    try {
+      const deepTree: VaultTreeNode[] = [
+        {
+          path: 'projects',
+          name: 'projects',
+          kind: 'folder',
+          extension: '',
+          children: [
+            {
+              path: 'projects/spec',
+              name: 'spec',
+              kind: 'folder',
+              extension: '',
+              children: [
+                {
+                  path: 'projects/spec/roadmap.md',
+                  name: 'roadmap.md',
+                  kind: 'file',
+                  extension: 'md'
+                }
+              ]
+            },
+            {
+              path: 'projects/spec-notes',
+              name: 'spec-notes',
+              kind: 'folder',
+              extension: '',
+              children: [
+                {
+                  path: 'projects/spec-notes/draft.md',
+                  name: 'draft.md',
+                  kind: 'file',
+                  extension: 'md'
+                }
+              ]
+            }
+          ]
+        },
+        {
+          path: 'roadmap-old.md',
+          name: 'roadmap-old.md',
+          kind: 'file',
+          extension: 'md'
+        }
+      ]
+
+      const onSelectFile = vi.fn()
+      const scrollIntoViewMock = vi.fn()
+      const origScrollIntoView = Element.prototype.scrollIntoView
+      Element.prototype.scrollIntoView = scrollIntoViewMock
+
+      try {
+        renderSidebar(false, { tree: deepTree, onSelectFile })
+
+        const toggleBtn = container.querySelector<HTMLButtonElement>(
+          '.sidebar-header button.sidebar-search-toggle'
+        )
+        const searchShell = container.querySelector<HTMLDivElement>('.writing-sidebar-search-shell')
+        const searchInput = container.querySelector<HTMLInputElement>(
+          '.writing-sidebar-search input[type="search"]'
+        )
+        const treeNav = container.querySelector<HTMLElement>('nav.writing-tree')
+        const resultsRegion = container.querySelector<HTMLDivElement>('.writing-search-results')
+
+        expect(toggleBtn).not.toBeNull()
+        expect(searchShell?.dataset.open).toBe('false')
+        expect(toggleBtn?.getAttribute('aria-pressed')).toBe('false')
+        expect(toggleBtn?.classList.contains('is-active')).toBe(false)
+        expect(treeNav?.dataset.hidden).toBe('false')
+        expect(resultsRegion?.dataset.active).toBe('false')
+
+        const setSearchValue = (val: string): void => {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+          act(() => {
+            setter?.call(searchInput, val)
+            searchInput!.dispatchEvent(new Event('input', { bubbles: true }))
+          })
+        }
+
+        // Clicking search icon activates button, opens search field, focuses input, and keeps tree visible while empty
+        act(() => {
+          toggleBtn!.click()
+        })
+        expect(toggleBtn?.getAttribute('aria-pressed')).toBe('true')
+        expect(toggleBtn?.classList.contains('is-active')).toBe(true)
+        expect(searchShell?.dataset.open).toBe('true')
+        expect(document.activeElement).toBe(searchInput)
+        expect(treeNav?.dataset.hidden).toBe('false')
+        expect(resultsRegion?.dataset.active).toBe('false')
+
+        // Typing switches from tree to search results
+        setSearchValue('roadmap')
+        expect(treeNav?.dataset.hidden).toBe('true')
+        expect(resultsRegion?.dataset.active).toBe('true')
+        const fileResults = Array.from(
+          container.querySelectorAll<HTMLButtonElement>('.writing-search-row')
+        )
+        expect(fileResults.map((el) => el.dataset.searchPath)).toEqual([
+          'roadmap-old.md',
+          'projects/spec/roadmap.md'
+        ])
+        expect(fileResults[1]!.querySelector('.writing-search-row-name')?.textContent).toBe(
+          'roadmap.md'
+        )
+        expect(fileResults[1]!.querySelector('svg.writing-tree-icon')).not.toBeNull()
+
+        // Hovering a result row opens the app Tooltip with the full vault-relative path
+        const PointerEventCtor = window.PointerEvent ?? MouseEvent
+        act(() => {
+          fileResults[1]!.dispatchEvent(new PointerEventCtor('pointerover', { bubbles: true }))
+          vi.advanceTimersByTime(160)
+        })
+        const tooltipEl = document.body.querySelector('[role="tooltip"]')
+        expect(tooltipEl?.textContent).toBe('projects/spec/roadmap.md')
+
+        // Clicking the nested file result opens it, closes search, expands ancestors, and scrolls it into view
+        act(() => {
+          fileResults[1]!.click()
+        })
+        expect(onSelectFile).toHaveBeenCalledWith('projects/spec/roadmap.md')
+        expect(searchShell?.dataset.open).toBe('false')
+        expect(toggleBtn?.getAttribute('aria-pressed')).toBe('false')
+        expect(treeNav?.dataset.hidden).toBe('false')
+        expect(resultsRegion?.dataset.active).toBe('false')
+        const revealedFileRow = container.querySelector<HTMLElement>(
+          '.writing-tree-row[data-tree-path="projects/spec/roadmap.md"]'
+        )
+        expect(revealedFileRow).not.toBeNull()
+        expect(scrollIntoViewMock).toHaveBeenCalled()
+
+        // Reopening search restores the exact previous query and results immediately
+        act(() => {
+          toggleBtn!.click()
+        })
+        expect(searchShell?.dataset.open).toBe('true')
+        expect(searchInput?.value).toBe('roadmap')
+        expect(treeNav?.dataset.hidden).toBe('true')
+        expect(resultsRegion?.dataset.active).toBe('true')
+        expect(container.querySelectorAll('.writing-search-row')).toHaveLength(2)
+
+        // Toggling search icon off preserves state; toggling back on shows results immediately
+        act(() => {
+          toggleBtn!.click()
+        })
+        expect(searchShell?.dataset.open).toBe('false')
+        expect(treeNav?.dataset.hidden).toBe('false')
+        act(() => {
+          toggleBtn!.click()
+        })
+        expect(searchShell?.dataset.open).toBe('true')
+        expect(searchInput?.value).toBe('roadmap')
+        expect(resultsRegion?.dataset.active).toBe('true')
+
+        // Clicking a nested folder result does NOT open a file, expands ancestors, selects folder like Cmd+click, and scrolls it into view
+        onSelectFile.mockClear()
+        scrollIntoViewMock.mockClear()
+        setSearchValue('spec-notes')
+        const folderResult = container.querySelector<HTMLButtonElement>(
+          '.writing-search-row[data-search-path="projects/spec-notes"]'
+        )
+        expect(folderResult).not.toBeNull()
+        act(() => {
+          folderResult!.click()
+        })
+        expect(onSelectFile).not.toHaveBeenCalled()
+        expect(searchShell?.dataset.open).toBe('false')
+        expect(treeNav?.dataset.hidden).toBe('false')
+        const revealedFolderRow = container.querySelector<HTMLElement>(
+          '.writing-tree-row[data-tree-path="projects/spec-notes"]'
+        )
+        expect(revealedFolderRow).not.toBeNull()
+        expect(revealedFolderRow?.classList.contains('multi-selected')).toBe(true)
+        expect(revealedFolderRow?.dataset.selected).toBe('true')
+        // Target folder itself stays collapsed (only its ancestors were expanded)
+        expect(
+          container.querySelector('.writing-tree-row[data-tree-path="projects/spec-notes/draft.md"]')
+        ).toBeNull()
+        expect(scrollIntoViewMock).toHaveBeenCalled()
+
+        // Reopening search restores "spec-notes" results, and clicking clear button clears results and returns to tree while keeping search open
+        act(() => {
+          toggleBtn!.click()
+        })
+        expect(searchInput?.value).toBe('spec-notes')
+        expect(resultsRegion?.dataset.active).toBe('true')
+
+        const clearBtn = container.querySelector<HTMLButtonElement>('.writing-sidebar-search-clear')
+        expect(clearBtn).not.toBeNull()
+        act(() => {
+          clearBtn!.click()
+        })
+        expect(searchShell?.dataset.open).toBe('true')
+        expect(searchInput?.value).toBe('')
+        expect(treeNav?.dataset.hidden).toBe('false')
+        expect(resultsRegion?.dataset.active).toBe('false')
+        expect(container.querySelectorAll('.writing-search-row')).toHaveLength(0)
+      } finally {
+        Element.prototype.scrollIntoView = origScrollIntoView
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

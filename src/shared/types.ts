@@ -279,6 +279,8 @@ export interface PiToolActivity {
   args?: Record<string, unknown>
   status: 'running' | 'done' | 'error' | 'blocked'
   outputPreview?: string
+  /** True when `outputPreview` was truncated from a longer tool output. */
+  outputTruncated?: boolean
   /** Structured tool result details preserved for extension chat block renderers. */
   details?: unknown
   isError?: boolean

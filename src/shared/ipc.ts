@@ -114,6 +114,8 @@ export const IPC_CHANNELS = {
     createFile: 'files:createFile',
     createFolder: 'files:createFolder',
     rename: 'files:rename',
+    duplicate: 'files:duplicate',
+    copy: 'files:copy',
     delete: 'files:delete',
     move: 'files:move',
     revealInFinder: 'files:revealInFinder',
@@ -170,6 +172,7 @@ export const IPC_CHANNELS = {
     listSessions: 'pi:listSessions',
     createSession: 'pi:createSession',
     getSessionMessages: 'pi:getSessionMessages',
+    getToolResultOutput: 'pi:getToolResultOutput',
     deleteSession: 'pi:deleteSession',
     renameSession: 'pi:renameSession',
     searchSessions: 'pi:searchSessions',
@@ -297,6 +300,8 @@ export interface PiframeApi {
     ) => Promise<VaultTreeNode>
     createFolder: (parentRelPath: string, name: string) => Promise<VaultTreeNode>
     rename: (relPath: string, newName: string) => Promise<VaultTreeNode>
+    duplicate: (relPath: string) => Promise<VaultTreeNode>
+    copy: (sourceRelPath: string, targetFolderRelPath: string) => Promise<VaultTreeNode>
     delete: (relPath: string) => Promise<void>
     move: (sourceRelPath: string, targetFolderRelPath: string) => Promise<VaultTreeNode>
     revealInFinder: (relPath: string) => Promise<void>
@@ -379,6 +384,7 @@ export interface PiframeApi {
     listSessions: () => Promise<PiSessionSummary[]>
     createSession: (title?: string) => Promise<PiSessionSummary>
     getSessionMessages: (sessionId: string) => Promise<PiChatMessage[]>
+    getToolResultOutput: (sessionId: string, toolCallId: string) => Promise<string | null>
     deleteSession: (sessionId: string) => Promise<void>
     renameSession: (sessionId: string, title: string) => Promise<PiSessionSummary>
     searchSessions: (query: string) => Promise<PiSessionSearchMatch[]>

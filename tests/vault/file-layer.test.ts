@@ -68,6 +68,47 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
       'Updated Private Report'
     )
 
+    // Duplicating a private file creates an encrypted sibling copy with fresh ciphertext
+    const dup1 = vm.duplicate('report.md')
+    expect(dup1.path).toBe('report - Copy.md')
+    expect(dup1.protected).toBe(true)
+    expect(dup1.badge).toBe('lock')
+    expect(existsSync(path.join(vaultDir, 'report - Copy.md'))).toBe(false)
+    expect(existsSync(path.join(vaultDir, 'report - Copy.md.pifenc'))).toBe(true)
+    expect(vm.readText('report - Copy.md').content).toBe('# Updated Private Report')
+    expect(
+      readFileSync(path.join(vaultDir, 'report - Copy.md.pifenc')).equals(
+        readFileSync(path.join(vaultDir, 'report.md.pifenc'))
+      )
+    ).toBe(false)
+
+    const dup2 = vm.duplicate('report.md')
+    expect(dup2.path).toBe('report - Copy 2.md')
+    expect(vm.readText('report - Copy 2.md').content).toBe('# Updated Private Report')
+
+    // Copying a private file into another folder preserves encryption with fresh ciphertext
+    mkdirSync(path.join(vaultDir, 'archive'), { recursive: true })
+    const copiedPriv = vm.copy('report.md', 'archive')
+    expect(copiedPriv.path).toBe('archive/report.md')
+    expect(copiedPriv.protected).toBe(true)
+    expect(existsSync(path.join(vaultDir, 'archive/report.md'))).toBe(false)
+    expect(existsSync(path.join(vaultDir, 'archive/report.md.pifenc'))).toBe(true)
+    expect(vm.readText('archive/report.md').content).toBe('# Updated Private Report')
+
+    // Copying a plaintext file into a private folder encrypts the copy
+    mkdirSync(path.join(vaultDir, 'secret-dir'), { recursive: true })
+    expect(await vm.runNodeContextAction(ACTION_MAKE_FOLDER_PRIVATE, 'secret-dir')).toEqual({
+      status: 'ok'
+    })
+    writeFileSync(path.join(vaultDir, 'public.md'), '# Public', 'utf8')
+    const copiedIntoPriv = vm.copy('public.md', 'secret-dir')
+    expect(copiedIntoPriv.path).toBe('secret-dir/public.md')
+    expect(copiedIntoPriv.protected).toBe(true)
+    expect(existsSync(path.join(vaultDir, 'public.md'))).toBe(true)
+    expect(existsSync(path.join(vaultDir, 'secret-dir/public.md'))).toBe(false)
+    expect(existsSync(path.join(vaultDir, 'secret-dir/public.md.pifenc'))).toBe(true)
+    expect(vm.readText('secret-dir/public.md').content).toBe('# Public')
+
     // piframe-asset:// serves full & range responses with Cache-Control: no-store
     const assetHandler = createPiframeAssetHandler(() => vm.getVaultPath(), {
       readProtectedAsset: (relPath) => vm.readAssetForProtocol(relPath)
@@ -89,8 +130,9 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     expect(rangeRes.headers.get('content-range')).toBe(`bytes 0-7/${pdfPayload.byteLength}`)
     expect(Buffer.from(await rangeRes.arrayBuffer()).toString('utf8')).toBe('%PDF-1.7')
 
-    // Locking via the layer blocks asset handler with 423 Locked and never returns ciphertext
+    // Locking via the layer blocks asset handler with 423 Locked and blocks duplicating private files
     layer.lock()
+    expect(() => vm.duplicate('report.md')).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
     const lockedRes = await assetHandler(new Request('piframe-asset://vault/scan.pdf'))
     expect(lockedRes.status).toBe(423)
     expect(lockedRes.headers.get('cache-control')).toBe('no-store')

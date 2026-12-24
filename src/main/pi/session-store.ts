@@ -276,8 +276,8 @@ export function truncateToolPreview(raw: string): string {
   return `${trimmed.slice(0, MAX_TOOL_PREVIEW_CHARS)}…`
 }
 
-export function formatToolResultPreview(content: unknown): string {
-  if (typeof content === 'string') return truncateToolPreview(content)
+export function extractFullToolResultText(content: unknown): string {
+  if (typeof content === 'string') return content.trim()
   if (!Array.isArray(content)) return ''
   const parts: string[] = []
   for (const block of content) {
@@ -289,7 +289,11 @@ export function formatToolResultPreview(content: unknown): string {
       parts.push('[image]')
     }
   }
-  return truncateToolPreview(parts.join('\n'))
+  return parts.join('\n').trim()
+}
+
+export function formatToolResultPreview(content: unknown): string {
+  return truncateToolPreview(extractFullToolResultText(content))
 }
 
 function parseTimestampMs(raw: unknown, fallback: number): number {
@@ -692,9 +696,13 @@ export function buildMessagesFromBranch(branch: readonly RawSessionEntry[]): PiC
       const callId = typeof msgObj.toolCallId === 'string' ? msgObj.toolCallId : ''
       const existing = callId ? toolByCallId.get(callId) : undefined
       if (existing) {
+        const fullOutput = extractFullToolResultText(msgObj.content)
         existing.isError = Boolean(msgObj.isError)
         existing.status = msgObj.isError ? 'error' : 'done'
-        existing.outputPreview = formatToolResultPreview(msgObj.content)
+        existing.outputPreview = truncateToolPreview(fullOutput)
+        if (fullOutput.length > MAX_TOOL_PREVIEW_CHARS) {
+          existing.outputTruncated = true
+        }
         if (msgObj.details !== undefined) {
           existing.details = msgObj.details
         }
@@ -992,6 +1000,25 @@ export function scanSessionsDir(
   })
 }
 
+/** Finds the full, untruncated text output for a single `toolCallId` on an active branch. */
+export function findToolResultOutputInBranch(
+  branch: readonly RawSessionEntry[],
+  toolCallId: string
+): string | null {
+  if (!toolCallId) return null
+  for (let i = branch.length - 1; i >= 0; i -= 1) {
+    const entry = branch[i]!
+    if (entry.type !== 'message') continue
+    const rawMsg = entry.message
+    if (!rawMsg || typeof rawMsg !== 'object' || Array.isArray(rawMsg)) continue
+    const msgObj = rawMsg as Record<string, unknown>
+    if (msgObj.role === 'toolResult' && msgObj.toolCallId === toolCallId) {
+      return extractFullToolResultText(msgObj.content)
+    }
+  }
+  return null
+}
+
 /** Reads and parses all UI messages for a session file directly from disk. */
 export function readSessionMessagesFromDisk(
   sessionFile: string, expected?: { id: string; vault: string }
@@ -1006,6 +1033,25 @@ export function readSessionMessagesFromDisk(
     return buildMessagesFromBranch(parsed.branch)
   } catch {
     return []
+  }
+}
+
+/** Reads the full, untruncated text output for a single `toolCallId` directly from a `.jsonl` session file. */
+export function readToolResultOutputFromDisk(
+  sessionFile: string,
+  toolCallId: string,
+  expected?: { id: string; vault: string }
+): string | null {
+  if (!sessionFile || !toolCallId || !existsSync(sessionFile)) return null
+  try {
+    const raw = readFileSync(sessionFile, 'utf8')
+    const parsed = parseSessionJsonl(raw)
+    if (expected && (parsed.header?.id !== expected.id || !cwdMatches(parsed.header.cwd, expected.vault))) {
+      return null
+    }
+    return findToolResultOutputInBranch(parsed.branch, toolCallId)
+  } catch {
+    return null
   }
 }
 

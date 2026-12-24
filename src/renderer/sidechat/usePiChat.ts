@@ -517,7 +517,11 @@ export function usePiChat(
                   args: event.activity.args ?? tc.args,
                   details:
                     event.activity.details !== undefined ? event.activity.details : tc.details,
-                  outputPreview: event.activity.outputPreview ?? tc.outputPreview
+                  outputPreview: event.activity.outputPreview ?? tc.outputPreview,
+                  outputTruncated:
+                    event.activity.outputPreview !== undefined
+                      ? event.activity.outputTruncated
+                      : tc.outputTruncated
                 }
               })
               if (!msgChanged) return msg
@@ -547,7 +551,11 @@ export function usePiChat(
                       ...live,
                       args: live.args ?? tc.args,
                       details: live.details !== undefined ? live.details : tc.details,
-                      outputPreview: live.outputPreview ?? tc.outputPreview
+                      outputPreview: live.outputPreview ?? tc.outputPreview,
+                      outputTruncated:
+                        live.outputPreview !== undefined
+                          ? live.outputTruncated
+                          : tc.outputTruncated
                     }
                   })
                 }

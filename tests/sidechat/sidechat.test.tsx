@@ -252,6 +252,284 @@ describe('SideChatPanel', () => {
     expect(container.querySelectorAll('.chat-turn.user')).toHaveLength(1)
     expect(container.querySelector('.chat-answer')?.textContent).toContain('notes/main.md')
     expect(container.querySelectorAll('.project-tool-card')).toHaveLength(1)
+    const summaryToggle = container.querySelector<HTMLButtonElement>('.chat-tool-summary-toggle')
+    expect(summaryToggle).not.toBeNull()
+    expect(summaryToggle?.textContent).toContain('1 tool call')
+    expect(summaryToggle?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('shows a collapsible tool calls row below responses and unwraps tool list and details on click', () => {
+    const messages: PiChatMessage[] = [
+      { id: 'u1', role: 'user', text: 'inspect project', timestamp: 1000 },
+      {
+        id: 'a-step-1',
+        role: 'assistant',
+        text: '',
+        toolCalls: [
+          {
+            toolCallId: 'tc-read',
+            toolName: 'read',
+            args: { path: 'README.md' },
+            status: 'done',
+            outputPreview: '# Project README',
+            startedAt: 1005,
+            endedAt: 1010
+          }
+        ],
+        timestamp: 1005
+      },
+      {
+        id: 'a-step-2',
+        role: 'assistant',
+        text: '',
+        toolCalls: [
+          {
+            toolCallId: 'tc-grep',
+            toolName: 'grep',
+            args: { pattern: 'TODO' },
+            status: 'error',
+            isError: true,
+            outputPreview: 'No matches found',
+            startedAt: 1012,
+            endedAt: 1015
+          }
+        ],
+        timestamp: 1012
+      },
+      {
+        id: 'a-final',
+        role: 'assistant',
+        text: 'Checked the project README and searched for TODOs.',
+        timestamp: 1020
+      },
+      { id: 'u2', role: 'user', text: 'thanks!', timestamp: 1030 },
+      { id: 'a-no-tools', role: 'assistant', text: 'You are welcome!', timestamp: 1035 }
+    ]
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({ messages })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    // Only the first response has a tool calls summary row; the second has none.
+    const toggles = Array.from(container.querySelectorAll<HTMLButtonElement>('.chat-tool-summary-toggle'))
+    expect(toggles).toHaveLength(1)
+    expect(toggles[0]!.textContent).toContain('2 tool calls')
+    expect(toggles[0]!.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelectorAll('.project-tool-card')).toHaveLength(0)
+
+    // Unwrap the tool calls row to reveal individual tool cards.
+    act(() => {
+      toggles[0]!.click()
+    })
+    expect(toggles[0]!.getAttribute('aria-expanded')).toBe('true')
+    const cards = Array.from(container.querySelectorAll('.project-tool-card'))
+    expect(cards).toHaveLength(2)
+    expect(cards[0]!.textContent).toContain('read')
+    expect(cards[1]!.textContent).toContain('grep')
+    expect(container.querySelectorAll('.project-tool-body')).toHaveLength(0)
+
+    // Unwrap the first tool card to inspect its arguments and output.
+    const firstCardBtn = cards[0]!.querySelector<HTMLButtonElement>('.project-tool-activity')!
+    expect(firstCardBtn.getAttribute('aria-expanded')).toBe('false')
+    act(() => {
+      firstCardBtn.click()
+    })
+    expect(firstCardBtn.getAttribute('aria-expanded')).toBe('true')
+    const body = cards[0]!.querySelector('.project-tool-body')
+    expect(body).not.toBeNull()
+    expect(body!.textContent).toContain('README.md')
+    expect(body!.textContent).toContain('# Project README')
+
+    // Collapse the summary row again.
+    act(() => {
+      toggles[0]!.click()
+    })
+    expect(toggles[0]!.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelectorAll('.project-tool-card')).toHaveLength(0)
+  })
+
+  it('keeps preamble assistant tool calls on their own message and does not bleed tool calls across user turns', () => {
+    const messages: PiChatMessage[] = [
+      { id: 'u1', role: 'user', text: 'first question', timestamp: 1000 },
+      {
+        id: 'a-preamble',
+        role: 'assistant',
+        text: 'Let me check that file.',
+        toolCalls: [
+          {
+            toolCallId: 'tc-1',
+            toolName: 'read',
+            args: { path: 'a.md' },
+            status: 'done',
+            startedAt: 1002,
+            endedAt: 1004
+          }
+        ],
+        timestamp: 1001
+      },
+      {
+        id: 'a-orphan-tool',
+        role: 'assistant',
+        text: '',
+        toolCalls: [
+          {
+            toolCallId: 'tc-2',
+            toolName: 'bash',
+            args: { command: 'ls' },
+            status: 'done',
+            startedAt: 1005,
+            endedAt: 1006
+          }
+        ],
+        timestamp: 1005
+      },
+      { id: 'u2', role: 'user', text: 'second question', timestamp: 1010 },
+      { id: 'a-second', role: 'assistant', text: 'Plain answer.', timestamp: 1015 }
+    ]
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({ messages })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const assistantTurns = Array.from(container.querySelectorAll('.chat-turn.assistant'))
+    expect(assistantTurns).toHaveLength(3)
+    // Turn 1: preamble text + its own 1 tool call (read)
+    expect(assistantTurns[0]!.textContent).toContain('Let me check that file.')
+    expect(assistantTurns[0]!.querySelector('.chat-tool-summary-toggle')?.textContent).toContain('1 tool call')
+    // Turn 2: orphaned tool-only turn flushed before u2 (bash)
+    expect(assistantTurns[1]!.querySelector('.chat-answer')).toBeNull()
+    expect(assistantTurns[1]!.querySelector('.chat-tool-summary-toggle')?.textContent).toContain('1 tool call')
+    // Turn 3: second answer has no leaked tools
+    expect(assistantTurns[2]!.textContent).toContain('Plain answer.')
+    expect(assistantTurns[2]!.querySelector('.chat-tool-summary-toggle')).toBeNull()
+  })
+
+  it('fetches full tool output on demand when expanding a truncated tool card and caches the result', async () => {
+    const fullOutput = 'START full untruncated payload END'
+    const getToolResultOutput = vi.fn(async () => fullOutput)
+    ;(window as unknown as { piframe?: unknown }).piframe = {
+      pi: { getToolResultOutput }
+    }
+
+    const messages: PiChatMessage[] = [
+      { id: 'u1', role: 'user', text: 'run tools', timestamp: 1000 },
+      {
+        id: 'a-tools',
+        role: 'assistant',
+        text: '',
+        toolCalls: [
+          {
+            toolCallId: 'tc-short',
+            toolName: 'read',
+            args: { path: 'a.md' },
+            status: 'done',
+            outputPreview: 'short body',
+            startedAt: 1001,
+            endedAt: 1002
+          },
+          {
+            toolCallId: 'tc-long',
+            toolName: 'codemode',
+            args: { code: 'search()' },
+            status: 'done',
+            outputPreview: 'START truncated…',
+            outputTruncated: true,
+            startedAt: 1003,
+            endedAt: 1004
+          }
+        ],
+        timestamp: 1001
+      },
+      { id: 'a-done', role: 'assistant', text: 'Finished.', timestamp: 1010 }
+    ]
+
+    try {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState({ messages })}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+
+      // Unwrap tool calls summary row — should NOT fetch anything yet.
+      const summaryToggle = container.querySelector<HTMLButtonElement>('.chat-tool-summary-toggle')!
+      act(() => {
+        summaryToggle.click()
+      })
+      expect(getToolResultOutput).not.toHaveBeenCalled()
+
+      const cardBtns = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('.project-tool-activity')
+      )
+      expect(cardBtns).toHaveLength(2)
+
+      // Expanding non-truncated tool card does NOT fetch full output.
+      await act(async () => {
+        cardBtns[0]!.click()
+        await Promise.resolve()
+      })
+      expect(getToolResultOutput).not.toHaveBeenCalled()
+
+      // Expanding truncated tool card fetches full output once and replaces the preview.
+      await act(async () => {
+        cardBtns[1]!.click()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(getToolResultOutput).toHaveBeenCalledTimes(1)
+      expect(getToolResultOutput).toHaveBeenCalledWith('session-1', 'tc-long')
+      const longCard = container.querySelectorAll('.project-tool-card')[1]!
+      expect(longCard.querySelector('.project-tool-body')?.textContent).toContain(fullOutput)
+
+      // Collapsing and re-expanding uses the cached full output without re-fetching.
+      await act(async () => {
+        cardBtns[1]!.click()
+      })
+      await act(async () => {
+        cardBtns[1]!.click()
+        await Promise.resolve()
+      })
+      expect(getToolResultOutput).toHaveBeenCalledTimes(1)
+      expect(longCard.querySelector('.project-tool-body')?.textContent).toContain(fullOutput)
+    } finally {
+      delete (window as unknown as { piframe?: unknown }).piframe
+    }
   })
 
   it('renders ExtensionDialog when an RPC extension_ui_request is pending and forwards response', () => {
@@ -452,5 +730,91 @@ describe('SideChatPanel', () => {
     expect(micBtn?.getAttribute('aria-label')).toBe('Dictate')
     expect(micBtn?.disabled).toBe(false)
     expect(container.querySelector('.sidechat-box')?.getAttribute('data-dictation')).toBe('idle')
+  })
+
+  it('opens vault file links via onOpenVaultFile and keeps external links on openExternal', () => {
+    const openExternal = vi.fn(async () => undefined)
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      app: { openExternal }
+    }
+    const onOpenVaultFile = vi.fn()
+    const messages: PiChatMessage[] = [
+      {
+        id: 'a-links',
+        role: 'assistant',
+        text: [
+          'Saved [BNP-Form.pdf](BNP-Form.pdf),',
+          '[Nested](./docs/note.md#L10),',
+          '[Abs](/tmp/vault/BNP-Form.pdf),',
+          '[FileUrl](file:///tmp/vault/docs/note.md),',
+          '[Outside](file:///etc/hosts),',
+          '[Escape](../secret.txt),',
+          'and [Example](https://example.com).'
+        ].join(' '),
+        timestamp: 1000
+      }
+    ]
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({ messages })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+          onOpenVaultFile={onOpenVaultFile}
+        />
+      )
+    })
+
+    const clickLink = (label: string): MouseEvent => {
+      const anchor = Array.from(container.querySelectorAll<HTMLAnchorElement>('.chat-answer a')).find(
+        (a) => a.textContent === label
+      )
+      expect(anchor, `expected anchor "${label}"`).toBeDefined()
+      expect(anchor!.getAttribute('href'), `expected href on "${label}"`).toBeTruthy()
+      const ev = new MouseEvent('click', { bubbles: true, cancelable: true })
+      act(() => {
+        anchor!.dispatchEvent(ev)
+      })
+      return ev
+    }
+
+    expect(clickLink('BNP-Form.pdf').defaultPrevented).toBe(true)
+    expect(onOpenVaultFile).toHaveBeenLastCalledWith('BNP-Form.pdf')
+
+    expect(clickLink('Nested').defaultPrevented).toBe(true)
+    expect(onOpenVaultFile).toHaveBeenLastCalledWith('docs/note.md')
+
+    expect(clickLink('Abs').defaultPrevented).toBe(true)
+    expect(onOpenVaultFile).toHaveBeenLastCalledWith('BNP-Form.pdf')
+
+    expect(clickLink('FileUrl').defaultPrevented).toBe(true)
+    expect(onOpenVaultFile).toHaveBeenLastCalledWith('docs/note.md')
+
+    onOpenVaultFile.mockClear()
+
+    // Outside file:// links are stripped to plain text; escaping relative/absolute links stay inert.
+    expect(
+      Array.from(container.querySelectorAll<HTMLAnchorElement>('.chat-answer a')).find(
+        (a) => a.textContent === 'Outside'
+      )
+    ).toBeUndefined()
+    expect(clickLink('Escape').defaultPrevented).toBe(true)
+    expect(onOpenVaultFile).not.toHaveBeenCalled()
+    expect(openExternal).not.toHaveBeenCalled()
+
+    // External http(s) links still go to openExternal only.
+    expect(clickLink('Example').defaultPrevented).toBe(true)
+    expect(openExternal).toHaveBeenCalledWith('https://example.com')
+    expect(onOpenVaultFile).not.toHaveBeenCalled()
+
+    delete (window as unknown as { piframe?: unknown }).piframe
   })
 })

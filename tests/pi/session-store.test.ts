@@ -8,8 +8,10 @@ import { ensureSessionsDir, getPiDefaultSessionDir } from '../../src/main/pi/ses
 import {
   buildMessagesFromBranch,
   extractInlineQuoteFromPrompt,
+  findToolResultOutputInBranch,
   parseSessionJsonl,
   readSessionMessagesFromDisk,
+  readToolResultOutputFromDisk,
   scanSessionsDir,
   summarizeSessionFile
 } from '../../src/main/pi/session-store'
@@ -300,5 +302,94 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
       storageName: '',
       url: `data:image/png;base64,${sampleB64}`
     })
+  })
+
+  it('marks long tool results as outputTruncated and loads full untruncated output on demand', () => {
+    const longOutput = `START:${'x'.repeat(1200)}:END`
+    const lines = [
+      JSON.stringify({
+        type: 'session',
+        version: 3,
+        id: 'sess-long-tool',
+        timestamp: '2026-10-01T10:00:00.000Z',
+        cwd: vaultDir
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'm1',
+        parentId: null,
+        timestamp: '2026-10-01T10:00:01.000Z',
+        message: { role: 'user', content: 'run codemode', timestamp: 1000 }
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'm2',
+        parentId: 'm1',
+        timestamp: '2026-10-01T10:00:02.000Z',
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'toolCall', id: 'tc-short', name: 'read', arguments: { path: 'a.md' } },
+            { type: 'toolCall', id: 'tc-long', name: 'codemode', arguments: { code: 'x()' } }
+          ],
+          stopReason: 'toolUse',
+          timestamp: 1001
+        }
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'm3',
+        parentId: 'm2',
+        timestamp: '2026-10-01T10:00:03.000Z',
+        message: {
+          role: 'toolResult',
+          toolCallId: 'tc-short',
+          toolName: 'read',
+          content: [{ type: 'text', text: 'short text' }],
+          isError: false,
+          timestamp: 1002
+        }
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'm4',
+        parentId: 'm3',
+        timestamp: '2026-10-01T10:00:04.000Z',
+        message: {
+          role: 'toolResult',
+          toolCallId: 'tc-long',
+          toolName: 'codemode',
+          content: [{ type: 'text', text: longOutput }],
+          isError: false,
+          timestamp: 1003
+        }
+      })
+    ]
+
+    const sessionFile = path.join(sessionsDir, 'sess-long-tool.jsonl')
+    writeFileSync(sessionFile, lines.join('\n') + '\n', 'utf8')
+
+    const parsed = parseSessionJsonl(lines.join('\n'))
+    const messages = buildMessagesFromBranch(parsed.branch)
+    const toolCalls = messages[1]?.toolCalls ?? []
+    expect(toolCalls).toHaveLength(2)
+    expect(toolCalls[0]).toMatchObject({
+      toolCallId: 'tc-short',
+      outputPreview: 'short text'
+    })
+    expect(toolCalls[0]?.outputTruncated).toBeUndefined()
+    expect(toolCalls[1]?.toolCallId).toBe('tc-long')
+    expect(toolCalls[1]?.outputPreview?.endsWith('…')).toBe(true)
+    expect(toolCalls[1]?.outputPreview?.length).toBeLessThan(longOutput.length)
+    expect(toolCalls[1]?.outputTruncated).toBe(true)
+
+    expect(findToolResultOutputInBranch(parsed.branch, 'tc-long')).toBe(longOutput)
+    expect(findToolResultOutputInBranch(parsed.branch, 'missing')).toBeNull()
+    expect(
+      readToolResultOutputFromDisk(sessionFile, 'tc-long', { id: 'sess-long-tool', vault: vaultDir })
+    ).toBe(longOutput)
+    expect(
+      readToolResultOutputFromDisk(sessionFile, 'tc-long', { id: 'wrong-id', vault: vaultDir })
+    ).toBeNull()
   })
 })

@@ -13,9 +13,12 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   buildVaultTree,
+  copyVaultEntry,
   createVaultFile,
   createVaultFolder,
   deleteVaultEntry,
+  duplicateVaultEntry,
+  duplicateVaultFile,
   importDroppedEntries,
   moveVaultEntry,
   readVaultBytes,
@@ -154,5 +157,81 @@ describe('vault/files', () => {
     expect(readVaultText(vaultDir, '.piframe/custom.txt').content).toBe('editable')
     expect(writeVaultText(vaultDir, '.piframe/custom.txt', 'updated').status).toBe('ok')
     expect(readVaultText(vaultDir, '.piframe/custom.txt').content).toBe('updated')
+  })
+
+  it('duplicates files with " - Copy" and " - Copy N" before the extension and sorts copies right after originals', () => {
+    mkdirSync(path.join(vaultDir, 'docs'), { recursive: true })
+    const binaryPayload = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00])
+    writeFileSync(path.join(vaultDir, 'docs/report.docx'), binaryPayload)
+    writeFileSync(path.join(vaultDir, 'docs/report-2026.docx'), 'other', 'utf8')
+    writeFileSync(path.join(vaultDir, 'README'), 'hello', 'utf8')
+    writeFileSync(path.join(vaultDir, '.gitignore'), 'node_modules\n', 'utf8')
+
+    const copy1 = duplicateVaultFile(vaultDir, 'docs/report.docx')
+    expect(copy1.path).toBe('docs/report - Copy.docx')
+    expect(copy1.name).toBe('report - Copy.docx')
+    expect(Array.from(readFileSync(path.join(vaultDir, 'docs/report - Copy.docx')))).toEqual(
+      Array.from(binaryPayload)
+    )
+
+    const copy2 = duplicateVaultFile(vaultDir, 'docs/report.docx')
+    expect(copy2.path).toBe('docs/report - Copy 2.docx')
+
+    const copy3 = duplicateVaultFile(vaultDir, 'docs/report - Copy.docx')
+    expect(copy3.path).toBe('docs/report - Copy 3.docx')
+
+    const readmeCopy = duplicateVaultFile(vaultDir, 'README')
+    expect(readmeCopy.path).toBe('README - Copy')
+    expect(readFileSync(path.join(vaultDir, 'README - Copy'), 'utf8')).toBe('hello')
+
+    const dotCopy = duplicateVaultFile(vaultDir, '.gitignore')
+    expect(dotCopy.path).toBe('.gitignore - Copy')
+    expect(readFileSync(path.join(vaultDir, '.gitignore - Copy'), 'utf8')).toBe('node_modules\n')
+
+    // Duplicating a folder copies it recursively without splitting dots in folder names
+    mkdirSync(path.join(vaultDir, 'v1.0'), { recursive: true })
+    writeFileSync(path.join(vaultDir, 'v1.0/spec.md'), '# Spec', 'utf8')
+    const folderCopy = duplicateVaultEntry(vaultDir, 'v1.0')
+    expect(folderCopy.kind).toBe('folder')
+    expect(folderCopy.path).toBe('v1.0 - Copy')
+    expect(readFileSync(path.join(vaultDir, 'v1.0 - Copy/spec.md'), 'utf8')).toBe('# Spec')
+
+    const tree = buildVaultTree(vaultDir)
+    const docsNode = tree.find((n) => n.path === 'docs')
+    expect(docsNode?.children?.map((n) => n.name)).toEqual([
+      'report.docx',
+      'report - Copy.docx',
+      'report - Copy 2.docx',
+      'report - Copy 3.docx',
+      'report-2026.docx'
+    ])
+  })
+
+  it('copies files and folders into target folders keeping originals, resolving collisions, and rejecting self-copy', () => {
+    mkdirSync(path.join(vaultDir, 'src/sub'), { recursive: true })
+    mkdirSync(path.join(vaultDir, 'dest'), { recursive: true })
+    writeFileSync(path.join(vaultDir, 'src/note.md'), 'hello', 'utf8')
+    writeFileSync(path.join(vaultDir, 'src/sub/child.txt'), 'nested', 'utf8')
+
+    // Copy file into another folder keeps original
+    const copiedFile = copyVaultEntry(vaultDir, 'src/note.md', 'dest')
+    expect(copiedFile.path).toBe('dest/note.md')
+    expect(readFileSync(path.join(vaultDir, 'src/note.md'), 'utf8')).toBe('hello')
+    expect(readFileSync(path.join(vaultDir, 'dest/note.md'), 'utf8')).toBe('hello')
+
+    // Copy same file again into dest resolves collision with " - Copy"
+    const copiedFile2 = copyVaultEntry(vaultDir, 'src/note.md', 'dest')
+    expect(copiedFile2.path).toBe('dest/note - Copy.md')
+
+    // Copy folder recursively into dest keeps original
+    const copiedFolder = copyVaultEntry(vaultDir, 'src/sub', 'dest')
+    expect(copiedFolder.kind).toBe('folder')
+    expect(copiedFolder.path).toBe('dest/sub')
+    expect(readFileSync(path.join(vaultDir, 'src/sub/child.txt'), 'utf8')).toBe('nested')
+    expect(readFileSync(path.join(vaultDir, 'dest/sub/child.txt'), 'utf8')).toBe('nested')
+
+    // Cannot copy a folder into itself or its own descendant
+    expect(() => copyVaultEntry(vaultDir, 'src', 'src')).toThrow()
+    expect(() => copyVaultEntry(vaultDir, 'src', 'src/sub')).toThrow()
   })
 })

@@ -19,7 +19,7 @@ import type {
   ThemeState
 } from '@shared/types'
 import { Button, IconButton } from '@piframe/ui/react'
-import { highlightCodeBlocks, quoteSelectionText, renderMarkdown } from '../../core'
+import { highlightCodeBlocks, quoteSelectionText, renderMarkdown, resolveVaultFileHref } from '../../core'
 import ActionButton, { Icon } from '../components/ActionButton'
 import ConfirmDialog, { type ConfirmRequest } from '../components/ConfirmDialog'
 import Menu, { type MenuItem } from '../components/Menu'
@@ -72,6 +72,7 @@ export interface SideChatPanelProps {
   onAskAbout: (quote: ChatQuote) => void
   onWidthChange: (width: number) => void
   onOpenSettings: (tab?: SettingsTab) => void
+  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
 }
 
 const MIN_WIDTH = 320
@@ -324,9 +325,17 @@ function MessageAttachments({
   )
 }
 
-const AssistantMarkdown = memo(function AssistantMarkdown({ source }: { source: string }): JSX.Element {
+const AssistantMarkdown = memo(function AssistantMarkdown({
+  source,
+  vaultPath,
+  onOpenVaultFile
+}: {
+  source: string
+  vaultPath?: string
+  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
+}): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
-  const html = useMemo(() => renderMarkdown(source), [source])
+  const html = useMemo(() => renderMarkdown(source, { vaultPath }), [source, vaultPath])
 
   useEffect(() => {
     const el = ref.current
@@ -343,19 +352,120 @@ const AssistantMarkdown = memo(function AssistantMarkdown({ source }: { source: 
         const anchor = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
         if (!anchor) return
         const href = anchor.getAttribute('href') ?? ''
+        event.preventDefault()
         if (/^https?:\/\//i.test(href)) {
-          event.preventDefault()
           void window.piframe.app.openExternal(href)
+          return
+        }
+        if (!onOpenVaultFile || !vaultPath) return
+        const relPath = resolveVaultFileHref(href, vaultPath)
+        if (relPath) {
+          void onOpenVaultFile(relPath)
         }
       }}
     />
   )
 })
 
-function ToolActivityCard({ activity }: { activity: PiToolActivity }): JSX.Element {
+function ToolChevronIcon({ expanded }: { expanded: boolean }): JSX.Element {
+  return (
+    <svg
+      className={`chat-tool-chevron${expanded ? ' expanded' : ''}`}
+      viewBox="0 0 12 12"
+      width="11"
+      height="11"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M4.25 2.5 7.75 6l-3.5 3.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function getTopLevelTools(tools: readonly PiToolActivity[]): PiToolActivity[] {
+  if (!tools.length) return []
+  const byId = new Map<string, PiToolActivity>()
+  const order: string[] = []
+  for (const tool of tools) {
+    if (!byId.has(tool.toolCallId)) order.push(tool.toolCallId)
+    byId.set(tool.toolCallId, tool)
+  }
+  const deduped = order.map((id) => byId.get(id)!)
+  const childIds = new Set<string>()
+  for (const tool of deduped) {
+    if (tool.childTools) {
+      for (const child of tool.childTools) {
+        childIds.add(child.toolCallId)
+      }
+    }
+  }
+  return deduped.filter((tool) => !childIds.has(tool.toolCallId))
+}
+
+function ToolActivityCard({
+  activity,
+  sessionId
+}: {
+  activity: PiToolActivity
+  sessionId?: string | null
+}): JSX.Element {
   const [expanded, setExpanded] = useState(false)
+  const [fullOutput, setFullOutput] = useState<string | null>(null)
+  const [loadingFullOutput, setLoadingFullOutput] = useState(false)
+
+  useEffect(() => {
+    setFullOutput(null)
+    setLoadingFullOutput(false)
+  }, [sessionId, activity.toolCallId])
+
+  useEffect(() => {
+    if (
+      !expanded ||
+      !activity.outputTruncated ||
+      activity.status === 'running' ||
+      fullOutput !== null ||
+      !sessionId ||
+      isDraftSession(sessionId)
+    ) {
+      return
+    }
+    const loader = window.piframe?.pi?.getToolResultOutput
+    if (typeof loader !== 'function') return
+
+    let cancelled = false
+    setLoadingFullOutput(true)
+    void loader(sessionId, activity.toolCallId)
+      .then((text) => {
+        if (!cancelled && typeof text === 'string' && text.length > 0) {
+          setFullOutput(text)
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setLoadingFullOutput(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [
+    expanded,
+    activity.outputTruncated,
+    activity.status,
+    activity.toolCallId,
+    fullOutput,
+    sessionId
+  ])
+
+  const displayedOutput = fullOutput ?? activity.outputPreview
   const hasDetails = Boolean(
-    (activity.args && Object.keys(activity.args).length > 0) || activity.outputPreview
+    (activity.args && Object.keys(activity.args).length > 0) || displayedOutput
   )
   const title = activity.label || activity.toolName
   const statusLabel =
@@ -371,7 +481,7 @@ function ToolActivityCard({ activity }: { activity: PiToolActivity }): JSX.Eleme
     <div className={`project-tool-card ${activity.status}`}>
       <button
         type="button"
-        className={`project-tool-activity${activity.status === 'running' ? ' running' : ''}`}
+        className={`project-tool-activity${activity.status === 'running' ? ' running' : ''}${hasDetails ? ' expandable' : ''}`}
         aria-expanded={hasDetails ? expanded : undefined}
         onClick={() => {
           if (hasDetails) setExpanded((open) => !open)
@@ -380,6 +490,7 @@ function ToolActivityCard({ activity }: { activity: PiToolActivity }): JSX.Eleme
         <ToolActivityIcon />
         <span title={title}>{title}</span>
         <span className="project-tool-status">{statusLabel}</span>
+        {hasDetails && <ToolChevronIcon expanded={expanded} />}
       </button>
       {expanded && hasDetails && (
         <div className="project-tool-body">
@@ -389,10 +500,12 @@ function ToolActivityCard({ activity }: { activity: PiToolActivity }): JSX.Eleme
               {JSON.stringify(activity.args, null, 2)}
             </div>
           )}
-          {activity.outputPreview && (
+          {displayedOutput && (
             <div className="project-tool-body-section">
-              <span className="project-tool-body-label">Output</span>
-              {activity.outputPreview}
+              <span className="project-tool-body-label">
+                Output{loadingFullOutput ? ' · Loading…' : ''}
+              </span>
+              {displayedOutput}
             </div>
           )}
         </div>
@@ -408,7 +521,7 @@ function ToolActivityCard({ activity }: { activity: PiToolActivity }): JSX.Eleme
           }}
         >
           {activity.childTools.map((child) => (
-            <ToolActivityCard key={child.toolCallId} activity={child} />
+            <ToolActivityCard key={child.toolCallId} activity={child} sessionId={sessionId} />
           ))}
         </div>
       )}
@@ -416,26 +529,143 @@ function ToolActivityCard({ activity }: { activity: PiToolActivity }): JSX.Eleme
   )
 }
 
-function ToolActivityList({ tools }: { tools: PiToolActivity[] }): JSX.Element | null {
-  if (!tools.length) return null
-  const childIds = new Set<string>()
-  for (const tool of tools) {
-    if (tool.childTools) {
-      for (const child of tool.childTools) {
-        childIds.add(child.toolCallId)
-      }
-    }
-  }
-  const topLevel = tools.filter((tool) => !childIds.has(tool.toolCallId))
+function ToolActivityList({
+  tools,
+  sessionId
+}: {
+  tools: PiToolActivity[]
+  sessionId?: string | null
+}): JSX.Element | null {
+  const topLevel = useMemo(() => getTopLevelTools(tools), [tools])
   if (!topLevel.length) return null
 
   return (
     <div className="project-tool-list" data-ask="none">
       {topLevel.map((tool) => (
-        <ToolActivityCard key={tool.toolCallId} activity={tool} />
+        <ToolActivityCard key={tool.toolCallId} activity={tool} sessionId={sessionId} />
       ))}
     </div>
   )
+}
+
+function MessageToolCalls({
+  tools,
+  sessionId
+}: {
+  tools: PiToolActivity[]
+  sessionId: string | null
+}): JSX.Element | null {
+  const [expanded, setExpanded] = useState(false)
+  const topLevel = useMemo(() => getTopLevelTools(tools), [tools])
+  if (!topLevel.length) return null
+
+  const label = topLevel.length === 1 ? '1 tool call' : `${topLevel.length} tool calls`
+
+  return (
+    <div className={`chat-tool-summary${expanded ? ' expanded' : ''}`} data-ask="none">
+      <button
+        type="button"
+        className="chat-tool-summary-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        <ToolActivityIcon />
+        <span>{label}</span>
+        <ToolChevronIcon expanded={expanded} />
+      </button>
+      {expanded && <ToolActivityList tools={topLevel} sessionId={sessionId} />}
+    </div>
+  )
+}
+
+interface DisplayTurn {
+  key: string
+  message: PiChatMessage
+  messageIndex: number
+  tools: PiToolActivity[]
+}
+
+function buildDisplayTurns(
+  messages: readonly PiChatMessage[],
+  extensions: ExtensionRegistryState | undefined,
+  pendingToolCallId: string | undefined,
+  answering: boolean
+): DisplayTurn[] {
+  const turns: DisplayTurn[] = []
+  let pendingTools: PiToolActivity[] = []
+  let pendingAnchor: { message: PiChatMessage; index: number } | null = null
+
+  const flushPending = (): void => {
+    if (pendingTools.length > 0 && pendingAnchor) {
+      turns.push({
+        key: pendingAnchor.message.id,
+        message: pendingAnchor.message,
+        messageIndex: pendingAnchor.index,
+        tools: getTopLevelTools(pendingTools)
+      })
+    }
+    pendingTools = []
+    pendingAnchor = null
+  }
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i]!
+    if (message.role === 'toolResult') continue
+
+    if (message.role === 'user') {
+      flushPending()
+      turns.push({ key: message.id, message, messageIndex: i, tools: [] })
+      continue
+    }
+
+    if (message.role === 'custom') {
+      const hasCustomBlock = Boolean(
+        message.customType && extensions?.findChatBlockForCustomType(message.customType)
+      )
+      if (hasCustomBlock || message.text.trim().length > 0) {
+        flushPending()
+        turns.push({ key: message.id, message, messageIndex: i, tools: [] })
+      }
+      continue
+    }
+
+    const rawTools = message.toolCalls ?? []
+    let hasCustomToolBlock = false
+    const regularTools: PiToolActivity[] = []
+    for (const tool of rawTools) {
+      if (pendingToolCallId && tool.toolCallId === pendingToolCallId) continue
+      if (extensions?.findChatBlockForTool(tool.toolName)) {
+        hasCustomToolBlock = true
+        continue
+      }
+      regularTools.push(tool)
+    }
+
+    const hasVisibleContent =
+      message.text.trim().length > 0 ||
+      Boolean(message.errorMessage) ||
+      message.stopReason === 'aborted' ||
+      hasCustomToolBlock
+
+    if (!hasVisibleContent) {
+      if (regularTools.length > 0) {
+        pendingTools.push(...regularTools)
+        pendingAnchor = { message, index: i }
+      }
+      continue
+    }
+
+    const combinedTools = getTopLevelTools([...pendingTools, ...regularTools])
+    pendingTools = []
+    pendingAnchor = null
+    turns.push({ key: message.id, message, messageIndex: i, tools: combinedTools })
+  }
+
+  if (!answering) {
+    flushPending()
+  }
+
+  return turns
 }
 
 function MessageMeta({
@@ -479,17 +709,22 @@ function MessageMeta({
 
 const ChatTurn = memo(function ChatTurn({
   message,
+  tools,
   sessionId,
+  vaultPath,
   providerLabel,
   fresh,
   pendingToolCallId,
   extensions,
   themeState,
   moduleLoader,
-  onOpenImage
+  onOpenImage,
+  onOpenVaultFile
 }: {
   message: PiChatMessage
+  tools?: PiToolActivity[]
   sessionId: string | null
+  vaultPath: string
   providerLabel?: string
   fresh: boolean
   pendingToolCallId?: string
@@ -497,6 +732,7 @@ const ChatTurn = memo(function ChatTurn({
   themeState?: ThemeState
   moduleLoader?: ExtensionModuleLoader
   onOpenImage: (attachment: ChatAttachment) => void
+  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
 }): JSX.Element | null {
   if (message.role === 'toolResult') return null
 
@@ -560,7 +796,11 @@ const ChatTurn = memo(function ChatTurn({
               </span>
             </div>
           )}
-          <AssistantMarkdown source={message.text} />
+          <AssistantMarkdown
+            source={message.text}
+            vaultPath={vaultPath}
+            onOpenVaultFile={onOpenVaultFile}
+          />
         </div>
         <MessageMeta message={message} />
       </div>
@@ -576,11 +816,13 @@ const ChatTurn = memo(function ChatTurn({
     .filter((entry): entry is { tool: PiToolActivity; block: NonNullable<ReturnType<ExtensionRegistryState['findChatBlockForTool']>> } => entry !== null)
 
   const hasText = message.text.trim().length > 0
+  const hasSummaryTools = Boolean(tools && tools.length > 0)
   if (
     !hasText &&
     !message.errorMessage &&
     message.stopReason !== 'aborted' &&
-    customToolBlocks.length === 0
+    customToolBlocks.length === 0 &&
+    !hasSummaryTools
   ) {
     return null
   }
@@ -616,7 +858,11 @@ const ChatTurn = memo(function ChatTurn({
       })}
       {hasText && (
         <div className="chat-answer" data-ask="answer">
-          <AssistantMarkdown source={message.text} />
+          <AssistantMarkdown
+            source={message.text}
+            vaultPath={vaultPath}
+            onOpenVaultFile={onOpenVaultFile}
+          />
         </div>
       )}
       {message.errorMessage && (
@@ -629,6 +875,7 @@ const ChatTurn = memo(function ChatTurn({
           Stopped · partial response
         </p>
       )}
+      {hasSummaryTools && <MessageToolCalls tools={tools!} sessionId={sessionId} />}
       <MessageMeta message={message} providerLabel={providerLabel} />
     </div>
   )
@@ -637,10 +884,14 @@ const ChatTurn = memo(function ChatTurn({
 /** Renders a single live voice turn in chronological order: user -> preamble -> active tools -> final answer. */
 export function VoiceTurnView({
   turn,
-  thinking
+  thinking,
+  vaultPath,
+  onOpenVaultFile
 }: {
   turn: VoiceLiveTurn
   thinking: boolean
+  vaultPath?: string
+  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
 }): JSX.Element | null {
   const userText = turn.userText.trim()
   const preambleText = turn.preambleText.trim()
@@ -670,7 +921,11 @@ export function VoiceTurnView({
           {assistantText ? (
             turn.assistantFinal ? (
               <div className="chat-answer">
-                <AssistantMarkdown source={assistantText} />
+                <AssistantMarkdown
+                  source={assistantText}
+                  vaultPath={vaultPath}
+                  onOpenVaultFile={onOpenVaultFile}
+                />
               </div>
             ) : (
               <div className="chat-body voice-transcript-stream">{assistantText}</div>
@@ -716,7 +971,8 @@ export default function SideChatPanel({
   onQuoteClear,
   onAskAbout,
   onWidthChange,
-  onOpenSettings
+  onOpenSettings,
+  onOpenVaultFile
 }: SideChatPanelProps): JSX.Element {
   const storageKey = `piframe:composer:${vaultPath}`
   const [draft, setDraft] = useComposerDraft(chat.activeId, storageKey)
@@ -902,6 +1158,17 @@ export default function SideChatPanel({
           !renderedCustomToolCallIds.has(tool.toolCallId)
       ),
     [chat.liveTools, pendingChatBlockToolCallId, renderedCustomToolCallIds]
+  )
+
+  const displayTurns = useMemo(
+    () =>
+      buildDisplayTurns(
+        chat.messages,
+        extensions,
+        pendingChatBlockToolCallId,
+        answering || visibleLiveTools.length > 0
+      ),
+    [chat.messages, extensions, pendingChatBlockToolCallId, answering, visibleLiveTools.length]
   )
 
   const trustPending = chat.piEnvironment.trust.state === 'pending'
@@ -1716,18 +1983,21 @@ export default function SideChatPanel({
               </div>
             )}
 
-            {chat.messages.map((message, index) => (
+            {displayTurns.map((turn) => (
               <ChatTurn
-                key={message.id}
-                message={message}
+                key={turn.key}
+                message={turn.message}
+                tools={turn.tools}
                 sessionId={chat.activeId}
-                providerLabel={message.provider}
-                fresh={settled?.id === chat.activeId && index >= settled.count}
+                vaultPath={vaultPath}
+                providerLabel={turn.message.provider}
+                fresh={settled?.id === chat.activeId && turn.messageIndex >= settled.count}
                 pendingToolCallId={pendingChatBlockToolCallId}
                 extensions={extensions}
                 themeState={themeState}
                 moduleLoader={moduleLoader}
                 onOpenImage={setLightboxImage}
+                onOpenVaultFile={onOpenVaultFile}
               />
             ))}
 
@@ -1805,9 +2075,13 @@ export default function SideChatPanel({
                 <div
                   className={`chat-turn assistant partial${!hasStreamingText && !showLiveTools ? ' thinking' : ''}`}
                 >
-                  {showLiveTools && <ToolActivityList tools={visibleLiveTools} />}
+                  {showLiveTools && <ToolActivityList tools={visibleLiveTools} sessionId={chat.activeId} />}
                   {hasStreamingText ? (
-                    <AssistantMarkdown source={chat.streamingText!} />
+                    <AssistantMarkdown
+                      source={chat.streamingText!}
+                      vaultPath={vaultPath}
+                      onOpenVaultFile={onOpenVaultFile}
+                    />
                   ) : (
                     showTyping && (
                       <span className="chat-typing" role="status" aria-label="Thinking">
@@ -2283,6 +2557,8 @@ export default function SideChatPanel({
                   <VoiceTurnView
                     key={turn.id}
                     turn={turn}
+                    vaultPath={vaultPath}
+                    onOpenVaultFile={onOpenVaultFile}
                     thinking={
                       index === voice.turns.length - 1 &&
                       voice.visualState === 'thinking' &&

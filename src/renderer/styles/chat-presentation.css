@@ -92,7 +92,9 @@
   background: transparent; color: var(--muted);
   font-size: 0.76rem; text-align: left;
   overflow-wrap: anywhere;
+  cursor: default;
 }
+.project-tool-activity.expandable { cursor: pointer; }
 .project-tool-activity:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .project-tool-activity.running { animation: tool-pulse 1.4s ease-in-out infinite; color: var(--fg); }
 .project-tool-card.error .project-tool-activity,
@@ -114,7 +116,7 @@
   font-size: 0.72rem; line-height: 1.45;
   color: var(--muted);
   white-space: pre-wrap; overflow-wrap: anywhere;
-  max-height: 180px; overflow-y: auto;
+  max-height: 300px; overflow-y: auto;
 }
 .project-tool-body-section + .project-tool-body-section {
   margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px dashed var(--border);
@@ -125,6 +127,53 @@
   text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted);
 }
 @keyframes tool-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+/* Collapsible post-response tool calls summary row. */
+.chat-tool-summary {
+  margin-top: 0.45rem;
+}
+.chat-tool-summary-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  padding: 0.15rem 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+.chat-tool-summary-toggle:hover,
+.chat-tool-summary.expanded > .chat-tool-summary-toggle {
+  background: transparent;
+  color: var(--fg);
+}
+.chat-tool-summary-toggle > svg:first-child {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  opacity: 0.85;
+  transition: opacity 0.14s ease;
+}
+.chat-tool-chevron {
+  flex-shrink: 0;
+  opacity: 0.75;
+  transition: transform 0.16s ease, opacity 0.14s ease;
+}
+.chat-tool-summary-toggle:hover > svg,
+.chat-tool-summary.expanded > .chat-tool-summary-toggle > svg {
+  opacity: 1;
+}
+.chat-tool-chevron.expanded {
+  transform: rotate(90deg);
+}
+.chat-tool-summary > .project-tool-list {
+  margin: 0.35rem 0 0.2rem;
+}
 
 .sidechat-quote {
   margin: 0.45rem 0.45rem 0;
@@ -176,10 +225,14 @@
 @media (prefers-reduced-motion: reduce) {
   .project-tool-activity.running,
   .chat-typing i,
+  .chat-tool-summary-toggle,
+  .chat-tool-summary-toggle > svg,
+  .chat-tool-chevron,
   .sidechat-quote,
   .sidechat-attachment-chip,
   .sidechat-session-spinner {
     animation: none;
+    transition: none;
   }
 }
 

@@ -276,6 +276,18 @@ export interface ExtensionFilesApi {
   readBytes?: (relPath: string) => Promise<FileBytesResult>
 }
 
+export type ExtensionSettingsScope = 'user' | 'project'
+export type ExtensionSettingsReadScope = ExtensionSettingsScope | 'effective'
+
+export interface ExtensionSettingsApi {
+  getAll: (scope?: ExtensionSettingsReadScope) => Promise<Record<string, unknown>>
+  get?: <T = unknown>(key: string, scope?: ExtensionSettingsReadScope) => Promise<T | undefined>
+  set: (key: string, value: unknown, scope?: ExtensionSettingsScope) => Promise<void>
+  delete?: (key: string, scope?: ExtensionSettingsScope) => Promise<void>
+  reset?: (scope?: ExtensionSettingsScope) => Promise<void>
+  onChange?: (handler: (event: { extensionId: string; scope: string; key?: string }) => void) => () => void
+}
+
 export interface FileHandlerContext {
   readonly kind: 'fileHandler'
   readonly extensionId: string
@@ -286,6 +298,7 @@ export interface FileHandlerContext {
   readonly textScale?: number
   readonly files?: ExtensionFilesApi
   readonly rpc: ExtensionRpcApi
+  readonly settings?: ExtensionSettingsApi
   readonly chat: {
     askAbout: (quote: ChatQuote) => void
   }

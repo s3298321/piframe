@@ -17,7 +17,7 @@ import type {
   WindowContextInfo
 } from '@shared/types'
 import { Banner } from '@piframe/ui/react'
-import { applyThemeVariables } from '../core'
+import { applyThemeVariables, findVaultFileNode } from '../core'
 import ActionButton, { Icon } from './components/ActionButton'
 import ConfirmDialog, { type ConfirmRequest } from './components/ConfirmDialog'
 import LeftRibbon, { getRibbonWorkspaceKey } from './components/LeftRibbon'
@@ -83,6 +83,16 @@ function fileBasename(relPath: string | null): string | null {
   if (!relPath) return null
   const idx = relPath.lastIndexOf('/')
   return idx >= 0 ? relPath.slice(idx + 1) : relPath
+}
+
+function ancestorFolders(relPath: string): string[] {
+  const parts = relPath.split('/')
+  if (parts.length <= 1) return []
+  const out: string[] = []
+  for (let i = 1; i < parts.length; i += 1) {
+    out.push(parts.slice(0, i).join('/'))
+  }
+  return out
 }
 
 function vaultNameFromPath(vaultPath: string): string {
@@ -514,8 +524,13 @@ function VaultWorkspaceShell({
   const [externalChangeVersion, setExternalChangeVersion] = useState(0)
   const [busy, setBusy] = useState(false)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<VaultTreeNode | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<VaultTreeNode[] | null>(null)
   const [pendingOpenWith, setPendingOpenWith] = useState<VaultTreeNode | null>(null)
+  const [pendingRename, setPendingRename] = useState<{
+    path: string
+    afterPath?: string
+    initialName?: string
+  } | null>(null)
   const [fileLayerStatus, setFileLayerStatus] = useState<VaultFileLayerStatus | null>(null)
   const [pendingFileLayerPrompt, setPendingFileLayerPrompt] = useState<{
     mode: 'setup' | 'unlock'
@@ -527,8 +542,12 @@ function VaultWorkspaceShell({
   const [trustDecisionBusy, setTrustDecisionBusy] = useState(false)
 
   const widthSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const treeRef = useRef<VaultTreeNode[]>(tree)
+  treeRef.current = tree
   const activeFileRef = useRef<string | null>(activeFilePath)
   activeFileRef.current = activeFilePath
+  const expandedFoldersRef = useRef<string[]>(settings.expandedFolders)
+  expandedFoldersRef.current = settings.expandedFolders
   const showHiddenFilesRef = useRef(settings.showHiddenFiles)
   showHiddenFilesRef.current = settings.showHiddenFiles
   const terminalOpenRef = useRef(settings.terminalOpen)
@@ -691,9 +710,36 @@ function VaultWorkspaceShell({
   const selectFile = useCallback(
     (relPath: string): void => {
       setActiveFilePath(relPath)
-      void updateSettings({ activeFilePath: relPath, activeWorkspaceId: 'files' })
+      const ancestors = ancestorFolders(relPath)
+      const currentExpanded = expandedFoldersRef.current
+      const missingAncestors = ancestors.filter((folder) => !currentExpanded.includes(folder))
+      void updateSettings({
+        activeFilePath: relPath,
+        activeWorkspaceId: 'files',
+        ...(missingAncestors.length > 0
+          ? { expandedFolders: [...currentExpanded, ...missingAncestors] }
+          : {})
+      })
     },
     [updateSettings]
+  )
+
+  const handleOpenVaultFile = useCallback(
+    async (candidateRelPath: string): Promise<boolean> => {
+      let match = findVaultFileNode(treeRef.current, candidateRelPath)
+      if (!match) {
+        try {
+          const latestTree = await refreshTree()
+          match = findVaultFileNode(latestTree, candidateRelPath)
+        } catch {
+          return false
+        }
+      }
+      if (!match) return false
+      selectFile(match.path)
+      return true
+    },
+    [refreshTree, selectFile]
   )
 
   const handleSelectWorkspace = useCallback(
@@ -796,24 +842,144 @@ function VaultWorkspaceShell({
     [refreshTree, selectFile]
   )
 
-  const handleDeleteConfirmed = useCallback(
-    async (node: VaultTreeNode): Promise<void> => {
+  const handleDuplicate = useCallback(
+    async (relPath: string): Promise<VaultTreeNode | null> => {
       setBusy(true)
       setErrorBanner(null)
       try {
-        await window.piframe.files.delete(node.path)
-        setSessionFileOverrides((prev) => deletePathKeyedRecord(prev, node.path))
-        setSettings((prev) => {
-          const nextExpanded = deletePathList(prev.expandedFolders, node.path)
-          return nextExpanded === prev.expandedFolders
-            ? prev
-            : { ...prev, expandedFolders: nextExpanded }
-        })
+        const duplicated = await window.piframe.files.duplicate(relPath)
+        await refreshTree()
+        return duplicated
+      } catch (err) {
+        if (isLockedLayerError(err)) {
+          setPendingFileLayerPrompt({
+            mode: 'unlock',
+            targetPath: relPath,
+            onUnlocked: async () => {
+              const duplicated = await handleDuplicate(relPath)
+              if (duplicated) {
+                setPendingRename({
+                  path: duplicated.path,
+                  afterPath: relPath,
+                  initialName: duplicated.name
+                })
+              }
+            }
+          })
+          return null
+        }
+        setErrorBanner((err as Error).message)
+        return null
+      } finally {
+        setBusy(false)
+      }
+    },
+    [refreshTree]
+  )
+
+  const handleDuplicateMany = useCallback(
+    async (relPaths: string[]): Promise<VaultTreeNode[]> => {
+      if (relPaths.length === 0) return []
+      setBusy(true)
+      setErrorBanner(null)
+      const created: VaultTreeNode[] = []
+      try {
+        for (let i = 0; i < relPaths.length; i += 1) {
+          const relPath = relPaths[i]!
+          try {
+            created.push(await window.piframe.files.duplicate(relPath))
+          } catch (err) {
+            if (isLockedLayerError(err)) {
+              const remaining = relPaths.slice(i)
+              setPendingFileLayerPrompt({
+                mode: 'unlock',
+                targetPath: relPath,
+                onUnlocked: async () => {
+                  await handleDuplicateMany(remaining)
+                }
+              })
+              return created
+            }
+            throw err
+          }
+        }
+        await refreshTree()
+        return created
+      } catch (err) {
+        if (created.length > 0) await refreshTree()
+        setErrorBanner((err as Error).message)
+        return created
+      } finally {
+        setBusy(false)
+      }
+    },
+    [refreshTree]
+  )
+
+  const handleCopyEntries = useCallback(
+    async (sourceRelPaths: string[], targetFolderRelPath: string): Promise<VaultTreeNode[]> => {
+      if (sourceRelPaths.length === 0) return []
+      setBusy(true)
+      setErrorBanner(null)
+      const copied: VaultTreeNode[] = []
+      try {
+        for (let i = 0; i < sourceRelPaths.length; i += 1) {
+          const sourceRelPath = sourceRelPaths[i]!
+          try {
+            copied.push(await window.piframe.files.copy(sourceRelPath, targetFolderRelPath))
+          } catch (err) {
+            if (isLockedLayerError(err)) {
+              const remaining = sourceRelPaths.slice(i)
+              setPendingFileLayerPrompt({
+                mode: 'unlock',
+                targetPath: sourceRelPath,
+                onUnlocked: async () => {
+                  await handleCopyEntries(remaining, targetFolderRelPath)
+                }
+              })
+              return copied
+            }
+            throw err
+          }
+        }
+        await refreshTree()
+        return copied
+      } catch (err) {
+        if (copied.length > 0) await refreshTree()
+        setErrorBanner((err as Error).message)
+        return copied
+      } finally {
+        setBusy(false)
+      }
+    },
+    [refreshTree]
+  )
+
+  const handleDeleteConfirmed = useCallback(
+    async (nodes: VaultTreeNode[]): Promise<void> => {
+      if (nodes.length === 0) return
+      setBusy(true)
+      setErrorBanner(null)
+      try {
+        let activeDeleted = false
+        for (const node of nodes) {
+          await window.piframe.files.delete(node.path)
+          setSessionFileOverrides((prev) => deletePathKeyedRecord(prev, node.path))
+          setSettings((prev) => {
+            const nextExpanded = deletePathList(prev.expandedFolders, node.path)
+            return nextExpanded === prev.expandedFolders
+              ? prev
+              : { ...prev, expandedFolders: nextExpanded }
+          })
+          if (
+            activeFileRef.current === node.path ||
+            (activeFileRef.current && activeFileRef.current.startsWith(`${node.path}/`))
+          ) {
+            activeDeleted = true
+          }
+        }
         const nextTree = await refreshTree()
-        if (
-          activeFileRef.current === node.path ||
-          (activeFileRef.current && activeFileRef.current.startsWith(`${node.path}/`))
-        ) {
+        if (activeDeleted) {
           const fallback = firstFileInTree(
             filterHiddenTreeNodes(nextTree, showHiddenFilesRef.current)
           )
@@ -823,6 +989,7 @@ function VaultWorkspaceShell({
             .catch(() => undefined)
         }
       } catch (err) {
+        await refreshTree()
         setErrorBanner((err as Error).message)
       } finally {
         setBusy(false)
@@ -851,6 +1018,42 @@ function VaultWorkspaceShell({
           selectFile(`${moved.path}${activeFileRef.current.slice(sourceRelPath.length)}`)
         }
       } catch (err) {
+        setErrorBanner((err as Error).message)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [refreshTree, selectFile]
+  )
+
+  const handleMoveMany = useCallback(
+    async (sourceRelPaths: string[], targetFolderRelPath: string): Promise<void> => {
+      if (sourceRelPaths.length === 0) return
+      setBusy(true)
+      setErrorBanner(null)
+      try {
+        let nextActive = activeFileRef.current
+        for (const sourceRelPath of sourceRelPaths) {
+          const moved = await window.piframe.files.move(sourceRelPath, targetFolderRelPath)
+          setSessionFileOverrides((prev) => remapPathKeyedRecord(prev, sourceRelPath, moved.path))
+          setSettings((prev) => {
+            const nextExpanded = remapPathList(prev.expandedFolders, sourceRelPath, moved.path)
+            return nextExpanded === prev.expandedFolders
+              ? prev
+              : { ...prev, expandedFolders: nextExpanded }
+          })
+          if (nextActive === sourceRelPath) {
+            nextActive = moved.path
+          } else if (nextActive && nextActive.startsWith(`${sourceRelPath}/`)) {
+            nextActive = `${moved.path}${nextActive.slice(sourceRelPath.length)}`
+          }
+        }
+        await refreshTree()
+        if (nextActive && nextActive !== activeFileRef.current) {
+          selectFile(nextActive)
+        }
+      } catch (err) {
+        await refreshTree()
         setErrorBanner((err as Error).message)
       } finally {
         setBusy(false)
@@ -911,6 +1114,43 @@ function VaultWorkspaceShell({
         }
         await refreshTree()
       } catch (err) {
+        setErrorBanner((err as Error).message)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [refreshTree]
+  )
+
+  const handleRunBatchNodeContextAction = useCallback(
+    async (items: Array<{ actionId: string; node: VaultTreeNode }>): Promise<void> => {
+      if (items.length === 0) return
+      setBusy(true)
+      setErrorBanner(null)
+      try {
+        for (let i = 0; i < items.length; i += 1) {
+          const { actionId, node } = items[i]!
+          const result = await window.piframe.vault.runNodeContextAction(actionId, node.path)
+          if (result.status === 'needs_auth') {
+            const remaining = items.slice(i)
+            setPendingFileLayerPrompt({
+              mode: result.mode,
+              targetPath: node.path,
+              ...(result.reason ? { reason: result.reason } : {}),
+              onUnlocked: async () => {
+                await handleRunBatchNodeContextAction(remaining)
+              }
+            })
+            return
+          }
+          if (result.status === 'error') {
+            setErrorBanner(result.message)
+            break
+          }
+        }
+        await refreshTree()
+      } catch (err) {
+        await refreshTree()
         setErrorBanner((err as Error).message)
       } finally {
         setBusy(false)
@@ -1152,18 +1392,28 @@ function VaultWorkspaceShell({
     [chat, extensions]
   )
 
-  const deleteRequest: ConfirmRequest | null = pendingDelete
-    ? {
-        title: pendingDelete.kind === 'folder' ? 'Delete this folder?' : 'Delete this file?',
-        detail:
-          pendingDelete.kind === 'folder'
-            ? `“${pendingDelete.name}” and everything inside it will be permanently deleted from disk.`
-            : `“${pendingDelete.name}” will be permanently deleted from disk.`,
-        confirmLabel: 'Delete',
-        cancelLabel: 'Cancel',
-        danger: true
-      }
-    : null
+  const deleteRequest: ConfirmRequest | null =
+    pendingDelete && pendingDelete.length > 0
+      ? pendingDelete.length === 1
+        ? {
+            title:
+              pendingDelete[0]!.kind === 'folder' ? 'Delete this folder?' : 'Delete this file?',
+            detail:
+              pendingDelete[0]!.kind === 'folder'
+                ? `“${pendingDelete[0]!.name}” and everything inside it will be permanently deleted from disk.`
+                : `“${pendingDelete[0]!.name}” will be permanently deleted from disk.`,
+            confirmLabel: 'Delete',
+            cancelLabel: 'Cancel',
+            danger: true
+          }
+        : {
+            title: `Delete ${pendingDelete.length} items?`,
+            detail: `${pendingDelete.length} selected items will be permanently deleted from disk.`,
+            confirmLabel: 'Delete',
+            cancelLabel: 'Cancel',
+            danger: true
+          }
+      : null
 
   const activeTitle = activeExtensionWorkspace
     ? activeExtensionWorkspace.label
@@ -1224,8 +1474,15 @@ function VaultWorkspaceShell({
                 onCreateFile={handleCreateFile}
                 onCreateFolder={handleCreateFolder}
                 onRename={handleRename}
-                onDelete={(node) => setPendingDelete(node)}
+                onDuplicate={handleDuplicate}
+                onDuplicateMany={handleDuplicateMany}
+                onCopyEntries={handleCopyEntries}
+                pendingRename={pendingRename}
+                onPendingRenameConsumed={() => setPendingRename(null)}
+                onDelete={(node) => setPendingDelete([node])}
+                onDeleteMany={(nodes) => setPendingDelete(nodes)}
                 onMove={handleMove}
+                onMoveMany={handleMoveMany}
                 onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
                 onImportDropped={handleImportDropped}
                 onPickVault={() => void onPickVault()}
@@ -1234,6 +1491,9 @@ function VaultWorkspaceShell({
                 onOpenWith={(node) => setPendingOpenWith(node)}
                 onRunNodeContextAction={(actionId, node) =>
                   void handleRunNodeContextAction(actionId, node)
+                }
+                onRunBatchNodeContextAction={(items) =>
+                  void handleRunBatchNodeContextAction(items)
                 }
               />
 
@@ -1323,6 +1583,7 @@ function VaultWorkspaceShell({
             onAskAbout={handleAskAbout}
             onWidthChange={(chatWidth) => persistWidthDebounced({ chatWidth })}
             onOpenSettings={(tab = 'providers') => onSetSettingsModal({ open: true, tab })}
+            onOpenVaultFile={handleOpenVaultFile}
           />
         </div>
       </div>

@@ -55,4 +55,37 @@ describe('markdown rendering with GFM and math', () => {
     const html = renderMarkdown('<script>alert(1)</script>')
     expect(html).not.toContain('<script>')
   })
+
+  it('preserves vault link hrefs, rewrites in-vault file:// URLs safely, and blocks outside file:// and local images', () => {
+    const html = renderMarkdown(
+      [
+        '[BNP-Form.pdf](BNP-Form.pdf)',
+        '[Relative](./docs/a.md)',
+        '[Absolute](/Users/dev/vault/BNP-Form.pdf)',
+        '[FileUrl](file:///Users/dev/vault/BNP-Form.pdf)',
+        '[OutsideFile](file:///etc/passwd)',
+        '[Asset](piframe-asset://vault/BNP-Form.pdf)',
+        '[Web](https://example.com)',
+        '[XSS](javascript:alert(1))',
+        '![LocalImg](file:///etc/passwd)',
+        '![AbsImg](/etc/passwd)',
+        '![AssetImg](piframe-asset://vault/pic.png)'
+      ].join(' '),
+      { vaultPath: '/Users/dev/vault' }
+    )
+
+    expect(html).toContain('<a href="BNP-Form.pdf">BNP-Form.pdf</a>')
+    expect(html).toContain('<a href="./docs/a.md">Relative</a>')
+    expect(html).toContain('<a href="/Users/dev/vault/BNP-Form.pdf">Absolute</a>')
+    expect(html).toContain('<a href="piframe-asset://vault/BNP-Form.pdf">FileUrl</a>')
+    expect(html).not.toContain('href="file:')
+    expect(html).not.toContain('/etc/passwd')
+    expect(html).toContain('OutsideFile')
+    expect(html).toContain('<a href="piframe-asset://vault/BNP-Form.pdf">Asset</a>')
+    expect(html).toContain('<a href="https://example.com">Web</a>')
+    expect(html).not.toContain('href="javascript:')
+    expect(html).not.toContain('src="file:///etc/passwd"')
+    expect(html).not.toContain('src="/etc/passwd"')
+    expect(html).toContain('src="piframe-asset://vault/pic.png"')
+  })
 })

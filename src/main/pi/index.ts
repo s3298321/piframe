@@ -67,10 +67,12 @@ export {
 export { SessionSearchIndex } from './session-search'
 export {
   deleteSessionFileOnDisk,
+  findToolResultOutputInBranch,
   parseSessionJsonl,
   readLastEntryIdFromSessionFile,
   readSessionHeaderCwd,
   readSessionMessagesFromDisk,
+  readToolResultOutputFromDisk,
   scanSessionsDir,
   type ScanSessionsDirOptions,
   summarizeSessionFile,

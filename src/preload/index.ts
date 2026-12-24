@@ -142,6 +142,10 @@ const api: PiframeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.files.createFolder, parentRelPath, name),
     rename: (relPath: string, newName: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.files.rename, relPath, newName),
+    duplicate: (relPath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.files.duplicate, relPath),
+    copy: (sourceRelPath: string, targetFolderRelPath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.files.copy, sourceRelPath, targetFolderRelPath),
     delete: (relPath: string) => ipcRenderer.invoke(IPC_CHANNELS.files.delete, relPath),
     move: (sourceRelPath: string, targetFolderRelPath: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.files.move, sourceRelPath, targetFolderRelPath),
@@ -238,6 +242,8 @@ const api: PiframeApi = {
     createSession: (title?: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.createSession, title),
     getSessionMessages: (sessionId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.getSessionMessages, sessionId),
+    getToolResultOutput: (sessionId: string, toolCallId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.getToolResultOutput, sessionId, toolCallId),
     deleteSession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.deleteSession, sessionId),
     renameSession: (sessionId: string, title: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.renameSession, sessionId, title),
