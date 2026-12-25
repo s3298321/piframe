@@ -37,6 +37,25 @@ export function sortJournalNewestFirst(entries: JournalEntry[]): JournalEntry[] 
     .map((item) => item.entry)
 }
 
+export function formatJournalDateHeading(date: Date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric'
+    }).format(date)
+  } catch {
+    return date.toISOString().slice(0, 10)
+  }
+}
+
+function countWords(text: string): number {
+  const trimmed = text.trim()
+  if (!trimmed) return 0
+  return trimmed.split(/\s+/).length
+}
+
 export interface JournalEditorProps {
   editingEntry: JournalEntry | null
   value: string
@@ -55,6 +74,7 @@ export function JournalEditor({
   onCancelEdit
 }: JournalEditorProps): JSX.Element {
   const isEditing = editingEntry !== null
+  const wordCount = countWords(value)
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === 'Escape' && isEditing) {
@@ -72,44 +92,50 @@ export function JournalEditor({
   return (
     <section className="org-journal-editor" aria-label="Journal editor">
       <div className="org-journal-editor-head">
-        <span className="org-section-label">
-          {isEditing ? 'Editing Journal Entry' : 'New Journal Entry'}
-        </span>
-        {isEditing && (
-          <span className="org-journal-entry-time">
-            {formatJournalTimestamp(editingEntry.timestamp)}
+        <div className="org-journal-editor-heading">
+          <span className="org-journal-editor-date">
+            {isEditing ? formatJournalTimestamp(editingEntry.timestamp) : formatJournalDateHeading()}
           </span>
-        )}
+          <span className="org-journal-editor-mode">
+            {isEditing ? 'Editing entry' : 'New entry'}
+          </span>
+        </div>
       </div>
 
-      <textarea
-        className="org-journal-editor-textarea"
-        aria-label={isEditing ? 'Edit journal entry' : 'New journal entry'}
-        placeholder={
-          isEditing
-            ? 'Edit your journal entry...'
-            : 'Write your reflections, progress, decisions, or notes...'
-        }
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={handleKeyDown}
-      />
+      <div className="org-journal-editor-body">
+        <textarea
+          className="org-journal-editor-textarea"
+          aria-label={isEditing ? 'Edit journal entry' : 'New journal entry'}
+          placeholder={isEditing ? 'Edit journal entry...' : 'Start writing...'}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={handleKeyDown}
+        />
+      </div>
 
-      <div className="org-journal-compose-actions">
-        <Button
-          variant="primary"
-          size="sm"
-          icon="save"
-          disabled={!value.trim() || saving}
-          onClick={() => void onSave()}
-        >
-          Save
-        </Button>
-        {isEditing && (
-          <Button variant="ghost" size="sm" disabled={saving} onClick={onCancelEdit}>
-            Cancel
+      <div className="org-journal-editor-footer">
+        <span className="org-journal-editor-status">
+          {wordCount > 0
+            ? `${wordCount} ${wordCount === 1 ? 'word' : 'words'}`
+            : 'Cmd/Ctrl + Enter to save'}
+        </span>
+
+        <div className="org-journal-compose-actions">
+          {isEditing && (
+            <Button variant="ghost" size="sm" disabled={saving} onClick={onCancelEdit}>
+              Cancel
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            size="sm"
+            icon="save"
+            disabled={!value.trim() || saving}
+            onClick={() => void onSave()}
+          >
+            Save
           </Button>
-        )}
+        </div>
       </div>
     </section>
   )
