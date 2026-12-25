@@ -22,9 +22,9 @@ function formatTimestamp(iso: string): string {
 
 export interface JournalTimelineProps {
   entries: JournalEntry[]
-  onAdd: (text: string) => Promise<void> | void
-  onUpdate: (entryId: string, text: string) => Promise<void> | void
-  onDelete: (entryId: string) => Promise<void> | void
+  onAdd: (text: string) => Promise<boolean | void> | boolean | void
+  onUpdate: (entryId: string, text: string) => Promise<boolean | void> | boolean | void
+  onDelete: (entryId: string) => Promise<boolean | void> | boolean | void
 }
 
 export function JournalTimeline({
@@ -73,9 +73,13 @@ export function JournalTimeline({
     if (!trimmed || savingEdit) return
     setSavingEdit(true)
     try {
-      await onUpdate(entryId, trimmed)
-      setEditingId(null)
-      setEditingDraft('')
+      const result = await onUpdate(entryId, trimmed)
+      if (result !== false) {
+        setEditingId(null)
+        setEditingDraft('')
+      }
+    } catch {
+      // Preserve draft when save fails.
     } finally {
       setSavingEdit(false)
     }
@@ -86,8 +90,12 @@ export function JournalTimeline({
     if (!trimmed || savingNew) return
     setSavingNew(true)
     try {
-      await onAdd(trimmed)
-      setNewText('')
+      const result = await onAdd(trimmed)
+      if (result !== false) {
+        setNewText('')
+      }
+    } catch {
+      // Preserve draft when save fails.
     } finally {
       setSavingNew(false)
     }

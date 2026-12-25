@@ -106,6 +106,10 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   snapshotRef.current = snapshot
   const activeItemRef = useRef(activeItem)
   activeItemRef.current = activeItem
+  const purposeFilterRef = useRef(purposeFilter)
+  purposeFilterRef.current = purposeFilter
+  const goalFilterRef = useRef(goalFilter)
+  goalFilterRef.current = goalFilter
 
   const setActiveItem = useCallback(
     (next: OrganizerActiveItem | null): void => {
@@ -123,6 +127,18 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
       if (currentActive && !findItemInSnapshot(next, currentActive)) {
         setActiveItemState(null)
         void rpc.setActiveItem(null).catch(() => {})
+      }
+      const currentPurposeFilter = purposeFilterRef.current
+      if (
+        currentPurposeFilter !== 'all' &&
+        currentPurposeFilter !== 'standalone' &&
+        !next.purposes.some((p) => p.id === currentPurposeFilter)
+      ) {
+        setPurposeFilter('all')
+      }
+      const currentGoalFilter = goalFilterRef.current
+      if (currentGoalFilter !== null && !next.goals.some((g) => g.id === currentGoalFilter)) {
+        setGoalFilter(null)
       }
     } catch (err) {
       setNotice({
@@ -322,15 +338,17 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
     }
   }
 
-  const runMutation = async (fn: () => Promise<unknown>): Promise<void> => {
+  const runMutation = async (fn: () => Promise<unknown>): Promise<boolean> => {
     try {
       await fn()
       await refreshSnapshot()
+      return true
     } catch (err) {
       setNotice({
         tone: 'err',
         text: err instanceof Error ? err.message : 'Operation failed.'
       })
+      return false
     }
   }
 
@@ -361,18 +379,35 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   }
 
   const handleDeleteItem = async (item: OrganizerActiveItem): Promise<void> => {
-    await runMutation(async () => {
+    const ownedGoalIds =
+      item.kind === 'purpose'
+        ? new Set(
+            snapshotRef.current.goals
+              .filter((g) => g.purposeId === item.id)
+              .map((g) => g.id)
+          )
+        : null
+
+    const ok = await runMutation(async () => {
       if (item.kind === 'purpose') {
         await rpc.deletePurpose(item.id)
-        if (purposeFilter === item.id) setPurposeFilter('all')
       } else if (item.kind === 'goal') {
         await rpc.deleteGoal(item.id)
-        if (goalFilter === item.id) setGoalFilter(null)
       } else {
         await rpc.deleteTactical(item.id)
       }
-      setActiveItem(null)
     })
+    if (!ok) return
+
+    if (item.kind === 'purpose') {
+      if (purposeFilterRef.current === item.id) setPurposeFilter('all')
+      if (goalFilterRef.current !== null && ownedGoalIds?.has(goalFilterRef.current)) {
+        setGoalFilter(null)
+      }
+    } else if (item.kind === 'goal') {
+      if (goalFilterRef.current === item.id) setGoalFilter(null)
+    }
+    setActiveItem(null)
   }
 
   const handleOpenAssociation = (assoc: TacticalAssociation): void => {
@@ -477,7 +512,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
         </div>
       </header>
 
-      {notice && !activeItem && (
+      {notice && !activeItem && !createModal && (
         <div className="org-banner-bar">
           <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>
             {notice.text}
@@ -528,7 +563,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
           tacticals={snapshot.tacticals}
           lockedNameById={snapshot.lockedNameById}
           fileLayerStatus={fileLayerStatus}
-          notice={notice}
+          notice={createModal ? null : notice}
           onDismissNotice={() => setNotice(null)}
           onClose={() => setActiveItem(null)}
           onTogglePrivate={handleTogglePrivate}
@@ -585,6 +620,11 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
                   ? 'New Strategic Goal'
                   : 'New Tactical'}
             </h2>
+            {notice && (
+              <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>
+                {notice.text}
+              </Banner>
+            )}
             <form className="org-create-form" onSubmit={(event) => void handleSubmitCreate(event)}>
               <Field label="Title">
                 <Input

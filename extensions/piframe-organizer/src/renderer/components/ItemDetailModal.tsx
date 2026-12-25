@@ -41,18 +41,18 @@ export interface ItemDetailModalProps {
   onClose: () => void
   onTogglePrivate: (item: OrganizerActiveItem, nextPrivate: boolean) => Promise<void>
   onDeleteItem: (item: OrganizerActiveItem) => Promise<void>
-  onUpdatePurpose: (id: string, patch: UpdatePurposeInput) => Promise<void>
-  onUpdateGoal: (id: string, patch: UpdateGoalInput) => Promise<void>
-  onUpdateTactical: (id: string, patch: UpdateTacticalInput) => Promise<void>
-  onAddJournalEntry: (item: OrganizerActiveItem, text: string) => Promise<void>
+  onUpdatePurpose: (id: string, patch: UpdatePurposeInput) => Promise<boolean | void>
+  onUpdateGoal: (id: string, patch: UpdateGoalInput) => Promise<boolean | void>
+  onUpdateTactical: (id: string, patch: UpdateTacticalInput) => Promise<boolean | void>
+  onAddJournalEntry: (item: OrganizerActiveItem, text: string) => Promise<boolean | void>
   onUpdateJournalEntry: (
     item: OrganizerActiveItem,
     entryId: string,
     text: string
-  ) => Promise<void>
-  onDeleteJournalEntry: (item: OrganizerActiveItem, entryId: string) => Promise<void>
-  onAddAssociation: (tacticalId: string, input: AddAssociationInput) => Promise<void>
-  onRemoveAssociation: (tacticalId: string, associationId: string) => Promise<void>
+  ) => Promise<boolean | void>
+  onDeleteJournalEntry: (item: OrganizerActiveItem, entryId: string) => Promise<boolean | void>
+  onAddAssociation: (tacticalId: string, input: AddAssociationInput) => Promise<boolean | void>
+  onRemoveAssociation: (tacticalId: string, associationId: string) => Promise<boolean | void>
   onOpenAssociation: (assoc: TacticalAssociation) => void
 }
 
@@ -165,12 +165,24 @@ export function ItemDetailModal({
         : activeItem.kind === 'goal'
           ? 'strategic goal'
           : 'tactical'
-    const detail =
-      activeItem.kind === 'goal'
-        ? `Delete "${currentItem.title}"? Linked tacticals will remain as standalone items.`
-        : activeItem.kind === 'purpose'
-          ? `Delete "${currentItem.title}"? Goals under this purpose cannot remain orphaned unless removed or moved first.`
-          : `Delete "${currentItem.title}" permanently?`
+    let detail = `Delete "${currentItem.title}" permanently?`
+    if (activeItem.kind === 'goal') {
+      detail = `Delete "${currentItem.title}"? Linked tacticals will remain as standalone items.`
+    } else if (activeItem.kind === 'purpose') {
+      const childGoals = goals.filter((g) => g.purposeId === activeItem.id)
+      const childGoalIds = new Set(childGoals.map((g) => g.id))
+      const linkedTacticalsCount = tacticals.filter(
+        (t) => t.strategicGoalId !== null && childGoalIds.has(t.strategicGoalId)
+      ).length
+      if (childGoals.length > 0) {
+        const goalLabel = childGoals.length === 1 ? 'strategic goal' : 'strategic goals'
+        const tacticalClause =
+          linkedTacticalsCount > 0
+            ? ` and move ${linkedTacticalsCount} linked ${linkedTacticalsCount === 1 ? 'tactical' : 'tacticals'} to Standalone`
+            : ''
+        detail = `Delete "${currentItem.title}" permanently? This will also delete ${childGoals.length} ${goalLabel}${tacticalClause}.`
+      }
+    }
     setConfirmState({
       request: {
         title: `Delete ${label}?`,

@@ -23,6 +23,13 @@ async function flush(): Promise<void> {
   })
 }
 
+function setInputValue(el: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  setter?.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
 function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
   setter?.call(el, value)
@@ -152,6 +159,20 @@ function makeHarness(options: MockHarnessOptions) {
       }
       case 'organizer.openAssociation':
         return options.openAssociationResult ?? { handled: false, reason: 'Extension not installed' }
+      case 'organizer.deletePurpose': {
+        const rec = params as { id: string }
+        const deletedGoalIds = new Set(
+          snapshot.goals.filter((g) => g.purposeId === rec.id).map((g) => g.id)
+        )
+        snapshot.tacticals = snapshot.tacticals.map((t) =>
+          t.strategicGoalId && deletedGoalIds.has(t.strategicGoalId)
+            ? { ...t, strategicGoalId: null }
+            : t
+        )
+        snapshot.goals = snapshot.goals.filter((g) => g.purposeId !== rec.id)
+        snapshot.purposes = snapshot.purposes.filter((p) => p.id !== rec.id)
+        return { ok: true }
+      }
       case 'organizer.setTacticalPrivate': {
         const rec = params as { id: string; private: boolean }
         const target = snapshot.tacticals.find((t) => t.id === rec.id)
@@ -768,5 +789,173 @@ describe('OrganizerApp Workspace UI', () => {
       unmount()
     })
     parkedWrapper.remove()
+  })
+
+  it('warns accurately about cascading goal deletion when deleting a Purpose and clears stale goalFilter', async () => {
+    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    // Select goal g1 as active filter first (hides standalone "Private Reflection")
+    const goalFilterBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.org-goal-filter-btn')
+    ).find((b) => b.textContent?.includes('Ship Organizer'))!
+    act(() => {
+      goalFilterBtn.click()
+    })
+    await flush()
+    expect(container.textContent).not.toContain('Private Reflection')
+
+    // Open Purpose "Health & Craft" and click Delete
+    const openPurposeBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open Health & Craft"]'
+    )!
+    act(() => {
+      openPurposeBtn.click()
+    })
+    await flush()
+
+    const deleteBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Delete item"]')!
+    act(() => {
+      deleteBtn.click()
+    })
+    await flush()
+
+    const alertDialog = document.querySelector('[role="alertdialog"]')
+    expect(alertDialog).toBeTruthy()
+    expect(alertDialog?.textContent).toContain(
+      'This will also delete 2 strategic goals and move 3 linked tacticals to Standalone.'
+    )
+
+    // Confirm delete -> cascades goals, clears goalFilter so standalone & unlinked tacticals show
+    const confirmBtn = alertDialog?.querySelector<HTMLButtonElement>('.dialog-confirm')!
+    act(() => {
+      confirmBtn.click()
+    })
+    await flush()
+
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.deletePurpose', { id: 'p1' })
+    expect(container.querySelector('.org-detail-dialog')).toBeNull()
+    expect(container.textContent).toContain('Private Reflection')
+    expect(container.textContent).toContain('Build Kanban UI')
+
+    act(() => {
+      unmount()
+    })
+  })
+
+  it('preserves JournalTimeline drafts when addJournalEntry or updateJournalEntry fails', async () => {
+    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    const origImpl = harness.rpcCall.getMockImplementation()!
+    harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
+      if (method === 'organizer.updateJournalEntry') {
+        throw new Error('Failed to update entry.')
+      }
+      if (method === 'organizer.addJournalEntry') {
+        throw new Error('Failed to save entry.')
+      }
+      return origImpl(method, params)
+    })
+
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    const cardTitleBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.org-card-title-btn')
+    ).find((b) => b.textContent?.includes('Build Kanban UI'))!
+    act(() => {
+      cardTitleBtn.click()
+    })
+    await flush()
+
+    const modal = container.querySelector<HTMLElement>('.org-detail-dialog')!
+
+    // Attempt failing inline edit -> must keep edit mode open and draft intact
+    const editButtons = modal.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit entry"]')
+    act(() => {
+      editButtons[editButtons.length - 1]!.click()
+    })
+    await flush()
+    const editTextarea = modal.querySelector<HTMLTextAreaElement>('.org-journal-edit-textarea')!
+    act(() => {
+      setTextareaValue(editTextarea, 'Unsaved edit draft')
+    })
+    act(() => {
+      modal.querySelector<HTMLButtonElement>('.org-journal-edit-actions .pf-btn--primary')!.click()
+    })
+    await flush()
+
+    expect(modal.querySelector<HTMLTextAreaElement>('.org-journal-edit-textarea')?.value).toBe(
+      'Unsaved edit draft'
+    )
+    expect(modal.querySelector('.pf-banner')?.textContent).toContain('Failed to update entry.')
+
+    // Attempt failing new entry -> must keep compose textarea text intact
+    const addTextarea = modal.querySelector<HTMLTextAreaElement>('.org-journal-compose textarea')!
+    act(() => {
+      setTextareaValue(addTextarea, 'Unsaved new journal draft')
+    })
+    act(() => {
+      modal.querySelector<HTMLButtonElement>('.org-journal-compose-actions button')!.click()
+    })
+    await flush()
+
+    expect(modal.querySelector<HTMLTextAreaElement>('.org-journal-compose textarea')?.value).toBe(
+      'Unsaved new journal draft'
+    )
+    expect(modal.querySelector('.pf-banner')?.textContent).toContain('Failed to save entry.')
+
+    act(() => {
+      unmount()
+    })
+  })
+
+  it('renders error banner inside createModal when creation fails', async () => {
+    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    const origImpl = harness.rpcCall.getMockImplementation()!
+    harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
+      if (method === 'organizer.createPurpose') {
+        throw new Error('Purpose write failed.')
+      }
+      return origImpl(method, params)
+    })
+
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    const addPurposeBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.org-header-actions button')
+    ).find((b) => b.textContent?.trim() === 'Purpose')!
+    act(() => {
+      addPurposeBtn.click()
+    })
+    await flush()
+
+    const createDialog = container.querySelector<HTMLElement>('.org-create-dialog')!
+    expect(createDialog).toBeTruthy()
+    const titleInput = createDialog.querySelector<HTMLInputElement>('input')!
+    act(() => {
+      setInputValue(titleInput, 'Failing Purpose')
+    })
+    act(() => {
+      createDialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
+    })
+    await flush()
+
+    expect(createDialog.querySelector('.pf-banner')?.textContent).toContain('Purpose write failed.')
+    expect(container.querySelector('.org-banner-bar')).toBeNull()
+
+    act(() => {
+      unmount()
+    })
   })
 })

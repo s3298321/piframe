@@ -36,7 +36,7 @@ export interface KanbanBoardProps {
   goals: OrganizerStrategicGoal[]
   lockedNameById: OrganizerLockedNames
   onOpenTactical: (tacticalId: string) => void
-  onMoveTactical: (tacticalId: string, nextState: TacticalState) => Promise<void> | void
+  onMoveTactical: (tacticalId: string, nextState: TacticalState) => Promise<boolean | void> | boolean | void
   onQuickCreate: (state: TacticalState) => void
   onOpenAssociation: (assoc: TacticalAssociation) => void
 }

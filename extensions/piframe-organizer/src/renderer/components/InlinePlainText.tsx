@@ -9,7 +9,7 @@ export interface InlinePlainTextProps {
   singleLine?: boolean
   className?: string
   inputClassName?: string
-  onSave: (next: string) => Promise<void> | void
+  onSave: (next: string) => Promise<boolean | void> | boolean | void
 }
 
 export function InlinePlainText({
