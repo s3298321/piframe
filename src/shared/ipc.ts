@@ -102,6 +102,7 @@ export const IPC_CHANNELS = {
     onWatchEvent: 'vault:watchEvent',
     getFileLayerStatus: 'vault:getFileLayerStatus',
     onFileLayerStatusChanged: 'vault:fileLayerStatusChanged',
+    lockFileLayer: 'vault:lockFileLayer',
     getNodeContextActions: 'vault:getNodeContextActions',
     runNodeContextAction: 'vault:runNodeContextAction'
   },
@@ -274,6 +275,7 @@ export interface PiframeApi {
     watch: (handler: (event: VaultWatchEvent) => void) => () => void
     getFileLayerStatus: () => Promise<VaultFileLayerStatus>
     onFileLayerStatusChanged: (handler: (status: VaultFileLayerStatus) => void) => () => void
+    lockFileLayer: () => Promise<void>
     getNodeContextActions: (relPath: string) => Promise<FileTreeContextAction[]>
     runNodeContextAction: (actionId: string, relPath: string) => Promise<FileLayerActionResult>
   }

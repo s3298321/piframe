@@ -126,6 +126,8 @@ export interface VaultFileLayerRegistration {
   onChange?: (listener: () => void) => () => void
   lock: () => void
   onVaultClosed?: () => void
+  encryptPayload?: (vaultPath: string, plaintext: Uint8Array, aad: string) => Uint8Array
+  decryptPayload?: (vaultPath: string, envelope: Uint8Array, aad: string) => Uint8Array
   statFile?: (vaultPath: string, logicalRelPath: string) => FileStatResult | null
   readText?: (vaultPath: string, logicalRelPath: string) => FileTextResult | null
   readBytes?: (vaultPath: string, logicalRelPath: string) => FileBytesResult | null

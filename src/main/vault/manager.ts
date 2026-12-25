@@ -323,6 +323,33 @@ export class VaultManager {
     return this.fileLayer.readAssetBytes(this.active.vaultPath, relPath)
   }
 
+  encryptFileLayerPayload(plaintext: Uint8Array, aad: string): Uint8Array {
+    const active = this.requireActive()
+    if (!this.fileLayer) {
+      throw new Error('No file layer is active for this vault.')
+    }
+    if (typeof this.fileLayer.encryptPayload !== 'function') {
+      throw new Error(`File layer '${this.fileLayer.label}' does not support payload encryption.`)
+    }
+    return this.fileLayer.encryptPayload(active.vaultPath, plaintext, aad)
+  }
+
+  decryptFileLayerPayload(envelope: Uint8Array, aad: string): Uint8Array {
+    const active = this.requireActive()
+    if (!this.fileLayer) {
+      throw new Error('No file layer is active for this vault.')
+    }
+    if (typeof this.fileLayer.decryptPayload !== 'function') {
+      throw new Error(`File layer '${this.fileLayer.label}' does not support payload decryption.`)
+    }
+    return this.fileLayer.decryptPayload(active.vaultPath, envelope, aad)
+  }
+
+  lockFileLayer(): void {
+    this.fileLayer?.lock?.()
+    this.emitFileLayerStatusChanged()
+  }
+
   getNodeContextActions(relPath: string): FileTreeContextAction[] {
     if (!this.active || !this.fileLayer?.getContextActions) return []
     const normalized = normalizeRelPath(relPath)

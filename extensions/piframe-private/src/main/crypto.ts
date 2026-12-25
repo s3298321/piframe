@@ -298,8 +298,23 @@ function deriveFileKey(vmk: Buffer, salt: Buffer): Buffer {
   return Buffer.from(derived)
 }
 
+function buildEnvelopeAad(headerAad: Buffer, extraAad?: string | Uint8Array): Buffer {
+  if (extraAad === undefined) {
+    return headerAad
+  }
+  const extraBytes =
+    typeof extraAad === 'string'
+      ? Buffer.from(extraAad, 'utf8')
+      : Buffer.from(extraAad.buffer, extraAad.byteOffset, extraAad.byteLength)
+  return Buffer.concat([headerAad, Buffer.from([0x00]), extraBytes])
+}
+
 /** Encrypts raw file bytes into the compact `PIFPRIV\x01` binary envelope (0% base64 bloat). */
-export function encryptFileEnvelope(vmk: Buffer, plaintext: Uint8Array): Buffer {
+export function encryptFileEnvelope(
+  vmk: Buffer,
+  plaintext: Uint8Array,
+  extraAad?: string | Uint8Array
+): Buffer {
   if (vmk.byteLength !== KEY_BYTES) {
     throw new Error('Vault Master Key must be 32 bytes.')
   }
@@ -315,7 +330,8 @@ export function encryptFileEnvelope(vmk: Buffer, plaintext: Uint8Array): Buffer 
   const headerBytes = Buffer.from(JSON.stringify(headerObj), 'utf8')
   const lenBytes = Buffer.allocUnsafe(4)
   lenBytes.writeUInt32BE(headerBytes.byteLength, 0)
-  const aad = Buffer.concat([ENVELOPE_MAGIC, lenBytes, headerBytes])
+  const headerAad = Buffer.concat([ENVELOPE_MAGIC, lenBytes, headerBytes])
+  const aad = buildEnvelopeAad(headerAad, extraAad)
 
   const fileKey = deriveFileKey(vmk, salt)
   try {
@@ -323,14 +339,18 @@ export function encryptFileEnvelope(vmk: Buffer, plaintext: Uint8Array): Buffer 
     cipher.setAAD(aad)
     const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()])
     const tag = cipher.getAuthTag()
-    return Buffer.concat([aad, tag, ciphertext])
+    return Buffer.concat([headerAad, tag, ciphertext])
   } finally {
     zeroBuffer(fileKey)
   }
 }
 
 /** Authenticates and decrypts a `PIFPRIV\x01` binary envelope into plaintext bytes. */
-export function decryptFileEnvelope(vmk: Buffer, envelope: Uint8Array): Buffer {
+export function decryptFileEnvelope(
+  vmk: Buffer,
+  envelope: Uint8Array,
+  extraAad?: string | Uint8Array
+): Buffer {
   if (vmk.byteLength !== KEY_BYTES) {
     throw new Error('Vault Master Key must be 32 bytes.')
   }
@@ -391,7 +411,7 @@ export function decryptFileEnvelope(vmk: Buffer, envelope: Uint8Array): Buffer {
     throw new CorruptEnvelopeError('Encrypted file salt or IV has invalid length.')
   }
 
-  const aad = buf.subarray(0, headerEnd)
+  const aad = buildEnvelopeAad(buf.subarray(0, headerEnd), extraAad)
   const tag = buf.subarray(headerEnd, tagEnd)
   const ciphertext = buf.subarray(tagEnd)
 

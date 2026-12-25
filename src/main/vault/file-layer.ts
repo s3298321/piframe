@@ -86,6 +86,15 @@ export interface VaultFileLayer {
   /** Invoked when the vault closes or switches so the layer can release vault-scoped state. */
   onVaultClosed?: () => void
 
+  /** Releases unlocked keys/state immediately without closing the vault. */
+  lock?: () => void
+
+  /** Seals arbitrary bytes under the active layer's key material with AAD binding. */
+  encryptPayload?: (vaultPath: string, plaintext: Uint8Array, aad: string) => Uint8Array
+
+  /** Authenticates and unseals bytes previously sealed by `encryptPayload` with matching AAD. */
+  decryptPayload?: (vaultPath: string, envelope: Uint8Array, aad: string) => Uint8Array
+
   // --- Intercepted file primitives (returning null falls through to default disk I/O) ---
 
   statFile?: (vaultPath: string, logicalRelPath: string) => FileStatResult | null

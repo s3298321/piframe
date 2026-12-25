@@ -410,4 +410,23 @@ describe('PrivateFileLayer', () => {
     expect(() => layer.move(vaultDir, 'private-dir', '.pi')).toThrow(/\.pi/)
     expect(() => layer.move(vaultDir, 'private-dir', '.piframe')).toThrow(/\.piframe/)
   })
+
+  it('seals and unseals arbitrary payloads with AAD binding and rejects when locked or AAD mismatched', () => {
+    layer.setupPassword(vaultDir, 'secret-pass')
+    const plaintext = new TextEncoder().encode(JSON.stringify({ hello: 'world' }))
+    const envelope = layer.encryptPayload(vaultDir, plaintext, 'piframe-organizer:v1:tacticals/t1')
+    expect(Buffer.from(envelope).toString('utf8')).not.toContain('world')
+    const decrypted = layer.decryptPayload(vaultDir, envelope, 'piframe-organizer:v1:tacticals/t1')
+    expect(new TextDecoder().decode(decrypted)).toBe(JSON.stringify({ hello: 'world' }))
+    expect(() =>
+      layer.decryptPayload(vaultDir, envelope, 'piframe-organizer:v1:tacticals/other')
+    ).toThrow()
+    layer.lock()
+    expect(() =>
+      layer.decryptPayload(vaultDir, envelope, 'piframe-organizer:v1:tacticals/t1')
+    ).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
+    expect(() =>
+      layer.encryptPayload(vaultDir, plaintext, 'piframe-organizer:v1:tacticals/t1')
+    ).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
+  })
 })

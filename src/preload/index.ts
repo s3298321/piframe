@@ -101,6 +101,7 @@ const api: PiframeApi = {
     getFileLayerStatus: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getFileLayerStatus),
     onFileLayerStatusChanged: (handler: (status: VaultFileLayerStatus) => void) =>
       subscribe<VaultFileLayerStatus>(IPC_CHANNELS.vault.onFileLayerStatusChanged, handler),
+    lockFileLayer: () => ipcRenderer.invoke(IPC_CHANNELS.vault.lockFileLayer),
     getNodeContextActions: (relPath: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.vault.getNodeContextActions, relPath),
     runNodeContextAction: (actionId: string, relPath: string) =>

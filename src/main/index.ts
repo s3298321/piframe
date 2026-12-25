@@ -932,6 +932,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.vault.getFileLayerStatus, () =>
     requireVaultManager().getFileLayerStatus()
   )
+  ipcMain.handle(IPC_CHANNELS.vault.lockFileLayer, () => {
+    requireVaultManager().lockFileLayer()
+  })
   ipcMain.handle(IPC_CHANNELS.vault.getNodeContextActions, (_event, relPath: string) =>
     requireVaultManager().getNodeContextActions(relPath)
   )

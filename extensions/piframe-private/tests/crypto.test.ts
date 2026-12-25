@@ -132,4 +132,22 @@ describe('piframe-private PQ crypto', () => {
       zeroBuffer(vmk2)
     }
   })
+
+  it('binds optional extra AAD into envelope authentication without breaking legacy envelopes', () => {
+    const { vmk } = createVaultKeyHeader('aad-pw', FAST_SCRYPT)
+    try {
+      const payload = Buffer.from('domain-separated secret', 'utf8')
+      const legacyEnv = encryptFileEnvelope(vmk, payload)
+      expect(decryptFileEnvelope(vmk, legacyEnv).equals(payload)).toBe(true)
+      expect(() => decryptFileEnvelope(vmk, legacyEnv, '')).toThrow(CorruptEnvelopeError)
+      expect(() => decryptFileEnvelope(vmk, legacyEnv, 'scope:a')).toThrow(CorruptEnvelopeError)
+
+      const boundEnv = encryptFileEnvelope(vmk, payload, 'scope:a')
+      expect(decryptFileEnvelope(vmk, boundEnv, 'scope:a').equals(payload)).toBe(true)
+      expect(() => decryptFileEnvelope(vmk, boundEnv)).toThrow(CorruptEnvelopeError)
+      expect(() => decryptFileEnvelope(vmk, boundEnv, 'scope:b')).toThrow(CorruptEnvelopeError)
+    } finally {
+      zeroBuffer(vmk)
+    }
+  })
 })

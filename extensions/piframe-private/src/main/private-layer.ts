@@ -690,6 +690,18 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     }
   }
 
+  encryptPayload(vaultPath: string, plaintext: Uint8Array, aad: string): Uint8Array {
+    const vmk = this.requireVmk(vaultPath)
+    const envelope = encryptFileEnvelope(vmk, plaintext, aad)
+    return new Uint8Array(envelope.buffer, envelope.byteOffset, envelope.byteLength)
+  }
+
+  decryptPayload(vaultPath: string, envelope: Uint8Array, aad: string): Uint8Array {
+    const vmk = this.requireVmk(vaultPath)
+    const plaintext = decryptFileEnvelope(vmk, envelope, aad)
+    return new Uint8Array(plaintext.buffer, plaintext.byteOffset, plaintext.byteLength)
+  }
+
   private shouldInterceptWrite(
     vaultPath: string,
     normalized: string,
