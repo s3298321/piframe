@@ -63,32 +63,35 @@ export function AssociateTacticalMenu({
 
   useEffect(() => {
     if (!services) {
+      reqIdRef.current += 1
       setAvailable(false)
       setTargets(null)
+      setLoading(false)
       setLoadError(false)
       return
     }
     let active = true
-    const check = (): void => {
-      void services
-        .has(ASSOCIATIONS_SERVICE)
-        .then((has) => {
-          if (active) setAvailable(Boolean(has))
-        })
-        .catch(() => {
-          if (active) setAvailable(false)
-        })
-    }
-    check()
+    let seenChange = false
     const unsubscribe = services.onChanged((list) => {
       if (!active) return
+      seenChange = true
       const next = list.includes(ASSOCIATIONS_SERVICE)
       setAvailable(next)
       if (!next) {
+        reqIdRef.current += 1
         setTargets(null)
+        setLoading(false)
         setLoadError(false)
       }
     })
+    void services
+      .has(ASSOCIATIONS_SERVICE)
+      .then((has) => {
+        if (active && !seenChange) setAvailable(Boolean(has))
+      })
+      .catch(() => {
+        if (active && !seenChange) setAvailable(false)
+      })
     return () => {
       active = false
       unsubscribe()
@@ -116,12 +119,6 @@ export function AssociateTacticalMenu({
         setLoading(false)
       })
   }, [services, available])
-
-  useEffect(() => {
-    if (available) {
-      refreshTargets()
-    }
-  }, [available, refreshTargets])
 
   const toggleTactical = useCallback(
     (tactical: AssociationTarget, existing: AssociationEntry | undefined): void => {
@@ -210,14 +207,22 @@ export function AssociateTacticalMenu({
       data-associate-menu=""
       onClick={(event) => {
         event.stopPropagation()
-        if (event.currentTarget.contains(event.target as Node)) {
+        const trigger = (event.target as Element | null)?.closest('.pf-menu-trigger')
+        if (
+          trigger &&
+          event.currentTarget.contains(trigger) &&
+          trigger.getAttribute('aria-expanded') !== 'true'
+        ) {
           refreshTargets()
         }
       }}
       onKeyDown={(event) => {
         event.stopPropagation()
+        const trigger = (event.target as Element | null)?.closest('.pf-menu-trigger')
         if (
-          event.currentTarget.contains(event.target as Node) &&
+          trigger &&
+          event.currentTarget.contains(trigger) &&
+          trigger.getAttribute('aria-expanded') !== 'true' &&
           (event.key === 'Enter' ||
             event.key === ' ' ||
             event.key === 'ArrowDown' ||

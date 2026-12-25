@@ -350,6 +350,161 @@ describe('piframe-opencourse optional Organizer integration', () => {
     })
   })
 
+  it('defers listTargets() until the menu is opened and ignores a stale initial has() after onChanged()', async () => {
+    const courses = [
+      ...makeCourseList(),
+      {
+        courseId: 'course-456',
+        slug: 'rust-101',
+        title: 'Rust 101',
+        lessonCount: 1,
+        projectCount: 0,
+        progressPercent: 0,
+        progressStatus: 'not-started' as const,
+        hasNotebook: false,
+        hasPythonContent: false
+      }
+    ]
+    const fakeSvc = createFakeRendererServices({
+      available: true,
+      tacticals: [
+        {
+          id: 'tac-1',
+          title: 'Finish courses',
+          state: 'requires_action',
+          strategicGoalId: null,
+          strategicGoalTitle: null,
+          private: false,
+          associations: []
+        }
+      ]
+    })
+    const rpcCall = vi.fn(async (method: string) => {
+      if (method === 'courses.list') return courses
+      return null
+    })
+    const client = createOpenCourseClient({
+      call: rpcCall as WorkspaceExtensionContext['rpc']['call'],
+      onEvent: () => () => {}
+    })
+    const root = createRoot(container)
+
+    // Mounting LibraryView with multiple courses must make ZERO listTargets calls
+    act(() => {
+      root.render(
+        <LibraryView
+          client={client}
+          navigate={vi.fn()}
+          onSelectTab={vi.fn()}
+          services={fakeSvc.api}
+        />
+      )
+    })
+    await flush()
+
+    const triggers = container.querySelectorAll<HTMLButtonElement>('.course-card .pf-menu-trigger')
+    expect(triggers).toHaveLength(2)
+    expect(fakeSvc.call).not.toHaveBeenCalled()
+
+    // Opening one menu triggers listTargets once
+    act(() => {
+      triggers[0]!.click()
+    })
+    await flush()
+    expect(fakeSvc.call).toHaveBeenCalledTimes(1)
+    expect(fakeSvc.call).toHaveBeenCalledWith('organizer.associations', 'listTargets')
+
+    // Closing an open menu by clicking the trigger again must not trigger an extra listTargets call
+    act(() => {
+      triggers[0]!.click()
+    })
+    await flush()
+    expect(
+      fakeSvc.call.mock.calls.filter(
+        (c) => c[0] === 'organizer.associations' && c[1] === 'listTargets'
+      )
+    ).toHaveLength(1)
+
+    // Re-opening fetches fresh targets and supports toggling
+    act(() => {
+      triggers[0]!.click()
+    })
+    await flush()
+    expect(
+      fakeSvc.call.mock.calls.filter(
+        (c) => c[0] === 'organizer.associations' && c[1] === 'listTargets'
+      )
+    ).toHaveLength(2)
+
+    const parentItem = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (btn) => btn.textContent?.includes('Associate to tactical')
+    )!
+    act(() => {
+      parentItem.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+    await flush()
+    const subItem = document.body.querySelector<HTMLButtonElement>(
+      '.pf-menu-panel--submenu [role^="menuitem"]'
+    )!
+    act(() => {
+      subItem.click()
+    })
+    await flush()
+    expect(fakeSvc.call).toHaveBeenCalledWith('organizer.associations', 'addAssociation', {
+      tacticalId: 'tac-1',
+      source: 'piframe-opencourse',
+      kind: 'course',
+      name: 'Python 101',
+      reference: 'course-123'
+    })
+
+    // Stale initial has() resolving after onChanged() must NOT overwrite the newer availability state
+    let resolveHas!: (value: boolean) => void
+    const listeners = new Set<(names: string[]) => void>()
+    const racedServices: ExtensionServicesApi = {
+      has: vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveHas = resolve
+          })
+      ),
+      list: vi.fn(async () => []),
+      call: vi.fn(async () => ({ tacticals: [] })) as ExtensionServicesApi['call'],
+      onChanged: (cb) => {
+        listeners.add(cb)
+        return () => listeners.delete(cb)
+      }
+    }
+
+    act(() => {
+      root.render(
+        <AssociateTacticalMenu
+          services={racedServices}
+          kind="course"
+          reference="course-123"
+          name="Python 101"
+        />
+      )
+    })
+    act(() => {
+      for (const cb of listeners) cb(['organizer.associations'])
+    })
+    await flush()
+    expect(container.querySelector('[data-associate-menu]')).not.toBeNull()
+
+    // Late-resolving has() returning false must be ignored
+    await act(async () => {
+      resolveHas(false)
+      await Promise.resolve()
+    })
+    expect(container.querySelector('[data-associate-menu]')).not.toBeNull()
+    expect(racedServices.call).not.toHaveBeenCalled()
+
+    act(() => {
+      root.unmount()
+    })
+  })
+
   it('lists tacticals in cascading menu and toggles course and document associations without navigating cards', async () => {
     const fakeSvc = createFakeRendererServices({
       available: true,

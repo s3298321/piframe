@@ -503,6 +503,32 @@ describe('piframe-organizer Main backend', () => {
     )
     expect(failed).toEqual({ handled: false, reason: 'opener exploded' })
 
+    host.ctx.services.register('organizer.opener.ext-declining', {
+      open: async () => ({ handled: false, reason: 'Unknown kind' })
+    })
+    const declined = await host.callRpc<{ handled: boolean; reason?: string }>(
+      'organizer.openAssociation',
+      {
+        source: 'ext-declining',
+        kind: 'unknown',
+        reference: 'item-1'
+      }
+    )
+    expect(declined).toEqual({ handled: false, reason: 'Unknown kind' })
+
+    host.ctx.services.register('organizer.opener.ext-declining-empty', {
+      open: async () => ({ handled: false, reason: '' })
+    })
+    const declinedNoReason = await host.callRpc<{ handled: boolean; reason?: string }>(
+      'organizer.openAssociation',
+      {
+        source: 'ext-declining-empty',
+        kind: 'unknown',
+        reference: 'item-2'
+      }
+    )
+    expect(declinedNoReason).toEqual({ handled: false })
+
     const fsResult = await host.callRpc<{ handled: boolean; reason?: string }>(
       'organizer.openAssociation',
       {

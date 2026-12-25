@@ -536,12 +536,45 @@ function VaultWorkspaceShell({
   const [revealPath, setRevealPath] = useState<string | null>(null)
   const [fileLayerStatus, setFileLayerStatus] = useState<VaultFileLayerStatus | null>(null)
   const [pendingFileLayerPrompt, setPendingFileLayerPrompt] = useState<{
+    id: number
     mode: 'setup' | 'unlock'
     targetPath?: string | null
     reason?: string
     onUnlocked?: () => Promise<void> | void
   } | null>(null)
   const pendingFileLayerCancelRef = useRef<(() => void) | null>(null)
+  const pendingFileLayerIdRef = useRef(0)
+  const openFileLayerPrompt = useCallback(
+    (
+      nextPrompt: {
+        mode: 'setup' | 'unlock'
+        targetPath?: string | null
+        reason?: string
+        onUnlocked?: () => Promise<void> | void
+      },
+      cancelHandler?: () => void
+    ): number => {
+      const id = ++pendingFileLayerIdRef.current
+      const prevCancel = pendingFileLayerCancelRef.current
+      pendingFileLayerCancelRef.current = cancelHandler ?? null
+      prevCancel?.()
+      setPendingFileLayerPrompt({ id, ...nextPrompt })
+      return id
+    },
+    []
+  )
+  const clearFileLayerPrompt = useCallback((expectedId?: number): void => {
+    if (expectedId !== undefined && pendingFileLayerIdRef.current !== expectedId) return
+    pendingFileLayerCancelRef.current = null
+    setPendingFileLayerPrompt(null)
+  }, [])
+  const dismissFileLayerPrompt = useCallback((expectedId?: number): void => {
+    if (expectedId !== undefined && pendingFileLayerIdRef.current !== expectedId) return
+    const cancel = pendingFileLayerCancelRef.current
+    pendingFileLayerCancelRef.current = null
+    setPendingFileLayerPrompt(null)
+    cancel?.()
+  }, [])
   const fileLayerStatusRef = useRef<VaultFileLayerStatus | null>(fileLayerStatus)
   fileLayerStatusRef.current = fileLayerStatus
   const mountedRef = useRef(true)
@@ -549,6 +582,7 @@ function VaultWorkspaceShell({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      pendingFileLayerIdRef.current += 1
       const cancel = pendingFileLayerCancelRef.current
       pendingFileLayerCancelRef.current = null
       cancel?.()
@@ -833,7 +867,7 @@ function VaultWorkspaceShell({
         selectFile(created.path)
       } catch (err) {
         if (isLockedLayerError(err)) {
-          setPendingFileLayerPrompt({
+          openFileLayerPrompt({
             mode: 'unlock',
             targetPath: parentRelPath || name,
             onUnlocked: async () => {
@@ -847,7 +881,7 @@ function VaultWorkspaceShell({
         setBusy(false)
       }
     },
-    [refreshTree, selectFile]
+    [refreshTree, selectFile, openFileLayerPrompt]
   )
 
   const handleCreateFolder = useCallback(
@@ -904,7 +938,7 @@ function VaultWorkspaceShell({
         return duplicated
       } catch (err) {
         if (isLockedLayerError(err)) {
-          setPendingFileLayerPrompt({
+          openFileLayerPrompt({
             mode: 'unlock',
             targetPath: relPath,
             onUnlocked: async () => {
@@ -926,7 +960,7 @@ function VaultWorkspaceShell({
         setBusy(false)
       }
     },
-    [refreshTree]
+    [refreshTree, openFileLayerPrompt]
   )
 
   const handleDuplicateMany = useCallback(
@@ -943,7 +977,7 @@ function VaultWorkspaceShell({
           } catch (err) {
             if (isLockedLayerError(err)) {
               const remaining = relPaths.slice(i)
-              setPendingFileLayerPrompt({
+              openFileLayerPrompt({
                 mode: 'unlock',
                 targetPath: relPath,
                 onUnlocked: async () => {
@@ -965,7 +999,7 @@ function VaultWorkspaceShell({
         setBusy(false)
       }
     },
-    [refreshTree]
+    [refreshTree, openFileLayerPrompt]
   )
 
   const handleCopyEntries = useCallback(
@@ -982,7 +1016,7 @@ function VaultWorkspaceShell({
           } catch (err) {
             if (isLockedLayerError(err)) {
               const remaining = sourceRelPaths.slice(i)
-              setPendingFileLayerPrompt({
+              openFileLayerPrompt({
                 mode: 'unlock',
                 targetPath: sourceRelPath,
                 onUnlocked: async () => {
@@ -1004,7 +1038,7 @@ function VaultWorkspaceShell({
         setBusy(false)
       }
     },
-    [refreshTree]
+    [refreshTree, openFileLayerPrompt]
   )
 
   const handleDeleteConfirmed = useCallback(
@@ -1126,7 +1160,7 @@ function VaultWorkspaceShell({
         }
       } catch (err) {
         if (isLockedLayerError(err)) {
-          setPendingFileLayerPrompt({
+          openFileLayerPrompt({
             mode: 'unlock',
             targetPath: targetFolderRelPath || null,
             onUnlocked: async () => {
@@ -1140,7 +1174,7 @@ function VaultWorkspaceShell({
         setBusy(false)
       }
     },
-    [refreshTree, selectFile]
+    [refreshTree, selectFile, openFileLayerPrompt]
   )
 
   const handleRunNodeContextAction = useCallback(
@@ -1150,7 +1184,7 @@ function VaultWorkspaceShell({
       try {
         const result = await window.piframe.vault.runNodeContextAction(actionId, node.path)
         if (result.status === 'needs_auth') {
-          setPendingFileLayerPrompt({
+          openFileLayerPrompt({
             mode: result.mode,
             targetPath: node.path,
             ...(result.reason ? { reason: result.reason } : {}),
@@ -1171,7 +1205,7 @@ function VaultWorkspaceShell({
         setBusy(false)
       }
     },
-    [refreshTree]
+    [refreshTree, openFileLayerPrompt]
   )
 
   const handleRunBatchNodeContextAction = useCallback(
@@ -1185,7 +1219,7 @@ function VaultWorkspaceShell({
           const result = await window.piframe.vault.runNodeContextAction(actionId, node.path)
           if (result.status === 'needs_auth') {
             const remaining = items.slice(i)
-            setPendingFileLayerPrompt({
+            openFileLayerPrompt({
               mode: result.mode,
               targetPath: node.path,
               ...(result.reason ? { reason: result.reason } : {}),
@@ -1208,7 +1242,7 @@ function VaultWorkspaceShell({
         setBusy(false)
       }
     },
-    [refreshTree]
+    [refreshTree, openFileLayerPrompt]
   )
 
   const handleAskAbout = useCallback(
@@ -1245,13 +1279,6 @@ function VaultWorkspaceShell({
     }
   }, [fileLayerStatus])
 
-  const dismissFileLayerPrompt = useCallback((): void => {
-    const cancel = pendingFileLayerCancelRef.current
-    pendingFileLayerCancelRef.current = null
-    setPendingFileLayerPrompt(null)
-    cancel?.()
-  }, [])
-
   const requestFileLayerAuth = useCallback(
     async (opts?: { mode?: 'unlock' | 'setup'; reason?: string }): Promise<boolean> => {
       const status =
@@ -1276,25 +1303,25 @@ function VaultWorkspaceShell({
           settled = true
           resolve(value)
         }
-        const prevCancel = pendingFileLayerCancelRef.current
         const cancelCurrent = (): void => {
           resolveOnce(false)
         }
-        pendingFileLayerCancelRef.current = cancelCurrent
-        prevCancel?.()
-        setPendingFileLayerPrompt({
-          mode,
-          ...(opts?.reason ? { reason: opts.reason } : {}),
-          onUnlocked: () => {
-            if (pendingFileLayerCancelRef.current === cancelCurrent) {
-              pendingFileLayerCancelRef.current = null
+        openFileLayerPrompt(
+          {
+            mode,
+            ...(opts?.reason ? { reason: opts.reason } : {}),
+            onUnlocked: () => {
+              if (pendingFileLayerCancelRef.current === cancelCurrent) {
+                pendingFileLayerCancelRef.current = null
+              }
+              resolveOnce(true)
             }
-            resolveOnce(true)
-          }
-        })
+          },
+          cancelCurrent
+        )
       })
     },
-    []
+    [openFileLayerPrompt]
   )
 
   const fileLayerApi = useMemo<ExtensionFileLayerApi>(
@@ -1346,7 +1373,8 @@ function VaultWorkspaceShell({
       theme: themeState,
       rpc: createExtensionRpcApi(fileLayerPrompt.extensionId),
       onComplete: () => {
-        setPendingFileLayerPrompt(null)
+        if (pendingFileLayerIdRef.current !== promptState.id) return
+        clearFileLayerPrompt(promptState.id)
         void window.piframe.vault
           .getFileLayerStatus?.()
           .then((status) => {
@@ -1358,10 +1386,17 @@ function VaultWorkspaceShell({
         }
       },
       onCancel: () => {
-        dismissFileLayerPrompt()
+        dismissFileLayerPrompt(promptState.id)
       }
     }
-  }, [pendingFileLayerPrompt, fileLayerPrompt, vault.path, themeState, dismissFileLayerPrompt])
+  }, [
+    pendingFileLayerPrompt,
+    fileLayerPrompt,
+    vault.path,
+    themeState,
+    clearFileLayerPrompt,
+    dismissFileLayerPrompt
+  ])
 
   const activeFileHandler = useMemo(
     () =>
@@ -1812,7 +1847,7 @@ function VaultWorkspaceShell({
                 entryUrl={fileLayerPrompt.entryUrl}
                 label={fileLayerPrompt.label}
                 context={modalFileLayerPromptContext}
-                mountKey={`modal:${fileLayerPrompt.extensionId}:${pendingFileLayerPrompt.mode}:${pendingFileLayerPrompt.targetPath ?? ''}`}
+                mountKey={`modal:${fileLayerPrompt.extensionId}:${pendingFileLayerPrompt.id}:${pendingFileLayerPrompt.mode}:${pendingFileLayerPrompt.targetPath ?? ''}`}
                 className="file-layer-prompt-modal-mount"
               />
             </div>

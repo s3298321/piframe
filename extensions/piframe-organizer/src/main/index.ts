@@ -512,6 +512,15 @@ export function activate(ctx: PiframeMainContext): () => void {
 
     try {
       const result = await ctx.services.call(serviceName, 'open', { kind, name, reference })
+      const resultRec = asRecord(result)
+      if (resultRec.handled === false) {
+        return {
+          handled: false,
+          ...(typeof resultRec.reason === 'string' && resultRec.reason
+            ? { reason: resultRec.reason }
+            : {})
+        }
+      }
       const workspace = extractWorkspaceTarget(result)
       return workspace ? { handled: true, workspace } : { handled: true }
     } catch (err) {
