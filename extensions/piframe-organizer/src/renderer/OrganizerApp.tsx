@@ -36,6 +36,7 @@ import type {
 import { HierarchyStrip, type PurposeFilter } from './components/HierarchyStrip'
 import { ItemDetailModal } from './components/ItemDetailModal'
 import { KANBAN_COLUMNS, KanbanBoard } from './components/KanbanBoard'
+import { buildGoalColorMap } from './goal-colors'
 import { createOrganizerRpcClient } from './rpc-client'
 
 const EMPTY_SNAPSHOT: OrganizerSnapshot = {
@@ -235,6 +236,11 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [createModal])
+
+  const goalColorById = useMemo(
+    () => buildGoalColorMap(snapshot.goals, Object.keys(snapshot.lockedNameById.goals)),
+    [snapshot.goals, snapshot.lockedNameById.goals]
+  )
 
   const filteredTacticals = useMemo(() => {
     const archivedGoalIds = new Set(
@@ -610,6 +616,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
           <HierarchyStrip
             purposes={snapshot.purposes}
             goals={snapshot.goals}
+            goalColorById={goalColorById}
             purposeFilter={purposeFilter}
             goalFilter={goalFilter}
             showArchived={showArchived}
@@ -623,6 +630,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
           <KanbanBoard
             tacticals={filteredTacticals}
             goals={snapshot.goals}
+            goalColorById={goalColorById}
             lockedNameById={snapshot.lockedNameById}
             onOpenTactical={(id) => setActiveItem({ kind: 'tactical', id })}
             onMoveTactical={(id, nextState) =>

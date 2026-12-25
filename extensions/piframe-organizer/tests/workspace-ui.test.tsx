@@ -5,6 +5,11 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import mountWorkspace from '../src/renderer/workspace'
 import {
+  buildGoalColorMap,
+  computeVisibleAssociationCount,
+  GOAL_COLOR_COUNT
+} from '../src/renderer/goal-colors'
+import {
   EVENT_ORGANIZER_CHANGED,
   type OrganizerPurpose,
   type OrganizerSnapshot,
@@ -1295,6 +1300,110 @@ describe('OrganizerApp Workspace UI', () => {
       name: 'Deep Learning',
       reference: '.pi/piframe-extension-data/piframe-opencourse/courses/dl-1'
     })
+
+    act(() => {
+      unmount()
+    })
+  })
+
+  it('renders fixed 4-row tactical cards (title, date, goal, 1-row associations) with matching Bond/Panda goal colors', async () => {
+    const snap = makeBaseSnapshot()
+    snap.goals.push({
+      id: 'g2',
+      purposeId: 'p1',
+      title: 'Learn ML',
+      definition: 'Foundations',
+      result: 'Model built',
+      targetDate: '2027-01-03',
+      status: 'active',
+      journal: [],
+      private: false,
+      createdAt: '2026-12-03T00:00:00.000Z',
+      updatedAt: '2026-12-03T00:00:00.000Z'
+    })
+    snap.tacticals.push({
+      id: 't-ml',
+      strategicGoalId: 'g2',
+      title: 'Train baseline',
+      objective: '',
+      result: '',
+      targetDate: '2027-01-03',
+      state: 'requires_action',
+      associations: [
+        { id: 'm1', source: 'filesystem', kind: 'file', name: 'test.md', reference: 'test.md', addedAt: '2026-12-20T00:00:00.000Z' },
+        { id: 'm2', source: 'filesystem', kind: 'file', name: '.DS_Store', reference: '.DS_Store', addedAt: '2026-12-20T00:00:00.000Z' },
+        { id: 'm3', source: 'filesystem', kind: 'file', name: 'test.py', reference: 'test.py', addedAt: '2026-12-20T00:00:00.000Z' }
+      ],
+      journal: [],
+      private: false,
+      createdAt: '2026-12-21T00:00:00.000Z',
+      updatedAt: '2026-12-21T00:00:00.000Z'
+    })
+
+    const harness = makeHarness({ snapshot: snap })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    // Every tactical card has the exact 4 row elements in order: title, date, goal, associations
+    const cards = Array.from(container.querySelectorAll<HTMLElement>('.org-card'))
+    expect(cards.length).toBeGreaterThanOrEqual(3)
+    for (const card of cards) {
+      const rowClasses = Array.from(card.children).map((el) => el.className)
+      expect(rowClasses).toEqual([
+        'org-card-top',
+        'org-card-date-row',
+        'org-card-goal-row',
+        'org-card-assocs'
+      ])
+    }
+
+    // Matching distinct colors between Strategic Goals shelf cards and Tactical card goal pills
+    const shelfCards = Array.from(container.querySelectorAll<HTMLElement>('.org-goal-card'))
+    const g1Shelf = shelfCards.find((el) => el.textContent?.includes('Ship Organizer'))!
+    const g2Shelf = shelfCards.find((el) => el.textContent?.includes('Learn ML'))!
+    const g1Color = g1Shelf.getAttribute('data-goal-color')
+    const g2Color = g2Shelf.getAttribute('data-goal-color')
+    expect(g1Color).toMatch(/^\d+$/)
+    expect(g2Color).toMatch(/^\d+$/)
+    expect(g1Color).not.toBe(g2Color)
+
+    const t1Card = container.querySelector<HTMLElement>('.org-card[data-tactical-id="t1"]')!
+    const tMlCard = container.querySelector<HTMLElement>('.org-card[data-tactical-id="t-ml"]')!
+    expect(t1Card.querySelector('.org-goal-pill')?.getAttribute('data-goal-color')).toBe(g1Color)
+    expect(tMlCard.querySelector('.org-goal-pill')?.getAttribute('data-goal-color')).toBe(g2Color)
+
+    // Color map assigns 14 distinct colors without collisions and stays stable across lock/unlock
+    const manyGoals = Array.from({ length: GOAL_COLOR_COUNT }, (_, i) => ({ id: `goal-${i}` }))
+    const unlockedColors = buildGoalColorMap(manyGoals, [])
+    expect(new Set(unlockedColors.values()).size).toBe(GOAL_COLOR_COUNT)
+    const lockedColors = buildGoalColorMap(
+      manyGoals.slice(3),
+      manyGoals.slice(0, 3).map((g) => g.id)
+    )
+    for (const g of manyGoals) {
+      expect(lockedColors.get(g.id)).toBe(unlockedColors.get(g.id))
+    }
+
+    // 1-row association overflow calculation reserves space for '...'
+    expect(computeVisibleAssociationCount([70, 80, 70], 240, 5, 24)).toBe(3)
+    expect(computeVisibleAssociationCount([70, 80, 70], 190, 5, 24)).toBe(2)
+    expect(computeVisibleAssociationCount([70, 80, 70], 140, 5, 24)).toBe(1)
+    expect(computeVisibleAssociationCount([220, 80], 140, 5, 24)).toBe(1)
+
+    // Styles define all 14 Bond & Panda goal colors and keep text color on var(--fg)
+    const css = readFileSync(
+      path.resolve(import.meta.dirname, '../src/renderer/styles.css'),
+      'utf8'
+    )
+    for (let i = 0; i < GOAL_COLOR_COUNT; i += 1) {
+      expect(css).toContain(`.org-root [data-goal-color='${i}']`)
+      expect(css).toContain(`:root[data-theme='panda'] .org-root [data-goal-color='${i}']`)
+    }
+    expect(css).toMatch(/\.org-goal-pill\s*\{[^}]*color:\s*var\(--fg\);/)
+    expect(css).toMatch(/\.org-card-assocs\s*\{[^}]*flex-wrap:\s*nowrap;/)
 
     act(() => {
       unmount()

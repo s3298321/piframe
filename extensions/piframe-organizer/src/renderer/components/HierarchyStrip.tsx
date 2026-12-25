@@ -4,12 +4,14 @@ import type {
   OrganizerPurpose,
   OrganizerStrategicGoal
 } from '../../shared/types'
+import { getGoalColorIndex } from '../goal-colors'
 
 export type PurposeFilter = 'all' | 'standalone' | string
 
 export interface HierarchyStripProps {
   purposes: OrganizerPurpose[]
   goals: OrganizerStrategicGoal[]
+  goalColorById: ReadonlyMap<string, number>
   purposeFilter: PurposeFilter
   goalFilter: string | null
   showArchived: boolean
@@ -23,6 +25,7 @@ export interface HierarchyStripProps {
 export function HierarchyStrip({
   purposes,
   goals,
+  goalColorById,
   purposeFilter,
   goalFilter,
   showArchived,
@@ -126,10 +129,12 @@ export function HierarchyStrip({
             <div className="org-goals-scroll">
               {visibleGoals.map((goal) => {
                 const active = goalFilter === goal.id
+                const colorIdx = getGoalColorIndex(goal.id, goalColorById)
                 return (
                   <div
                     key={goal.id}
                     className={`org-goal-card${active ? ' is-active' : ''}${goal.status === 'archived' ? ' is-archived' : ''}`}
+                    data-goal-color={String(colorIdx)}
                   >
                     <button
                       type="button"

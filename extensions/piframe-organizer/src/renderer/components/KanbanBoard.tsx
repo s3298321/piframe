@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { Badge, Icon, IconButton, type IconName } from '@piframe/ui/react'
 import type {
   OrganizerLockedNames,
@@ -7,6 +7,7 @@ import type {
   TacticalAssociation,
   TacticalState
 } from '../../shared/types'
+import { computeVisibleAssociationCount, getGoalColorIndex } from '../goal-colors'
 
 export const KANBAN_COLUMNS: readonly { state: TacticalState; label: string }[] = [
   { state: 'requires_action', label: 'Requires action' },
@@ -31,12 +32,113 @@ export function getAssociationIcon(assoc: Pick<TacticalAssociation, 'source' | '
   return 'connect'
 }
 
+const ASSOC_GAP_PX = 5
+const ASSOC_MORE_WIDTH_PX = 24
+
+function TacticalAssociationRow({
+  associations,
+  onOpenAssociation
+}: {
+  associations: TacticalAssociation[]
+  onOpenAssociation: (assoc: TacticalAssociation) => void
+}): JSX.Element {
+  const rowRef = useRef<HTMLDivElement>(null)
+  const measureRef = useRef<HTMLDivElement>(null)
+  const [visibleCount, setVisibleCount] = useState(associations.length)
+
+  const recalc = (): void => {
+    const row = rowRef.current
+    const measure = measureRef.current
+    if (!row || !measure) return
+    const containerWidth = row.clientWidth
+    if (containerWidth <= 0) {
+      setVisibleCount(associations.length)
+      return
+    }
+    const items = measure.querySelectorAll<HTMLElement>('[data-assoc-measure-item]')
+    const widths: number[] = []
+    for (let i = 0; i < items.length; i += 1) {
+      widths.push(items[i]!.offsetWidth)
+    }
+    const moreEl = measure.querySelector<HTMLElement>('[data-assoc-measure-more]')
+    const moreWidth = moreEl && moreEl.offsetWidth > 0 ? moreEl.offsetWidth : ASSOC_MORE_WIDTH_PX
+    const nextCount = computeVisibleAssociationCount(widths, containerWidth, ASSOC_GAP_PX, moreWidth)
+    setVisibleCount((prev) => (prev === nextCount ? prev : nextCount))
+  }
+
+  useLayoutEffect(() => {
+    setVisibleCount(associations.length)
+    recalc()
+  }, [associations])
+
+  useEffect(() => {
+    const row = rowRef.current
+    if (!row || associations.length === 0) return
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      recalc()
+    })
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [associations])
+
+  const shown = associations.slice(0, visibleCount)
+  const hidden = associations.slice(visibleCount)
+
+  return (
+    <div ref={rowRef} className="org-card-assocs">
+      {associations.length > 0 && (
+        <div ref={measureRef} className="org-card-assocs-measure" aria-hidden="true">
+          {associations.map((assoc) => (
+            <span key={assoc.id} className="org-assoc-chip-measure" data-assoc-measure-item="">
+              <Icon name={getAssociationIcon(assoc)} size={12} />
+              <span className="org-assoc-chip-label">{assoc.name}</span>
+            </span>
+          ))}
+          <span className="org-assoc-more-measure" data-assoc-measure-more="">
+            ...
+          </span>
+        </div>
+      )}
+
+      {shown.map((assoc) => (
+        <button
+          key={assoc.id}
+          type="button"
+          className="org-assoc-chip"
+          title={assoc.reference}
+          onClick={(event) => {
+            event.stopPropagation()
+            onOpenAssociation(assoc)
+          }}
+        >
+          <Icon name={getAssociationIcon(assoc)} size={12} />
+          <span className="org-assoc-chip-label">{assoc.name}</span>
+        </button>
+      ))}
+
+      {hidden.length > 0 && (
+        <span
+          className="org-assoc-more"
+          title={hidden.map((assoc) => assoc.name).join(', ')}
+        >
+          ...
+        </span>
+      )}
+    </div>
+  )
+}
+
 export interface KanbanBoardProps {
   tacticals: OrganizerTactical[]
   goals: OrganizerStrategicGoal[]
+  goalColorById: ReadonlyMap<string, number>
   lockedNameById: OrganizerLockedNames
   onOpenTactical: (tacticalId: string) => void
-  onMoveTactical: (tacticalId: string, nextState: TacticalState) => Promise<boolean | void> | boolean | void
+  onMoveTactical: (
+    tacticalId: string,
+    nextState: TacticalState
+  ) => Promise<boolean | void> | boolean | void
   onQuickCreate: (state: TacticalState) => void
   onOpenAssociation: (assoc: TacticalAssociation) => void
 }
@@ -44,6 +146,7 @@ export interface KanbanBoardProps {
 export function KanbanBoard({
   tacticals,
   goals,
+  goalColorById,
   lockedNameById,
   onOpenTactical,
   onMoveTactical,
@@ -58,29 +161,34 @@ export function KanbanBoard({
     goalById.set(goal.id, goal)
   }
 
-  const renderGoalBadge = (tactical: OrganizerTactical): JSX.Element => {
+  const renderGoalPill = (tactical: OrganizerTactical): JSX.Element => {
     if (!tactical.strategicGoalId) {
-      return <Badge variant="tag">Standalone</Badge>
+      return <span className="org-goal-pill org-goal-pill--standalone">Standalone</span>
     }
+    const colorIdx = getGoalColorIndex(tactical.strategicGoalId, goalColorById)
     const unlockedGoal = goalById.get(tactical.strategicGoalId)
     if (unlockedGoal) {
       return (
-        <Badge variant="tag" title={unlockedGoal.title}>
-          <span className="org-card-badge-inner">
-            {unlockedGoal.private && <Icon name="lock" size={11} />}
-            <span>{unlockedGoal.title}</span>
-          </span>
-        </Badge>
+        <span
+          className="org-goal-pill"
+          data-goal-color={String(colorIdx)}
+          title={unlockedGoal.title}
+        >
+          {unlockedGoal.private && <Icon name="lock" size={11} />}
+          <span className="org-goal-pill-label">{unlockedGoal.title}</span>
+        </span>
       )
     }
     const lockedTitle = lockedNameById.goals[tactical.strategicGoalId]
     return (
-      <Badge variant="tag" title={lockedTitle ?? 'Private goal'}>
-        <span className="org-card-badge-inner">
-          <Icon name="lock" size={11} />
-          <span>{lockedTitle ?? 'Private goal'}</span>
-        </span>
-      </Badge>
+      <span
+        className="org-goal-pill"
+        data-goal-color={String(colorIdx)}
+        title={lockedTitle ?? 'Private goal'}
+      >
+        <Icon name="lock" size={11} />
+        <span className="org-goal-pill-label">{lockedTitle ?? 'Private goal'}</span>
+      </span>
     )
   }
 
@@ -160,6 +268,7 @@ export function KanbanBoard({
                         <button
                           type="button"
                           className="org-card-title-btn"
+                          title={tactical.title}
                           onClick={(event) => {
                             event.stopPropagation()
                             onOpenTactical(tactical.id)
@@ -174,32 +283,18 @@ export function KanbanBoard({
                         )}
                       </div>
 
-                      <div className="org-card-meta">
-                        {renderGoalBadge(tactical)}
+                      <div className="org-card-date-row">
                         {tactical.targetDate && (
                           <span className="org-card-date">{tactical.targetDate}</span>
                         )}
                       </div>
 
-                      {tactical.associations.length > 0 && (
-                        <div className="org-card-assocs">
-                          {tactical.associations.map((assoc) => (
-                            <button
-                              key={assoc.id}
-                              type="button"
-                              className="org-assoc-chip"
-                              title={assoc.reference}
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                onOpenAssociation(assoc)
-                              }}
-                            >
-                              <Icon name={getAssociationIcon(assoc)} size={12} />
-                              <span className="org-assoc-chip-label">{assoc.name}</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                      <div className="org-card-goal-row">{renderGoalPill(tactical)}</div>
+
+                      <TacticalAssociationRow
+                        associations={tactical.associations}
+                        onOpenAssociation={onOpenAssociation}
+                      />
                     </article>
                   ))
                 )}

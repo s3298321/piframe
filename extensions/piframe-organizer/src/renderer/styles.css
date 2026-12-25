@@ -205,9 +205,9 @@
   flex: 0 0 auto;
   min-width: 190px;
   max-width: 260px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--org-goal-border, var(--border));
   border-radius: var(--pf-radius-md, 8px);
-  background: var(--card);
+  background: var(--org-goal-bg, var(--card));
   color: var(--fg);
   padding: 0.35rem 0.35rem 0.35rem 0.6rem;
   transition:
@@ -217,13 +217,14 @@
 }
 
 .org-goal-card:hover {
-  border-color: var(--border-strong);
+  background: var(--org-goal-bg-hover, var(--card));
+  border-color: var(--org-goal-border-strong, var(--border-strong));
 }
 
 .org-goal-card.is-active {
-  background: var(--selected);
-  border-color: var(--border-strong);
-  box-shadow: inset 0 0 0 1px var(--selected-edge);
+  background: var(--org-goal-bg-active, var(--selected));
+  border-color: var(--org-goal-border-strong, var(--border-strong));
+  box-shadow: inset 0 0 0 1px var(--org-goal-border-strong, var(--selected-edge));
 }
 
 .org-goal-card.is-archived {
@@ -270,7 +271,7 @@
   align-items: center;
   gap: 0.45rem;
   font-size: 0.72rem;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--fg) 74%, transparent);
   white-space: nowrap;
 }
 
@@ -280,6 +281,220 @@
 
 .org-goal-open-btn {
   align-self: flex-start;
+}
+
+/* ---------- Strategic Goal Palette (14 Bond dark & Panda light tints; text stays var(--fg)) ---------- */
+
+.org-root [data-goal-color='0'] {
+  --org-goal-bg: #1b2738;
+  --org-goal-bg-hover: #213045;
+  --org-goal-bg-active: #273851;
+  --org-goal-border: #314b6e;
+  --org-goal-border-strong: #496e9e;
+}
+.org-root [data-goal-color='1'] {
+  --org-goal-bg: #172c22;
+  --org-goal-bg-hover: #1d362a;
+  --org-goal-bg-active: #224032;
+  --org-goal-border: #2c5440;
+  --org-goal-border-strong: #417a5e;
+}
+.org-root [data-goal-color='2'] {
+  --org-goal-bg: #322614;
+  --org-goal-bg-hover: #3d2e18;
+  --org-goal-bg-active: #47361c;
+  --org-goal-border: #5e4724;
+  --org-goal-border-strong: #876736;
+}
+.org-root [data-goal-color='3'] {
+  --org-goal-bg: #261e38;
+  --org-goal-bg-hover: #2f2545;
+  --org-goal-bg-active: #372c52;
+  --org-goal-border: #4a3a6e;
+  --org-goal-border-strong: #6b559c;
+}
+.org-root [data-goal-color='4'] {
+  --org-goal-bg: #351c24;
+  --org-goal-bg-hover: #40222c;
+  --org-goal-bg-active: #4b2834;
+  --org-goal-border: #663544;
+  --org-goal-border-strong: #914e63;
+}
+.org-root [data-goal-color='5'] {
+  --org-goal-bg: #162b2e;
+  --org-goal-bg-hover: #1b3538;
+  --org-goal-bg-active: #213f43;
+  --org-goal-border: #2a5358;
+  --org-goal-border-strong: #3f7980;
+}
+.org-root [data-goal-color='6'] {
+  --org-goal-bg: #342117;
+  --org-goal-bg-hover: #3f281c;
+  --org-goal-bg-active: #4a2f21;
+  --org-goal-border: #633e2a;
+  --org-goal-border-strong: #8f5b3f;
+}
+.org-root [data-goal-color='7'] {
+  --org-goal-bg: #1e233b;
+  --org-goal-bg-hover: #252b47;
+  --org-goal-bg-active: #2c3354;
+  --org-goal-border: #3a4470;
+  --org-goal-border-strong: #55639e;
+}
+.org-root [data-goal-color='8'] {
+  --org-goal-bg: #242c17;
+  --org-goal-bg-hover: #2c361c;
+  --org-goal-bg-active: #344021;
+  --org-goal-border: #46572b;
+  --org-goal-border-strong: #677f40;
+}
+.org-root [data-goal-color='9'] {
+  --org-goal-bg: #311c30;
+  --org-goal-bg-hover: #3c223b;
+  --org-goal-bg-active: #472846;
+  --org-goal-border: #5e355c;
+  --org-goal-border-strong: #884e85;
+}
+.org-root [data-goal-color='10'] {
+  --org-goal-bg: #172a36;
+  --org-goal-bg-hover: #1c3342;
+  --org-goal-bg-active: #223d4f;
+  --org-goal-border: #2c5169;
+  --org-goal-border-strong: #417696;
+}
+.org-root [data-goal-color='11'] {
+  --org-goal-bg: #351c1c;
+  --org-goal-bg-hover: #402222;
+  --org-goal-bg-active: #4c2828;
+  --org-goal-border: #663535;
+  --org-goal-border-strong: #944f4f;
+}
+.org-root [data-goal-color='12'] {
+  --org-goal-bg: #1a2d28;
+  --org-goal-bg-hover: #203731;
+  --org-goal-bg-active: #26423a;
+  --org-goal-border: #32574d;
+  --org-goal-border-strong: #497e70;
+}
+.org-root [data-goal-color='13'] {
+  --org-goal-bg: #2f2915;
+  --org-goal-bg-hover: #3a321a;
+  --org-goal-bg-active: #453c1f;
+  --org-goal-border: #5c5027;
+  --org-goal-border-strong: #85743a;
+}
+
+:root[data-appearance='light'] .org-root [data-goal-color='0'],
+:root[data-theme='panda'] .org-root [data-goal-color='0'] {
+  --org-goal-bg: #e2edf9;
+  --org-goal-bg-hover: #d5e4f6;
+  --org-goal-bg-active: #c8dcf3;
+  --org-goal-border: #b3cce8;
+  --org-goal-border-strong: #7fa6d4;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='1'],
+:root[data-theme='panda'] .org-root [data-goal-color='1'] {
+  --org-goal-bg: #e0f3e8;
+  --org-goal-bg-hover: #d1ecdc;
+  --org-goal-bg-active: #c3e5d1;
+  --org-goal-border: #a9d5bc;
+  --org-goal-border-strong: #71b590;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='2'],
+:root[data-theme='panda'] .org-root [data-goal-color='2'] {
+  --org-goal-bg: #faefd9;
+  --org-goal-bg-hover: #f5e5c7;
+  --org-goal-bg-active: #f0dbb4;
+  --org-goal-border: #e1c695;
+  --org-goal-border-strong: #c8a05a;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='3'],
+:root[data-theme='panda'] .org-root [data-goal-color='3'] {
+  --org-goal-bg: #ece5fa;
+  --org-goal-bg-hover: #e1d7f6;
+  --org-goal-bg-active: #d6c8f3;
+  --org-goal-border: #c5b5e8;
+  --org-goal-border-strong: #987fd1;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='4'],
+:root[data-theme='panda'] .org-root [data-goal-color='4'] {
+  --org-goal-bg: #f9e4ea;
+  --org-goal-bg-hover: #f4d6df;
+  --org-goal-bg-active: #efc8d4;
+  --org-goal-border: #e2b4c2;
+  --org-goal-border-strong: #c97f96;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='5'],
+:root[data-theme='panda'] .org-root [data-goal-color='5'] {
+  --org-goal-bg: #dff2f3;
+  --org-goal-bg-hover: #cfe9eb;
+  --org-goal-bg-active: #bfe1e3;
+  --org-goal-border: #a5d2d5;
+  --org-goal-border-strong: #6cb0b5;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='6'],
+:root[data-theme='panda'] .org-root [data-goal-color='6'] {
+  --org-goal-bg: #fae8df;
+  --org-goal-bg-hover: #f5dbce;
+  --org-goal-bg-active: #f0cebd;
+  --org-goal-border: #e2baa6;
+  --org-goal-border-strong: #ca8a6c;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='7'],
+:root[data-theme='panda'] .org-root [data-goal-color='7'] {
+  --org-goal-bg: #e5e8fa;
+  --org-goal-bg-hover: #d8ddf6;
+  --org-goal-bg-active: #cbd2f2;
+  --org-goal-border: #b7bfe8;
+  --org-goal-border-strong: #8490cf;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='8'],
+:root[data-theme='panda'] .org-root [data-goal-color='8'] {
+  --org-goal-bg: #ebf2dd;
+  --org-goal-bg-hover: #e0ebcc;
+  --org-goal-bg-active: #d5e4bb;
+  --org-goal-border: #c1d4a0;
+  --org-goal-border-strong: #93b362;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='9'],
+:root[data-theme='panda'] .org-root [data-goal-color='9'] {
+  --org-goal-bg: #f6e4f5;
+  --org-goal-bg-hover: #efd6ee;
+  --org-goal-bg-active: #e8c7e6;
+  --org-goal-border: #d9b2d7;
+  --org-goal-border-strong: #b97cb6;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='10'],
+:root[data-theme='panda'] .org-root [data-goal-color='10'] {
+  --org-goal-bg: #e0f0f9;
+  --org-goal-bg-hover: #d1e7f5;
+  --org-goal-bg-active: #c2dff1;
+  --org-goal-border: #a9cfe5;
+  --org-goal-border-strong: #71aad0;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='11'],
+:root[data-theme='panda'] .org-root [data-goal-color='11'] {
+  --org-goal-bg: #f9e4e4;
+  --org-goal-bg-hover: #f4d6d6;
+  --org-goal-bg-active: #efc7c7;
+  --org-goal-border: #e2b5b5;
+  --org-goal-border-strong: #c88080;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='12'],
+:root[data-theme='panda'] .org-root [data-goal-color='12'] {
+  --org-goal-bg: #e1f3ee;
+  --org-goal-bg-hover: #d2ece5;
+  --org-goal-bg-active: #c4e4dc;
+  --org-goal-border: #add6cb;
+  --org-goal-border-strong: #75b5a5;
+}
+:root[data-appearance='light'] .org-root [data-goal-color='13'],
+:root[data-theme='panda'] .org-root [data-goal-color='13'] {
+  --org-goal-bg: #f7f1da;
+  --org-goal-bg-hover: #f1e8c7;
+  --org-goal-bg-active: #ebdfb4;
+  --org-goal-border: #dcd09c;
+  --org-goal-border-strong: #bdb062;
 }
 
 /* ---------- 5-Column Kanban Board ---------- */
@@ -364,8 +579,8 @@
 .org-card {
   display: flex;
   flex-direction: column;
-  gap: 0.42rem;
-  padding: 0.6rem 0.65rem;
+  gap: 0.32rem;
+  padding: 0.58rem 0.65rem;
   border: 1px solid var(--border);
   border-radius: var(--pf-radius-md, 8px);
   background: var(--card);
@@ -386,14 +601,18 @@
   opacity: 0.5;
 }
 
+/* Row 1: Title (fixed single line) */
 .org-card-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 0.35rem;
+  height: 20px;
+  min-width: 0;
 }
 
 .org-card-title-btn {
+  flex: 1 1 auto;
   border: 0;
   background: transparent;
   padding: 0;
@@ -401,11 +620,13 @@
   font-family: inherit;
   font-size: 0.84rem;
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 20px;
   text-align: left;
   cursor: pointer;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .org-card-title-btn:focus-visible {
@@ -416,45 +637,104 @@
 
 .org-card-lock {
   flex: none;
-  color: var(--muted);
-  margin-top: 2px;
-}
-
-.org-card-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-
-.org-card-badge-inner {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  max-width: 165px;
+  color: var(--muted);
+}
+
+/* Row 2: Target date (fixed height slot directly below title) */
+.org-card-date-row {
+  display: flex;
+  align-items: center;
+  height: 18px;
+  min-width: 0;
+}
+
+.org-card-date {
+  font-size: 0.72rem;
+  line-height: 18px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Row 3: Strategic goal pill (fixed height slot directly below date) */
+.org-card-goal-row {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  min-width: 0;
+}
+
+.org-goal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  height: 22px;
+  max-width: 100%;
+  padding: 0 0.5rem;
+  border: 1px solid var(--org-goal-border, var(--border));
+  border-radius: var(--pf-radius-sm, 5px);
+  background: var(--org-goal-bg, var(--chip-bg));
+  color: var(--fg);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1;
+  min-width: 0;
+}
+
+.org-goal-pill--standalone {
+  background: var(--chip-bg);
+  border-color: var(--border);
+  color: var(--muted);
+}
+
+.org-goal-pill-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.org-card-date {
-  font-size: 0.72rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
+/* Row 4: Associations (strictly 1 row max, ends with ... when overflowing) */
 .org-card-assocs {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  height: 24px;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.org-assoc-chip {
+.org-card-assocs-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.org-assoc-chip,
+.org-assoc-chip-measure {
   display: inline-flex;
   align-items: center;
   gap: 0.28rem;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 100%;
-  padding: 0.16rem 0.45rem;
+  height: 22px;
+  padding: 0 0.45rem;
   border: 1px solid var(--border);
   border-radius: var(--pf-radius-sm, 5px);
   background: var(--chip-bg);
@@ -462,12 +742,18 @@
   font-family: inherit;
   font-size: 0.72rem;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color 140ms ease,
     border-color 140ms ease,
     color 140ms ease;
+}
+
+.org-assoc-chip-measure {
+  flex: 0 0 auto;
+  max-width: none;
 }
 
 .org-assoc-chip:hover {
@@ -480,6 +766,25 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.org-assoc-more,
+.org-assoc-more-measure {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-sm, 5px);
+  background: var(--chip-bg);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  user-select: none;
 }
 
 /* ---------- Modal Sheet (inside .org-root so parking hides it cleanly) ---------- */
