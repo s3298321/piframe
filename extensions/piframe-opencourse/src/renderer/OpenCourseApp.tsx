@@ -3,6 +3,7 @@ import { clampReadingScale } from '@piframe/ui/core'
 import type {
   ActiveOpenCourseView,
   NotebookStatus,
+  OpenCourseNavigationTarget,
   PythonEnvSelection,
   ReviewSession,
   ThemeState,
@@ -82,6 +83,35 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
     },
     [navigate]
   )
+
+  // Handle cold-start pending navigation and live opener events.
+  useEffect(() => {
+    let alive = true
+    let receivedLive = false
+    const applyTarget = (target: OpenCourseNavigationTarget | null | undefined): void => {
+      if (!alive || !target) return
+      if (target.kind === 'course' && target.courseId) {
+        navigate({ name: 'course', courseId: target.courseId })
+      } else if (target.kind === 'documentOverview' && target.documentId) {
+        navigate({ name: 'documentOverview', documentId: target.documentId })
+      }
+    }
+    void client
+      .consumePendingNavigation()
+      .then((target) => {
+        if (!receivedLive) applyTarget(target)
+      })
+      .catch(() => undefined)
+    const off = client.onNavigate((target) => {
+      receivedLive = true
+      applyTarget(target)
+      void client.consumePendingNavigation().catch(() => undefined)
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [client, navigate])
 
   // Keep both content tab counts live even when the other library view isn't mounted yet.
   useEffect(() => {
@@ -336,6 +366,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
               documentsCount={documentsCount}
               onSelectTab={selectContentTab}
               onCountChange={setCoursesCount}
+              services={ctx.services}
             />
           )}
 
@@ -347,6 +378,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
               onOpenEnvPicker={() => setEnvPickerOpen(true)}
               onOpenExternal={ctx.onOpenExternal}
               navigate={navigate}
+              services={ctx.services}
             />
           )}
 
@@ -414,6 +446,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
                 documentsCount={documentsCount}
                 onSelectTab={selectContentTab}
                 onCountChange={setDocumentsCount}
+                services={ctx.services}
               />
             )}
 
@@ -423,6 +456,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
                 client={client}
                 onOpenExternal={ctx.onOpenExternal}
                 navigate={navigate}
+                services={ctx.services}
               />
             )}
 

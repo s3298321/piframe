@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 import { Badge, Banner, Button, ConfirmDialog, Input, LoadingState } from '@piframe/ui/react'
 import { documentProgressPercent } from '../../core/documents/progress'
-import type { DocumentView } from '../../shared/types'
+import type { DocumentView, ExtensionServicesApi } from '../../shared/types'
+import { AssociateTacticalMenu } from '../components/AssociateTacticalMenu'
 import { DocumentReviewControls } from '../components/PersonalCardsModal'
 import type { Screen } from '../routes'
 import type { OpenCourseClient } from '../rpc-client'
@@ -9,12 +10,14 @@ import type { OpenCourseClient } from '../rpc-client'
 export function DocumentOverviewView({
   documentId,
   client,
-  navigate
+  navigate,
+  services
 }: {
   documentId: string
   client: OpenCourseClient
   onOpenExternal?: (url: string) => Promise<void>
   navigate: (screen: Screen) => void
+  services?: ExtensionServicesApi
 }): JSX.Element {
   const [doc, setDoc] = useState<DocumentView | null>(null)
   const [editingTitle, setEditingTitle] = useState(false)
@@ -96,6 +99,13 @@ export function DocumentOverviewView({
               <Badge>Local</Badge>
             </div>
             <div className="actions course-server-actions">
+              <AssociateTacticalMenu
+                services={services}
+                kind="document"
+                reference={doc.id}
+                name={doc.title}
+                variant="button"
+              />
               <Button
                 icon="edit"
                 variant="secondary"

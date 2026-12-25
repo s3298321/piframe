@@ -13,13 +13,16 @@ import {
   EVENT_COURSES_CHANGED,
   EVENT_DOCUMENTS_CHANGED,
   EVENT_ENV_CHANGED,
+  EVENT_NAVIGATE,
   EVENT_NOTEBOOK,
   EVENT_REVIEW_CHANGED,
   EVENT_RUN_DATA,
+  EXTENSION_ID,
   type ActiveOpenCourseView,
   type CellRunRequest,
   type CellTarget,
   type ExerciseTarget,
+  type OpenCourseNavigationTarget,
   type PiframeMainContext,
   type ProjectTarget,
   type ReviewCount,
@@ -83,8 +86,43 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     ctx.registerRpc('courses.list', () => [])
     ctx.registerRpc('documents.list', () => [])
     ctx.registerRpc('env.discover', async () => discoverPythonEnvironments())
+    ctx.registerRpc('opencourse.consumePendingNavigation', () => null)
     return async () => {}
   }
+
+  let pendingNavigation: OpenCourseNavigationTarget | null = null
+  ctx.registerRpc('opencourse.consumePendingNavigation', () => {
+    const next = pendingNavigation
+    pendingNavigation = null
+    return next
+  })
+
+  const unregisterOpener = ctx.services?.register(`organizer.opener.${EXTENSION_ID}`, {
+    open: (params: unknown) => {
+      const rec = asRecord(params)
+      const kind = typeof rec.kind === 'string' ? rec.kind : ''
+      const reference = typeof rec.reference === 'string' ? rec.reference.trim() : ''
+      if (!reference) {
+        return { handled: false, reason: 'Missing or empty reference.' }
+      }
+      let target: OpenCourseNavigationTarget
+      if (kind === 'course') {
+        target = { kind: 'course', courseId: reference }
+      } else if (kind === 'document') {
+        target = { kind: 'documentOverview', documentId: reference }
+      } else {
+        return { handled: false, reason: `Unsupported association kind '${kind}'.` }
+      }
+      pendingNavigation = target
+      ctx.emit(EVENT_NAVIGATE, target)
+      return {
+        workspace: {
+          extensionId: EXTENSION_ID,
+          workspaceId: 'opencourse'
+        }
+      }
+    }
+  })
 
   const workerPath = path.join(ctx.extensionDir, 'resources', 'worker.py')
   const pdfWorkerPath = path.join(ctx.extensionDir, 'dist', 'piframe', 'document-worker.mjs')
@@ -510,6 +548,8 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
 
   return async () => {
+    pendingNavigation = null
+    unregisterOpener?.()
     if (globalThis.__PIFRAME_OPENCOURSE__ === hook) {
       globalThis.__PIFRAME_OPENCOURSE__ = undefined
     }

@@ -15,6 +15,11 @@ export const EVENT_REVIEW_CHANGED = 'opencourse:reviewChanged'
 export const EVENT_NOTEBOOK = 'opencourse:notebookEvent'
 export const EVENT_RUN_DATA = 'opencourse:runData'
 export const EVENT_ENV_CHANGED = 'opencourse:envChanged'
+export const EVENT_NAVIGATE = 'opencourse.navigate'
+
+export type OpenCourseNavigationTarget =
+  | { kind: 'course'; courseId: string }
+  | { kind: 'documentOverview'; documentId: string }
 
 // =============================================================================
 // piframe Host Context Contracts (mirrors piframe/src/renderer/extensions/ExtensionHost.tsx)
@@ -48,6 +53,13 @@ export interface ExtensionSettingsApi {
   reset: (scope?: 'user' | 'project') => Promise<void>
 }
 
+export interface ExtensionServicesApi {
+  has: (name: string) => Promise<boolean>
+  list: () => Promise<string[]>
+  call: <T = unknown>(name: string, method: string, params?: unknown) => Promise<T>
+  onChanged: (cb: (services: string[]) => void) => () => void
+}
+
 export interface WorkspaceExtensionContext {
   readonly kind: 'workspace'
   readonly extensionId: string
@@ -57,6 +69,7 @@ export interface WorkspaceExtensionContext {
   readonly textScale?: number
   readonly rpc: ExtensionRpcApi
   readonly settings: ExtensionSettingsApi
+  readonly services?: ExtensionServicesApi
   readonly chat: {
     askAbout: (quote: ChatQuote) => void
     openChat: () => void
@@ -117,13 +130,24 @@ export interface ExtensionBackendSettingsApi {
   reset: (scope?: 'user' | 'project') => void
 }
 
+export type BackendRpcHandler = (params: unknown) => Promise<unknown> | unknown
+
+export interface ExtensionBackendServicesApi {
+  register: (name: string, handlers: Record<string, BackendRpcHandler>) => () => void
+  has: (name: string) => boolean
+  list: () => string[]
+  call: <T = unknown>(name: string, method: string, params?: unknown) => Promise<T>
+  onChanged: (cb: (services: string[]) => void) => () => void
+}
+
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
   vaultPath: string | null
-  registerRpc: (method: string, handler: (params: unknown) => Promise<unknown> | unknown) => void
+  registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
   settings?: ExtensionBackendSettingsApi
+  services?: ExtensionBackendServicesApi
 }
 
 // =============================================================================

@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { Badge, Banner, Button, IconButton, LoadingState, SearchInput, Tabs } from '@piframe/ui/react'
-import type { CourseProgressStatus, CourseSummary, ImportResult } from '../../shared/types'
+import type {
+  CourseProgressStatus,
+  CourseSummary,
+  ExtensionServicesApi,
+  ImportResult
+} from '../../shared/types'
+import { AssociateTacticalMenu } from '../components/AssociateTacticalMenu'
 import CourseCardMedia from '../components/CourseCardMedia'
 import { Html } from '../components/Html'
 import { compareLibraryCourses, courseStatus } from '../library-courses'
@@ -30,7 +36,8 @@ export function LibraryView({
   coursesCount,
   documentsCount,
   onSelectTab,
-  onCountChange
+  onCountChange,
+  services
 }: {
   client: OpenCourseClient
   navigate: (screen: Screen) => void
@@ -38,6 +45,7 @@ export function LibraryView({
   documentsCount?: number
   onSelectTab: (tab: 'courses' | 'documents') => void
   onCountChange?: (count: number) => void
+  services?: ExtensionServicesApi
 }): JSX.Element {
   const [courses, setCourses] = useState<CourseSummary[] | null>(null)
   const [query, setQuery] = useState('')
@@ -228,7 +236,16 @@ export function LibraryView({
                 course.error ? (
                   <div key={course.courseId} className="course-card broken">
                     <div className="course-card-content">
-                      <h3 title={course.title}>{course.title}</h3>
+                      <div className="course-card-head">
+                        <h3 title={course.title}>{course.title}</h3>
+                        <AssociateTacticalMenu
+                          services={services}
+                          kind="course"
+                          reference={course.courseId}
+                          name={course.title}
+                          variant="icon"
+                        />
+                      </div>
                       <p>This course could not be loaded: {course.error}</p>
                     </div>
                   </div>
@@ -248,7 +265,16 @@ export function LibraryView({
                   >
                     <CourseCardMedia coverUrl={course.coverUrl} tags={course.tags} />
                     <div className="course-card-content">
-                      <h3 title={course.title}>{course.title}</h3>
+                      <div className="course-card-head">
+                        <h3 title={course.title}>{course.title}</h3>
+                        <AssociateTacticalMenu
+                          services={services}
+                          kind="course"
+                          reference={course.courseId}
+                          name={course.title}
+                          variant="icon"
+                        />
+                      </div>
                       <div className="meta course-card-meta">
                         {course.subject ? `${course.subject} · ` : ''}
                         {course.difficulty ?? 'beginner'} · {course.lessonCount} lessons

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { Badge, Banner, IconButton, LoadingState, SearchInput, Tabs } from '@piframe/ui/react'
 import { documentProgressPercent } from '../../core/documents/progress'
-import type { DocumentSummary } from '../../shared/types'
+import type { DocumentSummary, ExtensionServicesApi } from '../../shared/types'
+import { AssociateTacticalMenu } from '../components/AssociateTacticalMenu'
 import type { Screen } from '../routes'
 import type { OpenCourseClient } from '../rpc-client'
 
@@ -11,7 +12,8 @@ export function DocumentsView({
   coursesCount,
   documentsCount,
   onSelectTab,
-  onCountChange
+  onCountChange,
+  services
 }: {
   client: OpenCourseClient
   navigate: (screen: Screen) => void
@@ -19,6 +21,7 @@ export function DocumentsView({
   documentsCount?: number
   onSelectTab: (tab: 'courses' | 'documents') => void
   onCountChange?: (count: number) => void
+  services?: ExtensionServicesApi
 }): JSX.Element {
   const [documents, setDocuments] = useState<DocumentSummary[] | null>(null)
   const [query, setQuery] = useState('')
@@ -215,6 +218,14 @@ export function DocumentsView({
                           </div>
                         </div>
                       </button>
+                      <AssociateTacticalMenu
+                        services={services}
+                        kind="document"
+                        reference={document.id}
+                        name={document.title}
+                        variant="icon"
+                        className="document-card-menu"
+                      />
                     </article>
                   ))}
                 </div>

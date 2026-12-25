@@ -6,10 +6,12 @@ import { runtimeLabel } from '../../core/toolchains/python'
 import type {
   CourseProgress,
   CourseView,
+  ExtensionServicesApi,
   PythonEnvSelection,
   ReviewCount,
   ReviewSummary
 } from '../../shared/types'
+import { AssociateTacticalMenu } from '../components/AssociateTacticalMenu'
 import CompletionMark from '../components/CompletionMark'
 import CourseDescription from '../components/CourseDescription'
 import CoursePrerequisites from '../components/CoursePrerequisites'
@@ -22,7 +24,8 @@ import type { OpenCourseClient } from '../rpc-client'
 export function CourseDetailView({
   courseId,
   client,
-  navigate
+  navigate,
+  services
 }: {
   courseId: string
   client: OpenCourseClient
@@ -30,6 +33,7 @@ export function CourseDetailView({
   onOpenEnvPicker: () => void
   onOpenExternal?: (url: string) => Promise<void>
   navigate: (screen: Screen) => void
+  services?: ExtensionServicesApi
 }): JSX.Element {
   const [course, setCourse] = useState<CourseView | null>(null)
   const [progress, setProgress] = useState<CourseProgress | null>(null)
@@ -133,6 +137,13 @@ export function CourseDetailView({
               {course.version && <Badge mono>v{course.version}</Badge>}
             </div>
             <div className="actions course-server-actions">
+              <AssociateTacticalMenu
+                services={services}
+                kind="course"
+                reference={course.courseId}
+                name={course.title}
+                variant="button"
+              />
               <Button
                 icon="trash"
                 variant="danger"

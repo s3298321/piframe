@@ -18,6 +18,7 @@ import type {
   NotebookEvent,
   NotebookSaveResult,
   NotebookStatus,
+  OpenCourseNavigationTarget,
   PersonalCard,
   ProjectTarget,
   ProjectWorkspace,
@@ -38,6 +39,7 @@ import {
   EVENT_COURSES_CHANGED,
   EVENT_DOCUMENTS_CHANGED,
   EVENT_ENV_CHANGED,
+  EVENT_NAVIGATE,
   EVENT_NOTEBOOK,
   EVENT_REVIEW_CHANGED,
   EVENT_RUN_DATA
@@ -47,6 +49,8 @@ export function createOpenCourseClient(rpc: ExtensionRpcApi) {
   return {
     setActiveView: (view: ActiveOpenCourseView) =>
       rpc.call<{ ok: true }>('context.setActiveView', view),
+    consumePendingNavigation: () =>
+      rpc.call<OpenCourseNavigationTarget | null>('opencourse.consumePendingNavigation'),
 
     // Courses
     listCourses: () => rpc.call<CourseSummary[]>('courses.list'),
@@ -210,6 +214,12 @@ export function createOpenCourseClient(rpc: ExtensionRpcApi) {
         if (evt.event === EVENT_ENV_CHANGED) {
           const p = evt.payload as { courseId?: string | null } | undefined
           fn(p?.courseId)
+        }
+      }),
+    onNavigate: (fn: (target: OpenCourseNavigationTarget) => void) =>
+      rpc.onEvent((evt) => {
+        if (evt.event === EVENT_NAVIGATE && evt.payload) {
+          fn(evt.payload as OpenCourseNavigationTarget)
         }
       })
   }

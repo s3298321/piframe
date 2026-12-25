@@ -476,6 +476,64 @@
   overflow: hidden;
 }
 
+.oc-root .course-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  flex: none;
+}
+
+.oc-root .course-card-head h3 {
+  flex: 1;
+  min-width: 0;
+}
+
+.oc-root .oc-associate-menu-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.oc-root .oc-associate-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 28px;
+  padding: 0 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control, 6px);
+  background: var(--card);
+  background-clip: padding-box;
+  color: var(--fg);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.oc-root .oc-associate-menu-btn:hover:not(:disabled),
+.oc-root .oc-associate-menu-btn.open {
+  background: var(--chip-bg);
+}
+
+.oc-root .oc-associate-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--pf-radius-control, 6px);
+  background: transparent;
+  color: var(--muted);
+}
+
+.oc-root .oc-associate-menu-icon:hover:not(:disabled),
+.oc-root .oc-associate-menu-icon.open {
+  background: var(--chip-bg);
+  color: var(--fg);
+}
+
 .oc-root .course-card p {
   margin: 0.35rem 0 0.6rem;
   color: var(--muted);
@@ -1676,6 +1734,8 @@
 }
 
 .oc-root .document-card {
+  display: flex;
+  align-items: flex-start;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--card);
@@ -1689,7 +1749,8 @@
 
 .oc-root .document-card-open {
   display: flex;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 24px;
   gap: 18px;
   text-align: left;
@@ -1697,6 +1758,10 @@
   background: none;
   border: 0;
   white-space: normal;
+}
+
+.oc-root .document-card-menu {
+  margin: 16px 14px 0 0;
 }
 
 .oc-root .document-card-open h3 {
