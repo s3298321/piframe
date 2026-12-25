@@ -482,4 +482,52 @@ describe('Menu & ContextMenu cascading submenus', () => {
     ).find((el) => /Level 2/i.test(el.textContent ?? ''))!
     expect(level2BtnAfter.classList.contains('active')).toBe(true)
   })
+
+  it('positions submenu to the right of the parent menu panel with a visible 6px gap', () => {
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1200)
+    mount(
+      <ContextMenu
+        point={{ x: 40, y: 40 }}
+        onClose={vi.fn()}
+        items={[
+          {
+            id: 'parent',
+            label: 'Associate to tactical',
+            children: [{ id: 'child', label: 'Tactical A', onSelect: vi.fn() }]
+          }
+        ]}
+      />
+    )
+    const rootMenu = document.body.querySelector<HTMLElement>('[role="menu"]')!
+    const parentBtn = rootMenu.querySelector<HTMLButtonElement>('[role="menuitem"]')!
+    vi.spyOn(rootMenu, 'getBoundingClientRect').mockReturnValue({
+      left: 40,
+      right: 260,
+      top: 40,
+      bottom: 200,
+      width: 220,
+      height: 160,
+      x: 40,
+      y: 40,
+      toJSON: () => ({})
+    } as DOMRect)
+    vi.spyOn(parentBtn, 'getBoundingClientRect').mockReturnValue({
+      left: 45,
+      right: 255,
+      top: 76,
+      bottom: 104,
+      width: 210,
+      height: 28,
+      x: 45,
+      y: 76,
+      toJSON: () => ({})
+    } as DOMRect)
+
+    act(() => {
+      parentBtn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+    const menus = document.body.querySelectorAll<HTMLElement>('[role="menu"]')
+    expect(menus).toHaveLength(2)
+    expect(Number.parseFloat(menus[1]!.style.left)).toBe(266)
+  })
 })

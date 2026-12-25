@@ -140,12 +140,15 @@ function MenuPortal({
       const parentButton = parentAnchorRef?.current
       if (!parentButton) return
       const parentBox = parentButton.getBoundingClientRect()
+      const panelRect = parentButton.closest('.pf-menu-panel')?.getBoundingClientRect()
+      const anchorBox = panelRect && panelRect.width > 0 ? panelRect : parentBox
       const width = panel.current?.offsetWidth || SUBMENU_FALLBACK_WIDTH
       const height = panel.current?.offsetHeight ?? 0
+      const SUBMENU_GAP = 6
       const left =
-        parentBox.right + width <= window.innerWidth - 8
-          ? parentBox.right - 2
-          : Math.max(8, parentBox.left - width + 2)
+        anchorBox.right + SUBMENU_GAP + width <= window.innerWidth - 8
+          ? anchorBox.right + SUBMENU_GAP
+          : Math.max(8, anchorBox.left - width - SUBMENU_GAP)
       const top = Math.max(8, Math.min(parentBox.top - 4, window.innerHeight - height - 8))
       setAt({ top, left })
       return

@@ -675,7 +675,7 @@ export function activate(ctx: PiframeMainContext): () => void {
           {
             id: FILE_ACTION_PARENT_ID,
             label: 'Associate to tactical',
-            icon: 'connect',
+            icon: 'paperclip',
             separatorBefore: true,
             children: [
               {
@@ -724,7 +724,7 @@ export function activate(ctx: PiframeMainContext): () => void {
         {
           id: FILE_ACTION_PARENT_ID,
           label: 'Associate to tactical',
-          icon: 'connect',
+          icon: 'paperclip',
           separatorBefore: true,
           children
         }

@@ -219,7 +219,7 @@ export function AssociateTacticalMenu({
       {
         id: 'associate-to-tactical',
         label: 'Associate to tactical',
-        icon: <Icon name="connect" size={14} />,
+        icon: <Icon name="paperclip" size={14} />,
         children
       }
     ]
@@ -269,7 +269,7 @@ export function AssociateTacticalMenu({
         label={
           variant === 'button' ? (
             <>
-              <Icon name="connect" size={14} />
+              <Icon name="paperclip" size={14} />
               <span>Associate</span>
             </>
           ) : (

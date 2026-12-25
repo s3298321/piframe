@@ -294,7 +294,7 @@ describe('piframe-organizer Main backend', () => {
     const emptyActions = await provider.getContextActions(vaultDir, fileNode)
     expect(emptyActions).toHaveLength(1)
     expect(emptyActions[0].label).toBe('Associate to tactical')
-    expect(emptyActions[0].icon).toBe('connect')
+    expect(emptyActions[0].icon).toBe('paperclip')
     expect(emptyActions[0].separatorBefore).toBe(true)
     expect(emptyActions[0].children).toEqual([
       { id: 'no-tacticals', label: 'No tacticals yet', disabled: true }
