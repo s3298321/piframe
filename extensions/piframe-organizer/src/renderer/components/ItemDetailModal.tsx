@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type JSX, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type JSX, type RefObject } from 'react'
 import {
   Banner,
   Button,
@@ -94,10 +94,41 @@ export function ItemDetailModal({
   } | null>(null)
   const [manualPath, setManualPath] = useState('')
   const [togglingPrivate, setTogglingPrivate] = useState(false)
+  const editingFieldsRef = useRef(new Set<string>())
+
+  const handleFieldEditingChange = useCallback((field: string, isEditing: boolean): void => {
+    if (isEditing) {
+      editingFieldsRef.current.add(field)
+    } else {
+      editingFieldsRef.current.delete(field)
+    }
+  }, [])
+
+  const requestClose = useCallback((): void => {
+    if (editingFieldsRef.current.size > 0) {
+      setConfirmState({
+        request: {
+          title: 'Discard unsaved changes?',
+          detail:
+            'You are still editing this card. Closing it will discard your unsaved changes.',
+          confirmLabel: 'Discard',
+          cancelLabel: 'Keep editing',
+          danger: true
+        },
+        onConfirm: () => {
+          editingFieldsRef.current.clear()
+          onClose()
+        }
+      })
+      return
+    }
+    onClose()
+  }, [onClose])
 
   useEffect(() => {
     setManualPath('')
     setConfirmState(null)
+    editingFieldsRef.current.clear()
   }, [activeItem.kind, activeItem.id])
 
   useEffect(() => {
@@ -108,11 +139,11 @@ export function ItemDetailModal({
       if (hostRef.current?.closest('[inert], [aria-hidden="true"]')) return
       if (hostRef.current?.querySelector('.org-create-dialog')) return
       event.preventDefault()
-      onClose()
+      requestClose()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [hostRef, confirmState, onClose])
+  }, [hostRef, confirmState, requestClose])
 
   const purpose =
     activeItem.kind === 'purpose'
@@ -265,7 +296,7 @@ export function ItemDetailModal({
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) {
           event.preventDefault()
-          onClose()
+          requestClose()
         }
       }}
     >
@@ -303,7 +334,7 @@ export function ItemDetailModal({
               icon="close"
               size="sm"
               aria-label="Close"
-              onClick={onClose}
+              onClick={requestClose}
             />
           </div>
         </div>
@@ -483,10 +514,12 @@ export function ItemDetailModal({
             <section className="org-section" data-field="definition">
               <div className="org-section-label">Definition</div>
               <InlinePlainText
+                key={`purpose-definition:${purpose.id}`}
                 value={purpose.definition}
                 placeholder="Click to describe this purpose..."
                 ariaLabel="Definition"
                 rows={4}
+                onEditingChange={(editing) => handleFieldEditingChange('definition', editing)}
                 onSave={(next) => onUpdatePurpose(purpose.id, { definition: next })}
               />
             </section>
@@ -497,10 +530,12 @@ export function ItemDetailModal({
               <section className="org-section" data-field="definition">
                 <div className="org-section-label">Definition</div>
                 <InlinePlainText
+                  key={`goal-definition:${goal.id}`}
                   value={goal.definition}
                   placeholder="Click to define this strategic goal..."
                   ariaLabel="Definition"
                   rows={4}
+                  onEditingChange={(editing) => handleFieldEditingChange('definition', editing)}
                   onSave={(next) => onUpdateGoal(goal.id, { definition: next })}
                 />
               </section>
@@ -508,10 +543,12 @@ export function ItemDetailModal({
               <section className="org-section" data-field="result">
                 <div className="org-section-label">Result</div>
                 <InlinePlainText
+                  key={`goal-result:${goal.id}`}
                   value={goal.result}
                   placeholder="Click to capture expected or actual result..."
                   ariaLabel="Result"
                   rows={3}
+                  onEditingChange={(editing) => handleFieldEditingChange('result', editing)}
                   onSave={(next) => onUpdateGoal(goal.id, { result: next })}
                 />
               </section>
@@ -523,10 +560,12 @@ export function ItemDetailModal({
               <section className="org-section" data-field="objective">
                 <div className="org-section-label">Objective</div>
                 <InlinePlainText
+                  key={`tactical-objective:${tactical.id}`}
                   value={tactical.objective}
                   placeholder="Click to describe the objective..."
                   ariaLabel="Objective"
                   rows={3}
+                  onEditingChange={(editing) => handleFieldEditingChange('objective', editing)}
                   onSave={(next) => onUpdateTactical(tactical.id, { objective: next })}
                 />
               </section>
@@ -534,10 +573,12 @@ export function ItemDetailModal({
               <section className="org-section" data-field="result">
                 <div className="org-section-label">Result</div>
                 <InlinePlainText
+                  key={`tactical-result:${tactical.id}`}
                   value={tactical.result}
                   placeholder="Click to capture the result..."
                   ariaLabel="Result"
                   rows={3}
+                  onEditingChange={(editing) => handleFieldEditingChange('result', editing)}
                   onSave={(next) => onUpdateTactical(tactical.id, { result: next })}
                 />
               </section>

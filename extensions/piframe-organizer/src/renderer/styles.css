@@ -647,6 +647,18 @@
   color: var(--muted);
 }
 
+.org-inline-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.org-inline-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
 .org-inline-textarea {
   width: 100%;
   min-height: 76px;

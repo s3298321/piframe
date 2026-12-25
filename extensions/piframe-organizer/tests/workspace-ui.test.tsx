@@ -497,19 +497,33 @@ describe('OrganizerApp Workspace UI', () => {
     expect(objectiveField.querySelector('textarea')).toBeNull()
     expect(objectiveField.textContent).toContain('Render 5 columns cleanly.')
 
-    // Click Objective -> switches to <textarea>, blur saves via organizer.updateTactical
+    // Click Objective -> switches to <textarea> with Save/Cancel; clicking elsewhere in card stays in edit mode
     act(() => {
       objectiveField.querySelector<HTMLElement>('.org-inline-text')!.click()
     })
     await flush()
     const objectiveTextarea = objectiveField.querySelector<HTMLTextAreaElement>('textarea')!
     expect(objectiveTextarea).toBeTruthy()
+    const saveBtn = Array.from(
+      objectiveField.querySelectorAll<HTMLButtonElement>('.org-inline-editor-actions button')
+    ).find((b) => b.textContent?.trim() === 'Save')!
+    expect(saveBtn).toBeTruthy()
     act(() => {
       setTextareaValue(objectiveTextarea, 'Render 5 drag-and-drop columns cleanly.')
       objectiveTextarea.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      modal.querySelector<HTMLElement>('.org-detail-breadcrumb')!.click()
+    })
+    await flush()
+    // Still in edit mode until Save is clicked
+    expect(objectiveField.querySelector('textarea')).toBeTruthy()
+    expect(harness.rpcCall).not.toHaveBeenCalledWith('organizer.updateTactical', expect.anything())
+
+    act(() => {
+      saveBtn.click()
     })
     await flush()
 
+    expect(objectiveField.querySelector('textarea')).toBeNull()
     expect(harness.rpcCall).toHaveBeenCalledWith('organizer.updateTactical', {
       id: 't1',
       objective: 'Render 5 drag-and-drop columns cleanly.'
@@ -1011,6 +1025,99 @@ describe('OrganizerApp Workspace UI', () => {
     expect(editTextarea.value).toBe(
       'First row summary of progress\nSecond row hidden in preview\nThird row also hidden'
     )
+
+    act(() => {
+      unmount()
+    })
+  })
+
+  it('shows Save button when editing Definition, keeps editing on click elsewhere in card, and warns before discarding on close', async () => {
+    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    // Open Purpose detail sheet
+    const openPurposeBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open Health & Craft"]'
+    )!
+    act(() => {
+      openPurposeBtn.click()
+    })
+    await flush()
+
+    const modal = container.querySelector<HTMLElement>('.org-detail-dialog')!
+    const defField = modal.querySelector<HTMLElement>('[data-field="definition"]')!
+    act(() => {
+      defField.querySelector<HTMLElement>('.org-inline-text')!.click()
+    })
+    await flush()
+
+    const textarea = defField.querySelector<HTMLTextAreaElement>('textarea')!
+    expect(textarea).toBeTruthy()
+    const saveBtn = Array.from(
+      defField.querySelectorAll<HTMLButtonElement>('.org-inline-editor-actions button')
+    ).find((b) => b.textContent?.trim() === 'Save')!
+    expect(saveBtn).toBeTruthy()
+
+    act(() => {
+      setTextareaValue(textarea, 'Updated purpose steering draft')
+      textarea.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      modal.querySelector<HTMLElement>('.org-detail-breadcrumb')!.click()
+    })
+    await flush()
+
+    // Still editing with draft intact
+    expect(defField.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe(
+      'Updated purpose steering draft'
+    )
+
+    // Attempt to close via Close button -> warning ConfirmDialog appears
+    const closeBtn = modal.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
+    act(() => {
+      closeBtn.click()
+    })
+    await flush()
+
+    const confirmDialog = document.body.querySelector<HTMLElement>('.pf-dialog')!
+    expect(confirmDialog).toBeTruthy()
+    expect(confirmDialog.textContent).toContain('Discard unsaved changes?')
+    expect(confirmDialog.textContent).toContain('discard')
+
+    // Click Keep editing -> modal stays open with draft preserved
+    const keepBtn = Array.from(confirmDialog.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.trim() === 'Keep editing'
+    )!
+    act(() => {
+      keepBtn.click()
+    })
+    await flush()
+
+    expect(container.querySelector('.org-detail-dialog')).toBeTruthy()
+    expect(defField.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe(
+      'Updated purpose steering draft'
+    )
+
+    // Attempt to close via Escape while still editing -> warning appears again, Discard closes card without saving
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await flush()
+
+    const confirmDialog2 = document.body.querySelector<HTMLElement>('.pf-dialog')!
+    expect(confirmDialog2).toBeTruthy()
+    const discardBtn = Array.from(
+      confirmDialog2.querySelectorAll<HTMLButtonElement>('button')
+    ).find((b) => b.textContent?.trim() === 'Discard')!
+    act(() => {
+      discardBtn.click()
+    })
+    await flush()
+
+    expect(container.querySelector('.org-detail-dialog')).toBeNull()
+    expect(harness.rpcCall).not.toHaveBeenCalledWith('organizer.updatePurpose', expect.anything())
 
     act(() => {
       unmount()

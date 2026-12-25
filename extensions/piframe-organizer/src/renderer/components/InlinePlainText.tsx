@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react'
-import { Input } from '@piframe/ui/react'
+import { Button, Input } from '@piframe/ui/react'
 
 export interface InlinePlainTextProps {
   value: string
@@ -9,6 +9,7 @@ export interface InlinePlainTextProps {
   singleLine?: boolean
   className?: string
   inputClassName?: string
+  onEditingChange?: (editing: boolean) => void
   onSave: (next: string) => Promise<boolean | void> | boolean | void
 }
 
@@ -20,12 +21,16 @@ export function InlinePlainText({
   singleLine = false,
   className = '',
   inputClassName = '',
+  onEditingChange,
   onSave
 }: InlinePlainTextProps): JSX.Element {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
+  const [saving, setSaving] = useState(false)
   const cancelledRef = useRef(false)
   const committedRef = useRef(false)
+  const onEditingChangeRef = useRef(onEditingChange)
+  onEditingChangeRef.current = onEditingChange
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -34,6 +39,16 @@ export function InlinePlainText({
       setDraft(value)
     }
   }, [value, editing])
+
+  useEffect(() => {
+    onEditingChangeRef.current?.(editing)
+  }, [editing])
+
+  useEffect(() => {
+    return () => {
+      onEditingChangeRef.current?.(false)
+    }
+  }, [])
 
   useEffect(() => {
     if (!editing) return
@@ -53,22 +68,42 @@ export function InlinePlainText({
   }
 
   const cancel = (): void => {
+    if (saving) return
     cancelledRef.current = true
     setDraft(value)
     setEditing(false)
   }
 
-  const commit = (): void => {
+  const commitSingleLine = (): void => {
     if (cancelledRef.current || committedRef.current) return
     committedRef.current = true
-    const next = singleLine ? draft.trim() : draft
+    const next = draft.trim()
     setEditing(false)
-    if (singleLine && !next) {
+    if (!next) {
       setDraft(value)
       return
     }
     if (next !== value) {
       void onSave(next)
+    }
+  }
+
+  const commitMultiLine = async (): Promise<void> => {
+    if (saving) return
+    if (draft === value) {
+      setEditing(false)
+      return
+    }
+    setSaving(true)
+    try {
+      const result = await onSave(draft)
+      if (result !== false) {
+        setEditing(false)
+      }
+    } catch {
+      // Preserve draft when save fails.
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -81,12 +116,12 @@ export function InlinePlainText({
     }
     if (singleLine && event.key === 'Enter') {
       event.preventDefault()
-      commit()
+      commitSingleLine()
       return
     }
     if (!singleLine && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
-      commit()
+      void commitMultiLine()
     }
   }
 
@@ -99,23 +134,38 @@ export function InlinePlainText({
           aria-label={ariaLabel}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
+          onBlur={commitSingleLine}
           onKeyDown={handleKeyDown}
         />
       )
     }
 
     return (
-      <textarea
-        ref={textareaRef}
-        className={`org-inline-textarea${inputClassName ? ` ${inputClassName}` : ''}`}
-        aria-label={ariaLabel}
-        rows={rows}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={handleKeyDown}
-      />
+      <div className="org-inline-editor">
+        <textarea
+          ref={textareaRef}
+          className={`org-inline-textarea${inputClassName ? ` ${inputClassName}` : ''}`}
+          aria-label={ariaLabel}
+          rows={rows}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={handleKeyDown}
+        />
+        <div className="org-inline-editor-actions">
+          <Button
+            variant="primary"
+            size="sm"
+            icon="save"
+            disabled={saving}
+            onClick={() => void commitMultiLine()}
+          >
+            Save
+          </Button>
+          <Button variant="ghost" size="sm" disabled={saving} onClick={cancel}>
+            Cancel
+          </Button>
+        </div>
+      </div>
     )
   }
 
