@@ -14,7 +14,9 @@ export {
 export {
   PiframeExtensionManager,
   type BackendRpcHandler,
+  type ExtensionBackendFileLayerApi,
   type ExtensionBackendFilesApi,
+  type ExtensionBackendServicesApi,
   type ExtensionBackendSettingsApi,
   type ExtensionDiscoveryInput,
   type PiframeExtensionManagerOptions,

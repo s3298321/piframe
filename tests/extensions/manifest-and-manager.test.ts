@@ -1010,4 +1010,222 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       await manager.dispose()
     }
   })
+
+  it('registers, calls, and cleans up cross-extension services on reload/dispose', async () => {
+    const extADir = path.join(agentDir, 'extensions', 'ext-a')
+    mkdirSync(extADir, { recursive: true })
+    writeFileSync(
+      path.join(extADir, 'main.mjs'),
+      `export default function activate(ctx) {
+        ctx.services.register('demo.links', {
+          ping: (params) => ({ ok: true, from: 'ext-a', input: params })
+        })
+        ctx.registerRpc('hasLinks', () => ctx.services.has('demo.links'))
+      }\n`,
+      'utf8'
+    )
+    writeFileSync(
+      path.join(extADir, 'package.json'),
+      JSON.stringify({
+        name: 'ext-a',
+        piframe: { apiVersion: 1, main: './main.mjs' }
+      }),
+      'utf8'
+    )
+
+    const extBDir = path.join(agentDir, 'extensions', 'ext-b')
+    mkdirSync(extBDir, { recursive: true })
+    writeFileSync(
+      path.join(extBDir, 'main.mjs'),
+      `export default function activate(ctx) {
+        ctx.registerRpc('callPing', (params) => ctx.services.call('demo.links', 'ping', params))
+        ctx.registerRpc('listServices', () => ctx.services.list())
+        ctx.registerRpc('hasLinks', () => ctx.services.has('demo.links'))
+      }\n`,
+      'utf8'
+    )
+    writeFileSync(
+      path.join(extBDir, 'package.json'),
+      JSON.stringify({
+        name: 'ext-b',
+        piframe: { apiVersion: 1, main: './main.mjs' }
+      }),
+      'utf8'
+    )
+
+    const manager = new PiframeExtensionManager()
+    const serviceEvents: string[][] = []
+    const unsub = manager.onServicesChanged((services) => serviceEvents.push(services))
+    try {
+      await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: false
+      })
+
+      expect(manager.listServices()).toContain('demo.links')
+      expect(serviceEvents.some((list) => list.includes('demo.links'))).toBe(true)
+      expect(await manager.callService('demo.links', 'ping', { x: 1 })).toEqual({
+        ok: true,
+        from: 'ext-a',
+        input: { x: 1 }
+      })
+      expect(await manager.callBackend('ext-b', 'hasLinks')).toBe(true)
+      expect(await manager.callBackend('ext-b', 'listServices')).toEqual(['demo.links'])
+      expect(await manager.callBackend('ext-b', 'callPing', { x: 2 })).toEqual({
+        ok: true,
+        from: 'ext-a',
+        input: { x: 2 }
+      })
+
+      // Reload cleans up and re-registers without leaking stale entries
+      serviceEvents.length = 0
+      await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: false
+      })
+      expect(serviceEvents[0]).toEqual([])
+      expect(serviceEvents.at(-1)).toEqual(['demo.links'])
+
+      // Dispose clears services and fires onServicesChanged
+      serviceEvents.length = 0
+      await manager.dispose()
+      expect(manager.listServices()).toEqual([])
+      expect(serviceEvents.at(-1)).toEqual([])
+      await expect(manager.callService('demo.links', 'ping')).rejects.toThrow(/not registered/i)
+    } finally {
+      unsub()
+      await manager.dispose()
+    }
+  })
+
+  it('merges fileLayer and multiple extension file-tree context action providers with namespaced leaf IDs', async () => {
+    mkdirSync(path.join(vaultDir, 'notes'), { recursive: true })
+    writeFileSync(path.join(vaultDir, 'notes', 'a.md'), '# A\n', 'utf8')
+
+    const vm = new VaultManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
+    vm.open(vaultDir)
+
+    const fileLayerCalls: Array<{ actionId: string; relPath: string }> = []
+    vm.setFileLayer({
+      id: 'stub-fl',
+      extensionId: 'stub-fl-ext',
+      label: 'Stub Layer',
+      transformTree: (_vp, nodes) => nodes,
+      isMetadataPath: () => false,
+      toLogicalPath: (p) => p,
+      isProtectedPath: () => false,
+      getStatus: () => ({ initialized: true, locked: false, protectedFileCount: 0 }),
+      getContextActions: () => [{ id: 'fl-toggle', label: 'Protect', icon: 'lock' }],
+      runContextAction: async (_vp, actionId, relPath) => {
+        fileLayerCalls.push({ actionId, relPath })
+        return { status: 'ok' }
+      }
+    })
+
+    const traceKey = '__PIFRAME_TEST_CTX_ACTIONS__'
+    ;(globalThis as Record<string, unknown>)[traceKey] = []
+
+    const orgExtDir = path.join(agentDir, 'extensions', 'org-ext')
+    mkdirSync(orgExtDir, { recursive: true })
+    writeFileSync(
+      path.join(orgExtDir, 'main.mjs'),
+      `export default function activate(ctx) {
+        ctx.registerFileTreeContextActions({
+          getContextActions: () => [
+            {
+              id: 'assoc',
+              label: 'Associate',
+              children: [{ id: 't1', label: 'Tactical 1', checked: true }]
+            }
+          ],
+          runContextAction: async (_vp, actionId, relPath) => {
+            globalThis.${traceKey}.push({ ext: 'org-ext', actionId, relPath })
+            return { status: 'ok' }
+          }
+        })
+      }\n`,
+      'utf8'
+    )
+    writeFileSync(
+      path.join(orgExtDir, 'package.json'),
+      JSON.stringify({ name: 'org-ext', piframe: { apiVersion: 1, main: './main.mjs' } }),
+      'utf8'
+    )
+
+    const otherExtDir = path.join(agentDir, 'extensions', 'other-ext')
+    mkdirSync(otherExtDir, { recursive: true })
+    writeFileSync(
+      path.join(otherExtDir, 'main.mjs'),
+      `export default function activate(ctx) {
+        ctx.registerFileTreeContextActions({
+          getContextActions: () => [{ id: 'pin', label: 'Pin note', disabled: true }],
+          runContextAction: async (_vp, actionId, relPath) => {
+            globalThis.${traceKey}.push({ ext: 'other-ext', actionId, relPath })
+            return { status: 'ok' }
+          }
+        })
+      }\n`,
+      'utf8'
+    )
+    writeFileSync(
+      path.join(otherExtDir, 'package.json'),
+      JSON.stringify({ name: 'other-ext', piframe: { apiVersion: 1, main: './main.mjs' } }),
+      'utf8'
+    )
+
+    const manager = new PiframeExtensionManager({
+      vault: {
+        files: {
+          stat: (p) => vm.statFile(p),
+          readText: (p) => vm.readText(p),
+          readBytes: (p) => vm.readBytes(p),
+          writeText: (p, c, h) => vm.writeText(p, c, h),
+          writeBytes: (p, b, h) => vm.writeBytes(p, b, h)
+        },
+        setFileLayer: (layer) => vm.setFileLayer(layer),
+        getFileLayerStatus: () => vm.getFileLayerStatus(),
+        onFileLayerStatusChanged: (cb) => vm.onFileLayerStatusChanged(cb),
+        encryptFileLayerPayload: (pt, aad) => vm.encryptFileLayerPayload(pt, aad),
+        decryptFileLayerPayload: (env, aad) => vm.decryptFileLayerPayload(env, aad),
+        lockFileLayer: () => vm.lockFileLayer(),
+        registerContextActionProvider: (extId, provider) =>
+          vm.registerContextActionProvider(extId, provider)
+      }
+    })
+
+    try {
+      await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: false
+      })
+
+      const merged = await vm.getNodeContextActions('notes/a.md')
+      expect(merged).toEqual([
+        { id: 'fl-toggle', label: 'Protect', icon: 'lock' },
+        {
+          id: 'ext:org-ext:assoc',
+          label: 'Associate',
+          children: [{ id: 'ext:org-ext:t1', label: 'Tactical 1', checked: true }]
+        },
+        { id: 'ext:other-ext:pin', label: 'Pin note', disabled: true }
+      ])
+
+      const extRun = await vm.runNodeContextAction('ext:org-ext:t1', 'notes/a.md')
+      expect(extRun).toEqual({ status: 'ok' })
+      expect((globalThis as Record<string, unknown>)[traceKey]).toEqual([
+        { ext: 'org-ext', actionId: 't1', relPath: 'notes/a.md' }
+      ])
+
+      const flRun = await vm.runNodeContextAction('fl-toggle', 'notes/a.md')
+      expect(flRun).toEqual({ status: 'ok' })
+      expect(fileLayerCalls).toEqual([{ actionId: 'fl-toggle', relPath: 'notes/a.md' }])
+    } finally {
+      delete (globalThis as Record<string, unknown>)[traceKey]
+      await manager.dispose()
+      vm.close()
+    }
+  })
 })

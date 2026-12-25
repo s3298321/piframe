@@ -9,6 +9,7 @@ import {
   type MouseEvent as ReactMouseEvent
 } from 'react'
 import type {
+  FileTreeContextAction,
   PiframeFileHandlerContribution,
   VaultInfo,
   VaultTreeNode
@@ -50,6 +51,11 @@ export interface FileTreeSidebarProps {
   getFileHandlers?: (relPath: string) => PiframeFileHandlerContribution[]
   /** Triggered when the user clicks "Open with…" in a file's context menu. */
   onOpenWith?: (node: VaultTreeNode) => void
+  /** Optional vault-relative path to expand (if folder), select, and scroll into view. */
+  revealPath?: string | null
+  onRevealPathConsumed?: () => void
+  /** Loads dynamic context-menu actions when right-clicking a single node. */
+  onLoadNodeContextActions?: (node: VaultTreeNode) => Promise<FileTreeContextAction[]>
   /** Triggered when clicking a file-layer contributed context action on a tree node. */
   onRunNodeContextAction?: (actionId: string, node: VaultTreeNode) => void
   /** Triggered when running a file-layer context action across multiple selected nodes. */
@@ -293,6 +299,33 @@ export function filterHiddenTreeNodes(
   return result
 }
 
+function mergeContextActions(
+  staticActions: readonly FileTreeContextAction[] | undefined,
+  dynamicActions: readonly FileTreeContextAction[] | undefined
+): FileTreeContextAction[] {
+  const out: FileTreeContextAction[] = []
+  const indexById = new Map<string, number>()
+  for (const action of staticActions ?? []) {
+    const existingIdx = indexById.get(action.id)
+    if (existingIdx !== undefined) {
+      out[existingIdx] = action
+    } else {
+      indexById.set(action.id, out.length)
+      out.push(action)
+    }
+  }
+  for (const action of dynamicActions ?? []) {
+    const existingIdx = indexById.get(action.id)
+    if (existingIdx !== undefined) {
+      out[existingIdx] = action
+    } else {
+      indexById.set(action.id, out.length)
+      out.push(action)
+    }
+  }
+  return out
+}
+
 export default function FileTreeSidebar({
   vault,
   recentVaults,
@@ -323,6 +356,9 @@ export default function FileTreeSidebar({
   onSelectVault,
   getFileHandlers,
   onOpenWith,
+  revealPath,
+  onRevealPathConsumed,
+  onLoadNodeContextActions,
   onRunNodeContextAction,
   onRunBatchNodeContextAction
 }: FileTreeSidebarProps): JSX.Element {
@@ -348,6 +384,11 @@ export default function FileTreeSidebar({
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [pendingRevealPath, setPendingRevealPath] = useState<string | null>(null)
+  const [dynamicContextActions, setDynamicContextActions] = useState<{
+    path: string
+    actions: FileTreeContextAction[]
+  } | null>(null)
+  const dynamicActionsReqIdRef = useRef(0)
   const closeRootMenu = useCallback((): void => setRootMenuPoint(null), [])
   const draggingRef = useRef<DraggedEntry[]>([])
   const sidebarRef = useRef<HTMLElement>(null)
@@ -649,6 +690,17 @@ export default function FileTreeSidebar({
     }
     setSelectedPaths([])
     setSelectionAnchor(node.path)
+    if (!onLoadNodeContextActions) return
+    const reqId = ++dynamicActionsReqIdRef.current
+    setDynamicContextActions((prev) => (prev && prev.path === node.path ? prev : null))
+    void onLoadNodeContextActions(node)
+      .then((actions) => {
+        if (dynamicActionsReqIdRef.current !== reqId) return
+        setDynamicContextActions({ path: node.path, actions: Array.isArray(actions) ? actions : [] })
+      })
+      .catch(() => {
+        // Keep static contextActions if dynamic fetch fails.
+      })
   }
 
   const handleSearchResultClick = (node: VaultTreeNode): void => {
@@ -679,6 +731,23 @@ export default function FileTreeSidebar({
     })
     onPendingRenameConsumed?.()
   }, [pendingRename, onPendingRenameConsumed])
+
+  useEffect(() => {
+    if (!revealPath) return
+    const target = allNodeMap.get(revealPath)
+    if (target?.kind === 'folder') {
+      expandFolder(revealPath)
+      setSelectedFolder(revealPath)
+    } else {
+      const ancestor = parentOf(revealPath)
+      if (ancestor) expandFolder(ancestor)
+    }
+    setSelectedPaths([revealPath])
+    setSelectionAnchor(revealPath)
+    setSearchOpen(false)
+    setPendingRevealPath(revealPath)
+    onRevealPathConsumed?.()
+  }, [revealPath, onRevealPathConsumed])
 
   const startDrag = (event: DragEvent, entry: DraggedEntry): void => {
     const entries: DraggedEntry[] =
@@ -961,15 +1030,40 @@ export default function FileTreeSidebar({
       ]
     }
 
+    const mapContextActionToMenuItem = (
+      action: FileTreeContextAction,
+      targetNode: VaultTreeNode
+    ): MenuItem => {
+      const hasChildren = Array.isArray(action.children) && action.children.length > 0
+      return {
+        id: `layer:${action.id}`,
+        label: action.label,
+        ...(isActionIcon(action.icon) ? { icon: <Icon name={action.icon} /> } : {}),
+        ...(action.separatorBefore ? { separatorBefore: true } : {}),
+        ...(action.checked !== undefined
+          ? { checked: action.checked, checkType: 'checkbox' as const }
+          : {}),
+        ...(action.disabled ? { disabled: true } : {}),
+        ...(hasChildren
+          ? {
+              children: action.children!.map((child) =>
+                mapContextActionToMenuItem(child, targetNode)
+              )
+            }
+          : {
+              onSelect: () => onRunNodeContextAction?.(action.id, targetNode)
+            })
+      }
+    }
+
+    const mergedActions = mergeContextActions(
+      node.contextActions,
+      dynamicContextActions?.path === node.path ? dynamicContextActions.actions : undefined
+    )
+
     const layerItems: MenuItem[] =
-      onRunNodeContextAction && node.contextActions && node.contextActions.length > 0
-        ? node.contextActions.map((action) => ({
-            id: `layer:${action.id}`,
-            label: action.label,
-            ...(isActionIcon(action.icon) ? { icon: <Icon name={action.icon} /> } : {}),
-            ...(action.separatorBefore ? { separatorBefore: true } : {}),
-            onSelect: () => onRunNodeContextAction(action.id, node)
-          }))
+      onRunNodeContextAction && mergedActions.length > 0
+        ? mergedActions.map((action) => mapContextActionToMenuItem(action, node))
         : []
 
     const copyPathItems: MenuItem[] = [

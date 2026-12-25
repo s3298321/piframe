@@ -318,6 +318,11 @@ const api: PiframeApi = {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.extensions.list),
     callBackend: (extensionId: string, method: string, params?: unknown) =>
       ipcRenderer.invoke(IPC_CHANNELS.extensions.callBackend, extensionId, method, params),
+    listServices: () => ipcRenderer.invoke(IPC_CHANNELS.extensions.listServices),
+    callService: (serviceName: string, method: string, params?: unknown) =>
+      ipcRenderer.invoke(IPC_CHANNELS.extensions.callService, serviceName, method, params),
+    onServicesChanged: (handler: (services: string[]) => void) =>
+      subscribe<string[]>(IPC_CHANNELS.extensions.onServicesChanged, handler),
     onEvent: (handler: (event: PiframeExtensionEvent) => void) =>
       subscribe<PiframeExtensionEvent>(IPC_CHANNELS.extensions.onEvent, handler),
     settings: {

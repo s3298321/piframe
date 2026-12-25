@@ -28,8 +28,10 @@ import VaultTrustDialog from './components/VaultTrustDialog'
 import {
   createExtensionFilesApi,
   createExtensionRpcApi,
+  createExtensionServicesApi,
   createExtensionSettingsApi,
   ExtensionMount,
+  type ExtensionFileLayerApi,
   type FileLayerPromptContext,
   type WorkspaceExtensionContext
 } from './extensions/ExtensionHost'
@@ -531,12 +533,14 @@ function VaultWorkspaceShell({
     afterPath?: string
     initialName?: string
   } | null>(null)
+  const [revealPath, setRevealPath] = useState<string | null>(null)
   const [fileLayerStatus, setFileLayerStatus] = useState<VaultFileLayerStatus | null>(null)
   const [pendingFileLayerPrompt, setPendingFileLayerPrompt] = useState<{
     mode: 'setup' | 'unlock'
     targetPath?: string | null
     reason?: string
     onUnlocked?: () => Promise<void> | void
+    onCancel?: () => void
   } | null>(null)
   const [sessionFileOverrides, setSessionFileOverrides] = useState<Record<string, string>>({})
   const [trustDecisionBusy, setTrustDecisionBusy] = useState(false)
@@ -559,6 +563,7 @@ function VaultWorkspaceShell({
   })
   const extensions = useExtensions(vault.path, settings.fileHandlerOverrides, initialExtensions)
   const filesApi = useMemo(() => createExtensionFilesApi(), [])
+  const servicesApi = useMemo(() => createExtensionServicesApi(), [])
 
   const hiddenRibbonWorkspaceSet = useMemo(
     () => new Set(settings.hiddenRibbonWorkspaces),
@@ -709,9 +714,20 @@ function VaultWorkspaceShell({
 
   const selectFile = useCallback(
     (relPath: string): void => {
+      const targetNode = findNode(treeRef.current, relPath)
+      const currentExpanded = expandedFoldersRef.current
+      if (targetNode?.kind === 'folder') {
+        const toExpand = [...ancestorFolders(relPath), relPath]
+        const missing = toExpand.filter((folder) => !currentExpanded.includes(folder))
+        void updateSettings({
+          activeWorkspaceId: 'files',
+          ...(missing.length > 0 ? { expandedFolders: [...currentExpanded, ...missing] } : {})
+        })
+        setRevealPath(relPath)
+        return
+      }
       setActiveFilePath(relPath)
       const ancestors = ancestorFolders(relPath)
-      const currentExpanded = expandedFoldersRef.current
       const missingAncestors = ancestors.filter((folder) => !currentExpanded.includes(folder))
       void updateSettings({
         activeFilePath: relPath,
@@ -1217,6 +1233,81 @@ function VaultWorkspaceShell({
     }
   }, [fileLayerStatus])
 
+  const dismissFileLayerPrompt = useCallback((): void => {
+    setPendingFileLayerPrompt((current) => {
+      current?.onCancel?.()
+      return null
+    })
+  }, [])
+
+  const requestFileLayerAuth = useCallback(
+    async (opts?: { mode?: 'unlock' | 'setup'; reason?: string }): Promise<boolean> => {
+      const status =
+        (await window.piframe.vault.getFileLayerStatus?.().catch(() => null)) ?? fileLayerStatus
+      if (!status?.registered || !status.promptEntryUrl) {
+        return false
+      }
+      const mode: 'unlock' | 'setup' = opts?.mode ?? (status.initialized ? 'unlock' : 'setup')
+      if (mode === 'unlock' && status.initialized && !status.locked) {
+        return true
+      }
+      return await new Promise<boolean>((resolve) => {
+        let settled = false
+        const resolveOnce = (value: boolean): void => {
+          if (settled) return
+          settled = true
+          resolve(value)
+        }
+        setPendingFileLayerPrompt((prev) => {
+          prev?.onCancel?.()
+          return {
+            mode,
+            ...(opts?.reason ? { reason: opts.reason } : {}),
+            onUnlocked: () => resolveOnce(true),
+            onCancel: () => resolveOnce(false)
+          }
+        })
+      })
+    },
+    [fileLayerStatus]
+  )
+
+  const fileLayerApi = useMemo<ExtensionFileLayerApi>(
+    () => ({
+      getStatus: async () =>
+        (await window.piframe.vault.getFileLayerStatus?.()) ?? {
+          registered: false,
+          extensionId: null,
+          label: null,
+          initialized: false,
+          locked: false,
+          promptEntryUrl: null,
+          protectedFileCount: 0
+        },
+      onStatusChanged: (cb) => window.piframe.vault.onFileLayerStatusChanged?.(cb) ?? (() => {}),
+      requestAuth: requestFileLayerAuth,
+      lock: async () => {
+        await window.piframe.vault.lockFileLayer?.()
+      }
+    }),
+    [requestFileLayerAuth]
+  )
+
+  const handleOpenWorkspace = useCallback(
+    (extensionId: string, workspaceId: string): void => {
+      if (workspaceId === 'files') {
+        void updateSettings({ activeWorkspaceId: 'files' })
+        return
+      }
+      const target = extensions.workspaces.find(
+        (ws) => ws.extensionId === extensionId && ws.id === workspaceId
+      )
+      if (!target || hiddenRibbonWorkspaceSet.has(getRibbonWorkspaceKey(target))) return
+      void updateSettings({ activeWorkspaceId: target.id })
+    },
+    [extensions.workspaces, hiddenRibbonWorkspaceSet, updateSettings]
+  )
+
   const modalFileLayerPromptContext = useMemo<FileLayerPromptContext | null>(() => {
     if (!pendingFileLayerPrompt || !fileLayerPrompt) return null
     const promptState = pendingFileLayerPrompt
@@ -1242,6 +1333,7 @@ function VaultWorkspaceShell({
         }
       },
       onCancel: () => {
+        promptState.onCancel?.()
         setPendingFileLayerPrompt(null)
       }
     }
@@ -1348,6 +1440,8 @@ function VaultWorkspaceShell({
       files: filesApi,
       rpc: createExtensionRpcApi(ws.extensionId),
       settings: createExtensionSettingsApi(ws.extensionId),
+      services: servicesApi,
+      fileLayer: fileLayerApi,
       chat: {
         askAbout: handleAskAbout,
         openChat: () => {
@@ -1374,6 +1468,7 @@ function VaultWorkspaceShell({
       },
       onOpenExternal: (url) => window.piframe.app.openExternal(url),
       onSelectFile: selectFile,
+      onOpenWorkspace: handleOpenWorkspace,
       onOpenSettings: (tab = 'extensions') => onSetSettingsModal({ open: true, tab })
     }),
     [
@@ -1381,10 +1476,13 @@ function VaultWorkspaceShell({
       themeState,
       settings.textScale,
       filesApi,
+      servicesApi,
+      fileLayerApi,
       handleAskAbout,
       settings.chatOpen,
       updateSettings,
       selectFile,
+      handleOpenWorkspace,
       onSetSettingsModal
     ]
   )
@@ -1505,6 +1603,8 @@ function VaultWorkspaceShell({
                 onCopyEntries={handleCopyEntries}
                 pendingRename={pendingRename}
                 onPendingRenameConsumed={() => setPendingRename(null)}
+                revealPath={revealPath}
+                onRevealPathConsumed={() => setRevealPath(null)}
                 onDelete={(node) => setPendingDelete([node])}
                 onDeleteMany={(nodes) => setPendingDelete(nodes)}
                 onMove={handleMove}
@@ -1515,6 +1615,9 @@ function VaultWorkspaceShell({
                 onSelectVault={(path) => void onSelectVault(path)}
                 getFileHandlers={getFileHandlersForPath}
                 onOpenWith={(node) => setPendingOpenWith(node)}
+                onLoadNodeContextActions={(node) =>
+                  window.piframe.vault.getNodeContextActions?.(node.path) ?? Promise.resolve([])
+                }
                 onRunNodeContextAction={(actionId, node) =>
                   void handleRunNodeContextAction(actionId, node)
                 }
@@ -1671,7 +1774,7 @@ function VaultWorkspaceShell({
             onPointerDown={(event) => {
               if (event.target === event.currentTarget) {
                 event.preventDefault()
-                setPendingFileLayerPrompt(null)
+                dismissFileLayerPrompt()
               }
             }}
           >

@@ -177,6 +177,9 @@ export interface FileTreeContextAction {
   label: string
   icon?: string
   separatorBefore?: boolean
+  checked?: boolean
+  disabled?: boolean
+  children?: FileTreeContextAction[]
 }
 
 export type FileLayerActionResult =

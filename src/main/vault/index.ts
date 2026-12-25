@@ -36,7 +36,11 @@ export {
   type VaultFileLayerAssetResult,
   type VaultFileLayerStatusSnapshot
 } from './file-layer'
-export { VaultManager, type VaultManagerOptions } from './manager'
+export {
+  VaultManager,
+  type FileTreeContextActionProvider,
+  type VaultManagerOptions
+} from './manager'
 export {
   fromAssetUrl,
   fromChatMediaUrl,

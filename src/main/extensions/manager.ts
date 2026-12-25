@@ -36,10 +36,12 @@ import type {
   PiframeFileHandlerContribution,
   PiframeFileLayerContribution,
   PiframeSettingsTabContribution,
-  PiframeWorkspaceContribution
+  PiframeWorkspaceContribution,
+  VaultFileLayerStatus
 } from '../../shared/types'
 import { ensurePiAgentPaths } from '../pi/agent-dir'
-import type { VaultFileLayer } from '../vault/file-layer'
+import { UNREGISTERED_FILE_LAYER_STATUS, type VaultFileLayer } from '../vault/file-layer'
+import type { FileTreeContextActionProvider } from '../vault/manager'
 import { inspectExtensionDirectory, type ParsedPiframeManifest } from './manifest'
 import { toExtensionModuleUrl } from './protocol'
 import { ExtensionSettingsStore } from './settings-store'
@@ -105,9 +107,34 @@ export type VaultFileLayerRegistration = Omit<VaultFileLayer, 'extensionId' | 'p
   promptEntryUrl?: string | null
 }
 
+export interface ExtensionBackendServicesApi {
+  register: (name: string, handlers: Record<string, BackendRpcHandler>) => () => void
+  has: (name: string) => boolean
+  list: () => string[]
+  call: <T = unknown>(name: string, method: string, params?: unknown) => Promise<T>
+  onChanged: (cb: (services: string[]) => void) => () => void
+}
+
+export interface ExtensionBackendFileLayerApi {
+  getStatus: () => VaultFileLayerStatus
+  onStatusChanged: (cb: (status: VaultFileLayerStatus) => void) => () => void
+  encryptPayload: (plaintext: Uint8Array, aad: string) => Uint8Array
+  decryptPayload: (envelope: Uint8Array, aad: string) => Uint8Array
+  lock: () => void
+}
+
 export interface PiframeVaultPort {
   files: ExtensionBackendFilesApi
   setFileLayer: (layer: VaultFileLayer | null) => void
+  getFileLayerStatus?: () => VaultFileLayerStatus
+  onFileLayerStatusChanged?: (listener: (status: VaultFileLayerStatus) => void) => () => void
+  encryptFileLayerPayload?: (plaintext: Uint8Array, aad: string) => Uint8Array
+  decryptFileLayerPayload?: (envelope: Uint8Array, aad: string) => Uint8Array
+  lockFileLayer?: () => void
+  registerContextActionProvider?: (
+    extensionId: string,
+    provider: FileTreeContextActionProvider
+  ) => () => void
 }
 
 export interface PiframeMainContext {
@@ -118,7 +145,10 @@ export interface PiframeMainContext {
   emit: (event: string, payload?: unknown) => void
   settings: ExtensionBackendSettingsApi
   files: ExtensionBackendFilesApi
+  services: ExtensionBackendServicesApi
+  fileLayer: ExtensionBackendFileLayerApi
   registerFileLayer: (layer: VaultFileLayerRegistration) => () => void
+  registerFileTreeContextActions: (provider: FileTreeContextActionProvider) => () => void
 }
 
 export interface PiframeNavigationPort {
@@ -254,6 +284,15 @@ export class PiframeExtensionManager {
   private readonly rpcHandlers = new Map<string, Map<string, BackendRpcHandler>>()
   private readonly loadedBackends: LoadedBackend[] = []
   private readonly fileLayerDisposers: Array<() => void> = []
+  private readonly contextActionDisposers: Array<() => void> = []
+  private readonly fileLayerStatusDisposers: Array<() => void> = []
+  private readonly services = new Map<
+    string,
+    { extensionId: string; handlers: Record<string, BackendRpcHandler> }
+  >()
+  private readonly serviceChangeListeners = new Set<(services: string[]) => void>()
+  private readonly serviceListenerDisposers: Array<() => void> = []
+  private readonly serviceDisposers: Array<() => void> = []
   private activeFileLayer: VaultFileLayer | null = null
   private readonly eventListeners = new Set<(event: PiframeExtensionEvent) => void>()
   private readonly changeListeners = new Set<(extensions: PiframeExtensionDescriptor[]) => void>()
@@ -373,6 +412,39 @@ export class PiframeExtensionManager {
       throw new Error(`Extension '${extensionId}' does not expose backend method '${method}'.`)
     }
     return await handler(params)
+  }
+
+  hasService(serviceName: string): boolean {
+    return this.services.has(serviceName)
+  }
+
+  listServices(): string[] {
+    return [...this.services.keys()].sort()
+  }
+
+  async callService<T = unknown>(
+    serviceName: string,
+    method: string,
+    params?: unknown
+  ): Promise<T> {
+    const entry = this.services.get(serviceName)
+    if (!entry) {
+      throw new Error(`Service '${serviceName}' is not registered.`)
+    }
+    const handler = Object.prototype.hasOwnProperty.call(entry.handlers, method)
+      ? entry.handlers[method]
+      : undefined
+    if (typeof handler !== 'function') {
+      throw new Error(`Service '${serviceName}' does not expose method '${method}'.`)
+    }
+    return (await handler(params)) as T
+  }
+
+  onServicesChanged(listener: (services: string[]) => void): () => void {
+    this.serviceChangeListeners.add(listener)
+    return () => {
+      this.serviceChangeListeners.delete(listener)
+    }
   }
 
   /**
@@ -746,6 +818,57 @@ export class PiframeExtensionManager {
       },
       settings: this.createBackendSettingsApi(extensionId),
       files: this.createBackendFilesApi(),
+      services: {
+        register: (name, handlers) => this.registerServiceInternal(extensionId, name, handlers),
+        has: (name) => this.hasService(name),
+        list: () => this.listServices(),
+        call: <T = unknown>(name: string, method: string, params?: unknown) =>
+          this.callService<T>(name, method, params),
+        onChanged: (cb) => {
+          const unsub = this.onServicesChanged(cb)
+          let disposed = false
+          const cleanup = (): void => {
+            if (disposed) return
+            disposed = true
+            unsub()
+          }
+          this.serviceListenerDisposers.push(cleanup)
+          return cleanup
+        }
+      },
+      fileLayer: {
+        getStatus: () =>
+          this.vaultPort?.getFileLayerStatus?.() ?? { ...UNREGISTERED_FILE_LAYER_STATUS },
+        onStatusChanged: (cb) => {
+          if (!this.vaultPort?.onFileLayerStatusChanged) {
+            return () => {}
+          }
+          const unsub = this.vaultPort.onFileLayerStatusChanged(cb)
+          let disposed = false
+          const cleanup = (): void => {
+            if (disposed) return
+            disposed = true
+            unsub()
+          }
+          this.fileLayerStatusDisposers.push(cleanup)
+          return cleanup
+        },
+        encryptPayload: (plaintext, aad) => {
+          if (!this.vaultPort?.encryptFileLayerPayload) {
+            throw new Error('File layer payload encryption is unavailable in this host runtime.')
+          }
+          return this.vaultPort.encryptFileLayerPayload(plaintext, aad)
+        },
+        decryptPayload: (envelope, aad) => {
+          if (!this.vaultPort?.decryptFileLayerPayload) {
+            throw new Error('File layer payload decryption is unavailable in this host runtime.')
+          }
+          return this.vaultPort.decryptFileLayerPayload(envelope, aad)
+        },
+        lock: () => {
+          this.vaultPort?.lockFileLayer?.()
+        }
+      },
       registerFileLayer: (layerInput) => {
         const resolvedPromptUrl = layerInput.promptEntryUrl ?? promptEntryUrl
         const resolvedLayer = new Proxy(layerInput as VaultFileLayer, {
@@ -769,6 +892,20 @@ export class PiframeExtensionManager {
         }
         this.fileLayerDisposers.push(unregister)
         return unregister
+      },
+      registerFileTreeContextActions: (provider) => {
+        if (!this.vaultPort?.registerContextActionProvider) {
+          return () => {}
+        }
+        const unregister = this.vaultPort.registerContextActionProvider(extensionId, provider)
+        let disposed = false
+        const cleanup = (): void => {
+          if (disposed) return
+          disposed = true
+          unregister()
+        }
+        this.contextActionDisposers.push(cleanup)
+        return cleanup
       }
     }
 
@@ -783,9 +920,78 @@ export class PiframeExtensionManager {
     this.loadedBackends.push({ extensionId, dispose })
   }
 
+  private registerServiceInternal(
+    extensionId: string,
+    rawName: string,
+    handlers: Record<string, BackendRpcHandler>
+  ): () => void {
+    const name = rawName.trim()
+    if (!name) {
+      throw new Error('Service name must be a non-empty string.')
+    }
+    const entry = { extensionId, handlers: { ...handlers } }
+    this.services.set(name, entry)
+    this.emitServicesChanged()
+    let disposed = false
+    const unregister = (): void => {
+      if (disposed) return
+      disposed = true
+      if (this.services.get(name) === entry) {
+        this.services.delete(name)
+        this.emitServicesChanged()
+      }
+    }
+    this.serviceDisposers.push(unregister)
+    return unregister
+  }
+
+  private emitServicesChanged(): void {
+    const snapshot = this.listServices()
+    for (const listener of this.serviceChangeListeners) {
+      try {
+        listener(snapshot)
+      } catch {
+        // Isolate listener failures.
+      }
+    }
+  }
+
   private async disposeBackends(): Promise<void> {
     const layerDisposers = this.fileLayerDisposers.splice(0, this.fileLayerDisposers.length)
     for (const unregister of layerDisposers) {
+      try {
+        unregister()
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+    const ctxActionDisposers = this.contextActionDisposers.splice(
+      0,
+      this.contextActionDisposers.length
+    )
+    for (const unregister of ctxActionDisposers) {
+      try {
+        unregister()
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+    const statusDisposers = this.fileLayerStatusDisposers.splice(
+      0,
+      this.fileLayerStatusDisposers.length
+    )
+    for (const unregister of statusDisposers) {
+      try {
+        unregister()
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+    const serviceListenerDisposers = this.serviceListenerDisposers.splice(
+      0,
+      this.serviceListenerDisposers.length
+    )
+    for (const unregister of serviceListenerDisposers) {
       try {
         unregister()
       } catch {
@@ -796,6 +1002,14 @@ export class PiframeExtensionManager {
     for (const backend of toDispose) {
       try {
         await backend.dispose?.()
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+    const svcDisposers = this.serviceDisposers.splice(0, this.serviceDisposers.length)
+    for (const unregister of svcDisposers) {
+      try {
+        unregister()
       } catch {
         // Best-effort cleanup.
       }

@@ -22,6 +22,7 @@ import type {
   PiframeExtensionSettingsChangedEvent,
   SettingsTabId,
   ThemeState,
+  VaultFileLayerStatus,
   VaultTreeNode,
   VaultWatchEvent
 } from '@shared/types'
@@ -127,6 +128,20 @@ export interface FileHandlerContext {
   readonly onOpenSettings: (tab?: SettingsTabId) => void
 }
 
+export interface ExtensionServicesApi {
+  has: (name: string) => Promise<boolean>
+  list: () => Promise<string[]>
+  call: <T = unknown>(name: string, method: string, params?: unknown) => Promise<T>
+  onChanged: (cb: (services: string[]) => void) => () => void
+}
+
+export interface ExtensionFileLayerApi {
+  getStatus: () => Promise<VaultFileLayerStatus>
+  onStatusChanged: (cb: (status: VaultFileLayerStatus) => void) => () => void
+  requestAuth: (opts?: { mode?: 'unlock' | 'setup'; reason?: string }) => Promise<boolean>
+  lock: () => Promise<void>
+}
+
 export interface WorkspaceExtensionContext {
   readonly kind: 'workspace'
   readonly extensionId: string
@@ -141,6 +156,8 @@ export interface WorkspaceExtensionContext {
   readonly files: ExtensionFilesApi
   readonly rpc: ExtensionRpcApi
   readonly settings: ExtensionSettingsApi
+  readonly services: ExtensionServicesApi
+  readonly fileLayer: ExtensionFileLayerApi
   readonly chat: {
     askAbout: (quote: ChatQuote) => void
     openChat: () => void
@@ -151,6 +168,7 @@ export interface WorkspaceExtensionContext {
   readonly onRevealInFinder: (relPath: string) => void
   readonly onOpenExternal: (url: string) => Promise<void>
   readonly onSelectFile: (relPath: string) => void
+  readonly onOpenWorkspace: (extensionId: string, workspaceId: string) => void
   readonly onOpenSettings: (tab?: SettingsTabId) => void
 }
 
@@ -371,6 +389,27 @@ export function createExtensionRpcApi(extensionId: string): ExtensionRpcApi {
           handler(event)
         }
       })
+  }
+}
+
+export function createExtensionServicesApi(): ExtensionServicesApi {
+  return {
+    has: async (name) => {
+      const list = (await window.piframe?.extensions?.listServices?.()) ?? []
+      return list.includes(name)
+    },
+    list: async () => (await window.piframe?.extensions?.listServices?.()) ?? [],
+    call: <T = unknown>(name: string, method: string, params?: unknown) => {
+      const fn = window.piframe?.extensions?.callService
+      if (!fn) {
+        return Promise.reject(new Error('Extension service bus is unavailable.'))
+      }
+      return fn(name, method, params) as Promise<T>
+    },
+    onChanged: (cb) => {
+      const fn = window.piframe?.extensions?.onServicesChanged
+      return fn ? fn(cb) : () => {}
+    }
   }
 }
 

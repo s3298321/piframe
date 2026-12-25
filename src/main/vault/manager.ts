@@ -77,6 +77,36 @@ const MAX_RECENT_VAULTS = 20
 const DEFAULT_WATCH_DEBOUNCE_MS = 120
 const PIFRAME_TMP_FILE_RE = /^\.piframe\/\.[^/]+\.tmp-/
 
+export interface FileTreeContextActionProvider {
+  getContextActions: (
+    vaultPath: string,
+    node: VaultTreeNode
+  ) => FileTreeContextAction[] | Promise<FileTreeContextAction[]>
+  runContextAction: (
+    vaultPath: string,
+    actionId: string,
+    logicalRelPath: string
+  ) => Promise<FileLayerActionResult> | FileLayerActionResult
+}
+
+function namespaceContextActions(
+  extensionId: string,
+  actions: readonly FileTreeContextAction[]
+): FileTreeContextAction[] {
+  return actions.map((action) => ({
+    ...action,
+    id: `ext:${extensionId}:${action.id}`,
+    ...(action.children ? { children: namespaceContextActions(extensionId, action.children) } : {})
+  }))
+}
+
+function collectRawActionIds(actions: readonly FileTreeContextAction[], out: string[]): void {
+  for (const action of actions) {
+    out.push(action.id)
+    if (action.children) collectRawActionIds(action.children, out)
+  }
+}
+
 export interface VaultManagerOptions {
   /** Override for global piframe home directory (`PIFRAME_HOME` / `~/.piframe`). */
   piframeHomeDir?: string
@@ -118,6 +148,8 @@ export class VaultManager {
   private readonly fileLayerStatusListeners = new Set<(status: VaultFileLayerStatus) => void>()
   private fileLayer: VaultFileLayer | null = null
   private unsubFileLayerChange: (() => void) | null = null
+  private readonly contextActionProviders = new Map<string, FileTreeContextActionProvider[]>()
+  private readonly contextActionRoutes = new Map<string, FileTreeContextActionProvider>()
 
   constructor(options?: VaultManagerOptions) {
     this.piframeHomeDir = options?.piframeHomeDir
@@ -178,6 +210,7 @@ export class VaultManager {
       this.active = null
     }
     this.lastSelfVaultSettingsMtimeMs = null
+    this.contextActionRoutes.clear()
     this.emitFileLayerStatusChanged()
   }
 
@@ -350,19 +383,102 @@ export class VaultManager {
     this.emitFileLayerStatusChanged()
   }
 
-  getNodeContextActions(relPath: string): FileTreeContextAction[] {
-    if (!this.active || !this.fileLayer?.getContextActions) return []
+  registerContextActionProvider(
+    extensionId: string,
+    provider: FileTreeContextActionProvider
+  ): () => void {
+    let list = this.contextActionProviders.get(extensionId)
+    if (!list) {
+      list = []
+      this.contextActionProviders.set(extensionId, list)
+    }
+    list.push(provider)
+
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      const current = this.contextActionProviders.get(extensionId)
+      if (current) {
+        const idx = current.indexOf(provider)
+        if (idx >= 0) current.splice(idx, 1)
+        if (current.length === 0) {
+          this.contextActionProviders.delete(extensionId)
+        }
+      }
+      for (const [routeKey, mapped] of this.contextActionRoutes.entries()) {
+        if (mapped === provider) {
+          this.contextActionRoutes.delete(routeKey)
+        }
+      }
+    }
+  }
+
+  async getNodeContextActions(relPath: string): Promise<FileTreeContextAction[]> {
+    if (!this.active) return []
+    const vaultPath = this.active.vaultPath
     const normalized = normalizeRelPath(relPath)
     const node = this.findTreeNode(this.getTree(), normalized)
     if (!node) return []
-    return this.fileLayer.getContextActions(this.active.vaultPath, node)
+
+    const merged: FileTreeContextAction[] = []
+    if (this.fileLayer?.getContextActions) {
+      merged.push(...this.fileLayer.getContextActions(vaultPath, node))
+    }
+
+    for (const [extensionId, providers] of this.contextActionProviders.entries()) {
+      for (const provider of [...providers]) {
+        try {
+          const actions = await provider.getContextActions(vaultPath, node)
+          if (!Array.isArray(actions) || actions.length === 0) continue
+          const rawIds: string[] = []
+          collectRawActionIds(actions, rawIds)
+          for (const rawId of rawIds) {
+            this.contextActionRoutes.set(`${extensionId}:${rawId}`, provider)
+          }
+          merged.push(...namespaceContextActions(extensionId, actions))
+        } catch {
+          // Isolate extension context action provider failures.
+        }
+      }
+    }
+    return merged
   }
 
   async runNodeContextAction(actionId: string, relPath: string): Promise<FileLayerActionResult> {
-    if (!this.active || !this.fileLayer?.runContextAction) {
-      return { status: 'error', message: 'No file layer is active for this vault.' }
+    if (!this.active) {
+      return { status: 'error', message: 'No vault is currently open.' }
     }
     const normalized = normalizeRelPath(relPath)
+
+    if (actionId.startsWith('ext:')) {
+      const rest = actionId.slice(4)
+      const sep = rest.indexOf(':')
+      if (sep <= 0) {
+        return { status: 'error', message: `Invalid extension context action ID '${actionId}'.` }
+      }
+      const extensionId = rest.slice(0, sep)
+      const rawId = rest.slice(sep + 1)
+      const providers = this.contextActionProviders.get(extensionId) ?? []
+      const routed = this.contextActionRoutes.get(`${extensionId}:${rawId}`)
+      const provider =
+        routed && providers.includes(routed) ? routed : providers[providers.length - 1]
+      if (!provider) {
+        return {
+          status: 'error',
+          message: `No context action provider is registered for extension '${extensionId}'.`
+        }
+      }
+      const result = await provider.runContextAction(this.active.vaultPath, rawId, normalized)
+      if (result.status === 'ok') {
+        this.emitWatchEvent({ type: 'tree-changed' })
+      }
+      return result
+    }
+
+    if (!this.fileLayer?.runContextAction) {
+      return { status: 'error', message: 'No file layer is active for this vault.' }
+    }
     const result = await this.fileLayer.runContextAction(this.active.vaultPath, actionId, normalized)
     if (result.status === 'ok') {
       this.emitFileLayerStatusChanged()

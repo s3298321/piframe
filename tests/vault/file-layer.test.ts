@@ -149,8 +149,8 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     expect(vm.readText('.pi/notes.txt').content).toBe('edited')
 
     // Context menu omits Make Private / Make Folder Private for .pi and its contents
-    expect(vm.getNodeContextActions('.pi')).toEqual([])
-    expect(vm.getNodeContextActions('.pi/notes.txt')).toEqual([])
+    expect(await vm.getNodeContextActions('.pi')).toEqual([])
+    expect(await vm.getNodeContextActions('.pi/notes.txt')).toEqual([])
 
     // Direct action attempts against .pi or children are rejected
     const folderAttempt = await vm.runNodeContextAction(ACTION_MAKE_FOLDER_PRIVATE, '.pi')

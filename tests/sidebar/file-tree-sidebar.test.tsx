@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
+  FileTreeContextAction,
   PiframeFileHandlerContribution,
   VaultInfo,
   VaultTreeNode
@@ -107,6 +108,9 @@ describe('FileTreeSidebar', () => {
       onSelectFile?: (relPath: string) => void
       onRunNodeContextAction?: (actionId: string, node: VaultTreeNode) => void
       onRunBatchNodeContextAction?: (items: Array<{ actionId: string; node: VaultTreeNode }>) => void
+      onLoadNodeContextActions?: (node: VaultTreeNode) => Promise<FileTreeContextAction[]>
+      revealPath?: string | null
+      onRevealPathConsumed?: () => void
       getFileHandlers?: (relPath: string) => PiframeFileHandlerContribution[]
       onOpenWith?: (node: VaultTreeNode) => void
     }
@@ -141,6 +145,9 @@ describe('FileTreeSidebar', () => {
           onOpenWith={callbacks?.onOpenWith}
           onRunNodeContextAction={callbacks?.onRunNodeContextAction}
           onRunBatchNodeContextAction={callbacks?.onRunBatchNodeContextAction}
+          onLoadNodeContextActions={callbacks?.onLoadNodeContextActions}
+          revealPath={callbacks?.revealPath}
+          onRevealPathConsumed={callbacks?.onRevealPathConsumed}
         />
       )
     })
@@ -1267,5 +1274,65 @@ describe('FileTreeSidebar', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('fetches dynamic node context actions on right-click and renders cascading submenus', async () => {
+    const onLoadNodeContextActions = vi.fn(async (): Promise<FileTreeContextAction[]> => [
+      {
+        id: 'ext:org:assoc',
+        label: 'Associate to tactical',
+        icon: 'connect',
+        children: [{ id: 'ext:org:t1', label: 'Ship Lab', checked: false }]
+      }
+    ])
+    const onRunNodeContextAction = vi.fn()
+
+    renderSidebar(false, {
+      expandedFolders: ['notes'],
+      onLoadNodeContextActions,
+      onRunNodeContextAction
+    })
+
+    const fileRow = Array.from(container.querySelectorAll('.writing-tree-row.file')).find((row) =>
+      row.textContent?.includes('visible.md')
+    )
+    const trigger = fileRow?.querySelector<HTMLButtonElement>('button.writing-tree-label')
+    expect(trigger).not.toBeNull()
+
+    await act(async () => {
+      trigger!.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 25, clientY: 25 })
+      )
+      await Promise.resolve()
+    })
+
+    expect(onLoadNodeContextActions).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'notes/visible.md' })
+    )
+
+    const parentItem = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.includes('Associate to tactical'))
+    expect(parentItem).toBeDefined()
+
+    act(() => {
+      parentItem!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      parentItem!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+    })
+
+    const childItem = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"], [role="menuitemradio"], [role="menuitem"]')
+    ).find((el) => el.textContent?.includes('Ship Lab'))
+    expect(childItem).toBeDefined()
+    expect(childItem!.getAttribute('aria-checked')).toBe('false')
+
+    act(() => {
+      childItem!.click()
+    })
+
+    expect(onRunNodeContextAction).toHaveBeenCalledWith(
+      'ext:org:t1',
+      expect.objectContaining({ path: 'notes/visible.md' })
+    )
   })
 })

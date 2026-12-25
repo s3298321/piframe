@@ -59,6 +59,7 @@ import { TerminalManager } from './terminal'
 import {
   PIFRAME_ASSET_SCHEME_PRIVILEGE,
   registerPiframeAssetProtocol,
+  UNREGISTERED_FILE_LAYER_STATUS,
   VaultManager,
   VaultPathError
 } from './vault'
@@ -128,6 +129,7 @@ let unsubPkgProgress: (() => void) | null = null
 let unsubMcpAuthEvents: (() => void) | null = null
 let unsubExtEvents: (() => void) | null = null
 let unsubExtSettingsEvents: (() => void) | null = null
+let unsubExtServices: (() => void) | null = null
 let unsubWatchEvents: (() => void) | null = null
 let unsubSettingsEvents: (() => void) | null = null
 let unsubFileLayerStatus: (() => void) | null = null
@@ -359,7 +361,20 @@ function requireExtensionManager(): PiframeExtensionManager {
         },
         setFileLayer: (layer) => {
           vaultManager?.setFileLayer(layer)
-        }
+        },
+        getFileLayerStatus: () =>
+          vaultManager?.getFileLayerStatus() ?? { ...UNREGISTERED_FILE_LAYER_STATUS },
+        onFileLayerStatusChanged: (listener) =>
+          vaultManager?.onFileLayerStatusChanged(listener) ?? (() => {}),
+        encryptFileLayerPayload: (plaintext, aad) =>
+          requireVaultManager().encryptFileLayerPayload(plaintext, aad),
+        decryptFileLayerPayload: (envelope, aad) =>
+          requireVaultManager().decryptFileLayerPayload(envelope, aad),
+        lockFileLayer: () => {
+          vaultManager?.lockFileLayer()
+        },
+        registerContextActionProvider: (extensionId, provider) =>
+          requireVaultManager().registerContextActionProvider(extensionId, provider)
       }
     })
     unsubExtEvents = extensionManager.onEvent((event) => {
@@ -367,6 +382,9 @@ function requireExtensionManager(): PiframeExtensionManager {
     })
     unsubExtSettingsEvents = extensionManager.onSettingsChanged((event) => {
       broadcastToWindows(IPC_CHANNELS.extensions.onSettingsChanged, event)
+    })
+    unsubExtServices = extensionManager.onServicesChanged((services) => {
+      broadcastToWindows(IPC_CHANNELS.extensions.onServicesChanged, services)
     })
   }
   return extensionManager
@@ -825,6 +843,10 @@ async function shutdownServices(): Promise<void> {
       unsubExtSettingsEvents()
       unsubExtSettingsEvents = null
     }
+    if (unsubExtServices) {
+      unsubExtServices()
+      unsubExtServices = null
+    }
     try {
       await extensionManager?.dispose()
     } catch {
@@ -935,7 +957,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.vault.lockFileLayer, () => {
     requireVaultManager().lockFileLayer()
   })
-  ipcMain.handle(IPC_CHANNELS.vault.getNodeContextActions, (_event, relPath: string) =>
+  ipcMain.handle(IPC_CHANNELS.vault.getNodeContextActions, async (_event, relPath: string) =>
     requireVaultManager().getNodeContextActions(relPath)
   )
   ipcMain.handle(
@@ -1321,6 +1343,14 @@ function registerIpcHandlers(): void {
     IPC_CHANNELS.extensions.callBackend,
     async (_event, extensionId: string, method: string, params?: unknown) =>
       requireExtensionManager().callBackend(extensionId, method, params)
+  )
+  ipcMain.handle(IPC_CHANNELS.extensions.listServices, () =>
+    requireExtensionManager().listServices()
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.extensions.callService,
+    async (_event, serviceName: string, method: string, params?: unknown) =>
+      requireExtensionManager().callService(serviceName, method, params)
   )
   ipcMain.handle(
     IPC_CHANNELS.extensions.getAllSettings,

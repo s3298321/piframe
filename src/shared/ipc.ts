@@ -204,6 +204,9 @@ export const IPC_CHANNELS = {
   extensions: {
     list: 'extensions:list',
     callBackend: 'extensions:callBackend',
+    listServices: 'extensions:listServices',
+    callService: 'extensions:callService',
+    onServicesChanged: 'extensions:servicesChanged',
     onEvent: 'extensions:event',
     getAllSettings: 'extensions:settings:getAll',
     getSetting: 'extensions:settings:get',
@@ -431,6 +434,9 @@ export interface PiframeApi {
   extensions: {
     list: () => Promise<PiframeExtensionDescriptor[]>
     callBackend: (extensionId: string, method: string, params?: unknown) => Promise<unknown>
+    listServices: () => Promise<string[]>
+    callService: (serviceName: string, method: string, params?: unknown) => Promise<unknown>
+    onServicesChanged: (handler: (services: string[]) => void) => () => void
     onEvent: (handler: (event: PiframeExtensionEvent) => void) => () => void
     settings: {
       getAll: (
