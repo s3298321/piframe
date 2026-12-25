@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
-import { Badge, Icon, IconButton, type IconName } from '@piframe/ui/react'
+import { Badge, Icon, IconButton, SearchInput, type IconName } from '@piframe/ui/react'
 import type {
   OrganizerLockedNames,
   OrganizerStrategicGoal,
@@ -30,6 +30,19 @@ export function getAssociationIcon(assoc: Pick<TacticalAssociation, 'source' | '
     return 'book'
   }
   return 'connect'
+}
+
+/**
+ * Case-insensitive substring search across a tactical's title, objective (definition),
+ * result, and journal entry texts.
+ */
+export function matchesTacticalSearch(tactical: OrganizerTactical, query: string): boolean {
+  const normalized = query.trim().toLowerCase()
+  if (!normalized) return true
+  if (tactical.title.toLowerCase().includes(normalized)) return true
+  if (tactical.objective.toLowerCase().includes(normalized)) return true
+  if (tactical.result.toLowerCase().includes(normalized)) return true
+  return tactical.journal.some((entry) => entry.text.toLowerCase().includes(normalized))
 }
 
 const ASSOC_GAP_PX = 5
@@ -129,6 +142,192 @@ function TacticalAssociationRow({
   )
 }
 
+interface KanbanColumnProps {
+  column: { state: TacticalState; label: string }
+  cards: OrganizerTactical[]
+  isDropTarget: boolean
+  draggingId: string | null
+  renderGoalPill: (tactical: OrganizerTactical) => JSX.Element
+  onDragOverColumn: (state: TacticalState) => void
+  onDragLeaveColumn: (state: TacticalState) => void
+  onDropOnColumn: (state: TacticalState, droppedId: string | null) => void
+  onDragStartCard: (id: string) => void
+  onDragEndCard: () => void
+  onOpenTactical: (tacticalId: string) => void
+  onQuickCreate: (state: TacticalState) => void
+  onOpenAssociation: (assoc: TacticalAssociation) => void
+}
+
+function KanbanColumn({
+  column,
+  cards,
+  isDropTarget,
+  draggingId,
+  renderGoalPill,
+  onDragOverColumn,
+  onDragLeaveColumn,
+  onDropOnColumn,
+  onDragStartCard,
+  onDragEndCard,
+  onOpenTactical,
+  onQuickCreate,
+  onOpenAssociation
+}: KanbanColumnProps): JSX.Element {
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const input = searchInputRef.current
+    if (!input) return
+    if (searchOpen) {
+      input.focus()
+      const end = input.value.length
+      try {
+        input.setSelectionRange(end, end)
+      } catch {
+        // Ignore selection errors on unsupported input environments.
+      }
+    } else if (document.activeElement === input) {
+      input.blur()
+    }
+  }, [searchOpen])
+
+  const trimmedQuery = searchQuery.trim()
+  const isFiltering = searchOpen && trimmedQuery.length > 0
+  const visibleCards = isFiltering
+    ? cards.filter((card) => matchesTacticalSearch(card, trimmedQuery))
+    : cards
+
+  return (
+    <section
+      className={`org-column${isDropTarget ? ' is-drop-target' : ''}`}
+      data-state={column.state}
+      onDragOver={(event) => {
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'move'
+        onDragOverColumn(column.state)
+      }}
+      onDragLeave={(event) => {
+        const next = event.relatedTarget as Node | null
+        if (next && event.currentTarget.contains(next)) return
+        onDragLeaveColumn(column.state)
+      }}
+      onDrop={(event) => {
+        event.preventDefault()
+        const id = event.dataTransfer.getData('text/plain') || draggingId
+        onDropOnColumn(column.state, id || null)
+      }}
+    >
+      <header className="org-column-header">
+        <div className="org-column-heading">
+          <h2 className="org-column-title">{column.label}</h2>
+          <Badge>{visibleCards.length}</Badge>
+        </div>
+        <div className="org-column-actions">
+          <IconButton
+            icon="search"
+            size="sm"
+            active={searchOpen}
+            aria-pressed={searchOpen}
+            aria-expanded={searchOpen}
+            aria-label={`Search ${column.label}`}
+            tooltip={searchOpen ? 'Close search' : `Search ${column.label}`}
+            onClick={() => setSearchOpen((open) => !open)}
+          />
+          <IconButton
+            icon="plus"
+            size="sm"
+            aria-label={`Add tactical to ${column.label}`}
+            onClick={() => onQuickCreate(column.state)}
+          />
+        </div>
+      </header>
+
+      <div
+        className="org-column-search-shell"
+        data-open={String(searchOpen)}
+        aria-hidden={!searchOpen || undefined}
+        inert={!searchOpen || undefined}
+      >
+        <div className="org-column-search-shell-inner">
+          <SearchInput
+            ref={searchInputRef}
+            value={searchQuery}
+            onValueChange={setSearchQuery}
+            onClear={() => searchInputRef.current?.focus()}
+            placeholder={`Search ${column.label.toLowerCase()}…`}
+            aria-label={`Filter ${column.label}`}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                setSearchOpen(false)
+              }
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="org-column-body">
+        {visibleCards.length === 0 ? (
+          <div className="org-column-empty">
+            {isFiltering ? 'No matching tacticals' : 'No tacticals'}
+          </div>
+        ) : (
+          visibleCards.map((tactical) => (
+            <article
+              key={tactical.id}
+              className={`org-card${draggingId === tactical.id ? ' is-dragging' : ''}`}
+              draggable
+              data-tactical-id={tactical.id}
+              onDragStart={(event) => {
+                onDragStartCard(tactical.id)
+                event.dataTransfer.effectAllowed = 'move'
+                event.dataTransfer.setData('text/plain', tactical.id)
+              }}
+              onDragEnd={onDragEndCard}
+              onClick={() => onOpenTactical(tactical.id)}
+            >
+              <div className="org-card-top">
+                <button
+                  type="button"
+                  className="org-card-title-btn"
+                  title={tactical.title}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onOpenTactical(tactical.id)
+                  }}
+                >
+                  {tactical.title}
+                </button>
+                {tactical.private && (
+                  <span className="org-card-lock" title="Private">
+                    <Icon name="lock" size={12} />
+                  </span>
+                )}
+              </div>
+
+              <div className="org-card-date-row">
+                {tactical.targetDate && (
+                  <span className="org-card-date">{tactical.targetDate}</span>
+                )}
+              </div>
+
+              <div className="org-card-goal-row">{renderGoalPill(tactical)}</div>
+
+              <TacticalAssociationRow
+                associations={tactical.associations}
+                onOpenAssociation={onOpenAssociation}
+              />
+            </article>
+          ))
+        )}
+      </div>
+    </section>
+  )
+}
+
 export interface KanbanBoardProps {
   tacticals: OrganizerTactical[]
   goals: OrganizerStrategicGoal[]
@@ -195,113 +394,39 @@ export function KanbanBoard({
   return (
     <div className="org-board-wrap">
       <div className="org-board">
-        {KANBAN_COLUMNS.map((column) => {
-          const cards = tacticals.filter((t) => t.state === column.state)
-          const isDropTarget = dropState === column.state
-
-          return (
-            <section
-              key={column.state}
-              className={`org-column${isDropTarget ? ' is-drop-target' : ''}`}
-              data-state={column.state}
-              onDragOver={(event) => {
-                event.preventDefault()
-                event.dataTransfer.dropEffect = 'move'
-                if (dropState !== column.state) {
-                  setDropState(column.state)
-                }
-              }}
-              onDragLeave={(event) => {
-                const next = event.relatedTarget as Node | null
-                if (next && event.currentTarget.contains(next)) return
-                if (dropState === column.state) {
-                  setDropState(null)
-                }
-              }}
-              onDrop={(event) => {
-                event.preventDefault()
-                const id = event.dataTransfer.getData('text/plain') || draggingId
-                setDropState(null)
-                setDraggingId(null)
-                if (!id) return
-                const current = tacticals.find((t) => t.id === id)
-                if (current && current.state !== column.state) {
-                  void onMoveTactical(id, column.state)
-                }
-              }}
-            >
-              <header className="org-column-header">
-                <div className="org-column-heading">
-                  <h2 className="org-column-title">{column.label}</h2>
-                  <Badge>{cards.length}</Badge>
-                </div>
-                <IconButton
-                  icon="plus"
-                  size="sm"
-                  aria-label={`Add tactical to ${column.label}`}
-                  onClick={() => onQuickCreate(column.state)}
-                />
-              </header>
-
-              <div className="org-column-body">
-                {cards.length === 0 ? (
-                  <div className="org-column-empty">No tacticals</div>
-                ) : (
-                  cards.map((tactical) => (
-                    <article
-                      key={tactical.id}
-                      className={`org-card${draggingId === tactical.id ? ' is-dragging' : ''}`}
-                      draggable
-                      data-tactical-id={tactical.id}
-                      onDragStart={(event) => {
-                        setDraggingId(tactical.id)
-                        event.dataTransfer.effectAllowed = 'move'
-                        event.dataTransfer.setData('text/plain', tactical.id)
-                      }}
-                      onDragEnd={() => {
-                        setDraggingId(null)
-                        setDropState(null)
-                      }}
-                      onClick={() => onOpenTactical(tactical.id)}
-                    >
-                      <div className="org-card-top">
-                        <button
-                          type="button"
-                          className="org-card-title-btn"
-                          title={tactical.title}
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            onOpenTactical(tactical.id)
-                          }}
-                        >
-                          {tactical.title}
-                        </button>
-                        {tactical.private && (
-                          <span className="org-card-lock" title="Private">
-                            <Icon name="lock" size={12} />
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="org-card-date-row">
-                        {tactical.targetDate && (
-                          <span className="org-card-date">{tactical.targetDate}</span>
-                        )}
-                      </div>
-
-                      <div className="org-card-goal-row">{renderGoalPill(tactical)}</div>
-
-                      <TacticalAssociationRow
-                        associations={tactical.associations}
-                        onOpenAssociation={onOpenAssociation}
-                      />
-                    </article>
-                  ))
-                )}
-              </div>
-            </section>
-          )
-        })}
+        {KANBAN_COLUMNS.map((column) => (
+          <KanbanColumn
+            key={column.state}
+            column={column}
+            cards={tacticals.filter((t) => t.state === column.state)}
+            isDropTarget={dropState === column.state}
+            draggingId={draggingId}
+            renderGoalPill={renderGoalPill}
+            onDragOverColumn={(state) => {
+              if (dropState !== state) setDropState(state)
+            }}
+            onDragLeaveColumn={(state) => {
+              if (dropState === state) setDropState(null)
+            }}
+            onDropOnColumn={(state, id) => {
+              setDropState(null)
+              setDraggingId(null)
+              if (!id) return
+              const current = tacticals.find((t) => t.id === id)
+              if (current && current.state !== state) {
+                void onMoveTactical(id, state)
+              }
+            }}
+            onDragStartCard={setDraggingId}
+            onDragEndCard={() => {
+              setDraggingId(null)
+              setDropState(null)
+            }}
+            onOpenTactical={onOpenTactical}
+            onQuickCreate={onQuickCreate}
+            onOpenAssociation={onOpenAssociation}
+          />
+        ))}
       </div>
     </div>
   )

@@ -1409,4 +1409,122 @@ describe('OrganizerApp Workspace UI', () => {
       unmount()
     })
   })
+
+  it('toggles per-column search next to + button and filters by title, objective, result, and journal entries', async () => {
+    const snap = makeBaseSnapshot()
+    snap.tacticals.push({
+      id: 't2',
+      strategicGoalId: 'g1',
+      title: 'Tune database index',
+      objective: 'Lower p99 latency under 20ms',
+      result: 'Benchmarked with synthetic load',
+      targetDate: '2026-12-30',
+      state: 'requires_action',
+      associations: [],
+      journal: [
+        { id: 'j-db-1', timestamp: '2026-12-24T10:00:00.000Z', text: 'Added composite btree index' }
+      ],
+      private: false,
+      createdAt: '2026-12-21T00:00:00.000Z',
+      updatedAt: '2026-12-24T10:00:00.000Z'
+    })
+
+    const harness = makeHarness({ snapshot: snap })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    const reqActionCol = container.querySelector<HTMLElement>(
+      '.org-column[data-state="requires_action"]'
+    )!
+    expect(reqActionCol).toBeTruthy()
+
+    // Search button sits immediately to the left of the + button inside .org-column-actions
+    const actionButtons = Array.from(
+      reqActionCol.querySelectorAll<HTMLButtonElement>('.org-column-actions button')
+    )
+    expect(actionButtons.map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Search Requires action',
+      'Add tactical to Requires action'
+    ])
+
+    const searchToggleBtn = actionButtons[0]!
+    const searchShell = reqActionCol.querySelector<HTMLElement>('.org-column-search-shell')!
+    expect(searchShell.getAttribute('data-open')).toBe('false')
+
+    // Open column search -> input appears inside the column and gets focus
+    act(() => {
+      searchToggleBtn.click()
+    })
+    await flush()
+
+    expect(searchShell.getAttribute('data-open')).toBe('true')
+    const searchInput = reqActionCol.querySelector<HTMLInputElement>(
+      'input[aria-label="Filter Requires action"]'
+    )!
+    expect(searchInput).toBeTruthy()
+    expect(document.activeElement).toBe(searchInput)
+
+    // Matches by objective (definition)
+    act(() => {
+      setInputValue(searchInput, 'p99 latency')
+    })
+    await flush()
+    expect(
+      Array.from(reqActionCol.querySelectorAll('.org-card-title-btn')).map((el) => el.textContent)
+    ).toEqual(['Tune database index'])
+
+    // Matches by result
+    act(() => {
+      setInputValue(searchInput, 'All interactions tested')
+    })
+    await flush()
+    expect(
+      Array.from(reqActionCol.querySelectorAll('.org-card-title-btn')).map((el) => el.textContent)
+    ).toEqual(['Build Kanban UI'])
+
+    // Matches by journal entry text
+    act(() => {
+      setInputValue(searchInput, 'composite btree')
+    })
+    await flush()
+    expect(
+      Array.from(reqActionCol.querySelectorAll('.org-card-title-btn')).map((el) => el.textContent)
+    ).toEqual(['Tune database index'])
+
+    // Matches by title
+    act(() => {
+      setInputValue(searchInput, 'Kanban')
+    })
+    await flush()
+    expect(
+      Array.from(reqActionCol.querySelectorAll('.org-card-title-btn')).map((el) => el.textContent)
+    ).toEqual(['Build Kanban UI'])
+
+    // Non-matching query shows empty search state
+    act(() => {
+      setInputValue(searchInput, 'does-not-exist-anywhere')
+    })
+    await flush()
+    expect(reqActionCol.querySelector('.org-column-empty')?.textContent).toBe(
+      'No matching tacticals'
+    )
+
+    // Escape closes search and restores all cards in the column
+    act(() => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await flush()
+
+    expect(searchShell.getAttribute('data-open')).toBe('false')
+    expect(
+      Array.from(reqActionCol.querySelectorAll('.org-card-title-btn')).map((el) => el.textContent)
+    ).toEqual(['Build Kanban UI', 'Tune database index'])
+
+    act(() => {
+      unmount()
+    })
+  })
 })
