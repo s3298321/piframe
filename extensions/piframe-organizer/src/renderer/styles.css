@@ -1189,6 +1189,14 @@
   background: color-mix(in srgb, var(--bg) 55%, var(--card));
   max-height: 220px;
   overflow: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.org-assoc-table-wrap::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .org-assoc-table-empty {
