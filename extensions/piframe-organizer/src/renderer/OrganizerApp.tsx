@@ -529,7 +529,6 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
           <HierarchyStrip
             purposes={snapshot.purposes}
             goals={snapshot.goals}
-            tacticals={snapshot.tacticals}
             purposeFilter={purposeFilter}
             goalFilter={goalFilter}
             showArchived={showArchived}

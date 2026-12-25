@@ -274,14 +274,6 @@ export function ItemDetailModal({
     setManualPath('')
   }
 
-  const goalStats = goal
-    ? (() => {
-        const linked = tacticals.filter((t) => t.strategicGoalId === goal.id)
-        const done = linked.filter((t) => t.state === 'done').length
-        return { done, total: linked.length }
-      })()
-    : null
-
   const moreMenuItems: MenuItem[] = [
     {
       id: 'toggle-private',
@@ -488,13 +480,6 @@ export function ItemDetailModal({
                         })
                       }
                     />
-                  </div>
-
-                  <span className="org-prop-label">Progress</span>
-                  <div className="org-prop-value">
-                    <span>
-                      {goalStats?.done ?? 0}/{goalStats?.total ?? 0} tacticals done
-                    </span>
                   </div>
                 </>
               )}

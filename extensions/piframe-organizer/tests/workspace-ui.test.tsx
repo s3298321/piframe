@@ -424,9 +424,9 @@ describe('OrganizerApp Workspace UI', () => {
     expect(container.textContent).toContain('Health & Craft')
     expect(container.textContent).toContain('Standalone')
 
-    // Active goal visible, archived goal & its tactical hidden by default
+    // Active goal visible (without tactical done/total progress), archived goal & its tactical hidden by default
     expect(container.textContent).toContain('Ship Organizer')
-    expect(container.textContent).toContain('1/2')
+    expect(container.textContent).not.toContain('1/2')
     expect(container.textContent).not.toContain('Legacy Migration')
     expect(container.textContent).not.toContain('Archived Tactical Item')
 

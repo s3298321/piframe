@@ -2,8 +2,7 @@ import type { JSX } from 'react'
 import { Badge, Icon, IconButton, Switch } from '@piframe/ui/react'
 import type {
   OrganizerPurpose,
-  OrganizerStrategicGoal,
-  OrganizerTactical
+  OrganizerStrategicGoal
 } from '../../shared/types'
 
 export type PurposeFilter = 'all' | 'standalone' | string
@@ -11,7 +10,6 @@ export type PurposeFilter = 'all' | 'standalone' | string
 export interface HierarchyStripProps {
   purposes: OrganizerPurpose[]
   goals: OrganizerStrategicGoal[]
-  tacticals: OrganizerTactical[]
   purposeFilter: PurposeFilter
   goalFilter: string | null
   showArchived: boolean
@@ -25,7 +23,6 @@ export interface HierarchyStripProps {
 export function HierarchyStrip({
   purposes,
   goals,
-  tacticals,
   purposeFilter,
   goalFilter,
   showArchived,
@@ -35,15 +32,6 @@ export function HierarchyStrip({
   onOpenPurpose,
   onOpenGoal
 }: HierarchyStripProps): JSX.Element {
-  const progressByGoal = new Map<string, { done: number; total: number }>()
-  for (const tactical of tacticals) {
-    if (!tactical.strategicGoalId) continue
-    const current = progressByGoal.get(tactical.strategicGoalId) ?? { done: 0, total: 0 }
-    current.total += 1
-    if (tactical.state === 'done') current.done += 1
-    progressByGoal.set(tactical.strategicGoalId, current)
-  }
-
   const goalsInPurpose =
     purposeFilter === 'all'
       ? goals
@@ -138,7 +126,6 @@ export function HierarchyStrip({
             <div className="org-goals-scroll">
               {visibleGoals.map((goal) => {
                 const active = goalFilter === goal.id
-                const progress = progressByGoal.get(goal.id) ?? { done: 0, total: 0 }
                 return (
                   <div
                     key={goal.id}
@@ -154,13 +141,12 @@ export function HierarchyStrip({
                         {goal.private && <Icon name="lock" size={12} />}
                         <span className="org-goal-title">{goal.title}</span>
                       </div>
-                      <div className="org-goal-meta">
-                        <span className="org-goal-progress">
-                          {progress.done}/{progress.total}
-                        </span>
-                        {goal.targetDate && <span>{goal.targetDate}</span>}
-                        {goal.status === 'archived' && <Badge variant="tag">Archived</Badge>}
-                      </div>
+                      {(goal.targetDate || goal.status === 'archived') && (
+                        <div className="org-goal-meta">
+                          {goal.targetDate && <span>{goal.targetDate}</span>}
+                          {goal.status === 'archived' && <Badge variant="tag">Archived</Badge>}
+                        </div>
+                      )}
                     </button>
                     <IconButton
                       icon="diagonalArrow"
