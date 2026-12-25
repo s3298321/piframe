@@ -4,6 +4,18 @@
   "description": "Workspace awareness tools for Pi and piframe (currently open file and last 15 navigation turns)",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://piframe.dev/extensions/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s3298321/piframe.git",
+    "directory": "extensions/piframe-awareness"
+  },
+  "bugs": {
+    "url": "https://github.com/s3298321/piframe/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "index.ts",
     "README.md"

@@ -4,6 +4,18 @@
   "description": "Structured plaintext memory extension for Pi and piframe (user dossier, ongoing projects, knowledge base, and events)",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://piframe.dev/extensions/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s3298321/piframe.git",
+    "directory": "extensions/piframe-memory"
+  },
+  "bugs": {
+    "url": "https://github.com/s3298321/piframe/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "index.ts",
     "src/",

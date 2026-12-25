@@ -1,9 +1,21 @@
 {
   "name": "@piframe/ui",
   "version": "0.1.0",
-  "private": true,
   "description": "Unified design system, tokens, icons, and React/DOM UI primitives for piframe and its extensions",
   "type": "module",
+  "license": "MIT",
+  "homepage": "https://piframe.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s3298321/piframe.git",
+    "directory": "packages/piframe-ui"
+  },
+  "bugs": {
+    "url": "https://github.com/s3298321/piframe/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     "./styles.css": "./dist/styles/styles.css",
     "./tokens.css": "./dist/styles/tokens.css",
@@ -25,10 +37,12 @@
     }
   },
   "files": [
-    "dist/"
+    "dist/",
+    "README.md"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"

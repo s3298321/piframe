@@ -4,6 +4,18 @@
   "description": "Structured interactive questions tool and inline chat card extension for Pi and piframe",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://piframe.dev/extensions/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s3298321/piframe.git",
+    "directory": "extensions/piframe-ask-questions"
+  },
+  "bugs": {
+    "url": "https://github.com/s3298321/piframe/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "index.ts",
     "dist/piframe/",

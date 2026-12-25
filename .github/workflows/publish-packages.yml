@@ -1,0 +1,113 @@
+# Publishes @piframe/ui and all first-party extensions under extensions/* to npm.
+#
+# - Pull requests touching packages/piframe-ui/** or extensions/** run a full
+#   dry-run (typecheck, tests, build, and tarball entry verification) on the
+#   affected packages.
+# - Pushes to main check each package's version against npm and publish only
+#   packages whose package.json version is not on npm yet (@piframe/ui first).
+# - Supports both npm Trusted Publishing (OIDC, no secrets needed once
+#   configured per package on npmjs.com) and a granular NPM_TOKEN repository
+#   secret (needed for the one-time initial publish of brand-new packages).
+name: Publish Packages
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - packages/piframe-ui/**
+      - extensions/**
+      - scripts/publish-packages.mjs
+      - .github/workflows/publish-packages.yml
+  push:
+    branches: [main]
+    paths:
+      - packages/piframe-ui/**
+      - extensions/**
+      - scripts/publish-packages.mjs
+      - .github/workflows/publish-packages.yml
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Verify build/tests/tarballs without publishing to npm'
+        type: boolean
+        default: true
+      packages:
+        description: 'Comma-separated package names to target (blank = all)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Upgrade npm for OIDC Trusted Publishing
+        if: github.event_name != 'pull_request'
+        run: npm install -g npm@^11.5.1
+
+      - name: Install root workspace dependencies and build @piframe/ui
+        run: |
+          npm ci
+          npm run build:ui
+
+      - name: Collect changed files on pull request
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed-files.txt"
+          cat "$RUNNER_TEMP/changed-files.txt"
+
+      - name: Configure npm authentication
+        if: github.event_name != 'pull_request'
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            printf '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n' > "$RUNNER_TEMP/.npmrc"
+            echo "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/.npmrc" >> "$GITHUB_ENV"
+            echo "Configured npm authentication using NPM_TOKEN secret."
+          else
+            echo "No NPM_TOKEN secret configured; using npm Trusted Publishing (OIDC)."
+          fi
+
+      - name: Verify changed packages (PR dry run)
+        if: github.event_name == 'pull_request'
+        run: node scripts/publish-packages.mjs --dry-run --no-provenance --changed-files "$RUNNER_TEMP/changed-files.txt"
+
+      - name: Publish unpublished packages
+        if: github.event_name != 'pull_request'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_PACKAGES: ${{ inputs.packages }}
+        run: |
+          args=()
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_DRY_RUN" = "true" ]; then
+            args+=(--dry-run --no-provenance)
+          else
+            args+=(--provenance)
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_PACKAGES" ]; then
+            args+=(--package "$INPUT_PACKAGES")
+          fi
+          node scripts/publish-packages.mjs "${args[@]}"
