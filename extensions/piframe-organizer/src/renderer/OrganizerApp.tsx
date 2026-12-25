@@ -548,7 +548,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
                     })
                 }
               >
-                Unlock
+                Unlock Vault
               </Button>
             </div>
           )}
@@ -567,7 +567,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
                   .catch(() => {})
               }
             >
-              Lock
+              Lock Vault
             </Button>
           )}
 
