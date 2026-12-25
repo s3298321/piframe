@@ -1,0 +1,366 @@
+/**
+ * Authoritative shared types for `piframe-organizer` (main backend,
+ * Pi extension tools, and workspace renderer).
+ */
+
+export const EXTENSION_ID = 'piframe-organizer'
+export const ORGANIZER_REL_ROOT = '.pi/piframe-extension-data/piframe-organizer'
+export const ORGANIZER_AAD_PREFIX = 'piframe-organizer:v1:'
+export const EVENT_ORGANIZER_CHANGED = 'organizer.changed'
+export const SERVICE_ASSOCIATIONS = 'organizer.associations'
+export const SERVICE_OPENER_PREFIX = 'organizer.opener.'
+
+// =============================================================================
+// piframe Host Context Contracts (mirrors src/main/extensions/manager.ts,
+// src/main/vault/manager.ts, src/shared/types.ts, and ExtensionHost.tsx)
+// =============================================================================
+
+export interface ThemeState {
+  theme: 'bond' | 'panda' | 'system'
+  effectiveAppearance: 'dark' | 'light'
+  reducedTransparency: boolean
+}
+
+export interface ChatQuote {
+  text: string
+  source: 'editor' | 'answer' | 'extension' | string
+  filePath?: string
+  lineStart?: number
+  lineEnd?: number
+  meta?: Record<string, unknown>
+}
+
+export interface FileTreeContextAction {
+  id: string
+  label: string
+  icon?: string
+  separatorBefore?: boolean
+  checked?: boolean
+  disabled?: boolean
+  children?: FileTreeContextAction[]
+}
+
+export type FileLayerActionResult =
+  | { status: 'ok' }
+  | { status: 'needs_auth'; mode: 'setup' | 'unlock'; reason?: string }
+  | { status: 'error'; message: string }
+
+export interface VaultFileLayerStatus {
+  registered: boolean
+  extensionId: string | null
+  label: string | null
+  initialized: boolean
+  locked: boolean
+  promptEntryUrl: string | null
+  protectedFileCount: number
+}
+
+export interface VaultTreeNode {
+  path: string
+  name: string
+  kind: 'file' | 'folder'
+  extension: string
+  size?: number
+  mtimeMs?: number
+  badge?: string
+  protected?: boolean
+  contextActions?: FileTreeContextAction[]
+  children?: VaultTreeNode[]
+}
+
+export interface VaultWatchEvent {
+  type: 'tree-changed' | 'file-changed' | 'file-removed'
+  path?: string
+  mtimeMs?: number
+}
+
+export type BackendRpcHandler = (params: unknown) => Promise<unknown> | unknown
+
+export interface FileTreeContextActionProvider {
+  getContextActions: (
+    vaultPath: string,
+    node: VaultTreeNode
+  ) => FileTreeContextAction[] | Promise<FileTreeContextAction[]>
+  runContextAction: (
+    vaultPath: string,
+    actionId: string,
+    logicalRelPath: string
+  ) => Promise<FileLayerActionResult> | FileLayerActionResult
+}
+
+export interface ExtensionBackendServicesApi {
+  register: (name: string, handlers: Record<string, BackendRpcHandler>) => () => void
+  has: (name: string) => boolean
+  list: () => string[]
+  call: <T = unknown>(name: string, method: string, params?: unknown) => Promise<T>
+  onChanged: (cb: (services: string[]) => void) => () => void
+}
+
+export interface ExtensionBackendFileLayerApi {
+  getStatus: () => VaultFileLayerStatus
+  onStatusChanged: (cb: (status: VaultFileLayerStatus) => void) => () => void
+  encryptPayload: (plaintext: Uint8Array, aad: string) => Uint8Array
+  decryptPayload: (envelope: Uint8Array, aad: string) => Uint8Array
+  lock: () => void
+}
+
+export interface ExtensionBackendSettingsApi {
+  getAll: (
+    scope?: 'user' | 'project' | 'effective',
+    target?: 'piframe' | 'pi'
+  ) => Record<string, unknown>
+  get: (
+    key: string,
+    scope?: 'user' | 'project' | 'effective',
+    target?: 'piframe' | 'pi'
+  ) => unknown
+  set: (
+    key: string,
+    value: unknown,
+    scope?: 'user' | 'project',
+    target?: 'piframe' | 'pi'
+  ) => void
+  delete: (key: string, scope?: 'user' | 'project', target?: 'piframe' | 'pi') => void
+  reset: (scope?: 'user' | 'project', target?: 'piframe' | 'pi') => void
+}
+
+export interface PiframeMainContext {
+  extensionId: string
+  extensionDir: string
+  vaultPath: string | null
+  registerRpc: (method: string, handler: BackendRpcHandler) => void
+  emit: (event: string, payload?: unknown) => void
+  settings: ExtensionBackendSettingsApi
+  services: ExtensionBackendServicesApi
+  fileLayer: ExtensionBackendFileLayerApi
+  registerFileTreeContextActions: (provider: FileTreeContextActionProvider) => () => void
+}
+
+export interface ExtensionRpcApi {
+  call: <T = unknown>(method: string, params?: unknown) => Promise<T>
+  onEvent: (handler: (event: { extensionId: string; event: string; payload?: unknown }) => void) => () => void
+}
+
+export interface ExtensionSettingsApi {
+  getAll: (
+    scope?: 'user' | 'project' | 'effective',
+    target?: 'piframe' | 'pi'
+  ) => Promise<Record<string, unknown>>
+  get: <T = unknown>(
+    key: string,
+    scope?: 'user' | 'project' | 'effective',
+    target?: 'piframe' | 'pi'
+  ) => Promise<T | undefined>
+  set: (
+    key: string,
+    value: unknown,
+    scope?: 'user' | 'project',
+    target?: 'piframe' | 'pi'
+  ) => Promise<void>
+  delete: (key: string, scope?: 'user' | 'project', target?: 'piframe' | 'pi') => Promise<void>
+  reset: (scope?: 'user' | 'project', target?: 'piframe' | 'pi') => Promise<void>
+}
+
+export interface ExtensionServicesApi {
+  has: (name: string) => Promise<boolean>
+  list: () => Promise<string[]>
+  call: <T = unknown>(name: string, method: string, params?: unknown) => Promise<T>
+  onChanged: (cb: (services: string[]) => void) => () => void
+}
+
+export interface ExtensionFileLayerApi {
+  getStatus: () => Promise<VaultFileLayerStatus>
+  onStatusChanged: (cb: (status: VaultFileLayerStatus) => void) => () => void
+  requestAuth: (opts?: { mode?: 'unlock' | 'setup'; reason?: string }) => Promise<boolean>
+  lock: () => Promise<void>
+}
+
+export interface WorkspaceExtensionContext {
+  readonly kind: 'workspace'
+  readonly extensionId: string
+  readonly workspaceId: string
+  readonly vaultPath: string
+  readonly theme: ThemeState
+  readonly textScale: number
+  readonly vault: {
+    getTree: () => Promise<VaultTreeNode[]>
+    watch: (handler: (event: VaultWatchEvent) => void) => () => void
+  }
+  readonly rpc: ExtensionRpcApi
+  readonly settings: ExtensionSettingsApi
+  readonly services: ExtensionServicesApi
+  readonly fileLayer: ExtensionFileLayerApi
+  readonly chat: {
+    askAbout: (quote: ChatQuote) => void
+    openChat: () => void
+  }
+  readonly onThemeChange: (handler: (theme: ThemeState) => void) => () => void
+  readonly onTextScaleChange: (handler: (scale: number) => void) => () => void
+  readonly onUpdateTextScale: (scale: number) => void
+  readonly onRevealInFinder: (relPath: string) => void
+  readonly onOpenExternal: (url: string) => Promise<void>
+  readonly onSelectFile: (relPath: string) => void
+  readonly onOpenWorkspace: (extensionId: string, workspaceId: string) => void
+  readonly onOpenSettings: (tab?: string) => void
+}
+
+// =============================================================================
+// Organizer Domain Types
+// =============================================================================
+
+export type OrganizerCollection = 'purposes' | 'goals' | 'tacticals'
+export type OrganizerEntityKind = 'purpose' | 'goal' | 'tactical'
+
+export type TacticalState =
+  | 'requires_action'
+  | 'requires_routine'
+  | 'waiting'
+  | 'benched'
+  | 'done'
+
+export type StrategicGoalStatus = 'active' | 'archived'
+
+export interface JournalEntry {
+  id: string
+  timestamp: string
+  text: string
+  updatedAt?: string
+}
+
+export interface TacticalAssociation {
+  id: string
+  source: string
+  kind: string
+  name: string
+  reference: string
+  addedAt: string
+}
+
+export interface OrganizerPurpose {
+  id: string
+  title: string
+  definition: string
+  journal: JournalEntry[]
+  private: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface OrganizerStrategicGoal {
+  id: string
+  purposeId: string
+  title: string
+  definition: string
+  result: string
+  targetDate: string | null
+  status: StrategicGoalStatus
+  journal: JournalEntry[]
+  private: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface OrganizerTactical {
+  id: string
+  strategicGoalId: string | null
+  title: string
+  objective: string
+  result: string
+  targetDate: string | null
+  state: TacticalState
+  associations: TacticalAssociation[]
+  journal: JournalEntry[]
+  private: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface OrganizerLockedNames {
+  purposes: Record<string, string>
+  goals: Record<string, string>
+}
+
+export interface OrganizerSnapshot {
+  purposes: OrganizerPurpose[]
+  goals: OrganizerStrategicGoal[]
+  tacticals: OrganizerTactical[]
+  lockedPrivateCount: number
+  lockedNameById: OrganizerLockedNames
+}
+
+export interface OrganizerActiveItem {
+  kind: OrganizerEntityKind
+  id: string
+}
+
+export interface CreatePurposeInput {
+  title: string
+  definition?: string
+  private?: boolean
+}
+
+export interface UpdatePurposeInput {
+  title?: string
+  definition?: string
+}
+
+export interface CreateGoalInput {
+  purposeId: string
+  title: string
+  definition?: string
+  result?: string
+  targetDate?: string | null
+  status?: StrategicGoalStatus
+  private?: boolean
+}
+
+export interface UpdateGoalInput {
+  purposeId?: string
+  title?: string
+  definition?: string
+  result?: string
+  targetDate?: string | null
+  status?: StrategicGoalStatus
+}
+
+export interface CreateTacticalInput {
+  strategicGoalId?: string | null
+  title: string
+  objective?: string
+  result?: string
+  targetDate?: string | null
+  state?: TacticalState
+  private?: boolean
+}
+
+export interface UpdateTacticalInput {
+  strategicGoalId?: string | null
+  title?: string
+  objective?: string
+  result?: string
+  targetDate?: string | null
+  state?: TacticalState
+}
+
+export interface AddAssociationInput {
+  source: string
+  kind: string
+  name: string
+  reference: string
+}
+
+export interface RemoveAssociationSelector {
+  associationId?: string
+  source?: string
+  kind?: string
+  reference?: string
+}
+
+export interface SourceAssociationMatch {
+  tacticalId: string
+  title: string
+  state: TacticalState
+  strategicGoalId: string | null
+  private: boolean
+  associations: TacticalAssociation[]
+}
