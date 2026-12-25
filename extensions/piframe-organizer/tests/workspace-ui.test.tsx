@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import mountWorkspace from '../src/renderer/workspace'
@@ -953,6 +955,62 @@ describe('OrganizerApp Workspace UI', () => {
 
     expect(createDialog.querySelector('.pf-banner')?.textContent).toContain('Purpose write failed.')
     expect(container.querySelector('.org-banner-bar')).toBeNull()
+
+    act(() => {
+      unmount()
+    })
+  })
+
+  it('truncates journal entry previews to the first line only and reveals full text when editing', async () => {
+    const snap = makeBaseSnapshot()
+    snap.tacticals[0]!.journal = [
+      {
+        id: 'j-multi',
+        timestamp: '2026-12-24T12:00:00.000Z',
+        text: 'First row summary of progress\nSecond row hidden in preview\nThird row also hidden'
+      }
+    ]
+    const harness = makeHarness({ snapshot: snap })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    const cardTitleBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.org-card-title-btn')
+    ).find((b) => b.textContent?.includes('Build Kanban UI'))!
+    act(() => {
+      cardTitleBtn.click()
+    })
+    await flush()
+
+    const modal = container.querySelector<HTMLElement>('.org-detail-dialog')!
+    const preview = modal.querySelector<HTMLElement>('.org-journal-entry-text')!
+    expect(preview.textContent).toBe('First row summary of progress\u2026')
+    expect(preview.textContent).not.toContain('Second row')
+    expect(preview.textContent).not.toContain('Third row')
+
+    const css = readFileSync(
+      path.resolve(import.meta.dirname, '../src/renderer/styles.css'),
+      'utf8'
+    )
+    expect(css).toMatch(/\.org-journal-entry-text\s*\{[^}]*white-space:\s*nowrap;/)
+    expect(css).toMatch(/\.org-journal-entry-text\s*\{[^}]*overflow:\s*hidden;/)
+    expect(css).toMatch(/\.org-journal-entry-text\s*\{[^}]*text-overflow:\s*ellipsis;/)
+
+    const editBtn = modal.querySelector<HTMLButtonElement>('button[aria-label="Edit entry"]')!
+    act(() => {
+      editBtn.click()
+    })
+    await flush()
+
+    const editTextarea = modal.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Edit journal entry"]'
+    )!
+    expect(editTextarea.value).toBe(
+      'First row summary of progress\nSecond row hidden in preview\nThird row also hidden'
+    )
 
     act(() => {
       unmount()

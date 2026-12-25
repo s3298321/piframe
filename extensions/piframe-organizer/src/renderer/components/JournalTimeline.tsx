@@ -4,6 +4,13 @@ import type { JournalEntry } from '../../shared/types'
 
 const DEFAULT_VISIBLE_COUNT = 3
 
+function getJournalPreviewLine(text: string): string {
+  const newlineIndex = text.search(/\r?\n/)
+  if (newlineIndex === -1) return text
+  const firstLine = text.slice(0, newlineIndex).trimEnd()
+  return firstLine.length > 0 ? `${firstLine}\u2026` : '\u2026'
+}
+
 function formatTimestamp(iso: string): string {
   const parsed = Date.parse(iso)
   if (!Number.isFinite(parsed)) return iso
@@ -178,7 +185,7 @@ export function JournalTimeline({
                     <Textarea
                       className="org-journal-edit-textarea"
                       aria-label="Edit journal entry"
-                      rows={3}
+                      rows={5}
                       value={editingDraft}
                       onChange={(event) => setEditingDraft(event.target.value)}
                       onKeyDown={(event) => handleEditKeyDown(event, entry.id)}
@@ -199,7 +206,7 @@ export function JournalTimeline({
                     </div>
                   </div>
                 ) : (
-                  <p className="org-journal-entry-text">{entry.text}</p>
+                  <p className="org-journal-entry-text">{getJournalPreviewLine(entry.text)}</p>
                 )}
               </div>
             )
