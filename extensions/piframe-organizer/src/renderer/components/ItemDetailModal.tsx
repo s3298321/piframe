@@ -282,15 +282,6 @@ export function ItemDetailModal({
       })()
     : null
 
-  const purposeStats = purpose
-    ? (() => {
-        const linked = goals.filter((g) => g.purposeId === purpose.id)
-        const activeCount = linked.filter((g) => g.status === 'active').length
-        const archivedCount = linked.length - activeCount
-        return { total: linked.length, activeCount, archivedCount }
-      })()
-    : null
-
   const moreMenuItems: MenuItem[] = [
     {
       id: 'toggle-private',
@@ -375,150 +366,140 @@ export function ItemDetailModal({
           </div>
 
           {/* Properties Grid */}
-          <div className="org-prop-grid">
-            {tactical && (
-              <>
-                <span className="org-prop-label">State</span>
-                <div className="org-prop-value">
-                  <Select
-                    controlSize="sm"
-                    aria-label="State"
-                    value={tactical.state}
-                    onChange={(event) =>
-                      void onUpdateTactical(tactical.id, {
-                        state: event.target.value as TacticalState
-                      })
-                    }
-                  >
-                    {KANBAN_COLUMNS.map((col) => (
-                      <option key={col.state} value={col.state}>
-                        {col.label}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
+          {(tactical || goal) && (
+            <div className="org-prop-grid">
+              {tactical && (
+                <>
+                  <span className="org-prop-label">State</span>
+                  <div className="org-prop-value">
+                    <Select
+                      controlSize="sm"
+                      aria-label="State"
+                      value={tactical.state}
+                      onChange={(event) =>
+                        void onUpdateTactical(tactical.id, {
+                          state: event.target.value as TacticalState
+                        })
+                      }
+                    >
+                      {KANBAN_COLUMNS.map((col) => (
+                        <option key={col.state} value={col.state}>
+                          {col.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
 
-                <span className="org-prop-label">Strategic Goal</span>
-                <div className="org-prop-value">
-                  <Select
-                    controlSize="sm"
-                    aria-label="Strategic Goal"
-                    value={tactical.strategicGoalId ?? ''}
-                    onChange={(event) =>
-                      void onUpdateTactical(tactical.id, {
-                        strategicGoalId: event.target.value || null
-                      })
-                    }
-                  >
-                    <option value="">Standalone</option>
-                    {goals.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.title}
-                        {g.status === 'archived' ? ' (archived)' : ''}
-                      </option>
-                    ))}
-                    {tactical.strategicGoalId &&
-                      !goals.some((g) => g.id === tactical.strategicGoalId) && (
-                        <option value={tactical.strategicGoalId}>
-                          {lockedNameById.goals[tactical.strategicGoalId] ?? 'Private goal'}
+                  <span className="org-prop-label">Strategic Goal</span>
+                  <div className="org-prop-value">
+                    <Select
+                      controlSize="sm"
+                      aria-label="Strategic Goal"
+                      value={tactical.strategicGoalId ?? ''}
+                      onChange={(event) =>
+                        void onUpdateTactical(tactical.id, {
+                          strategicGoalId: event.target.value || null
+                        })
+                      }
+                    >
+                      <option value="">Standalone</option>
+                      {goals.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.title}
+                          {g.status === 'archived' ? ' (archived)' : ''}
+                        </option>
+                      ))}
+                      {tactical.strategicGoalId &&
+                        !goals.some((g) => g.id === tactical.strategicGoalId) && (
+                          <option value={tactical.strategicGoalId}>
+                            {lockedNameById.goals[tactical.strategicGoalId] ?? 'Private goal'}
+                          </option>
+                        )}
+                    </Select>
+                  </div>
+
+                  <span className="org-prop-label">Target Date</span>
+                  <div className="org-prop-value">
+                    <Input
+                      type="date"
+                      controlSize="sm"
+                      aria-label="Target Date"
+                      value={tactical.targetDate ?? ''}
+                      onChange={(event) =>
+                        void onUpdateTactical(tactical.id, {
+                          targetDate: event.target.value || null
+                        })
+                      }
+                    />
+                  </div>
+                </>
+              )}
+
+              {goal && (
+                <>
+                  <span className="org-prop-label">Purpose</span>
+                  <div className="org-prop-value">
+                    <Select
+                      controlSize="sm"
+                      aria-label="Purpose"
+                      value={goal.purposeId}
+                      onChange={(event) =>
+                        void onUpdateGoal(goal.id, { purposeId: event.target.value })
+                      }
+                    >
+                      {purposes.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title}
+                        </option>
+                      ))}
+                      {!purposes.some((p) => p.id === goal.purposeId) && (
+                        <option value={goal.purposeId}>
+                          {lockedNameById.purposes[goal.purposeId] ?? 'Private purpose'}
                         </option>
                       )}
-                  </Select>
-                </div>
+                    </Select>
+                  </div>
 
-                <span className="org-prop-label">Target Date</span>
-                <div className="org-prop-value">
-                  <Input
-                    type="date"
-                    controlSize="sm"
-                    aria-label="Target Date"
-                    value={tactical.targetDate ?? ''}
-                    onChange={(event) =>
-                      void onUpdateTactical(tactical.id, {
-                        targetDate: event.target.value || null
-                      })
-                    }
-                  />
-                </div>
-              </>
-            )}
+                  <span className="org-prop-label">Status</span>
+                  <div className="org-prop-value">
+                    <Select
+                      controlSize="sm"
+                      aria-label="Status"
+                      value={goal.status}
+                      onChange={(event) =>
+                        handleGoalStatusChange(event.target.value as StrategicGoalStatus)
+                      }
+                    >
+                      <option value="active">Active</option>
+                      <option value="archived">Archived</option>
+                    </Select>
+                  </div>
 
-            {goal && (
-              <>
-                <span className="org-prop-label">Purpose</span>
-                <div className="org-prop-value">
-                  <Select
-                    controlSize="sm"
-                    aria-label="Purpose"
-                    value={goal.purposeId}
-                    onChange={(event) =>
-                      void onUpdateGoal(goal.id, { purposeId: event.target.value })
-                    }
-                  >
-                    {purposes.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.title}
-                      </option>
-                    ))}
-                    {!purposes.some((p) => p.id === goal.purposeId) && (
-                      <option value={goal.purposeId}>
-                        {lockedNameById.purposes[goal.purposeId] ?? 'Private purpose'}
-                      </option>
-                    )}
-                  </Select>
-                </div>
+                  <span className="org-prop-label">Target Date</span>
+                  <div className="org-prop-value">
+                    <Input
+                      type="date"
+                      controlSize="sm"
+                      aria-label="Target Date"
+                      value={goal.targetDate ?? ''}
+                      onChange={(event) =>
+                        void onUpdateGoal(goal.id, {
+                          targetDate: event.target.value || null
+                        })
+                      }
+                    />
+                  </div>
 
-                <span className="org-prop-label">Status</span>
-                <div className="org-prop-value">
-                  <Select
-                    controlSize="sm"
-                    aria-label="Status"
-                    value={goal.status}
-                    onChange={(event) =>
-                      handleGoalStatusChange(event.target.value as StrategicGoalStatus)
-                    }
-                  >
-                    <option value="active">Active</option>
-                    <option value="archived">Archived</option>
-                  </Select>
-                </div>
-
-                <span className="org-prop-label">Target Date</span>
-                <div className="org-prop-value">
-                  <Input
-                    type="date"
-                    controlSize="sm"
-                    aria-label="Target Date"
-                    value={goal.targetDate ?? ''}
-                    onChange={(event) =>
-                      void onUpdateGoal(goal.id, {
-                        targetDate: event.target.value || null
-                      })
-                    }
-                  />
-                </div>
-
-                <span className="org-prop-label">Progress</span>
-                <div className="org-prop-value">
-                  <span>
-                    {goalStats?.done ?? 0}/{goalStats?.total ?? 0} tacticals done
-                  </span>
-                </div>
-              </>
-            )}
-
-            {purpose && (
-              <>
-                <span className="org-prop-label">Strategic Goals</span>
-                <div className="org-prop-value">
-                  <span>
-                    {purposeStats?.total ?? 0} total ({purposeStats?.activeCount ?? 0} active,{' '}
-                    {purposeStats?.archivedCount ?? 0} archived)
-                  </span>
-                </div>
-              </>
-            )}
-          </div>
+                  <span className="org-prop-label">Progress</span>
+                  <div className="org-prop-value">
+                    <span>
+                      {goalStats?.done ?? 0}/{goalStats?.total ?? 0} tacticals done
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
           {/* Plain-text Body Fields */}
           {purpose && (
