@@ -1,0 +1,745 @@
+/**
+ * `piframe.main` backend entry for `piframe-organizer`.
+ *
+ * Registers all `organizer.*` RPC handlers, the `'organizer.associations'` cross-extension
+ * service, the cascading `'Associate to tactical'` file-tree context action provider, and
+ * `globalThis.__PIFRAME_ORGANIZER__` (strictly hiding private items from Pi sessions).
+ */
+
+import { existsSync, statSync } from 'node:fs'
+import path from 'node:path'
+import {
+  EVENT_ORGANIZER_CHANGED,
+  SERVICE_ASSOCIATIONS,
+  SERVICE_OPENER_PREFIX,
+  type FileLayerActionResult,
+  type FileTreeContextAction,
+  type OrganizerActiveItem,
+  type OrganizerEntityKind,
+  type OrganizerSnapshot,
+  type PiframeMainContext,
+  type StrategicGoalStatus,
+  type TacticalState,
+  type VaultTreeNode
+} from '../shared/types'
+import { OrganizerStore } from './store'
+
+const FILE_ACTION_PARENT_ID = 'associate-to-tactical'
+const FILE_ACTION_EMPTY_ID = 'no-tacticals'
+const FILE_ACTION_TOGGLE_PREFIX = 'toggle-tactical:'
+
+const VALID_ENTITY_KINDS = new Set<OrganizerEntityKind>(['purpose', 'goal', 'tactical'])
+const VALID_GOAL_STATUSES = new Set<StrategicGoalStatus>(['active', 'archived'])
+const VALID_TACTICAL_STATES = new Set<TacticalState>([
+  'requires_action',
+  'requires_routine',
+  'waiting',
+  'benched',
+  'done'
+])
+
+export interface OrganizerGlobalBridge {
+  vaultPath: string | null
+  getActiveItem: () => OrganizerActiveItem | null
+  notifyChanged: () => void
+}
+
+export interface OpenAssociationResult {
+  handled: boolean
+  workspace?: { extensionId: string; workspaceId: string }
+  reason?: string
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __PIFRAME_ORGANIZER__: OrganizerGlobalBridge | undefined
+}
+
+function emptySnapshot(): OrganizerSnapshot {
+  return {
+    purposes: [],
+    goals: [],
+    tacticals: [],
+    lockedPrivateCount: 0,
+    lockedNameById: {
+      purposes: {},
+      goals: {}
+    }
+  }
+}
+
+function asRecord(params: unknown): Record<string, unknown> {
+  if (typeof params === 'object' && params !== null && !Array.isArray(params)) {
+    return params as Record<string, unknown>
+  }
+  return {}
+}
+
+function requireString(obj: Record<string, unknown>, field: string): string {
+  const value = obj[field]
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`Missing or invalid '${field}' parameter.`)
+  }
+  return value
+}
+
+function optionalString(obj: Record<string, unknown>, field: string): string | undefined {
+  const value = obj[field]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid '${field}' parameter: expected string.`)
+  }
+  return value
+}
+
+function optionalNullableString(
+  obj: Record<string, unknown>,
+  field: string
+): string | null | undefined {
+  const value = obj[field]
+  if (value === undefined) return undefined
+  if (value === null) return null
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid '${field}' parameter: expected string or null.`)
+  }
+  return value
+}
+
+function requireBoolean(obj: Record<string, unknown>, field: string): boolean {
+  const value = obj[field]
+  if (typeof value !== 'boolean') {
+    throw new Error(`Missing or invalid '${field}' parameter: expected boolean.`)
+  }
+  return value
+}
+
+function requireEntityKind(obj: Record<string, unknown>, field: string): OrganizerEntityKind {
+  const value = requireString(obj, field)
+  if (!VALID_ENTITY_KINDS.has(value as OrganizerEntityKind)) {
+    throw new Error(`Invalid '${field}' parameter: expected 'purpose', 'goal', or 'tactical'.`)
+  }
+  return value as OrganizerEntityKind
+}
+
+function optionalGoalStatus(
+  obj: Record<string, unknown>,
+  field: string
+): StrategicGoalStatus | undefined {
+  const value = obj[field]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !VALID_GOAL_STATUSES.has(value as StrategicGoalStatus)) {
+    throw new Error(`Invalid '${field}' parameter: expected 'active' or 'archived'.`)
+  }
+  return value as StrategicGoalStatus
+}
+
+function optionalTacticalState(
+  obj: Record<string, unknown>,
+  field: string
+): TacticalState | undefined {
+  const value = obj[field]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !VALID_TACTICAL_STATES.has(value as TacticalState)) {
+    throw new Error(`Invalid '${field}' parameter.`)
+  }
+  return value as TacticalState
+}
+
+function normalizeRelPath(relPath: string): string {
+  return relPath.replace(/\\/g, '/').replace(/^\/+/, '')
+}
+
+function isInternalConfigPath(relPath: string): boolean {
+  const normalized = normalizeRelPath(relPath)
+  return (
+    normalized === '.pi' ||
+    normalized.startsWith('.pi/') ||
+    normalized === '.piframe' ||
+    normalized.startsWith('.piframe/')
+  )
+}
+
+function isEscapingRelPath(relPath: string): boolean {
+  const normalized = normalizeRelPath(relPath)
+  if (!normalized || normalized.includes('\0')) return true
+  const segments = normalized.split('/')
+  return segments.some((seg) => seg === '..')
+}
+
+function buildGoalTitleMap(snapshot: OrganizerSnapshot): Map<string, string> {
+  const titles = new Map<string, string>()
+  for (const [id, title] of Object.entries(snapshot.lockedNameById.goals)) {
+    titles.set(id, title)
+  }
+  for (const goal of snapshot.goals) {
+    titles.set(goal.id, goal.title)
+  }
+  return titles
+}
+
+function isPublicInSnapshot(snapshot: OrganizerSnapshot, item: OrganizerActiveItem): boolean {
+  if (item.kind === 'purpose') {
+    const found = snapshot.purposes.find((p) => p.id === item.id)
+    return Boolean(found && !found.private)
+  }
+  if (item.kind === 'goal') {
+    const found = snapshot.goals.find((g) => g.id === item.id)
+    return Boolean(found && !found.private)
+  }
+  const found = snapshot.tacticals.find((t) => t.id === item.id)
+  return Boolean(found && !found.private)
+}
+
+function extractWorkspaceTarget(
+  raw: unknown
+): { extensionId: string; workspaceId: string } | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const workspace = (raw as Record<string, unknown>).workspace
+  if (typeof workspace !== 'object' || workspace === null || Array.isArray(workspace)) {
+    return undefined
+  }
+  const rec = workspace as Record<string, unknown>
+  if (
+    typeof rec.extensionId === 'string' &&
+    rec.extensionId.trim() &&
+    typeof rec.workspaceId === 'string' &&
+    rec.workspaceId.trim()
+  ) {
+    return { extensionId: rec.extensionId, workspaceId: rec.workspaceId }
+  }
+  return undefined
+}
+
+export function activate(ctx: PiframeMainContext): () => void {
+  const store = ctx.vaultPath
+    ? new OrganizerStore({ vaultPath: ctx.vaultPath, fileLayer: ctx.fileLayer })
+    : null
+
+  let disposed = false
+  let activeItem: OrganizerActiveItem | null = null
+  const lastKnownNodeInfo = new Map<string, { kind: 'file' | 'folder'; name: string }>()
+
+  const emitChanged = (): void => {
+    if (!disposed) {
+      ctx.emit(EVENT_ORGANIZER_CHANGED)
+    }
+  }
+
+  const requireStore = (): OrganizerStore => {
+    if (!store) {
+      throw new Error('No vault is currently open.')
+    }
+    return store
+  }
+
+  const reconcileActiveItem = (): void => {
+    if (!activeItem) return
+    if (!store) {
+      activeItem = null
+      return
+    }
+    const snapshot = store.getSnapshot()
+    if (!isPublicInSnapshot(snapshot, activeItem)) {
+      activeItem = null
+    }
+  }
+
+  const bridge: OrganizerGlobalBridge = {
+    vaultPath: ctx.vaultPath,
+    getActiveItem: () => (activeItem ? { kind: activeItem.kind, id: activeItem.id } : null),
+    notifyChanged: emitChanged
+  }
+  globalThis.__PIFRAME_ORGANIZER__ = bridge
+
+  const unsubFileLayer = ctx.fileLayer.onStatusChanged((status) => {
+    if (disposed) return
+    if (status.locked || !status.initialized || !status.registered) {
+      activeItem = null
+    } else {
+      reconcileActiveItem()
+    }
+    emitChanged()
+  })
+
+  // ---------------------------------------------------------------------------
+  // RPC Handlers
+  // ---------------------------------------------------------------------------
+
+  ctx.registerRpc('organizer.getSnapshot', (): OrganizerSnapshot => {
+    if (!store) return emptySnapshot()
+    return store.getSnapshot()
+  })
+
+  ctx.registerRpc('organizer.createPurpose', (params) => {
+    const rec = asRecord(params)
+    const created = requireStore().createPurpose({
+      title: requireString(rec, 'title'),
+      definition: optionalString(rec, 'definition'),
+      private: typeof rec.private === 'boolean' ? rec.private : undefined
+    })
+    emitChanged()
+    return created
+  })
+
+  ctx.registerRpc('organizer.updatePurpose', (params) => {
+    const rec = asRecord(params)
+    const updated = requireStore().updatePurpose(requireString(rec, 'id'), {
+      title: optionalString(rec, 'title'),
+      definition: optionalString(rec, 'definition')
+    })
+    emitChanged()
+    return updated
+  })
+
+  ctx.registerRpc('organizer.deletePurpose', (params) => {
+    const rec = asRecord(params)
+    requireStore().deletePurpose(requireString(rec, 'id'))
+    reconcileActiveItem()
+    emitChanged()
+    return { ok: true }
+  })
+
+  ctx.registerRpc('organizer.setPurposePrivate', (params) => {
+    const rec = asRecord(params)
+    const isPrivate = requireBoolean(rec, 'private')
+    const updated = requireStore().setPurposePrivate(requireString(rec, 'id'), isPrivate)
+    if (isPrivate) reconcileActiveItem()
+    emitChanged()
+    return updated
+  })
+
+  ctx.registerRpc('organizer.createGoal', (params) => {
+    const rec = asRecord(params)
+    const created = requireStore().createGoal({
+      purposeId: requireString(rec, 'purposeId'),
+      title: requireString(rec, 'title'),
+      definition: optionalString(rec, 'definition'),
+      result: optionalString(rec, 'result'),
+      targetDate: optionalNullableString(rec, 'targetDate'),
+      status: optionalGoalStatus(rec, 'status'),
+      private: typeof rec.private === 'boolean' ? rec.private : undefined
+    })
+    emitChanged()
+    return created
+  })
+
+  ctx.registerRpc('organizer.updateGoal', (params) => {
+    const rec = asRecord(params)
+    const updated = requireStore().updateGoal(requireString(rec, 'id'), {
+      purposeId: optionalString(rec, 'purposeId'),
+      title: optionalString(rec, 'title'),
+      definition: optionalString(rec, 'definition'),
+      result: optionalString(rec, 'result'),
+      targetDate: optionalNullableString(rec, 'targetDate'),
+      status: optionalGoalStatus(rec, 'status')
+    })
+    emitChanged()
+    return updated
+  })
+
+  ctx.registerRpc('organizer.deleteGoal', (params) => {
+    const rec = asRecord(params)
+    requireStore().deleteGoal(requireString(rec, 'id'))
+    reconcileActiveItem()
+    emitChanged()
+    return { ok: true }
+  })
+
+  ctx.registerRpc('organizer.setGoalPrivate', (params) => {
+    const rec = asRecord(params)
+    const isPrivate = requireBoolean(rec, 'private')
+    const updated = requireStore().setGoalPrivate(requireString(rec, 'id'), isPrivate)
+    if (isPrivate) reconcileActiveItem()
+    emitChanged()
+    return updated
+  })
+
+  ctx.registerRpc('organizer.createTactical', (params) => {
+    const rec = asRecord(params)
+    const created = requireStore().createTactical({
+      strategicGoalId: optionalNullableString(rec, 'strategicGoalId'),
+      title: requireString(rec, 'title'),
+      objective: optionalString(rec, 'objective'),
+      result: optionalString(rec, 'result'),
+      targetDate: optionalNullableString(rec, 'targetDate'),
+      state: optionalTacticalState(rec, 'state'),
+      private: typeof rec.private === 'boolean' ? rec.private : undefined
+    })
+    emitChanged()
+    return created
+  })
+
+  ctx.registerRpc('organizer.updateTactical', (params) => {
+    const rec = asRecord(params)
+    const updated = requireStore().updateTactical(requireString(rec, 'id'), {
+      strategicGoalId: optionalNullableString(rec, 'strategicGoalId'),
+      title: optionalString(rec, 'title'),
+      objective: optionalString(rec, 'objective'),
+      result: optionalString(rec, 'result'),
+      targetDate: optionalNullableString(rec, 'targetDate'),
+      state: optionalTacticalState(rec, 'state')
+    })
+    emitChanged()
+    return updated
+  })
+
+  ctx.registerRpc('organizer.deleteTactical', (params) => {
+    const rec = asRecord(params)
+    requireStore().deleteTactical(requireString(rec, 'id'))
+    reconcileActiveItem()
+    emitChanged()
+    return { ok: true }
+  })
+
+  ctx.registerRpc('organizer.setTacticalPrivate', (params) => {
+    const rec = asRecord(params)
+    const isPrivate = requireBoolean(rec, 'private')
+    const updated = requireStore().setTacticalPrivate(requireString(rec, 'id'), isPrivate)
+    if (isPrivate) reconcileActiveItem()
+    emitChanged()
+    return updated
+  })
+
+  ctx.registerRpc('organizer.addJournalEntry', (params) => {
+    const rec = asRecord(params)
+    const created = requireStore().addJournalEntry(
+      requireEntityKind(rec, 'entityType'),
+      requireString(rec, 'entityId'),
+      requireString(rec, 'text')
+    )
+    emitChanged()
+    return created
+  })
+
+  ctx.registerRpc('organizer.updateJournalEntry', (params) => {
+    const rec = asRecord(params)
+    const updated = requireStore().updateJournalEntry(
+      requireEntityKind(rec, 'entityType'),
+      requireString(rec, 'entityId'),
+      requireString(rec, 'entryId'),
+      requireString(rec, 'text')
+    )
+    emitChanged()
+    return updated
+  })
+
+  ctx.registerRpc('organizer.deleteJournalEntry', (params) => {
+    const rec = asRecord(params)
+    requireStore().deleteJournalEntry(
+      requireEntityKind(rec, 'entityType'),
+      requireString(rec, 'entityId'),
+      requireString(rec, 'entryId')
+    )
+    emitChanged()
+    return { ok: true }
+  })
+
+  ctx.registerRpc('organizer.addAssociation', (params) => {
+    const rec = asRecord(params)
+    const created = requireStore().addAssociation(requireString(rec, 'tacticalId'), {
+      source: requireString(rec, 'source'),
+      kind: requireString(rec, 'kind'),
+      name: requireString(rec, 'name'),
+      reference: requireString(rec, 'reference')
+    })
+    emitChanged()
+    return created
+  })
+
+  ctx.registerRpc('organizer.removeAssociation', (params) => {
+    const rec = asRecord(params)
+    const removed = requireStore().removeAssociation(requireString(rec, 'tacticalId'), {
+      associationId: optionalString(rec, 'associationId'),
+      source: optionalString(rec, 'source'),
+      kind: optionalString(rec, 'kind'),
+      reference: optionalString(rec, 'reference')
+    })
+    if (removed) emitChanged()
+    return { removed }
+  })
+
+  ctx.registerRpc('organizer.setActiveItem', (params): OrganizerActiveItem | null => {
+    if (params === null || params === undefined || !store) {
+      activeItem = null
+      return null
+    }
+    const rec = asRecord(params)
+    const kind = requireEntityKind(rec, 'kind')
+    const id = requireString(rec, 'id')
+    const candidate: OrganizerActiveItem = { kind, id }
+    const snapshot = store.getSnapshot()
+    if (!isPublicInSnapshot(snapshot, candidate)) {
+      activeItem = null
+      return null
+    }
+    activeItem = candidate
+    return { kind, id }
+  })
+
+  ctx.registerRpc('organizer.openAssociation', async (params): Promise<OpenAssociationResult> => {
+    if (!store) {
+      return { handled: false, reason: 'No vault is currently open.' }
+    }
+    const rec = asRecord(params)
+    const source = requireString(rec, 'source')
+    const kind = requireString(rec, 'kind')
+    const reference = requireString(rec, 'reference')
+    const name = optionalString(rec, 'name') ?? reference
+
+    if (source === 'filesystem') {
+      return {
+        handled: false,
+        reason: 'Filesystem associations open directly in the Files workspace.'
+      }
+    }
+
+    const serviceName = `${SERVICE_OPENER_PREFIX}${source}`
+    if (!ctx.services.has(serviceName)) {
+      return {
+        handled: false,
+        reason: `No opener registered for source '${source}'.`
+      }
+    }
+
+    try {
+      const result = await ctx.services.call(serviceName, 'open', { kind, name, reference })
+      const workspace = extractWorkspaceTarget(result)
+      return workspace ? { handled: true, workspace } : { handled: true }
+    } catch (err) {
+      return {
+        handled: false,
+        reason: err instanceof Error ? err.message : String(err)
+      }
+    }
+  })
+
+  // ---------------------------------------------------------------------------
+  // Cross-Extension Service: 'organizer.associations'
+  // ---------------------------------------------------------------------------
+
+  const unregisterService = ctx.services.register(SERVICE_ASSOCIATIONS, {
+    listTargets: () => {
+      if (!store) return { tacticals: [] }
+      const snapshot = store.getSnapshot()
+      const goalTitles = buildGoalTitleMap(snapshot)
+      return {
+        tacticals: snapshot.tacticals.map((tactical) => ({
+          id: tactical.id,
+          title: tactical.title,
+          state: tactical.state,
+          strategicGoalId: tactical.strategicGoalId,
+          strategicGoalTitle:
+            tactical.strategicGoalId !== null
+              ? (goalTitles.get(tactical.strategicGoalId) ?? null)
+              : null,
+          private: tactical.private,
+          associations: tactical.associations.map((assoc) => ({ ...assoc }))
+        }))
+      }
+    },
+    addAssociation: (params) => {
+      const rec = asRecord(params)
+      const created = requireStore().addAssociation(requireString(rec, 'tacticalId'), {
+        source: requireString(rec, 'source'),
+        kind: requireString(rec, 'kind'),
+        name: requireString(rec, 'name'),
+        reference: requireString(rec, 'reference')
+      })
+      emitChanged()
+      return created
+    },
+    removeAssociation: (params) => {
+      const rec = asRecord(params)
+      const removed = requireStore().removeAssociation(requireString(rec, 'tacticalId'), {
+        associationId: optionalString(rec, 'associationId'),
+        source: optionalString(rec, 'source'),
+        kind: optionalString(rec, 'kind'),
+        reference: optionalString(rec, 'reference')
+      })
+      if (removed) emitChanged()
+      return { removed }
+    },
+    listForSource: (params) => {
+      if (!store) return []
+      const rec = asRecord(params)
+      return store.listAssociationsForSource({
+        source: requireString(rec, 'source'),
+        kind: optionalString(rec, 'kind'),
+        reference: optionalString(rec, 'reference')
+      })
+    }
+  })
+
+  // ---------------------------------------------------------------------------
+  // File-Tree Context Action Provider
+  // ---------------------------------------------------------------------------
+
+  const unregisterContextActions = ctx.registerFileTreeContextActions({
+    getContextActions: (_vaultPath: string, node: VaultTreeNode): FileTreeContextAction[] => {
+      if (!store || isEscapingRelPath(node.path) || isInternalConfigPath(node.path)) {
+        return []
+      }
+      const normalizedPath = normalizeRelPath(node.path)
+      lastKnownNodeInfo.set(normalizedPath, { kind: node.kind, name: node.name })
+
+      const snapshot = store.getSnapshot()
+      if (snapshot.tacticals.length === 0) {
+        return [
+          {
+            id: FILE_ACTION_PARENT_ID,
+            label: 'Associate to tactical',
+            icon: 'connect',
+            separatorBefore: true,
+            children: [
+              {
+                id: FILE_ACTION_EMPTY_ID,
+                label: 'No tacticals yet',
+                disabled: true
+              }
+            ]
+          }
+        ]
+      }
+
+      const goalTitles = buildGoalTitleMap(snapshot)
+      const activeTacticals = snapshot.tacticals.filter((t) => t.state !== 'done')
+      const doneTacticals = snapshot.tacticals.filter((t) => t.state === 'done')
+
+      const toChildAction = (
+        tactical: (typeof snapshot.tacticals)[number],
+        separatorBefore: boolean
+      ): FileTreeContextAction => {
+        const goalTitle =
+          tactical.strategicGoalId !== null ? goalTitles.get(tactical.strategicGoalId) : undefined
+        const label = goalTitle ? `${tactical.title} (${goalTitle})` : tactical.title
+        const checked = tactical.associations.some(
+          (assoc) =>
+            assoc.source === 'filesystem' &&
+            assoc.kind === node.kind &&
+            assoc.reference === normalizedPath
+        )
+        return {
+          id: `${FILE_ACTION_TOGGLE_PREFIX}${tactical.id}`,
+          label,
+          checked,
+          ...(separatorBefore ? { separatorBefore: true } : {})
+        }
+      }
+
+      const children: FileTreeContextAction[] = [
+        ...activeTacticals.map((tactical) => toChildAction(tactical, false)),
+        ...doneTacticals.map((tactical, idx) =>
+          toChildAction(tactical, idx === 0 && activeTacticals.length > 0)
+        )
+      ]
+
+      return [
+        {
+          id: FILE_ACTION_PARENT_ID,
+          label: 'Associate to tactical',
+          icon: 'connect',
+          separatorBefore: true,
+          children
+        }
+      ]
+    },
+
+    runContextAction: (
+      vaultPath: string,
+      actionId: string,
+      logicalRelPath: string
+    ): FileLayerActionResult => {
+      if (!store) {
+        return { status: 'error', message: 'No vault is currently open.' }
+      }
+      if (actionId === FILE_ACTION_PARENT_ID || actionId === FILE_ACTION_EMPTY_ID) {
+        return { status: 'ok' }
+      }
+      if (!actionId.startsWith(FILE_ACTION_TOGGLE_PREFIX)) {
+        return { status: 'error', message: `Unknown Organizer context action '${actionId}'.` }
+      }
+
+      const normalizedPath = normalizeRelPath(logicalRelPath)
+      if (isEscapingRelPath(normalizedPath) || isInternalConfigPath(normalizedPath)) {
+        return { status: 'error', message: 'Cannot associate internal or invalid vault path.' }
+      }
+
+      const tacticalId = actionId.slice(FILE_ACTION_TOGGLE_PREFIX.length)
+      if (!tacticalId) {
+        return { status: 'error', message: 'Missing tactical ID for association toggle.' }
+      }
+
+      try {
+        const snapshot = store.getSnapshot()
+        const tactical = snapshot.tacticals.find((t) => t.id === tacticalId)
+        if (!tactical) {
+          return { status: 'error', message: `Tactical not found or locked: ${tacticalId}` }
+        }
+
+        const absPath = path.join(vaultPath, normalizedPath)
+        const cached = lastKnownNodeInfo.get(normalizedPath)
+        let kind: 'file' | 'folder' = cached?.kind ?? 'file'
+        if (existsSync(absPath)) {
+          try {
+            kind = statSync(absPath).isDirectory() ? 'folder' : 'file'
+          } catch {
+            // Fall back to cached kind when stat fails.
+          }
+        }
+        const name = path.posix.basename(normalizedPath) || cached?.name || normalizedPath
+
+        const existing = tactical.associations.find(
+          (assoc) =>
+            assoc.source === 'filesystem' &&
+            assoc.kind === kind &&
+            assoc.reference === normalizedPath
+        )
+
+        if (existing) {
+          store.removeAssociation(tactical.id, { associationId: existing.id })
+        } else {
+          store.addAssociation(tactical.id, {
+            source: 'filesystem',
+            kind,
+            name,
+            reference: normalizedPath
+          })
+        }
+
+        emitChanged()
+        return { status: 'ok' }
+      } catch (err) {
+        return {
+          status: 'error',
+          message: err instanceof Error ? err.message : String(err)
+        }
+      }
+    }
+  })
+
+  return () => {
+    disposed = true
+    activeItem = null
+    lastKnownNodeInfo.clear()
+    try {
+      unsubFileLayer()
+    } catch {
+      // Best-effort cleanup.
+    }
+    try {
+      unregisterService()
+    } catch {
+      // Best-effort cleanup.
+    }
+    try {
+      unregisterContextActions()
+    } catch {
+      // Best-effort cleanup.
+    }
+    if (globalThis.__PIFRAME_ORGANIZER__ === bridge) {
+      delete globalThis.__PIFRAME_ORGANIZER__
+    }
+  }
+}
+
+export default activate

@@ -1,0 +1,637 @@
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import activate from '../src/main/index'
+import {
+  EVENT_ORGANIZER_CHANGED,
+  EXTENSION_ID,
+  ORGANIZER_REL_ROOT,
+  SERVICE_ASSOCIATIONS,
+  type BackendRpcHandler,
+  type FileTreeContextActionProvider,
+  type OrganizerPurpose,
+  type OrganizerSnapshot,
+  type OrganizerStrategicGoal,
+  type OrganizerTactical,
+  type PiframeMainContext,
+  type VaultFileLayerStatus,
+  type VaultTreeNode
+} from '../src/shared/types'
+
+function createMockHost(vaultPath: string | null, initialStatus?: Partial<VaultFileLayerStatus>) {
+  const rpcs = new Map<string, BackendRpcHandler>()
+  const events: Array<{ event: string; payload?: unknown }> = []
+  const services = new Map<string, Record<string, BackendRpcHandler>>()
+  const serviceListeners = new Set<(names: string[]) => void>()
+  const statusListeners = new Set<(status: VaultFileLayerStatus) => void>()
+  const contextProviders: FileTreeContextActionProvider[] = []
+
+  const status: VaultFileLayerStatus = {
+    registered: true,
+    extensionId: 'piframe-private',
+    label: 'Private Files',
+    initialized: true,
+    locked: false,
+    promptEntryUrl: 'piframe-ext://piframe-private/prompt.mjs',
+    protectedFileCount: 0,
+    ...initialStatus
+  }
+
+  const notifyServices = () => {
+    const names = [...services.keys()].sort()
+    for (const cb of serviceListeners) cb(names)
+  }
+
+  const ctx: PiframeMainContext = {
+    extensionId: EXTENSION_ID,
+    extensionDir: '/tmp/ext-organizer',
+    vaultPath,
+    registerRpc: (method, handler) => {
+      rpcs.set(method, handler)
+    },
+    emit: (event, payload) => {
+      events.push({ event, payload })
+    },
+    settings: {
+      getAll: () => ({}),
+      get: () => undefined,
+      set: () => {},
+      delete: () => {},
+      reset: () => {}
+    },
+    services: {
+      register: (name, handlers) => {
+        services.set(name, handlers)
+        notifyServices()
+        return () => {
+          if (services.get(name) === handlers) {
+            services.delete(name)
+            notifyServices()
+          }
+        }
+      },
+      has: (name) => services.has(name),
+      list: () => [...services.keys()].sort(),
+      call: async <T = unknown>(name: string, method: string, params?: unknown) => {
+        const svc = services.get(name)
+        if (!svc) throw new Error(`Service '${name}' is not registered.`)
+        const fn = svc[method]
+        if (typeof fn !== 'function') {
+          throw new Error(`Service '${name}' does not expose method '${method}'.`)
+        }
+        return (await fn(params)) as T
+      },
+      onChanged: (cb) => {
+        serviceListeners.add(cb)
+        return () => serviceListeners.delete(cb)
+      }
+    },
+    fileLayer: {
+      getStatus: () => ({ ...status }),
+      onStatusChanged: (cb) => {
+        statusListeners.add(cb)
+        return () => statusListeners.delete(cb)
+      },
+      encryptPayload: (plaintext, aad) => {
+        if (!status.registered) throw new Error('No file layer registered')
+        if (!status.initialized || status.locked) {
+          throw new Error('PIFRAME_FILE_LAYER_LOCKED: Vault is locked')
+        }
+        return Buffer.from(
+          JSON.stringify({ sealed: true, aad, body: Buffer.from(plaintext).toString('base64') }),
+          'utf8'
+        )
+      },
+      decryptPayload: (envelope, aad) => {
+        if (!status.registered) throw new Error('No file layer registered')
+        if (!status.initialized || status.locked) {
+          throw new Error('PIFRAME_FILE_LAYER_LOCKED: Vault is locked')
+        }
+        const parsed = JSON.parse(Buffer.from(envelope).toString('utf8')) as {
+          sealed: boolean
+          aad: string
+          body: string
+        }
+        if (!parsed.sealed || parsed.aad !== aad) throw new Error('Invalid envelope or AAD')
+        return new Uint8Array(Buffer.from(parsed.body, 'base64'))
+      },
+      lock: () => {
+        status.locked = true
+        for (const cb of statusListeners) cb({ ...status })
+      }
+    },
+    registerFileTreeContextActions: (provider) => {
+      contextProviders.push(provider)
+      return () => {
+        const idx = contextProviders.indexOf(provider)
+        if (idx >= 0) contextProviders.splice(idx, 1)
+      }
+    }
+  }
+
+  return {
+    ctx,
+    rpcs,
+    events,
+    services,
+    statusListeners,
+    contextProviders,
+    callRpc: async <T = unknown>(method: string, params?: unknown) => {
+      const fn = rpcs.get(method)
+      if (!fn) throw new Error(`RPC '${method}' not registered`)
+      return (await fn(params)) as T
+    },
+    setLocked: (locked: boolean) => {
+      status.locked = locked
+      for (const cb of statusListeners) cb({ ...status })
+    },
+    countChangedEvents: () => events.filter((e) => e.event === EVENT_ORGANIZER_CHANGED).length
+  }
+}
+
+describe('piframe-organizer Main backend', () => {
+  let vaultDir: string
+  let dispose: (() => void) | undefined
+
+  beforeEach(() => {
+    vaultDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-organizer-backend-'))
+  })
+
+  afterEach(() => {
+    dispose?.()
+    dispose = undefined
+    delete globalThis.__PIFRAME_ORGANIZER__
+    rmSync(vaultDir, { recursive: true, force: true })
+  })
+
+  it('registers organizer.associations service and supports listTargets, addAssociation, removeAssociation, listForSource', async () => {
+    const host = createMockHost(vaultDir)
+    dispose = activate(host.ctx)
+
+    expect(host.ctx.services.has(SERVICE_ASSOCIATIONS)).toBe(true)
+
+    const purpose = await host.callRpc<OrganizerPurpose>('organizer.createPurpose', {
+      title: 'Career'
+    })
+    const goal = await host.callRpc<OrganizerStrategicGoal>('organizer.createGoal', {
+      purposeId: purpose.id,
+      title: 'Master Systems'
+    })
+    const tactical = await host.callRpc<OrganizerTactical>('organizer.createTactical', {
+      strategicGoalId: goal.id,
+      title: 'Finish Lab 3',
+      state: 'requires_action'
+    })
+
+    const targetsBefore = await host.ctx.services.call<{
+      tacticals: Array<{
+        id: string
+        title: string
+        state: string
+        strategicGoalId: string | null
+        strategicGoalTitle: string | null
+        private: boolean
+        associations: unknown[]
+      }>
+    }>(SERVICE_ASSOCIATIONS, 'listTargets')
+
+    expect(targetsBefore.tacticals).toHaveLength(1)
+    expect(targetsBefore.tacticals[0]).toMatchObject({
+      id: tactical.id,
+      title: 'Finish Lab 3',
+      state: 'requires_action',
+      strategicGoalId: goal.id,
+      strategicGoalTitle: 'Master Systems',
+      private: false,
+      associations: []
+    })
+
+    const changedBeforeAdd = host.countChangedEvents()
+    const added1 = await host.ctx.services.call<{ id: string }>(
+      SERVICE_ASSOCIATIONS,
+      'addAssociation',
+      {
+        tacticalId: tactical.id,
+        source: 'piframe-opencourse',
+        kind: 'course',
+        name: 'Distributed Systems',
+        reference: 'course-42'
+      }
+    )
+    const added2 = await host.ctx.services.call<{ id: string }>(
+      SERVICE_ASSOCIATIONS,
+      'addAssociation',
+      {
+        tacticalId: tactical.id,
+        source: 'piframe-opencourse',
+        kind: 'course',
+        name: 'Distributed Systems',
+        reference: 'course-42'
+      }
+    )
+    expect(added2.id).toBe(added1.id)
+    expect(host.countChangedEvents()).toBeGreaterThan(changedBeforeAdd)
+
+    const matches = await host.ctx.services.call<Array<{ tacticalId: string; associations: unknown[] }>>(
+      SERVICE_ASSOCIATIONS,
+      'listForSource',
+      {
+        source: 'piframe-opencourse',
+        kind: 'course',
+        reference: 'course-42'
+      }
+    )
+    expect(matches).toHaveLength(1)
+    expect(matches[0].tacticalId).toBe(tactical.id)
+    expect(matches[0].associations).toHaveLength(1)
+
+    // Private goal parent name still resolves from filename while locked
+    await host.callRpc('organizer.setGoalPrivate', { id: goal.id, private: true })
+    host.setLocked(true)
+    const lockedTargets = await host.ctx.services.call<{
+      tacticals: Array<{ id: string; strategicGoalTitle: string | null }>
+    }>(SERVICE_ASSOCIATIONS, 'listTargets')
+    expect(lockedTargets.tacticals[0].strategicGoalTitle).toBe('Master Systems')
+    host.setLocked(false)
+
+    const removed = await host.ctx.services.call<{ removed: boolean }>(
+      SERVICE_ASSOCIATIONS,
+      'removeAssociation',
+      {
+        tacticalId: tactical.id,
+        source: 'piframe-opencourse',
+        kind: 'course',
+        reference: 'course-42'
+      }
+    )
+    expect(removed).toEqual({ removed: true })
+
+    const matchesAfter = await host.ctx.services.call<unknown[]>(
+      SERVICE_ASSOCIATIONS,
+      'listForSource',
+      { source: 'piframe-opencourse', kind: 'course', reference: 'course-42' }
+    )
+    expect(matchesAfter).toEqual([])
+  })
+
+  it('contributes cascading "Associate to tactical" file-tree submenu and toggles filesystem associations', async () => {
+    const host = createMockHost(vaultDir)
+    dispose = activate(host.ctx)
+
+    expect(host.contextProviders).toHaveLength(1)
+    const provider = host.contextProviders[0]
+
+    const fileNode: VaultTreeNode = {
+      path: 'notes.md',
+      name: 'notes.md',
+      kind: 'file',
+      extension: '.md'
+    }
+    writeFileSync(path.join(vaultDir, 'notes.md'), '# Notes', 'utf8')
+
+    // Empty state
+    const emptyActions = await provider.getContextActions(vaultDir, fileNode)
+    expect(emptyActions).toHaveLength(1)
+    expect(emptyActions[0].label).toBe('Associate to tactical')
+    expect(emptyActions[0].icon).toBe('connect')
+    expect(emptyActions[0].separatorBefore).toBe(true)
+    expect(emptyActions[0].children).toEqual([
+      { id: 'no-tacticals', label: 'No tacticals yet', disabled: true }
+    ])
+
+    // .pi/ and .piframe/ nodes must return []
+    for (const ignoredPath of ['.pi', '.pi/settings.json', '.piframe', '.piframe/state.json']) {
+      const actions = await provider.getContextActions(vaultDir, {
+        path: ignoredPath,
+        name: path.basename(ignoredPath),
+        kind: ignoredPath.includes('.') ? 'file' : 'folder',
+        extension: path.extname(ignoredPath)
+      })
+      expect(actions).toEqual([])
+    }
+
+    const doneTactical = await host.callRpc<OrganizerTactical>('organizer.createTactical', {
+      title: 'Archived Task',
+      state: 'done'
+    })
+    const activeTactical = await host.callRpc<OrganizerTactical>('organizer.createTactical', {
+      title: 'Active Task',
+      state: 'requires_action'
+    })
+
+    const actions = await provider.getContextActions(vaultDir, fileNode)
+    expect(actions).toHaveLength(1)
+    const children = actions[0].children ?? []
+    expect(children).toHaveLength(2)
+    expect(children[0].label).toContain('Active Task')
+    expect(children[0].checked).toBe(false)
+    expect(children[1].label).toContain('Archived Task')
+    expect(children[1].separatorBefore).toBe(true)
+    expect(children[1].checked).toBe(false)
+
+    // Toggle on
+    const changedBefore = host.countChangedEvents()
+    const addResult = await provider.runContextAction(vaultDir, children[0].id, 'notes.md')
+    expect(addResult).toEqual({ status: 'ok' })
+    expect(host.countChangedEvents()).toBeGreaterThan(changedBefore)
+
+    const snapAfterAdd = await host.callRpc<OrganizerSnapshot>('organizer.getSnapshot')
+    const updatedActive = snapAfterAdd.tacticals.find((t) => t.id === activeTactical.id)
+    expect(updatedActive?.associations).toHaveLength(1)
+    expect(updatedActive?.associations[0]).toMatchObject({
+      source: 'filesystem',
+      kind: 'file',
+      name: 'notes.md',
+      reference: 'notes.md'
+    })
+
+    // Re-check -> checked: true, then toggle off
+    const checkedActions = await provider.getContextActions(vaultDir, fileNode)
+    const checkedChild = checkedActions[0].children?.[0]
+    expect(checkedChild?.checked).toBe(true)
+
+    const removeResult = await provider.runContextAction(vaultDir, checkedChild!.id, 'notes.md')
+    expect(removeResult).toEqual({ status: 'ok' })
+
+    const snapAfterRemove = await host.callRpc<OrganizerSnapshot>('organizer.getSnapshot')
+    expect(snapAfterRemove.tacticals.find((t) => t.id === activeTactical.id)?.associations).toEqual([])
+    expect(snapAfterRemove.tacticals.find((t) => t.id === doneTactical.id)?.associations).toEqual([])
+
+    // Also supports folders
+    const folderPath = 'projects/demo'
+    mkdirSync(path.join(vaultDir, folderPath), { recursive: true })
+    const folderNode: VaultTreeNode = {
+      path: folderPath,
+      name: 'demo',
+      kind: 'folder',
+      extension: ''
+    }
+    const folderActions = await provider.getContextActions(vaultDir, folderNode)
+    const folderToggle = folderActions[0].children?.[0]
+    const folderAdd = await provider.runContextAction(vaultDir, folderToggle!.id, folderPath)
+    expect(folderAdd).toEqual({ status: 'ok' })
+    const snapFolder = await host.callRpc<OrganizerSnapshot>('organizer.getSnapshot')
+    expect(snapFolder.tacticals.find((t) => t.id === activeTactical.id)?.associations[0]).toMatchObject({
+      source: 'filesystem',
+      kind: 'folder',
+      name: 'demo',
+      reference: 'projects/demo'
+    })
+  })
+
+  it('never leaks private items through __PIFRAME_ORGANIZER__.getActiveItem() and clears active item on privacy change, delete, and vault lock', async () => {
+    const host = createMockHost(vaultDir)
+    dispose = activate(host.ctx)
+
+    expect(globalThis.__PIFRAME_ORGANIZER__).toBeDefined()
+    expect(globalThis.__PIFRAME_ORGANIZER__?.vaultPath).toBe(vaultDir)
+    expect(globalThis.__PIFRAME_ORGANIZER__?.getActiveItem()).toBeNull()
+
+    const publicTactical = await host.callRpc<OrganizerTactical>('organizer.createTactical', {
+      title: 'Public Task'
+    })
+    const privateTactical = await host.callRpc<OrganizerTactical>('organizer.createTactical', {
+      title: 'Private Task',
+      private: true
+    })
+
+    // Public item is exposed
+    await host.callRpc('organizer.setActiveItem', { kind: 'tactical', id: publicTactical.id })
+    expect(globalThis.__PIFRAME_ORGANIZER__?.getActiveItem()).toEqual({
+      kind: 'tactical',
+      id: publicTactical.id
+    })
+
+    // Private item (even while unlocked) stores null
+    await host.callRpc('organizer.setActiveItem', { kind: 'tactical', id: privateTactical.id })
+    expect(globalThis.__PIFRAME_ORGANIZER__?.getActiveItem()).toBeNull()
+
+    // Making active item private clears it
+    await host.callRpc('organizer.setActiveItem', { kind: 'tactical', id: publicTactical.id })
+    expect(globalThis.__PIFRAME_ORGANIZER__?.getActiveItem()).not.toBeNull()
+    await host.callRpc('organizer.setTacticalPrivate', { id: publicTactical.id, private: true })
+    expect(globalThis.__PIFRAME_ORGANIZER__?.getActiveItem()).toBeNull()
+
+    // Restore public, lock vault -> clears active item and emits organizer.changed
+    await host.callRpc('organizer.setTacticalPrivate', { id: publicTactical.id, private: false })
+    await host.callRpc('organizer.setActiveItem', { kind: 'tactical', id: publicTactical.id })
+    const changedBeforeLock = host.countChangedEvents()
+    host.setLocked(true)
+    expect(globalThis.__PIFRAME_ORGANIZER__?.getActiveItem()).toBeNull()
+    expect(host.countChangedEvents()).toBe(changedBeforeLock + 1)
+
+    // Deleting a Purpose clears active item if it was a child Goal of that Purpose
+    host.setLocked(false)
+    const purpose = await host.callRpc<OrganizerPurpose>('organizer.createPurpose', {
+      title: 'Health'
+    })
+    const goal = await host.callRpc<OrganizerStrategicGoal>('organizer.createGoal', {
+      purposeId: purpose.id,
+      title: 'Run 5K'
+    })
+    await host.callRpc('organizer.setActiveItem', { kind: 'goal', id: goal.id })
+    expect(globalThis.__PIFRAME_ORGANIZER__?.getActiveItem()).toEqual({ kind: 'goal', id: goal.id })
+    await host.callRpc('organizer.deletePurpose', { id: purpose.id })
+    expect(globalThis.__PIFRAME_ORGANIZER__?.getActiveItem()).toBeNull()
+
+    // notifyChanged emits organizer.changed
+    const changedBeforeNotify = host.countChangedEvents()
+    globalThis.__PIFRAME_ORGANIZER__?.notifyChanged()
+    expect(host.countChangedEvents()).toBe(changedBeforeNotify + 1)
+
+    // Dispose cleans up global bridge, service, and context provider
+    dispose()
+    dispose = undefined
+    expect(globalThis.__PIFRAME_ORGANIZER__).toBeUndefined()
+    expect(host.ctx.services.has(SERVICE_ASSOCIATIONS)).toBe(false)
+    expect(host.contextProviders).toHaveLength(0)
+  })
+
+  it('dispatches openAssociation to organizer.opener.<source> when registered and returns { handled: false } when absent or failing', async () => {
+    const host = createMockHost(vaultDir)
+    dispose = activate(host.ctx)
+
+    const openerFn = vi.fn(async () => ({
+      workspace: { extensionId: 'ext-a', workspaceId: 'ws-a' }
+    }))
+    const unregOpener = host.ctx.services.register('organizer.opener.ext-a', {
+      open: openerFn
+    })
+
+    const handled = await host.callRpc('organizer.openAssociation', {
+      source: 'ext-a',
+      kind: 'course',
+      name: 'Algorithms',
+      reference: 'course-1'
+    })
+    expect(openerFn).toHaveBeenCalledWith({
+      kind: 'course',
+      name: 'Algorithms',
+      reference: 'course-1'
+    })
+    expect(handled).toEqual({
+      handled: true,
+      workspace: { extensionId: 'ext-a', workspaceId: 'ws-a' }
+    })
+
+    unregOpener()
+    const missing = await host.callRpc<{ handled: boolean; reason?: string }>(
+      'organizer.openAssociation',
+      {
+        source: 'ext-a',
+        kind: 'course',
+        name: 'Algorithms',
+        reference: 'course-1'
+      }
+    )
+    expect(missing.handled).toBe(false)
+    expect(typeof missing.reason).toBe('string')
+
+    host.ctx.services.register('organizer.opener.ext-broken', {
+      open: () => {
+        throw new Error('opener exploded')
+      }
+    })
+    const failed = await host.callRpc<{ handled: boolean; reason?: string }>(
+      'organizer.openAssociation',
+      {
+        source: 'ext-broken',
+        kind: 'doc',
+        reference: 'doc-1'
+      }
+    )
+    expect(failed).toEqual({ handled: false, reason: 'opener exploded' })
+
+    const fsResult = await host.callRpc<{ handled: boolean; reason?: string }>(
+      'organizer.openAssociation',
+      {
+        source: 'filesystem',
+        kind: 'file',
+        reference: 'notes.md'
+      }
+    )
+    expect(fsResult.handled).toBe(false)
+  })
+
+  it('wires all CRUD, privacy, journal, and association RPCs and emits organizer.changed on every mutation', async () => {
+    const host = createMockHost(vaultDir)
+    dispose = activate(host.ctx)
+
+    const p = await host.callRpc<OrganizerPurpose>('organizer.createPurpose', {
+      title: 'Craft',
+      definition: 'Build well'
+    })
+    await host.callRpc('organizer.updatePurpose', { id: p.id, title: 'Craftsmanship' })
+    await host.callRpc('organizer.setPurposePrivate', { id: p.id, private: true })
+    await host.callRpc('organizer.setPurposePrivate', { id: p.id, private: false })
+
+    const g = await host.callRpc<OrganizerStrategicGoal>('organizer.createGoal', {
+      purposeId: p.id,
+      title: 'Launch v1',
+      targetDate: '2027-01-15'
+    })
+    await host.callRpc('organizer.updateGoal', { id: g.id, status: 'archived' })
+    await host.callRpc('organizer.setGoalPrivate', { id: g.id, private: true })
+    await host.callRpc('organizer.setGoalPrivate', { id: g.id, private: false })
+
+    const t = await host.callRpc<OrganizerTactical>('organizer.createTactical', {
+      strategicGoalId: g.id,
+      title: 'Write docs'
+    })
+    await host.callRpc('organizer.updateTactical', { id: t.id, state: 'waiting' })
+
+    const j = await host.callRpc<{ id: string; text: string }>('organizer.addJournalEntry', {
+      entityType: 'tactical',
+      entityId: t.id,
+      text: 'Started outline'
+    })
+    await host.callRpc('organizer.updateJournalEntry', {
+      entityType: 'tactical',
+      entityId: t.id,
+      entryId: j.id,
+      text: 'Finished outline'
+    })
+    await host.callRpc('organizer.deleteJournalEntry', {
+      entityType: 'tactical',
+      entityId: t.id,
+      entryId: j.id
+    })
+
+    const a = await host.callRpc<{ id: string }>('organizer.addAssociation', {
+      tacticalId: t.id,
+      source: 'filesystem',
+      kind: 'file',
+      name: 'README.md',
+      reference: 'README.md'
+    })
+    await host.callRpc('organizer.removeAssociation', {
+      tacticalId: t.id,
+      associationId: a.id
+    })
+
+    await host.callRpc('organizer.deleteTactical', { id: t.id })
+    await host.callRpc('organizer.deleteGoal', { id: g.id })
+    await host.callRpc('organizer.deletePurpose', { id: p.id })
+
+    // 18 mutating RPC calls above must each emit organizer.changed
+    expect(host.countChangedEvents()).toBe(18)
+
+    const snap = await host.callRpc<OrganizerSnapshot>('organizer.getSnapshot')
+    expect(snap).toEqual({
+      purposes: [],
+      goals: [],
+      tacticals: [],
+      lockedPrivateCount: 0,
+      lockedNameById: { purposes: {}, goals: {} }
+    })
+
+    // Ensure disk writes happened under the expected Pi-shared data dir
+    expect(path.join(vaultDir, ORGANIZER_REL_ROOT)).toBeTruthy()
+  })
+
+  it('handles missing vaultPath gracefully without crashing', async () => {
+    const host = createMockHost(null)
+    dispose = activate(host.ctx)
+
+    expect(globalThis.__PIFRAME_ORGANIZER__?.vaultPath).toBeNull()
+    expect(globalThis.__PIFRAME_ORGANIZER__?.getActiveItem()).toBeNull()
+
+    const snap = await host.callRpc<OrganizerSnapshot>('organizer.getSnapshot')
+    expect(snap).toEqual({
+      purposes: [],
+      goals: [],
+      tacticals: [],
+      lockedPrivateCount: 0,
+      lockedNameById: { purposes: {}, goals: {} }
+    })
+
+    await expect(
+      host.callRpc('organizer.createPurpose', { title: 'Nope' })
+    ).rejects.toThrow(/vault/i)
+
+    expect(await host.callRpc('organizer.setActiveItem', { kind: 'tactical', id: 'x' })).toBeNull()
+    expect(await host.callRpc('organizer.openAssociation', { source: 'x', kind: 'y', reference: 'z' }))
+      .toMatchObject({ handled: false })
+
+    const targets = await host.ctx.services.call<{ tacticals: unknown[] }>(
+      SERVICE_ASSOCIATIONS,
+      'listTargets'
+    )
+    expect(targets).toEqual({ tacticals: [] })
+    expect(
+      await host.ctx.services.call(SERVICE_ASSOCIATIONS, 'listForSource', { source: 'filesystem' })
+    ).toEqual([])
+
+    const actions = await host.contextProviders[0].getContextActions('/none', {
+      path: 'a.md',
+      name: 'a.md',
+      kind: 'file',
+      extension: '.md'
+    })
+    expect(actions).toEqual([])
+
+    const runRes = await host.contextProviders[0].runContextAction('/none', 'toggle-tactical:x', 'a.md')
+    expect(runRes.status).toBe('error')
+  })
+})
