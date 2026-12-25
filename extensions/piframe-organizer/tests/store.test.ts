@@ -414,4 +414,112 @@ describe('OrganizerStore', () => {
     expect(matches.map((m) => m.tacticalId)).toEqual([pubT.id])
     expect(fileLayer.decryptPayload).not.toHaveBeenCalled()
   })
+
+  it('refuses to delete locked .pifenc purpose, goal, or tactical items and preserves their files on disk', () => {
+    const fileLayer = createMockFileLayer()
+    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+
+    const p1 = store.createPurpose({ title: 'Locked Purpose', private: true })
+    const g1 = store.createGoal({ purposeId: p1.id, title: 'Locked Goal', private: true })
+    const t1 = store.createTactical({ strategicGoalId: g1.id, title: 'Locked Tactical', private: true })
+
+    const purposePath = path.join(vaultDir, DATA_ROOT, 'purposes', `Locked Purpose--${p1.id}.json.pifenc`)
+    const goalPath = path.join(vaultDir, DATA_ROOT, 'goals', `Locked Goal--${g1.id}.json.pifenc`)
+    const tacticalPath = path.join(vaultDir, DATA_ROOT, 'tacticals', `Locked Tactical--${t1.id}.json.pifenc`)
+
+    fileLayer.setLocked(true)
+
+    expect(() => store.deletePurpose(p1.id)).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
+    expect(() => store.deleteGoal(g1.id)).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
+    expect(() => store.deleteTactical(t1.id)).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
+
+    expect(existsSync(purposePath)).toBe(true)
+    expect(existsSync(goalPath)).toBe(true)
+    expect(existsSync(tacticalPath)).toBe(true)
+
+    // Also verify when no .pifenc goals exist, a locked .pifenc purpose is still protected
+    const p2 = (() => {
+      fileLayer.setLocked(false)
+      store.deleteGoal(g1.id)
+      return store.createPurpose({ title: 'Solo Locked Purpose', private: true })
+    })()
+    const soloPurposePath = path.join(
+      vaultDir,
+      DATA_ROOT,
+      'purposes',
+      `Solo Locked Purpose--${p2.id}.json.pifenc`
+    )
+    fileLayer.setLocked(true)
+    expect(() => store.deletePurpose(p2.id)).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
+    expect(existsSync(soloPurposePath)).toBe(true)
+  })
+
+  it('completes deleteGoal and deletePurpose cleanly without partial state when an unreadable .pifenc tactical exists while unlocked', () => {
+    const fileLayer = createMockFileLayer()
+    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+
+    const p1 = store.createPurpose({ title: 'Focus' })
+    const g1 = store.createGoal({ purposeId: p1.id, title: 'Goal One' })
+    const g2 = store.createGoal({ purposeId: p1.id, title: 'Goal Two' })
+    const corruptT = store.createTactical({
+      strategicGoalId: g1.id,
+      title: 'Corrupt Private Task',
+      private: true
+    })
+    const healthyT1 = store.createTactical({
+      strategicGoalId: g1.id,
+      title: 'Healthy Task One'
+    })
+    const healthyT2 = store.createTactical({
+      strategicGoalId: g2.id,
+      title: 'Healthy Task Two'
+    })
+
+    const corruptTPath = path.join(
+      vaultDir,
+      DATA_ROOT,
+      'tacticals',
+      `Corrupt Private Task--${corruptT.id}.json.pifenc`
+    )
+    writeFileSync(corruptTPath, Buffer.from('not-a-valid-envelope', 'utf8'))
+
+    // deleteGoal skips the corrupt .pifenc tactical, unlinks healthyT1, and removes g1
+    store.deleteGoal(g1.id)
+    let snap = store.getSnapshot()
+    expect(snap.goals.map((g) => g.id)).toEqual([g2.id])
+    expect(snap.tacticals.find((t) => t.id === healthyT1.id)?.strategicGoalId).toBeNull()
+    expect(existsSync(corruptTPath)).toBe(true)
+
+    // deletePurpose skips the corrupt .pifenc tactical, unlinks healthyT2, and removes g2 and p1
+    store.deletePurpose(p1.id)
+    snap = store.getSnapshot()
+    expect(snap.purposes).toEqual([])
+    expect(snap.goals).toEqual([])
+    expect(snap.tacticals.find((t) => t.id === healthyT2.id)?.strategicGoalId).toBeNull()
+    expect(existsSync(corruptTPath)).toBe(true)
+  })
+
+  it('aborts deleteGoal and deletePurpose before mutating disk when a corrupt plaintext tactical exists', () => {
+    const fileLayer = createMockFileLayer()
+    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+
+    const p1 = store.createPurpose({ title: 'Intact Purpose' })
+    const g1 = store.createGoal({ purposeId: p1.id, title: 'Intact Goal' })
+    const t1 = store.createTactical({ strategicGoalId: g1.id, title: 'Broken Json Task' })
+
+    const brokenPath = path.join(
+      vaultDir,
+      DATA_ROOT,
+      'tacticals',
+      `Broken Json Task--${t1.id}.json`
+    )
+    writeFileSync(brokenPath, '{invalid json', 'utf8')
+
+    expect(() => store.deleteGoal(g1.id)).toThrow()
+    expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'goals'))).toHaveLength(1)
+
+    expect(() => store.deletePurpose(p1.id)).toThrow()
+    expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'goals'))).toHaveLength(1)
+    expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'purposes'))).toHaveLength(1)
+  })
 })

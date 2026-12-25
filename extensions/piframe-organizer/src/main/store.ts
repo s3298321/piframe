@@ -274,19 +274,44 @@ export class OrganizerStore {
     return entity
   }
 
-  private unlinkTacticalsForGoals(goalIds: Set<string>): void {
-    if (goalIds.size === 0) return
+  private collectTacticalUnlinks(
+    goalIds: Set<string>
+  ): Array<{ tactical: OrganizerTactical; filePath: string }> {
+    if (goalIds.size === 0) return []
     const unlocked = this.isFileLayerUnlocked()
-    const now = new Date().toISOString()
+    const updates: Array<{ tactical: OrganizerTactical; filePath: string }> = []
 
     for (const entry of this.listEntries('tacticals')) {
       if (entry.parsed.encrypted && !unlocked) continue
-      const tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
-      if (tactical.strategicGoalId && goalIds.has(tactical.strategicGoalId)) {
-        tactical.strategicGoalId = null
-        tactical.updatedAt = now
-        this.saveEntity('tacticals', tactical, entry.filePath)
+      let tactical: OrganizerTactical
+      if (entry.parsed.encrypted) {
+        try {
+          tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
+        } catch {
+          // Match getSnapshot(): skip unreadable .pifenc tacticals so deletion completes cleanly.
+          continue
+        }
+      } else {
+        tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
       }
+
+      if (tactical.strategicGoalId && goalIds.has(tactical.strategicGoalId)) {
+        updates.push({ tactical, filePath: entry.filePath })
+      }
+    }
+
+    return updates
+  }
+
+  private applyTacticalUnlinks(
+    updates: Array<{ tactical: OrganizerTactical; filePath: string }>
+  ): void {
+    if (updates.length === 0) return
+    const now = new Date().toISOString()
+    for (const { tactical, filePath } of updates) {
+      tactical.strategicGoalId = null
+      tactical.updatedAt = now
+      this.saveEntity('tacticals', tactical, filePath)
     }
   }
 
@@ -421,6 +446,9 @@ export class OrganizerStore {
 
   deletePurpose(id: string): void {
     const purposeEntry = this.requireEntry('purposes', id, 'Purpose')
+    if (purposeEntry.parsed.encrypted) {
+      this.assertCanUseEncryption()
+    }
     const goalEntries = this.listEntries('goals')
 
     if (!this.isFileLayerUnlocked() && goalEntries.some((entry) => entry.parsed.encrypted)) {
@@ -438,13 +466,15 @@ export class OrganizerStore {
     }
 
     const deletedGoalIds = new Set(goalsToDelete.map((entry) => entry.parsed.id))
+    const tacticalUnlinks = this.collectTacticalUnlinks(deletedGoalIds)
+
+    this.applyTacticalUnlinks(tacticalUnlinks)
+
     for (const goalEntry of goalsToDelete) {
       if (existsSync(goalEntry.filePath)) {
         unlinkSync(goalEntry.filePath)
       }
     }
-
-    this.unlinkTacticalsForGoals(deletedGoalIds)
 
     if (existsSync(purposeEntry.filePath)) {
       unlinkSync(purposeEntry.filePath)
@@ -518,10 +548,14 @@ export class OrganizerStore {
 
   deleteGoal(id: string): void {
     const entry = this.requireEntry('goals', id, 'Strategic goal')
+    if (entry.parsed.encrypted) {
+      this.assertCanUseEncryption()
+    }
+    const tacticalUnlinks = this.collectTacticalUnlinks(new Set([id]))
+    this.applyTacticalUnlinks(tacticalUnlinks)
     if (existsSync(entry.filePath)) {
       unlinkSync(entry.filePath)
     }
-    this.unlinkTacticalsForGoals(new Set([id]))
   }
 
   setGoalPrivate(id: string, isPrivate: boolean): OrganizerStrategicGoal {
@@ -597,6 +631,9 @@ export class OrganizerStore {
 
   deleteTactical(id: string): void {
     const entry = this.requireEntry('tacticals', id, 'Tactical')
+    if (entry.parsed.encrypted) {
+      this.assertCanUseEncryption()
+    }
     if (existsSync(entry.filePath)) {
       unlinkSync(entry.filePath)
     }
