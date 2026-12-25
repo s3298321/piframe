@@ -1,0 +1,22 @@
+---
+import Icon from './Icon.astro'
+import { SITE } from '../site.config'
+import { compactNumber, generated } from '../lib/data'
+
+interface Props {
+  label?: string
+  class?: string
+}
+
+const { label = 'GitHub', class: className } = Astro.props
+const stars = generated.repo?.stars
+---
+<a
+  class:list={['gh-link', className]}
+  href={SITE.repoUrl}
+  rel="noopener noreferrer"
+>
+  <Icon name="github" size={14} />
+  <span>{label}</span>
+  {typeof stars === 'number' && stars > 0 && <span class="gh-count">{compactNumber(stars)}</span>}
+</a>

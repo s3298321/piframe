@@ -1,0 +1,32 @@
+---
+import Icon from './Icon.astro'
+import { megabytes, release } from '../lib/data'
+
+interface Props {
+  size?: 'sm' | 'md' | 'lg'
+  meta?: boolean
+  label?: string
+  class?: string
+}
+
+const { size = 'lg', meta = false, label, class: className } = Astro.props
+const href = release?.downloadUrl ?? '/download'
+const text = label ?? (release ? `Download for Mac` : 'Download for Mac')
+const sizeClass = size === 'sm' ? 'sm' : size === 'lg' ? 'lg' : ''
+---
+{meta ? (
+  <div class="download-stack">
+    <a class:list={['btn', sizeClass, className]} href={href} data-download>
+      <Icon name="download" size={size === 'sm' ? 14 : 16} />
+      <span>{text}</span>
+    </a>
+    {release?.asset && (
+      <span class="download-meta">v{release.version} · Apple silicon · {megabytes(release.asset.size)}</span>
+    )}
+  </div>
+) : (
+  <a class:list={['btn', sizeClass, className]} href={href} data-download>
+    <Icon name="download" size={size === 'sm' ? 14 : 16} />
+    <span>{text}</span>
+  </a>
+)}

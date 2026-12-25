@@ -1,0 +1,169 @@
+---
+/**
+ * Base document layout for piframe.dev: self-hosted fonts, @piframe/ui Bond/Panda
+ * tokens, strict zero-inline CSP compliance, sticky header with theme switcher,
+ * and plain four-column footer.
+ */
+import '@fontsource-variable/newsreader/opsz.css'
+import '@fontsource-variable/newsreader/opsz-italic.css'
+import '@fontsource-variable/inter/wght.css'
+import '@fontsource-variable/jetbrains-mono/wght.css'
+import '@piframe-ui/tokens.css'
+import '../styles/site.css'
+import Brand from '../components/Brand.astro'
+import DownloadButton from '../components/DownloadButton.astro'
+import GitHubButton from '../components/GitHubButton.astro'
+import Icon from '../components/Icon.astro'
+import { SITE } from '../site.config'
+
+interface Props {
+  title?: string
+  description?: string
+  active?: 'overview' | 'extensions' | 'docs' | 'download'
+  jsonLd?: Record<string, unknown>
+  noindex?: boolean
+}
+
+const {
+  title,
+  description = SITE.description,
+  active,
+  jsonLd,
+  noindex = false
+} = Astro.props
+
+const fullTitle = title ? `${title} · piframe` : `piframe · ${SITE.slogan}`
+const canonical = new URL(Astro.url.pathname.replace(/\/$/, '') || '/', SITE.url).toString()
+const ogImage = new URL('/og.png', SITE.url).toString()
+const year = new Date().getFullYear()
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="theme-color" content="#111110" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#faf8f5" media="(prefers-color-scheme: light)" />
+  <title>{fullTitle}</title>
+  <meta name="description" content={description} />
+  <link rel="canonical" href={canonical} />
+  {noindex && <meta name="robots" content="noindex" />}
+  <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-180.png" />
+  <link rel="sitemap" href="/sitemap-index.xml" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content={SITE.name} />
+  <meta property="og:title" content={fullTitle} />
+  <meta property="og:description" content={description} />
+  <meta property="og:url" content={canonical} />
+  <meta property="og:image" content={ogImage} />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  {jsonLd && (
+    <script
+      type="application/ld+json"
+      is:inline
+      set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')}
+    />
+  )}
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap header-row">
+      <Brand />
+      <nav class="header-nav" aria-label="Main">
+        <a href="/#overview" aria-current={active === 'overview' ? 'page' : undefined}>Overview</a>
+        <a href="/extensions" aria-current={active === 'extensions' ? 'page' : undefined}>Extensions</a>
+        <a href="/docs" aria-current={active === 'docs' ? 'page' : undefined}>Docs</a>
+        <a href="/download" aria-current={active === 'download' ? 'page' : undefined}>Download</a>
+      </nav>
+      <div class="header-end">
+        <GitHubButton class="header-github" />
+        <DownloadButton size="sm" label="Download" class="header-cta" />
+        <button
+          type="button"
+          class="icon-btn theme-toggle"
+          data-theme-toggle
+          data-theme-state="system"
+          aria-label="Theme: system (switch to Bond dark)"
+          title="Theme: system"
+        >
+          <Icon name="monitor" size={15} class="icon-theme-system" />
+          <Icon name="moon" size={15} class="icon-theme-dark" />
+          <Icon name="sun" size={15} class="icon-theme-light" />
+        </button>
+        <button
+          type="button"
+          class="icon-btn menu-toggle"
+          aria-label="Menu"
+          aria-expanded="false"
+          aria-controls="mobile-nav"
+          data-menu-toggle
+        >
+          <Icon name="menu" size={17} class="menu-open" />
+          <Icon name="x" size={17} class="menu-close" />
+        </button>
+      </div>
+    </div>
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile" data-menu hidden>
+      <a href="/#overview">Overview</a>
+      <a href="/extensions">Extensions</a>
+      <a href="/docs">Documentation</a>
+      <a href="/download">Download</a>
+      <a href={SITE.repoUrl} rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <slot />
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div class="footer-brand">
+        <Brand />
+        <p>{SITE.slogan} Local-first Mac workspace built on the Pi coding agent SDK.</p>
+        <GitHubButton label="Star on GitHub" />
+      </div>
+      <nav class="footer-col" aria-label="Product">
+        <h2>Product</h2>
+        <a href="/download">Download</a>
+        <a href="/extensions">Extensions</a>
+        <a href="/#overview">Overview</a>
+        <a href={SITE.releasesUrl} rel="noopener noreferrer">Releases</a>
+      </nav>
+      <nav class="footer-col" aria-label="Documentation">
+        <h2>Documentation</h2>
+        <a href="/docs/getting-started">Getting started</a>
+        <a href="/docs/working-with-piframe">Working with piframe</a>
+        <a href="/docs/building-extensions">Building extensions</a>
+        <a href="/docs/pi-compatibility">Pi compatibility</a>
+      </nav>
+      <nav class="footer-col" aria-label="Project">
+        <h2>Project</h2>
+        <a href={SITE.repoUrl} rel="noopener noreferrer">Source code</a>
+        <a href={SITE.issuesUrl} rel="noopener noreferrer">Issues</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/legal">Legal notice</a>
+      </nav>
+    </div>
+    <div class="wrap footer-bottom">
+      <span>
+        © {year} piframe contributors · <a href={`${SITE.repoUrl}/blob/main/LICENSE`} rel="noopener noreferrer">MIT License</a>
+      </span>
+      <span>Built on <a href="https://pi.dev" rel="noopener noreferrer">Pi</a> · macOS Apple silicon</span>
+    </div>
+  </footer>
+
+  <script>
+    import '../scripts/site'
+  </script>
+</body>
+</html>
