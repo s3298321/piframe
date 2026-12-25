@@ -131,7 +131,11 @@ describe('parseRelease and selectRelease', () => {
       tag_name: 'v0.1.0',
       html_url: 'https://github.com/s3298321/piframe/releases/tag/v0.1.0'
     })
-    expect(selectRelease([ignored, draft, makeRelease(), older])?.version).toBe('0.2.0')
+    const backport = makeRelease({
+      tag_name: 'v0.1.5',
+      html_url: 'https://github.com/s3298321/piframe/releases/tag/v0.1.5'
+    })
+    expect(selectRelease([ignored, draft, backport, makeRelease(), older])?.version).toBe('0.2.0')
     expect(selectRelease([])).toBeNull()
     expect(selectRelease(makeRelease())?.version).toBe('0.2.0')
   })
@@ -279,9 +283,14 @@ describe('release workflow and electron-builder parity', () => {
     expect(workflow).toContain("tags: ['v*']")
     expect(workflow).toContain('macos-15')
     expect(workflow).toContain('GITHUB_REF_NAME#v')
+    expect(workflow).toContain('MAC_CERTIFICATE_PASSWORD')
+    expect(workflow).toContain('APPLE_API_KEY_ID')
+    expect(workflow).toContain('APPLE_API_ISSUER')
+    expect(workflow).toContain('gh release view "$GITHUB_REF_NAME" --json databaseId')
     expect(workflow).toContain('gh release create "$GITHUB_REF_NAME" --draft --verify-tag')
     expect(workflow).toContain('-c.mac.notarize=true')
     expect(workflow).toContain('-c.mac.identity=-')
+    expect(workflow).toContain('grep -q \'<!-- piframe:unsigned -->\'')
     expect(workflow).toContain('<!-- piframe:unsigned -->')
     expect(workflow).toContain('Settings ▸ Updates')
   })

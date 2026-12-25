@@ -106,6 +106,41 @@ export interface AppUpdater {
   onChanged: (listener: (info: AppUpdateInfo) => void) => () => void
 }
 
+export interface UpdateHttpResponse {
+  statusCode: number
+  on(event: 'data', listener: (chunk: Buffer) => void): unknown
+  on(event: 'end', listener: () => void): unknown
+  on(event: 'aborted', listener: () => void): unknown
+  on(event: 'error', listener: (error: Error) => void): unknown
+  pause?: () => void
+  resume?: () => void
+}
+
+export interface UpdateHttpRequest {
+  setHeader(name: string, value: string): void
+  followRedirect(): void
+  abort(): void
+  end(): void
+  on(
+    event: 'redirect',
+    listener: (statusCode: number, method: string, redirectUrl: string) => void
+  ): unknown
+  on(event: 'response', listener: (response: UpdateHttpResponse) => void): unknown
+  on(event: 'error', listener: (error: Error) => void): unknown
+  on(event: 'abort', listener: () => void): unknown
+}
+
+export interface UpdateHttpOptions {
+  createRequest?: (options: {
+    url: string
+    method: 'GET'
+    redirect: 'manual'
+    credentials: 'omit'
+    referrerPolicy: 'no-referrer'
+    cache: 'no-store'
+  }) => UpdateHttpRequest
+}
+
 interface Hop {
   url: string
   loopback: boolean
@@ -115,15 +150,19 @@ function openRequest(
   start: Hop,
   accept: string,
   userAgent: string,
-  onAbort: (abort: () => void) => void
-): Promise<Electron.IncomingMessage> {
+  onAbort: (abort: () => void) => void,
+  httpOptions: UpdateHttpOptions = {}
+): Promise<UpdateHttpResponse> {
   return new Promise((resolve, reject) => {
     if (!allowedUpdateUrl(start.url, { loopback: start.loopback })) {
       reject(new Error('That address is not one updates come from.'))
       return
     }
     let hops = 0
-    const request = net.request({
+    const makeRequest =
+      httpOptions.createRequest ??
+      ((opts) => net.request(opts) as unknown as UpdateHttpRequest)
+    const request = makeRequest({
       url: start.url,
       method: 'GET',
       redirect: 'manual',
@@ -136,8 +175,8 @@ function openRequest(
     request.setHeader('User-Agent', userAgent)
     request.on('redirect', (_status, _method, location) => {
       if (++hops > MAX_REDIRECTS || !allowedUpdateUrl(location, { loopback: start.loopback })) {
-        request.abort()
         reject(new Error('The download was redirected somewhere updates do not come from.'))
+        request.abort()
         return
       }
       request.followRedirect()
@@ -149,9 +188,10 @@ function openRequest(
   })
 }
 
-async function defaultFetchFeed(
+export async function fetchReleaseFeed(
   feed: URL | null,
-  version: string
+  version: string,
+  httpOptions: UpdateHttpOptions = {}
 ): Promise<{ status: number; body: unknown }> {
   let abort = (): void => {}
   const timeout = setTimeout(() => abort(), FEED_TIMEOUT_MS)
@@ -162,8 +202,13 @@ async function defaultFetchFeed(
       `piframe/${version} (macOS)`,
       (fn) => {
         abort = fn
-      }
+      },
+      httpOptions
     )
+    if (response.statusCode !== 200) {
+      abort()
+      return { status: response.statusCode, body: null }
+    }
     const chunks: Buffer[] = []
     let size = 0
     await new Promise<void>((resolve, reject) => {
@@ -177,9 +222,9 @@ async function defaultFetchFeed(
         chunks.push(chunk)
       })
       response.on('end', () => resolve())
+      response.on('aborted', () => reject(new Error('The request was stopped.')))
       response.on('error', reject)
     })
-    if (response.statusCode !== 200) return { status: response.statusCode, body: null }
     try {
       return { status: 200, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) }
     } catch {
@@ -190,12 +235,13 @@ async function defaultFetchFeed(
   }
 }
 
-async function defaultDownloadAsset(
+export async function downloadReleaseAsset(
   found: Release,
   file: string,
   version: string,
   onProgress: (received: number, total: number) => void,
-  loopback: boolean
+  loopback: boolean,
+  httpOptions: UpdateHttpOptions = {}
 ): Promise<void> {
   const part = `${file}.part`
   rmSync(part, { force: true })
@@ -213,9 +259,11 @@ async function defaultDownloadAsset(
       `piframe/${version} (macOS)`,
       (fn) => {
         abort = fn
-      }
+      },
+      httpOptions
     )
     if (response.statusCode !== 200) {
+      abort()
       throw new Error(`GitHub answered ${response.statusCode}.`)
     }
     const hash = createHash('sha256')
@@ -224,12 +272,16 @@ async function defaultDownloadAsset(
     let received = 0
     let reported = 0
     await new Promise<void>((resolve, reject) => {
+      let settled = false
       const fail = (error: Error): void => {
+        if (settled) return
+        settled = true
         abort()
         out.destroy()
         reject(error)
       }
       response.on('data', (chunk: Buffer) => {
+        if (settled) return
         stall()
         received += chunk.length
         if (received > found.asset.size) {
@@ -238,8 +290,8 @@ async function defaultDownloadAsset(
         }
         hash.update(chunk)
         if (!out.write(chunk)) {
-          stream.pause()
-          out.once('drain', () => stream.resume())
+          stream.pause?.()
+          out.once('drain', () => stream.resume?.())
         }
         const now = Date.now()
         if (now - reported >= PROGRESS_EVERY_MS) {
@@ -247,7 +299,12 @@ async function defaultDownloadAsset(
           onProgress(received, found.asset.size)
         }
       })
-      response.on('end', () => out.end(() => resolve()))
+      response.on('end', () => {
+        if (settled) return
+        settled = true
+        out.end(() => resolve())
+      })
+      response.on('aborted', () => fail(new Error('The download was stopped.')))
       response.on('error', fail)
       out.on('error', fail)
     })
@@ -316,7 +373,7 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdater {
   }
 
   function updatesAllowed(): boolean {
-    return !deps.isDev() || testFeed() !== null
+    return (!deps.isDev() && deps.isPackaged()) || testFeed() !== null
   }
 
   function getInfo(): AppUpdateInfo {
@@ -399,7 +456,7 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdater {
     const feed = testFeed()
     try {
       const fetchFeedFn =
-        deps.fetchFeed ?? ((f: URL | null) => defaultFetchFeed(f, deps.getCurrentVersion()))
+        deps.fetchFeed ?? ((f: URL | null) => fetchReleaseFeed(f, deps.getCurrentVersion()))
       const { status: code, body } = await fetchFeedFn(feed)
       checkedAt = nowFn()
       if (code === 404) {
@@ -504,7 +561,7 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdater {
         const downloadFn =
           deps.downloadAsset ??
           ((r: Release, file: string, onProgress: (rec: number, tot: number) => void, lb: boolean) =>
-            defaultDownloadAsset(r, file, deps.getCurrentVersion(), onProgress, lb))
+            downloadReleaseAsset(r, file, deps.getCurrentVersion(), onProgress, lb))
         await downloadFn(
           found,
           dmg,

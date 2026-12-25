@@ -3,7 +3,7 @@
  * Reads the published releases list and selects the newest non-draft, non-prerelease
  * `vMAJOR.MINOR.PATCH` release carrying `piframe-mac-arm64.dmg` with a valid SHA-256 digest.
  */
-import { parseVersion } from './semver'
+import { compareVersions, parseVersion } from './semver'
 
 export const RELEASE_REPO = { owner: 's3298321', repo: 'piframe' } as const
 
@@ -87,19 +87,23 @@ export function parseRelease(raw: unknown, options: { feedOrigin?: string } = {}
 }
 
 /**
- * Selects the newest installable release from GitHub's releases array (newest first),
- * or parses a single release object from a local test feed.
+ * Selects the highest-version installable release from GitHub's releases array
+ * (regardless of creation timestamp order), or parses a single release object
+ * from a local test feed.
  */
 export function selectRelease(
   raw: unknown,
   options: { feedOrigin?: string } = {}
 ): Release | null {
   if (Array.isArray(raw)) {
+    let best: Release | null = null
     for (const entry of raw) {
       const found = parseRelease(entry, options)
-      if (found) return found
+      if (found && (!best || compareVersions(found.version, best.version) > 0)) {
+        best = found
+      }
     }
-    return null
+    return best
   }
   return parseRelease(raw, options)
 }

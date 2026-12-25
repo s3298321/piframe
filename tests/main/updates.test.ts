@@ -8,13 +8,22 @@
  * - Full install -> ready -> quit -> runPendingInstall swap lifecycle
  * - Startup settlement of result.json and debris cleanup
  */
+import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Release } from '@shared/updates/release'
 import { RELEASE_ASSET } from '@shared/updates/release'
-import { createAppUpdater, type AppUpdaterDeps } from '../../src/main/updates'
+import {
+  createAppUpdater,
+  downloadReleaseAsset,
+  fetchReleaseFeed,
+  type AppUpdaterDeps,
+  type UpdateHttpRequest,
+  type UpdateHttpResponse
+} from '../../src/main/updates'
 import { backupPathFor, UpdateInstallError } from '../../src/main/update-install'
 
 const DIGEST = 'c'.repeat(64)
@@ -268,5 +277,233 @@ describe('AppUpdater controller', () => {
         'macOS did not let piframe replace itself. Allow it under System Settings ▸ Privacy & Security ▸ App Management, or download the new version.'
     })
     updater.dispose()
+  })
+
+  it('disables updates in unpackaged preview runs unless loopback PIFRAME_UPDATE_FEED is set', async () => {
+    const { updater, fetchFeed } = setup({
+      isDev: () => false,
+      isPackaged: () => false
+    })
+    updater.start()
+    await updater.check(true)
+    expect(fetchFeed).not.toHaveBeenCalled()
+    expect(updater.getInfo().status).toEqual({ state: 'idle' })
+    updater.dispose()
+
+    const withFeed = setup({
+      isDev: () => false,
+      isPackaged: () => false,
+      getEnv: () => ({ PIFRAME_UPDATE_FEED: 'http://127.0.0.1:8123/latest' })
+    })
+    withFeed.updater.start()
+    await withFeed.updater.check(true)
+    expect(withFeed.fetchFeed).toHaveBeenCalledTimes(1)
+    withFeed.updater.dispose()
+  })
+
+  it('settles still-running, ok matching version, and ok mismatched version from result.json', () => {
+    const stillRunning = setup()
+    mkdirSync(join(stillRunning.homeDir, 'updates'), { recursive: true })
+    writeFileSync(
+      join(stillRunning.homeDir, 'updates', 'result.json'),
+      JSON.stringify({ ok: false, reason: 'still-running', version: '0.2.0' }),
+      'utf8'
+    )
+    stillRunning.updater.start()
+    expect(stillRunning.updater.getInfo().status).toEqual({
+      state: 'error',
+      version: '0.2.0',
+      message: 'The update did not finish installing. This is still the version you had.'
+    })
+    stillRunning.updater.dispose()
+
+    const okMatch = setup({ getCurrentVersion: () => '0.2.0' })
+    mkdirSync(join(okMatch.homeDir, 'updates'), { recursive: true })
+    writeFileSync(
+      join(okMatch.homeDir, 'updates', 'result.json'),
+      JSON.stringify({ ok: true, reason: 'installed', version: '0.2.0' }),
+      'utf8'
+    )
+    okMatch.updater.start()
+    expect(okMatch.updater.getInfo().status).toEqual({ state: 'idle' })
+    okMatch.updater.dispose()
+
+    const okMismatch = setup({ getCurrentVersion: () => '0.1.0' })
+    mkdirSync(join(okMismatch.homeDir, 'updates'), { recursive: true })
+    writeFileSync(
+      join(okMismatch.homeDir, 'updates', 'result.json'),
+      JSON.stringify({ ok: true, reason: 'installed', version: '0.2.0' }),
+      'utf8'
+    )
+    okMismatch.updater.start()
+    expect(okMismatch.updater.getInfo().status).toEqual({
+      state: 'error',
+      version: '0.2.0',
+      message: 'The update did not finish installing. This is still the version you had.'
+    })
+    okMismatch.updater.dispose()
+  })
+
+  it('validates redirect hops, aborts on stalled/non-200/overflow/bad-digest downloads, and removes .part', async () => {
+    class FakeRequest extends EventEmitter implements UpdateHttpRequest {
+      aborted = false
+      followCount = 0
+      setHeader(): void {}
+      followRedirect(): void {
+        this.followCount += 1
+      }
+      abort(): void {
+        this.aborted = true
+        this.emit('abort')
+      }
+      end(): void {
+        this.onEnd(this)
+      }
+      constructor(private readonly onEnd: (req: FakeRequest) => void) {
+        super()
+      }
+    }
+
+    class FakeResponse extends EventEmitter implements UpdateHttpResponse {
+      constructor(public readonly statusCode: number) {
+        super()
+      }
+      pause(): void {}
+      resume(): void {}
+    }
+
+    // 1. Disallowed redirect host is rejected and aborted
+    const reqs: FakeRequest[] = []
+    await expect(
+      fetchReleaseFeed(null, '0.1.0', {
+        createRequest: () => {
+          const r = new FakeRequest((req) => {
+            queueMicrotask(() => req.emit('redirect', 302, 'GET', 'https://evil.example/a.dmg'))
+          })
+          reqs.push(r)
+          return r
+        }
+      })
+    ).rejects.toThrow(/redirected somewhere updates do not come from/)
+    expect(reqs.at(-1)?.aborted).toBe(true)
+
+    // 2. Stalled feed body that emits 'aborted' rejects instead of hanging
+    await expect(
+      fetchReleaseFeed(null, '0.1.0', {
+        createRequest: () =>
+          new FakeRequest((req) => {
+            queueMicrotask(() => {
+              const res = new FakeResponse(200)
+              req.emit('response', res)
+              queueMicrotask(() => res.emit('aborted'))
+            })
+          })
+      })
+    ).rejects.toThrow(/stopped|aborted/i)
+
+    const dir = makeTempDir('piframe-dl-')
+    const dmgPath = join(dir, 'piframe-0.2.0.dmg')
+    const payload = Buffer.from('hello-dmg-bytes')
+    const goodDigest = createHash('sha256').update(payload).digest('hex')
+    const rel: Release = {
+      version: '0.2.0',
+      notesUrl: 'https://github.com/s3298321/piframe/releases/tag/v0.2.0',
+      asset: {
+        url: `https://github.com/s3298321/piframe/releases/download/v0.2.0/${RELEASE_ASSET}`,
+        size: payload.length,
+        sha256: goodDigest
+      }
+    }
+
+    // 3. Non-200 download aborts request and leaves no .part
+    await expect(
+      downloadReleaseAsset(rel, dmgPath, '0.1.0', () => {}, false, {
+        createRequest: () => {
+          const r = new FakeRequest((req) => {
+            queueMicrotask(() => req.emit('response', new FakeResponse(503)))
+          })
+          reqs.push(r)
+          return r
+        }
+      })
+    ).rejects.toThrow(/GitHub answered 503/)
+    expect(reqs.at(-1)?.aborted).toBe(true)
+    expect(existsSync(`${dmgPath}.part`)).toBe(false)
+
+    // 4. Aborted response mid-download rejects cleanly and deletes .part
+    await expect(
+      downloadReleaseAsset(rel, dmgPath, '0.1.0', () => {}, false, {
+        createRequest: () =>
+          new FakeRequest((req) => {
+            queueMicrotask(() => {
+              const res = new FakeResponse(200)
+              req.emit('response', res)
+              queueMicrotask(() => {
+                res.emit('data', Buffer.from('hel'))
+                res.emit('aborted')
+              })
+            })
+          })
+      })
+    ).rejects.toThrow(/stopped|aborted/i)
+    expect(existsSync(`${dmgPath}.part`)).toBe(false)
+    expect(existsSync(dmgPath)).toBe(false)
+
+    // 5. Size overflow aborts and cleans up .part
+    await expect(
+      downloadReleaseAsset(rel, dmgPath, '0.1.0', () => {}, false, {
+        createRequest: () =>
+          new FakeRequest((req) => {
+            queueMicrotask(() => {
+              const res = new FakeResponse(200)
+              req.emit('response', res)
+              queueMicrotask(() => res.emit('data', Buffer.alloc(payload.length + 5, 1)))
+            })
+          })
+      })
+    ).rejects.toThrow(/larger than the release says/)
+    expect(existsSync(`${dmgPath}.part`)).toBe(false)
+
+    // 6. SHA-256 mismatch rejects and deletes .part
+    await expect(
+      downloadReleaseAsset(rel, dmgPath, '0.1.0', () => {}, false, {
+        createRequest: () =>
+          new FakeRequest((req) => {
+            queueMicrotask(() => {
+              const res = new FakeResponse(200)
+              req.emit('response', res)
+              queueMicrotask(() => {
+                res.emit('data', Buffer.from('WRONG-dmg-bytes'))
+                res.emit('end')
+              })
+            })
+          })
+      })
+    ).rejects.toThrow(/does not match the release/)
+    expect(existsSync(`${dmgPath}.part`)).toBe(false)
+    expect(existsSync(dmgPath)).toBe(false)
+
+    // 7. Valid download after allowed GitHub redirect succeeds and writes final file
+    await downloadReleaseAsset(rel, dmgPath, '0.1.0', () => {}, false, {
+      createRequest: () =>
+        new FakeRequest((req) => {
+          queueMicrotask(() => {
+            req.emit(
+              'redirect',
+              302,
+              'GET',
+              'https://release-assets.githubusercontent.com/github-production-release-asset/1/a'
+            )
+            const res = new FakeResponse(200)
+            req.emit('response', res)
+            queueMicrotask(() => {
+              res.emit('data', payload)
+              res.emit('end')
+            })
+          })
+        })
+    })
+    expect(readFileSync(dmgPath)).toEqual(payload)
+    expect(existsSync(`${dmgPath}.part`)).toBe(false)
   })
 })
