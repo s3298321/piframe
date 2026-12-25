@@ -1,6 +1,6 @@
 # piframe-office
 
-Standard [Pi](https://github.com/badlogic/pi-mono) + [piframe](https://github.com/sergeikravtsov/piframe) extension providing native Word (`.docx`, `.doc`) and Excel (`.xlsx`, `.xls`) viewers and editors.
+Standard [Pi](https://github.com/earendil-works/pi) + [piframe](https://github.com/s3298321/piframe) extension providing native Word (`.docx`, `.doc`) and Excel (`.xlsx`, `.xls`) viewers and editors.
 
 ## Features
 

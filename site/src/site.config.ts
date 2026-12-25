@@ -12,7 +12,7 @@ export const SITE = {
   releasesUrl: 'https://github.com/s3298321/piframe/releases',
   issuesUrl: 'https://github.com/s3298321/piframe/issues',
   /** Who runs piframe.dev, for the privacy page and French LCEN legal notice. */
-  operator: 'Sergei Kravtsov',
+  operator: 'Sergei K.',
   /** Forwarded by Amazon SES to the operator's mailbox (opencourse-infra, modules/contact-mail). */
   contactEmail: 'contact@piframe.dev',
   minimumMacOS: 'macOS 13 Ventura',

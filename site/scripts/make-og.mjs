@@ -25,7 +25,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" v
   <text x="200" y="158" font-family="SF Pro Display, Inter, Helvetica Neue, Arial, sans-serif" font-size="40" font-weight="600" letter-spacing="-0.8" fill="#dedee3">piframe</text>
 
   <text x="96" y="308" font-family="Georgia, Times New Roman, serif" font-size="64" font-weight="400" letter-spacing="-1.2" fill="#dedee3">There are many agent harnesses.</text>
-  <text x="96" y="388" font-family="Georgia, Times New Roman, serif" font-size="64" font-weight="400" letter-spacing="-1.2" fill="#dedee3">This is <tspan font-style="italic" fill="#4d9abf">one of them.</tspan></text>
+  <text x="96" y="388" font-family="Georgia, Times New Roman, serif" font-size="64" font-weight="400" letter-spacing="-1.2" font-style="italic" fill="#4d9abf">This is one of them.</text>
 
   <line x1="96" y1="452" x2="1104" y2="452" stroke="#2c2c32" stroke-width="1"/>
 
