@@ -7,3 +7,5 @@ resources/python/
 coverage/
 *.tsbuildinfo
 .DS_Store
+docs/superpowers/
+.superpowers/
