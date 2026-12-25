@@ -1,17 +1,8 @@
-import { useMemo, useState, type JSX, type KeyboardEvent } from 'react'
-import { Button, IconButton, Textarea } from '@piframe/ui/react'
+import { type JSX, type KeyboardEvent } from 'react'
+import { Badge, Button, IconButton } from '@piframe/ui/react'
 import type { JournalEntry } from '../../shared/types'
 
-const DEFAULT_VISIBLE_COUNT = 3
-
-function getJournalPreviewLine(text: string): string {
-  const newlineIndex = text.search(/\r?\n/)
-  if (newlineIndex === -1) return text
-  const firstLine = text.slice(0, newlineIndex).trimEnd()
-  return firstLine.length > 0 ? `${firstLine}\u2026` : '\u2026'
-}
-
-function formatTimestamp(iso: string): string {
+export function formatJournalTimestamp(iso: string): string {
   const parsed = Date.parse(iso)
   if (!Number.isFinite(parsed)) return iso
   try {
@@ -27,139 +18,139 @@ function formatTimestamp(iso: string): string {
   }
 }
 
-export interface JournalTimelineProps {
-  entries: JournalEntry[]
-  onAdd: (text: string) => Promise<boolean | void> | boolean | void
-  onUpdate: (entryId: string, text: string) => Promise<boolean | void> | boolean | void
-  onDelete: (entryId: string) => Promise<boolean | void> | boolean | void
+export function getJournalPreviewLine(text: string): string {
+  const newlineIndex = text.search(/\r?\n/)
+  if (newlineIndex === -1) return text
+  const firstLine = text.slice(0, newlineIndex).trimEnd()
+  return firstLine.length > 0 ? `${firstLine}\u2026` : '\u2026'
 }
 
-export function JournalTimeline({
-  entries,
-  onAdd,
-  onUpdate,
-  onDelete
-}: JournalTimelineProps): JSX.Element {
-  const [expanded, setExpanded] = useState(false)
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [editingDraft, setEditingDraft] = useState('')
-  const [newText, setNewText] = useState('')
-  const [savingNew, setSavingNew] = useState(false)
-  const [savingEdit, setSavingEdit] = useState(false)
+export function sortJournalNewestFirst(entries: JournalEntry[]): JournalEntry[] {
+  return entries
+    .map((entry, index) => ({ entry, index, ts: Date.parse(entry.timestamp) }))
+    .sort((a, b) => {
+      const aFinite = Number.isFinite(a.ts)
+      const bFinite = Number.isFinite(b.ts)
+      if (aFinite && bFinite && a.ts !== b.ts) return b.ts - a.ts
+      return b.index - a.index
+    })
+    .map((item) => item.entry)
+}
 
-  const sortedEntries = useMemo(() => {
-    return entries
-      .map((entry, index) => ({ entry, index, ts: Date.parse(entry.timestamp) }))
-      .sort((a, b) => {
-        const aFinite = Number.isFinite(a.ts)
-        const bFinite = Number.isFinite(b.ts)
-        if (aFinite && bFinite && a.ts !== b.ts) return a.ts - b.ts
-        return a.index - b.index
-      })
-      .map((item) => item.entry)
-  }, [entries])
+export interface JournalEditorProps {
+  editingEntry: JournalEntry | null
+  value: string
+  saving: boolean
+  onChange: (next: string) => void
+  onSave: () => Promise<void> | void
+  onCancelEdit: () => void
+}
 
-  const hiddenCount = Math.max(0, sortedEntries.length - DEFAULT_VISIBLE_COUNT)
-  const visibleEntries =
-    expanded || hiddenCount === 0
-      ? sortedEntries
-      : sortedEntries.slice(sortedEntries.length - DEFAULT_VISIBLE_COUNT)
+export function JournalEditor({
+  editingEntry,
+  value,
+  saving,
+  onChange,
+  onSave,
+  onCancelEdit
+}: JournalEditorProps): JSX.Element {
+  const isEditing = editingEntry !== null
 
-  const startEdit = (entry: JournalEntry): void => {
-    setEditingId(entry.id)
-    setEditingDraft(entry.text)
-  }
-
-  const cancelEdit = (): void => {
-    setEditingId(null)
-    setEditingDraft('')
-  }
-
-  const commitEdit = async (entryId: string): Promise<void> => {
-    const trimmed = editingDraft.trim()
-    if (!trimmed || savingEdit) return
-    setSavingEdit(true)
-    try {
-      const result = await onUpdate(entryId, trimmed)
-      if (result !== false) {
-        setEditingId(null)
-        setEditingDraft('')
-      }
-    } catch {
-      // Preserve draft when save fails.
-    } finally {
-      setSavingEdit(false)
-    }
-  }
-
-  const submitNew = async (): Promise<void> => {
-    const trimmed = newText.trim()
-    if (!trimmed || savingNew) return
-    setSavingNew(true)
-    try {
-      const result = await onAdd(trimmed)
-      if (result !== false) {
-        setNewText('')
-      }
-    } catch {
-      // Preserve draft when save fails.
-    } finally {
-      setSavingNew(false)
-    }
-  }
-
-  const handleEditKeyDown = (
-    event: KeyboardEvent<HTMLTextAreaElement>,
-    entryId: string
-  ): void => {
-    if (event.key === 'Escape') {
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.key === 'Escape' && isEditing) {
       event.preventDefault()
       event.stopPropagation()
-      cancelEdit()
+      onCancelEdit()
       return
     }
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
-      void commitEdit(entryId)
-    }
-  }
-
-  const handleNewKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault()
-      void submitNew()
+      void onSave()
     }
   }
 
   return (
-    <section className="org-journal" aria-label="Journal">
-      <div className="org-section-label">Journal</div>
+    <section className="org-journal-editor" aria-label="Journal editor">
+      <div className="org-journal-editor-head">
+        <span className="org-section-label">
+          {isEditing ? 'Editing Journal Entry' : 'New Journal Entry'}
+        </span>
+        {isEditing && (
+          <span className="org-journal-entry-time">
+            {formatJournalTimestamp(editingEntry.timestamp)}
+          </span>
+        )}
+      </div>
 
-      {hiddenCount > 0 && (
-        <div className="org-journal-toggle-row">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            {expanded
-              ? 'Show fewer'
-              : `Show ${hiddenCount} earlier ${hiddenCount === 1 ? 'entry' : 'entries'}`}
+      <textarea
+        className="org-journal-editor-textarea"
+        aria-label={isEditing ? 'Edit journal entry' : 'New journal entry'}
+        placeholder={
+          isEditing
+            ? 'Edit your journal entry...'
+            : 'Write your reflections, progress, decisions, or notes...'
+        }
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={handleKeyDown}
+      />
+
+      <div className="org-journal-compose-actions">
+        <Button
+          variant="primary"
+          size="sm"
+          icon="save"
+          disabled={!value.trim() || saving}
+          onClick={() => void onSave()}
+        >
+          Save
+        </Button>
+        {isEditing && (
+          <Button variant="ghost" size="sm" disabled={saving} onClick={onCancelEdit}>
+            Cancel
           </Button>
-        </div>
-      )}
+        )}
+      </div>
+    </section>
+  )
+}
 
-      {visibleEntries.length === 0 ? (
+export interface JournalHistoryProps {
+  entries: JournalEntry[]
+  editingId: string | null
+  onEdit: (entry: JournalEntry) => void
+  onDelete: (entryId: string) => Promise<boolean | void> | boolean | void
+}
+
+export function JournalHistory({
+  entries,
+  editingId,
+  onEdit,
+  onDelete
+}: JournalHistoryProps): JSX.Element {
+  const sortedEntries = sortJournalNewestFirst(entries)
+
+  return (
+    <section className="org-journal-history" aria-label="Journal entries">
+      <div className="org-journal-history-head">
+        <span className="org-section-label">Journal Entries</span>
+        <Badge variant="pill">{sortedEntries.length}</Badge>
+      </div>
+
+      {sortedEntries.length === 0 ? (
         <div className="org-journal-empty">No journal entries yet.</div>
       ) : (
         <div className="org-journal-list">
-          {visibleEntries.map((entry) => {
+          {sortedEntries.map((entry) => {
             const isEditing = editingId === entry.id
             return (
-              <div key={entry.id} className="org-journal-entry">
+              <div
+                key={entry.id}
+                className={`org-journal-entry${isEditing ? ' is-editing' : ''}`}
+              >
                 <div className="org-journal-entry-head">
                   <span className="org-journal-entry-time">
-                    {formatTimestamp(entry.timestamp)}
+                    {formatJournalTimestamp(entry.timestamp)}
                     {entry.updatedAt ? ' (edited)' : ''}
                   </span>
                   <div className="org-journal-entry-actions">
@@ -168,7 +159,7 @@ export function JournalTimeline({
                       size="sm"
                       aria-label="Edit entry"
                       disabled={isEditing}
-                      onClick={() => startEdit(entry)}
+                      onClick={() => onEdit(entry)}
                     />
                     <IconButton
                       icon="trash"
@@ -179,62 +170,12 @@ export function JournalTimeline({
                     />
                   </div>
                 </div>
-
-                {isEditing ? (
-                  <div className="org-journal-edit">
-                    <Textarea
-                      className="org-journal-edit-textarea"
-                      aria-label="Edit journal entry"
-                      rows={5}
-                      value={editingDraft}
-                      onChange={(event) => setEditingDraft(event.target.value)}
-                      onKeyDown={(event) => handleEditKeyDown(event, entry.id)}
-                    />
-                    <div className="org-journal-edit-actions">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon="save"
-                        disabled={!editingDraft.trim() || savingEdit}
-                        onClick={() => void commitEdit(entry.id)}
-                      >
-                        Save
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={cancelEdit}>
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="org-journal-entry-text">{getJournalPreviewLine(entry.text)}</p>
-                )}
+                <p className="org-journal-entry-text">{getJournalPreviewLine(entry.text)}</p>
               </div>
             )
           })}
         </div>
       )}
-
-      <div className="org-journal-compose">
-        <Textarea
-          aria-label="New journal entry"
-          placeholder="Add a journal note..."
-          rows={4}
-          value={newText}
-          onChange={(event) => setNewText(event.target.value)}
-          onKeyDown={handleNewKeyDown}
-        />
-        <div className="org-journal-compose-actions">
-          <Button
-            variant="primary"
-            size="sm"
-            icon="save"
-            disabled={!newText.trim() || savingNew}
-            onClick={() => void submitNew()}
-          >
-            Save
-          </Button>
-        </div>
-      </div>
     </section>
   )
 }

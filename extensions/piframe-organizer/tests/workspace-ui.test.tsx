@@ -529,44 +529,41 @@ describe('OrganizerApp Workspace UI', () => {
       objective: 'Render 5 drag-and-drop columns cleanly.'
     })
 
-    // Journal initially shows only last 3 entries + "Show 2 earlier entries" button
-    expect(modal.textContent).not.toContain('Entry 1 oldest')
-    expect(modal.textContent).not.toContain('Entry 2')
-    expect(modal.textContent).toContain('Entry 3')
-    expect(modal.textContent).toContain('Entry 4')
-    expect(modal.textContent).toContain('Entry 5 newest')
+    // 3-column layout: left (metadata/objective/result/associations), center (journal editor), right (all entries newest on top)
+    expect(modal.querySelector('.org-detail-col--left [data-field="objective"]')).toBeTruthy()
+    expect(modal.querySelector('.org-detail-col--center .org-journal-editor-textarea')).toBeTruthy()
+    expect(modal.querySelector('.org-detail-col--right .org-journal-history')).toBeTruthy()
 
-    const expandBtn = Array.from(modal.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-      b.textContent?.includes('Show 2 earlier entries')
-    )!
-    expect(expandBtn).toBeTruthy()
-    act(() => {
-      expandBtn.click()
-    })
-    await flush()
-
-    const entries = Array.from(modal.querySelectorAll('.org-journal-entry-text')).map((el) =>
-      el.textContent?.trim()
-    )
+    // Right column renders ALL journal entries (no limit), ordered latest on top -> oldest on bottom
+    const entries = Array.from(
+      modal.querySelectorAll('.org-detail-col--right .org-journal-entry-text')
+    ).map((el) => el.textContent?.trim())
     expect(entries).toEqual([
-      'Entry 1 oldest',
-      'Entry 2',
-      'Entry 3',
+      'Entry 5 newest',
       'Entry 4',
-      'Entry 5 newest'
+      'Entry 3',
+      'Entry 2',
+      'Entry 1 oldest'
     ])
 
-    // Inline edit Entry 5 and save via organizer.updateJournalEntry
-    const editButtons = modal.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit entry"]')
+    // Edit Entry 5 (top entry in right column) -> opens in center editor and saves via organizer.updateJournalEntry
+    const editButtons = modal.querySelectorAll<HTMLButtonElement>(
+      '.org-detail-col--right button[aria-label="Edit entry"]'
+    )
     act(() => {
-      editButtons[editButtons.length - 1]!.click()
+      editButtons[0]!.click()
     })
     await flush()
-    const editTextarea = modal.querySelector<HTMLTextAreaElement>('.org-journal-edit-textarea')!
+    const editTextarea = modal.querySelector<HTMLTextAreaElement>(
+      '.org-detail-col--center textarea[aria-label="Edit journal entry"]'
+    )!
+    expect(editTextarea.value).toBe('Entry 5 newest')
     act(() => {
       setTextareaValue(editTextarea, 'Entry 5 edited')
     })
-    const saveEditBtn = modal.querySelector<HTMLButtonElement>('.org-journal-edit-actions .pf-btn--primary')!
+    const saveEditBtn = modal.querySelector<HTMLButtonElement>(
+      '.org-detail-col--center .org-journal-compose-actions .pf-btn--primary'
+    )!
     act(() => {
       saveEditBtn.click()
     })
@@ -579,13 +576,17 @@ describe('OrganizerApp Workspace UI', () => {
       text: 'Entry 5 edited'
     })
 
-    // Add a new journal entry via the larger textarea and compact Save button underneath
-    const addTextarea = modal.querySelector<HTMLTextAreaElement>('.org-journal-compose textarea')!
-    expect(addTextarea.rows).toBeGreaterThanOrEqual(4)
+    // Add a new journal entry in the center editor and save via the compact Save button underneath
+    const addTextarea = modal.querySelector<HTMLTextAreaElement>(
+      '.org-detail-col--center textarea[aria-label="New journal entry"]'
+    )!
+    expect(addTextarea).toBeTruthy()
     act(() => {
       setTextareaValue(addTextarea, 'Entry 6 added from UI')
     })
-    const addSaveBtn = modal.querySelector<HTMLButtonElement>('.org-journal-compose-actions button')!
+    const addSaveBtn = modal.querySelector<HTMLButtonElement>(
+      '.org-detail-col--center .org-journal-compose-actions .pf-btn--primary'
+    )!
     expect(addSaveBtn.textContent?.trim()).toBe('Save')
     expect(addSaveBtn.className).toContain('pf-btn--sm')
     act(() => {
@@ -907,39 +908,52 @@ describe('OrganizerApp Workspace UI', () => {
 
     const modal = container.querySelector<HTMLElement>('.org-detail-dialog')!
 
-    // Attempt failing inline edit -> must keep edit mode open and draft intact
+    // Attempt failing edit -> must keep edit mode open in center editor and draft intact
     const editButtons = modal.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit entry"]')
     act(() => {
-      editButtons[editButtons.length - 1]!.click()
+      editButtons[0]!.click()
     })
     await flush()
-    const editTextarea = modal.querySelector<HTMLTextAreaElement>('.org-journal-edit-textarea')!
+    const editTextarea = modal.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Edit journal entry"]'
+    )!
     act(() => {
       setTextareaValue(editTextarea, 'Unsaved edit draft')
     })
     act(() => {
-      modal.querySelector<HTMLButtonElement>('.org-journal-edit-actions .pf-btn--primary')!.click()
+      modal.querySelector<HTMLButtonElement>('.org-journal-compose-actions .pf-btn--primary')!.click()
     })
     await flush()
 
-    expect(modal.querySelector<HTMLTextAreaElement>('.org-journal-edit-textarea')?.value).toBe(
-      'Unsaved edit draft'
-    )
+    expect(
+      modal.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit journal entry"]')?.value
+    ).toBe('Unsaved edit draft')
     expect(modal.querySelector('.pf-banner')?.textContent).toContain('Failed to update entry.')
 
+    // Cancel edit to return to new entry compose mode
+    const cancelEditBtn = Array.from(
+      modal.querySelectorAll<HTMLButtonElement>('.org-journal-compose-actions button')
+    ).find((b) => b.textContent?.trim() === 'Cancel')!
+    act(() => {
+      cancelEditBtn.click()
+    })
+    await flush()
+
     // Attempt failing new entry -> must keep compose textarea text intact
-    const addTextarea = modal.querySelector<HTMLTextAreaElement>('.org-journal-compose textarea')!
+    const addTextarea = modal.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="New journal entry"]'
+    )!
     act(() => {
       setTextareaValue(addTextarea, 'Unsaved new journal draft')
     })
     act(() => {
-      modal.querySelector<HTMLButtonElement>('.org-journal-compose-actions button')!.click()
+      modal.querySelector<HTMLButtonElement>('.org-journal-compose-actions .pf-btn--primary')!.click()
     })
     await flush()
 
-    expect(modal.querySelector<HTMLTextAreaElement>('.org-journal-compose textarea')?.value).toBe(
-      'Unsaved new journal draft'
-    )
+    expect(
+      modal.querySelector<HTMLTextAreaElement>('textarea[aria-label="New journal entry"]')?.value
+    ).toBe('Unsaved new journal draft')
     expect(modal.querySelector('.pf-banner')?.textContent).toContain('Failed to save entry.')
 
     act(() => {
