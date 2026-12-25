@@ -66,7 +66,7 @@ A piframe extension is a standard Pi extension package (`"pi": { "extensions": [
 Renderer UI modules are loaded directly as native ES modules over `piframe-ext://<extensionId>/<path>`—no iframes. Export a default `mount` function returning a cleanup callback:
 
 ```ts
-export default function mount(container: HTMLElement, ctx: PiframeExtensionContext) {
+export default function mount(container: HTMLElement, ctx: FileHandlerContext) {
   const root = document.createElement('div')
   root.textContent = ctx.filePath ?? 'Ready'
   container.appendChild(root)
@@ -77,12 +77,12 @@ export default function mount(container: HTMLElement, ctx: PiframeExtensionConte
 }
 ```
 
-Key host primitives on `ctx`:
+Each surface receives its own typed context (`FileHandlerContext`, `WorkspaceExtensionContext`, `ChatBlockContext`, `SettingsTabExtensionContext`, or `FileLayerPromptContext`). Key host primitives:
 
 - **`ctx.files`:** Format-agnostic vault operations (`stat`, `readText`, `readBytes`, `writeText`, `writeBytes`, `getAssetUrl`). Core enforces path canonicalization and blocks `.pi/` and `.piframe/`.
 - **`ctx.settings`:** Two-tier per-extension settings and secret management (`target: 'piframe'` by default, or `target: 'pi'` for settings shared with vanilla `pi` CLI). Plaintext secrets stay in main memory and are never sent to renderer modules.
-- **`ctx.backend`:** Typed RPC bridge to handlers registered by your `main` entry.
-- **`ctx.quote`:** Sends structured selection quotes (`quote.meta.label` + hidden `quote.meta.context`) into the side chat composer.
+- **`ctx.rpc`:** Typed RPC bridge (`ctx.rpc.call`, `ctx.rpc.onEvent`) to handlers registered by your `main` entry.
+- **`ctx.chat.askAbout(quote)`:** Sends structured selection quotes (`quote.meta.label` + hidden `quote.meta.context`) into the side chat composer (available on `FileHandlerContext` and `WorkspaceExtensionContext`).
 
 ## Design system and renderer rules
 

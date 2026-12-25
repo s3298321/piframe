@@ -4,4 +4,4 @@ import { getDocs } from '../../lib/docs'
 
 const first = getDocs()[0]!
 ---
-<DocView doc={first} />
+<DocView doc={first} indexable={false} canonicalPath={`/docs/${first.slug}`} />

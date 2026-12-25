@@ -5,9 +5,11 @@ import { docGroups, getDocs, type Doc } from '../lib/docs'
 
 interface Props {
   doc: Doc
+  indexable?: boolean
+  canonicalPath?: string
 }
 
-const { doc } = Astro.props
+const { doc, indexable = true, canonicalPath } = Astro.props
 const groups = docGroups()
 const all = getDocs()
 const index = all.findIndex((d) => d.slug === doc.slug)
@@ -15,7 +17,7 @@ const prev = index > 0 ? all[index - 1] : null
 const next = index >= 0 && index < all.length - 1 ? all[index + 1] : null
 const toc = doc.headings.filter((h) => h.depth === 2 || h.depth === 3)
 ---
-<Base title={doc.navTitle} description={doc.description} active="docs">
+<Base title={doc.navTitle} description={doc.description} active="docs" canonicalPath={canonicalPath}>
   <div class="wrap docs-shell">
     <aside class="docs-sidebar" aria-label="Documentation navigation">
       <button type="button" class="search-trigger" data-search-open>
@@ -46,7 +48,12 @@ const toc = doc.headings.filter((h) => h.depth === 2 || h.depth === 3)
     </aside>
 
     <article class="docs-article">
-      <div class="prose" data-pagefind-body set:html={doc.html} />
+      <div
+        class="prose"
+        data-pagefind-body={indexable ? '' : undefined}
+        data-pagefind-ignore={indexable ? undefined : 'all'}
+        set:html={doc.html}
+      />
 
       <footer class="docs-footer">
         <nav class="docs-pager" aria-label="Adjacent documentation pages">

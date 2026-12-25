@@ -26,7 +26,7 @@ export default defineConfig({
       webp: { quality: 88, smartSubsample: true }
     })
   },
-  integrations: [sitemap({ filter: (page) => !/\/404\/?$/.test(page) })],
+  integrations: [sitemap({ filter: (page) => !/\/(?:404|docs)\/?$/.test(page) })],
   devToolbar: { enabled: false },
   vite: {
     resolve: {

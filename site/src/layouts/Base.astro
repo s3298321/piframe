@@ -22,6 +22,7 @@ interface Props {
   active?: 'overview' | 'extensions' | 'docs' | 'download'
   jsonLd?: Record<string, unknown>
   noindex?: boolean
+  canonicalPath?: string
 }
 
 const {
@@ -29,11 +30,12 @@ const {
   description = SITE.description,
   active,
   jsonLd,
-  noindex = false
+  noindex = false,
+  canonicalPath
 } = Astro.props
 
 const fullTitle = title ? `${title} · piframe` : `piframe · ${SITE.slogan}`
-const canonical = new URL(Astro.url.pathname.replace(/\/$/, '') || '/', SITE.url).toString()
+const canonical = new URL((canonicalPath ?? Astro.url.pathname).replace(/\/$/, '') || '/', SITE.url).toString()
 const ogImage = new URL('/og.png', SITE.url).toString()
 const year = new Date().getFullYear()
 ---

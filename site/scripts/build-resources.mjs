@@ -77,6 +77,15 @@ async function defaultFetchJson(url, headers = {}, timeout = 8000) {
   return response.json()
 }
 
+function compareSemver(a, b) {
+  const pa = a.split('.').map(Number)
+  const pb = b.split('.').map(Number)
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i]
+  }
+  return 0
+}
+
 export async function fetchGithubMetadata({
   repo = REPO,
   assetName = APP_ASSET,
@@ -85,13 +94,21 @@ export async function fetchGithubMetadata({
   ci = Boolean(process.env.CI),
   fetchJson = defaultFetchJson
 } = {}) {
+  let stale = null
+  if (cacheFile && existsSync(cacheFile)) {
+    try {
+      stale = JSON.parse(readFileSync(cacheFile, 'utf8'))
+    } catch {
+      stale = null
+    }
+  }
   const fresh =
+    stale &&
     cacheFile &&
-    existsSync(cacheFile) &&
     !ci &&
     Date.now() - statSync(cacheFile).mtimeMs < 60 * 60_000
   if (fresh) {
-    return JSON.parse(readFileSync(cacheFile, 'utf8'))
+    return stale
   }
 
   const headers = {
@@ -116,36 +133,46 @@ export async function fetchGithubMetadata({
   try {
     const list = await fetchJson(`https://api.github.com/repos/${repo}/releases?per_page=30`, headers)
     const published = (entry) => entry && entry.draft !== true && entry.prerelease !== true
-    const app = Array.isArray(list)
-      ? list.find((r) => published(r) && APP_TAG.test(String(r.tag_name ?? '')))
-      : null
-    if (app) {
-      const asset = app.assets?.find((a) => a.name === assetName)
+    const candidates = Array.isArray(list)
+      ? list
+          .filter((r) => published(r) && APP_TAG.test(String(r.tag_name ?? '')))
+          .map((r) => ({
+            release: r,
+            version: String(r.tag_name).replace(/^v/, ''),
+            asset: r.assets?.find((a) => a.name === assetName) ?? null
+          }))
+          .filter((entry) => entry.asset && entry.asset.browser_download_url)
+          .sort((a, b) => compareSemver(b.version, a.version))
+      : []
+    const best = candidates[0]
+    if (best) {
+      const { release: app, version, asset } = best
       result.release = {
-        version: String(app.tag_name).replace(/^v/, ''),
+        version,
         tag: String(app.tag_name),
         url: String(app.html_url),
         publishedAt: String(app.published_at),
         notes: String(app.body ?? ''),
         unsigned: new RegExp(`<!--\\s*${UNSIGNED_MARKER}\\s*-->`).test(String(app.body ?? '')),
-        downloadUrl: asset?.browser_download_url ?? null,
-        asset: asset ? { size: asset.size, downloads: asset.download_count } : null
+        downloadUrl: asset.browser_download_url,
+        asset: { size: asset.size, downloads: asset.download_count }
       }
     }
   } catch (error) {
     console.warn(`  GitHub releases: ${error.message.includes('404') ? 'none published yet' : error.message}`)
   }
 
-  if (cacheFile) {
-    if (result.repo || result.release) {
-      mkdirSync(resolve(cacheFile, '..'), { recursive: true })
-      writeFileSync(cacheFile, JSON.stringify(result))
-    } else if (existsSync(cacheFile)) {
-      return JSON.parse(readFileSync(cacheFile, 'utf8'))
-    }
+  const merged = {
+    repo: result.repo ?? stale?.repo ?? null,
+    release: result.release ?? stale?.release ?? null
   }
 
-  return result
+  if (cacheFile && (merged.repo || merged.release)) {
+    mkdirSync(resolve(cacheFile, '..'), { recursive: true })
+    writeFileSync(cacheFile, JSON.stringify(merged))
+  }
+
+  return merged
 }
 
 async function copyBrandAssets(repoDir, pubDir) {

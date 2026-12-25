@@ -29,30 +29,37 @@
   --syn-punct: #9595a0;
 }
 
-/* System light fallback when no explicit [data-appearance] override is set */
+/* System light fallback when no explicit [data-appearance] override is set
+   Matches @piframe/ui Panda tokens verbatim so system-light === explicit light. */
 @media (prefers-color-scheme: light) {
   :root:not([data-appearance]) {
     --fg: #252529;
-    --muted: #64646f;
+    --muted: #686873;
     --bg: #faf8f5;
     --card: #f2f0ec;
-    --code-bg: #f4f2ee;
-    --accent: #27272c;
-    --accent-fg: #faf8f5;
-    --border: #dcdad5;
-    --border-strong: #c2c0ba;
-    --hover-bg: rgba(37, 37, 41, 0.055);
-    --chip-bg: #eceae5;
-    --chip-fg: #4b4b55;
+    --code-bg: #f6f4f0;
+    --accent: #35353c;
+    --accent-fg: #ffffff;
+    --border: #d9d7d3;
+    --border-strong: #bebcb6;
+    --hover-bg: rgba(53, 53, 60, 0.06);
+    --chip-bg: #eceae6;
+    --chip-fg: #53535e;
     --ok: #287345;
     --ok-bg: #edf7f0;
     --ok-border: #c3dfcb;
     --warn: #b45309;
     --warn-bg: #fef7eb;
     --warn-border: #ebd1a0;
+    --err: #b73542;
+    --err-fg: #ffffff;
+    --err-bg: #fff0f1;
+    --err-border: #ebc4ca;
+    --overlay: rgba(25, 25, 30, 0.48);
+    --shadow-rgb: 53 53 60;
     --logo-coral: #e48a7a;
-    --logo-blue: #3f7ea3;
-    --logo-yellow: #d99f38;
+    --logo-blue: #4f8eb3;
+    --logo-yellow: #eab65d;
     --color-scheme: light;
 
     --surface-subtle: #f3f1ed;
