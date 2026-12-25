@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
-import { Badge, Icon, IconButton, SearchInput, type IconName } from '@piframe/ui/react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { Badge, Icon, IconButton, Menu, SearchInput, type IconName, type MenuItem } from '@piframe/ui/react'
 import type {
   OrganizerLockedNames,
   OrganizerStrategicGoal,
@@ -354,11 +354,41 @@ export function KanbanBoard({
 }: KanbanBoardProps): JSX.Element {
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dropState, setDropState] = useState<TacticalState | null>(null)
+  const [showBenched, setShowBenched] = useState(false)
+  const [showDone, setShowDone] = useState(false)
 
   const goalById = new Map<string, OrganizerStrategicGoal>()
   for (const goal of goals) {
     goalById.set(goal.id, goal)
   }
+
+  const visibleColumns = KANBAN_COLUMNS.filter((col) => {
+    if (col.state === 'benched') return showBenched
+    if (col.state === 'done') return showDone
+    return true
+  })
+
+  const benchedCount = tacticals.filter((t) => t.state === 'benched').length
+  const doneCount = tacticals.filter((t) => t.state === 'done').length
+
+  const columnMenuItems: MenuItem[] = [
+    {
+      id: 'show-benched',
+      label: 'Show Benched',
+      hint: String(benchedCount),
+      checked: showBenched,
+      checkType: 'checkbox',
+      onSelect: () => setShowBenched((prev) => !prev)
+    },
+    {
+      id: 'show-done',
+      label: 'Show Done',
+      hint: String(doneCount),
+      checked: showDone,
+      checkType: 'checkbox',
+      onSelect: () => setShowDone((prev) => !prev)
+    }
+  ]
 
   const renderGoalPill = (tactical: OrganizerTactical): JSX.Element => {
     if (!tactical.strategicGoalId) {
@@ -391,42 +421,61 @@ export function KanbanBoard({
     )
   }
 
+  const boardStyle = {
+    '--org-col-count': String(visibleColumns.length)
+  } as CSSProperties
+
   return (
     <div className="org-board-wrap">
-      <div className="org-board">
-        {KANBAN_COLUMNS.map((column) => (
-          <KanbanColumn
-            key={column.state}
-            column={column}
-            cards={tacticals.filter((t) => t.state === column.state)}
-            isDropTarget={dropState === column.state}
-            draggingId={draggingId}
-            renderGoalPill={renderGoalPill}
-            onDragOverColumn={(state) => {
-              if (dropState !== state) setDropState(state)
-            }}
-            onDragLeaveColumn={(state) => {
-              if (dropState === state) setDropState(null)
-            }}
-            onDropOnColumn={(state, id) => {
-              setDropState(null)
-              setDraggingId(null)
-              if (!id) return
-              const current = tacticals.find((t) => t.id === id)
-              if (current && current.state !== state) {
-                void onMoveTactical(id, state)
-              }
-            }}
-            onDragStartCard={setDraggingId}
-            onDragEndCard={() => {
-              setDraggingId(null)
-              setDropState(null)
-            }}
-            onOpenTactical={onOpenTactical}
-            onQuickCreate={onQuickCreate}
-            onOpenAssociation={onOpenAssociation}
+      <div className="org-board-layout">
+        <div className="org-board" style={boardStyle}>
+          {visibleColumns.map((column) => (
+            <KanbanColumn
+              key={column.state}
+              column={column}
+              cards={tacticals.filter((t) => t.state === column.state)}
+              isDropTarget={dropState === column.state}
+              draggingId={draggingId}
+              renderGoalPill={renderGoalPill}
+              onDragOverColumn={(state) => {
+                if (dropState !== state) setDropState(state)
+              }}
+              onDragLeaveColumn={(state) => {
+                if (dropState === state) setDropState(null)
+              }}
+              onDropOnColumn={(state, id) => {
+                setDropState(null)
+                setDraggingId(null)
+                if (!id) return
+                const current = tacticals.find((t) => t.id === id)
+                if (current && current.state !== state) {
+                  void onMoveTactical(id, state)
+                }
+              }}
+              onDragStartCard={setDraggingId}
+              onDragEndCard={() => {
+                setDraggingId(null)
+                setDropState(null)
+              }}
+              onOpenTactical={onOpenTactical}
+              onQuickCreate={onQuickCreate}
+              onOpenAssociation={onOpenAssociation}
+            />
+          ))}
+        </div>
+
+        <div className="org-board-corner-menu">
+          <Menu
+            label={<Icon name="moreHorizontal" size={16} />}
+            ariaLabel="Column options"
+            title="Columns"
+            className="org-board-menu-trigger"
+            align="right"
+            showCaret={false}
+            closeOnSelect={false}
+            items={columnMenuItems}
           />
-        ))}
+        </div>
       </div>
     </div>
   )

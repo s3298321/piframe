@@ -386,12 +386,26 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         objective: 'Personal notes only.',
         result: '',
         targetDate: null,
-        state: 'benched',
+        state: 'requires_routine',
         associations: [],
         journal: [],
         private: true,
         createdAt: '2026-12-20T00:00:00.000Z',
         updatedAt: '2026-12-20T00:00:00.000Z'
+      },
+      {
+        id: 't-benched',
+        strategicGoalId: null,
+        title: 'Someday Idea',
+        objective: 'Park for later.',
+        result: '',
+        targetDate: null,
+        state: 'benched',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-12-19T00:00:00.000Z',
+        updatedAt: '2026-12-19T00:00:00.000Z'
       },
       {
         id: 't-done',
@@ -448,17 +462,58 @@ describe('OrganizerApp Workspace UI', () => {
     expect(container.textContent).not.toContain('Legacy Migration')
     expect(container.textContent).not.toContain('Archived Tactical Item')
 
-    // All 5 Kanban columns rendered
-    const columnHeaders = Array.from(container.querySelectorAll('.org-column-title')).map((el) =>
-      el.textContent?.trim()
-    )
-    expect(columnHeaders).toEqual([
+    // Default active Kanban columns rendered; Benched and Done hidden by default
+    const getColumnHeaders = () =>
+      Array.from(container.querySelectorAll('.org-column-title')).map((el) =>
+        el.textContent?.trim()
+      )
+    expect(getColumnHeaders()).toEqual(['Requires action', 'Requires routine', 'Waiting'])
+    expect(container.textContent).not.toContain('Someday Idea')
+    expect(container.textContent).not.toContain('Design RPC schema')
+
+    // Top-right corner column options menu toggles Benched and Done columns
+    const columnMenuBtn = container.querySelector<HTMLButtonElement>(
+      '.org-board-corner-menu button[aria-label="Column options"]'
+    )!
+    expect(columnMenuBtn).toBeTruthy()
+    act(() => {
+      columnMenuBtn.click()
+    })
+    await flush()
+
+    const showBenchedItem = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"], [role="menuitem"]')
+    ).find((el) => el.textContent?.includes('Show Benched'))!
+    const showDoneItem = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"], [role="menuitem"]')
+    ).find((el) => el.textContent?.includes('Show Done'))!
+    expect(showBenchedItem).toBeTruthy()
+    expect(showDoneItem).toBeTruthy()
+
+    act(() => {
+      showBenchedItem.click()
+    })
+    await flush()
+    expect(getColumnHeaders()).toEqual([
+      'Requires action',
+      'Requires routine',
+      'Waiting',
+      'Benched'
+    ])
+    expect(container.textContent).toContain('Someday Idea')
+
+    act(() => {
+      showDoneItem.click()
+    })
+    await flush()
+    expect(getColumnHeaders()).toEqual([
       'Requires action',
       'Requires routine',
       'Waiting',
       'Benched',
       'Done'
     ])
+    expect(container.textContent).toContain('Design RPC schema')
 
     // Zero emojis and zero Ask Pi buttons anywhere
     expect(EMOJI_REGEX.test(container.textContent ?? '')).toBe(false)

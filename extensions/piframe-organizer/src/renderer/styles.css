@@ -507,12 +507,43 @@
   padding: 0.85rem 1rem 1rem;
 }
 
-.org-board {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(220px, 1fr));
-  gap: 0.75rem;
+.org-board-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
   min-height: 100%;
+  min-width: 0;
+}
+
+.org-board {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(var(--org-col-count, 3), minmax(220px, 1fr));
+  gap: 0.75rem;
+  min-width: 0;
   align-items: start;
+}
+
+.org-board-corner-menu {
+  flex: none;
+  padding-top: 0.45rem;
+}
+
+.org-board-menu-trigger.pf-menu-trigger {
+  flex: none;
+  width: var(--pf-control-h-sm, 24px);
+  height: var(--pf-control-h-sm, 24px);
+  padding: 0;
+  justify-content: center;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: var(--pf-radius-control, 6px);
+}
+
+.org-board-menu-trigger.pf-menu-trigger:hover:not(:disabled),
+.org-board-menu-trigger.pf-menu-trigger.open {
+  color: var(--fg);
+  background: var(--hover-bg);
 }
 
 .org-column {
