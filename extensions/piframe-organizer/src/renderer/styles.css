@@ -1030,13 +1030,9 @@
 
 .org-prop-grid {
   display: grid;
-  grid-template-columns: 140px minmax(0, 1fr);
+  grid-template-columns: 112px minmax(0, 1fr);
   gap: 0.55rem 0.75rem;
   align-items: center;
-  padding: 0.7rem 0.85rem;
-  border: 1px solid var(--border);
-  border-radius: var(--pf-radius-md, 8px);
-  background: color-mix(in srgb, var(--bg) 55%, var(--card));
 }
 
 .org-prop-label {
