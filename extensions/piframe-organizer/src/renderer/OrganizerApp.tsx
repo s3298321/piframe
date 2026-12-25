@@ -1,0 +1,687 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type JSX
+} from 'react'
+import {
+  Badge,
+  Banner,
+  Button,
+  Checkbox,
+  Field,
+  Input,
+  LoadingState,
+  Select
+} from '@piframe/ui/react'
+import type {
+  AddAssociationInput,
+  OrganizerActiveItem,
+  OrganizerEntityKind,
+  OrganizerSnapshot,
+  TacticalAssociation,
+  TacticalState,
+  UpdateGoalInput,
+  UpdatePurposeInput,
+  UpdateTacticalInput,
+  VaultFileLayerStatus,
+  WorkspaceExtensionContext
+} from '../shared/types'
+import { HierarchyStrip, type PurposeFilter } from './components/HierarchyStrip'
+import { ItemDetailModal } from './components/ItemDetailModal'
+import { KANBAN_COLUMNS, KanbanBoard } from './components/KanbanBoard'
+import { createOrganizerRpcClient } from './rpc-client'
+
+const EMPTY_SNAPSHOT: OrganizerSnapshot = {
+  purposes: [],
+  goals: [],
+  tacticals: [],
+  lockedPrivateCount: 0,
+  lockedNameById: {
+    purposes: {},
+    goals: {}
+  }
+}
+
+const DEFAULT_FILE_LAYER_STATUS: VaultFileLayerStatus = {
+  registered: false,
+  extensionId: null,
+  label: null,
+  initialized: false,
+  locked: true,
+  promptEntryUrl: null,
+  protectedFileCount: 0
+}
+
+function findItemInSnapshot(
+  snapshot: OrganizerSnapshot,
+  item: OrganizerActiveItem
+): { private: boolean } | null {
+  if (item.kind === 'purpose') {
+    return snapshot.purposes.find((p) => p.id === item.id) ?? null
+  }
+  if (item.kind === 'goal') {
+    return snapshot.goals.find((g) => g.id === item.id) ?? null
+  }
+  return snapshot.tacticals.find((t) => t.id === item.id) ?? null
+}
+
+interface CreateModalState {
+  kind: OrganizerEntityKind
+  defaultState?: TacticalState
+}
+
+export interface OrganizerAppProps {
+  ctx: WorkspaceExtensionContext
+}
+
+export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const rpc = useMemo(() => createOrganizerRpcClient(ctx.rpc), [ctx.rpc])
+
+  const [snapshot, setSnapshot] = useState<OrganizerSnapshot>(EMPTY_SNAPSHOT)
+  const [loading, setLoading] = useState(true)
+  const [fileLayerStatus, setFileLayerStatus] = useState<VaultFileLayerStatus>(
+    DEFAULT_FILE_LAYER_STATUS
+  )
+  const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>('all')
+  const [goalFilter, setGoalFilter] = useState<string | null>(null)
+  const [showArchived, setShowArchived] = useState(false)
+  const [activeItem, setActiveItemState] = useState<OrganizerActiveItem | null>(null)
+  const [notice, setNotice] = useState<{ tone: 'info' | 'warn' | 'err'; text: string } | null>(
+    null
+  )
+  const [createModal, setCreateModal] = useState<CreateModalState | null>(null)
+  const [createTitle, setCreateTitle] = useState('')
+  const [createParentId, setCreateParentId] = useState('')
+  const [createState, setCreateState] = useState<TacticalState>('requires_action')
+  const [createTargetDate, setCreateTargetDate] = useState('')
+  const [createPrivate, setCreatePrivate] = useState(false)
+  const [submittingCreate, setSubmittingCreate] = useState(false)
+
+  const snapshotRef = useRef(snapshot)
+  snapshotRef.current = snapshot
+  const activeItemRef = useRef(activeItem)
+  activeItemRef.current = activeItem
+
+  const setActiveItem = useCallback(
+    (next: OrganizerActiveItem | null): void => {
+      setActiveItemState(next)
+      void rpc.setActiveItem(next).catch(() => {})
+    },
+    [rpc]
+  )
+
+  const refreshSnapshot = useCallback(async (): Promise<void> => {
+    try {
+      const next = await rpc.getSnapshot()
+      setSnapshot(next)
+      const currentActive = activeItemRef.current
+      if (currentActive && !findItemInSnapshot(next, currentActive)) {
+        setActiveItemState(null)
+        void rpc.setActiveItem(null).catch(() => {})
+      }
+    } catch (err) {
+      setNotice({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Failed to load organizer data.'
+      })
+    } finally {
+      setLoading(false)
+    }
+  }, [rpc])
+
+  useEffect(() => {
+    void refreshSnapshot()
+    const unsubscribe = rpc.onChanged(() => {
+      void refreshSnapshot()
+    })
+    return unsubscribe
+  }, [rpc, refreshSnapshot])
+
+  useEffect(() => {
+    let active = true
+    void ctx.fileLayer
+      .getStatus()
+      .then((status) => {
+        if (!active) return
+        setFileLayerStatus(status)
+      })
+      .catch(() => {})
+
+    const unsubscribe = ctx.fileLayer.onStatusChanged((status) => {
+      setFileLayerStatus(status)
+      const currentActive = activeItemRef.current
+      if (
+        (status.locked || !status.initialized || !status.registered) &&
+        currentActive
+      ) {
+        const found = findItemInSnapshot(snapshotRef.current, currentActive)
+        if (!found || found.private) {
+          setActiveItemState(null)
+          void rpc.setActiveItem(null).catch(() => {})
+        }
+      }
+      void refreshSnapshot()
+    })
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [ctx.fileLayer, rpc, refreshSnapshot])
+
+  useEffect(() => {
+    if (!createModal) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      if (event.defaultPrevented) return
+      if (rootRef.current?.closest('[inert], [aria-hidden="true"]')) return
+      event.preventDefault()
+      setCreateModal(null)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [createModal])
+
+  const filteredTacticals = useMemo(() => {
+    const archivedGoalIds = new Set(
+      snapshot.goals.filter((goal) => goal.status === 'archived').map((goal) => goal.id)
+    )
+    const goalsForPurpose =
+      purposeFilter !== 'all' && purposeFilter !== 'standalone'
+        ? new Set(
+            snapshot.goals
+              .filter((goal) => goal.purposeId === purposeFilter)
+              .map((goal) => goal.id)
+          )
+        : null
+
+    return snapshot.tacticals.filter((tactical) => {
+      if (
+        !showArchived &&
+        tactical.strategicGoalId !== null &&
+        archivedGoalIds.has(tactical.strategicGoalId)
+      ) {
+        return false
+      }
+      if (purposeFilter === 'standalone') {
+        return tactical.strategicGoalId === null
+      }
+      if (goalFilter !== null) {
+        return tactical.strategicGoalId === goalFilter
+      }
+      if (goalsForPurpose !== null) {
+        return (
+          tactical.strategicGoalId !== null &&
+          goalsForPurpose.has(tactical.strategicGoalId)
+        )
+      }
+      return true
+    })
+  }, [snapshot, purposeFilter, goalFilter, showArchived])
+
+  const handleSelectPurposeFilter = (next: PurposeFilter): void => {
+    setPurposeFilter(next)
+    if (next === 'standalone') {
+      setGoalFilter(null)
+      return
+    }
+    if (goalFilter && next !== 'all') {
+      const selectedGoal = snapshot.goals.find((goal) => goal.id === goalFilter)
+      if (!selectedGoal || selectedGoal.purposeId !== next) {
+        setGoalFilter(null)
+      }
+    }
+  }
+
+  const handleToggleShowArchived = (next: boolean): void => {
+    setShowArchived(next)
+    if (!next && goalFilter) {
+      const selectedGoal = snapshot.goals.find((goal) => goal.id === goalFilter)
+      if (selectedGoal?.status === 'archived') {
+        setGoalFilter(null)
+      }
+    }
+  }
+
+  const openCreateModal = (kind: OrganizerEntityKind, defaultState?: TacticalState): void => {
+    setCreateTitle('')
+    setCreateTargetDate('')
+    setCreatePrivate(false)
+    setCreateState(defaultState ?? 'requires_action')
+    if (kind === 'goal') {
+      const defaultPurpose =
+        purposeFilter !== 'all' && purposeFilter !== 'standalone'
+          ? purposeFilter
+          : (snapshot.purposes[0]?.id ?? '')
+      setCreateParentId(defaultPurpose)
+    } else if (kind === 'tactical') {
+      setCreateParentId(goalFilter ?? '')
+    } else {
+      setCreateParentId('')
+    }
+    setCreateModal({ kind, defaultState })
+  }
+
+  const handleSubmitCreate = async (event: FormEvent): Promise<void> => {
+    event.preventDefault()
+    if (!createModal || submittingCreate) return
+    const title = createTitle.trim()
+    if (!title) return
+
+    setSubmittingCreate(true)
+    try {
+      if (createPrivate && (fileLayerStatus.locked || !fileLayerStatus.initialized)) {
+        const ok = await ctx.fileLayer.requestAuth({
+          mode: fileLayerStatus.initialized ? 'unlock' : 'setup',
+          reason: 'Unlock private storage to create a private item.'
+        })
+        if (!ok) {
+          setSubmittingCreate(false)
+          return
+        }
+      }
+
+      if (createModal.kind === 'purpose') {
+        await rpc.createPurpose({ title, private: createPrivate })
+      } else if (createModal.kind === 'goal') {
+        if (!createParentId) {
+          setNotice({ tone: 'warn', text: 'Create a Purpose before adding a Strategic Goal.' })
+          setSubmittingCreate(false)
+          return
+        }
+        await rpc.createGoal({
+          purposeId: createParentId,
+          title,
+          targetDate: createTargetDate || null,
+          private: createPrivate
+        })
+      } else {
+        await rpc.createTactical({
+          strategicGoalId: createParentId || null,
+          title,
+          state: createState,
+          targetDate: createTargetDate || null,
+          private: createPrivate
+        })
+      }
+
+      setCreateModal(null)
+      await refreshSnapshot()
+    } catch (err) {
+      setNotice({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Failed to create item.'
+      })
+    } finally {
+      setSubmittingCreate(false)
+    }
+  }
+
+  const runMutation = async (fn: () => Promise<unknown>): Promise<void> => {
+    try {
+      await fn()
+      await refreshSnapshot()
+    } catch (err) {
+      setNotice({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Operation failed.'
+      })
+    }
+  }
+
+  const handleTogglePrivate = async (
+    item: OrganizerActiveItem,
+    nextPrivate: boolean
+  ): Promise<void> => {
+    if (!fileLayerStatus.registered) return
+    if (fileLayerStatus.locked || !fileLayerStatus.initialized) {
+      const ok = await ctx.fileLayer.requestAuth({
+        mode: fileLayerStatus.initialized ? 'unlock' : 'setup',
+        reason: nextPrivate
+          ? 'Unlock private storage to encrypt this item.'
+          : 'Unlock private storage to decrypt this item.'
+      })
+      if (!ok) return
+    }
+
+    await runMutation(async () => {
+      if (item.kind === 'purpose') {
+        await rpc.setPurposePrivate(item.id, nextPrivate)
+      } else if (item.kind === 'goal') {
+        await rpc.setGoalPrivate(item.id, nextPrivate)
+      } else {
+        await rpc.setTacticalPrivate(item.id, nextPrivate)
+      }
+    })
+  }
+
+  const handleDeleteItem = async (item: OrganizerActiveItem): Promise<void> => {
+    await runMutation(async () => {
+      if (item.kind === 'purpose') {
+        await rpc.deletePurpose(item.id)
+        if (purposeFilter === item.id) setPurposeFilter('all')
+      } else if (item.kind === 'goal') {
+        await rpc.deleteGoal(item.id)
+        if (goalFilter === item.id) setGoalFilter(null)
+      } else {
+        await rpc.deleteTactical(item.id)
+      }
+      setActiveItem(null)
+    })
+  }
+
+  const handleOpenAssociation = (assoc: TacticalAssociation): void => {
+    if (assoc.source === 'filesystem') {
+      ctx.onSelectFile(assoc.reference)
+      return
+    }
+    void rpc
+      .openAssociation(assoc)
+      .then((result) => {
+        if (result.handled) {
+          if (result.workspace) {
+            ctx.onOpenWorkspace(result.workspace.extensionId, result.workspace.workspaceId)
+          }
+          return
+        }
+        setNotice({
+          tone: 'info',
+          text:
+            result.reason ??
+            `No opener is available for '${assoc.source}' resources right now.`
+        })
+      })
+      .catch((err) => {
+        setNotice({
+          tone: 'warn',
+          text: err instanceof Error ? err.message : 'Unable to open linked resource.'
+        })
+      })
+  }
+
+  const showUnlockButton =
+    fileLayerStatus.registered &&
+    (fileLayerStatus.locked || !fileLayerStatus.initialized)
+  const showLockButton =
+    fileLayerStatus.registered &&
+    fileLayerStatus.initialized &&
+    !fileLayerStatus.locked
+
+  return (
+    <div ref={rootRef} className="org-root">
+      <header className="org-header">
+        <div className="org-header-left">
+          <h1 className="org-header-title">Organizer</h1>
+        </div>
+        <div className="org-header-actions">
+          {showUnlockButton && (
+            <div className="org-header-lock-wrap">
+              {snapshot.lockedPrivateCount > 0 && (
+                <Badge>{snapshot.lockedPrivateCount} locked</Badge>
+              )}
+              <Button
+                variant="secondary"
+                icon="unlock"
+                onClick={() =>
+                  void ctx.fileLayer.requestAuth({
+                    mode: fileLayerStatus.initialized ? 'unlock' : 'setup',
+                    reason: 'Unlock private organizer items.'
+                  })
+                }
+              >
+                Unlock
+              </Button>
+            </div>
+          )}
+
+          {showLockButton && (
+            <Button
+              variant="secondary"
+              icon="lock"
+              onClick={() => void ctx.fileLayer.lock()}
+            >
+              Lock
+            </Button>
+          )}
+
+          <Button
+            variant="secondary"
+            icon="plus"
+            onClick={() => openCreateModal('purpose')}
+          >
+            Purpose
+          </Button>
+          <Button
+            variant="secondary"
+            icon="plus"
+            disabled={snapshot.purposes.length === 0}
+            tooltip={
+              snapshot.purposes.length === 0 ? 'Create a Purpose first.' : undefined
+            }
+            onClick={() => openCreateModal('goal')}
+          >
+            Goal
+          </Button>
+          <Button
+            variant="primary"
+            icon="plus"
+            onClick={() => openCreateModal('tactical', 'requires_action')}
+          >
+            Tactical
+          </Button>
+        </div>
+      </header>
+
+      {notice && !activeItem && (
+        <div className="org-banner-bar">
+          <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>
+            {notice.text}
+          </Banner>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="org-loading-wrap">
+          <LoadingState label="Loading organizer…" />
+        </div>
+      ) : (
+        <>
+          <HierarchyStrip
+            purposes={snapshot.purposes}
+            goals={snapshot.goals}
+            tacticals={snapshot.tacticals}
+            purposeFilter={purposeFilter}
+            goalFilter={goalFilter}
+            showArchived={showArchived}
+            onSelectPurposeFilter={handleSelectPurposeFilter}
+            onSelectGoalFilter={setGoalFilter}
+            onToggleShowArchived={handleToggleShowArchived}
+            onOpenPurpose={(id) => setActiveItem({ kind: 'purpose', id })}
+            onOpenGoal={(id) => setActiveItem({ kind: 'goal', id })}
+          />
+
+          <KanbanBoard
+            tacticals={filteredTacticals}
+            goals={snapshot.goals}
+            lockedNameById={snapshot.lockedNameById}
+            onOpenTactical={(id) => setActiveItem({ kind: 'tactical', id })}
+            onMoveTactical={(id, nextState) =>
+              runMutation(() => rpc.updateTactical(id, { state: nextState }))
+            }
+            onQuickCreate={(state) => openCreateModal('tactical', state)}
+            onOpenAssociation={handleOpenAssociation}
+          />
+        </>
+      )}
+
+      {activeItem && (
+        <ItemDetailModal
+          hostRef={rootRef}
+          activeItem={activeItem}
+          purposes={snapshot.purposes}
+          goals={snapshot.goals}
+          tacticals={snapshot.tacticals}
+          lockedNameById={snapshot.lockedNameById}
+          fileLayerStatus={fileLayerStatus}
+          notice={notice}
+          onDismissNotice={() => setNotice(null)}
+          onClose={() => setActiveItem(null)}
+          onTogglePrivate={handleTogglePrivate}
+          onDeleteItem={handleDeleteItem}
+          onUpdatePurpose={(id, patch: UpdatePurposeInput) =>
+            runMutation(() => rpc.updatePurpose(id, patch))
+          }
+          onUpdateGoal={(id, patch: UpdateGoalInput) =>
+            runMutation(() => rpc.updateGoal(id, patch))
+          }
+          onUpdateTactical={(id, patch: UpdateTacticalInput) =>
+            runMutation(() => rpc.updateTactical(id, patch))
+          }
+          onAddJournalEntry={(item, text) =>
+            runMutation(() => rpc.addJournalEntry(item.kind, item.id, text))
+          }
+          onUpdateJournalEntry={(item, entryId, text) =>
+            runMutation(() => rpc.updateJournalEntry(item.kind, item.id, entryId, text))
+          }
+          onDeleteJournalEntry={(item, entryId) =>
+            runMutation(() => rpc.deleteJournalEntry(item.kind, item.id, entryId))
+          }
+          onAddAssociation={(tacticalId, input: AddAssociationInput) =>
+            runMutation(() => rpc.addAssociation(tacticalId, input))
+          }
+          onRemoveAssociation={(tacticalId, associationId) =>
+            runMutation(() => rpc.removeAssociation(tacticalId, { associationId }))
+          }
+          onOpenAssociation={handleOpenAssociation}
+        />
+      )}
+
+      {createModal && (
+        <div
+          className="org-modal-backdrop"
+          role="presentation"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) {
+              event.preventDefault()
+              setCreateModal(null)
+            }
+          }}
+        >
+          <div
+            className="org-create-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`New ${createModal.kind}`}
+          >
+            <h2 className="org-create-title">
+              {createModal.kind === 'purpose'
+                ? 'New Purpose'
+                : createModal.kind === 'goal'
+                  ? 'New Strategic Goal'
+                  : 'New Tactical'}
+            </h2>
+            <form className="org-create-form" onSubmit={(event) => void handleSubmitCreate(event)}>
+              <Field label="Title">
+                <Input
+                  autoFocus
+                  placeholder="Enter title..."
+                  value={createTitle}
+                  onChange={(event) => setCreateTitle(event.target.value)}
+                />
+              </Field>
+
+              {createModal.kind === 'goal' && (
+                <Field label="Purpose">
+                  <Select
+                    value={createParentId}
+                    onChange={(event) => setCreateParentId(event.target.value)}
+                  >
+                    {snapshot.purposes.map((purpose) => (
+                      <option key={purpose.id} value={purpose.id}>
+                        {purpose.title}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+
+              {createModal.kind === 'tactical' && (
+                <>
+                  <Field label="Strategic Goal">
+                    <Select
+                      value={createParentId}
+                      onChange={(event) => setCreateParentId(event.target.value)}
+                    >
+                      <option value="">Standalone</option>
+                      {snapshot.goals
+                        .filter((goal) => goal.status === 'active' || showArchived)
+                        .map((goal) => (
+                          <option key={goal.id} value={goal.id}>
+                            {goal.title}
+                          </option>
+                        ))}
+                    </Select>
+                  </Field>
+
+                  <Field label="State">
+                    <Select
+                      value={createState}
+                      onChange={(event) =>
+                        setCreateState(event.target.value as TacticalState)
+                      }
+                    >
+                      {KANBAN_COLUMNS.map((col) => (
+                        <option key={col.state} value={col.state}>
+                          {col.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </>
+              )}
+
+              {createModal.kind !== 'purpose' && (
+                <Field label="Target Date">
+                  <Input
+                    type="date"
+                    value={createTargetDate}
+                    onChange={(event) => setCreateTargetDate(event.target.value)}
+                  />
+                </Field>
+              )}
+
+              {fileLayerStatus.registered && (
+                <Checkbox
+                  label="Private"
+                  checked={createPrivate}
+                  onChange={(event) => setCreatePrivate(event.target.checked)}
+                />
+              )}
+
+              <div className="org-create-actions">
+                <Button
+                  variant="secondary"
+                  onClick={() => setCreateModal(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={!createTitle.trim() || submittingCreate}
+                >
+                  Create
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

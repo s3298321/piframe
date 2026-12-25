@@ -1,0 +1,772 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import mountWorkspace from '../src/renderer/workspace'
+import {
+  EVENT_ORGANIZER_CHANGED,
+  type OrganizerPurpose,
+  type OrganizerSnapshot,
+  type OrganizerStrategicGoal,
+  type OrganizerTactical,
+  type VaultFileLayerStatus,
+  type WorkspaceExtensionContext
+} from '../src/shared/types'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const EMOJI_REGEX = /\p{Extended_Pictographic}/u
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+  setter?.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+function setSelectValue(el: HTMLSelectElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+  setter?.call(el, value)
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+interface MockHarnessOptions {
+  snapshot: OrganizerSnapshot
+  fileLayerStatus?: VaultFileLayerStatus
+  openAssociationResult?: {
+    handled: boolean
+    workspace?: { extensionId: string; workspaceId: string }
+    reason?: string
+  }
+}
+
+function makeHarness(options: MockHarnessOptions) {
+  let snapshot: OrganizerSnapshot = structuredClone(options.snapshot)
+  let fileLayerStatus: VaultFileLayerStatus = options.fileLayerStatus ?? {
+    registered: true,
+    extensionId: 'piframe-private',
+    label: 'Private Files',
+    initialized: true,
+    locked: false,
+    promptEntryUrl: null,
+    protectedFileCount: 1
+  }
+
+  const rpcListeners = new Set<
+    (event: { extensionId: string; event: string; payload?: unknown }) => void
+  >()
+  const fileLayerListeners = new Set<(status: VaultFileLayerStatus) => void>()
+
+  const rpcCall = vi.fn(async (method: string, params?: unknown) => {
+    switch (method) {
+      case 'organizer.getSnapshot':
+        return structuredClone(snapshot)
+      case 'organizer.setActiveItem':
+        return params ?? null
+      case 'organizer.updateTactical': {
+        const rec = params as { id: string } & Partial<OrganizerTactical>
+        const target = snapshot.tacticals.find((t) => t.id === rec.id)
+        if (!target) throw new Error('Tactical not found')
+        Object.assign(target, rec)
+        return structuredClone(target)
+      }
+      case 'organizer.updateGoal': {
+        const rec = params as { id: string } & Partial<OrganizerStrategicGoal>
+        const target = snapshot.goals.find((g) => g.id === rec.id)
+        if (!target) throw new Error('Goal not found')
+        Object.assign(target, rec)
+        return structuredClone(target)
+      }
+      case 'organizer.updatePurpose': {
+        const rec = params as { id: string } & Partial<OrganizerPurpose>
+        const target = snapshot.purposes.find((p) => p.id === rec.id)
+        if (!target) throw new Error('Purpose not found')
+        Object.assign(target, rec)
+        return structuredClone(target)
+      }
+      case 'organizer.updateJournalEntry': {
+        const rec = params as {
+          entityType: 'purpose' | 'goal' | 'tactical'
+          entityId: string
+          entryId: string
+          text: string
+        }
+        const collection =
+          rec.entityType === 'purpose'
+            ? snapshot.purposes
+            : rec.entityType === 'goal'
+              ? snapshot.goals
+              : snapshot.tacticals
+        const item = collection.find((entry) => entry.id === rec.entityId)
+        const journalEntry = item?.journal.find((entry) => entry.id === rec.entryId)
+        if (!journalEntry) throw new Error('Journal entry not found')
+        journalEntry.text = rec.text
+        journalEntry.updatedAt = '2026-12-25T05:00:00.000Z'
+        return structuredClone(journalEntry)
+      }
+      case 'organizer.addJournalEntry': {
+        const rec = params as {
+          entityType: 'purpose' | 'goal' | 'tactical'
+          entityId: string
+          text: string
+        }
+        const collection =
+          rec.entityType === 'purpose'
+            ? snapshot.purposes
+            : rec.entityType === 'goal'
+              ? snapshot.goals
+              : snapshot.tacticals
+        const item = collection.find((entry) => entry.id === rec.entityId)
+        if (!item) throw new Error('Entity not found')
+        const created = {
+          id: `j-${item.journal.length + 1}`,
+          timestamp: '2026-12-25T06:00:00.000Z',
+          text: rec.text
+        }
+        item.journal.push(created)
+        return structuredClone(created)
+      }
+      case 'organizer.deleteJournalEntry': {
+        const rec = params as {
+          entityType: 'purpose' | 'goal' | 'tactical'
+          entityId: string
+          entryId: string
+        }
+        const collection =
+          rec.entityType === 'purpose'
+            ? snapshot.purposes
+            : rec.entityType === 'goal'
+              ? snapshot.goals
+              : snapshot.tacticals
+        const item = collection.find((entry) => entry.id === rec.entityId)
+        if (item) {
+          item.journal = item.journal.filter((entry) => entry.id !== rec.entryId)
+        }
+        return { ok: true }
+      }
+      case 'organizer.openAssociation':
+        return options.openAssociationResult ?? { handled: false, reason: 'Extension not installed' }
+      case 'organizer.setTacticalPrivate': {
+        const rec = params as { id: string; private: boolean }
+        const target = snapshot.tacticals.find((t) => t.id === rec.id)
+        if (!target) throw new Error('Tactical not found')
+        target.private = rec.private
+        return structuredClone(target)
+      }
+      default:
+        return null
+    }
+  })
+
+  const onSelectFile = vi.fn()
+  const onOpenWorkspace = vi.fn()
+  const requestAuth = vi.fn(async () => true)
+  const lock = vi.fn(async () => {})
+
+  const ctx: WorkspaceExtensionContext = {
+    kind: 'workspace',
+    extensionId: 'piframe-organizer',
+    workspaceId: 'organizer',
+    vaultPath: '/tmp/test-vault',
+    theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
+    textScale: 1,
+    vault: {
+      getTree: async () => [],
+      watch: () => () => {}
+    },
+    rpc: {
+      call: rpcCall as WorkspaceExtensionContext['rpc']['call'],
+      onEvent: (handler) => {
+        rpcListeners.add(handler)
+        return () => rpcListeners.delete(handler)
+      }
+    },
+    settings: {
+      getAll: async () => ({}),
+      get: async () => undefined,
+      set: async () => {},
+      delete: async () => {},
+      reset: async () => {}
+    },
+    services: {
+      has: async () => false,
+      list: async () => [],
+      call: async () => null as never,
+      onChanged: () => () => {}
+    },
+    fileLayer: {
+      getStatus: async () => fileLayerStatus,
+      onStatusChanged: (cb) => {
+        fileLayerListeners.add(cb)
+        return () => fileLayerListeners.delete(cb)
+      },
+      requestAuth,
+      lock
+    },
+    chat: {
+      askAbout: vi.fn(),
+      openChat: vi.fn()
+    },
+    onThemeChange: () => () => {},
+    onTextScaleChange: () => () => {},
+    onUpdateTextScale: () => {},
+    onRevealInFinder: () => {},
+    onOpenExternal: async () => {},
+    onSelectFile,
+    onOpenWorkspace,
+    onOpenSettings: () => {}
+  }
+
+  return {
+    ctx,
+    rpcCall,
+    onSelectFile,
+    onOpenWorkspace,
+    requestAuth,
+    lock,
+    setSnapshot(next: OrganizerSnapshot) {
+      snapshot = structuredClone(next)
+      for (const listener of rpcListeners) {
+        listener({ extensionId: 'piframe-organizer', event: EVENT_ORGANIZER_CHANGED })
+      }
+    },
+    emitFileLayerStatus(next: VaultFileLayerStatus) {
+      fileLayerStatus = next
+      for (const listener of fileLayerListeners) {
+        listener(next)
+      }
+    }
+  }
+}
+
+function makeBaseSnapshot(): OrganizerSnapshot {
+  return {
+    purposes: [
+      {
+        id: 'p1',
+        title: 'Health & Craft',
+        definition: 'Stay sharp and ship durable work.',
+        journal: [],
+        private: false,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z'
+      }
+    ],
+    goals: [
+      {
+        id: 'g1',
+        purposeId: 'p1',
+        title: 'Ship Organizer',
+        definition: 'Complete local-first Kanban workspace.',
+        result: 'Usable daily across Bond and Panda themes.',
+        targetDate: '2026-12-31',
+        status: 'active',
+        journal: [],
+        private: false,
+        createdAt: '2026-12-02T00:00:00.000Z',
+        updatedAt: '2026-12-02T00:00:00.000Z'
+      },
+      {
+        id: 'g-arch',
+        purposeId: 'p1',
+        title: 'Legacy Migration',
+        definition: 'Old archived effort.',
+        result: 'Done and tucked away.',
+        targetDate: '2026-11-01',
+        status: 'archived',
+        journal: [],
+        private: false,
+        createdAt: '2026-10-01T00:00:00.000Z',
+        updatedAt: '2026-11-01T00:00:00.000Z'
+      }
+    ],
+    tacticals: [
+      {
+        id: 't1',
+        strategicGoalId: 'g1',
+        title: 'Build Kanban UI',
+        objective: 'Render 5 columns cleanly.',
+        result: 'All interactions tested.',
+        targetDate: '2026-12-28',
+        state: 'requires_action',
+        associations: [
+          {
+            id: 'a1',
+            source: 'filesystem',
+            kind: 'file',
+            name: 'spec.md',
+            reference: 'notes/spec.md',
+            addedAt: '2026-12-20T00:00:00.000Z'
+          },
+          {
+            id: 'a2',
+            source: 'opencourse',
+            kind: 'course',
+            name: 'UI Design',
+            reference: 'course:ui-design',
+            addedAt: '2026-12-21T00:00:00.000Z'
+          }
+        ],
+        journal: [
+          { id: 'j1', timestamp: '2026-12-20T09:00:00.000Z', text: 'Entry 1 oldest' },
+          { id: 'j2', timestamp: '2026-12-21T09:00:00.000Z', text: 'Entry 2' },
+          { id: 'j3', timestamp: '2026-12-22T09:00:00.000Z', text: 'Entry 3' },
+          { id: 'j4', timestamp: '2026-12-23T09:00:00.000Z', text: 'Entry 4' },
+          { id: 'j5', timestamp: '2026-12-24T09:00:00.000Z', text: 'Entry 5 newest' }
+        ],
+        private: false,
+        createdAt: '2026-12-20T00:00:00.000Z',
+        updatedAt: '2026-12-24T00:00:00.000Z'
+      },
+      {
+        id: 't-arch',
+        strategicGoalId: 'g-arch',
+        title: 'Archived Tactical Item',
+        objective: 'Hidden when Show archived is off.',
+        result: '',
+        targetDate: null,
+        state: 'waiting',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-10-02T00:00:00.000Z',
+        updatedAt: '2026-10-02T00:00:00.000Z'
+      },
+      {
+        id: 't-priv',
+        strategicGoalId: null,
+        title: 'Private Reflection',
+        objective: 'Personal notes only.',
+        result: '',
+        targetDate: null,
+        state: 'benched',
+        associations: [],
+        journal: [],
+        private: true,
+        createdAt: '2026-12-20T00:00:00.000Z',
+        updatedAt: '2026-12-20T00:00:00.000Z'
+      },
+      {
+        id: 't-done',
+        strategicGoalId: 'g1',
+        title: 'Design RPC schema',
+        objective: 'Finalize RPC handlers.',
+        result: '20 RPCs live.',
+        targetDate: '2026-12-22',
+        state: 'done',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-12-18T00:00:00.000Z',
+        updatedAt: '2026-12-22T00:00:00.000Z'
+      }
+    ],
+    lockedPrivateCount: 0,
+    lockedNameById: {
+      purposes: {},
+      goals: {}
+    }
+  }
+}
+
+describe('OrganizerApp Workspace UI', () => {
+  let container: HTMLDivElement
+
+  beforeEach(() => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+  })
+
+  afterEach(() => {
+    container.remove()
+    document.body.innerHTML = ''
+  })
+
+  it('renders Purpose filter strip, Strategic Goals strip, and all 5 Kanban columns without emojis or Ask Pi buttons', async () => {
+    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    // Purpose strip
+    expect(container.textContent).toContain('All')
+    expect(container.textContent).toContain('Health & Craft')
+    expect(container.textContent).toContain('Standalone')
+
+    // Active goal visible, archived goal & its tactical hidden by default
+    expect(container.textContent).toContain('Ship Organizer')
+    expect(container.textContent).toContain('1/2')
+    expect(container.textContent).not.toContain('Legacy Migration')
+    expect(container.textContent).not.toContain('Archived Tactical Item')
+
+    // All 5 Kanban columns rendered
+    const columnHeaders = Array.from(container.querySelectorAll('.org-column-title')).map((el) =>
+      el.textContent?.trim()
+    )
+    expect(columnHeaders).toEqual([
+      'Requires action',
+      'Requires routine',
+      'Waiting',
+      'Benched',
+      'Done'
+    ])
+
+    // Zero emojis and zero Ask Pi buttons anywhere
+    expect(EMOJI_REGEX.test(container.textContent ?? '')).toBe(false)
+    const askPiButton = Array.from(container.querySelectorAll('button')).find((b) =>
+      /ask pi/i.test(b.textContent ?? '')
+    )
+    expect(askPiButton).toBeUndefined()
+
+    // Toggle "Show archived" on -> reveals archived goal AND its tactical
+    const showArchivedToggle = container.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Show archived"]'
+    )!
+    expect(showArchivedToggle).toBeTruthy()
+    act(() => {
+      showArchivedToggle.click()
+    })
+    await flush()
+
+    expect(container.textContent).toContain('Legacy Migration')
+    expect(container.textContent).toContain('Archived Tactical Item')
+
+    act(() => {
+      unmount()
+    })
+  })
+
+  it('opens Notion-style detail sheet with click-to-edit plain text fields and oldest-to-newest tail-3 editable journal', async () => {
+    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    // Open tactical card "Build Kanban UI"
+    const cardTitleBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.org-card-title-btn')).find(
+      (b) => b.textContent?.includes('Build Kanban UI')
+    )!
+    act(() => {
+      cardTitleBtn.click()
+    })
+    await flush()
+
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.setActiveItem', {
+      kind: 'tactical',
+      id: 't1'
+    })
+
+    const modal = container.querySelector<HTMLElement>('.org-detail-dialog')!
+    expect(modal).toBeTruthy()
+
+    // Objective renders as plain text (no <textarea> initially inside the field)
+    const objectiveField = modal.querySelector<HTMLElement>('[data-field="objective"]')!
+    expect(objectiveField.querySelector('textarea')).toBeNull()
+    expect(objectiveField.textContent).toContain('Render 5 columns cleanly.')
+
+    // Click Objective -> switches to <textarea>, blur saves via organizer.updateTactical
+    act(() => {
+      objectiveField.querySelector<HTMLElement>('.org-inline-text')!.click()
+    })
+    await flush()
+    const objectiveTextarea = objectiveField.querySelector<HTMLTextAreaElement>('textarea')!
+    expect(objectiveTextarea).toBeTruthy()
+    act(() => {
+      setTextareaValue(objectiveTextarea, 'Render 5 drag-and-drop columns cleanly.')
+      objectiveTextarea.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    await flush()
+
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.updateTactical', {
+      id: 't1',
+      objective: 'Render 5 drag-and-drop columns cleanly.'
+    })
+
+    // Journal initially shows only last 3 entries + "Show 2 earlier entries" button
+    expect(modal.textContent).not.toContain('Entry 1 oldest')
+    expect(modal.textContent).not.toContain('Entry 2')
+    expect(modal.textContent).toContain('Entry 3')
+    expect(modal.textContent).toContain('Entry 4')
+    expect(modal.textContent).toContain('Entry 5 newest')
+
+    const expandBtn = Array.from(modal.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('Show 2 earlier entries')
+    )!
+    expect(expandBtn).toBeTruthy()
+    act(() => {
+      expandBtn.click()
+    })
+    await flush()
+
+    const entries = Array.from(modal.querySelectorAll('.org-journal-entry-text')).map((el) =>
+      el.textContent?.trim()
+    )
+    expect(entries).toEqual([
+      'Entry 1 oldest',
+      'Entry 2',
+      'Entry 3',
+      'Entry 4',
+      'Entry 5 newest'
+    ])
+
+    // Inline edit Entry 5 and save via organizer.updateJournalEntry
+    const editButtons = modal.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit entry"]')
+    act(() => {
+      editButtons[editButtons.length - 1]!.click()
+    })
+    await flush()
+    const editTextarea = modal.querySelector<HTMLTextAreaElement>('.org-journal-edit-textarea')!
+    act(() => {
+      setTextareaValue(editTextarea, 'Entry 5 edited')
+    })
+    const saveEditBtn = modal.querySelector<HTMLButtonElement>('.org-journal-edit-actions .pf-btn--primary')!
+    act(() => {
+      saveEditBtn.click()
+    })
+    await flush()
+
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.updateJournalEntry', {
+      entityType: 'tactical',
+      entityId: 't1',
+      entryId: 'j5',
+      text: 'Entry 5 edited'
+    })
+
+    // Add a new journal entry via the larger textarea and compact Save button underneath
+    const addTextarea = modal.querySelector<HTMLTextAreaElement>('.org-journal-compose textarea')!
+    expect(addTextarea.rows).toBeGreaterThanOrEqual(4)
+    act(() => {
+      setTextareaValue(addTextarea, 'Entry 6 added from UI')
+    })
+    const addSaveBtn = modal.querySelector<HTMLButtonElement>('.org-journal-compose-actions button')!
+    expect(addSaveBtn.textContent?.trim()).toBe('Save')
+    expect(addSaveBtn.className).toContain('pf-btn--sm')
+    act(() => {
+      addSaveBtn.click()
+    })
+    await flush()
+
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.addJournalEntry', {
+      entityType: 'tactical',
+      entityId: 't1',
+      text: 'Entry 6 added from UI'
+    })
+
+    // Confirm no Ask Pi button inside modal either
+    expect(
+      Array.from(modal.querySelectorAll('button')).find((b) => /ask pi/i.test(b.textContent ?? ''))
+    ).toBeUndefined()
+
+    act(() => {
+      unmount()
+    })
+  })
+
+  it('closes an open private detail sheet immediately when fileLayer locks', async () => {
+    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    // Open private tactical card
+    const privateCardBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.org-card-title-btn')
+    ).find((b) => b.textContent?.includes('Private Reflection'))!
+    act(() => {
+      privateCardBtn.click()
+    })
+    await flush()
+
+    expect(container.querySelector('.org-detail-dialog')).toBeTruthy()
+    harness.rpcCall.mockClear()
+
+    // Transition fileLayer to locked
+    act(() => {
+      harness.emitFileLayerStatus({
+        registered: true,
+        extensionId: 'piframe-private',
+        label: 'Private Files',
+        initialized: true,
+        locked: true,
+        promptEntryUrl: null,
+        protectedFileCount: 1
+      })
+    })
+    await flush()
+
+    expect(container.querySelector('.org-detail-dialog')).toBeNull()
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.setActiveItem', null)
+
+    act(() => {
+      unmount()
+    })
+  })
+
+  it('warns via ConfirmDialog when archiving a Strategic Goal that still has open tacticals', async () => {
+    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    const openGoalBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open Ship Organizer"]'
+    )!
+    act(() => {
+      openGoalBtn.click()
+    })
+    await flush()
+
+    const statusSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Status"]')!
+    act(() => {
+      setSelectValue(statusSelect, 'archived')
+    })
+    await flush()
+
+    // ConfirmDialog is rendered in document.body warning about 1 open tactical
+    const alertDialog = document.querySelector('[role="alertdialog"]')
+    expect(alertDialog).toBeTruthy()
+    expect(alertDialog?.textContent).toContain('1 open tactical')
+
+    // Confirm archiving
+    const confirmBtn = alertDialog?.querySelector<HTMLButtonElement>('.dialog-confirm')!
+    act(() => {
+      confirmBtn.click()
+    })
+    await flush()
+
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.updateGoal', {
+      id: 'g1',
+      status: 'archived'
+    })
+
+    act(() => {
+      unmount()
+    })
+  })
+
+  it('handles association clicks for filesystem paths, registered extension openers, and disabled extensions gracefully', async () => {
+    const harness = makeHarness({
+      snapshot: makeBaseSnapshot(),
+      openAssociationResult: {
+        handled: true,
+        workspace: { extensionId: 'piframe-opencourse', workspaceId: 'opencourse' }
+      }
+    })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    const fsChip = Array.from(container.querySelectorAll<HTMLButtonElement>('.org-assoc-chip')).find(
+      (b) => b.textContent?.includes('spec.md')
+    )!
+    act(() => {
+      fsChip.click()
+    })
+    expect(harness.onSelectFile).toHaveBeenCalledWith('notes/spec.md')
+
+    const ocChip = Array.from(container.querySelectorAll<HTMLButtonElement>('.org-assoc-chip')).find(
+      (b) => b.textContent?.includes('UI Design')
+    )!
+    act(() => {
+      ocChip.click()
+    })
+    await flush()
+
+    expect(harness.rpcCall).toHaveBeenCalledWith(
+      'organizer.openAssociation',
+      expect.objectContaining({ source: 'opencourse', reference: 'course:ui-design' })
+    )
+    expect(harness.onOpenWorkspace).toHaveBeenCalledWith('piframe-opencourse', 'opencourse')
+
+    act(() => {
+      unmount()
+    })
+
+    // Second mount where extension opener returns handled: false
+    const unhandledHarness = makeHarness({
+      snapshot: makeBaseSnapshot(),
+      openAssociationResult: { handled: false, reason: 'OpenCourse is disabled.' }
+    })
+    act(() => {
+      unmount = mountWorkspace(container, unhandledHarness.ctx)
+    })
+    await flush()
+
+    const chip2 = Array.from(container.querySelectorAll<HTMLButtonElement>('.org-assoc-chip')).find(
+      (b) => b.textContent?.includes('UI Design')
+    )!
+    act(() => {
+      chip2.click()
+    })
+    await flush()
+
+    expect(container.querySelector('.pf-banner')?.textContent).toContain('OpenCourse is disabled.')
+
+    act(() => {
+      unmount()
+    })
+  })
+
+  it('ignores global keydown Escape when mounted inside an inert parked container', async () => {
+    const parkedWrapper = document.createElement('div')
+    parkedWrapper.setAttribute('inert', '')
+    const inner = document.createElement('div')
+    parkedWrapper.appendChild(inner)
+    document.body.appendChild(parkedWrapper)
+
+    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(inner, harness.ctx)
+    })
+    await flush()
+
+    const cardTitleBtn = Array.from(inner.querySelectorAll<HTMLButtonElement>('.org-card-title-btn')).find(
+      (b) => b.textContent?.includes('Build Kanban UI')
+    )!
+    act(() => {
+      cardTitleBtn.click()
+    })
+    await flush()
+
+    expect(inner.querySelector('.org-detail-dialog')).toBeTruthy()
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await flush()
+
+    // Detail sheet must remain open because container is inside [inert]
+    expect(inner.querySelector('.org-detail-dialog')).toBeTruthy()
+
+    // Once inert is removed, Escape closes the modal cleanly
+    parkedWrapper.removeAttribute('inert')
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await flush()
+
+    expect(inner.querySelector('.org-detail-dialog')).toBeNull()
+
+    act(() => {
+      unmount()
+    })
+    parkedWrapper.remove()
+  })
+})
