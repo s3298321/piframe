@@ -771,6 +771,30 @@ function VaultWorkspaceShell({
     void updateSettings({ hiddenRibbonWorkspaces: [] }, 'vault')
   }, [settings.hiddenRibbonWorkspaces.length, updateSettings])
 
+  const ribbonOrderSeqRef = useRef(0)
+  const handleReorderRibbonWorkspaces = useCallback((ribbonWorkspaceOrder: string[]): void => {
+    const seq = ++ribbonOrderSeqRef.current
+    let previousOrder: string[] = []
+    setSettings((current) => {
+      previousOrder = current.ribbonWorkspaceOrder
+      return { ...current, ribbonWorkspaceOrder }
+    })
+    void window.piframe.vault
+      .updateSettings({ ribbonWorkspaceOrder }, 'vault')
+      .then((persisted) => {
+        if (seq !== ribbonOrderSeqRef.current) return
+        setSettings((current) => ({
+          ...current,
+          ribbonWorkspaceOrder: persisted.ribbonWorkspaceOrder
+        }))
+      })
+      .catch((err) => {
+        if (seq !== ribbonOrderSeqRef.current) return
+        setSettings((current) => ({ ...current, ribbonWorkspaceOrder: previousOrder }))
+        setErrorBanner((err as Error).message)
+      })
+  }, [])
+
   const handleCreateFile = useCallback(
     async (parentRelPath: string, name: string): Promise<void> => {
       setBusy(true)
@@ -1442,7 +1466,9 @@ function VaultWorkspaceShell({
           activeWorkspaceId={effectiveWorkspaceId}
           workspaces={extensions.workspaces}
           hiddenWorkspaceKeys={settings.hiddenRibbonWorkspaces}
+          workspaceOrder={settings.ribbonWorkspaceOrder}
           onSelectWorkspace={handleSelectWorkspace}
+          onReorderWorkspaces={handleReorderRibbonWorkspaces}
           onOpenInNewWindow={(workspaceId) =>
             void window.piframe.app.openWorkspaceWindow?.(workspaceId)
           }
