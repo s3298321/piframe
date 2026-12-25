@@ -555,6 +555,23 @@
   gap: 0.5rem;
 }
 
+.org-detail-more-trigger.pf-menu-trigger {
+  flex: none;
+  width: var(--pf-control-h-md, 28px);
+  height: var(--pf-control-h-md, 28px);
+  padding: 0;
+  justify-content: center;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: var(--pf-radius-control, 6px);
+}
+
+.org-detail-more-trigger.pf-menu-trigger:hover:not(:disabled),
+.org-detail-more-trigger.pf-menu-trigger.open {
+  color: var(--fg);
+  background: var(--hover-bg);
+}
+
 .org-detail-title-text {
   font-size: 1.32rem;
   font-weight: 500;

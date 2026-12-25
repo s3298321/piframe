@@ -825,7 +825,7 @@ describe('OrganizerApp Workspace UI', () => {
     await flush()
     expect(container.textContent).not.toContain('Private Reflection')
 
-    // Open Purpose "Health & Craft" and click Delete
+    // Open Purpose "Health & Craft", verify Make Private & Delete are in the title-row three-dot menu (not topbar)
     const openPurposeBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Open Health & Craft"]'
     )!
@@ -834,9 +834,24 @@ describe('OrganizerApp Workspace UI', () => {
     })
     await flush()
 
-    const deleteBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Delete item"]')!
+    const topbar = container.querySelector<HTMLElement>('.org-detail-topbar')!
+    expect(topbar.textContent).not.toContain('Make Private')
+    expect(topbar.querySelector('button[aria-label="Delete item"]')).toBeNull()
+
+    const titleRow = container.querySelector<HTMLElement>('.org-detail-title-row')!
+    const moreBtn = titleRow.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!
+    expect(moreBtn).toBeTruthy()
     act(() => {
-      deleteBtn.click()
+      moreBtn.click()
+    })
+    await flush()
+
+    const menuItems = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    expect(menuItems.some((item) => item.textContent?.includes('Make Private'))).toBe(true)
+    const deleteMenuItem = menuItems.find((item) => item.textContent?.trim() === 'Delete')!
+    expect(deleteMenuItem).toBeTruthy()
+    act(() => {
+      deleteMenuItem.click()
     })
     await flush()
 

@@ -6,8 +6,10 @@ import {
   Icon,
   IconButton,
   Input,
+  Menu,
   Select,
-  type ConfirmRequest
+  type ConfirmRequest,
+  type MenuItem
 } from '@piframe/ui/react'
 import type {
   AddAssociationInput,
@@ -289,6 +291,26 @@ export function ItemDetailModal({
       })()
     : null
 
+  const moreMenuItems: MenuItem[] = [
+    {
+      id: 'toggle-private',
+      label: currentItem.private ? 'Make Non-Private' : 'Make Private',
+      icon: <Icon name={currentItem.private ? 'unlock' : 'lock'} size={14} />,
+      disabled: !fileLayerStatus.registered || togglingPrivate,
+      onSelect: () => {
+        void handleTogglePrivate()
+      }
+    },
+    {
+      id: 'delete',
+      label: 'Delete',
+      icon: <Icon name="trash" size={14} />,
+      danger: true,
+      separatorBefore: true,
+      onSelect: requestDelete
+    }
+  ]
+
   return (
     <div
       className="org-modal-backdrop"
@@ -309,27 +331,6 @@ export function ItemDetailModal({
         <div className="org-detail-topbar">
           <div className="org-detail-breadcrumb">{breadcrumb}</div>
           <div className="org-detail-topbar-actions">
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={currentItem.private ? 'unlock' : 'lock'}
-              disabled={!fileLayerStatus.registered || togglingPrivate}
-              tooltip={
-                !fileLayerStatus.registered
-                  ? 'Install a privacy provider extension to mark items private.'
-                  : undefined
-              }
-              onClick={() => void handleTogglePrivate()}
-            >
-              {currentItem.private ? 'Make Non-Private' : 'Make Private'}
-            </Button>
-            <IconButton
-              icon="trash"
-              variant="danger"
-              size="sm"
-              aria-label="Delete item"
-              onClick={requestDelete}
-            />
             <IconButton
               icon="close"
               size="sm"
@@ -361,6 +362,16 @@ export function ItemDetailModal({
                 }}
               />
             </div>
+            <Menu
+              label={<Icon name="moreHorizontal" size={16} />}
+              ariaLabel="More actions"
+              title="More actions"
+              className="org-detail-more-trigger"
+              align="right"
+              showCaret={false}
+              resetKey={`${activeItem.kind}:${activeItem.id}`}
+              items={moreMenuItems}
+            />
           </div>
 
           {/* Properties Grid */}
