@@ -580,7 +580,7 @@ describe('LeftRibbon ordering & drag-and-drop reordering', () => {
   function dispatchPointer(
     target: EventTarget,
     type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
-    init: { clientY?: number; clientX?: number; button?: number } = {}
+    init: { clientY?: number; clientX?: number; button?: number; ctrlKey?: boolean } = {}
   ): void {
     const EventCtor = typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent
     target.dispatchEvent(
@@ -589,7 +589,8 @@ describe('LeftRibbon ordering & drag-and-drop reordering', () => {
         cancelable: true,
         clientX: init.clientX ?? 20,
         clientY: init.clientY ?? 0,
-        button: init.button ?? 0
+        button: init.button ?? 0,
+        ctrlKey: init.ctrlKey ?? false
       })
     )
   }
@@ -842,9 +843,22 @@ describe('LeftRibbon ordering & drag-and-drop reordering', () => {
       vi.advanceTimersByTime(160)
     })
     expect(onReorderWorkspaces).not.toHaveBeenCalled()
+
+    // macOS Ctrl+Click (button: 0, ctrlKey: true) never enters drag mode
+    act(() => {
+      dispatchPointer(items[1]!, 'pointerdown', { clientY: 50, button: 0, ctrlKey: true })
+      dispatchPointer(window, 'pointermove', { clientY: 130 })
+    })
+    expect(items[1]!.classList.contains('is-dragging')).toBe(false)
+    act(() => {
+      dispatchPointer(window, 'pointerup', { clientY: 130, button: 0, ctrlKey: true })
+      vi.advanceTimersByTime(160)
+    })
+    expect(onReorderWorkspaces).not.toHaveBeenCalled()
   })
 
-  it('cancels drag on Escape and pointercancel without committing order', () => {
+  it('cancels drag on Escape (without switching workspace on delayed release), pointercancel, and window blur', () => {
+    const onSelectWorkspace = vi.fn()
     const onReorderWorkspaces = vi.fn()
 
     act(() => {
@@ -852,7 +866,7 @@ describe('LeftRibbon ordering & drag-and-drop reordering', () => {
         <LeftRibbon
           activeWorkspaceId="files"
           workspaces={workspaces}
-          onSelectWorkspace={vi.fn()}
+          onSelectWorkspace={onSelectWorkspace}
           onReorderWorkspaces={onReorderWorkspaces}
           onOpenSettings={vi.fn()}
         />
@@ -861,24 +875,50 @@ describe('LeftRibbon ordering & drag-and-drop reordering', () => {
 
     const items = mockSlotRects(container)
 
-    // Cancel via Escape
+    // Cancel via Escape while pointer is still held down -> delayed release + click must NOT switch workspaces
     act(() => {
-      dispatchPointer(items[0]!, 'pointerdown', { clientY: 16, button: 0 })
-      dispatchPointer(window, 'pointermove', { clientY: 16 + 76 })
+      dispatchPointer(items[1]!, 'pointerdown', { clientY: 50, button: 0 })
+      dispatchPointer(window, 'pointermove', { clientY: 58 })
     })
-    expect(items[1]!.style.transform).toBe('translateY(-38px)')
+    expect(items[1]!.classList.contains('is-dragging')).toBe(true)
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-      vi.advanceTimersByTime(160)
+      vi.advanceTimersByTime(200)
     })
     expect(onReorderWorkspaces).not.toHaveBeenCalled()
     expect(items[1]!.style.transform).toBe('')
+    // User now releases the mouse button after Escape -> synthetic click must be suppressed
+    const coursesBtn = items[1]!.querySelector<HTMLButtonElement>('button')!
+    act(() => {
+      dispatchPointer(window, 'pointerup', { clientY: 58 })
+      coursesBtn.click()
+    })
+    expect(onSelectWorkspace).not.toHaveBeenCalled()
+    // Subsequent fresh click works normally
+    act(() => {
+      vi.advanceTimersByTime(10)
+      coursesBtn.click()
+    })
+    expect(onSelectWorkspace).toHaveBeenCalledWith('courses')
 
     // Cancel via pointercancel
     act(() => {
       dispatchPointer(items[0]!, 'pointerdown', { clientY: 16, button: 0 })
       dispatchPointer(window, 'pointermove', { clientY: 16 + 76 })
       dispatchPointer(window, 'pointercancel', { clientY: 16 + 76 })
+      vi.advanceTimersByTime(160)
+    })
+    expect(onReorderWorkspaces).not.toHaveBeenCalled()
+    expect(items[0]!.classList.contains('is-dragging')).toBe(false)
+
+    // Cancel via window blur (e.g., Cmd+Tab mid-drag)
+    act(() => {
+      dispatchPointer(items[0]!, 'pointerdown', { clientY: 16, button: 0 })
+      dispatchPointer(window, 'pointermove', { clientY: 16 + 76 })
+    })
+    expect(items[0]!.classList.contains('is-dragging')).toBe(true)
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
       vi.advanceTimersByTime(160)
     })
     expect(onReorderWorkspaces).not.toHaveBeenCalled()
@@ -954,33 +994,48 @@ describe('LeftRibbon ordering & drag-and-drop reordering', () => {
     expect(onReorderWorkspaces).not.toHaveBeenCalled()
   })
 
-  it('handles rapid consecutive drag during drop-settle and cleans up on unmount mid-drag', () => {
-    const onReorderWorkspaces = vi.fn()
-
-    act(() => {
+  it('handles rapid consecutive drag during drop-settle with optimistic parent re-render and cleans up on unmount mid-drag', () => {
+    let currentOrder = ['files', 'opencourse:courses', 'notes-ext:graph']
+    const renderWithOrder = (order: string[]): void => {
+      currentOrder = order
       root.render(
         <LeftRibbon
           activeWorkspaceId="files"
           workspaces={workspaces}
-          workspaceOrder={['files', 'opencourse:courses', 'notes-ext:graph']}
+          workspaceOrder={currentOrder}
           onSelectWorkspace={vi.fn()}
           onReorderWorkspaces={onReorderWorkspaces}
           onOpenSettings={vi.fn()}
         />
       )
+    }
+    const onReorderWorkspaces = vi.fn((nextOrder: string[]) => {
+      renderWithOrder(nextOrder)
+    })
+
+    act(() => {
+      renderWithOrder(currentOrder)
     })
 
     const items = mockSlotRects(container)
+    const sortableGroup = container.querySelector<HTMLElement>('.left-ribbon-group--sortable')!
 
-    // Drag 1: move Files to index 1, release (now settling for 140ms)
+    // Drag 1: move Files (index 0) down to index 1, release (now settling for 140ms)
     act(() => {
       dispatchPointer(items[0]!, 'pointerdown', { clientY: 16, button: 0 })
       dispatchPointer(window, 'pointermove', { clientY: 16 + 38 })
+    })
+    expect(sortableGroup.classList.contains('is-reordering')).toBe(true)
+
+    act(() => {
       dispatchPointer(window, 'pointerup', { clientY: 16 + 38 })
     })
     expect(items[0]!.classList.contains('is-settling')).toBe(true)
+    // Settling must NOT block pointer events on the sortable group
+    expect(sortableGroup.classList.contains('is-reordering')).toBe(false)
 
-    // Immediately start a new drag before settle finishes -> flushes pending settle cleanly
+    // Immediately start Drag 2 on Graph (index 2) before settle finishes -> flushes Drag 1,
+    // triggers parent optimistic re-render, and continues Drag 2 cleanly without cancellation.
     act(() => {
       dispatchPointer(items[2]!, 'pointerdown', { clientY: 92, button: 0 })
     })
@@ -991,17 +1046,32 @@ describe('LeftRibbon ordering & drag-and-drop reordering', () => {
       'notes-ext:graph'
     ])
 
-    // Start moving and unmount mid-drag -> no stale timer commit or uncaught error
+    // Drag Graph up 76px to top (index 0) and drop
     act(() => {
-      dispatchPointer(window, 'pointermove', { clientY: 20 })
+      dispatchPointer(window, 'pointermove', { clientY: 92 - 76 })
+      dispatchPointer(window, 'pointerup', { clientY: 92 - 76 })
+      vi.advanceTimersByTime(160)
+    })
+    expect(onReorderWorkspaces).toHaveBeenCalledTimes(2)
+    expect(onReorderWorkspaces).toHaveBeenLastCalledWith([
+      'notes-ext:graph',
+      'opencourse:courses',
+      'files'
+    ])
+
+    // Start Drag 3 and unmount mid-drag -> no stale timer commit or uncaught error
+    const updatedItems = mockSlotRects(container)
+    act(() => {
+      dispatchPointer(updatedItems[0]!, 'pointerdown', { clientY: 16, button: 0 })
+      dispatchPointer(window, 'pointermove', { clientY: 92 })
     })
     act(() => {
       root.unmount()
     })
     act(() => {
-      dispatchPointer(window, 'pointerup', { clientY: 20 })
+      dispatchPointer(window, 'pointerup', { clientY: 92 })
       vi.advanceTimersByTime(300)
     })
-    expect(onReorderWorkspaces).toHaveBeenCalledTimes(1)
+    expect(onReorderWorkspaces).toHaveBeenCalledTimes(2)
   })
 })

@@ -115,8 +115,11 @@ export default function LeftRibbon({
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const sessionRef = useRef<PendingDragSession | null>(null)
   const cleanupListenersRef = useRef<(() => void) | null>(null)
+  const cleanupEscapeReleaseRef = useRef<(() => void) | null>(null)
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingCommitRef = useRef<string[] | null>(null)
+  const expectedSelfSignatureRef = useRef<string | null>(null)
+  const lastMeasuredPitchRef = useRef<number | null>(null)
   const suppressClickRef = useRef(false)
   const suppressClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const onReorderRef = useRef(onReorderWorkspaces)
@@ -141,7 +144,20 @@ export default function LeftRibbon({
     cleanupListenersRef.current = null
   }, [])
 
-  const flushPendingSettle = useCallback((commit: boolean): void => {
+  const clearEscapeReleaseListeners = useCallback((): void => {
+    cleanupEscapeReleaseRef.current?.()
+    cleanupEscapeReleaseRef.current = null
+  }, [])
+
+  const clearSuppressClick = useCallback((): void => {
+    suppressClickRef.current = false
+    if (suppressClickTimerRef.current !== null) {
+      clearTimeout(suppressClickTimerRef.current)
+      suppressClickTimerRef.current = null
+    }
+  }, [])
+
+  const flushPendingSettle = useCallback((commit: boolean): string[] | null => {
     if (settleTimerRef.current !== null) {
       clearTimeout(settleTimerRef.current)
       settleTimerRef.current = null
@@ -151,18 +167,30 @@ export default function LeftRibbon({
     setDragState(null)
     if (commit && pending) {
       onReorderRef.current?.(pending)
+      return pending
     }
+    return null
   }, [])
 
   const cancelDragImmediately = useCallback((): void => {
     clearWindowListeners()
+    clearEscapeReleaseListeners()
     sessionRef.current = null
+    expectedSelfSignatureRef.current = null
     flushPendingSettle(false)
-  }, [clearWindowListeners, flushPendingSettle])
+  }, [clearWindowListeners, clearEscapeReleaseListeners, flushPendingSettle])
 
   // If the visible ribbon items change externally while dragging, reset cleanly so
-  // stale indices cannot commit an out-of-date reorder.
+  // stale indices cannot commit an out-of-date reorder. Ignore the single re-render
+  // triggered by our own rapid-drag settle flush.
   useEffect(() => {
+    if (
+      expectedSelfSignatureRef.current !== null &&
+      visibleKeysSignature === expectedSelfSignatureRef.current
+    ) {
+      expectedSelfSignatureRef.current = null
+      return
+    }
     if (sessionRef.current || settleTimerRef.current !== null) {
       cancelDragImmediately()
     }
@@ -171,18 +199,17 @@ export default function LeftRibbon({
   useEffect(() => {
     return () => {
       clearWindowListeners()
+      clearEscapeReleaseListeners()
       sessionRef.current = null
+      expectedSelfSignatureRef.current = null
       if (settleTimerRef.current !== null) {
         clearTimeout(settleTimerRef.current)
         settleTimerRef.current = null
       }
       pendingCommitRef.current = null
-      if (suppressClickTimerRef.current !== null) {
-        clearTimeout(suppressClickTimerRef.current)
-        suppressClickTimerRef.current = null
-      }
+      clearSuppressClick()
     }
-  }, [clearWindowListeners])
+  }, [clearWindowListeners, clearEscapeReleaseListeners, clearSuppressClick])
 
   const scheduleClickSuppression = useCallback((): void => {
     suppressClickRef.current = true
@@ -195,39 +222,85 @@ export default function LeftRibbon({
     }, 0)
   }, [])
 
-  const handleGroupClickCapture = useCallback((event: MouseEvent<HTMLDivElement>): void => {
-    if (!suppressClickRef.current) return
-    suppressClickRef.current = false
+  const suppressClickUntilPointerRelease = useCallback((): void => {
+    clearEscapeReleaseListeners()
+    suppressClickRef.current = true
     if (suppressClickTimerRef.current !== null) {
       clearTimeout(suppressClickTimerRef.current)
       suppressClickTimerRef.current = null
     }
-    event.preventDefault()
-    event.stopPropagation()
-  }, [])
-
-  const measureSlotPitch = useCallback((): number => {
-    const keys = orderedItems.map((item) => item.key)
-    const firstEl = keys[0] ? itemRefs.current.get(keys[0]) : undefined
-    const secondEl = keys[1] ? itemRefs.current.get(keys[1]) : undefined
-    if (firstEl && secondEl) {
-      const firstRect = firstEl.getBoundingClientRect()
-      const secondRect = secondEl.getBoundingClientRect()
-      const delta = secondRect.top - firstRect.top
-      if (delta > 0) return delta
-      if (firstRect.height > 0) return firstRect.height + 6
+    const onRelease = (): void => {
+      clearEscapeReleaseListeners()
+      scheduleClickSuppression()
     }
-    return DEFAULT_SLOT_PITCH_PX
-  }, [orderedItems])
+    window.addEventListener('pointerup', onRelease, true)
+    window.addEventListener('pointercancel', onRelease, true)
+    window.addEventListener('blur', onRelease)
+    cleanupEscapeReleaseRef.current = () => {
+      window.removeEventListener('pointerup', onRelease, true)
+      window.removeEventListener('pointercancel', onRelease, true)
+      window.removeEventListener('blur', onRelease)
+    }
+  }, [clearEscapeReleaseListeners, scheduleClickSuppression])
+
+  const handleGroupClickCapture = useCallback(
+    (event: MouseEvent<HTMLDivElement>): void => {
+      if (!suppressClickRef.current) return
+      clearSuppressClick()
+      clearEscapeReleaseListeners()
+      event.preventDefault()
+      event.stopPropagation()
+    },
+    [clearSuppressClick, clearEscapeReleaseListeners]
+  )
+
+  const measureSlotPitch = useCallback(
+    (keys: ReadonlyArray<string>, wasTransformed: boolean): number => {
+      const firstEl = keys[0] ? itemRefs.current.get(keys[0]) : undefined
+      const secondEl = keys[1] ? itemRefs.current.get(keys[1]) : undefined
+      if (firstEl && secondEl) {
+        // Prefer untransformed layout coordinates (immune to active CSS transforms).
+        const offsetDelta = secondEl.offsetTop - firstEl.offsetTop
+        if (offsetDelta > 0) {
+          lastMeasuredPitchRef.current = offsetDelta
+          return offsetDelta
+        }
+        if (!wasTransformed) {
+          const firstRect = firstEl.getBoundingClientRect()
+          const secondRect = secondEl.getBoundingClientRect()
+          const rectDelta = secondRect.top - firstRect.top
+          if (rectDelta > 0) {
+            lastMeasuredPitchRef.current = rectDelta
+            return rectDelta
+          }
+          if (firstRect.height > 0) {
+            lastMeasuredPitchRef.current = firstRect.height + 6
+            return firstRect.height + 6
+          }
+        }
+      }
+      if (lastMeasuredPitchRef.current !== null) return lastMeasuredPitchRef.current
+      if (firstEl) {
+        const firstRect = firstEl.getBoundingClientRect()
+        if (firstRect.height > 0) return firstRect.height + 6
+      }
+      return DEFAULT_SLOT_PITCH_PX
+    },
+    []
+  )
 
   const finishDrag = useCallback(
-    (commit: boolean): void => {
+    (commit: boolean, waitForPointerRelease = false): void => {
       clearWindowListeners()
       const session = sessionRef.current
       sessionRef.current = null
       if (!session || !session.active) return
 
-      scheduleClickSuppression()
+      if (waitForPointerRelease) {
+        suppressClickUntilPointerRelease()
+      } else {
+        scheduleClickSuppression()
+      }
 
       const finalTargetIndex = commit ? session.targetIndex : session.fromIndex
       const changed = commit && finalTargetIndex !== session.fromIndex
@@ -265,33 +338,48 @@ export default function LeftRibbon({
         }
       }, settleMs)
     },
-    [clearWindowListeners, scheduleClickSuppression]
+    [clearWindowListeners, scheduleClickSuppression, suppressClickUntilPointerRelease]
   )
 
   const handleItemPointerDown = useCallback(
-    (index: number, event: ReactPointerEvent<HTMLDivElement>): void => {
-      if (event.button !== 0) return
+    (itemKey: string, event: ReactPointerEvent<HTMLDivElement>): void => {
+      if (event.button !== 0 || event.ctrlKey) return
       if (!onReorderRef.current || orderedItems.length <= 1) return
 
+      clearEscapeReleaseListeners()
+      clearSuppressClick()
+
+      const wasTransformed = dragState !== null || settleTimerRef.current !== null
+      let effectiveItems = orderedItems
+      let effectiveSavedOrder = workspaceOrder
       if (settleTimerRef.current !== null) {
-        flushPendingSettle(true)
+        const flushedOrder = flushPendingSettle(true)
+        if (flushedOrder) {
+          effectiveItems = buildOrderedRibbonItems(workspaces, hiddenWorkspaceKeys, flushedOrder)
+          effectiveSavedOrder = flushedOrder
+          expectedSelfSignatureRef.current = effectiveItems.map((item) => item.key).join('\0')
+        }
       }
+
+      const fromIndex = effectiveItems.findIndex((item) => item.key === itemKey)
+      if (fromIndex < 0) return
 
       clearWindowListeners()
 
-      const pitch = measureSlotPitch()
-      const itemCount = orderedItems.length
+      const visibleKeysSnapshot = effectiveItems.map((item) => item.key)
+      const pitch = measureSlotPitch(visibleKeysSnapshot, wasTransformed)
+      const itemCount = effectiveItems.length
       const session: PendingDragSession = {
-        fromIndex: index,
+        fromIndex,
         startY: event.clientY,
         pitch,
-        minDeltaY: -index * pitch,
-        maxDeltaY: (itemCount - 1 - index) * pitch,
+        minDeltaY: -fromIndex * pitch,
+        maxDeltaY: (itemCount - 1 - fromIndex) * pitch,
         itemCount,
-        visibleKeysSnapshot: orderedItems.map((item) => item.key),
-        savedOrderSnapshot: [...workspaceOrder],
+        visibleKeysSnapshot,
+        savedOrderSnapshot: [...effectiveSavedOrder],
         active: false,
-        targetIndex: index,
+        targetIndex: fromIndex,
         deltaY: 0
       }
       sessionRef.current = session
@@ -337,25 +425,32 @@ export default function LeftRibbon({
       const onKeyDown = (keyEvent: KeyboardEvent): void => {
         if (keyEvent.key === 'Escape' && sessionRef.current?.active) {
           keyEvent.preventDefault()
-          finishDrag(false)
+          finishDrag(false, true)
         }
       }
 
       window.addEventListener('pointermove', onPointerMove)
       window.addEventListener('pointerup', onPointerUp)
       window.addEventListener('pointercancel', onPointerCancel)
+      window.addEventListener('blur', onPointerCancel)
       window.addEventListener('keydown', onKeyDown)
 
       cleanupListenersRef.current = () => {
         window.removeEventListener('pointermove', onPointerMove)
         window.removeEventListener('pointerup', onPointerUp)
         window.removeEventListener('pointercancel', onPointerCancel)
+        window.removeEventListener('blur', onPointerCancel)
         window.removeEventListener('keydown', onKeyDown)
       }
     },
     [
       orderedItems,
+      workspaces,
+      hiddenWorkspaceKeys,
       workspaceOrder,
+      dragState,
+      clearEscapeReleaseListeners,
+      clearSuppressClick,
       flushPendingSettle,
       clearWindowListeners,
       measureSlotPitch,
@@ -428,17 +523,17 @@ export default function LeftRibbon({
     ]
   }, [contextMenu, hasHiddenWorkspaces, onOpenInNewWindow, onHideWorkspace, onShowAllHidden])
 
-  const isReordering = dragState !== null
+  const isActivelyDragging = dragState !== null && !dragState.settling
 
   return (
     <nav
-      className={`left-ribbon${isReordering ? ' is-reordering' : ''}`}
+      className={`left-ribbon${isActivelyDragging ? ' is-reordering' : ''}`}
       aria-label="Workspaces"
       onContextMenu={handleRibbonContextMenu}
     >
       <div
         className={`left-ribbon-group left-ribbon-group--sortable${
-          isReordering ? ' is-reordering' : ''
+          isActivelyDragging ? ' is-reordering' : ''
         }`}
         onClickCapture={handleGroupClickCapture}
       >
@@ -487,7 +582,7 @@ export default function LeftRibbon({
               className={itemClassName}
               data-ribbon-key={item.key}
               style={style}
-              onPointerDown={(event) => handleItemPointerDown(index, event)}
+              onPointerDown={(event) => handleItemPointerDown(item.key, event)}
             >
               <IconButton
                 icon={isFiles ? 'folder' : item.iconUrl ? undefined : 'puzzle'}
