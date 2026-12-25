@@ -450,43 +450,8 @@ export function KanbanBoard({
 
   return (
     <div className="org-board-wrap">
-      <div className="org-board-layout">
-        <div className="org-board" style={boardStyle}>
-          {visibleColumns.map((column) => (
-            <KanbanColumn
-              key={column.state}
-              column={column}
-              cards={sortTacticalsByTargetDate(tacticals.filter((t) => t.state === column.state))}
-              isDropTarget={dropState === column.state}
-              draggingId={draggingId}
-              renderGoalPill={renderGoalPill}
-              onDragOverColumn={(state) => {
-                if (dropState !== state) setDropState(state)
-              }}
-              onDragLeaveColumn={(state) => {
-                if (dropState === state) setDropState(null)
-              }}
-              onDropOnColumn={(state, id) => {
-                setDropState(null)
-                setDraggingId(null)
-                if (!id) return
-                const current = tacticals.find((t) => t.id === id)
-                if (current && current.state !== state) {
-                  void onMoveTactical(id, state)
-                }
-              }}
-              onDragStartCard={setDraggingId}
-              onDragEndCard={() => {
-                setDraggingId(null)
-                setDropState(null)
-              }}
-              onOpenTactical={onOpenTactical}
-              onQuickCreate={onQuickCreate}
-              onOpenAssociation={onOpenAssociation}
-            />
-          ))}
-        </div>
-
+      <div className="org-board-head">
+        <span className="org-strip-label">Tacticals</span>
         <div className="org-board-corner-menu">
           <Menu
             label={<Icon name="moreHorizontal" size={16} />}
@@ -499,6 +464,42 @@ export function KanbanBoard({
             items={columnMenuItems}
           />
         </div>
+      </div>
+
+      <div className="org-board" style={boardStyle}>
+        {visibleColumns.map((column) => (
+          <KanbanColumn
+            key={column.state}
+            column={column}
+            cards={sortTacticalsByTargetDate(tacticals.filter((t) => t.state === column.state))}
+            isDropTarget={dropState === column.state}
+            draggingId={draggingId}
+            renderGoalPill={renderGoalPill}
+            onDragOverColumn={(state) => {
+              if (dropState !== state) setDropState(state)
+            }}
+            onDragLeaveColumn={(state) => {
+              if (dropState === state) setDropState(null)
+            }}
+            onDropOnColumn={(state, id) => {
+              setDropState(null)
+              setDraggingId(null)
+              if (!id) return
+              const current = tacticals.find((t) => t.id === id)
+              if (current && current.state !== state) {
+                void onMoveTactical(id, state)
+              }
+            }}
+            onDragStartCard={setDraggingId}
+            onDragEndCard={() => {
+              setDraggingId(null)
+              setDropState(null)
+            }}
+            onOpenTactical={onOpenTactical}
+            onQuickCreate={onQuickCreate}
+            onOpenAssociation={onOpenAssociation}
+          />
+        ))}
       </div>
     </div>
   )

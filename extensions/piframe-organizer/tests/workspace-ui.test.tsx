@@ -471,8 +471,13 @@ describe('OrganizerApp Workspace UI', () => {
     expect(container.textContent).not.toContain('Someday Idea')
     expect(container.textContent).not.toContain('Design RPC schema')
 
+    // Tacticals header row has the label on the left and column options menu on the right
+    const boardHead = container.querySelector<HTMLElement>('.org-board-head')!
+    expect(boardHead).toBeTruthy()
+    expect(boardHead.querySelector('.org-strip-label')?.textContent).toBe('Tacticals')
+
     // Top-right corner column options menu toggles Benched and Done columns
-    const columnMenuBtn = container.querySelector<HTMLButtonElement>(
+    const columnMenuBtn = boardHead.querySelector<HTMLButtonElement>(
       '.org-board-corner-menu button[aria-label="Column options"]'
     )!
     expect(columnMenuBtn).toBeTruthy()

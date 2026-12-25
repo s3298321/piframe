@@ -504,15 +504,18 @@
   min-height: 0;
   min-width: 0;
   overflow: auto;
-  padding: 0.85rem 1rem 1rem;
+  padding: 0.65rem 1rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
 }
 
-.org-board-layout {
+.org-board-head {
   display: flex;
-  align-items: flex-start;
-  gap: 0.45rem;
-  min-height: 100%;
-  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex: none;
 }
 
 .org-board {
@@ -526,7 +529,8 @@
 
 .org-board-corner-menu {
   flex: none;
-  padding-top: 0.45rem;
+  display: inline-flex;
+  align-items: center;
 }
 
 .org-board-menu-trigger.pf-menu-trigger {
