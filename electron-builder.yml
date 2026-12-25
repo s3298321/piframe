@@ -13,12 +13,16 @@ extraResources:
     to: icon.png
 npmRebuild: false
 mac:
-  icon: resources/icon.png
+  icon: resources/icon.icns
   category: public.app-category.productivity
   target:
     - target: dmg
       arch: [arm64]
   darkModeSupport: true
+  # Unsigned by default so local `npm run dmg` stays fast and offline.
+  # `.github/workflows/release.yml` overrides this with Developer ID + notarization
+  # when Apple secrets exist, or an ad-hoc signature (`-`) when they do not so
+  # macOS on Apple silicon shows Gatekeeper's "Open Anyway" rather than "damaged".
   identity: null
   extendInfo:
     NSMicrophoneUsageDescription: >-
@@ -26,5 +30,15 @@ mac:
   entitlements: resources/entitlements.mac.plist
   entitlementsInherit: resources/entitlements.mac.plist
 dmg:
+  icon: resources/icon.icns
   title: piframe ${version}
+  # No version in the name on purpose: the updater finds the newest v* release
+  # and downloads this fixed asset name from it.
   artifactName: piframe-mac-${arch}.${ext}
+# `electron-builder --publish always` (the release workflow) uploads to a draft
+# release for the tag; a maintainer reviews the notes and publishes it.
+publish:
+  - provider: github
+    owner: s3298321
+    repo: piframe
+    releaseType: draft

@@ -1,6 +1,8 @@
 /**
  * Tests for app update policy, semver comparison, and GitHub release feed parsing.
  */
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   DOWNLOAD_PAGE,
@@ -235,5 +237,52 @@ describe('update policy', () => {
     expect(installTargetMessage('read-only')).toContain('piframe')
     expect(installTargetMessage('unpackaged')).toContain('development')
     expect(installTargetMessage('not-bundle')).toContain('app bundle')
+  })
+})
+
+describe('release workflow and electron-builder parity', () => {
+  const root = join(__dirname, '..', '..')
+  const builder = readFileSync(join(root, 'electron-builder.yml'), 'utf8')
+
+  it('matches the DMG artifact name electron-builder writes for arm64', () => {
+    const pattern = /dmg:[\s\S]*?artifactName:\s*(\S+)/.exec(builder)?.[1]
+    expect(pattern).toBeDefined()
+    expect(pattern!.replace('${arch}', 'arm64').replace('${ext}', 'dmg')).toBe(RELEASE_ASSET)
+  })
+
+  it('publishes draft releases to s3298321/piframe with a macOS .icns icon', () => {
+    expect(builder).toMatch(new RegExp(`owner:\\s*${RELEASE_REPO.owner}\\b`))
+    expect(builder).toMatch(new RegExp(`repo:\\s*${RELEASE_REPO.repo}\\b`))
+    expect(builder).toMatch(/releaseType:\s*draft\b/)
+    expect(builder).toContain('icon: resources/icon.icns')
+    expect(existsSync(join(root, 'resources', 'icon.icns'))).toBe(true)
+  })
+
+  it('configures package.json packaging scripts and electron-builder in devDependencies only', () => {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+      scripts?: Record<string, string>
+      dependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+    }
+    expect(pkg.dependencies?.['electron-builder']).toBeUndefined()
+    expect(pkg.devDependencies?.['electron-builder']).toBeDefined()
+    expect(pkg.scripts?.['dist']).toContain('electron-builder --mac --dir')
+    expect(pkg.scripts?.['dmg']).toContain('electron-builder --mac')
+    expect(pkg.scripts?.['build:icons']).toBe('node scripts/build-icons.mjs')
+    expect(existsSync(join(root, '.nvmrc'))).toBe(true)
+  })
+
+  it('ships .github/workflows/release.yml mirroring opencourse tag, draft, signing, and ad-hoc flow', () => {
+    const workflowPath = join(root, '.github', 'workflows', 'release.yml')
+    expect(existsSync(workflowPath)).toBe(true)
+    const workflow = readFileSync(workflowPath, 'utf8')
+    expect(workflow).toContain("tags: ['v*']")
+    expect(workflow).toContain('macos-15')
+    expect(workflow).toContain('GITHUB_REF_NAME#v')
+    expect(workflow).toContain('gh release create "$GITHUB_REF_NAME" --draft --verify-tag')
+    expect(workflow).toContain('-c.mac.notarize=true')
+    expect(workflow).toContain('-c.mac.identity=-')
+    expect(workflow).toContain('<!-- piframe:unsigned -->')
+    expect(workflow).toContain('Settings ▸ Updates')
   })
 })
