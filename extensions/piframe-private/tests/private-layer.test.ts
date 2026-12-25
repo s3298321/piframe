@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -482,5 +482,21 @@ describe('PrivateFileLayer', () => {
     layer.writeExtensionDataPrivateText(vaultDir, tempRel, '{"ok":true}')
     expect(layer.deleteExtensionDataPrivateFile(vaultDir, tempRel)).toEqual({ deleted: true })
     expect(existsSync(path.join(vaultDir, `${tempRel}${ENC_SUFFIX}`))).toBe(false)
+  })
+
+  it('preserves file and updates on-disk capitalization on case-only extension-data private renames', () => {
+    layer.setupPassword(vaultDir, 'case-pass')
+
+    const oldRel = '.pi/piframe-extension-data/piframe-organizer/tacticals/Weekly Review--t1.json'
+    const newRel = '.pi/piframe-extension-data/piframe-organizer/tacticals/Weekly review--t1.json'
+    layer.writeExtensionDataPrivateText(vaultDir, oldRel, JSON.stringify({ title: 'Weekly Review' }))
+
+    layer.renameExtensionDataPrivateFile(vaultDir, oldRel, newRel)
+
+    const dir = path.join(vaultDir, '.pi/piframe-extension-data/piframe-organizer/tacticals')
+    expect(readdirSync(dir)).toEqual([`Weekly review--t1.json${ENC_SUFFIX}`])
+    expect(JSON.parse(layer.readExtensionDataPrivateText(vaultDir, newRel))).toEqual({
+      title: 'Weekly Review'
+    })
   })
 })

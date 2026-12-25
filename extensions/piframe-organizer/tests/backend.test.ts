@@ -158,7 +158,9 @@ function createMockHost(
         const newAbs = path.join(requireVault(), newRel)
         if (oldAbs !== newAbs) {
           mkdirSync(path.dirname(newAbs), { recursive: true })
-          renameSync(oldAbs, newAbs)
+          const tmpAbs = `${oldAbs}.tmp.${Math.random().toString(36).slice(2)}`
+          renameSync(oldAbs, tmpAbs)
+          renameSync(tmpAbs, newAbs)
         }
         return { encryptedRelPath: newRel }
       },

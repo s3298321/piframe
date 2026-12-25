@@ -20,6 +20,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeFileSync
 } from 'node:fs'
@@ -142,6 +143,17 @@ function kindToCollection(kind: OrganizerEntityKind): OrganizerCollection {
   return 'tacticals'
 }
 
+function isSameFileOnDisk(pathA: string, pathB: string): boolean {
+  if (pathA === pathB) return true
+  try {
+    const statA = statSync(pathA, { bigint: true })
+    const statB = statSync(pathB, { bigint: true })
+    return statA.dev === statB.dev && statA.ino === statB.ino
+  } catch {
+    return false
+  }
+}
+
 function atomicWriteFile(filePath: string, data: string): void {
   mkdirSync(path.dirname(filePath), { recursive: true })
   const tmpPath = `${filePath}.piframe.tmp.${randomUUID()}`
@@ -155,6 +167,51 @@ function atomicWriteFile(filePath: string, data: string): void {
       // Best-effort cleanup of temp file.
     }
     throw err
+  }
+}
+
+function replacePlaintextFile(nextPath: string, data: string, previousPath?: string): void {
+  if (previousPath && previousPath !== nextPath && isSameFileOnDisk(previousPath, nextPath)) {
+    mkdirSync(path.dirname(nextPath), { recursive: true })
+    const tmpPath = `${nextPath}.piframe.tmp.${randomUUID()}`
+    const backupPath = `${previousPath}.piframe.tmp.${randomUUID()}`
+    try {
+      writeFileSync(tmpPath, data, 'utf8')
+      renameSync(previousPath, backupPath)
+      try {
+        renameSync(tmpPath, nextPath)
+      } catch (err) {
+        try {
+          renameSync(backupPath, previousPath)
+        } catch {
+          // Best-effort rollback of previous file.
+        }
+        throw err
+      }
+      try {
+        rmSync(backupPath, { force: true })
+      } catch {
+        // Best-effort cleanup of backup file.
+      }
+    } catch (err) {
+      try {
+        rmSync(tmpPath, { force: true })
+      } catch {
+        // Best-effort cleanup of temp file.
+      }
+      throw err
+    }
+    return
+  }
+
+  atomicWriteFile(nextPath, data)
+  if (
+    previousPath &&
+    previousPath !== nextPath &&
+    existsSync(previousPath) &&
+    !isSameFileOnDisk(previousPath, nextPath)
+  ) {
+    unlinkSync(previousPath)
   }
 }
 
@@ -269,15 +326,44 @@ export class OrganizerStore {
 
     if (entity.private) {
       await this.assertCanUsePrivacy()
+      const nextEncAbs = path.join(
+        this.getCollectionDir(collection),
+        buildEntityFilename(entity.title, entity.id, true)
+      )
+
+      if (previousEntry?.parsed.encrypted) {
+        const prevLogicalRel = entryLogicalRelPath(collection, previousEntry)
+        if (prevLogicalRel !== nextLogicalRel && isSameFileOnDisk(previousEntry.filePath, nextEncAbs)) {
+          await this.privacy.renamePrivateFile(prevLogicalRel, nextLogicalRel)
+          try {
+            await this.privacy.writePrivateText(nextLogicalRel, jsonText)
+          } catch (err) {
+            try {
+              await this.privacy.renamePrivateFile(nextLogicalRel, prevLogicalRel)
+            } catch {
+              // Best-effort rollback of filename casing.
+            }
+            throw err
+          }
+          return entity
+        }
+      }
+
       await this.privacy.writePrivateText(nextLogicalRel, jsonText)
 
       if (previousEntry) {
         const prevLogicalRel = entryLogicalRelPath(collection, previousEntry)
         if (previousEntry.parsed.encrypted) {
-          if (prevLogicalRel !== nextLogicalRel) {
+          if (
+            prevLogicalRel !== nextLogicalRel &&
+            !isSameFileOnDisk(previousEntry.filePath, nextEncAbs)
+          ) {
             await this.privacy.deletePrivateFile(prevLogicalRel)
           }
-        } else if (existsSync(previousEntry.filePath)) {
+        } else if (
+          existsSync(previousEntry.filePath) &&
+          !isSameFileOnDisk(previousEntry.filePath, nextEncAbs)
+        ) {
           unlinkSync(previousEntry.filePath)
         }
       }
@@ -288,14 +374,14 @@ export class OrganizerStore {
       this.getCollectionDir(collection),
       buildEntityFilename(entity.title, entity.id, false)
     )
-    atomicWriteFile(nextPath, jsonText)
+    replacePlaintextFile(
+      nextPath,
+      jsonText,
+      previousEntry && !previousEntry.parsed.encrypted ? previousEntry.filePath : undefined
+    )
 
-    if (previousEntry) {
-      if (previousEntry.parsed.encrypted) {
-        await this.privacy.deletePrivateFile(entryLogicalRelPath(collection, previousEntry))
-      } else if (previousEntry.filePath !== nextPath && existsSync(previousEntry.filePath)) {
-        unlinkSync(previousEntry.filePath)
-      }
+    if (previousEntry?.parsed.encrypted) {
+      await this.privacy.deletePrivateFile(entryLogicalRelPath(collection, previousEntry))
     }
     return entity
   }

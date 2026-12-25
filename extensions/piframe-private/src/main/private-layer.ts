@@ -68,6 +68,17 @@ import {
   VaultPathError
 } from './paths'
 
+function isSameFileOnDisk(pathA: string, pathB: string): boolean {
+  if (pathA === pathB) return true
+  try {
+    const statA = statSync(pathA, { bigint: true })
+    const statB = statSync(pathB, { bigint: true })
+    return statA.dev === statB.dev && statA.ino === statB.ino
+  } catch {
+    return false
+  }
+}
+
 export const ENC_SUFFIX = '.pifenc'
 export const VAULT_KEY_FILE = '.piflock-vault'
 export const FOLDER_MARKER_FILE = '.pifprivate'
@@ -805,7 +816,22 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     }
     if (oldPair.encAbs !== newPair.encAbs) {
       mkdirSync(path.dirname(newPair.encAbs), { recursive: true })
-      renameSync(oldPair.encAbs, newPair.encAbs)
+      if (isSameFileOnDisk(oldPair.encAbs, newPair.encAbs)) {
+        const tmpAbs = `${oldPair.encAbs}.${randomUUID()}${TEMP_FILE_SUFFIX}`
+        renameSync(oldPair.encAbs, tmpAbs)
+        try {
+          renameSync(tmpAbs, newPair.encAbs)
+        } catch (err) {
+          try {
+            renameSync(tmpAbs, oldPair.encAbs)
+          } catch {
+            // Best-effort rollback of previous private file.
+          }
+          throw err
+        }
+      } else {
+        renameSync(oldPair.encAbs, newPair.encAbs)
+      }
     }
     return { encryptedRelPath: newPair.encRelPath }
   }

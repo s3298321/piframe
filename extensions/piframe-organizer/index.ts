@@ -23,6 +23,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeFileSync
 } from 'node:fs'
@@ -343,6 +344,63 @@ function readPublicEntity<T extends AnyOrganizerEntity>(entry: DirEntryInfo): T 
   return parsed
 }
 
+function isSameFileOnDisk(pathA: string, pathB: string): boolean {
+  if (pathA === pathB) return true
+  try {
+    const statA = statSync(pathA, { bigint: true })
+    const statB = statSync(pathB, { bigint: true })
+    return statA.dev === statB.dev && statA.ino === statB.ino
+  } catch {
+    return false
+  }
+}
+
+function replacePlaintextJson(nextPath: string, payload: unknown, previousPath?: string): void {
+  const data = JSON.stringify(payload, null, 2)
+  if (previousPath && previousPath !== nextPath && isSameFileOnDisk(previousPath, nextPath)) {
+    mkdirSync(path.dirname(nextPath), { recursive: true })
+    const tmpPath = `${nextPath}.piframe.tmp.${randomUUID()}`
+    const backupPath = `${previousPath}.piframe.tmp.${randomUUID()}`
+    try {
+      writeFileSync(tmpPath, data, 'utf8')
+      renameSync(previousPath, backupPath)
+      try {
+        renameSync(tmpPath, nextPath)
+      } catch (err) {
+        try {
+          renameSync(backupPath, previousPath)
+        } catch {
+          // Best-effort rollback of previous file.
+        }
+        throw err
+      }
+      try {
+        rmSync(backupPath, { force: true })
+      } catch {
+        // Best-effort cleanup of backup file.
+      }
+    } catch (err) {
+      try {
+        rmSync(tmpPath, { force: true })
+      } catch {
+        // Best-effort cleanup of temp file.
+      }
+      throw err
+    }
+    return
+  }
+
+  atomicWriteJson(nextPath, payload)
+  if (
+    previousPath &&
+    previousPath !== nextPath &&
+    existsSync(previousPath) &&
+    !isSameFileOnDisk(previousPath, nextPath)
+  ) {
+    unlinkSync(previousPath)
+  }
+}
+
 function savePublicEntity<T extends AnyOrganizerEntity>(
   vaultPath: string,
   collection: OrganizerCollection,
@@ -357,10 +415,7 @@ function savePublicEntity<T extends AnyOrganizerEntity>(
     collectionDir(vaultPath, collection),
     buildEntityFilename(entity.title, entity.id)
   )
-  atomicWriteJson(nextPath, entity)
-  if (previousEntry && previousEntry.filePath !== nextPath && existsSync(previousEntry.filePath)) {
-    unlinkSync(previousEntry.filePath)
-  }
+  replacePlaintextJson(nextPath, entity, previousEntry?.filePath)
   return entity
 }
 

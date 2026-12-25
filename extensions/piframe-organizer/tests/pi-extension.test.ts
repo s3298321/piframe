@@ -853,4 +853,63 @@ describe('piframe-organizer Pi tools', () => {
       expect(content).toContain(toolName)
     }
   })
+
+  it('preserves items and updates on-disk capitalization on case-only renames via Pi tools', async () => {
+    const purpose = parseResult<{ id: string }>(
+      await callTool('organizer_create_purpose', {
+        title: 'Weekly Review',
+        definition: 'Stay aligned'
+      })
+    )
+    const goal = parseResult<{ id: string }>(
+      await callTool('organizer_create_goal', {
+        purposeId: purpose.id,
+        title: 'Weekly Review',
+        result: 'Consistent cadence'
+      })
+    )
+    const tactical = parseResult<{ id: string }>(
+      await callTool('organizer_create_tactical', {
+        strategicGoalId: goal.id,
+        title: 'Weekly Review',
+        objective: 'Audit board'
+      })
+    )
+
+    expect(
+      (await callTool('organizer_update_purpose', { id: purpose.id, title: 'Weekly review' }))
+        .isError
+    ).toBeUndefined()
+    expect(
+      (await callTool('organizer_update_goal', { id: goal.id, title: 'Weekly review' })).isError
+    ).toBeUndefined()
+    expect(
+      (await callTool('organizer_update_tactical', { id: tactical.id, title: 'Weekly review' }))
+        .isError
+    ).toBeUndefined()
+
+    expect(readdirSync(path.join(tmpDir, ORGANIZER_REL_ROOT, 'purposes'))).toEqual([
+      `Weekly review--${purpose.id}.json`
+    ])
+    expect(readdirSync(path.join(tmpDir, ORGANIZER_REL_ROOT, 'goals'))).toEqual([
+      `Weekly review--${goal.id}.json`
+    ])
+    expect(readdirSync(path.join(tmpDir, ORGANIZER_REL_ROOT, 'tacticals'))).toEqual([
+      `Weekly review--${tactical.id}.json`
+    ])
+
+    const fetchedP = parseResult<{ title: string; definition: string }>(
+      await callTool('organizer_get', { entityType: 'purpose', id: purpose.id })
+    )
+    const fetchedG = parseResult<{ title: string; result: string }>(
+      await callTool('organizer_get', { entityType: 'goal', id: goal.id })
+    )
+    const fetchedT = parseResult<{ title: string; objective: string }>(
+      await callTool('organizer_get', { entityType: 'tactical', id: tactical.id })
+    )
+
+    expect(fetchedP).toMatchObject({ title: 'Weekly review', definition: 'Stay aligned' })
+    expect(fetchedG).toMatchObject({ title: 'Weekly review', result: 'Consistent cadence' })
+    expect(fetchedT).toMatchObject({ title: 'Weekly review', objective: 'Audit board' })
+  })
 })

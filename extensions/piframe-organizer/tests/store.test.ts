@@ -99,7 +99,9 @@ function createMockPrivacyClient(
     const newAbs = path.join(vaultDir, newRel)
     if (oldAbs !== newAbs) {
       mkdirSync(path.dirname(newAbs), { recursive: true })
-      renameSync(oldAbs, newAbs)
+      const tmpAbs = `${oldAbs}.tmp.${Math.random().toString(36).slice(2)}`
+      renameSync(oldAbs, tmpAbs)
+      renameSync(tmpAbs, newAbs)
     }
     return { encryptedRelPath: newRel }
   })
@@ -607,5 +609,93 @@ describe('OrganizerStore', () => {
     await expect(store.deletePurpose(p1.id)).rejects.toThrow()
     expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'goals'))).toHaveLength(1)
     expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'purposes'))).toHaveLength(1)
+  })
+
+  it('preserves items and updates on-disk capitalization on case-only renames for plaintext and encrypted Purposes, Goals, and Tacticals', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
+
+    // Plaintext items
+    const pubP = await store.createPurpose({ title: 'Weekly Review', definition: 'Keep aligned' })
+    const pubG = await store.createGoal({ purposeId: pubP.id, title: 'Weekly Review', result: 'Done' })
+    const pubT = await store.createTactical({
+      strategicGoalId: pubG.id,
+      title: 'Weekly Review',
+      objective: 'Review board'
+    })
+
+    // Encrypted items
+    const privP = await store.createPurpose({
+      title: 'Private Review',
+      definition: 'Secret compass',
+      private: true
+    })
+    const privG = await store.createGoal({
+      purposeId: privP.id,
+      title: 'Private Review',
+      result: 'Secret goal',
+      private: true
+    })
+    const privT = await store.createTactical({
+      strategicGoalId: privG.id,
+      title: 'Private Review',
+      objective: 'Secret task',
+      private: true
+    })
+
+    privacy.deletePrivateFile.mockClear()
+
+    // Case-only renames across all 3 tiers (plaintext & encrypted)
+    await store.updatePurpose(pubP.id, { title: 'Weekly review' })
+    await store.updateGoal(pubG.id, { title: 'Weekly review' })
+    await store.updateTactical(pubT.id, { title: 'Weekly review' })
+
+    await store.updatePurpose(privP.id, { title: 'Private review' })
+    await store.updateGoal(privG.id, { title: 'Private review' })
+    await store.updateTactical(privT.id, { title: 'Private review' })
+
+    // On-disk files must all still exist with the exact updated capitalization
+    expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'purposes')).sort()).toEqual(
+      [`Private review--${privP.id}.json.pifenc`, `Weekly review--${pubP.id}.json`].sort()
+    )
+    expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'goals')).sort()).toEqual(
+      [`Private review--${privG.id}.json.pifenc`, `Weekly review--${pubG.id}.json`].sort()
+    )
+    expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'tacticals')).sort()).toEqual(
+      [`Private review--${privT.id}.json.pifenc`, `Weekly review--${pubT.id}.json`].sort()
+    )
+
+    // Snapshot must return all 6 items with updated titles & intact definitions/objectives
+    const snap = await store.getSnapshot()
+    expect(snap.purposes.find((p) => p.id === pubP.id)).toMatchObject({
+      title: 'Weekly review',
+      definition: 'Keep aligned',
+      private: false
+    })
+    expect(snap.goals.find((g) => g.id === pubG.id)).toMatchObject({
+      title: 'Weekly review',
+      result: 'Done',
+      private: false
+    })
+    expect(snap.tacticals.find((t) => t.id === pubT.id)).toMatchObject({
+      title: 'Weekly review',
+      objective: 'Review board',
+      private: false
+    })
+    expect(snap.purposes.find((p) => p.id === privP.id)).toMatchObject({
+      title: 'Private review',
+      definition: 'Secret compass',
+      private: true
+    })
+    expect(snap.goals.find((g) => g.id === privG.id)).toMatchObject({
+      title: 'Private review',
+      result: 'Secret goal',
+      private: true
+    })
+    expect(snap.tacticals.find((t) => t.id === privT.id)).toMatchObject({
+      title: 'Private review',
+      objective: 'Secret task',
+      private: true
+    })
   })
 })
