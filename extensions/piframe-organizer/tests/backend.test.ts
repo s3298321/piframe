@@ -714,4 +714,72 @@ describe('piframe-organizer Main backend', () => {
     const runRes = await host.contextProviders[0].runContextAction('/none', 'toggle-tactical:x', 'a.md')
     expect(runRes.status).toBe('error')
   })
+
+  it('discovers organizer.provider.<ext> sources, fetches controlled-source repertoires, and opens via provider', async () => {
+    const host = createMockHost(vaultDir)
+    dispose = activate(host.ctx)
+
+    // Initially only Filesystem is offered
+    expect(await host.callRpc('organizer.listAssociationSources')).toEqual([
+      { source: 'filesystem', label: 'Filesystem' }
+    ])
+
+    // Register an extension provider that tries to spoof source in its repertoire
+    const openSpy = vi.fn(() => ({
+      workspace: { extensionId: 'piframe-opencourse', workspaceId: 'opencourse' }
+    }))
+    host.ctx.services.register('organizer.provider.piframe-opencourse', {
+      describe: () => ({ label: 'OpenCourse' }),
+      listAssociations: () => [
+        {
+          source: 'spoofed-source',
+          kind: 'course',
+          name: 'Linear Algebra',
+          reference: '.pi/piframe-extension-data/piframe-opencourse/courses/la-1'
+        },
+        {
+          kind: 'document',
+          name: 'Matrix Cookbook',
+          reference: '.pi/piframe-extension-data/piframe-opencourse/documents/doc-1'
+        },
+        { kind: '', name: 'Invalid row', reference: 'bad' }
+      ],
+      open: openSpy
+    })
+
+    expect(await host.callRpc('organizer.listAssociationSources')).toEqual([
+      { source: 'filesystem', label: 'Filesystem' },
+      { source: 'piframe-opencourse', label: 'OpenCourse' }
+    ])
+
+    const repertoire = await host.callRpc('organizer.listAssociationRepertoire', {
+      source: 'piframe-opencourse'
+    })
+    expect(repertoire).toEqual([
+      {
+        source: 'piframe-opencourse',
+        kind: 'course',
+        name: 'Linear Algebra',
+        reference: '.pi/piframe-extension-data/piframe-opencourse/courses/la-1'
+      },
+      {
+        source: 'piframe-opencourse',
+        kind: 'document',
+        name: 'Matrix Cookbook',
+        reference: '.pi/piframe-extension-data/piframe-opencourse/documents/doc-1'
+      }
+    ])
+
+    const opened = await host.callRpc('organizer.openAssociation', {
+      source: 'piframe-opencourse',
+      kind: 'course',
+      name: 'Linear Algebra',
+      reference: '.pi/piframe-extension-data/piframe-opencourse/courses/la-1'
+    })
+    expect(opened).toEqual({
+      handled: true,
+      workspace: { extensionId: 'piframe-opencourse', workspaceId: 'opencourse' }
+    })
+    expect(openSpy).toHaveBeenCalledTimes(1)
+  })
 })

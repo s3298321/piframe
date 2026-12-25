@@ -8,6 +8,7 @@ export const ORGANIZER_REL_ROOT = '.pi/piframe-extension-data/piframe-organizer'
 export const ORGANIZER_AAD_PREFIX = 'piframe-organizer:v1:'
 export const EVENT_ORGANIZER_CHANGED = 'organizer.changed'
 export const SERVICE_ASSOCIATIONS = 'organizer.associations'
+export const SERVICE_PROVIDER_PREFIX = 'organizer.provider.'
 export const SERVICE_OPENER_PREFIX = 'organizer.opener.'
 
 // =============================================================================
@@ -234,6 +235,18 @@ export interface TacticalAssociation {
   name: string
   reference: string
   addedAt: string
+}
+
+export interface AssociationSourceDescriptor {
+  source: string
+  label: string
+}
+
+export interface AssociationRepertoireItem {
+  source: string
+  kind: string
+  name: string
+  reference: string
 }
 
 export interface OrganizerPurpose {

@@ -6,7 +6,10 @@ import type {
   ExtensionServicesApi,
   ImportResult
 } from '../../shared/types'
-import { AssociateTacticalMenu } from '../components/AssociateTacticalMenu'
+import {
+  AssociateTacticalMenu,
+  formatOpenCourseAssociationReference
+} from '../components/AssociateTacticalMenu'
 import CourseCardMedia from '../components/CourseCardMedia'
 import { Html } from '../components/Html'
 import { compareLibraryCourses, courseStatus } from '../library-courses'
@@ -241,7 +244,7 @@ export function LibraryView({
                         <AssociateTacticalMenu
                           services={services}
                           kind="course"
-                          reference={course.courseId}
+                          reference={formatOpenCourseAssociationReference('course', course.courseId)}
                           name={course.title}
                           variant="icon"
                         />
@@ -270,7 +273,7 @@ export function LibraryView({
                         <AssociateTacticalMenu
                           services={services}
                           kind="course"
-                          reference={course.courseId}
+                          reference={formatOpenCourseAssociationReference('course', course.courseId)}
                           name={course.title}
                           variant="icon"
                         />

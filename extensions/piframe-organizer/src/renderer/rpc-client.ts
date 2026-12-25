@@ -1,6 +1,8 @@
 import {
   EVENT_ORGANIZER_CHANGED,
   type AddAssociationInput,
+  type AssociationRepertoireItem,
+  type AssociationSourceDescriptor,
   type CreateGoalInput,
   type CreatePurposeInput,
   type CreateTacticalInput,
@@ -67,6 +69,8 @@ export interface OrganizerRpcClient {
     name?: string
     reference: string
   }) => Promise<OpenAssociationResult>
+  listAssociationSources: () => Promise<AssociationSourceDescriptor[]>
+  listAssociationRepertoire: (source: string) => Promise<AssociationRepertoireItem[]>
   onChanged: (handler: () => void) => () => void
 }
 
@@ -113,6 +117,10 @@ export function createOrganizerRpcClient(rpc: ExtensionRpcApi): OrganizerRpcClie
     setActiveItem: (item) => rpc.call<OrganizerActiveItem | null>('organizer.setActiveItem', item),
     openAssociation: (association) =>
       rpc.call<OpenAssociationResult>('organizer.openAssociation', association),
+    listAssociationSources: () =>
+      rpc.call<AssociationSourceDescriptor[]>('organizer.listAssociationSources'),
+    listAssociationRepertoire: (source) =>
+      rpc.call<AssociationRepertoireItem[]>('organizer.listAssociationRepertoire', { source }),
     onChanged: (handler) =>
       rpc.onEvent((event) => {
         if (event.event === EVENT_ORGANIZER_CHANGED) {

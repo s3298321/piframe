@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type JSX, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import {
   Banner,
-  Button,
   ConfirmDialog,
   Icon,
   IconButton,
@@ -13,6 +12,8 @@ import {
 } from '@piframe/ui/react'
 import type {
   AddAssociationInput,
+  AssociationRepertoireItem,
+  AssociationSourceDescriptor,
   OrganizerActiveItem,
   OrganizerLockedNames,
   OrganizerPurpose,
@@ -26,6 +27,7 @@ import type {
   UpdateTacticalInput,
   VaultFileLayerStatus
 } from '../../shared/types'
+import { AssociationPicker } from './AssociationPicker'
 import { InlinePlainText } from './InlinePlainText'
 import { JournalTimeline } from './JournalTimeline'
 import { KANBAN_COLUMNS, getAssociationIcon } from './KanbanBoard'
@@ -55,16 +57,10 @@ export interface ItemDetailModalProps {
   onDeleteJournalEntry: (item: OrganizerActiveItem, entryId: string) => Promise<boolean | void>
   onAddAssociation: (tacticalId: string, input: AddAssociationInput) => Promise<boolean | void>
   onRemoveAssociation: (tacticalId: string, associationId: string) => Promise<boolean | void>
+  listAssociationSources: () => Promise<AssociationSourceDescriptor[]>
+  listAssociationRepertoire: (source: string) => Promise<AssociationRepertoireItem[]>
+  onAssociationSourcesChanged?: (handler: () => void) => () => void
   onOpenAssociation: (assoc: TacticalAssociation) => void
-}
-
-function normalizeManualPath(raw: string): string {
-  return raw.trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '')
-}
-
-function basenameOfPath(normalized: string): string {
-  const parts = normalized.split('/')
-  return parts[parts.length - 1] || normalized
 }
 
 export function ItemDetailModal({
@@ -88,13 +84,15 @@ export function ItemDetailModal({
   onDeleteJournalEntry,
   onAddAssociation,
   onRemoveAssociation,
+  listAssociationSources,
+  listAssociationRepertoire,
+  onAssociationSourcesChanged,
   onOpenAssociation
 }: ItemDetailModalProps): JSX.Element | null {
   const [confirmState, setConfirmState] = useState<{
     request: ConfirmRequest
     onConfirm: () => Promise<void> | void
   } | null>(null)
-  const [manualPath, setManualPath] = useState('')
   const [togglingPrivate, setTogglingPrivate] = useState(false)
   const editingFieldsRef = useRef(new Set<string>())
 
@@ -128,7 +126,6 @@ export function ItemDetailModal({
   }, [onClose])
 
   useEffect(() => {
-    setManualPath('')
     setConfirmState(null)
     editingFieldsRef.current.clear()
   }, [activeItem.kind, activeItem.id])
@@ -255,23 +252,6 @@ export function ItemDetailModal({
       }
     }
     void onUpdateGoal(goal.id, { status: nextStatus })
-  }
-
-  const handleAttachPath = (event: FormEvent): void => {
-    event.preventDefault()
-    if (!tactical) return
-    const trimmed = manualPath.trim()
-    if (!trimmed) return
-    const isFolder = trimmed.endsWith('/')
-    const normalized = normalizeManualPath(trimmed)
-    if (!normalized) return
-    void onAddAssociation(tactical.id, {
-      source: 'filesystem',
-      kind: isFolder ? 'folder' : 'file',
-      name: basenameOfPath(normalized),
-      reference: normalized
-    })
-    setManualPath('')
   }
 
   const moreMenuItems: MenuItem[] = [
@@ -589,24 +569,14 @@ export function ItemDetailModal({
                   </div>
                 )}
 
-                <form className="org-assoc-add-form" onSubmit={handleAttachPath}>
-                  <Input
-                    controlSize="sm"
-                    placeholder="Attach vault path (e.g. notes/spec.md)"
-                    aria-label="Attach vault path"
-                    value={manualPath}
-                    onChange={(event) => setManualPath(event.target.value)}
-                  />
-                  <Button
-                    type="submit"
-                    variant="secondary"
-                    size="sm"
-                    icon="plus"
-                    disabled={!manualPath.trim()}
-                  >
-                    Attach
-                  </Button>
-                </form>
+                <AssociationPicker
+                  key={`assoc-picker:${tactical.id}`}
+                  existingAssociations={tactical.associations}
+                  listSources={listAssociationSources}
+                  listRepertoire={listAssociationRepertoire}
+                  onSourcesChanged={onAssociationSourcesChanged}
+                  onAttach={(input) => onAddAssociation(tactical.id, input)}
+                />
               </section>
             </>
           )}

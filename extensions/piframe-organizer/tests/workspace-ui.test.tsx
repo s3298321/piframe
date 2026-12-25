@@ -1138,4 +1138,139 @@ describe('OrganizerApp Workspace UI', () => {
       unmount()
     })
   })
+
+  it('lets the user pick an association source and attach items from the 4-column repertoire table', async () => {
+    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    harness.ctx.vault.getTree = vi.fn(async () => [
+      {
+        path: '.pi',
+        name: '.pi',
+        kind: 'folder' as const,
+        extension: '',
+        children: [{ path: '.pi/settings.json', name: 'settings.json', kind: 'file' as const, extension: 'json' }]
+      },
+      {
+        path: 'notes',
+        name: 'notes',
+        kind: 'folder' as const,
+        extension: '',
+        children: [
+          { path: 'notes/spec.md', name: 'spec.md', kind: 'file' as const, extension: 'md' },
+          { path: 'notes/roadmap.md', name: 'roadmap.md', kind: 'file' as const, extension: 'md' }
+        ]
+      }
+    ])
+    const origRpc = harness.rpcCall.getMockImplementation()!
+    harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
+      if (method === 'organizer.listAssociationSources') {
+        return [
+          { source: 'filesystem', label: 'Filesystem' },
+          { source: 'piframe-opencourse', label: 'OpenCourse' }
+        ]
+      }
+      if (method === 'organizer.listAssociationRepertoire') {
+        const rec = params as { source: string }
+        if (rec.source === 'piframe-opencourse') {
+          return [
+            {
+              source: 'piframe-opencourse',
+              kind: 'course',
+              name: 'Deep Learning',
+              reference: '.pi/piframe-extension-data/piframe-opencourse/courses/dl-1'
+            }
+          ]
+        }
+        return []
+      }
+      return origRpc(method, params)
+    })
+
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    // Open tactical "Build Kanban UI"
+    const cardTitleBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.org-card-title-btn')
+    ).find((b) => b.textContent?.includes('Build Kanban UI'))!
+    act(() => {
+      cardTitleBtn.click()
+    })
+    await flush()
+
+    const modal = container.querySelector<HTMLElement>('.org-detail-dialog')!
+    const sourceSelect = modal.querySelector<HTMLSelectElement>('select[aria-label="Association source"]')!
+    expect(sourceSelect).toBeTruthy()
+    expect(Array.from(sourceSelect.options).map((o) => o.textContent)).toEqual([
+      'Add association from source...',
+      'Filesystem',
+      'OpenCourse'
+    ])
+
+    // Pick Filesystem -> 4-column table appears with folder & files (excluding .pi)
+    act(() => {
+      sourceSelect.value = 'filesystem'
+      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flush()
+
+    const table = modal.querySelector<HTMLTableElement>('table.org-assoc-table')!
+    expect(table).toBeTruthy()
+    const headers = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent?.trim())
+    expect(headers).toEqual(['Kind', 'Name', 'Reference', ''])
+    expect(table.textContent).not.toContain('.pi')
+    expect(table.textContent).toContain('folder')
+    expect(table.textContent).toContain('notes/roadmap.md')
+
+    // Click + to attach roadmap.md
+    const attachRoadmapBtn = table.querySelector<HTMLButtonElement>(
+      'button[aria-label="Attach roadmap.md"]'
+    )!
+    act(() => {
+      attachRoadmapBtn.click()
+    })
+    await flush()
+
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.addAssociation', {
+      tacticalId: 't1',
+      source: 'filesystem',
+      kind: 'file',
+      name: 'roadmap.md',
+      reference: 'notes/roadmap.md'
+    })
+
+    // Switch source to OpenCourse -> table lists offered course and attaches with controlled source
+    act(() => {
+      sourceSelect.value = 'piframe-opencourse'
+      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flush()
+
+    const ocTable = modal.querySelector<HTMLTableElement>('table.org-assoc-table')!
+    expect(ocTable.textContent).toContain('course')
+    expect(ocTable.textContent).toContain('Deep Learning')
+    expect(ocTable.textContent).toContain('.pi/piframe-extension-data/piframe-opencourse/courses/dl-1')
+
+    const attachCourseBtn = ocTable.querySelector<HTMLButtonElement>(
+      'button[aria-label="Attach Deep Learning"]'
+    )!
+    act(() => {
+      attachCourseBtn.click()
+    })
+    await flush()
+
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.addAssociation', {
+      tacticalId: 't1',
+      source: 'piframe-opencourse',
+      kind: 'course',
+      name: 'Deep Learning',
+      reference: '.pi/piframe-extension-data/piframe-opencourse/courses/dl-1'
+    })
+
+    act(() => {
+      unmount()
+    })
+  })
 })

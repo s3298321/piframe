@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { Badge, Banner, IconButton, LoadingState, SearchInput, Tabs } from '@piframe/ui/react'
 import { documentProgressPercent } from '../../core/documents/progress'
 import type { DocumentSummary, ExtensionServicesApi } from '../../shared/types'
-import { AssociateTacticalMenu } from '../components/AssociateTacticalMenu'
+import {
+  AssociateTacticalMenu,
+  formatOpenCourseAssociationReference
+} from '../components/AssociateTacticalMenu'
 import type { Screen } from '../routes'
 import type { OpenCourseClient } from '../rpc-client'
 
@@ -221,7 +224,7 @@ export function DocumentsView({
                       <AssociateTacticalMenu
                         services={services}
                         kind="document"
-                        reference={document.id}
+                        reference={formatOpenCourseAssociationReference('document', document.id)}
                         name={document.title}
                         variant="icon"
                         className="document-card-menu"

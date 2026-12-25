@@ -18,6 +18,7 @@ import {
   EVENT_REVIEW_CHANGED,
   EVENT_RUN_DATA,
   EXTENSION_ID,
+  OPENCOURSE_REL_ROOT,
   type ActiveOpenCourseView,
   type CellRunRequest,
   type CellTarget,
@@ -97,31 +98,56 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     return next
   })
 
-  const unregisterOpener = ctx.services?.register(`organizer.opener.${EXTENSION_ID}`, {
-    open: (params: unknown) => {
-      const rec = asRecord(params)
-      const kind = typeof rec.kind === 'string' ? rec.kind : ''
-      const reference = typeof rec.reference === 'string' ? rec.reference.trim() : ''
-      if (!reference) {
-        return { handled: false, reason: 'Missing or empty reference.' }
+  const resolveNavigationTarget = (
+    kind: string,
+    rawReference: string
+  ): { target: OpenCourseNavigationTarget } | { error: string } => {
+    const normalized = rawReference.trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '')
+    if (!normalized) {
+      return { error: 'Missing or empty reference.' }
+    }
+    if (kind === 'course') {
+      const prefix = `${OPENCOURSE_REL_ROOT}/courses/`
+      const courseId = normalized.startsWith(prefix) ? normalized.slice(prefix.length) : normalized
+      if (!courseId || courseId.includes('/') || courseId === '.' || courseId === '..') {
+        return { error: `Invalid course reference '${rawReference}'.` }
       }
-      let target: OpenCourseNavigationTarget
-      if (kind === 'course') {
-        target = { kind: 'course', courseId: reference }
-      } else if (kind === 'document') {
-        target = { kind: 'documentOverview', documentId: reference }
-      } else {
-        return { handled: false, reason: `Unsupported association kind '${kind}'.` }
+      return { target: { kind: 'course', courseId } }
+    }
+    if (kind === 'document') {
+      const prefix = `${OPENCOURSE_REL_ROOT}/documents/`
+      let docId = normalized.startsWith(prefix) ? normalized.slice(prefix.length) : normalized
+      if (docId.endsWith('/document.pdf')) {
+        docId = docId.slice(0, -'/document.pdf'.length)
       }
-      pendingNavigation = target
-      ctx.emit(EVENT_NAVIGATE, target)
-      return {
-        workspace: {
-          extensionId: EXTENSION_ID,
-          workspaceId: 'opencourse'
-        }
+      if (!docId || docId.includes('/') || docId === '.' || docId === '..') {
+        return { error: `Invalid document reference '${rawReference}'.` }
+      }
+      return { target: { kind: 'documentOverview', documentId: docId } }
+    }
+    return { error: `Unsupported association kind '${kind}'.` }
+  }
+
+  const handleOpenAssociation = (params: unknown) => {
+    const rec = asRecord(params)
+    const kind = typeof rec.kind === 'string' ? rec.kind : ''
+    const reference = typeof rec.reference === 'string' ? rec.reference : ''
+    const resolved = resolveNavigationTarget(kind, reference)
+    if ('error' in resolved) {
+      return { handled: false, reason: resolved.error }
+    }
+    pendingNavigation = resolved.target
+    ctx.emit(EVENT_NAVIGATE, resolved.target)
+    return {
+      workspace: {
+        extensionId: EXTENSION_ID,
+        workspaceId: 'opencourse'
       }
     }
+  }
+
+  const unregisterOpener = ctx.services?.register(`organizer.opener.${EXTENSION_ID}`, {
+    open: handleOpenAssociation
   })
 
   const workerPath = path.join(ctx.extensionDir, 'resources', 'worker.py')
@@ -172,6 +198,27 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     courses,
     documents,
     onReviewChanged: (target) => ctx.emit(EVENT_REVIEW_CHANGED, target)
+  })
+
+  const unregisterProvider = ctx.services?.register(`organizer.provider.${EXTENSION_ID}`, {
+    describe: () => ({ label: 'OpenCourse' }),
+    listAssociations: () => {
+      const courseItems = courses
+        .listCourses()
+        .filter((course) => !course.error)
+        .map((course) => ({
+          kind: 'course',
+          name: course.title,
+          reference: `${OPENCOURSE_REL_ROOT}/courses/${course.courseId}`
+        }))
+      const documentItems = documents.listDocuments().map((doc) => ({
+        kind: 'document',
+        name: doc.title,
+        reference: `${OPENCOURSE_REL_ROOT}/documents/${doc.id}`
+      }))
+      return [...courseItems, ...documentItems]
+    },
+    open: handleOpenAssociation
   })
 
   const hook: OpenCourseHostHook = {
@@ -549,6 +596,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
 
   return async () => {
     pendingNavigation = null
+    unregisterProvider?.()
     unregisterOpener?.()
     if (globalThis.__PIFRAME_OPENCOURSE__ === hook) {
       globalThis.__PIFRAME_OPENCOURSE__ = undefined

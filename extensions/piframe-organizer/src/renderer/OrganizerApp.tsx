@@ -19,6 +19,8 @@ import {
 } from '@piframe/ui/react'
 import type {
   AddAssociationInput,
+  AssociationRepertoireItem,
+  AssociationSourceDescriptor,
   OrganizerActiveItem,
   OrganizerEntityKind,
   OrganizerSnapshot,
@@ -28,6 +30,7 @@ import type {
   UpdatePurposeInput,
   UpdateTacticalInput,
   VaultFileLayerStatus,
+  VaultTreeNode,
   WorkspaceExtensionContext
 } from '../shared/types'
 import { HierarchyStrip, type PurposeFilter } from './components/HierarchyStrip'
@@ -44,6 +47,35 @@ const EMPTY_SNAPSHOT: OrganizerSnapshot = {
     purposes: {},
     goals: {}
   }
+}
+
+function isInternalVaultPath(relPath: string): boolean {
+  return (
+    relPath === '.pi' ||
+    relPath.startsWith('.pi/') ||
+    relPath === '.piframe' ||
+    relPath.startsWith('.piframe/')
+  )
+}
+
+function flattenVaultTreeForAssociations(nodes: VaultTreeNode[]): AssociationRepertoireItem[] {
+  const out: AssociationRepertoireItem[] = []
+  const visit = (list: VaultTreeNode[]): void => {
+    for (const node of list) {
+      if (isInternalVaultPath(node.path)) continue
+      out.push({
+        source: 'filesystem',
+        kind: node.kind,
+        name: node.name,
+        reference: node.path
+      })
+      if (node.kind === 'folder' && Array.isArray(node.children) && node.children.length > 0) {
+        visit(node.children)
+      }
+    }
+  }
+  visit(nodes)
+  return out
 }
 
 const DEFAULT_FILE_LAYER_STATUS: VaultFileLayerStatus = {
@@ -410,6 +442,37 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
     setActiveItem(null)
   }
 
+  const handleListAssociationSources = useCallback(async (): Promise<
+    AssociationSourceDescriptor[]
+  > => {
+    try {
+      const list = await rpc.listAssociationSources()
+      if (Array.isArray(list) && list.length > 0) return list
+    } catch {
+      // Fall back to filesystem source when RPC unavailable.
+    }
+    return [{ source: 'filesystem', label: 'Filesystem' }]
+  }, [rpc])
+
+  const handleListAssociationRepertoire = useCallback(
+    async (source: string): Promise<AssociationRepertoireItem[]> => {
+      if (source === 'filesystem') {
+        const tree = await ctx.vault.getTree()
+        return flattenVaultTreeForAssociations(Array.isArray(tree) ? tree : [])
+      }
+      return rpc.listAssociationRepertoire(source)
+    },
+    [ctx.vault, rpc]
+  )
+
+  const handleSubscribeSourcesChanged = useCallback(
+    (handler: () => void): (() => void) => {
+      if (!ctx.services?.onChanged) return () => {}
+      return ctx.services.onChanged(() => handler())
+    },
+    [ctx.services]
+  )
+
   const handleOpenAssociation = (assoc: TacticalAssociation): void => {
     if (assoc.source === 'filesystem') {
       ctx.onSelectFile(assoc.reference)
@@ -591,6 +654,9 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
           onRemoveAssociation={(tacticalId, associationId) =>
             runMutation(() => rpc.removeAssociation(tacticalId, { associationId }))
           }
+          listAssociationSources={handleListAssociationSources}
+          listAssociationRepertoire={handleListAssociationRepertoire}
+          onAssociationSourcesChanged={handleSubscribeSourcesChanged}
           onOpenAssociation={handleOpenAssociation}
         />
       )}

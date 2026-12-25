@@ -455,7 +455,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
       source: 'piframe-opencourse',
       kind: 'course',
       name: 'Python 101',
-      reference: 'course-123'
+      reference: '.pi/piframe-extension-data/piframe-opencourse/courses/course-123'
     })
 
     // Stale initial has() resolving after onChanged() must NOT overwrite the newer availability state
@@ -629,7 +629,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
       source: 'piframe-opencourse',
       kind: 'course',
       name: 'Python 101',
-      reference: 'course-123'
+      reference: '.pi/piframe-extension-data/piframe-opencourse/courses/course-123'
     })
 
     // 2. CourseDetailView: unassociate already-associated tactical
@@ -674,7 +674,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
       associationId: 'assoc-existing',
       source: 'piframe-opencourse',
       kind: 'course',
-      reference: 'course-123'
+      reference: '.pi/piframe-extension-data/piframe-opencourse/courses/course-123'
     })
 
     // 3. DocumentsView card: associate document without navigating
@@ -720,7 +720,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
       source: 'piframe-opencourse',
       kind: 'document',
       name: 'Systems Paper',
-      reference: 'doc-456'
+      reference: '.pi/piframe-extension-data/piframe-opencourse/documents/doc-456'
     })
 
     // 4. DocumentOverviewView renders Associate button
@@ -867,12 +867,24 @@ describe('piframe-opencourse optional Organizer integration', () => {
       // Pending navigation must be cleared after consumption
       expect(await host.rpcHandlers.get('opencourse.consumePendingNavigation')?.(undefined)).toBeNull()
 
-      // Live open for document while mounted -> emits event & switches to DocumentOverviewView
+      // Live open for document via path reference on organizer.provider.piframe-opencourse
+      expect(host.services.has('organizer.provider.piframe-opencourse')).toBe(true)
+      const described = await host.servicesApi.call('organizer.provider.piframe-opencourse', 'describe')
+      expect(described).toEqual({ label: 'OpenCourse' })
+      const repertoire = await host.servicesApi.call(
+        'organizer.provider.piframe-opencourse',
+        'listAssociations'
+      )
+      expect(Array.isArray(repertoire)).toBe(true)
+
       host.emitted.length = 0
       const docOpenResult = await host.servicesApi.call(
-        'organizer.opener.piframe-opencourse',
+        'organizer.provider.piframe-opencourse',
         'open',
-        { kind: 'document', reference: 'doc-456' }
+        {
+          kind: 'document',
+          reference: '.pi/piframe-extension-data/piframe-opencourse/documents/doc-456'
+        }
       )
       expect(docOpenResult).toEqual({
         workspace: { extensionId: 'piframe-opencourse', workspaceId: 'opencourse' }
@@ -899,6 +911,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
       })
     } finally {
       await dispose()
+      expect(host.services.has('organizer.provider.piframe-opencourse')).toBe(false)
       expect(host.services.has('organizer.opener.piframe-opencourse')).toBe(false)
     }
   })

@@ -12,6 +12,9 @@ import {
   EVENT_ORGANIZER_CHANGED,
   SERVICE_ASSOCIATIONS,
   SERVICE_OPENER_PREFIX,
+  SERVICE_PROVIDER_PREFIX,
+  type AssociationRepertoireItem,
+  type AssociationSourceDescriptor,
   type FileLayerActionResult,
   type FileTreeContextAction,
   type OrganizerActiveItem,
@@ -485,6 +488,65 @@ export function activate(ctx: PiframeMainContext): () => void {
     return { kind, id }
   })
 
+  ctx.registerRpc(
+    'organizer.listAssociationSources',
+    async (): Promise<AssociationSourceDescriptor[]> => {
+      const providers: AssociationSourceDescriptor[] = []
+      const seen = new Set<string>(['filesystem'])
+      for (const serviceName of ctx.services.list()) {
+        if (!serviceName.startsWith(SERVICE_PROVIDER_PREFIX)) continue
+        const source = serviceName.slice(SERVICE_PROVIDER_PREFIX.length).trim()
+        if (!source || seen.has(source)) continue
+        seen.add(source)
+        let label = source
+        try {
+          const info = await ctx.services.call(serviceName, 'describe')
+          const rec = asRecord(info)
+          if (typeof rec.label === 'string' && rec.label.trim().length > 0) {
+            label = rec.label.trim()
+          }
+        } catch {
+          // Optional describe() — fall back to extension ID.
+        }
+        providers.push({ source, label })
+      }
+      providers.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }))
+      return [{ source: 'filesystem', label: 'Filesystem' }, ...providers]
+    }
+  )
+
+  ctx.registerRpc(
+    'organizer.listAssociationRepertoire',
+    async (params): Promise<AssociationRepertoireItem[]> => {
+      const rec = asRecord(params)
+      const source = requireString(rec, 'source')
+      if (source === 'filesystem') {
+        return []
+      }
+      const serviceName = `${SERVICE_PROVIDER_PREFIX}${source}`
+      if (!ctx.services.has(serviceName)) {
+        return []
+      }
+      const raw = await ctx.services.call(serviceName, 'listAssociations')
+      const list = Array.isArray(raw)
+        ? raw
+        : Array.isArray(asRecord(raw).items)
+          ? (asRecord(raw).items as unknown[])
+          : []
+      const items: AssociationRepertoireItem[] = []
+      for (const entry of list) {
+        const item = asRecord(entry)
+        const kind = typeof item.kind === 'string' ? item.kind.trim() : ''
+        const name = typeof item.name === 'string' ? item.name.trim() : ''
+        const reference = typeof item.reference === 'string' ? item.reference.trim() : ''
+        if (!kind || !name || !reference) continue
+        // `source` is strictly controlled by Organizer from the registered provider name.
+        items.push({ source, kind, name, reference })
+      }
+      return items
+    }
+  )
+
   ctx.registerRpc('organizer.openAssociation', async (params): Promise<OpenAssociationResult> => {
     if (!store) {
       return { handled: false, reason: 'No vault is currently open.' }
@@ -502,32 +564,39 @@ export function activate(ctx: PiframeMainContext): () => void {
       }
     }
 
-    const serviceName = `${SERVICE_OPENER_PREFIX}${source}`
-    if (!ctx.services.has(serviceName)) {
+    const providerService = `${SERVICE_PROVIDER_PREFIX}${source}`
+    const openerService = `${SERVICE_OPENER_PREFIX}${source}`
+    const candidates = [providerService, openerService].filter((svc) => ctx.services.has(svc))
+    if (candidates.length === 0) {
       return {
         handled: false,
         reason: `No opener registered for source '${source}'.`
       }
     }
 
-    try {
-      const result = await ctx.services.call(serviceName, 'open', { kind, name, reference })
-      const resultRec = asRecord(result)
-      if (resultRec.handled === false) {
-        return {
-          handled: false,
-          ...(typeof resultRec.reason === 'string' && resultRec.reason
-            ? { reason: resultRec.reason }
-            : {})
+    let lastError: string | null = null
+    for (const serviceName of candidates) {
+      try {
+        const result = await ctx.services.call(serviceName, 'open', { kind, name, reference })
+        const resultRec = asRecord(result)
+        if (resultRec.handled === false) {
+          return {
+            handled: false,
+            ...(typeof resultRec.reason === 'string' && resultRec.reason
+              ? { reason: resultRec.reason }
+              : {})
+          }
         }
+        const workspace = extractWorkspaceTarget(result)
+        return workspace ? { handled: true, workspace } : { handled: true }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err)
       }
-      const workspace = extractWorkspaceTarget(result)
-      return workspace ? { handled: true, workspace } : { handled: true }
-    } catch (err) {
-      return {
-        handled: false,
-        reason: err instanceof Error ? err.message : String(err)
-      }
+    }
+
+    return {
+      handled: false,
+      reason: lastError ?? `No opener registered for source '${source}'.`
     }
   })
 

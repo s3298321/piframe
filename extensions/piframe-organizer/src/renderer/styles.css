@@ -720,16 +720,122 @@
   padding: 0.15rem 0.35rem;
 }
 
-.org-assoc-add-form {
+.org-assoc-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.3rem;
+}
+
+.org-assoc-picker-controls {
   display: flex;
   align-items: center;
   gap: 0.45rem;
-  margin-top: 0.25rem;
 }
 
-.org-assoc-add-form .pf-input {
+.org-assoc-picker-controls .pf-select {
+  flex: 0 1 220px;
+  min-width: 160px;
+}
+
+.org-assoc-picker-controls .pf-input {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.org-assoc-table-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-md, 8px);
+  background: color-mix(in srgb, var(--bg) 55%, var(--card));
+  max-height: 220px;
+  overflow: auto;
+}
+
+.org-assoc-table-empty {
+  padding: 0.65rem 0.75rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.org-assoc-table-error {
+  color: var(--err);
+}
+
+.org-assoc-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.78rem;
+}
+
+.org-assoc-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  font-size: 0.7rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  padding: 0.42rem 0.55rem;
+}
+
+.org-assoc-table thead th:nth-child(1) {
+  width: 86px;
+}
+
+.org-assoc-table thead th:nth-child(2) {
+  width: 34%;
+}
+
+.org-assoc-table thead th:nth-child(4) {
+  width: 40px;
+}
+
+.org-assoc-table tbody td {
+  padding: 0.34rem 0.55rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  color: var(--fg);
+  vertical-align: middle;
+}
+
+.org-assoc-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.org-assoc-table tbody tr:hover td {
+  background: var(--hover-bg);
+}
+
+.org-assoc-col-kind {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.org-assoc-col-name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.org-assoc-col-ref {
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.org-assoc-col-action {
+  text-align: right;
+  padding-right: 0.35rem;
 }
 
 /* ---------- Journal Timeline ---------- */

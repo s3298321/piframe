@@ -11,7 +11,10 @@ import type {
   ReviewCount,
   ReviewSummary
 } from '../../shared/types'
-import { AssociateTacticalMenu } from '../components/AssociateTacticalMenu'
+import {
+  AssociateTacticalMenu,
+  formatOpenCourseAssociationReference
+} from '../components/AssociateTacticalMenu'
 import CompletionMark from '../components/CompletionMark'
 import CourseDescription from '../components/CourseDescription'
 import CoursePrerequisites from '../components/CoursePrerequisites'
@@ -140,7 +143,7 @@ export function CourseDetailView({
               <AssociateTacticalMenu
                 services={services}
                 kind="course"
-                reference={course.courseId}
+                reference={formatOpenCourseAssociationReference('course', course.courseId)}
                 name={course.title}
                 variant="button"
               />

@@ -1,8 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { Icon, Menu, type MenuItem } from '@piframe/ui/react'
-import { EXTENSION_ID, type ExtensionServicesApi } from '../../shared/types'
+import {
+  EXTENSION_ID,
+  OPENCOURSE_REL_ROOT,
+  type ExtensionServicesApi
+} from '../../shared/types'
 
 const ASSOCIATIONS_SERVICE = 'organizer.associations'
+
+export function formatOpenCourseAssociationReference(
+  kind: 'course' | 'document',
+  id: string
+): string {
+  const folder = kind === 'course' ? 'courses' : 'documents'
+  return `${OPENCOURSE_REL_ROOT}/${folder}/${id}`
+}
+
+function matchesAssociationReference(
+  kind: 'course' | 'document',
+  storedReference: string,
+  targetReference: string
+): boolean {
+  if (storedReference === targetReference) return true
+  const prefix = `${OPENCOURSE_REL_ROOT}/${kind === 'course' ? 'courses' : 'documents'}/`
+  const bareTarget = targetReference.startsWith(prefix)
+    ? targetReference.slice(prefix.length)
+    : targetReference
+  const bareStored = storedReference.startsWith(prefix)
+    ? storedReference.slice(prefix.length)
+    : storedReference
+  return bareStored === bareTarget
+}
 
 interface AssociationEntry {
   id: string
@@ -165,7 +193,7 @@ export function AssociateTacticalMenu({
           (assoc) =>
             assoc.source === EXTENSION_ID &&
             assoc.kind === kind &&
-            assoc.reference === reference
+            matchesAssociationReference(kind, assoc.reference, reference)
         )
         const label = tactical.strategicGoalTitle
           ? `${tactical.title} (${tactical.strategicGoalTitle})`
