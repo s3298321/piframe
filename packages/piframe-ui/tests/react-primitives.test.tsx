@@ -428,4 +428,58 @@ describe('Menu & ContextMenu cascading submenus', () => {
     })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('preserves child highlight and nested grandchild submenu when re-hovering or clicking an already keyboard-opened parent', () => {
+    mount(
+      <ContextMenu
+        point={{ x: 40, y: 40 }}
+        onClose={vi.fn()}
+        items={[
+          {
+            id: 'level1',
+            label: 'Level 1',
+            children: [
+              {
+                id: 'level2',
+                label: 'Level 2',
+                children: [{ id: 'level3', label: 'Level 3', onSelect: vi.fn() }]
+              }
+            ]
+          }
+        ]}
+      />
+    )
+    const rootMenu = document.body.querySelector<HTMLElement>('[role="menu"]')!
+    const level1Btn = Array.from(rootMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (el) => /Level 1/i.test(el.textContent ?? '')
+    )!
+
+    // Open level 2 with ArrowRight, then level 3 with ArrowRight
+    act(() => {
+      rootMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    const menusAfterL2 = document.body.querySelectorAll<HTMLElement>('[role="menu"]')
+    expect(menusAfterL2).toHaveLength(2)
+    act(() => {
+      menusAfterL2[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(3)
+
+    const level2Btn = Array.from(menusAfterL2[1]!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (el) => /Level 2/i.test(el.textContent ?? '')
+    )!
+    expect(level2Btn.classList.contains('active')).toBe(true)
+
+    // Re-hovering and clicking level 1 must not clear level 2's highlight or collapse level 3
+    act(() => {
+      level1Btn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      level1Btn.click()
+    })
+    const menusAfterRehover = document.body.querySelectorAll<HTMLElement>('[role="menu"]')
+    expect(menusAfterRehover).toHaveLength(3)
+    const level2BtnAfter = Array.from(
+      menusAfterRehover[1]!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => /Level 2/i.test(el.textContent ?? ''))!
+    expect(level2BtnAfter.classList.contains('active')).toBe(true)
+  })
 })

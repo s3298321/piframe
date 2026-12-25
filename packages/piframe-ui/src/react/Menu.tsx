@@ -94,12 +94,15 @@ function MenuPortal({
   const closeRoot = onCloseRoot ?? onClose
 
   const openSubmenu = useCallback((index: number, focus: boolean): void => {
+    if (!focus && openSubmenuIndexRef.current === index) return
+    openSubmenuIndexRef.current = index
     setOpenSubmenuIndex(index)
     setSubmenuAutoFocus(focus)
     setSubmenuFocusTick((tick) => (focus ? tick + 1 : 0))
   }, [])
 
   const clearSubmenu = useCallback((): void => {
+    openSubmenuIndexRef.current = null
     setOpenSubmenuIndex(null)
     setSubmenuAutoFocus(false)
     setSubmenuFocusTick(0)
