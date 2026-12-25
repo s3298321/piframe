@@ -7,11 +7,15 @@
   "files": [
     "index.ts",
     "dist/piframe/",
-    "resources/"
+    "resources/",
+    "skills/"
   ],
   "pi": {
     "extensions": [
       "./index.ts"
+    ],
+    "skills": [
+      "./skills"
     ]
   },
   "piframe": {

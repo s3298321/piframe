@@ -835,4 +835,22 @@ describe('piframe-organizer Pi tools', () => {
       (await callTool('organizer_get', { entityType: 'purpose', id: purpose.id })).isError
     ).toBeUndefined()
   })
+
+  it('ships the organizer-planning Pi skill in package.json with valid frontmatter and accurate tool names', () => {
+    const extRoot = path.resolve(import.meta.dirname, '..')
+    const pkg = JSON.parse(readFileSync(path.join(extRoot, 'package.json'), 'utf8')) as {
+      files?: string[]
+      pi?: { skills?: string[] }
+    }
+    expect(pkg.files).toContain('skills/')
+    expect(pkg.pi?.skills).toContain('./skills')
+
+    const skillPath = path.join(extRoot, 'skills', 'organizer-planning', 'SKILL.md')
+    expect(existsSync(skillPath)).toBe(true)
+    const content = readFileSync(skillPath, 'utf8')
+    expect(content).toMatch(/^---\nname: organizer-planning\ndescription: .+\n---/m)
+    for (const toolName of EXPECTED_TOOLS) {
+      expect(content).toContain(toolName)
+    }
+  })
 })
