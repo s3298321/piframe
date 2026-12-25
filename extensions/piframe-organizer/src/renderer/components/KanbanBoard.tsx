@@ -45,6 +45,29 @@ export function matchesTacticalSearch(tactical: OrganizerTactical, query: string
   return tactical.journal.some((entry) => entry.text.toLowerCase().includes(normalized))
 }
 
+/**
+ * Sorts tacticals within a column by nearest (lowest) target date ascending.
+ * Items with a target date come before items without one; ties break deterministically.
+ */
+export function sortTacticalsByTargetDate(
+  tacticals: readonly OrganizerTactical[]
+): OrganizerTactical[] {
+  return [...tacticals].sort((a, b) => {
+    const aDate = a.targetDate?.trim() || null
+    const bDate = b.targetDate?.trim() || null
+    if (aDate && bDate && aDate !== bDate) {
+      return aDate.localeCompare(bDate)
+    }
+    if (aDate && !bDate) return -1
+    if (!aDate && bDate) return 1
+    return (
+      a.createdAt.localeCompare(b.createdAt) ||
+      a.title.localeCompare(b.title) ||
+      a.id.localeCompare(b.id)
+    )
+  })
+}
+
 const ASSOC_GAP_PX = 5
 const ASSOC_MORE_WIDTH_PX = 24
 
@@ -433,7 +456,7 @@ export function KanbanBoard({
             <KanbanColumn
               key={column.state}
               column={column}
-              cards={tacticals.filter((t) => t.state === column.state)}
+              cards={sortTacticalsByTargetDate(tacticals.filter((t) => t.state === column.state))}
               isDropTarget={dropState === column.state}
               draggingId={draggingId}
               renderGoalPill={renderGoalPill}

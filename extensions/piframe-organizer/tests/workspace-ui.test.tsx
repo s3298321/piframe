@@ -1582,4 +1582,84 @@ describe('OrganizerApp Workspace UI', () => {
       unmount()
     })
   })
+
+  it('sorts tacticals inside each column by nearest (lowest) target date first, with dateless tacticals last', async () => {
+    const snap = makeBaseSnapshot()
+    snap.tacticals = [
+      {
+        id: 't-nodate',
+        strategicGoalId: 'g1',
+        title: 'No Deadline Yet',
+        objective: '',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z'
+      },
+      {
+        id: 't-later',
+        strategicGoalId: 'g1',
+        title: 'Later Deadline',
+        objective: '',
+        result: '',
+        targetDate: '2027-03-15',
+        state: 'requires_action',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-12-02T00:00:00.000Z',
+        updatedAt: '2026-12-02T00:00:00.000Z'
+      },
+      {
+        id: 't-soonest',
+        strategicGoalId: 'g1',
+        title: 'Soonest Deadline',
+        objective: '',
+        result: '',
+        targetDate: '2026-12-26',
+        state: 'requires_action',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-12-05T00:00:00.000Z',
+        updatedAt: '2026-12-05T00:00:00.000Z'
+      },
+      {
+        id: 't-middle',
+        strategicGoalId: 'g1',
+        title: 'Middle Deadline',
+        objective: '',
+        result: '',
+        targetDate: '2027-01-10',
+        state: 'requires_action',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-12-04T00:00:00.000Z',
+        updatedAt: '2026-12-04T00:00:00.000Z'
+      }
+    ]
+
+    const harness = makeHarness({ snapshot: snap })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    const reqActionCol = container.querySelector<HTMLElement>(
+      '.org-column[data-state="requires_action"]'
+    )!
+    expect(
+      Array.from(reqActionCol.querySelectorAll('.org-card-title-btn')).map((el) => el.textContent)
+    ).toEqual(['Soonest Deadline', 'Middle Deadline', 'Later Deadline', 'No Deadline Yet'])
+
+    act(() => {
+      unmount()
+    })
+  })
 })
