@@ -1228,4 +1228,119 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       vm.close()
     }
   })
+
+  it('drops stale context actions and routes if vault closes, switches, or provider unregisters mid-await', async () => {
+    mkdirSync(path.join(vaultDir, 'notes'), { recursive: true })
+    writeFileSync(path.join(vaultDir, 'notes', 'a.md'), '# A\n', 'utf8')
+    const secondVault = path.join(tempDir, 'vault-2')
+    mkdirSync(path.join(secondVault, 'notes'), { recursive: true })
+    writeFileSync(path.join(secondVault, 'notes', 'a.md'), '# A2\n', 'utf8')
+
+    const vm = new VaultManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
+    vm.open(vaultDir)
+
+    try {
+      // 1. Provider unregistered while getContextActions is awaiting
+      let resolveUnreg!: (value: Array<{ id: string; label: string }>) => void
+      let markUnregStarted!: () => void
+      const unregStarted = new Promise<void>((r) => {
+        markUnregStarted = r
+      })
+      const unregRunCalls: string[] = []
+      const unregister = vm.registerContextActionProvider('temp-ext', {
+        getContextActions: () => {
+          markUnregStarted()
+          return new Promise((r) => {
+            resolveUnreg = r
+          })
+        },
+        runContextAction: (_vp, actionId) => {
+          unregRunCalls.push(actionId)
+          return { status: 'ok' }
+        }
+      })
+
+      const unregPromise = vm.getNodeContextActions('notes/a.md')
+      await unregStarted
+      unregister()
+      resolveUnreg([{ id: 'gone', label: 'Gone' }])
+      expect(await unregPromise).toEqual([])
+      expect(await vm.runNodeContextAction('ext:temp-ext:gone', 'notes/a.md')).toMatchObject({
+        status: 'error'
+      })
+      expect(unregRunCalls).toEqual([])
+
+      // 2. Vault closed while getContextActions is awaiting
+      let resolveClose!: (value: Array<{ id: string; label: string }>) => void
+      let markCloseStarted!: () => void
+      const closeStarted = new Promise<void>((r) => {
+        markCloseStarted = r
+      })
+      const staleRunCalls: string[] = []
+      const unregisterStale = vm.registerContextActionProvider('slow-ext', {
+        getContextActions: () => {
+          markCloseStarted()
+          return new Promise((r) => {
+            resolveClose = r
+          })
+        },
+        runContextAction: (_vp, actionId) => {
+          staleRunCalls.push(actionId)
+          return { status: 'ok' }
+        }
+      })
+      // Register a second provider on the same extension ID to prove stale route is NOT inserted
+      const freshRunCalls: string[] = []
+      vm.registerContextActionProvider('slow-ext', {
+        getContextActions: () => [],
+        runContextAction: (_vp, actionId) => {
+          freshRunCalls.push(actionId)
+          return { status: 'ok' }
+        }
+      })
+
+      const closePromise = vm.getNodeContextActions('notes/a.md')
+      await closeStarted
+      vm.close()
+      resolveClose([{ id: 'stale', label: 'Stale' }])
+      expect(await closePromise).toEqual([])
+
+      // Re-open vault; route for 'stale' must not point to the stale first provider
+      vm.open(vaultDir)
+      expect(await vm.runNodeContextAction('ext:slow-ext:stale', 'notes/a.md')).toEqual({
+        status: 'ok'
+      })
+      expect(staleRunCalls).toEqual([])
+      expect(freshRunCalls).toEqual(['stale'])
+
+      // 3. Vault switched while getContextActions is awaiting
+      let resolveSwitch!: (value: Array<{ id: string; label: string }>) => void
+      let markSwitchStarted!: () => void
+      const switchStarted = new Promise<void>((r) => {
+        markSwitchStarted = r
+      })
+      unregisterStale()
+      const switchRunCalls: string[] = []
+      vm.registerContextActionProvider('switch-ext', {
+        getContextActions: () => {
+          markSwitchStarted()
+          return new Promise((r) => {
+            resolveSwitch = r
+          })
+        },
+        runContextAction: (_vp, actionId) => {
+          switchRunCalls.push(actionId)
+          return { status: 'ok' }
+        }
+      })
+      const switchPromise = vm.getNodeContextActions('notes/a.md')
+      await switchStarted
+      vm.open(secondVault)
+      resolveSwitch([{ id: 'from-v1', label: 'From V1' }])
+      expect(await switchPromise).toEqual([])
+      expect(switchRunCalls).toEqual([])
+    } finally {
+      vm.close()
+    }
+  })
 })

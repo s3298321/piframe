@@ -426,10 +426,26 @@ export class VaultManager {
       merged.push(...this.fileLayer.getContextActions(vaultPath, node))
     }
 
-    for (const [extensionId, providers] of this.contextActionProviders.entries()) {
-      for (const provider of [...providers]) {
+    const providerSnapshot = [...this.contextActionProviders.entries()].map(
+      ([extensionId, providers]) => [extensionId, [...providers]] as const
+    )
+
+    for (const [extensionId, providers] of providerSnapshot) {
+      for (const provider of providers) {
+        if (this.active?.vaultPath !== vaultPath) {
+          return []
+        }
+        if (!this.contextActionProviders.get(extensionId)?.includes(provider)) {
+          continue
+        }
         try {
           const actions = await provider.getContextActions(vaultPath, node)
+          if (this.active?.vaultPath !== vaultPath) {
+            return []
+          }
+          if (!this.contextActionProviders.get(extensionId)?.includes(provider)) {
+            continue
+          }
           if (!Array.isArray(actions) || actions.length === 0) continue
           const rawIds: string[] = []
           collectRawActionIds(actions, rawIds)
@@ -438,6 +454,9 @@ export class VaultManager {
           }
           merged.push(...namespaceContextActions(extensionId, actions))
         } catch {
+          if (this.active?.vaultPath !== vaultPath) {
+            return []
+          }
           // Isolate extension context action provider failures.
         }
       }

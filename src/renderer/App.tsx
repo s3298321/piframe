@@ -540,8 +540,20 @@ function VaultWorkspaceShell({
     targetPath?: string | null
     reason?: string
     onUnlocked?: () => Promise<void> | void
-    onCancel?: () => void
   } | null>(null)
+  const pendingFileLayerCancelRef = useRef<(() => void) | null>(null)
+  const fileLayerStatusRef = useRef<VaultFileLayerStatus | null>(fileLayerStatus)
+  fileLayerStatusRef.current = fileLayerStatus
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      const cancel = pendingFileLayerCancelRef.current
+      pendingFileLayerCancelRef.current = null
+      cancel?.()
+    }
+  }, [])
   const [sessionFileOverrides, setSessionFileOverrides] = useState<Record<string, string>>({})
   const [trustDecisionBusy, setTrustDecisionBusy] = useState(false)
 
@@ -1234,23 +1246,29 @@ function VaultWorkspaceShell({
   }, [fileLayerStatus])
 
   const dismissFileLayerPrompt = useCallback((): void => {
-    setPendingFileLayerPrompt((current) => {
-      current?.onCancel?.()
-      return null
-    })
+    const cancel = pendingFileLayerCancelRef.current
+    pendingFileLayerCancelRef.current = null
+    setPendingFileLayerPrompt(null)
+    cancel?.()
   }, [])
 
   const requestFileLayerAuth = useCallback(
     async (opts?: { mode?: 'unlock' | 'setup'; reason?: string }): Promise<boolean> => {
       const status =
-        (await window.piframe.vault.getFileLayerStatus?.().catch(() => null)) ?? fileLayerStatus
-      if (!status?.registered || !status.promptEntryUrl) {
+        (await window.piframe.vault.getFileLayerStatus?.().catch(() => null)) ??
+        fileLayerStatusRef.current
+      if (!mountedRef.current) {
+        return false
+      }
+      if (!status?.registered || !status.extensionId || !status.promptEntryUrl) {
         return false
       }
       const mode: 'unlock' | 'setup' = opts?.mode ?? (status.initialized ? 'unlock' : 'setup')
       if (mode === 'unlock' && status.initialized && !status.locked) {
+        setFileLayerStatus(status)
         return true
       }
+      setFileLayerStatus(status)
       return await new Promise<boolean>((resolve) => {
         let settled = false
         const resolveOnce = (value: boolean): void => {
@@ -1258,18 +1276,25 @@ function VaultWorkspaceShell({
           settled = true
           resolve(value)
         }
-        setPendingFileLayerPrompt((prev) => {
-          prev?.onCancel?.()
-          return {
-            mode,
-            ...(opts?.reason ? { reason: opts.reason } : {}),
-            onUnlocked: () => resolveOnce(true),
-            onCancel: () => resolveOnce(false)
+        const prevCancel = pendingFileLayerCancelRef.current
+        const cancelCurrent = (): void => {
+          resolveOnce(false)
+        }
+        pendingFileLayerCancelRef.current = cancelCurrent
+        prevCancel?.()
+        setPendingFileLayerPrompt({
+          mode,
+          ...(opts?.reason ? { reason: opts.reason } : {}),
+          onUnlocked: () => {
+            if (pendingFileLayerCancelRef.current === cancelCurrent) {
+              pendingFileLayerCancelRef.current = null
+            }
+            resolveOnce(true)
           }
         })
       })
     },
-    [fileLayerStatus]
+    []
   )
 
   const fileLayerApi = useMemo<ExtensionFileLayerApi>(
@@ -1333,11 +1358,10 @@ function VaultWorkspaceShell({
         }
       },
       onCancel: () => {
-        promptState.onCancel?.()
-        setPendingFileLayerPrompt(null)
+        dismissFileLayerPrompt()
       }
     }
-  }, [pendingFileLayerPrompt, fileLayerPrompt, vault.path, themeState])
+  }, [pendingFileLayerPrompt, fileLayerPrompt, vault.path, themeState, dismissFileLayerPrompt])
 
   const activeFileHandler = useMemo(
     () =>
