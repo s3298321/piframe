@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import os from 'node:os'
@@ -911,5 +912,77 @@ describe('piframe-organizer Pi tools', () => {
     expect(fetchedP).toMatchObject({ title: 'Weekly review', definition: 'Stay aligned' })
     expect(fetchedG).toMatchObject({ title: 'Weekly review', result: 'Consistent cadence' })
     expect(fetchedT).toMatchObject({ title: 'Weekly review', objective: 'Audit board' })
+  })
+
+  it('rejects forged stored JSON IDs and symlinked storage directories in vanilla Pi tools', async () => {
+    const tacticalsDir = path.join(tmpDir, ORGANIZER_REL_ROOT, 'tacticals')
+    mkdirSync(tacticalsDir, { recursive: true })
+    const now = new Date().toISOString()
+
+    // 1. Tampered JSON with forged traversal ID inside a valid filename
+    writeFileSync(
+      path.join(tacticalsDir, 'Safe--legit-pi.json'),
+      JSON.stringify({
+        id: '../../../pwned',
+        strategicGoalId: null,
+        title: 'Safe',
+        objective: 'Tampered',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: now,
+        updatedAt: now
+      }),
+      'utf8'
+    )
+
+    const getTampered = await callTool('organizer_get', { entityType: 'tactical', id: 'legit-pi' })
+    expect(getTampered.isError).toBe(true)
+    const updateTampered = await callTool('organizer_update_tactical', {
+      id: 'legit-pi',
+      title: 'Renamed'
+    })
+    expect(updateTampered.isError).toBe(true)
+    rmSync(path.join(tacticalsDir, 'Safe--legit-pi.json'))
+
+    // 2. Escaping file symlink inside tacticals/ is never read or deleted
+    const notesDir = path.join(tmpDir, 'notes')
+    mkdirSync(notesDir, { recursive: true })
+    const outsideFile = path.join(notesDir, 'outside.json')
+    writeFileSync(
+      outsideFile,
+      JSON.stringify({
+        id: 'sym-pi',
+        strategicGoalId: null,
+        title: 'Outside',
+        objective: 'Keep safe',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: now,
+        updatedAt: now
+      }),
+      'utf8'
+    )
+    symlinkSync(outsideFile, path.join(tacticalsDir, 'Outside--sym-pi.json'))
+    const listed = parseResult<{ tacticals: unknown[] }>(await callTool('organizer_list', {}))
+    expect(listed.tacticals).toEqual([])
+    expect((await callTool('organizer_delete', { entityType: 'tactical', id: 'sym-pi' })).isError).toBe(
+      true
+    )
+    expect(existsSync(outsideFile)).toBe(true)
+
+    // 3. Symlinked collection directory pointing inside the vault outside extension-data is rejected
+    rmSync(tacticalsDir, { recursive: true, force: true })
+    symlinkSync(notesDir, tacticalsDir)
+    expect((await callTool('organizer_list', { entityType: 'tactical' })).isError).toBe(true)
+    expect((await callTool('organizer_create_tactical', { title: 'Blocked' })).isError).toBe(true)
+    expect(readdirSync(notesDir)).toEqual(['outside.json'])
   })
 })

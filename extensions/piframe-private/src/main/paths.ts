@@ -204,9 +204,9 @@ export function isExtensionDataPath(relPath: string): boolean {
 }
 
 /**
- * Resolves a vault-relative file path strictly inside an extension-data directory
+ * Resolves a vault-relative file path strictly inside its intended extension-data directory
  * (`.pi/piframe-extension-data/<extId>/...` or `.piframe/extension-data/<extId>/...`)
- * with full symlink containment against `vaultPath`.
+ * with full canonical containment of the target path and its closest existing ancestor.
  */
 export function resolveExtensionDataPath(
   vaultPath: string,
@@ -222,9 +222,47 @@ export function resolveExtensionDataPath(
   }
 
   const realRoot = realpathSync(vaultPath)
+  const parts = normalized.split('/')
+  const [rootDir, tierDir, extId] = parts as [string, string, string]
+  const expectedExtRoot = path.resolve(realRoot, rootDir, tierDir, extId)
+
+  // Verify no existing prefix segment up to `<vault>/<root>/<tier>/<extId>` is a symlink
+  // or resolves outside its exact canonical location.
+  let prefixPath = realRoot
+  for (const seg of [rootDir, tierDir, extId]) {
+    prefixPath = path.join(prefixPath, seg)
+    let prefixStat
+    try {
+      prefixStat = lstatSync(prefixPath)
+    } catch (err) {
+      if (getNodeErrorCode(err) === 'ENOENT') {
+        break
+      }
+      throw err
+    }
+    if (prefixStat.isSymbolicLink()) {
+      throw new VaultPathError(
+        'EACCES',
+        `Extension-data directory must not be a symlink: ${relPath}`
+      )
+    }
+    let realPrefix: string
+    try {
+      realPrefix = realpathSync(prefixPath)
+    } catch {
+      throw new VaultPathError('EACCES', `Unresolvable extension-data directory: ${relPath}`)
+    }
+    if (realPrefix !== prefixPath) {
+      throw new VaultPathError(
+        'EACCES',
+        `Extension-data directory resolves outside canonical root: ${relPath}`
+      )
+    }
+  }
+
   const candidate = path.resolve(realRoot, normalized)
-  if (!isPathInsideRoot(realRoot, candidate)) {
-    throw new VaultPathError('EACCES', `Path escapes vault root: ${relPath}`)
+  if (!isPathInsideRoot(expectedExtRoot, candidate) || candidate === expectedExtRoot) {
+    throw new VaultPathError('EACCES', `Path escapes extension-data root: ${relPath}`)
   }
 
   let existsOnDisk = false
@@ -242,22 +280,35 @@ export function resolveExtensionDataPath(
     } catch {
       throw new VaultPathError('EACCES', `Unresolvable or broken symlink: ${relPath}`)
     }
-    if (!isPathInsideRoot(realRoot, realCandidate)) {
-      throw new VaultPathError('EACCES', `Symlink escapes vault root: ${relPath}`)
+    if (!isPathInsideRoot(expectedExtRoot, realCandidate) || realCandidate === expectedExtRoot) {
+      throw new VaultPathError('EACCES', `Symlink escapes extension-data root: ${relPath}`)
     }
-    return { normalized, absPath: candidate }
+    return { normalized, absPath: realCandidate }
   }
 
   if (options?.mustExist) {
     throw new VaultPathError('ENOENT', `Path does not exist in vault: ${relPath}`)
   }
 
+  const extRootExists = existsSync(expectedExtRoot)
   let ancestor = path.dirname(candidate)
+  let canonicalAbs = candidate
   while (isPathInsideRoot(realRoot, ancestor)) {
     try {
       const realAncestor = realpathSync(ancestor)
       if (!isPathInsideRoot(realRoot, realAncestor)) {
         throw new VaultPathError('EACCES', `Ancestor symlink escapes vault root: ${relPath}`)
+      }
+      if (extRootExists && !isPathInsideRoot(expectedExtRoot, realAncestor)) {
+        throw new VaultPathError(
+          'EACCES',
+          `Ancestor symlink escapes extension-data root: ${relPath}`
+        )
+      }
+      const tail = path.relative(ancestor, candidate)
+      canonicalAbs = tail ? path.join(realAncestor, tail) : realAncestor
+      if (!isPathInsideRoot(expectedExtRoot, canonicalAbs) || canonicalAbs === expectedExtRoot) {
+        throw new VaultPathError('EACCES', `Resolved path escapes extension-data root: ${relPath}`)
       }
       break
     } catch (err) {
@@ -270,7 +321,7 @@ export function resolveExtensionDataPath(
     }
   }
 
-  return { normalized, absPath: candidate }
+  return { normalized, absPath: canonicalAbs }
 }
 
 export function isSymlinkEscapingVault(realRoot: string, absPath: string): boolean {

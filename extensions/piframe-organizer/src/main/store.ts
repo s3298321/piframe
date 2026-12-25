@@ -15,9 +15,11 @@
 import { randomUUID } from 'node:crypto'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -48,10 +50,13 @@ import {
 } from '../shared/types'
 
 const MAX_TITLE_FILENAME_LEN = 80
+const MAX_ENTITY_ID_LEN = 128
+const VALID_ENTITY_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const JSON_SUFFIX = '.json'
 const ENCRYPTED_SUFFIX = '.json.pifenc'
 const PIFENC_EXT = '.pifenc'
 const LOCKED_ERROR_PREFIX = 'PIFRAME_FILE_LAYER_LOCKED:'
+const ORGANIZER_PREFIX_SEGMENTS = ORGANIZER_REL_ROOT.split('/')
 
 type AnyOrganizerEntity = OrganizerPurpose | OrganizerStrategicGoal | OrganizerTactical
 
@@ -87,6 +92,173 @@ export function sanitizeFilenameTitle(title: string): string {
 }
 
 /**
+ * Validates that an organizer entity ID is a safe single-segment identifier
+ * (no path separators, traversal sequences, `--` separator, leading dots, or control chars).
+ */
+export function isValidEntityId(id: unknown): id is string {
+  if (typeof id !== 'string') return false
+  if (id.length === 0 || id.length > MAX_ENTITY_ID_LEN) return false
+  if (id.includes('..') || id.includes('--')) return false
+  return VALID_ENTITY_ID_RE.test(id)
+}
+
+function assertValidEntityId(id: unknown, context: string): string {
+  if (!isValidEntityId(id)) {
+    throw new Error(`Invalid entity ID in ${context}.`)
+  }
+  return id
+}
+
+function isPathInsideRoot(realRoot: string, candidate: string): boolean {
+  const relative = path.relative(realRoot, candidate)
+  if (relative === '') return true
+  return !relative.startsWith('..') && !path.isAbsolute(relative)
+}
+
+function getNodeErrorCode(err: unknown): string | undefined {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const code = (err as { code?: unknown }).code
+    return typeof code === 'string' ? code : undefined
+  }
+  return undefined
+}
+
+/**
+ * Verifies canonical containment of `<vault>/.pi/piframe-extension-data/piframe-organizer`
+ * (and optional subdirectory/file beneath it), checking all existing prefix segments and
+ * the closest existing ancestor against symlink escapes.
+ */
+function resolveContainedOrganizerPath(
+  vaultPath: string,
+  collection?: OrganizerCollection,
+  filename?: string
+): string {
+  const realVaultRoot = realpathSync(vaultPath)
+  const expectedOrgRoot = path.resolve(realVaultRoot, ...ORGANIZER_PREFIX_SEGMENTS)
+
+  let prefixPath = realVaultRoot
+  for (const seg of ORGANIZER_PREFIX_SEGMENTS) {
+    prefixPath = path.join(prefixPath, seg)
+    let st
+    try {
+      st = lstatSync(prefixPath)
+    } catch (err) {
+      if (getNodeErrorCode(err) === 'ENOENT') {
+        break
+      }
+      throw err
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error(`Organizer storage path must not be a symlink: ${prefixPath}`)
+    }
+    const realPrefix = realpathSync(prefixPath)
+    if (realPrefix !== prefixPath) {
+      throw new Error(`Organizer storage path escapes canonical root: ${prefixPath}`)
+    }
+  }
+
+  if (!collection) {
+    return expectedOrgRoot
+  }
+
+  const expectedCollectionDir = path.join(expectedOrgRoot, collection)
+  if (!isPathInsideRoot(expectedOrgRoot, expectedCollectionDir)) {
+    throw new Error(`Invalid Organizer collection: ${collection}`)
+  }
+
+  let collectionExists = false
+  try {
+    const colStat = lstatSync(expectedCollectionDir)
+    collectionExists = true
+    if (colStat.isSymbolicLink()) {
+      throw new Error(`Organizer collection directory must not be a symlink: ${collection}`)
+    }
+    const realCol = realpathSync(expectedCollectionDir)
+    if (realCol !== expectedCollectionDir) {
+      throw new Error(`Organizer collection directory escapes storage root: ${collection}`)
+    }
+  } catch (err) {
+    if (getNodeErrorCode(err) !== 'ENOENT') throw err
+  }
+
+  if (filename === undefined) {
+    return expectedCollectionDir
+  }
+
+  if (
+    !filename ||
+    filename === '.' ||
+    filename === '..' ||
+    filename.includes('/') ||
+    filename.includes('\\') ||
+    filename.includes('\0')
+  ) {
+    throw new Error(`Invalid Organizer filename: ${filename}`)
+  }
+
+  const candidate = path.resolve(expectedCollectionDir, filename)
+  if (!isPathInsideRoot(expectedCollectionDir, candidate) || candidate === expectedCollectionDir) {
+    throw new Error(`Organizer file path escapes collection directory: ${filename}`)
+  }
+
+  let existsOnDisk = false
+  try {
+    lstatSync(candidate)
+    existsOnDisk = true
+  } catch (err) {
+    if (getNodeErrorCode(err) !== 'ENOENT') throw err
+  }
+
+  if (existsOnDisk) {
+    let realCandidate: string
+    try {
+      realCandidate = realpathSync(candidate)
+    } catch {
+      throw new Error(`Unresolvable or broken symlink in Organizer storage: ${filename}`)
+    }
+    if (
+      !isPathInsideRoot(expectedCollectionDir, realCandidate) ||
+      realCandidate === expectedCollectionDir
+    ) {
+      throw new Error(`Symlink escapes Organizer storage directory: ${filename}`)
+    }
+    return realCandidate
+  }
+
+  // Target does not exist yet: canonicalize closest existing ancestor and verify containment.
+  let ancestor = path.dirname(candidate)
+  let canonicalAbs = candidate
+  while (isPathInsideRoot(realVaultRoot, ancestor)) {
+    try {
+      const realAncestor = realpathSync(ancestor)
+      if (!isPathInsideRoot(realVaultRoot, realAncestor)) {
+        throw new Error(`Ancestor symlink escapes vault root: ${filename}`)
+      }
+      if (collectionExists && !isPathInsideRoot(expectedCollectionDir, realAncestor)) {
+        throw new Error(`Ancestor symlink escapes Organizer collection directory: ${filename}`)
+      }
+      const tail = path.relative(ancestor, candidate)
+      canonicalAbs = tail ? path.join(realAncestor, tail) : realAncestor
+      if (
+        !isPathInsideRoot(expectedCollectionDir, canonicalAbs) ||
+        canonicalAbs === expectedCollectionDir
+      ) {
+        throw new Error(`Resolved path escapes Organizer collection directory: ${filename}`)
+      }
+      break
+    } catch (err) {
+      if (getNodeErrorCode(err) !== 'ENOENT') throw err
+      if (ancestor === realVaultRoot) break
+      const parent = path.dirname(ancestor)
+      if (parent === ancestor) break
+      ancestor = parent
+    }
+  }
+
+  return canonicalAbs
+}
+
+/**
  * Parses `<safe-title>--<id>.json` or `<safe-title>--<id>.json.pifenc` by splitting
  * on the last `--` before the extension suffix.
  */
@@ -112,14 +284,15 @@ export function parseEntityFilename(filename: string): ParsedEntityFilename | nu
 
   const title = stem.slice(0, sepIdx)
   const id = stem.slice(sepIdx + 2)
-  if (!title || !id || id.includes('--')) return null
+  if (!title || !isValidEntityId(id)) return null
 
   return { title, id, encrypted }
 }
 
 function buildEntityFilename(title: string, id: string, encrypted: boolean): string {
+  const safeId = assertValidEntityId(id, 'entity filename')
   const suffix = encrypted ? ENCRYPTED_SUFFIX : JSON_SUFFIX
-  return `${sanitizeFilenameTitle(title)}--${id}${suffix}`
+  return `${sanitizeFilenameTitle(title)}--${safeId}${suffix}`
 }
 
 function buildLogicalEntityRelPath(
@@ -239,16 +412,20 @@ function sortEntities<T extends { createdAt: string; title: string; id: string }
 }
 
 export class OrganizerStore {
-  private readonly rootDir: string
+  private readonly vaultPath: string
   private readonly privacy: OrganizerPrivacyClient
 
   constructor(options: OrganizerStoreOptions) {
-    this.rootDir = path.join(options.vaultPath, ORGANIZER_REL_ROOT)
+    this.vaultPath = options.vaultPath
     this.privacy = options.privacy
   }
 
   private getCollectionDir(collection: OrganizerCollection): string {
-    return path.join(this.rootDir, collection)
+    return resolveContainedOrganizerPath(this.vaultPath, collection)
+  }
+
+  private resolveEntityPath(collection: OrganizerCollection, filename: string): string {
+    return resolveContainedOrganizerPath(this.vaultPath, collection, filename)
   }
 
   private async isPrivacyUnlocked(): Promise<boolean> {
@@ -274,8 +451,15 @@ export class OrganizerStore {
     for (const filename of readdirSync(dir)) {
       const parsed = parseEntityFilename(filename)
       if (!parsed) continue
+      let filePath: string
+      try {
+        filePath = this.resolveEntityPath(collection, filename)
+      } catch {
+        // Ignore broken or escaping symlinks inside the collection directory.
+        continue
+      }
       entries.push({
-        filePath: path.join(dir, filename),
+        filePath,
         filename,
         parsed
       })
@@ -284,6 +468,7 @@ export class OrganizerStore {
   }
 
   private findEntry(collection: OrganizerCollection, id: string): DirEntryInfo | null {
+    if (!isValidEntityId(id)) return null
     return this.listEntries(collection).find((entry) => entry.parsed.id === id) ?? null
   }
 
@@ -300,20 +485,30 @@ export class OrganizerStore {
     entry: DirEntryInfo,
     options?: { assumeUnlocked?: boolean }
   ): Promise<T> {
+    const safeFilePath = this.resolveEntityPath(collection, entry.filename)
+    let rawText: string
     if (entry.parsed.encrypted) {
       if (!options?.assumeUnlocked) {
         await this.assertCanUsePrivacy()
       }
-      const rawText = await this.privacy.readPrivateText(entryLogicalRelPath(collection, entry))
-      const parsed = JSON.parse(rawText) as T
-      parsed.private = true
-      return parsed
+      rawText = await this.privacy.readPrivateText(entryLogicalRelPath(collection, entry))
+    } else {
+      rawText = readFileSync(safeFilePath, 'utf8')
     }
 
-    const rawText = readFileSync(entry.filePath, 'utf8')
-    const parsed = JSON.parse(rawText) as T
-    parsed.private = false
-    return parsed
+    const parsed = JSON.parse(rawText) as unknown
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new Error(`Invalid Organizer entity JSON in '${entry.filename}'.`)
+    }
+    const entity = parsed as T
+    const storedId = (parsed as { id?: unknown }).id
+    if (!isValidEntityId(storedId) || storedId !== entry.parsed.id) {
+      throw new Error(
+        `Entity ID mismatch in '${entry.filename}': stored id '${String(storedId)}' does not match filename id '${entry.parsed.id}'.`
+      )
+    }
+    entity.private = entry.parsed.encrypted
+    return entity
   }
 
   private async saveEntity<T extends AnyOrganizerEntity>(
@@ -321,19 +516,27 @@ export class OrganizerStore {
     entity: T,
     previousEntry?: DirEntryInfo
   ): Promise<T> {
+    assertValidEntityId(entity.id, `${collection} entity`)
+    if (previousEntry && previousEntry.parsed.id !== entity.id) {
+      throw new Error(
+        `Refusing to save entity '${entity.id}' over mismatched previous entry '${previousEntry.parsed.id}'.`
+      )
+    }
+
     const jsonText = JSON.stringify(entity, null, 2)
     const nextLogicalRel = buildLogicalEntityRelPath(collection, entity.title, entity.id)
+    const prevSafePath = previousEntry
+      ? this.resolveEntityPath(collection, previousEntry.filename)
+      : undefined
 
     if (entity.private) {
       await this.assertCanUsePrivacy()
-      const nextEncAbs = path.join(
-        this.getCollectionDir(collection),
-        buildEntityFilename(entity.title, entity.id, true)
-      )
+      const nextEncFilename = buildEntityFilename(entity.title, entity.id, true)
+      const nextEncAbs = this.resolveEntityPath(collection, nextEncFilename)
 
-      if (previousEntry?.parsed.encrypted) {
+      if (previousEntry?.parsed.encrypted && prevSafePath) {
         const prevLogicalRel = entryLogicalRelPath(collection, previousEntry)
-        if (prevLogicalRel !== nextLogicalRel && isSameFileOnDisk(previousEntry.filePath, nextEncAbs)) {
+        if (prevLogicalRel !== nextLogicalRel && isSameFileOnDisk(prevSafePath, nextEncAbs)) {
           await this.privacy.renamePrivateFile(prevLogicalRel, nextLogicalRel)
           try {
             await this.privacy.writePrivateText(nextLogicalRel, jsonText)
@@ -351,33 +554,31 @@ export class OrganizerStore {
 
       await this.privacy.writePrivateText(nextLogicalRel, jsonText)
 
-      if (previousEntry) {
+      if (previousEntry && prevSafePath) {
         const prevLogicalRel = entryLogicalRelPath(collection, previousEntry)
         if (previousEntry.parsed.encrypted) {
           if (
             prevLogicalRel !== nextLogicalRel &&
-            !isSameFileOnDisk(previousEntry.filePath, nextEncAbs)
+            !isSameFileOnDisk(prevSafePath, nextEncAbs)
           ) {
             await this.privacy.deletePrivateFile(prevLogicalRel)
           }
         } else if (
-          existsSync(previousEntry.filePath) &&
-          !isSameFileOnDisk(previousEntry.filePath, nextEncAbs)
+          existsSync(prevSafePath) &&
+          !isSameFileOnDisk(prevSafePath, nextEncAbs)
         ) {
-          unlinkSync(previousEntry.filePath)
+          unlinkSync(prevSafePath)
         }
       }
       return entity
     }
 
-    const nextPath = path.join(
-      this.getCollectionDir(collection),
-      buildEntityFilename(entity.title, entity.id, false)
-    )
+    const nextPlainFilename = buildEntityFilename(entity.title, entity.id, false)
+    const nextPath = this.resolveEntityPath(collection, nextPlainFilename)
     replacePlaintextFile(
       nextPath,
       jsonText,
-      previousEntry && !previousEntry.parsed.encrypted ? previousEntry.filePath : undefined
+      previousEntry && !previousEntry.parsed.encrypted ? prevSafePath : undefined
     )
 
     if (previousEntry?.parsed.encrypted) {
@@ -390,12 +591,13 @@ export class OrganizerStore {
     collection: OrganizerCollection,
     entry: DirEntryInfo
   ): Promise<void> {
+    const safePath = this.resolveEntityPath(collection, entry.filename)
     if (entry.parsed.encrypted) {
       await this.privacy.deletePrivateFile(entryLogicalRelPath(collection, entry))
       return
     }
-    if (existsSync(entry.filePath)) {
-      unlinkSync(entry.filePath)
+    if (existsSync(safePath)) {
+      unlinkSync(safePath)
     }
   }
 
@@ -414,6 +616,8 @@ export class OrganizerStore {
     const now = new Date().toISOString()
 
     if (isPrivate) {
+      this.resolveEntityPath(collection, entry.filename)
+      this.resolveEntityPath(collection, `${entry.filename}${PIFENC_EXT}`)
       await this.privacy.makeFilePrivate(logicalRel)
       entity.private = true
       entity.updatedAt = now
@@ -421,13 +625,11 @@ export class OrganizerStore {
       return entity
     }
 
+    const plainFilename = entry.filename.slice(0, -PIFENC_EXT.length)
+    const plainPath = this.resolveEntityPath(collection, plainFilename)
     await this.privacy.makeFilePublic(logicalRel)
     entity.private = false
     entity.updatedAt = now
-    const plainPath = path.join(
-      this.getCollectionDir(collection),
-      entry.filename.slice(0, -PIFENC_EXT.length)
-    )
     atomicWriteFile(plainPath, JSON.stringify(entity, null, 2))
     return entity
   }

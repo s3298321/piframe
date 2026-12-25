@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -498,5 +498,66 @@ describe('PrivateFileLayer', () => {
     expect(JSON.parse(layer.readExtensionDataPrivateText(vaultDir, newRel))).toEqual({
       title: 'Weekly Review'
     })
+  })
+
+  it('rejects symlinks inside extension-data that target other vault locations outside the intended extension-data root', () => {
+    layer.setupPassword(vaultDir, 'containment-pass')
+
+    // Create a normal vault directory & file outside extension-data
+    const notesDir = path.join(vaultDir, 'notes')
+    mkdirSync(notesDir, { recursive: true })
+    const secretNote = path.join(notesDir, 'keep-plain.md')
+    writeFileSync(secretNote, 'do-not-touch', 'utf8')
+
+    // Case 1: extension-data/<extId> itself is a symlink pointing to <vault>/notes (inside vault, outside ext-data)
+    const extDataParent = path.join(vaultDir, '.pi', 'piframe-extension-data')
+    mkdirSync(extDataParent, { recursive: true })
+    symlinkSync(notesDir, path.join(extDataParent, 'linked-ext'))
+    expect(() =>
+      layer.writeExtensionDataPrivateText(
+        vaultDir,
+        '.pi/piframe-extension-data/linked-ext/new-file.json',
+        '{}'
+      )
+    ).toThrow(/symlink|extension-data/i)
+    expect(() =>
+      layer.makeExtensionDataFilePrivate(
+        vaultDir,
+        '.pi/piframe-extension-data/linked-ext/keep-plain.md'
+      )
+    ).toThrow(/symlink|extension-data/i)
+
+    // Case 2: nested subdirectory inside a real ext-data root is a symlink to <vault>/notes
+    const realExtDir = path.join(extDataParent, 'piframe-organizer')
+    mkdirSync(realExtDir, { recursive: true })
+    symlinkSync(notesDir, path.join(realExtDir, 'tacticals'))
+    expect(() =>
+      layer.writeExtensionDataPrivateText(
+        vaultDir,
+        '.pi/piframe-extension-data/piframe-organizer/tacticals/new.json',
+        '{}'
+      )
+    ).toThrow(/escapes extension-data root/i)
+    expect(() =>
+      layer.makeExtensionDataFilePrivate(
+        vaultDir,
+        '.pi/piframe-extension-data/piframe-organizer/tacticals/keep-plain.md'
+      )
+    ).toThrow(/escapes extension-data root/i)
+
+    // Case 3: direct file symlink inside a real subdirectory pointing to <vault>/notes/keep-plain.md
+    const realGoalsDir = path.join(realExtDir, 'goals')
+    mkdirSync(realGoalsDir, { recursive: true })
+    symlinkSync(secretNote, path.join(realGoalsDir, 'Goal--g1.json'))
+    expect(() =>
+      layer.makeExtensionDataFilePrivate(
+        vaultDir,
+        '.pi/piframe-extension-data/piframe-organizer/goals/Goal--g1.json'
+      )
+    ).toThrow(/escapes extension-data root/i)
+
+    // Original vault file must remain completely untouched
+    expect(readFileSync(secretNote, 'utf8')).toBe('do-not-touch')
+    expect(existsSync(`${secretNote}${ENC_SUFFIX}`)).toBe(false)
   })
 })

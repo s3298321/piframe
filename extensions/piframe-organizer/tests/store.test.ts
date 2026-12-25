@@ -6,6 +6,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync
 } from 'node:fs'
@@ -697,5 +698,74 @@ describe('OrganizerStore', () => {
       objective: 'Secret task',
       private: true
     })
+  })
+
+  it('rejects mismatched or traversal entity IDs stored in JSON and enforces canonical containment against symlinks', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
+
+    // 1. Tampered JSON with path-traversal ID inside a valid filename must be rejected without writing outside storage
+    const tacticalsDir = path.join(vaultDir, DATA_ROOT, 'tacticals')
+    mkdirSync(tacticalsDir, { recursive: true })
+    const now = new Date().toISOString()
+    writeFileSync(
+      path.join(tacticalsDir, 'Safe--legit-id.json'),
+      JSON.stringify({
+        id: '../../../escaped-file',
+        strategicGoalId: null,
+        title: 'Safe',
+        objective: 'Tampered',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: now,
+        updatedAt: now
+      }),
+      'utf8'
+    )
+
+    await expect(store.updateTactical('legit-id', { title: 'Renamed' })).rejects.toThrow(
+      /ID mismatch/i
+    )
+    expect(existsSync(path.join(vaultDir, 'Renamed--..'))).toBe(false)
+    rmSync(path.join(tacticalsDir, 'Safe--legit-id.json'))
+
+    // 2. File symlink pointing to another file inside the vault is ignored & cannot be read or modified
+    const notesDir = path.join(vaultDir, 'notes')
+    mkdirSync(notesDir, { recursive: true })
+    const outsideFile = path.join(notesDir, 'secret.json')
+    writeFileSync(
+      outsideFile,
+      JSON.stringify({
+        id: 'sym-1',
+        strategicGoalId: null,
+        title: 'Outside',
+        objective: 'Do not read',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: now,
+        updatedAt: now
+      }),
+      'utf8'
+    )
+    symlinkSync(outsideFile, path.join(tacticalsDir, 'Outside--sym-1.json'))
+    const snapWithFileSymlink = await store.getSnapshot()
+    expect(snapWithFileSymlink.tacticals).toEqual([])
+    await expect(store.updateTactical('sym-1', { title: 'Hijacked' })).rejects.toThrow(/not found/i)
+    expect(JSON.parse(readFileSync(outsideFile, 'utf8')).title).toBe('Outside')
+
+    // 3. Symlinked collection directory pointing to another vault folder is rejected on read and write
+    rmSync(tacticalsDir, { recursive: true, force: true })
+    symlinkSync(notesDir, tacticalsDir)
+    await expect(store.getSnapshot()).rejects.toThrow(/symlink/i)
+    await expect(store.createTactical({ title: 'Should Fail' })).rejects.toThrow(/symlink/i)
+    expect(readdirSync(notesDir)).toEqual(['secret.json'])
   })
 })
