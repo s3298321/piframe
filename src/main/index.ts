@@ -65,6 +65,7 @@ import {
 } from './vault'
 import { VoiceService, wantsMic } from './voice'
 import { createShutdownController } from './shutdown'
+import { createElectronAppUpdater, type AppUpdater } from './updates'
 import {
   computeWelcomeMinimumSize,
   computeWelcomeWindowBounds,
@@ -124,6 +125,8 @@ let voiceService: VoiceService | null = null
 let dictationService: DictationService | null = null
 let terminalManager: TerminalManager | null = null
 let menuController: ApplicationMenuController | null = null
+let appUpdater: AppUpdater | null = null
+let unsubUpdateEvents: (() => void) | null = null
 let unsubPiEvents: (() => void) | null = null
 let unsubPkgProgress: (() => void) | null = null
 let unsubMcpAuthEvents: (() => void) | null = null
@@ -805,11 +808,39 @@ function initializeServices(): void {
       sendToWindow(ownerWindowId, IPC_CHANNELS.terminal.onExit, event)
     }
   })
+
+  appUpdater = createElectronAppUpdater({
+    isDev,
+    whyNotNow: async () => {
+      if (piService?.hasActiveTurn()) {
+        return 'A chat response is still running. Wait for it to finish, then install the update.'
+      }
+      if (voiceService?.isActive()) {
+        return 'A voice session is active. End it, then install the update.'
+      }
+      if (dictationService?.isActive()) {
+        return 'Dictation is active. Stop it, then install the update.'
+      }
+      return null
+    }
+  })
+  unsubUpdateEvents = appUpdater.onChanged((info) => {
+    broadcastToWindows(IPC_CHANNELS.app.onUpdateChanged, info)
+  })
 }
 
 async function shutdownServices(): Promise<void> {
   if (shutdownPromise) return shutdownPromise
   shutdownPromise = (async () => {
+    try {
+      appUpdater?.dispose()
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
+    if (unsubUpdateEvents) {
+      unsubUpdateEvents()
+      unsubUpdateEvents = null
+    }
     try {
       dictationService?.stop(false)
     } catch {
@@ -1447,6 +1478,22 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.app.openWorkspaceWindow, (event, workspaceId: string) => {
     openWorkspaceWindow(BrowserWindow.fromWebContents(event.sender), workspaceId)
   })
+  ipcMain.handle(IPC_CHANNELS.app.getUpdate, () => {
+    if (!appUpdater) throw new Error('AppUpdater is not initialized.')
+    return appUpdater.getInfo()
+  })
+  ipcMain.handle(IPC_CHANNELS.app.checkUpdate, () => {
+    if (!appUpdater) throw new Error('AppUpdater is not initialized.')
+    return appUpdater.check(true)
+  })
+  ipcMain.handle(IPC_CHANNELS.app.setUpdateAutomatic, (_event, automatic: boolean) => {
+    if (!appUpdater) throw new Error('AppUpdater is not initialized.')
+    return appUpdater.setAutomatic(Boolean(automatic))
+  })
+  ipcMain.handle(IPC_CHANNELS.app.installUpdate, () => {
+    if (!appUpdater) throw new Error('AppUpdater is not initialized.')
+    return appUpdater.install()
+  })
   ipcMain.on(IPC_CHANNELS.app.windowReady, (event) => {
     const onReady = pendingWindowReadyCallbacks.get(event.sender.id)
     if (onReady) {
@@ -1658,6 +1705,7 @@ app.whenReady().then(() => {
   registerPiframeExtProtocol((extId) => requireExtensionManager().getExtensionRootDir(extId))
 
   registerIpcHandlers()
+  appUpdater?.start()
 
   menuController = createApplicationMenuController({
     appName: app.name,
@@ -1711,4 +1759,8 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', (event) => {
   shutdownController.onBeforeQuit(event)
+})
+
+app.on('will-quit', () => {
+  appUpdater?.runPendingInstall()
 })

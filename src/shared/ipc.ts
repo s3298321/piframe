@@ -3,6 +3,7 @@
  */
 
 import type {
+  AppUpdateInfo,
   ChatAttachment,
   ChatBlockResponse,
   ChatQuote,
@@ -226,7 +227,12 @@ export const IPC_CHANNELS = {
     openExternal: 'app:openExternal',
     windowReady: 'app:windowReady',
     getWindowContext: 'app:getWindowContext',
-    openWorkspaceWindow: 'app:openWorkspaceWindow'
+    openWorkspaceWindow: 'app:openWorkspaceWindow',
+    getUpdate: 'app:getUpdate',
+    checkUpdate: 'app:checkUpdate',
+    setUpdateAutomatic: 'app:setUpdateAutomatic',
+    installUpdate: 'app:installUpdate',
+    onUpdateChanged: 'app:updateChanged'
   },
   voice: {
     listProviders: 'voice:listProviders',
@@ -500,6 +506,11 @@ export interface PiframeApi {
     windowReady: () => void
     getWindowContext: () => Promise<WindowContextInfo>
     openWorkspaceWindow: (workspaceId: string) => Promise<void>
+    getUpdate: () => Promise<AppUpdateInfo>
+    checkUpdate: () => Promise<AppUpdateInfo>
+    setUpdateAutomatic: (automatic: boolean) => Promise<AppUpdateInfo>
+    installUpdate: () => Promise<AppUpdateInfo>
+    onUpdateChanged: (handler: (info: AppUpdateInfo) => void) => () => void
   }
   voice: {
     listProviders: () => Promise<VoiceProviderInfo[]>

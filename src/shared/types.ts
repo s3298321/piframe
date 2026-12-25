@@ -656,6 +656,7 @@ export const BUILTIN_SETTINGS_TAB_IDS = [
   'extensions',
   'mcp',
   'codemode',
+  'updates',
   'about'
 ] as const
 export type BuiltinSettingsTab = (typeof BUILTIN_SETTINGS_TAB_IDS)[number]
@@ -1100,4 +1101,37 @@ export interface TerminalExitEvent {
   id: string
   exitCode: number
   signal?: number
+}
+
+// =============================================================================
+// App Auto-Update Contracts
+// =============================================================================
+
+export type AppUpdateStatus =
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'current' }
+  | {
+      state: 'available'
+      version: string
+      size: number
+      notesUrl: string
+      installable: boolean
+      reason?: string
+    }
+  | { state: 'downloading'; version: string; received: number; total: number }
+  | { state: 'verifying'; version: string }
+  | { state: 'ready'; version: string }
+  | { state: 'blocked'; version: string; size: number; notesUrl: string; reason: string }
+  | { state: 'error'; message: string; version?: string; notesUrl?: string }
+
+export interface AppUpdateInfo {
+  status: AppUpdateStatus
+  /** Off unless turned on: while false, piframe never contacts GitHub automatically. */
+  automatic: boolean
+  currentVersion: string
+  /** Timestamp (ms) when the last check finished, or null before any check. */
+  checkedAt: number | null
+  /** GitHub Releases URL for manual download when in-place replacement is unavailable. */
+  downloadUrl: string
 }

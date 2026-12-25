@@ -3,6 +3,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { IPC_CHANNELS } from '../src/shared/ipc'
 import {
+  BUILTIN_SETTINGS_TAB_IDS,
   DEFAULT_VAULT_SETTINGS,
   PIFRAME_SETTING_KEYS,
   SHARED_VAULT_SETTING_KEYS
@@ -38,6 +39,12 @@ describe('shared contracts', () => {
     expect(IPC_CHANNELS.app.windowReady).toBe('app:windowReady')
     expect(IPC_CHANNELS.app.getWindowContext).toBe('app:getWindowContext')
     expect(IPC_CHANNELS.app.openWorkspaceWindow).toBe('app:openWorkspaceWindow')
+    expect(IPC_CHANNELS.app.getUpdate).toBe('app:getUpdate')
+    expect(IPC_CHANNELS.app.checkUpdate).toBe('app:checkUpdate')
+    expect(IPC_CHANNELS.app.setUpdateAutomatic).toBe('app:setUpdateAutomatic')
+    expect(IPC_CHANNELS.app.installUpdate).toBe('app:installUpdate')
+    expect(IPC_CHANNELS.app.onUpdateChanged).toBe('app:updateChanged')
+    expect(BUILTIN_SETTINGS_TAB_IDS.slice(-2)).toEqual(['updates', 'about'])
     expect(IPC_CHANNELS.dictation.listProviders).toBe('dictation:listProviders')
     expect(IPC_CHANNELS.dictation.begin).toBe('dictation:begin')
     expect(IPC_CHANNELS.dictation.connect).toBe('dictation:connect')

@@ -80,6 +80,10 @@ export class VoiceService {
     return this.registry.listInfo(auth)
   }
 
+  isActive(): boolean {
+    return this.active !== undefined
+  }
+
   async begin(
     sender: VoiceSender,
     isMainFrame: boolean,

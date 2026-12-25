@@ -91,6 +91,10 @@ export class DictationService {
     return this.registry.listInfo(auth)
   }
 
+  isActive(): boolean {
+    return this.active !== undefined
+  }
+
   async begin(
     sender: DictationSender,
     isMainFrame: boolean,

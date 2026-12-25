@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CHANNELS, type PiframeApi } from '../shared/ipc'
 import type {
+  AppUpdateInfo,
   ChatAttachment,
   ChatBlockResponse,
   ChatQuote,
@@ -410,7 +411,14 @@ const api: PiframeApi = {
     windowReady: () => ipcRenderer.send(IPC_CHANNELS.app.windowReady),
     getWindowContext: () => ipcRenderer.invoke(IPC_CHANNELS.app.getWindowContext),
     openWorkspaceWindow: (workspaceId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.app.openWorkspaceWindow, workspaceId)
+      ipcRenderer.invoke(IPC_CHANNELS.app.openWorkspaceWindow, workspaceId),
+    getUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.app.getUpdate),
+    checkUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.app.checkUpdate),
+    setUpdateAutomatic: (automatic: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.app.setUpdateAutomatic, automatic),
+    installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.app.installUpdate),
+    onUpdateChanged: (handler: (info: AppUpdateInfo) => void) =>
+      subscribe<AppUpdateInfo>(IPC_CHANNELS.app.onUpdateChanged, handler)
   },
   voice: {
     listProviders: () => ipcRenderer.invoke(IPC_CHANNELS.voice.listProviders),

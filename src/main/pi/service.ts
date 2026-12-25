@@ -1729,6 +1729,14 @@ export class PiSdkService {
     return false
   }
 
+  hasActiveTurn(): boolean {
+    if (this.activeVoiceDelegations.size > 0) return true
+    for (const managed of this.sessions.values()) {
+      if (managed.busy || managed.session.isStreaming) return true
+    }
+    return false
+  }
+
   async getVoiceContext(sessionId: string, windowId?: number): Promise<PiVoiceContext> {
     this.assertSessionAccessible(sessionId, windowId)
     const vaultPath = this.requireVaultPath()
