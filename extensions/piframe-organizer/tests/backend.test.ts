@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -588,6 +588,60 @@ describe('piframe-organizer Main backend', () => {
 
     // Ensure disk writes happened under the expected Pi-shared data dir
     expect(path.join(vaultDir, ORGANIZER_REL_ROOT)).toBeTruthy()
+  })
+
+  it('rejects non-boolean private values in createPurpose, createGoal, and createTactical without writing to disk', async () => {
+    const host = createMockHost(vaultDir)
+    dispose = activate(host.ctx)
+
+    const dataRoot = path.join(vaultDir, ORGANIZER_REL_ROOT)
+
+    await expect(
+      host.callRpc('organizer.createPurpose', { title: 'Secret', private: 'true' })
+    ).rejects.toThrow(/private.*boolean/i)
+    await expect(
+      host.callRpc('organizer.createPurpose', { title: 'Secret', private: 1 })
+    ).rejects.toThrow(/private.*boolean/i)
+    expect(existsSync(dataRoot)).toBe(false)
+    expect(host.countChangedEvents()).toBe(0)
+
+    const purpose = await host.callRpc<OrganizerPurpose>('organizer.createPurpose', {
+      title: 'Valid Purpose'
+    })
+    const changedAfterPurpose = host.countChangedEvents()
+
+    await expect(
+      host.callRpc('organizer.createGoal', {
+        purposeId: purpose.id,
+        title: 'Secret Goal',
+        private: 'true'
+      })
+    ).rejects.toThrow(/private.*boolean/i)
+    await expect(
+      host.callRpc('organizer.createGoal', {
+        purposeId: purpose.id,
+        title: 'Secret Goal',
+        private: 1
+      })
+    ).rejects.toThrow(/private.*boolean/i)
+    expect(existsSync(path.join(dataRoot, 'goals'))).toBe(false)
+
+    await expect(
+      host.callRpc('organizer.createTactical', {
+        title: 'Secret Tactical',
+        private: 'true'
+      })
+    ).rejects.toThrow(/private.*boolean/i)
+    await expect(
+      host.callRpc('organizer.createTactical', {
+        title: 'Secret Tactical',
+        private: 1
+      })
+    ).rejects.toThrow(/private.*boolean/i)
+    expect(existsSync(path.join(dataRoot, 'tacticals'))).toBe(false)
+
+    expect(readdirSync(path.join(dataRoot, 'purposes'))).toHaveLength(1)
+    expect(host.countChangedEvents()).toBe(changedAfterPurpose)
   })
 
   it('handles missing vaultPath gracefully without crashing', async () => {

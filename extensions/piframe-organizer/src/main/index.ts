@@ -113,6 +113,15 @@ function requireBoolean(obj: Record<string, unknown>, field: string): boolean {
   return value
 }
 
+function optionalBoolean(obj: Record<string, unknown>, field: string): boolean | undefined {
+  const value = obj[field]
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') {
+    throw new Error(`Invalid '${field}' parameter: expected boolean.`)
+  }
+  return value
+}
+
 function requireEntityKind(obj: Record<string, unknown>, field: string): OrganizerEntityKind {
   const value = requireString(obj, field)
   if (!VALID_ENTITY_KINDS.has(value as OrganizerEntityKind)) {
@@ -275,7 +284,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     const created = requireStore().createPurpose({
       title: requireString(rec, 'title'),
       definition: optionalString(rec, 'definition'),
-      private: typeof rec.private === 'boolean' ? rec.private : undefined
+      private: optionalBoolean(rec, 'private')
     })
     emitChanged()
     return created
@@ -317,7 +326,7 @@ export function activate(ctx: PiframeMainContext): () => void {
       result: optionalString(rec, 'result'),
       targetDate: optionalNullableString(rec, 'targetDate'),
       status: optionalGoalStatus(rec, 'status'),
-      private: typeof rec.private === 'boolean' ? rec.private : undefined
+      private: optionalBoolean(rec, 'private')
     })
     emitChanged()
     return created
@@ -363,7 +372,7 @@ export function activate(ctx: PiframeMainContext): () => void {
       result: optionalString(rec, 'result'),
       targetDate: optionalNullableString(rec, 'targetDate'),
       state: optionalTacticalState(rec, 'state'),
-      private: typeof rec.private === 'boolean' ? rec.private : undefined
+      private: optionalBoolean(rec, 'private')
     })
     emitChanged()
     return created
