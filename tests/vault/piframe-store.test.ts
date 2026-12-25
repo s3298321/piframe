@@ -138,6 +138,56 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
     expect(existsSync(getVaultSettingsPath(vaultDir))).toBe(false)
   })
 
+  it('layers global and vault ribbonWorkspaceOrder with vault overwriting on conflict and sanitizes entries', () => {
+    store.updateSettings(
+      vaultDir,
+      {
+        ribbonWorkspaceOrder: [
+          '  opencourse:courses ',
+          '',
+          'files',
+          'opencourse:courses',
+          'notes-ext:graph'
+        ]
+      },
+      'global'
+    )
+    const fromGlobal = store.getMergedSettings(vaultDir)
+    expect(fromGlobal.settings.ribbonWorkspaceOrder).toEqual([
+      'opencourse:courses',
+      'files',
+      'notes-ext:graph'
+    ])
+    expect(fromGlobal.overriddenKeys).not.toContain('ribbonWorkspaceOrder')
+
+    const overridden = store.updateSettings(
+      vaultDir,
+      { ribbonWorkspaceOrder: ['notes-ext:graph', 'files'] },
+      'vault'
+    )
+    expect(overridden.settings.ribbonWorkspaceOrder).toEqual(['notes-ext:graph', 'files'])
+    expect(overridden.globalSettings.ribbonWorkspaceOrder).toEqual([
+      'opencourse:courses',
+      'files',
+      'notes-ext:graph'
+    ])
+    expect(overridden.overriddenKeys).toContain('ribbonWorkspaceOrder')
+
+    const vaultB = new PiframeStateStore(piframeHomeDir).getMergedSettings(vaultDirB)
+    expect(vaultB.settings.ribbonWorkspaceOrder).toEqual([
+      'opencourse:courses',
+      'files',
+      'notes-ext:graph'
+    ])
+
+    const reset = store.resetVaultOverride(vaultDir, ['ribbonWorkspaceOrder'])
+    expect(reset.settings.ribbonWorkspaceOrder).toEqual([
+      'opencourse:courses',
+      'files',
+      'notes-ext:graph'
+    ])
+  })
+
   it('creates <vault>/.piframe/.gitignore once with state.json, never overwrites user edits, and writes only .piframe/ in vault', () => {
     // Only state.json is written on layout changes (not settings.json).
     store.updateSettings(

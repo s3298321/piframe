@@ -2,7 +2,11 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { IPC_CHANNELS } from '../src/shared/ipc'
-import { DEFAULT_VAULT_SETTINGS } from '../src/shared/types'
+import {
+  DEFAULT_VAULT_SETTINGS,
+  PIFRAME_SETTING_KEYS,
+  SHARED_VAULT_SETTING_KEYS
+} from '../src/shared/types'
 
 describe('shared contracts', () => {
   it('exposes unique IPC channel names across all namespaces', () => {
@@ -53,6 +57,9 @@ describe('shared contracts', () => {
   it('defaults to files workspace, bond theme, and hidden dotfiles', () => {
     expect(DEFAULT_VAULT_SETTINGS.activeWorkspaceId).toBe('files')
     expect(DEFAULT_VAULT_SETTINGS.hiddenRibbonWorkspaces).toEqual([])
+    expect(DEFAULT_VAULT_SETTINGS.ribbonWorkspaceOrder).toEqual([])
+    expect(PIFRAME_SETTING_KEYS).toContain('ribbonWorkspaceOrder')
+    expect(SHARED_VAULT_SETTING_KEYS).toContain('ribbonWorkspaceOrder')
     expect(DEFAULT_VAULT_SETTINGS.theme).toBe('bond')
     expect(DEFAULT_VAULT_SETTINGS.showHiddenFiles).toBe(false)
     expect(DEFAULT_VAULT_SETTINGS.dictationProvider).toBeNull()

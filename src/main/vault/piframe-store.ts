@@ -132,6 +132,7 @@ export function defaultGlobalSettings(): GlobalPiframeSettings {
     textScale: DEFAULT_VAULT_SETTINGS.textScale,
     showHiddenFiles: DEFAULT_VAULT_SETTINGS.showHiddenFiles,
     hiddenRibbonWorkspaces: [],
+    ribbonWorkspaceOrder: [],
     fileHandlerOverrides: {},
     threadTitleGeneration: { ...DEFAULT_THREAD_TITLE_GENERATION_SETTINGS },
     voiceProvider: DEFAULT_VAULT_SETTINGS.voiceProvider,
@@ -161,6 +162,7 @@ function cloneGlobalSettings(src: GlobalPiframeSettings): GlobalPiframeSettings 
   return {
     ...src,
     hiddenRibbonWorkspaces: [...src.hiddenRibbonWorkspaces],
+    ribbonWorkspaceOrder: [...src.ribbonWorkspaceOrder],
     fileHandlerOverrides: { ...src.fileHandlerOverrides },
     threadTitleGeneration: { ...src.threadTitleGeneration }
   }
@@ -181,6 +183,8 @@ function cloneOverrides(src: Partial<GlobalPiframeSettings>): Partial<GlobalPifr
     if (!Object.prototype.hasOwnProperty.call(src, key) || src[key] === undefined) continue
     if (key === 'hiddenRibbonWorkspaces' && Array.isArray(src.hiddenRibbonWorkspaces)) {
       out.hiddenRibbonWorkspaces = [...src.hiddenRibbonWorkspaces]
+    } else if (key === 'ribbonWorkspaceOrder' && Array.isArray(src.ribbonWorkspaceOrder)) {
+      out.ribbonWorkspaceOrder = [...src.ribbonWorkspaceOrder]
     } else if (key === 'fileHandlerOverrides' && src.fileHandlerOverrides) {
       out.fileHandlerOverrides = { ...src.fileHandlerOverrides }
     } else if (key === 'threadTitleGeneration' && src.threadTitleGeneration) {
@@ -223,6 +227,7 @@ export function mergeVaultSettings(
     activeFilePath: ws.activeFilePath,
     activeWorkspaceId: ws.activeWorkspaceId,
     hiddenRibbonWorkspaces: [...effectiveGlobal.hiddenRibbonWorkspaces],
+    ribbonWorkspaceOrder: [...effectiveGlobal.ribbonWorkspaceOrder],
     showHiddenFiles: effectiveGlobal.showHiddenFiles,
     expandedFolders: [...ws.expandedFolders],
     fileHandlerOverrides: { ...effectiveGlobal.fileHandlerOverrides },
@@ -364,7 +369,8 @@ function sanitizeGlobalSettingValue<K extends PiframeSettingKey>(
         return { ok: true, value: value as GlobalPiframeSettings[K] }
       }
       return { ok: false }
-    case 'hiddenRibbonWorkspaces': {
+    case 'hiddenRibbonWorkspaces':
+    case 'ribbonWorkspaceOrder': {
       const sanitized = sanitizeHiddenRibbonWorkspaces(value)
       return sanitized !== null
         ? { ok: true, value: sanitized as GlobalPiframeSettings[K] }

@@ -51,6 +51,8 @@ export interface VaultSettings {
   activeWorkspaceId: string
   /** Extension workspace keys (`<extensionId>:<workspaceId>`) hidden from the left ribbon. */
   hiddenRibbonWorkspaces: string[]
+  /** Ordered left-ribbon workspace keys (`'files'` and `<extensionId>:<workspaceId>`). */
+  ribbonWorkspaceOrder: string[]
   /** Whether dotfiles and dot-directories (e.g. `.pi`, `.gitignore`) are shown in the file tree. */
   showHiddenFiles: boolean
   /** Vault-relative paths of folders currently expanded in the file tree sidebar. */
@@ -85,6 +87,7 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   activeFilePath: null,
   activeWorkspaceId: 'files',
   hiddenRibbonWorkspaces: [],
+  ribbonWorkspaceOrder: [],
   showHiddenFiles: false,
   expandedFolders: [],
   fileHandlerOverrides: {},
@@ -111,6 +114,7 @@ export const PIFRAME_SETTING_KEYS = [
   'theme',
   'textScale',
   'hiddenRibbonWorkspaces',
+  'ribbonWorkspaceOrder',
   'showHiddenFiles',
   'fileHandlerOverrides',
   ...PROVIDER_SETTING_KEYS
@@ -122,7 +126,7 @@ export const PIFRAME_SETTING_KEYS = [
  * `chatWidth`, `sidebarWidth`, `expandedFolders`) remain independent per open window.
  */
 export const SHARED_VAULT_SETTING_KEYS = [
-  'theme', 'textScale', 'showHiddenFiles', 'hiddenRibbonWorkspaces', 'fileHandlerOverrides',
+  'theme', 'textScale', 'showHiddenFiles', 'hiddenRibbonWorkspaces', 'ribbonWorkspaceOrder', 'fileHandlerOverrides',
   ...PROVIDER_SETTING_KEYS
 ] as const satisfies ReadonlyArray<keyof VaultSettings>
 

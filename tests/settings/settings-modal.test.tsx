@@ -1949,6 +1949,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         textScale: 1,
         showHiddenFiles: false,
         hiddenRibbonWorkspaces: [] as string[],
+        ribbonWorkspaceOrder: [] as string[],
         fileHandlerOverrides: {} as Record<string, string>,
         threadTitleGeneration: { ...DEFAULT_VAULT_SETTINGS.threadTitleGeneration },
         voiceProvider: null,
