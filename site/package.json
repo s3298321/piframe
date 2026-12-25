@@ -1,0 +1,35 @@
+{
+  "name": "piframe-site",
+  "version": "0.1.0",
+  "private": true,
+  "description": "piframe.dev: the piframe website, downloads, extensions directory, and documentation",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "prebuild": "node scripts/build-resources.mjs",
+    "dev": "node scripts/build-resources.mjs && astro dev",
+    "build": "astro build && pagefind --site dist --output-subdir pagefind",
+    "preview": "astro preview",
+    "check": "astro check && node scripts/verify-dist.mjs",
+    "test": "node --test scripts/site-pipeline.test.mjs"
+  },
+  "dependencies": {
+    "@astrojs/check": "^0.9.10",
+    "@astrojs/sitemap": "^3.7.4",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "@fontsource-variable/newsreader": "^5.2.8",
+    "@types/markdown-it": "^14.2.0",
+    "@types/prismjs": "^1.26.6",
+    "astro": "^7.3.6",
+    "github-slugger": "^2.0.0",
+    "markdown-it": "^15.0.2",
+    "pagefind": "^1.5.2",
+    "prismjs": "^1.30.0",
+    "sharp": "^0.35.5",
+    "typescript": "^5.9.3"
+  }
+}
