@@ -1,0 +1,775 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import piframeOrganizerExtension from '../index'
+
+const ORGANIZER_REL_ROOT = '.pi/piframe-extension-data/piframe-organizer'
+
+const EXPECTED_TOOLS = [
+  'organizer_get_active_item',
+  'organizer_list',
+  'organizer_get',
+  'organizer_create_purpose',
+  'organizer_update_purpose',
+  'organizer_create_goal',
+  'organizer_update_goal',
+  'organizer_create_tactical',
+  'organizer_update_tactical',
+  'organizer_add_journal_entry',
+  'organizer_update_journal_entry',
+  'organizer_manage_associations',
+  'organizer_delete'
+] as const
+
+interface RegisteredTool {
+  name: string
+  label: string
+  description: string
+  parameters: Record<string, unknown>
+  annotations?: {
+    readOnlyHint?: boolean
+    destructiveHint?: boolean
+    idempotentHint?: boolean
+    openWorldHint?: boolean
+  }
+  executionMode?: 'sequential' | 'parallel'
+  execute: (
+    toolCallId: string,
+    params: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+    onUpdate: undefined,
+    ctx: { cwd: string }
+  ) => Promise<{
+    content: Array<{ type: 'text'; text: string }>
+    details: unknown
+    isError?: boolean
+  }>
+}
+
+function registerTools(): Map<string, RegisteredTool> {
+  const tools = new Map<string, RegisteredTool>()
+  piframeOrganizerExtension({
+    registerTool: (tool: RegisteredTool) => {
+      tools.set(tool.name, tool)
+    }
+  })
+  return tools
+}
+
+function parseResult<T = Record<string, unknown>>(result: {
+  content: Array<{ type: 'text'; text: string }>
+}): T {
+  return JSON.parse(result.content[0]!.text) as T
+}
+
+function writeEncryptedFixture(
+  vaultDir: string,
+  collection: 'purposes' | 'goals' | 'tacticals',
+  filename: string
+): { filePath: string; bytes: Buffer } {
+  const dir = path.join(vaultDir, ORGANIZER_REL_ROOT, collection)
+  mkdirSync(dir, { recursive: true })
+  const filePath = path.join(dir, filename)
+  const bytes = Buffer.from([0xde, 0xad, 0xbe, 0xef, 0x7b, 0xff, 0x00, 0x13])
+  writeFileSync(filePath, bytes)
+  return { filePath, bytes }
+}
+
+describe('piframe-organizer Pi tools', () => {
+  let tmpDir: string
+  let otherDir: string
+  let tools: Map<string, RegisteredTool>
+
+  const callTool = async (name: string, params: Record<string, unknown> = {}, cwd = tmpDir) => {
+    const tool = tools.get(name)
+    if (!tool) throw new Error(`Tool not registered: ${name}`)
+    return tool.execute(`call-${name}`, params, undefined, undefined, { cwd })
+  }
+
+  beforeEach(() => {
+    tmpDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-org-pi-'))
+    otherDir = mkdtempSync(path.join(os.tmpdir(), 'piframe-org-other-'))
+    delete (globalThis as { __PIFRAME_ORGANIZER__?: unknown }).__PIFRAME_ORGANIZER__
+    tools = registerTools()
+  })
+
+  afterEach(() => {
+    delete (globalThis as { __PIFRAME_ORGANIZER__?: unknown }).__PIFRAME_ORGANIZER__
+    rmSync(tmpDir, { recursive: true, force: true })
+    rmSync(otherDir, { recursive: true, force: true })
+  })
+
+  it('registers all 13 tools with zero third-party or relative imports and proper annotations', () => {
+    expect([...tools.keys()].sort()).toEqual([...EXPECTED_TOOLS].sort())
+
+    for (const name of ['organizer_get_active_item', 'organizer_list', 'organizer_get']) {
+      expect(tools.get(name)?.annotations?.readOnlyHint).toBe(true)
+      expect(tools.get(name)?.annotations?.destructiveHint).toBe(false)
+    }
+
+    expect(tools.get('organizer_delete')?.annotations?.destructiveHint).toBe(true)
+    expect(tools.get('organizer_delete')?.annotations?.readOnlyHint).toBe(false)
+
+    for (const name of EXPECTED_TOOLS) {
+      if (name === 'organizer_get_active_item' || name === 'organizer_list' || name === 'organizer_get' || name === 'organizer_delete') {
+        continue
+      }
+      expect(tools.get(name)?.annotations?.readOnlyHint).toBe(false)
+      expect(tools.get(name)?.annotations?.destructiveHint).toBe(false)
+    }
+
+    const source = readFileSync(path.resolve(import.meta.dirname, '../index.ts'), 'utf8')
+    const importSpecifiers = [...source.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)].map((m) => m[1])
+    expect(importSpecifiers.length).toBeGreaterThan(0)
+    expect(importSpecifiers.sort()).toEqual(['node:crypto', 'node:fs', 'node:path'])
+  })
+
+  it('supports full CRUD, journal entries, and associations in vanilla pi CLI mode (no __PIFRAME_ORGANIZER__)', async () => {
+    // Create purpose
+    const createPurposeRes = await callTool('organizer_create_purpose', {
+      title: 'Health: Vitality/Focus',
+      definition: 'Long-term energy and clarity.'
+    })
+    expect(createPurposeRes.isError).toBeUndefined()
+    const purpose = parseResult<{ id: string; title: string; definition: string; private: boolean }>(
+      createPurposeRes
+    )
+    expect(purpose.title).toBe('Health: Vitality/Focus')
+    expect(purpose.definition).toBe('Long-term energy and clarity.')
+    expect(purpose.private).toBe(false)
+
+    const purposesDir = path.join(tmpDir, ORGANIZER_REL_ROOT, 'purposes')
+    expect(readdirSync(purposesDir)).toEqual([`Health Vitality Focus--${purpose.id}.json`])
+
+    // Update purpose (rename updates filename atomically)
+    const updatePurposeRes = await callTool('organizer_update_purpose', {
+      id: purpose.id,
+      title: 'Vitality & Focus',
+      definition: 'Updated steering definition.'
+    })
+    expect(updatePurposeRes.isError).toBeUndefined()
+    expect(readdirSync(purposesDir)).toEqual([`Vitality & Focus--${purpose.id}.json`])
+
+    // Create goal
+    const createGoalRes = await callTool('organizer_create_goal', {
+      purposeId: purpose.id,
+      title: 'Run a Half Marathon',
+      definition: 'Build aerobic base.',
+      result: 'Finish under 2 hours.',
+      targetDate: '2027-05-01'
+    })
+    expect(createGoalRes.isError).toBeUndefined()
+    const goal = parseResult<{
+      id: string
+      purposeId: string
+      purposeName: string
+      status: string
+      targetDate: string | null
+    }>(createGoalRes)
+    expect(goal.purposeId).toBe(purpose.id)
+    expect(goal.purposeName).toBe('Vitality & Focus')
+    expect(goal.status).toBe('active')
+    expect(goal.targetDate).toBe('2027-05-01')
+
+    // Update goal
+    const updateGoalRes = await callTool('organizer_update_goal', {
+      id: goal.id,
+      result: 'Finish comfortably under 1:55.',
+      targetDate: ' '
+    })
+    expect(updateGoalRes.isError).toBeUndefined()
+    const updatedGoal = parseResult<{ result: string; targetDate: string | null }>(updateGoalRes)
+    expect(updatedGoal.result).toBe('Finish comfortably under 1:55.')
+    expect(updatedGoal.targetDate).toBeNull()
+
+    // Create tactical under goal + standalone tactical
+    const createTacticalRes = await callTool('organizer_create_tactical', {
+      strategicGoalId: goal.id,
+      title: 'Follow 12-week plan',
+      objective: '4 runs per week',
+      state: 'requires_routine'
+    })
+    expect(createTacticalRes.isError).toBeUndefined()
+    const tactical = parseResult<{
+      id: string
+      strategicGoalId: string | null
+      strategicGoalName: string | null
+      state: string
+    }>(createTacticalRes)
+    expect(tactical.strategicGoalId).toBe(goal.id)
+    expect(tactical.strategicGoalName).toBe('Run a Half Marathon')
+    expect(tactical.state).toBe('requires_routine')
+
+    const standaloneRes = await callTool('organizer_create_tactical', {
+      title: 'Buy running shoes',
+      state: 'requires_action'
+    })
+    expect(standaloneRes.isError).toBeUndefined()
+    const standalone = parseResult<{ id: string; strategicGoalId: string | null }>(standaloneRes)
+    expect(standalone.strategicGoalId).toBeNull()
+
+    // Update tactical
+    const updateTacticalRes = await callTool('organizer_update_tactical', {
+      id: tactical.id,
+      result: 'Completed week 1.',
+      state: 'waiting'
+    })
+    expect(updateTacticalRes.isError).toBeUndefined()
+    expect(parseResult<{ state: string; result: string }>(updateTacticalRes)).toMatchObject({
+      state: 'waiting',
+      result: 'Completed week 1.'
+    })
+
+    // Add and update journal entry
+    const addJournalRes = await callTool('organizer_add_journal_entry', {
+      entityType: 'tactical',
+      entityId: tactical.id,
+      text: 'Initial 5k felt great.'
+    })
+    expect(addJournalRes.isError).toBeUndefined()
+    const addedJournal = parseResult<{ entry: { id: string; text: string; timestamp: string } }>(
+      addJournalRes
+    )
+    expect(addedJournal.entry.text).toBe('Initial 5k felt great.')
+
+    const updateJournalRes = await callTool('organizer_update_journal_entry', {
+      entityType: 'tactical',
+      entityId: tactical.id,
+      entryId: addedJournal.entry.id,
+      text: 'Initial 5k felt great — easy pace.'
+    })
+    expect(updateJournalRes.isError).toBeUndefined()
+    const updatedJournal = parseResult<{ entry: { id: string; text: string; updatedAt?: string } }>(
+      updateJournalRes
+    )
+    expect(updatedJournal.entry.text).toBe('Initial 5k felt great — easy pace.')
+    expect(updatedJournal.entry.updatedAt).toBeTruthy()
+
+    // Add association (with deduplication) & remove association
+    const addAssoc1 = await callTool('organizer_manage_associations', {
+      tacticalId: tactical.id,
+      action: 'add',
+      source: 'filesystem',
+      kind: 'file',
+      name: 'plan.md',
+      reference: 'notes/plan.md'
+    })
+    expect(addAssoc1.isError).toBeUndefined()
+    const assocPayload1 = parseResult<{ created: boolean; association: { id: string } }>(addAssoc1)
+    expect(assocPayload1.created).toBe(true)
+
+    const addAssocDup = await callTool('organizer_manage_associations', {
+      tacticalId: tactical.id,
+      action: 'add',
+      source: 'filesystem',
+      kind: 'file',
+      name: 'plan.md',
+      reference: 'notes/plan.md'
+    })
+    expect(addAssocDup.isError).toBeUndefined()
+    const assocPayloadDup = parseResult<{ created: boolean; association: { id: string } }>(
+      addAssocDup
+    )
+    expect(assocPayloadDup.created).toBe(false)
+    expect(assocPayloadDup.association.id).toBe(assocPayload1.association.id)
+
+    // Remove rejects empty associationId / missing selector
+    const badRemove = await callTool('organizer_manage_associations', {
+      tacticalId: tactical.id,
+      action: 'remove',
+      associationId: ''
+    })
+    expect(badRemove.isError).toBe(true)
+
+    const removeAssocRes = await callTool('organizer_manage_associations', {
+      tacticalId: tactical.id,
+      action: 'remove',
+      associationId: assocPayload1.association.id
+    })
+    expect(removeAssocRes.isError).toBeUndefined()
+    expect(parseResult<{ removed: boolean }>(removeAssocRes).removed).toBe(true)
+
+    // Re-add then remove by selector fields
+    await callTool('organizer_manage_associations', {
+      tacticalId: tactical.id,
+      action: 'add',
+      source: 'piframe-opencourse',
+      kind: 'course',
+      name: 'Physiology 101',
+      reference: 'course-123'
+    })
+    const removeByField = await callTool('organizer_manage_associations', {
+      tacticalId: tactical.id,
+      action: 'remove',
+      source: 'piframe-opencourse',
+      reference: 'course-123'
+    })
+    expect(removeByField.isError).toBeUndefined()
+    expect(parseResult<{ removed: boolean }>(removeByField).removed).toBe(true)
+
+    // List & filters
+    const listAll = parseResult<{
+      purposes: Array<{ id: string }>
+      goals: Array<{ id: string }>
+      tacticals: Array<{ id: string }>
+    }>(await callTool('organizer_list'))
+    expect(listAll.purposes.map((p) => p.id)).toEqual([purpose.id])
+    expect(listAll.goals.map((g) => g.id)).toEqual([goal.id])
+    expect(listAll.tacticals.map((t) => t.id).sort()).toEqual([standalone.id, tactical.id].sort())
+
+    const listStandalone = parseResult<{ tacticals: Array<{ id: string }> }>(
+      await callTool('organizer_list', { entityType: 'tactical', standaloneOnly: true })
+    )
+    expect(listStandalone.tacticals.map((t) => t.id)).toEqual([standalone.id])
+
+    const listByPurpose = parseResult<{
+      goals: Array<{ id: string }>
+      tacticals: Array<{ id: string }>
+    }>(await callTool('organizer_list', { purposeId: purpose.id }))
+    expect(listByPurpose.goals.map((g) => g.id)).toEqual([goal.id])
+    expect(listByPurpose.tacticals.map((t) => t.id)).toEqual([tactical.id])
+
+    const listByState = parseResult<{ tacticals: Array<{ id: string }> }>(
+      await callTool('organizer_list', { state: 'waiting' })
+    )
+    expect(listByState.tacticals.map((t) => t.id)).toEqual([tactical.id])
+
+    // Get full details
+    const fetchedTactical = parseResult<{
+      id: string
+      journal: Array<{ id: string; text: string }>
+      associations: unknown[]
+      strategicGoalName: string | null
+    }>(await callTool('organizer_get', { entityType: 'tactical', id: tactical.id }))
+    expect(fetchedTactical.journal).toHaveLength(1)
+    expect(fetchedTactical.journal[0]!.text).toBe('Initial 5k felt great — easy pace.')
+    expect(fetchedTactical.associations).toEqual([])
+    expect(fetchedTactical.strategicGoalName).toBe('Run a Half Marathon')
+
+    // Missing entity returns isError
+    const missingGet = await callTool('organizer_get', { entityType: 'goal', id: 'nope' })
+    expect(missingGet.isError).toBe(true)
+
+    // Delete goal unlinks tactical to standalone
+    const deleteGoalRes = await callTool('organizer_delete', { entityType: 'goal', id: goal.id })
+    expect(deleteGoalRes.isError).toBeUndefined()
+    const afterGoalDelete = parseResult<{ strategicGoalId: string | null; strategicGoalName: string | null }>(
+      await callTool('organizer_get', { entityType: 'tactical', id: tactical.id })
+    )
+    expect(afterGoalDelete.strategicGoalId).toBeNull()
+    expect(afterGoalDelete.strategicGoalName).toBeNull()
+
+    // Create another goal under purpose + tactical under it, then delete purpose
+    const goal2 = parseResult<{ id: string }>(
+      await callTool('organizer_create_goal', { purposeId: purpose.id, title: 'Sleep 8 hours' })
+    )
+    const tact2 = parseResult<{ id: string }>(
+      await callTool('organizer_create_tactical', {
+        strategicGoalId: goal2.id,
+        title: 'No screens after 10pm'
+      })
+    )
+    const deletePurposeRes = await callTool('organizer_delete', {
+      entityType: 'purpose',
+      id: purpose.id
+    })
+    expect(deletePurposeRes.isError).toBeUndefined()
+    expect((await callTool('organizer_get', { entityType: 'purpose', id: purpose.id })).isError).toBe(true)
+    expect((await callTool('organizer_get', { entityType: 'goal', id: goal2.id })).isError).toBe(true)
+    const afterPurposeDelete = parseResult<{ strategicGoalId: string | null }>(
+      await callTool('organizer_get', { entityType: 'tactical', id: tact2.id })
+    )
+    expect(afterPurposeDelete.strategicGoalId).toBeNull()
+
+    // Delete standalone tactical
+    const deleteTacticalRes = await callTool('organizer_delete', {
+      entityType: 'tactical',
+      id: standalone.id
+    })
+    expect(deleteTacticalRes.isError).toBeUndefined()
+    expect(
+      (await callTool('organizer_get', { entityType: 'tactical', id: standalone.id })).isError
+    ).toBe(true)
+
+    // Ensure no leftover .tmp files exist in any collection directory
+    for (const col of ['purposes', 'goals', 'tacticals']) {
+      const colDir = path.join(tmpDir, ORGANIZER_REL_ROOT, col)
+      if (existsSync(colDir)) {
+        for (const f of readdirSync(colDir)) {
+          expect(f).not.toContain('.tmp.')
+        }
+      }
+    }
+  })
+
+  it('strictly ignores .pifenc file contents while resolving private parent names from .pifenc filenames', async () => {
+    const privatePurpose = writeEncryptedFixture(tmpDir, 'purposes', 'Secret Purpose--p1.json.pifenc')
+    const privateGoal = writeEncryptedFixture(tmpDir, 'goals', 'Secret Goal--g1.json.pifenc')
+    const privateTactical = writeEncryptedFixture(tmpDir, 'tacticals', 'Secret Task--t1.json.pifenc')
+
+    // Write non-private children referencing the locked parent IDs
+    const goalsDir = path.join(tmpDir, ORGANIZER_REL_ROOT, 'goals')
+    const tacticalsDir = path.join(tmpDir, ORGANIZER_REL_ROOT, 'tacticals')
+    const now = new Date().toISOString()
+
+    writeFileSync(
+      path.join(goalsDir, 'Public Goal--g2.json'),
+      JSON.stringify({
+        id: 'g2',
+        purposeId: 'p1',
+        title: 'Public Goal',
+        definition: '',
+        result: '',
+        targetDate: null,
+        status: 'active',
+        journal: [],
+        private: false,
+        createdAt: now,
+        updatedAt: now
+      })
+    )
+    writeFileSync(
+      path.join(tacticalsDir, 'Public Task--t2.json'),
+      JSON.stringify({
+        id: 't2',
+        strategicGoalId: 'g1',
+        title: 'Public Task',
+        objective: '',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: now,
+        updatedAt: now
+      })
+    )
+
+    const listRes = await callTool('organizer_list')
+    expect(listRes.isError).toBeUndefined()
+    const listed = parseResult<{
+      purposes: Array<{ id: string }>
+      goals: Array<{ id: string; purposeName: string | null; privateParent: boolean }>
+      tacticals: Array<{ id: string; strategicGoalName: string | null; privateParent: boolean }>
+    }>(listRes)
+
+    expect(listed.purposes).toEqual([])
+    expect(listed.goals).toHaveLength(1)
+    expect(listed.goals[0]).toMatchObject({
+      id: 'g2',
+      purposeName: 'Secret Purpose',
+      privateParent: true
+    })
+    expect(listed.tacticals).toHaveLength(1)
+    expect(listed.tacticals[0]).toMatchObject({
+      id: 't2',
+      strategicGoalName: 'Secret Goal',
+      privateParent: true
+    })
+
+    // organizer_list with purposeId filters known non-private goal but omits tactical whose goal is encrypted
+    const filteredByPrivatePurpose = parseResult<{
+      goals: Array<{ id: string }>
+      tacticals: Array<{ id: string }>
+    }>(await callTool('organizer_list', { purposeId: 'p1' }))
+    expect(filteredByPrivatePurpose.goals.map((g) => g.id)).toEqual(['g2'])
+    expect(filteredByPrivatePurpose.tacticals).toEqual([])
+
+    // organizer_get refuses all private IDs
+    expect((await callTool('organizer_get', { entityType: 'purpose', id: 'p1' })).isError).toBe(true)
+    expect((await callTool('organizer_get', { entityType: 'goal', id: 'g1' })).isError).toBe(true)
+    expect((await callTool('organizer_get', { entityType: 'tactical', id: 't1' })).isError).toBe(true)
+
+    // Mutations refuse private IDs
+    expect((await callTool('organizer_update_purpose', { id: 'p1', title: 'Hijack' })).isError).toBe(true)
+    expect((await callTool('organizer_update_goal', { id: 'g1', title: 'Hijack' })).isError).toBe(true)
+    expect((await callTool('organizer_update_tactical', { id: 't1', title: 'Hijack' })).isError).toBe(true)
+    expect(
+      (await callTool('organizer_add_journal_entry', { entityType: 'goal', entityId: 'g1', text: 'x' }))
+        .isError
+    ).toBe(true)
+    expect(
+      (
+        await callTool('organizer_update_journal_entry', {
+          entityType: 'tactical',
+          entityId: 't1',
+          entryId: 'j1',
+          text: 'x'
+        })
+      ).isError
+    ).toBe(true)
+    expect(
+      (
+        await callTool('organizer_manage_associations', {
+          tacticalId: 't1',
+          action: 'add',
+          source: 'filesystem',
+          kind: 'file',
+          name: 'a.md',
+          reference: 'a.md'
+        })
+      ).isError
+    ).toBe(true)
+    expect((await callTool('organizer_delete', { entityType: 'goal', id: 'g1' })).isError).toBe(true)
+    expect((await callTool('organizer_delete', { entityType: 'tactical', id: 't1' })).isError).toBe(true)
+
+    // Creating new children linked to private parents is refused
+    expect(
+      (await callTool('organizer_create_goal', { purposeId: 'p1', title: 'Linked to private' }))
+        .isError
+    ).toBe(true)
+    expect(
+      (await callTool('organizer_create_tactical', { strategicGoalId: 'g1', title: 'Linked to private' }))
+        .isError
+    ).toBe(true)
+
+    // Updating a non-private tactical that already references private goal g1 preserves its link
+    const updatePublicChild = await callTool('organizer_update_tactical', {
+      id: 't2',
+      state: 'waiting'
+    })
+    expect(updatePublicChild.isError).toBeUndefined()
+    expect(
+      parseResult<{
+        strategicGoalId: string | null
+        strategicGoalName: string | null
+        privateParent: boolean
+        state: string
+      }>(updatePublicChild)
+    ).toMatchObject({
+      strategicGoalId: 'g1',
+      strategicGoalName: 'Secret Goal',
+      privateParent: true,
+      state: 'waiting'
+    })
+
+    // Confirm .pifenc files remain byte-for-byte untouched
+    expect(readFileSync(privatePurpose.filePath).equals(privatePurpose.bytes)).toBe(true)
+    expect(readFileSync(privateGoal.filePath).equals(privateGoal.bytes)).toBe(true)
+    expect(readFileSync(privateTactical.filePath).equals(privateTactical.bytes)).toBe(true)
+  })
+
+  it('hides archived goals and their tacticals from organizer_list by default unless includeArchivedGoals is true', async () => {
+    const purpose = parseResult<{ id: string }>(
+      await callTool('organizer_create_purpose', { title: 'Work' })
+    )
+    const activeGoal = parseResult<{ id: string }>(
+      await callTool('organizer_create_goal', {
+        purposeId: purpose.id,
+        title: 'Launch v2',
+        status: 'active'
+      })
+    )
+    const archivedGoal = parseResult<{ id: string }>(
+      await callTool('organizer_create_goal', {
+        purposeId: purpose.id,
+        title: 'Legacy v1',
+        status: 'archived'
+      })
+    )
+    const activeTactical = parseResult<{ id: string }>(
+      await callTool('organizer_create_tactical', {
+        strategicGoalId: activeGoal.id,
+        title: 'Ship release'
+      })
+    )
+    const archivedTactical = parseResult<{ id: string }>(
+      await callTool('organizer_create_tactical', {
+        strategicGoalId: archivedGoal.id,
+        title: 'Maintain v1 docs'
+      })
+    )
+    const standaloneTactical = parseResult<{ id: string }>(
+      await callTool('organizer_create_tactical', {
+        title: 'Clean inbox'
+      })
+    )
+
+    const defaultList = parseResult<{
+      goals: Array<{ id: string }>
+      tacticals: Array<{ id: string }>
+    }>(await callTool('organizer_list'))
+    expect(defaultList.goals.map((g) => g.id)).toEqual([activeGoal.id])
+    expect(defaultList.tacticals.map((t) => t.id).sort()).toEqual(
+      [activeTactical.id, standaloneTactical.id].sort()
+    )
+
+    const fullList = parseResult<{
+      goals: Array<{ id: string }>
+      tacticals: Array<{ id: string }>
+    }>(await callTool('organizer_list', { includeArchivedGoals: true }))
+    expect(fullList.goals.map((g) => g.id).sort()).toEqual([activeGoal.id, archivedGoal.id].sort())
+    expect(fullList.tacticals.map((t) => t.id).sort()).toEqual(
+      [activeTactical.id, archivedTactical.id, standaloneTactical.id].sort()
+    )
+  })
+
+  it('refuses organizer_delete on a Purpose when .pifenc goals exist on disk and calls __PIFRAME_ORGANIZER__.notifyChanged() on mutations', async () => {
+    const notifyChanged = vi.fn()
+    ;(globalThis as { __PIFRAME_ORGANIZER__?: unknown }).__PIFRAME_ORGANIZER__ = {
+      vaultPath: tmpDir,
+      getActiveItem: () => null,
+      notifyChanged
+    }
+
+    const purpose = parseResult<{ id: string }>(
+      await callTool('organizer_create_purpose', { title: 'Career' })
+    )
+    expect(notifyChanged).toHaveBeenCalledTimes(1)
+
+    await callTool('organizer_update_purpose', { id: purpose.id, definition: 'Growth' })
+    expect(notifyChanged).toHaveBeenCalledTimes(2)
+
+    const goal = parseResult<{ id: string }>(
+      await callTool('organizer_create_goal', { purposeId: purpose.id, title: 'Staff Engineer' })
+    )
+    expect(notifyChanged).toHaveBeenCalledTimes(3)
+
+    const tactical = parseResult<{ id: string }>(
+      await callTool('organizer_create_tactical', { strategicGoalId: goal.id, title: 'Lead RFC' })
+    )
+    expect(notifyChanged).toHaveBeenCalledTimes(4)
+
+    const journal = parseResult<{ entry: { id: string } }>(
+      await callTool('organizer_add_journal_entry', {
+        entityType: 'tactical',
+        entityId: tactical.id,
+        text: 'Started draft.'
+      })
+    )
+    expect(notifyChanged).toHaveBeenCalledTimes(5)
+
+    await callTool('organizer_update_journal_entry', {
+      entityType: 'tactical',
+      entityId: tactical.id,
+      entryId: journal.entry.id,
+      text: 'Shared draft.'
+    })
+    expect(notifyChanged).toHaveBeenCalledTimes(6)
+
+    await callTool('organizer_manage_associations', {
+      tacticalId: tactical.id,
+      action: 'add',
+      source: 'filesystem',
+      kind: 'file',
+      name: 'rfc.md',
+      reference: 'docs/rfc.md'
+    })
+    expect(notifyChanged).toHaveBeenCalledTimes(7)
+
+    // Read-only calls must NOT call notifyChanged
+    await callTool('organizer_list')
+    await callTool('organizer_get', { entityType: 'tactical', id: tactical.id })
+    await callTool('organizer_get_active_item')
+    expect(notifyChanged).toHaveBeenCalledTimes(7)
+
+    // Add an encrypted goal on disk -> deleting Purpose must be refused
+    const privateGoal = writeEncryptedFixture(tmpDir, 'goals', 'Confidential Goal--g-enc.json.pifenc')
+    const refused = await callTool('organizer_delete', { entityType: 'purpose', id: purpose.id })
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0]!.text).toMatch(/private/i)
+    expect(notifyChanged).toHaveBeenCalledTimes(7)
+    expect(existsSync(privateGoal.filePath)).toBe(true)
+    expect((await callTool('organizer_get', { entityType: 'purpose', id: purpose.id })).isError).toBeUndefined()
+
+    // Deleting a non-private tactical still works and notifies
+    const delTac = await callTool('organizer_delete', { entityType: 'tactical', id: tactical.id })
+    expect(delTac.isError).toBeUndefined()
+    expect(notifyChanged).toHaveBeenCalledTimes(8)
+
+    // Cross-vault bridge must not be notified when cwd is another vault
+    const otherNotify = vi.fn()
+    ;(globalThis as { __PIFRAME_ORGANIZER__?: unknown }).__PIFRAME_ORGANIZER__ = {
+      vaultPath: otherDir,
+      getActiveItem: () => ({ kind: 'purpose', id: purpose.id }),
+      notifyChanged: otherNotify
+    }
+    const activeMismatch = parseResult<{ active: unknown }>(await callTool('organizer_get_active_item'))
+    expect(activeMismatch.active).toBeNull()
+    await callTool('organizer_create_purpose', { title: 'Unrelated' })
+    expect(otherNotify).not.toHaveBeenCalled()
+  })
+
+  it('returns active non-private item from organizer_get_active_item and null when absent or in CLI mode', async () => {
+    // CLI mode (no global bridge)
+    const cliActive = parseResult<{ active: unknown }>(await callTool('organizer_get_active_item'))
+    expect(cliActive.active).toBeNull()
+
+    // Bridge present, nothing active
+    ;(globalThis as { __PIFRAME_ORGANIZER__?: unknown }).__PIFRAME_ORGANIZER__ = {
+      vaultPath: tmpDir,
+      getActiveItem: () => null,
+      notifyChanged: vi.fn()
+    }
+    const emptyActive = parseResult<{ active: unknown }>(await callTool('organizer_get_active_item'))
+    expect(emptyActive.active).toBeNull()
+
+    // Non-private tactical under a private goal (parent name resolved from filename only)
+    writeEncryptedFixture(tmpDir, 'goals', 'Private Parent Goal--g-priv.json.pifenc')
+    const now = new Date().toISOString()
+    const tacticalsDir = path.join(tmpDir, ORGANIZER_REL_ROOT, 'tacticals')
+    mkdirSync(tacticalsDir, { recursive: true })
+    writeFileSync(
+      path.join(tacticalsDir, 'Open Task--t-open.json'),
+      JSON.stringify({
+        id: 't-open',
+        strategicGoalId: 'g-priv',
+        title: 'Open Task',
+        objective: 'Finish draft',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        associations: [],
+        journal: [{ id: 'j1', timestamp: now, text: 'Kicked off.' }],
+        private: false,
+        createdAt: now,
+        updatedAt: now
+      })
+    )
+
+    ;(globalThis as { __PIFRAME_ORGANIZER__?: unknown }).__PIFRAME_ORGANIZER__ = {
+      vaultPath: tmpDir,
+      getActiveItem: () => ({ kind: 'tactical', id: 't-open' }),
+      notifyChanged: vi.fn()
+    }
+    const activeRes = parseResult<{
+      active: { kind: string; id: string }
+      item: {
+        id: string
+        title: string
+        objective: string
+        strategicGoalName: string
+        privateParent: boolean
+        journal: Array<{ text: string }>
+      }
+    }>(await callTool('organizer_get_active_item'))
+    expect(activeRes.active).toEqual({ kind: 'tactical', id: 't-open' })
+    expect(activeRes.item).toMatchObject({
+      id: 't-open',
+      title: 'Open Task',
+      objective: 'Finish draft',
+      strategicGoalName: 'Private Parent Goal',
+      privateParent: true
+    })
+    expect(activeRes.item.journal).toHaveLength(1)
+
+    // Defense-in-depth: if bridge ever returned a .pifenc ID, still return { active: null }
+    ;(globalThis as { __PIFRAME_ORGANIZER__?: unknown }).__PIFRAME_ORGANIZER__ = {
+      vaultPath: tmpDir,
+      getActiveItem: () => ({ kind: 'goal', id: 'g-priv' }),
+      notifyChanged: vi.fn()
+    }
+    const privActive = parseResult<{ active: unknown }>(await callTool('organizer_get_active_item'))
+    expect(privActive.active).toBeNull()
+  })
+})
