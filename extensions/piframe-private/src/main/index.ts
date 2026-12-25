@@ -24,12 +24,70 @@ function requireString(obj: Record<string, unknown>, key: string): string {
   return val
 }
 
+export const SERVICE_VAULT_PRIVACY = 'vault.privacy'
+
 export function activate(ctx: PiframeMainContext): () => void {
   const layer = new PrivateFileLayer()
   const unregisterLayer = ctx.registerFileLayer ? ctx.registerFileLayer(layer) : () => {}
 
   const unsubChange = layer.onChange(() => {
     ctx.emit('private.statusChanged', layer.getRpcStatus(ctx.vaultPath))
+  })
+
+  const requireVaultPath = (): string => {
+    if (!ctx.vaultPath) {
+      throw new Error('No vault is currently open.')
+    }
+    return ctx.vaultPath
+  }
+
+  const unregisterPrivacyService = ctx.services?.register(SERVICE_VAULT_PRIVACY, {
+    getStatus: () => layer.getRpcStatus(ctx.vaultPath),
+    lock: () => {
+      layer.lock()
+      return layer.getRpcStatus(ctx.vaultPath)
+    },
+    isPrivateFile: (params) => {
+      const vaultPath = requireVaultPath()
+      const relPath = requireString(asRecord(params), 'path')
+      return layer.isExtensionDataFilePrivate(vaultPath, relPath)
+    },
+    makeFilePrivate: (params) => {
+      const vaultPath = requireVaultPath()
+      const relPath = requireString(asRecord(params), 'path')
+      return layer.makeExtensionDataFilePrivate(vaultPath, relPath)
+    },
+    makeFilePublic: (params) => {
+      const vaultPath = requireVaultPath()
+      const relPath = requireString(asRecord(params), 'path')
+      return layer.makeExtensionDataFilePublic(vaultPath, relPath)
+    },
+    readPrivateText: (params) => {
+      const vaultPath = requireVaultPath()
+      const relPath = requireString(asRecord(params), 'path')
+      return layer.readExtensionDataPrivateText(vaultPath, relPath)
+    },
+    writePrivateText: (params) => {
+      const vaultPath = requireVaultPath()
+      const rec = asRecord(params)
+      const relPath = requireString(rec, 'path')
+      if (typeof rec.content !== 'string') {
+        throw new Error("Missing required 'content' parameter.")
+      }
+      return layer.writeExtensionDataPrivateText(vaultPath, relPath, rec.content)
+    },
+    renamePrivateFile: (params) => {
+      const vaultPath = requireVaultPath()
+      const rec = asRecord(params)
+      const oldPath = requireString(rec, 'oldPath')
+      const newPath = requireString(rec, 'newPath')
+      return layer.renameExtensionDataPrivateFile(vaultPath, oldPath, newPath)
+    },
+    deletePrivateFile: (params) => {
+      const vaultPath = requireVaultPath()
+      const relPath = requireString(asRecord(params), 'path')
+      return layer.deleteExtensionDataPrivateFile(vaultPath, relPath)
+    }
   })
 
   ctx.registerRpc('private.getStatus', () => layer.getRpcStatus(ctx.vaultPath))
@@ -81,6 +139,7 @@ export function activate(ctx: PiframeMainContext): () => void {
   })
 
   return () => {
+    unregisterPrivacyService?.()
     unsubChange()
     unregisterLayer()
     layer.dispose()

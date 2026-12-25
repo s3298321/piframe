@@ -126,8 +126,6 @@ export interface VaultFileLayerRegistration {
   onChange?: (listener: () => void) => () => void
   lock: () => void
   onVaultClosed?: () => void
-  encryptPayload?: (vaultPath: string, plaintext: Uint8Array, aad: string) => Uint8Array
-  decryptPayload?: (vaultPath: string, envelope: Uint8Array, aad: string) => Uint8Array
   statFile?: (vaultPath: string, logicalRelPath: string) => FileStatResult | null
   readText?: (vaultPath: string, logicalRelPath: string) => FileTextResult | null
   readBytes?: (vaultPath: string, logicalRelPath: string) => FileBytesResult | null
@@ -188,11 +186,20 @@ export interface VaultFileLayerRegistration {
   ) => Promise<FileLayerActionResult>
 }
 
+export interface ExtensionBackendServicesApi {
+  register: (name: string, handlers: Record<string, BackendRpcHandler>) => () => void
+  has: (name: string) => boolean
+  list: () => string[]
+  call: <T = unknown>(name: string, method: string, params?: unknown) => Promise<T>
+  onChanged: (cb: (services: string[]) => void) => () => void
+}
+
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
   vaultPath: string | null
   registerRpc: (method: string, handler: BackendRpcHandler) => void
   emit: (event: string, payload?: unknown) => void
+  services?: ExtensionBackendServicesApi
   registerFileLayer?: (layer: VaultFileLayerRegistration) => () => void
 }

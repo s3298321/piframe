@@ -10,6 +10,7 @@ import {
   type JournalEntry,
   type OrganizerActiveItem,
   type OrganizerEntityKind,
+  type OrganizerPrivacyStatus,
   type OrganizerPurpose,
   type OrganizerSnapshot,
   type OrganizerStrategicGoal,
@@ -28,6 +29,8 @@ export interface OpenAssociationResult {
 }
 
 export interface OrganizerRpcClient {
+  getPrivacyStatus: () => Promise<OrganizerPrivacyStatus>
+  lockPrivacy: () => Promise<OrganizerPrivacyStatus>
   getSnapshot: () => Promise<OrganizerSnapshot>
   createPurpose: (input: CreatePurposeInput) => Promise<OrganizerPurpose>
   updatePurpose: (id: string, patch: UpdatePurposeInput) => Promise<OrganizerPurpose>
@@ -76,6 +79,8 @@ export interface OrganizerRpcClient {
 
 export function createOrganizerRpcClient(rpc: ExtensionRpcApi): OrganizerRpcClient {
   return {
+    getPrivacyStatus: () => rpc.call<OrganizerPrivacyStatus>('organizer.getPrivacyStatus'),
+    lockPrivacy: () => rpc.call<OrganizerPrivacyStatus>('organizer.lockPrivacy'),
     getSnapshot: () => rpc.call<OrganizerSnapshot>('organizer.getSnapshot'),
     createPurpose: (input) => rpc.call<OrganizerPurpose>('organizer.createPurpose', input),
     updatePurpose: (id, patch) =>

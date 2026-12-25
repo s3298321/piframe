@@ -4,6 +4,9 @@
  * Registers all `organizer.*` RPC handlers, the `'organizer.associations'` cross-extension
  * service, the cascading `'Associate to tactical'` file-tree context action provider, and
  * `globalThis.__PIFRAME_ORGANIZER__` (strictly hiding private items from Pi sessions).
+ *
+ * Privacy is completely optional and delegated to the cross-extension `'vault.privacy'`
+ * service (provided by `piframe-private`) when installed and enabled.
  */
 
 import { existsSync, statSync } from 'node:fs'
@@ -12,13 +15,17 @@ import {
   EVENT_ORGANIZER_CHANGED,
   SERVICE_ASSOCIATIONS,
   SERVICE_OPENER_PREFIX,
+  SERVICE_PRIVACY,
   SERVICE_PROVIDER_PREFIX,
   type AssociationRepertoireItem,
   type AssociationSourceDescriptor,
+  type ExtensionBackendServicesApi,
   type FileLayerActionResult,
   type FileTreeContextAction,
   type OrganizerActiveItem,
   type OrganizerEntityKind,
+  type OrganizerPrivacyClient,
+  type OrganizerPrivacyStatus,
   type OrganizerSnapshot,
   type PiframeMainContext,
   type StrategicGoalStatus,
@@ -222,9 +229,93 @@ function extractWorkspaceTarget(
   return undefined
 }
 
+function createPrivacyClient(services: ExtensionBackendServicesApi): OrganizerPrivacyClient {
+  const unavailableStatus = (): OrganizerPrivacyStatus => ({
+    available: false,
+    initialized: false,
+    locked: true
+  })
+
+  const requireService = (): void => {
+    if (!services.has(SERVICE_PRIVACY)) {
+      throw new Error('Install and enable Private Files extension to use private items.')
+    }
+  }
+
+  return {
+    getStatus: async (): Promise<OrganizerPrivacyStatus> => {
+      if (!services.has(SERVICE_PRIVACY)) {
+        return unavailableStatus()
+      }
+      try {
+        const raw = await services.call(SERVICE_PRIVACY, 'getStatus')
+        const rec = asRecord(raw)
+        return {
+          available: true,
+          initialized: Boolean(rec.initialized),
+          locked: Boolean(rec.locked)
+        }
+      } catch {
+        return unavailableStatus()
+      }
+    },
+    lock: async (): Promise<OrganizerPrivacyStatus> => {
+      if (!services.has(SERVICE_PRIVACY)) {
+        return unavailableStatus()
+      }
+      const raw = await services.call(SERVICE_PRIVACY, 'lock')
+      const rec = asRecord(raw)
+      return {
+        available: true,
+        initialized: Boolean(rec.initialized),
+        locked: Boolean(rec.locked)
+      }
+    },
+    makeFilePrivate: async (logicalRelPath: string) => {
+      requireService()
+      return services.call<{ encryptedRelPath: string }>(SERVICE_PRIVACY, 'makeFilePrivate', {
+        path: logicalRelPath
+      })
+    },
+    makeFilePublic: async (logicalRelPath: string) => {
+      requireService()
+      return services.call<{ relPath: string }>(SERVICE_PRIVACY, 'makeFilePublic', {
+        path: logicalRelPath
+      })
+    },
+    readPrivateText: async (logicalRelPath: string) => {
+      requireService()
+      return services.call<string>(SERVICE_PRIVACY, 'readPrivateText', {
+        path: logicalRelPath
+      })
+    },
+    writePrivateText: async (logicalRelPath: string, content: string) => {
+      requireService()
+      return services.call<{ encryptedRelPath: string }>(SERVICE_PRIVACY, 'writePrivateText', {
+        path: logicalRelPath,
+        content
+      })
+    },
+    renamePrivateFile: async (oldLogicalRelPath: string, newLogicalRelPath: string) => {
+      requireService()
+      return services.call<{ encryptedRelPath: string }>(SERVICE_PRIVACY, 'renamePrivateFile', {
+        oldPath: oldLogicalRelPath,
+        newPath: newLogicalRelPath
+      })
+    },
+    deletePrivateFile: async (logicalRelPath: string) => {
+      requireService()
+      return services.call<{ deleted: boolean }>(SERVICE_PRIVACY, 'deletePrivateFile', {
+        path: logicalRelPath
+      })
+    }
+  }
+}
+
 export function activate(ctx: PiframeMainContext): () => void {
+  const privacy = createPrivacyClient(ctx.services)
   const store = ctx.vaultPath
-    ? new OrganizerStore({ vaultPath: ctx.vaultPath, fileLayer: ctx.fileLayer })
+    ? new OrganizerStore({ vaultPath: ctx.vaultPath, privacy })
     : null
 
   let disposed = false
@@ -244,14 +335,14 @@ export function activate(ctx: PiframeMainContext): () => void {
     return store
   }
 
-  const reconcileActiveItem = (): void => {
+  const reconcileActiveItem = async (): Promise<void> => {
     if (!activeItem) return
     if (!store) {
       activeItem = null
       return
     }
-    const snapshot = store.getSnapshot()
-    if (!isPublicInSnapshot(snapshot, activeItem)) {
+    const snapshot = await store.getSnapshot()
+    if (activeItem && !isPublicInSnapshot(snapshot, activeItem)) {
       activeItem = null
     }
   }
@@ -263,28 +354,56 @@ export function activate(ctx: PiframeMainContext): () => void {
   }
   globalThis.__PIFRAME_ORGANIZER__ = bridge
 
+  let lastHasPrivacyService = ctx.services.has(SERVICE_PRIVACY)
+
   const unsubFileLayer = ctx.fileLayer.onStatusChanged((status) => {
     if (disposed) return
     if (status.locked || !status.initialized || !status.registered) {
       activeItem = null
-    } else {
-      reconcileActiveItem()
+      emitChanged()
+      return
     }
     emitChanged()
+    void reconcileActiveItem().catch(() => {})
+  })
+
+  const unsubServices = ctx.services.onChanged((serviceNames) => {
+    if (disposed) return
+    const hasPrivacy = serviceNames.includes(SERVICE_PRIVACY)
+    if (hasPrivacy === lastHasPrivacyService) return
+    lastHasPrivacyService = hasPrivacy
+    if (!hasPrivacy) {
+      activeItem = null
+      emitChanged()
+      return
+    }
+    emitChanged()
+    void reconcileActiveItem().catch(() => {})
   })
 
   // ---------------------------------------------------------------------------
   // RPC Handlers
   // ---------------------------------------------------------------------------
 
-  ctx.registerRpc('organizer.getSnapshot', (): OrganizerSnapshot => {
+  ctx.registerRpc('organizer.getPrivacyStatus', async (): Promise<OrganizerPrivacyStatus> => {
+    return privacy.getStatus()
+  })
+
+  ctx.registerRpc('organizer.lockPrivacy', async (): Promise<OrganizerPrivacyStatus> => {
+    const status = await privacy.lock()
+    activeItem = null
+    emitChanged()
+    return status
+  })
+
+  ctx.registerRpc('organizer.getSnapshot', async (): Promise<OrganizerSnapshot> => {
     if (!store) return emptySnapshot()
     return store.getSnapshot()
   })
 
-  ctx.registerRpc('organizer.createPurpose', (params) => {
+  ctx.registerRpc('organizer.createPurpose', async (params) => {
     const rec = asRecord(params)
-    const created = requireStore().createPurpose({
+    const created = await requireStore().createPurpose({
       title: requireString(rec, 'title'),
       definition: optionalString(rec, 'definition'),
       private: optionalBoolean(rec, 'private')
@@ -293,9 +412,9 @@ export function activate(ctx: PiframeMainContext): () => void {
     return created
   })
 
-  ctx.registerRpc('organizer.updatePurpose', (params) => {
+  ctx.registerRpc('organizer.updatePurpose', async (params) => {
     const rec = asRecord(params)
-    const updated = requireStore().updatePurpose(requireString(rec, 'id'), {
+    const updated = await requireStore().updatePurpose(requireString(rec, 'id'), {
       title: optionalString(rec, 'title'),
       definition: optionalString(rec, 'definition')
     })
@@ -303,26 +422,26 @@ export function activate(ctx: PiframeMainContext): () => void {
     return updated
   })
 
-  ctx.registerRpc('organizer.deletePurpose', (params) => {
+  ctx.registerRpc('organizer.deletePurpose', async (params) => {
     const rec = asRecord(params)
-    requireStore().deletePurpose(requireString(rec, 'id'))
-    reconcileActiveItem()
+    await requireStore().deletePurpose(requireString(rec, 'id'))
+    await reconcileActiveItem()
     emitChanged()
     return { ok: true }
   })
 
-  ctx.registerRpc('organizer.setPurposePrivate', (params) => {
+  ctx.registerRpc('organizer.setPurposePrivate', async (params) => {
     const rec = asRecord(params)
     const isPrivate = requireBoolean(rec, 'private')
-    const updated = requireStore().setPurposePrivate(requireString(rec, 'id'), isPrivate)
-    if (isPrivate) reconcileActiveItem()
+    const updated = await requireStore().setPurposePrivate(requireString(rec, 'id'), isPrivate)
+    if (isPrivate) await reconcileActiveItem()
     emitChanged()
     return updated
   })
 
-  ctx.registerRpc('organizer.createGoal', (params) => {
+  ctx.registerRpc('organizer.createGoal', async (params) => {
     const rec = asRecord(params)
-    const created = requireStore().createGoal({
+    const created = await requireStore().createGoal({
       purposeId: requireString(rec, 'purposeId'),
       title: requireString(rec, 'title'),
       definition: optionalString(rec, 'definition'),
@@ -335,9 +454,9 @@ export function activate(ctx: PiframeMainContext): () => void {
     return created
   })
 
-  ctx.registerRpc('organizer.updateGoal', (params) => {
+  ctx.registerRpc('organizer.updateGoal', async (params) => {
     const rec = asRecord(params)
-    const updated = requireStore().updateGoal(requireString(rec, 'id'), {
+    const updated = await requireStore().updateGoal(requireString(rec, 'id'), {
       purposeId: optionalString(rec, 'purposeId'),
       title: optionalString(rec, 'title'),
       definition: optionalString(rec, 'definition'),
@@ -349,26 +468,26 @@ export function activate(ctx: PiframeMainContext): () => void {
     return updated
   })
 
-  ctx.registerRpc('organizer.deleteGoal', (params) => {
+  ctx.registerRpc('organizer.deleteGoal', async (params) => {
     const rec = asRecord(params)
-    requireStore().deleteGoal(requireString(rec, 'id'))
-    reconcileActiveItem()
+    await requireStore().deleteGoal(requireString(rec, 'id'))
+    await reconcileActiveItem()
     emitChanged()
     return { ok: true }
   })
 
-  ctx.registerRpc('organizer.setGoalPrivate', (params) => {
+  ctx.registerRpc('organizer.setGoalPrivate', async (params) => {
     const rec = asRecord(params)
     const isPrivate = requireBoolean(rec, 'private')
-    const updated = requireStore().setGoalPrivate(requireString(rec, 'id'), isPrivate)
-    if (isPrivate) reconcileActiveItem()
+    const updated = await requireStore().setGoalPrivate(requireString(rec, 'id'), isPrivate)
+    if (isPrivate) await reconcileActiveItem()
     emitChanged()
     return updated
   })
 
-  ctx.registerRpc('organizer.createTactical', (params) => {
+  ctx.registerRpc('organizer.createTactical', async (params) => {
     const rec = asRecord(params)
-    const created = requireStore().createTactical({
+    const created = await requireStore().createTactical({
       strategicGoalId: optionalNullableString(rec, 'strategicGoalId'),
       title: requireString(rec, 'title'),
       objective: optionalString(rec, 'objective'),
@@ -381,9 +500,9 @@ export function activate(ctx: PiframeMainContext): () => void {
     return created
   })
 
-  ctx.registerRpc('organizer.updateTactical', (params) => {
+  ctx.registerRpc('organizer.updateTactical', async (params) => {
     const rec = asRecord(params)
-    const updated = requireStore().updateTactical(requireString(rec, 'id'), {
+    const updated = await requireStore().updateTactical(requireString(rec, 'id'), {
       strategicGoalId: optionalNullableString(rec, 'strategicGoalId'),
       title: optionalString(rec, 'title'),
       objective: optionalString(rec, 'objective'),
@@ -395,26 +514,26 @@ export function activate(ctx: PiframeMainContext): () => void {
     return updated
   })
 
-  ctx.registerRpc('organizer.deleteTactical', (params) => {
+  ctx.registerRpc('organizer.deleteTactical', async (params) => {
     const rec = asRecord(params)
-    requireStore().deleteTactical(requireString(rec, 'id'))
-    reconcileActiveItem()
+    await requireStore().deleteTactical(requireString(rec, 'id'))
+    await reconcileActiveItem()
     emitChanged()
     return { ok: true }
   })
 
-  ctx.registerRpc('organizer.setTacticalPrivate', (params) => {
+  ctx.registerRpc('organizer.setTacticalPrivate', async (params) => {
     const rec = asRecord(params)
     const isPrivate = requireBoolean(rec, 'private')
-    const updated = requireStore().setTacticalPrivate(requireString(rec, 'id'), isPrivate)
-    if (isPrivate) reconcileActiveItem()
+    const updated = await requireStore().setTacticalPrivate(requireString(rec, 'id'), isPrivate)
+    if (isPrivate) await reconcileActiveItem()
     emitChanged()
     return updated
   })
 
-  ctx.registerRpc('organizer.addJournalEntry', (params) => {
+  ctx.registerRpc('organizer.addJournalEntry', async (params) => {
     const rec = asRecord(params)
-    const created = requireStore().addJournalEntry(
+    const created = await requireStore().addJournalEntry(
       requireEntityKind(rec, 'entityType'),
       requireString(rec, 'entityId'),
       requireString(rec, 'text')
@@ -423,9 +542,9 @@ export function activate(ctx: PiframeMainContext): () => void {
     return created
   })
 
-  ctx.registerRpc('organizer.updateJournalEntry', (params) => {
+  ctx.registerRpc('organizer.updateJournalEntry', async (params) => {
     const rec = asRecord(params)
-    const updated = requireStore().updateJournalEntry(
+    const updated = await requireStore().updateJournalEntry(
       requireEntityKind(rec, 'entityType'),
       requireString(rec, 'entityId'),
       requireString(rec, 'entryId'),
@@ -435,9 +554,9 @@ export function activate(ctx: PiframeMainContext): () => void {
     return updated
   })
 
-  ctx.registerRpc('organizer.deleteJournalEntry', (params) => {
+  ctx.registerRpc('organizer.deleteJournalEntry', async (params) => {
     const rec = asRecord(params)
-    requireStore().deleteJournalEntry(
+    await requireStore().deleteJournalEntry(
       requireEntityKind(rec, 'entityType'),
       requireString(rec, 'entityId'),
       requireString(rec, 'entryId')
@@ -446,9 +565,9 @@ export function activate(ctx: PiframeMainContext): () => void {
     return { ok: true }
   })
 
-  ctx.registerRpc('organizer.addAssociation', (params) => {
+  ctx.registerRpc('organizer.addAssociation', async (params) => {
     const rec = asRecord(params)
-    const created = requireStore().addAssociation(requireString(rec, 'tacticalId'), {
+    const created = await requireStore().addAssociation(requireString(rec, 'tacticalId'), {
       source: requireString(rec, 'source'),
       kind: requireString(rec, 'kind'),
       name: requireString(rec, 'name'),
@@ -458,9 +577,9 @@ export function activate(ctx: PiframeMainContext): () => void {
     return created
   })
 
-  ctx.registerRpc('organizer.removeAssociation', (params) => {
+  ctx.registerRpc('organizer.removeAssociation', async (params) => {
     const rec = asRecord(params)
-    const removed = requireStore().removeAssociation(requireString(rec, 'tacticalId'), {
+    const removed = await requireStore().removeAssociation(requireString(rec, 'tacticalId'), {
       associationId: optionalString(rec, 'associationId'),
       source: optionalString(rec, 'source'),
       kind: optionalString(rec, 'kind'),
@@ -470,7 +589,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     return { removed }
   })
 
-  ctx.registerRpc('organizer.setActiveItem', (params): OrganizerActiveItem | null => {
+  ctx.registerRpc('organizer.setActiveItem', async (params): Promise<OrganizerActiveItem | null> => {
     if (params === null || params === undefined || !store) {
       activeItem = null
       return null
@@ -479,7 +598,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     const kind = requireEntityKind(rec, 'kind')
     const id = requireString(rec, 'id')
     const candidate: OrganizerActiveItem = { kind, id }
-    const snapshot = store.getSnapshot()
+    const snapshot = await store.getSnapshot()
     if (!isPublicInSnapshot(snapshot, candidate)) {
       activeItem = null
       return null
@@ -605,9 +724,9 @@ export function activate(ctx: PiframeMainContext): () => void {
   // ---------------------------------------------------------------------------
 
   const unregisterService = ctx.services.register(SERVICE_ASSOCIATIONS, {
-    listTargets: () => {
+    listTargets: async () => {
       if (!store) return { tacticals: [] }
-      const snapshot = store.getSnapshot()
+      const snapshot = await store.getSnapshot()
       const goalTitles = buildGoalTitleMap(snapshot)
       return {
         tacticals: snapshot.tacticals.map((tactical) => ({
@@ -624,9 +743,9 @@ export function activate(ctx: PiframeMainContext): () => void {
         }))
       }
     },
-    addAssociation: (params) => {
+    addAssociation: async (params) => {
       const rec = asRecord(params)
-      const created = requireStore().addAssociation(requireString(rec, 'tacticalId'), {
+      const created = await requireStore().addAssociation(requireString(rec, 'tacticalId'), {
         source: requireString(rec, 'source'),
         kind: requireString(rec, 'kind'),
         name: requireString(rec, 'name'),
@@ -635,9 +754,9 @@ export function activate(ctx: PiframeMainContext): () => void {
       emitChanged()
       return created
     },
-    removeAssociation: (params) => {
+    removeAssociation: async (params) => {
       const rec = asRecord(params)
-      const removed = requireStore().removeAssociation(requireString(rec, 'tacticalId'), {
+      const removed = await requireStore().removeAssociation(requireString(rec, 'tacticalId'), {
         associationId: optionalString(rec, 'associationId'),
         source: optionalString(rec, 'source'),
         kind: optionalString(rec, 'kind'),
@@ -646,7 +765,7 @@ export function activate(ctx: PiframeMainContext): () => void {
       if (removed) emitChanged()
       return { removed }
     },
-    listForSource: (params) => {
+    listForSource: async (params) => {
       if (!store) return []
       const rec = asRecord(params)
       return store.listAssociationsForSource({
@@ -662,14 +781,17 @@ export function activate(ctx: PiframeMainContext): () => void {
   // ---------------------------------------------------------------------------
 
   const unregisterContextActions = ctx.registerFileTreeContextActions({
-    getContextActions: (_vaultPath: string, node: VaultTreeNode): FileTreeContextAction[] => {
+    getContextActions: async (
+      _vaultPath: string,
+      node: VaultTreeNode
+    ): Promise<FileTreeContextAction[]> => {
       if (!store || isEscapingRelPath(node.path) || isInternalConfigPath(node.path)) {
         return []
       }
       const normalizedPath = normalizeRelPath(node.path)
       lastKnownNodeInfo.set(normalizedPath, { kind: node.kind, name: node.name })
 
-      const snapshot = store.getSnapshot()
+      const snapshot = await store.getSnapshot()
       if (snapshot.tacticals.length === 0) {
         return [
           {
@@ -731,11 +853,11 @@ export function activate(ctx: PiframeMainContext): () => void {
       ]
     },
 
-    runContextAction: (
+    runContextAction: async (
       vaultPath: string,
       actionId: string,
       logicalRelPath: string
-    ): FileLayerActionResult => {
+    ): Promise<FileLayerActionResult> => {
       if (!store) {
         return { status: 'error', message: 'No vault is currently open.' }
       }
@@ -757,7 +879,7 @@ export function activate(ctx: PiframeMainContext): () => void {
       }
 
       try {
-        const snapshot = store.getSnapshot()
+        const snapshot = await store.getSnapshot()
         const tactical = snapshot.tacticals.find((t) => t.id === tacticalId)
         if (!tactical) {
           return { status: 'error', message: `Tactical not found or locked: ${tacticalId}` }
@@ -783,9 +905,9 @@ export function activate(ctx: PiframeMainContext): () => void {
         )
 
         if (existing) {
-          store.removeAssociation(tactical.id, { associationId: existing.id })
+          await store.removeAssociation(tactical.id, { associationId: existing.id })
         } else {
-          store.addAssociation(tactical.id, {
+          await store.addAssociation(tactical.id, {
             source: 'filesystem',
             kind,
             name,
@@ -810,6 +932,11 @@ export function activate(ctx: PiframeMainContext): () => void {
     lastKnownNodeInfo.clear()
     try {
       unsubFileLayer()
+    } catch {
+      // Best-effort cleanup.
+    }
+    try {
+      unsubServices()
     } catch {
       // Best-effort cleanup.
     }

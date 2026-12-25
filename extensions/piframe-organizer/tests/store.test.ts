@@ -1,9 +1,12 @@
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  unlinkSync,
   writeFileSync
 } from 'node:fs'
 import os from 'node:os'
@@ -14,77 +17,132 @@ import {
   parseEntityFilename,
   sanitizeFilenameTitle
 } from '../src/main/store'
-import type { ExtensionBackendFileLayerApi, VaultFileLayerStatus } from '../src/shared/types'
+import type { OrganizerPrivacyClient, OrganizerPrivacyStatus } from '../src/shared/types'
 
 const DATA_ROOT = path.join('.pi', 'piframe-extension-data', 'piframe-organizer')
 
-function createMockFileLayer(initial?: Partial<VaultFileLayerStatus>) {
-  const status: VaultFileLayerStatus = {
-    registered: true,
-    extensionId: 'piframe-private',
-    label: 'Private Files',
+function createMockPrivacyClient(
+  vaultDir: string,
+  initial?: Partial<OrganizerPrivacyStatus>
+) {
+  const status: OrganizerPrivacyStatus = {
+    available: true,
     initialized: true,
     locked: false,
-    promptEntryUrl: 'piframe-ext://piframe-private/prompt.mjs',
-    protectedFileCount: 0,
     ...initial
   }
-  const listeners = new Set<(s: VaultFileLayerStatus) => void>()
 
-  const encryptPayload = vi.fn((plaintext: Uint8Array, aad: string): Uint8Array => {
-    if (!status.registered) throw new Error('No file layer registered')
+  const assertUnlocked = () => {
+    if (!status.available) {
+      throw new Error('Install and enable Private Files extension to use private items.')
+    }
     if (!status.initialized || status.locked) {
       throw new Error('PIFRAME_FILE_LAYER_LOCKED: Vault is locked')
     }
-    const body = Buffer.from(plaintext).toString('base64')
-    return Buffer.from(JSON.stringify({ sealed: true, aad, body }), 'utf8')
+  }
+
+  const seal = (text: string): string =>
+    JSON.stringify({ sealed: true, body: Buffer.from(text, 'utf8').toString('base64') })
+
+  const unseal = (raw: string): string => {
+    const parsed = JSON.parse(raw) as { sealed?: boolean; body?: string }
+    if (!parsed.sealed || typeof parsed.body !== 'string') {
+      throw new Error('Invalid private envelope')
+    }
+    return Buffer.from(parsed.body, 'base64').toString('utf8')
+  }
+
+  const makeFilePrivate = vi.fn(async (logicalRelPath: string) => {
+    assertUnlocked()
+    const plainAbs = path.join(vaultDir, logicalRelPath)
+    const encRelPath = `${logicalRelPath}.pifenc`
+    const encAbs = path.join(vaultDir, encRelPath)
+    const content = readFileSync(plainAbs, 'utf8')
+    mkdirSync(path.dirname(encAbs), { recursive: true })
+    writeFileSync(encAbs, seal(content), 'utf8')
+    unlinkSync(plainAbs)
+    return { encryptedRelPath: encRelPath }
   })
 
-  const decryptPayload = vi.fn((envelope: Uint8Array, aad: string): Uint8Array => {
-    if (!status.registered) throw new Error('No file layer registered')
-    if (!status.initialized || status.locked) {
-      throw new Error('PIFRAME_FILE_LAYER_LOCKED: Vault is locked')
-    }
-    const parsed = JSON.parse(Buffer.from(envelope).toString('utf8')) as {
-      sealed?: boolean
-      aad?: string
-      body?: string
-    }
-    if (!parsed.sealed || parsed.aad !== aad || typeof parsed.body !== 'string') {
-      throw new Error('Invalid envelope or AAD mismatch')
-    }
-    return new Uint8Array(Buffer.from(parsed.body, 'base64'))
+  const makeFilePublic = vi.fn(async (logicalRelPath: string) => {
+    assertUnlocked()
+    const plainAbs = path.join(vaultDir, logicalRelPath)
+    const encAbs = path.join(vaultDir, `${logicalRelPath}.pifenc`)
+    const content = unseal(readFileSync(encAbs, 'utf8'))
+    mkdirSync(path.dirname(plainAbs), { recursive: true })
+    writeFileSync(plainAbs, content, 'utf8')
+    unlinkSync(encAbs)
+    return { relPath: logicalRelPath }
   })
 
-  const lock = vi.fn(() => {
+  const readPrivateText = vi.fn(async (logicalRelPath: string) => {
+    assertUnlocked()
+    const encAbs = path.join(vaultDir, `${logicalRelPath}.pifenc`)
+    return unseal(readFileSync(encAbs, 'utf8'))
+  })
+
+  const writePrivateText = vi.fn(async (logicalRelPath: string, content: string) => {
+    assertUnlocked()
+    const plainAbs = path.join(vaultDir, logicalRelPath)
+    const encRelPath = `${logicalRelPath}.pifenc`
+    const encAbs = path.join(vaultDir, encRelPath)
+    mkdirSync(path.dirname(encAbs), { recursive: true })
+    writeFileSync(encAbs, seal(content), 'utf8')
+    if (existsSync(plainAbs)) unlinkSync(plainAbs)
+    return { encryptedRelPath: encRelPath }
+  })
+
+  const renamePrivateFile = vi.fn(async (oldLogicalRelPath: string, newLogicalRelPath: string) => {
+    assertUnlocked()
+    const oldAbs = path.join(vaultDir, `${oldLogicalRelPath}.pifenc`)
+    const newRel = `${newLogicalRelPath}.pifenc`
+    const newAbs = path.join(vaultDir, newRel)
+    if (oldAbs !== newAbs) {
+      mkdirSync(path.dirname(newAbs), { recursive: true })
+      renameSync(oldAbs, newAbs)
+    }
+    return { encryptedRelPath: newRel }
+  })
+
+  const deletePrivateFile = vi.fn(async (logicalRelPath: string) => {
+    assertUnlocked()
+    const encAbs = path.join(vaultDir, `${logicalRelPath}.pifenc`)
+    if (!existsSync(encAbs)) return { deleted: false }
+    unlinkSync(encAbs)
+    return { deleted: true }
+  })
+
+  const lock = vi.fn(async () => {
     status.locked = true
-    for (const cb of listeners) cb({ ...status })
+    return { ...status }
   })
 
-  const api: ExtensionBackendFileLayerApi = {
-    getStatus: () => ({ ...status }),
-    onStatusChanged: (cb) => {
-      listeners.add(cb)
-      return () => listeners.delete(cb)
-    },
-    encryptPayload,
-    decryptPayload,
-    lock
+  const client: OrganizerPrivacyClient = {
+    getStatus: async () => ({ ...status }),
+    lock,
+    makeFilePrivate,
+    makeFilePublic,
+    readPrivateText,
+    writePrivateText,
+    renamePrivateFile,
+    deletePrivateFile
   }
 
   return {
-    api,
+    client,
     status,
-    encryptPayload,
-    decryptPayload,
+    makeFilePrivate,
+    makeFilePublic,
+    readPrivateText,
+    writePrivateText,
+    renamePrivateFile,
+    deletePrivateFile,
     lock,
     setLocked(next: boolean) {
       status.locked = next
-      for (const cb of listeners) cb({ ...status })
     },
-    setRegistered(next: boolean) {
-      status.registered = next
-      for (const cb of listeners) cb({ ...status })
+    setAvailable(next: boolean) {
+      status.available = next
     }
   }
 }
@@ -131,13 +189,13 @@ describe('OrganizerStore', () => {
     rmSync(vaultDir, { recursive: true, force: true })
   })
 
-  it('writes entities lazily under .pi/piframe-extension-data/piframe-organizer with <safe-title>--<id>.json and renames atomically on title edit', () => {
-    const fileLayer = createMockFileLayer()
-    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+  it('writes entities lazily under .pi/piframe-extension-data/piframe-organizer with <safe-title>--<id>.json and renames atomically on title edit', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
     const rootDir = path.join(vaultDir, DATA_ROOT)
 
     // Reading before any write must not create directories
-    expect(store.getSnapshot()).toEqual({
+    expect(await store.getSnapshot()).toEqual({
       purposes: [],
       goals: [],
       tacticals: [],
@@ -146,8 +204,8 @@ describe('OrganizerStore', () => {
     })
     expect(existsSync(rootDir)).toBe(false)
 
-    const p1 = store.createPurpose({ title: 'Q1/Q2: ..Ship v2.0?', definition: 'First' })
-    const p2 = store.createPurpose({ title: 'Q1/Q2: ..Ship v2.0?', definition: 'Second' })
+    const p1 = await store.createPurpose({ title: 'Q1/Q2: ..Ship v2.0?', definition: 'First' })
+    const p2 = await store.createPurpose({ title: 'Q1/Q2: ..Ship v2.0?', definition: 'Second' })
     expect(p1.id).not.toBe(p2.id)
 
     const purposesDir = path.join(rootDir, 'purposes')
@@ -163,7 +221,7 @@ describe('OrganizerStore', () => {
     expect(oldP1File).toBeDefined()
     expect(oldP1File!.startsWith('Q1 Q2 ..Ship v2.0--')).toBe(true)
 
-    const updated = store.updatePurpose(p1.id, { title: 'Ship v3.0' })
+    const updated = await store.updatePurpose(p1.id, { title: 'Ship v3.0' })
     expect(updated.title).toBe('Ship v3.0')
 
     const afterFiles = readdirSync(purposesDir)
@@ -172,24 +230,30 @@ describe('OrganizerStore', () => {
     expect(afterFiles).toContain(`Ship v3.0--${p1.id}.json`)
   })
 
-  it('keeps privacy strictly independent per item (no cascading) and exposes locked parent names from .pifenc filenames without reading contents', () => {
-    const fileLayer = createMockFileLayer()
-    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+  it('delegates all private file operations to vault.privacy without cascading and exposes locked parent names from .pifenc filenames', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
 
-    const p1 = store.createPurpose({ title: 'Personal North Star', definition: 'Secret purpose' })
-    const g1 = store.createGoal({ purposeId: p1.id, title: 'Confidential Goal', result: 'Done' })
-    const t1 = store.createTactical({
+    const p1 = await store.createPurpose({
+      title: 'Personal North Star',
+      definition: 'Secret purpose'
+    })
+    const g1 = await store.createGoal({
+      purposeId: p1.id,
+      title: 'Confidential Goal',
+      result: 'Done'
+    })
+    const t1 = await store.createTactical({
       strategicGoalId: g1.id,
       title: 'Public Deliverable',
       objective: 'Visible task'
     })
 
-    // Mark only P1 private -> G1 and T1 remain plaintext .json
-    const privP1 = store.setPurposePrivate(p1.id, true)
+    // Mark only P1 private -> delegates to makeFilePrivate; G1 and T1 remain plaintext .json
+    const privP1 = await store.setPurposePrivate(p1.id, true)
     expect(privP1.private).toBe(true)
-    expect(fileLayer.encryptPayload).toHaveBeenCalledWith(
-      expect.any(Uint8Array),
-      `piframe-organizer:v1:purposes/${p1.id}`
+    expect(privacy.makeFilePrivate).toHaveBeenCalledWith(
+      `.pi/piframe-extension-data/piframe-organizer/purposes/Personal North Star--${p1.id}.json`
     )
 
     const purposesDir = path.join(vaultDir, DATA_ROOT, 'purposes')
@@ -207,19 +271,18 @@ describe('OrganizerStore', () => {
     expect(rawPurposeBytes).not.toContain('Secret purpose')
 
     // Mark only G1 private -> T1 remains plaintext .json
-    store.setGoalPrivate(g1.id, true)
-    expect(fileLayer.encryptPayload).toHaveBeenCalledWith(
-      expect.any(Uint8Array),
-      `piframe-organizer:v1:goals/${g1.id}`
+    await store.setGoalPrivate(g1.id, true)
+    expect(privacy.makeFilePrivate).toHaveBeenCalledWith(
+      `.pi/piframe-extension-data/piframe-organizer/goals/Confidential Goal--${g1.id}.json`
     )
     expect(readdirSync(goalsDir)).toEqual([`Confidential Goal--${g1.id}.json.pifenc`])
     expect(readdirSync(tacticalsDir)).toEqual([`Public Deliverable--${t1.id}.json`])
 
-    // Lock vault and clear decrypt spy
-    fileLayer.decryptPayload.mockClear()
-    fileLayer.setLocked(true)
+    // Lock vault and clear read spy
+    privacy.readPrivateText.mockClear()
+    privacy.setLocked(true)
 
-    const lockedSnap = store.getSnapshot()
+    const lockedSnap = await store.getSnapshot()
     expect(lockedSnap.purposes).toEqual([])
     expect(lockedSnap.goals).toEqual([])
     expect(lockedSnap.tacticals).toHaveLength(1)
@@ -230,132 +293,143 @@ describe('OrganizerStore', () => {
       purposes: { [p1.id]: 'Personal North Star' },
       goals: { [g1.id]: 'Confidential Goal' }
     })
-    expect(fileLayer.decryptPayload).not.toHaveBeenCalled()
+    expect(privacy.readPrivateText).not.toHaveBeenCalled()
 
-    // Even when fileLayer is completely unregistered, .pifenc files stay untouched & readable by filename only
-    fileLayer.setRegistered(false)
-    const unregisteredSnap = store.getSnapshot()
-    expect(unregisteredSnap.lockedPrivateCount).toBe(2)
-    expect(unregisteredSnap.lockedNameById.purposes[p1.id]).toBe('Personal North Star')
-    expect(fileLayer.decryptPayload).not.toHaveBeenCalled()
+    // Even when privacy service is completely unavailable, .pifenc files stay untouched & readable by filename only
+    privacy.setAvailable(false)
+    const unavailableSnap = await store.getSnapshot()
+    expect(unavailableSnap.lockedPrivateCount).toBe(2)
+    expect(unavailableSnap.lockedNameById.purposes[p1.id]).toBe('Personal North Star')
+    expect(privacy.readPrivateText).not.toHaveBeenCalled()
 
-    // Unlock and decrypt ONLY P1 -> G1 stays encrypted
-    fileLayer.setRegistered(true)
-    fileLayer.setLocked(false)
-    const pubP1 = store.setPurposePrivate(p1.id, false)
+    // Re-enable & unlock, then decrypt ONLY P1 -> delegates to makeFilePublic, G1 stays encrypted
+    privacy.setAvailable(true)
+    privacy.setLocked(false)
+    const pubP1 = await store.setPurposePrivate(p1.id, false)
     expect(pubP1.private).toBe(false)
+    expect(privacy.makeFilePublic).toHaveBeenCalledWith(
+      `.pi/piframe-extension-data/piframe-organizer/purposes/Personal North Star--${p1.id}.json`
+    )
     expect(readdirSync(purposesDir)).toEqual([`Personal North Star--${p1.id}.json`])
     expect(readdirSync(goalsDir)).toEqual([`Confidential Goal--${g1.id}.json.pifenc`])
   })
 
-  it('unlinks tacticals to standalone on Goal delete (including reconciling private tacticals on unlock) and blocks Purpose delete while locked if .pifenc goals exist', () => {
-    const fileLayer = createMockFileLayer()
-    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+  it('unlinks tacticals to standalone on Goal delete (including reconciling private tacticals on unlock) and blocks Purpose delete while locked if .pifenc goals exist', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
 
-    const p1 = store.createPurpose({ title: 'Career' })
-    const g1 = store.createGoal({ purposeId: p1.id, title: 'Ship Release' })
-    const t1 = store.createTactical({
+    const p1 = await store.createPurpose({ title: 'Career' })
+    const g1 = await store.createGoal({ purposeId: p1.id, title: 'Ship Release' })
+    const t1 = await store.createTactical({
       strategicGoalId: g1.id,
       title: 'Private Task',
       private: true
     })
 
     // Lock vault -> deleting non-private G1 succeeds without reading private T1
-    fileLayer.decryptPayload.mockClear()
-    fileLayer.setLocked(true)
-    store.deleteGoal(g1.id)
-    expect(fileLayer.decryptPayload).not.toHaveBeenCalled()
+    privacy.readPrivateText.mockClear()
+    privacy.setLocked(true)
+    await store.deleteGoal(g1.id)
+    expect(privacy.readPrivateText).not.toHaveBeenCalled()
 
     // Unlock vault -> getSnapshot reconciles T1.strategicGoalId to null and persists it
-    fileLayer.setLocked(false)
-    const afterReconcile = store.getSnapshot()
+    privacy.setLocked(false)
+    const afterReconcile = await store.getSnapshot()
     const reconciledT1 = afterReconcile.tacticals.find((t) => t.id === t1.id)
     expect(reconciledT1?.strategicGoalId).toBeNull()
 
     // Fresh store instance confirms reconciliation was persisted to disk
-    const freshStore = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
-    expect(freshStore.getSnapshot().tacticals.find((t) => t.id === t1.id)?.strategicGoalId).toBeNull()
+    const freshStore = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
+    expect(
+      (await freshStore.getSnapshot()).tacticals.find((t) => t.id === t1.id)?.strategicGoalId
+    ).toBeNull()
 
     // Create private Goal G2 under P1 and a plaintext Tactical T2 under G2
-    const g2 = store.createGoal({ purposeId: p1.id, title: 'Secret Strategy', private: true })
-    const t2 = store.createTactical({ strategicGoalId: g2.id, title: 'Follow-up' })
+    const g2 = await store.createGoal({
+      purposeId: p1.id,
+      title: 'Secret Strategy',
+      private: true
+    })
+    const t2 = await store.createTactical({ strategicGoalId: g2.id, title: 'Follow-up' })
 
     // While locked, deleting P1 is blocked because a .pifenc goal exists
-    fileLayer.setLocked(true)
-    expect(store.getSnapshot().tacticals.find((t) => t.id === t2.id)?.strategicGoalId).toBe(g2.id)
-    expect(() => store.deletePurpose(p1.id)).toThrow(/unlock/i)
+    privacy.setLocked(true)
+    expect(
+      (await store.getSnapshot()).tacticals.find((t) => t.id === t2.id)?.strategicGoalId
+    ).toBe(g2.id)
+    await expect(store.deletePurpose(p1.id)).rejects.toThrow(/unlock/i)
     expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'purposes'))).toHaveLength(1)
     expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'goals'))).toHaveLength(1)
 
     // Unlock vault -> deletePurpose deletes P1 & G2 and unlinks T2 to standalone
-    fileLayer.setLocked(false)
-    store.deletePurpose(p1.id)
-    const finalSnap = store.getSnapshot()
+    privacy.setLocked(false)
+    await store.deletePurpose(p1.id)
+    const finalSnap = await store.getSnapshot()
     expect(finalSnap.purposes).toEqual([])
     expect(finalSnap.goals).toEqual([])
     expect(finalSnap.tacticals.find((t) => t.id === t2.id)?.strategicGoalId).toBeNull()
   })
 
-  it('does not unlink a tactical referencing an existing .pifenc goal filename and avoids stale writes on corrupt files', () => {
-    const fileLayer = createMockFileLayer()
-    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+  it('does not unlink a tactical referencing an existing .pifenc goal filename and avoids stale writes on corrupt files', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
 
-    const p1 = store.createPurpose({ title: 'Learning' })
-    const g1 = store.createGoal({ purposeId: p1.id, title: 'Private Goal', private: true })
-    const t1 = store.createTactical({ strategicGoalId: g1.id, title: 'Study Chapter 1' })
+    const p1 = await store.createPurpose({ title: 'Learning' })
+    const g1 = await store.createGoal({ purposeId: p1.id, title: 'Private Goal', private: true })
+    const t1 = await store.createTactical({ strategicGoalId: g1.id, title: 'Study Chapter 1' })
 
     // Manually corrupt the .pifenc bytes; filename still declares g1.id
     const goalFile = path.join(vaultDir, DATA_ROOT, 'goals', `Private Goal--${g1.id}.json.pifenc`)
     writeFileSync(goalFile, Buffer.from('corrupt-bytes', 'utf8'))
 
-    const snap = store.getSnapshot()
+    const snap = await store.getSnapshot()
     expect(snap.lockedNameById.goals[g1.id]).toBe('Private Goal')
     expect(snap.tacticals.find((t) => t.id === t1.id)?.strategicGoalId).toBe(g1.id)
   })
 
-  it('appends, edits, and deletes journal entries preserving oldest-to-newest chronological order, and deduplicates associations', () => {
-    const fileLayer = createMockFileLayer()
-    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+  it('appends, edits, and deletes journal entries preserving oldest-to-newest chronological order, and deduplicates associations', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
 
-    const t1 = store.createTactical({ title: 'Finish Lab' })
+    const t1 = await store.createTactical({ title: 'Finish Lab' })
 
-    const e1 = store.addJournalEntry('tactical', t1.id, 'Started reading spec')
-    const e2 = store.addJournalEntry('tactical', t1.id, 'Implemented core helper')
+    const e1 = await store.addJournalEntry('tactical', t1.id, 'Started reading spec')
+    const e2 = await store.addJournalEntry('tactical', t1.id, 'Implemented core helper')
 
-    let loaded = store.getSnapshot().tacticals[0]!
+    let loaded = (await store.getSnapshot()).tacticals[0]!
     expect(loaded.journal.map((e) => e.id)).toEqual([e1.id, e2.id])
     expect(loaded.journal[0]!.text).toBe('Started reading spec')
     expect(loaded.journal[0]!.updatedAt).toBeUndefined()
 
-    const edited = store.updateJournalEntry('tactical', t1.id, e1.id, 'Read full spec')
+    const edited = await store.updateJournalEntry('tactical', t1.id, e1.id, 'Read full spec')
     expect(edited.text).toBe('Read full spec')
     expect(edited.updatedAt).toBeTruthy()
 
-    loaded = store.getSnapshot().tacticals[0]!
+    loaded = (await store.getSnapshot()).tacticals[0]!
     expect(loaded.journal.map((e) => e.id)).toEqual([e1.id, e2.id])
     expect(loaded.journal[0]!.text).toBe('Read full spec')
 
-    store.deleteJournalEntry('tactical', t1.id, e1.id)
-    loaded = store.getSnapshot().tacticals[0]!
+    await store.deleteJournalEntry('tactical', t1.id, e1.id)
+    loaded = (await store.getSnapshot()).tacticals[0]!
     expect(loaded.journal.map((e) => e.id)).toEqual([e2.id])
 
     // Association deduplication by (source, kind, reference)
-    const a1 = store.addAssociation(t1.id, {
+    const a1 = await store.addAssociation(t1.id, {
       source: 'filesystem',
       kind: 'file',
       name: 'notes.md',
       reference: 'notes/notes.md'
     })
-    const a1Dup = store.addAssociation(t1.id, {
+    const a1Dup = await store.addAssociation(t1.id, {
       source: 'filesystem',
       kind: 'file',
       name: 'notes renamed display',
       reference: 'notes/notes.md'
     })
     expect(a1Dup).toEqual(a1)
-    expect(store.getSnapshot().tacticals[0]!.associations).toHaveLength(1)
+    expect((await store.getSnapshot()).tacticals[0]!.associations).toHaveLength(1)
 
-    const a2 = store.addAssociation(t1.id, {
+    const a2 = await store.addAssociation(t1.id, {
       source: 'piframe-opencourse',
       kind: 'course',
       name: 'Systems 101',
@@ -363,7 +437,7 @@ describe('OrganizerStore', () => {
     })
     expect(a2.id).not.toBe(a1.id)
 
-    const matches = store.listAssociationsForSource({
+    const matches = await store.listAssociationsForSource({
       source: 'piframe-opencourse',
       kind: 'course',
       reference: 'course-123'
@@ -372,105 +446,117 @@ describe('OrganizerStore', () => {
     expect(matches[0]!.tacticalId).toBe(t1.id)
     expect(matches[0]!.associations).toEqual([a2])
 
-    expect(store.removeAssociation(t1.id, { associationId: a1.id })).toBe(true)
-    expect(store.removeAssociation(t1.id, { associationId: a1.id })).toBe(false)
+    expect(await store.removeAssociation(t1.id, { associationId: a1.id })).toBe(true)
+    expect(await store.removeAssociation(t1.id, { associationId: a1.id })).toBe(false)
     expect(
-      store.removeAssociation(t1.id, {
+      await store.removeAssociation(t1.id, {
         source: 'piframe-opencourse',
         kind: 'course',
         reference: 'course-123'
       })
     ).toBe(true)
-    expect(store.getSnapshot().tacticals[0]!.associations).toEqual([])
+    expect((await store.getSnapshot()).tacticals[0]!.associations).toEqual([])
   })
 
-  it('skips locked private tacticals in listAssociationsForSource without calling decryptPayload', () => {
-    const fileLayer = createMockFileLayer()
-    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+  it('skips locked private tacticals in listAssociationsForSource without calling readPrivateText', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
 
-    const pubT = store.createTactical({ title: 'Public' })
-    const privT = store.createTactical({ title: 'Private', private: true })
-    store.addAssociation(pubT.id, {
+    const pubT = await store.createTactical({ title: 'Public' })
+    const privT = await store.createTactical({ title: 'Private', private: true })
+    await store.addAssociation(pubT.id, {
       source: 'filesystem',
       kind: 'file',
       name: 'a.md',
       reference: 'a.md'
     })
-    store.addAssociation(privT.id, {
+    await store.addAssociation(privT.id, {
       source: 'filesystem',
       kind: 'file',
       name: 'a.md',
       reference: 'a.md'
     })
 
-    fileLayer.decryptPayload.mockClear()
-    fileLayer.setLocked(true)
+    privacy.readPrivateText.mockClear()
+    privacy.setLocked(true)
 
-    const matches = store.listAssociationsForSource({
+    const matches = await store.listAssociationsForSource({
       source: 'filesystem',
       kind: 'file',
       reference: 'a.md'
     })
     expect(matches.map((m) => m.tacticalId)).toEqual([pubT.id])
-    expect(fileLayer.decryptPayload).not.toHaveBeenCalled()
+    expect(privacy.readPrivateText).not.toHaveBeenCalled()
   })
 
-  it('refuses to delete locked .pifenc purpose, goal, or tactical items and preserves their files on disk', () => {
-    const fileLayer = createMockFileLayer()
-    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+  it('refuses to delete locked .pifenc purpose, goal, or tactical items and preserves their files on disk', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
 
-    const p1 = store.createPurpose({ title: 'Locked Purpose', private: true })
-    const g1 = store.createGoal({ purposeId: p1.id, title: 'Locked Goal', private: true })
-    const t1 = store.createTactical({ strategicGoalId: g1.id, title: 'Locked Tactical', private: true })
+    const p1 = await store.createPurpose({ title: 'Locked Purpose', private: true })
+    const g1 = await store.createGoal({ purposeId: p1.id, title: 'Locked Goal', private: true })
+    const t1 = await store.createTactical({
+      strategicGoalId: g1.id,
+      title: 'Locked Tactical',
+      private: true
+    })
 
-    const purposePath = path.join(vaultDir, DATA_ROOT, 'purposes', `Locked Purpose--${p1.id}.json.pifenc`)
+    const purposePath = path.join(
+      vaultDir,
+      DATA_ROOT,
+      'purposes',
+      `Locked Purpose--${p1.id}.json.pifenc`
+    )
     const goalPath = path.join(vaultDir, DATA_ROOT, 'goals', `Locked Goal--${g1.id}.json.pifenc`)
-    const tacticalPath = path.join(vaultDir, DATA_ROOT, 'tacticals', `Locked Tactical--${t1.id}.json.pifenc`)
+    const tacticalPath = path.join(
+      vaultDir,
+      DATA_ROOT,
+      'tacticals',
+      `Locked Tactical--${t1.id}.json.pifenc`
+    )
 
-    fileLayer.setLocked(true)
+    privacy.setLocked(true)
 
-    expect(() => store.deletePurpose(p1.id)).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
-    expect(() => store.deleteGoal(g1.id)).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
-    expect(() => store.deleteTactical(t1.id)).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
+    await expect(store.deletePurpose(p1.id)).rejects.toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
+    await expect(store.deleteGoal(g1.id)).rejects.toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
+    await expect(store.deleteTactical(t1.id)).rejects.toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
 
     expect(existsSync(purposePath)).toBe(true)
     expect(existsSync(goalPath)).toBe(true)
     expect(existsSync(tacticalPath)).toBe(true)
 
     // Also verify when no .pifenc goals exist, a locked .pifenc purpose is still protected
-    const p2 = (() => {
-      fileLayer.setLocked(false)
-      store.deleteGoal(g1.id)
-      return store.createPurpose({ title: 'Solo Locked Purpose', private: true })
-    })()
+    privacy.setLocked(false)
+    await store.deleteGoal(g1.id)
+    const p2 = await store.createPurpose({ title: 'Solo Locked Purpose', private: true })
     const soloPurposePath = path.join(
       vaultDir,
       DATA_ROOT,
       'purposes',
       `Solo Locked Purpose--${p2.id}.json.pifenc`
     )
-    fileLayer.setLocked(true)
-    expect(() => store.deletePurpose(p2.id)).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
+    privacy.setLocked(true)
+    await expect(store.deletePurpose(p2.id)).rejects.toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
     expect(existsSync(soloPurposePath)).toBe(true)
   })
 
-  it('completes deleteGoal and deletePurpose cleanly without partial state when an unreadable .pifenc tactical exists while unlocked', () => {
-    const fileLayer = createMockFileLayer()
-    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+  it('completes deleteGoal and deletePurpose cleanly without partial state when an unreadable .pifenc tactical exists while unlocked', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
 
-    const p1 = store.createPurpose({ title: 'Focus' })
-    const g1 = store.createGoal({ purposeId: p1.id, title: 'Goal One' })
-    const g2 = store.createGoal({ purposeId: p1.id, title: 'Goal Two' })
-    const corruptT = store.createTactical({
+    const p1 = await store.createPurpose({ title: 'Focus' })
+    const g1 = await store.createGoal({ purposeId: p1.id, title: 'Goal One' })
+    const g2 = await store.createGoal({ purposeId: p1.id, title: 'Goal Two' })
+    const corruptT = await store.createTactical({
       strategicGoalId: g1.id,
       title: 'Corrupt Private Task',
       private: true
     })
-    const healthyT1 = store.createTactical({
+    const healthyT1 = await store.createTactical({
       strategicGoalId: g1.id,
       title: 'Healthy Task One'
     })
-    const healthyT2 = store.createTactical({
+    const healthyT2 = await store.createTactical({
       strategicGoalId: g2.id,
       title: 'Healthy Task Two'
     })
@@ -484,28 +570,28 @@ describe('OrganizerStore', () => {
     writeFileSync(corruptTPath, Buffer.from('not-a-valid-envelope', 'utf8'))
 
     // deleteGoal skips the corrupt .pifenc tactical, unlinks healthyT1, and removes g1
-    store.deleteGoal(g1.id)
-    let snap = store.getSnapshot()
+    await store.deleteGoal(g1.id)
+    let snap = await store.getSnapshot()
     expect(snap.goals.map((g) => g.id)).toEqual([g2.id])
     expect(snap.tacticals.find((t) => t.id === healthyT1.id)?.strategicGoalId).toBeNull()
     expect(existsSync(corruptTPath)).toBe(true)
 
     // deletePurpose skips the corrupt .pifenc tactical, unlinks healthyT2, and removes g2 and p1
-    store.deletePurpose(p1.id)
-    snap = store.getSnapshot()
+    await store.deletePurpose(p1.id)
+    snap = await store.getSnapshot()
     expect(snap.purposes).toEqual([])
     expect(snap.goals).toEqual([])
     expect(snap.tacticals.find((t) => t.id === healthyT2.id)?.strategicGoalId).toBeNull()
     expect(existsSync(corruptTPath)).toBe(true)
   })
 
-  it('aborts deleteGoal and deletePurpose before mutating disk when a corrupt plaintext tactical exists', () => {
-    const fileLayer = createMockFileLayer()
-    const store = new OrganizerStore({ vaultPath: vaultDir, fileLayer: fileLayer.api })
+  it('aborts deleteGoal and deletePurpose before mutating disk when a corrupt plaintext tactical exists', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
 
-    const p1 = store.createPurpose({ title: 'Intact Purpose' })
-    const g1 = store.createGoal({ purposeId: p1.id, title: 'Intact Goal' })
-    const t1 = store.createTactical({ strategicGoalId: g1.id, title: 'Broken Json Task' })
+    const p1 = await store.createPurpose({ title: 'Intact Purpose' })
+    const g1 = await store.createGoal({ purposeId: p1.id, title: 'Intact Goal' })
+    const t1 = await store.createTactical({ strategicGoalId: g1.id, title: 'Broken Json Task' })
 
     const brokenPath = path.join(
       vaultDir,
@@ -515,10 +601,10 @@ describe('OrganizerStore', () => {
     )
     writeFileSync(brokenPath, '{invalid json', 'utf8')
 
-    expect(() => store.deleteGoal(g1.id)).toThrow()
+    await expect(store.deleteGoal(g1.id)).rejects.toThrow()
     expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'goals'))).toHaveLength(1)
 
-    expect(() => store.deletePurpose(p1.id)).toThrow()
+    await expect(store.deletePurpose(p1.id)).rejects.toThrow()
     expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'goals'))).toHaveLength(1)
     expect(readdirSync(path.join(vaultDir, DATA_ROOT, 'purposes'))).toHaveLength(1)
   })

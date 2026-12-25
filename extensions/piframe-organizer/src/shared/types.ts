@@ -5,11 +5,11 @@
 
 export const EXTENSION_ID = 'piframe-organizer'
 export const ORGANIZER_REL_ROOT = '.pi/piframe-extension-data/piframe-organizer'
-export const ORGANIZER_AAD_PREFIX = 'piframe-organizer:v1:'
 export const EVENT_ORGANIZER_CHANGED = 'organizer.changed'
 export const SERVICE_ASSOCIATIONS = 'organizer.associations'
 export const SERVICE_PROVIDER_PREFIX = 'organizer.provider.'
 export const SERVICE_OPENER_PREFIX = 'organizer.opener.'
+export const SERVICE_PRIVACY = 'vault.privacy'
 
 // =============================================================================
 // piframe Host Context Contracts (mirrors src/main/extensions/manager.ts,
@@ -100,9 +100,30 @@ export interface ExtensionBackendServicesApi {
 export interface ExtensionBackendFileLayerApi {
   getStatus: () => VaultFileLayerStatus
   onStatusChanged: (cb: (status: VaultFileLayerStatus) => void) => () => void
-  encryptPayload: (plaintext: Uint8Array, aad: string) => Uint8Array
-  decryptPayload: (envelope: Uint8Array, aad: string) => Uint8Array
   lock: () => void
+}
+
+export interface OrganizerPrivacyStatus {
+  available: boolean
+  initialized: boolean
+  locked: boolean
+}
+
+export interface OrganizerPrivacyClient {
+  getStatus: () => Promise<OrganizerPrivacyStatus>
+  lock: () => Promise<OrganizerPrivacyStatus>
+  makeFilePrivate: (logicalRelPath: string) => Promise<{ encryptedRelPath: string }>
+  makeFilePublic: (logicalRelPath: string) => Promise<{ relPath: string }>
+  readPrivateText: (logicalRelPath: string) => Promise<string>
+  writePrivateText: (
+    logicalRelPath: string,
+    content: string
+  ) => Promise<{ encryptedRelPath: string }>
+  renamePrivateFile: (
+    oldLogicalRelPath: string,
+    newLogicalRelPath: string
+  ) => Promise<{ encryptedRelPath: string }>
+  deletePrivateFile: (logicalRelPath: string) => Promise<{ deleted: boolean }>
 }
 
 export interface ExtensionBackendSettingsApi {

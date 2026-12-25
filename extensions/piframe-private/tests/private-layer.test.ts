@@ -411,22 +411,76 @@ describe('PrivateFileLayer', () => {
     expect(() => layer.move(vaultDir, 'private-dir', '.piframe')).toThrow(/\.piframe/)
   })
 
-  it('seals and unseals arbitrary payloads with AAD binding and rejects when locked or AAD mismatched', () => {
+  it('supports extension-data private file lifecycle (encrypt, read, write, rename, decrypt, delete) while blocking non-extension-data paths', () => {
     layer.setupPassword(vaultDir, 'secret-pass')
-    const plaintext = new TextEncoder().encode(JSON.stringify({ hello: 'world' }))
-    const envelope = layer.encryptPayload(vaultDir, plaintext, 'piframe-organizer:v1:tacticals/t1')
-    expect(Buffer.from(envelope).toString('utf8')).not.toContain('world')
-    const decrypted = layer.decryptPayload(vaultDir, envelope, 'piframe-organizer:v1:tacticals/t1')
-    expect(new TextDecoder().decode(decrypted)).toBe(JSON.stringify({ hello: 'world' }))
+
+    const rel = '.pi/piframe-extension-data/piframe-organizer/tacticals/Build--t1.json'
+    const abs = path.join(vaultDir, rel)
+    mkdirSync(path.dirname(abs), { recursive: true })
+    writeFileSync(abs, JSON.stringify({ id: 't1', secret: 'alpha' }), 'utf8')
+
+    // Reject paths outside extension-data directories
+    expect(() => layer.makeExtensionDataFilePrivate(vaultDir, '.pi/settings.json')).toThrow(
+      /extension-data/i
+    )
+    expect(() => layer.makeExtensionDataFilePrivate(vaultDir, 'plain-note.md')).toThrow(
+      /extension-data/i
+    )
     expect(() =>
-      layer.decryptPayload(vaultDir, envelope, 'piframe-organizer:v1:tacticals/other')
-    ).toThrow()
+      layer.writeExtensionDataPrivateText(vaultDir, '.piframe/settings.json', '{}')
+    ).toThrow(/extension-data/i)
+
+    // Make private: plaintext replaced with .pifenc
+    const { encryptedRelPath } = layer.makeExtensionDataFilePrivate(vaultDir, rel)
+    expect(encryptedRelPath).toBe(`${rel}${ENC_SUFFIX}`)
+    expect(existsSync(abs)).toBe(false)
+    expect(existsSync(`${abs}${ENC_SUFFIX}`)).toBe(true)
+    expect(readFileSync(`${abs}${ENC_SUFFIX}`, 'utf8')).not.toContain('alpha')
+    expect(layer.isExtensionDataFilePrivate(vaultDir, rel)).toBe(true)
+
+    // Read & overwrite private text in memory
+    expect(JSON.parse(layer.readExtensionDataPrivateText(vaultDir, rel))).toEqual({
+      id: 't1',
+      secret: 'alpha'
+    })
+    layer.writeExtensionDataPrivateText(vaultDir, rel, JSON.stringify({ id: 't1', secret: 'beta' }))
+    expect(JSON.parse(layer.readExtensionDataPrivateText(vaultDir, rel))).toEqual({
+      id: 't1',
+      secret: 'beta'
+    })
+
+    // Rename private file
+    const renamedRel = '.pi/piframe-extension-data/piframe-organizer/tacticals/Ship--t1.json'
+    layer.renameExtensionDataPrivateFile(vaultDir, rel, renamedRel)
+    expect(existsSync(`${abs}${ENC_SUFFIX}`)).toBe(false)
+    expect(existsSync(path.join(vaultDir, `${renamedRel}${ENC_SUFFIX}`))).toBe(true)
+
+    // Locked vault refuses read/write/rename/public/delete
     layer.lock()
-    expect(() =>
-      layer.decryptPayload(vaultDir, envelope, 'piframe-organizer:v1:tacticals/t1')
-    ).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
-    expect(() =>
-      layer.encryptPayload(vaultDir, plaintext, 'piframe-organizer:v1:tacticals/t1')
-    ).toThrow(/PIFRAME_FILE_LAYER_LOCKED/)
+    expect(() => layer.readExtensionDataPrivateText(vaultDir, renamedRel)).toThrow(
+      /PIFRAME_FILE_LAYER_LOCKED/
+    )
+    expect(() => layer.writeExtensionDataPrivateText(vaultDir, renamedRel, '{}')).toThrow(
+      /PIFRAME_FILE_LAYER_LOCKED/
+    )
+    expect(() => layer.deleteExtensionDataPrivateFile(vaultDir, renamedRel)).toThrow(
+      /PIFRAME_FILE_LAYER_LOCKED/
+    )
+    expect(layer.isExtensionDataFilePrivate(vaultDir, renamedRel)).toBe(true)
+
+    // Unlock -> make public -> verify plaintext restored
+    layer.unlock(vaultDir, 'secret-pass')
+    layer.makeExtensionDataFilePublic(vaultDir, renamedRel)
+    expect(existsSync(path.join(vaultDir, `${renamedRel}${ENC_SUFFIX}`))).toBe(false)
+    expect(JSON.parse(readFileSync(path.join(vaultDir, renamedRel), 'utf8'))).toEqual({
+      id: 't1',
+      secret: 'beta'
+    })
+
+    // Write fresh private file and delete it
+    const tempRel = '.piframe/extension-data/demo/item.json'
+    layer.writeExtensionDataPrivateText(vaultDir, tempRel, '{"ok":true}')
+    expect(layer.deleteExtensionDataPrivateFile(vaultDir, tempRel)).toEqual({ deleted: true })
+    expect(existsSync(path.join(vaultDir, `${tempRel}${ENC_SUFFIX}`))).toBe(false)
   })
 })

@@ -193,6 +193,86 @@ export function resolveVaultPath(
   return candidate
 }
 
+export function isExtensionDataPath(relPath: string): boolean {
+  const parts = relPath.split('/')
+  if (parts.length < 4) return false
+  const [root, tier, extId] = parts
+  if (!extId || extId === '.' || extId === '..') return false
+  if (root === PI_DIR && tier === 'piframe-extension-data') return true
+  if (root === PIFRAME_DIR && tier === 'extension-data') return true
+  return false
+}
+
+/**
+ * Resolves a vault-relative file path strictly inside an extension-data directory
+ * (`.pi/piframe-extension-data/<extId>/...` or `.piframe/extension-data/<extId>/...`)
+ * with full symlink containment against `vaultPath`.
+ */
+export function resolveExtensionDataPath(
+  vaultPath: string,
+  relPath: string,
+  options?: { mustExist?: boolean }
+): { normalized: string; absPath: string } {
+  const normalized = normalizeRelPath(relPath)
+  if (!isExtensionDataPath(normalized)) {
+    throw new VaultPathError(
+      'EACCES',
+      `Path must be inside .pi/piframe-extension-data/<ext>/ or .piframe/extension-data/<ext>/: ${relPath}`
+    )
+  }
+
+  const realRoot = realpathSync(vaultPath)
+  const candidate = path.resolve(realRoot, normalized)
+  if (!isPathInsideRoot(realRoot, candidate)) {
+    throw new VaultPathError('EACCES', `Path escapes vault root: ${relPath}`)
+  }
+
+  let existsOnDisk = false
+  try {
+    lstatSync(candidate)
+    existsOnDisk = true
+  } catch (err) {
+    if (getNodeErrorCode(err) !== 'ENOENT') throw err
+  }
+
+  if (existsOnDisk) {
+    let realCandidate: string
+    try {
+      realCandidate = realpathSync(candidate)
+    } catch {
+      throw new VaultPathError('EACCES', `Unresolvable or broken symlink: ${relPath}`)
+    }
+    if (!isPathInsideRoot(realRoot, realCandidate)) {
+      throw new VaultPathError('EACCES', `Symlink escapes vault root: ${relPath}`)
+    }
+    return { normalized, absPath: candidate }
+  }
+
+  if (options?.mustExist) {
+    throw new VaultPathError('ENOENT', `Path does not exist in vault: ${relPath}`)
+  }
+
+  let ancestor = path.dirname(candidate)
+  while (isPathInsideRoot(realRoot, ancestor)) {
+    try {
+      const realAncestor = realpathSync(ancestor)
+      if (!isPathInsideRoot(realRoot, realAncestor)) {
+        throw new VaultPathError('EACCES', `Ancestor symlink escapes vault root: ${relPath}`)
+      }
+      break
+    } catch (err) {
+      if (err instanceof VaultPathError) throw err
+      if (getNodeErrorCode(err) !== 'ENOENT') throw err
+      if (ancestor === realRoot) break
+      const parent = path.dirname(ancestor)
+      if (parent === ancestor) break
+      ancestor = parent
+    }
+  }
+
+  return { normalized, absPath: candidate }
+}
+
 export function isSymlinkEscapingVault(realRoot: string, absPath: string): boolean {
   try {
     const stat = lstatSync(absPath)

@@ -74,6 +74,19 @@ function makeHarness(options: MockHarnessOptions) {
 
   const rpcCall = vi.fn(async (method: string, params?: unknown) => {
     switch (method) {
+      case 'organizer.getPrivacyStatus':
+        return {
+          available: fileLayerStatus.registered,
+          initialized: fileLayerStatus.initialized,
+          locked: fileLayerStatus.locked
+        }
+      case 'organizer.lockPrivacy':
+        fileLayerStatus = { ...fileLayerStatus, locked: true }
+        return {
+          available: fileLayerStatus.registered,
+          initialized: fileLayerStatus.initialized,
+          locked: true
+        }
       case 'organizer.getSnapshot':
         return structuredClone(snapshot)
       case 'organizer.setActiveItem':

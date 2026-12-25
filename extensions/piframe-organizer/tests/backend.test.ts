@@ -1,4 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,8 +18,10 @@ import {
   EXTENSION_ID,
   ORGANIZER_REL_ROOT,
   SERVICE_ASSOCIATIONS,
+  SERVICE_PRIVACY,
   type BackendRpcHandler,
   type FileTreeContextActionProvider,
+  type OrganizerPrivacyStatus,
   type OrganizerPurpose,
   type OrganizerSnapshot,
   type OrganizerStrategicGoal,
@@ -19,7 +31,13 @@ import {
   type VaultTreeNode
 } from '../src/shared/types'
 
-function createMockHost(vaultPath: string | null, initialStatus?: Partial<VaultFileLayerStatus>) {
+function createMockHost(
+  vaultPath: string | null,
+  options?: {
+    initialStatus?: Partial<VaultFileLayerStatus>
+    registerPrivacyService?: boolean
+  }
+) {
   const rpcs = new Map<string, BackendRpcHandler>()
   const events: Array<{ event: string; payload?: unknown }> = []
   const services = new Map<string, Record<string, BackendRpcHandler>>()
@@ -27,21 +45,145 @@ function createMockHost(vaultPath: string | null, initialStatus?: Partial<VaultF
   const statusListeners = new Set<(status: VaultFileLayerStatus) => void>()
   const contextProviders: FileTreeContextActionProvider[] = []
 
+  const registerPrivacy = options?.registerPrivacyService ?? true
+
   const status: VaultFileLayerStatus = {
-    registered: true,
-    extensionId: 'piframe-private',
-    label: 'Private Files',
-    initialized: true,
-    locked: false,
-    promptEntryUrl: 'piframe-ext://piframe-private/prompt.mjs',
+    registered: registerPrivacy,
+    extensionId: registerPrivacy ? 'piframe-private' : null,
+    label: registerPrivacy ? 'Private Files' : null,
+    initialized: registerPrivacy,
+    locked: !registerPrivacy,
+    promptEntryUrl: registerPrivacy ? 'piframe-ext://piframe-private/prompt.mjs' : null,
     protectedFileCount: 0,
-    ...initialStatus
+    ...options?.initialStatus
   }
 
   const notifyServices = () => {
     const names = [...services.keys()].sort()
     for (const cb of serviceListeners) cb(names)
   }
+
+  const seal = (text: string): string =>
+    JSON.stringify({ sealed: true, body: Buffer.from(text, 'utf8').toString('base64') })
+
+  const unseal = (raw: string): string => {
+    const parsed = JSON.parse(raw) as { sealed?: boolean; body?: string }
+    if (!parsed.sealed || typeof parsed.body !== 'string') {
+      throw new Error('Invalid private envelope')
+    }
+    return Buffer.from(parsed.body, 'base64').toString('utf8')
+  }
+
+  const assertUnlocked = () => {
+    if (!status.registered) throw new Error('No privacy service registered')
+    if (!status.initialized || status.locked) {
+      throw new Error('PIFRAME_FILE_LAYER_LOCKED: Vault is locked')
+    }
+  }
+
+  const requireVault = (): string => {
+    if (!vaultPath) throw new Error('No vault is currently open.')
+    return vaultPath
+  }
+
+  const registerPrivacyServiceHandlers = (): (() => void) => {
+    const handlers: Record<string, BackendRpcHandler> = {
+      getStatus: () => ({
+        hasVault: vaultPath !== null,
+        initialized: status.initialized,
+        locked: status.locked,
+        protectedFileCount: status.protectedFileCount,
+        algorithm: 'mock'
+      }),
+      lock: () => {
+        status.locked = true
+        for (const cb of statusListeners) cb({ ...status })
+        return {
+          hasVault: vaultPath !== null,
+          initialized: status.initialized,
+          locked: status.locked,
+          protectedFileCount: status.protectedFileCount,
+          algorithm: 'mock'
+        }
+      },
+      isPrivateFile: (params) => {
+        const relPath = (params as { path: string }).path
+        return existsSync(path.join(requireVault(), `${relPath}.pifenc`))
+      },
+      makeFilePrivate: (params) => {
+        assertUnlocked()
+        const relPath = (params as { path: string }).path
+        const plainAbs = path.join(requireVault(), relPath)
+        const encRelPath = `${relPath}.pifenc`
+        const encAbs = path.join(requireVault(), encRelPath)
+        const content = readFileSync(plainAbs, 'utf8')
+        mkdirSync(path.dirname(encAbs), { recursive: true })
+        writeFileSync(encAbs, seal(content), 'utf8')
+        unlinkSync(plainAbs)
+        return { encryptedRelPath: encRelPath }
+      },
+      makeFilePublic: (params) => {
+        assertUnlocked()
+        const relPath = (params as { path: string }).path
+        const plainAbs = path.join(requireVault(), relPath)
+        const encAbs = path.join(requireVault(), `${relPath}.pifenc`)
+        const content = unseal(readFileSync(encAbs, 'utf8'))
+        mkdirSync(path.dirname(plainAbs), { recursive: true })
+        writeFileSync(plainAbs, content, 'utf8')
+        unlinkSync(encAbs)
+        return { relPath }
+      },
+      readPrivateText: (params) => {
+        assertUnlocked()
+        const relPath = (params as { path: string }).path
+        const encAbs = path.join(requireVault(), `${relPath}.pifenc`)
+        return unseal(readFileSync(encAbs, 'utf8'))
+      },
+      writePrivateText: (params) => {
+        assertUnlocked()
+        const { path: relPath, content } = params as { path: string; content: string }
+        const plainAbs = path.join(requireVault(), relPath)
+        const encRelPath = `${relPath}.pifenc`
+        const encAbs = path.join(requireVault(), encRelPath)
+        mkdirSync(path.dirname(encAbs), { recursive: true })
+        writeFileSync(encAbs, seal(content), 'utf8')
+        if (existsSync(plainAbs)) unlinkSync(plainAbs)
+        return { encryptedRelPath: encRelPath }
+      },
+      renamePrivateFile: (params) => {
+        assertUnlocked()
+        const { oldPath, newPath } = params as { oldPath: string; newPath: string }
+        const oldAbs = path.join(requireVault(), `${oldPath}.pifenc`)
+        const newRel = `${newPath}.pifenc`
+        const newAbs = path.join(requireVault(), newRel)
+        if (oldAbs !== newAbs) {
+          mkdirSync(path.dirname(newAbs), { recursive: true })
+          renameSync(oldAbs, newAbs)
+        }
+        return { encryptedRelPath: newRel }
+      },
+      deletePrivateFile: (params) => {
+        assertUnlocked()
+        const relPath = (params as { path: string }).path
+        const encAbs = path.join(requireVault(), `${relPath}.pifenc`)
+        if (!existsSync(encAbs)) return { deleted: false }
+        unlinkSync(encAbs)
+        return { deleted: true }
+      }
+    }
+    services.set(SERVICE_PRIVACY, handlers)
+    notifyServices()
+    return () => {
+      if (services.get(SERVICE_PRIVACY) === handlers) {
+        services.delete(SERVICE_PRIVACY)
+        notifyServices()
+      }
+    }
+  }
+
+  let unregisterPrivacy: (() => void) | null = registerPrivacy
+    ? registerPrivacyServiceHandlers()
+    : null
 
   const ctx: PiframeMainContext = {
     extensionId: EXTENSION_ID,
@@ -93,29 +235,6 @@ function createMockHost(vaultPath: string | null, initialStatus?: Partial<VaultF
         statusListeners.add(cb)
         return () => statusListeners.delete(cb)
       },
-      encryptPayload: (plaintext, aad) => {
-        if (!status.registered) throw new Error('No file layer registered')
-        if (!status.initialized || status.locked) {
-          throw new Error('PIFRAME_FILE_LAYER_LOCKED: Vault is locked')
-        }
-        return Buffer.from(
-          JSON.stringify({ sealed: true, aad, body: Buffer.from(plaintext).toString('base64') }),
-          'utf8'
-        )
-      },
-      decryptPayload: (envelope, aad) => {
-        if (!status.registered) throw new Error('No file layer registered')
-        if (!status.initialized || status.locked) {
-          throw new Error('PIFRAME_FILE_LAYER_LOCKED: Vault is locked')
-        }
-        const parsed = JSON.parse(Buffer.from(envelope).toString('utf8')) as {
-          sealed: boolean
-          aad: string
-          body: string
-        }
-        if (!parsed.sealed || parsed.aad !== aad) throw new Error('Invalid envelope or AAD')
-        return new Uint8Array(Buffer.from(parsed.body, 'base64'))
-      },
       lock: () => {
         status.locked = true
         for (const cb of statusListeners) cb({ ...status })
@@ -146,6 +265,21 @@ function createMockHost(vaultPath: string | null, initialStatus?: Partial<VaultF
       status.locked = locked
       for (const cb of statusListeners) cb({ ...status })
     },
+    enablePrivacyService: () => {
+      status.registered = true
+      status.initialized = true
+      status.locked = false
+      if (!unregisterPrivacy) {
+        unregisterPrivacy = registerPrivacyServiceHandlers()
+      }
+    },
+    disablePrivacyService: () => {
+      status.registered = false
+      status.initialized = false
+      status.locked = true
+      unregisterPrivacy?.()
+      unregisterPrivacy = null
+    },
     countChangedEvents: () => events.filter((e) => e.event === EVENT_ORGANIZER_CHANGED).length
   }
 }
@@ -163,6 +297,57 @@ describe('piframe-organizer Main backend', () => {
     dispose = undefined
     delete globalThis.__PIFRAME_ORGANIZER__
     rmSync(vaultDir, { recursive: true, force: true })
+  })
+
+  it('works gracefully standalone when vault.privacy is absent and activates privacy dynamically when registered', async () => {
+    const host = createMockHost(vaultDir, { registerPrivacyService: false })
+    dispose = activate(host.ctx)
+
+    expect(
+      await host.callRpc<OrganizerPrivacyStatus>('organizer.getPrivacyStatus')
+    ).toEqual({
+      available: false,
+      initialized: false,
+      locked: true
+    })
+
+    const purpose = await host.callRpc<OrganizerPurpose>('organizer.createPurpose', {
+      title: 'Standalone Purpose'
+    })
+    expect(purpose.private).toBe(false)
+
+    await expect(
+      host.callRpc('organizer.setPurposePrivate', { id: purpose.id, private: true })
+    ).rejects.toThrow(/Private Files/i)
+
+    // Register vault.privacy dynamically -> status becomes available & making private works
+    const changedBefore = host.countChangedEvents()
+    host.enablePrivacyService()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(host.countChangedEvents()).toBeGreaterThan(changedBefore)
+
+    expect(
+      await host.callRpc<OrganizerPrivacyStatus>('organizer.getPrivacyStatus')
+    ).toEqual({
+      available: true,
+      initialized: true,
+      locked: false
+    })
+
+    const priv = await host.callRpc<OrganizerPurpose>('organizer.setPurposePrivate', {
+      id: purpose.id,
+      private: true
+    })
+    expect(priv.private).toBe(true)
+
+    // Lock via organizer.lockPrivacy RPC -> delegates to vault.privacy.lock
+    const lockedStatus = await host.callRpc<OrganizerPrivacyStatus>('organizer.lockPrivacy')
+    expect(lockedStatus).toEqual({
+      available: true,
+      initialized: true,
+      locked: true
+    })
   })
 
   it('registers organizer.associations service and supports listTargets, addAssociation, removeAssociation, listForSource', async () => {
@@ -418,11 +603,14 @@ describe('piframe-organizer Main backend', () => {
     await host.callRpc('organizer.setActiveItem', { kind: 'tactical', id: publicTactical.id })
     const changedBeforeLock = host.countChangedEvents()
     host.setLocked(true)
+    await Promise.resolve()
+    await Promise.resolve()
     expect(globalThis.__PIFRAME_ORGANIZER__?.getActiveItem()).toBeNull()
-    expect(host.countChangedEvents()).toBe(changedBeforeLock + 1)
+    expect(host.countChangedEvents()).toBeGreaterThan(changedBeforeLock)
 
     // Deleting a Purpose clears active item if it was a child Goal of that Purpose
     host.setLocked(false)
+    await Promise.resolve()
     const purpose = await host.callRpc<OrganizerPurpose>('organizer.createPurpose', {
       title: 'Health'
     })
@@ -691,8 +879,9 @@ describe('piframe-organizer Main backend', () => {
     ).rejects.toThrow(/vault/i)
 
     expect(await host.callRpc('organizer.setActiveItem', { kind: 'tactical', id: 'x' })).toBeNull()
-    expect(await host.callRpc('organizer.openAssociation', { source: 'x', kind: 'y', reference: 'z' }))
-      .toMatchObject({ handled: false })
+    expect(
+      await host.callRpc('organizer.openAssociation', { source: 'x', kind: 'y', reference: 'z' })
+    ).toMatchObject({ handled: false })
 
     const targets = await host.ctx.services.call<{ tacticals: unknown[] }>(
       SERVICE_ASSOCIATIONS,

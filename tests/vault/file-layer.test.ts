@@ -161,12 +161,8 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
     expect(existsSync(path.join(vaultDir, '.pi', 'notes.txt.pifenc'))).toBe(false)
   })
 
-  it('delegates encryptPayload, decryptPayload, and lockFileLayer through the active file layer', () => {
+  it('delegates lockFileLayer through the active file layer and handles missing layers safely', () => {
     const lock = vi.fn()
-    const encryptPayload = vi.fn((_vp: string, pt: Uint8Array, aad: string) =>
-      new Uint8Array([...pt, aad.length])
-    )
-    const decryptPayload = vi.fn((_vp: string, env: Uint8Array) => env.slice(0, -1))
     const statusListener = vi.fn()
     const unsub = vm.onFileLayerStatusChanged(statusListener)
 
@@ -180,53 +176,16 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
         toLogicalPath: (p) => p,
         isProtectedPath: () => false,
         getStatus: () => ({ initialized: true, locked: false, protectedFileCount: 0 }),
-        lock,
-        encryptPayload,
-        decryptPayload
+        lock
       })
       statusListener.mockClear()
-
-      const activeVaultPath = vm.getVaultPath()
-      const enc = vm.encryptFileLayerPayload(new Uint8Array([1, 2, 3]), 'aad-key')
-      expect(encryptPayload).toHaveBeenCalledWith(
-        activeVaultPath,
-        new Uint8Array([1, 2, 3]),
-        'aad-key'
-      )
-      expect(vm.decryptFileLayerPayload(enc, 'aad-key')).toEqual(new Uint8Array([1, 2, 3]))
-      expect(decryptPayload).toHaveBeenCalledWith(activeVaultPath, enc, 'aad-key')
 
       vm.lockFileLayer()
       expect(lock).toHaveBeenCalledTimes(1)
       expect(statusListener).toHaveBeenCalledTimes(1)
 
-      // Unimplemented payload methods throw descriptive errors
-      vm.setFileLayer({
-        id: 'basic-layer',
-        extensionId: 'basic-ext',
-        label: 'Basic Layer',
-        transformTree: (_vp, nodes) => nodes,
-        isMetadataPath: () => false,
-        toLogicalPath: (p) => p,
-        isProtectedPath: () => false,
-        getStatus: () => ({ initialized: false, locked: false, protectedFileCount: 0 })
-      })
-      expect(() => vm.encryptFileLayerPayload(new Uint8Array([1]), 'aad')).toThrow(
-        /does not support payload encryption/i
-      )
-      expect(() => vm.decryptFileLayerPayload(new Uint8Array([1]), 'aad')).toThrow(
-        /does not support payload decryption/i
-      )
-
-      // Missing layer throws descriptive errors and lockFileLayer is a safe no-op
       vm.setFileLayer(null)
       statusListener.mockClear()
-      expect(() => vm.encryptFileLayerPayload(new Uint8Array([1]), 'aad')).toThrow(
-        /no file layer is active/i
-      )
-      expect(() => vm.decryptFileLayerPayload(new Uint8Array([1]), 'aad')).toThrow(
-        /no file layer is active/i
-      )
       expect(() => vm.lockFileLayer()).not.toThrow()
       expect(statusListener).toHaveBeenCalledTimes(1)
     } finally {

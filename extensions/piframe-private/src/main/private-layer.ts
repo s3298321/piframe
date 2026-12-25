@@ -60,6 +60,7 @@ import {
   PI_DIR,
   PIFRAME_DIR,
   RESERVED_DIRS,
+  resolveExtensionDataPath,
   resolveVaultPath,
   TEMP_FILE_SUFFIX,
   validateEntryName,
@@ -690,16 +691,136 @@ export class PrivateFileLayer implements VaultFileLayerRegistration {
     }
   }
 
-  encryptPayload(vaultPath: string, plaintext: Uint8Array, aad: string): Uint8Array {
-    const vmk = this.requireVmk(vaultPath)
-    const envelope = encryptFileEnvelope(vmk, plaintext, aad)
-    return new Uint8Array(envelope.buffer, envelope.byteOffset, envelope.byteLength)
+  // --- Extension-Data Private File Service Operations (for `'vault.privacy'` service) ---
+
+  private resolveExtensionDataPair(
+    vaultPath: string,
+    logicalRelPath: string
+  ): { normalized: string; plainAbs: string; encAbs: string; encRelPath: string } {
+    const cleaned = normalizeRelPath(logicalRelPath)
+    if (cleaned.endsWith(ENC_SUFFIX)) {
+      throw new VaultPathError('EINVAL', `Provide logical path without ${ENC_SUFFIX}: ${logicalRelPath}`)
+    }
+    const { normalized, absPath: plainAbs } = resolveExtensionDataPath(vaultPath, cleaned)
+    const encRelPath = `${normalized}${ENC_SUFFIX}`
+    const { absPath: encAbs } = resolveExtensionDataPath(vaultPath, encRelPath)
+    return { normalized, plainAbs, encAbs, encRelPath }
   }
 
-  decryptPayload(vaultPath: string, envelope: Uint8Array, aad: string): Uint8Array {
+  isExtensionDataFilePrivate(vaultPath: string, logicalRelPath: string): boolean {
+    const { encAbs } = this.resolveExtensionDataPair(vaultPath, logicalRelPath)
+    return existsSync(encAbs) && statSync(encAbs).isFile()
+  }
+
+  makeExtensionDataFilePrivate(
+    vaultPath: string,
+    logicalRelPath: string
+  ): { encryptedRelPath: string } {
     const vmk = this.requireVmk(vaultPath)
-    const plaintext = decryptFileEnvelope(vmk, envelope, aad)
-    return new Uint8Array(plaintext.buffer, plaintext.byteOffset, plaintext.byteLength)
+    const { plainAbs, encAbs, encRelPath } = this.resolveExtensionDataPair(
+      vaultPath,
+      logicalRelPath
+    )
+    if (existsSync(encAbs) && statSync(encAbs).isFile() && !existsSync(plainAbs)) {
+      return { encryptedRelPath: encRelPath }
+    }
+    if (!existsSync(plainAbs) || !statSync(plainAbs).isFile()) {
+      throw new VaultPathError('ENOENT', `File does not exist: ${logicalRelPath}`)
+    }
+    const plaintext = readFileSync(plainAbs)
+    const envelope = encryptFileEnvelope(vmk, plaintext)
+    mkdirSync(path.dirname(encAbs), { recursive: true })
+    atomicWriteBytes(encAbs, envelope)
+    unlinkSync(plainAbs)
+    return { encryptedRelPath: encRelPath }
+  }
+
+  makeExtensionDataFilePublic(
+    vaultPath: string,
+    logicalRelPath: string
+  ): { relPath: string } {
+    const vmk = this.requireVmk(vaultPath)
+    const { normalized, plainAbs, encAbs } = this.resolveExtensionDataPair(
+      vaultPath,
+      logicalRelPath
+    )
+    if (existsSync(plainAbs) && statSync(plainAbs).isFile() && !existsSync(encAbs)) {
+      return { relPath: normalized }
+    }
+    if (!existsSync(encAbs) || !statSync(encAbs).isFile()) {
+      throw new VaultPathError('ENOENT', `Private file does not exist: ${logicalRelPath}`)
+    }
+    const raw = readFileSync(encAbs)
+    const plaintext = decryptFileEnvelope(vmk, raw)
+    mkdirSync(path.dirname(plainAbs), { recursive: true })
+    atomicWriteBytes(plainAbs, plaintext)
+    unlinkSync(encAbs)
+    return { relPath: normalized }
+  }
+
+  readExtensionDataPrivateText(vaultPath: string, logicalRelPath: string): string {
+    const vmk = this.requireVmk(vaultPath)
+    const { encAbs } = this.resolveExtensionDataPair(vaultPath, logicalRelPath)
+    if (!existsSync(encAbs) || !statSync(encAbs).isFile()) {
+      throw new VaultPathError('ENOENT', `Private file does not exist: ${logicalRelPath}`)
+    }
+    const raw = readFileSync(encAbs)
+    const plaintext = decryptFileEnvelope(vmk, raw)
+    return plaintext.toString('utf8')
+  }
+
+  writeExtensionDataPrivateText(
+    vaultPath: string,
+    logicalRelPath: string,
+    content: string
+  ): { encryptedRelPath: string } {
+    const vmk = this.requireVmk(vaultPath)
+    const { plainAbs, encAbs, encRelPath } = this.resolveExtensionDataPair(
+      vaultPath,
+      logicalRelPath
+    )
+    const envelope = encryptFileEnvelope(vmk, Buffer.from(content, 'utf8'))
+    mkdirSync(path.dirname(encAbs), { recursive: true })
+    atomicWriteBytes(encAbs, envelope)
+    if (existsSync(plainAbs)) {
+      try {
+        unlinkSync(plainAbs)
+      } catch {
+        // Best-effort cleanup of stale plaintext sibling.
+      }
+    }
+    return { encryptedRelPath: encRelPath }
+  }
+
+  renameExtensionDataPrivateFile(
+    vaultPath: string,
+    oldLogicalRelPath: string,
+    newLogicalRelPath: string
+  ): { encryptedRelPath: string } {
+    this.requireVmk(vaultPath)
+    const oldPair = this.resolveExtensionDataPair(vaultPath, oldLogicalRelPath)
+    const newPair = this.resolveExtensionDataPair(vaultPath, newLogicalRelPath)
+    if (!existsSync(oldPair.encAbs) || !statSync(oldPair.encAbs).isFile()) {
+      throw new VaultPathError('ENOENT', `Private file does not exist: ${oldLogicalRelPath}`)
+    }
+    if (oldPair.encAbs !== newPair.encAbs) {
+      mkdirSync(path.dirname(newPair.encAbs), { recursive: true })
+      renameSync(oldPair.encAbs, newPair.encAbs)
+    }
+    return { encryptedRelPath: newPair.encRelPath }
+  }
+
+  deleteExtensionDataPrivateFile(
+    vaultPath: string,
+    logicalRelPath: string
+  ): { deleted: boolean } {
+    this.requireVmk(vaultPath)
+    const { encAbs } = this.resolveExtensionDataPair(vaultPath, logicalRelPath)
+    if (!existsSync(encAbs)) {
+      return { deleted: false }
+    }
+    unlinkSync(encAbs)
+    return { deleted: true }
   }
 
   private shouldInterceptWrite(

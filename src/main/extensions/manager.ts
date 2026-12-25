@@ -118,8 +118,6 @@ export interface ExtensionBackendServicesApi {
 export interface ExtensionBackendFileLayerApi {
   getStatus: () => VaultFileLayerStatus
   onStatusChanged: (cb: (status: VaultFileLayerStatus) => void) => () => void
-  encryptPayload: (plaintext: Uint8Array, aad: string) => Uint8Array
-  decryptPayload: (envelope: Uint8Array, aad: string) => Uint8Array
   lock: () => void
 }
 
@@ -128,8 +126,6 @@ export interface PiframeVaultPort {
   setFileLayer: (layer: VaultFileLayer | null) => void
   getFileLayerStatus?: () => VaultFileLayerStatus
   onFileLayerStatusChanged?: (listener: (status: VaultFileLayerStatus) => void) => () => void
-  encryptFileLayerPayload?: (plaintext: Uint8Array, aad: string) => Uint8Array
-  decryptFileLayerPayload?: (envelope: Uint8Array, aad: string) => Uint8Array
   lockFileLayer?: () => void
   registerContextActionProvider?: (
     extensionId: string,
@@ -852,18 +848,6 @@ export class PiframeExtensionManager {
           }
           this.fileLayerStatusDisposers.push(cleanup)
           return cleanup
-        },
-        encryptPayload: (plaintext, aad) => {
-          if (!this.vaultPort?.encryptFileLayerPayload) {
-            throw new Error('File layer payload encryption is unavailable in this host runtime.')
-          }
-          return this.vaultPort.encryptFileLayerPayload(plaintext, aad)
-        },
-        decryptPayload: (envelope, aad) => {
-          if (!this.vaultPort?.decryptFileLayerPayload) {
-            throw new Error('File layer payload decryption is unavailable in this host runtime.')
-          }
-          return this.vaultPort.decryptFileLayerPayload(envelope, aad)
         },
         lock: () => {
           this.vaultPort?.lockFileLayer?.()

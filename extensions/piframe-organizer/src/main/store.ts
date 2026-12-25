@@ -5,10 +5,11 @@
  *   `<vault>/.pi/piframe-extension-data/piframe-organizer/{purposes,goals,tacticals}/`
  * using `<safe-title>--<id>.json` (non-private) or `<safe-title>--<id>.json.pifenc` (private).
  *
- * Private items are sealed with the active VaultFileLayer using AAD:
- *   `piframe-organizer:v1:<collection>/<id>`
- * Filenames carry the human-readable title so non-private children can display
- * locked parent names without ever reading or decrypting `.pifenc` contents.
+ * Organizer contains zero encryption or key-management code of its own: all
+ * private-file operations are delegated to an optional cross-extension privacy
+ * service (`vault.privacy`, provided by `piframe-private`). Filenames carry the
+ * human-readable title so non-private children can display locked parent names
+ * without ever reading or decrypting `.pifenc` contents.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -24,16 +25,15 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import {
-  ORGANIZER_AAD_PREFIX,
   ORGANIZER_REL_ROOT,
   type AddAssociationInput,
   type CreateGoalInput,
   type CreatePurposeInput,
   type CreateTacticalInput,
-  type ExtensionBackendFileLayerApi,
   type JournalEntry,
   type OrganizerCollection,
   type OrganizerEntityKind,
+  type OrganizerPrivacyClient,
   type OrganizerPurpose,
   type OrganizerSnapshot,
   type OrganizerStrategicGoal,
@@ -49,6 +49,7 @@ import {
 const MAX_TITLE_FILENAME_LEN = 80
 const JSON_SUFFIX = '.json'
 const ENCRYPTED_SUFFIX = '.json.pifenc'
+const PIFENC_EXT = '.pifenc'
 const LOCKED_ERROR_PREFIX = 'PIFRAME_FILE_LAYER_LOCKED:'
 
 type AnyOrganizerEntity = OrganizerPurpose | OrganizerStrategicGoal | OrganizerTactical
@@ -67,7 +68,7 @@ interface DirEntryInfo {
 
 export interface OrganizerStoreOptions {
   vaultPath: string
-  fileLayer: ExtensionBackendFileLayerApi
+  privacy: OrganizerPrivacyClient
 }
 
 /**
@@ -120,8 +121,19 @@ function buildEntityFilename(title: string, id: string, encrypted: boolean): str
   return `${sanitizeFilenameTitle(title)}--${id}${suffix}`
 }
 
-function buildEntityAad(collection: OrganizerCollection, id: string): string {
-  return `${ORGANIZER_AAD_PREFIX}${collection}/${id}`
+function buildLogicalEntityRelPath(
+  collection: OrganizerCollection,
+  title: string,
+  id: string
+): string {
+  return `${ORGANIZER_REL_ROOT}/${collection}/${buildEntityFilename(title, id, false)}`
+}
+
+function entryLogicalRelPath(collection: OrganizerCollection, entry: DirEntryInfo): string {
+  const logicalName = entry.parsed.encrypted
+    ? entry.filename.slice(0, -PIFENC_EXT.length)
+    : entry.filename
+  return `${ORGANIZER_REL_ROOT}/${collection}/${logicalName}`
 }
 
 function kindToCollection(kind: OrganizerEntityKind): OrganizerCollection {
@@ -130,11 +142,11 @@ function kindToCollection(kind: OrganizerEntityKind): OrganizerCollection {
   return 'tacticals'
 }
 
-function atomicWriteFile(filePath: string, data: string | Uint8Array): void {
+function atomicWriteFile(filePath: string, data: string): void {
   mkdirSync(path.dirname(filePath), { recursive: true })
   const tmpPath = `${filePath}.piframe.tmp.${randomUUID()}`
   try {
-    writeFileSync(tmpPath, data)
+    writeFileSync(tmpPath, data, 'utf8')
     renameSync(tmpPath, filePath)
   } catch (err) {
     try {
@@ -171,25 +183,25 @@ function sortEntities<T extends { createdAt: string; title: string; id: string }
 
 export class OrganizerStore {
   private readonly rootDir: string
-  private readonly fileLayer: ExtensionBackendFileLayerApi
+  private readonly privacy: OrganizerPrivacyClient
 
   constructor(options: OrganizerStoreOptions) {
     this.rootDir = path.join(options.vaultPath, ORGANIZER_REL_ROOT)
-    this.fileLayer = options.fileLayer
+    this.privacy = options.privacy
   }
 
   private getCollectionDir(collection: OrganizerCollection): string {
     return path.join(this.rootDir, collection)
   }
 
-  private isFileLayerUnlocked(): boolean {
-    const status = this.fileLayer.getStatus()
-    return status.registered && status.initialized && !status.locked
+  private async isPrivacyUnlocked(): Promise<boolean> {
+    const status = await this.privacy.getStatus()
+    return status.available && status.initialized && !status.locked
   }
 
-  private assertCanUseEncryption(): void {
-    const status = this.fileLayer.getStatus()
-    if (!status.registered) {
+  private async assertCanUsePrivacy(): Promise<void> {
+    const status = await this.privacy.getStatus()
+    if (!status.available) {
       throw new Error('Install and enable Private Files extension to use private items.')
     }
     if (!status.initialized || status.locked) {
@@ -226,18 +238,17 @@ export class OrganizerStore {
     return entry
   }
 
-  private readEntity<T extends AnyOrganizerEntity>(
+  private async readEntity<T extends AnyOrganizerEntity>(
     collection: OrganizerCollection,
-    entry: DirEntryInfo
-  ): T {
+    entry: DirEntryInfo,
+    options?: { assumeUnlocked?: boolean }
+  ): Promise<T> {
     if (entry.parsed.encrypted) {
-      this.assertCanUseEncryption()
-      const rawEnvelope = readFileSync(entry.filePath)
-      const plaintext = this.fileLayer.decryptPayload(
-        new Uint8Array(rawEnvelope),
-        buildEntityAad(collection, entry.parsed.id)
-      )
-      const parsed = JSON.parse(Buffer.from(plaintext).toString('utf8')) as T
+      if (!options?.assumeUnlocked) {
+        await this.assertCanUsePrivacy()
+      }
+      const rawText = await this.privacy.readPrivateText(entryLogicalRelPath(collection, entry))
+      const parsed = JSON.parse(rawText) as T
       parsed.private = true
       return parsed
     }
@@ -248,75 +259,138 @@ export class OrganizerStore {
     return parsed
   }
 
-  private saveEntity<T extends AnyOrganizerEntity>(
+  private async saveEntity<T extends AnyOrganizerEntity>(
     collection: OrganizerCollection,
     entity: T,
-    previousFilePath?: string
-  ): T {
-    const dir = this.getCollectionDir(collection)
-    const nextPath = path.join(dir, buildEntityFilename(entity.title, entity.id, entity.private))
-    const jsonBytes = Buffer.from(JSON.stringify(entity, null, 2), 'utf8')
+    previousEntry?: DirEntryInfo
+  ): Promise<T> {
+    const jsonText = JSON.stringify(entity, null, 2)
+    const nextLogicalRel = buildLogicalEntityRelPath(collection, entity.title, entity.id)
 
     if (entity.private) {
-      this.assertCanUseEncryption()
-      const envelope = this.fileLayer.encryptPayload(
-        new Uint8Array(jsonBytes),
-        buildEntityAad(collection, entity.id)
-      )
-      atomicWriteFile(nextPath, envelope)
-    } else {
-      atomicWriteFile(nextPath, jsonBytes)
+      await this.assertCanUsePrivacy()
+      await this.privacy.writePrivateText(nextLogicalRel, jsonText)
+
+      if (previousEntry) {
+        const prevLogicalRel = entryLogicalRelPath(collection, previousEntry)
+        if (previousEntry.parsed.encrypted) {
+          if (prevLogicalRel !== nextLogicalRel) {
+            await this.privacy.deletePrivateFile(prevLogicalRel)
+          }
+        } else if (existsSync(previousEntry.filePath)) {
+          unlinkSync(previousEntry.filePath)
+        }
+      }
+      return entity
     }
 
-    if (previousFilePath && previousFilePath !== nextPath && existsSync(previousFilePath)) {
-      unlinkSync(previousFilePath)
+    const nextPath = path.join(
+      this.getCollectionDir(collection),
+      buildEntityFilename(entity.title, entity.id, false)
+    )
+    atomicWriteFile(nextPath, jsonText)
+
+    if (previousEntry) {
+      if (previousEntry.parsed.encrypted) {
+        await this.privacy.deletePrivateFile(entryLogicalRelPath(collection, previousEntry))
+      } else if (previousEntry.filePath !== nextPath && existsSync(previousEntry.filePath)) {
+        unlinkSync(previousEntry.filePath)
+      }
     }
     return entity
   }
 
-  private collectTacticalUnlinks(
-    goalIds: Set<string>
-  ): Array<{ tactical: OrganizerTactical; filePath: string }> {
+  private async deleteEntryFile(
+    collection: OrganizerCollection,
+    entry: DirEntryInfo
+  ): Promise<void> {
+    if (entry.parsed.encrypted) {
+      await this.privacy.deletePrivateFile(entryLogicalRelPath(collection, entry))
+      return
+    }
+    if (existsSync(entry.filePath)) {
+      unlinkSync(entry.filePath)
+    }
+  }
+
+  private async setEntityPrivate<T extends AnyOrganizerEntity>(
+    collection: OrganizerCollection,
+    id: string,
+    label: string,
+    isPrivate: boolean
+  ): Promise<T> {
+    await this.assertCanUsePrivacy()
+    const entry = this.requireEntry(collection, id, label)
+    const entity = await this.readEntity<T>(collection, entry, { assumeUnlocked: true })
+    if (entity.private === isPrivate) return entity
+
+    const logicalRel = entryLogicalRelPath(collection, entry)
+    const now = new Date().toISOString()
+
+    if (isPrivate) {
+      await this.privacy.makeFilePrivate(logicalRel)
+      entity.private = true
+      entity.updatedAt = now
+      await this.privacy.writePrivateText(logicalRel, JSON.stringify(entity, null, 2))
+      return entity
+    }
+
+    await this.privacy.makeFilePublic(logicalRel)
+    entity.private = false
+    entity.updatedAt = now
+    const plainPath = path.join(
+      this.getCollectionDir(collection),
+      entry.filename.slice(0, -PIFENC_EXT.length)
+    )
+    atomicWriteFile(plainPath, JSON.stringify(entity, null, 2))
+    return entity
+  }
+
+  private async collectTacticalUnlinks(
+    goalIds: Set<string>,
+    unlocked: boolean
+  ): Promise<Array<{ tactical: OrganizerTactical; entry: DirEntryInfo }>> {
     if (goalIds.size === 0) return []
-    const unlocked = this.isFileLayerUnlocked()
-    const updates: Array<{ tactical: OrganizerTactical; filePath: string }> = []
+    const updates: Array<{ tactical: OrganizerTactical; entry: DirEntryInfo }> = []
 
     for (const entry of this.listEntries('tacticals')) {
       if (entry.parsed.encrypted && !unlocked) continue
       let tactical: OrganizerTactical
       if (entry.parsed.encrypted) {
         try {
-          tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
+          tactical = await this.readEntity<OrganizerTactical>('tacticals', entry, {
+            assumeUnlocked: true
+          })
         } catch {
           // Match getSnapshot(): skip unreadable .pifenc tacticals so deletion completes cleanly.
           continue
         }
       } else {
-        tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
+        tactical = await this.readEntity<OrganizerTactical>('tacticals', entry)
       }
 
       if (tactical.strategicGoalId && goalIds.has(tactical.strategicGoalId)) {
-        updates.push({ tactical, filePath: entry.filePath })
+        updates.push({ tactical, entry })
       }
     }
 
     return updates
   }
 
-  private applyTacticalUnlinks(
-    updates: Array<{ tactical: OrganizerTactical; filePath: string }>
-  ): void {
+  private async applyTacticalUnlinks(
+    updates: Array<{ tactical: OrganizerTactical; entry: DirEntryInfo }>
+  ): Promise<void> {
     if (updates.length === 0) return
     const now = new Date().toISOString()
-    for (const { tactical, filePath } of updates) {
+    for (const { tactical, entry } of updates) {
       tactical.strategicGoalId = null
       tactical.updatedAt = now
-      this.saveEntity('tacticals', tactical, filePath)
+      await this.saveEntity('tacticals', tactical, entry)
     }
   }
 
-  getSnapshot(): OrganizerSnapshot {
-    const unlocked = this.isFileLayerUnlocked()
+  async getSnapshot(): Promise<OrganizerSnapshot> {
+    const unlocked = await this.isPrivacyUnlocked()
     const purposes: OrganizerPurpose[] = []
     const goals: OrganizerStrategicGoal[] = []
     const tacticals: OrganizerTactical[] = []
@@ -334,14 +408,16 @@ export class OrganizerStore {
           continue
         }
         try {
-          purposes.push(this.readEntity<OrganizerPurpose>('purposes', entry))
+          purposes.push(
+            await this.readEntity<OrganizerPurpose>('purposes', entry, { assumeUnlocked: true })
+          )
         } catch {
           lockedPrivateCount += 1
           lockedNameById.purposes[entry.parsed.id] = entry.parsed.title
         }
         continue
       }
-      purposes.push(this.readEntity<OrganizerPurpose>('purposes', entry))
+      purposes.push(await this.readEntity<OrganizerPurpose>('purposes', entry))
     }
 
     const goalEntries = this.listEntries('goals')
@@ -355,14 +431,16 @@ export class OrganizerStore {
           continue
         }
         try {
-          goals.push(this.readEntity<OrganizerStrategicGoal>('goals', entry))
+          goals.push(
+            await this.readEntity<OrganizerStrategicGoal>('goals', entry, { assumeUnlocked: true })
+          )
         } catch {
           lockedPrivateCount += 1
           lockedNameById.goals[entry.parsed.id] = entry.parsed.title
         }
         continue
       }
-      goals.push(this.readEntity<OrganizerStrategicGoal>('goals', entry))
+      goals.push(await this.readEntity<OrganizerStrategicGoal>('goals', entry))
     }
 
     const now = new Date().toISOString()
@@ -373,11 +451,13 @@ export class OrganizerStore {
           continue
         }
         try {
-          const tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
+          const tactical = await this.readEntity<OrganizerTactical>('tacticals', entry, {
+            assumeUnlocked: true
+          })
           if (tactical.strategicGoalId !== null && !allGoalIds.has(tactical.strategicGoalId)) {
             tactical.strategicGoalId = null
             tactical.updatedAt = now
-            this.saveEntity('tacticals', tactical, entry.filePath)
+            await this.saveEntity('tacticals', tactical, entry)
           }
           tacticals.push(tactical)
         } catch {
@@ -386,7 +466,7 @@ export class OrganizerStore {
         continue
       }
 
-      const tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
+      const tactical = await this.readEntity<OrganizerTactical>('tacticals', entry)
       if (
         unlocked &&
         tactical.strategicGoalId !== null &&
@@ -394,7 +474,7 @@ export class OrganizerStore {
       ) {
         tactical.strategicGoalId = null
         tactical.updatedAt = now
-        this.saveEntity('tacticals', tactical, entry.filePath)
+        await this.saveEntity('tacticals', tactical, entry)
       }
       tacticals.push(tactical)
     }
@@ -412,10 +492,10 @@ export class OrganizerStore {
   // Purposes
   // ---------------------------------------------------------------------------
 
-  createPurpose(input: CreatePurposeInput): OrganizerPurpose {
+  async createPurpose(input: CreatePurposeInput): Promise<OrganizerPurpose> {
     const title = requireNonEmpty(input.title, 'Title')
     const isPrivate = Boolean(input.private)
-    if (isPrivate) this.assertCanUseEncryption()
+    if (isPrivate) await this.assertCanUsePrivacy()
 
     const now = new Date().toISOString()
     const purpose: OrganizerPurpose = {
@@ -430,9 +510,9 @@ export class OrganizerStore {
     return this.saveEntity('purposes', purpose)
   }
 
-  updatePurpose(id: string, patch: UpdatePurposeInput): OrganizerPurpose {
+  async updatePurpose(id: string, patch: UpdatePurposeInput): Promise<OrganizerPurpose> {
     const entry = this.requireEntry('purposes', id, 'Purpose')
-    const purpose = this.readEntity<OrganizerPurpose>('purposes', entry)
+    const purpose = await this.readEntity<OrganizerPurpose>('purposes', entry)
 
     if (patch.title !== undefined) {
       purpose.title = requireNonEmpty(patch.title, 'Title')
@@ -441,17 +521,18 @@ export class OrganizerStore {
       purpose.definition = patch.definition
     }
     purpose.updatedAt = new Date().toISOString()
-    return this.saveEntity('purposes', purpose, entry.filePath)
+    return this.saveEntity('purposes', purpose, entry)
   }
 
-  deletePurpose(id: string): void {
+  async deletePurpose(id: string): Promise<void> {
     const purposeEntry = this.requireEntry('purposes', id, 'Purpose')
     if (purposeEntry.parsed.encrypted) {
-      this.assertCanUseEncryption()
+      await this.assertCanUsePrivacy()
     }
     const goalEntries = this.listEntries('goals')
+    const unlocked = await this.isPrivacyUnlocked()
 
-    if (!this.isFileLayerUnlocked() && goalEntries.some((entry) => entry.parsed.encrypted)) {
+    if (!unlocked && goalEntries.some((entry) => entry.parsed.encrypted)) {
       throw new Error(
         'Unlock the vault before deleting a Purpose while private strategic goals exist.'
       )
@@ -459,48 +540,39 @@ export class OrganizerStore {
 
     const goalsToDelete: DirEntryInfo[] = []
     for (const entry of goalEntries) {
-      const goal = this.readEntity<OrganizerStrategicGoal>('goals', entry)
+      const goal = await this.readEntity<OrganizerStrategicGoal>('goals', entry, {
+        assumeUnlocked: entry.parsed.encrypted ? unlocked : undefined
+      })
       if (goal.purposeId === id) {
         goalsToDelete.push(entry)
       }
     }
 
     const deletedGoalIds = new Set(goalsToDelete.map((entry) => entry.parsed.id))
-    const tacticalUnlinks = this.collectTacticalUnlinks(deletedGoalIds)
+    const tacticalUnlinks = await this.collectTacticalUnlinks(deletedGoalIds, unlocked)
 
-    this.applyTacticalUnlinks(tacticalUnlinks)
+    await this.applyTacticalUnlinks(tacticalUnlinks)
 
     for (const goalEntry of goalsToDelete) {
-      if (existsSync(goalEntry.filePath)) {
-        unlinkSync(goalEntry.filePath)
-      }
+      await this.deleteEntryFile('goals', goalEntry)
     }
 
-    if (existsSync(purposeEntry.filePath)) {
-      unlinkSync(purposeEntry.filePath)
-    }
+    await this.deleteEntryFile('purposes', purposeEntry)
   }
 
-  setPurposePrivate(id: string, isPrivate: boolean): OrganizerPurpose {
-    this.assertCanUseEncryption()
-    const entry = this.requireEntry('purposes', id, 'Purpose')
-    const purpose = this.readEntity<OrganizerPurpose>('purposes', entry)
-    if (purpose.private === isPrivate) return purpose
-
-    purpose.private = isPrivate
-    purpose.updatedAt = new Date().toISOString()
-    return this.saveEntity('purposes', purpose, entry.filePath)
+  async setPurposePrivate(id: string, isPrivate: boolean): Promise<OrganizerPurpose> {
+    return this.setEntityPrivate<OrganizerPurpose>('purposes', id, 'Purpose', isPrivate)
   }
 
   // ---------------------------------------------------------------------------
   // Strategic Goals
   // ---------------------------------------------------------------------------
 
-  createGoal(input: CreateGoalInput): OrganizerStrategicGoal {
+  async createGoal(input: CreateGoalInput): Promise<OrganizerStrategicGoal> {
     const title = requireNonEmpty(input.title, 'Title')
     this.requireEntry('purposes', input.purposeId, 'Purpose')
     const isPrivate = Boolean(input.private)
-    if (isPrivate) this.assertCanUseEncryption()
+    if (isPrivate) await this.assertCanUsePrivacy()
 
     const now = new Date().toISOString()
     const goal: OrganizerStrategicGoal = {
@@ -519,9 +591,9 @@ export class OrganizerStore {
     return this.saveEntity('goals', goal)
   }
 
-  updateGoal(id: string, patch: UpdateGoalInput): OrganizerStrategicGoal {
+  async updateGoal(id: string, patch: UpdateGoalInput): Promise<OrganizerStrategicGoal> {
     const entry = this.requireEntry('goals', id, 'Strategic goal')
-    const goal = this.readEntity<OrganizerStrategicGoal>('goals', entry)
+    const goal = await this.readEntity<OrganizerStrategicGoal>('goals', entry)
 
     if (patch.purposeId !== undefined && patch.purposeId !== goal.purposeId) {
       this.requireEntry('purposes', patch.purposeId, 'Purpose')
@@ -543,44 +615,36 @@ export class OrganizerStore {
       goal.status = patch.status
     }
     goal.updatedAt = new Date().toISOString()
-    return this.saveEntity('goals', goal, entry.filePath)
+    return this.saveEntity('goals', goal, entry)
   }
 
-  deleteGoal(id: string): void {
+  async deleteGoal(id: string): Promise<void> {
     const entry = this.requireEntry('goals', id, 'Strategic goal')
     if (entry.parsed.encrypted) {
-      this.assertCanUseEncryption()
+      await this.assertCanUsePrivacy()
     }
-    const tacticalUnlinks = this.collectTacticalUnlinks(new Set([id]))
-    this.applyTacticalUnlinks(tacticalUnlinks)
-    if (existsSync(entry.filePath)) {
-      unlinkSync(entry.filePath)
-    }
+    const unlocked = await this.isPrivacyUnlocked()
+    const tacticalUnlinks = await this.collectTacticalUnlinks(new Set([id]), unlocked)
+    await this.applyTacticalUnlinks(tacticalUnlinks)
+    await this.deleteEntryFile('goals', entry)
   }
 
-  setGoalPrivate(id: string, isPrivate: boolean): OrganizerStrategicGoal {
-    this.assertCanUseEncryption()
-    const entry = this.requireEntry('goals', id, 'Strategic goal')
-    const goal = this.readEntity<OrganizerStrategicGoal>('goals', entry)
-    if (goal.private === isPrivate) return goal
-
-    goal.private = isPrivate
-    goal.updatedAt = new Date().toISOString()
-    return this.saveEntity('goals', goal, entry.filePath)
+  async setGoalPrivate(id: string, isPrivate: boolean): Promise<OrganizerStrategicGoal> {
+    return this.setEntityPrivate<OrganizerStrategicGoal>('goals', id, 'Strategic goal', isPrivate)
   }
 
   // ---------------------------------------------------------------------------
   // Tacticals
   // ---------------------------------------------------------------------------
 
-  createTactical(input: CreateTacticalInput): OrganizerTactical {
+  async createTactical(input: CreateTacticalInput): Promise<OrganizerTactical> {
     const title = requireNonEmpty(input.title, 'Title')
     const strategicGoalId = input.strategicGoalId ?? null
     if (strategicGoalId !== null) {
       this.requireEntry('goals', strategicGoalId, 'Strategic goal')
     }
     const isPrivate = Boolean(input.private)
-    if (isPrivate) this.assertCanUseEncryption()
+    if (isPrivate) await this.assertCanUsePrivacy()
 
     const now = new Date().toISOString()
     const tactical: OrganizerTactical = {
@@ -600,9 +664,9 @@ export class OrganizerStore {
     return this.saveEntity('tacticals', tactical)
   }
 
-  updateTactical(id: string, patch: UpdateTacticalInput): OrganizerTactical {
+  async updateTactical(id: string, patch: UpdateTacticalInput): Promise<OrganizerTactical> {
     const entry = this.requireEntry('tacticals', id, 'Tactical')
-    const tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
+    const tactical = await this.readEntity<OrganizerTactical>('tacticals', entry)
 
     if (patch.strategicGoalId !== undefined && patch.strategicGoalId !== tactical.strategicGoalId) {
       if (patch.strategicGoalId !== null) {
@@ -626,39 +690,34 @@ export class OrganizerStore {
       tactical.state = patch.state
     }
     tactical.updatedAt = new Date().toISOString()
-    return this.saveEntity('tacticals', tactical, entry.filePath)
+    return this.saveEntity('tacticals', tactical, entry)
   }
 
-  deleteTactical(id: string): void {
+  async deleteTactical(id: string): Promise<void> {
     const entry = this.requireEntry('tacticals', id, 'Tactical')
     if (entry.parsed.encrypted) {
-      this.assertCanUseEncryption()
+      await this.assertCanUsePrivacy()
     }
-    if (existsSync(entry.filePath)) {
-      unlinkSync(entry.filePath)
-    }
+    await this.deleteEntryFile('tacticals', entry)
   }
 
-  setTacticalPrivate(id: string, isPrivate: boolean): OrganizerTactical {
-    this.assertCanUseEncryption()
-    const entry = this.requireEntry('tacticals', id, 'Tactical')
-    const tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
-    if (tactical.private === isPrivate) return tactical
-
-    tactical.private = isPrivate
-    tactical.updatedAt = new Date().toISOString()
-    return this.saveEntity('tacticals', tactical, entry.filePath)
+  async setTacticalPrivate(id: string, isPrivate: boolean): Promise<OrganizerTactical> {
+    return this.setEntityPrivate<OrganizerTactical>('tacticals', id, 'Tactical', isPrivate)
   }
 
   // ---------------------------------------------------------------------------
   // Journal Entries
   // ---------------------------------------------------------------------------
 
-  addJournalEntry(entityType: OrganizerEntityKind, entityId: string, text: string): JournalEntry {
+  async addJournalEntry(
+    entityType: OrganizerEntityKind,
+    entityId: string,
+    text: string
+  ): Promise<JournalEntry> {
     const trimmed = requireNonEmpty(text, 'Journal entry')
     const collection = kindToCollection(entityType)
     const entry = this.requireEntry(collection, entityId, entityType)
-    const entity = this.readEntity<AnyOrganizerEntity>(collection, entry)
+    const entity = await this.readEntity<AnyOrganizerEntity>(collection, entry)
 
     const now = new Date().toISOString()
     const journalEntry: JournalEntry = {
@@ -668,20 +727,20 @@ export class OrganizerStore {
     }
     entity.journal.push(journalEntry)
     entity.updatedAt = now
-    this.saveEntity(collection, entity, entry.filePath)
+    await this.saveEntity(collection, entity, entry)
     return { ...journalEntry }
   }
 
-  updateJournalEntry(
+  async updateJournalEntry(
     entityType: OrganizerEntityKind,
     entityId: string,
     entryId: string,
     text: string
-  ): JournalEntry {
+  ): Promise<JournalEntry> {
     const trimmed = requireNonEmpty(text, 'Journal entry')
     const collection = kindToCollection(entityType)
     const entry = this.requireEntry(collection, entityId, entityType)
-    const entity = this.readEntity<AnyOrganizerEntity>(collection, entry)
+    const entity = await this.readEntity<AnyOrganizerEntity>(collection, entry)
 
     const target = entity.journal.find((item) => item.id === entryId)
     if (!target) {
@@ -691,14 +750,18 @@ export class OrganizerStore {
     target.text = trimmed
     target.updatedAt = now
     entity.updatedAt = now
-    this.saveEntity(collection, entity, entry.filePath)
+    await this.saveEntity(collection, entity, entry)
     return { ...target }
   }
 
-  deleteJournalEntry(entityType: OrganizerEntityKind, entityId: string, entryId: string): void {
+  async deleteJournalEntry(
+    entityType: OrganizerEntityKind,
+    entityId: string,
+    entryId: string
+  ): Promise<void> {
     const collection = kindToCollection(entityType)
     const entry = this.requireEntry(collection, entityId, entityType)
-    const entity = this.readEntity<AnyOrganizerEntity>(collection, entry)
+    const entity = await this.readEntity<AnyOrganizerEntity>(collection, entry)
 
     const idx = entity.journal.findIndex((item) => item.id === entryId)
     if (idx === -1) {
@@ -706,21 +769,24 @@ export class OrganizerStore {
     }
     entity.journal.splice(idx, 1)
     entity.updatedAt = new Date().toISOString()
-    this.saveEntity(collection, entity, entry.filePath)
+    await this.saveEntity(collection, entity, entry)
   }
 
   // ---------------------------------------------------------------------------
   // Tactical Associations
   // ---------------------------------------------------------------------------
 
-  addAssociation(tacticalId: string, input: AddAssociationInput): TacticalAssociation {
+  async addAssociation(
+    tacticalId: string,
+    input: AddAssociationInput
+  ): Promise<TacticalAssociation> {
     const source = requireNonEmpty(input.source, 'Association source')
     const kind = requireNonEmpty(input.kind, 'Association kind')
     const name = requireNonEmpty(input.name, 'Association name')
     const reference = requireNonEmpty(input.reference, 'Association reference')
 
     const entry = this.requireEntry('tacticals', tacticalId, 'Tactical')
-    const tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
+    const tactical = await this.readEntity<OrganizerTactical>('tacticals', entry)
 
     const existing = tactical.associations.find(
       (assoc) => assoc.source === source && assoc.kind === kind && assoc.reference === reference
@@ -740,11 +806,14 @@ export class OrganizerStore {
     }
     tactical.associations.push(created)
     tactical.updatedAt = now
-    this.saveEntity('tacticals', tactical, entry.filePath)
+    await this.saveEntity('tacticals', tactical, entry)
     return { ...created }
   }
 
-  removeAssociation(tacticalId: string, selector: RemoveAssociationSelector): boolean {
+  async removeAssociation(
+    tacticalId: string,
+    selector: RemoveAssociationSelector
+  ): Promise<boolean> {
     if (
       !selector.associationId &&
       selector.source === undefined &&
@@ -755,7 +824,7 @@ export class OrganizerStore {
     }
 
     const entry = this.requireEntry('tacticals', tacticalId, 'Tactical')
-    const tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
+    const tactical = await this.readEntity<OrganizerTactical>('tacticals', entry)
 
     const next = tactical.associations.filter((assoc) => {
       if (selector.associationId !== undefined) {
@@ -773,23 +842,25 @@ export class OrganizerStore {
 
     tactical.associations = next
     tactical.updatedAt = new Date().toISOString()
-    this.saveEntity('tacticals', tactical, entry.filePath)
+    await this.saveEntity('tacticals', tactical, entry)
     return true
   }
 
-  listAssociationsForSource(filter: {
+  async listAssociationsForSource(filter: {
     source: string
     kind?: string
     reference?: string
-  }): SourceAssociationMatch[] {
-    const unlocked = this.isFileLayerUnlocked()
+  }): Promise<SourceAssociationMatch[]> {
+    const unlocked = await this.isPrivacyUnlocked()
     const matches: SourceAssociationMatch[] = []
 
     for (const entry of this.listEntries('tacticals')) {
       if (entry.parsed.encrypted && !unlocked) continue
       let tactical: OrganizerTactical
       try {
-        tactical = this.readEntity<OrganizerTactical>('tacticals', entry)
+        tactical = await this.readEntity<OrganizerTactical>('tacticals', entry, {
+          assumeUnlocked: entry.parsed.encrypted ? unlocked : undefined
+        })
       } catch {
         continue
       }

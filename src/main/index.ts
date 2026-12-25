@@ -366,10 +366,6 @@ function requireExtensionManager(): PiframeExtensionManager {
           vaultManager?.getFileLayerStatus() ?? { ...UNREGISTERED_FILE_LAYER_STATUS },
         onFileLayerStatusChanged: (listener) =>
           vaultManager?.onFileLayerStatusChanged(listener) ?? (() => {}),
-        encryptFileLayerPayload: (plaintext, aad) =>
-          requireVaultManager().encryptFileLayerPayload(plaintext, aad),
-        decryptFileLayerPayload: (envelope, aad) =>
-          requireVaultManager().decryptFileLayerPayload(envelope, aad),
         lockFileLayer: () => {
           vaultManager?.lockFileLayer()
         },

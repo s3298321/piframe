@@ -1187,8 +1187,6 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
         setFileLayer: (layer) => vm.setFileLayer(layer),
         getFileLayerStatus: () => vm.getFileLayerStatus(),
         onFileLayerStatusChanged: (cb) => vm.onFileLayerStatusChanged(cb),
-        encryptFileLayerPayload: (pt, aad) => vm.encryptFileLayerPayload(pt, aad),
-        decryptFileLayerPayload: (env, aad) => vm.decryptFileLayerPayload(env, aad),
         lockFileLayer: () => vm.lockFileLayer(),
         registerContextActionProvider: (extId, provider) =>
           vm.registerContextActionProvider(extId, provider)

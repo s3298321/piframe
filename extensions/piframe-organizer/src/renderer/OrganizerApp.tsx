@@ -23,13 +23,13 @@ import type {
   AssociationSourceDescriptor,
   OrganizerActiveItem,
   OrganizerEntityKind,
+  OrganizerPrivacyStatus,
   OrganizerSnapshot,
   TacticalAssociation,
   TacticalState,
   UpdateGoalInput,
   UpdatePurposeInput,
   UpdateTacticalInput,
-  VaultFileLayerStatus,
   VaultTreeNode,
   WorkspaceExtensionContext
 } from '../shared/types'
@@ -78,14 +78,10 @@ function flattenVaultTreeForAssociations(nodes: VaultTreeNode[]): AssociationRep
   return out
 }
 
-const DEFAULT_FILE_LAYER_STATUS: VaultFileLayerStatus = {
-  registered: false,
-  extensionId: null,
-  label: null,
+const DEFAULT_PRIVACY_STATUS: OrganizerPrivacyStatus = {
+  available: false,
   initialized: false,
-  locked: true,
-  promptEntryUrl: null,
-  protectedFileCount: 0
+  locked: true
 }
 
 function findItemInSnapshot(
@@ -116,9 +112,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
 
   const [snapshot, setSnapshot] = useState<OrganizerSnapshot>(EMPTY_SNAPSHOT)
   const [loading, setLoading] = useState(true)
-  const [fileLayerStatus, setFileLayerStatus] = useState<VaultFileLayerStatus>(
-    DEFAULT_FILE_LAYER_STATUS
-  )
+  const [privacyStatus, setPrivacyStatus] = useState<OrganizerPrivacyStatus>(DEFAULT_PRIVACY_STATUS)
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>('all')
   const [goalFilter, setGoalFilter] = useState<string | null>(null)
   const [showArchived, setShowArchived] = useState(false)
@@ -182,45 +176,52 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
     }
   }, [rpc])
 
-  useEffect(() => {
-    void refreshSnapshot()
-    const unsubscribe = rpc.onChanged(() => {
-      void refreshSnapshot()
-    })
-    return unsubscribe
-  }, [rpc, refreshSnapshot])
-
-  useEffect(() => {
-    let active = true
-    void ctx.fileLayer
-      .getStatus()
-      .then((status) => {
-        if (!active) return
-        setFileLayerStatus(status)
-      })
-      .catch(() => {})
-
-    const unsubscribe = ctx.fileLayer.onStatusChanged((status) => {
-      setFileLayerStatus(status)
+  const refreshPrivacyStatus = useCallback(async (): Promise<OrganizerPrivacyStatus> => {
+    try {
+      const next = await rpc.getPrivacyStatus()
+      setPrivacyStatus(next)
       const currentActive = activeItemRef.current
-      if (
-        (status.locked || !status.initialized || !status.registered) &&
-        currentActive
-      ) {
+      if ((!next.available || !next.initialized || next.locked) && currentActive) {
         const found = findItemInSnapshot(snapshotRef.current, currentActive)
         if (!found || found.private) {
           setActiveItemState(null)
           void rpc.setActiveItem(null).catch(() => {})
         }
       }
+      return next
+    } catch {
+      setPrivacyStatus(DEFAULT_PRIVACY_STATUS)
+      return DEFAULT_PRIVACY_STATUS
+    }
+  }, [rpc])
+
+  useEffect(() => {
+    void refreshSnapshot()
+    void refreshPrivacyStatus()
+    const unsubscribe = rpc.onChanged(() => {
+      void refreshPrivacyStatus()
       void refreshSnapshot()
     })
+    return unsubscribe
+  }, [rpc, refreshSnapshot, refreshPrivacyStatus])
+
+  useEffect(() => {
+    const unsubFileLayer = ctx.fileLayer.onStatusChanged(() => {
+      void refreshPrivacyStatus()
+      void refreshSnapshot()
+    })
+    const unsubServices = ctx.services?.onChanged
+      ? ctx.services.onChanged(() => {
+          void refreshPrivacyStatus()
+          void refreshSnapshot()
+        })
+      : () => {}
 
     return () => {
-      active = false
-      unsubscribe()
+      unsubFileLayer()
+      unsubServices()
     }
-  }, [ctx.fileLayer, rpc, refreshSnapshot])
+  }, [ctx.fileLayer, ctx.services, refreshPrivacyStatus, refreshSnapshot])
 
   useEffect(() => {
     if (!createModal) return
@@ -323,15 +324,16 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
 
     setSubmittingCreate(true)
     try {
-      if (createPrivate && (fileLayerStatus.locked || !fileLayerStatus.initialized)) {
+      if (createPrivate && (privacyStatus.locked || !privacyStatus.initialized)) {
         const ok = await ctx.fileLayer.requestAuth({
-          mode: fileLayerStatus.initialized ? 'unlock' : 'setup',
+          mode: privacyStatus.initialized ? 'unlock' : 'setup',
           reason: 'Unlock private storage to create a private item.'
         })
         if (!ok) {
           setSubmittingCreate(false)
           return
         }
+        await refreshPrivacyStatus()
       }
 
       if (createModal.kind === 'purpose') {
@@ -388,15 +390,16 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
     item: OrganizerActiveItem,
     nextPrivate: boolean
   ): Promise<void> => {
-    if (!fileLayerStatus.registered) return
-    if (fileLayerStatus.locked || !fileLayerStatus.initialized) {
+    if (!privacyStatus.available) return
+    if (privacyStatus.locked || !privacyStatus.initialized) {
       const ok = await ctx.fileLayer.requestAuth({
-        mode: fileLayerStatus.initialized ? 'unlock' : 'setup',
+        mode: privacyStatus.initialized ? 'unlock' : 'setup',
         reason: nextPrivate
           ? 'Unlock private storage to encrypt this item.'
           : 'Unlock private storage to decrypt this item.'
       })
       if (!ok) return
+      await refreshPrivacyStatus()
     }
 
     await runMutation(async () => {
@@ -503,12 +506,12 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   }
 
   const showUnlockButton =
-    fileLayerStatus.registered &&
-    (fileLayerStatus.locked || !fileLayerStatus.initialized)
+    privacyStatus.available &&
+    (privacyStatus.locked || !privacyStatus.initialized)
   const showLockButton =
-    fileLayerStatus.registered &&
-    fileLayerStatus.initialized &&
-    !fileLayerStatus.locked
+    privacyStatus.available &&
+    privacyStatus.initialized &&
+    !privacyStatus.locked
 
   return (
     <div ref={rootRef} className="org-root">
@@ -526,10 +529,17 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
                 variant="secondary"
                 icon="unlock"
                 onClick={() =>
-                  void ctx.fileLayer.requestAuth({
-                    mode: fileLayerStatus.initialized ? 'unlock' : 'setup',
-                    reason: 'Unlock private organizer items.'
-                  })
+                  void ctx.fileLayer
+                    .requestAuth({
+                      mode: privacyStatus.initialized ? 'unlock' : 'setup',
+                      reason: 'Unlock private organizer items.'
+                    })
+                    .then((ok) => {
+                      if (ok) {
+                        void refreshPrivacyStatus()
+                        void refreshSnapshot()
+                      }
+                    })
                 }
               >
                 Unlock
@@ -541,7 +551,15 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
             <Button
               variant="secondary"
               icon="lock"
-              onClick={() => void ctx.fileLayer.lock()}
+              onClick={() =>
+                void rpc
+                  .lockPrivacy()
+                  .then((next) => {
+                    setPrivacyStatus(next)
+                    void refreshSnapshot()
+                  })
+                  .catch(() => {})
+              }
             >
               Lock
             </Button>
@@ -624,7 +642,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
           goals={snapshot.goals}
           tacticals={snapshot.tacticals}
           lockedNameById={snapshot.lockedNameById}
-          fileLayerStatus={fileLayerStatus}
+          privacyStatus={privacyStatus}
           notice={createModal ? null : notice}
           onDismissNotice={() => setNotice(null)}
           onClose={() => setActiveItem(null)}
@@ -760,7 +778,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
                 </Field>
               )}
 
-              {fileLayerStatus.registered && (
+              {privacyStatus.available && (
                 <Checkbox
                   label="Private"
                   checked={createPrivate}

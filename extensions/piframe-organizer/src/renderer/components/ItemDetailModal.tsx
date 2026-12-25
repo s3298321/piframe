@@ -17,6 +17,7 @@ import type {
   JournalEntry,
   OrganizerActiveItem,
   OrganizerLockedNames,
+  OrganizerPrivacyStatus,
   OrganizerPurpose,
   OrganizerStrategicGoal,
   OrganizerTactical,
@@ -25,8 +26,7 @@ import type {
   TacticalState,
   UpdateGoalInput,
   UpdatePurposeInput,
-  UpdateTacticalInput,
-  VaultFileLayerStatus
+  UpdateTacticalInput
 } from '../../shared/types'
 import { AssociationPicker } from './AssociationPicker'
 import { InlinePlainText } from './InlinePlainText'
@@ -40,7 +40,7 @@ export interface ItemDetailModalProps {
   goals: OrganizerStrategicGoal[]
   tacticals: OrganizerTactical[]
   lockedNameById: OrganizerLockedNames
-  fileLayerStatus: VaultFileLayerStatus
+  privacyStatus: OrganizerPrivacyStatus
   notice?: { tone: 'info' | 'warn' | 'err'; text: string } | null
   onDismissNotice?: () => void
   onClose: () => void
@@ -71,7 +71,7 @@ export function ItemDetailModal({
   goals,
   tacticals,
   lockedNameById,
-  fileLayerStatus,
+  privacyStatus,
   notice,
   onDismissNotice,
   onClose,
@@ -251,7 +251,7 @@ export function ItemDetailModal({
   })()
 
   const handleTogglePrivate = async (): Promise<void> => {
-    if (togglingPrivate || !fileLayerStatus.registered) return
+    if (togglingPrivate || !privacyStatus.available) return
     setTogglingPrivate(true)
     try {
       await onTogglePrivate(activeItem, !currentItem.private)
@@ -331,7 +331,7 @@ export function ItemDetailModal({
       id: 'toggle-private',
       label: currentItem.private ? 'Make Non-Private' : 'Make Private',
       icon: <Icon name={currentItem.private ? 'unlock' : 'lock'} size={14} />,
-      disabled: !fileLayerStatus.registered || togglingPrivate,
+      disabled: !privacyStatus.available || togglingPrivate,
       onSelect: () => {
         void handleTogglePrivate()
       }
