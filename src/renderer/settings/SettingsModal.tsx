@@ -43,6 +43,7 @@ import { Button, IconButton, SettingsHeader, SettingsScopeSwitch, Switch } from 
 import ActionButton, { Icon, type ActionIcon } from '../components/ActionButton'
 import PiframeLogo from '../components/PiframeLogo'
 import { ProviderLogo } from '../components/ProviderLogo'
+import { formatDownloadSize, useAppUpdate } from '../components/useAppUpdate'
 import {
   createExtensionRpcApi,
   createExtensionSettingsApi,
@@ -132,7 +133,10 @@ const TRAILING_BUILTIN_TABS: ReadonlyArray<{
   id: BuiltinSettingsTab
   label: string
   icon: ActionIcon
-}> = [{ id: 'about', label: 'About', icon: 'info' }]
+}> = [
+  { id: 'updates', label: 'Updates', icon: 'download' },
+  { id: 'about', label: 'About', icon: 'info' }
+]
 
 const ALL_BUILTIN_TABS = [...LEADING_BUILTIN_TABS, ...TRAILING_BUILTIN_TABS]
 
@@ -189,6 +193,7 @@ export default function SettingsModal({
   moduleLoader
 }: SettingsModalProps): JSX.Element {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
+  const appUpdate = useAppUpdate()
   const themeListenersRef = useRef(new Set<(nextTheme: ThemeState) => void>())
   const effectiveThemeState = useMemo<ThemeState>(
     () =>
@@ -2643,6 +2648,171 @@ export default function SettingsModal({
               </div>
             )}
 
+            {/* ==================== UPDATES TAB ==================== */}
+            {tab === 'updates' && (
+              <div className="settings-section-stack">
+                {!appUpdate ? (
+                  <div className="settings-card">
+                    <p className="meta" style={{ margin: 0 }}>
+                      Loading…
+                    </p>
+                  </div>
+                ) : (
+                  (() => {
+                    const status = appUpdate.status
+                    const busy =
+                      status.state === 'checking' ||
+                      status.state === 'downloading' ||
+                      status.state === 'verifying'
+                    const notesUrl = 'notesUrl' in status ? status.notesUrl : undefined
+                    return (
+                      <>
+                        <div className="settings-card">
+                          <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
+                            <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                              <strong>Check for updates automatically</strong>
+                              <p className="meta" style={{ margin: '0.15rem 0 0' }}>
+                                Periodically asks GitHub, where piframe is published, for the latest
+                                version. While this is off, piframe never contacts GitHub on its own
+                                — only when you press Check for updates.
+                              </p>
+                            </div>
+                            <Switch
+                              checked={appUpdate.automatic}
+                              aria-label="Check for updates automatically"
+                              onCheckedChange={(checked) =>
+                                void window.piframe.app.setUpdateAutomatic(checked)
+                              }
+                            />
+                          </div>
+                        </div>
+
+                        <div className="settings-card">
+                          <p className="meta" style={{ margin: 0 }}>
+                            This is piframe <code>v{appUpdate.currentVersion}</code>.
+                            {appUpdate.checkedAt !== null &&
+                              ` Last checked ${new Date(appUpdate.checkedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.`}
+                          </p>
+
+                          <div className="settings-update-status" role="status">
+                            {status.state === 'current' && <p>You have the latest version.</p>}
+                            {status.state === 'available' && (
+                              <p>
+                                <strong>piframe {status.version} is available</strong> ·{' '}
+                                {formatDownloadSize(status.size)}
+                                {notesUrl && (
+                                  <>
+                                    {' '}
+                                    ·{' '}
+                                    <a
+                                      href={notesUrl}
+                                      onClick={(e) => {
+                                        e.preventDefault()
+                                        void window.piframe.app.openExternal(notesUrl)
+                                      }}
+                                    >
+                                      What’s new
+                                    </a>
+                                  </>
+                                )}
+                                {!status.installable && status.reason && (
+                                  <span className="meta settings-update-reason">
+                                    {status.reason}
+                                  </span>
+                                )}
+                              </p>
+                            )}
+                            {status.state === 'blocked' && (
+                              <p>
+                                <strong>piframe {status.version} is waiting</strong>
+                                {notesUrl && (
+                                  <>
+                                    {' '}
+                                    ·{' '}
+                                    <a
+                                      href={notesUrl}
+                                      onClick={(e) => {
+                                        e.preventDefault()
+                                        void window.piframe.app.openExternal(notesUrl)
+                                      }}
+                                    >
+                                      What’s new
+                                    </a>
+                                  </>
+                                )}
+                                <span className="meta settings-update-reason">{status.reason}</span>
+                              </p>
+                            )}
+                            {status.state === 'downloading' && (
+                              <>
+                                <p>Downloading piframe {status.version}…</p>
+                                <progress
+                                  className="settings-update-progress"
+                                  value={status.received}
+                                  max={status.total}
+                                />
+                              </>
+                            )}
+                            {status.state === 'verifying' && <p>Checking the download…</p>}
+                            {status.state === 'ready' && (
+                              <p>
+                                <strong>piframe {status.version} is ready.</strong> It is installed
+                                when piframe restarts.
+                              </p>
+                            )}
+                            {status.state === 'error' && (
+                              <p className="settings-update-error">{status.message}</p>
+                            )}
+                          </div>
+
+                          <div className="settings-update-actions">
+                            {(status.state === 'available' && status.installable) ||
+                            status.state === 'blocked' ? (
+                              <ActionButton
+                                icon="refresh"
+                                className="settings-update-install"
+                                onClick={() => void window.piframe.app.installUpdate()}
+                              >
+                                Install and restart
+                              </ActionButton>
+                            ) : null}
+                            {status.state === 'ready' && (
+                              <ActionButton
+                                icon="refresh"
+                                className="settings-update-install"
+                                onClick={() => void window.piframe.app.installUpdate()}
+                              >
+                                Restart to update
+                              </ActionButton>
+                            )}
+                            {((status.state === 'available' && !status.installable) ||
+                              (status.state === 'error' && status.version)) && (
+                              <ActionButton
+                                icon="download"
+                                onClick={() =>
+                                  void window.piframe.app.openExternal(appUpdate.downloadUrl)
+                                }
+                              >
+                                Download piframe {status.version}
+                              </ActionButton>
+                            )}
+                            <ActionButton
+                              icon="refresh"
+                              className="secondary settings-update-check"
+                              disabled={busy || status.state === 'ready'}
+                              onClick={() => void window.piframe.app.checkUpdate()}
+                            >
+                              {status.state === 'checking' ? 'Checking' : 'Check for updates'}
+                            </ActionButton>
+                          </div>
+                        </div>
+                      </>
+                    )
+                  })()
+                )}
+              </div>
+            )}
+
             {/* ==================== ABOUT TAB ==================== */}
             {tab === 'about' && (
               <div className="settings-section-stack">
@@ -2652,7 +2822,7 @@ export default function SettingsModal({
                     <div>
                       <strong>piframe</strong>
                       <span className="meta" style={{ marginLeft: '0.45rem' }}>
-                        v{PIFRAME_VERSION}
+                        v{appUpdate?.currentVersion ?? PIFRAME_VERSION}
                       </span>
                     </div>
                   </div>

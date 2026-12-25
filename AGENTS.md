@@ -70,7 +70,7 @@
   - Sidebar header, chat headers, and file-handler extension headers share `var(--pane-heading-height, 52px)`, symmetric `12px` top/bottom padding, `box-sizing: border-box`, and `border-bottom: 1px solid var(--border)` (no duplicate `border-top` on adjacent toolbars).
   - Inline buttons, inputs, and selects align at `28px` height (`0.78rem`). Use `font-weight: 500` (avoid `550`, which macOS snaps to 600).
 - **Settings modal invariants:**
-  - Canonical tab order: `Providers` → `Chat` → `Appearance` → `Extensions` → `MCP` → `Codemode` → extension `settingsTabs` (alphabetical by label) → `About`. Extensions cannot modify built-in tabs.
+  - Canonical tab order: `Providers` → `Chat` → `Appearance` → `Extensions` → `MCP` → `Codemode` → extension `settingsTabs` (alphabetical by label) → `Updates` → `About`. Extensions cannot modify built-in tabs.
   - Scoped tabs use `<SettingsHeader>` with right-aligned `<SettingsScopeSwitch />` labeled **`This Vault`** (`folder` icon, listed first and default when a trusted vault is open) and **`Global`** (`globe` icon). Keep `scrollbar-gutter: stable` on `.settings-modal-content`.
   - Trust banner belongs in **Settings → Extensions** only (thin single-row green/red banner). Initial focus on `VaultTrustDialog` starts on **`Don't trust`**.
   - **MCP Settings tab must stay static on open** — never auto-probe or spawn MCP servers until the user clicks Check/Connect.

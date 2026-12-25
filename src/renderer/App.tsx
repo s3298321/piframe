@@ -1610,6 +1610,7 @@ function VaultWorkspaceShell({
         activeTitle={activeTitle}
         chatOpen={settings.chatOpen}
         onToggleChat={() => void updateSettings({ chatOpen: !settings.chatOpen })}
+        onOpenUpdateSettings={() => onSetSettingsModal({ open: true, tab: 'updates' })}
       />
 
       {errorBanner && (

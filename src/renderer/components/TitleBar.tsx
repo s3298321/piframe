@@ -2,12 +2,14 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, JSX } from 'react'
 import type { VaultInfo } from '@shared/types'
 import ChatToggle from './ChatToggle'
+import UpdateButton from './UpdateButton'
 
 export interface TitleBarProps {
   vault: VaultInfo | null
   activeTitle: string | null
   chatOpen: boolean
   onToggleChat: () => void
+  onOpenUpdateSettings?: () => void
 }
 
 /**
@@ -18,7 +20,8 @@ export default function TitleBar({
   vault,
   activeTitle,
   chatOpen,
-  onToggleChat
+  onToggleChat,
+  onOpenUpdateSettings
 }: TitleBarProps): JSX.Element {
   const controlsRef = useRef<HTMLDivElement>(null)
   const leftRef = useRef<HTMLDivElement>(null)
@@ -61,6 +64,7 @@ export default function TitleBar({
       </div>
 
       <div className="titlebar-right" ref={controlsRef}>
+        <UpdateButton onOpenSettings={onOpenUpdateSettings} />
         {vault && <ChatToggle open={chatOpen} onClick={onToggleChat} subject={vault.name} />}
       </div>
     </header>

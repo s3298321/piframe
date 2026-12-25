@@ -683,7 +683,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       document.body.querySelectorAll<HTMLButtonElement>('button.settings-modal-tab')
     ).map((b) => b.textContent?.trim())
 
-    // Exact requested order: Providers, Chat, Appearance, Extensions, built-in extension tabs (MCP, Codemode), alphabetically sorted custom extension tabs, About
+    // Exact requested order: Providers, Chat, Appearance, Extensions, built-in extension tabs (MCP, Codemode), alphabetically sorted custom extension tabs, Updates, About
     expect(tabLabels).toEqual([
       'Providers',
       'Chat',
@@ -693,6 +693,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       'Codemode',
       'Alpha Analytics',
       'Zebra Search',
+      'Updates',
       'About'
     ])
 
@@ -2125,5 +2126,162 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     const buttons = Array.from(disabledGroup.querySelectorAll('button'))
     expect(buttons.length).toBe(2)
     expect(buttons.every((b) => b.disabled)).toBe(true)
+  })
+
+  it('places a dedicated Updates tab immediately before About, toggles opt-in checks, and shows dynamic app version in About', async () => {
+    const env: PiEnvironmentInfo = {
+      agentDir: '/Users/dev/.pi/agent',
+      sdkVersion: '1.11.0',
+      trust: { state: 'approved', detectedPaths: [], source: 'pi-trust-store' },
+      loadedExtensionCount: 0,
+      loadedSkillCount: 0,
+      loadedPromptCount: 0,
+      diagnostics: []
+    }
+    let updateListener: ((info: any) => void) | null = null
+    let currentInfo = {
+      status: { state: 'idle' as const },
+      automatic: false,
+      currentVersion: '0.4.2',
+      checkedAt: null as number | null,
+      downloadUrl: 'https://github.com/s3298321/piframe/releases'
+    }
+    const setUpdateAutomatic = vi.fn(async (automatic: boolean) => {
+      currentInfo = { ...currentInfo, automatic }
+      updateListener?.(currentInfo)
+      return currentInfo
+    })
+    const checkUpdate = vi.fn(async () => {
+      currentInfo = {
+        ...currentInfo,
+        checkedAt: Date.now(),
+        status: {
+          state: 'available',
+          version: '0.5.0',
+          size: 130_000_000,
+          notesUrl: 'https://github.com/s3298321/piframe/releases/tag/v0.5.0',
+          installable: true
+        } as any
+      }
+      updateListener?.(currentInfo)
+      return currentInfo
+    })
+    const installUpdate = vi.fn(async () => currentInfo)
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => env),
+        setVaultTrust: vi.fn(async () => env),
+        reloadResources: vi.fn(async () => env),
+        listProviders: vi.fn(async () => []),
+        setApiKey: vi.fn(),
+        logoutProvider: vi.fn(),
+        startOAuthLogin: vi.fn(),
+        submitOAuthCode: vi.fn(),
+        cancelOAuthFlow: vi.fn(),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        listCustomProviders: vi.fn(async () => []),
+        saveCustomProvider: vi.fn(),
+        deleteCustomProvider: vi.fn(),
+        discoverEndpointModels: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        installPackage: vi.fn(async () => []),
+        removePackage: vi.fn(async () => []),
+        updatePackages: vi.fn(async () => []),
+        onPackageProgress: vi.fn(() => () => {}),
+        listCommands: vi.fn(async () => [])
+      },
+      extensions: {
+        list: vi.fn(async () => []),
+        callBackend: vi.fn(async () => ({})),
+        settings: {
+          getAll: vi.fn(async () => ({})),
+          get: vi.fn(async () => undefined),
+          set: vi.fn(async () => undefined),
+          delete: vi.fn(async () => undefined),
+          reset: vi.fn(async () => undefined),
+          getSecretStatus: vi.fn(async () => ({ key: '', configured: false, source: 'none' })),
+          listSecrets: vi.fn(async () => []),
+          setSecret: vi.fn(async () => ({ key: '', configured: true, source: 'file' })),
+          deleteSecret: vi.fn(async () => undefined),
+          onChange: vi.fn(() => () => {})
+        }
+      },
+      app: {
+        openExternal: vi.fn(async () => undefined),
+        getUpdate: vi.fn(async () => currentInfo),
+        checkUpdate,
+        setUpdateAutomatic,
+        installUpdate,
+        onUpdateChanged: vi.fn((cb: (info: any) => void) => {
+          updateListener = cb
+          return () => {
+            updateListener = null
+          }
+        })
+      },
+      voice: { listProviders: vi.fn(async () => []) },
+      dictation: { listProviders: vi.fn(async () => []) }
+    }
+
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="updates"
+          vaultPath="/vault"
+          settings={DEFAULT_VAULT_SETTINGS}
+          theme="bond"
+          onThemeChange={async () => {}}
+          onUpdateSettings={async () => {}}
+          onClose={() => {}}
+        />
+      )
+    })
+    await flushReact()
+
+    const tabLabels = Array.from(document.body.querySelectorAll('button.settings-modal-tab')).map(
+      (b) => b.textContent?.trim()
+    )
+    expect(tabLabels.slice(-2)).toEqual(['Updates', 'About'])
+    expect(document.body.textContent).toContain('0.4.2')
+
+    const autoSwitch = document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Check for updates automatically"]'
+    )!
+    expect(autoSwitch).not.toBeNull()
+    expect(autoSwitch.getAttribute('aria-checked')).toBe('false')
+    await act(async () => {
+      autoSwitch.click()
+    })
+    await flushReact()
+    expect(setUpdateAutomatic).toHaveBeenCalledWith(true)
+
+    const checkBtn = document.body.querySelector<HTMLButtonElement>('button.settings-update-check')!
+    expect(checkBtn).not.toBeNull()
+    await act(async () => {
+      checkBtn.click()
+    })
+    await flushReact()
+    expect(checkUpdate).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain('piframe 0.5.0 is available')
+
+    const installBtn = document.body.querySelector<HTMLButtonElement>(
+      'button.settings-update-install'
+    )!
+    expect(installBtn).not.toBeNull()
+    await act(async () => {
+      installBtn.click()
+    })
+    expect(installUpdate).toHaveBeenCalledTimes(1)
+
+    // Switch to About tab and verify real currentVersion (not hardcoded 0.1.0)
+    const aboutTab = Array.from(document.body.querySelectorAll('button.settings-modal-tab')).find(
+      (b) => b.textContent?.trim() === 'About'
+    ) as HTMLButtonElement
+    await act(async () => {
+      aboutTab.click()
+    })
+    await flushReact()
+    expect(document.body.textContent).toContain('v0.4.2')
   })
 })
