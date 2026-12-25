@@ -17,21 +17,22 @@ import {
   LoadingState,
   Select
 } from '@piframe/ui/react'
-import type {
-  AddAssociationInput,
-  AssociationRepertoireItem,
-  AssociationSourceDescriptor,
-  OrganizerActiveItem,
-  OrganizerEntityKind,
-  OrganizerPrivacyStatus,
-  OrganizerSnapshot,
-  TacticalAssociation,
-  TacticalState,
-  UpdateGoalInput,
-  UpdatePurposeInput,
-  UpdateTacticalInput,
-  VaultTreeNode,
-  WorkspaceExtensionContext
+import {
+  SERVICE_PRIVACY,
+  type AddAssociationInput,
+  type AssociationRepertoireItem,
+  type AssociationSourceDescriptor,
+  type OrganizerActiveItem,
+  type OrganizerEntityKind,
+  type OrganizerPrivacyStatus,
+  type OrganizerSnapshot,
+  type TacticalAssociation,
+  type TacticalState,
+  type UpdateGoalInput,
+  type UpdatePurposeInput,
+  type UpdateTacticalInput,
+  type VaultTreeNode,
+  type WorkspaceExtensionContext
 } from '../shared/types'
 import { HierarchyStrip, type PurposeFilter } from './components/HierarchyStrip'
 import { ItemDetailModal } from './components/ItemDetailModal'
@@ -83,6 +84,60 @@ const DEFAULT_PRIVACY_STATUS: OrganizerPrivacyStatus = {
   available: false,
   initialized: false,
   locked: true
+}
+
+function isPrivacyLocked(status: OrganizerPrivacyStatus): boolean {
+  return !status.available || !status.initialized || status.locked
+}
+
+/**
+ * Strips all decrypted `private: true` entities from an in-memory snapshot immediately
+ * when the vault locks or privacy becomes unavailable, preserving only non-private
+ * parent display names in `lockedNameById`. Idempotent when no private entities remain.
+ */
+export function purgePrivateFromSnapshot(prev: OrganizerSnapshot): OrganizerSnapshot {
+  const lockedPurposes = { ...prev.lockedNameById.purposes }
+  const lockedGoals = { ...prev.lockedNameById.goals }
+  let purgedCount = 0
+
+  const purposes = prev.purposes.filter((purpose) => {
+    if (purpose.private) {
+      lockedPurposes[purpose.id] = purpose.title
+      purgedCount += 1
+      return false
+    }
+    return true
+  })
+
+  const goals = prev.goals.filter((goal) => {
+    if (goal.private) {
+      lockedGoals[goal.id] = goal.title
+      purgedCount += 1
+      return false
+    }
+    return true
+  })
+
+  const tacticals = prev.tacticals.filter((tactical) => {
+    if (tactical.private) {
+      purgedCount += 1
+      return false
+    }
+    return true
+  })
+
+  if (purgedCount === 0) return prev
+
+  return {
+    purposes,
+    goals,
+    tacticals,
+    lockedPrivateCount: prev.lockedPrivateCount + purgedCount,
+    lockedNameById: {
+      purposes: lockedPurposes,
+      goals: lockedGoals
+    }
+  }
 }
 
 function findItemInSnapshot(
@@ -137,6 +192,14 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   purposeFilterRef.current = purposeFilter
   const goalFilterRef = useRef(goalFilter)
   goalFilterRef.current = goalFilter
+  const privacyStatusRef = useRef(privacyStatus)
+  privacyStatusRef.current = privacyStatus
+
+  // Monotonic guards to invalidate pre-lock async responses immediately on lock.
+  const privacyEpochRef = useRef(0)
+  const snapshotSeqRef = useRef(0)
+  const privacyStatusSeqRef = useRef(0)
+  const isLockedAuthoritativeRef = useRef(false)
 
   const setActiveItem = useCallback(
     (next: OrganizerActiveItem | null): void => {
@@ -146,12 +209,11 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
     [rpc]
   )
 
-  const refreshSnapshot = useCallback(async (): Promise<void> => {
-    try {
-      const next = await rpc.getSnapshot()
-      setSnapshot(next)
+  const reconcileSelectionWithSnapshot = useCallback(
+    (next: OrganizerSnapshot): void => {
       const currentActive = activeItemRef.current
       if (currentActive && !findItemInSnapshot(next, currentActive)) {
+        activeItemRef.current = null
         setActiveItemState(null)
         void rpc.setActiveItem(null).catch(() => {})
       }
@@ -161,40 +223,90 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
         currentPurposeFilter !== 'standalone' &&
         !next.purposes.some((p) => p.id === currentPurposeFilter)
       ) {
+        purposeFilterRef.current = 'all'
         setPurposeFilter('all')
       }
       const currentGoalFilter = goalFilterRef.current
       if (currentGoalFilter !== null && !next.goals.some((g) => g.id === currentGoalFilter)) {
+        goalFilterRef.current = null
         setGoalFilter(null)
       }
+    },
+    [rpc]
+  )
+
+  const purgePrivateState = useCallback(
+    (nextStatus?: OrganizerPrivacyStatus): void => {
+      privacyEpochRef.current += 1
+      snapshotSeqRef.current += 1
+      privacyStatusSeqRef.current += 1
+      isLockedAuthoritativeRef.current = true
+
+      if (nextStatus) {
+        privacyStatusRef.current = nextStatus
+        setPrivacyStatus(nextStatus)
+      }
+      setCreatePrivate(false)
+
+      const purgedNow = purgePrivateFromSnapshot(snapshotRef.current)
+      snapshotRef.current = purgedNow
+      setSnapshot((prev) => purgePrivateFromSnapshot(prev))
+      reconcileSelectionWithSnapshot(purgedNow)
+    },
+    [reconcileSelectionWithSnapshot]
+  )
+
+  const refreshSnapshot = useCallback(async (): Promise<void> => {
+    const reqEpoch = privacyEpochRef.current
+    const reqSeq = ++snapshotSeqRef.current
+    try {
+      const rawNext = await rpc.getSnapshot()
+      if (reqEpoch !== privacyEpochRef.current || reqSeq !== snapshotSeqRef.current) {
+        return
+      }
+      const next = isLockedAuthoritativeRef.current ? purgePrivateFromSnapshot(rawNext) : rawNext
+      snapshotRef.current = next
+      setSnapshot(next)
+      reconcileSelectionWithSnapshot(next)
     } catch (err) {
+      if (reqEpoch !== privacyEpochRef.current || reqSeq !== snapshotSeqRef.current) {
+        return
+      }
       setNotice({
         tone: 'err',
         text: err instanceof Error ? err.message : 'Failed to load organizer data.'
       })
     } finally {
-      setLoading(false)
+      if (reqSeq === snapshotSeqRef.current) {
+        setLoading(false)
+      }
     }
-  }, [rpc])
+  }, [rpc, reconcileSelectionWithSnapshot])
 
   const refreshPrivacyStatus = useCallback(async (): Promise<OrganizerPrivacyStatus> => {
+    const reqEpoch = privacyEpochRef.current
+    const reqSeq = ++privacyStatusSeqRef.current
     try {
       const next = await rpc.getPrivacyStatus()
-      setPrivacyStatus(next)
-      const currentActive = activeItemRef.current
-      if ((!next.available || !next.initialized || next.locked) && currentActive) {
-        const found = findItemInSnapshot(snapshotRef.current, currentActive)
-        if (!found || found.private) {
-          setActiveItemState(null)
-          void rpc.setActiveItem(null).catch(() => {})
-        }
+      if (reqEpoch !== privacyEpochRef.current || reqSeq !== privacyStatusSeqRef.current) {
+        return privacyStatusRef.current
+      }
+      if (isPrivacyLocked(next)) {
+        purgePrivateState(next)
+      } else {
+        isLockedAuthoritativeRef.current = false
+        privacyStatusRef.current = next
+        setPrivacyStatus(next)
       }
       return next
     } catch {
-      setPrivacyStatus(DEFAULT_PRIVACY_STATUS)
+      if (reqEpoch !== privacyEpochRef.current || reqSeq !== privacyStatusSeqRef.current) {
+        return privacyStatusRef.current
+      }
+      purgePrivateState(DEFAULT_PRIVACY_STATUS)
       return DEFAULT_PRIVACY_STATUS
     }
-  }, [rpc])
+  }, [rpc, purgePrivateState])
 
   useEffect(() => {
     void refreshSnapshot()
@@ -207,12 +319,24 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   }, [rpc, refreshSnapshot, refreshPrivacyStatus])
 
   useEffect(() => {
-    const unsubFileLayer = ctx.fileLayer.onStatusChanged(() => {
+    const unsubFileLayer = ctx.fileLayer.onStatusChanged((status) => {
+      if (!status.registered || !status.initialized || status.locked) {
+        purgePrivateState({
+          available: status.registered,
+          initialized: status.initialized,
+          locked: true
+        })
+      } else {
+        isLockedAuthoritativeRef.current = false
+      }
       void refreshPrivacyStatus()
       void refreshSnapshot()
     })
     const unsubServices = ctx.services?.onChanged
-      ? ctx.services.onChanged(() => {
+      ? ctx.services.onChanged((serviceNames) => {
+          if (Array.isArray(serviceNames) && !serviceNames.includes(SERVICE_PRIVACY)) {
+            purgePrivateState(DEFAULT_PRIVACY_STATUS)
+          }
           void refreshPrivacyStatus()
           void refreshSnapshot()
         })
@@ -222,7 +346,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
       unsubFileLayer()
       unsubServices()
     }
-  }, [ctx.fileLayer, ctx.services, refreshPrivacyStatus, refreshSnapshot])
+  }, [ctx.fileLayer, ctx.services, purgePrivateState, refreshPrivacyStatus, refreshSnapshot])
 
   useEffect(() => {
     if (!createModal) return
@@ -557,15 +681,26 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
             <Button
               variant="secondary"
               icon="lock"
-              onClick={() =>
+              onClick={() => {
+                purgePrivateState({
+                  available: privacyStatusRef.current.available,
+                  initialized: privacyStatusRef.current.initialized,
+                  locked: true
+                })
                 void rpc
                   .lockPrivacy()
                   .then((next) => {
-                    setPrivacyStatus(next)
+                    if (isPrivacyLocked(next)) {
+                      purgePrivateState(next)
+                    } else {
+                      isLockedAuthoritativeRef.current = false
+                      privacyStatusRef.current = next
+                      setPrivacyStatus(next)
+                    }
                     void refreshSnapshot()
                   })
                   .catch(() => {})
-              }
+              }}
             >
               Lock Vault
             </Button>

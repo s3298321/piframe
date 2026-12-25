@@ -1667,4 +1667,167 @@ describe('OrganizerApp Workspace UI', () => {
       unmount()
     })
   })
+
+  it('immediately purges private items on lock even when snapshot refresh fails (e.g. malformed public JSON)', async () => {
+    const snap = makeBaseSnapshot()
+    snap.purposes.push({
+      id: 'p-priv',
+      title: 'Private Purpose',
+      definition: 'Top secret purpose definition',
+      journal: [],
+      private: true,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z'
+    })
+    snap.goals.push({
+      id: 'g-priv',
+      purposeId: 'p-priv',
+      title: 'Private Goal',
+      definition: 'Secret goal definition',
+      result: '',
+      targetDate: null,
+      status: 'active',
+      journal: [],
+      private: true,
+      createdAt: '2026-12-02T00:00:00.000Z',
+      updatedAt: '2026-12-02T00:00:00.000Z'
+    })
+    snap.tacticals.push({
+      id: 't-pub-under-priv-goal',
+      strategicGoalId: 'g-priv',
+      title: 'Public Task Under Private Goal',
+      objective: 'Visible objective',
+      result: '',
+      targetDate: null,
+      state: 'requires_action',
+      associations: [],
+      journal: [],
+      private: false,
+      createdAt: '2026-12-22T00:00:00.000Z',
+      updatedAt: '2026-12-22T00:00:00.000Z'
+    })
+
+    const harness = makeHarness({ snapshot: snap })
+    let failSnapshots = false
+    const origImpl = harness.rpcCall.getMockImplementation()!
+    harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
+      if (method === 'organizer.getSnapshot' && failSnapshots) {
+        throw new Error('Unexpected token in malformed public JSON')
+      }
+      return origImpl(method, params)
+    })
+
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    // Private items are initially visible while unlocked
+    expect(container.textContent).toContain('Private Purpose')
+    expect(container.textContent).toContain('Private Goal')
+    expect(container.textContent).toContain('Private Reflection')
+
+    // Simulate malformed public JSON breaking snapshot refreshes, then lock the vault
+    failSnapshots = true
+    const lockBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.org-header-actions button')
+    ).find((b) => b.textContent?.includes('Lock Vault'))!
+    expect(lockBtn).toBeTruthy()
+
+    act(() => {
+      lockBtn.click()
+    })
+    await flush()
+
+    // Every private entity must be purged from DOM/state despite getSnapshot failing
+    expect(container.textContent).not.toContain('Private Reflection')
+    expect(container.textContent).not.toContain('Private Purpose')
+    expect(container.querySelector('.org-goal-card[data-goal-color] .org-goal-title')?.textContent).toBe(
+      'Ship Organizer'
+    )
+    // Non-private child still displays locked parent goal name cleanly, and Unlock Vault + locked count show
+    expect(container.textContent).toContain('Public Task Under Private Goal')
+    expect(container.textContent).toContain('3 locked')
+    expect(container.textContent).toContain('Unlock Vault')
+
+    act(() => {
+      unmount()
+    })
+  })
+
+  it('rejects stale pre-lock getSnapshot and getPrivacyStatus responses that resolve after locking', async () => {
+    const snap = makeBaseSnapshot()
+    const harness = makeHarness({ snapshot: snap })
+    const origImpl = harness.rpcCall.getMockImplementation()!
+
+    let resolveStaleSnapshot: ((val: OrganizerSnapshot) => void) | null = null
+    let resolveStalePrivacy: ((val: { available: boolean; initialized: boolean; locked: boolean }) => void) | null = null
+    let holdNextCalls = false
+
+    harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
+      if (holdNextCalls && method === 'organizer.getSnapshot' && !resolveStaleSnapshot) {
+        return new Promise<OrganizerSnapshot>((resolve) => {
+          resolveStaleSnapshot = resolve
+        })
+      }
+      if (holdNextCalls && method === 'organizer.getPrivacyStatus' && !resolveStalePrivacy) {
+        return new Promise((resolve) => {
+          resolveStalePrivacy = resolve
+        })
+      }
+      return origImpl(method, params)
+    })
+
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    expect(container.textContent).toContain('Private Reflection')
+
+    // Start an in-flight snapshot & privacy status fetch while still unlocked
+    holdNextCalls = true
+    act(() => {
+      harness.setSnapshot(snap)
+    })
+    await flush()
+    expect(resolveStaleSnapshot).not.toBeNull()
+    expect(resolveStalePrivacy).not.toBeNull()
+
+    // Lock the vault BEFORE those pre-lock promises resolve
+    holdNextCalls = false
+    act(() => {
+      harness.emitFileLayerStatus({
+        registered: true,
+        extensionId: 'piframe-private',
+        label: 'Private Files',
+        initialized: true,
+        locked: true,
+        promptEntryUrl: null,
+        protectedFileCount: 1
+      })
+    })
+    await flush()
+
+    expect(container.textContent).not.toContain('Private Reflection')
+    expect(container.textContent).toContain('Unlock Vault')
+
+    // Now resolve the stale pre-lock responses containing decrypted private data + locked: false
+    await act(async () => {
+      resolveStalePrivacy!({ available: true, initialized: true, locked: false })
+      resolveStaleSnapshot!(structuredClone(snap))
+      await Promise.resolve()
+    })
+    await flush()
+
+    // Stale pre-lock responses must be rejected: private card remains purged and vault stays locked
+    expect(container.textContent).not.toContain('Private Reflection')
+    expect(container.textContent).toContain('Unlock Vault')
+
+    act(() => {
+      unmount()
+    })
+  })
 })
