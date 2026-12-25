@@ -985,4 +985,42 @@ describe('piframe-organizer Pi tools', () => {
     expect((await callTool('organizer_create_tactical', { title: 'Blocked' })).isError).toBe(true)
     expect(readdirSync(notesDir)).toEqual(['outside.json'])
   })
+
+  it('serializes concurrent Pi tool mutations and rejects stale expectedUpdatedAt conflicts', async () => {
+    const created = parseResult<{ id: string; updatedAt: string }>(
+      await callTool('organizer_create_tactical', {
+        title: 'Concurrent Pi Task',
+        objective: 'Initial'
+      })
+    )
+
+    const [r1, r2] = await Promise.all([
+      callTool('organizer_add_journal_entry', {
+        entityType: 'tactical',
+        entityId: created.id,
+        text: 'Entry A'
+      }),
+      callTool('organizer_add_journal_entry', {
+        entityType: 'tactical',
+        entityId: created.id,
+        text: 'Entry B'
+      })
+    ])
+    expect(r1.isError).toBeUndefined()
+    expect(r2.isError).toBeUndefined()
+
+    const after = parseResult<{ journal: Array<{ text: string }>; updatedAt: string }>(
+      await callTool('organizer_get', { entityType: 'tactical', id: created.id })
+    )
+    expect(after.journal.map((j) => j.text)).toEqual(['Entry A', 'Entry B'])
+
+    // Stale expectedUpdatedAt after external modification is rejected cleanly
+    const conflict = await callTool('organizer_update_tactical', {
+      id: created.id,
+      objective: 'Stale write',
+      expectedUpdatedAt: '2000-01-01T00:00:00.000Z'
+    })
+    expect(conflict.isError).toBe(true)
+    expect(conflict.content[0]!.text).toMatch(/conflict/i)
+  })
 })

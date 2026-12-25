@@ -14,7 +14,7 @@
  *      reading/updating/deleting any ID whose file on disk is `.pifenc`).
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
   lstatSync,
@@ -504,11 +504,63 @@ function requirePublicEntry(
   return entry
 }
 
-function readPublicEntity<T extends AnyOrganizerEntity>(entry: DirEntryInfo): T {
+const vaultMutationQueues = new Map<string, Promise<void>>()
+
+function runVaultMutation<T>(vaultPath: string, fn: () => Promise<T> | T): Promise<T> {
+  const key = safeRealpath(vaultPath)
+  const prev = vaultMutationQueues.get(key) ?? Promise.resolve()
+  const run = prev.then(
+    () => fn(),
+    () => fn()
+  )
+  const settled = run.then(
+    () => undefined,
+    () => undefined
+  )
+  vaultMutationQueues.set(key, settled)
+  void settled.finally(() => {
+    if (vaultMutationQueues.get(key) === settled) {
+      vaultMutationQueues.delete(key)
+    }
+  })
+  return run
+}
+
+function sha256Hex(data: Buffer | string): string {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+function assertFileHashMatches(filePath: string, expectedHash: string, label: string): void {
+  if (!existsSync(filePath)) {
+    throw new Error(`Conflict: ${label} was removed or renamed externally. Reload and retry.`)
+  }
+  const actualHash = sha256Hex(readFileSync(filePath))
+  if (actualHash !== expectedHash) {
+    throw new Error(`Conflict: ${label} was modified externally. Reload and retry.`)
+  }
+}
+
+function assertExpectedUpdatedAt(
+  entity: { updatedAt: string },
+  expectedUpdatedAt: string | undefined,
+  label: string
+): void {
+  if (expectedUpdatedAt !== undefined && entity.updatedAt !== expectedUpdatedAt) {
+    throw new Error(
+      `Conflict: ${label} was modified externally (expected updatedAt '${expectedUpdatedAt}', found '${entity.updatedAt}'). Reload and retry.`
+    )
+  }
+}
+
+function readPublicEntityWithMeta<T extends AnyOrganizerEntity>(
+  entry: DirEntryInfo
+): { entity: T; diskHash: string } {
   if (entry.parsed.encrypted) {
     throw new Error(`Refusing to read private item: ${entry.parsed.id}`)
   }
-  const rawText = readFileSync(entry.filePath, 'utf8')
+  const rawBytes = readFileSync(entry.filePath)
+  const diskHash = sha256Hex(rawBytes)
+  const rawText = rawBytes.toString('utf8')
   const parsed = JSON.parse(rawText) as unknown
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new Error(`Invalid Organizer entity JSON in '${entry.filename}'.`)
@@ -521,7 +573,11 @@ function readPublicEntity<T extends AnyOrganizerEntity>(entry: DirEntryInfo): T 
   }
   const entity = parsed as T
   entity.private = false
-  return entity
+  return { entity, diskHash }
+}
+
+function readPublicEntity<T extends AnyOrganizerEntity>(entry: DirEntryInfo): T {
+  return readPublicEntityWithMeta<T>(entry).entity
 }
 
 function isSameFileOnDisk(pathA: string, pathB: string): boolean {
@@ -585,7 +641,8 @@ function savePublicEntity<T extends AnyOrganizerEntity>(
   vaultPath: string,
   collection: OrganizerCollection,
   entity: T,
-  previousEntry?: DirEntryInfo
+  previousEntry?: DirEntryInfo,
+  expectedDiskHash?: string
 ): T {
   if (previousEntry?.parsed.encrypted) {
     throw new Error(`Refusing to overwrite private item: ${entity.id}`)
@@ -602,6 +659,9 @@ function savePublicEntity<T extends AnyOrganizerEntity>(
   const prevPath = previousEntry
     ? resolveContainedOrganizerPath(vaultPath, collection, previousEntry.filename)
     : undefined
+  if (previousEntry && prevPath && expectedDiskHash) {
+    assertFileHashMatches(prevPath, expectedDiskHash, `${collection}/${entity.id}`)
+  }
   replacePlaintextJson(nextPath, entity, prevPath)
   return entity
 }
@@ -1080,26 +1140,28 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       async execute(_id, params, _sig, _onUpdate, ctx) {
         const vaultPath = resolveVaultPath(ctx)
         if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const title = requireNonEmptyString(rec, 'title')
-          const definition = optionalString(rec, 'definition') ?? ''
-          const now = new Date().toISOString()
-          const purpose: OrganizerPurpose = {
-            id: randomUUID(),
-            title,
-            definition,
-            journal: [],
-            private: false,
-            createdAt: now,
-            updatedAt: now
+        return runVaultMutation(vaultPath, () => {
+          try {
+            const rec = asRecord(params)
+            const title = requireNonEmptyString(rec, 'title')
+            const definition = optionalString(rec, 'definition') ?? ''
+            const now = new Date().toISOString()
+            const purpose: OrganizerPurpose = {
+              id: randomUUID(),
+              title,
+              definition,
+              journal: [],
+              private: false,
+              createdAt: now,
+              updatedAt: now
+            }
+            savePublicEntity(vaultPath, 'purposes', purpose)
+            notifyHostChanged(vaultPath)
+            return okJson(purpose)
+          } catch (err) {
+            return errResult(err instanceof Error ? err.message : String(err))
           }
-          savePublicEntity(vaultPath, 'purposes', purpose)
-          notifyHostChanged(vaultPath)
-          return okJson(purpose)
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
+        })
       }
     },
 
@@ -1112,7 +1174,11 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
         properties: {
           id: { type: 'string' },
           title: { type: 'string' },
-          definition: { type: 'string' }
+          definition: { type: 'string' },
+          expectedUpdatedAt: {
+            type: 'string',
+            description: 'Optional optimistic concurrency token (previous updatedAt ISO timestamp).'
+          }
         },
         required: ['id'],
         additionalProperties: false
@@ -1122,25 +1188,29 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       async execute(_id, params, _sig, _onUpdate, ctx) {
         const vaultPath = resolveVaultPath(ctx)
         if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const id = requireNonEmptyString(rec, 'id')
-          const entry = requirePublicEntry(vaultPath, 'purposes', id, 'Purpose')
-          const purpose = readPublicEntity<OrganizerPurpose>(entry)
+        return runVaultMutation(vaultPath, () => {
+          try {
+            const rec = asRecord(params)
+            const id = requireNonEmptyString(rec, 'id')
+            const expectedUpdatedAt = optionalNonEmptyString(rec, 'expectedUpdatedAt')
+            const entry = requirePublicEntry(vaultPath, 'purposes', id, 'Purpose')
+            const { entity: purpose, diskHash } = readPublicEntityWithMeta<OrganizerPurpose>(entry)
+            assertExpectedUpdatedAt(purpose, expectedUpdatedAt, 'Purpose')
 
-          if (rec.title !== undefined) {
-            purpose.title = requireNonEmptyString(rec, 'title')
+            if (rec.title !== undefined) {
+              purpose.title = requireNonEmptyString(rec, 'title')
+            }
+            if (rec.definition !== undefined) {
+              purpose.definition = optionalString(rec, 'definition') ?? ''
+            }
+            purpose.updatedAt = new Date().toISOString()
+            savePublicEntity(vaultPath, 'purposes', purpose, entry, diskHash)
+            notifyHostChanged(vaultPath)
+            return okJson(purpose)
+          } catch (err) {
+            return errResult(err instanceof Error ? err.message : String(err))
           }
-          if (rec.definition !== undefined) {
-            purpose.definition = optionalString(rec, 'definition') ?? ''
-          }
-          purpose.updatedAt = new Date().toISOString()
-          savePublicEntity(vaultPath, 'purposes', purpose, entry)
-          notifyHostChanged(vaultPath)
-          return okJson(purpose)
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
+        })
       }
     },
 
@@ -1166,32 +1236,34 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       async execute(_id, params, _sig, _onUpdate, ctx) {
         const vaultPath = resolveVaultPath(ctx)
         if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const purposeId = requireNonEmptyString(rec, 'purposeId')
-          const title = requireNonEmptyString(rec, 'title')
-          requirePublicEntry(vaultPath, 'purposes', purposeId, 'Purpose')
+        return runVaultMutation(vaultPath, () => {
+          try {
+            const rec = asRecord(params)
+            const purposeId = requireNonEmptyString(rec, 'purposeId')
+            const title = requireNonEmptyString(rec, 'title')
+            requirePublicEntry(vaultPath, 'purposes', purposeId, 'Purpose')
 
-          const now = new Date().toISOString()
-          const goal: OrganizerStrategicGoal = {
-            id: randomUUID(),
-            purposeId,
-            title,
-            definition: optionalString(rec, 'definition') ?? '',
-            result: optionalString(rec, 'result') ?? '',
-            targetDate: normalizeOptionalDate(optionalNullableString(rec, 'targetDate')),
-            status: optionalGoalStatus(rec, 'status') ?? 'active',
-            journal: [],
-            private: false,
-            createdAt: now,
-            updatedAt: now
+            const now = new Date().toISOString()
+            const goal: OrganizerStrategicGoal = {
+              id: randomUUID(),
+              purposeId,
+              title,
+              definition: optionalString(rec, 'definition') ?? '',
+              result: optionalString(rec, 'result') ?? '',
+              targetDate: normalizeOptionalDate(optionalNullableString(rec, 'targetDate')),
+              status: optionalGoalStatus(rec, 'status') ?? 'active',
+              journal: [],
+              private: false,
+              createdAt: now,
+              updatedAt: now
+            }
+            savePublicEntity(vaultPath, 'goals', goal)
+            notifyHostChanged(vaultPath)
+            return okJson(enrichGoal(goal, buildPurposeMetaMap(vaultPath)))
+          } catch (err) {
+            return errResult(err instanceof Error ? err.message : String(err))
           }
-          savePublicEntity(vaultPath, 'goals', goal)
-          notifyHostChanged(vaultPath)
-          return okJson(enrichGoal(goal, buildPurposeMetaMap(vaultPath)))
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
+        })
       }
     },
 
@@ -1208,7 +1280,11 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
           definition: { type: 'string' },
           result: { type: 'string' },
           targetDate: { type: ['string', 'null'], description: 'Target date as YYYY-MM-DD, or null.' },
-          status: { type: 'string', enum: ['active', 'archived'] }
+          status: { type: 'string', enum: ['active', 'archived'] },
+          expectedUpdatedAt: {
+            type: 'string',
+            description: 'Optional optimistic concurrency token (previous updatedAt ISO timestamp).'
+          }
         },
         required: ['id'],
         additionalProperties: false
@@ -1218,41 +1294,46 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       async execute(_id, params, _sig, _onUpdate, ctx) {
         const vaultPath = resolveVaultPath(ctx)
         if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const id = requireNonEmptyString(rec, 'id')
-          const entry = requirePublicEntry(vaultPath, 'goals', id, 'Strategic goal')
-          const goal = readPublicEntity<OrganizerStrategicGoal>(entry)
+        return runVaultMutation(vaultPath, () => {
+          try {
+            const rec = asRecord(params)
+            const id = requireNonEmptyString(rec, 'id')
+            const expectedUpdatedAt = optionalNonEmptyString(rec, 'expectedUpdatedAt')
+            const entry = requirePublicEntry(vaultPath, 'goals', id, 'Strategic goal')
+            const { entity: goal, diskHash } =
+              readPublicEntityWithMeta<OrganizerStrategicGoal>(entry)
+            assertExpectedUpdatedAt(goal, expectedUpdatedAt, 'Strategic goal')
 
-          if (rec.purposeId !== undefined) {
-            const nextPurposeId = requireNonEmptyString(rec, 'purposeId')
-            if (nextPurposeId !== goal.purposeId) {
-              requirePublicEntry(vaultPath, 'purposes', nextPurposeId, 'Purpose')
-              goal.purposeId = nextPurposeId
+            if (rec.purposeId !== undefined) {
+              const nextPurposeId = requireNonEmptyString(rec, 'purposeId')
+              if (nextPurposeId !== goal.purposeId) {
+                requirePublicEntry(vaultPath, 'purposes', nextPurposeId, 'Purpose')
+                goal.purposeId = nextPurposeId
+              }
             }
+            if (rec.title !== undefined) {
+              goal.title = requireNonEmptyString(rec, 'title')
+            }
+            if (rec.definition !== undefined) {
+              goal.definition = optionalString(rec, 'definition') ?? ''
+            }
+            if (rec.result !== undefined) {
+              goal.result = optionalString(rec, 'result') ?? ''
+            }
+            if (rec.targetDate !== undefined) {
+              goal.targetDate = normalizeOptionalDate(optionalNullableString(rec, 'targetDate'))
+            }
+            if (rec.status !== undefined) {
+              goal.status = optionalGoalStatus(rec, 'status') ?? goal.status
+            }
+            goal.updatedAt = new Date().toISOString()
+            savePublicEntity(vaultPath, 'goals', goal, entry, diskHash)
+            notifyHostChanged(vaultPath)
+            return okJson(enrichGoal(goal, buildPurposeMetaMap(vaultPath)))
+          } catch (err) {
+            return errResult(err instanceof Error ? err.message : String(err))
           }
-          if (rec.title !== undefined) {
-            goal.title = requireNonEmptyString(rec, 'title')
-          }
-          if (rec.definition !== undefined) {
-            goal.definition = optionalString(rec, 'definition') ?? ''
-          }
-          if (rec.result !== undefined) {
-            goal.result = optionalString(rec, 'result') ?? ''
-          }
-          if (rec.targetDate !== undefined) {
-            goal.targetDate = normalizeOptionalDate(optionalNullableString(rec, 'targetDate'))
-          }
-          if (rec.status !== undefined) {
-            goal.status = optionalGoalStatus(rec, 'status') ?? goal.status
-          }
-          goal.updatedAt = new Date().toISOString()
-          savePublicEntity(vaultPath, 'goals', goal, entry)
-          notifyHostChanged(vaultPath)
-          return okJson(enrichGoal(goal, buildPurposeMetaMap(vaultPath)))
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
+        })
       }
     },
 
@@ -1285,37 +1366,39 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       async execute(_id, params, _sig, _onUpdate, ctx) {
         const vaultPath = resolveVaultPath(ctx)
         if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const title = requireNonEmptyString(rec, 'title')
-          const rawGoalId = optionalNullableString(rec, 'strategicGoalId')
-          const strategicGoalId =
-            rawGoalId === undefined || rawGoalId === null ? null : rawGoalId.trim() || null
-          if (strategicGoalId !== null) {
-            requirePublicEntry(vaultPath, 'goals', strategicGoalId, 'Strategic goal')
-          }
+        return runVaultMutation(vaultPath, () => {
+          try {
+            const rec = asRecord(params)
+            const title = requireNonEmptyString(rec, 'title')
+            const rawGoalId = optionalNullableString(rec, 'strategicGoalId')
+            const strategicGoalId =
+              rawGoalId === undefined || rawGoalId === null ? null : rawGoalId.trim() || null
+            if (strategicGoalId !== null) {
+              requirePublicEntry(vaultPath, 'goals', strategicGoalId, 'Strategic goal')
+            }
 
-          const now = new Date().toISOString()
-          const tactical: OrganizerTactical = {
-            id: randomUUID(),
-            strategicGoalId,
-            title,
-            objective: optionalString(rec, 'objective') ?? '',
-            result: optionalString(rec, 'result') ?? '',
-            targetDate: normalizeOptionalDate(optionalNullableString(rec, 'targetDate')),
-            state: optionalTacticalState(rec, 'state') ?? 'requires_action',
-            associations: [],
-            journal: [],
-            private: false,
-            createdAt: now,
-            updatedAt: now
+            const now = new Date().toISOString()
+            const tactical: OrganizerTactical = {
+              id: randomUUID(),
+              strategicGoalId,
+              title,
+              objective: optionalString(rec, 'objective') ?? '',
+              result: optionalString(rec, 'result') ?? '',
+              targetDate: normalizeOptionalDate(optionalNullableString(rec, 'targetDate')),
+              state: optionalTacticalState(rec, 'state') ?? 'requires_action',
+              associations: [],
+              journal: [],
+              private: false,
+              createdAt: now,
+              updatedAt: now
+            }
+            savePublicEntity(vaultPath, 'tacticals', tactical)
+            notifyHostChanged(vaultPath)
+            return okJson(enrichTactical(tactical, buildGoalMetaMap(vaultPath)))
+          } catch (err) {
+            return errResult(err instanceof Error ? err.message : String(err))
           }
-          savePublicEntity(vaultPath, 'tacticals', tactical)
-          notifyHostChanged(vaultPath)
-          return okJson(enrichTactical(tactical, buildGoalMetaMap(vaultPath)))
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
+        })
       }
     },
 
@@ -1338,6 +1421,10 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
           state: {
             type: 'string',
             enum: ['requires_action', 'requires_routine', 'waiting', 'benched', 'done']
+          },
+          expectedUpdatedAt: {
+            type: 'string',
+            description: 'Optional optimistic concurrency token (previous updatedAt ISO timestamp).'
           }
         },
         required: ['id'],
@@ -1348,45 +1435,50 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       async execute(_id, params, _sig, _onUpdate, ctx) {
         const vaultPath = resolveVaultPath(ctx)
         if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const id = requireNonEmptyString(rec, 'id')
-          const entry = requirePublicEntry(vaultPath, 'tacticals', id, 'Tactical')
-          const tactical = readPublicEntity<OrganizerTactical>(entry)
+        return runVaultMutation(vaultPath, () => {
+          try {
+            const rec = asRecord(params)
+            const id = requireNonEmptyString(rec, 'id')
+            const expectedUpdatedAt = optionalNonEmptyString(rec, 'expectedUpdatedAt')
+            const entry = requirePublicEntry(vaultPath, 'tacticals', id, 'Tactical')
+            const { entity: tactical, diskHash } =
+              readPublicEntityWithMeta<OrganizerTactical>(entry)
+            assertExpectedUpdatedAt(tactical, expectedUpdatedAt, 'Tactical')
 
-          if (rec.strategicGoalId !== undefined) {
-            const rawGoalId = optionalNullableString(rec, 'strategicGoalId')
-            const nextGoalId =
-              rawGoalId === null || rawGoalId === undefined ? null : rawGoalId.trim() || null
-            if (nextGoalId !== tactical.strategicGoalId) {
-              if (nextGoalId !== null) {
-                requirePublicEntry(vaultPath, 'goals', nextGoalId, 'Strategic goal')
+            if (rec.strategicGoalId !== undefined) {
+              const rawGoalId = optionalNullableString(rec, 'strategicGoalId')
+              const nextGoalId =
+                rawGoalId === null || rawGoalId === undefined ? null : rawGoalId.trim() || null
+              if (nextGoalId !== tactical.strategicGoalId) {
+                if (nextGoalId !== null) {
+                  requirePublicEntry(vaultPath, 'goals', nextGoalId, 'Strategic goal')
+                }
+                tactical.strategicGoalId = nextGoalId
               }
-              tactical.strategicGoalId = nextGoalId
             }
+            if (rec.title !== undefined) {
+              tactical.title = requireNonEmptyString(rec, 'title')
+            }
+            if (rec.objective !== undefined) {
+              tactical.objective = optionalString(rec, 'objective') ?? ''
+            }
+            if (rec.result !== undefined) {
+              tactical.result = optionalString(rec, 'result') ?? ''
+            }
+            if (rec.targetDate !== undefined) {
+              tactical.targetDate = normalizeOptionalDate(optionalNullableString(rec, 'targetDate'))
+            }
+            if (rec.state !== undefined) {
+              tactical.state = optionalTacticalState(rec, 'state') ?? tactical.state
+            }
+            tactical.updatedAt = new Date().toISOString()
+            savePublicEntity(vaultPath, 'tacticals', tactical, entry, diskHash)
+            notifyHostChanged(vaultPath)
+            return okJson(enrichTactical(tactical, buildGoalMetaMap(vaultPath)))
+          } catch (err) {
+            return errResult(err instanceof Error ? err.message : String(err))
           }
-          if (rec.title !== undefined) {
-            tactical.title = requireNonEmptyString(rec, 'title')
-          }
-          if (rec.objective !== undefined) {
-            tactical.objective = optionalString(rec, 'objective') ?? ''
-          }
-          if (rec.result !== undefined) {
-            tactical.result = optionalString(rec, 'result') ?? ''
-          }
-          if (rec.targetDate !== undefined) {
-            tactical.targetDate = normalizeOptionalDate(optionalNullableString(rec, 'targetDate'))
-          }
-          if (rec.state !== undefined) {
-            tactical.state = optionalTacticalState(rec, 'state') ?? tactical.state
-          }
-          tactical.updatedAt = new Date().toISOString()
-          savePublicEntity(vaultPath, 'tacticals', tactical, entry)
-          notifyHostChanged(vaultPath)
-          return okJson(enrichTactical(tactical, buildGoalMetaMap(vaultPath)))
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
+        })
       }
     },
 
@@ -1409,29 +1501,31 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       async execute(_id, params, _sig, _onUpdate, ctx) {
         const vaultPath = resolveVaultPath(ctx)
         if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const entityType = requireEntityKind(rec, 'entityType')
-          const entityId = requireNonEmptyString(rec, 'entityId')
-          const text = requireNonEmptyString(rec, 'text')
-          const collection = kindToCollection(entityType)
-          const entry = requirePublicEntry(vaultPath, collection, entityId, entityType)
-          const entity = readPublicEntity<AnyOrganizerEntity>(entry)
+        return runVaultMutation(vaultPath, () => {
+          try {
+            const rec = asRecord(params)
+            const entityType = requireEntityKind(rec, 'entityType')
+            const entityId = requireNonEmptyString(rec, 'entityId')
+            const text = requireNonEmptyString(rec, 'text')
+            const collection = kindToCollection(entityType)
+            const entry = requirePublicEntry(vaultPath, collection, entityId, entityType)
+            const { entity, diskHash } = readPublicEntityWithMeta<AnyOrganizerEntity>(entry)
 
-          const now = new Date().toISOString()
-          const journalEntry: JournalEntry = {
-            id: randomUUID(),
-            timestamp: now,
-            text
+            const now = new Date().toISOString()
+            const journalEntry: JournalEntry = {
+              id: randomUUID(),
+              timestamp: now,
+              text
+            }
+            entity.journal.push(journalEntry)
+            entity.updatedAt = now
+            savePublicEntity(vaultPath, collection, entity, entry, diskHash)
+            notifyHostChanged(vaultPath)
+            return okJson({ entityType, entityId, entry: journalEntry })
+          } catch (err) {
+            return errResult(err instanceof Error ? err.message : String(err))
           }
-          entity.journal.push(journalEntry)
-          entity.updatedAt = now
-          savePublicEntity(vaultPath, collection, entity, entry)
-          notifyHostChanged(vaultPath)
-          return okJson({ entityType, entityId, entry: journalEntry })
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
+        })
       }
     },
 
@@ -1455,30 +1549,32 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       async execute(_id, params, _sig, _onUpdate, ctx) {
         const vaultPath = resolveVaultPath(ctx)
         if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const entityType = requireEntityKind(rec, 'entityType')
-          const entityId = requireNonEmptyString(rec, 'entityId')
-          const entryId = requireNonEmptyString(rec, 'entryId')
-          const text = requireNonEmptyString(rec, 'text')
-          const collection = kindToCollection(entityType)
-          const entry = requirePublicEntry(vaultPath, collection, entityId, entityType)
-          const entity = readPublicEntity<AnyOrganizerEntity>(entry)
+        return runVaultMutation(vaultPath, () => {
+          try {
+            const rec = asRecord(params)
+            const entityType = requireEntityKind(rec, 'entityType')
+            const entityId = requireNonEmptyString(rec, 'entityId')
+            const entryId = requireNonEmptyString(rec, 'entryId')
+            const text = requireNonEmptyString(rec, 'text')
+            const collection = kindToCollection(entityType)
+            const entry = requirePublicEntry(vaultPath, collection, entityId, entityType)
+            const { entity, diskHash } = readPublicEntityWithMeta<AnyOrganizerEntity>(entry)
 
-          const target = entity.journal.find((item) => item.id === entryId)
-          if (!target) {
-            return errResult(`Journal entry not found: ${entryId}`)
+            const target = entity.journal.find((item) => item.id === entryId)
+            if (!target) {
+              return errResult(`Journal entry not found: ${entryId}`)
+            }
+            const now = new Date().toISOString()
+            target.text = text
+            target.updatedAt = now
+            entity.updatedAt = now
+            savePublicEntity(vaultPath, collection, entity, entry, diskHash)
+            notifyHostChanged(vaultPath)
+            return okJson({ entityType, entityId, entry: target })
+          } catch (err) {
+            return errResult(err instanceof Error ? err.message : String(err))
           }
-          const now = new Date().toISOString()
-          target.text = text
-          target.updatedAt = now
-          entity.updatedAt = now
-          savePublicEntity(vaultPath, collection, entity, entry)
-          notifyHostChanged(vaultPath)
-          return okJson({ entityType, entityId, entry: target })
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
+        })
       }
     },
 
@@ -1506,98 +1602,101 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       async execute(_id, params, _sig, _onUpdate, ctx) {
         const vaultPath = resolveVaultPath(ctx)
         if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const tacticalId = requireNonEmptyString(rec, 'tacticalId')
-          const action = requireNonEmptyString(rec, 'action')
-          if (action !== 'add' && action !== 'remove') {
-            return errResult("Invalid 'action' parameter: expected 'add' or 'remove'.")
-          }
+        return runVaultMutation(vaultPath, () => {
+          try {
+            const rec = asRecord(params)
+            const tacticalId = requireNonEmptyString(rec, 'tacticalId')
+            const action = requireNonEmptyString(rec, 'action')
+            if (action !== 'add' && action !== 'remove') {
+              return errResult("Invalid 'action' parameter: expected 'add' or 'remove'.")
+            }
 
-          const entry = requirePublicEntry(vaultPath, 'tacticals', tacticalId, 'Tactical')
-          const tactical = readPublicEntity<OrganizerTactical>(entry)
+            const entry = requirePublicEntry(vaultPath, 'tacticals', tacticalId, 'Tactical')
+            const { entity: tactical, diskHash } =
+              readPublicEntityWithMeta<OrganizerTactical>(entry)
 
-          if (action === 'add') {
-            const source = requireNonEmptyString(rec, 'source')
-            const kind = requireNonEmptyString(rec, 'kind')
-            const name = requireNonEmptyString(rec, 'name')
-            const reference = requireNonEmptyString(rec, 'reference')
-            const existing = tactical.associations.find(
-              (assoc) =>
-                assoc.source === source && assoc.kind === kind && assoc.reference === reference
-            )
-            if (existing) {
+            if (action === 'add') {
+              const source = requireNonEmptyString(rec, 'source')
+              const kind = requireNonEmptyString(rec, 'kind')
+              const name = requireNonEmptyString(rec, 'name')
+              const reference = requireNonEmptyString(rec, 'reference')
+              const existing = tactical.associations.find(
+                (assoc) =>
+                  assoc.source === source && assoc.kind === kind && assoc.reference === reference
+              )
+              if (existing) {
+                return okJson({
+                  action: 'add',
+                  created: false,
+                  tacticalId,
+                  association: existing,
+                  associations: tactical.associations
+                })
+              }
+
+              const now = new Date().toISOString()
+              const association: TacticalAssociation = {
+                id: randomUUID(),
+                source,
+                kind,
+                name,
+                reference,
+                addedAt: now
+              }
+              tactical.associations.push(association)
+              tactical.updatedAt = now
+              savePublicEntity(vaultPath, 'tacticals', tactical, entry, diskHash)
+              notifyHostChanged(vaultPath)
               return okJson({
                 action: 'add',
-                created: false,
+                created: true,
                 tacticalId,
-                association: existing,
+                association,
                 associations: tactical.associations
               })
             }
 
-            const now = new Date().toISOString()
-            const association: TacticalAssociation = {
-              id: randomUUID(),
-              source,
-              kind,
-              name,
-              reference,
-              addedAt: now
+            const associationId = optionalNonEmptyString(rec, 'associationId')
+            const source = optionalString(rec, 'source')
+            const kind = optionalString(rec, 'kind')
+            const reference = optionalString(rec, 'reference')
+
+            if (
+              associationId === undefined &&
+              source === undefined &&
+              kind === undefined &&
+              reference === undefined
+            ) {
+              return errResult('Association removal requires associationId or matching fields.')
             }
-            tactical.associations.push(association)
-            tactical.updatedAt = now
-            savePublicEntity(vaultPath, 'tacticals', tactical, entry)
-            notifyHostChanged(vaultPath)
+
+            const next = tactical.associations.filter((assoc) => {
+              if (associationId !== undefined) {
+                return assoc.id !== associationId
+              }
+              const matchSource = source === undefined || assoc.source === source
+              const matchKind = kind === undefined || assoc.kind === kind
+              const matchRef = reference === undefined || assoc.reference === reference
+              return !(matchSource && matchKind && matchRef)
+            })
+
+            const removed = next.length !== tactical.associations.length
+            if (removed) {
+              tactical.associations = next
+              tactical.updatedAt = new Date().toISOString()
+              savePublicEntity(vaultPath, 'tacticals', tactical, entry, diskHash)
+              notifyHostChanged(vaultPath)
+            }
             return okJson({
-              action: 'add',
-              created: true,
+              action: 'remove',
+              removed,
               tacticalId,
-              association,
               associations: tactical.associations
             })
+          } catch (err) {
+            return errResult(err instanceof Error ? err.message : String(err))
           }
-
-          const associationId = optionalNonEmptyString(rec, 'associationId')
-          const source = optionalString(rec, 'source')
-          const kind = optionalString(rec, 'kind')
-          const reference = optionalString(rec, 'reference')
-
-          if (
-            associationId === undefined &&
-            source === undefined &&
-            kind === undefined &&
-            reference === undefined
-          ) {
-            return errResult('Association removal requires associationId or matching fields.')
-          }
-
-          const next = tactical.associations.filter((assoc) => {
-            if (associationId !== undefined) {
-              return assoc.id !== associationId
-            }
-            const matchSource = source === undefined || assoc.source === source
-            const matchKind = kind === undefined || assoc.kind === kind
-            const matchRef = reference === undefined || assoc.reference === reference
-            return !(matchSource && matchKind && matchRef)
-          })
-
-          const removed = next.length !== tactical.associations.length
-          if (removed) {
-            tactical.associations = next
-            tactical.updatedAt = new Date().toISOString()
-            savePublicEntity(vaultPath, 'tacticals', tactical, entry)
-            notifyHostChanged(vaultPath)
-          }
-          return okJson({
-            action: 'remove',
-            removed,
-            tacticalId,
-            associations: tactical.associations
-          })
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
+        })
       }
     },
 
@@ -1620,70 +1719,72 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       async execute(_id, params, _sig, _onUpdate, ctx) {
         const vaultPath = resolveVaultPath(ctx)
         if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const entityType = requireEntityKind(rec, 'entityType')
-          const id = requireNonEmptyString(rec, 'id')
-          const collection = kindToCollection(entityType)
-          const entry = requirePublicEntry(vaultPath, collection, id, entityType)
+        return runVaultMutation(vaultPath, () => {
+          try {
+            const rec = asRecord(params)
+            const entityType = requireEntityKind(rec, 'entityType')
+            const id = requireNonEmptyString(rec, 'id')
+            const collection = kindToCollection(entityType)
+            const entry = requirePublicEntry(vaultPath, collection, id, entityType)
 
-          if (entityType === 'purpose') {
-            const goalEntries = listEntries(vaultPath, 'goals')
-            if (goalEntries.some((g) => g.parsed.encrypted)) {
-              return errResult(
-                'Cannot delete a Purpose while private (.pifenc) strategic goals exist on disk. Unlock the vault and delete it in Organizer.'
-              )
-            }
-
-            const goalsToDelete: DirEntryInfo[] = []
-            for (const goalEntry of goalEntries) {
-              const goal = readPublicEntity<OrganizerStrategicGoal>(goalEntry)
-              if (goal.purposeId === id) {
-                goalsToDelete.push(goalEntry)
+            if (entityType === 'purpose') {
+              const goalEntries = listEntries(vaultPath, 'goals')
+              if (goalEntries.some((g) => g.parsed.encrypted)) {
+                return errResult(
+                  'Cannot delete a Purpose while private (.pifenc) strategic goals exist on disk. Unlock the vault and delete it in Organizer.'
+                )
               }
+
+              const goalsToDelete: DirEntryInfo[] = []
+              for (const goalEntry of goalEntries) {
+                const goal = readPublicEntity<OrganizerStrategicGoal>(goalEntry)
+                if (goal.purposeId === id) {
+                  goalsToDelete.push(goalEntry)
+                }
+              }
+
+              const deletedGoalIds = goalsToDelete.map((g) => g.parsed.id)
+              const unlinkedTacticalIds = unlinkPublicTacticalsForGoals(
+                vaultPath,
+                new Set(deletedGoalIds)
+              )
+              for (const goalEntry of goalsToDelete) {
+                const goalPath = resolveContainedOrganizerPath(vaultPath, 'goals', goalEntry.filename)
+                if (existsSync(goalPath)) unlinkSync(goalPath)
+              }
+              const entryPath = resolveContainedOrganizerPath(vaultPath, collection, entry.filename)
+              if (existsSync(entryPath)) unlinkSync(entryPath)
+              notifyHostChanged(vaultPath)
+              return okJson({
+                deleted: true,
+                entityType,
+                id,
+                deletedGoalIds,
+                unlinkedTacticalIds
+              })
             }
 
-            const deletedGoalIds = goalsToDelete.map((g) => g.parsed.id)
-            const unlinkedTacticalIds = unlinkPublicTacticalsForGoals(
-              vaultPath,
-              new Set(deletedGoalIds)
-            )
-            for (const goalEntry of goalsToDelete) {
-              const goalPath = resolveContainedOrganizerPath(vaultPath, 'goals', goalEntry.filename)
-              if (existsSync(goalPath)) unlinkSync(goalPath)
+            if (entityType === 'goal') {
+              const unlinkedTacticalIds = unlinkPublicTacticalsForGoals(vaultPath, new Set([id]))
+              const entryPath = resolveContainedOrganizerPath(vaultPath, collection, entry.filename)
+              if (existsSync(entryPath)) unlinkSync(entryPath)
+              notifyHostChanged(vaultPath)
+              return okJson({
+                deleted: true,
+                entityType,
+                id,
+                unlinkedTacticalIds
+              })
             }
+
             const entryPath = resolveContainedOrganizerPath(vaultPath, collection, entry.filename)
             if (existsSync(entryPath)) unlinkSync(entryPath)
             notifyHostChanged(vaultPath)
-            return okJson({
-              deleted: true,
-              entityType,
-              id,
-              deletedGoalIds,
-              unlinkedTacticalIds
-            })
+            return okJson({ deleted: true, entityType, id })
+          } catch (err) {
+            return errResult(err instanceof Error ? err.message : String(err))
           }
-
-          if (entityType === 'goal') {
-            const unlinkedTacticalIds = unlinkPublicTacticalsForGoals(vaultPath, new Set([id]))
-            const entryPath = resolveContainedOrganizerPath(vaultPath, collection, entry.filename)
-            if (existsSync(entryPath)) unlinkSync(entryPath)
-            notifyHostChanged(vaultPath)
-            return okJson({
-              deleted: true,
-              entityType,
-              id,
-              unlinkedTacticalIds
-            })
-          }
-
-          const entryPath = resolveContainedOrganizerPath(vaultPath, collection, entry.filename)
-          if (existsSync(entryPath)) unlinkSync(entryPath)
-          notifyHostChanged(vaultPath)
-          return okJson({ deleted: true, entityType, id })
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
+        })
       }
     }
   ]

@@ -416,7 +416,8 @@ export function activate(ctx: PiframeMainContext): () => void {
     const rec = asRecord(params)
     const updated = await requireStore().updatePurpose(requireString(rec, 'id'), {
       title: optionalString(rec, 'title'),
-      definition: optionalString(rec, 'definition')
+      definition: optionalString(rec, 'definition'),
+      expectedUpdatedAt: optionalString(rec, 'expectedUpdatedAt')
     })
     emitChanged()
     return updated
@@ -433,7 +434,11 @@ export function activate(ctx: PiframeMainContext): () => void {
   ctx.registerRpc('organizer.setPurposePrivate', async (params) => {
     const rec = asRecord(params)
     const isPrivate = requireBoolean(rec, 'private')
-    const updated = await requireStore().setPurposePrivate(requireString(rec, 'id'), isPrivate)
+    const updated = await requireStore().setPurposePrivate(
+      requireString(rec, 'id'),
+      isPrivate,
+      optionalString(rec, 'expectedUpdatedAt')
+    )
     if (isPrivate) await reconcileActiveItem()
     emitChanged()
     return updated
@@ -462,7 +467,8 @@ export function activate(ctx: PiframeMainContext): () => void {
       definition: optionalString(rec, 'definition'),
       result: optionalString(rec, 'result'),
       targetDate: optionalNullableString(rec, 'targetDate'),
-      status: optionalGoalStatus(rec, 'status')
+      status: optionalGoalStatus(rec, 'status'),
+      expectedUpdatedAt: optionalString(rec, 'expectedUpdatedAt')
     })
     emitChanged()
     return updated
@@ -479,7 +485,11 @@ export function activate(ctx: PiframeMainContext): () => void {
   ctx.registerRpc('organizer.setGoalPrivate', async (params) => {
     const rec = asRecord(params)
     const isPrivate = requireBoolean(rec, 'private')
-    const updated = await requireStore().setGoalPrivate(requireString(rec, 'id'), isPrivate)
+    const updated = await requireStore().setGoalPrivate(
+      requireString(rec, 'id'),
+      isPrivate,
+      optionalString(rec, 'expectedUpdatedAt')
+    )
     if (isPrivate) await reconcileActiveItem()
     emitChanged()
     return updated
@@ -508,7 +518,8 @@ export function activate(ctx: PiframeMainContext): () => void {
       objective: optionalString(rec, 'objective'),
       result: optionalString(rec, 'result'),
       targetDate: optionalNullableString(rec, 'targetDate'),
-      state: optionalTacticalState(rec, 'state')
+      state: optionalTacticalState(rec, 'state'),
+      expectedUpdatedAt: optionalString(rec, 'expectedUpdatedAt')
     })
     emitChanged()
     return updated
@@ -525,7 +536,11 @@ export function activate(ctx: PiframeMainContext): () => void {
   ctx.registerRpc('organizer.setTacticalPrivate', async (params) => {
     const rec = asRecord(params)
     const isPrivate = requireBoolean(rec, 'private')
-    const updated = await requireStore().setTacticalPrivate(requireString(rec, 'id'), isPrivate)
+    const updated = await requireStore().setTacticalPrivate(
+      requireString(rec, 'id'),
+      isPrivate,
+      optionalString(rec, 'expectedUpdatedAt')
+    )
     if (isPrivate) await reconcileActiveItem()
     emitChanged()
     return updated

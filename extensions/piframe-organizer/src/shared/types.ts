@@ -336,6 +336,7 @@ export interface CreatePurposeInput {
 export interface UpdatePurposeInput {
   title?: string
   definition?: string
+  expectedUpdatedAt?: string
 }
 
 export interface CreateGoalInput {
@@ -355,6 +356,7 @@ export interface UpdateGoalInput {
   result?: string
   targetDate?: string | null
   status?: StrategicGoalStatus
+  expectedUpdatedAt?: string
 }
 
 export interface CreateTacticalInput {
@@ -374,6 +376,7 @@ export interface UpdateTacticalInput {
   result?: string
   targetDate?: string | null
   state?: TacticalState
+  expectedUpdatedAt?: string
 }
 
 export interface AddAssociationInput {

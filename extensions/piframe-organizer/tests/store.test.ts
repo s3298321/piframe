@@ -14,6 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  OrganizerConflictError,
   OrganizerStore,
   parseEntityFilename,
   sanitizeFilenameTitle
@@ -767,5 +768,121 @@ describe('OrganizerStore', () => {
     await expect(store.getSnapshot()).rejects.toThrow(/symlink/i)
     await expect(store.createTactical({ title: 'Should Fail' })).rejects.toThrow(/symlink/i)
     expect(readdirSync(notesDir)).toEqual(['secret.json'])
+  })
+
+  it('serializes concurrent journal, association, update, and privacy mutations without losing updates', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const baseRead = privacy.client.readPrivateText
+    const baseWrite = privacy.client.writePrivateText
+    // Introduce async latency in privacy reads/writes so unserialized callers would interleave.
+    privacy.client.readPrivateText = vi.fn(async (relPath: string) => {
+      await new Promise((r) => setTimeout(r, 15))
+      return baseRead(relPath)
+    })
+    privacy.client.writePrivateText = vi.fn(async (relPath: string, content: string) => {
+      await new Promise((r) => setTimeout(r, 10))
+      return baseWrite(relPath, content)
+    })
+
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
+
+    // Plaintext concurrent journal additions
+    const pubT = await store.createTactical({ title: 'Plaintext Task' })
+    await Promise.all([
+      store.addJournalEntry('tactical', pubT.id, 'First entry'),
+      store.addJournalEntry('tactical', pubT.id, 'Second entry'),
+      store.addAssociation(pubT.id, {
+        source: 'filesystem',
+        kind: 'file',
+        name: 'a.md',
+        reference: 'a.md'
+      }),
+      store.addAssociation(pubT.id, {
+        source: 'filesystem',
+        kind: 'file',
+        name: 'b.md',
+        reference: 'b.md'
+      }),
+      store.updateTactical(pubT.id, { objective: 'Updated objective' })
+    ])
+
+    // Encrypted concurrent journal additions + property update + privacy transition
+    const privT = await store.createTactical({ title: 'Encrypted Task', private: true })
+    await Promise.all([
+      store.addJournalEntry('tactical', privT.id, 'Private entry 1'),
+      store.addJournalEntry('tactical', privT.id, 'Private entry 2'),
+      store.updateTactical(privT.id, { result: 'Verified outcome' }),
+      store.setTacticalPrivate(privT.id, false)
+    ])
+
+    const snap = await store.getSnapshot()
+    const loadedPub = snap.tacticals.find((t) => t.id === pubT.id)!
+    expect(loadedPub.journal.map((j) => j.text)).toEqual(['First entry', 'Second entry'])
+    expect(loadedPub.associations.map((a) => a.reference)).toEqual(['a.md', 'b.md'])
+    expect(loadedPub.objective).toBe('Updated objective')
+
+    const loadedPriv = snap.tacticals.find((t) => t.id === privT.id)!
+    expect(loadedPriv.journal.map((j) => j.text)).toEqual(['Private entry 1', 'Private entry 2'])
+    expect(loadedPriv.result).toBe('Verified outcome')
+    expect(loadedPriv.private).toBe(false)
+  })
+
+  it('detects conflicting external disk modifications via both mid-flight hash check and expectedUpdatedAt', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
+
+    // 1. Stale expectedUpdatedAt detects external edit between read and write
+    const t1 = await store.createTactical({ title: 'Shared Task', objective: 'v1' })
+    const t1Path = path.join(vaultDir, DATA_ROOT, 'tacticals', `Shared Task--${t1.id}.json`)
+    const externalCopy = JSON.parse(readFileSync(t1Path, 'utf8')) as Record<string, unknown>
+    externalCopy.objective = 'Edited externally by another process'
+    externalCopy.updatedAt = '2099-01-01T00:00:00.000Z'
+    writeFileSync(t1Path, JSON.stringify(externalCopy, null, 2), 'utf8')
+
+    await expect(
+      store.updateTactical(t1.id, {
+        objective: 'Stale UI edit',
+        expectedUpdatedAt: t1.updatedAt
+      })
+    ).rejects.toThrow(OrganizerConflictError)
+    expect(JSON.parse(readFileSync(t1Path, 'utf8')).objective).toBe(
+      'Edited externally by another process'
+    )
+
+    // 2. External modification occurring during an async private read aborts before overwriting
+    const privT = await store.createTactical({ title: 'Race Task', private: true })
+    const privFile = path.join(
+      vaultDir,
+      DATA_ROOT,
+      'tacticals',
+      `Race Task--${privT.id}.json.pifenc`
+    )
+    const origReadPrivate = privacy.client.readPrivateText
+    privacy.client.readPrivateText = vi.fn(async (relPath: string) => {
+      const content = await origReadPrivate(relPath)
+      // Simulate another process overwriting the .pifenc file mid-flight
+      const externalPayload = JSON.parse(content) as Record<string, unknown>
+      externalPayload.objective = 'External concurrent write'
+      writeFileSync(
+        privFile,
+        JSON.stringify({
+          sealed: true,
+          body: Buffer.from(JSON.stringify(externalPayload), 'utf8').toString('base64')
+        }),
+        'utf8'
+      )
+      return content
+    })
+
+    await expect(
+      store.addJournalEntry('tactical', privT.id, 'Should conflict')
+    ).rejects.toThrow(OrganizerConflictError)
+
+    // Restore normal read and confirm external concurrent write was preserved intact
+    privacy.client.readPrivateText = origReadPrivate
+    const snap = await store.getSnapshot()
+    const reloaded = snap.tacticals.find((t) => t.id === privT.id)!
+    expect(reloaded.objective).toBe('External concurrent write')
+    expect(reloaded.journal).toEqual([])
   })
 })
