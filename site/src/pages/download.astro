@@ -1,0 +1,152 @@
+---
+import Base from '../layouts/Base.astro'
+import DownloadButton from '../components/DownloadButton.astro'
+import Icon from '../components/Icon.astro'
+import { SITE } from '../site.config'
+import { formatDate, megabytes, release } from '../lib/data'
+import { renderNotes } from '../lib/docs'
+
+const notes = release?.notes?.trim() ? renderNotes(release.notes) : ''
+const buildLines = [
+  { cmd: 'git clone https://github.com/s3298321/piframe.git' },
+  { cmd: 'cd piframe' },
+  { cmd: 'nvm use', note: '# Node 22.22' },
+  { cmd: 'npm install' },
+  { cmd: 'npm run dmg', note: '# builds release/piframe-mac-arm64.dmg' }
+]
+---
+<Base
+  title="Download"
+  description={`Download piframe for Mac — signed Apple silicon DMG, free and open source under MIT. Requires ${SITE.minimumMacOS} or later.`}
+  active="download"
+>
+  <section class="page-head">
+    <div class="wrap">
+      <div class="dl-head-row">
+        <div>
+          <span class="eyebrow">macOS · Apple silicon</span>
+          <h1>Download piframe</h1>
+          {release ? (
+            <p>
+              Version {release.version}, published {formatDate(release.publishedAt)}.
+              {release.unsigned
+                ? ' Ad-hoc signed build.'
+                : ' Signed and notarized with Apple Developer ID.'}
+            </p>
+          ) : (
+            <p>
+              Download the latest Apple silicon disk image from GitHub Releases, or build directly
+              from source below.
+            </p>
+          )}
+        </div>
+        {release ? (
+          <DownloadButton label={`Download piframe ${release.version}`} />
+        ) : (
+          <a class="btn lg" href={SITE.releasesUrl} rel="noopener noreferrer">
+            <Icon name="github" size={16} />
+            <span>View releases on GitHub</span>
+          </a>
+        )}
+      </div>
+
+      <ul class="dl-facts">
+        <li><Icon name="laptop" size={15} />Apple silicon Macs (arm64)</li>
+        <li><Icon name="check" size={15} />{SITE.minimumMacOS} or later</li>
+        {release?.asset && (
+          <li><Icon name="package" size={15} />{megabytes(release.asset.size)} disk image</li>
+        )}
+        <li><Icon name="scale" size={15} />MIT License</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="wrap page-body">
+    {release?.unsigned && (
+      <section class="dl-section" id="first-open">
+        <div class="callout">
+          <Icon name="shield-alert" size={20} />
+          <div>
+            <strong>Unsigned build</strong>
+            <p>
+              This release is not signed with an Apple Developer ID. The first time you open it,
+              macOS says it cannot verify the app: close that message, open{' '}
+              <strong>System Settings ▸ Privacy &amp; Security</strong>, scroll to the note about
+              piframe and choose <strong>Open Anyway</strong>.
+            </p>
+          </div>
+        </div>
+      </section>
+    )}
+
+    <section class="dl-section">
+      <h2>Install</h2>
+      <ol class="steps-grid">
+        <li class="step-card">
+          <span class="step-n">01</span>
+          <strong>Open the disk image</strong>
+          <p>
+            Double-click <code>{SITE.appAsset}</code> in your Downloads folder.
+          </p>
+        </li>
+        <li class="step-card">
+          <span class="step-n">02</span>
+          <strong>Drag to Applications</strong>
+          <p>
+            Drop <strong>piframe</strong> into your <strong>Applications</strong> folder so in-app
+            updates work cleanly.
+          </p>
+        </li>
+        <li class="step-card">
+          <span class="step-n">03</span>
+          <strong>Open and add extensions</strong>
+          <p>
+            Open a folder, sign in under <strong>Settings → Providers</strong> (or reuse{' '}
+            <code>~/.pi/agent/</code>), and install extensions. Updates are opt-in under{' '}
+            <strong>Settings → Updates</strong>.
+          </p>
+        </li>
+      </ol>
+    </section>
+
+    {release && notes && (
+      <section class="dl-section">
+        <div class="dl-section-head">
+          <h2>Release notes ({release.version})</h2>
+          <a class="arrow-link" href={release.url} rel="noopener noreferrer">
+            <span>On GitHub</span>
+            <Icon name="arrow-up-right" size={15} />
+          </a>
+        </div>
+        <div class="prose" set:html={notes} />
+      </section>
+    )}
+
+    <section class="dl-section">
+      <h2>Build from source</h2>
+      <p class="section-lede">
+        With Node 22.19+ and Xcode Command Line Tools, you can build the exact same app locally:
+      </p>
+      <div class="code-card">
+        <div class="code-card-head">
+          <span>Terminal</span>
+          <button
+            type="button"
+            class="copy-btn"
+            data-copy={buildLines.map((l) => l.cmd).join('\n')}
+          >
+            <Icon name="copy" size={13} />
+            <span data-copy-label>Copy</span>
+          </button>
+        </div>
+        <pre><code>{buildLines.map((line) => (
+          <>
+            <span class="prompt">$</span> {line.cmd}
+            {line.note && <span class="comment">{'  '}{line.note}</span>}
+            {'\n'}
+          </>
+        ))}</code></pre>
+      </div>
+    </section>
+  </div>
+</Base>

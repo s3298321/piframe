@@ -1,0 +1,413 @@
+---
+import Base from '../layouts/Base.astro'
+import DownloadButton from '../components/DownloadButton.astro'
+import GitHubButton from '../components/GitHubButton.astro'
+import Icon from '../components/Icon.astro'
+import WindowFrame from '../components/WindowFrame.astro'
+import { SITE } from '../site.config'
+import { extensions, release } from '../lib/data'
+import heroDark from '../assets/screens/hero-dark.png'
+import heroLight from '../assets/screens/hero-light.png'
+import extDark from '../assets/screens/extensions-dark.png'
+import extLight from '../assets/screens/extensions-light.png'
+import termDark from '../assets/screens/terminal-dark.png'
+import termLight from '../assets/screens/terminal-light.png'
+
+const featuredExtNames = [
+  'piframe-markdown',
+  'piframe-text-editor',
+  'piframe-pdf',
+  'piframe-office',
+  'piframe-notebook',
+  'piframe-private',
+  'piframe-organizer'
+]
+const featuredExtensions = featuredExtNames
+  .map((name) => extensions.find((e) => e.name === name))
+  .filter((e): e is NonNullable<typeof e> => Boolean(e))
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: SITE.name,
+  applicationCategory: 'DeveloperApplication',
+  operatingSystem: `macOS (${SITE.minimumMacOS} or later)`,
+  description: SITE.description,
+  url: SITE.url,
+  license: 'https://opensource.org/licenses/MIT',
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  ...(release?.downloadUrl
+    ? { softwareVersion: release.version, downloadUrl: release.downloadUrl }
+    : {})
+}
+---
+<Base active="overview" jsonLd={jsonLd}>
+  <!-- ============ hero ============ -->
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <h1 class="hero-title">
+          There are many agent harnesses.<br />
+          This is <em>one of them.</em>
+        </h1>
+        <p class="hero-lede">
+          piframe is a local-first Mac desktop workspace built directly on the Pi coding agent SDK.
+          It opens ordinary folders, shares everything with the <code>pi</code> CLI, and ships with
+          zero built-in file viewers—you add only the extensions you actually use.
+        </p>
+        <div class="hero-actions">
+          <DownloadButton meta={true} />
+          <a class="arrow-link" href="/docs/getting-started">
+            <span>Read the docs</span>
+            <Icon name="arrow-right" size={16} />
+          </a>
+        </div>
+        <ul class="hero-facts">
+          <li><Icon name="check" size={14} />Apple silicon · {SITE.minimumMacOS}+</li>
+          <li><Icon name="check" size={14} />MIT licensed</li>
+          <li><Icon name="check" size={14} />No account or cloud sync</li>
+        </ul>
+      </div>
+
+      <WindowFrame
+        dark={heroDark}
+        light={heroLight}
+        alt="piframe workspace showing a folder tree on the left, a live-preview Markdown document with a table in the center, and a Pi side chat conversation on the right."
+        eager
+        widths={[720, 1080, 1440]}
+        sizes="(max-width: 980px) 100vw, 58vw"
+      />
+    </div>
+  </section>
+
+  <!-- ============ four plain facts ============ -->
+  <section id="overview" class="section">
+    <div class="wrap">
+      <header class="section-head">
+        <span class="eyebrow">What it is</span>
+        <h2 class="section-title">A thin desktop shell around Pi, not a walled garden</h2>
+        <p class="section-lede">
+          piframe embeds <code>@earendil-works/pi-coding-agent</code> directly in Electron. No
+          background RPC daemons, no custom fork, no bundled editors you did not ask for.
+        </p>
+      </header>
+
+      <div class="facts-grid">
+        <article class="fact-item">
+          <span class="fact-index">01</span>
+          <h3>Embedded Pi SDK</h3>
+          <p>
+            Runs Pi’s seven base tools (<code>read</code>, <code>bash</code>, <code>edit</code>,{' '}
+            <code>write</code>, <code>grep</code>, <code>find</code>, <code>ls</code>) plus built-in{' '}
+            <code>mcp</code>, <code>codemode</code>, and <code>tool-search</code>. Core never
+            silently intercepts them.
+          </p>
+        </article>
+
+        <article class="fact-item">
+          <span class="fact-index">02</span>
+          <h3>Zero built-in viewers</h3>
+          <p>
+            Core ships no file viewers and no bundled extensions. Open an unhandled file and piframe
+            says so plainly, with a link to <strong>Settings → Extensions</strong>.
+          </p>
+        </article>
+
+        <article class="fact-item">
+          <span class="fact-index">03</span>
+          <h3>Side-by-side with <code>pi</code> CLI</h3>
+          <p>
+            Reads and writes <code>~/.pi/agent/</code> and <code>&lt;vault&gt;/.pi/</code> directly.
+            Logins, custom models, packages, project trust, and JSONL sessions work identically in
+            both.
+          </p>
+        </article>
+
+        <article class="fact-item">
+          <span class="fact-index">04</span>
+          <h3>Plain files on disk</h3>
+          <p>
+            Folders remain ordinary folders. Chats are native Pi JSONL branches, preferences are
+            atomic JSON, and opening a Git repo never dirties it.
+          </p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ working with piframe ============ -->
+  <section class="section">
+    <div class="wrap" data-tabs>
+      <header class="section-head">
+        <span class="eyebrow">In practice</span>
+        <h2 class="section-title">How daily work looks</h2>
+        <p class="section-lede">
+          Open a folder, add the file handlers or ribbon workspaces you want, and keep a Pi chat
+          and login shell one toggle away.
+        </p>
+      </header>
+
+      <div class="showcase-tabs" role="tablist" aria-label="Workspace views">
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          id="tab-notes"
+          aria-selected="true"
+          aria-controls="panel-notes"
+          tabindex="0"
+        >
+          Notes &amp; side chat
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          id="tab-extensions"
+          aria-selected="false"
+          aria-controls="panel-extensions"
+          tabindex="-1"
+        >
+          Extensions &amp; trust
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          id="tab-terminal"
+          aria-selected="false"
+          aria-controls="panel-terminal"
+          tabindex="-1"
+        >
+          Code &amp; terminal
+        </button>
+      </div>
+
+      <div class="showcase-panel" role="tabpanel" id="panel-notes" aria-labelledby="tab-notes">
+        <WindowFrame
+          dark={heroDark}
+          light={heroLight}
+          alt="Live-preview Markdown editor beside a Pi side chat session."
+          widths={[720, 1120, 1440]}
+          sizes="(max-width: 980px) 100vw, 1120px"
+        />
+        <div class="showcase-caption">
+          <p>
+            <strong>Files beside chat.</strong> Highlight text in a Markdown note, PDF, document, or
+            source file to send a structured <em>Ask about this</em> quote into the composer. Voice
+            mode and dictation live in the same chat layer when configured.
+          </p>
+          <div class="showcase-links">
+            <a class="arrow-link" href="/docs/working-with-piframe">
+              <span>Working with piframe</span>
+              <Icon name="arrow-right" size={16} />
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div
+        class="showcase-panel"
+        role="tabpanel"
+        id="panel-extensions"
+        aria-labelledby="tab-extensions"
+        hidden
+      >
+        <WindowFrame
+          dark={extDark}
+          light={extLight}
+          alt="Settings modal on the Extensions tab showing This Vault and Global scope toggle, project trust status, package installer, and built-in MCP extension."
+          widths={[720, 1120, 1440]}
+          sizes="(max-width: 980px) 100vw, 1120px"
+        />
+        <div class="showcase-caption">
+          <p>
+            <strong>Explicit scope and trust.</strong> Install standard Pi packages globally or for
+            one trusted folder, hot-reload UI modules in place, and control built-in{' '}
+            <code>mcp</code>, <code>codemode</code>, and <code>tool-search</code> extensions without
+            touching a config file by hand.
+          </p>
+          <div class="showcase-links">
+            <a class="arrow-link" href="/extensions">
+              <span>Browse extensions</span>
+              <Icon name="arrow-right" size={16} />
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div
+        class="showcase-panel"
+        role="tabpanel"
+        id="panel-terminal"
+        aria-labelledby="tab-terminal"
+        hidden
+      >
+        <WindowFrame
+          dark={termDark}
+          light={termLight}
+          alt="TypeScript source editor above an integrated login shell terminal and Pi side chat."
+          widths={[720, 1120, 1440]}
+          sizes="(max-width: 980px) 100vw, 1120px"
+        />
+        <div class="showcase-caption">
+          <p>
+            <strong>Integrated login shell.</strong> Toggle <strong>View → Terminal</strong>{' '}
+            (<code>Control+`</code>) for a real macOS login shell with your full <code>PATH</code>.
+            Run <code>pi -c</code> on the exact same JSONL session file whenever you prefer the
+            terminal.
+          </p>
+          <div class="showcase-links">
+            <a class="arrow-link" href="/docs/pi-compatibility">
+              <span>Pi compatibility</span>
+              <Icon name="arrow-right" size={16} />
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ disk boundary ============ -->
+  <section class="section">
+    <div class="wrap split">
+      <div>
+        <span class="eyebrow">Storage</span>
+        <h2 class="section-title">Clean boundary between <code>.pi/</code> and <code>.piframe/</code></h2>
+        <p class="section-lede">
+          Anything shared with vanilla <code>pi</code> stays in <code>.pi/</code>. Anything
+          specific to the desktop UI stays in <code>.piframe/</code>. The two tiers never overwrite
+          each other.
+        </p>
+        <ul class="split-list">
+          <li>
+            <strong>No lockfiles on sessions:</strong> Pi appends JSONL turns as tree branches, so a
+            terminal and a piframe window can share one session directory safely.
+          </li>
+          <li>
+            <strong>Git-friendly folders:</strong> <code>&lt;vault&gt;/.piframe/state.json</code> is
+            written lazily and auto-gitignored; opening a clean repo leaves it clean.
+          </li>
+          <li>
+            <strong>Main-process secrets:</strong> API keys and extension secrets live in{' '}
+            <code>0o600</code> files and never enter the renderer.
+          </li>
+        </ul>
+        <div class="split-cta">
+          <a class="arrow-link" href="/docs/storage-and-privacy">
+            <span>Storage and privacy</span>
+            <Icon name="arrow-right" size={16} />
+          </a>
+        </div>
+      </div>
+
+      <div class="code-card">
+        <div class="code-card-head">
+          <span>On-disk layout</span>
+          <span>local files only</span>
+        </div>
+        <pre><code>~/.pi/agent/                   <span class="comment"># shared with pi CLI</span>
+├── auth.json                  <span class="comment"># API keys &amp; OAuth (0o600)</span>
+├── models.json                <span class="comment"># custom endpoints</span>
+├── settings.json              <span class="comment"># global Pi settings &amp; packages</span>
+├── trust.json                 <span class="comment"># approved folders</span>
+├── mcp.json                   <span class="comment"># MCP servers</span>
+└── sessions/&lt;encoded-cwd&gt;/    <span class="comment"># native Pi JSONL chats</span>
+
+~/.piframe/                    <span class="comment"># piframe-only global state</span>
+├── settings.json              <span class="comment"># Bond/Panda theme, UI prefs</span>
+├── recent-vaults.json         <span class="comment"># recent folders</span>
+└── updates.json               <span class="comment"># opt-in update check (off by default)</span>
+
+&lt;vault&gt;/
+├── .pi/                       <span class="comment"># project Pi config (trust-gated)</span>
+└── .piframe/
+    ├── settings.json          <span class="comment"># optional committable folder overrides</span>
+    └── state.json             <span class="comment"># gitignored layout &amp; history (lazy)</span></code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ extensions ============ -->
+  <section class="section">
+    <div class="wrap">
+      <div class="split">
+        <div>
+          <span class="eyebrow">Extensions</span>
+          <h2 class="section-title">One package format for both Pi and piframe</h2>
+          <p class="section-lede">
+            A piframe extension is just a standard Pi package with an optional{' '}
+            <code>"piframe"</code> field in <code>package.json</code>. Vanilla <code>pi</code> TUI
+            ignores that field; piframe loads its native ESM modules directly—no iframes.
+          </p>
+          <div class="split-cta">
+            <a class="arrow-link" href="/extensions">
+              <span>All {extensions.length} extensions</span>
+              <Icon name="arrow-right" size={16} />
+            </a>
+            <a class="arrow-link" href="/docs/building-extensions">
+              <span>Build an extension</span>
+              <Icon name="arrow-right" size={16} />
+            </a>
+          </div>
+        </div>
+
+        <div class="code-card">
+          <div class="code-card-head">
+            <span>package.json</span>
+            <span>apiVersion: 1</span>
+          </div>
+          <pre><code>&#123;
+  <span class="k">"name"</span>: <span class="s">"piframe-markdown"</span>,
+  <span class="k">"pi"</span>: &#123; <span class="k">"extensions"</span>: [<span class="s">"./index.ts"</span>] &#125;,
+  <span class="k">"piframe"</span>: &#123;
+    <span class="k">"apiVersion"</span>: <span class="n">1</span>,
+    <span class="k">"fileHandlers"</span>: [
+      &#123; <span class="k">"id"</span>: <span class="s">"markdown"</span>, <span class="k">"extensions"</span>: [<span class="s">".md"</span>], <span class="k">"entry"</span>: <span class="s">"./dist/piframe/editor.mjs"</span> &#125;
+    ],
+    <span class="k">"settingsTabs"</span>: [
+      &#123; <span class="k">"id"</span>: <span class="s">"markdown"</span>, <span class="k">"label"</span>: <span class="s">"Markdown"</span>, <span class="k">"entry"</span>: <span class="s">"./dist/piframe/settings.mjs"</span> &#125;
+    ]
+  &#125;
+&#125;</code></pre>
+        </div>
+      </div>
+
+      <div class="ext-preview-list">
+        {featuredExtensions.map((ext) => (
+          <div class="ext-row">
+            <span class="ext-row-name">{ext.name}</span>
+            <p class="ext-row-desc">{ext.description}</p>
+            <div class="ext-tags">
+              {ext.surfaces.map((surface) => (
+                <span class="chip">{surface}</span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ closing ============ -->
+  <section class="closing">
+    <div class="wrap closing-inner">
+      <div class="closing-copy">
+        <span class="eyebrow">Get started</span>
+        <h2 class="section-title">Download it, or read the code.</h2>
+        <p class="section-lede">
+          Signed macOS Apple silicon builds, MIT licensed, zero telemetry. Bring your own model
+          keys or existing <code>~/.pi/agent/</code> setup.
+        </p>
+      </div>
+      <div class="closing-actions">
+        <DownloadButton />
+        <GitHubButton label="View source" />
+        <a class="arrow-link" href="/docs/getting-started">
+          <span>Getting started</span>
+          <Icon name="arrow-right" size={16} />
+        </a>
+      </div>
+    </div>
+  </section>
+</Base>

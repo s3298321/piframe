@@ -24,7 +24,7 @@ export function listTopLevelDocFiles(repoDir) {
     .sort()
 }
 
-export function auditHtml(where, text, { pageFor, idsFor }) {
+export function auditHtml(where, text, { pageFor, idsFor, currentFile = where }) {
   const problems = []
 
   for (const tag of text.match(/<script\b[^>]*>/gi) ?? []) {
@@ -55,7 +55,7 @@ export function auditHtml(where, text, { pageFor, idsFor }) {
       continue
     }
     const [path = '', hash = ''] = href.split('#')
-    const target = path ? pageFor(path) : where
+    const target = path ? pageFor(path) : currentFile
     if (!target) {
       problems.push(`${where}: broken link ${href}`)
       continue
@@ -121,7 +121,7 @@ function runCli() {
 
   for (const [file, text] of pages) {
     const where = file.slice(dist.length)
-    problems.push(...auditHtml(where, text, { pageFor, idsFor }))
+    problems.push(...auditHtml(where, text, { pageFor, idsFor, currentFile: file }))
   }
 
   if (!existsSync(join(dist, 'pagefind', 'pagefind.js'))) {

@@ -1,0 +1,18 @@
+---
+import DocView from '../../components/DocView.astro'
+import { getDocs, type Doc } from '../../lib/docs'
+
+export function getStaticPaths() {
+  return getDocs().map((doc) => ({
+    params: { slug: doc.slug },
+    props: { doc }
+  }))
+}
+
+interface Props {
+  doc: Doc
+}
+
+const { doc } = Astro.props
+---
+<DocView doc={doc} />

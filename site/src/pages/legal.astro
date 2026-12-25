@@ -1,0 +1,60 @@
+---
+import Base from '../layouts/Base.astro'
+import { SITE } from '../site.config'
+
+const updated = 'December 25, 2026'
+const host = SITE.url.replace(/^https?:\/\//, '')
+const mail = `mailto:${SITE.contactEmail}`
+---
+<Base
+  title="Legal notice"
+  description="Publisher, host, license, and contact details for piframe.dev (French LCEN legal notice)."
+>
+  <article class="wrap legal-article prose">
+    <span class="eyebrow">Last updated {updated}</span>
+    <h1>Legal notice</h1>
+    <p lang="fr">Mentions légales</p>
+
+    <h2>Publisher</h2>
+    <p>
+      {host} is published by <strong>{SITE.operator}</strong>, a private individual in France, on a
+      non-professional basis. As French law (LCEN) allows a non-professional publisher, the
+      publisher’s postal address is not published here; it is held by the host. {SITE.operator} is
+      also the director of publication.
+    </p>
+    <p>
+      Contact: <a href={mail}>{SITE.contactEmail}</a>
+    </p>
+
+    <h2>Host</h2>
+    <p>
+      Amazon Web Services EMEA SARL<br />
+      38 avenue John F. Kennedy, L-1855 Luxembourg<br />
+      +352 26 73 30 00
+    </p>
+    <p>
+      App downloads are served by GitHub, Inc. from{' '}
+      <a href={SITE.releasesUrl} rel="noopener noreferrer">the project’s GitHub Releases</a>.
+    </p>
+
+    <h2>Security reports</h2>
+    <p>
+      Please report security issues privately through{' '}
+      <a href={`${SITE.repoUrl}/security`} rel="noopener noreferrer">GitHub Security Advisories</a>{' '}
+      or by writing to <a href={mail}>{SITE.contactEmail}</a>.
+    </p>
+
+    <h2>Intellectual property</h2>
+    <p>
+      The piframe application, its first-party extensions, documentation, and this website are
+      open source under the{' '}
+      <a href={`${SITE.repoUrl}/blob/main/LICENSE`} rel="noopener noreferrer">MIT License</a>.
+    </p>
+
+    <h2>Personal data</h2>
+    <p>
+      Details about server logs, contact email retention, and your rights are on the{' '}
+      <a href="/privacy">privacy page</a>.
+    </p>
+  </article>
+</Base>

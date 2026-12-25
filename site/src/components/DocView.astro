@@ -1,0 +1,100 @@
+---
+import Base from '../layouts/Base.astro'
+import Icon from './Icon.astro'
+import { docGroups, getDocs, type Doc } from '../lib/docs'
+
+interface Props {
+  doc: Doc
+}
+
+const { doc } = Astro.props
+const groups = docGroups()
+const all = getDocs()
+const index = all.findIndex((d) => d.slug === doc.slug)
+const prev = index > 0 ? all[index - 1] : null
+const next = index >= 0 && index < all.length - 1 ? all[index + 1] : null
+const toc = doc.headings.filter((h) => h.depth === 2 || h.depth === 3)
+---
+<Base title={doc.navTitle} description={doc.description} active="docs">
+  <div class="wrap docs-shell">
+    <aside class="docs-sidebar" aria-label="Documentation navigation">
+      <button type="button" class="search-trigger" data-search-open>
+        <span class="search-trigger-left">
+          <Icon name="search" size={14} />
+          <span>Search docs…</span>
+        </span>
+        <kbd>⌘K</kbd>
+      </button>
+
+      {groups.map((group) => (
+        <nav class="docs-group" aria-label={group.title}>
+          <h2>{group.title}</h2>
+          <ul>
+            {group.docs.map((item) => (
+              <li>
+                <a
+                  href={`/docs/${item.slug}`}
+                  aria-current={item.slug === doc.slug ? 'page' : undefined}
+                >
+                  {item.navTitle}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      ))}
+    </aside>
+
+    <article class="docs-article">
+      <div class="prose" data-pagefind-body set:html={doc.html} />
+
+      <footer class="docs-footer">
+        <nav class="docs-pager" aria-label="Adjacent documentation pages">
+          {prev ? (
+            <a class="pager-link" href={`/docs/${prev.slug}`}>
+              <span>← Previous</span>
+              <strong>{prev.navTitle}</strong>
+            </a>
+          ) : (
+            <span />
+          )}
+          {next && (
+            <a class="pager-link next" href={`/docs/${next.slug}`}>
+              <span>Next →</span>
+              <strong>{next.navTitle}</strong>
+            </a>
+          )}
+        </nav>
+        <a class="docs-edit" href={doc.editUrl} rel="noopener noreferrer">
+          Edit docs/{doc.file} on GitHub ↗
+        </a>
+      </footer>
+    </article>
+
+    {toc.length > 0 && (
+      <aside class="docs-toc" aria-label="On this page" data-toc>
+        <h2>On this page</h2>
+        <ul>
+          {toc.map((heading) => (
+            <li class={`depth-${heading.depth}`}>
+              <a href={`#${heading.id}`}>{heading.text}</a>
+            </li>
+          ))}
+        </ul>
+      </aside>
+    )}
+  </div>
+
+  <dialog class="search-dialog" data-search aria-label="Search documentation">
+    <div class="search-head">
+      <Icon name="search" size={16} />
+      <input
+        type="search"
+        placeholder="Search piframe docs…"
+        autocomplete="off"
+        spellcheck="false"
+      />
+    </div>
+    <div class="search-results" data-search-results></div>
+  </dialog>
+</Base>

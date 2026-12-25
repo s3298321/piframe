@@ -55,20 +55,22 @@ test('GitHub metadata fetch degrades gracefully when offline with no cache', asy
 test('verify-dist HTML audit enforces strict CSP and safe download URLs', async () => {
   const { auditHtml } = await import('./verify-dist.mjs')
   const resolvers = {
+    currentFile: '/dist/index.html',
     pageFor: (pathname) =>
       pathname === '/download'
         ? '/dist/download/index.html'
         : pathname === '/_astro/index.abc.css'
           ? '/dist/_astro/index.abc.css'
           : null,
-    idsFor: () => new Set(['top'])
+    idsFor: (file) => (file === '/dist/index.html' ? new Set(['top']) : new Set())
   }
 
-  // Valid HTML with JSON-LD + valid versioned DMG + /download
+  // Valid HTML with JSON-LD + same-page anchor + valid versioned DMG + /download
   const clean = `<!doctype html><html><head>
     <link rel="stylesheet" href="/_astro/index.abc.css">
     <script type="application/ld+json">{"@type":"SoftwareApplication"}</script>
   </head><body>
+    <a href="#top">Top</a>
     <a href="https://github.com/s3298321/piframe/releases/download/v0.1.0/piframe-mac-arm64.dmg" data-download>Download</a>
     <a href="/download" data-download>All downloads</a>
     <script type="module" src="/_astro/site.abc.js"></script>

@@ -1,0 +1,108 @@
+---
+import Base from '../layouts/Base.astro'
+import Icon from '../components/Icon.astro'
+import { extensions } from '../lib/data'
+
+const categories = ['File handlers', 'Workspaces', 'Chat & tools', 'Privacy'] as const
+const grouped = categories
+  .map((category) => ({
+    category,
+    items: extensions.filter((e) => e.category === category)
+  }))
+  .filter((g) => g.items.length > 0)
+
+function formatExtPreview(exts: string[]): string[] {
+  if (exts.length <= 6) return exts
+  return [...exts.slice(0, 5), `+${exts.length - 5} more`]
+}
+---
+<Base
+  title="Extensions"
+  description="First-party Pi and piframe extensions: Markdown, text & code, PDF, Word/Excel, Python notebooks, SVG, encrypted private files, Organizer, and OpenCourse."
+  active="extensions"
+>
+  <section class="page-head">
+    <div class="wrap">
+      <span class="eyebrow">Extensions</span>
+      <h1>Add only the viewers and tools you need</h1>
+      <p>
+        piframe ships with zero built-in file viewers and zero bundled extensions. Every package
+        below is a standard Pi extension you can install from <strong>Settings → Extensions</strong>{' '}
+        or with <code>pi install</code>.
+      </p>
+    </div>
+  </section>
+
+  <div class="wrap page-body">
+    <div class="code-card">
+      <div class="code-card-head">
+        <span>Install globally or per trusted vault</span>
+        <button
+          type="button"
+          class="copy-btn"
+          data-copy="pi install npm:piframe-markdown npm:piframe-text-editor"
+        >
+          <Icon name="copy" size={13} />
+          <span data-copy-label>Copy</span>
+        </button>
+      </div>
+      <pre><code><span class="prompt">$</span> pi install npm:piframe-markdown npm:piframe-text-editor  <span class="comment"># or paste npm:&lt;name&gt; in Settings → Extensions</span></code></pre>
+    </div>
+
+    {grouped.map(({ category, items }) => (
+      <section class="ext-page-group">
+        <h2>{category}</h2>
+        <div class="ext-cards">
+          {items.map((ext) => (
+            <article class="ext-card">
+              <div class="ext-card-top">
+                <span class="ext-card-name">{ext.name}</span>
+                <a class="ext-card-src" href={ext.repoUrl} rel="noopener noreferrer">
+                  Source ↗
+                </a>
+              </div>
+              <p>{ext.description}</p>
+              <div class="ext-card-meta">
+                {ext.surfaces.map((s) => (
+                  <span class="chip">{s}</span>
+                ))}
+                {formatExtPreview(ext.fileExtensions).map((fe) => (
+                  <span class="chip">{fe}</span>
+                ))}
+              </div>
+              <div class="ext-install">
+                <code>pi install {ext.installSpec}</code>
+                <button
+                  type="button"
+                  class="copy-btn"
+                  data-copy={`pi install ${ext.installSpec}`}
+                >
+                  <Icon name="copy" size={12} />
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+    ))}
+
+    <section class="dl-section">
+      <h2>Writing your own</h2>
+      <p class="section-lede">
+        Any Pi package can register file handlers, left-ribbon workspaces, inline chat blocks,
+        settings tabs, or a main-process file layer via a <code>"piframe"</code> manifest block.
+      </p>
+      <div class="split-cta">
+        <a class="arrow-link" href="/docs/building-extensions">
+          <span>Building extensions guide</span>
+          <Icon name="arrow-right" size={16} />
+        </a>
+        <a class="arrow-link" href="/docs/extensions">
+          <span>Extensions reference</span>
+          <Icon name="arrow-right" size={16} />
+        </a>
+      </div>
+    </section>
+  </div>
+</Base>

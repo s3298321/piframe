@@ -1,0 +1,22 @@
+---
+import Base from '../layouts/Base.astro'
+import Icon from '../components/Icon.astro'
+---
+<Base title="Page not found" description="That page does not exist on piframe.dev." noindex>
+  <section class="wrap not-found">
+    <span class="eyebrow">404</span>
+    <h1>Page not found</h1>
+    <p>That address does not exist on piframe.dev.</p>
+    <div class="not-found-links">
+      <a class="btn" href="/">Back to home</a>
+      <a class="arrow-link" href="/docs/getting-started">
+        <span>Documentation</span>
+        <Icon name="arrow-right" size={15} />
+      </a>
+      <a class="arrow-link" href="/download">
+        <span>Download</span>
+        <Icon name="arrow-right" size={15} />
+      </a>
+    </div>
+  </section>
+</Base>

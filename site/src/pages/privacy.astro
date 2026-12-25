@@ -1,0 +1,137 @@
+---
+import Base from '../layouts/Base.astro'
+import { SITE } from '../site.config'
+
+const updated = 'December 25, 2026'
+const host = SITE.url.replace(/^https?:\/\//, '')
+const mail = `mailto:${SITE.contactEmail}`
+---
+<Base
+  title="Privacy"
+  description="What piframe and piframe.dev store and send, why, for how long, and how to contact the publisher."
+>
+  <article class="wrap legal-article prose">
+    <span class="eyebrow">Last updated {updated}</span>
+    <h1>Privacy</h1>
+    <p>
+      This page explains what the piframe desktop app, this website ({host}), and its contact email
+      store and send, why, for how long, and what rights you have.
+    </p>
+
+    <h2>Who is responsible</h2>
+    <p>
+      {host} is run by <strong>{SITE.operator}</strong>, a private individual in France, for free
+      and without any commercial purpose. {SITE.operator} is the controller of the personal data
+      described here. Write to <a href={mail}>{SITE.contactEmail}</a> about anything on this page.
+    </p>
+
+    <h2>The piframe desktop app</h2>
+    <ul>
+      <li>
+        <strong>Local-first storage.</strong> Your folders, files, Pi JSONL sessions, preferences,
+        and credentials stay on your Mac under <code>~/.pi/agent/</code>, <code>~/.piframe/</code>,
+        and the folders you open. There is no piframe account or cloud sync server.
+      </li>
+      <li>
+        <strong>No analytics or telemetry.</strong> The app collects no usage metrics and contacts
+        no piframe backend.
+      </li>
+      <li>
+        <strong>Providers and tools you configure.</strong> When you chat, use voice/dictation,
+        connect an MCP server, or install extensions, piframe sends requests directly to the model
+        providers, MCP servers, or package registries you configured, under their respective
+        privacy policies.
+      </li>
+      <li>
+        <strong>Optional update checks.</strong> piframe checks GitHub Releases only when you click
+        <em>Check for updates</em> in <strong>Settings → Updates</strong>, or periodically if you
+        explicitly turn on automatic update checks (off by default). GitHub sees your IP address
+        and app version for that request, as for any download.
+      </li>
+    </ul>
+
+    <h2>This website ({host})</h2>
+    <ul>
+      <li>
+        <strong>No cookies, no analytics, no third-party requests.</strong> Fonts are self-hosted,
+        search runs locally in your browser (Pagefind), and pages load assets from {host} only.
+      </li>
+      <li>
+        <strong>Server access logs.</strong> The site is served by Amazon CloudFront, which logs
+        standard request metadata (IP address, timestamp, requested path, user agent). Logs are
+        kept for 30 days for security and operation, then deleted automatically.
+      </li>
+      <li>
+        <strong>Downloads.</strong> Download buttons point to GitHub Releases on{' '}
+        <code>github.com</code>; GitHub handles those downloads under its own privacy policy.
+      </li>
+    </ul>
+
+    <h2>Writing to {SITE.contactEmail}</h2>
+    <p>
+      Mail sent to <a href={mail}>{SITE.contactEmail}</a> is received by Amazon SES, stored raw in
+      S3 for 90 days, and forwarded to the operator’s mailbox at Proton Mail (Switzerland), where it
+      is kept for as long as the conversation requires.
+    </p>
+
+    <h2>Summary of data, legal basis, and retention</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>What</th>
+            <th>Why</th>
+            <th>Legal basis (GDPR)</th>
+            <th>Retention</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>CloudFront access logs ({host})</td>
+            <td>Security, abuse prevention, and keeping the site running</td>
+            <td>Legitimate interest, art. 6(1)(f)</td>
+            <td>30 days</td>
+          </tr>
+          <tr>
+            <td>Mail to {SITE.contactEmail}</td>
+            <td>Reading and answering your message</td>
+            <td>Legitimate interest, art. 6(1)(f)</td>
+            <td>90 days in AWS S3; duration of conversation in Proton Mail</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>No data is sold, shared for marketing, or used for profiling or automated decisions.</p>
+
+    <h2>Processors and transfers</h2>
+    <ul>
+      <li>
+        <strong>Amazon Web Services</strong> hosts {host} and receives/forwards mail for
+        {SITE.contactEmail} in AWS US East (N. Virginia), under AWS’s Data Processing Addendum
+        (including EU Standard Contractual Clauses and EU-U.S. Data Privacy Framework).
+      </li>
+      <li>
+        <strong>Proton</strong> (Switzerland) hosts the operator’s mailbox. Switzerland is
+        recognized by the European Commission as providing adequate data protection.
+      </li>
+      <li>
+        <strong>GitHub</strong> serves app downloads and release feeds as an independent
+        controller.
+      </li>
+    </ul>
+
+    <h2>Your rights</h2>
+    <p>
+      Under the GDPR you may request access to, correction of, deletion of, or restriction on
+      personal data held about you by writing to <a href={mail}>{SITE.contactEmail}</a>. You can
+      also file a complaint with the CNIL, France’s data protection authority, at{' '}
+      <a href="https://www.cnil.fr/fr/plaintes" rel="noopener noreferrer">cnil.fr</a>.
+    </p>
+
+    <h2>Related</h2>
+    <p>
+      See also the <a href="/legal">legal notice</a> and{' '}
+      <a href="/docs/storage-and-privacy">Storage and privacy</a> in the documentation.
+    </p>
+  </article>
+</Base>

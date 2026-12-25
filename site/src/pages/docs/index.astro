@@ -1,0 +1,7 @@
+---
+import DocView from '../../components/DocView.astro'
+import { getDocs } from '../../lib/docs'
+
+const first = getDocs()[0]!
+---
+<DocView doc={first} />
