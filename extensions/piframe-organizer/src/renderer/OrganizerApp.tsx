@@ -500,7 +500,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
             }
             onClick={() => openCreateModal('goal')}
           >
-            Goal
+            Strategic Goal
           </Button>
           <Button
             variant="primary"
