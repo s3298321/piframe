@@ -13,6 +13,9 @@ import {
   type RefObject
 } from 'react'
 import { createPortal } from 'react-dom'
+import { Icon } from './Icon.js'
+
+const SUBMENU_FALLBACK_WIDTH = 184
 
 export interface MenuItem {
   id: string
@@ -26,7 +29,12 @@ export interface MenuItem {
   checkType?: 'checkbox' | 'radio'
   danger?: boolean
   disabled?: boolean
-  onSelect: () => void
+  children?: MenuItem[]
+  onSelect?: () => void
+}
+
+function hasSubmenu(item: MenuItem): item is MenuItem & { children: MenuItem[] } {
+  return Array.isArray(item.children) && item.children.length > 0
 }
 
 interface MenuPortalProps {
@@ -41,6 +49,12 @@ interface MenuPortalProps {
   closeOnSelect?: boolean
   items: MenuItem[]
   onClose: (restoreFocus?: boolean) => void
+  onCloseRoot?: (restoreFocus?: boolean) => void
+  portalNodesRef?: RefObject<Set<HTMLElement>>
+  isSubmenu?: boolean
+  parentAnchorRef?: RefObject<HTMLElement | null>
+  autoFocusOnOpen?: boolean
+  focusRequestTick?: number
 }
 
 function MenuPortal({
@@ -54,18 +68,83 @@ function MenuPortal({
   disabled = false,
   closeOnSelect = true,
   items,
-  onClose
+  onClose,
+  onCloseRoot,
+  portalNodesRef,
+  isSubmenu = false,
+  parentAnchorRef,
+  autoFocusOnOpen = true,
+  focusRequestTick = 0
 }: MenuPortalProps): JSX.Element | null {
   const [at, setAt] = useState<{ top: number; left: number } | null>(null)
   const [active, setActive] = useState(0)
+  const [openSubmenuIndex, setOpenSubmenuIndex] = useState<number | null>(null)
+  const [submenuAutoFocus, setSubmenuAutoFocus] = useState(false)
+  const [submenuFocusTick, setSubmenuFocusTick] = useState(0)
   const panel = useRef<HTMLDivElement | null>(null)
+  const ownPortalNodesRef = useRef<Set<HTMLElement>>(new Set())
+  const sharedPortalNodesRef = portalNodesRef ?? ownPortalNodesRef
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const submenuAnchorRef = useRef<HTMLElement | null>(null)
+  const openSubmenuIndexRef = useRef<number | null>(null)
+  openSubmenuIndexRef.current = openSubmenuIndex
   const typed = useRef<{ text: string; at: number }>({ text: '', at: 0 })
   const itemsRef = useRef(items)
   itemsRef.current = items
+  const closeRoot = onCloseRoot ?? onClose
+
+  const openSubmenu = useCallback((index: number, focus: boolean): void => {
+    setOpenSubmenuIndex(index)
+    setSubmenuAutoFocus(focus)
+    setSubmenuFocusTick((tick) => (focus ? tick + 1 : 0))
+  }, [])
+
+  const clearSubmenu = useCallback((): void => {
+    setOpenSubmenuIndex(null)
+    setSubmenuAutoFocus(false)
+    setSubmenuFocusTick(0)
+  }, [])
+
+  const closeSubmenu = useCallback(
+    (restoreFocus = true): void => {
+      const idx = openSubmenuIndexRef.current
+      clearSubmenu()
+      if (restoreFocus && idx !== null) {
+        itemRefs.current[idx]?.focus()
+      }
+    },
+    [clearSubmenu]
+  )
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const node = panel.current
+    if (!node) return
+    const set = sharedPortalNodesRef.current
+    set.add(node)
+    return () => {
+      set.delete(node)
+    }
+  }, [open, sharedPortalNodesRef])
 
   useLayoutEffect(() => {
     if (!open) {
       setAt(null)
+      clearSubmenu()
+      return
+    }
+    if (isSubmenu) {
+      const parentButton = parentAnchorRef?.current
+      if (!parentButton) return
+      const parentBox = parentButton.getBoundingClientRect()
+      const width = panel.current?.offsetWidth || SUBMENU_FALLBACK_WIDTH
+      const height = panel.current?.offsetHeight ?? 0
+      const left =
+        parentBox.right + width <= window.innerWidth - 8
+          ? parentBox.right - 2
+          : Math.max(8, parentBox.left - width + 2)
+      const top = Math.max(8, Math.min(parentBox.top - 4, window.innerHeight - height - 8))
+      setAt({ top, left })
       return
     }
     const width = panel.current?.offsetWidth ?? 0
@@ -113,32 +192,55 @@ function MenuPortal({
     }
     follow()
     return () => cancelAnimationFrame(frame)
-  }, [open, align, side, items.length, point, anchorRef])
+  }, [open, align, side, items.length, point, anchorRef, isSubmenu, parentAnchorRef, clearSubmenu])
 
   useEffect(() => {
     if (!open) return
+    clearSubmenu()
+    if (isSubmenu && !autoFocusOnOpen) {
+      setActive(-1)
+      return
+    }
     const checked = itemsRef.current.findIndex((item) => item.checked && !item.disabled)
     const firstEnabled = itemsRef.current.findIndex((item) => !item.disabled)
     setActive(checked >= 0 ? checked : firstEnabled)
     panel.current?.focus()
-  }, [open, point])
+  }, [open, point, isSubmenu, autoFocusOnOpen, clearSubmenu])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !isSubmenu || !focusRequestTick) return
+    setActive((current) => {
+      if (current >= 0 && !itemsRef.current[current]?.disabled) return current
+      const checked = itemsRef.current.findIndex((item) => item.checked && !item.disabled)
+      const firstEnabled = itemsRef.current.findIndex((item) => !item.disabled)
+      return checked >= 0 ? checked : firstEnabled
+    })
+    panel.current?.focus()
+  }, [open, isSubmenu, focusRequestTick])
+
+  useEffect(() => {
+    if (!open || isSubmenu) return
     const onDown = (event: MouseEvent): void => {
       const target = event.target as Node
-      if (panel.current?.contains(target) || anchorRef?.current?.contains(target)) return
-      onClose(false)
+      if (anchorRef?.current?.contains(target)) return
+      for (const node of sharedPortalNodesRef.current) {
+        if (node.contains(target)) return
+      }
+      closeRoot(false)
     }
-    const onMove = (): void => onClose(false)
+    const onMove = (): void => closeRoot(false)
     const onScroll = (event: Event): void => {
       const target = event.target as Node | null
-      if (target && panel.current?.contains(target)) return
+      if (target) {
+        for (const node of sharedPortalNodesRef.current) {
+          if (node.contains(target)) return
+        }
+      }
       if (target instanceof Element && target.closest('[hidden]')) return
       if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return
       const anchor = anchorRef?.current
       if (anchor && target instanceof Element && !target.contains(anchor)) return
-      onClose(false)
+      closeRoot(false)
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('contextmenu', onDown, true)
@@ -150,26 +252,54 @@ function MenuPortal({
       window.removeEventListener('resize', onMove)
       window.removeEventListener('scroll', onScroll, true)
     }
-  }, [open, anchorRef, onClose])
+  }, [open, isSubmenu, anchorRef, closeRoot, sharedPortalNodesRef])
 
   if (!open) return null
 
-  const choose = (item: MenuItem): void => {
+  const openItem = openSubmenuIndex !== null ? items[openSubmenuIndex] : undefined
+  const openSubmenuItems =
+    openItem && !openItem.disabled && hasSubmenu(openItem) ? openItem.children : null
+
+  const choose = (item: MenuItem, index: number, fromKeyboard = false): void => {
     if (item.disabled || disabled) return
-    if (closeOnSelect) onClose(true)
+    if (hasSubmenu(item)) {
+      openSubmenu(index, fromKeyboard)
+      return
+    }
+    if (closeOnSelect) closeRoot(true)
     else panel.current?.focus({ preventScroll: true })
-    item.onSelect()
+    item.onSelect?.()
   }
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === 'Escape') {
       event.preventDefault()
+      event.stopPropagation()
       onClose(true)
+      return
+    }
+    if (event.key === 'ArrowLeft') {
+      if (isSubmenu) {
+        event.preventDefault()
+        event.stopPropagation()
+        onClose(true)
+      }
+      return
+    }
+    if (event.key === 'ArrowRight') {
+      const item = active >= 0 ? items[active] : undefined
+      if (item && !item.disabled && hasSubmenu(item)) {
+        event.preventDefault()
+        event.stopPropagation()
+        openSubmenu(active, true)
+      }
       return
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
+      event.stopPropagation()
       if (!items.length || items.every((item) => item.disabled)) return
+      clearSubmenu()
       const step = event.key === 'ArrowDown' ? 1 : -1
       setActive((current) => {
         let next = current < 0 ? (step > 0 ? 0 : items.length - 1) : (current + step + items.length) % items.length
@@ -183,7 +313,9 @@ function MenuPortal({
     }
     if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault()
+      event.stopPropagation()
       if (!items.length) return
+      clearSubmenu()
       if (event.key === 'Home') {
         const first = items.findIndex((item) => !item.disabled)
         setActive(first)
@@ -201,11 +333,13 @@ function MenuPortal({
     }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
+      event.stopPropagation()
       const item = active >= 0 ? items[active] : undefined
-      if (item) choose(item)
+      if (item) choose(item, active, true)
       return
     }
     if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.stopPropagation()
       const now = Date.now()
       const text =
         (now - typed.current.at < 700 ? typed.current.text : '') + event.key.toLowerCase()
@@ -213,67 +347,122 @@ function MenuPortal({
       const found = items.findIndex(
         (item) => !item.disabled && item.label.toLowerCase().startsWith(text)
       )
-      if (found >= 0) setActive(found)
+      if (found >= 0) {
+        clearSubmenu()
+        setActive(found)
+      }
     }
   }
 
-  return createPortal(
-    <div
-      ref={panel}
-      className={`pf-menu-panel menu-panel shared-menu${panelClassName ? ` ${panelClassName}` : ''}`}
-      role="menu"
-      tabIndex={-1}
-      style={{
-        top: at?.top ?? -9999,
-        left: at?.left ?? -9999,
-        visibility: at ? 'visible' : 'hidden'
-      }}
-      onKeyDown={onKeyDown}
-    >
-      {heading && (
-        <div className="pf-menu-heading menu-heading" role="presentation">
-          {heading}
-        </div>
-      )}
-      {items.map((item, i) => (
-        <Fragment key={item.id}>
-          {i > 0 && item.separatorBefore && (
-            <div className="pf-menu-separator menu-separator" role="separator" />
-          )}
-          {item.headingBefore && (
+  return (
+    <>
+      {createPortal(
+        <div
+          ref={panel}
+          className={`pf-menu-panel menu-panel shared-menu${isSubmenu ? ' pf-menu-panel--submenu' : ''}${
+            panelClassName ? ` ${panelClassName}` : ''
+          }`}
+          role="menu"
+          tabIndex={-1}
+          style={{
+            top: at?.top ?? -9999,
+            left: at?.left ?? -9999,
+            visibility: at ? 'visible' : 'hidden'
+          }}
+          onKeyDown={onKeyDown}
+        >
+          {heading && (
             <div className="pf-menu-heading menu-heading" role="presentation">
-              {item.headingBefore}
+              {heading}
             </div>
           )}
-          <button
-            type="button"
-            disabled={item.disabled}
-            role={
-              item.checked === undefined
-                ? 'menuitem'
-                : item.checkType === 'checkbox'
-                  ? 'menuitemcheckbox'
-                  : 'menuitemradio'
-            }
-            {...(item.checked === undefined ? {} : { 'aria-checked': item.checked })}
-            className={`pf-menu-item menu-item${!item.disabled && i === active ? ' active' : ''}${
-              item.danger ? ' danger' : ''
-            }${item.checked ? ' checked' : ''}${item.className ? ` ${item.className}` : ''}`}
-            onMouseEnter={() => setActive(item.disabled ? -1 : i)}
-            onClick={() => choose(item)}
-          >
-            {item.icon && (
-              <span className="pf-menu-item-icon menu-item-icon" aria-hidden="true">
-                {item.icon}
-              </span>
-            )}
-            <span className="pf-menu-item-label menu-item-label">{item.label}</span>
-            {item.hint && <span className="pf-menu-item-hint menu-item-hint">{item.hint}</span>}
-          </button>
-        </Fragment>
-      ))}
-    </div>,
-    document.body
+          {items.map((item, i) => {
+            const submenu = hasSubmenu(item)
+            const submenuOpen = submenu && openSubmenuIndex === i
+            return (
+              <Fragment key={item.id}>
+                {i > 0 && item.separatorBefore && (
+                  <div className="pf-menu-separator menu-separator" role="separator" />
+                )}
+                {item.headingBefore && (
+                  <div className="pf-menu-heading menu-heading" role="presentation">
+                    {item.headingBefore}
+                  </div>
+                )}
+                <button
+                  ref={(el) => {
+                    itemRefs.current[i] = el
+                    if (openSubmenuIndex === i) submenuAnchorRef.current = el
+                  }}
+                  type="button"
+                  disabled={item.disabled}
+                  role={
+                    item.checked === undefined
+                      ? 'menuitem'
+                      : item.checkType === 'checkbox'
+                        ? 'menuitemcheckbox'
+                        : 'menuitemradio'
+                  }
+                  {...(item.checked === undefined ? {} : { 'aria-checked': item.checked })}
+                  {...(submenu ? { 'aria-haspopup': 'menu' as const, 'aria-expanded': submenuOpen } : {})}
+                  className={`pf-menu-item menu-item${
+                    !item.disabled && (i === active || submenuOpen) ? ' active' : ''
+                  }${item.danger ? ' danger' : ''}${item.checked ? ' checked' : ''}${
+                    item.className ? ` ${item.className}` : ''
+                  }`}
+                  onMouseEnter={() => {
+                    if (item.disabled) {
+                      setActive(-1)
+                      clearSubmenu()
+                      return
+                    }
+                    setActive(i)
+                    if (submenu) {
+                      openSubmenu(i, false)
+                    } else {
+                      clearSubmenu()
+                    }
+                  }}
+                  onClick={() => choose(item, i, false)}
+                >
+                  {item.icon && (
+                    <span className="pf-menu-item-icon menu-item-icon" aria-hidden="true">
+                      {item.icon}
+                    </span>
+                  )}
+                  <span className="pf-menu-item-label menu-item-label">{item.label}</span>
+                  {item.hint && <span className="pf-menu-item-hint menu-item-hint">{item.hint}</span>}
+                  {submenu && (
+                    <span className="pf-menu-submenu-chevron" aria-hidden="true">
+                      <Icon name="chevronRight" size={12} />
+                    </span>
+                  )}
+                </button>
+              </Fragment>
+            )
+          })}
+        </div>,
+        document.body
+      )}
+      {openItem && openSubmenuItems && (
+        <MenuPortal
+          key={openItem.id}
+          open={true}
+          point={null}
+          panelClassName={panelClassName}
+          disabled={disabled}
+          closeOnSelect={closeOnSelect}
+          items={openSubmenuItems}
+          onClose={closeSubmenu}
+          onCloseRoot={closeRoot}
+          portalNodesRef={sharedPortalNodesRef}
+          isSubmenu={true}
+          parentAnchorRef={submenuAnchorRef}
+          autoFocusOnOpen={submenuAutoFocus}
+          focusRequestTick={submenuFocusTick}
+        />
+      )}
+    </>
   )
 }
 

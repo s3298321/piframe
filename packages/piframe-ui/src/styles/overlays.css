@@ -150,6 +150,18 @@
   font-size: 0.74rem;
 }
 
+.pf-menu-submenu-chevron {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.pf-menu-panel--submenu {
+  z-index: 901;
+}
+
 .pf-menu-panel:not(.pf-menu--no-check) > .pf-menu-item.checked::after {
   content: '';
   flex: none;

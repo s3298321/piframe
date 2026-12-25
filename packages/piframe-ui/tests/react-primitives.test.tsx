@@ -276,3 +276,156 @@ describe('@piframe/ui React primitives', () => {
     expect(document.body.querySelector('.pf-menu-panel')).toBeNull()
   })
 })
+
+describe('Menu & ContextMenu cascading submenus', () => {
+  it('opens a child submenu on hover, invokes leaf onSelect, and closes all levels', () => {
+    const onSelectLeaf = vi.fn()
+    const onClose = vi.fn()
+    mount(
+      <ContextMenu
+        point={{ x: 40, y: 40 }}
+        onClose={onClose}
+        items={[
+          {
+            id: 'associate',
+            label: 'Associate to tactical',
+            children: [
+              { id: 't1', label: 'Finish Lab', checked: true, checkType: 'checkbox', onSelect: onSelectLeaf },
+              { id: 't2', label: 'Renew passport', onSelect: vi.fn() }
+            ]
+          }
+        ]}
+      />
+    )
+    const parent = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (el) => /Associate to tactical/i.test(el.textContent ?? '')
+    )!
+    expect(parent.getAttribute('aria-haspopup')).toBe('menu')
+    expect(parent.getAttribute('aria-expanded')).toBe('false')
+    act(() => {
+      parent.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+    expect(parent.getAttribute('aria-expanded')).toBe('true')
+    const leaf = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')
+    ).find((el) => /Finish Lab/i.test(el.textContent ?? ''))!
+    expect(leaf).toBeDefined()
+    expect(leaf.getAttribute('aria-checked')).toBe('true')
+    // Mousedown inside child submenu must not close menu before click fires
+    act(() => {
+      leaf.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    })
+    expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(2)
+    act(() => {
+      leaf.click()
+    })
+    expect(onSelectLeaf).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('navigates into submenu with ArrowRight and exits back with ArrowLeft', () => {
+    mount(
+      <ContextMenu
+        point={{ x: 40, y: 40 }}
+        onClose={vi.fn()}
+        items={[
+          {
+            id: 'parent',
+            label: 'Associate',
+            children: [{ id: 'child', label: 'Tactical A', onSelect: vi.fn() }]
+          }
+        ]}
+      />
+    )
+    const menus = document.body.querySelectorAll('[role="menu"]')
+    act(() => {
+      menus[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    const allMenus = document.body.querySelectorAll('[role="menu"]')
+    expect(allMenus).toHaveLength(2)
+    expect(document.activeElement).toBe(allMenus[1])
+    act(() => {
+      allMenus[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    })
+    expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(1)
+  })
+
+  it('flips submenu to the left when insufficient viewport width exists on the right', () => {
+    const innerWidthSpy = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(300)
+    try {
+      mount(
+        <ContextMenu
+          point={{ x: 240, y: 40 }}
+          onClose={vi.fn()}
+          items={[
+            {
+              id: 'parent',
+              label: 'Associate',
+              children: [{ id: 'child', label: 'Tactical A', onSelect: vi.fn() }]
+            }
+          ]}
+        />
+      )
+      const parent = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+        (el) => /Associate/i.test(el.textContent ?? '')
+      )!
+      vi.spyOn(parent, 'getBoundingClientRect').mockReturnValue({
+        left: 200,
+        right: 290,
+        top: 40,
+        bottom: 68,
+        width: 90,
+        height: 28,
+        x: 200,
+        y: 40,
+        toJSON: () => ({})
+      } as DOMRect)
+      act(() => {
+        parent.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      })
+      const submenus = document.body.querySelectorAll<HTMLElement>('[role="menu"]')
+      expect(submenus).toHaveLength(2)
+      const leftVal = Number.parseFloat(submenus[1]!.style.left)
+      expect(leftVal).toBeLessThan(200)
+    } finally {
+      innerWidthSpy.mockRestore()
+    }
+  })
+
+  it('closes only the child submenu on Escape, restores focus to parent item, and closes all on outside click', () => {
+    const onClose = vi.fn()
+    mount(
+      <ContextMenu
+        point={{ x: 40, y: 40 }}
+        onClose={onClose}
+        items={[
+          {
+            id: 'parent',
+            label: 'Associate',
+            children: [{ id: 'child', label: 'Tactical A', onSelect: vi.fn() }]
+          }
+        ]}
+      />
+    )
+    const parent = document.body.querySelector<HTMLButtonElement>('[role="menuitem"]')!
+    act(() => {
+      document.body
+        .querySelector('[role="menu"]')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    const allMenus = document.body.querySelectorAll('[role="menu"]')
+    expect(allMenus).toHaveLength(2)
+
+    act(() => {
+      allMenus[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(parent)
+
+    act(() => {
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
