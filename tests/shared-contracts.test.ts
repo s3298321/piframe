@@ -81,4 +81,15 @@ describe('shared contracts', () => {
     expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval' piframe-ext:;")
     expect(csp).not.toContain("'unsafe-eval'")
   })
+
+  it('defines smooth left-ribbon drag, shift, settle, and reduced-motion rules in styles.css', () => {
+    const css = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    expect(css).toContain('.left-ribbon-item.is-shifting')
+    expect(css).toContain('.left-ribbon-item.is-dragging')
+    expect(css).toContain('.left-ribbon-item.is-settling')
+    expect(css).toContain('prefers-reduced-motion: reduce')
+  })
 })

@@ -7,7 +7,13 @@ import type {
   PiframeWorkspaceContribution,
   ThemeState
 } from '../../src/shared/types'
-import LeftRibbon from '../../src/renderer/components/LeftRibbon'
+import LeftRibbon, { FILES_RIBBON_KEY } from '../../src/renderer/components/LeftRibbon'
+import {
+  buildOrderedRibbonItems,
+  computeDragTargetIndex,
+  computeSiblingShift,
+  spliceVisibleRibbonOrder
+} from '../../src/renderer/components/ribbon-order'
 import OpenWithDialog from '../../src/renderer/components/OpenWithDialog'
 import VaultTrustDialog from '../../src/renderer/components/VaultTrustDialog'
 import type {
@@ -548,5 +554,454 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     expect(promptMount).toHaveBeenCalledTimes(1)
     expect(viewerMount).not.toHaveBeenCalled()
     expect(container.textContent).toContain('Unlock Private Files Prompt')
+  })
+})
+
+describe('LeftRibbon ordering & drag-and-drop reordering', () => {
+  let container: HTMLDivElement
+  let root: Root
+
+  const workspaces: PiframeWorkspaceContribution[] = [
+    {
+      extensionId: 'opencourse',
+      id: 'courses',
+      label: 'Courses',
+      iconUrl: 'piframe-ext://opencourse/icon.svg',
+      entryUrl: 'piframe-ext://opencourse/piframe/ws.mjs?v=1'
+    },
+    {
+      extensionId: 'notes-ext',
+      id: 'graph',
+      label: 'Graph',
+      entryUrl: 'piframe-ext://notes-ext/piframe/ws.mjs?v=1'
+    }
+  ]
+
+  function dispatchPointer(
+    target: EventTarget,
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    init: { clientY?: number; clientX?: number; button?: number } = {}
+  ): void {
+    const EventCtor = typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent
+    target.dispatchEvent(
+      new EventCtor(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: init.clientX ?? 20,
+        clientY: init.clientY ?? 0,
+        button: init.button ?? 0
+      })
+    )
+  }
+
+  function mockSlotRects(rootEl: HTMLElement, pitch = 38, height = 32): HTMLElement[] {
+    const items = Array.from(rootEl.querySelectorAll<HTMLElement>('.left-ribbon-item'))
+    items.forEach((el, idx) => {
+      el.getBoundingClientRect = () =>
+        ({
+          top: idx * pitch,
+          bottom: idx * pitch + height,
+          left: 6,
+          right: 38,
+          width: 32,
+          height,
+          x: 6,
+          y: idx * pitch,
+          toJSON: () => ({})
+        }) as DOMRect
+    })
+    return items
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => {
+      root.unmount()
+    })
+    container.remove()
+    vi.useRealTimers()
+  })
+
+  it('orders Files and extension workspaces from savedOrder, appends unlisted items (including omitted Files), and preserves hidden/uninstalled slots on splice', () => {
+    expect(FILES_RIBBON_KEY).toBe('files')
+
+    const defaultItems = buildOrderedRibbonItems(workspaces, [], [])
+    expect(defaultItems.map((item) => item.key)).toEqual([
+      'files',
+      'opencourse:courses',
+      'notes-ext:graph'
+    ])
+
+    // Manual config places Files last, lists an uninstalled key, and omits Graph -> Graph appends cleanly.
+    const customItems = buildOrderedRibbonItems(
+      workspaces,
+      [],
+      ['uninstalled:ws', 'opencourse:courses', 'files', 'opencourse:courses']
+    )
+    expect(customItems.map((item) => item.key)).toEqual([
+      'opencourse:courses',
+      'files',
+      'notes-ext:graph'
+    ])
+
+    // Manual config omitting 'files' appends 'files' cleanly without duplicating or dropping it.
+    const omittedFiles = buildOrderedRibbonItems(workspaces, [], ['notes-ext:graph'])
+    expect(omittedFiles.map((item) => item.key)).toEqual([
+      'notes-ext:graph',
+      'files',
+      'opencourse:courses'
+    ])
+
+    // Splice preserves hidden and uninstalled keys at their saved slots.
+    const saved = ['opencourse:courses', 'uninstalled:ws', 'files', 'notes-ext:graph']
+    const spliced = spliceVisibleRibbonOrder(
+      saved,
+      ['files', 'notes-ext:graph'],
+      ['notes-ext:graph', 'files']
+    )
+    expect(spliced).toEqual(['opencourse:courses', 'uninstalled:ws', 'notes-ext:graph', 'files'])
+
+    // Geometry helpers
+    expect(computeDragTargetIndex(0, 76, 38, 3)).toBe(2)
+    expect(computeDragTargetIndex(0, 999, 38, 3)).toBe(2)
+    expect(computeDragTargetIndex(2, -999, 38, 3)).toBe(0)
+    expect(computeSiblingShift(1, 0, 2, 38)).toBe(-38)
+    expect(computeSiblingShift(2, 0, 2, 38)).toBe(-38)
+    expect(computeSiblingShift(0, 2, 0, 38)).toBe(38)
+    expect(computeSiblingShift(1, 2, 0, 38)).toBe(38)
+    expect(computeSiblingShift(2, 0, 1, 38)).toBe(0)
+  })
+
+  it('reorders Files below extension icons via drag-and-drop with live sibling transforms, drop settle, and click suppression', () => {
+    const onSelectWorkspace = vi.fn()
+    const onReorderWorkspaces = vi.fn()
+
+    act(() => {
+      root.render(
+        <LeftRibbon
+          activeWorkspaceId="files"
+          workspaces={workspaces}
+          workspaceOrder={[]}
+          onSelectWorkspace={onSelectWorkspace}
+          onReorderWorkspaces={onReorderWorkspaces}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+
+    const img = container.querySelector<HTMLImageElement>('img.left-ribbon-custom-icon')!
+    expect(img.draggable).toBe(false)
+
+    const items = mockSlotRects(container)
+    expect(items.map((el) => el.dataset.ribbonKey)).toEqual([
+      'files',
+      'opencourse:courses',
+      'notes-ext:graph'
+    ])
+
+    // Start dragging Files (index 0) down past both extension icons (+76px)
+    act(() => {
+      dispatchPointer(items[0]!, 'pointerdown', { clientY: 16, button: 0 })
+    })
+    act(() => {
+      dispatchPointer(window, 'pointermove', { clientY: 16 + 76 })
+    })
+
+    // Dragged item lifts and follows pointer; both siblings shift up by -38px
+    expect(items[0]!.classList.contains('is-dragging')).toBe(true)
+    expect(items[0]!.style.transform).toContain('translateY(76px)')
+    expect(items[1]!.classList.contains('is-shifting')).toBe(true)
+    expect(items[1]!.style.transform).toBe('translateY(-38px)')
+    expect(items[2]!.style.transform).toBe('translateY(-38px)')
+
+    // Release -> settles smoothly, suppresses trailing click, then commits
+    act(() => {
+      dispatchPointer(window, 'pointerup', { clientY: 16 + 76 })
+    })
+    expect(items[0]!.classList.contains('is-settling')).toBe(true)
+
+    // Trailing synthetic click right after drag must NOT switch workspaces
+    const filesBtn = items[0]!.querySelector<HTMLButtonElement>('button')!
+    act(() => {
+      filesBtn.click()
+    })
+    expect(onSelectWorkspace).not.toHaveBeenCalled()
+
+    // Commit fires after settle duration
+    act(() => {
+      vi.advanceTimersByTime(160)
+    })
+    expect(onReorderWorkspaces).toHaveBeenCalledTimes(1)
+    expect(onReorderWorkspaces).toHaveBeenCalledWith([
+      'opencourse:courses',
+      'notes-ext:graph',
+      'files'
+    ])
+  })
+
+  it('reorders an extension icon above Files and respects saved workspaceOrder on render', () => {
+    const onReorderWorkspaces = vi.fn()
+
+    act(() => {
+      root.render(
+        <LeftRibbon
+          activeWorkspaceId="files"
+          workspaces={workspaces}
+          workspaceOrder={['files', 'opencourse:courses', 'notes-ext:graph']}
+          onSelectWorkspace={vi.fn()}
+          onReorderWorkspaces={onReorderWorkspaces}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+
+    const items = mockSlotRects(container)
+    // Drag Graph (index 2) up above Files (-76px)
+    act(() => {
+      dispatchPointer(items[2]!, 'pointerdown', { clientY: 92, button: 0 })
+      dispatchPointer(window, 'pointermove', { clientY: 92 - 76 })
+    })
+    expect(items[0]!.style.transform).toBe('translateY(38px)')
+    expect(items[1]!.style.transform).toBe('translateY(38px)')
+
+    act(() => {
+      dispatchPointer(window, 'pointerup', { clientY: 92 - 76 })
+      vi.advanceTimersByTime(160)
+    })
+    expect(onReorderWorkspaces).toHaveBeenCalledWith([
+      'notes-ext:graph',
+      'files',
+      'opencourse:courses'
+    ])
+
+    // Re-rendering with new workspaceOrder places Graph first and Settings still in bottom group
+    act(() => {
+      root.render(
+        <LeftRibbon
+          activeWorkspaceId="files"
+          workspaces={workspaces}
+          workspaceOrder={['notes-ext:graph', 'files', 'opencourse:courses']}
+          onSelectWorkspace={vi.fn()}
+          onReorderWorkspaces={onReorderWorkspaces}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+    const reorderedLabels = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.left-ribbon-group--sortable button')
+    ).map((btn) => btn.getAttribute('aria-label'))
+    expect(reorderedLabels).toEqual(['Graph', 'Files', 'Courses'])
+    expect(
+      container.querySelector('.left-ribbon-bottom button[aria-label="Settings"]')
+    ).not.toBeNull()
+  })
+
+  it('treats sub-threshold (<5px) pointer movement as a normal click and ignores right-clicks', () => {
+    const onSelectWorkspace = vi.fn()
+    const onReorderWorkspaces = vi.fn()
+
+    act(() => {
+      root.render(
+        <LeftRibbon
+          activeWorkspaceId="files"
+          workspaces={workspaces}
+          onSelectWorkspace={onSelectWorkspace}
+          onReorderWorkspaces={onReorderWorkspaces}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+
+    const items = mockSlotRects(container)
+    const coursesBtn = items[1]!.querySelector<HTMLButtonElement>('button')!
+
+    // Sub-threshold jitter (3px)
+    act(() => {
+      dispatchPointer(items[1]!, 'pointerdown', { clientY: 50, button: 0 })
+      dispatchPointer(window, 'pointermove', { clientY: 53 })
+      dispatchPointer(window, 'pointerup', { clientY: 53 })
+      coursesBtn.click()
+    })
+    expect(onReorderWorkspaces).not.toHaveBeenCalled()
+    expect(onSelectWorkspace).toHaveBeenCalledWith('courses')
+
+    // Right-click never enters drag mode
+    act(() => {
+      dispatchPointer(items[1]!, 'pointerdown', { clientY: 50, button: 2 })
+      dispatchPointer(window, 'pointermove', { clientY: 130 })
+    })
+    expect(items[1]!.classList.contains('is-dragging')).toBe(false)
+    act(() => {
+      dispatchPointer(window, 'pointerup', { clientY: 130, button: 2 })
+      vi.advanceTimersByTime(160)
+    })
+    expect(onReorderWorkspaces).not.toHaveBeenCalled()
+  })
+
+  it('cancels drag on Escape and pointercancel without committing order', () => {
+    const onReorderWorkspaces = vi.fn()
+
+    act(() => {
+      root.render(
+        <LeftRibbon
+          activeWorkspaceId="files"
+          workspaces={workspaces}
+          onSelectWorkspace={vi.fn()}
+          onReorderWorkspaces={onReorderWorkspaces}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+
+    const items = mockSlotRects(container)
+
+    // Cancel via Escape
+    act(() => {
+      dispatchPointer(items[0]!, 'pointerdown', { clientY: 16, button: 0 })
+      dispatchPointer(window, 'pointermove', { clientY: 16 + 76 })
+    })
+    expect(items[1]!.style.transform).toBe('translateY(-38px)')
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      vi.advanceTimersByTime(160)
+    })
+    expect(onReorderWorkspaces).not.toHaveBeenCalled()
+    expect(items[1]!.style.transform).toBe('')
+
+    // Cancel via pointercancel
+    act(() => {
+      dispatchPointer(items[0]!, 'pointerdown', { clientY: 16, button: 0 })
+      dispatchPointer(window, 'pointermove', { clientY: 16 + 76 })
+      dispatchPointer(window, 'pointercancel', { clientY: 16 + 76 })
+      vi.advanceTimersByTime(160)
+    })
+    expect(onReorderWorkspaces).not.toHaveBeenCalled()
+    expect(items[0]!.classList.contains('is-dragging')).toBe(false)
+  })
+
+  it('clamps extreme drags within the top group (never overlapping Settings) and ignores single-item or Settings drags', () => {
+    const onReorderWorkspaces = vi.fn()
+
+    act(() => {
+      root.render(
+        <LeftRibbon
+          activeWorkspaceId="files"
+          workspaces={workspaces}
+          onSelectWorkspace={vi.fn()}
+          onReorderWorkspaces={onReorderWorkspaces}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+
+    const items = mockSlotRects(container)
+
+    // Extreme downward drag (+500px toward Settings) clamps to maxDeltaY = 76px
+    act(() => {
+      dispatchPointer(items[0]!, 'pointerdown', { clientY: 16, button: 0 })
+      dispatchPointer(window, 'pointermove', { clientY: 516 })
+    })
+    expect(items[0]!.style.transform).toContain('translateY(76px)')
+
+    // Extreme upward drag (-500px above top) clamps to minDeltaY = 0px
+    act(() => {
+      dispatchPointer(window, 'pointermove', { clientY: -484 })
+    })
+    expect(items[0]!.style.transform).toContain('translateY(0px)')
+
+    act(() => {
+      dispatchPointer(window, 'pointerup', { clientY: -484 })
+      vi.advanceTimersByTime(160)
+    })
+    expect(onReorderWorkspaces).not.toHaveBeenCalled()
+
+    // Dragging Settings button does nothing
+    const settingsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!
+    act(() => {
+      dispatchPointer(settingsBtn, 'pointerdown', { clientY: 400, button: 0 })
+      dispatchPointer(window, 'pointermove', { clientY: 20 })
+      dispatchPointer(window, 'pointerup', { clientY: 20 })
+      vi.advanceTimersByTime(160)
+    })
+    expect(onReorderWorkspaces).not.toHaveBeenCalled()
+
+    // Single visible item (only Files) -> dragging is a no-op
+    act(() => {
+      root.render(
+        <LeftRibbon
+          activeWorkspaceId="files"
+          workspaces={[]}
+          onSelectWorkspace={vi.fn()}
+          onReorderWorkspaces={onReorderWorkspaces}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+    const singleItems = mockSlotRects(container)
+    act(() => {
+      dispatchPointer(singleItems[0]!, 'pointerdown', { clientY: 16, button: 0 })
+      dispatchPointer(window, 'pointermove', { clientY: 100 })
+      dispatchPointer(window, 'pointerup', { clientY: 100 })
+      vi.advanceTimersByTime(160)
+    })
+    expect(singleItems[0]!.classList.contains('is-dragging')).toBe(false)
+    expect(onReorderWorkspaces).not.toHaveBeenCalled()
+  })
+
+  it('handles rapid consecutive drag during drop-settle and cleans up on unmount mid-drag', () => {
+    const onReorderWorkspaces = vi.fn()
+
+    act(() => {
+      root.render(
+        <LeftRibbon
+          activeWorkspaceId="files"
+          workspaces={workspaces}
+          workspaceOrder={['files', 'opencourse:courses', 'notes-ext:graph']}
+          onSelectWorkspace={vi.fn()}
+          onReorderWorkspaces={onReorderWorkspaces}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+
+    const items = mockSlotRects(container)
+
+    // Drag 1: move Files to index 1, release (now settling for 140ms)
+    act(() => {
+      dispatchPointer(items[0]!, 'pointerdown', { clientY: 16, button: 0 })
+      dispatchPointer(window, 'pointermove', { clientY: 16 + 38 })
+      dispatchPointer(window, 'pointerup', { clientY: 16 + 38 })
+    })
+    expect(items[0]!.classList.contains('is-settling')).toBe(true)
+
+    // Immediately start a new drag before settle finishes -> flushes pending settle cleanly
+    act(() => {
+      dispatchPointer(items[2]!, 'pointerdown', { clientY: 92, button: 0 })
+    })
+    expect(onReorderWorkspaces).toHaveBeenCalledTimes(1)
+    expect(onReorderWorkspaces).toHaveBeenCalledWith([
+      'opencourse:courses',
+      'files',
+      'notes-ext:graph'
+    ])
+
+    // Start moving and unmount mid-drag -> no stale timer commit or uncaught error
+    act(() => {
+      dispatchPointer(window, 'pointermove', { clientY: 20 })
+    })
+    act(() => {
+      root.unmount()
+    })
+    act(() => {
+      dispatchPointer(window, 'pointerup', { clientY: 20 })
+      vi.advanceTimersByTime(300)
+    })
+    expect(onReorderWorkspaces).toHaveBeenCalledTimes(1)
   })
 })
