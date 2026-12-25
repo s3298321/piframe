@@ -590,20 +590,28 @@ function errResult(message: string): PiToolResult {
 
 function unlinkPublicTacticalsForGoals(vaultPath: string, goalIds: Set<string>): string[] {
   if (goalIds.size === 0) return []
-  const now = new Date().toISOString()
-  const unlinkedIds: string[] = []
   const entries = listEntries(vaultPath, 'tacticals')
   const encryptedIds = new Set(entries.filter((e) => e.parsed.encrypted).map((e) => e.parsed.id))
+  const updates: Array<{ tactical: OrganizerTactical; entry: DirEntryInfo }> = []
 
+  // Phase 1: read all non-private tacticals before mutating any file on disk.
   for (const entry of entries) {
     if (entry.parsed.encrypted || encryptedIds.has(entry.parsed.id)) continue
     const tactical = readPublicEntity<OrganizerTactical>(entry)
     if (tactical.strategicGoalId && goalIds.has(tactical.strategicGoalId)) {
-      tactical.strategicGoalId = null
-      tactical.updatedAt = now
-      savePublicEntity(vaultPath, 'tacticals', tactical, entry)
-      unlinkedIds.push(tactical.id)
+      updates.push({ tactical, entry })
     }
+  }
+
+  // Phase 2: apply unlinks only after every read succeeded.
+  if (updates.length === 0) return []
+  const now = new Date().toISOString()
+  const unlinkedIds: string[] = []
+  for (const { tactical, entry } of updates) {
+    tactical.strategicGoalId = null
+    tactical.updatedAt = now
+    savePublicEntity(vaultPath, 'tacticals', tactical, entry)
+    unlinkedIds.push(tactical.id)
   }
   return unlinkedIds
 }

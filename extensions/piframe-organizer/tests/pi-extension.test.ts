@@ -772,4 +772,67 @@ describe('piframe-organizer Pi tools', () => {
     const privActive = parseResult<{ active: unknown }>(await callTool('organizer_get_active_item'))
     expect(privActive.active).toBeNull()
   })
+
+  it('aborts organizer_delete without partial tactical unlinks when a malformed plaintext tactical JSON exists', async () => {
+    const notifyChanged = vi.fn()
+    ;(globalThis as { __PIFRAME_ORGANIZER__?: unknown }).__PIFRAME_ORGANIZER__ = {
+      vaultPath: tmpDir,
+      getActiveItem: () => null,
+      notifyChanged
+    }
+
+    const purpose = parseResult<{ id: string }>(
+      await callTool('organizer_create_purpose', { title: 'Resilience' })
+    )
+    const goal = parseResult<{ id: string }>(
+      await callTool('organizer_create_goal', { purposeId: purpose.id, title: 'Ship cleanly' })
+    )
+    const now = new Date().toISOString()
+    const tacticalsDir = path.join(tmpDir, ORGANIZER_REL_ROOT, 'tacticals')
+    mkdirSync(tacticalsDir, { recursive: true })
+    const validPath = path.join(tacticalsDir, 'AAA Valid--t-valid.json')
+    writeFileSync(
+      validPath,
+      JSON.stringify(
+        {
+          id: 't-valid',
+          strategicGoalId: goal.id,
+          title: 'AAA Valid',
+          objective: '',
+          result: '',
+          targetDate: null,
+          state: 'requires_action',
+          associations: [],
+          journal: [],
+          private: false,
+          createdAt: now,
+          updatedAt: now
+        },
+        null,
+        2
+      )
+    )
+    writeFileSync(path.join(tacticalsDir, 'ZZZ Broken--t-broken.json'), '{not valid json')
+    notifyChanged.mockClear()
+
+    // Deleting the Goal fails without unlinking AAA Valid or deleting the Goal
+    const delGoalRes = await callTool('organizer_delete', { entityType: 'goal', id: goal.id })
+    expect(delGoalRes.isError).toBe(true)
+    expect(notifyChanged).not.toHaveBeenCalled()
+    expect(JSON.parse(readFileSync(validPath, 'utf8')).strategicGoalId).toBe(goal.id)
+    expect((await callTool('organizer_get', { entityType: 'goal', id: goal.id })).isError).toBeUndefined()
+
+    // Deleting the Purpose also fails without unlinking AAA Valid or deleting Goal/Purpose
+    const delPurposeRes = await callTool('organizer_delete', {
+      entityType: 'purpose',
+      id: purpose.id
+    })
+    expect(delPurposeRes.isError).toBe(true)
+    expect(notifyChanged).not.toHaveBeenCalled()
+    expect(JSON.parse(readFileSync(validPath, 'utf8')).strategicGoalId).toBe(goal.id)
+    expect((await callTool('organizer_get', { entityType: 'goal', id: goal.id })).isError).toBeUndefined()
+    expect(
+      (await callTool('organizer_get', { entityType: 'purpose', id: purpose.id })).isError
+    ).toBeUndefined()
+  })
 })
