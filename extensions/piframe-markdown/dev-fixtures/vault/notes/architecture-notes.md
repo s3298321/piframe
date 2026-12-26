@@ -39,6 +39,10 @@ export function describeEnv(env: DevEnvironment): string {
 }
 ```
 
+## Architecture Sketch
+
+![Architecture sketch](../.assets/architecture-flow.sketch.svg)
+
 ## Verification Checklist
 
 - [x] Core remains strictly extension-agnostic

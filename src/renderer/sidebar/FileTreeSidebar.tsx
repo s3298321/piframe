@@ -869,7 +869,7 @@ export default function FileTreeSidebar({
     })),
     {
       id: 'open-folder',
-      label: 'Open vault folder…',
+      label: 'Open vault…',
       icon: <Icon name="folderOpen" />,
       separatorBefore: recentVaults.length > 0,
       onSelect: onPickVault

@@ -9,6 +9,7 @@ export {
   type IconButtonSize,
   type IconButtonVariant
 } from './Button.js'
+export { DatePicker, type DatePickerProps } from './DatePicker.js'
 export {
   Checkbox,
   Field,

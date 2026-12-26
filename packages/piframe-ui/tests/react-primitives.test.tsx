@@ -7,6 +7,7 @@ import {
   Button,
   ConfirmDialog,
   ContextMenu,
+  DatePicker,
   Disclosure,
   FilePaneHeader,
   FindBar,
@@ -577,5 +578,54 @@ describe('Menu & ContextMenu cascading submenus', () => {
     const menus = document.body.querySelectorAll<HTMLElement>('[role="menu"]')
     expect(menus).toHaveLength(2)
     expect(Number.parseFloat(menus[1]!.style.left)).toBe(266)
+  })
+})
+
+describe('DatePicker', () => {
+  it('opens a custom themed calendar popover, navigates months, selects a date, and clears', () => {
+    const onChange = vi.fn()
+    const host = mount(
+      <DatePicker value="2027-01-15" ariaLabel="Target Date" onChange={onChange} />
+    )
+
+    const trigger = host.querySelector<HTMLButtonElement>('button.pf-date-trigger[aria-label="Target Date"]')!
+    expect(trigger).toBeTruthy()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+
+    act(() => {
+      trigger.click()
+    })
+
+    const popover = document.body.querySelector<HTMLElement>('.pf-popover.pf-date-popover')!
+    expect(popover).toBeTruthy()
+    expect(popover.textContent).toContain('January 2027')
+    expect(popover.querySelector('button[aria-label="2027-01-15"]')?.classList.contains('is-selected')).toBe(
+      true
+    )
+
+    // Navigate to next month and pick February 20, 2027
+    act(() => {
+      popover.querySelector<HTMLButtonElement>('button[aria-label="Next month"]')!.click()
+    })
+    expect(popover.textContent).toContain('February 2027')
+
+    act(() => {
+      popover.querySelector<HTMLButtonElement>('button[aria-label="2027-02-20"]')!.click()
+    })
+    expect(onChange).toHaveBeenCalledWith('2027-02-20')
+    expect(document.body.querySelector('.pf-date-popover')).toBeNull()
+
+    // Reopen and click Clear
+    act(() => {
+      trigger.click()
+    })
+    const clearBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('.pf-date-footer-btn')
+    ).find((b) => b.textContent?.trim() === 'Clear')!
+    act(() => {
+      clearBtn.click()
+    })
+    expect(onChange).toHaveBeenCalledWith('')
+    expect(document.body.querySelector('.pf-date-popover')).toBeNull()
   })
 })

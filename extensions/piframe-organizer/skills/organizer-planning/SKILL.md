@@ -104,9 +104,10 @@ Proactively point these out gently when reviewing the user's Organizer:
 
 ## 6. Using Organizer Pi Tools & Cross-Extension Associations
 
-### Inspecting Context First
+### Inspecting Context & Activity History First
 - Call `organizer_get_active_item` first whenever the user refers to *"this tactical"*, *"this goal"*, *"this purpose"*, or *"this card"*.
-- Use `organizer_list` (with optional `entityType`, `purposeId`, `strategicGoalId`, `standaloneOnly`, `state`, `includeArchivedGoals`) to get an overview, and `organizer_get` to inspect full details, journals, and associations before making edits.
+- Use `organizer_list` (with optional `entityType`, `purposeId`, `strategicGoalId`, `standaloneOnly`, `state`, `includeArchived`) to get an overview, and `organizer_get` to inspect full details, journals, and associations before making edits. Archiving (`status: "archived"`) is independent and non-cascading across Purposes, Strategic Goals, and Tactical Goals.
+- **Examining the Activity Log (`activity.jsonl`):** Every non-private Organizer action is logged with `actor: "user"` (UI actions) or `actor: "agent"` (Pi tool actions). Start with `organizer_log_summary` (with optional `since`/`until`, `actor`, `entityType`, `entityId`) for a compact statistical overview (user vs. agent counts, action breakdown, daily cadence, most active items), then drill down with `organizer_log_search` (filtering by `actor`, `action`/`actions`, `entityType`, `entityId`, `query`, `since`/`until`, `compact: true`, and pagination). Use this during reviews to detect slipped target dates (`actions: ["target_date_changed"]`), bounced Kanban states, or recent user changes.
 
 ### Mutating Organizer Data
 - **Purposes:** `organizer_create_purpose`, `organizer_update_purpose`

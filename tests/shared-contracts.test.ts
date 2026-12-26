@@ -155,16 +155,19 @@ describe('shared contracts', () => {
       /\.terminal-header\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--card\)\s*78%,\s*var\(--bg\)\)/
     )
 
-    // Center workspace island is rounded, opaque, borderless, inset when chat is closed,
-    // and keeps a hairline outline under reduced-transparency / high-contrast modes.
+    // Center workspace column clips rounded opaque islands while remaining transparent by default
+    // so extensions that omit a background sit directly on the frosted glass shell and voice wave.
     expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[^}]*border-radius:\s*var\(--pf-radius-xl,\s*12px\)/)
-    expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[^}]*background:\s*var\(--bg\)/)
+    expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[^}]*background:\s*transparent/)
     expect(workspaceCss).toMatch(/\.body\[data-chat-open='false'\]\s*>\s*\.piframe-center-column/)
     expect(workspaceCss).toMatch(
-      /:root\[data-reduced-transparency='true'\]\s+\.piframe-center-column\s*\{[^}]*box-shadow:\s*0 0 0 1px var\(--border\)/
+      /\.workspace-pane\.workspace-extension-pane,[\s\S]*?background:\s*transparent;/
     )
     expect(workspaceCss).toMatch(
-      /@media\s*\(prefers-reduced-transparency:\s*reduce\),\s*\(prefers-contrast:\s*more\)\s*\{[\s\S]*?\.piframe-center-column\s*\{[^}]*box-shadow:\s*0 0 0 1px var\(--border\)/
+      /:root\[data-reduced-transparency='true'\][\s\S]*?\.piframe-center-column:has\([\s\S]*?box-shadow:\s*0 0 0 1px var\(--border\)/
+    )
+    expect(workspaceCss).toMatch(
+      /@media\s*\(prefers-reduced-transparency:\s*reduce\),\s*\(prefers-contrast:\s*more\)\s*\{[\s\S]*?\.piframe-center-column:has\([\s\S]*?box-shadow:\s*0 0 0 1px var\(--border\)/
     )
     expect(appSource).toContain('data-chat-open={String(settings.chatOpen)}')
     expect(stylesCss).not.toMatch(/:root\[data-appearance='light'\]\s+\.titlebar\b/)
@@ -175,7 +178,7 @@ describe('shared contracts', () => {
       path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
       'utf8'
     )
-    expect(css).toMatch(/\.app\.writing-window\s*\{[^}]*--pill-header-height:/)
+    expect(css).toMatch(/\.app\.writing-window\s*\{[^}]*--pane-heading-padding-top:\s*6px;[^}]*--pane-heading-padding-bottom:\s*6px;[^}]*--pane-heading-height:\s*calc\([^;]*16px \* 1\.3[^;]*\);[^}]*--pill-header-height:\s*var\(--pane-heading-height\);/)
     expect(css).toMatch(
       /\.sidebar-header\s*\{[^}]*height:\s*var\(--pill-header-height,\s*40px\)[^}]*border-radius:\s*var\(--pf-radius-xl,\s*12px\)[^}]*background:\s*var\(--pill-bg\)[^}]*border:\s*1px solid var\(--pill-border\)[^}]*backdrop-filter:\s*blur\(/
     )

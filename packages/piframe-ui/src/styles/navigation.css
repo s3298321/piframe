@@ -29,9 +29,7 @@
   transform: translateX(var(--pf-seg-x, 0px));
   border-radius: max(2px, calc(var(--pf-segmented-radius) - 2px));
   background: color-mix(in srgb, var(--fg) 11%, var(--bg));
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-    0 1px 2px rgb(var(--shadow-rgb) / 0.22);
+  box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 0.22);
   pointer-events: none;
   transition:
     transform 200ms var(--ease),
@@ -46,7 +44,7 @@
   justify-content: center;
   gap: 0.35rem;
   height: 100%;
-  padding: 0 0.65rem;
+  padding: 0 10px;
   border: 0;
   border-radius: max(2px, calc(var(--pf-segmented-radius) - 2px));
   background: transparent;
@@ -58,6 +56,16 @@
   white-space: nowrap;
   cursor: pointer;
   transition: color var(--pf-dur-fast) ease;
+}
+
+.pf-segmented-option > span {
+  display: inline-block;
+  text-box: trim-both cap alphabetic;
+}
+
+.pf-segmented-option > svg {
+  display: block;
+  flex: none;
 }
 
 .pf-segmented-option[aria-checked='true'],
@@ -82,9 +90,7 @@
 
 :root[data-appearance='light'] .pf-segmented-thumb {
   background: #ffffff;
-  box-shadow:
-    inset 0 0 0 1px rgba(0, 0, 0, 0.06),
-    0 1px 2px rgb(var(--shadow-rgb) / 0.08);
+  box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 0.08);
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {

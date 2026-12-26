@@ -132,13 +132,14 @@
   --pf-control-h-sm: 24px;
   --pf-control-h-md: 28px;
   --pf-control-h-lg: 36px;
-  --pane-heading-padding-top: 12px;
-  --pane-heading-padding-bottom: 12px;
+  --pane-heading-padding-top: 6px;
+  --pane-heading-padding-bottom: 6px;
   --pane-heading-height: calc(
     var(--pane-heading-padding-top)
-    + max(28px, 19px * 1.3 * var(--reading-scale, 1))
+    + max(28px, 16px * 1.3 * var(--reading-scale, 1))
     + var(--pane-heading-padding-bottom)
   );
+  --pill-header-height: var(--pane-heading-height);
 
   --pf-radius-xs: 4px;
   --pf-radius-sm: 5px;

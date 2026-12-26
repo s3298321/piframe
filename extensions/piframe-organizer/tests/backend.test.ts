@@ -480,11 +480,11 @@ describe('piframe-organizer Main backend', () => {
     // Empty state
     const emptyActions = await provider.getContextActions(vaultDir, fileNode)
     expect(emptyActions).toHaveLength(1)
-    expect(emptyActions[0].label).toBe('Associate to tactical')
+    expect(emptyActions[0].label).toBe('Associate to tactical goal')
     expect(emptyActions[0].icon).toBe('paperclip')
     expect(emptyActions[0].separatorBefore).toBe(true)
     expect(emptyActions[0].children).toEqual([
-      { id: 'no-tacticals', label: 'No tacticals yet', disabled: true }
+      { id: 'no-tacticals', label: 'No tactical goals yet', disabled: true }
     ])
 
     // .pi/ and .piframe/ nodes must return []
@@ -738,7 +738,7 @@ describe('piframe-organizer Main backend', () => {
       title: 'Craft',
       definition: 'Build well'
     })
-    await host.callRpc('organizer.updatePurpose', { id: p.id, title: 'Craftsmanship' })
+    await host.callRpc('organizer.updatePurpose', { id: p.id, title: 'Craftsmanship', status: 'archived' })
     await host.callRpc('organizer.setPurposePrivate', { id: p.id, private: true })
     await host.callRpc('organizer.setPurposePrivate', { id: p.id, private: false })
 
@@ -755,7 +755,7 @@ describe('piframe-organizer Main backend', () => {
       strategicGoalId: g.id,
       title: 'Write docs'
     })
-    await host.callRpc('organizer.updateTactical', { id: t.id, state: 'waiting' })
+    await host.callRpc('organizer.updateTactical', { id: t.id, state: 'waiting', status: 'archived' })
 
     const j = await host.callRpc<{ id: string; text: string }>('organizer.addJournalEntry', {
       entityType: 'tactical',

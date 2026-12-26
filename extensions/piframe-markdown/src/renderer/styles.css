@@ -4,6 +4,40 @@
 
 .pmd-page {
   --writing-text-width: 680px;
+  --pmd-syn-keyword: #ff7b72;
+  --pmd-syn-operator: #ff7b72;
+  --pmd-syn-string: #a5d6ff;
+  --pmd-syn-regexp: #7ee787;
+  --pmd-syn-comment: #8b949e;
+  --pmd-syn-fn: #d2a8ff;
+  --pmd-syn-number: #79c0ff;
+  --pmd-syn-type: #ffa657;
+  --pmd-syn-tag: #7ee787;
+  --pmd-syn-property: #79c0ff;
+  --pmd-syn-variable: #e6edf3;
+  --pmd-syn-meta: #d2a8ff;
+  --pmd-syn-inserted: #7ee787;
+  --pmd-syn-deleted: #ffa198;
+  --pmd-syn-invalid: #f85149;
+}
+
+:root[data-appearance='light'] .pmd-page,
+:root[data-theme='panda'] .pmd-page {
+  --pmd-syn-keyword: #cf222e;
+  --pmd-syn-operator: #cf222e;
+  --pmd-syn-string: #0a3069;
+  --pmd-syn-regexp: #116329;
+  --pmd-syn-comment: #6e7781;
+  --pmd-syn-fn: #8250df;
+  --pmd-syn-number: #0550ae;
+  --pmd-syn-type: #953800;
+  --pmd-syn-tag: #116329;
+  --pmd-syn-property: #0550ae;
+  --pmd-syn-variable: #24292f;
+  --pmd-syn-meta: #8250df;
+  --pmd-syn-inserted: #116329;
+  --pmd-syn-deleted: #82071e;
+  --pmd-syn-invalid: #cf222e;
 }
 
 .pmd-page .writing-conflict-actions {
@@ -119,6 +153,77 @@
   font-size: 0.9em;
 }
 
+.pmd-page .writing-code-info,
+.pmd-page .writing-code-mark {
+  color: var(--muted);
+}
+
+.pmd-page .writing-code-info {
+  font-size: 0.85em;
+}
+
+/* Fenced code block syntax highlighting (scoped strictly to .writing-code-line) */
+.pmd-page .writing-code-line .pmd-tok-keyword {
+  color: var(--pmd-syn-keyword);
+}
+
+.pmd-page .writing-code-line .pmd-tok-operator {
+  color: var(--pmd-syn-operator);
+}
+
+.pmd-page .writing-code-line .pmd-tok-string {
+  color: var(--pmd-syn-string);
+}
+
+.pmd-page .writing-code-line .pmd-tok-regexp {
+  color: var(--pmd-syn-regexp);
+}
+
+.pmd-page .writing-code-line .pmd-tok-comment {
+  color: var(--pmd-syn-comment);
+  font-style: italic;
+}
+
+.pmd-page .writing-code-line .pmd-tok-fn {
+  color: var(--pmd-syn-fn);
+}
+
+.pmd-page .writing-code-line .pmd-tok-number {
+  color: var(--pmd-syn-number);
+}
+
+.pmd-page .writing-code-line .pmd-tok-type {
+  color: var(--pmd-syn-type);
+}
+
+.pmd-page .writing-code-line .pmd-tok-tag {
+  color: var(--pmd-syn-tag);
+}
+
+.pmd-page .writing-code-line .pmd-tok-property {
+  color: var(--pmd-syn-property);
+}
+
+.pmd-page .writing-code-line .pmd-tok-variable {
+  color: var(--pmd-syn-variable);
+}
+
+.pmd-page .writing-code-line .pmd-tok-meta {
+  color: var(--pmd-syn-meta);
+}
+
+.pmd-page .writing-code-line .pmd-tok-inserted {
+  color: var(--pmd-syn-inserted);
+}
+
+.pmd-page .writing-code-line .pmd-tok-deleted {
+  color: var(--pmd-syn-deleted);
+}
+
+.pmd-page .writing-code-line .pmd-tok-invalid {
+  color: var(--pmd-syn-invalid);
+}
+
 .pmd-page .writing-heading {
   font-weight: 650;
   line-height: 1.4;
@@ -163,26 +268,53 @@
 }
 
 .pmd-page .writing-task-checkbox {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 0;
+  width: 1.15em;
+  height: 1.15em;
+  padding: 0;
+  margin: 0 0.35em 0 0.05em;
+  border: 1.5px solid var(--border-strong, var(--muted));
+  border-radius: 4px;
   background: transparent;
-  color: var(--muted);
-  padding: 0 2px;
-  margin-right: 4px;
-  font-size: 1.05em;
+  color: transparent;
+  font-size: 1em;
   line-height: 1;
   cursor: pointer;
-  vertical-align: baseline;
+  vertical-align: -0.2em;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
 }
 
-.pmd-page .writing-task-checkbox.checked {
-  color: var(--ok);
+.pmd-page .writing-task-checkbox-mark {
+  display: block;
+  width: 0.78em;
+  height: 0.78em;
 }
 
 .pmd-page .writing-task-checkbox:hover {
-  color: var(--fg);
+  border-color: var(--fg);
+  background: var(--hover-bg);
+}
+
+.pmd-page .writing-task-checkbox.checked {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+  color: var(--ok);
+}
+
+.pmd-page .writing-task-checkbox.checked:hover {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 26%, transparent);
+}
+
+.pmd-page .writing-task-checkbox:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .pmd-page .writing-image img {

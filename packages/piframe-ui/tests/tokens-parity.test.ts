@@ -85,4 +85,20 @@ describe('design token parity between tokens.css and theme.ts', () => {
     expect(PANDA_THEME.reducedTransparency['--pill-bg']).toMatch(/^#/)
     expect(PANDA_THEME.reducedTransparency['--popover-glass-bg']).toMatch(/^#/)
   })
+
+  it('aligns --pane-heading-height with 40px pill headers and uses a compact 14px pane title', () => {
+    const workspaceCss = readFileSync(
+      resolve(import.meta.dirname, '../src/styles/workspace.css'),
+      'utf8'
+    )
+    expect(tokensCss).toMatch(
+      /--pane-heading-padding-top:\s*6px;[\s\S]*--pane-heading-padding-bottom:\s*6px;[\s\S]*--pane-heading-height:\s*calc\([\s\S]*16px \* 1\.3[\s\S]*\);[\s\S]*--pill-header-height:\s*var\(--pane-heading-height\);/
+    )
+    expect(workspaceCss).toMatch(
+      /\.pf-pane-header\s*\{[^}]*box-sizing:\s*border-box;[^}]*min-height:\s*var\(--pane-heading-height,\s*40px\);[^}]*height:\s*var\(--pane-heading-height,\s*40px\);[^}]*padding:\s*var\(--pane-heading-padding-top,\s*6px\)\s+20px\s+var\(--pane-heading-padding-bottom,\s*6px\);/
+    )
+    expect(workspaceCss).toMatch(
+      /\.pf-pane-title\s*\{[^}]*font-size:\s*clamp\(13px,\s*calc\(14px \* var\(--reading-scale,\s*1\)\),\s*20px\);[^}]*font-weight:\s*600;/
+    )
+  })
 })

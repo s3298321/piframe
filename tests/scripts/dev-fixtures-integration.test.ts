@@ -41,6 +41,7 @@ describe('full repo dev environment end-to-end scaffold', () => {
     const expectedVaultPaths = [
       'Welcome.md',
       'notes/architecture-notes.md',
+      '.assets/architecture-flow.sketch.svg',
       'code/hello.ts',
       'code/config.json',
       'code/Makefile',

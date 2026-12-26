@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { SketchData } from '../src/shared/types'
 import {
@@ -145,5 +147,22 @@ describe('relative .assets path resolution and sketch link detection', () => {
 
   it('builds encoded piframe-asset:// URLs', () => {
     expect(piframeAssetUrl('.assets/my file.png')).toBe('piframe-asset://vault/.assets/my%20file.png')
+  })
+
+  it('ships a valid editable inline sketch in the sample architecture-notes.md dev fixture', () => {
+    const fixtureVault = resolve(import.meta.dirname, '../dev-fixtures/vault')
+    const md = readFileSync(resolve(fixtureVault, 'notes/architecture-notes.md'), 'utf8')
+    const refs = [...sketchReferences(md)]
+    expect(refs).toEqual(['../.assets/architecture-flow.sketch.svg'])
+
+    const resolved = resolveRelativeAssetPath('notes/architecture-notes.md', refs[0]!)
+    expect(resolved).toBe('.assets/architecture-flow.sketch.svg')
+
+    const svg = readFileSync(resolve(fixtureVault, resolved!), 'utf8').trim()
+    const model = decodeSketch(svg)
+    expect(model.width).toBe(640)
+    expect(model.height).toBe(240)
+    expect(model.marks.length).toBeGreaterThan(10)
+    expect(svg).toBe(sketchSvg(model, darkSketchColors, true))
   })
 })

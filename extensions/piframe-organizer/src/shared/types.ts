@@ -5,6 +5,7 @@
 
 export const EXTENSION_ID = 'piframe-organizer'
 export const ORGANIZER_REL_ROOT = '.pi/piframe-extension-data/piframe-organizer'
+export const ORGANIZER_LOG_FILENAME = 'activity.jsonl'
 export const EVENT_ORGANIZER_CHANGED = 'organizer.changed'
 export const SERVICE_ASSOCIATIONS = 'organizer.associations'
 export const SERVICE_PROVIDER_PREFIX = 'organizer.provider.'
@@ -181,7 +182,26 @@ export interface ExtensionSettingsApi {
   ) => Promise<void>
   delete: (key: string, scope?: 'user' | 'project', target?: 'piframe' | 'pi') => Promise<void>
   reset: (scope?: 'user' | 'project', target?: 'piframe' | 'pi') => Promise<void>
+  onChange?: (handler: (event: { extensionId: string; scope: 'user' | 'project' }) => void) => () => void
 }
+
+export interface SettingsTabExtensionContext {
+  readonly kind: 'settingsTab'
+  readonly extensionId: string
+  readonly tabId: string
+  readonly tabKey: `ext:${string}:${string}`
+  readonly vaultPath: string | null
+  readonly projectTrusted: boolean
+  readonly theme: ThemeState
+  readonly rpc: ExtensionRpcApi
+  readonly settings: ExtensionSettingsApi
+  readonly onThemeChange: (handler: (theme: ThemeState) => void) => () => void
+  readonly onOpenSettings: (tab?: string) => void
+  readonly onClose: () => void
+}
+
+export const SETTING_STRATEGIC_GOALS_ENABLED = 'strategicGoalsEnabled'
+export const SETTING_PURPOSES_ENABLED = 'purposesEnabled'
 
 export interface ExtensionServicesApi {
   has: (name: string) => Promise<boolean>
@@ -240,7 +260,8 @@ export type TacticalState =
   | 'benched'
   | 'done'
 
-export type StrategicGoalStatus = 'active' | 'archived'
+export type OrganizerEntityStatus = 'active' | 'archived'
+export type StrategicGoalStatus = OrganizerEntityStatus
 
 export interface JournalEntry {
   id: string
@@ -274,6 +295,7 @@ export interface OrganizerPurpose {
   id: string
   title: string
   definition: string
+  status: OrganizerEntityStatus
   journal: JournalEntry[]
   private: boolean
   createdAt: string
@@ -282,7 +304,7 @@ export interface OrganizerPurpose {
 
 export interface OrganizerStrategicGoal {
   id: string
-  purposeId: string
+  purposeId: string | null
   title: string
   definition: string
   result: string
@@ -302,6 +324,7 @@ export interface OrganizerTactical {
   result: string
   targetDate: string | null
   state: TacticalState
+  status: OrganizerEntityStatus
   associations: TacticalAssociation[]
   journal: JournalEntry[]
   private: boolean
@@ -330,17 +353,19 @@ export interface OrganizerActiveItem {
 export interface CreatePurposeInput {
   title: string
   definition?: string
+  status?: OrganizerEntityStatus
   private?: boolean
 }
 
 export interface UpdatePurposeInput {
   title?: string
   definition?: string
+  status?: OrganizerEntityStatus
   expectedUpdatedAt?: string
 }
 
 export interface CreateGoalInput {
-  purposeId: string
+  purposeId?: string | null
   title: string
   definition?: string
   result?: string
@@ -350,7 +375,7 @@ export interface CreateGoalInput {
 }
 
 export interface UpdateGoalInput {
-  purposeId?: string
+  purposeId?: string | null
   title?: string
   definition?: string
   result?: string
@@ -366,6 +391,7 @@ export interface CreateTacticalInput {
   result?: string
   targetDate?: string | null
   state?: TacticalState
+  status?: OrganizerEntityStatus
   private?: boolean
 }
 
@@ -376,6 +402,7 @@ export interface UpdateTacticalInput {
   result?: string
   targetDate?: string | null
   state?: TacticalState
+  status?: OrganizerEntityStatus
   expectedUpdatedAt?: string
 }
 
@@ -400,4 +427,46 @@ export interface SourceAssociationMatch {
   strategicGoalId: string | null
   private: boolean
   associations: TacticalAssociation[]
+}
+
+// =============================================================================
+// Activity Log Types
+// =============================================================================
+
+export type OrganizerLogActor = 'user' | 'agent'
+
+export type OrganizerLogAction =
+  | 'created'
+  | 'updated'
+  | 'archived'
+  | 'unarchived'
+  | 'state_changed'
+  | 'target_date_added'
+  | 'target_date_changed'
+  | 'target_date_removed'
+  | 'reparented'
+  | 'deleted'
+  | 'journal_added'
+  | 'journal_updated'
+  | 'journal_deleted'
+  | 'association_added'
+  | 'association_removed'
+
+export interface OrganizerLogFieldChange {
+  field: string
+  from: unknown
+  to: unknown
+}
+
+export interface OrganizerLogEntry {
+  id: string
+  timestamp: string
+  actor: OrganizerLogActor
+  action: OrganizerLogAction
+  entityType: OrganizerEntityKind
+  entityId: string
+  entityTitle: string
+  summary: string
+  changes?: OrganizerLogFieldChange[]
+  details?: Record<string, unknown>
 }

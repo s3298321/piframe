@@ -430,8 +430,14 @@ export function createSegmentedControl<T extends string = string>(options: {
   const positionThumb = (): void => {
     const btn = buttons.get(current)
     if (!btn) return
-    const x = Math.max(0, btn.offsetLeft - 2)
-    const width = Math.max(0, btn.offsetWidth)
+    const rootRect = root.getBoundingClientRect()
+    const btnRect = btn.getBoundingClientRect()
+    const useRect = btnRect.width > 0 && rootRect.width > 0
+    const x = Math.max(
+      0,
+      useRect ? btnRect.left - rootRect.left - root.clientLeft - 2 : btn.offsetLeft - 2
+    )
+    const width = Math.max(0, useRect ? btnRect.width : btn.offsetWidth)
     root.style.setProperty('--pf-seg-x', `${x}px`)
     root.style.setProperty('--pf-seg-width', `${width}px`)
   }

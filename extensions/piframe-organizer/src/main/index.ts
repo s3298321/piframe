@@ -24,11 +24,11 @@ import {
   type FileTreeContextAction,
   type OrganizerActiveItem,
   type OrganizerEntityKind,
+  type OrganizerEntityStatus,
   type OrganizerPrivacyClient,
   type OrganizerPrivacyStatus,
   type OrganizerSnapshot,
   type PiframeMainContext,
-  type StrategicGoalStatus,
   type TacticalState,
   type VaultTreeNode
 } from '../shared/types'
@@ -39,7 +39,7 @@ const FILE_ACTION_EMPTY_ID = 'no-tacticals'
 const FILE_ACTION_TOGGLE_PREFIX = 'toggle-tactical:'
 
 const VALID_ENTITY_KINDS = new Set<OrganizerEntityKind>(['purpose', 'goal', 'tactical'])
-const VALID_GOAL_STATUSES = new Set<StrategicGoalStatus>(['active', 'archived'])
+const VALID_ENTITY_STATUSES = new Set<OrganizerEntityStatus>(['active', 'archived'])
 const VALID_TACTICAL_STATES = new Set<TacticalState>([
   'requires_action',
   'requires_routine',
@@ -140,16 +140,16 @@ function requireEntityKind(obj: Record<string, unknown>, field: string): Organiz
   return value as OrganizerEntityKind
 }
 
-function optionalGoalStatus(
+function optionalEntityStatus(
   obj: Record<string, unknown>,
   field: string
-): StrategicGoalStatus | undefined {
+): OrganizerEntityStatus | undefined {
   const value = obj[field]
   if (value === undefined) return undefined
-  if (typeof value !== 'string' || !VALID_GOAL_STATUSES.has(value as StrategicGoalStatus)) {
+  if (typeof value !== 'string' || !VALID_ENTITY_STATUSES.has(value as OrganizerEntityStatus)) {
     throw new Error(`Invalid '${field}' parameter: expected 'active' or 'archived'.`)
   }
-  return value as StrategicGoalStatus
+  return value as OrganizerEntityStatus
 }
 
 function optionalTacticalState(
@@ -406,6 +406,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     const created = await requireStore().createPurpose({
       title: requireString(rec, 'title'),
       definition: optionalString(rec, 'definition'),
+      status: optionalEntityStatus(rec, 'status'),
       private: optionalBoolean(rec, 'private')
     })
     emitChanged()
@@ -417,6 +418,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     const updated = await requireStore().updatePurpose(requireString(rec, 'id'), {
       title: optionalString(rec, 'title'),
       definition: optionalString(rec, 'definition'),
+      status: optionalEntityStatus(rec, 'status'),
       expectedUpdatedAt: optionalString(rec, 'expectedUpdatedAt')
     })
     emitChanged()
@@ -447,12 +449,12 @@ export function activate(ctx: PiframeMainContext): () => void {
   ctx.registerRpc('organizer.createGoal', async (params) => {
     const rec = asRecord(params)
     const created = await requireStore().createGoal({
-      purposeId: requireString(rec, 'purposeId'),
+      purposeId: optionalNullableString(rec, 'purposeId'),
       title: requireString(rec, 'title'),
       definition: optionalString(rec, 'definition'),
       result: optionalString(rec, 'result'),
       targetDate: optionalNullableString(rec, 'targetDate'),
-      status: optionalGoalStatus(rec, 'status'),
+      status: optionalEntityStatus(rec, 'status'),
       private: optionalBoolean(rec, 'private')
     })
     emitChanged()
@@ -462,12 +464,12 @@ export function activate(ctx: PiframeMainContext): () => void {
   ctx.registerRpc('organizer.updateGoal', async (params) => {
     const rec = asRecord(params)
     const updated = await requireStore().updateGoal(requireString(rec, 'id'), {
-      purposeId: optionalString(rec, 'purposeId'),
+      purposeId: optionalNullableString(rec, 'purposeId'),
       title: optionalString(rec, 'title'),
       definition: optionalString(rec, 'definition'),
       result: optionalString(rec, 'result'),
       targetDate: optionalNullableString(rec, 'targetDate'),
-      status: optionalGoalStatus(rec, 'status'),
+      status: optionalEntityStatus(rec, 'status'),
       expectedUpdatedAt: optionalString(rec, 'expectedUpdatedAt')
     })
     emitChanged()
@@ -504,6 +506,7 @@ export function activate(ctx: PiframeMainContext): () => void {
       result: optionalString(rec, 'result'),
       targetDate: optionalNullableString(rec, 'targetDate'),
       state: optionalTacticalState(rec, 'state'),
+      status: optionalEntityStatus(rec, 'status'),
       private: optionalBoolean(rec, 'private')
     })
     emitChanged()
@@ -519,6 +522,7 @@ export function activate(ctx: PiframeMainContext): () => void {
       result: optionalString(rec, 'result'),
       targetDate: optionalNullableString(rec, 'targetDate'),
       state: optionalTacticalState(rec, 'state'),
+      status: optionalEntityStatus(rec, 'status'),
       expectedUpdatedAt: optionalString(rec, 'expectedUpdatedAt')
     })
     emitChanged()
@@ -811,13 +815,13 @@ export function activate(ctx: PiframeMainContext): () => void {
         return [
           {
             id: FILE_ACTION_PARENT_ID,
-            label: 'Associate to tactical',
+            label: 'Associate to tactical goal',
             icon: 'paperclip',
             separatorBefore: true,
             children: [
               {
                 id: FILE_ACTION_EMPTY_ID,
-                label: 'No tacticals yet',
+                label: 'No tactical goals yet',
                 disabled: true
               }
             ]
@@ -860,7 +864,7 @@ export function activate(ctx: PiframeMainContext): () => void {
       return [
         {
           id: FILE_ACTION_PARENT_ID,
-          label: 'Associate to tactical',
+          label: 'Associate to tactical goal',
           icon: 'paperclip',
           separatorBefore: true,
           children

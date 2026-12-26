@@ -17,15 +17,16 @@
   background: transparent;
 }
 
-/* Standardized 52px File Pane Header */
+/* Standardized 40px File Pane Header (aligned with vault & chat header pills) */
 .pf-pane-header {
+  box-sizing: border-box;
   flex: none;
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  min-height: var(--pane-heading-height, 52px);
-  height: var(--pane-heading-height, 52px);
-  padding: var(--pane-heading-padding-top, 12px) 20px var(--pane-heading-padding-bottom, 12px);
+  min-height: var(--pane-heading-height, 40px);
+  height: var(--pane-heading-height, 40px);
+  padding: var(--pane-heading-padding-top, 6px) 20px var(--pane-heading-padding-bottom, 6px);
   border-bottom: 1px solid var(--pane-divider, #242424);
   background: var(--bg);
   min-width: 0;
@@ -49,9 +50,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(19px * var(--reading-scale, 1));
+  font-size: clamp(13px, calc(14px * var(--reading-scale, 1)), 20px);
   line-height: 1.3;
-  font-weight: var(--heading-weight);
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .pf-pane-status {

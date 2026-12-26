@@ -49,6 +49,7 @@ import {
   toRelativeAssetLink
 } from '../core/sketch'
 import { SketchAssets } from './sketch-assets'
+import { codeBlockSyntaxHighlighting, resolveCodeBlockLanguage } from './code-highlighting'
 import { dismissSketch, insertSketchAtCursor, sketchExtensions, sketchKeymap } from './sketch-editor'
 
 const THEME_APPLIED_EVENT = 'piframe:theme-applied'
@@ -199,7 +200,21 @@ class TaskCheckboxWidget extends WidgetType {
     button.className = `writing-task-checkbox${this.checked ? ' checked' : ''}`
     button.setAttribute('aria-label', this.checked ? 'Mark task incomplete' : 'Mark task complete')
     button.setAttribute('aria-pressed', String(this.checked))
-    button.textContent = this.checked ? '☑' : '☐'
+    if (this.checked) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('viewBox', '0 0 12 12')
+      svg.setAttribute('aria-hidden', 'true')
+      svg.setAttribute('class', 'writing-task-checkbox-mark')
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+      path.setAttribute('d', 'M2.4 6.2 4.8 8.6 9.6 3.5')
+      path.setAttribute('fill', 'none')
+      path.setAttribute('stroke', 'currentColor')
+      path.setAttribute('stroke-width', '1.85')
+      path.setAttribute('stroke-linecap', 'round')
+      path.setAttribute('stroke-linejoin', 'round')
+      svg.append(path)
+      button.append(svg)
+    }
     button.addEventListener('mousedown', (event) => {
       event.preventDefault()
       event.stopPropagation()
@@ -518,6 +533,15 @@ function livePreview(filePath: string) {
           excludedForMath.push({ from, to })
         }
 
+        if (name === 'CodeText') {
+          return false
+        }
+
+        if (name === 'CodeInfo') {
+          decorations.push(Decoration.mark({ class: 'writing-code-info' }).range(from, to))
+          return false
+        }
+
         if (name === 'Table') {
           excludedForMath.push({ from, to })
           if (!editing) {
@@ -619,6 +643,8 @@ function livePreview(filePath: string) {
                 ? (state.doc.sliceString(to, parent.to).match(/^[ \t]+/)?.[0].length ?? 0)
                 : 0
             decorations.push(Decoration.replace({}).range(from, to + separator))
+          } else if (name === 'CodeMark' && parent?.name === 'FencedCode') {
+            decorations.push(Decoration.mark({ class: 'writing-code-mark' }).range(from, to))
           }
         }
 
@@ -878,7 +904,12 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         state: EditorState.create({
           doc: props.initial,
           extensions: [
-            markdown({ base: markdownLanguage, completeHTMLTags: false }),
+            markdown({
+              base: markdownLanguage,
+              codeLanguages: resolveCodeBlockLanguage,
+              completeHTMLTags: false
+            }),
+            codeBlockSyntaxHighlighting,
             history(),
             shortcutCompartment.current.of(sketchKeymap(initialSketch, assets)),
             sketchExtensions(assets, () => callbacks.current.onSave()),

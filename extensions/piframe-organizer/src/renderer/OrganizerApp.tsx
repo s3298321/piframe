@@ -8,10 +8,10 @@ import {
   type JSX
 } from 'react'
 import {
-  Badge,
   Banner,
   Button,
   Checkbox,
+  DatePicker,
   Field,
   Input,
   LoadingState,
@@ -19,6 +19,8 @@ import {
 } from '@piframe/ui/react'
 import {
   SERVICE_PRIVACY,
+  SETTING_PURPOSES_ENABLED,
+  SETTING_STRATEGIC_GOALS_ENABLED,
   type AddAssociationInput,
   type AssociationRepertoireItem,
   type AssociationSourceDescriptor,
@@ -169,6 +171,8 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   const [snapshot, setSnapshot] = useState<OrganizerSnapshot>(EMPTY_SNAPSHOT)
   const [loading, setLoading] = useState(true)
   const [privacyStatus, setPrivacyStatus] = useState<OrganizerPrivacyStatus>(DEFAULT_PRIVACY_STATUS)
+  const [strategicGoalsEnabled, setStrategicGoalsEnabled] = useState(false)
+  const [purposesEnabled, setPurposesEnabled] = useState(false)
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>('all')
   const [goalFilter, setGoalFilter] = useState<string | null>(null)
   const [showArchived, setShowArchived] = useState(false)
@@ -348,6 +352,48 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
     }
   }, [ctx.fileLayer, ctx.services, purgePrivateState, refreshPrivacyStatus, refreshSnapshot])
 
+  // Load and reactively track optional hierarchy settings (both default false).
+  useEffect(() => {
+    let active = true
+    const loadHierarchySettings = async (): Promise<void> => {
+      try {
+        const [rawGoals, rawPurposes] = await Promise.all([
+          ctx.settings.get<unknown>(SETTING_STRATEGIC_GOALS_ENABLED, 'effective'),
+          ctx.settings.get<unknown>(SETTING_PURPOSES_ENABLED, 'effective')
+        ])
+        if (!active) return
+        const nextGoalsEnabled = rawGoals === true
+        const nextPurposesEnabled = nextGoalsEnabled && rawPurposes === true
+        setStrategicGoalsEnabled(nextGoalsEnabled)
+        setPurposesEnabled(nextPurposesEnabled)
+        if (!nextGoalsEnabled) {
+          goalFilterRef.current = null
+          setGoalFilter(null)
+          if (activeItemRef.current?.kind === 'goal') {
+            setActiveItem(null)
+          }
+        }
+        if (!nextPurposesEnabled) {
+          purposeFilterRef.current = 'all'
+          setPurposeFilter('all')
+          if (activeItemRef.current?.kind === 'purpose') {
+            setActiveItem(null)
+          }
+        }
+      } catch {
+        // Default to disabled if settings read fails.
+      }
+    }
+    void loadHierarchySettings()
+    const offSettings = ctx.settings.onChange?.(() => {
+      void loadHierarchySettings()
+    })
+    return () => {
+      active = false
+      offSettings?.()
+    }
+  }, [ctx.settings, setActiveItem])
+
   useEffect(() => {
     if (!createModal) return
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -367,9 +413,6 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   )
 
   const filteredTacticals = useMemo(() => {
-    const archivedGoalIds = new Set(
-      snapshot.goals.filter((goal) => goal.status === 'archived').map((goal) => goal.id)
-    )
     const goalsForPurpose =
       purposeFilter !== 'all' && purposeFilter !== 'standalone'
         ? new Set(
@@ -380,11 +423,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
         : null
 
     return snapshot.tacticals.filter((tactical) => {
-      if (
-        !showArchived &&
-        tactical.strategicGoalId !== null &&
-        archivedGoalIds.has(tactical.strategicGoalId)
-      ) {
+      if (!showArchived && tactical.status === 'archived') {
         return false
       }
       if (purposeFilter === 'standalone') {
@@ -419,10 +458,18 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
 
   const handleToggleShowArchived = (next: boolean): void => {
     setShowArchived(next)
-    if (!next && goalFilter) {
-      const selectedGoal = snapshot.goals.find((goal) => goal.id === goalFilter)
-      if (selectedGoal?.status === 'archived') {
-        setGoalFilter(null)
+    if (!next) {
+      if (goalFilter) {
+        const selectedGoal = snapshot.goals.find((goal) => goal.id === goalFilter)
+        if (selectedGoal?.status === 'archived') {
+          setGoalFilter(null)
+        }
+      }
+      if (purposeFilter !== 'all' && purposeFilter !== 'standalone') {
+        const selectedPurpose = snapshot.purposes.find((p) => p.id === purposeFilter)
+        if (selectedPurpose?.status === 'archived') {
+          setPurposeFilter('all')
+        }
       }
     }
   }
@@ -434,12 +481,12 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
     setCreateState(defaultState ?? 'requires_action')
     if (kind === 'goal') {
       const defaultPurpose =
-        purposeFilter !== 'all' && purposeFilter !== 'standalone'
+        purposesEnabled && purposeFilter !== 'all' && purposeFilter !== 'standalone'
           ? purposeFilter
-          : (snapshot.purposes[0]?.id ?? '')
+          : ''
       setCreateParentId(defaultPurpose)
     } else if (kind === 'tactical') {
-      setCreateParentId(goalFilter ?? '')
+      setCreateParentId(strategicGoalsEnabled ? (goalFilter ?? '') : '')
     } else {
       setCreateParentId('')
     }
@@ -469,20 +516,15 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
       if (createModal.kind === 'purpose') {
         await rpc.createPurpose({ title, private: createPrivate })
       } else if (createModal.kind === 'goal') {
-        if (!createParentId) {
-          setNotice({ tone: 'warn', text: 'Create a Purpose before adding a Strategic Goal.' })
-          setSubmittingCreate(false)
-          return
-        }
         await rpc.createGoal({
-          purposeId: createParentId,
+          purposeId: purposesEnabled && createParentId ? createParentId : null,
           title,
           targetDate: createTargetDate || null,
           private: createPrivate
         })
       } else {
         await rpc.createTactical({
-          strategicGoalId: createParentId || null,
+          strategicGoalId: strategicGoalsEnabled && createParentId ? createParentId : null,
           title,
           state: createState,
           targetDate: createTargetDate || null,
@@ -515,6 +557,25 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
       return false
     }
   }
+
+  const handleUpdatePurpose = async (id: string, patch: UpdatePurposeInput): Promise<boolean> => {
+    const ok = await runMutation(() => rpc.updatePurpose(id, patch))
+    if (ok && patch.status === 'archived' && !showArchived && purposeFilterRef.current === id) {
+      setPurposeFilter('all')
+    }
+    return ok
+  }
+
+  const handleUpdateGoal = async (id: string, patch: UpdateGoalInput): Promise<boolean> => {
+    const ok = await runMutation(() => rpc.updateGoal(id, patch))
+    if (ok && patch.status === 'archived' && !showArchived && goalFilterRef.current === id) {
+      setGoalFilter(null)
+    }
+    return ok
+  }
+
+  const handleUpdateTactical = async (id: string, patch: UpdateTacticalInput): Promise<boolean> =>
+    runMutation(() => rpc.updateTactical(id, patch))
 
   const handleTogglePrivate = async (
     item: OrganizerActiveItem,
@@ -635,14 +696,6 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
       })
   }
 
-  const showUnlockButton =
-    privacyStatus.available &&
-    (privacyStatus.locked || !privacyStatus.initialized)
-  const showLockButton =
-    privacyStatus.available &&
-    privacyStatus.initialized &&
-    !privacyStatus.locked
-
   return (
     <div ref={rootRef} className="org-root">
       <header className="org-header">
@@ -650,86 +703,30 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
           <h1 className="org-header-title">Organizer</h1>
         </div>
         <div className="org-header-actions">
-          {showUnlockButton && (
-            <div className="org-header-lock-wrap">
-              {snapshot.lockedPrivateCount > 0 && (
-                <Badge>{snapshot.lockedPrivateCount} locked</Badge>
-              )}
-              <Button
-                variant="secondary"
-                icon="unlock"
-                onClick={() =>
-                  void ctx.fileLayer
-                    .requestAuth({
-                      mode: privacyStatus.initialized ? 'unlock' : 'setup',
-                      reason: 'Unlock private organizer items.'
-                    })
-                    .then((ok) => {
-                      if (ok) {
-                        void refreshPrivacyStatus()
-                        void refreshSnapshot()
-                      }
-                    })
-                }
-              >
-                Unlock Vault
-              </Button>
-            </div>
-          )}
-
-          {showLockButton && (
+          {purposesEnabled && (
             <Button
-              variant="secondary"
-              icon="lock"
-              onClick={() => {
-                purgePrivateState({
-                  available: privacyStatusRef.current.available,
-                  initialized: privacyStatusRef.current.initialized,
-                  locked: true
-                })
-                void rpc
-                  .lockPrivacy()
-                  .then((next) => {
-                    if (isPrivacyLocked(next)) {
-                      purgePrivateState(next)
-                    } else {
-                      isLockedAuthoritativeRef.current = false
-                      privacyStatusRef.current = next
-                      setPrivacyStatus(next)
-                    }
-                    void refreshSnapshot()
-                  })
-                  .catch(() => {})
-              }}
+              variant="ghost"
+              icon="plus"
+              onClick={() => openCreateModal('purpose')}
             >
-              Lock Vault
+              Purpose
             </Button>
           )}
-
+          {strategicGoalsEnabled && (
+            <Button
+              variant="ghost"
+              icon="plus"
+              onClick={() => openCreateModal('goal')}
+            >
+              Strategic Goal
+            </Button>
+          )}
           <Button
-            variant="secondary"
-            icon="plus"
-            onClick={() => openCreateModal('purpose')}
-          >
-            Purpose
-          </Button>
-          <Button
-            variant="secondary"
-            icon="plus"
-            disabled={snapshot.purposes.length === 0}
-            tooltip={
-              snapshot.purposes.length === 0 ? 'Create a Purpose first.' : undefined
-            }
-            onClick={() => openCreateModal('goal')}
-          >
-            Strategic Goal
-          </Button>
-          <Button
-            variant="primary"
+            variant="ghost"
             icon="plus"
             onClick={() => openCreateModal('tactical', 'requires_action')}
           >
-            Tactical
+            Tactical Goal
           </Button>
         </div>
       </header>
@@ -749,6 +746,8 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
       ) : (
         <>
           <HierarchyStrip
+            purposesEnabled={purposesEnabled}
+            strategicGoalsEnabled={strategicGoalsEnabled}
             purposes={snapshot.purposes}
             goals={snapshot.goals}
             goalColorById={goalColorById}
@@ -760,17 +759,22 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
             onToggleShowArchived={handleToggleShowArchived}
             onOpenPurpose={(id) => setActiveItem({ kind: 'purpose', id })}
             onOpenGoal={(id) => setActiveItem({ kind: 'goal', id })}
+            onSetPurposeStatus={(id, status) => void handleUpdatePurpose(id, { status })}
+            onSetGoalStatus={(id, status) => void handleUpdateGoal(id, { status })}
           />
 
           <KanbanBoard
+            strategicGoalsEnabled={strategicGoalsEnabled}
             tacticals={filteredTacticals}
             goals={snapshot.goals}
             goalColorById={goalColorById}
             lockedNameById={snapshot.lockedNameById}
+            showArchived={showArchived}
+            showArchivedToggle={!purposesEnabled && !strategicGoalsEnabled}
+            onToggleShowArchived={handleToggleShowArchived}
             onOpenTactical={(id) => setActiveItem({ kind: 'tactical', id })}
-            onMoveTactical={(id, nextState) =>
-              runMutation(() => rpc.updateTactical(id, { state: nextState }))
-            }
+            onMoveTactical={(id, nextState) => handleUpdateTactical(id, { state: nextState })}
+            onSetTacticalStatus={(id, status) => void handleUpdateTactical(id, { status })}
             onQuickCreate={(state) => openCreateModal('tactical', state)}
             onOpenAssociation={handleOpenAssociation}
           />
@@ -781,6 +785,8 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
         <ItemDetailModal
           hostRef={rootRef}
           activeItem={activeItem}
+          purposesEnabled={purposesEnabled}
+          strategicGoalsEnabled={strategicGoalsEnabled}
           purposes={snapshot.purposes}
           goals={snapshot.goals}
           tacticals={snapshot.tacticals}
@@ -791,15 +797,9 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
           onClose={() => setActiveItem(null)}
           onTogglePrivate={handleTogglePrivate}
           onDeleteItem={handleDeleteItem}
-          onUpdatePurpose={(id, patch: UpdatePurposeInput) =>
-            runMutation(() => rpc.updatePurpose(id, patch))
-          }
-          onUpdateGoal={(id, patch: UpdateGoalInput) =>
-            runMutation(() => rpc.updateGoal(id, patch))
-          }
-          onUpdateTactical={(id, patch: UpdateTacticalInput) =>
-            runMutation(() => rpc.updateTactical(id, patch))
-          }
+          onUpdatePurpose={handleUpdatePurpose}
+          onUpdateGoal={handleUpdateGoal}
+          onUpdateTactical={handleUpdateTactical}
           onAddJournalEntry={(item, text) =>
             runMutation(() => rpc.addJournalEntry(item.kind, item.id, text))
           }
@@ -844,7 +844,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
                 ? 'New Purpose'
                 : createModal.kind === 'goal'
                   ? 'New Strategic Goal'
-                  : 'New Tactical'}
+                  : 'New Tactical Goal'}
             </h2>
             {notice && (
               <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>
@@ -861,38 +861,45 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
                 />
               </Field>
 
-              {createModal.kind === 'goal' && (
+              {createModal.kind === 'goal' && purposesEnabled && (
                 <Field label="Purpose">
                   <Select
                     value={createParentId}
                     onChange={(event) => setCreateParentId(event.target.value)}
                   >
-                    {snapshot.purposes.map((purpose) => (
-                      <option key={purpose.id} value={purpose.id}>
-                        {purpose.title}
-                      </option>
-                    ))}
+                    <option value="">None (optional)</option>
+                    {snapshot.purposes
+                      .filter((purpose) => purpose.status === 'active' || showArchived)
+                      .map((purpose) => (
+                        <option key={purpose.id} value={purpose.id}>
+                          {purpose.title}
+                          {purpose.status === 'archived' ? ' (archived)' : ''}
+                        </option>
+                      ))}
                   </Select>
                 </Field>
               )}
 
               {createModal.kind === 'tactical' && (
                 <>
-                  <Field label="Strategic Goal">
-                    <Select
-                      value={createParentId}
-                      onChange={(event) => setCreateParentId(event.target.value)}
-                    >
-                      <option value="">Standalone</option>
-                      {snapshot.goals
-                        .filter((goal) => goal.status === 'active' || showArchived)
-                        .map((goal) => (
-                          <option key={goal.id} value={goal.id}>
-                            {goal.title}
-                          </option>
-                        ))}
-                    </Select>
-                  </Field>
+                  {strategicGoalsEnabled && (
+                    <Field label="Strategic Goal">
+                      <Select
+                        value={createParentId}
+                        onChange={(event) => setCreateParentId(event.target.value)}
+                      >
+                        <option value="">Standalone</option>
+                        {snapshot.goals
+                          .filter((goal) => goal.status === 'active' || showArchived)
+                          .map((goal) => (
+                            <option key={goal.id} value={goal.id}>
+                              {goal.title}
+                              {goal.status === 'archived' ? ' (archived)' : ''}
+                            </option>
+                          ))}
+                      </Select>
+                    </Field>
+                  )}
 
                   <Field label="State">
                     <Select
@@ -913,10 +920,10 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
 
               {createModal.kind !== 'purpose' && (
                 <Field label="Target Date">
-                  <Input
-                    type="date"
+                  <DatePicker
+                    aria-label="Target Date"
                     value={createTargetDate}
-                    onChange={(event) => setCreateTargetDate(event.target.value)}
+                    onChange={setCreateTargetDate}
                   />
                 </Field>
               )}

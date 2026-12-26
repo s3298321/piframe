@@ -4,6 +4,7 @@ import path from 'node:path'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import mountWorkspace from '../src/renderer/workspace'
+import mountSettings from '../src/renderer/settings'
 import {
   buildGoalColorMap,
   computeVisibleAssociationCount,
@@ -11,10 +12,13 @@ import {
 } from '../src/renderer/goal-colors'
 import {
   EVENT_ORGANIZER_CHANGED,
+  SETTING_PURPOSES_ENABLED,
+  SETTING_STRATEGIC_GOALS_ENABLED,
   type OrganizerPurpose,
   type OrganizerSnapshot,
   type OrganizerStrategicGoal,
   type OrganizerTactical,
+  type SettingsTabExtensionContext,
   type VaultFileLayerStatus,
   type WorkspaceExtensionContext
 } from '../src/shared/types'
@@ -52,6 +56,8 @@ function setSelectValue(el: HTMLSelectElement, value: string): void {
 
 interface MockHarnessOptions {
   snapshot: OrganizerSnapshot
+  purposesEnabled?: boolean
+  strategicGoalsEnabled?: boolean
   fileLayerStatus?: VaultFileLayerStatus
   openAssociationResult?: {
     handled: boolean
@@ -62,6 +68,16 @@ interface MockHarnessOptions {
 
 function makeHarness(options: MockHarnessOptions) {
   let snapshot: OrganizerSnapshot = structuredClone(options.snapshot)
+  const settingsValues: Record<string, unknown> = {}
+  if (options.purposesEnabled !== undefined) {
+    settingsValues[SETTING_PURPOSES_ENABLED] = options.purposesEnabled
+  }
+  if (options.strategicGoalsEnabled !== undefined) {
+    settingsValues[SETTING_STRATEGIC_GOALS_ENABLED] = options.strategicGoalsEnabled
+  }
+  const settingsListeners = new Set<
+    (event: { extensionId: string; scope: 'user' | 'project' }) => void
+  >()
   let fileLayerStatus: VaultFileLayerStatus = options.fileLayerStatus ?? {
     registered: true,
     extensionId: 'piframe-private',
@@ -229,11 +245,30 @@ function makeHarness(options: MockHarnessOptions) {
       }
     },
     settings: {
-      getAll: async () => ({}),
-      get: async () => undefined,
-      set: async () => {},
-      delete: async () => {},
-      reset: async () => {}
+      getAll: async () => ({ ...settingsValues }),
+      get: async <T = unknown>(key: string) => settingsValues[key] as T | undefined,
+      set: async (key: string, value: unknown, scope: 'user' | 'project' = 'project') => {
+        settingsValues[key] = value
+        for (const listener of settingsListeners) {
+          listener({ extensionId: 'piframe-organizer', scope })
+        }
+      },
+      delete: async (key: string, scope: 'user' | 'project' = 'project') => {
+        delete settingsValues[key]
+        for (const listener of settingsListeners) {
+          listener({ extensionId: 'piframe-organizer', scope })
+        }
+      },
+      reset: async (scope: 'user' | 'project' = 'project') => {
+        for (const key of Object.keys(settingsValues)) delete settingsValues[key]
+        for (const listener of settingsListeners) {
+          listener({ extensionId: 'piframe-organizer', scope })
+        }
+      },
+      onChange: (handler) => {
+        settingsListeners.add(handler)
+        return () => settingsListeners.delete(handler)
+      }
     },
     services: {
       has: async () => false,
@@ -293,10 +328,21 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         id: 'p1',
         title: 'Health & Craft',
         definition: 'Stay sharp and ship durable work.',
+        status: 'active',
         journal: [],
         private: false,
         createdAt: '2026-12-01T00:00:00.000Z',
         updatedAt: '2026-12-01T00:00:00.000Z'
+      },
+      {
+        id: 'p-arch',
+        title: 'Retired Direction',
+        definition: 'Archived purpose.',
+        status: 'archived',
+        journal: [],
+        private: false,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:00:00.000Z'
       }
     ],
     goals: [
@@ -336,6 +382,7 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         result: 'All interactions tested.',
         targetDate: '2026-12-28',
         state: 'requires_action',
+        status: 'active',
         associations: [
           {
             id: 'a1',
@@ -366,18 +413,34 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         updatedAt: '2026-12-24T00:00:00.000Z'
       },
       {
-        id: 't-arch',
+        id: 't-under-arch-goal',
         strategicGoalId: 'g-arch',
-        title: 'Archived Tactical Item',
-        objective: 'Hidden when Show archived is off.',
+        title: 'Active Task Under Archived Goal',
+        objective: 'Remains visible because archiving does not cascade.',
         result: '',
         targetDate: null,
         state: 'waiting',
+        status: 'active',
         associations: [],
         journal: [],
         private: false,
         createdAt: '2026-10-02T00:00:00.000Z',
         updatedAt: '2026-10-02T00:00:00.000Z'
+      },
+      {
+        id: 't-arch',
+        strategicGoalId: 'g1',
+        title: 'Archived Tactical Item',
+        objective: 'Hidden when Show archived is off.',
+        result: '',
+        targetDate: null,
+        state: 'waiting',
+        status: 'archived',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-10-03T00:00:00.000Z',
+        updatedAt: '2026-10-03T00:00:00.000Z'
       },
       {
         id: 't-priv',
@@ -387,6 +450,7 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         result: '',
         targetDate: null,
         state: 'requires_routine',
+        status: 'active',
         associations: [],
         journal: [],
         private: true,
@@ -401,6 +465,7 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         result: '',
         targetDate: null,
         state: 'benched',
+        status: 'active',
         associations: [],
         journal: [],
         private: false,
@@ -415,6 +480,7 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         result: '20 RPCs live.',
         targetDate: '2026-12-22',
         state: 'done',
+        status: 'active',
         associations: [],
         journal: [],
         private: false,
@@ -443,7 +509,7 @@ describe('OrganizerApp Workspace UI', () => {
     document.body.innerHTML = ''
   })
 
-  it('renders Purpose filter strip, Strategic Goals strip, and all 5 Kanban columns without emojis or Ask Pi buttons', async () => {
+  it('renders only Tactical Goals by default (Purposes and Strategic Goals disabled) with Show archived in the top row', async () => {
     const harness = makeHarness({ snapshot: makeBaseSnapshot() })
     let unmount!: () => void
     act(() => {
@@ -451,16 +517,20 @@ describe('OrganizerApp Workspace UI', () => {
     })
     await flush()
 
-    // Purpose strip
-    expect(container.textContent).toContain('All')
-    expect(container.textContent).toContain('Health & Craft')
-    expect(container.textContent).toContain('Standalone')
+    // Both Purposes and Strategic Goals are hidden by default; only Tactical Goal button appears in header
+    expect(container.querySelector('.org-hierarchy')).toBeNull()
+    expect(container.querySelector('.org-purpose-row')).toBeNull()
+    expect(container.querySelector('.org-goals-row')).toBeNull()
+    const headerLabels = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.org-header-actions button')
+    ).map((b) => b.textContent?.trim())
+    expect(headerLabels).toEqual(['Tactical Goal'])
 
-    // Active goal visible (without tactical done/total progress), archived goal & its tactical hidden by default
-    expect(container.textContent).toContain('Ship Organizer')
-    expect(container.textContent).not.toContain('1/2')
-    expect(container.textContent).not.toContain('Legacy Migration')
+    // Tactical Goal cards omit the Strategic Goal pill row when Strategic Goals are disabled;
+    // active tactical under archived goal remains visible (non-cascading!), archived tactical hidden
+    expect(container.querySelector('.org-card-goal-row')).toBeNull()
     expect(container.textContent).not.toContain('Archived Tactical Item')
+    expect(container.textContent).toContain('Active Task Under Archived Goal')
 
     // Default active Kanban columns rendered; Benched and Done hidden by default
     const getColumnHeaders = () =>
@@ -471,10 +541,10 @@ describe('OrganizerApp Workspace UI', () => {
     expect(container.textContent).not.toContain('Someday Idea')
     expect(container.textContent).not.toContain('Design RPC schema')
 
-    // Tacticals header row has the label on the left and column options menu on the right
+    // Tactical Goals header row has the label on the left and Show archived + column options menu on the right
     const boardHead = container.querySelector<HTMLElement>('.org-board-head')!
     expect(boardHead).toBeTruthy()
-    expect(boardHead.querySelector('.org-strip-label')?.textContent).toBe('Tacticals')
+    expect(boardHead.querySelector('.org-strip-label')?.textContent).toBe('Tactical Goals')
 
     // Top-right corner column options menu toggles Benched and Done columns
     const columnMenuBtn = boardHead.querySelector<HTMLButtonElement>(
@@ -527,8 +597,8 @@ describe('OrganizerApp Workspace UI', () => {
     )
     expect(askPiButton).toBeUndefined()
 
-    // Toggle "Show archived" on -> reveals archived goal AND its tactical
-    const showArchivedToggle = container.querySelector<HTMLButtonElement>(
+    // Toggle "Show archived" sits in the top row (Tactical Goals when Purposes & Strategic Goals are disabled)
+    const showArchivedToggle = boardHead.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Show archived"]'
     )!
     expect(showArchivedToggle).toBeTruthy()
@@ -537,8 +607,10 @@ describe('OrganizerApp Workspace UI', () => {
     })
     await flush()
 
-    expect(container.textContent).toContain('Legacy Migration')
     expect(container.textContent).toContain('Archived Tactical Item')
+    expect(
+      container.querySelector('.org-card[data-tactical-id="t-arch"]')?.className
+    ).toContain('is-archived')
 
     act(() => {
       unmount()
@@ -589,7 +661,7 @@ describe('OrganizerApp Workspace UI', () => {
     act(() => {
       setTextareaValue(objectiveTextarea, 'Render 5 drag-and-drop columns cleanly.')
       objectiveTextarea.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
-      modal.querySelector<HTMLElement>('.org-detail-breadcrumb')!.click()
+      modal.querySelector<HTMLElement>('.org-detail-header')!.click()
     })
     await flush()
     // Still in edit mode until Save is clicked
@@ -624,26 +696,31 @@ describe('OrganizerApp Workspace UI', () => {
       'Entry 1 oldest'
     ])
 
-    // Edit Entry 5 (top entry in right column) -> opens in center editor and saves via organizer.updateJournalEntry
-    const editButtons = modal.querySelectorAll<HTMLButtonElement>(
-      '.org-detail-col--right button[aria-label="Edit entry"]'
-    )
+    // Clicking Entry 5 (top entry in right column) opens it in the center editor without the bottom footer strip,
+    // and auto-saves edits via organizer.updateJournalEntry
+    const entryCards = modal.querySelectorAll<HTMLElement>('.org-detail-col--right .org-journal-entry')
     act(() => {
-      editButtons[0]!.click()
+      entryCards[0]!.click()
     })
     await flush()
+    expect(modal.querySelector('.org-journal-editor-footer')).toBeNull()
     const editTextarea = modal.querySelector<HTMLTextAreaElement>(
       '.org-detail-col--center textarea[aria-label="Edit journal entry"]'
     )!
     expect(editTextarea.value).toBe('Entry 5 newest')
+    expect(document.activeElement).not.toBe(editTextarea)
     act(() => {
       setTextareaValue(editTextarea, 'Entry 5 edited')
     })
-    const saveEditBtn = modal.querySelector<HTMLButtonElement>(
-      '.org-detail-col--center .org-journal-compose-actions .pf-btn--primary'
+
+    // Clicking the + button in Journal Entries flushes the autosave and opens a clean new-entry editor with the Save footer
+    const newEntryBtn = modal.querySelector<HTMLButtonElement>(
+      '.org-detail-col--right button[aria-label="New journal entry"]'
     )!
+    expect(newEntryBtn).toBeTruthy()
+    expect(modal.querySelector('.org-journal-history-head .pf-badge')).toBeNull()
     act(() => {
-      saveEditBtn.click()
+      newEntryBtn.click()
     })
     await flush()
 
@@ -654,14 +731,21 @@ describe('OrganizerApp Workspace UI', () => {
       text: 'Entry 5 edited'
     })
 
-    // Add a new journal entry in the center editor and save via the compact Save button underneath
+    // Add a new journal entry in the clean center editor (focused at position 0, not auto-saved) and save via the footer Save button
+    expect(modal.querySelector('.org-journal-editor-footer')).toBeTruthy()
     const addTextarea = modal.querySelector<HTMLTextAreaElement>(
       '.org-detail-col--center textarea[aria-label="New journal entry"]'
     )!
     expect(addTextarea).toBeTruthy()
+    expect(addTextarea.value).toBe('')
+    expect(document.activeElement).toBe(addTextarea)
+    expect(addTextarea.selectionStart).toBe(0)
     act(() => {
       setTextareaValue(addTextarea, 'Entry 6 added from UI')
     })
+    await flush()
+    expect(harness.rpcCall).not.toHaveBeenCalledWith('organizer.addJournalEntry', expect.anything())
+
     const addSaveBtn = modal.querySelector<HTMLButtonElement>(
       '.org-detail-col--center .org-journal-compose-actions .pf-btn--primary'
     )!
@@ -730,14 +814,52 @@ describe('OrganizerApp Workspace UI', () => {
     })
   })
 
-  it('warns via ConfirmDialog when archiving a Strategic Goal that still has open tacticals', async () => {
-    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+  it('places Show archived toggle in the top row (Purposes when enabled) and archives Purposes, Strategic Goals, and Tactical Goals independently without cascading', async () => {
+    const harness = makeHarness({
+      snapshot: makeBaseSnapshot(),
+      purposesEnabled: true,
+      strategicGoalsEnabled: true
+    })
     let unmount!: () => void
     act(() => {
       unmount = mountWorkspace(container, harness.ctx)
     })
     await flush()
 
+    // When Purposes are enabled, Show archived sits in the Purposes (top) row — NOT the Strategic Goals row
+    const purposeRowToggle = container.querySelector<HTMLButtonElement>(
+      '.org-purpose-row button[role="switch"][aria-label="Show archived"]'
+    )!
+    expect(purposeRowToggle).toBeTruthy()
+    expect(
+      container.querySelector('.org-goals-row button[role="switch"][aria-label="Show archived"]')
+    ).toBeNull()
+
+    // Archived items at all 3 levels are hidden initially, while active task under archived goal stays visible
+    const purposeRow = container.querySelector<HTMLElement>('.org-purpose-row')!
+    const goalsRow = container.querySelector<HTMLElement>('.org-goals-row')!
+    const board = container.querySelector<HTMLElement>('.org-board')!
+    expect(purposeRow.textContent).not.toContain('Retired Direction')
+    expect(goalsRow.textContent).not.toContain('Legacy Migration')
+    expect(board.textContent).not.toContain('Archived Tactical Item')
+    expect(board.textContent).toContain('Active Task Under Archived Goal')
+
+    // Toggling Show archived ON reveals archived Purpose, archived Strategic Goal, and archived Tactical Goal
+    act(() => {
+      purposeRowToggle.click()
+    })
+    await flush()
+    expect(purposeRow.textContent).toContain('Retired Direction')
+    expect(goalsRow.textContent).toContain('Legacy Migration')
+    expect(board.textContent).toContain('Archived Tactical Item')
+
+    // Turn Show archived back OFF before testing independent archiving
+    act(() => {
+      purposeRowToggle.click()
+    })
+    await flush()
+
+    // 1. Archive Strategic Goal via More actions menu (no Status field in left pane, no cascading warning dialog)
     const openGoalBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Open Ship Organizer"]'
     )!
@@ -746,28 +868,85 @@ describe('OrganizerApp Workspace UI', () => {
     })
     await flush()
 
-    const statusSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Status"]')!
+    expect(container.querySelector('select[aria-label="Status"]')).toBeNull()
     act(() => {
-      setSelectValue(statusSelect, 'archived')
+      container.querySelector<HTMLButtonElement>('.org-detail-dialog button[aria-label="More actions"]')!.click()
+    })
+    await flush()
+    const archiveGoalMenuItem = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Archive')!
+    expect(archiveGoalMenuItem).toBeTruthy()
+    act(() => {
+      archiveGoalMenuItem.click()
     })
     await flush()
 
-    // ConfirmDialog is rendered in document.body warning about 1 open tactical
-    const alertDialog = document.querySelector('[role="alertdialog"]')
-    expect(alertDialog).toBeTruthy()
-    expect(alertDialog?.textContent).toContain('1 open tactical')
-
-    // Confirm archiving
-    const confirmBtn = alertDialog?.querySelector<HTMLButtonElement>('.dialog-confirm')!
-    act(() => {
-      confirmBtn.click()
-    })
-    await flush()
-
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
     expect(harness.rpcCall).toHaveBeenCalledWith('organizer.updateGoal', {
       id: 'g1',
       status: 'archived'
     })
+    // Close modal -> Build Kanban UI (active tactical under now-archived g1) is still visible!
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.org-detail-dialog button[aria-label="Close"]')!.click()
+    })
+    await flush()
+    expect(goalsRow.textContent).not.toContain('Ship Organizer')
+    expect(board.textContent).toContain('Build Kanban UI')
+
+    // 2. Archive Purpose independently via its detail modal More actions menu (no Status field rendered)
+    const openPurposeBtn = container.querySelector<HTMLButtonElement>(
+      'button.org-purpose-card[aria-label="Open Health & Craft"]'
+    )!
+    act(() => {
+      openPurposeBtn.click()
+    })
+    await flush()
+    expect(container.querySelector('select[aria-label="Status"]')).toBeNull()
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.org-detail-dialog button[aria-label="More actions"]')!.click()
+    })
+    await flush()
+    const archivePurposeMenuItem = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Archive')!
+    act(() => {
+      archivePurposeMenuItem.click()
+    })
+    await flush()
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.updatePurpose', {
+      id: 'p1',
+      status: 'archived'
+    })
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.org-detail-dialog button[aria-label="Close"]')!.click()
+    })
+    await flush()
+    expect(purposeRow.textContent).not.toContain('Health & Craft')
+    expect(board.textContent).toContain('Build Kanban UI')
+
+    // 3. Archive Tactical Goal independently via right-click context menu
+    const t1Card = container.querySelector<HTMLElement>('.org-card[data-tactical-id="t1"]')!
+    act(() => {
+      t1Card.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 140 })
+      )
+    })
+    await flush()
+    const archiveTacticalMenuItem = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'Archive')!
+    expect(archiveTacticalMenuItem).toBeTruthy()
+    act(() => {
+      archiveTacticalMenuItem.click()
+    })
+    await flush()
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.updateTactical', {
+      id: 't1',
+      status: 'archived'
+    })
+    expect(board.textContent).not.toContain('Build Kanban UI')
 
     act(() => {
       unmount()
@@ -887,39 +1066,58 @@ describe('OrganizerApp Workspace UI', () => {
   })
 
   it('warns accurately about cascading goal deletion when deleting a Purpose and clears stale goalFilter', async () => {
-    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    const harness = makeHarness({
+      snapshot: makeBaseSnapshot(),
+      purposesEnabled: true,
+      strategicGoalsEnabled: true
+    })
     let unmount!: () => void
     act(() => {
       unmount = mountWorkspace(container, harness.ctx)
     })
     await flush()
 
-    // Select goal g1 as active filter first (hides standalone "Private Reflection")
-    const goalFilterBtn = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.org-goal-filter-btn')
+    // Right-click goal g1 card and select "Use as filter" (hides standalone "Private Reflection")
+    expect(container.querySelector('.org-purpose-open-btn')).toBeNull()
+    expect(container.querySelector('.org-goal-open-btn')).toBeNull()
+    const goalCardBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.org-goal-card')
     ).find((b) => b.textContent?.includes('Ship Organizer'))!
     act(() => {
-      goalFilterBtn.click()
+      goalCardBtn.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 })
+      )
+    })
+    await flush()
+
+    const useAsFilterItem = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')
+    ).find((item) => item.textContent?.includes('Use as filter'))!
+    expect(useAsFilterItem).toBeTruthy()
+    act(() => {
+      useAsFilterItem.click()
     })
     await flush()
     expect(container.textContent).not.toContain('Private Reflection')
 
-    // Open Purpose "Health & Craft", verify Make Private & Delete are in the title-row three-dot menu (not topbar)
+    // Left-click Purpose card "Health & Craft" directly to open it, verify Make Private & Delete are in the title-row three-dot menu (not topbar)
     const openPurposeBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Open Health & Craft"]'
+      'button.org-purpose-card[aria-label="Open Health & Craft"]'
     )!
     act(() => {
       openPurposeBtn.click()
     })
     await flush()
 
-    const topbar = container.querySelector<HTMLElement>('.org-detail-topbar')!
-    expect(topbar.textContent).not.toContain('Make Private')
-    expect(topbar.querySelector('button[aria-label="Delete item"]')).toBeNull()
+    // No topbar/breadcrumbs row; both More actions and Close sit on the title row
+    expect(container.querySelector('.org-detail-topbar')).toBeNull()
+    expect(container.querySelector('.org-detail-breadcrumb')).toBeNull()
 
     const titleRow = container.querySelector<HTMLElement>('.org-detail-title-row')!
     const moreBtn = titleRow.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!
+    const closeBtn = titleRow.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
     expect(moreBtn).toBeTruthy()
+    expect(closeBtn).toBeTruthy()
     act(() => {
       moreBtn.click()
     })
@@ -937,7 +1135,7 @@ describe('OrganizerApp Workspace UI', () => {
     const alertDialog = document.querySelector('[role="alertdialog"]')
     expect(alertDialog).toBeTruthy()
     expect(alertDialog?.textContent).toContain(
-      'This will also delete 2 strategic goals and move 3 linked tacticals to Standalone.'
+      'This will also delete 2 strategic goals and move 4 linked tactical goals to Standalone.'
     )
 
     // Confirm delete -> cascades goals, clears goalFilter so standalone & unlinked tacticals show
@@ -986,10 +1184,10 @@ describe('OrganizerApp Workspace UI', () => {
 
     const modal = container.querySelector<HTMLElement>('.org-detail-dialog')!
 
-    // Attempt failing edit -> must keep edit mode open in center editor and draft intact
-    const editButtons = modal.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit entry"]')
+    // Attempt failing autosave on existing entry -> keeps draft intact and shows error banner
+    const entryCards = modal.querySelectorAll<HTMLElement>('.org-detail-col--right .org-journal-entry')
     act(() => {
-      editButtons[0]!.click()
+      entryCards[0]!.click()
     })
     await flush()
     const editTextarea = modal.querySelector<HTMLTextAreaElement>(
@@ -998,8 +1196,8 @@ describe('OrganizerApp Workspace UI', () => {
     act(() => {
       setTextareaValue(editTextarea, 'Unsaved edit draft')
     })
-    act(() => {
-      modal.querySelector<HTMLButtonElement>('.org-journal-compose-actions .pf-btn--primary')!.click()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500))
     })
     await flush()
 
@@ -1008,12 +1206,12 @@ describe('OrganizerApp Workspace UI', () => {
     ).toBe('Unsaved edit draft')
     expect(modal.querySelector('.pf-banner')?.textContent).toContain('Failed to update entry.')
 
-    // Cancel edit to return to new entry compose mode
-    const cancelEditBtn = Array.from(
-      modal.querySelectorAll<HTMLButtonElement>('.org-journal-compose-actions button')
-    ).find((b) => b.textContent?.trim() === 'Cancel')!
+    // Click + to open clean new entry editor
+    const newEntryBtn = modal.querySelector<HTMLButtonElement>(
+      '.org-detail-col--right button[aria-label="New journal entry"]'
+    )!
     act(() => {
-      cancelEditBtn.click()
+      newEntryBtn.click()
     })
     await flush()
 
@@ -1040,7 +1238,11 @@ describe('OrganizerApp Workspace UI', () => {
   })
 
   it('renders error banner inside createModal when creation fails', async () => {
-    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    const harness = makeHarness({
+      snapshot: makeBaseSnapshot(),
+      strategicGoalsEnabled: true,
+      purposesEnabled: true
+    })
     const origImpl = harness.rpcCall.getMockImplementation()!
     harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
       if (method === 'organizer.createPurpose') {
@@ -1120,9 +1322,9 @@ describe('OrganizerApp Workspace UI', () => {
     expect(css).toMatch(/\.org-journal-entry-text\s*\{[^}]*overflow:\s*hidden;/)
     expect(css).toMatch(/\.org-journal-entry-text\s*\{[^}]*text-overflow:\s*ellipsis;/)
 
-    const editBtn = modal.querySelector<HTMLButtonElement>('button[aria-label="Edit entry"]')!
+    const entryCard = modal.querySelector<HTMLElement>('.org-detail-col--right .org-journal-entry')!
     act(() => {
-      editBtn.click()
+      entryCard.click()
     })
     await flush()
 
@@ -1139,7 +1341,11 @@ describe('OrganizerApp Workspace UI', () => {
   })
 
   it('shows Save button when editing Definition, keeps editing on click elsewhere in card, and warns before discarding on close', async () => {
-    const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+    const harness = makeHarness({
+      snapshot: makeBaseSnapshot(),
+      strategicGoalsEnabled: true,
+      purposesEnabled: true
+    })
     let unmount!: () => void
     act(() => {
       unmount = mountWorkspace(container, harness.ctx)
@@ -1172,7 +1378,7 @@ describe('OrganizerApp Workspace UI', () => {
     act(() => {
       setTextareaValue(textarea, 'Updated purpose steering draft')
       textarea.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
-      modal.querySelector<HTMLElement>('.org-detail-breadcrumb')!.click()
+      modal.querySelector<HTMLElement>('.org-detail-header')!.click()
     })
     await flush()
 
@@ -1293,22 +1499,44 @@ describe('OrganizerApp Workspace UI', () => {
     await flush()
 
     const modal = container.querySelector<HTMLElement>('.org-detail-dialog')!
-    const sourceSelect = modal.querySelector<HTMLSelectElement>('select[aria-label="Association source"]')!
-    expect(sourceSelect).toBeTruthy()
-    expect(Array.from(sourceSelect.options).map((o) => o.textContent)).toEqual([
-      'Add association from source...',
-      'Filesystem',
-      'OpenCourse'
-    ])
+    const assocSection = modal.querySelector<HTMLElement>('[data-field="associations"]')!
+    // No permanent dropdown; existing associations view is open and picker view is collapsed
+    expect(assocSection.querySelector('select[aria-label="Association source"]')).toBeNull()
+    const existingShell = assocSection.querySelector<HTMLElement>('.org-assoc-shell[data-view="existing"]')!
+    const pickerShell = assocSection.querySelector<HTMLElement>('.org-assoc-shell[data-view="picker"]')!
+    expect(existingShell.getAttribute('data-open')).toBe('true')
+    expect(pickerShell.getAttribute('data-open')).toBe('false')
 
-    // Pick Filesystem -> 4-column table appears with folder & files (excluding .pi)
+    // Click + button on Associations row -> menu opens with Filesystem & OpenCourse
+    const addAssocBtn = assocSection.querySelector<HTMLButtonElement>('button[aria-label="Add association"]')!
+    expect(addAssocBtn).toBeTruthy()
     act(() => {
-      sourceSelect.value = 'filesystem'
-      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      addAssocBtn.click()
     })
     await flush()
 
-    const table = modal.querySelector<HTMLTableElement>('table.org-assoc-table')!
+    const sourceItems = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    )
+    expect(sourceItems.map((el) => el.textContent?.trim())).toEqual(['Filesystem', 'OpenCourse'])
+
+    // Pick Filesystem -> existing associations collapse, picker (Filter input + 4-column table) expands,
+    // and + button transforms into Close (x) button
+    act(() => {
+      sourceItems[0]!.click()
+    })
+    await flush()
+
+    expect(existingShell.getAttribute('data-open')).toBe('false')
+    expect(pickerShell.getAttribute('data-open')).toBe('true')
+    expect(assocSection.querySelector('button[aria-label="Add association"]')).toBeNull()
+    const closePickerBtn = assocSection.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close association picker"]'
+    )!
+    expect(closePickerBtn).toBeTruthy()
+    expect(pickerShell.querySelector('input[aria-label="Filter associations"]')).toBeTruthy()
+
+    const table = pickerShell.querySelector<HTMLTableElement>('table.org-assoc-table')!
     expect(table).toBeTruthy()
     const headers = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent?.trim())
     expect(headers).toEqual(['Kind', 'Name', 'Reference', ''])
@@ -1333,14 +1561,33 @@ describe('OrganizerApp Workspace UI', () => {
       reference: 'notes/roadmap.md'
     })
 
-    // Switch source to OpenCourse -> table lists offered course and attaches with controlled source
+    // Click Close (x) button -> picker collapses, existing associations return, + button is back
     act(() => {
-      sourceSelect.value = 'piframe-opencourse'
-      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      closePickerBtn.click()
     })
     await flush()
 
-    const ocTable = modal.querySelector<HTMLTableElement>('table.org-assoc-table')!
+    expect(pickerShell.getAttribute('data-open')).toBe('false')
+    expect(existingShell.getAttribute('data-open')).toBe('true')
+    const addAssocBtnAgain = assocSection.querySelector<HTMLButtonElement>(
+      'button[aria-label="Add association"]'
+    )!
+    expect(addAssocBtnAgain).toBeTruthy()
+
+    // Open + menu again and pick OpenCourse -> table lists offered course and attaches with controlled source
+    act(() => {
+      addAssocBtnAgain.click()
+    })
+    await flush()
+    const ocItem = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.trim() === 'OpenCourse')!
+    act(() => {
+      ocItem.click()
+    })
+    await flush()
+
+    const ocTable = pickerShell.querySelector<HTMLTableElement>('table.org-assoc-table')!
     expect(ocTable.textContent).toContain('course')
     expect(ocTable.textContent).toContain('Deep Learning')
     expect(ocTable.textContent).toContain('.pi/piframe-extension-data/piframe-opencourse/courses/dl-1')
@@ -1366,7 +1613,7 @@ describe('OrganizerApp Workspace UI', () => {
     })
   })
 
-  it('renders fixed 4-row tactical cards (title, date, goal, 1-row associations) with matching Bond/Panda goal colors', async () => {
+  it('renders compact up-to-4-row tactical cards (omitting empty date and associations rows) with matching Bond/Panda goal colors', async () => {
     const snap = makeBaseSnapshot()
     snap.goals.push({
       id: 'g2',
@@ -1389,6 +1636,7 @@ describe('OrganizerApp Workspace UI', () => {
       result: '',
       targetDate: '2027-01-03',
       state: 'requires_action',
+      status: 'active',
       associations: [
         { id: 'm1', source: 'filesystem', kind: 'file', name: 'test.md', reference: 'test.md', addedAt: '2026-12-20T00:00:00.000Z' },
         { id: 'm2', source: 'filesystem', kind: 'file', name: '.DS_Store', reference: '.DS_Store', addedAt: '2026-12-20T00:00:00.000Z' },
@@ -1400,25 +1648,27 @@ describe('OrganizerApp Workspace UI', () => {
       updatedAt: '2026-12-21T00:00:00.000Z'
     })
 
-    const harness = makeHarness({ snapshot: snap })
+    const harness = makeHarness({ snapshot: snap, strategicGoalsEnabled: true })
     let unmount!: () => void
     act(() => {
       unmount = mountWorkspace(container, harness.ctx)
     })
     await flush()
 
-    // Every tactical card has the exact 4 row elements in order: title, date, goal, associations
-    const cards = Array.from(container.querySelectorAll<HTMLElement>('.org-card'))
-    expect(cards.length).toBeGreaterThanOrEqual(3)
-    for (const card of cards) {
-      const rowClasses = Array.from(card.children).map((el) => el.className)
-      expect(rowClasses).toEqual([
-        'org-card-top',
-        'org-card-date-row',
-        'org-card-goal-row',
-        'org-card-assocs'
-      ])
-    }
+    // Card with date + associations renders all 4 rows in order; card without date & associations renders only 2 rows
+    const t1Card = container.querySelector<HTMLElement>('.org-card[data-tactical-id="t1"]')!
+    const tMlCard = container.querySelector<HTMLElement>('.org-card[data-tactical-id="t-ml"]')!
+    const tPrivCard = container.querySelector<HTMLElement>('.org-card[data-tactical-id="t-priv"]')!
+    expect(Array.from(t1Card.children).map((el) => el.className)).toEqual([
+      'org-card-top',
+      'org-card-date-row',
+      'org-card-goal-row',
+      'org-card-assocs'
+    ])
+    expect(Array.from(tPrivCard.children).map((el) => el.className)).toEqual([
+      'org-card-top',
+      'org-card-goal-row'
+    ])
 
     // Matching distinct colors between Strategic Goals shelf cards and Tactical card goal pills
     const shelfCards = Array.from(container.querySelectorAll<HTMLElement>('.org-goal-card'))
@@ -1430,8 +1680,6 @@ describe('OrganizerApp Workspace UI', () => {
     expect(g2Color).toMatch(/^\d+$/)
     expect(g1Color).not.toBe(g2Color)
 
-    const t1Card = container.querySelector<HTMLElement>('.org-card[data-tactical-id="t1"]')!
-    const tMlCard = container.querySelector<HTMLElement>('.org-card[data-tactical-id="t-ml"]')!
     expect(t1Card.querySelector('.org-goal-pill')?.getAttribute('data-goal-color')).toBe(g1Color)
     expect(tMlCard.querySelector('.org-goal-pill')?.getAttribute('data-goal-color')).toBe(g2Color)
 
@@ -1480,6 +1728,7 @@ describe('OrganizerApp Workspace UI', () => {
       result: 'Benchmarked with synthetic load',
       targetDate: '2026-12-30',
       state: 'requires_action',
+      status: 'active',
       associations: [],
       journal: [
         { id: 'j-db-1', timestamp: '2026-12-24T10:00:00.000Z', text: 'Added composite btree index' }
@@ -1507,7 +1756,7 @@ describe('OrganizerApp Workspace UI', () => {
     )
     expect(actionButtons.map((b) => b.getAttribute('aria-label'))).toEqual([
       'Search Requires action',
-      'Add tactical to Requires action'
+      'Add tactical goal to Requires action'
     ])
 
     const searchToggleBtn = actionButtons[0]!
@@ -1569,7 +1818,7 @@ describe('OrganizerApp Workspace UI', () => {
     })
     await flush()
     expect(reqActionCol.querySelector('.org-column-empty')?.textContent).toBe(
-      'No matching tacticals'
+      'No matching tactical goals'
     )
 
     // Escape closes search and restores all cards in the column
@@ -1599,6 +1848,7 @@ describe('OrganizerApp Workspace UI', () => {
         result: '',
         targetDate: null,
         state: 'requires_action',
+        status: 'active',
         associations: [],
         journal: [],
         private: false,
@@ -1613,6 +1863,7 @@ describe('OrganizerApp Workspace UI', () => {
         result: '',
         targetDate: '2027-03-15',
         state: 'requires_action',
+        status: 'active',
         associations: [],
         journal: [],
         private: false,
@@ -1627,6 +1878,7 @@ describe('OrganizerApp Workspace UI', () => {
         result: '',
         targetDate: '2026-12-26',
         state: 'requires_action',
+        status: 'active',
         associations: [],
         journal: [],
         private: false,
@@ -1641,6 +1893,7 @@ describe('OrganizerApp Workspace UI', () => {
         result: '',
         targetDate: '2027-01-10',
         state: 'requires_action',
+        status: 'active',
         associations: [],
         journal: [],
         private: false,
@@ -1674,6 +1927,7 @@ describe('OrganizerApp Workspace UI', () => {
       id: 'p-priv',
       title: 'Private Purpose',
       definition: 'Top secret purpose definition',
+      status: 'active',
       journal: [],
       private: true,
       createdAt: '2026-12-01T00:00:00.000Z',
@@ -1700,6 +1954,7 @@ describe('OrganizerApp Workspace UI', () => {
       result: '',
       targetDate: null,
       state: 'requires_action',
+      status: 'active',
       associations: [],
       journal: [],
       private: false,
@@ -1707,7 +1962,11 @@ describe('OrganizerApp Workspace UI', () => {
       updatedAt: '2026-12-22T00:00:00.000Z'
     })
 
-    const harness = makeHarness({ snapshot: snap })
+    const harness = makeHarness({
+      snapshot: snap,
+      purposesEnabled: true,
+      strategicGoalsEnabled: true
+    })
     let failSnapshots = false
     const origImpl = harness.rpcCall.getMockImplementation()!
     harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
@@ -1730,13 +1989,19 @@ describe('OrganizerApp Workspace UI', () => {
 
     // Simulate malformed public JSON breaking snapshot refreshes, then lock the vault
     failSnapshots = true
-    const lockBtn = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.org-header-actions button')
-    ).find((b) => b.textContent?.includes('Lock Vault'))!
-    expect(lockBtn).toBeTruthy()
+    expect(container.textContent).not.toContain('Lock Vault')
+    expect(container.textContent).not.toContain('Unlock Vault')
 
     act(() => {
-      lockBtn.click()
+      harness.emitFileLayerStatus({
+        registered: true,
+        extensionId: 'piframe-private',
+        label: 'Private Files',
+        initialized: true,
+        locked: true,
+        promptEntryUrl: null,
+        protectedFileCount: 3
+      })
     })
     await flush()
 
@@ -1746,10 +2011,9 @@ describe('OrganizerApp Workspace UI', () => {
     expect(container.querySelector('.org-goal-card[data-goal-color] .org-goal-title')?.textContent).toBe(
       'Ship Organizer'
     )
-    // Non-private child still displays locked parent goal name cleanly, and Unlock Vault + locked count show
+    // Non-private child still displays locked parent goal name cleanly, without Unlock Vault in header
     expect(container.textContent).toContain('Public Task Under Private Goal')
-    expect(container.textContent).toContain('3 locked')
-    expect(container.textContent).toContain('Unlock Vault')
+    expect(container.textContent).not.toContain('Unlock Vault')
 
     act(() => {
       unmount()
@@ -1812,7 +2076,7 @@ describe('OrganizerApp Workspace UI', () => {
     await flush()
 
     expect(container.textContent).not.toContain('Private Reflection')
-    expect(container.textContent).toContain('Unlock Vault')
+    expect(container.textContent).not.toContain('Unlock Vault')
 
     // Now resolve the stale pre-lock responses containing decrypted private data + locked: false
     await act(async () => {
@@ -1824,10 +2088,249 @@ describe('OrganizerApp Workspace UI', () => {
 
     // Stale pre-lock responses must be rejected: private card remains purged and vault stays locked
     expect(container.textContent).not.toContain('Private Reflection')
-    expect(container.textContent).toContain('Unlock Vault')
+    expect(container.textContent).not.toContain('Private Purpose')
 
     act(() => {
       unmount()
     })
+  })
+
+  it('hides both Strategic Goals and Purposes by default and live-reveals each layer when enabled in Settings', async () => {
+    const emptySnap: OrganizerSnapshot = {
+      purposes: [],
+      goals: [],
+      tacticals: [],
+      lockedPrivateCount: 0,
+      lockedNameById: { purposes: {}, goals: {} }
+    }
+    const harness = makeHarness({ snapshot: emptySnap })
+    const origImpl = harness.rpcCall.getMockImplementation()!
+    harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
+      if (method === 'organizer.createGoal') {
+        const rec = params as {
+          title: string
+          purposeId?: string | null
+          targetDate?: string | null
+          private?: boolean
+        }
+        const created: OrganizerStrategicGoal = {
+          id: 'g-orphan',
+          purposeId: rec.purposeId ?? null,
+          title: rec.title,
+          definition: '',
+          result: '',
+          targetDate: rec.targetDate ?? null,
+          status: 'active',
+          journal: [],
+          private: Boolean(rec.private),
+          createdAt: '2026-12-26T00:00:00.000Z',
+          updatedAt: '2026-12-26T00:00:00.000Z'
+        }
+        emptySnap.goals.push(created)
+        harness.setSnapshot(emptySnap)
+        return created
+      }
+      if (method === 'organizer.createTactical') {
+        const rec = params as {
+          title: string
+          strategicGoalId?: string | null
+          state?: OrganizerTactical['state']
+          targetDate?: string | null
+          private?: boolean
+        }
+        const created: OrganizerTactical = {
+          id: 't-solo',
+          strategicGoalId: rec.strategicGoalId ?? null,
+          title: rec.title,
+          objective: '',
+          result: '',
+          targetDate: rec.targetDate ?? null,
+          state: rec.state ?? 'requires_action',
+          status: 'active',
+          associations: [],
+          journal: [],
+          private: Boolean(rec.private),
+          createdAt: '2026-12-26T00:00:00.000Z',
+          updatedAt: '2026-12-26T00:00:00.000Z'
+        }
+        emptySnap.tacticals.push(created)
+        harness.setSnapshot(emptySnap)
+        return created
+      }
+      return origImpl(method, params)
+    })
+
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    // Default: only Tactical Goal button in header, no Strategic Goals or Purposes shelf
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.org-header-actions button')).map((b) =>
+        b.textContent?.trim()
+      )
+    ).toEqual(['Tactical Goal'])
+
+    // Create a Tactical Goal without being offered Strategic Goal
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.org-header-actions button')!.click()
+    })
+    await flush()
+    const tacticalDialog = container.querySelector<HTMLElement>('.org-create-dialog')!
+    expect(tacticalDialog.textContent).not.toContain('Strategic Goal')
+    act(() => {
+      setInputValue(tacticalDialog.querySelector<HTMLInputElement>('input')!, 'Solo Task')
+    })
+    act(() => {
+      tacticalDialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
+    })
+    await flush()
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.createTactical', {
+      strategicGoalId: null,
+      title: 'Solo Task',
+      state: 'requires_action',
+      targetDate: null,
+      private: false
+    })
+
+    // Opening Tactical Goal detail modal does not show Strategic Goal selector while disabled
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.org-card-title-btn')!.click()
+    })
+    await flush()
+    expect(container.querySelector('select[aria-label="Strategic Goal"]')).toBeNull()
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click()
+    })
+    await flush()
+
+    // Mount Settings tab: both toggles start off
+    const settingsHost = document.createElement('div')
+    document.body.appendChild(settingsHost)
+    const settingsCtx: SettingsTabExtensionContext = {
+      kind: 'settingsTab',
+      extensionId: 'piframe-organizer',
+      tabId: 'organizer',
+      tabKey: 'ext:piframe-organizer:organizer',
+      vaultPath: '/tmp/vault',
+      projectTrusted: true,
+      theme: harness.ctx.theme,
+      rpc: harness.ctx.rpc,
+      settings: harness.ctx.settings,
+      onThemeChange: () => () => {},
+      onOpenSettings: () => {},
+      onClose: () => {}
+    }
+    let unmountSettings!: () => void
+    act(() => {
+      unmountSettings = mountSettings(settingsHost, settingsCtx)
+    })
+    await flush()
+
+    const goalsToggle = settingsHost.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Enable Strategic Goals"]'
+    )!
+    const purposesToggle = settingsHost.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Enable Purposes"]'
+    )!
+    expect(goalsToggle.getAttribute('aria-checked')).toBe('false')
+    expect(purposesToggle.getAttribute('aria-checked')).toBe('false')
+    // Purposes toggle is disabled until Strategic Goals is enabled
+    expect(purposesToggle.disabled).toBe(true)
+
+    // 1. Enable Strategic Goals -> unlocks Purposes toggle, live-reveals Strategic Goals shelf (with Show archived in its top row) & + Strategic Goal
+    act(() => {
+      goalsToggle.click()
+    })
+    await flush()
+    expect(goalsToggle.getAttribute('aria-checked')).toBe('true')
+    expect(purposesToggle.disabled).toBe(false)
+    expect(container.querySelector('.org-goals-row')).not.toBeNull()
+    expect(
+      container.querySelector('.org-goals-row button[role="switch"][aria-label="Show archived"]')
+    ).not.toBeNull()
+    expect(
+      container.querySelector('.org-board-head button[role="switch"][aria-label="Show archived"]')
+    ).toBeNull()
+
+    // Create an orphaned Strategic Goal (still no Purpose selector offered while Purposes is off)
+    const addGoalBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.org-header-actions button')
+    ).find((b) => b.textContent?.trim() === 'Strategic Goal')!
+    expect(addGoalBtn).toBeTruthy()
+    act(() => {
+      addGoalBtn.click()
+    })
+    await flush()
+    const goalDialog = container.querySelector<HTMLElement>('.org-create-dialog')!
+    expect(goalDialog.textContent).not.toContain('Purpose')
+    act(() => {
+      setInputValue(goalDialog.querySelector<HTMLInputElement>('input')!, 'Orphan Strategy')
+    })
+    act(() => {
+      goalDialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
+    })
+    await flush()
+    expect(harness.rpcCall).toHaveBeenCalledWith('organizer.createGoal', {
+      purposeId: null,
+      title: 'Orphan Strategy',
+      targetDate: null,
+      private: false
+    })
+
+    // Tactical Goal modal now offers optional Strategic Goal selector
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.org-card-title-btn')!.click()
+    })
+    await flush()
+    expect(container.querySelector('select[aria-label="Strategic Goal"]')).not.toBeNull()
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click()
+    })
+    await flush()
+
+    // 2. Enable Purposes -> live-reveals Purposes shelf (moving Show archived up to Purposes row) & optional Purpose selector
+    act(() => {
+      purposesToggle.click()
+    })
+    await flush()
+    expect(purposesToggle.getAttribute('aria-checked')).toBe('true')
+    expect(container.querySelector('.org-purpose-row')).not.toBeNull()
+    expect(
+      container.querySelector('.org-purpose-row button[role="switch"][aria-label="Show archived"]')
+    ).not.toBeNull()
+    expect(
+      container.querySelector('.org-goals-row button[role="switch"][aria-label="Show archived"]')
+    ).toBeNull()
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button.org-goal-card')!.click()
+    })
+    await flush()
+    const purposeSelect = container.querySelector<HTMLSelectElement>('select[aria-label="Purpose"]')!
+    expect(purposeSelect).toBeTruthy()
+    expect(purposeSelect.value).toBe('')
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click()
+    })
+    await flush()
+
+    // 3. Disabling Strategic Goals automatically turns off and disables Purposes too
+    act(() => {
+      goalsToggle.click()
+    })
+    await flush()
+    expect(goalsToggle.getAttribute('aria-checked')).toBe('false')
+    expect(purposesToggle.getAttribute('aria-checked')).toBe('false')
+    expect(purposesToggle.disabled).toBe(true)
+    expect(container.querySelector('.org-hierarchy')).toBeNull()
+
+    act(() => {
+      unmountSettings()
+      unmount()
+    })
+    settingsHost.remove()
   })
 })

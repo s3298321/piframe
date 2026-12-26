@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { IconButton, Input, Select } from '@piframe/ui/react'
+import { Icon, IconButton, Input, Menu, type MenuItem } from '@piframe/ui/react'
 import type {
   AddAssociationInput,
   AssociationRepertoireItem,
   AssociationSourceDescriptor,
   TacticalAssociation
 } from '../../shared/types'
+import { getAssociationIcon } from './KanbanBoard'
 
 export interface AssociationPickerProps {
   existingAssociations: TacticalAssociation[]
@@ -13,6 +14,8 @@ export interface AssociationPickerProps {
   listRepertoire: (source: string) => Promise<AssociationRepertoireItem[]>
   onSourcesChanged?: (handler: () => void) => () => void
   onAttach: (input: AddAssociationInput) => Promise<boolean | void> | boolean | void
+  onRemove: (associationId: string) => Promise<boolean | void> | boolean | void
+  onOpenAssociation: (assoc: TacticalAssociation) => void
 }
 
 export function AssociationPicker({
@@ -20,7 +23,9 @@ export function AssociationPicker({
   listSources,
   listRepertoire,
   onSourcesChanged,
-  onAttach
+  onAttach,
+  onRemove,
+  onOpenAssociation
 }: AssociationPickerProps): JSX.Element {
   const [sources, setSources] = useState<AssociationSourceDescriptor[]>([
     { source: 'filesystem', label: 'Filesystem' }
@@ -32,6 +37,9 @@ export function AssociationPicker({
   const [query, setQuery] = useState('')
   const [attachingKey, setAttachingKey] = useState<string | null>(null)
   const reqIdRef = useRef(0)
+  const filterInputRef = useRef<HTMLInputElement>(null)
+
+  const pickerOpen = selectedSource !== ''
 
   const refreshSources = useCallback(async (): Promise<void> => {
     try {
@@ -58,7 +66,6 @@ export function AssociationPicker({
   useEffect(() => {
     if (!selectedSource) {
       reqIdRef.current += 1
-      setItems([])
       setLoading(false)
       setError(null)
       setQuery('')
@@ -67,6 +74,8 @@ export function AssociationPicker({
     const reqId = ++reqIdRef.current
     setLoading(true)
     setError(null)
+    setQuery('')
+    filterInputRef.current?.focus()
     void listRepertoire(selectedSource)
       .then((next) => {
         if (reqId !== reqIdRef.current) return
@@ -102,6 +111,17 @@ export function AssociationPicker({
     )
   }, [items, query])
 
+  const activeSourceLabel =
+    sources.find((src) => src.source === selectedSource)?.label ?? selectedSource
+
+  const sourceMenuItems: MenuItem[] = sources.map((src) => ({
+    id: `assoc-source:${src.source}`,
+    label: src.label,
+    onSelect: () => {
+      setSelectedSource(src.source)
+    }
+  }))
+
   const handleAttach = async (item: AssociationRepertoireItem): Promise<void> => {
     const key = `${item.source}\0${item.kind}\0${item.reference}`
     if (attachingKey === key || attachedKeys.has(key)) return
@@ -119,86 +139,150 @@ export function AssociationPicker({
   }
 
   return (
-    <div className="org-assoc-picker">
-      <div className="org-assoc-picker-controls">
-        <Select
-          controlSize="sm"
-          aria-label="Association source"
-          value={selectedSource}
-          onChange={(event) => setSelectedSource(event.target.value)}
-        >
-          <option value="">Add association from source...</option>
-          {sources.map((src) => (
-            <option key={src.source} value={src.source}>
-              {src.label}
-            </option>
-          ))}
-        </Select>
-        {selectedSource && (
-          <Input
-            controlSize="sm"
-            placeholder="Filter..."
-            aria-label="Filter associations"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        )}
-      </div>
-
-      {selectedSource && (
-        <div className="org-assoc-table-wrap">
-          {loading ? (
-            <div className="org-assoc-table-empty">Loading associations...</div>
-          ) : error ? (
-            <div className="org-assoc-table-empty org-assoc-table-error">{error}</div>
-          ) : filteredItems.length === 0 ? (
-            <div className="org-assoc-table-empty">
-              {items.length === 0
-                ? 'No associations offered by this source.'
-                : 'No matching associations.'}
-            </div>
+    <section className="org-section" data-field="associations">
+      <div className="org-assoc-head">
+        <div className="org-section-label">Associations</div>
+        <div className="org-assoc-head-action">
+          {pickerOpen ? (
+            <IconButton
+              icon="close"
+              size="sm"
+              aria-label="Close association picker"
+              tooltip="Close"
+              onClick={() => setSelectedSource('')}
+            />
           ) : (
-            <table className="org-assoc-table" aria-label="Available associations">
-              <thead>
-                <tr>
-                  <th>Kind</th>
-                  <th>Name</th>
-                  <th>Reference</th>
-                  <th aria-label="Attach" />
-                </tr>
-              </thead>
-              <tbody>
-                {filteredItems.map((item) => {
-                  const key = `${item.source}\0${item.kind}\0${item.reference}`
-                  const attached = attachedKeys.has(key)
-                  const busy = attachingKey === key
-                  return (
-                    <tr key={key}>
-                      <td className="org-assoc-col-kind">{item.kind}</td>
-                      <td className="org-assoc-col-name" title={item.name}>
-                        {item.name}
-                      </td>
-                      <td className="org-assoc-col-ref" title={item.reference}>
-                        {item.reference}
-                      </td>
-                      <td className="org-assoc-col-action">
-                        <IconButton
-                          icon={attached ? 'check' : 'plus'}
-                          iconSize={13}
-                          size="sm"
-                          disabled={attached || busy}
-                          aria-label={attached ? `${item.name} attached` : `Attach ${item.name}`}
-                          onClick={() => void handleAttach(item)}
-                        />
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+            <Menu
+              label={<Icon name="plus" size={14} />}
+              ariaLabel="Add association"
+              title="Add association"
+              className="org-assoc-add-trigger"
+              align="right"
+              showCaret={false}
+              items={sourceMenuItems}
+            />
           )}
         </div>
-      )}
-    </div>
+      </div>
+
+      <div className="org-assoc-body">
+        <div
+          className="org-assoc-shell"
+          data-view="existing"
+          data-open={String(!pickerOpen)}
+          aria-hidden={pickerOpen || undefined}
+          inert={pickerOpen || undefined}
+        >
+          <div className="org-assoc-shell-inner">
+            {existingAssociations.length === 0 ? (
+              <div className="org-muted-text">No linked files or resources yet.</div>
+            ) : (
+              <div className="org-assoc-list">
+                {existingAssociations.map((assoc) => (
+                  <div key={assoc.id} className="org-assoc-row">
+                    <button
+                      type="button"
+                      className="org-assoc-chip"
+                      title={assoc.reference}
+                      onClick={() => onOpenAssociation(assoc)}
+                    >
+                      <Icon name={getAssociationIcon(assoc)} size={12} />
+                      <span className="org-assoc-chip-label">{assoc.name}</span>
+                    </button>
+                    <IconButton
+                      icon="close"
+                      iconSize={11}
+                      size="sm"
+                      aria-label={`Remove ${assoc.name}`}
+                      onClick={() => void onRemove(assoc.id)}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div
+          className="org-assoc-shell"
+          data-view="picker"
+          data-open={String(pickerOpen)}
+          aria-hidden={!pickerOpen || undefined}
+          inert={!pickerOpen || undefined}
+        >
+          <div className="org-assoc-shell-inner">
+            <Input
+              ref={filterInputRef}
+              placeholder={
+                activeSourceLabel ? `Filter ${activeSourceLabel.toLowerCase()}...` : 'Filter...'
+              }
+              aria-label="Filter associations"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setSelectedSource('')
+                }
+              }}
+            />
+
+            <div className="org-assoc-table-wrap">
+              {loading ? (
+                <div className="org-assoc-table-empty">Loading associations...</div>
+              ) : error ? (
+                <div className="org-assoc-table-empty org-assoc-table-error">{error}</div>
+              ) : filteredItems.length === 0 ? (
+                <div className="org-assoc-table-empty">
+                  {items.length === 0
+                    ? 'No associations offered by this source.'
+                    : 'No matching associations.'}
+                </div>
+              ) : (
+                <table className="org-assoc-table" aria-label="Available associations">
+                  <thead>
+                    <tr>
+                      <th>Kind</th>
+                      <th>Name</th>
+                      <th>Reference</th>
+                      <th aria-label="Attach" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredItems.map((item) => {
+                      const key = `${item.source}\0${item.kind}\0${item.reference}`
+                      const attached = attachedKeys.has(key)
+                      const busy = attachingKey === key
+                      return (
+                        <tr key={key}>
+                          <td className="org-assoc-col-kind">{item.kind}</td>
+                          <td className="org-assoc-col-name" title={item.name}>
+                            {item.name}
+                          </td>
+                          <td className="org-assoc-col-ref" title={item.reference}>
+                            {item.reference}
+                          </td>
+                          <td className="org-assoc-col-action">
+                            <IconButton
+                              icon={attached ? 'check' : 'plus'}
+                              iconSize={13}
+                              size="sm"
+                              disabled={attached || busy}
+                              aria-label={attached ? `${item.name} attached` : `Attach ${item.name}`}
+                              onClick={() => void handleAttach(item)}
+                            />
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   )
 }

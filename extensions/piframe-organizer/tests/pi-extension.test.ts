@@ -28,7 +28,9 @@ const EXPECTED_TOOLS = [
   'organizer_add_journal_entry',
   'organizer_update_journal_entry',
   'organizer_manage_associations',
-  'organizer_delete'
+  'organizer_delete',
+  'organizer_log_search',
+  'organizer_log_summary'
 ] as const
 
 interface RegisteredTool {
@@ -109,10 +111,17 @@ describe('piframe-organizer Pi tools', () => {
     rmSync(otherDir, { recursive: true, force: true })
   })
 
-  it('registers all 13 tools with zero third-party or relative imports and proper annotations', () => {
+  it('registers all 15 tools with zero third-party or relative imports and proper annotations', () => {
     expect([...tools.keys()].sort()).toEqual([...EXPECTED_TOOLS].sort())
 
-    for (const name of ['organizer_get_active_item', 'organizer_list', 'organizer_get']) {
+    const readOnlyTools = [
+      'organizer_get_active_item',
+      'organizer_list',
+      'organizer_get',
+      'organizer_log_search',
+      'organizer_log_summary'
+    ]
+    for (const name of readOnlyTools) {
       expect(tools.get(name)?.annotations?.readOnlyHint).toBe(true)
       expect(tools.get(name)?.annotations?.destructiveHint).toBe(false)
     }
@@ -121,7 +130,7 @@ describe('piframe-organizer Pi tools', () => {
     expect(tools.get('organizer_delete')?.annotations?.readOnlyHint).toBe(false)
 
     for (const name of EXPECTED_TOOLS) {
-      if (name === 'organizer_get_active_item' || name === 'organizer_list' || name === 'organizer_get' || name === 'organizer_delete') {
+      if (readOnlyTools.includes(name) || name === 'organizer_delete') {
         continue
       }
       expect(tools.get(name)?.annotations?.readOnlyHint).toBe(false)
@@ -560,34 +569,38 @@ describe('piframe-organizer Pi tools', () => {
     expect(readFileSync(privateTactical.filePath).equals(privateTactical.bytes)).toBe(true)
   })
 
-  it('hides archived goals and their tacticals from organizer_list by default unless includeArchivedGoals is true', async () => {
-    const purpose = parseResult<{ id: string }>(
+  it('hides archived Purposes, Strategic Goals, and Tactical Goals independently (non-cascading) unless includeArchived is true', async () => {
+    const activePurpose = parseResult<{ id: string }>(
       await callTool('organizer_create_purpose', { title: 'Work' })
     )
-    const activeGoal = parseResult<{ id: string }>(
+    const archivedPurpose = parseResult<{ id: string }>(
+      await callTool('organizer_create_purpose', { title: 'Old Direction', status: 'archived' })
+    )
+    const activeGoalUnderArchivedPurpose = parseResult<{ id: string }>(
       await callTool('organizer_create_goal', {
-        purposeId: purpose.id,
+        purposeId: archivedPurpose.id,
         title: 'Launch v2',
         status: 'active'
       })
     )
     const archivedGoal = parseResult<{ id: string }>(
       await callTool('organizer_create_goal', {
-        purposeId: purpose.id,
+        purposeId: activePurpose.id,
         title: 'Legacy v1',
         status: 'archived'
       })
     )
-    const activeTactical = parseResult<{ id: string }>(
-      await callTool('organizer_create_tactical', {
-        strategicGoalId: activeGoal.id,
-        title: 'Ship release'
-      })
-    )
-    const archivedTactical = parseResult<{ id: string }>(
+    const activeTacticalUnderArchivedGoal = parseResult<{ id: string }>(
       await callTool('organizer_create_tactical', {
         strategicGoalId: archivedGoal.id,
         title: 'Maintain v1 docs'
+      })
+    )
+    const archivedTacticalUnderActiveGoal = parseResult<{ id: string }>(
+      await callTool('organizer_create_tactical', {
+        strategicGoalId: activeGoalUnderArchivedPurpose.id,
+        title: 'Retired checklist',
+        status: 'archived'
       })
     )
     const standaloneTactical = parseResult<{ id: string }>(
@@ -596,23 +609,57 @@ describe('piframe-organizer Pi tools', () => {
       })
     )
 
+    // Default list: hides ONLY items whose own status is 'archived' (no cascading!)
     const defaultList = parseResult<{
+      purposes: Array<{ id: string }>
       goals: Array<{ id: string }>
       tacticals: Array<{ id: string }>
     }>(await callTool('organizer_list'))
-    expect(defaultList.goals.map((g) => g.id)).toEqual([activeGoal.id])
+    expect(defaultList.purposes.map((p) => p.id)).toEqual([activePurpose.id])
+    expect(defaultList.goals.map((g) => g.id)).toEqual([activeGoalUnderArchivedPurpose.id])
     expect(defaultList.tacticals.map((t) => t.id).sort()).toEqual(
-      [activeTactical.id, standaloneTactical.id].sort()
+      [activeTacticalUnderArchivedGoal.id, standaloneTactical.id].sort()
     )
 
+    // includeArchived: true returns all archived items at every level
     const fullList = parseResult<{
+      purposes: Array<{ id: string }>
+      goals: Array<{ id: string }>
+      tacticals: Array<{ id: string }>
+    }>(await callTool('organizer_list', { includeArchived: true }))
+    expect(fullList.purposes.map((p) => p.id).sort()).toEqual(
+      [activePurpose.id, archivedPurpose.id].sort()
+    )
+    expect(fullList.goals.map((g) => g.id).sort()).toEqual(
+      [activeGoalUnderArchivedPurpose.id, archivedGoal.id].sort()
+    )
+    expect(fullList.tacticals.map((t) => t.id).sort()).toEqual(
+      [
+        activeTacticalUnderArchivedGoal.id,
+        archivedTacticalUnderActiveGoal.id,
+        standaloneTactical.id
+      ].sort()
+    )
+
+    // Legacy alias includeArchivedGoals still works
+    const legacyAliasList = parseResult<{
+      purposes: Array<{ id: string }>
       goals: Array<{ id: string }>
       tacticals: Array<{ id: string }>
     }>(await callTool('organizer_list', { includeArchivedGoals: true }))
-    expect(fullList.goals.map((g) => g.id).sort()).toEqual([activeGoal.id, archivedGoal.id].sort())
-    expect(fullList.tacticals.map((t) => t.id).sort()).toEqual(
-      [activeTactical.id, archivedTactical.id, standaloneTactical.id].sort()
+    expect(legacyAliasList.purposes).toHaveLength(2)
+    expect(legacyAliasList.goals).toHaveLength(2)
+    expect(legacyAliasList.tacticals).toHaveLength(3)
+
+    // Independent archive/unarchive updates on Purpose and Tactical
+    const unarchivedPurpose = parseResult<{ status: string }>(
+      await callTool('organizer_update_purpose', { id: archivedPurpose.id, status: 'active' })
     )
+    expect(unarchivedPurpose.status).toBe('active')
+    const archivedStandalone = parseResult<{ status: string }>(
+      await callTool('organizer_update_tactical', { id: standaloneTactical.id, status: 'archived' })
+    )
+    expect(archivedStandalone.status).toBe('archived')
   })
 
   it('refuses organizer_delete on a Purpose when .pifenc goals exist on disk and calls __PIFRAME_ORGANIZER__.notifyChanged() on mutations', async () => {
@@ -1022,5 +1069,178 @@ describe('piframe-organizer Pi tools', () => {
     })
     expect(conflict.isError).toBe(true)
     expect(conflict.content[0]!.text).toMatch(/conflict/i)
+  })
+
+  it('supports creating and updating Strategic Goals without a Purpose via Pi tools', async () => {
+    const created = parseResult<{
+      id: string
+      purposeId: string | null
+      purposeName: string | null
+      privateParent: boolean
+    }>(await callTool('organizer_create_goal', { title: 'Independent Goal' }))
+    expect(created.purposeId).toBeNull()
+    expect(created.purposeName).toBeNull()
+    expect(created.privateParent).toBe(false)
+
+    const purpose = parseResult<{ id: string }>(
+      await callTool('organizer_create_purpose', { title: 'Optional Purpose' })
+    )
+    const linked = parseResult<{ purposeId: string | null; purposeName: string | null }>(
+      await callTool('organizer_update_goal', { id: created.id, purposeId: purpose.id })
+    )
+    expect(linked.purposeId).toBe(purpose.id)
+    expect(linked.purposeName).toBe('Optional Purpose')
+
+    const unlinked = parseResult<{ purposeId: string | null; purposeName: string | null }>(
+      await callTool('organizer_update_goal', { id: created.id, purposeId: null })
+    )
+    expect(unlinked.purposeId).toBeNull()
+    expect(unlinked.purposeName).toBeNull()
+  })
+
+  it('logs agent actions to activity.jsonl and supports efficient searching, filtering, pagination, and summaries across user and agent activity', async () => {
+    // Empty vault returns zero summary/entries without creating activity.jsonl
+    const emptySummary = parseResult<{ totalEntries: number; byActor: { user: number; agent: number } }>(
+      await callTool('organizer_log_summary')
+    )
+    expect(emptySummary.totalEntries).toBe(0)
+    expect(emptySummary.byActor).toEqual({ user: 0, agent: 0 })
+    const logPath = path.join(tmpDir, ORGANIZER_REL_ROOT, 'activity.jsonl')
+    expect(existsSync(logPath)).toBe(false)
+
+    // Perform agent mutations via Pi tools
+    const goal = parseResult<{ id: string }>(
+      await callTool('organizer_create_goal', { title: 'Ship Activity Log' })
+    )
+    await callTool('organizer_update_goal', { id: goal.id, targetDate: '2027-01-10' })
+    await callTool('organizer_update_goal', { id: goal.id, targetDate: '2027-01-25' })
+    await callTool('organizer_update_goal', { id: goal.id, status: 'archived' })
+
+    const tactical = parseResult<{ id: string }>(
+      await callTool('organizer_create_tactical', {
+        strategicGoalId: goal.id,
+        title: 'Write log query tool'
+      })
+    )
+    await callTool('organizer_update_tactical', { id: tactical.id, state: 'done' })
+    await callTool('organizer_manage_associations', {
+      tacticalId: tactical.id,
+      action: 'add',
+      source: 'filesystem',
+      kind: 'file',
+      name: 'activity.md',
+      reference: 'docs/activity.md'
+    })
+    await callTool('organizer_add_journal_entry', {
+      entityType: 'tactical',
+      entityId: tactical.id,
+      text: 'Implemented compact summary and search tools.'
+    })
+
+    // Seed a simulated UI user entry + a corrupt line directly in activity.jsonl
+    const userLine = JSON.stringify({
+      id: 'u-log-1',
+      timestamp: '2026-12-20T10:00:00.000Z',
+      actor: 'user',
+      action: 'target_date_removed',
+      entityType: 'goal',
+      entityId: goal.id,
+      entityTitle: 'Ship Activity Log',
+      summary: 'Removed target date 2027-01-25 from Strategic Goal "Ship Activity Log"',
+      changes: [{ field: 'targetDate', from: '2027-01-25', to: null }]
+    })
+    const existingRaw = readFileSync(logPath, 'utf8')
+    writeFileSync(logPath, `${userLine}\n{corrupt-json-line\n${existingRaw}`, 'utf8')
+
+    // 1. Summary accurately splits user vs agent, counts actions, and ranks top entities
+    const summary = parseResult<{
+      totalEntries: number
+      byActor: { user: number; agent: number }
+      byAction: Record<string, number>
+      byEntityType: { purpose: number; goal: number; tactical: number }
+      topEntities: Array<{ entityId: string; count: number }>
+    }>(await callTool('organizer_log_summary'))
+
+    expect(summary.totalEntries).toBe(9)
+    expect(summary.byActor).toEqual({ user: 1, agent: 8 })
+    expect(summary.byAction.created).toBe(2)
+    expect(summary.byAction.target_date_added).toBe(1)
+    expect(summary.byAction.target_date_changed).toBe(1)
+    expect(summary.byAction.target_date_removed).toBe(1)
+    expect(summary.byAction.archived).toBe(1)
+    expect(summary.byAction.state_changed).toBe(1)
+    expect(summary.byAction.association_added).toBe(1)
+    expect(summary.byAction.journal_added).toBe(1)
+    expect(summary.byEntityType).toEqual({ purpose: 0, goal: 5, tactical: 4 })
+    expect(summary.topEntities[0]!.entityId).toBe(goal.id)
+    expect(summary.topEntities[0]!.count).toBe(5)
+
+    // 2. Search filtered by actor='user'
+    const userOnly = parseResult<{
+      totalMatched: number
+      entries: Array<{ id: string; actor: string; action: string }>
+    }>(await callTool('organizer_log_search', { actor: 'user' }))
+    expect(userOnly.totalMatched).toBe(1)
+    expect(userOnly.entries[0]).toMatchObject({
+      id: 'u-log-1',
+      actor: 'user',
+      action: 'target_date_removed'
+    })
+
+    // 3. Search filtered by multiple actions + compact mode
+    const dateEvents = parseResult<{
+      totalMatched: number
+      entries: Array<{ action: string; changes?: unknown; details?: unknown }>
+    }>(
+      await callTool('organizer_log_search', {
+        actions: ['target_date_added', 'target_date_changed', 'target_date_removed'],
+        order: 'asc',
+        compact: true
+      })
+    )
+    expect(dateEvents.totalMatched).toBe(3)
+    expect(dateEvents.entries.map((e) => e.action)).toEqual([
+      'target_date_removed',
+      'target_date_added',
+      'target_date_changed'
+    ])
+    expect(dateEvents.entries.every((e) => e.changes === undefined && e.details === undefined)).toBe(
+      true
+    )
+
+    // 4. Search by text query (matches association reference) and pagination
+    const querySearch = parseResult<{
+      totalMatched: number
+      entries: Array<{ action: string; entityId: string }>
+    }>(await callTool('organizer_log_search', { query: 'docs/activity.md' }))
+    expect(querySearch.totalMatched).toBe(1)
+    expect(querySearch.entries[0]).toMatchObject({
+      action: 'association_added',
+      entityId: tactical.id
+    })
+
+    const page1 = parseResult<{
+      totalMatched: number
+      returned: number
+      hasMore: boolean
+      entries: Array<{ id: string }>
+    }>(await callTool('organizer_log_search', { actor: 'agent', limit: 3, offset: 0 }))
+    expect(page1.totalMatched).toBe(8)
+    expect(page1.returned).toBe(3)
+    expect(page1.hasMore).toBe(true)
+
+    const page2 = parseResult<{
+      returned: number
+      hasMore: boolean
+      entries: Array<{ id: string }>
+    }>(await callTool('organizer_log_search', { actor: 'agent', limit: 3, offset: 6 }))
+    expect(page2.returned).toBe(2)
+    expect(page2.hasMore).toBe(false)
+
+    // 5. Date range filtering (until: 2026-12-21 matches only the seeded user entry from 2026-12-20)
+    const olderOnly = parseResult<{ totalMatched: number }>(
+      await callTool('organizer_log_search', { until: '2026-12-21' })
+    )
+    expect(olderOnly.totalMatched).toBe(1)
   })
 })

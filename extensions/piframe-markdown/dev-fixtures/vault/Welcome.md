@@ -9,7 +9,7 @@ This vault lives in an isolated temporary directory created on your first `npm r
 
 ## What's Pre-Loaded
 
-- **Markdown (`piframe-markdown`)**: `Welcome.md` and `notes/architecture-notes.md` (frontmatter, GFM tables, KaTeX math, code blocks, checklists).
+- **Markdown (`piframe-markdown`)**: `Welcome.md` and `notes/architecture-notes.md` (frontmatter, GFM tables, KaTeX math, code blocks, inline sketches, checklists).
 - **Code & Plain Text (`piframe-text-editor`)**: `code/hello.ts`, `code/config.json`, and extensionless `code/Makefile`.
 - **SVG (`piframe-svg`)**: `diagrams/system-overview.svg`.
 - **Jupyter Notebook (`piframe-notebook`)**: `notebooks/data-exploration.ipynb` (pre-populated stdout and SVG outputs).

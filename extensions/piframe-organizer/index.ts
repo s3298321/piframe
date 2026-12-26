@@ -16,6 +16,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import {
+  appendFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -31,16 +32,20 @@ import {
 import path from 'node:path'
 
 const ORGANIZER_REL_ROOT = '.pi/piframe-extension-data/piframe-organizer'
+const ORGANIZER_LOG_FILENAME = 'activity.jsonl'
 const ORGANIZER_PREFIX_SEGMENTS = ORGANIZER_REL_ROOT.split('/')
 const MAX_TITLE_FILENAME_LEN = 80
 const MAX_ENTITY_ID_LEN = 128
 const VALID_ENTITY_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const JSON_SUFFIX = '.json'
 const ENCRYPTED_SUFFIX = '.json.pifenc'
+const SUMMARY_SNIPPET_MAX = 80
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
 
 type OrganizerCollection = 'purposes' | 'goals' | 'tacticals'
 type OrganizerEntityKind = 'purpose' | 'goal' | 'tactical'
-type StrategicGoalStatus = 'active' | 'archived'
+type OrganizerEntityStatus = 'active' | 'archived'
+type StrategicGoalStatus = OrganizerEntityStatus
 type TacticalState =
   | 'requires_action'
   | 'requires_routine'
@@ -48,8 +53,45 @@ type TacticalState =
   | 'benched'
   | 'done'
 
+type OrganizerLogActor = 'user' | 'agent'
+type OrganizerLogAction =
+  | 'created'
+  | 'updated'
+  | 'archived'
+  | 'unarchived'
+  | 'state_changed'
+  | 'target_date_added'
+  | 'target_date_changed'
+  | 'target_date_removed'
+  | 'reparented'
+  | 'deleted'
+  | 'journal_added'
+  | 'journal_updated'
+  | 'journal_deleted'
+  | 'association_added'
+  | 'association_removed'
+
+interface OrganizerLogFieldChange {
+  field: string
+  from: unknown
+  to: unknown
+}
+
+interface OrganizerLogEntry {
+  id: string
+  timestamp: string
+  actor: OrganizerLogActor
+  action: OrganizerLogAction
+  entityType: OrganizerEntityKind
+  entityId: string
+  entityTitle: string
+  summary: string
+  changes?: OrganizerLogFieldChange[]
+  details?: Record<string, unknown>
+}
+
 const VALID_ENTITY_KINDS = new Set<OrganizerEntityKind>(['purpose', 'goal', 'tactical'])
-const VALID_GOAL_STATUSES = new Set<StrategicGoalStatus>(['active', 'archived'])
+const VALID_ENTITY_STATUSES = new Set<OrganizerEntityStatus>(['active', 'archived'])
 const VALID_TACTICAL_STATES = new Set<TacticalState>([
   'requires_action',
   'requires_routine',
@@ -57,6 +99,25 @@ const VALID_TACTICAL_STATES = new Set<TacticalState>([
   'benched',
   'done'
 ])
+const VALID_LOG_ACTORS = new Set<OrganizerLogActor>(['user', 'agent'])
+const LOG_ACTIONS_LIST: readonly OrganizerLogAction[] = [
+  'created',
+  'updated',
+  'archived',
+  'unarchived',
+  'state_changed',
+  'target_date_added',
+  'target_date_changed',
+  'target_date_removed',
+  'reparented',
+  'deleted',
+  'journal_added',
+  'journal_updated',
+  'journal_deleted',
+  'association_added',
+  'association_removed'
+]
+const VALID_LOG_ACTIONS = new Set<OrganizerLogAction>(LOG_ACTIONS_LIST)
 
 interface PiToolTextContent {
   type: 'text'
@@ -126,6 +187,7 @@ interface OrganizerPurpose {
   id: string
   title: string
   definition: string
+  status: OrganizerEntityStatus
   journal: JournalEntry[]
   private: boolean
   createdAt: string
@@ -134,7 +196,7 @@ interface OrganizerPurpose {
 
 interface OrganizerStrategicGoal {
   id: string
-  purposeId: string
+  purposeId: string | null
   title: string
   definition: string
   result: string
@@ -154,6 +216,7 @@ interface OrganizerTactical {
   result: string
   targetDate: string | null
   state: TacticalState
+  status: OrganizerEntityStatus
   associations: TacticalAssociation[]
   journal: JournalEntry[]
   private: boolean
@@ -183,7 +246,7 @@ interface PurposeMeta {
 interface GoalMeta {
   title: string
   private: boolean
-  purposeId?: string
+  purposeId?: string | null
   status?: StrategicGoalStatus
 }
 
@@ -573,6 +636,9 @@ function readPublicEntityWithMeta<T extends AnyOrganizerEntity>(
   }
   const entity = parsed as T
   entity.private = false
+  if (entity.status !== 'active' && entity.status !== 'archived') {
+    entity.status = 'active'
+  }
   return { entity, diskHash }
 }
 
@@ -717,9 +783,11 @@ function enrichGoal(
   goal: OrganizerStrategicGoal,
   purposeMap: Map<string, PurposeMeta>
 ): OrganizerStrategicGoal & { purposeName: string | null; privateParent: boolean } {
-  const parent = purposeMap.get(goal.purposeId)
+  const normalizedPurposeId = goal.purposeId && goal.purposeId.trim() ? goal.purposeId : null
+  const parent = normalizedPurposeId !== null ? purposeMap.get(normalizedPurposeId) : undefined
   return {
     ...goal,
+    purposeId: normalizedPurposeId,
     purposeName: parent?.title ?? null,
     privateParent: Boolean(parent?.private)
   }
@@ -849,16 +917,16 @@ function optionalEntityKind(
   return value as OrganizerEntityKind
 }
 
-function optionalGoalStatus(
+function optionalEntityStatus(
   obj: Record<string, unknown>,
   field: string
-): StrategicGoalStatus | undefined {
+): OrganizerEntityStatus | undefined {
   const value = optionalNonEmptyString(obj, field)
   if (value === undefined) return undefined
-  if (!VALID_GOAL_STATUSES.has(value as StrategicGoalStatus)) {
+  if (!VALID_ENTITY_STATUSES.has(value as OrganizerEntityStatus)) {
     throw new Error(`Invalid '${field}' parameter: expected 'active' or 'archived'.`)
   }
-  return value as StrategicGoalStatus
+  return value as OrganizerEntityStatus
 }
 
 function optionalTacticalState(
@@ -890,8 +958,347 @@ function errResult(message: string): PiToolResult {
   }
 }
 
-function unlinkPublicTacticalsForGoals(vaultPath: string, goalIds: Set<string>): string[] {
-  if (goalIds.size === 0) return []
+function resolveContainedLogPath(vaultPath: string): string {
+  const expectedOrgRoot = resolveContainedOrganizerPath(vaultPath)
+  const candidate = path.join(expectedOrgRoot, ORGANIZER_LOG_FILENAME)
+  if (!isPathInsideRoot(expectedOrgRoot, candidate)) {
+    throw new Error('Organizer activity log path escapes storage root.')
+  }
+  try {
+    const st = lstatSync(candidate)
+    if (st.isSymbolicLink()) {
+      throw new Error('Organizer activity log must not be a symlink.')
+    }
+    const realCandidate = realpathSync(candidate)
+    if (realCandidate !== candidate) {
+      throw new Error('Organizer activity log path escapes canonical storage root.')
+    }
+  } catch (err) {
+    if (getNodeErrorCode(err) !== 'ENOENT') throw err
+  }
+  return candidate
+}
+
+function appendActivityLog(vaultPath: string, entries: readonly OrganizerLogEntry[]): void {
+  if (entries.length === 0) return
+  try {
+    const logPath = resolveContainedLogPath(vaultPath)
+    mkdirSync(path.dirname(logPath), { recursive: true })
+    const payload = `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`
+    appendFileSync(logPath, payload, 'utf8')
+  } catch {
+    // Do not fail a committed disk mutation because activity log append failed.
+  }
+}
+
+function readActivityLog(vaultPath: string): OrganizerLogEntry[] {
+  const logPath = resolveContainedLogPath(vaultPath)
+  if (!existsSync(logPath)) return []
+  const raw = readFileSync(logPath, 'utf8')
+  const entries: OrganizerLogEntry[] = []
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        !Array.isArray(parsed) &&
+        typeof (parsed as { id?: unknown }).id === 'string' &&
+        typeof (parsed as { timestamp?: unknown }).timestamp === 'string' &&
+        typeof (parsed as { actor?: unknown }).actor === 'string' &&
+        typeof (parsed as { action?: unknown }).action === 'string' &&
+        typeof (parsed as { entityType?: unknown }).entityType === 'string' &&
+        typeof (parsed as { entityId?: unknown }).entityId === 'string'
+      ) {
+        entries.push(parsed as OrganizerLogEntry)
+      }
+    } catch {
+      // Skip malformed JSONL lines gracefully.
+    }
+  }
+  return entries
+}
+
+function snippetForSummary(text: string): string {
+  const oneLine = text.replace(/\s+/g, ' ').trim()
+  if (oneLine.length <= SUMMARY_SNIPPET_MAX) return oneLine
+  return `${oneLine.slice(0, SUMMARY_SNIPPET_MAX - 1)}…`
+}
+
+function entityKindLabel(kind: OrganizerEntityKind): string {
+  if (kind === 'purpose') return 'Purpose'
+  if (kind === 'goal') return 'Strategic Goal'
+  return 'Tactical Goal'
+}
+
+function makeLogEntry(input: {
+  timestamp?: string
+  actor: OrganizerLogActor
+  action: OrganizerLogAction
+  entityType: OrganizerEntityKind
+  entityId: string
+  entityTitle: string
+  summary: string
+  changes?: OrganizerLogFieldChange[]
+  details?: Record<string, unknown>
+}): OrganizerLogEntry {
+  return {
+    id: randomUUID(),
+    timestamp: input.timestamp ?? new Date().toISOString(),
+    actor: input.actor,
+    action: input.action,
+    entityType: input.entityType,
+    entityId: input.entityId,
+    entityTitle: input.entityTitle,
+    summary: input.summary,
+    ...(input.changes && input.changes.length > 0 ? { changes: input.changes } : {}),
+    ...(input.details && Object.keys(input.details).length > 0 ? { details: input.details } : {})
+  }
+}
+
+function buildUpdateLogEntries(params: {
+  timestamp: string
+  actor: OrganizerLogActor
+  entityType: OrganizerEntityKind
+  entityId: string
+  entityTitle: string
+  before: Record<string, unknown>
+  after: Record<string, unknown>
+}): OrganizerLogEntry[] {
+  const { timestamp, actor, entityType, entityId, entityTitle, before, after } = params
+  const label = entityKindLabel(entityType)
+  const entries: OrganizerLogEntry[] = []
+
+  if ('status' in before && 'status' in after && before.status !== after.status) {
+    const archived = after.status === 'archived'
+    entries.push(
+      makeLogEntry({
+        timestamp,
+        actor,
+        action: archived ? 'archived' : 'unarchived',
+        entityType,
+        entityId,
+        entityTitle,
+        summary: `${archived ? 'Archived' : 'Unarchived'} ${label} "${entityTitle}"`,
+        changes: [{ field: 'status', from: before.status, to: after.status }]
+      })
+    )
+  }
+
+  if ('state' in before && 'state' in after && before.state !== after.state) {
+    entries.push(
+      makeLogEntry({
+        timestamp,
+        actor,
+        action: 'state_changed',
+        entityType,
+        entityId,
+        entityTitle,
+        summary: `Changed state of ${label} "${entityTitle}" from ${String(before.state)} to ${String(after.state)}`,
+        changes: [{ field: 'state', from: before.state, to: after.state }]
+      })
+    )
+  }
+
+  if ('targetDate' in before && 'targetDate' in after && before.targetDate !== after.targetDate) {
+    const prevDate = (before.targetDate as string | null) ?? null
+    const nextDate = (after.targetDate as string | null) ?? null
+    const action: OrganizerLogAction =
+      prevDate === null
+        ? 'target_date_added'
+        : nextDate === null
+          ? 'target_date_removed'
+          : 'target_date_changed'
+    const summary =
+      action === 'target_date_added'
+        ? `Added target date ${nextDate} to ${label} "${entityTitle}"`
+        : action === 'target_date_removed'
+          ? `Removed target date ${prevDate} from ${label} "${entityTitle}"`
+          : `Changed target date of ${label} "${entityTitle}" from ${prevDate} to ${nextDate}`
+    entries.push(
+      makeLogEntry({
+        timestamp,
+        actor,
+        action,
+        entityType,
+        entityId,
+        entityTitle,
+        summary,
+        changes: [{ field: 'targetDate', from: prevDate, to: nextDate }]
+      })
+    )
+  }
+
+  for (const parentField of ['purposeId', 'strategicGoalId'] as const) {
+    if (
+      parentField in before &&
+      parentField in after &&
+      before[parentField] !== after[parentField]
+    ) {
+      const prevParent = (before[parentField] as string | null) ?? null
+      const nextParent = (after[parentField] as string | null) ?? null
+      entries.push(
+        makeLogEntry({
+          timestamp,
+          actor,
+          action: 'reparented',
+          entityType,
+          entityId,
+          entityTitle,
+          summary:
+            nextParent === null
+              ? `Unlinked ${label} "${entityTitle}" (${parentField})`
+              : `Linked ${label} "${entityTitle}" to ${parentField}=${nextParent}`,
+          changes: [{ field: parentField, from: prevParent, to: nextParent }]
+        })
+      )
+    }
+  }
+
+  const textChanges: OrganizerLogFieldChange[] = []
+  for (const field of ['title', 'definition', 'objective', 'result'] as const) {
+    if (field in before && field in after && before[field] !== after[field]) {
+      textChanges.push({ field, from: before[field], to: after[field] })
+    }
+  }
+  if (textChanges.length > 0) {
+    const fieldsList = textChanges.map((c) => c.field).join(', ')
+    entries.push(
+      makeLogEntry({
+        timestamp,
+        actor,
+        action: 'updated',
+        entityType,
+        entityId,
+        entityTitle,
+        summary: `Updated ${fieldsList} on ${label} "${entityTitle}"`,
+        changes: textChanges
+      })
+    )
+  }
+
+  return entries
+}
+
+function parseTimeBound(
+  raw: string | undefined,
+  bound: 'since' | 'until'
+): number | undefined {
+  if (raw === undefined) return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const iso = ISO_DATE_ONLY_RE.test(trimmed)
+    ? `${trimmed}${bound === 'since' ? 'T00:00:00.000Z' : 'T23:59:59.999Z'}`
+    : trimmed
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) {
+    throw new Error(`Invalid '${bound}' timestamp/date: '${raw}'.`)
+  }
+  return ms
+}
+
+function optionalLogActor(
+  obj: Record<string, unknown>,
+  field: string
+): OrganizerLogActor | undefined {
+  const value = optionalNonEmptyString(obj, field)
+  if (value === undefined) return undefined
+  if (!VALID_LOG_ACTORS.has(value as OrganizerLogActor)) {
+    throw new Error(`Invalid '${field}' parameter: expected 'user' or 'agent'.`)
+  }
+  return value as OrganizerLogActor
+}
+
+function optionalLogActions(obj: Record<string, unknown>): Set<OrganizerLogAction> | undefined {
+  const single = optionalNonEmptyString(obj, 'action')
+  const listRaw = obj.actions
+  if (single === undefined && listRaw === undefined) return undefined
+  const result = new Set<OrganizerLogAction>()
+  if (single !== undefined) {
+    if (!VALID_LOG_ACTIONS.has(single as OrganizerLogAction)) {
+      throw new Error(`Invalid 'action' parameter: '${single}'.`)
+    }
+    result.add(single as OrganizerLogAction)
+  }
+  if (listRaw !== undefined) {
+    if (!Array.isArray(listRaw)) {
+      throw new Error("Invalid 'actions' parameter: expected array of strings.")
+    }
+    for (const item of listRaw) {
+      if (typeof item !== 'string' || !VALID_LOG_ACTIONS.has(item as OrganizerLogAction)) {
+        throw new Error(`Invalid action in 'actions': '${String(item)}'.`)
+      }
+      result.add(item as OrganizerLogAction)
+    }
+  }
+  return result.size > 0 ? result : undefined
+}
+
+function optionalPositiveInt(
+  obj: Record<string, unknown>,
+  field: string,
+  defaultVal: number,
+  min: number,
+  max: number
+): number {
+  const raw = obj[field]
+  if (raw === undefined) return defaultVal
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < min) {
+    throw new Error(`Invalid '${field}' parameter: expected integer >= ${min}.`)
+  }
+  return Math.min(raw, max)
+}
+
+function matchesLogQuery(entry: OrganizerLogEntry, lowerQuery: string): boolean {
+  if (entry.entityTitle.toLowerCase().includes(lowerQuery)) return true
+  if (entry.summary.toLowerCase().includes(lowerQuery)) return true
+  if (entry.action.toLowerCase().includes(lowerQuery)) return true
+  if (entry.entityId.toLowerCase().includes(lowerQuery)) return true
+  if (entry.changes && JSON.stringify(entry.changes).toLowerCase().includes(lowerQuery)) {
+    return true
+  }
+  if (entry.details && JSON.stringify(entry.details).toLowerCase().includes(lowerQuery)) {
+    return true
+  }
+  return false
+}
+
+function filterLogEntries(
+  entries: readonly OrganizerLogEntry[],
+  filters: {
+    actor?: OrganizerLogActor
+    actions?: Set<OrganizerLogAction>
+    entityType?: OrganizerEntityKind
+    entityId?: string
+    query?: string
+    sinceMs?: number
+    untilMs?: number
+  }
+): OrganizerLogEntry[] {
+  const lowerQuery = filters.query?.trim().toLowerCase() || ''
+  return entries.filter((entry) => {
+    if (filters.actor && entry.actor !== filters.actor) return false
+    if (filters.actions && !filters.actions.has(entry.action)) return false
+    if (filters.entityType && entry.entityType !== filters.entityType) return false
+    if (filters.entityId && entry.entityId !== filters.entityId) return false
+    if (filters.sinceMs !== undefined || filters.untilMs !== undefined) {
+      const ts = Date.parse(entry.timestamp)
+      if (!Number.isFinite(ts)) return false
+      if (filters.sinceMs !== undefined && ts < filters.sinceMs) return false
+      if (filters.untilMs !== undefined && ts > filters.untilMs) return false
+    }
+    if (lowerQuery && !matchesLogQuery(entry, lowerQuery)) return false
+    return true
+  })
+}
+
+function unlinkPublicTacticalsForGoals(
+  vaultPath: string,
+  goalIds: Set<string>
+): { unlinkedIds: string[]; logEntries: OrganizerLogEntry[] } {
+  if (goalIds.size === 0) return { unlinkedIds: [], logEntries: [] }
   const entries = listEntries(vaultPath, 'tacticals')
   const encryptedIds = new Set(entries.filter((e) => e.parsed.encrypted).map((e) => e.parsed.id))
   const updates: Array<{ tactical: OrganizerTactical; entry: DirEntryInfo }> = []
@@ -906,20 +1313,34 @@ function unlinkPublicTacticalsForGoals(vaultPath: string, goalIds: Set<string>):
   }
 
   // Phase 2: apply unlinks only after every read succeeded.
-  if (updates.length === 0) return []
+  if (updates.length === 0) return { unlinkedIds: [], logEntries: [] }
   const now = new Date().toISOString()
   const unlinkedIds: string[] = []
+  const logEntries: OrganizerLogEntry[] = []
   for (const { tactical, entry } of updates) {
+    const prevGoalId = tactical.strategicGoalId
     tactical.strategicGoalId = null
     tactical.updatedAt = now
     savePublicEntity(vaultPath, 'tacticals', tactical, entry)
     unlinkedIds.push(tactical.id)
+    logEntries.push(
+      makeLogEntry({
+        timestamp: now,
+        actor: 'agent',
+        action: 'reparented',
+        entityType: 'tactical',
+        entityId: tactical.id,
+        entityTitle: tactical.title,
+        summary: `Unlinked Tactical Goal "${tactical.title}" (parent deleted)`,
+        changes: [{ field: 'strategicGoalId', from: prevGoalId, to: null }]
+      })
+    )
   }
-  return unlinkedIds
+  return { unlinkedIds, logEntries }
 }
 
 // -----------------------------------------------------------------------------
-// Tool Definitions (13 tools)
+// Tool Definitions (15 tools)
 // -----------------------------------------------------------------------------
 
 export function createOrganizerTools(): PiToolDefinition<any, any>[] {
@@ -979,8 +1400,8 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       name: 'organizer_list',
       label: 'List Organizer Items',
       description:
-        'List non-private Purposes, Strategic Goals, and Tacticals in this vault. Archived Strategic Goals and their Tacticals are hidden by default unless includeArchivedGoals is true. Private (.pifenc) items are never returned; non-private children of private parents include the parent display name from the filename and privateParent: true.',
-      promptSnippet: 'List Purposes, Strategic Goals, and Tacticals in Organizer',
+        'List non-private Purposes, Strategic Goals, and Tactical Goals in this vault. Archived items at each level are hidden independently by default (non-cascading) unless includeArchived (or legacy alias includeArchivedGoals) is true. Private (.pifenc) items are never returned; non-private children of private parents include the parent display name from the filename and privateParent: true.',
+      promptSnippet: 'List Purposes, Strategic Goals, and Tactical Goals in Organizer',
       parameters: {
         type: 'object',
         properties: {
@@ -1006,9 +1427,13 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
             enum: ['requires_action', 'requires_routine', 'waiting', 'benched', 'done'],
             description: 'Optional Tactical Kanban state filter.'
           },
+          includeArchived: {
+            type: 'boolean',
+            description: 'When true, includes archived Purposes, Strategic Goals, and Tactical Goals. Defaults to false.'
+          },
           includeArchivedGoals: {
             type: 'boolean',
-            description: 'When true, includes archived Strategic Goals and Tacticals belonging to archived Strategic Goals. Defaults to false.'
+            description: 'Legacy alias for includeArchived.'
           }
         },
         additionalProperties: false
@@ -1025,7 +1450,10 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
           const strategicGoalId = optionalNonEmptyString(rec, 'strategicGoalId')
           const standaloneOnly = optionalBoolean(rec, 'standaloneOnly') ?? false
           const state = optionalTacticalState(rec, 'state')
-          const includeArchivedGoals = optionalBoolean(rec, 'includeArchivedGoals') ?? false
+          const includeArchived =
+            optionalBoolean(rec, 'includeArchived') ??
+            optionalBoolean(rec, 'includeArchivedGoals') ??
+            false
 
           const purposeMap = buildPurposeMetaMap(vaultPath)
           const goalMap = buildGoalMetaMap(vaultPath)
@@ -1037,14 +1465,14 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
           const wantTacticals = !entityType || entityType === 'tactical'
 
           const purposes = wantPurposes
-            ? collectPublicEntities<OrganizerPurpose>(vaultPath, 'purposes').filter(
-                (p) => !purposeId || p.id === purposeId
-              )
+            ? collectPublicEntities<OrganizerPurpose>(vaultPath, 'purposes')
+                .filter((p) => includeArchived || p.status !== 'archived')
+                .filter((p) => !purposeId || p.id === purposeId)
             : []
 
           const goals = wantGoals
             ? collectPublicEntities<OrganizerStrategicGoal>(vaultPath, 'goals')
-                .filter((g) => includeArchivedGoals || g.status !== 'archived')
+                .filter((g) => includeArchived || g.status !== 'archived')
                 .filter((g) => !purposeId || g.purposeId === purposeId)
                 .filter((g) => !strategicGoalId || g.id === strategicGoalId)
                 .map((g) => enrichGoal(g, purposeMap))
@@ -1053,19 +1481,13 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
           const tacticals = wantTacticals
             ? collectPublicEntities<OrganizerTactical>(vaultPath, 'tacticals')
                 .filter((t) => {
+                  if (!includeArchived && t.status === 'archived') return false
                   if (standaloneOnly && t.strategicGoalId !== null) return false
                   if (strategicGoalId && t.strategicGoalId !== strategicGoalId) return false
                   if (state && t.state !== state) return false
-                  const parentGoal = t.strategicGoalId !== null ? goalMap.get(t.strategicGoalId) : undefined
-                  if (
-                    !includeArchivedGoals &&
-                    parentGoal &&
-                    !parentGoal.private &&
-                    parentGoal.status === 'archived'
-                  ) {
-                    return false
-                  }
                   if (purposeId) {
+                    const parentGoal =
+                      t.strategicGoalId !== null ? goalMap.get(t.strategicGoalId) : undefined
                     if (!parentGoal || parentGoal.private || parentGoal.purposeId !== purposeId) {
                       return false
                     }
@@ -1130,7 +1552,8 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
         type: 'object',
         properties: {
           title: { type: 'string' },
-          definition: { type: 'string' }
+          definition: { type: 'string' },
+          status: { type: 'string', enum: ['active', 'archived'] }
         },
         required: ['title'],
         additionalProperties: false
@@ -1150,12 +1573,28 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
               id: randomUUID(),
               title,
               definition,
+              status: optionalEntityStatus(rec, 'status') ?? 'active',
               journal: [],
               private: false,
               createdAt: now,
               updatedAt: now
             }
             savePublicEntity(vaultPath, 'purposes', purpose)
+            appendActivityLog(vaultPath, [
+              makeLogEntry({
+                timestamp: now,
+                actor: 'agent',
+                action: 'created',
+                entityType: 'purpose',
+                entityId: purpose.id,
+                entityTitle: purpose.title,
+                summary: `Created Purpose "${purpose.title}"`,
+                details: {
+                  status: purpose.status,
+                  ...(purpose.definition ? { definition: purpose.definition } : {})
+                }
+              })
+            ])
             notifyHostChanged(vaultPath)
             return okJson(purpose)
           } catch (err) {
@@ -1168,13 +1607,14 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
     {
       name: 'organizer_update_purpose',
       label: 'Update Organizer Purpose',
-      description: 'Update title or definition of an existing non-private Purpose.',
+      description: 'Update title, definition, or status of an existing non-private Purpose.',
       parameters: {
         type: 'object',
         properties: {
           id: { type: 'string' },
           title: { type: 'string' },
           definition: { type: 'string' },
+          status: { type: 'string', enum: ['active', 'archived'] },
           expectedUpdatedAt: {
             type: 'string',
             description: 'Optional optimistic concurrency token (previous updatedAt ISO timestamp).'
@@ -1197,14 +1637,40 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
             const { entity: purpose, diskHash } = readPublicEntityWithMeta<OrganizerPurpose>(entry)
             assertExpectedUpdatedAt(purpose, expectedUpdatedAt, 'Purpose')
 
+            const before = {
+              title: purpose.title,
+              definition: purpose.definition,
+              status: purpose.status
+            }
+
             if (rec.title !== undefined) {
               purpose.title = requireNonEmptyString(rec, 'title')
             }
             if (rec.definition !== undefined) {
               purpose.definition = optionalString(rec, 'definition') ?? ''
             }
-            purpose.updatedAt = new Date().toISOString()
+            if (rec.status !== undefined) {
+              purpose.status = optionalEntityStatus(rec, 'status') ?? purpose.status
+            }
+            const now = new Date().toISOString()
+            purpose.updatedAt = now
             savePublicEntity(vaultPath, 'purposes', purpose, entry, diskHash)
+            appendActivityLog(
+              vaultPath,
+              buildUpdateLogEntries({
+                timestamp: now,
+                actor: 'agent',
+                entityType: 'purpose',
+                entityId: purpose.id,
+                entityTitle: purpose.title,
+                before,
+                after: {
+                  title: purpose.title,
+                  definition: purpose.definition,
+                  status: purpose.status
+                }
+              })
+            )
             notifyHostChanged(vaultPath)
             return okJson(purpose)
           } catch (err) {
@@ -1217,18 +1683,22 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
     {
       name: 'organizer_create_goal',
       label: 'Create Organizer Strategic Goal',
-      description: 'Create a new non-private Strategic Goal under a non-private Purpose.',
+      description:
+        'Create a new non-private Strategic Goal, optionally linked to a non-private Purpose when purposeId is provided.',
       parameters: {
         type: 'object',
         properties: {
-          purposeId: { type: 'string' },
+          purposeId: {
+            type: ['string', 'null'],
+            description: 'Optional parent Purpose ID, or null/omitted for an unlinked Strategic Goal.'
+          },
           title: { type: 'string' },
           definition: { type: 'string' },
           result: { type: 'string' },
           targetDate: { type: ['string', 'null'], description: 'Target date as YYYY-MM-DD, or null.' },
           status: { type: 'string', enum: ['active', 'archived'] }
         },
-        required: ['purposeId', 'title'],
+        required: ['title'],
         additionalProperties: false
       },
       annotations: { readOnlyHint: false, idempotentHint: false, destructiveHint: false },
@@ -1239,9 +1709,12 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
         return runVaultMutation(vaultPath, () => {
           try {
             const rec = asRecord(params)
-            const purposeId = requireNonEmptyString(rec, 'purposeId')
+            const rawPurposeId = optionalNullableString(rec, 'purposeId')
+            const purposeId = rawPurposeId && rawPurposeId.trim() ? rawPurposeId.trim() : null
             const title = requireNonEmptyString(rec, 'title')
-            requirePublicEntry(vaultPath, 'purposes', purposeId, 'Purpose')
+            if (purposeId !== null) {
+              requirePublicEntry(vaultPath, 'purposes', purposeId, 'Purpose')
+            }
 
             const now = new Date().toISOString()
             const goal: OrganizerStrategicGoal = {
@@ -1251,13 +1724,29 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
               definition: optionalString(rec, 'definition') ?? '',
               result: optionalString(rec, 'result') ?? '',
               targetDate: normalizeOptionalDate(optionalNullableString(rec, 'targetDate')),
-              status: optionalGoalStatus(rec, 'status') ?? 'active',
+              status: optionalEntityStatus(rec, 'status') ?? 'active',
               journal: [],
               private: false,
               createdAt: now,
               updatedAt: now
             }
             savePublicEntity(vaultPath, 'goals', goal)
+            appendActivityLog(vaultPath, [
+              makeLogEntry({
+                timestamp: now,
+                actor: 'agent',
+                action: 'created',
+                entityType: 'goal',
+                entityId: goal.id,
+                entityTitle: goal.title,
+                summary: `Created Strategic Goal "${goal.title}"`,
+                details: {
+                  purposeId: goal.purposeId,
+                  targetDate: goal.targetDate,
+                  status: goal.status
+                }
+              })
+            ])
             notifyHostChanged(vaultPath)
             return okJson(enrichGoal(goal, buildPurposeMetaMap(vaultPath)))
           } catch (err) {
@@ -1275,7 +1764,10 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
         type: 'object',
         properties: {
           id: { type: 'string' },
-          purposeId: { type: 'string' },
+          purposeId: {
+            type: ['string', 'null'],
+            description: 'Optional parent Purpose ID, or null to unlink from its Purpose.'
+          },
           title: { type: 'string' },
           definition: { type: 'string' },
           result: { type: 'string' },
@@ -1304,10 +1796,22 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
               readPublicEntityWithMeta<OrganizerStrategicGoal>(entry)
             assertExpectedUpdatedAt(goal, expectedUpdatedAt, 'Strategic goal')
 
+            const before = {
+              purposeId: goal.purposeId,
+              title: goal.title,
+              definition: goal.definition,
+              result: goal.result,
+              targetDate: goal.targetDate,
+              status: goal.status
+            }
+
             if (rec.purposeId !== undefined) {
-              const nextPurposeId = requireNonEmptyString(rec, 'purposeId')
+              const rawPurposeId = optionalNullableString(rec, 'purposeId')
+              const nextPurposeId = rawPurposeId && rawPurposeId.trim() ? rawPurposeId.trim() : null
               if (nextPurposeId !== goal.purposeId) {
-                requirePublicEntry(vaultPath, 'purposes', nextPurposeId, 'Purpose')
+                if (nextPurposeId !== null) {
+                  requirePublicEntry(vaultPath, 'purposes', nextPurposeId, 'Purpose')
+                }
                 goal.purposeId = nextPurposeId
               }
             }
@@ -1324,10 +1828,30 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
               goal.targetDate = normalizeOptionalDate(optionalNullableString(rec, 'targetDate'))
             }
             if (rec.status !== undefined) {
-              goal.status = optionalGoalStatus(rec, 'status') ?? goal.status
+              goal.status = optionalEntityStatus(rec, 'status') ?? goal.status
             }
-            goal.updatedAt = new Date().toISOString()
+            const now = new Date().toISOString()
+            goal.updatedAt = now
             savePublicEntity(vaultPath, 'goals', goal, entry, diskHash)
+            appendActivityLog(
+              vaultPath,
+              buildUpdateLogEntries({
+                timestamp: now,
+                actor: 'agent',
+                entityType: 'goal',
+                entityId: goal.id,
+                entityTitle: goal.title,
+                before,
+                after: {
+                  purposeId: goal.purposeId,
+                  title: goal.title,
+                  definition: goal.definition,
+                  result: goal.result,
+                  targetDate: goal.targetDate,
+                  status: goal.status
+                }
+              })
+            )
             notifyHostChanged(vaultPath)
             return okJson(enrichGoal(goal, buildPurposeMetaMap(vaultPath)))
           } catch (err) {
@@ -1356,7 +1880,8 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
           state: {
             type: 'string',
             enum: ['requires_action', 'requires_routine', 'waiting', 'benched', 'done']
-          }
+          },
+          status: { type: 'string', enum: ['active', 'archived'] }
         },
         required: ['title'],
         additionalProperties: false
@@ -1386,6 +1911,7 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
               result: optionalString(rec, 'result') ?? '',
               targetDate: normalizeOptionalDate(optionalNullableString(rec, 'targetDate')),
               state: optionalTacticalState(rec, 'state') ?? 'requires_action',
+              status: optionalEntityStatus(rec, 'status') ?? 'active',
               associations: [],
               journal: [],
               private: false,
@@ -1393,6 +1919,23 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
               updatedAt: now
             }
             savePublicEntity(vaultPath, 'tacticals', tactical)
+            appendActivityLog(vaultPath, [
+              makeLogEntry({
+                timestamp: now,
+                actor: 'agent',
+                action: 'created',
+                entityType: 'tactical',
+                entityId: tactical.id,
+                entityTitle: tactical.title,
+                summary: `Created Tactical Goal "${tactical.title}" (${tactical.state})`,
+                details: {
+                  strategicGoalId: tactical.strategicGoalId,
+                  state: tactical.state,
+                  targetDate: tactical.targetDate,
+                  status: tactical.status
+                }
+              })
+            ])
             notifyHostChanged(vaultPath)
             return okJson(enrichTactical(tactical, buildGoalMetaMap(vaultPath)))
           } catch (err) {
@@ -1422,6 +1965,7 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
             type: 'string',
             enum: ['requires_action', 'requires_routine', 'waiting', 'benched', 'done']
           },
+          status: { type: 'string', enum: ['active', 'archived'] },
           expectedUpdatedAt: {
             type: 'string',
             description: 'Optional optimistic concurrency token (previous updatedAt ISO timestamp).'
@@ -1444,6 +1988,16 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
             const { entity: tactical, diskHash } =
               readPublicEntityWithMeta<OrganizerTactical>(entry)
             assertExpectedUpdatedAt(tactical, expectedUpdatedAt, 'Tactical')
+
+            const before = {
+              strategicGoalId: tactical.strategicGoalId,
+              title: tactical.title,
+              objective: tactical.objective,
+              result: tactical.result,
+              targetDate: tactical.targetDate,
+              state: tactical.state,
+              status: tactical.status
+            }
 
             if (rec.strategicGoalId !== undefined) {
               const rawGoalId = optionalNullableString(rec, 'strategicGoalId')
@@ -1471,8 +2025,32 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
             if (rec.state !== undefined) {
               tactical.state = optionalTacticalState(rec, 'state') ?? tactical.state
             }
-            tactical.updatedAt = new Date().toISOString()
+            if (rec.status !== undefined) {
+              tactical.status = optionalEntityStatus(rec, 'status') ?? tactical.status
+            }
+            const now = new Date().toISOString()
+            tactical.updatedAt = now
             savePublicEntity(vaultPath, 'tacticals', tactical, entry, diskHash)
+            appendActivityLog(
+              vaultPath,
+              buildUpdateLogEntries({
+                timestamp: now,
+                actor: 'agent',
+                entityType: 'tactical',
+                entityId: tactical.id,
+                entityTitle: tactical.title,
+                before,
+                after: {
+                  strategicGoalId: tactical.strategicGoalId,
+                  title: tactical.title,
+                  objective: tactical.objective,
+                  result: tactical.result,
+                  targetDate: tactical.targetDate,
+                  state: tactical.state,
+                  status: tactical.status
+                }
+              })
+            )
             notifyHostChanged(vaultPath)
             return okJson(enrichTactical(tactical, buildGoalMetaMap(vaultPath)))
           } catch (err) {
@@ -1520,6 +2098,18 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
             entity.journal.push(journalEntry)
             entity.updatedAt = now
             savePublicEntity(vaultPath, collection, entity, entry, diskHash)
+            appendActivityLog(vaultPath, [
+              makeLogEntry({
+                timestamp: now,
+                actor: 'agent',
+                action: 'journal_added',
+                entityType,
+                entityId: entity.id,
+                entityTitle: entity.title,
+                summary: `Added journal entry to ${entityKindLabel(entityType)} "${entity.title}": "${snippetForSummary(text)}"`,
+                details: { entryId: journalEntry.id, text }
+              })
+            ])
             notifyHostChanged(vaultPath)
             return okJson({ entityType, entityId, entry: journalEntry })
           } catch (err) {
@@ -1564,11 +2154,27 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
             if (!target) {
               return errResult(`Journal entry not found: ${entryId}`)
             }
+            const prevText = target.text
             const now = new Date().toISOString()
             target.text = text
             target.updatedAt = now
             entity.updatedAt = now
             savePublicEntity(vaultPath, collection, entity, entry, diskHash)
+            if (prevText !== text) {
+              appendActivityLog(vaultPath, [
+                makeLogEntry({
+                  timestamp: now,
+                  actor: 'agent',
+                  action: 'journal_updated',
+                  entityType,
+                  entityId: entity.id,
+                  entityTitle: entity.title,
+                  summary: `Updated journal entry on ${entityKindLabel(entityType)} "${entity.title}": "${snippetForSummary(text)}"`,
+                  changes: [{ field: 'text', from: prevText, to: text }],
+                  details: { entryId }
+                })
+              ])
+            }
             notifyHostChanged(vaultPath)
             return okJson({ entityType, entityId, entry: target })
           } catch (err) {
@@ -1646,6 +2252,24 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
               tactical.associations.push(association)
               tactical.updatedAt = now
               savePublicEntity(vaultPath, 'tacticals', tactical, entry, diskHash)
+              appendActivityLog(vaultPath, [
+                makeLogEntry({
+                  timestamp: now,
+                  actor: 'agent',
+                  action: 'association_added',
+                  entityType: 'tactical',
+                  entityId: tactical.id,
+                  entityTitle: tactical.title,
+                  summary: `Associated ${kind} "${name}" (${source}) with Tactical Goal "${tactical.title}"`,
+                  details: {
+                    associationId: association.id,
+                    source,
+                    kind,
+                    name,
+                    reference
+                  }
+                })
+              ])
               notifyHostChanged(vaultPath)
               return okJson({
                 action: 'add',
@@ -1670,21 +2294,51 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
               return errResult('Association removal requires associationId or matching fields.')
             }
 
+            const removedList: TacticalAssociation[] = []
             const next = tactical.associations.filter((assoc) => {
+              let shouldRemove: boolean
               if (associationId !== undefined) {
-                return assoc.id !== associationId
+                shouldRemove = assoc.id === associationId
+              } else {
+                const matchSource = source === undefined || assoc.source === source
+                const matchKind = kind === undefined || assoc.kind === kind
+                const matchRef = reference === undefined || assoc.reference === reference
+                shouldRemove = matchSource && matchKind && matchRef
               }
-              const matchSource = source === undefined || assoc.source === source
-              const matchKind = kind === undefined || assoc.kind === kind
-              const matchRef = reference === undefined || assoc.reference === reference
-              return !(matchSource && matchKind && matchRef)
+              if (shouldRemove) {
+                removedList.push(assoc)
+                return false
+              }
+              return true
             })
 
-            const removed = next.length !== tactical.associations.length
+            const removed = removedList.length > 0
             if (removed) {
+              const now = new Date().toISOString()
               tactical.associations = next
-              tactical.updatedAt = new Date().toISOString()
+              tactical.updatedAt = now
               savePublicEntity(vaultPath, 'tacticals', tactical, entry, diskHash)
+              appendActivityLog(
+                vaultPath,
+                removedList.map((assoc) =>
+                  makeLogEntry({
+                    timestamp: now,
+                    actor: 'agent',
+                    action: 'association_removed',
+                    entityType: 'tactical',
+                    entityId: tactical.id,
+                    entityTitle: tactical.title,
+                    summary: `Disassociated ${assoc.kind} "${assoc.name}" (${assoc.source}) from Tactical Goal "${tactical.title}"`,
+                    details: {
+                      associationId: assoc.id,
+                      source: assoc.source,
+                      kind: assoc.kind,
+                      name: assoc.name,
+                      reference: assoc.reference
+                    }
+                  })
+                )
+              )
               notifyHostChanged(vaultPath)
             }
             return okJson({
@@ -1728,6 +2382,7 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
             const entry = requirePublicEntry(vaultPath, collection, id, entityType)
 
             if (entityType === 'purpose') {
+              const purposeBefore = readPublicEntity<OrganizerPurpose>(entry)
               const goalEntries = listEntries(vaultPath, 'goals')
               if (goalEntries.some((g) => g.parsed.encrypted)) {
                 return errResult(
@@ -1735,25 +2390,48 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
                 )
               }
 
-              const goalsToDelete: DirEntryInfo[] = []
+              const goalsToDelete: Array<{ entry: DirEntryInfo; title: string }> = []
               for (const goalEntry of goalEntries) {
                 const goal = readPublicEntity<OrganizerStrategicGoal>(goalEntry)
                 if (goal.purposeId === id) {
-                  goalsToDelete.push(goalEntry)
+                  goalsToDelete.push({ entry: goalEntry, title: goal.title })
                 }
               }
 
-              const deletedGoalIds = goalsToDelete.map((g) => g.parsed.id)
-              const unlinkedTacticalIds = unlinkPublicTacticalsForGoals(
-                vaultPath,
-                new Set(deletedGoalIds)
-              )
-              for (const goalEntry of goalsToDelete) {
+              const deletedGoalIds = goalsToDelete.map((g) => g.entry.parsed.id)
+              const { unlinkedIds: unlinkedTacticalIds, logEntries: unlinkLogs } =
+                unlinkPublicTacticalsForGoals(vaultPath, new Set(deletedGoalIds))
+              for (const { entry: goalEntry } of goalsToDelete) {
                 const goalPath = resolveContainedOrganizerPath(vaultPath, 'goals', goalEntry.filename)
                 if (existsSync(goalPath)) unlinkSync(goalPath)
               }
               const entryPath = resolveContainedOrganizerPath(vaultPath, collection, entry.filename)
               if (existsSync(entryPath)) unlinkSync(entryPath)
+
+              const now = new Date().toISOString()
+              appendActivityLog(vaultPath, [
+                ...unlinkLogs,
+                ...goalsToDelete.map((g) =>
+                  makeLogEntry({
+                    timestamp: now,
+                    actor: 'agent',
+                    action: 'deleted',
+                    entityType: 'goal',
+                    entityId: g.entry.parsed.id,
+                    entityTitle: g.title,
+                    summary: `Deleted Strategic Goal "${g.title}" (parent Purpose deleted)`
+                  })
+                ),
+                makeLogEntry({
+                  timestamp: now,
+                  actor: 'agent',
+                  action: 'deleted',
+                  entityType: 'purpose',
+                  entityId: purposeBefore.id,
+                  entityTitle: purposeBefore.title,
+                  summary: `Deleted Purpose "${purposeBefore.title}"`
+                })
+              ])
               notifyHostChanged(vaultPath)
               return okJson({
                 deleted: true,
@@ -1765,9 +2443,22 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
             }
 
             if (entityType === 'goal') {
-              const unlinkedTacticalIds = unlinkPublicTacticalsForGoals(vaultPath, new Set([id]))
+              const goalBefore = readPublicEntity<OrganizerStrategicGoal>(entry)
+              const { unlinkedIds: unlinkedTacticalIds, logEntries: unlinkLogs } =
+                unlinkPublicTacticalsForGoals(vaultPath, new Set([id]))
               const entryPath = resolveContainedOrganizerPath(vaultPath, collection, entry.filename)
               if (existsSync(entryPath)) unlinkSync(entryPath)
+              appendActivityLog(vaultPath, [
+                ...unlinkLogs,
+                makeLogEntry({
+                  actor: 'agent',
+                  action: 'deleted',
+                  entityType: 'goal',
+                  entityId: goalBefore.id,
+                  entityTitle: goalBefore.title,
+                  summary: `Deleted Strategic Goal "${goalBefore.title}"`
+                })
+              ])
               notifyHostChanged(vaultPath)
               return okJson({
                 deleted: true,
@@ -1777,14 +2468,296 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
               })
             }
 
+            const tacticalBefore = readPublicEntity<OrganizerTactical>(entry)
             const entryPath = resolveContainedOrganizerPath(vaultPath, collection, entry.filename)
             if (existsSync(entryPath)) unlinkSync(entryPath)
+            appendActivityLog(vaultPath, [
+              makeLogEntry({
+                actor: 'agent',
+                action: 'deleted',
+                entityType: 'tactical',
+                entityId: tacticalBefore.id,
+                entityTitle: tacticalBefore.title,
+                summary: `Deleted Tactical Goal "${tacticalBefore.title}"`
+              })
+            ])
             notifyHostChanged(vaultPath)
             return okJson({ deleted: true, entityType, id })
           } catch (err) {
             return errResult(err instanceof Error ? err.message : String(err))
           }
         })
+      }
+    },
+
+    {
+      name: 'organizer_log_search',
+      label: 'Search Organizer Activity Log',
+      description:
+        'Search and filter the Organizer activity log (activity.jsonl) across user and agent actions (create, update, archive, unarchive, state change, target date changes, journal edits, associations, deletions). Supports actor, action(s), entityType, entityId, text query, date range, order, pagination, and compact output.',
+      promptSnippet: 'Search and inspect Organizer user/agent activity history',
+      parameters: {
+        type: 'object',
+        properties: {
+          actor: {
+            type: 'string',
+            enum: ['user', 'agent'],
+            description: "Filter by who performed the action ('user' in UI or 'agent' via Pi tools)."
+          },
+          action: {
+            type: 'string',
+            enum: [...LOG_ACTIONS_LIST],
+            description: 'Optional single action filter.'
+          },
+          actions: {
+            type: 'array',
+            items: { type: 'string', enum: [...LOG_ACTIONS_LIST] },
+            description: 'Optional list of actions to match (OR).'
+          },
+          entityType: {
+            type: 'string',
+            enum: ['purpose', 'goal', 'tactical'],
+            description: 'Optional entity type filter.'
+          },
+          entityId: {
+            type: 'string',
+            description: 'Optional exact entity ID to trace one item history.'
+          },
+          query: {
+            type: 'string',
+            description: 'Case-insensitive substring search across title, summary, changes, and details.'
+          },
+          since: {
+            type: 'string',
+            description: 'Inclusive lower bound (YYYY-MM-DD or ISO timestamp).'
+          },
+          until: {
+            type: 'string',
+            description: 'Inclusive upper bound (YYYY-MM-DD or ISO timestamp).'
+          },
+          order: {
+            type: 'string',
+            enum: ['desc', 'asc'],
+            description: "Sort order by timestamp: 'desc' (newest first, default) or 'asc' (oldest first)."
+          },
+          limit: {
+            type: 'integer',
+            description: 'Maximum number of entries to return (default 50, max 200).'
+          },
+          offset: {
+            type: 'integer',
+            description: 'Number of matching entries to skip for pagination (default 0).'
+          },
+          compact: {
+            type: 'boolean',
+            description: 'When true, omits verbose changes/details payloads for token-efficient scanning.'
+          }
+        },
+        additionalProperties: false
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
+      executionMode: 'parallel',
+      async execute(_id, params, _sig, _onUpdate, ctx) {
+        const vaultPath = resolveVaultPath(ctx)
+        if (!vaultPath) return errResult('No active vault found.')
+        try {
+          const rec = asRecord(params)
+          const actor = optionalLogActor(rec, 'actor')
+          const actions = optionalLogActions(rec)
+          const entityType = optionalEntityKind(rec, 'entityType')
+          const entityId = optionalNonEmptyString(rec, 'entityId')
+          const query = optionalString(rec, 'query')
+          const sinceMs = parseTimeBound(optionalNonEmptyString(rec, 'since'), 'since')
+          const untilMs = parseTimeBound(optionalNonEmptyString(rec, 'until'), 'until')
+          const orderRaw = optionalNonEmptyString(rec, 'order') ?? 'desc'
+          if (orderRaw !== 'desc' && orderRaw !== 'asc') {
+            return errResult("Invalid 'order' parameter: expected 'desc' or 'asc'.")
+          }
+          const limit = optionalPositiveInt(rec, 'limit', 50, 1, 200)
+          const offset = optionalPositiveInt(rec, 'offset', 0, 0, 100_000)
+          const compact = optionalBoolean(rec, 'compact') ?? false
+
+          const allEntries = readActivityLog(vaultPath)
+          const matched = filterLogEntries(allEntries, {
+            actor,
+            actions,
+            entityType,
+            entityId,
+            query,
+            sinceMs,
+            untilMs
+          })
+
+          const ordered = orderRaw === 'desc' ? [...matched].reverse() : matched
+          const sliced = ordered.slice(offset, offset + limit)
+          const entries = compact
+            ? sliced.map(({ id, timestamp, actor: a, action, entityType: et, entityId: eid, entityTitle, summary }) => ({
+                id,
+                timestamp,
+                actor: a,
+                action,
+                entityType: et,
+                entityId: eid,
+                entityTitle,
+                summary
+              }))
+            : sliced
+
+          return okJson({
+            totalMatched: matched.length,
+            returned: entries.length,
+            offset,
+            limit,
+            hasMore: offset + entries.length < matched.length,
+            entries
+          })
+        } catch (err) {
+          return errResult(err instanceof Error ? err.message : String(err))
+        }
+      }
+    },
+
+    {
+      name: 'organizer_log_summary',
+      label: 'Summarize Organizer Activity Log',
+      description:
+        'Return a compact statistical overview of Organizer activity (counts by actor, action, entity type, daily breakdown, and most active entities) over an optional date range or filter, without dumping raw log entries.',
+      promptSnippet: 'Get high-level summary stats of Organizer activity log',
+      parameters: {
+        type: 'object',
+        properties: {
+          actor: {
+            type: 'string',
+            enum: ['user', 'agent'],
+            description: "Optional actor filter ('user' or 'agent')."
+          },
+          entityType: {
+            type: 'string',
+            enum: ['purpose', 'goal', 'tactical'],
+            description: 'Optional entity type filter.'
+          },
+          entityId: {
+            type: 'string',
+            description: 'Optional exact entity ID filter.'
+          },
+          since: {
+            type: 'string',
+            description: 'Inclusive lower bound (YYYY-MM-DD or ISO timestamp).'
+          },
+          until: {
+            type: 'string',
+            description: 'Inclusive upper bound (YYYY-MM-DD or ISO timestamp).'
+          },
+          topEntitiesLimit: {
+            type: 'integer',
+            description: 'Maximum number of top active entities to return (default 10, max 50).'
+          }
+        },
+        additionalProperties: false
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
+      executionMode: 'parallel',
+      async execute(_id, params, _sig, _onUpdate, ctx) {
+        const vaultPath = resolveVaultPath(ctx)
+        if (!vaultPath) return errResult('No active vault found.')
+        try {
+          const rec = asRecord(params)
+          const actor = optionalLogActor(rec, 'actor')
+          const entityType = optionalEntityKind(rec, 'entityType')
+          const entityId = optionalNonEmptyString(rec, 'entityId')
+          const sinceMs = parseTimeBound(optionalNonEmptyString(rec, 'since'), 'since')
+          const untilMs = parseTimeBound(optionalNonEmptyString(rec, 'until'), 'until')
+          const topEntitiesLimit = optionalPositiveInt(rec, 'topEntitiesLimit', 10, 1, 50)
+
+          const allEntries = readActivityLog(vaultPath)
+          const matched = filterLogEntries(allEntries, {
+            actor,
+            entityType,
+            entityId,
+            sinceMs,
+            untilMs
+          })
+
+          const byActor: Record<OrganizerLogActor, number> = { user: 0, agent: 0 }
+          const byAction: Record<string, number> = {}
+          const byEntityType: Record<OrganizerEntityKind, number> = {
+            purpose: 0,
+            goal: 0,
+            tactical: 0
+          }
+          const byDayMap = new Map<string, { date: string; count: number; user: number; agent: number }>()
+          const entityMap = new Map<
+            string,
+            {
+              entityType: OrganizerEntityKind
+              entityId: string
+              entityTitle: string
+              count: number
+              lastTimestamp: string
+            }
+          >()
+
+          for (const entry of matched) {
+            if (entry.actor === 'user' || entry.actor === 'agent') {
+              byActor[entry.actor] += 1
+            }
+            byAction[entry.action] = (byAction[entry.action] ?? 0) + 1
+            if (
+              entry.entityType === 'purpose' ||
+              entry.entityType === 'goal' ||
+              entry.entityType === 'tactical'
+            ) {
+              byEntityType[entry.entityType] += 1
+            }
+
+            const day = entry.timestamp.slice(0, 10)
+            let dayBucket = byDayMap.get(day)
+            if (!dayBucket) {
+              dayBucket = { date: day, count: 0, user: 0, agent: 0 }
+              byDayMap.set(day, dayBucket)
+            }
+            dayBucket.count += 1
+            if (entry.actor === 'user') dayBucket.user += 1
+            if (entry.actor === 'agent') dayBucket.agent += 1
+
+            const key = `${entry.entityType}:${entry.entityId}`
+            const existing = entityMap.get(key)
+            if (existing) {
+              existing.count += 1
+              existing.entityTitle = entry.entityTitle
+              existing.lastTimestamp = entry.timestamp
+            } else {
+              entityMap.set(key, {
+                entityType: entry.entityType,
+                entityId: entry.entityId,
+                entityTitle: entry.entityTitle,
+                count: 1,
+                lastTimestamp: entry.timestamp
+              })
+            }
+          }
+
+          const byDay = [...byDayMap.values()].sort((a, b) => b.date.localeCompare(a.date))
+          const topEntities = [...entityMap.values()]
+            .sort(
+              (a, b) =>
+                b.count - a.count || b.lastTimestamp.localeCompare(a.lastTimestamp)
+            )
+            .slice(0, topEntitiesLimit)
+
+          return okJson({
+            totalEntries: matched.length,
+            firstTimestamp: matched.length > 0 ? matched[0]!.timestamp : null,
+            lastTimestamp: matched.length > 0 ? matched[matched.length - 1]!.timestamp : null,
+            byActor,
+            byAction,
+            byEntityType,
+            byDay,
+            topEntities
+          })
+        } catch (err) {
+          return errResult(err instanceof Error ? err.message : String(err))
+        }
       }
     }
   ]

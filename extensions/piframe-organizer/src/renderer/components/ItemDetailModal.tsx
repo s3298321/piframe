@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState, type JSX, type RefObject } fr
 import {
   Banner,
   ConfirmDialog,
+  DatePicker,
   Icon,
   IconButton,
-  Input,
   Menu,
   Select,
   type ConfirmRequest,
@@ -16,12 +16,12 @@ import type {
   AssociationSourceDescriptor,
   JournalEntry,
   OrganizerActiveItem,
+  OrganizerEntityStatus,
   OrganizerLockedNames,
   OrganizerPrivacyStatus,
   OrganizerPurpose,
   OrganizerStrategicGoal,
   OrganizerTactical,
-  StrategicGoalStatus,
   TacticalAssociation,
   TacticalState,
   UpdateGoalInput,
@@ -31,11 +31,13 @@ import type {
 import { AssociationPicker } from './AssociationPicker'
 import { InlinePlainText } from './InlinePlainText'
 import { JournalEditor, JournalHistory } from './JournalTimeline'
-import { KANBAN_COLUMNS, getAssociationIcon } from './KanbanBoard'
+import { KANBAN_COLUMNS } from './KanbanBoard'
 
 export interface ItemDetailModalProps {
   hostRef: RefObject<HTMLElement | null>
   activeItem: OrganizerActiveItem
+  purposesEnabled: boolean
+  strategicGoalsEnabled: boolean
   purposes: OrganizerPurpose[]
   goals: OrganizerStrategicGoal[]
   tacticals: OrganizerTactical[]
@@ -67,6 +69,8 @@ export interface ItemDetailModalProps {
 export function ItemDetailModal({
   hostRef,
   activeItem,
+  purposesEnabled,
+  strategicGoalsEnabled,
   purposes,
   goals,
   tacticals,
@@ -99,7 +103,45 @@ export function ItemDetailModal({
   const [journalEditDraft, setJournalEditDraft] = useState('')
   const [journalNewDraft, setJournalNewDraft] = useState('')
   const [journalSaving, setJournalSaving] = useState(false)
+  const [journalFocusSignal, setJournalFocusSignal] = useState(0)
   const editingFieldsRef = useRef(new Set<string>())
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const activeItemRef = useRef(activeItem)
+  activeItemRef.current = activeItem
+  const journalEditIdRef = useRef<string | null>(null)
+  const journalEditDraftRef = useRef('')
+  const journalLastSavedRef = useRef('')
+  const onUpdateJournalEntryRef = useRef(onUpdateJournalEntry)
+  onUpdateJournalEntryRef.current = onUpdateJournalEntry
+
+  const clearAutosaveTimer = useCallback((): void => {
+    if (autosaveTimerRef.current !== null) {
+      clearTimeout(autosaveTimerRef.current)
+      autosaveTimerRef.current = null
+    }
+  }, [])
+
+  const flushJournalAutoSave = useCallback(async (): Promise<void> => {
+    clearAutosaveTimer()
+    const entryId = journalEditIdRef.current
+    if (!entryId) return
+    const trimmed = journalEditDraftRef.current.trim()
+    if (!trimmed || trimmed === journalLastSavedRef.current) return
+
+    const previousSaved = journalLastSavedRef.current
+    journalLastSavedRef.current = trimmed
+    setJournalSaving(true)
+    try {
+      const result = await onUpdateJournalEntryRef.current(activeItemRef.current, entryId, trimmed)
+      if (result === false) {
+        journalLastSavedRef.current = previousSaved
+      }
+    } catch {
+      journalLastSavedRef.current = previousSaved
+    } finally {
+      setJournalSaving(false)
+    }
+  }, [clearAutosaveTimer])
 
   const handleFieldEditingChange = useCallback((field: string, isEditing: boolean): void => {
     if (isEditing) {
@@ -110,11 +152,12 @@ export function ItemDetailModal({
   }, [])
 
   useEffect(() => {
-    const hasUnsavedJournal = journalEditingId !== null || journalNewDraft.trim().length > 0
-    handleFieldEditingChange('journal', hasUnsavedJournal)
+    const hasUnsavedNewJournal = journalEditingId === null && journalNewDraft.trim().length > 0
+    handleFieldEditingChange('journal', hasUnsavedNewJournal)
   }, [journalEditingId, journalNewDraft, handleFieldEditingChange])
 
   const requestClose = useCallback((): void => {
+    void flushJournalAutoSave()
     if (editingFieldsRef.current.size > 0) {
       setConfirmState({
         request: {
@@ -133,16 +176,26 @@ export function ItemDetailModal({
       return
     }
     onClose()
-  }, [onClose])
+  }, [flushJournalAutoSave, onClose])
 
   useEffect(() => {
+    clearAutosaveTimer()
+    journalEditIdRef.current = null
+    journalEditDraftRef.current = ''
+    journalLastSavedRef.current = ''
     setConfirmState(null)
     setJournalEditingId(null)
     setJournalEditDraft('')
     setJournalNewDraft('')
     setJournalSaving(false)
     editingFieldsRef.current.clear()
-  }, [activeItem.kind, activeItem.id])
+  }, [activeItem.kind, activeItem.id, clearAutosaveTimer])
+
+  useEffect(() => {
+    return () => {
+      clearAutosaveTimer()
+    }
+  }, [clearAutosaveTimer])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -177,35 +230,42 @@ export function ItemDetailModal({
       ? currentItem.journal.find((entry) => entry.id === journalEditingId) ?? null
       : null
 
-  const handleStartJournalEdit = (entry: JournalEntry): void => {
+  const handleSelectJournalEntry = (entry: JournalEntry): void => {
+    if (journalEditIdRef.current === entry.id) return
+    void flushJournalAutoSave()
+    journalEditIdRef.current = entry.id
+    journalEditDraftRef.current = entry.text
+    journalLastSavedRef.current = entry.text.trim()
     setJournalEditingId(entry.id)
     setJournalEditDraft(entry.text)
   }
 
-  const handleCancelJournalEdit = (): void => {
+  const handleNewJournalEntry = (): void => {
+    void flushJournalAutoSave()
+    journalEditIdRef.current = null
+    journalEditDraftRef.current = ''
+    journalLastSavedRef.current = ''
     setJournalEditingId(null)
     setJournalEditDraft('')
+    setJournalNewDraft('')
+    setJournalFocusSignal((n) => n + 1)
   }
 
-  const handleSaveJournal = async (): Promise<void> => {
-    if (journalSaving) return
+  const handleJournalEditorChange = (next: string): void => {
     if (editingJournalEntry) {
-      const trimmed = journalEditDraft.trim()
-      if (!trimmed) return
-      setJournalSaving(true)
-      try {
-        const result = await onUpdateJournalEntry(activeItem, editingJournalEntry.id, trimmed)
-        if (result !== false) {
-          setJournalEditingId(null)
-          setJournalEditDraft('')
-        }
-      } catch {
-        // Preserve draft when save fails.
-      } finally {
-        setJournalSaving(false)
-      }
+      journalEditDraftRef.current = next
+      setJournalEditDraft(next)
+      clearAutosaveTimer()
+      autosaveTimerRef.current = setTimeout(() => {
+        void flushJournalAutoSave()
+      }, 450)
       return
     }
+    setJournalNewDraft(next)
+  }
+
+  const handleSaveNewJournal = async (): Promise<void> => {
+    if (journalSaving || editingJournalEntry) return
     const trimmed = journalNewDraft.trim()
     if (!trimmed) return
     setJournalSaving(true)
@@ -222,6 +282,12 @@ export function ItemDetailModal({
   }
 
   const handleDeleteJournal = async (entryId: string): Promise<boolean | void> => {
+    if (journalEditIdRef.current === entryId) {
+      clearAutosaveTimer()
+      journalEditIdRef.current = null
+      journalEditDraftRef.current = ''
+      journalLastSavedRef.current = ''
+    }
     const res = await onDeleteJournalEntry(activeItem, entryId)
     if (res !== false && journalEditingId === entryId) {
       setJournalEditingId(null)
@@ -229,26 +295,6 @@ export function ItemDetailModal({
     }
     return res
   }
-
-  const breadcrumb = (() => {
-    if (purpose) return 'Organizer / Purpose'
-    if (goal) {
-      const parentTitle =
-        purposes.find((p) => p.id === goal.purposeId)?.title ??
-        lockedNameById.purposes[goal.purposeId] ??
-        'Private purpose'
-      return `Organizer / ${parentTitle} / Strategic Goal`
-    }
-    if (tactical) {
-      if (!tactical.strategicGoalId) return 'Organizer / Standalone / Tactical'
-      const parentTitle =
-        goals.find((g) => g.id === tactical.strategicGoalId)?.title ??
-        lockedNameById.goals[tactical.strategicGoalId] ??
-        'Private goal'
-      return `Organizer / ${parentTitle} / Tactical`
-    }
-    return 'Organizer'
-  })()
 
   const handleTogglePrivate = async (): Promise<void> => {
     if (togglingPrivate || !privacyStatus.available) return
@@ -266,10 +312,10 @@ export function ItemDetailModal({
         ? 'purpose'
         : activeItem.kind === 'goal'
           ? 'strategic goal'
-          : 'tactical'
+          : 'tactical goal'
     let detail = `Delete "${currentItem.title}" permanently?`
     if (activeItem.kind === 'goal') {
-      detail = `Delete "${currentItem.title}"? Linked tacticals will remain as standalone items.`
+      detail = `Delete "${currentItem.title}"? Linked tactical goals will remain as standalone items.`
     } else if (activeItem.kind === 'purpose') {
       const childGoals = goals.filter((g) => g.purposeId === activeItem.id)
       const childGoalIds = new Set(childGoals.map((g) => g.id))
@@ -280,7 +326,7 @@ export function ItemDetailModal({
         const goalLabel = childGoals.length === 1 ? 'strategic goal' : 'strategic goals'
         const tacticalClause =
           linkedTacticalsCount > 0
-            ? ` and move ${linkedTacticalsCount} linked ${linkedTacticalsCount === 1 ? 'tactical' : 'tacticals'} to Standalone`
+            ? ` and move ${linkedTacticalsCount} linked ${linkedTacticalsCount === 1 ? 'tactical goal' : 'tactical goals'} to Standalone`
             : ''
         detail = `Delete "${currentItem.title}" permanently? This will also delete ${childGoals.length} ${goalLabel}${tacticalClause}.`
       }
@@ -300,33 +346,28 @@ export function ItemDetailModal({
     })
   }
 
-  const handleGoalStatusChange = (nextStatus: StrategicGoalStatus): void => {
-    if (!goal || nextStatus === goal.status) return
-    if (nextStatus === 'archived') {
-      const openCount = tacticals.filter(
-        (t) => t.strategicGoalId === goal.id && t.state !== 'done'
-      ).length
-      if (openCount > 0) {
-        setConfirmState({
-          request: {
-            title: 'Archive strategic goal?',
-            detail: `Archiving "${goal.title}" will hide ${openCount} open tactical${openCount === 1 ? '' : 's'} until Show archived is turned on.`,
-            confirmLabel: 'Archive',
-            cancelLabel: 'Cancel',
-            confirmIcon: 'archive',
-            danger: false
-          },
-          onConfirm: async () => {
-            await onUpdateGoal(goal.id, { status: 'archived' })
-          }
-        })
-        return
-      }
+  const handleStatusChange = (nextStatus: OrganizerEntityStatus): void => {
+    if (nextStatus === currentItem.status) return
+    if (purpose) {
+      void onUpdatePurpose(purpose.id, { status: nextStatus })
+    } else if (goal) {
+      void onUpdateGoal(goal.id, { status: nextStatus })
+    } else if (tactical) {
+      void onUpdateTactical(tactical.id, { status: nextStatus })
     }
-    void onUpdateGoal(goal.id, { status: nextStatus })
   }
 
+  const isArchived = currentItem.status === 'archived'
+
   const moreMenuItems: MenuItem[] = [
+    {
+      id: 'toggle-archive',
+      label: isArchived ? 'Unarchive' : 'Archive',
+      icon: <Icon name="archive" size={14} />,
+      onSelect: () => {
+        handleStatusChange(isArchived ? 'active' : 'archived')
+      }
+    },
     {
       id: 'toggle-private',
       label: currentItem.private ? 'Make Non-Private' : 'Make Private',
@@ -363,18 +404,6 @@ export function ItemDetailModal({
         aria-modal="true"
         aria-label={currentItem.title}
       >
-        <div className="org-detail-topbar">
-          <div className="org-detail-breadcrumb">{breadcrumb}</div>
-          <div className="org-detail-topbar-actions">
-            <IconButton
-              icon="close"
-              size="sm"
-              aria-label="Close"
-              onClick={requestClose}
-            />
-          </div>
-        </div>
-
         <div className="org-detail-header">
           {notice && (
             <Banner tone={notice.tone} onDismiss={onDismissNotice}>
@@ -397,16 +426,25 @@ export function ItemDetailModal({
                 }}
               />
             </div>
-            <Menu
-              label={<Icon name="moreHorizontal" size={16} />}
-              ariaLabel="More actions"
-              title="More actions"
-              className="org-detail-more-trigger"
-              align="right"
-              showCaret={false}
-              resetKey={`${activeItem.kind}:${activeItem.id}`}
-              items={moreMenuItems}
-            />
+            <div className="org-detail-header-actions">
+              <Menu
+                label={<Icon name="moreHorizontal" size={16} />}
+                ariaLabel="More actions"
+                title="More actions"
+                className="org-detail-more-trigger"
+                align="right"
+                showCaret={false}
+                resetKey={`${activeItem.kind}:${activeItem.id}`}
+                items={moreMenuItems}
+              />
+              <IconButton
+                icon="close"
+                size="md"
+                aria-label="Close"
+                className="org-detail-close-btn"
+                onClick={requestClose}
+              />
+            </div>
           </div>
         </div>
 
@@ -414,131 +452,126 @@ export function ItemDetailModal({
           {/* Left Column: Metadata, Definition/Objective, Result, Associations */}
           <div className="org-detail-col org-detail-col--left">
             {(tactical || goal) && (
-              <div className="org-prop-grid">
-                {tactical && (
-                  <>
-                    <span className="org-prop-label">State</span>
-                    <div className="org-prop-value">
-                      <Select
-                        controlSize="sm"
-                        aria-label="State"
-                        value={tactical.state}
-                        onChange={(event) =>
-                          void onUpdateTactical(tactical.id, {
-                            state: event.target.value as TacticalState
-                          })
-                        }
-                      >
-                        {KANBAN_COLUMNS.map((col) => (
-                          <option key={col.state} value={col.state}>
-                            {col.label}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-
-                    <span className="org-prop-label">Strategic Goal</span>
-                    <div className="org-prop-value">
-                      <Select
-                        controlSize="sm"
-                        aria-label="Strategic Goal"
-                        value={tactical.strategicGoalId ?? ''}
-                        onChange={(event) =>
-                          void onUpdateTactical(tactical.id, {
-                            strategicGoalId: event.target.value || null
-                          })
-                        }
-                      >
-                        <option value="">Standalone</option>
-                        {goals.map((g) => (
-                          <option key={g.id} value={g.id}>
-                            {g.title}
-                            {g.status === 'archived' ? ' (archived)' : ''}
-                          </option>
-                        ))}
-                        {tactical.strategicGoalId &&
-                          !goals.some((g) => g.id === tactical.strategicGoalId) && (
-                            <option value={tactical.strategicGoalId}>
-                              {lockedNameById.goals[tactical.strategicGoalId] ?? 'Private goal'}
+              <>
+                <div className="org-prop-grid">
+                  {tactical && (
+                    <>
+                      <span className="org-prop-label">State</span>
+                      <div className="org-prop-value">
+                        <Select
+                          aria-label="State"
+                          value={tactical.state}
+                          onChange={(event) =>
+                            void onUpdateTactical(tactical.id, {
+                              state: event.target.value as TacticalState
+                            })
+                          }
+                        >
+                          {KANBAN_COLUMNS.map((col) => (
+                            <option key={col.state} value={col.state}>
+                              {col.label}
                             </option>
-                          )}
-                      </Select>
-                    </div>
+                          ))}
+                        </Select>
+                      </div>
 
-                    <span className="org-prop-label">Target Date</span>
-                    <div className="org-prop-value">
-                      <Input
-                        type="date"
-                        controlSize="sm"
-                        aria-label="Target Date"
-                        value={tactical.targetDate ?? ''}
-                        onChange={(event) =>
-                          void onUpdateTactical(tactical.id, {
-                            targetDate: event.target.value || null
-                          })
-                        }
-                      />
-                    </div>
-                  </>
-                )}
+                      {strategicGoalsEnabled && (
+                        <>
+                          <span className="org-prop-label">Strategic Goal</span>
+                          <div className="org-prop-value">
+                            <Select
+                              aria-label="Strategic Goal"
+                              value={tactical.strategicGoalId ?? ''}
+                              onChange={(event) =>
+                                void onUpdateTactical(tactical.id, {
+                                  strategicGoalId: event.target.value || null
+                                })
+                              }
+                            >
+                              <option value="">Standalone</option>
+                              {goals.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.title}
+                                  {g.status === 'archived' ? ' (archived)' : ''}
+                                </option>
+                              ))}
+                              {tactical.strategicGoalId &&
+                                !goals.some((g) => g.id === tactical.strategicGoalId) && (
+                                  <option value={tactical.strategicGoalId}>
+                                    {lockedNameById.goals[tactical.strategicGoalId] ?? 'Private goal'}
+                                  </option>
+                                )}
+                            </Select>
+                          </div>
+                        </>
+                      )}
 
-                {goal && (
-                  <>
-                    <span className="org-prop-label">Purpose</span>
-                    <div className="org-prop-value">
-                      <Select
-                        controlSize="sm"
-                        aria-label="Purpose"
-                        value={goal.purposeId}
-                        onChange={(event) =>
-                          void onUpdateGoal(goal.id, { purposeId: event.target.value })
-                        }
-                      >
-                        {purposes.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.title}
-                          </option>
-                        ))}
-                        {!purposes.some((p) => p.id === goal.purposeId) && (
-                          <option value={goal.purposeId}>
-                            {lockedNameById.purposes[goal.purposeId] ?? 'Private purpose'}
-                          </option>
-                        )}
-                      </Select>
-                    </div>
+                      <span className="org-prop-label">Target Date</span>
+                      <div className="org-prop-value">
+                        <DatePicker
+                          aria-label="Target Date"
+                          value={tactical.targetDate ?? ''}
+                          onChange={(next) =>
+                            void onUpdateTactical(tactical.id, {
+                              targetDate: next || null
+                            })
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
 
-                    <span className="org-prop-label">Status</span>
-                    <div className="org-prop-value">
-                      <Select
-                        controlSize="sm"
-                        aria-label="Status"
-                        value={goal.status}
-                        onChange={(event) =>
-                          handleGoalStatusChange(event.target.value as StrategicGoalStatus)
-                        }
-                      >
-                        <option value="active">Active</option>
-                        <option value="archived">Archived</option>
-                      </Select>
-                    </div>
+                  {goal && (
+                    <>
+                      {purposesEnabled && (
+                        <>
+                          <span className="org-prop-label">Purpose</span>
+                          <div className="org-prop-value">
+                            <Select
+                              aria-label="Purpose"
+                              value={goal.purposeId ?? ''}
+                              onChange={(event) =>
+                                void onUpdateGoal(goal.id, {
+                                  purposeId: event.target.value || null
+                                })
+                              }
+                            >
+                              <option value="">None</option>
+                              {purposes.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.title}
+                                  {p.status === 'archived' ? ' (archived)' : ''}
+                                </option>
+                              ))}
+                              {goal.purposeId &&
+                                !purposes.some((p) => p.id === goal.purposeId) && (
+                                  <option value={goal.purposeId}>
+                                    {lockedNameById.purposes[goal.purposeId] ?? 'Private purpose'}
+                                  </option>
+                                )}
+                            </Select>
+                          </div>
+                        </>
+                      )}
 
-                    <span className="org-prop-label">Target Date</span>
-                    <div className="org-prop-value">
-                      <Input
-                        type="date"
-                        controlSize="sm"
-                        aria-label="Target Date"
-                        value={goal.targetDate ?? ''}
-                        onChange={(event) =>
-                          void onUpdateGoal(goal.id, {
-                            targetDate: event.target.value || null
-                          })
-                        }
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
+                      <span className="org-prop-label">Target Date</span>
+                      <div className="org-prop-value">
+                        <DatePicker
+                          aria-label="Target Date"
+                          value={goal.targetDate ?? ''}
+                          onChange={(next) =>
+                            void onUpdateGoal(goal.id, {
+                              targetDate: next || null
+                            })
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <div className="org-left-divider" role="separator" />
+              </>
             )}
 
             {/* Plain-text Body Fields */}
@@ -615,44 +648,18 @@ export function ItemDetailModal({
                   />
                 </section>
 
-                <section className="org-section" data-field="associations">
-                  <div className="org-section-label">Associations</div>
-                  {tactical.associations.length === 0 ? (
-                    <div className="org-muted-text">No linked files or resources yet.</div>
-                  ) : (
-                    <div className="org-assoc-list">
-                      {tactical.associations.map((assoc) => (
-                        <div key={assoc.id} className="org-assoc-row">
-                          <button
-                            type="button"
-                            className="org-assoc-chip"
-                            title={assoc.reference}
-                            onClick={() => onOpenAssociation(assoc)}
-                          >
-                            <Icon name={getAssociationIcon(assoc)} size={12} />
-                            <span className="org-assoc-chip-label">{assoc.name}</span>
-                          </button>
-                          <IconButton
-                            icon="close"
-                            iconSize={11}
-                            size="sm"
-                            aria-label={`Remove ${assoc.name}`}
-                            onClick={() => void onRemoveAssociation(tactical.id, assoc.id)}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                <div className="org-left-divider" role="separator" />
 
-                  <AssociationPicker
-                    key={`assoc-picker:${tactical.id}`}
-                    existingAssociations={tactical.associations}
-                    listSources={listAssociationSources}
-                    listRepertoire={listAssociationRepertoire}
-                    onSourcesChanged={onAssociationSourcesChanged}
-                    onAttach={(input) => onAddAssociation(tactical.id, input)}
-                  />
-                </section>
+                <AssociationPicker
+                  key={`assoc-picker:${tactical.id}`}
+                  existingAssociations={tactical.associations}
+                  listSources={listAssociationSources}
+                  listRepertoire={listAssociationRepertoire}
+                  onSourcesChanged={onAssociationSourcesChanged}
+                  onAttach={(input) => onAddAssociation(tactical.id, input)}
+                  onRemove={(associationId) => onRemoveAssociation(tactical.id, associationId)}
+                  onOpenAssociation={onOpenAssociation}
+                />
               </>
             )}
           </div>
@@ -663,15 +670,9 @@ export function ItemDetailModal({
               editingEntry={editingJournalEntry}
               value={editingJournalEntry ? journalEditDraft : journalNewDraft}
               saving={journalSaving}
-              onChange={(next) => {
-                if (editingJournalEntry) {
-                  setJournalEditDraft(next)
-                } else {
-                  setJournalNewDraft(next)
-                }
-              }}
-              onSave={handleSaveJournal}
-              onCancelEdit={handleCancelJournalEdit}
+              focusSignal={journalFocusSignal}
+              onChange={handleJournalEditorChange}
+              onSaveNew={handleSaveNewJournal}
             />
           </div>
 
@@ -680,7 +681,8 @@ export function ItemDetailModal({
             <JournalHistory
               entries={currentItem.journal}
               editingId={editingJournalEntry?.id ?? null}
-              onEdit={handleStartJournalEdit}
+              onSelect={handleSelectJournalEntry}
+              onNewEntry={handleNewJournalEntry}
               onDelete={handleDeleteJournal}
             />
           </div>

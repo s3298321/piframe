@@ -36,8 +36,13 @@ export function SegmentedControl<T extends string = string>({
       const root = rootRef.current
       const active = btnRefs.current.get(value)
       if (!root || !active) return
-      const x = active.offsetLeft - 2
-      const width = active.offsetWidth
+      const rootRect = root.getBoundingClientRect()
+      const activeRect = active.getBoundingClientRect()
+      const useRect = activeRect.width > 0 && rootRect.width > 0
+      const x = useRect
+        ? activeRect.left - rootRect.left - root.clientLeft - 2
+        : active.offsetLeft - 2
+      const width = useRect ? activeRect.width : active.offsetWidth
       setThumb((prev) => (prev.x === x && prev.width === width ? prev : { x, width }))
     }
     measure()

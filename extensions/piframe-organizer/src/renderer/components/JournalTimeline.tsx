@@ -1,5 +1,5 @@
-import { type JSX, type KeyboardEvent } from 'react'
-import { Badge, Button, IconButton } from '@piframe/ui/react'
+import { useEffect, useRef, type JSX, type KeyboardEvent } from 'react'
+import { Button, IconButton } from '@piframe/ui/react'
 import type { JournalEntry } from '../../shared/types'
 
 export function formatJournalTimestamp(iso: string): string {
@@ -60,32 +60,38 @@ export interface JournalEditorProps {
   editingEntry: JournalEntry | null
   value: string
   saving: boolean
+  focusSignal?: number
   onChange: (next: string) => void
-  onSave: () => Promise<void> | void
-  onCancelEdit: () => void
+  onSaveNew: () => Promise<void> | void
 }
 
 export function JournalEditor({
   editingEntry,
   value,
   saving,
+  focusSignal = 0,
   onChange,
-  onSave,
-  onCancelEdit
+  onSaveNew
 }: JournalEditorProps): JSX.Element {
   const isEditing = editingEntry !== null
   const wordCount = countWords(value)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    if (focusSignal > 0 && textareaRef.current) {
+      textareaRef.current.focus()
+      try {
+        textareaRef.current.setSelectionRange(0, 0)
+      } catch {
+        // Ignore selection errors in unsupported environments.
+      }
+    }
+  }, [focusSignal])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.key === 'Escape' && isEditing) {
+    if (!isEditing && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
-      event.stopPropagation()
-      onCancelEdit()
-      return
-    }
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault()
-      void onSave()
+      void onSaveNew()
     }
   }
 
@@ -97,13 +103,14 @@ export function JournalEditor({
             {isEditing ? formatJournalTimestamp(editingEntry.timestamp) : formatJournalDateHeading()}
           </span>
           <span className="org-journal-editor-mode">
-            {isEditing ? 'Editing entry' : 'New entry'}
+            {isEditing ? (saving ? 'Saving…' : 'Saved') : 'New entry'}
           </span>
         </div>
       </div>
 
       <div className="org-journal-editor-body">
         <textarea
+          ref={textareaRef}
           className="org-journal-editor-textarea"
           aria-label={isEditing ? 'Edit journal entry' : 'New journal entry'}
           placeholder={isEditing ? 'Edit journal entry...' : 'Start writing...'}
@@ -113,30 +120,27 @@ export function JournalEditor({
         />
       </div>
 
-      <div className="org-journal-editor-footer">
-        <span className="org-journal-editor-status">
-          {wordCount > 0
-            ? `${wordCount} ${wordCount === 1 ? 'word' : 'words'}`
-            : 'Cmd/Ctrl + Enter to save'}
-        </span>
+      {!isEditing && (
+        <div className="org-journal-editor-footer">
+          <span className="org-journal-editor-status">
+            {wordCount > 0
+              ? `${wordCount} ${wordCount === 1 ? 'word' : 'words'}`
+              : 'Cmd/Ctrl + Enter to save'}
+          </span>
 
-        <div className="org-journal-compose-actions">
-          {isEditing && (
-            <Button variant="ghost" size="sm" disabled={saving} onClick={onCancelEdit}>
-              Cancel
+          <div className="org-journal-compose-actions">
+            <Button
+              variant="primary"
+              size="sm"
+              icon="save"
+              disabled={!value.trim() || saving}
+              onClick={() => void onSaveNew()}
+            >
+              Save
             </Button>
-          )}
-          <Button
-            variant="primary"
-            size="sm"
-            icon="save"
-            disabled={!value.trim() || saving}
-            onClick={() => void onSave()}
-          >
-            Save
-          </Button>
+          </div>
         </div>
-      </div>
+      )}
     </section>
   )
 }
@@ -144,14 +148,16 @@ export function JournalEditor({
 export interface JournalHistoryProps {
   entries: JournalEntry[]
   editingId: string | null
-  onEdit: (entry: JournalEntry) => void
+  onSelect: (entry: JournalEntry) => void
+  onNewEntry: () => void
   onDelete: (entryId: string) => Promise<boolean | void> | boolean | void
 }
 
 export function JournalHistory({
   entries,
   editingId,
-  onEdit,
+  onSelect,
+  onNewEntry,
   onDelete
 }: JournalHistoryProps): JSX.Element {
   const sortedEntries = sortJournalNewestFirst(entries)
@@ -160,7 +166,13 @@ export function JournalHistory({
     <section className="org-journal-history" aria-label="Journal entries">
       <div className="org-journal-history-head">
         <span className="org-section-label">Journal Entries</span>
-        <Badge variant="pill">{sortedEntries.length}</Badge>
+        <IconButton
+          icon="plus"
+          size="sm"
+          aria-label="New journal entry"
+          tooltip="New journal entry"
+          onClick={onNewEntry}
+        />
       </div>
 
       {sortedEntries.length === 0 ? (
@@ -172,21 +184,28 @@ export function JournalHistory({
             return (
               <div
                 key={entry.id}
+                role="button"
+                tabIndex={0}
+                aria-pressed={isEditing}
                 className={`org-journal-entry${isEditing ? ' is-editing' : ''}`}
+                onClick={() => onSelect(entry)}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    onSelect(entry)
+                  }
+                }}
               >
                 <div className="org-journal-entry-head">
                   <span className="org-journal-entry-time">
                     {formatJournalTimestamp(entry.timestamp)}
                     {entry.updatedAt ? ' (edited)' : ''}
                   </span>
-                  <div className="org-journal-entry-actions">
-                    <IconButton
-                      icon="edit"
-                      size="sm"
-                      aria-label="Edit entry"
-                      disabled={isEditing}
-                      onClick={() => onEdit(entry)}
-                    />
+                  <div
+                    className="org-journal-entry-actions"
+                    onClick={(event) => event.stopPropagation()}
+                  >
                     <IconButton
                       icon="trash"
                       variant="danger"

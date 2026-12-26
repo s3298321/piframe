@@ -99,9 +99,41 @@ let cachedGrid: {
 
 const WORKSPACE_CORNER_MARGIN_PX = 14
 
+function isOpaqueBackground(el: HTMLElement | null): boolean {
+  if (!el || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return false
+  }
+  const bg = window.getComputedStyle(el).backgroundColor.trim()
+  if (!bg || bg === 'transparent') return false
+  const slashAlpha = /\/\s*([\d.]+)(%?)\s*\)$/.exec(bg)
+  if (slashAlpha) {
+    const value = Number(slashAlpha[1])
+    return Number.isFinite(value) && (slashAlpha[2] === '%' ? value / 100 : value) >= 0.95
+  }
+  const commaRgba = /^rgba\(\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*([\d.]+)(%?)\s*\)$/i.exec(bg)
+  if (commaRgba) {
+    const value = Number(commaRgba[1])
+    return Number.isFinite(value) && (commaRgba[2] === '%' ? value / 100 : value) >= 0.95
+  }
+  return /^(?:rgb|hsl|hwb|lab|lch|oklab|oklch|color)\(/i.test(bg)
+}
+
 function measureWorkspaceOccluder(shellEl: HTMLElement, shellRect: DOMRect): OccluderRect | null {
   const centerEl = shellEl.querySelector<HTMLElement>('.piframe-center-column')
   if (!centerEl) return null
+
+  const activeHost = centerEl.querySelector<HTMLElement>('.piframe-space-host[data-active="true"]')
+  const activePane = activeHost?.querySelector<HTMLElement>('.workspace-pane') ?? null
+  const mountedRoot =
+    activePane?.querySelector<HTMLElement>('.extension-mount-canvas > *') ?? null
+
+  // Only cull interior wave dots when the active center surface actually paints an opaque background.
+  const hasOpaqueSurface =
+    isOpaqueBackground(centerEl) ||
+    isOpaqueBackground(activePane) ||
+    isOpaqueBackground(mountedRoot)
+  if (!hasOpaqueSurface) return null
+
   const rect = centerEl.getBoundingClientRect()
   if (rect.width <= WORKSPACE_CORNER_MARGIN_PX * 2 || rect.height <= WORKSPACE_CORNER_MARGIN_PX * 2) {
     return null

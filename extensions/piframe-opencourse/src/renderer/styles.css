@@ -69,8 +69,8 @@
   position: relative;
   z-index: 30;
   box-sizing: border-box;
-  height: var(--pane-heading-height, 52px);
-  flex: 0 0 var(--pane-heading-height, 52px);
+  height: var(--pane-heading-height, 40px);
+  flex: 0 0 var(--pane-heading-height, 40px);
   display: flex;
   align-items: center;
   justify-content: space-between;

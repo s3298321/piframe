@@ -267,15 +267,20 @@ describe('piframe-markdown extension mount & settings tab', () => {
       'piframe-asset://vault/.assets/pic.png'
     )
 
-    // Task checkbox toggles [ ] -> [x] and triggers save
+    // Task checkbox toggles [ ] -> [x] and renders uniform custom SVG box (not Unicode glyphs)
     const checkbox = container.querySelector('.writing-task-checkbox') as HTMLButtonElement | null
     expect(checkbox).not.toBeNull()
     expect(checkbox!.getAttribute('aria-pressed')).toBe('false')
+    expect(checkbox!.textContent).toBe('')
+    expect(checkbox!.querySelector('svg.writing-task-checkbox-mark')).toBeNull()
     await act(async () => {
       checkbox!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     })
     await flushUi()
-    expect(container.querySelector('.writing-task-checkbox')?.getAttribute('aria-pressed')).toBe('true')
+    const checkedBox = container.querySelector('.writing-task-checkbox') as HTMLButtonElement | null
+    expect(checkedBox?.getAttribute('aria-pressed')).toBe('true')
+    expect(checkedBox?.classList.contains('checked')).toBe(true)
+    expect(checkedBox?.querySelector('svg.writing-task-checkbox-mark')).not.toBeNull()
 
     // Toggle Wide text & Line numbers from Note options menu (menu stays open across On/Off toggles)
     const menuTrigger = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
@@ -606,6 +611,96 @@ describe('piframe-markdown extension mount & settings tab', () => {
       .map((el) => el.textContent?.trim())
       .filter(Boolean)
     expect(numbers).toEqual(['1', '5', '6'])
+
+    await act(async () => {
+      cleanup?.()
+    })
+  })
+
+  it('syntax-highlights fenced code blocks across languages and keeps nested markdown raw', async () => {
+    const doc = [
+      '## Sample Code',
+      '',
+      '```ts',
+      'export interface DevEnvironment {',
+      '  readonly devRoot: string',
+      '  readonly created: boolean',
+      '}',
+      'export function describeEnv(env: DevEnvironment): string {',
+      '  return `${env.created ? "Scaffolded" : "Reused"}`',
+      '}',
+      '```',
+      '',
+      '```python',
+      '# comment',
+      'def greet(name: str) -> str:',
+      '    return "hi"',
+      '```',
+      '',
+      '```json',
+      '{"enabled": true, "count": 42}',
+      '```',
+      '',
+      '```md',
+      '# Heading inside code',
+      '| A | B |',
+      '| - | - |',
+      '| 1 | 2 |',
+      '```'
+    ].join('\n')
+
+    const mock = createMockFileContext(doc)
+    let cleanup: (() => void) | undefined
+
+    await act(async () => {
+      cleanup = mountEditor(container, mock.ctx)
+    })
+    await flushUi()
+
+    const codeLines = Array.from(container.querySelectorAll('.writing-code-line'))
+    expect(codeLines.length).toBeGreaterThan(10)
+
+    const tokenTexts = (selector: string): string[] =>
+      Array.from(container.querySelectorAll(`.writing-code-line ${selector}`)).map(
+        (el) => el.textContent ?? ''
+      )
+
+    // TypeScript tokens
+    expect(tokenTexts('.pmd-tok-keyword')).toEqual(
+      expect.arrayContaining(['export', 'interface', 'function', 'return', 'def'])
+    )
+    expect(tokenTexts('.pmd-tok-type')).toEqual(
+      expect.arrayContaining(['DevEnvironment', 'string', 'boolean'])
+    )
+    expect(tokenTexts('.pmd-tok-fn')).toEqual(
+      expect.arrayContaining(['describeEnv', 'greet'])
+    )
+    expect(tokenTexts('.pmd-tok-string')).toEqual(expect.arrayContaining(['"hi"']))
+
+    // Python comment & JSON property/number/bool tokens
+    expect(tokenTexts('.pmd-tok-comment')).toEqual(expect.arrayContaining(['# comment']))
+    expect(tokenTexts('.pmd-tok-property')).toEqual(
+      expect.arrayContaining(['"enabled"', '"count"'])
+    )
+    expect(tokenTexts('.pmd-tok-number')).toEqual(expect.arrayContaining(['true', '42']))
+
+    // Fence info labels styled distinctly
+    const codeInfos = Array.from(container.querySelectorAll('.writing-code-info')).map(
+      (el) => el.textContent
+    )
+    expect(codeInfos).toEqual(['ts', 'python', 'json', 'md'])
+
+    // Nested markdown inside ```md must NOT be collapsed into a live-preview table widget or lose its '#'
+    expect(container.querySelector('.writing-preview table')).toBeNull()
+    expect(container.textContent).toContain('# Heading inside code')
+
+    // Scoped Bond (dark) and Panda (light) syntax color rules exist in styles.css
+    const styleCss = readFileSync(resolve(import.meta.dirname, '../src/renderer/styles.css'), 'utf8')
+    expect(styleCss).toMatch(/\.pmd-page\s*\{[^}]*--pmd-syn-keyword:\s*#ff7b72;/)
+    expect(styleCss).toMatch(
+      /:root\[data-appearance='light'\]\s+\.pmd-page[\s\S]*?--pmd-syn-keyword:\s*#cf222e;/
+    )
+    expect(styleCss).toMatch(/\.pmd-page \.writing-code-line \.pmd-tok-keyword\s*\{/)
 
     await act(async () => {
       cleanup?.()

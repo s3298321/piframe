@@ -287,7 +287,7 @@ describe('dotAtlas and VoiceTransitionOverlay optimizations', () => {
     expect(ctx.fill).not.toHaveBeenCalled()
   })
 
-  it('portals the wave canvas onto .app.writing-window behind .piframe-center-column and skips occluded interior dots', () => {
+  it('portals the wave canvas onto .app.writing-window behind opaque workspaces and skips occluded interior dots', () => {
     const rafQueue: Array<(now: number) => void> = []
     vi.stubGlobal('requestAnimationFrame', (cb: (now: number) => void) => {
       rafQueue.push(cb)
@@ -301,7 +301,15 @@ describe('dotAtlas and VoiceTransitionOverlay optimizations', () => {
       <div className="app writing-window">
         <div className="titlebar" />
         <div className="body">
-          <div className="piframe-center-column" />
+          <div className="piframe-center-column">
+            <div className="piframe-space-host" data-active="true">
+              <main className="workspace-pane workspace-extension-pane">
+                <div className="extension-mount-canvas">
+                  <div className="pf-pane" style={{ backgroundColor: 'rgb(17, 17, 16)' }} />
+                </div>
+              </main>
+            </div>
+          </div>
           <div className="sidechat">
             <VoiceTransitionOverlay
               active={active}
@@ -373,5 +381,98 @@ describe('dotAtlas and VoiceTransitionOverlay optimizations', () => {
       const insideOccludedInterior = dotX > 274 && dotX < 1006 && dotY > 52 && dotY < 654
       expect(insideOccludedInterior).toBe(false)
     }
+  })
+
+  it('propagates wave dots across .piframe-center-column when the active extension has no background', () => {
+    const rafQueue: Array<(now: number) => void> = []
+    vi.stubGlobal('requestAnimationFrame', (cb: (now: number) => void) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    vi.stubGlobal('devicePixelRatio', 1)
+
+    const onWaveComplete = vi.fn()
+    const renderTree = (active: boolean) => (
+      <div className="app writing-window">
+        <div className="titlebar" />
+        <div className="body">
+          <div className="piframe-center-column">
+            <div className="piframe-space-host" data-active="false">
+              <main className="workspace-pane workspace-extension-pane">
+                <div className="extension-mount-canvas">
+                  <div className="pf-pane" style={{ backgroundColor: 'rgb(17, 17, 16)' }} />
+                </div>
+              </main>
+            </div>
+            <div className="piframe-space-host" data-active="true">
+              <main className="workspace-pane workspace-extension-pane">
+                <div className="extension-mount-canvas">
+                  <div className="org-root" style={{ backgroundColor: 'transparent' }} />
+                </div>
+              </main>
+            </div>
+          </div>
+          <div className="sidechat">
+            <VoiceTransitionOverlay
+              active={active}
+              originRect={
+                active
+                  ? {
+                      left: 330,
+                      top: 590,
+                      width: 30,
+                      height: 30,
+                      paneWidth: 380,
+                      paneHeight: 640,
+                      paneLeft: 1020,
+                      paneTop: 38
+                    }
+                  : null
+              }
+              onWaveComplete={onWaveComplete}
+            />
+          </div>
+        </div>
+      </div>
+    )
+
+    act(() => {
+      root.render(renderTree(false))
+    })
+
+    const shell = container.querySelector('.app.writing-window') as HTMLElement
+    const center = container.querySelector('.piframe-center-column') as HTMLElement
+    shell.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 1400, bottom: 678, width: 1400, height: 678 } as DOMRect)
+    center.getBoundingClientRect = () =>
+      ({ left: 260, top: 38, right: 1020, bottom: 668, width: 760, height: 630 } as DOMRect)
+
+    act(() => {
+      root.render(renderTree(true))
+    })
+
+    const shellLayer = shell.querySelector(':scope > .voice-transition-shell-layer') as HTMLElement
+    const canvas = shellLayer.querySelector('canvas.voice-transition-canvas') as HTMLCanvasElement
+    const ctx = contextsByCanvas.get(canvas)!
+
+    act(() => {
+      rafQueue.shift()!(1000)
+    })
+    act(() => {
+      rafQueue.shift()!(1000 + 620)
+    })
+
+    expect(ctx.drawImage).toHaveBeenCalled()
+    const interiorDots = ctx.drawImage.mock.calls.filter((call) => {
+      const dx = call[5] as number
+      const dy = call[6] as number
+      const dw = call[7] as number
+      const dh = call[8] as number
+      const dotX = dx + dw * 0.5
+      const dotY = dy + dh * 0.5
+      return dotX > 274 && dotX < 1006 && dotY > 52 && dotY < 654
+    })
+    expect(interiorDots.length).toBeGreaterThan(20)
   })
 })

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
-import { Badge, Icon, IconButton, Menu, SearchInput, type IconName, type MenuItem } from '@piframe/ui/react'
+import { Badge, ContextMenu, Icon, IconButton, Menu, SearchInput, Switch, type IconName, type MenuItem } from '@piframe/ui/react'
 import type {
+  OrganizerEntityStatus,
   OrganizerLockedNames,
   OrganizerStrategicGoal,
   OrganizerTactical,
@@ -168,6 +169,7 @@ function TacticalAssociationRow({
 interface KanbanColumnProps {
   column: { state: TacticalState; label: string }
   cards: OrganizerTactical[]
+  strategicGoalsEnabled: boolean
   isDropTarget: boolean
   draggingId: string | null
   renderGoalPill: (tactical: OrganizerTactical) => JSX.Element
@@ -177,6 +179,7 @@ interface KanbanColumnProps {
   onDragStartCard: (id: string) => void
   onDragEndCard: () => void
   onOpenTactical: (tacticalId: string) => void
+  onContextMenuTactical: (tacticalId: string, point: { x: number; y: number }) => void
   onQuickCreate: (state: TacticalState) => void
   onOpenAssociation: (assoc: TacticalAssociation) => void
 }
@@ -184,6 +187,7 @@ interface KanbanColumnProps {
 function KanbanColumn({
   column,
   cards,
+  strategicGoalsEnabled,
   isDropTarget,
   draggingId,
   renderGoalPill,
@@ -193,6 +197,7 @@ function KanbanColumn({
   onDragStartCard,
   onDragEndCard,
   onOpenTactical,
+  onContextMenuTactical,
   onQuickCreate,
   onOpenAssociation
 }: KanbanColumnProps): JSX.Element {
@@ -261,7 +266,7 @@ function KanbanColumn({
           <IconButton
             icon="plus"
             size="sm"
-            aria-label={`Add tactical to ${column.label}`}
+            aria-label={`Add tactical goal to ${column.label}`}
             onClick={() => onQuickCreate(column.state)}
           />
         </div>
@@ -295,13 +300,13 @@ function KanbanColumn({
       <div className="org-column-body">
         {visibleCards.length === 0 ? (
           <div className="org-column-empty">
-            {isFiltering ? 'No matching tacticals' : 'No tacticals'}
+            {isFiltering ? 'No matching tactical goals' : 'No tactical goals'}
           </div>
         ) : (
           visibleCards.map((tactical) => (
             <article
               key={tactical.id}
-              className={`org-card${draggingId === tactical.id ? ' is-dragging' : ''}`}
+              className={`org-card${draggingId === tactical.id ? ' is-dragging' : ''}${tactical.status === 'archived' ? ' is-archived' : ''}`}
               draggable
               data-tactical-id={tactical.id}
               onDragStart={(event) => {
@@ -311,6 +316,10 @@ function KanbanColumn({
               }}
               onDragEnd={onDragEndCard}
               onClick={() => onOpenTactical(tactical.id)}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                onContextMenuTactical(tactical.id, { x: event.clientX, y: event.clientY })
+              }}
             >
               <div className="org-card-top">
                 <button
@@ -331,18 +340,25 @@ function KanbanColumn({
                 )}
               </div>
 
-              <div className="org-card-date-row">
-                {tactical.targetDate && (
-                  <span className="org-card-date">{tactical.targetDate}</span>
-                )}
-              </div>
+              {(tactical.targetDate || tactical.status === 'archived') && (
+                <div className="org-card-date-row">
+                  {tactical.targetDate && (
+                    <span className="org-card-date">{tactical.targetDate}</span>
+                  )}
+                  {tactical.status === 'archived' && <Badge variant="tag">Archived</Badge>}
+                </div>
+              )}
 
-              <div className="org-card-goal-row">{renderGoalPill(tactical)}</div>
+              {strategicGoalsEnabled && (
+                <div className="org-card-goal-row">{renderGoalPill(tactical)}</div>
+              )}
 
-              <TacticalAssociationRow
-                associations={tactical.associations}
-                onOpenAssociation={onOpenAssociation}
-              />
+              {tactical.associations.length > 0 && (
+                <TacticalAssociationRow
+                  associations={tactical.associations}
+                  onOpenAssociation={onOpenAssociation}
+                />
+              )}
             </article>
           ))
         )}
@@ -352,26 +368,36 @@ function KanbanColumn({
 }
 
 export interface KanbanBoardProps {
+  strategicGoalsEnabled: boolean
   tacticals: OrganizerTactical[]
   goals: OrganizerStrategicGoal[]
   goalColorById: ReadonlyMap<string, number>
   lockedNameById: OrganizerLockedNames
+  showArchived: boolean
+  showArchivedToggle: boolean
+  onToggleShowArchived: (next: boolean) => void
   onOpenTactical: (tacticalId: string) => void
   onMoveTactical: (
     tacticalId: string,
     nextState: TacticalState
   ) => Promise<boolean | void> | boolean | void
+  onSetTacticalStatus: (tacticalId: string, status: OrganizerEntityStatus) => void
   onQuickCreate: (state: TacticalState) => void
   onOpenAssociation: (assoc: TacticalAssociation) => void
 }
 
 export function KanbanBoard({
+  strategicGoalsEnabled,
   tacticals,
   goals,
   goalColorById,
   lockedNameById,
+  showArchived,
+  showArchivedToggle,
+  onToggleShowArchived,
   onOpenTactical,
   onMoveTactical,
+  onSetTacticalStatus,
   onQuickCreate,
   onOpenAssociation
 }: KanbanBoardProps): JSX.Element {
@@ -379,6 +405,10 @@ export function KanbanBoard({
   const [dropState, setDropState] = useState<TacticalState | null>(null)
   const [showBenched, setShowBenched] = useState(false)
   const [showDone, setShowDone] = useState(false)
+  const [contextTarget, setContextTarget] = useState<{
+    id: string
+    point: { x: number; y: number }
+  } | null>(null)
 
   const goalById = new Map<string, OrganizerStrategicGoal>()
   for (const goal of goals) {
@@ -446,6 +476,20 @@ export function KanbanBoard({
     )
   }
 
+  const tacticalContextItems: MenuItem[] = (() => {
+    if (!contextTarget) return []
+    const target = tacticals.find((t) => t.id === contextTarget.id)
+    const isArchived = target?.status === 'archived'
+    return [
+      {
+        id: 'toggle-archive',
+        label: isArchived ? 'Unarchive' : 'Archive',
+        icon: <Icon name="archive" size={14} />,
+        onSelect: () => onSetTacticalStatus(contextTarget.id, isArchived ? 'active' : 'archived')
+      }
+    ]
+  })()
+
   const boardStyle = {
     '--org-col-count': String(visibleColumns.length)
   } as CSSProperties
@@ -453,18 +497,30 @@ export function KanbanBoard({
   return (
     <div className="org-board-wrap">
       <div className="org-board-head">
-        <span className="org-strip-label">Tacticals</span>
-        <div className="org-board-corner-menu">
-          <Menu
-            label={<Icon name="moreHorizontal" size={16} />}
-            ariaLabel="Column options"
-            title="Columns"
-            className="org-board-menu-trigger"
-            align="right"
-            showCaret={false}
-            closeOnSelect={false}
-            items={columnMenuItems}
-          />
+        <span className="org-strip-label">Tactical Goals</span>
+        <div className="org-board-head-actions">
+          {showArchivedToggle && (
+            <div className="org-archived-toggle">
+              <span>Show archived</span>
+              <Switch
+                checked={showArchived}
+                aria-label="Show archived"
+                onCheckedChange={onToggleShowArchived}
+              />
+            </div>
+          )}
+          <div className="org-board-corner-menu">
+            <Menu
+              label={<Icon name="moreHorizontal" size={16} />}
+              ariaLabel="Column options"
+              title="Columns"
+              className="org-board-menu-trigger"
+              align="right"
+              showCaret={false}
+              closeOnSelect={false}
+              items={columnMenuItems}
+            />
+          </div>
         </div>
       </div>
 
@@ -474,6 +530,7 @@ export function KanbanBoard({
             key={column.state}
             column={column}
             cards={sortTacticalsByTargetDate(tacticals.filter((t) => t.state === column.state))}
+            strategicGoalsEnabled={strategicGoalsEnabled}
             isDropTarget={dropState === column.state}
             draggingId={draggingId}
             renderGoalPill={renderGoalPill}
@@ -498,11 +555,18 @@ export function KanbanBoard({
               setDropState(null)
             }}
             onOpenTactical={onOpenTactical}
+            onContextMenuTactical={(id, point) => setContextTarget({ id, point })}
             onQuickCreate={onQuickCreate}
             onOpenAssociation={onOpenAssociation}
           />
         ))}
       </div>
+
+      <ContextMenu
+        point={contextTarget?.point ?? null}
+        items={tacticalContextItems}
+        onClose={() => setContextTarget(null)}
+      />
     </div>
   )
 }

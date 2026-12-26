@@ -67,7 +67,7 @@
   - Disabled filled buttons keep full-opacity borders (`opacity: 1`) and dim fill/text via `color-mix(...)` rather than blanket `opacity: 0.5`.
   - Ghost buttons use `1px solid transparent`; quiet inline disclosure toggles (e.g., chat tool-call summary) stay backgroundless and brighten text/icon on hover.
 - **Unified pane headers & control sizing:**
-  - Sidebar header, chat headers, and file-handler extension headers share `var(--pane-heading-height, 52px)`, symmetric `12px` top/bottom padding, `box-sizing: border-box`, and `border-bottom: 1px solid var(--border)` (no duplicate `border-top` on adjacent toolbars).
+  - Sidebar header, chat headers, workspace extension top bars, and file-handler extension headers share `var(--pane-heading-height, 40px)` (unified with `--pill-header-height`), symmetric `6px` top/bottom padding, `box-sizing: border-box`, and `border-bottom: 1px solid var(--pane-divider)` (no duplicate `border-top` on adjacent toolbars). File/pane titles use `14px` (`font-weight: 600`).
   - Inline buttons, inputs, and selects align at `28px` height (`0.78rem`). Use `font-weight: 500` (avoid `550`, which macOS snaps to 600).
 - **Settings modal invariants:**
   - Canonical tab order: `Providers` → `Chat` → `Appearance` → `Extensions` → `MCP` → `Codemode` → extension `settingsTabs` (alphabetical by label) → `Updates` → `About`. Extensions cannot modify built-in tabs.

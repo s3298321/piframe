@@ -28,7 +28,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg);
+  background: transparent;
   border: 0;
   border-radius: var(--pf-radius-xl, 12px);
   margin-bottom: 10px;
@@ -40,13 +40,25 @@
   margin-right: 10px;
 }
 
-/* Preserve a crisp rounded island silhouette when vibrancy/translucency is disabled or high contrast is active. */
-:root[data-reduced-transparency='true'] .piframe-center-column {
+/* Preserve a crisp rounded island silhouette for opaque workspaces when vibrancy/translucency is disabled or high contrast is active. */
+:root[data-reduced-transparency='true']
+  .piframe-center-column:has(
+    .piframe-space-host[data-active='true'] > .workspace-pane:not(.workspace-extension-pane)
+  ),
+:root[data-reduced-transparency='true']
+  .piframe-center-column:has(
+    .piframe-space-host[data-active='true'] .pf-pane:not(.pf-pane--transparent)
+  ) {
   box-shadow: 0 0 0 1px var(--border);
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .piframe-center-column {
+  .piframe-center-column:has(
+      .piframe-space-host[data-active='true'] > .workspace-pane:not(.workspace-extension-pane)
+    ),
+  .piframe-center-column:has(
+      .piframe-space-host[data-active='true'] .pf-pane:not(.pf-pane--transparent)
+    ) {
     box-shadow: 0 0 0 1px var(--border);
   }
 }
@@ -106,8 +118,10 @@
   padding: 2rem;
 }
 
-/* Generic opt-in for workspace extensions that paint their own vibrancy/translucent backdrop. */
-.workspace-pane.workspace-extension-pane:has([data-pf-transparent-pane]) {
+/* Extensions own their surface background: leaving background unset/transparent sits directly
+   on the frosted glass shell and lets full-window effects (like the voice wave) show through. */
+.workspace-pane.workspace-extension-pane,
+.workspace-pane:has([data-pf-transparent-pane]) {
   background: transparent;
 }
 

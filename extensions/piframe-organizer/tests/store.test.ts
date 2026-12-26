@@ -885,4 +885,186 @@ describe('OrganizerStore', () => {
     expect(reloaded.objective).toBe('External concurrent write')
     expect(reloaded.journal).toEqual([])
   })
+
+  it('allows creating, persisting, linking, and unlinking orphaned Strategic Goals without a Purpose', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
+
+    // Create Strategic Goal with no Purpose at all
+    const orphanGoal = await store.createGoal({ title: 'Standalone Strategic Goal' })
+    expect(orphanGoal.purposeId).toBeNull()
+
+    // Create a Tactical Goal under the orphaned Strategic Goal
+    const tactical = await store.createTactical({
+      strategicGoalId: orphanGoal.id,
+      title: 'Step 1'
+    })
+    expect(tactical.strategicGoalId).toBe(orphanGoal.id)
+
+    let snap = await store.getSnapshot()
+    expect(snap.purposes).toEqual([])
+    expect(snap.goals).toHaveLength(1)
+    expect(snap.goals[0]!.purposeId).toBeNull()
+
+    // Optionally link to a Purpose later, then unlink back to orphaned
+    const purpose = await store.createPurpose({ title: 'Later Purpose' })
+    const linked = await store.updateGoal(orphanGoal.id, { purposeId: purpose.id })
+    expect(linked.purposeId).toBe(purpose.id)
+
+    const unlinked = await store.updateGoal(orphanGoal.id, { purposeId: null })
+    expect(unlinked.purposeId).toBeNull()
+
+    snap = await store.getSnapshot()
+    expect(snap.goals.find((g) => g.id === orphanGoal.id)?.purposeId).toBeNull()
+  })
+
+  it('archives Purposes, Strategic Goals, and Tactical Goals independently without cascading and normalizes legacy JSON without status', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
+
+    const p = await store.createPurpose({ title: 'Craft' })
+    const g = await store.createGoal({ purposeId: p.id, title: 'Ship v2' })
+    const t = await store.createTactical({ strategicGoalId: g.id, title: 'Write tests' })
+
+    expect(p.status).toBe('active')
+    expect(g.status).toBe('active')
+    expect(t.status).toBe('active')
+
+    // Archive Purpose -> Goal and Tactical remain active (non-cascading)
+    const archivedP = await store.updatePurpose(p.id, { status: 'archived' })
+    expect(archivedP.status).toBe('archived')
+    let snap = await store.getSnapshot()
+    expect(snap.purposes.find((item) => item.id === p.id)?.status).toBe('archived')
+    expect(snap.goals.find((item) => item.id === g.id)?.status).toBe('active')
+    expect(snap.tacticals.find((item) => item.id === t.id)?.status).toBe('active')
+
+    // Archive Goal -> Tactical remains active (non-cascading)
+    await store.updateGoal(g.id, { status: 'archived' })
+    snap = await store.getSnapshot()
+    expect(snap.goals.find((item) => item.id === g.id)?.status).toBe('archived')
+    expect(snap.tacticals.find((item) => item.id === t.id)?.status).toBe('active')
+
+    // Archive Tactical independently -> preserves state
+    const archivedT = await store.updateTactical(t.id, { status: 'archived' })
+    expect(archivedT.status).toBe('archived')
+    expect(archivedT.state).toBe('requires_action')
+
+    // Unarchive Tactical -> Purpose and Goal remain archived
+    await store.updateTactical(t.id, { status: 'active' })
+    snap = await store.getSnapshot()
+    expect(snap.purposes.find((item) => item.id === p.id)?.status).toBe('archived')
+    expect(snap.goals.find((item) => item.id === g.id)?.status).toBe('archived')
+    expect(snap.tacticals.find((item) => item.id === t.id)?.status).toBe('active')
+
+    // Legacy JSON without `status` normalizes to `'active'`
+    const purposesDir = path.join(vaultDir, DATA_ROOT, 'purposes')
+    const now = new Date().toISOString()
+    writeFileSync(
+      path.join(purposesDir, 'Legacy Purpose--p-legacy.json'),
+      JSON.stringify({
+        id: 'p-legacy',
+        title: 'Legacy Purpose',
+        definition: '',
+        journal: [],
+        private: false,
+        createdAt: now,
+        updatedAt: now
+      }),
+      'utf8'
+    )
+    snap = await store.getSnapshot()
+    expect(snap.purposes.find((item) => item.id === 'p-legacy')?.status).toBe('active')
+  })
+
+  it('logs every non-private UI action to activity.jsonl with actor="user" and never logs private items', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
+
+    // Reading log before writes returns empty without creating files
+    expect(store.getActivityLog()).toEqual([])
+    const logPath = path.join(vaultDir, DATA_ROOT, 'activity.jsonl')
+    expect(existsSync(logPath)).toBe(false)
+
+    // Non-private lifecycle covering all action kinds
+    const p = await store.createPurpose({ title: 'Craft' })
+    await store.updatePurpose(p.id, { status: 'archived' })
+    await store.updatePurpose(p.id, { status: 'active' })
+
+    const g = await store.createGoal({ purposeId: p.id, title: 'Ship v2' })
+    await store.updateGoal(g.id, { targetDate: '2027-01-15' })
+    await store.updateGoal(g.id, { targetDate: '2027-02-01' })
+    await store.updateGoal(g.id, { targetDate: null })
+    await store.updateGoal(g.id, { purposeId: null, definition: 'Updated def' })
+
+    const t = await store.createTactical({ strategicGoalId: g.id, title: 'Build log' })
+    await store.updateTactical(t.id, { state: 'waiting' })
+    const j = await store.addJournalEntry('tactical', t.id, 'First note')
+    await store.updateJournalEntry('tactical', t.id, j.id, 'Revised note')
+    await store.deleteJournalEntry('tactical', t.id, j.id)
+    const a = await store.addAssociation(t.id, {
+      source: 'filesystem',
+      kind: 'file',
+      name: 'spec.md',
+      reference: 'notes/spec.md'
+    })
+    await store.removeAssociation(t.id, { associationId: a.id })
+    await store.deleteTactical(t.id)
+    await store.deleteGoal(g.id)
+    await store.deletePurpose(p.id)
+
+    const entries = store.getActivityLog()
+    expect(existsSync(logPath)).toBe(true)
+    expect(entries.every((e) => e.actor === 'user')).toBe(true)
+
+    const actions = entries.map((e) => e.action)
+    expect(actions).toEqual([
+      'created',
+      'archived',
+      'unarchived',
+      'created',
+      'target_date_added',
+      'target_date_changed',
+      'target_date_removed',
+      'reparented',
+      'updated',
+      'created',
+      'state_changed',
+      'journal_added',
+      'journal_updated',
+      'journal_deleted',
+      'association_added',
+      'association_removed',
+      'deleted',
+      'deleted',
+      'deleted'
+    ])
+
+    // Verify private items produce ZERO activity.jsonl entries
+    const countBeforePrivate = store.getActivityLog().length
+    const privT = await store.createTactical({ title: 'Secret Task', private: true })
+    await store.updateTactical(privT.id, {
+      state: 'done',
+      targetDate: '2027-03-01',
+      status: 'archived',
+      objective: 'Top secret text'
+    })
+    const privJ = await store.addJournalEntry('tactical', privT.id, 'Secret journal')
+    await store.updateJournalEntry('tactical', privT.id, privJ.id, 'Secret edited')
+    await store.deleteJournalEntry('tactical', privT.id, privJ.id)
+    const privA = await store.addAssociation(privT.id, {
+      source: 'filesystem',
+      kind: 'file',
+      name: 'secret.md',
+      reference: 'secret.md'
+    })
+    await store.removeAssociation(privT.id, { associationId: privA.id })
+    await store.deleteTactical(privT.id)
+
+    expect(store.getActivityLog().length).toBe(countBeforePrivate)
+    const rawLog = readFileSync(logPath, 'utf8')
+    expect(rawLog).not.toContain('Secret Task')
+    expect(rawLog).not.toContain('Top secret text')
+    expect(rawLog).not.toContain('Secret journal')
+    expect(rawLog).not.toContain('secret.md')
+  })
 })

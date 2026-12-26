@@ -36,6 +36,8 @@ import {
   type JournalEntry,
   type OrganizerCollection,
   type OrganizerEntityKind,
+  type OrganizerLogActor,
+  type OrganizerLogEntry,
   type OrganizerPrivacyClient,
   type OrganizerPurpose,
   type OrganizerSnapshot,
@@ -48,6 +50,14 @@ import {
   type UpdatePurposeInput,
   type UpdateTacticalInput
 } from '../shared/types'
+import {
+  appendActivityLog,
+  buildUpdateLogEntries,
+  entityKindLabel,
+  makeLogEntry,
+  readActivityLog,
+  snippetForSummary
+} from './activity-log'
 
 const MAX_TITLE_FILENAME_LEN = 80
 const MAX_ENTITY_ID_LEN = 128
@@ -118,6 +128,7 @@ interface DirEntryInfo {
 export interface OrganizerStoreOptions {
   vaultPath: string
   privacy: OrganizerPrivacyClient
+  actor?: OrganizerLogActor
 }
 
 /**
@@ -457,11 +468,26 @@ function sortEntities<T extends { createdAt: string; title: string; id: string }
 export class OrganizerStore {
   private readonly vaultPath: string
   private readonly privacy: OrganizerPrivacyClient
+  private readonly actor: OrganizerLogActor
   private mutationQueue: Promise<void> = Promise.resolve()
 
   constructor(options: OrganizerStoreOptions) {
     this.vaultPath = options.vaultPath
     this.privacy = options.privacy
+    this.actor = options.actor ?? 'user'
+  }
+
+  private recordLog(entries: readonly OrganizerLogEntry[]): void {
+    if (entries.length === 0) return
+    try {
+      appendActivityLog(this.vaultPath, entries)
+    } catch {
+      // Never fail a committed entity mutation if activity log append fails.
+    }
+  }
+
+  getActivityLog(): OrganizerLogEntry[] {
+    return readActivityLog(this.vaultPath)
   }
 
   private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
@@ -565,6 +591,15 @@ export class OrganizerStore {
       )
     }
     entity.private = entry.parsed.encrypted
+    if (entity.status !== 'active' && entity.status !== 'archived') {
+      entity.status = 'active'
+    }
+    if (collection === 'goals') {
+      const goalEntity = entity as OrganizerStrategicGoal
+      if (goalEntity.purposeId === undefined || goalEntity.purposeId === '') {
+        goalEntity.purposeId = null
+      }
+    }
     return { entity, diskHash }
   }
 
@@ -746,14 +781,31 @@ export class OrganizerStore {
 
   private async applyTacticalUnlinks(
     updates: Array<{ tactical: OrganizerTactical; entry: DirEntryInfo; diskHash: string }>
-  ): Promise<void> {
-    if (updates.length === 0) return
+  ): Promise<OrganizerLogEntry[]> {
+    if (updates.length === 0) return []
     const now = new Date().toISOString()
+    const logEntries: OrganizerLogEntry[] = []
     for (const { tactical, entry, diskHash } of updates) {
+      const prevGoalId = tactical.strategicGoalId
       tactical.strategicGoalId = null
       tactical.updatedAt = now
       await this.saveEntity('tacticals', tactical, entry, diskHash)
+      if (!tactical.private) {
+        logEntries.push(
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'reparented',
+            entityType: 'tactical',
+            entityId: tactical.id,
+            entityTitle: tactical.title,
+            summary: `Unlinked Tactical Goal "${tactical.title}" (parent deleted)`,
+            changes: [{ field: 'strategicGoalId', from: prevGoalId, to: null }]
+          })
+        )
+      }
     }
+    return logEntries
   }
 
   async getSnapshot(): Promise<OrganizerSnapshot> {
@@ -904,12 +956,31 @@ export class OrganizerStore {
         id: randomUUID(),
         title,
         definition: input.definition ?? '',
+        status: input.status ?? 'active',
         journal: [],
         private: isPrivate,
         createdAt: now,
         updatedAt: now
       }
-      return this.saveEntity('purposes', purpose)
+      const saved = await this.saveEntity('purposes', purpose)
+      if (!saved.private) {
+        this.recordLog([
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'created',
+            entityType: 'purpose',
+            entityId: saved.id,
+            entityTitle: saved.title,
+            summary: `Created Purpose "${saved.title}"`,
+            details: {
+              status: saved.status,
+              ...(saved.definition ? { definition: saved.definition } : {})
+            }
+          })
+        ])
+      }
+      return saved
     })
   }
 
@@ -922,14 +993,42 @@ export class OrganizerStore {
       )
       assertExpectedUpdatedAt(purpose, patch.expectedUpdatedAt, 'Purpose')
 
+      const before = {
+        title: purpose.title,
+        definition: purpose.definition,
+        status: purpose.status
+      }
+
       if (patch.title !== undefined) {
         purpose.title = requireNonEmpty(patch.title, 'Title')
       }
       if (patch.definition !== undefined) {
         purpose.definition = patch.definition
       }
-      purpose.updatedAt = new Date().toISOString()
-      return this.saveEntity('purposes', purpose, entry, diskHash)
+      if (patch.status !== undefined) {
+        purpose.status = patch.status
+      }
+      const now = new Date().toISOString()
+      purpose.updatedAt = now
+      const saved = await this.saveEntity('purposes', purpose, entry, diskHash)
+      if (!saved.private) {
+        this.recordLog(
+          buildUpdateLogEntries({
+            timestamp: now,
+            actor: this.actor,
+            entityType: 'purpose',
+            entityId: saved.id,
+            entityTitle: saved.title,
+            before,
+            after: {
+              title: saved.title,
+              definition: saved.definition,
+              status: saved.status
+            }
+          })
+        )
+      }
+      return saved
     })
   }
 
@@ -939,6 +1038,9 @@ export class OrganizerStore {
       if (purposeEntry.parsed.encrypted) {
         await this.assertCanUsePrivacy()
       }
+      const purposeBefore = purposeEntry.parsed.encrypted
+        ? null
+        : await this.readEntity<OrganizerPurpose>('purposes', purposeEntry)
       const goalEntries = this.listEntries('goals')
       const unlocked = await this.isPrivacyUnlocked()
 
@@ -948,26 +1050,61 @@ export class OrganizerStore {
         )
       }
 
-      const goalsToDelete: DirEntryInfo[] = []
+      const goalsToDelete: Array<{ entry: DirEntryInfo; publicTitle: string | null }> = []
       for (const entry of goalEntries) {
         const goal = await this.readEntity<OrganizerStrategicGoal>('goals', entry, {
           assumeUnlocked: entry.parsed.encrypted ? unlocked : undefined
         })
         if (goal.purposeId === id) {
-          goalsToDelete.push(entry)
+          goalsToDelete.push({
+            entry,
+            publicTitle: goal.private ? null : goal.title
+          })
         }
       }
 
-      const deletedGoalIds = new Set(goalsToDelete.map((entry) => entry.parsed.id))
+      const deletedGoalIds = new Set(goalsToDelete.map((g) => g.entry.parsed.id))
       const tacticalUnlinks = await this.collectTacticalUnlinks(deletedGoalIds, unlocked)
 
-      await this.applyTacticalUnlinks(tacticalUnlinks)
+      const unlinkLogs = await this.applyTacticalUnlinks(tacticalUnlinks)
 
-      for (const goalEntry of goalsToDelete) {
+      for (const { entry: goalEntry } of goalsToDelete) {
         await this.deleteEntryFile('goals', goalEntry)
       }
 
       await this.deleteEntryFile('purposes', purposeEntry)
+
+      const now = new Date().toISOString()
+      const logEntries: OrganizerLogEntry[] = [...unlinkLogs]
+      for (const { entry: goalEntry, publicTitle } of goalsToDelete) {
+        if (publicTitle !== null) {
+          logEntries.push(
+            makeLogEntry({
+              timestamp: now,
+              actor: this.actor,
+              action: 'deleted',
+              entityType: 'goal',
+              entityId: goalEntry.parsed.id,
+              entityTitle: publicTitle,
+              summary: `Deleted Strategic Goal "${publicTitle}" (parent Purpose deleted)`
+            })
+          )
+        }
+      }
+      if (purposeBefore && !purposeBefore.private) {
+        logEntries.push(
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'deleted',
+            entityType: 'purpose',
+            entityId: purposeBefore.id,
+            entityTitle: purposeBefore.title,
+            summary: `Deleted Purpose "${purposeBefore.title}"`
+          })
+        )
+      }
+      this.recordLog(logEntries)
     })
   }
 
@@ -992,14 +1129,17 @@ export class OrganizerStore {
   async createGoal(input: CreateGoalInput): Promise<OrganizerStrategicGoal> {
     return this.runSerialized(async () => {
       const title = requireNonEmpty(input.title, 'Title')
-      this.requireEntry('purposes', input.purposeId, 'Purpose')
+      const purposeId = input.purposeId && input.purposeId.trim() ? input.purposeId.trim() : null
+      if (purposeId !== null) {
+        this.requireEntry('purposes', purposeId, 'Purpose')
+      }
       const isPrivate = Boolean(input.private)
       if (isPrivate) await this.assertCanUsePrivacy()
 
       const now = new Date().toISOString()
       const goal: OrganizerStrategicGoal = {
         id: randomUUID(),
-        purposeId: input.purposeId,
+        purposeId,
         title,
         definition: input.definition ?? '',
         result: input.result ?? '',
@@ -1010,7 +1150,26 @@ export class OrganizerStore {
         createdAt: now,
         updatedAt: now
       }
-      return this.saveEntity('goals', goal)
+      const saved = await this.saveEntity('goals', goal)
+      if (!saved.private) {
+        this.recordLog([
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'created',
+            entityType: 'goal',
+            entityId: saved.id,
+            entityTitle: saved.title,
+            summary: `Created Strategic Goal "${saved.title}"`,
+            details: {
+              purposeId: saved.purposeId,
+              targetDate: saved.targetDate,
+              status: saved.status
+            }
+          })
+        ])
+      }
+      return saved
     })
   }
 
@@ -1023,9 +1182,24 @@ export class OrganizerStore {
       )
       assertExpectedUpdatedAt(goal, patch.expectedUpdatedAt, 'Strategic goal')
 
-      if (patch.purposeId !== undefined && patch.purposeId !== goal.purposeId) {
-        this.requireEntry('purposes', patch.purposeId, 'Purpose')
-        goal.purposeId = patch.purposeId
+      const before = {
+        purposeId: goal.purposeId,
+        title: goal.title,
+        definition: goal.definition,
+        result: goal.result,
+        targetDate: goal.targetDate,
+        status: goal.status
+      }
+
+      if (patch.purposeId !== undefined) {
+        const nextPurposeId =
+          patch.purposeId && patch.purposeId.trim() ? patch.purposeId.trim() : null
+        if (nextPurposeId !== goal.purposeId) {
+          if (nextPurposeId !== null) {
+            this.requireEntry('purposes', nextPurposeId, 'Purpose')
+          }
+          goal.purposeId = nextPurposeId
+        }
       }
       if (patch.title !== undefined) {
         goal.title = requireNonEmpty(patch.title, 'Title')
@@ -1042,8 +1216,30 @@ export class OrganizerStore {
       if (patch.status !== undefined) {
         goal.status = patch.status
       }
-      goal.updatedAt = new Date().toISOString()
-      return this.saveEntity('goals', goal, entry, diskHash)
+      const now = new Date().toISOString()
+      goal.updatedAt = now
+      const saved = await this.saveEntity('goals', goal, entry, diskHash)
+      if (!saved.private) {
+        this.recordLog(
+          buildUpdateLogEntries({
+            timestamp: now,
+            actor: this.actor,
+            entityType: 'goal',
+            entityId: saved.id,
+            entityTitle: saved.title,
+            before,
+            after: {
+              purposeId: saved.purposeId,
+              title: saved.title,
+              definition: saved.definition,
+              result: saved.result,
+              targetDate: saved.targetDate,
+              status: saved.status
+            }
+          })
+        )
+      }
+      return saved
     })
   }
 
@@ -1053,10 +1249,28 @@ export class OrganizerStore {
       if (entry.parsed.encrypted) {
         await this.assertCanUsePrivacy()
       }
+      const goalBefore = entry.parsed.encrypted
+        ? null
+        : await this.readEntity<OrganizerStrategicGoal>('goals', entry)
       const unlocked = await this.isPrivacyUnlocked()
       const tacticalUnlinks = await this.collectTacticalUnlinks(new Set([id]), unlocked)
-      await this.applyTacticalUnlinks(tacticalUnlinks)
+      const unlinkLogs = await this.applyTacticalUnlinks(tacticalUnlinks)
       await this.deleteEntryFile('goals', entry)
+
+      const logEntries: OrganizerLogEntry[] = [...unlinkLogs]
+      if (goalBefore && !goalBefore.private) {
+        logEntries.push(
+          makeLogEntry({
+            actor: this.actor,
+            action: 'deleted',
+            entityType: 'goal',
+            entityId: goalBefore.id,
+            entityTitle: goalBefore.title,
+            summary: `Deleted Strategic Goal "${goalBefore.title}"`
+          })
+        )
+      }
+      this.recordLog(logEntries)
     })
   }
 
@@ -1097,13 +1311,34 @@ export class OrganizerStore {
         result: input.result ?? '',
         targetDate: normalizeOptionalDate(input.targetDate),
         state: input.state ?? 'requires_action',
+        status: input.status ?? 'active',
         associations: [],
         journal: [],
         private: isPrivate,
         createdAt: now,
         updatedAt: now
       }
-      return this.saveEntity('tacticals', tactical)
+      const saved = await this.saveEntity('tacticals', tactical)
+      if (!saved.private) {
+        this.recordLog([
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'created',
+            entityType: 'tactical',
+            entityId: saved.id,
+            entityTitle: saved.title,
+            summary: `Created Tactical Goal "${saved.title}" (${saved.state})`,
+            details: {
+              strategicGoalId: saved.strategicGoalId,
+              state: saved.state,
+              targetDate: saved.targetDate,
+              status: saved.status
+            }
+          })
+        ])
+      }
+      return saved
     })
   }
 
@@ -1115,6 +1350,16 @@ export class OrganizerStore {
         entry
       )
       assertExpectedUpdatedAt(tactical, patch.expectedUpdatedAt, 'Tactical')
+
+      const before = {
+        strategicGoalId: tactical.strategicGoalId,
+        title: tactical.title,
+        objective: tactical.objective,
+        result: tactical.result,
+        targetDate: tactical.targetDate,
+        state: tactical.state,
+        status: tactical.status
+      }
 
       if (
         patch.strategicGoalId !== undefined &&
@@ -1140,8 +1385,34 @@ export class OrganizerStore {
       if (patch.state !== undefined) {
         tactical.state = patch.state
       }
-      tactical.updatedAt = new Date().toISOString()
-      return this.saveEntity('tacticals', tactical, entry, diskHash)
+      if (patch.status !== undefined) {
+        tactical.status = patch.status
+      }
+      const now = new Date().toISOString()
+      tactical.updatedAt = now
+      const saved = await this.saveEntity('tacticals', tactical, entry, diskHash)
+      if (!saved.private) {
+        this.recordLog(
+          buildUpdateLogEntries({
+            timestamp: now,
+            actor: this.actor,
+            entityType: 'tactical',
+            entityId: saved.id,
+            entityTitle: saved.title,
+            before,
+            after: {
+              strategicGoalId: saved.strategicGoalId,
+              title: saved.title,
+              objective: saved.objective,
+              result: saved.result,
+              targetDate: saved.targetDate,
+              state: saved.state,
+              status: saved.status
+            }
+          })
+        )
+      }
+      return saved
     })
   }
 
@@ -1151,7 +1422,22 @@ export class OrganizerStore {
       if (entry.parsed.encrypted) {
         await this.assertCanUsePrivacy()
       }
+      const tacticalBefore = entry.parsed.encrypted
+        ? null
+        : await this.readEntity<OrganizerTactical>('tacticals', entry)
       await this.deleteEntryFile('tacticals', entry)
+      if (tacticalBefore && !tacticalBefore.private) {
+        this.recordLog([
+          makeLogEntry({
+            actor: this.actor,
+            action: 'deleted',
+            entityType: 'tactical',
+            entityId: tacticalBefore.id,
+            entityTitle: tacticalBefore.title,
+            summary: `Deleted Tactical Goal "${tacticalBefore.title}"`
+          })
+        ])
+      }
     })
   }
 
@@ -1196,6 +1482,20 @@ export class OrganizerStore {
       entity.journal.push(journalEntry)
       entity.updatedAt = now
       await this.saveEntity(collection, entity, entry, diskHash)
+      if (!entity.private) {
+        this.recordLog([
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'journal_added',
+            entityType,
+            entityId: entity.id,
+            entityTitle: entity.title,
+            summary: `Added journal entry to ${entityKindLabel(entityType)} "${entity.title}": "${snippetForSummary(trimmed)}"`,
+            details: { entryId: journalEntry.id, text: trimmed }
+          })
+        ])
+      }
       return { ...journalEntry }
     })
   }
@@ -1219,11 +1519,27 @@ export class OrganizerStore {
       if (!target) {
         throw new Error(`Journal entry not found: ${entryId}`)
       }
+      const prevText = target.text
       const now = new Date().toISOString()
       target.text = trimmed
       target.updatedAt = now
       entity.updatedAt = now
       await this.saveEntity(collection, entity, entry, diskHash)
+      if (!entity.private && prevText !== trimmed) {
+        this.recordLog([
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'journal_updated',
+            entityType,
+            entityId: entity.id,
+            entityTitle: entity.title,
+            summary: `Updated journal entry on ${entityKindLabel(entityType)} "${entity.title}": "${snippetForSummary(trimmed)}"`,
+            changes: [{ field: 'text', from: prevText, to: trimmed }],
+            details: { entryId }
+          })
+        ])
+      }
       return { ...target }
     })
   }
@@ -1245,9 +1561,24 @@ export class OrganizerStore {
       if (idx === -1) {
         throw new Error(`Journal entry not found: ${entryId}`)
       }
-      entity.journal.splice(idx, 1)
-      entity.updatedAt = new Date().toISOString()
+      const [removed] = entity.journal.splice(idx, 1)
+      const now = new Date().toISOString()
+      entity.updatedAt = now
       await this.saveEntity(collection, entity, entry, diskHash)
+      if (!entity.private && removed) {
+        this.recordLog([
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'journal_deleted',
+            entityType,
+            entityId: entity.id,
+            entityTitle: entity.title,
+            summary: `Deleted journal entry from ${entityKindLabel(entityType)} "${entity.title}": "${snippetForSummary(removed.text)}"`,
+            details: { entryId, previousText: removed.text }
+          })
+        ])
+      }
     })
   }
 
@@ -1290,6 +1621,26 @@ export class OrganizerStore {
       tactical.associations.push(created)
       tactical.updatedAt = now
       await this.saveEntity('tacticals', tactical, entry, diskHash)
+      if (!tactical.private) {
+        this.recordLog([
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'association_added',
+            entityType: 'tactical',
+            entityId: tactical.id,
+            entityTitle: tactical.title,
+            summary: `Associated ${kind} "${name}" (${source}) with Tactical Goal "${tactical.title}"`,
+            details: {
+              associationId: created.id,
+              source,
+              kind,
+              name,
+              reference
+            }
+          })
+        ])
+      }
       return { ...created }
     })
   }
@@ -1314,23 +1665,54 @@ export class OrganizerStore {
         entry
       )
 
+      const removedList: TacticalAssociation[] = []
       const next = tactical.associations.filter((assoc) => {
+        let shouldRemove: boolean
         if (selector.associationId !== undefined) {
-          return assoc.id !== selector.associationId
+          shouldRemove = assoc.id === selector.associationId
+        } else {
+          const matchSource = selector.source === undefined || assoc.source === selector.source
+          const matchKind = selector.kind === undefined || assoc.kind === selector.kind
+          const matchRef = selector.reference === undefined || assoc.reference === selector.reference
+          shouldRemove = matchSource && matchKind && matchRef
         }
-        const matchSource = selector.source === undefined || assoc.source === selector.source
-        const matchKind = selector.kind === undefined || assoc.kind === selector.kind
-        const matchRef = selector.reference === undefined || assoc.reference === selector.reference
-        return !(matchSource && matchKind && matchRef)
+        if (shouldRemove) {
+          removedList.push(assoc)
+          return false
+        }
+        return true
       })
 
-      if (next.length === tactical.associations.length) {
+      if (removedList.length === 0) {
         return false
       }
 
+      const now = new Date().toISOString()
       tactical.associations = next
-      tactical.updatedAt = new Date().toISOString()
+      tactical.updatedAt = now
       await this.saveEntity('tacticals', tactical, entry, diskHash)
+      if (!tactical.private) {
+        this.recordLog(
+          removedList.map((assoc) =>
+            makeLogEntry({
+              timestamp: now,
+              actor: this.actor,
+              action: 'association_removed',
+              entityType: 'tactical',
+              entityId: tactical.id,
+              entityTitle: tactical.title,
+              summary: `Disassociated ${assoc.kind} "${assoc.name}" (${assoc.source}) from Tactical Goal "${tactical.title}"`,
+              details: {
+                associationId: assoc.id,
+                source: assoc.source,
+                kind: assoc.kind,
+                name: assoc.name,
+                reference: assoc.reference
+              }
+            })
+          )
+        )
+      }
       return true
     })
   }
