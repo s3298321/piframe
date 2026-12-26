@@ -338,7 +338,7 @@ function parsePackFiles(stdout) {
 
 function formatExecFailure(label, res) {
   const detail = (res.stderr || res.stdout || res.error?.message || `exit ${res.status}`).trim()
-  const snippet = detail.split('\n').slice(-12).join('\n')
+  const snippet = detail.split('\n').slice(-60).join('\n')
   return `${label} failed (exit ${res.status}):\n${snippet}`
 }
 
@@ -408,11 +408,11 @@ export async function runPublishPlan(
     if (pkgInfo.pkg.scripts?.typecheck) {
       steps.push({ label: 'typecheck', args: ['run', 'typecheck'] })
     }
-    if (pkgInfo.pkg.scripts?.test) {
-      steps.push({ label: 'test', args: ['run', 'test'] })
-    }
     if (pkgInfo.pkg.scripts?.build) {
       steps.push({ label: 'build', args: ['run', 'build'] })
+    }
+    if (pkgInfo.pkg.scripts?.test) {
+      steps.push({ label: 'test', args: ['run', 'test'] })
     }
 
     let failedReason = null

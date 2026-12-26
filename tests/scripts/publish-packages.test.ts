@@ -385,6 +385,10 @@ describe('runPublishPlan', () => {
     expect(report.results[0].status).toBe('verified')
     expect(calls.some((c) => c[1] === 'publish')).toBe(false)
     expect(calls.some((c) => c[1] === 'view')).toBe(false)
+
+    // build must run before test so extensions whose tests inspect dist/ artifacts pass on clean checkouts
+    const runScripts = calls.filter((c) => c[1] === 'run').map((c) => c[2])
+    expect(runScripts).toEqual(['typecheck', 'build', 'test'])
   })
 
   it('continues publishing independent extensions when one extension fails, and formats summary', async () => {

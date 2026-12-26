@@ -203,4 +203,41 @@ describe.skipIf(!TEST_PYTHON)('PythonNotebookKernel + resources/worker.py', () =
       .join('')
     expect(pipText.toLowerCase()).toContain('pip')
   }, 15_000)
+
+  it('starts cleanly under stdlib-only Python (-S) when IPython is not installed', async () => {
+    const { spawn } = await import('node:child_process')
+    const { status, eventsOut, stderr } = await new Promise<{
+      status: number | null
+      eventsOut: string
+      stderr: string
+    }>((resolve, reject) => {
+      const child = spawn(TEST_PYTHON!, ['-S', '-u', WORKER_PATH], {
+        stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']
+      })
+      let events = ''
+      let err = ''
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL')
+        reject(new Error(`worker.py timed out. stderr=${err}`))
+      }, 10_000)
+      child.stderr?.on('data', (chunk) => {
+        err += String(chunk)
+      })
+      child.stdio[4]?.on('data', (chunk) => {
+        events += String(chunk)
+      })
+      child.on('error', (e) => {
+        clearTimeout(timer)
+        reject(e)
+      })
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        resolve({ status: code, eventsOut: events, stderr: err })
+      })
+      // Close fd 3 immediately so worker.py emits {"type":"ready"} and exits cleanly on EOF.
+      ;(child.stdio[3] as import('node:stream').Writable).end()
+    })
+    expect(status, `worker.py stderr:\n${stderr}`).toBe(0)
+    expect(eventsOut).toContain('"type": "ready"')
+  })
 })

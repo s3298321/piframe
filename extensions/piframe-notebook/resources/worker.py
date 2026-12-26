@@ -7,6 +7,7 @@ import ast
 import base64
 import codecs
 import importlib.abc
+import importlib.machinery
 import importlib.util
 import io
 import json
@@ -224,10 +225,13 @@ namespace['display'] = piframe_display
 def _install_ipython_shim():
     """Install a lightweight IPython.display shim ONLY if real IPython is not installed."""
     if importlib.util.find_spec('IPython') is not None:
-        return
+        return False
 
     ipython_mod = types.ModuleType('IPython')
+    ipython_mod.__spec__ = importlib.machinery.ModuleSpec('IPython', None, is_package=True)
+    ipython_mod.__path__ = []
     display_mod = types.ModuleType('IPython.display')
+    display_mod.__spec__ = importlib.machinery.ModuleSpec('IPython.display', None)
 
     class _DisplayObject:
         def __init__(self, data=None, **_kwargs):
@@ -289,6 +293,7 @@ def _install_ipython_shim():
     ipython_mod.display = display_mod
     sys.modules['IPython'] = ipython_mod
     sys.modules['IPython.display'] = display_mod
+    return True
 
 
 def _hook_real_ipython_display():
@@ -359,8 +364,8 @@ def _install_ipython_import_hook():
     sys.meta_path.insert(0, _PiframeIPythonHook())
 
 
-_install_ipython_shim()
-_install_ipython_import_hook()
+if not _install_ipython_shim():
+    _install_ipython_import_hook()
 
 
 def _install_plt_show_hook(plt):
