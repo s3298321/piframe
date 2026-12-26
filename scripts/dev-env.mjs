@@ -22,6 +22,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync
@@ -330,11 +331,24 @@ export async function ensureDevEnvironment(options) {
         `Corrupt dev environment sentinel at ${readyPath}. Run with --reset to recreate it.`
       )
     }
-    if (readyData?.repoRoot && canonicalizePath(readyData.repoRoot) !== canonicalRepoRoot) {
+    if (
+      !readyData ||
+      typeof readyData !== 'object' ||
+      typeof readyData.repoRoot !== 'string' ||
+      readyData.repoRoot.trim().length === 0
+    ) {
+      throw new Error(
+        `Invalid dev environment sentinel at ${readyPath} (missing repoRoot). Run with --reset (or npm run dev:reset) to recreate it.`
+      )
+    }
+    if (canonicalizePath(readyData.repoRoot) !== canonicalRepoRoot) {
       throw new Error(
         `Dev environment at ${devRoot} belongs to a different checkout (${readyData.repoRoot}). ` +
           `Pass --reset (or npm run dev:reset) to recreate it, or set a different PIFRAME_DEV_DIR.`
       )
+    }
+    if (existsSync(inProgressPath)) {
+      rmSync(inProgressPath, { force: true })
     }
     return {
       devRoot,
@@ -426,9 +440,9 @@ export async function ensureDevEnvironment(options) {
     // Seed isolated Pi JSONL session(s) for this vault.
     const seededSessions = seedIsolatedPiSessions(vaultDir, piAgentDir)
 
-    rmSync(inProgressPath, { force: true })
+    const readyTmpPath = path.join(devRoot, `${DEV_ENV_READY_FILE}.tmp-${process.pid}`)
     writeFileSync(
-      readyPath,
+      readyTmpPath,
       `${JSON.stringify(
         {
           version: DEV_ENV_SCHEMA_VERSION,
@@ -440,6 +454,8 @@ export async function ensureDevEnvironment(options) {
       )}\n`,
       'utf8'
     )
+    renameSync(readyTmpPath, readyPath)
+    rmSync(inProgressPath, { force: true })
 
     return {
       devRoot,

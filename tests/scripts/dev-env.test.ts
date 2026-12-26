@@ -301,6 +301,40 @@ describe('ensureDevEnvironment', () => {
     ).rejects.toThrow(/--reset/i)
   })
 
+  it('rejects malformed or missing repoRoot in .piframe-dev-ready.json with a --reset hint', async () => {
+    const repo = createMiniRepo()
+    const devTarget = path.join(makeTempDir('piframe-bad-sentinel-'), 'env')
+    const first = await ensureDevEnvironment({ repoRoot: repo, env: { PIFRAME_DEV_DIR: devTarget } })
+    const readyPath = path.join(first.devRoot, DEV_ENV_READY_FILE)
+
+    for (const badPayload of ['{}', '{"version":1}', '{"repoRoot":""}', '{"repoRoot":123}']) {
+      writeFileSync(readyPath, badPayload, 'utf8')
+      await expect(
+        ensureDevEnvironment({ repoRoot: repo, env: { PIFRAME_DEV_DIR: devTarget } })
+      ).rejects.toThrow(/--reset/i)
+    }
+  })
+
+  it('atomically swaps .piframe-dev-ready.json before removing .piframe-dev-in-progress and tolerates leftover in-progress marker when ready exists', async () => {
+    const repo = createMiniRepo()
+    const devTarget = path.join(makeTempDir('piframe-atomic-sentinel-'), 'env')
+    const first = await ensureDevEnvironment({ repoRoot: repo, env: { PIFRAME_DEV_DIR: devTarget } })
+
+    // Verify source uses renameSync before removing inProgressPath (no limbo window without a sentinel)
+    const src = readFileSync(path.resolve(import.meta.dirname, '../../scripts/dev-env.mjs'), 'utf8')
+    const renameIdx = src.indexOf('renameSync(readyTmpPath, readyPath)')
+    const rmInProgressIdx = src.lastIndexOf('rmSync(inProgressPath')
+    expect(renameIdx).toBeGreaterThan(-1)
+    expect(rmInProgressIdx).toBeGreaterThan(renameIdx)
+
+    // Simulate crash right after renameSync and before rmSync(inProgressPath)
+    const inProgressPath = path.join(first.devRoot, DEV_ENV_IN_PROGRESS_FILE)
+    writeFileSync(inProgressPath, 'leftover\n', 'utf8')
+    const second = await ensureDevEnvironment({ repoRoot: repo, env: { PIFRAME_DEV_DIR: devTarget } })
+    expect(second.created).toBe(false)
+    expect(existsSync(inProgressPath)).toBe(false)
+  })
+
   it('recovers from stale in-progress marker and cleans up partial directory when seed.mjs throws', async () => {
     const goodRepo = createMiniRepo()
     const devTarget = path.join(makeTempDir('piframe-recover-'), 'env')
