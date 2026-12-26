@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BOND_THEME, PANDA_THEME, applyThemeVariables } from '../src/core/theme'
+import { BOND_THEME, PANDA_THEME, applyThemeVariables, buildPandaDarkChromeCss } from '../src/core/theme'
 
 function parseCssBlockVars(css: string, selectorRegex: RegExp): Record<string, string> {
   const match = selectorRegex.exec(css)
@@ -48,5 +48,13 @@ describe('design token parity between tokens.css and theme.ts', () => {
     expect(document.documentElement.dataset.reducedTransparency).toBe('true')
     expect(document.documentElement.style.getPropertyValue('--chrome')).toBe('#1c1c20')
     expect(document.getElementById('piframe-panda-dark-chrome')).toBeNull()
+  })
+
+  it('excludes .titlebar from Panda dark-chrome overrides while keeping floating dark controls', () => {
+    const css = buildPandaDarkChromeCss()
+    expect(css).not.toContain('.titlebar')
+    expect(css).toContain('.pf-tooltip')
+    expect(css).toContain('.sidechat-send')
+    expect(css).toContain('.pf-reading-size')
   })
 })

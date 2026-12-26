@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   BOND_THEME,
@@ -69,5 +71,18 @@ describe('DOM core utilities (DOMPurify, Shiki, MathML quoting, Themes)', () => 
     )
     expect(document.documentElement.dataset.appearance).toBe('light')
     expect(document.getElementById('piframe-panda-dark-chrome')).not.toBeNull()
+  })
+
+  it('keeps TitleBar on the unified frosted canvas without Panda dark-chrome overrides', () => {
+    const stylesCss = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    expect(stylesCss).not.toMatch(/:root\[data-appearance='light'\]\s+\.titlebar\b/)
+    const titleBarSource = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/components/TitleBar.tsx'),
+      'utf8'
+    )
+    expect(titleBarSource).not.toContain('data-dark-chrome')
   })
 })

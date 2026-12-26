@@ -47,7 +47,6 @@ export default function TitleBar({
   return (
     <header
       className="titlebar"
-      data-dark-chrome=""
       style={
         {
           '--titlebar-controls-width': `${controlsWidth}px`,

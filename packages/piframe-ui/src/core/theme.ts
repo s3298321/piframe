@@ -159,12 +159,11 @@ const DARK_CHROME_STYLE_ID = 'piframe-panda-dark-chrome'
 
 /**
  * Matches OpenCourse's `core/theme/dark-chrome.ts`:
- * On Panda light theme, select chrome surfaces (titlebar, reading-size pill, send button,
+ * On Panda light theme, select floating chrome surfaces (reading-size pill, send button,
  * tooltips, table headers) retain Bond's crisp dark contrast chrome.
  */
 export function buildPandaDarkChromeCss(): string {
   const surfaces = [
-    '.titlebar[data-dark-chrome]',
     '.pf-reading-size',
     '.reading-size',
     '.prose th',
@@ -181,7 +180,7 @@ export function buildPandaDarkChromeCss(): string {
     .map(([key, value]) => `  ${key}: ${value};`)
     .join('\n')
 
-  return `${surfaces} {\n${bondVars}\n  color: var(--fg);\n  color-scheme: dark;\n}\n.sidechat-send:enabled {\n  background-color: var(--chip-bg);\n  color: var(--fg);\n}\n.titlebar[data-dark-chrome] {\n  --chrome: #181818;\n  color-scheme: dark;\n}\n@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {\n  .titlebar[data-dark-chrome] { --chrome: #1c1c20; }\n}\n`
+  return `${surfaces} {\n${bondVars}\n  color: var(--fg);\n  color-scheme: dark;\n}\n.sidechat-send:enabled {\n  background-color: var(--chip-bg);\n  color: var(--fg);\n}\n`
 }
 
 const THEME_APPLIED_EVENT = 'piframe:theme-applied'

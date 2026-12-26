@@ -6,22 +6,6 @@
    Design tokens, scrollbars, typography, buttons, inputs, dialogs, tooltips,
    menus, settings primitives, and workspace chrome live in `@piframe/ui/styles.css`. */
 
-/* Signature Panda dark-chrome accents for the titlebar. */
-:root[data-appearance='light'] .titlebar {
-  --chrome: #151517;
-  --fg: #dedee3;
-  --muted: #a5a5af;
-  --accent: #e4e4e8;
-  --accent-fg: #202024;
-  --border: #393940;
-  --chip-bg: #2b2b30;
-  --selected: linear-gradient(160deg, #38383f 0%, #2c2c32 100%);
-  --selected-edge: rgba(222, 222, 227, 0.10);
-  --hover-ring: rgba(238, 238, 239, 0.12);
-  color: var(--fg);
-  color-scheme: dark;
-}
-
 /* Scoped host form defaults (keeps bare tags inside extensions untouched). */
 .settings-modal input[type=text],
 .settings-modal input[type=search],
