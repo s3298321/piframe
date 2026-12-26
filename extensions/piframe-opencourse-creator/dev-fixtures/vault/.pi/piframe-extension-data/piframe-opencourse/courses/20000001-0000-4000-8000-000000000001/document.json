@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "courseId": "20000001-0000-4000-8000-000000000001",
+  "revision": 1,
+  "source": "created",
+  "importedAt": "2026-12-26T00:05:00.000Z",
+  "manifest": {
+    "schema_version": "1.9",
+    "slug": "draft-python-cli",
+    "title": "Building Tiny Python CLIs (Draft)",
+    "version": "0.1.0",
+    "description": "Compact draft course seeded for testing OpenCourse Creator editing, live preview, validation, and ZIP export.",
+    "author": "piframe Dev Team",
+    "difficulty": "beginner",
+    "estimated_hours": 1,
+    "subject": "Python",
+    "tags": ["python", "cli", "draft"],
+    "modules": [
+      {
+        "nodeId": "20000001-0001-4000-8000-000000000001",
+        "slug": "argparse-basics",
+        "title": "Module 1: Argument Parsing",
+        "lessons": [
+          {
+            "nodeId": "20000001-0001-4000-8000-000000000002",
+            "slug": "stdlib-argparse",
+            "title": "Zero-Dependency CLIs with argparse",
+            "objectives": [
+              "Define flags and positional arguments using Python's standard library"
+            ],
+            "estimated_minutes": 10,
+            "blocks": [
+              {
+                "nodeId": "20000001-0001-4000-8000-000000000010",
+                "slug": "argparse-overview",
+                "type": "markdown",
+                "content": "## Standard Library First\n\nPython ships `argparse` out of the box—ideal for focused developer tools with zero external packages."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

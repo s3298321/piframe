@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Atomic Write Pipeline</title>
+  <style>
+    :root { color-scheme: dark light; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #16181f;
+      color: #e5e7eb;
+    }
+    .steps { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+    .step {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid #374151;
+      background: #1f2430;
+      cursor: pointer;
+      font-size: 13px;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .step.active { border-color: #60a5fa; background: #1e3a5f; color: #ffffff; }
+    .arrow { color: #6b7280; font-weight: 600; }
+    #detail {
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: #11131a;
+      border: 1px solid #2b3040;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="steps" role="tablist">
+    <button class="step active" data-step="0">1. Serialize JSON</button>
+    <span class="arrow">→</span>
+    <button class="step" data-step="1">2. Write Temp File</button>
+    <span class="arrow">→</span>
+    <button class="step" data-step="2">3. Atomic Rename</button>
+  </div>
+  <div id="detail">Serialize state in memory into a complete UTF-8 payload before opening any file handle.</div>
+  <script>
+    const copy = [
+      'Serialize state in memory into a complete UTF-8 payload before opening any file handle.',
+      'Write the entire buffer into a sibling temp file (.state.json.tmp-pid) in the same directory.',
+      'Swap the directory entry with renameSync so concurrent readers see only complete files.'
+    ];
+    const buttons = Array.from(document.querySelectorAll('.step'));
+    const detail = document.getElementById('detail');
+    buttons.forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        buttons.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        detail.textContent = copy[idx];
+      });
+    });
+  </script>
+</body>
+</html>

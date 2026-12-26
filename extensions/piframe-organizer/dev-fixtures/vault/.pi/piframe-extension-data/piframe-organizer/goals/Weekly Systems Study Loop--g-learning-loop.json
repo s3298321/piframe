@@ -1,0 +1,13 @@
+{
+  "id": "g-learning-loop",
+  "purposeId": "p-craft",
+  "title": "Weekly Systems Study Loop",
+  "definition": "Complete one OpenCourse module and daily FSRS flashcard reviews every week.",
+  "result": "Retain core distributed systems and local-first architecture concepts effortlessly.",
+  "targetDate": "2027-03-01",
+  "status": "active",
+  "journal": [],
+  "private": false,
+  "createdAt": "2026-12-12T10:00:00.000Z",
+  "updatedAt": "2026-12-12T10:00:00.000Z"
+}

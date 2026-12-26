@@ -1,0 +1,209 @@
+{
+  "version": 1,
+  "courseId": "10000001-0000-4000-8000-000000000001",
+  "revision": 1,
+  "source": "created",
+  "importedAt": "2026-12-26T00:00:00.000Z",
+  "manifest": {
+    "schema_version": "1.9",
+    "slug": "intro-local-first",
+    "title": "Local-First Software Foundations",
+    "version": "1.0.0",
+    "description": "Hands-on introduction to file-backed local-first architecture, atomic persistence, spaced repetition math, and Python verification exercises.",
+    "author": "piframe Dev Team",
+    "difficulty": "beginner",
+    "estimated_hours": 2,
+    "subject": "Software Engineering",
+    "python_version": ">=3.10",
+    "tags": ["local-first", "architecture", "python", "fsrs"],
+    "modules": [
+      {
+        "nodeId": "10000001-0001-4000-8000-000000000001",
+        "slug": "core-principles",
+        "title": "Module 1: Core Principles",
+        "lessons": [
+          {
+            "nodeId": "10000001-0001-4000-8000-000000000002",
+            "slug": "atomic-file-storage",
+            "title": "Atomic File-Backed Storage",
+            "objectives": [
+              "Explain why atomic temp-file + rename prevents torn JSON writes",
+              "Trace how local state stays inspectable without an embedded database"
+            ],
+            "estimated_minutes": 15,
+            "blocks": [
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000010",
+                "slug": "intro-markdown",
+                "type": "markdown",
+                "content": "## Why Plain Files?\n\nLocal-first tools keep user data as **ordinary files on disk**—Markdown notes, JSON metadata, and append-only JSONL logs—so any tool, script, or version control system can inspect and back them up directly.\n\nTo prevent partial writes on crash, always write to a sibling temp file and call `renameSync` into place."
+              },
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000011",
+                "slug": "fsrs-formula",
+                "type": "latex",
+                "content": "R(t, S) = \\left(1 + \\frac{t}{9S}\\right)^{-1}"
+              },
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000012",
+                "slug": "atomic-flow-viz",
+                "type": "visualization",
+                "src": "visualizations/sync-flow.html",
+                "title": "Interactive Atomic Write Pipeline",
+                "height": 220
+              },
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000013",
+                "slug": "quiz-atomic-write",
+                "type": "quiz",
+                "id": "quiz-atomic-write",
+                "kind": "single",
+                "question": "Why should a local-first store write to a sibling temporary file in the same directory before renaming?",
+                "options": [
+                  {
+                    "nodeId": "10000001-0001-4000-8000-000000000014",
+                    "id": "opt-a",
+                    "text": "Same-filesystem rename is atomic, avoiding torn or half-written files on crash.",
+                    "correct": true
+                  },
+                  {
+                    "nodeId": "10000001-0001-4000-8000-000000000015",
+                    "id": "opt-b",
+                    "text": "It automatically compresses the JSON payload by 50%.",
+                    "correct": false
+                  },
+                  {
+                    "nodeId": "10000001-0001-4000-8000-000000000016",
+                    "id": "opt-c",
+                    "text": "It bypasses filesystem permissions.",
+                    "correct": false
+                  }
+                ],
+                "explanation": "Renaming within the same mount atomically swaps the directory entry so readers see either the old complete file or the new complete file."
+              }
+            ],
+            "flashcards": [
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000017",
+                "id": "fc-atomic-rename",
+                "question": "What two-step filesystem pattern prevents torn JSON files on crash?",
+                "answer": "Write the full payload to a sibling temp file in the same directory, then atomically rename it over the target path."
+              },
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000018",
+                "id": "fc-realpath",
+                "question": "Why must macOS temp paths be canonicalized with realpathSync before comparing?",
+                "answer": "On macOS, /var is a symlink to /private/var, so uncanonicalized paths fail strict equality checks against realpath-normalized vault paths."
+              }
+            ]
+          },
+          {
+            "nodeId": "10000001-0001-4000-8000-000000000003",
+            "slug": "python-verification",
+            "title": "Verifying Invariants with Python",
+            "objectives": [
+              "Run an inline Python cell to compute content checksums",
+              "Implement a path normalization helper verified by pytest"
+            ],
+            "estimated_minutes": 20,
+            "blocks": [
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000020",
+                "slug": "python-intro",
+                "type": "markdown",
+                "content": "## Checking Path Containment\n\nEvery vault operation must normalize relative paths and reject `..` traversal attempts before touching disk."
+              },
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000021",
+                "slug": "hash-cell",
+                "type": "python-cell",
+                "content": "import hashlib\npayload = b'local-first'\nprint(hashlib.sha256(payload).hexdigest()[:16])"
+              },
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000022",
+                "slug": "ex-safe-relpath",
+                "type": "exercise",
+                "id": "ex-safe-relpath",
+                "title": "Normalize Safe Vault Path",
+                "prompt": "Implement `normalize_rel(raw: str) -> str` that converts backslashes to `/`, strips leading `./` and leading/trailing `/`, and raises `ValueError` if any segment is `..` or if the path is empty.",
+                "runtime": {
+                  "language": "python",
+                  "version": ">=3.10"
+                },
+                "starter_code": "def normalize_rel(raw: str) -> str:\n    # TODO: normalize slashes and reject traversal\n    raise NotImplementedError\n",
+                "solution": "def normalize_rel(raw: str) -> str:\n    cleaned = raw.replace('\\\\', '/').strip().strip('/')\n    parts = [p for p in cleaned.split('/') if p and p != '.']\n    if not parts or any(p == '..' for p in parts):\n        raise ValueError(f'Invalid path: {raw}')\n    return '/'.join(parts)\n",
+                "tests": "import pytest\nfrom main import normalize_rel\n\ndef test_normalizes_clean_paths():\n    assert normalize_rel('./notes/intro.md') == 'notes/intro.md'\n    assert normalize_rel('notes\\\\sub/a.txt') == 'notes/sub/a.txt'\n\ndef test_rejects_traversal():\n    with pytest.raises(ValueError):\n        normalize_rel('../secret.txt')\n    with pytest.raises(ValueError):\n        normalize_rel('notes/../../etc/passwd')\n",
+                "verification_instructions": "Run pytest against main.py to verify clean normalization and traversal rejection.",
+                "hints": [
+                  "Replace backslashes with forward slashes before splitting on '/'.",
+                  "Check whether any segment equals '..' after splitting."
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "nodeId": "10000001-0001-4000-8000-000000000004",
+        "slug": "extensions-and-isolation",
+        "title": "Module 2: Extensions & Isolation",
+        "lessons": [
+          {
+            "nodeId": "10000001-0001-4000-8000-000000000005",
+            "slug": "storage-boundaries",
+            "title": "Keeping .pi/ and .piframe/ Separate",
+            "objectives": [
+              "Distinguish Pi-shared extension data from piframe-only UI state"
+            ],
+            "estimated_minutes": 10,
+            "blocks": [
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000030",
+                "slug": "boundaries-md",
+                "type": "markdown",
+                "content": "## Two-Tier Storage\n\n- Put domain data shared with `pi` CLI inside `.pi/piframe-extension-data/<ext-id>/`.\n- Put piframe-only UI state and caches inside `.piframe/extension-data/<ext-id>/`."
+              },
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000031",
+                "slug": "quiz-boundaries",
+                "type": "quiz",
+                "id": "quiz-boundaries",
+                "kind": "multiple",
+                "question": "Which of the following belong inside `.pi/` rather than `.piframe/`?",
+                "options": [
+                  {
+                    "nodeId": "10000001-0001-4000-8000-000000000032",
+                    "id": "opt-1",
+                    "text": "OpenCourse course documents shared with Pi tools",
+                    "correct": true
+                  },
+                  {
+                    "nodeId": "10000001-0001-4000-8000-000000000033",
+                    "id": "opt-2",
+                    "text": "Organizer purposes, goals, and tacticals JSON",
+                    "correct": true
+                  },
+                  {
+                    "nodeId": "10000001-0001-4000-8000-000000000034",
+                    "id": "opt-3",
+                    "text": "Per-window sidebar width in state.json",
+                    "correct": false
+                  }
+                ],
+                "explanation": "Pi-shared domain data belongs in `.pi/piframe-extension-data/`, while window layout state stays in `.piframe/state.json`."
+              }
+            ],
+            "flashcards": [
+              {
+                "nodeId": "10000001-0001-4000-8000-000000000035",
+                "id": "fc-two-tier",
+                "question": "Where do Pi-shared vault extension data files live?",
+                "answer": "Under <vault>/.pi/piframe-extension-data/<ext-id>/."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

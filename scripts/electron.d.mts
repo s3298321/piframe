@@ -16,6 +16,17 @@ export interface SignalEmitter {
   removeListener(event: NodeJS.Signals, listener: () => void): unknown
 }
 
+export interface DevCliOptions {
+  isolate: boolean
+  reset: boolean
+}
+
+export interface DevElectronEnvDirs {
+  piframeHomeDir: string
+  piAgentDir: string
+  userDataDir: string
+}
+
 export declare const TERMINATION_SIGNALS: readonly ['SIGINT', 'SIGTERM', 'SIGHUP']
 export declare const DEFAULT_CHILD_EXIT_TIMEOUT_MS: number
 export declare function terminateChildProcess(
@@ -27,3 +38,12 @@ export declare function bindChildTerminationSignals(
   child: TerminableChildProcess | null | undefined,
   options?: BindChildTerminationOptions
 ): () => void
+export declare function parseDevCliOptions(
+  argv: string[],
+  env?: NodeJS.ProcessEnv
+): DevCliOptions
+export declare function buildDevElectronEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  rendererUrl: string,
+  devEnv: DevElectronEnvDirs | null
+): NodeJS.ProcessEnv

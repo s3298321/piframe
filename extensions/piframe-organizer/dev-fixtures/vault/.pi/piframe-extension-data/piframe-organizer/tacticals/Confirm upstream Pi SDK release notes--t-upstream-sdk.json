@@ -1,0 +1,14 @@
+{
+  "id": "t-upstream-sdk",
+  "strategicGoalId": "g-dev-sandbox",
+  "title": "Confirm upstream Pi SDK release notes",
+  "objective": "Check for any SessionManager or DefaultPackageManager API changes before bumping dependency.",
+  "result": "Clean upgrade path with zero breaking changes.",
+  "targetDate": "2027-01-05",
+  "state": "waiting",
+  "associations": [],
+  "journal": [],
+  "private": false,
+  "createdAt": "2026-12-22T14:00:00.000Z",
+  "updatedAt": "2026-12-22T14:00:00.000Z"
+}

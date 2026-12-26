@@ -66,6 +66,7 @@ import {
 import { VoiceService, wantsMic } from './voice'
 import { createShutdownController } from './shutdown'
 import { createElectronAppUpdater, type AppUpdater } from './updates'
+import { applyCustomUserDataDir } from './user-data'
 import {
   computeWelcomeMinimumSize,
   computeWelcomeWindowBounds,
@@ -95,6 +96,9 @@ interface DroppedFilePayload {
   sourcePath?: string
   bytes?: Uint8Array | ArrayBuffer
 }
+
+// Redirect Electron's userData directory when requested via PIFRAME_USER_DATA_DIR BEFORE `app.whenReady()`.
+applyCustomUserDataDir(app)
 
 // Register `piframe-asset://` and `piframe-ext://` as privileged schemes BEFORE `app.whenReady()`.
 protocol.registerSchemesAsPrivileged([

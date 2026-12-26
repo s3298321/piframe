@@ -1,0 +1,14 @@
+{
+  "id": "t-daily-fsrs",
+  "strategicGoalId": "g-learning-loop",
+  "title": "Complete 10-minute FSRS flashcard review",
+  "objective": "Review due flashcards inside OpenCourse each morning to keep retention above 90%.",
+  "result": "Zero overdue card backlog across active courses.",
+  "targetDate": null,
+  "state": "requires_routine",
+  "associations": [],
+  "journal": [],
+  "private": false,
+  "createdAt": "2026-12-15T08:00:00.000Z",
+  "updatedAt": "2026-12-25T08:00:00.000Z"
+}

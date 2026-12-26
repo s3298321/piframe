@@ -1,0 +1,29 @@
+{
+  "id": "t-verify-handlers",
+  "strategicGoalId": "g-dev-sandbox",
+  "title": "Test every file handler in Bond and Panda themes",
+  "objective": "Open Markdown, Code, SVG, Notebook, Office, PDF, and Private files in both themes and check pane headers.",
+  "result": "Consistent 52px pane headers, crisp borders, and zero contrast issues in both themes.",
+  "targetDate": "2026-12-28",
+  "state": "requires_action",
+  "associations": [
+    {
+      "id": "assoc-1",
+      "source": "vault",
+      "kind": "file",
+      "name": "architecture-notes.md",
+      "reference": "notes/architecture-notes.md",
+      "addedAt": "2026-12-25T19:00:00.000Z"
+    }
+  ],
+  "journal": [
+    {
+      "id": "j-t1-1",
+      "timestamp": "2026-12-25T19:15:00.000Z",
+      "text": "Verify parked workspace state preservation while toggling between Files, Organizer, and OpenCourse."
+    }
+  ],
+  "private": false,
+  "createdAt": "2026-12-24T10:00:00.000Z",
+  "updatedAt": "2026-12-25T19:15:00.000Z"
+}
