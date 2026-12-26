@@ -1,0 +1,19 @@
+{
+  "id": "g-dev-sandbox",
+  "purposeId": "p-local-first",
+  "title": "Deterministic Dev Environment",
+  "definition": "Launch npm run dev in a repeatable, isolated local vault with all repo extensions ready to test.",
+  "result": "Every developer can verify UI and extension changes without risking personal vaults or sessions.",
+  "targetDate": "2027-01-15",
+  "status": "active",
+  "journal": [
+    {
+      "id": "j-g1-1",
+      "timestamp": "2026-12-25T18:00:00.000Z",
+      "text": "Agreed on hybrid dev-fixtures convention: static vault/pi-agent files plus optional seed.mjs."
+    }
+  ],
+  "private": false,
+  "createdAt": "2026-12-10T10:00:00.000Z",
+  "updatedAt": "2026-12-25T18:00:00.000Z"
+}
