@@ -139,5 +139,24 @@ describe('shared contracts', () => {
     expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[\s\S]*?background:\s*var\(--bg\)/)
     expect(workspaceCss).toMatch(/\.body\[data-chat-open='false'\]\s*>\s*\.piframe-center-column/)
     expect(appSource).toContain('data-chat-open={String(settings.chatOpen)}')
+    expect(stylesCss).not.toMatch(/:root\[data-appearance='light'\]\s+\.titlebar\b/)
+  })
+
+  it('styles chat title header and sessions search header as identical floating capsule pills', () => {
+    const css = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    expect(css).toMatch(
+      /\.sidechat-header,\s*\.sidechat-sessions-header\s*\{[\s\S]*?height:\s*var\(--sidechat-header-height\)[\s\S]*?border-radius:\s*var\(--pf-radius-pill,\s*999px\)[\s\S]*?background:\s*var\(--composer-bg\)[\s\S]*?border:\s*1px solid var\(--border\)/
+    )
+    expect(css).not.toMatch(/\.sidechat-header,\s*\.sidechat-sessions-header\s*\{[^}]*border-bottom:\s*1px/)
+    expect(css).toMatch(/\.sidechat-sessions-header:focus-within\s*\{[\s\S]*?border-color:\s*var\(--accent\)/)
+    expect(css).toMatch(
+      /\.sidechat-sessions-search input\[type=search\]\s*\{[\s\S]*?border:\s*0;[\s\S]*?background:\s*transparent;/
+    )
+    expect(css).toMatch(
+      /\.sidechat-sessions-search input\[type=search\]:focus\s*\{[\s\S]*?box-shadow:\s*none;/
+    )
   })
 })
