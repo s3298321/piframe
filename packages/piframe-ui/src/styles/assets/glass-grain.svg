@@ -6,7 +6,7 @@
       <feFuncR type="discrete" tableValues="0 1"/>
       <feFuncG type="discrete" tableValues="0 1"/>
       <feFuncB type="discrete" tableValues="0 1"/>
-      <feFuncA type="table" tableValues="0.36 0.36 0.18 0 0.045 0.09 0.09"/>
+      <feFuncA type="table" tableValues="0.28 0.28 0.14 0 0.02 0.04 0.04"/>
     </feComponentTransfer>
   </filter>
   <rect width="160" height="160" filter="url(#grain)"/>

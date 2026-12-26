@@ -3,6 +3,7 @@
  */
 
 import type {
+  AppRuntimeInfo,
   AppUpdateInfo,
   ChatAttachment,
   ChatBlockResponse,
@@ -229,6 +230,7 @@ export const IPC_CHANNELS = {
     getWindowContext: 'app:getWindowContext',
     openWorkspaceWindow: 'app:openWorkspaceWindow',
     getUpdate: 'app:getUpdate',
+    getRuntimeInfo: 'app:getRuntimeInfo',
     checkUpdate: 'app:checkUpdate',
     setUpdateAutomatic: 'app:setUpdateAutomatic',
     installUpdate: 'app:installUpdate',
@@ -507,6 +509,7 @@ export interface PiframeApi {
     getWindowContext: () => Promise<WindowContextInfo>
     openWorkspaceWindow: (workspaceId: string) => Promise<void>
     getUpdate: () => Promise<AppUpdateInfo>
+    getRuntimeInfo: () => Promise<AppRuntimeInfo>
     checkUpdate: () => Promise<AppUpdateInfo>
     setUpdateAutomatic: (automatic: boolean) => Promise<AppUpdateInfo>
     installUpdate: () => Promise<AppUpdateInfo>

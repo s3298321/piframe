@@ -401,6 +401,7 @@ export function KanbanBoard({
       hint: String(benchedCount),
       checked: showBenched,
       checkType: 'checkbox',
+      closeOnSelect: false,
       onSelect: () => setShowBenched((prev) => !prev)
     },
     {
@@ -409,6 +410,7 @@ export function KanbanBoard({
       hint: String(doneCount),
       checked: showDone,
       checkType: 'checkbox',
+      closeOnSelect: false,
       onSelect: () => setShowDone((prev) => !prev)
     }
   ]

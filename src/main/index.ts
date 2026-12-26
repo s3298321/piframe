@@ -66,6 +66,7 @@ import {
 import { VoiceService, wantsMic } from './voice'
 import { createShutdownController } from './shutdown'
 import { createElectronAppUpdater, type AppUpdater } from './updates'
+import { RELEASE_REPO } from '../shared/updates/release'
 import { applyCustomUserDataDir } from './user-data'
 import {
   computeWelcomeMinimumSize,
@@ -1486,6 +1487,16 @@ function registerIpcHandlers(): void {
     if (!appUpdater) throw new Error('AppUpdater is not initialized.')
     return appUpdater.getInfo()
   })
+  ipcMain.handle(IPC_CHANNELS.app.getRuntimeInfo, () => ({
+    appVersion: app.getVersion(),
+    electronVersion: process.versions.electron ?? '',
+    chromeVersion: process.versions.chrome ?? '',
+    nodeVersion: process.versions.node ?? '',
+    platform: process.platform,
+    arch: process.arch,
+    license: 'MIT',
+    repositoryUrl: `https://github.com/${RELEASE_REPO.owner}/${RELEASE_REPO.repo}`
+  }))
   ipcMain.handle(IPC_CHANNELS.app.checkUpdate, () => {
     if (!appUpdater) throw new Error('AppUpdater is not initialized.')
     return appUpdater.check(true)

@@ -2,6 +2,11 @@
  * Shared chrome (pane header, menus, banners, buttons, state cards, reading-size
  * pill, and ask-about pill) comes from @piframe/ui. */
 
+.pte-page,
+.pte-page .pf-pane-header {
+  background: var(--text-editor-bg, #131313);
+}
+
 .pte-page .writing-file-editor {
   flex: 1;
   min-width: 0;

@@ -7,7 +7,6 @@ import {
   createButton,
   createFilePaneHeader,
   createLoadingState,
-  createReadingSizePill,
   createStateCard
 } from '@piframe/ui/dom'
 import { createCodeEditor, type CodeEditorHandle } from './code-editor'
@@ -92,6 +91,8 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
         hint: wordWrap ? 'On' : 'Off',
         checked: wordWrap,
         checkType: 'checkbox',
+        hideCheck: true,
+        closeOnSelect: false,
         onSelect: () => {
           wordWrap = !wordWrap
           editorHandle?.setWordWrap(wordWrap)
@@ -184,16 +185,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   editorHost.className = 'editor-host'
   editorContainer.appendChild(editorHost)
 
-  // Floating reading-size pill (bottom-left)
-  const readingPill = createReadingSizePill({
-    scale: textScale,
-    onChange: (nextScale) => {
-      applyLocalTextScale(nextScale, true)
-    }
-  })
-  readingPill.element.hidden = true
-  readingPill.element.style.display = 'none'
-
   // Floating Ask-about-this pill
   const askPill = createAskAboutPill({
     onAsk: () => {
@@ -211,7 +202,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     conflictBanner,
     loadingEl,
     editorContainer,
-    readingPill.element,
     askPill.element
   )
   container.appendChild(root)
@@ -254,15 +244,11 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     askPill.show(clampedX, clampedY)
   }
 
-  const applyLocalTextScale = (nextScale: number, notifyHost: boolean): void => {
+  const applyLocalTextScale = (nextScale: number): void => {
     const clamped = clampReadingScale(nextScale)
     textScale = clamped
     root.style.setProperty('--reading-scale', String(clamped))
-    readingPill.update(clamped)
     editorHandle?.setTextScale(clamped)
-    if (notifyHost) {
-      ctx.onUpdateTextScale?.(clamped)
-    }
   }
 
   const isDirty = (d: DraftState): boolean => d.content !== d.savedContent
@@ -361,8 +347,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     warningEl = null
     editorContainer.hidden = false
     editorContainer.style.display = ''
-    readingPill.element.hidden = false
-    readingPill.element.style.display = ''
 
     draft = {
       path: filePath,
@@ -402,8 +386,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     loadingEl.style.display = 'none'
     editorContainer.hidden = true
     editorContainer.style.display = 'none'
-    readingPill.element.hidden = true
-    readingPill.element.style.display = 'none'
     warningEl?.remove()
 
     const openBtn = createButton({
@@ -454,7 +436,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   })
 
   const offTextScaleChange = ctx.onTextScaleChange?.((nextScale) => {
-    applyLocalTextScale(nextScale, false)
+    applyLocalTextScale(nextScale)
   })
 
   const offExternalChange = ctx.onExternalChange?.(() => {

@@ -13,10 +13,10 @@ import {
   createButton,
   createLoadingState,
   createPasswordInput,
-  createSettingsCard,
   createSettingsDivider,
   createSettingsHeader,
   createSettingsRow,
+  createSettingsSection,
   createSettingsStack
 } from '@piframe/ui/dom'
 import type {
@@ -75,9 +75,7 @@ export default function mount(
       return
     }
 
-    const statusCard = createSettingsCard({
-      tone: status.initialized && !status.locked ? 'ok' : 'default'
-    })
+    const statusSection = createSettingsSection()
 
     const badge = createBadge({
       label: !status.initialized ? 'Not initialized' : status.locked ? 'Locked' : 'Unlocked',
@@ -101,24 +99,22 @@ export default function mount(
       statusActions.push(lockBtn)
     }
 
-    statusCard.append(
+    statusSection.append(
       createSettingsRow({
         title: 'Vault status',
         actions: statusActions
       }),
-      createSettingsDivider(),
       createSettingsRow({
         title: 'Private files in vault',
         actions: [createBadge({ label: String(status.protectedFileCount), mono: true })]
       }),
-      createSettingsDivider(),
       createSettingsRow({
         title: 'Encryption',
         description: status.algorithmSummary
       })
     )
 
-    root.appendChild(statusCard)
+    root.appendChild(statusSection)
 
     if (!status.initialized) {
       root.appendChild(
@@ -132,7 +128,8 @@ export default function mount(
     }
 
     if (status.locked) {
-      const unlockCard = createSettingsCard()
+      root.appendChild(createSettingsDivider())
+      const unlockSection = createSettingsSection()
       const unlockHeading = document.createElement('h4')
       unlockHeading.textContent = 'Unlock Vault'
 
@@ -197,11 +194,12 @@ export default function mount(
           })
       })
 
-      unlockCard.append(unlockHeading, unlockForm)
-      root.appendChild(unlockCard)
+      unlockSection.append(unlockHeading, unlockForm)
+      root.appendChild(unlockSection)
     }
 
-    const changeCard = createSettingsCard()
+    root.appendChild(createSettingsDivider())
+    const changeSection = createSettingsSection()
     const changeHeading = document.createElement('h4')
     changeHeading.textContent = 'Change Vault Password'
     const changeDesc = document.createElement('p')
@@ -313,8 +311,8 @@ export default function mount(
         })
     })
 
-    changeCard.append(changeHeading, changeDesc, form)
-    root.appendChild(changeCard)
+    changeSection.append(changeHeading, changeDesc, form)
+    root.appendChild(changeSection)
   }
 
   const refresh = (): void => {

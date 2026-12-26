@@ -121,6 +121,8 @@ export interface DomMenuItem {
   hint?: string
   checked?: boolean
   checkType?: 'checkbox' | 'radio'
+  hideCheck?: boolean
+  closeOnSelect?: boolean
   danger?: boolean
   disabled?: boolean
   separatorBefore?: boolean
@@ -149,7 +151,7 @@ export function attachOptionsMenu(options: {
   const { trigger, getItems, heading, align = 'right', panelClassName } = options
   let panel: HTMLDivElement | null = null
   let itemButtons: HTMLButtonElement[] = []
-  let activeIndex = 0
+  let activeIndex = -1
   let currentItems: DomMenuItem[] = []
 
   trigger.setAttribute('aria-haspopup', 'menu')
@@ -189,10 +191,47 @@ export function attachOptionsMenu(options: {
     close(false)
   }
 
+  const refreshItemsInPlace = (): void => {
+    if (!panel) return
+    currentItems = getItems()
+    currentItems.forEach((nextItem, idx) => {
+      const btn = itemButtons[idx]
+      if (!btn) return
+      btn.disabled = Boolean(nextItem.disabled)
+      if (nextItem.checked !== undefined) {
+        btn.setAttribute('aria-checked', String(nextItem.checked))
+      } else {
+        btn.removeAttribute('aria-checked')
+      }
+      btn.classList.toggle('checked', Boolean(nextItem.checked))
+      btn.classList.toggle('pf-menu-item--no-check', Boolean(nextItem.hideCheck))
+      const hintEl = btn.querySelector<HTMLElement>('.pf-menu-item-hint')
+      if (nextItem.hint) {
+        if (hintEl) {
+          hintEl.textContent = nextItem.hint
+        } else {
+          const created = document.createElement('span')
+          created.className = 'pf-menu-item-hint menu-item-hint'
+          created.textContent = nextItem.hint
+          btn.appendChild(created)
+        }
+      } else if (hintEl) {
+        hintEl.remove()
+      }
+    })
+  }
+
   const choose = (item: DomMenuItem): void => {
     if (item.disabled) return
-    close(true)
-    item.onSelect()
+    const shouldClose = item.closeOnSelect ?? true
+    if (shouldClose) {
+      close(true)
+      item.onSelect()
+    } else {
+      item.onSelect()
+      refreshItemsInPlace()
+      panel?.focus({ preventScroll: true })
+    }
   }
 
   const open = (): void => {
@@ -247,7 +286,7 @@ export function attachOptionsMenu(options: {
       }
       btn.className = `pf-menu-item menu-item${item.danger ? ' danger' : ''}${
         item.checked ? ' checked' : ''
-      }`
+      }${item.hideCheck ? ' pf-menu-item--no-check' : ''}`
 
       if (item.icon) {
         const iconWrap = document.createElement('span')
@@ -270,12 +309,24 @@ export function attachOptionsMenu(options: {
       }
 
       btn.addEventListener('mouseenter', () => {
-        activeIndex = index
+        if (currentItems[index]?.disabled) {
+          activeIndex = -1
+        } else {
+          activeIndex = index
+        }
         syncActive()
       })
-      btn.addEventListener('click', () => choose(item))
+      btn.addEventListener('click', () => {
+        const latest = currentItems[index] ?? item
+        choose(latest)
+      })
       itemButtons.push(btn)
       panel!.appendChild(btn)
+    })
+
+    panel.addEventListener('mouseleave', () => {
+      activeIndex = -1
+      syncActive()
     })
 
     document.body.appendChild(panel)
@@ -290,8 +341,7 @@ export function attachOptionsMenu(options: {
     panel.style.top = `${top}px`
     panel.style.left = `${left}px`
 
-    const checkedIdx = currentItems.findIndex((i) => i.checked)
-    activeIndex = checkedIdx >= 0 ? checkedIdx : 0
+    activeIndex = -1
     syncActive()
 
     panel.addEventListener('keydown', (event: KeyboardEvent) => {
@@ -302,7 +352,12 @@ export function attachOptionsMenu(options: {
         event.preventDefault()
         if (!currentItems.length) return
         const step = event.key === 'ArrowDown' ? 1 : -1
-        activeIndex = (activeIndex + step + currentItems.length) % currentItems.length
+        activeIndex =
+          activeIndex < 0
+            ? step > 0
+              ? 0
+              : currentItems.length - 1
+            : (activeIndex + step + currentItems.length) % currentItems.length
         syncActive()
       } else if (event.key === 'Home' || event.key === 'End') {
         event.preventDefault()
@@ -311,7 +366,7 @@ export function attachOptionsMenu(options: {
         syncActive()
       } else if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault()
-        const selected = currentItems[activeIndex]
+        const selected = activeIndex >= 0 ? currentItems[activeIndex] : undefined
         if (selected) choose(selected)
       }
     })

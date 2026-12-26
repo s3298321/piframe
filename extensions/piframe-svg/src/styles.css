@@ -2,9 +2,14 @@
    Generic chrome (header, segmented switch, options menu, banners, toolbar, buttons, inputs,
    loading/state cards, reading-size pill, tooltips, and ask-about pill) is provided by @piframe/ui (.pf-*). */
 
+.piframe-svg-root,
+.piframe-svg-root .pf-pane-header {
+  background: var(--text-editor-bg, #131313);
+}
+
 .piframe-svg-root[data-appearance='dark'] {
   color-scheme: dark;
-  --svg-backdrop: color-mix(in srgb, var(--bg, #111110) 86%, #888);
+  --svg-backdrop: var(--text-editor-bg, #131313);
   --svg-checker-a: #252529;
   --svg-checker-b: #1c1c20;
   --svg-frame-shadow: 0 2px 14px rgb(0 0 0 / 0.36);
@@ -12,7 +17,7 @@
 
 .piframe-svg-root[data-appearance='light'] {
   color-scheme: light;
-  --svg-backdrop: color-mix(in srgb, var(--bg, #faf8f5) 88%, #888);
+  --svg-backdrop: var(--text-editor-bg, #f6f4f0);
   --svg-checker-a: #f0efec;
   --svg-checker-b: #e2e0dc;
   --svg-frame-shadow: 0 2px 12px rgb(0 0 0 / 0.14);
@@ -54,7 +59,7 @@
   min-height: 0;
   overflow: auto;
   display: flex;
-  background: var(--svg-backdrop, color-mix(in srgb, var(--bg, #111110) 86%, #888));
+  background: var(--svg-backdrop, var(--text-editor-bg, #131313));
 }
 
 .piframe-svg-root .svg-scroll.pannable {

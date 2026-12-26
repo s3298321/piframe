@@ -1135,3 +1135,14 @@ export interface AppUpdateInfo {
   /** GitHub Releases URL for manual download when in-place replacement is unavailable. */
   downloadUrl: string
 }
+
+export interface AppRuntimeInfo {
+  appVersion: string
+  electronVersion: string
+  chromeVersion: string
+  nodeVersion: string
+  platform: string
+  arch: string
+  license: string
+  repositoryUrl: string
+}

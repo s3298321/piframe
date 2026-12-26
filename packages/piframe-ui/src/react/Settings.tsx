@@ -114,6 +114,22 @@ export function SettingsCard({
   return <div className={classes}>{children}</div>
 }
 
+export interface SettingsSectionProps {
+  className?: string
+  children: ReactNode
+}
+
+export function SettingsSection({
+  className = '',
+  children
+}: SettingsSectionProps): JSX.Element {
+  return (
+    <div className={className ? `pf-settings-section ${className}` : 'pf-settings-section'}>
+      {children}
+    </div>
+  )
+}
+
 export interface SettingsRowProps {
   title: ReactNode
   description?: ReactNode

@@ -1,5 +1,26 @@
 /* WorkspaceView & Direct ESM Extension Mount host layout */
 
+.piframe-files-sidebar-host {
+  flex: 0 0 auto;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+
+.piframe-files-sidebar-host[data-active='false'] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--pill-header-height, 40px) + 20px);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.piframe-files-sidebar-host[data-active='false'] * {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 .piframe-center-column {
   flex: 1 1 0;
   min-width: 0;
@@ -112,7 +133,9 @@
 
 .extension-mount-host.file-layer-prompt-workspace .extension-mount-canvas,
 .extension-mount-host.file-layer-prompt-modal-mount,
-.extension-mount-host.file-layer-prompt-modal-mount .extension-mount-canvas {
+.extension-mount-host.file-layer-prompt-modal-mount .extension-mount-canvas,
+.extension-mount-host.settings-extension-mount,
+.extension-mount-host.settings-extension-mount .extension-mount-canvas {
   height: auto;
 }
 

@@ -201,6 +201,15 @@
   display: none;
 }
 
+.voice-transition-shell-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  contain: strict;
+  pointer-events: none;
+  overflow: hidden;
+}
+
 .voice-transition-overlay {
   position: absolute;
   inset: 0;

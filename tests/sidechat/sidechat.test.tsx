@@ -1193,4 +1193,60 @@ describe('SideChatPanel', () => {
       localStorage.clear()
     }
   })
+
+  it('falls back to a configured available model instead of displaying a stale unconfigured session model', () => {
+    const staleSession = makeSession({
+      id: 'session-stale-claude',
+      provider: 'anthropic',
+      modelId: 'claude-sonnet-4-5'
+    })
+    const chat = makeChatState({
+      activeSession: staleSession,
+      sessions: [staleSession],
+      activeId: staleSession.id,
+      models: [
+        {
+          provider: 'anthropic',
+          id: 'claude-sonnet-4-5',
+          name: 'Claude Sonnet 4.5',
+          reasoning: true,
+          input: ['text', 'image'],
+          contextWindow: 200000,
+          maxTokens: 8192,
+          available: false
+        },
+        {
+          provider: 'openai-codex',
+          id: 'gpt-5-codex',
+          name: 'GPT-5 Codex',
+          reasoning: true,
+          input: ['text', 'image'],
+          contextWindow: 200000,
+          maxTokens: 16384,
+          available: true
+        }
+      ]
+    })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible
+          width={420}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const modelBtn = container.querySelector<HTMLButtonElement>('button.sidechat-model')!
+    expect(modelBtn.textContent).toContain('GPT-5 Codex')
+    expect(modelBtn.textContent).not.toContain('claude-sonnet-4-5')
+  })
 })

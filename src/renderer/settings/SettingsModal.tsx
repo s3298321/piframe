@@ -3,6 +3,7 @@ import type { JSX } from 'react'
 import {
   BUILTIN_SETTINGS_TAB_IDS,
   DEFAULT_THREAD_TITLE_GENERATION_SETTINGS,
+  type AppRuntimeInfo,
   type BuiltinSettingsTab,
   type CustomProviderApi,
   type CustomProviderConfig,
@@ -58,6 +59,24 @@ import McpSettingsTab from './McpSettingsTab'
 export type SettingsTab = SettingsTabId
 
 const PIFRAME_VERSION = '0.1.0'
+const PIFRAME_REPOSITORY_URL = 'https://github.com/s3298321/piframe'
+
+function formatOperatingSystem(platform: string): string {
+  switch (platform) {
+    case 'darwin':
+      return 'macOS'
+    case 'win32':
+      return 'Windows'
+    case 'linux':
+      return 'Linux'
+    default:
+      return platform
+  }
+}
+
+function formatResourceCount(count: number, singular: string, plural = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : plural}`
+}
 const MASKED_API_KEY_VALUE = '•'.repeat(24)
 
 export interface SettingsModalProps {
@@ -223,6 +242,7 @@ export default function SettingsModal({
   const [customProviders, setCustomProviders] = useState<CustomProviderConfig[]>([])
   const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<string, string>>({})
   const [activeOAuth, setActiveOAuth] = useState<ActiveOAuthUi | null>(null)
+  const settledOAuthFlowsRef = useRef<Set<string>>(new Set())
   const [oauthPromptInput, setOauthPromptInput] = useState('')
   const [providerSearch, setProviderSearch] = useState('')
 
@@ -302,8 +322,9 @@ export default function SettingsModal({
     }
   }, [clearInstallFeedbackTimers])
 
-  // Pi environment info (shown on About & Providers/Extensions)
+  // Pi environment & runtime info (shown on About & Providers/Extensions)
   const [envInfo, setEnvInfo] = useState<PiEnvironmentInfo | null>(null)
+  const [runtimeInfo, setRuntimeInfo] = useState<AppRuntimeInfo | null>(null)
   const [commands, setCommands] = useState<ExtensionCommandInfo[]>([])
 
   // Shared modal status
@@ -439,6 +460,7 @@ export default function SettingsModal({
     try {
       const [
         env,
+        runtime,
         provList,
         modelList,
         voiceList,
@@ -450,6 +472,9 @@ export default function SettingsModal({
         skillList
       ] = await Promise.all([
         window.piframe.pi.getEnvironment().catch(() => null),
+        typeof window.piframe.app?.getRuntimeInfo === 'function'
+          ? window.piframe.app.getRuntimeInfo().catch(() => null)
+          : Promise.resolve(null),
         window.piframe.pi.listProviders().catch(() => [] as PiProviderInfo[]),
         typeof window.piframe.pi.listModels === 'function'
           ? window.piframe.pi.listModels().catch(() => [] as PiModelInfo[])
@@ -471,6 +496,7 @@ export default function SettingsModal({
           : Promise.resolve([] as PiSkillDescriptor[])
       ])
       setEnvInfo(env)
+      setRuntimeInfo(runtime)
       setProviders(provList)
       setModels(modelList)
       setVoiceProviders(voiceList)
@@ -502,6 +528,7 @@ export default function SettingsModal({
   useEffect(() => {
     const off = window.piframe.pi.onAuthFlowEvent((event: PiAuthFlowEvent) => {
       if (event.type === 'success') {
+        settledOAuthFlowsRef.current.add(event.flowId)
         setActiveOAuth(null)
         setOauthPromptInput('')
         setNotice(`Signed in to ${event.providerId}.`)
@@ -510,6 +537,7 @@ export default function SettingsModal({
         return
       }
       if (event.type === 'error') {
+        settledOAuthFlowsRef.current.add(event.flowId)
         setActiveOAuth(null)
         setOauthPromptInput('')
         setError(event.message)
@@ -609,7 +637,12 @@ export default function SettingsModal({
     setNotice(null)
     try {
       const { flowId } = await window.piframe.pi.startOAuthLogin(providerId)
-      setActiveOAuth({ flowId, providerId, statusText: 'Starting browser sign-in…' })
+      if (settledOAuthFlowsRef.current.has(flowId)) return
+      setActiveOAuth((prev) =>
+        prev && prev.flowId === flowId
+          ? prev
+          : { flowId, providerId, statusText: 'Starting sign-in…' }
+      )
     } catch (err) {
       setError((err as Error).message)
     }
@@ -1037,11 +1070,11 @@ export default function SettingsModal({
       title={title}
       lead={
         <>
-          Editing{' '}
+          From{' '}
           <code>
             {activePiframeScope === 'vault' ? '.piframe/settings.json' : '~/.piframe/settings.json'}
           </code>
-          {activePiframeScope === 'vault' ? ' (overrides global)' : ''}.
+          .
         </>
       }
       actions={
@@ -1233,7 +1266,8 @@ export default function SettingsModal({
               tab !== 'appearance' &&
               tab !== 'extensions' &&
               tab !== 'mcp' &&
-              tab !== 'codemode' && <h3>{activeBuiltinTab.label}</h3>}
+              tab !== 'codemode' &&
+              tab !== 'about' && <h3>{activeBuiltinTab.label}</h3>}
             {(tab === 'chat' || tab === 'appearance') &&
               activeBuiltinTab &&
               renderPiframeSettingsHeader(activeBuiltinTab.label)}
@@ -1281,77 +1315,10 @@ export default function SettingsModal({
             {tab === 'providers' && (
               <div className="settings-section-stack">
                 <p className="meta" style={{ marginTop: 0 }}>
-                  Providers and logins are stored globally in{' '}
-                  <code>{envInfo?.agentDir || '~/.pi/agent'}</code> and shared automatically with
-                  the <code>pi</code> CLI.
+                  Providers and logins are stored in{' '}
+                  <code>{envInfo?.agentDir || '~/.pi/agent'}</code> and shared between pi and
+                  piframe.
                 </p>
-
-                {activeOAuth && (
-                  <div className="settings-card settings-oauth-card">
-                    <div className="settings-row-between">
-                      <strong>Signing in to {activeOAuth.providerId}</strong>
-                      <ActionButton
-                        icon="close"
-                        className="ghost"
-                        onClick={() => void handleCancelOAuth()}
-                      >
-                        Cancel
-                      </ActionButton>
-                    </div>
-                    <p className="meta">{activeOAuth.statusText}</p>
-                    {activeOAuth.authUrl && (
-                      <ActionButton
-                        icon="externalLink"
-                        className="secondary"
-                        onClick={() => void window.piframe.app.openExternal(activeOAuth.authUrl!)}
-                      >
-                        Open Sign-in Page
-                      </ActionButton>
-                    )}
-                    {activeOAuth.deviceCode && (
-                      <div className="settings-device-code">
-                        <code>{activeOAuth.deviceCode.userCode}</code>
-                      </div>
-                    )}
-                    {activeOAuth.prompt && (
-                      <div className="settings-oauth-prompt">
-                        <label>{activeOAuth.prompt.message}</label>
-                        {activeOAuth.prompt.options ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                            {activeOAuth.prompt.options.map((opt) => (
-                              <Button
-                                key={opt.id}
-                                variant="secondary"
-                                block
-                                onClick={() => void handleSubmitOAuthPrompt(opt.id)}
-                              >
-                                {opt.label}
-                              </Button>
-                            ))}
-                          </div>
-                        ) : (
-                          <form
-                            className="settings-inline-form"
-                            onSubmit={(e) => {
-                              e.preventDefault()
-                              void handleSubmitOAuthPrompt()
-                            }}
-                          >
-                            <input
-                              type="text"
-                              value={oauthPromptInput}
-                              placeholder={activeOAuth.prompt.placeholder ?? 'Paste code…'}
-                              onChange={(e) => setOauthPromptInput(e.target.value)}
-                            />
-                            <ActionButton type="submit" icon="check">
-                              Submit
-                            </ActionButton>
-                          </form>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
 
                 <input
                   type="search"
@@ -1361,82 +1328,213 @@ export default function SettingsModal({
                   onChange={(e) => setProviderSearch(e.target.value)}
                 />
 
-                {loading && providers.length === 0 ? (
-                  <p className="meta">Loading providers…</p>
-                ) : connectedProviderCards.length === 0 && availableProviderCards.length === 0 ? (
-                  providerSearch.trim() ? (
-                    <p className="meta">
-                      No providers match &ldquo;{providerSearch.trim()}&rdquo;.
-                    </p>
-                  ) : null
-                ) : (
-                  (() => {
-                    const renderProviderCard = ({
-                      provider,
-                      mode,
-                      split,
-                      configured: cardConfigured
-                    }: ProviderCardEntry) => {
-                      const isApiKeyCard = mode === 'apikey'
-                      const hasApiKeyDraft = Object.prototype.hasOwnProperty.call(
-                        apiKeyDrafts,
-                        provider.id
-                      )
-                      const showMaskedApiKey = isApiKeyCard && cardConfigured && !hasApiKeyDraft
-                      const apiKeyInputValue = showMaskedApiKey
-                        ? MASKED_API_KEY_VALUE
-                        : (apiKeyDrafts[provider.id] ?? '')
-                      const canSaveApiKey =
-                        !busy && !showMaskedApiKey && Boolean((apiKeyDrafts[provider.id] ?? '').trim())
-                      return (
-                        <div key={`${provider.id}:${mode}`} className="settings-card">
-                          <div className="settings-row-between">
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                              <ProviderLogo
-                                providerId={provider.id}
-                                name={provider.name}
-                                size={18}
-                              />
-                              <div>
-                                <strong>{provider.name}</strong>
-                                <span className="meta" style={{ marginLeft: '0.45rem' }}>
-                                  {provider.id}
-                                  {split
-                                    ? mode === 'oauth'
-                                      ? ' · OAuth'
-                                      : ' · API Key'
-                                    : ''}
-                                </span>
-                              </div>
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                              {cardConfigured ? (
-                                <>
-                                  <span className="plugin-chip">
-                                    {provider.usingOAuth
-                                      ? 'OAuth'
-                                      : provider.authSource === 'environment'
-                                        ? 'Env'
-                                        : 'Connected'}
-                                  </span>
-                                  {provider.authSource === 'stored' && (
-                                    <ActionButton
-                                      icon={isApiKeyCard ? 'close' : 'signOut'}
-                                      className="ghost"
-                                      disabled={busy}
-                                      onClick={() => void handleLogout(provider.id, isApiKeyCard)}
-                                    >
-                                      {isApiKeyCard ? 'Remove' : 'Sign out'}
-                                    </ActionButton>
-                                  )}
-                                </>
-                              ) : (
-                                <span className="meta">Not configured</span>
+                {(() => {
+                  const renderOAuthFlowBody = (oauth: ActiveOAuthUi): JSX.Element => {
+                    const showStatusLine =
+                      !oauth.prompt && !oauth.deviceCode && !oauth.authUrl
+                    return (
+                      <div className="settings-oauth-flow">
+                        {oauth.authUrl && (
+                          <div className="settings-oauth-status-row">
+                            <span className="meta">
+                              {oauth.statusText || 'Complete sign-in in your browser.'}
+                            </span>
+                            <ActionButton
+                              icon="externalLink"
+                              className="secondary"
+                              onClick={() =>
+                                void window.piframe.app.openExternal(oauth.authUrl!)
+                              }
+                            >
+                              Open Sign-in Page
+                            </ActionButton>
+                          </div>
+                        )}
+
+                        {oauth.deviceCode && (
+                          <div className="settings-oauth-device-row">
+                            <span className="meta">
+                              {oauth.deviceCode.verificationUri
+                                ? `Enter code at ${oauth.deviceCode.verificationUri}`
+                                : oauth.statusText}
+                            </span>
+                            <div className="settings-oauth-device-actions">
+                              <code className="settings-device-code">
+                                {oauth.deviceCode.userCode}
+                              </code>
+                              <ActionButton
+                                icon="copy"
+                                className="secondary"
+                                onClick={() =>
+                                  void navigator.clipboard?.writeText(
+                                    oauth.deviceCode!.userCode
+                                  )
+                                }
+                              >
+                                Copy
+                              </ActionButton>
+                              {!oauth.authUrl && oauth.deviceCode.verificationUri && (
+                                <ActionButton
+                                  icon="externalLink"
+                                  className="secondary"
+                                  onClick={() =>
+                                    void window.piframe.app.openExternal(
+                                      oauth.deviceCode!.verificationUri
+                                    )
+                                  }
+                                >
+                                  Open Page
+                                </ActionButton>
                               )}
                             </div>
                           </div>
+                        )}
 
-                          {mode !== 'none' && (
+                        {oauth.prompt && (
+                          <div className="settings-oauth-prompt">
+                            <span className="settings-oauth-prompt-label">
+                              {oauth.prompt.message}
+                            </span>
+                            {oauth.prompt.options ? (
+                              <div className="settings-oauth-options">
+                                {oauth.prompt.options.map((opt, idx) => (
+                                  <Button
+                                    key={opt.id}
+                                    variant={idx === 0 ? 'primary' : 'secondary'}
+                                    onClick={() => void handleSubmitOAuthPrompt(opt.id)}
+                                  >
+                                    {opt.label}
+                                  </Button>
+                                ))}
+                              </div>
+                            ) : (
+                              <form
+                                className="settings-inline-form"
+                                onSubmit={(e) => {
+                                  e.preventDefault()
+                                  void handleSubmitOAuthPrompt()
+                                }}
+                              >
+                                <input
+                                  type="text"
+                                  value={oauthPromptInput}
+                                  placeholder={oauth.prompt.placeholder ?? 'Paste code…'}
+                                  onChange={(e) => setOauthPromptInput(e.target.value)}
+                                />
+                                <ActionButton type="submit" icon="check">
+                                  Submit
+                                </ActionButton>
+                              </form>
+                            )}
+                          </div>
+                        )}
+
+                        {showStatusLine && (
+                          <div className="settings-oauth-status-row">
+                            <span className="settings-oauth-spinner" aria-hidden="true" />
+                            <span className="meta">{oauth.statusText}</span>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  }
+
+                  const activeOAuthVisibleInCards = Boolean(
+                    activeOAuth &&
+                      [...connectedProviderCards, ...availableProviderCards].some(
+                        (entry) =>
+                          entry.mode === 'oauth' &&
+                          entry.provider.id === activeOAuth.providerId
+                      )
+                  )
+
+                  const renderProviderCard = ({
+                    provider,
+                    mode,
+                    split,
+                    configured: cardConfigured
+                  }: ProviderCardEntry) => {
+                    const isApiKeyCard = mode === 'apikey'
+                    const isOAuthActive =
+                      mode === 'oauth' && activeOAuth?.providerId === provider.id
+                    const hasApiKeyDraft = Object.prototype.hasOwnProperty.call(
+                      apiKeyDrafts,
+                      provider.id
+                    )
+                    const showMaskedApiKey = isApiKeyCard && cardConfigured && !hasApiKeyDraft
+                    const apiKeyInputValue = showMaskedApiKey
+                      ? MASKED_API_KEY_VALUE
+                      : (apiKeyDrafts[provider.id] ?? '')
+                    const canSaveApiKey =
+                      !busy &&
+                      !showMaskedApiKey &&
+                      Boolean((apiKeyDrafts[provider.id] ?? '').trim())
+                    return (
+                      <div
+                        key={`${provider.id}:${mode}`}
+                        className={`settings-card${isOAuthActive ? ' settings-card-oauth-active' : ''}`}
+                      >
+                        <div className="settings-row-between">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <ProviderLogo
+                              providerId={provider.id}
+                              name={provider.name}
+                              size={18}
+                            />
+                            <div>
+                              <strong>{provider.name}</strong>
+                              <span className="meta" style={{ marginLeft: '0.45rem' }}>
+                                {provider.id}
+                                {split
+                                  ? mode === 'oauth'
+                                    ? ' · OAuth'
+                                    : ' · API Key'
+                                  : ''}
+                              </span>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                            {isOAuthActive ? (
+                              <>
+                                <span className="meta">Signing in…</span>
+                                <ActionButton
+                                  icon="close"
+                                  className="ghost"
+                                  onClick={() => void handleCancelOAuth()}
+                                >
+                                  Cancel
+                                </ActionButton>
+                              </>
+                            ) : cardConfigured ? (
+                              <>
+                                <span className="plugin-chip">
+                                  {provider.usingOAuth
+                                    ? 'OAuth'
+                                    : provider.authSource === 'environment'
+                                      ? 'Env'
+                                      : 'Connected'}
+                                </span>
+                                {provider.authSource === 'stored' && (
+                                  <ActionButton
+                                    icon={isApiKeyCard ? 'close' : 'signOut'}
+                                    className="ghost"
+                                    disabled={busy}
+                                    onClick={() => void handleLogout(provider.id, isApiKeyCard)}
+                                  >
+                                    {isApiKeyCard ? 'Remove' : 'Sign out'}
+                                  </ActionButton>
+                                )}
+                              </>
+                            ) : (
+                              <span className="meta">Not configured</span>
+                            )}
+                          </div>
+                        </div>
+
+                        {isOAuthActive && activeOAuth ? (
+                          renderOAuthFlowBody(activeOAuth)
+                        ) : (
+                          mode !== 'none' && (
                             <div className="settings-provider-controls">
                               {mode === 'oauth' && (
                                 <ActionButton
@@ -1503,33 +1601,62 @@ export default function SettingsModal({
                                 </form>
                               )}
                             </div>
-                          )}
-                        </div>
-                      )
-                    }
-
-                    return (
-                      <>
-                        {connectedProviderCards.length > 0 && (
-                          <div className="settings-block" data-provider-section="connected">
-                            <strong>Connected ({connectedProviderCards.length})</strong>
-                            <div className="settings-card-list">
-                              {connectedProviderCards.map(renderProviderCard)}
-                            </div>
-                          </div>
+                          )
                         )}
-                        {availableProviderCards.length > 0 && (
-                          <div className="settings-block" data-provider-section="available">
-                            <strong>Available ({availableProviderCards.length})</strong>
-                            <div className="settings-card-list">
-                              {availableProviderCards.map(renderProviderCard)}
-                            </div>
-                          </div>
-                        )}
-                      </>
+                      </div>
                     )
-                  })()
-                )}
+                  }
+
+                  return (
+                    <>
+                      {activeOAuth && !activeOAuthVisibleInCards && (
+                        <div className="settings-card settings-card-oauth-active">
+                          <div className="settings-row-between">
+                            <strong>Signing in to {activeOAuth.providerId}</strong>
+                            <ActionButton
+                              icon="close"
+                              className="ghost"
+                              onClick={() => void handleCancelOAuth()}
+                            >
+                              Cancel
+                            </ActionButton>
+                          </div>
+                          {renderOAuthFlowBody(activeOAuth)}
+                        </div>
+                      )}
+
+                      {loading && providers.length === 0 ? (
+                        <p className="meta">Loading providers…</p>
+                      ) : connectedProviderCards.length === 0 &&
+                        availableProviderCards.length === 0 ? (
+                        providerSearch.trim() ? (
+                          <p className="meta">
+                            No providers match &ldquo;{providerSearch.trim()}&rdquo;.
+                          </p>
+                        ) : null
+                      ) : (
+                        <>
+                          {connectedProviderCards.length > 0 && (
+                            <div className="settings-block" data-provider-section="connected">
+                              <strong>Connected ({connectedProviderCards.length})</strong>
+                              <div className="settings-card-list">
+                                {connectedProviderCards.map(renderProviderCard)}
+                              </div>
+                            </div>
+                          )}
+                          {availableProviderCards.length > 0 && (
+                            <div className="settings-block" data-provider-section="available">
+                              <strong>Available ({availableProviderCards.length})</strong>
+                              <div className="settings-card-list">
+                                {availableProviderCards.map(renderProviderCard)}
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </>
+                  )
+                })()}
 
                 <div className="settings-divider" />
                 <div className="settings-row-between">
@@ -1686,7 +1813,7 @@ export default function SettingsModal({
                 )}
 
                 <div className="settings-install-block">
-                  <div className="settings-card settings-install-card">
+                  <div className="settings-install-section">
                     <strong>Install Pi Package / Extension</strong>
                     <form
                       className="settings-inline-form"
@@ -2131,7 +2258,7 @@ export default function SettingsModal({
                   <p className="meta">This vault uses global chat settings. Trust the vault in Extensions to enable provider overrides.</p>
                 )}
                 {!providerOverridesBlocked && displayedSettings && (
-                  <div className="settings-card settings-title-gen-card">
+                  <div className="settings-section settings-title-gen-section">
                     <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
                       <div style={{ flex: '1 1 0', minWidth: 0 }}>
                         <div className="settings-card-title-row">
@@ -2243,8 +2370,10 @@ export default function SettingsModal({
                 )}
 
                 {!providerOverridesBlocked && displayedSettings && (
-                  <div className="settings-card settings-voice-card">
-                    {(() => {
+                  <>
+                    <div className="settings-divider" />
+                    <div className="settings-section settings-voice-section">
+                      {(() => {
                       const configuredVoiceProviders = voiceProviders.filter((p) => p.available)
                       const activeVoiceProvider =
                         (displayedSettings.voiceProvider
@@ -2375,12 +2504,15 @@ export default function SettingsModal({
                         </>
                       )
                     })()}
-                  </div>
+                    </div>
+                  </>
                 )}
 
                 {!providerOverridesBlocked && displayedSettings && (
-                  <div className="settings-card settings-dictation-card">
-                    {(() => {
+                  <>
+                    <div className="settings-divider" />
+                    <div className="settings-section settings-dictation-section">
+                      {(() => {
                       const configuredDictationProviders = dictationProviders.filter(
                         (p) => p.available
                       )
@@ -2500,7 +2632,8 @@ export default function SettingsModal({
                         </>
                       )
                     })()}
-                  </div>
+                    </div>
+                  </>
                 )}
               </div>
             )}
@@ -2508,7 +2641,7 @@ export default function SettingsModal({
             {/* ==================== APPEARANCE TAB ==================== */}
             {tab === 'appearance' && (
               <div className="settings-section-stack">
-                <div className="settings-card">
+                <div className="settings-section">
                   <div className="settings-card-title-row">
                     <strong>Theme</strong>
                     {renderOverrideControls(['theme'], 'theme')}
@@ -2563,10 +2696,12 @@ export default function SettingsModal({
                 </div>
 
                 {displayedSettings && (
-                  <div className="settings-card">
-                    <div className="settings-row-between">
-                      <div className="settings-card-title-row">
-                        <strong>Text Size</strong>
+                  <>
+                    <div className="settings-divider" />
+                    <div className="settings-section">
+                      <div className="settings-row-between">
+                        <div className="settings-card-title-row">
+                          <strong>Text Size</strong>
                         {renderOverrideControls(['textScale'], 'text size')}
                       </div>
                       <div className="settings-text-size-control">
@@ -2619,15 +2754,18 @@ export default function SettingsModal({
                         </Button>
                       </div>
                     </div>
-                  </div>
+                    </div>
+                  </>
                 )}
 
                 {displayedSettings && (
-                  <div className="settings-card">
-                    <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
-                      <div style={{ flex: '1 1 0', minWidth: 0 }}>
-                        <div className="settings-card-title-row">
-                          <strong>Show hidden files</strong>
+                  <>
+                    <div className="settings-divider" />
+                    <div className="settings-section">
+                      <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
+                        <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                          <div className="settings-card-title-row">
+                            <strong>Show hidden files</strong>
                           {renderOverrideControls(['showHiddenFiles'], 'show hidden files')}
                         </div>
                         <p className="meta" style={{ margin: '0.15rem 0 0' }}>
@@ -2643,7 +2781,8 @@ export default function SettingsModal({
                         }
                       />
                     </div>
-                  </div>
+                    </div>
+                  </>
                 )}
               </div>
             )}
@@ -2652,11 +2791,9 @@ export default function SettingsModal({
             {tab === 'updates' && (
               <div className="settings-section-stack">
                 {!appUpdate ? (
-                  <div className="settings-card">
-                    <p className="meta" style={{ margin: 0 }}>
-                      Loading…
-                    </p>
-                  </div>
+                  <p className="meta" style={{ margin: 0 }}>
+                    Loading…
+                  </p>
                 ) : (
                   (() => {
                     const status = appUpdate.status
@@ -2667,7 +2804,7 @@ export default function SettingsModal({
                     const notesUrl = 'notesUrl' in status ? status.notesUrl : undefined
                     return (
                       <>
-                        <div className="settings-card">
+                        <div className="settings-section">
                           <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
                             <div style={{ flex: '1 1 0', minWidth: 0 }}>
                               <strong>Check for updates automatically</strong>
@@ -2687,7 +2824,9 @@ export default function SettingsModal({
                           </div>
                         </div>
 
-                        <div className="settings-card">
+                        <div className="settings-divider" />
+
+                        <div className="settings-section">
                           <p className="meta" style={{ margin: 0 }}>
                             This is piframe <code>v{appUpdate.currentVersion}</code>.
                             {appUpdate.checkedAt !== null &&
@@ -2814,59 +2953,133 @@ export default function SettingsModal({
             )}
 
             {/* ==================== ABOUT TAB ==================== */}
-            {tab === 'about' && (
-              <div className="settings-section-stack">
-                <div className="settings-card">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                    <PiframeLogo size={24} decorative />
-                    <div>
-                      <strong>piframe</strong>
-                      <span className="meta" style={{ marginLeft: '0.45rem' }}>
-                        v{appUpdate?.currentVersion ?? PIFRAME_VERSION}
-                      </span>
+            {tab === 'about' && (() => {
+              const displayVersion = (
+                appUpdate?.currentVersion ??
+                runtimeInfo?.appVersion ??
+                PIFRAME_VERSION
+              ).replace(/^v/, '')
+              const repoUrl = runtimeInfo?.repositoryUrl || PIFRAME_REPOSITORY_URL
+              const repoDisplay = repoUrl.replace(/^https?:\/\//, '')
+              const loadedSummary = [
+                formatResourceCount(envInfo?.loadedExtensionCount ?? 0, 'extension'),
+                formatResourceCount(envInfo?.loadedSkillCount ?? 0, 'skill'),
+                formatResourceCount(envInfo?.loadedPromptCount ?? 0, 'prompt'),
+                formatResourceCount(commands.length, 'slash command')
+              ].join(', ')
+
+              return (
+                <div className="settings-section-stack settings-about-stack">
+                  <div className="settings-about-head">
+                    <div className="settings-about-brand">
+                      <PiframeLogo size={22} decorative />
+                      <h3>piframe</h3>
                     </div>
+                    <p className="settings-about-tagline">
+                      Minimal local-first Electron workspace and extension platform powered by pi.
+                    </p>
                   </div>
-                  <p className="meta" style={{ margin: '0.45rem 0 0' }}>
-                    Minimal local-first Electron workspace and extension platform powered by pi.
-                    {vaultPath ? (
+
+                  <dl className="settings-about-list">
+                    <dt>App version</dt>
+                    <dd>{displayVersion}</dd>
+
+                    <dt>Pi SDK</dt>
+                    <dd>{envInfo?.sdkVersion || 'embedded'}</dd>
+
+                    {runtimeInfo?.electronVersion && (
                       <>
-                        <br />
-                        Active vault: <code>{vaultPath}</code>
+                        <dt>Electron</dt>
+                        <dd>{runtimeInfo.electronVersion}</dd>
                       </>
-                    ) : null}
-                  </p>
-                </div>
+                    )}
 
-                <div className="settings-card">
-                  <strong>Pi SDK Environment</strong>
-                  <p className="meta" style={{ margin: '0.35rem 0 0' }}>
-                    SDK version: <code>{envInfo?.sdkVersion || 'embedded'}</code>
-                    <br />
-                    Global agent dir: <code>{envInfo?.agentDir || '~/.pi/agent'}</code>
-                    <br />
-                    Loaded: {envInfo?.loadedExtensionCount ?? 0} extension(s),{' '}
-                    {envInfo?.loadedSkillCount ?? 0} skill(s), {envInfo?.loadedPromptCount ?? 0}{' '}
-                    prompt(s), {commands.length} slash command(s)
-                  </p>
-                </div>
+                    {runtimeInfo?.chromeVersion && (
+                      <>
+                        <dt>Chromium</dt>
+                        <dd>{runtimeInfo.chromeVersion}</dd>
+                      </>
+                    )}
 
-                {envInfo && envInfo.diagnostics.length > 0 && (
-                  <div className="settings-card">
-                    <strong>Resource Diagnostics</strong>
-                    <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.1rem', fontSize: '0.82rem' }}>
-                      {envInfo.diagnostics.map((d, i) => (
-                        <li
-                          key={i}
-                          style={{ color: d.level === 'error' ? 'var(--err)' : undefined }}
+                    {runtimeInfo?.nodeVersion && (
+                      <>
+                        <dt>Node.js</dt>
+                        <dd>{runtimeInfo.nodeVersion}</dd>
+                      </>
+                    )}
+
+                    {runtimeInfo?.platform && (
+                      <>
+                        <dt>Operating system</dt>
+                        <dd>{formatOperatingSystem(runtimeInfo.platform)}</dd>
+                      </>
+                    )}
+
+                    {runtimeInfo?.arch && (
+                      <>
+                        <dt>Architecture</dt>
+                        <dd>{runtimeInfo.arch}</dd>
+                      </>
+                    )}
+
+                    <dt>Global agent dir</dt>
+                    <dd className="settings-about-mono">{envInfo?.agentDir || '~/.pi/agent'}</dd>
+
+                    {vaultPath && (
+                      <>
+                        <dt>Active vault</dt>
+                        <dd className="settings-about-mono">{vaultPath}</dd>
+                      </>
+                    )}
+
+                    <dt>Loaded</dt>
+                    <dd>{loadedSummary}</dd>
+
+                    <dt>License</dt>
+                    <dd>{runtimeInfo?.license || 'MIT'}</dd>
+
+                    <dt>Repository</dt>
+                    <dd>
+                      <a
+                        href={repoUrl}
+                        className="settings-about-link"
+                        onClick={(e) => {
+                          e.preventDefault()
+                          void window.piframe.app.openExternal(repoUrl)
+                        }}
+                      >
+                        {repoDisplay}
+                      </a>
+                    </dd>
+                  </dl>
+
+                  {envInfo && envInfo.diagnostics.length > 0 && (
+                    <>
+                      <div className="settings-divider" />
+                      <div className="settings-section">
+                        <strong>Resource Diagnostics</strong>
+                        <ul
+                          style={{
+                            margin: '0.4rem 0 0',
+                            paddingLeft: '1.1rem',
+                            fontSize: '0.82rem'
+                          }}
                         >
-                          {d.message}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
+                          {envInfo.diagnostics.map((d, i) => (
+                            <li
+                              key={i}
+                              style={{ color: d.level === 'error' ? 'var(--err)' : undefined }}
+                            >
+                              {d.message}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )
+            })()}
 
             {/* ==================== EXTENSION SETTINGS TAB ==================== */}
             {activeExtensionTab && activeExtensionTabContext && (

@@ -14,7 +14,6 @@ import {
   Button,
   FilePaneHeader,
   LoadingState,
-  ReadingSizePill,
   StateCard,
   type MenuItem
 } from '@piframe/ui/react'
@@ -217,17 +216,11 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
     [flush, setConflictState]
   )
 
-  const applyLocalTextScale = useCallback(
-    (nextScale: number, notifyHost: boolean): void => {
-      const clamped = clampReadingScale(nextScale)
-      setTextScale(clamped)
-      if (notifyHost) {
-        ctx.onUpdateTextScale?.(clamped)
-      }
-      queueMicrotask(() => editorRef.current?.requestMeasure())
-    },
-    [ctx]
-  )
+  const applyLocalTextScale = useCallback((nextScale: number): void => {
+    const clamped = clampReadingScale(nextScale)
+    setTextScale(clamped)
+    queueMicrotask(() => editorRef.current?.requestMeasure())
+  }, [])
 
   const loadSettings = useCallback(async (): Promise<void> => {
     if (!ctx.settings) return
@@ -371,7 +364,7 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
       setTheme(nextTheme)
     })
     const offScale = ctx.onTextScaleChange?.((nextScale) => {
-      applyLocalTextScale(nextScale, false)
+      applyLocalTextScale(nextScale)
     })
     const offExternal = ctx.onExternalChange?.(() => {
       const currentDraft = draftRef.current
@@ -455,10 +448,6 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
     editorRef.current?.insertSketch()
   }, [])
 
-  const handleOpenSettings = useCallback((): void => {
-    ctx.onOpenSettings?.(`ext:${ctx.extensionId}:markdown`)
-  }, [ctx])
-
   const handleRevealInFinder = useCallback((): void => {
     if (ctx.onRevealInFinder) {
       ctx.onRevealInFinder()
@@ -488,6 +477,8 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
         hint: settings.showLineNumbers ? 'On' : 'Off',
         checked: settings.showLineNumbers,
         checkType: 'checkbox',
+        hideCheck: true,
+        closeOnSelect: false,
         className: 'workspace-menu-item',
         onSelect: toggleLineNumbers
       },
@@ -497,6 +488,8 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
         hint: settings.textLayout === 'wide' ? 'On' : 'Off',
         checked: settings.textLayout === 'wide',
         checkType: 'checkbox',
+        hideCheck: true,
+        closeOnSelect: false,
         className: 'workspace-menu-item',
         onSelect: toggleWideText
       }
@@ -511,26 +504,16 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
         onSelect: handleInsertSketch
       })
     }
-    if (ctx.onOpenSettings) {
-      items.push({
-        id: 'markdown-settings',
-        label: 'Markdown settings…',
-        separatorBefore: initialDoc === null,
-        className: 'workspace-menu-item',
-        onSelect: handleOpenSettings
-      })
-    }
     items.push({
       id: 'reveal-in-finder',
       label: 'Reveal in Finder',
+      separatorBefore: initialDoc === null,
       className: 'workspace-menu-item',
       onSelect: handleRevealInFinder
     })
     return items
   }, [
-    ctx.onOpenSettings,
     handleInsertSketch,
-    handleOpenSettings,
     handleRevealInFinder,
     initialDoc,
     settings.showLineNumbers,
@@ -623,28 +606,21 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
       )}
 
       {!loading && initialDoc !== null && (
-        <>
-          <MarkdownEditor
-            ref={editorRef}
-            filePath={filePath}
-            initial={initialDoc}
-            assetsDir={settings.assetsDir}
-            files={ctx.files}
-            showLineNumbers={settings.showLineNumbers}
-            textLayout={settings.textLayout}
-            sketchSettings={settings.sketch}
-            theme={theme}
-            onChange={handleDraftChange}
-            onOffer={setAskOffer}
-            onError={setError}
-            onSave={() => void flush()}
-          />
-
-          <ReadingSizePill
-            scale={textScale}
-            onChange={(next) => applyLocalTextScale(next, true)}
-          />
-        </>
+        <MarkdownEditor
+          ref={editorRef}
+          filePath={filePath}
+          initial={initialDoc}
+          assetsDir={settings.assetsDir}
+          files={ctx.files}
+          showLineNumbers={settings.showLineNumbers}
+          textLayout={settings.textLayout}
+          sketchSettings={settings.sketch}
+          theme={theme}
+          onChange={handleDraftChange}
+          onOffer={setAskOffer}
+          onError={setError}
+          onSave={() => void flush()}
+        />
       )}
 
       {askOffer && <AskAboutPill x={askX} y={askY} onAsk={handleAttachAskOffer} />}

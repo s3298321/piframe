@@ -14,11 +14,11 @@ import {
   Button,
   Input,
   Select,
-  SettingsCard,
   SettingsDivider,
   SettingsHeader,
   SettingsRow,
   SettingsScopeSwitch,
+  SettingsSection,
   SettingsStack,
   Switch
 } from '@piframe/ui/react'
@@ -201,7 +201,7 @@ export default function CodemodeSettingsTab({
         <p className="pf-meta">Loading Codemode settings…</p>
       ) : state && scoped ? (
         <>
-          <SettingsCard>
+          <SettingsSection>
             <SettingsRow
               align="top"
               title={
@@ -245,9 +245,11 @@ export default function CodemodeSettingsTab({
                 <option value="only">only</option>
               </Select>
             </SettingsRow>
-          </SettingsCard>
+          </SettingsSection>
 
-          <SettingsCard>
+          <SettingsDivider />
+
+          <SettingsSection>
             <SettingsRow
               align="top"
               title={
@@ -291,13 +293,15 @@ export default function CodemodeSettingsTab({
                 </Button>
               </form>
             </SettingsRow>
-          </SettingsCard>
+          </SettingsSection>
 
-          <SettingsCard>
+          <SettingsDivider />
+
+          <SettingsSection>
             <h4>
               Startup tool activation (<code>defaultTools</code>)
             </h4>
-            <p className="pf-settings-row-desc" style={{ marginBottom: '0.65rem' }}>
+            <p className="pf-settings-row-desc" style={{ marginBottom: '0.5rem' }}>
               By default, <code>codemode</code> and <code>tool_search</code> activate automatically
               when MCP servers need them. Enable them here to keep them active at startup even
               without MCP servers.
@@ -363,8 +367,6 @@ export default function CodemodeSettingsTab({
                   </Select>
                 )}
               </SettingsRow>
-
-              <SettingsDivider />
 
               <SettingsRow
                 title={
@@ -440,7 +442,7 @@ export default function CodemodeSettingsTab({
                 ))}
               </div>
             </SettingsStack>
-          </SettingsCard>
+          </SettingsSection>
         </>
       ) : null}
     </SettingsStack>

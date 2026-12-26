@@ -7,11 +7,11 @@ import {
   Input,
   LoadingState,
   Select,
-  SettingsCard,
   SettingsDivider,
   SettingsHeader,
   SettingsRow,
   SettingsScopeSwitch,
+  SettingsSection,
   SettingsStack,
   SettingsToggleRow,
   ShortcutRecorder
@@ -162,7 +162,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
         }
       />
 
-      <SettingsCard>
+      <SettingsSection>
         <h4>Vault Assets Folder</h4>
         <p className="pf-settings-row-desc pmd-help">
           Vault-relative folder where pasted images and inline sketches (<code>.sketch.svg</code>) are saved.
@@ -174,9 +174,11 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
           placeholder=".assets"
           onChange={(event) => setAssetsDir(event.target.value)}
         />
-      </SettingsCard>
+      </SettingsSection>
 
-      <SettingsCard>
+      <SettingsDivider />
+
+      <SettingsSection>
         <h4>Editor &amp; Sketches</h4>
 
         <SettingsRow
@@ -259,7 +261,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
             {errorMsg}
           </Banner>
         )}
-      </SettingsCard>
+      </SettingsSection>
     </SettingsStack>
   )
 }

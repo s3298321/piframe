@@ -9,7 +9,6 @@ import {
   createIconButton,
   createInput,
   createLoadingState,
-  createReadingSizePill,
   createSegmentedControl,
   createStateCard,
   createToolbar,
@@ -186,6 +185,8 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
           label: 'Word wrap',
           checked: wordWrap,
           checkType: 'checkbox',
+          hideCheck: true,
+          closeOnSelect: false,
           hint: wordWrap ? 'On' : 'Off',
           onSelect: () => {
             wordWrap = !wordWrap
@@ -434,13 +435,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   editorHost.className = 'editor-host'
   codeView.appendChild(editorHost)
 
-  // Floating reading-size pill (bottom-left, visible in Code view)
-  const readingPill = createReadingSizePill({
-    scale: textScale,
-    onChange: (next) => applyLocalTextScale(next, true)
-  })
-  readingPill.element.style.display = 'none'
-
   // Floating Ask-about-this pill (for Code view selection)
   const askPill = createAskAboutPill({
     onAsk: () => {
@@ -460,7 +454,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     warningView,
     renderedView,
     codeView,
-    readingPill.element,
     askPill.element
   )
   container.appendChild(root)
@@ -755,7 +748,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     warningView.style.display = 'none'
     renderedView.style.display = isRendered ? 'flex' : 'none'
     codeView.style.display = isRendered ? 'none' : ''
-    readingPill.element.style.display = isRendered ? 'none' : ''
 
     if (isRendered) {
       renderAskOffer(null)
@@ -777,17 +769,13 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
 
   const syncReadingScaleUi = (): void => {
     root.style.setProperty('--reading-scale', String(textScale))
-    readingPill.update(textScale)
     editorHandle?.setTextScale(textScale)
   }
 
-  const applyLocalTextScale = (nextScale: number, notifyHost: boolean): void => {
+  const applyLocalTextScale = (nextScale: number): void => {
     const clamped = clampReadingScale(nextScale)
     textScale = clamped
     syncReadingScaleUi()
-    if (notifyHost) {
-      ctx.onUpdateTextScale?.(clamped)
-    }
   }
 
   const isDirty = (d: DraftState): boolean => d.content !== d.savedContent
@@ -925,7 +913,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     loadingEl.style.display = 'none'
     renderedView.style.display = 'none'
     codeView.style.display = 'none'
-    readingPill.element.style.display = 'none'
     warningView.style.display = 'flex'
     warningView.replaceChildren()
 
@@ -1143,7 +1130,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   })
 
   const offTextScaleChange = ctx.onTextScaleChange?.((nextScale) => {
-    applyLocalTextScale(nextScale, false)
+    applyLocalTextScale(nextScale)
   })
 
   const offExternalChange = ctx.onExternalChange?.(() => {

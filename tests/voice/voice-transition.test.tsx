@@ -286,4 +286,92 @@ describe('dotAtlas and VoiceTransitionOverlay optimizations', () => {
     expect(ctx.arc).not.toHaveBeenCalled()
     expect(ctx.fill).not.toHaveBeenCalled()
   })
+
+  it('portals the wave canvas onto .app.writing-window behind .piframe-center-column and skips occluded interior dots', () => {
+    const rafQueue: Array<(now: number) => void> = []
+    vi.stubGlobal('requestAnimationFrame', (cb: (now: number) => void) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    vi.stubGlobal('devicePixelRatio', 1)
+
+    const onWaveComplete = vi.fn()
+    const renderTree = (active: boolean) => (
+      <div className="app writing-window">
+        <div className="titlebar" />
+        <div className="body">
+          <div className="piframe-center-column" />
+          <div className="sidechat">
+            <VoiceTransitionOverlay
+              active={active}
+              originRect={
+                active
+                  ? {
+                      left: 330,
+                      top: 590,
+                      width: 30,
+                      height: 30,
+                      paneWidth: 380,
+                      paneHeight: 640,
+                      paneLeft: 1020,
+                      paneTop: 38
+                    }
+                  : null
+              }
+              onWaveComplete={onWaveComplete}
+            />
+          </div>
+        </div>
+      </div>
+    )
+
+    // Mount the app shell first (as in the real app), then enter voice mode.
+    act(() => {
+      root.render(renderTree(false))
+    })
+
+    const shell = container.querySelector('.app.writing-window') as HTMLElement
+    const center = container.querySelector('.piframe-center-column') as HTMLElement
+    shell.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 1400, bottom: 678, width: 1400, height: 678 } as DOMRect)
+    center.getBoundingClientRect = () =>
+      ({ left: 260, top: 38, right: 1020, bottom: 668, width: 760, height: 630 } as DOMRect)
+
+    act(() => {
+      root.render(renderTree(true))
+    })
+
+    const overlay = container.querySelector('.voice-transition-overlay') as HTMLElement
+    const shellLayer = shell.querySelector(':scope > .voice-transition-shell-layer') as HTMLElement
+    expect(shellLayer).not.toBeNull()
+    expect(overlay.querySelector('canvas')).toBeNull()
+
+    const canvas = shellLayer.querySelector('canvas.voice-transition-canvas') as HTMLCanvasElement
+    expect(canvas).not.toBeNull()
+    expect(canvas.width).toBe(1400)
+    expect(canvas.height).toBe(678)
+
+    const ctx = contextsByCanvas.get(canvas)!
+    // Frame 1 anchors t=0, Frame 2 renders wave peak sweeping across the shell.
+    act(() => {
+      rafQueue.shift()!(1000)
+    })
+    act(() => {
+      rafQueue.shift()!(1000 + 620)
+    })
+
+    expect(ctx.drawImage).toHaveBeenCalled()
+    // Verify no dot centers are stamped strictly inside the occluded center workspace card interior.
+    for (const call of ctx.drawImage.mock.calls) {
+      const dx = call[5] as number
+      const dy = call[6] as number
+      const dw = call[7] as number
+      const dh = call[8] as number
+      const dotX = dx + dw * 0.5
+      const dotY = dy + dh * 0.5
+      const insideOccludedInterior = dotX > 274 && dotX < 1006 && dotY > 52 && dotY < 654
+      expect(insideOccludedInterior).toBe(false)
+    }
+  })
 })

@@ -267,15 +267,6 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
     void client.setActiveView(view).catch(() => undefined)
   }, [client, activeScreen, activeExerciseBlockId, activeDocPage])
 
-  const updateScale = useCallback(
-    (next: number): void => {
-      const clamped = clampReadingScale(next)
-      setTextScale(clamped)
-      ctx.onUpdateTextScale?.(clamped)
-    },
-    [ctx]
-  )
-
   const backAction = (): { label: string; target: Screen } | null => {
     if (reviewState) return null
     if (activeSection === 'courses') {
@@ -391,7 +382,6 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
               active={coursesActive}
               appearance={theme.effectiveAppearance}
               readingScale={textScale}
-              onReadingScaleChange={updateScale}
               client={client}
               envSelection={envSelection}
               onOpenEnvPicker={() => setEnvPickerOpen(true)}
@@ -409,7 +399,6 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
               active={coursesActive}
               appearance={theme.effectiveAppearance}
               readingScale={textScale}
-              onReadingScaleChange={updateScale}
               client={client}
               envSelection={envSelection}
               onOpenEnvPicker={() => setEnvPickerOpen(true)}

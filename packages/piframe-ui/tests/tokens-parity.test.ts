@@ -50,11 +50,39 @@ describe('design token parity between tokens.css and theme.ts', () => {
     expect(document.getElementById('piframe-panda-dark-chrome')).toBeNull()
   })
 
-  it('excludes .titlebar from Panda dark-chrome overrides while keeping floating dark controls', () => {
+  it('excludes .titlebar and tooltips from Panda dark-chrome overrides while keeping floating dark controls', () => {
     const css = buildPandaDarkChromeCss()
     expect(css).not.toContain('.titlebar')
-    expect(css).toContain('.pf-tooltip')
+    expect(css).not.toContain('.pf-tooltip')
+    expect(css).not.toContain('.tooltip')
+    expect(css).not.toContain('.pf-reading-size')
     expect(css).toContain('.sidechat-send')
-    expect(css).toContain('.pf-reading-size')
+  })
+
+  it('defines tinted glass pill & popover tokens for Bond (dark), lighter glass for Panda (light), and solid reduced-transparency fallbacks', () => {
+    expect(BOND_THEME.tokens['--pill-bg']).toMatch(/^rgba\(/)
+    expect(BOND_THEME.tokens['--popover-glass-bg']).toBe('#111111')
+    expect(BOND_THEME.tokens['--popover-glass-border']).toBe('#282828')
+    expect(BOND_THEME.tokens['--popover-glass-shadow']).toBeTruthy()
+    expect(BOND_THEME.tokens['--pill-border']).toMatch(/^rgba\(/)
+    expect(BOND_THEME.tokens['--pill-highlight']).toBeTruthy()
+    expect(BOND_THEME.tokens['--pill-shadow']).toBeTruthy()
+    expect(BOND_THEME.tokens['--glass-blur']).toBe('16px')
+    expect(BOND_THEME.tokens['--glass-saturation']).toBe('1.08')
+
+    expect(PANDA_THEME.tokens['--pill-bg']).toMatch(/^rgba\(255,\s*255,\s*255,/)
+    expect(PANDA_THEME.tokens['--popover-glass-bg']).toBe('#ffffff')
+    expect(PANDA_THEME.tokens['--popover-glass-border']).toBe('#e4e4e7')
+    expect(PANDA_THEME.tokens['--popover-glass-shadow']).toBeTruthy()
+    expect(PANDA_THEME.tokens['--pill-border']).toMatch(/^rgba\(/)
+    expect(PANDA_THEME.tokens['--pill-highlight']).toBeTruthy()
+    expect(PANDA_THEME.tokens['--pill-shadow']).toBeTruthy()
+    expect(PANDA_THEME.tokens['--glass-blur']).toBe('12px')
+    expect(PANDA_THEME.tokens['--glass-saturation']).toBe('1.14')
+
+    expect(BOND_THEME.reducedTransparency['--pill-bg']).toMatch(/^#/)
+    expect(BOND_THEME.reducedTransparency['--popover-glass-bg']).toMatch(/^#/)
+    expect(PANDA_THEME.reducedTransparency['--pill-bg']).toMatch(/^#/)
+    expect(PANDA_THEME.reducedTransparency['--popover-glass-bg']).toMatch(/^#/)
   })
 })

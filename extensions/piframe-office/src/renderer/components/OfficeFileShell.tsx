@@ -14,7 +14,6 @@ import {
   Button,
   FilePaneHeader,
   LoadingState,
-  ReadingSizePill,
   StateCard,
   type MenuItem
 } from '@piframe/ui/react'
@@ -689,15 +688,6 @@ export function OfficeFileShell({
     }
   }, [ctx.rpc, exportingPdf, file])
 
-  const handleUpdateScale = useCallback(
-    (nextScale: number) => {
-      const clamped = clampReadingScale(nextScale)
-      setTextScale(clamped)
-      ctx.onUpdateTextScale?.(clamped)
-    },
-    [ctx]
-  )
-
   const handleAskAbout = useCallback(
     (quote: ChatQuote) => {
       setOffer(null)
@@ -721,6 +711,8 @@ export function OfficeFileShell({
         hint: textLayout === 'wide' ? 'On' : 'Off',
         checked: textLayout === 'wide',
         checkType: 'checkbox',
+        hideCheck: true,
+        closeOnSelect: false,
         onSelect: handleToggleWideText
       })
     }
@@ -899,7 +891,6 @@ export function OfficeFileShell({
           onError: setError
         })}
 
-      {!loading && isDocument && <ReadingSizePill scale={textScale} onChange={handleUpdateScale} />}
       {offer && clampedOffer && (
         <AskAboutPill
           x={clampedOffer.x}

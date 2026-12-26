@@ -277,20 +277,24 @@ describe('piframe-markdown extension mount & settings tab', () => {
     await flushUi()
     expect(container.querySelector('.writing-task-checkbox')?.getAttribute('aria-pressed')).toBe('true')
 
-    // Toggle Wide text & Line numbers from Note options menu
+    // Toggle Wide text & Line numbers from Note options menu (menu stays open across On/Off toggles)
     const menuTrigger = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
     await act(async () => {
       menuTrigger.click()
     })
+    const initialMenuLabels = Array.from(document.querySelectorAll('.pf-menu-item')).map((el) =>
+      el.textContent?.trim()
+    )
+    expect(initialMenuLabels.some((label) => label?.includes('Markdown settings'))).toBe(false)
     const wideItem = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
       el.textContent?.includes('Wide text')
     ) as HTMLButtonElement
+    expect(wideItem.classList.contains('pf-menu-item--no-check')).toBe(true)
     await act(async () => {
       wideItem.click()
     })
-    await act(async () => {
-      menuTrigger.click()
-    })
+    // Menu remains open after toggling Wide text
+    expect(document.querySelector('.pf-menu-panel')).not.toBeNull()
     const lineNumItem = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
       el.textContent?.includes('Line numbers')
     ) as HTMLButtonElement
@@ -298,19 +302,14 @@ describe('piframe-markdown extension mount & settings tab', () => {
       lineNumItem.click()
     })
     await flushUi()
+    expect(document.querySelector('.pf-menu-panel')).not.toBeNull()
 
     expect(editor.dataset.layout).toBe('wide')
     expect(page.dataset.layout).toBe('wide')
     expect(container.querySelector('.cm-lineNumbers')).not.toBeNull()
     expect(mock.settings.data.get('textLayout')).toBe('wide')
     expect(mock.settings.data.get('showLineNumbers')).toBe(true)
-
-    // Reading scale pill updates host
-    const largerBtn = container.querySelector('.reading-size-larger') as HTMLButtonElement
-    await act(async () => {
-      largerBtn.click()
-    })
-    expect(mock.onUpdateTextScale).toHaveBeenCalledWith(1.1)
+    expect(container.querySelector('.reading-size-larger')).toBeNull()
 
     // Cleanup removes style element
     await act(async () => {
@@ -571,6 +570,10 @@ describe('piframe-markdown extension mount & settings tab', () => {
     expect(styleCss).toMatch(/\.writing-math-block\s*\{[^}]*margin:\s*0;/)
     expect(styleCss).toMatch(/\.writing-preview-block\s*\{[^}]*margin:\s*0;/)
     expect(styleCss).toMatch(/\.writing-frontmatter-block\s*\{[^}]*margin:\s*0;/)
+    // Base font size matches piframe-text-editor (14px) and rendered tables match body/inline-code sizing
+    expect(styleCss).toMatch(/\.writing-editor \.cm-editor\s*\{[^}]*font-size:\s*calc\(14px \* var\(--reading-scale, 1\)\);/)
+    expect(styleCss).toMatch(/\.writing-heading-line-number\s*\{[^}]*font-size:\s*calc\(14px \* var\(--reading-scale, 1\)\);/)
+    expect(styleCss).toMatch(/\.writing-preview code\s*\{[^}]*font-family:\s*var\(--font-mono\);[^}]*font-size:\s*0\.9em;/)
 
     await act(async () => {
       cleanup?.()

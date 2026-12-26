@@ -1251,7 +1251,7 @@ export default function SideChatPanel({
     if (!visible || !voiceAvailable) return
     const warm = (): void => {
       const pane = paneRef.current
-      warmVoiceTransition(pane?.clientWidth, pane?.clientHeight)
+      warmVoiceTransition(pane?.clientWidth, pane?.clientHeight, pane)
       warmWebRtcFactory()
     }
     if (typeof window.requestIdleCallback === 'function') {
@@ -1420,24 +1420,42 @@ export default function SideChatPanel({
   )
 
   const activeSession = chat.activeSession
-  const currentModelId = activeSession?.modelId ?? chat.liveState?.model?.id ?? null
-  const currentProviderId = activeSession?.provider ?? chat.liveState?.model?.provider ?? null
+  const availableModels = useMemo(() => chat.models.filter((m) => m.available), [chat.models])
+  const liveForActive =
+    chat.liveState && (!activeSession || chat.liveState.sessionId === activeSession.id)
+      ? chat.liveState
+      : null
+  const rawModelId = activeSession?.modelId ?? liveForActive?.model?.id ?? null
+  const rawProviderId = activeSession?.provider ?? liveForActive?.model?.provider ?? null
+
+  const currentModelInfo = useMemo<PiModelInfo | undefined>(() => {
+    if (availableModels.length === 0) return undefined
+    const fromSession = availableModels.find(
+      (m) => m.id === rawModelId && (!rawProviderId || m.provider === rawProviderId)
+    )
+    if (fromSession) return fromSession
+    const liveModel = liveForActive?.model
+    if (liveModel) {
+      const fromLive = availableModels.find(
+        (m) => m.id === liveModel.id && m.provider === liveModel.provider
+      )
+      if (fromLive) return fromLive
+    }
+    return availableModels[0]
+  }, [availableModels, rawModelId, rawProviderId, liveForActive])
+
+  const currentModelId =
+    currentModelInfo?.id ?? (chat.models.length > 0 ? null : rawModelId)
+  const currentProviderId =
+    currentModelInfo?.provider ?? (chat.models.length > 0 ? null : rawProviderId)
   const currentThinking: PiThinkingLevel =
-    activeSession?.thinkingLevel ?? chat.liveState?.thinkingLevel ?? 'medium'
+    activeSession?.thinkingLevel ?? liveForActive?.thinkingLevel ?? 'medium'
 
   useEffect(() => {
     if (currentProviderId && currentModelId) {
       lastModelByProviderRef.current.set(currentProviderId, currentModelId)
     }
   }, [currentProviderId, currentModelId])
-
-  const currentModelInfo = useMemo<PiModelInfo | undefined>(
-    () =>
-      chat.models.find(
-        (m) => m.id === currentModelId && (!currentProviderId || m.provider === currentProviderId)
-      ),
-    [chat.models, currentModelId, currentProviderId]
-  )
 
   const modelSupportsImages = currentModelInfo ? currentModelInfo.input.includes('image') : true
 
@@ -1655,8 +1673,6 @@ export default function SideChatPanel({
     onQuoteClear
   ])
 
-  const availableModels = useMemo(() => chat.models.filter((m) => m.available), [chat.models])
-
   const modelsByProvider = useMemo(() => {
     const map = new Map<string, PiModelInfo[]>()
     for (const model of availableModels) {
@@ -1759,7 +1775,9 @@ export default function SideChatPanel({
             width: btn.width,
             height: btn.height,
             paneWidth: pane.width,
-            paneHeight: pane.height
+            paneHeight: pane.height,
+            paneLeft: pane.left,
+            paneTop: pane.top
           }
         : null
     void voice.enter(origin)

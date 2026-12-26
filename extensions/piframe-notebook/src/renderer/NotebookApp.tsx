@@ -6,7 +6,6 @@ import {
   Button,
   FilePaneHeader,
   LoadingState,
-  ReadingSizePill,
   StateCard,
   type MenuItem
 } from '@piframe/ui/react'
@@ -903,15 +902,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
     [flush]
   )
 
-  const applyScale = useCallback(
-    (next: number): void => {
-      const clamped = clampReadingScale(next)
-      setTextScale(clamped)
-      ctx.onUpdateTextScale?.(clamped)
-    },
-    [ctx]
-  )
-
   const menuItems = useMemo<MenuItem[]>(() => {
     if (!ctx.onRevealInFinder) return []
     return [
@@ -1100,8 +1090,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
               </div>
             </div>
           </div>
-
-          <ReadingSizePill scale={textScale} onChange={applyScale} />
         </div>
       )}
 

@@ -287,14 +287,7 @@ describe('piframe-office renderer mount bundles', () => {
       mock.emitScale(1.25)
     })
     expect(page!.style.getPropertyValue('--reading-scale')).toBe('1.25')
-
-    // Click larger text button notifies host
-    const largerBtn = container.querySelector('button.reading-size-larger') as HTMLButtonElement
-    expect(largerBtn).not.toBeNull()
-    await act(async () => {
-      largerBtn.click()
-    })
-    expect(mock.scaleUpdates.length).toBeGreaterThan(0)
+    expect(container.querySelector('.reading-size-larger')).toBeNull()
 
     // Selection triggers floating "Ask about this" -> ctx.chat.askAbout
     const paragraph = container.querySelector('.ProseMirror p')!

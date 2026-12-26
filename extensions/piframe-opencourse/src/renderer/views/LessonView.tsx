@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
 import { quoteSelectionText } from '@piframe/ui/core'
-import { AskAboutPill, Button, LoadingState, ReadingSizePill } from '@piframe/ui/react'
+import { AskAboutPill, Button, LoadingState } from '@piframe/ui/react'
 import { findLesson, itemSiblings, lessonKey } from '../../core/manifest'
 import { QUOTE_HIGHLIGHT } from '../../core/vizbridge'
 import type {
@@ -51,7 +51,6 @@ export function LessonView({
   active = true,
   appearance,
   readingScale,
-  onReadingScaleChange,
   client,
   envSelection,
   onOpenEnvPicker,
@@ -67,7 +66,6 @@ export function LessonView({
   active?: boolean
   appearance: 'dark' | 'light'
   readingScale: number
-  onReadingScaleChange: (scale: number) => void
   client: OpenCourseClient
   envSelection: PythonEnvSelection | null
   onOpenEnvPicker: () => void
@@ -379,7 +377,6 @@ export function LessonView({
             )}
           </div>
         </div>
-        <ReadingSizePill scale={readingScale} onChange={onReadingScaleChange} />
       </div>
 
       {editorOpen && openExercise && (
@@ -390,8 +387,6 @@ export function LessonView({
           starterCode={openExercise.starter_code ?? '# your code here\n'}
           lastRun={progress.exercises[openExercise.id]?.lastRun}
           appearance={appearance}
-          readingScale={readingScale}
-          onReadingScaleChange={onReadingScaleChange}
           client={client}
           envSelection={envSelection}
           onOpenEnvPicker={onOpenEnvPicker}

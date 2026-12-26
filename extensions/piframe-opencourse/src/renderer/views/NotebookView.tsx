@@ -17,7 +17,6 @@ import {
   Icon,
   IconButton,
   LoadingState,
-  ReadingSizePill,
   Textarea,
   Toolbar,
   ToolbarGroup
@@ -73,7 +72,6 @@ export function NotebookView({
   active = true,
   appearance,
   readingScale,
-  onReadingScaleChange,
   client,
   envSelection,
   onAskAbout,
@@ -84,7 +82,6 @@ export function NotebookView({
   active?: boolean
   appearance: 'dark' | 'light'
   readingScale: number
-  onReadingScaleChange: (scale: number) => void
   client: OpenCourseClient
   envSelection: PythonEnvSelection | null
   onOpenEnvPicker: () => void
@@ -893,8 +890,6 @@ export function NotebookView({
             </div>
           </div>
         </div>
-
-        <ReadingSizePill scale={readingScale} onChange={onReadingScaleChange} />
       </div>
 
       {offer && (

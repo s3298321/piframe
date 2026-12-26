@@ -76,7 +76,7 @@
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0 1rem;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--pane-divider, #242424);
   background: var(--chrome);
   min-width: 0;
 }
@@ -1479,11 +1479,6 @@
   padding: 1.1rem 1.25rem 1rem;
 }
 
-.oc-root .workbench-brief > .reading-size-strip {
-  position: relative;
-  flex: 0 0 112px;
-}
-
 .oc-root .workbench-back {
   margin-bottom: 1rem;
 }
@@ -2652,25 +2647,30 @@
   align-items: center;
   gap: 7px;
   max-width: 300px;
-  min-height: 28px;
-  padding: 0.2rem 0.65rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--chip-bg);
+  height: var(--pf-control-h-md, 28px);
+  padding: 0 0.6rem;
+  border-radius: var(--pf-radius-md, 8px);
+  border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  background: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  background-clip: padding-box;
   color: var(--fg);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color var(--pf-dur-fast, 140ms) ease,
+    border-color var(--pf-dur-fast, 140ms) ease,
+    color var(--pf-dur-fast, 140ms) ease;
 }
 
 .oc-root button.nb-venv-pill:hover,
 .oc-root button.nb-venv-pill.open {
-  border-color: color-mix(in srgb, var(--border) 60%, var(--fg));
-  background: color-mix(in srgb, var(--chip-bg) 88%, var(--fg));
+  border-color: color-mix(in srgb, var(--border) 85%, var(--fg));
+  background: color-mix(in srgb, var(--fg) 9%, var(--bg));
 }
 
 .oc-root button.nb-venv-pill.unconfigured {
-  border-color: color-mix(in srgb, var(--status-awaiting, #e5a93c) 55%, var(--border));
+  border-color: color-mix(in srgb, var(--status-awaiting, #f1be58) 42%, var(--border));
   color: var(--fg);
 }
 
@@ -2705,10 +2705,10 @@
   max-height: 480px;
   display: flex;
   flex-direction: column;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 14px 40px rgb(var(--shadow-rgb, 0 0 0) / 0.36);
+  background: var(--popover-glass-bg, var(--card));
+  border: 1px solid var(--popover-glass-border, var(--border));
+  border-radius: var(--pf-radius-xl, 12px);
+  box-shadow: var(--popover-glass-shadow, 0 14px 40px rgb(var(--shadow-rgb, 0 0 0) / 0.36));
   overflow: hidden;
 }
 
@@ -2718,13 +2718,13 @@
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--card) 70%, var(--bg));
+  border-bottom: 1px solid var(--popover-glass-border, var(--border));
+  background: transparent;
 }
 
 .oc-root .nb-venv-popover-title {
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
@@ -2737,7 +2737,7 @@
   padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .oc-root .nb-venv-popover-empty {
@@ -2753,18 +2753,22 @@
   align-items: center;
   gap: 8px;
   padding: 7px 9px;
-  border-radius: 7px;
+  border-radius: calc(var(--pf-radius-xl, 12px) - 6px);
   border: 1px solid transparent;
   background: transparent;
+  transition:
+    background-color var(--pf-dur-fast, 140ms) ease,
+    border-color var(--pf-dur-fast, 140ms) ease;
 }
 
 .oc-root .nb-venv-item:hover {
-  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  background: var(--hover-bg, color-mix(in srgb, var(--fg) 6%, transparent));
+  border-color: var(--hover-ring, transparent);
 }
 
 .oc-root .nb-venv-item.selected {
-  background: var(--selected);
-  border-color: var(--selected-edge, var(--border));
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  border-color: color-mix(in srgb, var(--border) 65%, transparent);
 }
 
 .oc-root button.nb-venv-item-select {
@@ -2824,8 +2828,8 @@
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--card) 75%, var(--bg));
+  border-top: 1px solid var(--popover-glass-border, var(--border));
+  background: transparent;
 }
 
 .oc-root .nb-custom-env-label {
