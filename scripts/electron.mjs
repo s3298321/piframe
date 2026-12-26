@@ -10,6 +10,89 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const rootDir = resolve(__dirname, '..')
 const outDir = resolve(rootDir, 'out')
 
+export const TERMINATION_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP']
+export const DEFAULT_CHILD_EXIT_TIMEOUT_MS = 2000
+
+function isChildAlive(child) {
+  return Boolean(child) && child.exitCode === null && child.signalCode === null
+}
+
+function safeKill(child, signal) {
+  if (!isChildAlive(child)) return
+  try {
+    child.kill(signal)
+  } catch {
+    // Best-effort cleanup when child has already exited.
+  }
+}
+
+export function terminateChildProcess(child, timeoutMs = DEFAULT_CHILD_EXIT_TIMEOUT_MS) {
+  if (!isChildAlive(child)) {
+    return Promise.resolve()
+  }
+
+  return new Promise((resolveDone) => {
+    let settled = false
+    let timer = null
+
+    const finish = () => {
+      if (settled) return
+      settled = true
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      child.removeListener('exit', onExit)
+      resolveDone()
+    }
+
+    const onExit = () => {
+      finish()
+    }
+
+    child.once('exit', onExit)
+    safeKill(child, 'SIGTERM')
+
+    if (!isChildAlive(child)) {
+      finish()
+      return
+    }
+
+    timer = setTimeout(() => {
+      safeKill(child, 'SIGKILL')
+      finish()
+    }, timeoutMs)
+  })
+}
+
+export function bindChildTerminationSignals(proc, child, options = {}) {
+  const exit = options.exit ?? ((code) => process.exit(code))
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CHILD_EXIT_TIMEOUT_MS
+  let shuttingDown = false
+
+  const onSignal = () => {
+    if (shuttingDown) {
+      safeKill(child, 'SIGKILL')
+      exit(0)
+      return
+    }
+    shuttingDown = true
+    void terminateChildProcess(child, timeoutMs).finally(() => {
+      exit(0)
+    })
+  }
+
+  for (const signal of TERMINATION_SIGNALS) {
+    proc.on(signal, onSignal)
+  }
+
+  return () => {
+    for (const signal of TERMINATION_SIGNALS) {
+      proc.removeListener(signal, onSignal)
+    }
+  }
+}
+
 const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8'))
 const externalDeps = Object.keys(pkg.dependencies ?? {})
 
@@ -187,6 +270,7 @@ async function runDev() {
 
   const electronBinary = resolveElectronBinary()
   let electronProcess = null
+  let terminatingChild = null
   let restarting = false
   let shuttingDown = false
 
@@ -203,6 +287,9 @@ async function runDev() {
     child.on('exit', (code) => {
       if (electronProcess === child) {
         electronProcess = null
+      }
+      if (terminatingChild === child) {
+        terminatingChild = null
       }
       if (!restarting && !shuttingDown) {
         void shutdown(code ?? 0)
@@ -221,7 +308,11 @@ async function runDev() {
     restarting = true
     const previous = electronProcess
     electronProcess = null
+    terminatingChild = previous
     previous.once('exit', () => {
+      if (terminatingChild === previous) {
+        terminatingChild = null
+      }
       restarting = false
       if (!shuttingDown) {
         launchElectron()
@@ -241,13 +332,17 @@ async function runDev() {
   })
 
   async function shutdown(exitCode = 0) {
-    if (shuttingDown) return
-    shuttingDown = true
-    if (electronProcess) {
-      electronProcess.kill('SIGTERM')
-      electronProcess = null
+    if (shuttingDown) {
+      safeKill(terminatingChild ?? electronProcess, 'SIGKILL')
+      process.exit(exitCode)
+      return
     }
+    shuttingDown = true
+    const child = electronProcess ?? terminatingChild
+    electronProcess = null
+    terminatingChild = child
     await Promise.allSettled([
+      terminateChildProcess(child),
       preloadWatcher.close(),
       mainWatcher.close(),
       rendererServer.close()
@@ -255,8 +350,9 @@ async function runDev() {
     process.exit(exitCode)
   }
 
-  process.on('SIGINT', () => void shutdown(0))
-  process.on('SIGTERM', () => void shutdown(0))
+  for (const signal of TERMINATION_SIGNALS) {
+    process.on(signal, () => void shutdown(0))
+  }
 
   launchElectron()
 }
@@ -275,20 +371,26 @@ async function runPreview() {
     stdio: 'inherit',
     env
   })
+  const unbindSignals = bindChildTerminationSignals(process, child)
   child.on('exit', (code) => {
+    unbindSignals()
     process.exit(code ?? 0)
   })
 }
 
-const command = process.argv[2] ?? 'build'
+const isMain = Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
-if (command === 'build') {
-  await runBuild()
-} else if (command === 'dev') {
-  await runDev()
-} else if (command === 'preview') {
-  await runPreview()
-} else {
-  console.error(`Unknown command: ${command}. Expected one of: dev, build, preview.`)
-  process.exit(1)
+if (isMain) {
+  const command = process.argv[2] ?? 'build'
+
+  if (command === 'build') {
+    await runBuild()
+  } else if (command === 'dev') {
+    await runDev()
+  } else if (command === 'preview') {
+    await runPreview()
+  } else {
+    console.error(`Unknown command: ${command}. Expected one of: dev, build, preview.`)
+    process.exit(1)
+  }
 }

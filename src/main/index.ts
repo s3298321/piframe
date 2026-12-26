@@ -1754,7 +1754,10 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
 }
 
 app.on('window-all-closed', () => {
-  shutdownController.onWindowAllClosed(process.platform, isDev)
+  shutdownController.onWindowAllClosed(process.platform, {
+    isDev,
+    isPackaged: app.isPackaged
+  })
 })
 
 app.on('before-quit', (event) => {
