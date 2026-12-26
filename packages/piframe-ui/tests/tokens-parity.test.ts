@@ -101,4 +101,32 @@ describe('design token parity between tokens.css and theme.ts', () => {
       /\.pf-pane-title\s*\{[^}]*font-size:\s*clamp\(13px,\s*calc\(14px \* var\(--reading-scale,\s*1\)\),\s*20px\);[^}]*font-weight:\s*600;/
     )
   })
+
+  it('defines translucent glass card, elevated sheet, and settings-style control tokens with reduced-transparency fallbacks', () => {
+    const workspaceCss = readFileSync(
+      resolve(import.meta.dirname, '../src/styles/workspace.css'),
+      'utf8'
+    )
+    expect(BOND_THEME.tokens['--glass-card-bg']).toContain('color-mix(')
+    expect(BOND_THEME.tokens['--glass-card-border']).toContain('color-mix(')
+    expect(BOND_THEME.tokens['--control-bg']).toBe('#101010')
+    expect(BOND_THEME.tokens['--control-border']).toBe('#2a2a2a')
+    expect(BOND_THEME.tokens['--sheet-bg']).toBe('#151517')
+    expect(BOND_THEME.tokens['--sheet-editor-bg']).toBe('#111113')
+    expect(BOND_THEME.tokens['--sheet-backdrop']).toContain('55%')
+
+    expect(PANDA_THEME.tokens['--glass-card-bg']).toContain('color-mix(')
+    expect(PANDA_THEME.tokens['--control-bg']).toBe('#ffffff')
+    expect(PANDA_THEME.tokens['--control-border']).toBe('#e2e2e2')
+    expect(PANDA_THEME.tokens['--sheet-bg']).toBe('#f2f0ec')
+    expect(PANDA_THEME.tokens['--sheet-editor-bg']).toBe('#ffffff')
+
+    expect(BOND_THEME.reducedTransparency['--glass-card-bg']).toBe('var(--card)')
+    expect(PANDA_THEME.reducedTransparency['--glass-card-bg']).toBe('var(--card)')
+
+    expect(workspaceCss).toContain('.pf-pill-bar')
+    expect(workspaceCss).toContain('.pf-glass-card')
+    expect(workspaceCss).toContain('.pf-inset-divider')
+    expect(workspaceCss).toContain('.pf-collapsible')
+  })
 })

@@ -21,8 +21,8 @@ export interface HierarchyStripProps {
   onSelectPurposeFilter: (next: PurposeFilter) => void
   onSelectGoalFilter: (goalId: string | null) => void
   onToggleShowArchived: (next: boolean) => void
-  onOpenPurpose: (purposeId: string) => void
-  onOpenGoal: (goalId: string) => void
+  onOpenPurpose: (purposeId: string, originEl?: HTMLElement | null) => void
+  onOpenGoal: (goalId: string, originEl?: HTMLElement | null) => void
   onSetPurposeStatus: (purposeId: string, status: OrganizerEntityStatus) => void
   onSetGoalStatus: (goalId: string, status: OrganizerEntityStatus) => void
 }
@@ -157,9 +157,10 @@ export function HierarchyStrip({
                     key={purpose.id}
                     type="button"
                     className={`org-purpose-card${active ? ' is-active' : ''}${purpose.status === 'archived' ? ' is-archived' : ''}`}
+                    data-purpose-id={purpose.id}
                     aria-label={`Open ${purpose.title}`}
                     title={purpose.title}
-                    onClick={() => onOpenPurpose(purpose.id)}
+                    onClick={(event) => onOpenPurpose(purpose.id, event.currentTarget)}
                     onContextMenu={(event) => {
                       event.preventDefault()
                       setContextTarget({
@@ -220,10 +221,11 @@ export function HierarchyStrip({
                     key={goal.id}
                     type="button"
                     className={`org-goal-card${active ? ' is-active' : ''}${goal.status === 'archived' ? ' is-archived' : ''}`}
+                    data-goal-id={goal.id}
                     data-goal-color={String(colorIdx)}
                     aria-label={`Open ${goal.title}`}
                     title={goal.title}
-                    onClick={() => onOpenGoal(goal.id)}
+                    onClick={(event) => onOpenGoal(goal.id, event.currentTarget)}
                     onContextMenu={(event) => {
                       event.preventDefault()
                       setContextTarget({

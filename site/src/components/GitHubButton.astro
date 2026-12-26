@@ -6,17 +6,19 @@ import { compactNumber, generated } from '../lib/data'
 interface Props {
   label?: string
   class?: string
+  size?: 'sm' | 'lg'
 }
 
-const { label = 'GitHub', class: className } = Astro.props
+const { label = 'GitHub', class: className, size = 'sm' } = Astro.props
 const stars = generated.repo?.stars
+const isLarge = size === 'lg'
 ---
 <a
-  class:list={['gh-link', className]}
+  class:list={[isLarge ? 'btn secondary lg' : 'gh-link', className]}
   href={SITE.repoUrl}
   rel="noopener noreferrer"
 >
-  <Icon name="github" size={14} />
+  <Icon name="github" size={isLarge ? 16 : 14} />
   <span>{label}</span>
   {typeof stars === 'number' && stars > 0 && <span class="gh-count">{compactNumber(stars)}</span>}
 </a>

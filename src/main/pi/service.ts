@@ -29,6 +29,7 @@ import type {
   ChatQuote,
   ExtensionCommandInfo,
   ExtensionDialogResponse,
+  OfficialExtensionCatalogResult,
   PendingChatBlockRequest,
   PendingExtensionDialog,
   PiBuiltinExtensionId,
@@ -77,6 +78,7 @@ import {
   setSkillEnabled,
   updateCodemodeSettings
 } from './builtin-settings'
+import { fetchOfficialExtensionCatalog } from './catalog'
 import { ChatMediaStore, type MediaStagingInput } from './media-attachments'
 import { PiMcpService } from './mcp-service'
 import { PiPackageService, resolveHostPath } from './packages'
@@ -515,6 +517,7 @@ export class PiSdkService {
   private readonly listeners = new Set<(event: PiStreamEvent) => void>()
   private readonly pkgProgressListeners = new Set<(event: PiPackageProgressEvent) => void>()
   private readonly mcpAuthListeners = new Set<(event: PiMcpAuthFlowEvent) => void>()
+  private packageMutationQueue: Promise<unknown> = Promise.resolve()
   private disposed = false
 
   constructor(vault: VaultAccessPort, options: PiSdkServiceOptions) {
@@ -649,6 +652,7 @@ export class PiSdkService {
   }
 
   private async loadResourcesInternal(): Promise<void> {
+    if (this.disposed) return
     const vaultPath = this.vault.getVaultPath()
     const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
     const projectTrusted = trust.state === 'approved'
@@ -657,8 +661,10 @@ export class PiSdkService {
     const pkgSvc = this.ensurePackageService()
     pkgSvc.setProjectTrusted(projectTrusted)
     await pkgSvc.getSettingsManager().reload()
+    if (this.disposed) return
 
     const resolvedPaths = await pkgSvc.resolveResources().catch(() => null)
+    if (this.disposed) return
     const configuredPackages = pkgSvc.listConfiguredPackages()
 
     const extensions = await this.extensionManager.reload({
@@ -668,10 +674,12 @@ export class PiSdkService {
       configuredPackages,
       resolvedPaths
     })
+    if (this.disposed) return
 
     if (vaultPath) {
       const loader = this.createResourceLoader(vaultPath, pkgSvc.getSettingsManager())
       await loader.reload()
+      if (this.disposed) return
       this.resourceLoader = loader
       this.repository.configure(vaultPath)
     } else {
@@ -738,6 +746,23 @@ export class PiSdkService {
   // Packages & Extensions (Global ~/.pi/agent + Vault-local <vault>/.pi)
   // ===========================================================================
 
+  private enqueuePackageMutation<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.packageMutationQueue.then(task, task)
+    this.packageMutationQueue = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
+  }
+
+  async waitForPackageMutations(): Promise<void> {
+    await this.packageMutationQueue
+  }
+
+  async getOfficialCatalog(): Promise<OfficialExtensionCatalogResult> {
+    return fetchOfficialExtensionCatalog()
+  }
+
   async listPackages(): Promise<PiPackageInfo[]> {
     const pkgSvc = this.ensurePackageService()
     await pkgSvc.getSettingsManager().reload()
@@ -745,34 +770,46 @@ export class PiSdkService {
   }
 
   async installPackage(source: string, scope: PiPackageScope): Promise<PiPackageInfo[]> {
-    const pkgSvc = this.ensurePackageService()
-    if (scope === 'project') {
-      const vaultPath = this.requireVaultPath()
-      const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
-      if (trust.state === 'not_needed') {
-        // Clean vault with no pre-existing untrusted .pi/ resources: installing into
-        // "This Vault (.pi/)" explicitly initializes and trusts this vault's .pi/ folder.
-        setVaultTrustDecision(vaultPath, 'approved', { piAgentDir: this.agentDir })
-        pkgSvc.setProjectTrusted(true)
+    return this.enqueuePackageMutation(async () => {
+      if (this.disposed) return []
+      const pkgSvc = this.ensurePackageService()
+      if (scope === 'project') {
+        const vaultPath = this.requireVaultPath()
+        const trust = evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir })
+        if (trust.state === 'not_needed') {
+          // Clean vault with no pre-existing untrusted .pi/ resources: installing into
+          // "This Vault (.pi/)" explicitly initializes and trusts this vault's .pi/ folder.
+          setVaultTrustDecision(vaultPath, 'approved', { piAgentDir: this.agentDir })
+          pkgSvc.setProjectTrusted(true)
+        }
       }
-    }
-    const list = await pkgSvc.install(source, scope)
-    await this.reloadResources()
-    return list
+      const list = await pkgSvc.install(source, scope)
+      if (this.disposed) return list
+      await this.reloadResources()
+      return list
+    })
   }
 
   async removePackage(source: string, scope: PiPackageScope): Promise<PiPackageInfo[]> {
-    const pkgSvc = this.ensurePackageService()
-    const list = await pkgSvc.remove(source, scope)
-    await this.reloadResources()
-    return list
+    return this.enqueuePackageMutation(async () => {
+      if (this.disposed) return []
+      const pkgSvc = this.ensurePackageService()
+      const list = await pkgSvc.remove(source, scope)
+      if (this.disposed) return list
+      await this.reloadResources()
+      return list
+    })
   }
 
   async updatePackages(source?: string): Promise<PiPackageInfo[]> {
-    const pkgSvc = this.ensurePackageService()
-    const list = await pkgSvc.update(source)
-    await this.reloadResources()
-    return list
+    return this.enqueuePackageMutation(async () => {
+      if (this.disposed) return []
+      const pkgSvc = this.ensurePackageService()
+      const list = await pkgSvc.update(source)
+      if (this.disposed) return list
+      await this.reloadResources()
+      return list
+    })
   }
 
   ensureVaultTrustForExplicitWrite(scope: PiPackageScope): boolean {

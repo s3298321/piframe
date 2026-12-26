@@ -21,6 +21,14 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createActivityLogTools } from '@piframe/activity-log'
+import {
+  CREATOR_ACTIVITY_REL_ROOT,
+  CREATOR_LOG_ACTIONS,
+  CREATOR_LOG_ENTITY_TYPES,
+  logCreatorActivity,
+  snippetForSummary
+} from './src/shared/activity-log'
 
 const OPENCOURSE_REL_ROOT = '.pi/piframe-extension-data/piframe-opencourse'
 const PAGE_CHARS = 24_000
@@ -106,7 +114,9 @@ function getLiveBridge(vaultPath: string): CreatorHostBridge | null {
 
 function extensionSpecDir(): string {
   const here = path.dirname(fileURLToPath(import.meta.url))
-  return path.join(here, 'resources', 'spec')
+  const direct = path.join(here, 'resources', 'spec')
+  if (existsSync(direct)) return direct
+  return path.resolve(here, '..', '..', 'resources', 'spec')
 }
 
 function okJson(payload: unknown): PiToolResult {
@@ -364,6 +374,15 @@ async function runStandaloneTool(
         quizAttempts: {},
         exercises: {}
       })
+      logCreatorActivity(vaultPath, {
+        actor: 'agent',
+        action: 'course_created',
+        entityType: 'course',
+        entityId: courseId,
+        entityTitle: title,
+        summary: `Created course "${title}"`,
+        details: { slug, version }
+      })
       return okJson({ course_id: courseId, draftVersion: 0, course: toAuthored(manifest) })
     }
 
@@ -411,7 +430,17 @@ async function runStandaloneTool(
         return okJson({ course_id: courseId, draftVersion: doc.revision, course: val })
       }
       case 'course_creator_set_course': {
-        saveDoc(fromAuthored(args.course))
+        const nextManifest = fromAuthored(args.course)
+        saveDoc(nextManifest)
+        logCreatorActivity(vaultPath, {
+          actor: 'agent',
+          action: 'course_replaced',
+          entityType: 'course',
+          entityId: courseId,
+          entityTitle: String(nextManifest.title ?? courseId),
+          summary: `Replaced draft of "${String(nextManifest.title ?? courseId)}"`,
+          details: { courseId, draftVersion: doc.revision }
+        })
         return okJson({ course_id: courseId, operation: toolName, draftVersion: doc.revision })
       }
       case 'course_creator_update_element': {
@@ -420,6 +449,18 @@ async function runStandaloneTool(
         if (!target) return errResult('That ref no longer exists.')
         Object.assign(target, args.fields ?? {})
         saveDoc(fromAuthored(authored))
+        const updatedTitle = snippetForSummary(
+          String(target.title ?? target.slug ?? args.ref ?? doc.manifest.title ?? courseId)
+        )
+        logCreatorActivity(vaultPath, {
+          actor: 'agent',
+          action: 'element_updated',
+          entityType: typeof args.ref === 'string' ? 'element' : 'course',
+          entityId: typeof args.ref === 'string' ? args.ref : courseId,
+          entityTitle: updatedTitle,
+          summary: `Updated "${updatedTitle}" (${Object.keys(args.fields ?? {}).join(', ')})`,
+          details: { courseId, updatedFields: Object.keys(args.fields ?? {}), draftVersion: doc.revision }
+        })
         return okJson({ course_id: courseId, operation: toolName, draftVersion: doc.revision })
       }
       case 'course_creator_add_element': {
@@ -441,11 +482,35 @@ async function runStandaloneTool(
             : siblings.length
         siblings.splice(idx, 0, args.element)
         saveDoc(fromAuthored(authored))
+        const addedTitle = snippetForSummary(
+          String(
+            args.element?.title ??
+              args.element?.question ??
+              args.element?.slug ??
+              args.element?.type ??
+              'element'
+          )
+        )
+        logCreatorActivity(vaultPath, {
+          actor: 'agent',
+          action: 'element_added',
+          entityType: args.collection === 'flashcards' ? 'flashcard' : 'element',
+          entityId: courseId,
+          entityTitle: addedTitle,
+          summary: `Added "${addedTitle}" to "${String(doc.manifest.title ?? courseId)}"`,
+          details: {
+            courseId,
+            ...(typeof args.parent_ref === 'string' ? { parentRef: args.parent_ref } : {}),
+            ...(typeof args.collection === 'string' ? { collection: args.collection } : {}),
+            draftVersion: doc.revision
+          }
+        })
         return okJson({ course_id: courseId, operation: toolName, draftVersion: doc.revision })
       }
       case 'course_creator_delete_element': {
         const targetRef = String(args.ref ?? '')
         const authored = toAuthored(doc.manifest)
+        const existingTarget = findRawRef(authored, targetRef)
         const removeFrom = (arr: any[]): boolean => {
           const i = arr.findIndex((x) => x?.ref === targetRef)
           if (i >= 0) {
@@ -465,6 +530,18 @@ async function runStandaloneTool(
         }
         if (!removed) return errResult('That element no longer exists.')
         saveDoc(fromAuthored(authored))
+        const deletedTitle = snippetForSummary(
+          String(existingTarget?.title ?? existingTarget?.question ?? existingTarget?.slug ?? targetRef)
+        )
+        logCreatorActivity(vaultPath, {
+          actor: 'agent',
+          action: 'element_deleted',
+          entityType: 'element',
+          entityId: targetRef,
+          entityTitle: deletedTitle,
+          summary: `Deleted "${deletedTitle}" from "${String(doc.manifest.title ?? courseId)}"`,
+          details: { courseId, draftVersion: doc.revision }
+        })
         return okJson({ course_id: courseId, operation: toolName, draftVersion: doc.revision })
       }
       case 'course_creator_validate_course': {
@@ -477,6 +554,15 @@ async function runStandaloneTool(
         return okJson({ course_id: courseId, errors, deleted: [], affectedProgressItems: 0, workspaces: 0 })
       }
       case 'course_creator_save_course': {
+        logCreatorActivity(vaultPath, {
+          actor: 'agent',
+          action: 'course_saved',
+          entityType: 'course',
+          entityId: courseId,
+          entityTitle: String(doc.manifest.title ?? courseId),
+          summary: `Saved course "${String(doc.manifest.title ?? courseId)}" (rev ${doc.revision}${doc.manifest.version ? `, v${doc.manifest.version}` : ''})`,
+          details: { revision: doc.revision, version: doc.manifest.version }
+        })
         return okJson({
           course_id: courseId,
           saved: true,
@@ -902,7 +988,16 @@ export function createCourseCreatorTools(): PiToolDefinition<any, any>[] {
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
       execute: (_id, params, sig, _upd, ctx) =>
         dispatchTool('course_creator_import_image', params ?? {}, sig, ctx)
-    }
+    },
+    ...createActivityLogTools({
+      toolPrefix: 'course_creator',
+      extensionLabel: 'Course Creator',
+      relRoot: CREATOR_ACTIVITY_REL_ROOT,
+      entityTypes: CREATOR_LOG_ENTITY_TYPES,
+      seedEntityTypes: CREATOR_LOG_ENTITY_TYPES,
+      actions: CREATOR_LOG_ACTIONS,
+      resolveVaultPath
+    })
   ]
 }
 

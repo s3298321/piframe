@@ -1,8 +1,10 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createOpenCourseTools, PROPOSE_FLASHCARDS_REQUEST_TYPE } from '../index'
+import { activate } from '../src/main/index'
+import { opencourseActivityLogger } from '../src/shared/activity-log'
 
 describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcard proposals)', () => {
   let vaultDir: string
@@ -256,5 +258,120 @@ describe('piframe-opencourse Pi extension tools (spoiler-free reading + flashcar
     ) as { personal: Array<{ question: string }> }
     expect(saved.personal).toHaveLength(1)
     expect(saved.personal[0]?.question).toBe('What is a pivot?')
+
+    // Verify agent activity log entries were recorded for the proposal and saved flashcard
+    const logEntries = opencourseActivityLogger.read(vaultDir)
+    expect(logEntries.some((e) => e.actor === 'agent' && e.action === 'flashcards_proposed')).toBe(true)
+    expect(logEntries.some((e) => e.actor === 'agent' && e.action === 'flashcard_created')).toBe(true)
+  })
+
+  it('records user UI actions without spoilers and exposes opencourse_log_search & opencourse_log_summary', async () => {
+    const rpcs = new Map<string, (params: unknown) => Promise<unknown> | unknown>()
+    const dispose = activate({
+      extensionId: 'piframe-opencourse',
+      extensionDir: path.resolve(import.meta.dirname, '..'),
+      vaultPath: vaultDir,
+      registerRpc: (method, handler) => rpcs.set(method, handler),
+      emit: () => {}
+    })
+
+    try {
+      await rpcs.get('progress.toggleLesson')!({ courseId, moduleId: modId, lessonId })
+      await rpcs.get('quiz.submit')!({ courseId, blockId: 'q-qs', answers: ['a'] })
+      await rpcs.get('exercise.setDone')!({ courseId, blockId: 'e-qs', done: true })
+      await rpcs.get('personalCards.create')!({
+        target: { kind: 'course', id: courseId },
+        question: 'Time complexity of partition?',
+        answer: 'O(n)'
+      })
+    } finally {
+      await dispose()
+    }
+
+    // Also add an agent flashcard proposal so both actors appear in the log
+    const requestChatBlock = vi.fn(async (opts: { payload?: unknown }) => {
+      const [first] = (opts.payload as { cards: Array<{ id: string }> }).cards
+      return { value: { decisions: { [first!.id]: 'save' } } } as never
+    })
+    await getTool('propose_flashcards').execute(
+      'call-fc-2',
+      {
+        target_kind: 'course',
+        target_id: courseId,
+        cards: [{ question: 'Best pivot choice?', answer: 'Median-of-three' }]
+      },
+      undefined,
+      undefined,
+      { cwd: vaultDir, ui: { piframe: { requestChatBlock } } }
+    )
+
+    // Ensure no spoiler content leaked into the activity log file
+    const rawLog = readFileSync(opencourseActivityLogger.resolvePath(vaultDir), 'utf8')
+    expect(rawLog).not.toContain('SPOILER_EXPLANATION_TEXT')
+    expect(rawLog).not.toContain('SPOILER_SOLUTION_CODE')
+    expect(rawLog).not.toContain('SPOILER_TESTS_CODE')
+
+    // Search all entries via Pi tool
+    const searchAll = await getTool('opencourse_log_search').execute(
+      'log-1',
+      { compact: true },
+      undefined,
+      undefined,
+      { cwd: vaultDir }
+    )
+    expect(searchAll.isError).toBeFalsy()
+    const allDetails = searchAll.details as {
+      totalMatched: number
+      entries: Array<{ actor: string; action: string; entityType: string }>
+    }
+    expect(allDetails.totalMatched).toBe(6)
+
+    // Filter by actor === 'agent'
+    const searchAgent = await getTool('opencourse_log_search').execute(
+      'log-2',
+      { actor: 'agent' },
+      undefined,
+      undefined,
+      { cwd: vaultDir }
+    )
+    const agentDetails = searchAgent.details as {
+      totalMatched: number
+      entries: Array<{ actor: string; action: string }>
+    }
+    expect(agentDetails.totalMatched).toBe(2)
+    expect(agentDetails.entries.every((e) => e.actor === 'agent')).toBe(true)
+
+    // Summarize activity
+    const summaryRes = await getTool('opencourse_log_summary').execute(
+      'log-3',
+      {},
+      undefined,
+      undefined,
+      { cwd: vaultDir }
+    )
+    expect(summaryRes.isError).toBeFalsy()
+    const sum = summaryRes.details as {
+      totalEntries: number
+      byActor: { user: number; agent: number }
+      byAction: Record<string, number>
+    }
+    expect(sum.totalEntries).toBe(6)
+    expect(sum.byActor).toEqual({ user: 4, agent: 2 })
+    expect(sum.byAction.lesson_completed).toBe(1)
+    expect(sum.byAction.quiz_submitted).toBe(1)
+    expect(sum.byAction.exercise_completed).toBe(1)
+    expect(sum.byAction.flashcard_created).toBe(2)
+    expect(sum.byAction.flashcards_proposed).toBe(1)
+  })
+
+  it('pre-bundles dist/piframe/pi-extension.mjs with strictly zero runtime npm dependencies', () => {
+    const bundlePath = path.resolve(import.meta.dirname, '..', 'dist/piframe/pi-extension.mjs')
+    expect(existsSync(bundlePath)).toBe(true)
+    const bundleSrc = readFileSync(bundlePath, 'utf8')
+    const bundleImports = [...bundleSrc.matchAll(/^\s*import\s+[^'"]+['"]([^'"]+)['"]/gm)].map(
+      (m) => m[1]
+    )
+    expect(bundleImports.length).toBeGreaterThan(0)
+    expect(bundleImports.every((spec) => spec.startsWith('node:'))).toBe(true)
   })
 })

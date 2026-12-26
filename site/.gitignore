@@ -7,4 +7,5 @@ public/favicon-*.png
 public/apple-touch-icon*.png
 public/logo.svg
 public/brand/
+public/extensions/
 .DS_Store

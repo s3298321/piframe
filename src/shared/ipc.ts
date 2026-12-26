@@ -33,6 +33,7 @@ import type {
   FileWriteResult,
   MicPermissionResult,
   NavigationEntry,
+  OfficialExtensionCatalogResult,
   PendingChatBlockRequest,
   PendingExtensionDialog,
   PiAuthFlowEvent,
@@ -146,6 +147,7 @@ export const IPC_CHANNELS = {
     deleteCustomProvider: 'pi:deleteCustomProvider',
     discoverEndpointModels: 'pi:discoverEndpointModels',
     // Packages & extensions (global ~/.pi/agent & vault-local <vault>/.pi)
+    getOfficialCatalog: 'pi:getOfficialCatalog',
     listPackages: 'pi:listPackages',
     installPackage: 'pi:installPackage',
     removePackage: 'pi:removePackage',
@@ -229,6 +231,7 @@ export const IPC_CHANNELS = {
     windowReady: 'app:windowReady',
     getWindowContext: 'app:getWindowContext',
     openWorkspaceWindow: 'app:openWorkspaceWindow',
+    resizeWelcomeWindow: 'app:resizeWelcomeWindow',
     getUpdate: 'app:getUpdate',
     getRuntimeInfo: 'app:getRuntimeInfo',
     checkUpdate: 'app:checkUpdate',
@@ -344,6 +347,7 @@ export interface PiframeApi {
       api: CustomProviderApi,
       apiKey?: string
     ) => Promise<DiscoveredEndpointModel[]>
+    getOfficialCatalog: () => Promise<OfficialExtensionCatalogResult>
     listPackages: () => Promise<PiPackageInfo[]>
     installPackage: (source: string, scope: PiPackageScope) => Promise<PiPackageInfo[]>
     removePackage: (source: string, scope: PiPackageScope) => Promise<PiPackageInfo[]>
@@ -508,6 +512,7 @@ export interface PiframeApi {
     windowReady: () => void
     getWindowContext: () => Promise<WindowContextInfo>
     openWorkspaceWindow: (workspaceId: string) => Promise<void>
+    resizeWelcomeWindow: () => Promise<void>
     getUpdate: () => Promise<AppUpdateInfo>
     getRuntimeInfo: () => Promise<AppRuntimeInfo>
     checkUpdate: () => Promise<AppUpdateInfo>

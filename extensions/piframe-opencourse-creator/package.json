@@ -1,7 +1,7 @@
 {
   "name": "piframe-opencourse-creator",
-  "version": "0.1.0",
-  "description": "Local-first OpenCourse authoring studio for Pi and piframe — manual and AI course creation, live preview, versioning, and ZIP export",
+  "version": "0.1.1",
+  "description": "Local OpenCourse authoring studio for Pi and piframe. Manual and AI course creation, live preview, versioning, and ZIP export",
   "type": "module",
   "license": "MIT",
   "homepage": "https://piframe.dev/extensions/",
@@ -25,7 +25,7 @@
   ],
   "pi": {
     "extensions": [
-      "./index.ts"
+      "./dist/piframe/pi-extension.mjs"
     ],
     "skills": [
       "./skills"
@@ -33,6 +33,10 @@
   },
   "piframe": {
     "apiVersion": 1,
+    "topics": [
+      "Study",
+      "Writing"
+    ],
     "main": "./dist/piframe/main.mjs",
     "workspaces": [
       {
@@ -45,7 +49,7 @@
     ]
   },
   "scripts": {
-    "build": "vite build && vite build --config vite.main.config.ts",
+    "build": "vite build && vite build --config vite.main.config.ts && vite build --config vite.pi.config.ts",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -58,6 +62,7 @@
     "@codemirror/state": "^6.7.4",
     "@codemirror/view": "^6.44.4",
     "@lezer/highlight": "^1.2.3",
+    "@piframe/activity-log": "file:../../packages/piframe-activity-log",
     "@piframe/ui": "file:../../packages/piframe-ui",
     "@types/node": "^22.20.0",
     "@types/react": "^19.2.18",

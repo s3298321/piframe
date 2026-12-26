@@ -15,6 +15,7 @@ A piframe extension is a standard Pi extension package (`"pi": { "extensions": [
   },
   "piframe": {
     "apiVersion": 1,
+    "topics": ["Science", "Writing"],
     "main": "./dist/piframe/main.mjs",
     "fileHandlers": [
       {
@@ -60,10 +61,11 @@ A piframe extension is a standard Pi extension package (`"pi": { "extensions": [
 - **`settingsTabs`:** Adds a tab to Settings alphabetically after **Codemode** and before **Updates** / **About**. Extensions cannot modify built-in tabs.
 - **`fileLayer`:** Transparently intercepts vault file reads/writes in the main process (used by `piframe-private`).
 - **`main`:** Optional pure-ESM Node module loaded in the Electron main process for privileged work (local Python kernels, binary parsers, crypto).
+- **`topics`:** Optional string array of work-type tags (for example `"Science"`, `"Study"`, `"Coding"`, `"Office"`, `"Writing"`, `"Analysis"`, `"Planning"`, `"Privacy"`). Official `piframe-*` packages use these tags to populate the first-run onboarding topic cloud and `/extensions` directory search.
 
 ## Renderer module contract
 
-Renderer UI modules are loaded directly as native ES modules over `piframe-ext://<extensionId>/<path>`—no iframes. Export a default `mount` function returning a cleanup callback:
+Renderer UI modules are loaded directly as native ES modules over `piframe-ext://<extensionId>/<path>`. No iframes. Export a default `mount` function returning a cleanup callback:
 
 ```ts
 export default function mount(container: HTMLElement, ctx: FileHandlerContext) {
@@ -96,5 +98,14 @@ Each surface receives its own typed context (`FileHandlerContext`, `WorkspaceExt
 - Keep your `pi.extensions` entry (`./index.ts` or pre-bundled ESM) free of runtime npm dependencies so `pi` CLI loads it cleanly without a build step.
 - Guard piframe-only chat interactions with `ctx.ui?.piframe?.requestChatBlock(...)`, falling back to standard `ctx.ui.*` prompts in TUI.
 - Package domain workflow instructions as on-demand Pi skills (`"pi": { "skills": ["./skills"] }`) instead of injecting large blocks into every system prompt.
+
+## Optional directory screenshots
+
+Extensions listed in `extensions/` can optionally include a preview screenshot that the site picks up automatically during build and displays on the `/extensions` directory card. Skip this for headless or background extensions (such as `piframe-awareness` or `piframe-private`).
+
+- **Convention (no manifest change needed):** place `screenshot.png` (or `.webp` / `.jpg`) at the extension root, or provide a theme pair as `screenshot-dark.png` and `screenshot-light.png`.
+- **Manifest override:** declare `"screenshot"` under `"piframe"` in `package.json` as a relative path string (`"./screenshot.png"`) or an object (`{ "dark": "./screenshot-dark.png", "light": "./screenshot-light.png", "alt": "..." }`).
+
+Keep screenshot files outside the npm `"files"` allowlist so published packages stay lightweight.
 
 See [Storage and privacy](./storage-and-privacy.md) for how extension settings, data, and secrets are laid out on disk.

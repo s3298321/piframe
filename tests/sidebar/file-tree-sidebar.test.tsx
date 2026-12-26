@@ -1280,7 +1280,7 @@ describe('FileTreeSidebar', () => {
     const onLoadNodeContextActions = vi.fn(async (): Promise<FileTreeContextAction[]> => [
       {
         id: 'ext:org:assoc',
-        label: 'Associate to tactical',
+        label: 'Associate to tactical goal',
         icon: 'connect',
         children: [{ id: 'ext:org:t1', label: 'Ship Lab', checked: false }]
       }
@@ -1312,7 +1312,7 @@ describe('FileTreeSidebar', () => {
 
     const parentItem = Array.from(
       document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
-    ).find((el) => el.textContent?.includes('Associate to tactical'))
+    ).find((el) => el.textContent?.includes('Associate to tactical goal'))
     expect(parentItem).toBeDefined()
 
     act(() => {

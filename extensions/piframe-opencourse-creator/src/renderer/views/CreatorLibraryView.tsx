@@ -75,15 +75,8 @@ export function CreatorLibraryView({
     <div className="body">
       <div className="content content-glass scroll courses-library">
         <div className="library">
-          <div className="library-head">
-            <div>
-              <h1>Course Creator</h1>
-            </div>
-          </div>
-
           <div className="library-search">
             <SearchInput
-              surface="card"
               aria-label="Search created courses"
               placeholder="Search courses…"
               value={query}

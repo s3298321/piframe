@@ -180,11 +180,11 @@ export function AssociateTacticalMenu({
   const items = useMemo<MenuItem[]>(() => {
     let children: MenuItem[]
     if (targets === null && loading) {
-      children = [{ id: 'loading', label: 'Loading tacticals…', disabled: true }]
+      children = [{ id: 'loading', label: 'Loading tactical goals…', disabled: true }]
     } else if (targets === null && loadError) {
-      children = [{ id: 'error', label: 'Failed to load tacticals', disabled: true }]
+      children = [{ id: 'error', label: 'Failed to load tactical goals', disabled: true }]
     } else if (!targets || targets.length === 0) {
-      children = [{ id: 'empty', label: 'No tacticals yet', disabled: true }]
+      children = [{ id: 'empty', label: 'No tactical goals yet', disabled: true }]
     } else {
       const activeTacticals = targets.filter((t) => t.state !== 'done')
       const doneTacticals = targets.filter((t) => t.state === 'done')
@@ -215,15 +215,19 @@ export function AssociateTacticalMenu({
       ]
     }
 
+    if (variant === 'button') {
+      return children
+    }
+
     return [
       {
         id: 'associate-to-tactical',
-        label: 'Associate to tactical',
+        label: 'Associate to tactical goal',
         icon: <Icon name="paperclip" size={14} />,
         children
       }
     ]
-  }, [targets, loading, loadError, kind, reference, toggleTactical])
+  }, [targets, loading, loadError, kind, reference, toggleTactical, variant])
 
   if (!services || !available) {
     return null
@@ -264,13 +268,13 @@ export function AssociateTacticalMenu({
         align={align}
         showCaret={variant === 'button'}
         className={variant === 'button' ? 'oc-associate-menu-btn' : 'oc-associate-menu-icon'}
-        ariaLabel={variant === 'button' ? 'Associate to tactical' : `More actions for ${name}`}
-        title={variant === 'button' ? 'Associate to tactical' : 'More actions'}
+        ariaLabel={variant === 'button' ? 'Associate to tactical goal' : `More actions for ${name}`}
+        title={variant === 'button' ? 'Associate to tactical goal' : 'More actions'}
         label={
           variant === 'button' ? (
             <>
               <Icon name="paperclip" size={14} />
-              <span>Associate</span>
+              <span>Associate to tactical goal</span>
             </>
           ) : (
             <Icon name="moreVertical" size={14} />

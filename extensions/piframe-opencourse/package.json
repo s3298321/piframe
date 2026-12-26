@@ -1,7 +1,7 @@
 {
   "name": "piframe-opencourse",
-  "version": "0.1.0",
-  "description": "Local-only, file-backed OpenCourse workspace for Pi and piframe — courses, PDFs, FSRS flashcards, Python notebooks, exercises, and projects",
+  "version": "0.1.1",
+  "description": "Local-only, file-backed OpenCourse workspace for Pi and piframe. Courses, PDFs, FSRS flashcards, Python notebooks, exercises, and projects",
   "type": "module",
   "license": "MIT",
   "homepage": "https://piframe.dev/extensions/",
@@ -24,11 +24,16 @@
   ],
   "pi": {
     "extensions": [
-      "./index.ts"
+      "./dist/piframe/pi-extension.mjs"
     ]
   },
   "piframe": {
     "apiVersion": 1,
+    "topics": [
+      "Study",
+      "Science",
+      "Research"
+    ],
     "main": "./dist/piframe/main.mjs",
     "workspaces": [
       {
@@ -61,7 +66,7 @@
     ]
   },
   "scripts": {
-    "build": "vite build && vite build --config vite.chatblock.config.ts && vite build --config vite.settings.config.ts && vite build --config vite.main.config.ts && vite build --config vite.worker.config.ts",
+    "build": "vite build && vite build --config vite.chatblock.config.ts && vite build --config vite.settings.config.ts && vite build --config vite.main.config.ts && vite build --config vite.worker.config.ts && vite build --config vite.pi.config.ts",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -74,6 +79,7 @@
     "@codemirror/state": "^6.7.4",
     "@codemirror/view": "^6.44.4",
     "@lezer/highlight": "^1.2.3",
+    "@piframe/activity-log": "file:../../packages/piframe-activity-log",
     "@piframe/ui": "file:../../packages/piframe-ui",
     "@types/node": "^22.20.0",
     "@types/react": "^19.2.18",

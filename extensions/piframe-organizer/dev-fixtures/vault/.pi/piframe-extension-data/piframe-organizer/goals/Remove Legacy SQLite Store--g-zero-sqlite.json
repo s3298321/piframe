@@ -1,6 +1,6 @@
 {
   "id": "g-zero-sqlite",
-  "purposeId": "p-local-first",
+  "purposeId": "p-local",
   "title": "Remove Legacy SQLite Store",
   "definition": "Replace embedded SQLite storage with atomic plain-JSON files across core and extensions.",
   "result": "All state and extension data are transparent, git-friendly plain files on disk.",

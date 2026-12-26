@@ -4,16 +4,25 @@ import Icon from '../components/Icon.astro'
 import { extensions } from '../lib/data'
 
 const categories = ['File handlers', 'Workspaces', 'Chat & tools', 'Privacy'] as const
-const grouped = categories
-  .map((category) => ({
-    category,
-    items: extensions.filter((e) => e.category === category)
-  }))
-  .filter((g) => g.items.length > 0)
+const activeCategories = categories.filter((c) => extensions.some((e) => e.category === c))
 
 function formatExtPreview(exts: string[]): string[] {
   if (exts.length <= 6) return exts
   return [...exts.slice(0, 5), `+${exts.length - 5} more`]
+}
+
+function buildSearchIndex(ext: (typeof extensions)[number]): string {
+  return [
+    ext.name,
+    ext.description,
+    ext.category,
+    ...ext.surfaces,
+    ...(ext.topics ?? []),
+    ...ext.fileExtensions,
+    ...ext.filenames
+  ]
+    .join(' ')
+    .toLowerCase()
 }
 ---
 <Base
@@ -24,11 +33,11 @@ function formatExtPreview(exts: string[]): string[] {
   <section class="page-head">
     <div class="wrap">
       <span class="eyebrow">Extensions</span>
-      <h1>Add only the viewers and tools you need</h1>
+      <h1>Build the workspace your job needs</h1>
       <p>
-        piframe ships with zero built-in file viewers and zero bundled extensions. Every package
-        below is a standard Pi extension you can install from <strong>Settings → Extensions</strong>{' '}
-        or with <code>pi install</code>.
+        piframe ships empty. Zero built-in file viewers and zero bundled workflows. Add the packages
+        that match your work (research, analytics, office documents, study, or personal planning)
+        from <strong>Settings → Extensions</strong> or with <code>pi install</code>.
       </p>
     </div>
   </section>
@@ -49,48 +58,123 @@ function formatExtPreview(exts: string[]): string[] {
       <pre><code><span class="prompt">$</span> pi install npm:piframe-markdown npm:piframe-text-editor  <span class="comment"># or paste npm:&lt;name&gt; in Settings → Extensions</span></code></pre>
     </div>
 
-    {grouped.map(({ category, items }) => (
-      <section class="ext-page-group">
-        <h2>{category}</h2>
-        <div class="ext-cards">
-          {items.map((ext) => (
-            <article class="ext-card">
-              <div class="ext-card-top">
-                <span class="ext-card-name">{ext.name}</span>
-                <a class="ext-card-src" href={ext.repoUrl} rel="noopener noreferrer">
-                  Source ↗
-                </a>
-              </div>
-              <p>{ext.description}</p>
-              <div class="ext-card-meta">
-                {ext.surfaces.map((s) => (
-                  <span class="chip">{s}</span>
-                ))}
-                {formatExtPreview(ext.fileExtensions).map((fe) => (
-                  <span class="chip">{fe}</span>
-                ))}
-              </div>
-              <div class="ext-install">
-                <code>pi install {ext.installSpec}</code>
-                <button
-                  type="button"
-                  class="copy-btn"
-                  data-copy={`pi install ${ext.installSpec}`}
-                >
-                  <Icon name="copy" size={12} />
-                  <span data-copy-label>Copy</span>
-                </button>
-              </div>
-            </article>
-          ))}
+    <section class="ext-directory" data-ext-directory>
+      <div class="ext-toolbar">
+        <label class="ext-search-field">
+          <Icon name="search" size={15} />
+          <input
+            type="search"
+            placeholder="Search extensions, formats (.md, .xlsx, .ipynb), or surfaces..."
+            aria-label="Search extensions"
+            autocomplete="off"
+            data-ext-search
+          />
+        </label>
+        <div class="ext-filter-row">
+          <div class="ext-filters" role="group" aria-label="Filter extensions by type">
+            <button
+              type="button"
+              class="tab-btn ext-filter-btn"
+              data-ext-category="all"
+              aria-pressed="true"
+            >
+              All
+            </button>
+            {activeCategories.map((category) => (
+              <button
+                type="button"
+                class="tab-btn ext-filter-btn"
+                data-ext-category={category}
+                aria-pressed="false"
+              >
+                {category}
+              </button>
+            ))}
+          </div>
+          <span class="ext-count" data-ext-count aria-live="polite">
+            {extensions.length} extensions
+          </span>
         </div>
-      </section>
-    ))}
+      </div>
+
+      <div class="ext-cards">
+        {extensions.map((ext) => (
+          <article
+            class="ext-card"
+            data-ext-card
+            data-ext-card-category={ext.category}
+            data-ext-search-text={buildSearchIndex(ext)}
+          >
+            {ext.screenshot && (
+              <button
+                type="button"
+                class="ext-card-shot"
+                data-lightbox-trigger={ext.name}
+                aria-label={`Inspect ${ext.name} screenshot`}
+              >
+                <figure class="window-frame ext-card-frame">
+                  {ext.screenshot.dark === ext.screenshot.light ? (
+                    <img src={ext.screenshot.dark} alt={ext.screenshot.alt} loading="lazy" decoding="async" />
+                  ) : (
+                    <>
+                      <img
+                        class="theme-pic-dark"
+                        src={ext.screenshot.dark}
+                        alt={ext.screenshot.alt}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                      <img
+                        class="theme-pic-light"
+                        src={ext.screenshot.light}
+                        alt={ext.screenshot.alt}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    </>
+                  )}
+                </figure>
+              </button>
+            )}
+            <div class="ext-card-top">
+              <span class="ext-card-name">{ext.name}</span>
+              <a class="ext-card-src" href={ext.repoUrl} target="_blank" rel="noopener noreferrer">
+                Source ↗
+              </a>
+            </div>
+            <p>{ext.description}</p>
+            <div class="ext-card-meta">
+              {ext.surfaces.map((s) => (
+                <span class="chip">{s}</span>
+              ))}
+              {formatExtPreview(ext.fileExtensions).map((fe) => (
+                <span class="chip">{fe}</span>
+              ))}
+            </div>
+            <div class="ext-install">
+              <code>pi install {ext.installSpec}</code>
+              <button
+                type="button"
+                class="copy-btn"
+                data-copy={`pi install ${ext.installSpec}`}
+              >
+                <Icon name="copy" size={12} />
+                <span data-copy-label>Copy</span>
+              </button>
+            </div>
+          </article>
+        ))}
+      </div>
+
+      <p class="ext-empty" data-ext-empty hidden>
+        No extensions match your filter.
+      </p>
+    </section>
 
     <section class="dl-section">
       <h2>Writing your own</h2>
       <p class="section-lede">
-        Any Pi package can register file handlers, left-ribbon workspaces, inline chat blocks,
+        Any Pi package can register file handlers, workspaces, inline chat blocks,
         settings tabs, or a main-process file layer via a <code>"piframe"</code> manifest block.
       </p>
       <div class="split-cta">
@@ -104,5 +188,15 @@ function formatExtPreview(exts: string[]): string[] {
         </a>
       </div>
     </section>
+
+    <dialog class="lightbox-dialog" data-lightbox aria-label="Screenshot preview">
+      <div class="lightbox-head">
+        <strong data-lightbox-title></strong>
+        <button type="button" class="icon-btn" data-lightbox-close aria-label="Close preview">
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      <div class="lightbox-body" data-lightbox-body></div>
+    </dialog>
   </div>
 </Base>

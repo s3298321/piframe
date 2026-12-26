@@ -99,11 +99,13 @@ export {
   AskAboutPill,
   FilePaneHeader,
   FindBar,
+  PillBar,
   Toolbar,
   ToolbarGroup,
   ToolbarSeparator,
   type AskAboutPillProps,
   type FilePaneHeaderProps,
-  type FindBarProps
+  type FindBarProps,
+  type PillBarProps
 } from './Workspace.js'
 export { ICON_REGISTRY, isIconName, type IconName } from '../icons/registry.js'

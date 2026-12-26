@@ -1,6 +1,6 @@
 # piframe-organizer
 
-A standard [Pi](https://github.com/earendil-works/pi) extension package with a `"piframe"` local-first workspace for managing **Purposes**, **Strategic Goals**, and **Tacticals** (Kanban) backed by plain JSON files in your vault.
+A standard [Pi](https://github.com/earendil-works/pi) extension package with a `"piframe"` local workspace for managing **Purposes**, **Strategic Goals**, and **Tacticals** (Kanban) backed by plain JSON files in your vault.
 
 - **Vanilla `pi` TUI compatible:** Registers `./index.ts` (zero runtime npm dependencies) and ships an on-demand Pi skill under `./skills`, storing data under `<vault>/.pi/piframe-extension-data/piframe-organizer/`. Vanilla `pi` ignores the `"piframe"` manifest field completely.
 - **Privacy-aware:** Never reads, decrypts, overwrites, or unlinks `.pifenc` encrypted files.

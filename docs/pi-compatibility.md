@@ -7,12 +7,12 @@ piframe embeds [`@earendil-works/pi-coding-agent`](https://github.com/earendil-w
 piframe reads and writes Pi's own directories using Pi's own `ModelRuntime`, `DefaultPackageManager`, `SettingsManager`, and `ProjectTrustStore`:
 
 - **Global directory:** `~/.pi/agent/` (or `PI_CODING_AGENT_DIR` when set)
-  - `auth.json` (`0o600`) — API keys and OAuth/device-code logins
-  - `models.json` — custom OpenAI/Anthropic-compatible provider endpoints
-  - `settings.json` — global settings and installed packages
-  - `trust.json` — approved project folders
-  - `mcp.json` / `mcp-auth.json` — MCP servers and auth
-  - `extensions/` and `skills/` — global Pi extensions and skills
+  - `auth.json` (`0o600`). API keys and OAuth/device-code logins
+  - `models.json`. Custom OpenAI/Anthropic-compatible provider endpoints
+  - `settings.json`. Global settings and installed packages
+  - `trust.json`. Approved project folders
+  - `mcp.json` / `mcp-auth.json`. MCP servers and auth
+  - `extensions/` and `skills/`. Global Pi extensions and skills
 - **Project directory:** `<vault>/.pi/`
   - `settings.json`, `mcp.json`, `extensions/`, `skills/`
 
@@ -26,7 +26,7 @@ Every piframe session is created with `createAgentSession` using:
 - **Pi's built-in replaceable extensions:** `mcp`, `codemode`, and `tool-search` (`{ builtin: true, replaceable: true }`), honoring `~/.pi/agent/mcp.json`, trusted `<vault>/.pi/mcp.json`, and `-builtin:*` overrides in `settings.json`.
 - **Installed extensions and skills:** Loaded via an isolated `DefaultResourceLoader` per session so concurrent chats and voice delegations never collide on MCP servers.
 
-In **Settings → MCP**, the tab stays static when opened—piframe never auto-probes or spawns MCP servers until you click **Check** or **Connect**.
+In **Settings → MCP**, the tab stays static when opened. piframe never auto-probes or spawns MCP servers until you click **Check** or **Connect**.
 
 ## Native JSONL sessions
 

@@ -1,6 +1,6 @@
 # Extensions
 
-There is only one extension ecosystem: standard Pi extensions. Any Pi package works in piframe, and any piframe extension can add optional GUI surfaces (`fileHandlers`, `workspaces`, `chatBlocks`, `settingsTabs`, `fileLayer`) via a `"piframe"` field in its `package.json`—which vanilla `pi` TUI ignores completely.
+There is only one extension ecosystem: standard Pi extensions. Any Pi package works in piframe, and any piframe extension can add optional GUI surfaces (`fileHandlers`, `workspaces`, `chatBlocks`, `settingsTabs`, `fileLayer`) via a `"piframe"` field in its `package.json`. Vanilla `pi` TUI ignores that field completely.
 
 ## Installing extensions
 
@@ -17,7 +17,7 @@ After installing or updating UI extensions, click **Reload** in **Settings → E
 
 ## First-party extensions
 
-The `piframe` repository ships thirteen modular extensions under `extensions/`, published to npm as standalone packages so you install only what you need.
+The `piframe` repository ships twelve modular extensions under `extensions/`, published to npm as standalone packages so you install only what you need.
 
 ### File handlers
 
@@ -27,7 +27,7 @@ The `piframe` repository ships thirteen modular extensions under `extensions/`, 
 | `piframe-text-editor` | `.txt`, `.ts`, `.js`, `.py`, `.rs`, `.go`, `.json`, `.yaml`, `Makefile`, `Dockerfile`, extensionless files, and more | Plain-text and source code viewer/editor (`priority: "fallback"` so specialized handlers take precedence when installed). |
 | `piframe-pdf` | `.pdf` | Local PDF viewer powered by PDF.js with selection quoting into side chat. |
 | `piframe-office` | `.docx`, `.doc`, `.xlsx`, `.xls` | Zero-dependency Word and Excel viewer/editor with OOXML/CFB/BIFF8 I/O, formula evaluation, and PDF export. |
-| `piframe-notebook` | `.ipynb` | Jupyter notebook viewer, editor, and persistent Python kernel runner. Uses existing Python 3 environments on your machine only—never bundles or downloads Python. |
+| `piframe-notebook` | `.ipynb` | Jupyter notebook viewer, editor, and persistent Python kernel runner. Uses existing Python 3 environments on your machine only. Never bundles or downloads Python. |
 | `piframe-svg` | `.svg` | SVG visual preview and source code editor. |
 
 ### Workspaces
@@ -36,7 +36,7 @@ The `piframe` repository ships thirteen modular extensions under `extensions/`, 
 | --- | --- | --- |
 | `piframe-organizer` | **Organizer** | Local-only, file-backed Purposes, Strategic Goals, and Tacticals Kanban workspace with on-demand Pi skills. |
 | `piframe-opencourse` | **OpenCourse** | Local-only, file-backed learning workspace for courses, PDFs, FSRS flashcards, Python notebooks (using existing local Python 3), exercises, and projects, plus inline flashcard proposal chat blocks. |
-| `piframe-opencourse-creator` | **Course Creator** | Local-first OpenCourse authoring studio with manual and AI-assisted editing, live preview, versioning, ZIP export, and authoring skills. |
+| `piframe-opencourse-creator` | **Course Creator** | Local OpenCourse authoring studio with manual and AI-assisted editing, live preview, versioning, ZIP export, and authoring skills. |
 
 ### Chat blocks and agent tools
 
@@ -44,7 +44,6 @@ The `piframe` repository ships thirteen modular extensions under `extensions/`, 
 | --- | --- | --- |
 | `piframe-ask-questions` | Pi tool + inline chat block | Structured `ask_questions` tool rendering interactive option cards in side chat (and falling back to standard TUI prompts in `pi` CLI). |
 | `piframe-awareness` | Pi tools | Gives Pi read-only awareness of the currently open file and recent navigation history (last 15 turns). |
-| `piframe-memory` | Pi tools | Structured plaintext memory files (user dossier, ongoing projects, knowledge base, events). |
 
 ### File layer (encryption)
 
@@ -64,6 +63,6 @@ npm run build
 pi install .
 ```
 
-Pure-TypeScript extensions with no browser UI (`piframe-awareness`, `piframe-memory`) do not require a build step and can be installed directly by local path.
+Pure-TypeScript extensions with no browser UI (such as `piframe-awareness`) do not require a build step and can be installed directly by local path.
 
 See [Building extensions](./building-extensions.md) to write your own.

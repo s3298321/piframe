@@ -32,14 +32,18 @@ afterEach(() => {
 })
 
 describe('discoverPackages & repo package contracts', () => {
-  it('discovers @piframe/ui first followed by all 13 extensions in alphabetical order', () => {
+  it('discovers core packages first followed by all 12 extensions in alphabetical order', () => {
     const packages = discoverPackages(REPO_ROOT)
     expect(packages.length).toBe(14)
     expect(packages[0].name).toBe('@piframe/ui')
     expect(packages[0].kind).toBe('core-ui')
     expect(packages[0].needsInstall).toBe(false)
+    expect(packages[1].name).toBe('@piframe/activity-log')
+    expect(packages[1].kind).toBe('core-lib')
+    expect(packages[1].needsInstall).toBe(false)
 
-    const extensionNames = packages.slice(1).map((p) => p.name)
+    const extensionNames = packages.slice(2).map((p) => p.name)
+    expect(extensionNames).toHaveLength(12)
     expect(extensionNames).toEqual([...extensionNames].sort())
     expect(extensionNames).toContain('piframe-markdown')
     expect(extensionNames).toContain('piframe-organizer')
@@ -98,7 +102,6 @@ describe('filterPackages', () => {
     expect(names[0]).toBe('@piframe/ui')
     expect(names).toContain('piframe-markdown')
     expect(names).not.toContain('piframe-awareness')
-    expect(names).not.toContain('piframe-memory')
   })
 
   it('includes only the touched extension when a single extension changes', () => {
@@ -431,5 +434,46 @@ describe('runPublishPlan', () => {
     expect(md).toContain('failed')
     expect(md).toContain('piframe-beta')
     expect(md).toContain('published')
+  })
+
+  it('retries npm publish on E429 rate-limit responses and honors backoff delays', async () => {
+    const root = makeTempDir()
+    const extA = makePackage(root, 'piframe-alpha', 'extensions/piframe-alpha')
+    let publishAttempts = 0
+    const sleeps: number[] = []
+    const exec = (_cmd: string, args: string[]) => {
+      if (args[0] === 'view') {
+        return { status: 1, stdout: '', stderr: 'npm error code E404' }
+      }
+      if (args[0] === 'pack') {
+        return {
+          status: 0,
+          stdout: JSON.stringify([{ files: [{ path: 'index.ts' }, { path: 'dist/piframe/h.mjs' }] }]),
+          stderr: ''
+        }
+      }
+      if (args[0] === 'publish') {
+        publishAttempts += 1
+        if (publishAttempts < 2) {
+          return { status: 1, stdout: '', stderr: 'npm error code E429\nnpm error 429 Too Many Requests' }
+        }
+      }
+      return { status: 0, stdout: '', stderr: '' }
+    }
+
+    const report = await runPublishPlan([extA], {
+      dryRun: false,
+      provenance: true,
+      skipInstall: true,
+      exec,
+      retryDelaysMs: [100, 200],
+      sleep: async (ms) => {
+        sleeps.push(ms)
+      }
+    })
+
+    expect(report.ok).toBe(true)
+    expect(publishAttempts).toBe(2)
+    expect(sleeps).toEqual([100])
   })
 })

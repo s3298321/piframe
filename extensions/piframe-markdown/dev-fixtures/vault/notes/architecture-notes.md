@@ -1,11 +1,11 @@
 ---
-title: Local-First Architecture Notes
+title: Local Architecture Notes
 status: active
 updated: 2026-12-26
-tags: [architecture, local-first, pi]
+tags: [architecture, local, pi]
 ---
 
-# Local-First Architecture Notes
+# Local Architecture Notes
 
 > [!NOTE]
 > `piframe` embeds `@earendil-works/pi-coding-agent` directly in Electron Main so `piframe` and the `pi` CLI stay 100% bidirectionally compatible.

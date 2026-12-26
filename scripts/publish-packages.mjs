@@ -53,6 +53,26 @@ export function discoverPackages(repoRoot) {
       kind: 'core-ui',
       needsInstall: false,
       usesUi: false,
+      usesActivityLog: false,
+      pkg
+    })
+  }
+
+  const activityLogRelDir = 'packages/piframe-activity-log'
+  const activityLogDir = join(repoRoot, activityLogRelDir)
+  const activityLogPkgPath = join(activityLogDir, 'package.json')
+  if (existsSync(activityLogPkgPath)) {
+    const pkg = readJson(activityLogPkgPath)
+    packages.push({
+      id: 'piframe-activity-log',
+      name: String(pkg.name ?? ''),
+      version: String(pkg.version ?? ''),
+      relDir: activityLogRelDir,
+      dir: activityLogDir,
+      kind: 'core-lib',
+      needsInstall: false,
+      usesUi: false,
+      usesActivityLog: false,
       pkg
     })
   }
@@ -73,6 +93,10 @@ export function discoverPackages(repoRoot) {
       const usesUi = Boolean(
         pkg.devDependencies?.['@piframe/ui'] || pkg.dependencies?.['@piframe/ui']
       )
+      const usesActivityLog = Boolean(
+        pkg.devDependencies?.['@piframe/activity-log'] ||
+          pkg.dependencies?.['@piframe/activity-log']
+      )
       packages.push({
         id: entry,
         name: String(pkg.name ?? entry),
@@ -82,6 +106,7 @@ export function discoverPackages(repoRoot) {
         kind: 'extension',
         needsInstall: true,
         usesUi,
+        usesActivityLog,
         pkg
       })
     }
@@ -166,6 +191,9 @@ export function selectChangedPackages(packages, changedFiles) {
   }
 
   const uiTouched = normalized.some((f) => f.startsWith('packages/piframe-ui/'))
+  const activityLogTouched = normalized.some((f) =>
+    f.startsWith('packages/piframe-activity-log/')
+  )
   const touchedExtDirs = new Set()
   for (const f of normalized) {
     const match = /^extensions\/([^/]+)\//.exec(f)
@@ -174,6 +202,7 @@ export function selectChangedPackages(packages, changedFiles) {
 
   return packages.filter((pkg) => {
     if (uiTouched && (pkg.kind === 'core-ui' || pkg.usesUi)) return true
+    if (activityLogTouched && (pkg.kind === 'core-lib' || pkg.usesActivityLog)) return true
     if (touchedExtDirs.has(pkg.relDir)) return true
     return false
   })
@@ -342,6 +371,15 @@ function formatExecFailure(label, res) {
   return `${label} failed (exit ${res.status}):\n${snippet}`
 }
 
+function isRateLimitError(res) {
+  const combined = `${res.stdout ?? ''}\n${res.stderr ?? ''}`
+  return /\bE429\b/.test(combined) || /\b429\s+Too Many Requests\b/i.test(combined) || /rate limit/i.test(combined)
+}
+
+function defaultSleep(ms) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
+}
+
 /**
  * Runs verification and (when !dryRun) publishes unpublished packages in order.
  */
@@ -352,11 +390,16 @@ export async function runPublishPlan(
     provenance = false,
     skipInstall = false,
     exec = defaultExec,
-    log = () => {}
+    log = () => {},
+    sleep = defaultSleep,
+    publishDelayMs = !dryRun && exec === defaultExec ? 3000 : 0,
+    retryDelaysMs = !dryRun && exec === defaultExec ? [30_000, 60_000, 120_000] : []
   } = {}
 ) {
   const results = []
   let uiFailed = false
+  let activityLogFailed = false
+  let publishedAny = false
 
   for (const pkgInfo of packages) {
     const meta = validatePackageForPublish(pkgInfo)
@@ -364,12 +407,20 @@ export async function runPublishPlan(
       const reason = `Invalid package metadata: ${meta.errors.join('; ')}`
       results.push({ name: pkgInfo.name, version: pkgInfo.version, status: 'failed', reason })
       if (pkgInfo.kind === 'core-ui') uiFailed = true
+      if (pkgInfo.kind === 'core-lib') activityLogFailed = true
       log(`[FAIL] ${pkgInfo.name}@${pkgInfo.version}: ${reason}`)
       continue
     }
 
     if (uiFailed && pkgInfo.usesUi) {
       const reason = 'Blocked because @piframe/ui failed'
+      results.push({ name: pkgInfo.name, version: pkgInfo.version, status: 'failed', reason })
+      log(`[FAIL] ${pkgInfo.name}@${pkgInfo.version}: ${reason}`)
+      continue
+    }
+
+    if (activityLogFailed && pkgInfo.usesActivityLog) {
+      const reason = 'Blocked because @piframe/activity-log failed'
       results.push({ name: pkgInfo.name, version: pkgInfo.version, status: 'failed', reason })
       log(`[FAIL] ${pkgInfo.name}@${pkgInfo.version}: ${reason}`)
       continue
@@ -384,6 +435,7 @@ export async function runPublishPlan(
         const reason = err instanceof Error ? err.message : String(err)
         results.push({ name: pkgInfo.name, version: pkgInfo.version, status: 'failed', reason })
         if (pkgInfo.kind === 'core-ui') uiFailed = true
+        if (pkgInfo.kind === 'core-lib') activityLogFailed = true
         log(`[FAIL] ${pkgInfo.name}@${pkgInfo.version}: ${reason}`)
         continue
       }
@@ -442,16 +494,28 @@ export async function runPublishPlan(
     }
 
     if (!failedReason && !dryRun) {
+      if (publishedAny && publishDelayMs > 0) {
+        await sleep(publishDelayMs)
+      }
       const pubArgs = buildPublishArgs({ dryRun: false, provenance })
-      const pubRes = exec('npm', pubArgs, pkgInfo.dir)
+      let pubRes = exec('npm', pubArgs, pkgInfo.dir)
+      for (let attempt = 0; pubRes.status !== 0 && isRateLimitError(pubRes) && attempt < retryDelaysMs.length; attempt += 1) {
+        const waitMs = retryDelaysMs[attempt]
+        log(`[WAIT] ${pkgInfo.name}@${pkgInfo.version}: npm rate limited (E429), retrying in ${Math.round(waitMs / 1000)}s...`)
+        await sleep(waitMs)
+        pubRes = exec('npm', pubArgs, pkgInfo.dir)
+      }
       if (pubRes.status !== 0) {
         failedReason = formatExecFailure('npm publish', pubRes)
+      } else {
+        publishedAny = true
       }
     }
 
     if (failedReason) {
       results.push({ name: pkgInfo.name, version: pkgInfo.version, status: 'failed', reason: failedReason })
       if (pkgInfo.kind === 'core-ui') uiFailed = true
+      if (pkgInfo.kind === 'core-lib') activityLogFailed = true
       log(`[FAIL] ${pkgInfo.name}@${pkgInfo.version}: ${failedReason}`)
     } else {
       const status = dryRun ? 'verified' : 'published'

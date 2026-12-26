@@ -57,6 +57,20 @@
   --pill-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
   --glass-blur: 16px;
   --glass-saturation: 1.08;
+  --glass-card-bg: color-mix(in srgb, var(--card) 34%, transparent);
+  --glass-card-bg-hover: color-mix(in srgb, var(--card) 48%, transparent);
+  --glass-card-bg-active: color-mix(in srgb, var(--card) 56%, transparent);
+  --glass-card-border: color-mix(in srgb, color-mix(in srgb, var(--card) 88%, var(--fg) 12%) 42%, transparent);
+  --glass-card-border-hover: color-mix(in srgb, color-mix(in srgb, var(--card) 84%, var(--fg) 16%) 56%, transparent);
+  --glass-card-highlight: color-mix(in srgb, var(--pill-highlight) 32%, transparent);
+  --control-bg: #101010;
+  --control-border: #2a2a2a;
+  --control-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --sheet-bg: #151517;
+  --sheet-editor-bg: #111113;
+  --sheet-surface: #1b1b1e;
+  --sheet-label-fg: #ffffff;
+  --sheet-backdrop: color-mix(in srgb, var(--overlay) 55%, transparent);
   --popover: rgba(0, 0, 0, 0.65);
   --overlay: rgba(0, 0, 0, 0.64);
   --shadow-rgb: 0 0 0;
@@ -217,6 +231,20 @@
   --pill-shadow: 0 2px 10px rgba(53, 53, 60, 0.07);
   --glass-blur: 12px;
   --glass-saturation: 1.14;
+  --glass-card-bg: color-mix(in srgb, var(--card) 42%, transparent);
+  --glass-card-bg-hover: color-mix(in srgb, var(--card) 58%, transparent);
+  --glass-card-bg-active: color-mix(in srgb, var(--card) 68%, transparent);
+  --glass-card-border: color-mix(in srgb, color-mix(in srgb, var(--card) 88%, var(--fg) 12%) 46%, transparent);
+  --glass-card-border-hover: color-mix(in srgb, color-mix(in srgb, var(--card) 84%, var(--fg) 16%) 60%, transparent);
+  --glass-card-highlight: color-mix(in srgb, var(--pill-highlight) 60%, transparent);
+  --control-bg: #ffffff;
+  --control-border: #e2e2e2;
+  --control-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --sheet-bg: #f2f0ec;
+  --sheet-editor-bg: #ffffff;
+  --sheet-surface: #f4f3ef;
+  --sheet-label-fg: #252529;
+  --sheet-backdrop: color-mix(in srgb, var(--overlay) 55%, transparent);
   --popover: rgba(250, 248, 245, 0.92);
   --overlay: rgba(250, 248, 245, 0.60);
   --shadow-rgb: 53 53 60;
@@ -257,6 +285,12 @@
   --pill-border: #393940;
   --pill-highlight: rgba(255, 255, 255, 0.05);
   --pill-shadow: none;
+  --glass-card-bg: var(--card);
+  --glass-card-bg-hover: color-mix(in srgb, var(--card) 92%, var(--fg) 8%);
+  --glass-card-bg-active: color-mix(in srgb, var(--card) 86%, var(--fg) 14%);
+  --glass-card-border: color-mix(in srgb, var(--card) 92%, var(--fg) 8%);
+  --glass-card-border-hover: color-mix(in srgb, var(--card) 84%, var(--fg) 16%);
+  --glass-card-highlight: transparent;
   --popover: #232323;
   --glass-grain: none;
   --window-bg: var(--bg);
@@ -271,6 +305,12 @@
   --pill-border: #d9d7d3;
   --pill-highlight: transparent;
   --pill-shadow: 0 1px 4px rgba(53, 53, 60, 0.06);
+  --glass-card-bg: var(--card);
+  --glass-card-bg-hover: color-mix(in srgb, var(--card) 92%, var(--fg) 8%);
+  --glass-card-bg-active: color-mix(in srgb, var(--card) 86%, var(--fg) 14%);
+  --glass-card-border: color-mix(in srgb, var(--card) 92%, var(--fg) 8%);
+  --glass-card-border-hover: color-mix(in srgb, var(--card) 84%, var(--fg) 16%);
+  --glass-card-highlight: transparent;
   --popover: #faf8f5;
   --glass-grain: none;
   --window-bg: var(--bg);
@@ -286,6 +326,12 @@
     --pill-border: #393940;
     --pill-highlight: rgba(255, 255, 255, 0.05);
     --pill-shadow: none;
+    --glass-card-bg: var(--card);
+    --glass-card-bg-hover: color-mix(in srgb, var(--card) 92%, var(--fg) 8%);
+    --glass-card-bg-active: color-mix(in srgb, var(--card) 86%, var(--fg) 14%);
+    --glass-card-border: color-mix(in srgb, var(--card) 92%, var(--fg) 8%);
+    --glass-card-border-hover: color-mix(in srgb, var(--card) 84%, var(--fg) 16%);
+    --glass-card-highlight: transparent;
     --popover: #232323;
     --glass-grain: none;
   }
@@ -298,6 +344,12 @@
     --pill-border: #d9d7d3;
     --pill-highlight: transparent;
     --pill-shadow: 0 1px 4px rgba(53, 53, 60, 0.06);
+    --glass-card-bg: var(--card);
+    --glass-card-bg-hover: color-mix(in srgb, var(--card) 92%, var(--fg) 8%);
+    --glass-card-bg-active: color-mix(in srgb, var(--card) 86%, var(--fg) 14%);
+    --glass-card-border: color-mix(in srgb, var(--card) 92%, var(--fg) 8%);
+    --glass-card-border-hover: color-mix(in srgb, var(--card) 84%, var(--fg) 16%);
+    --glass-card-highlight: transparent;
     --popover: #faf8f5;
     --glass-grain: none;
   }
@@ -307,12 +359,14 @@
   :root {
     --border: #74747c;
     --border-strong: #92929c;
+    --control-border: #686870;
     --muted: #c5c5cd;
     --selected-edge: rgba(222, 222, 227, 0.55);
   }
   :root[data-appearance='light'] {
     --border: #85858f;
     --border-strong: #62626c;
+    --control-border: #85858f;
     --muted: #53535e;
     --selected-edge: rgba(53, 53, 60, 0.55);
   }

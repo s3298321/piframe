@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
-import { Badge, Banner, Button, ConfirmDialog, LoadingState, Select } from '@piframe/ui/react'
+import { Badge, Banner, Button, ConfirmDialog, LoadingState, PillBar, Select } from '@piframe/ui/react'
 import { lessonKey } from '../../core/manifest'
 import { summarizeProgress } from '../../core/progress'
 import { runtimeLabel } from '../../core/toolchains/python'
@@ -109,7 +109,7 @@ export function CourseDetailView({
   if (!course || !progress) {
     return (
       <div className="body">
-        <div className="content scroll">
+        <div className="content content-glass scroll">
           <div className="detail">
             <LoadingState label="Loading course…" />
           </div>
@@ -132,14 +132,14 @@ export function CourseDetailView({
 
   return (
     <div className="body">
-      <div className="content scroll">
+      <div className="content content-glass scroll">
         <div className="detail">
           <div className="course-server-toolbar">
             <div className="course-card-origin course-origin-line">
               <Badge>{course.source === 'created' ? 'Created' : 'Imported'}</Badge>
               {course.version && <Badge mono>v{course.version}</Badge>}
             </div>
-            <div className="actions course-server-actions">
+            <PillBar className="actions course-server-actions">
               <AssociateTacticalMenu
                 services={services}
                 kind="course"
@@ -155,7 +155,7 @@ export function CourseDetailView({
               >
                 Delete course
               </Button>
-            </div>
+            </PillBar>
           </div>
 
           <h1>{course.title}</h1>
@@ -234,6 +234,7 @@ export function CourseDetailView({
                 </Button>
                 <Select
                   controlSize="sm"
+                  surface="control"
                   autoWidth
                   aria-label="Number of flashcards"
                   value={reviewCount}

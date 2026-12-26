@@ -208,6 +208,7 @@ export function DocumentReviewControls({
       </Button>
       <Select
         controlSize="sm"
+        surface="control"
         autoWidth
         aria-label="Number of flashcards"
         value={count}

@@ -18,5 +18,5 @@ export const SITE = {
   minimumMacOS: 'macOS 13 Ventura',
   docsBranch: 'main',
   description:
-    'There are many agent harnesses. This is one of them. A local-first Mac desktop workspace built on the Pi coding agent SDK, with zero built-in file viewers.'
+    'There are many agent harnesses. This is one of them. A local Mac workspace for knowledge work built on the Pi coding agent SDK. Notes, PDFs, spreadsheets, notebooks, and planning in plain folders.'
 } as const

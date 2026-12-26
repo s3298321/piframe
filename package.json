@@ -1,8 +1,8 @@
 {
   "name": "piframe",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
-  "description": "piframe — minimal local-first Electron workspace and extension platform powered by pi",
+  "description": "piframe — minimal local Electron workspace and extension platform powered by pi",
   "type": "module",
   "main": "./out/main/index.js",
   "engines": {
@@ -11,13 +11,15 @@
   "scripts": {
     "dev": "node scripts/electron.mjs dev",
     "dev:reset": "node scripts/dev-env.mjs --reset",
-    "build": "npm run build:ui && node scripts/electron.mjs build",
+    "build": "npm run build:ui && npm run build:activity-log && node scripts/electron.mjs build",
     "preview": "node scripts/electron.mjs preview",
-    "typecheck": "tsc --noEmit -p packages/piframe-ui/tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "typecheck": "tsc --noEmit -p packages/piframe-ui/tsconfig.json && tsc --noEmit -p packages/piframe-activity-log/tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "build:ui": "node packages/piframe-ui/scripts/build.mjs",
     "test:ui": "vitest run --config packages/piframe-ui/vitest.config.ts",
+    "build:activity-log": "node packages/piframe-activity-log/scripts/build.mjs",
+    "test:activity-log": "vitest run --config packages/piframe-activity-log/vitest.config.ts",
     "build:icons": "node scripts/build-icons.mjs",
     "dist": "npm run build && electron-builder --mac --dir",
     "dmg": "npm run build && electron-builder --mac"

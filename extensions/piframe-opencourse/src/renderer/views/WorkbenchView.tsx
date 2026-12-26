@@ -255,7 +255,7 @@ export function WorkbenchView({
         <div className="workbench-brief-content scroll">
           <Button
             icon="left"
-            variant="secondary"
+            variant="ghost"
             className="workbench-back"
             onClick={onClose}
             tooltip="Back to the lesson"

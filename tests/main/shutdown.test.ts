@@ -59,6 +59,69 @@ describe('createShutdownController', () => {
     })
   })
 
+  it('defers re-invoking quit out of the before-quit microtask turn when shutdown resolves immediately', async () => {
+    vi.useFakeTimers()
+    const shutdown = vi.fn(async () => undefined)
+    const quit = vi.fn()
+    const controller = createShutdownController({
+      shutdown,
+      quit,
+      exit: vi.fn(),
+      timeoutMs: 1000
+    })
+
+    const event = { preventDefault: vi.fn() }
+    controller.onBeforeQuit(event)
+    expect(event.preventDefault).toHaveBeenCalledTimes(1)
+    expect(controller.isQuitting()).toBe(true)
+
+    // Flush all microtasks without advancing macrotask timers: Electron's outer
+    // before-quit C++ frame has not unwound yet, so quit() must NOT fire here.
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(quit).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(0)
+    expect(quit).toHaveBeenCalledTimes(1)
+  })
+
+  it('still completes quit on window-all-closed for packaged macOS if quit is already in progress', async () => {
+    vi.useFakeTimers()
+    let resolveShutdown!: () => void
+    const shutdown = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveShutdown = resolve
+        })
+    )
+    const quit = vi.fn()
+    const controller = createShutdownController({
+      shutdown,
+      quit,
+      exit: vi.fn(),
+      timeoutMs: 1000
+    })
+
+    expect(controller.isQuitting()).toBe(false)
+    controller.onBeforeQuit({ preventDefault: vi.fn() })
+    expect(controller.isQuitting()).toBe(true)
+
+    // Window closes while shutdown is still running: must wait for shutdown, not quit early.
+    controller.onWindowAllClosed('darwin', { isDev: false, isPackaged: true })
+    await Promise.resolve()
+    expect(quit).not.toHaveBeenCalled()
+
+    resolveShutdown()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(quit).toHaveBeenCalledTimes(1)
+
+    // Even if window-all-closed fires after the initial quit was dropped, it retries quit.
+    controller.onWindowAllClosed('darwin', { isDev: false, isPackaged: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(quit).toHaveBeenCalledTimes(2)
+  })
+
   it('exits via app.exit(0) after bounded timeout if shutdown hangs on SIGTERM', async () => {
     vi.useFakeTimers()
     const shutdown = vi.fn(() => new Promise<void>(() => undefined))

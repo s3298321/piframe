@@ -1,6 +1,6 @@
 # Storage and privacy
 
-piframe is local-first. Your folders stay plain directories on disk, sessions are native Pi JSONL files, and preferences are atomic JSON files—there is no SQLite database, no cloud account, and no telemetry.
+piframe is local. Your folders stay plain directories on disk, sessions are native Pi JSONL files, and preferences are atomic JSON files. There is no SQLite database, no cloud account, and no telemetry.
 
 ## Directory layout
 
@@ -42,14 +42,14 @@ Storage is split strictly across Pi-shared directories (`.pi/`) and piframe-only
 └── extension-data/<ext-id>/         # Lazy piframe-only extension runtime data
 ```
 
-Opening a folder does not immediately write `<vault>/.piframe/state.json`—it is created lazily so browsing a clean Git repository does not dirty it.
+Opening a folder does not immediately write `<vault>/.piframe/state.json`. It is created lazily so browsing a clean Git repository does not dirty it.
 
 If a settings JSON file becomes malformed, **Settings** tells you which file is invalid and leaves it untouched so you can repair or move it safely.
 
 ## Security boundaries
 
 - **Electron isolation:** Renderer processes run with `contextIsolation: true`, `nodeIntegration: false`, and `sandbox: true`.
-- **Main-only secrets:** Plaintext API keys (`auth.json`) and extension secrets (`0o600`, supporting Pi's `$ENV_VAR` and `!command` indirection) are resolved only in the main process and Pi runtime—never passed to the renderer.
+- **Main-only secrets:** Plaintext API keys (`auth.json`) and extension secrets (`0o600`, supporting Pi's `$ENV_VAR` and `!command` indirection) are resolved only in the main process and Pi runtime. Never passed to the renderer.
 - **Path containment:** All vault paths are canonicalized against the open folder; directory traversal and symlinks escaping the folder are blocked. Extension file helpers also block access to `.pi/` and `.piframe/`.
 - **Image staging:** Images dropped or pasted into chat are staged in a per-process `0o700` temporary directory outside your folder and removed once Pi embeds previews or the session/app closes.
 - **Private files (`piframe-private`):** When installed, `piframe-private` encrypts marked files and folders locally using `node:crypto` (`scrypt` + `HKDF-SHA-512` + `AES-256-GCM`), decrypting only in main-process memory with zero disk cache and zero Pi tools.
@@ -59,5 +59,6 @@ If a settings JSON file becomes malformed, **Settings** tells you which file is 
 piframe sends no usage analytics and phones home to no server of its own. The only network connections the app makes are:
 
 1. **Model, voice, and dictation providers you configure** in **Settings → Providers** or **Settings → Chat** (your prompts, tool outputs, and audio go directly to those providers under their policies).
-2. **MCP servers and package installs you trigger** (via `npm` / `git` in **Settings → Extensions**, or MCP servers you connect).
-3. **GitHub Releases for app updates** — only when you click **Check for updates** in **Settings → Updates**, or periodically if you explicitly turn on **Check for updates automatically**.
+2. **MCP servers and package installs you trigger** (via `npm` / `git` in **Settings → Extensions** or first-run onboarding, or MCP servers you connect).
+3. **First-run extension catalog lookup.** On first launch before opening a vault, piframe queries the public npm registry (`registry.npmjs.org`) once to list official `piframe-*` extensions and their topic tags so you can pick extensions for your workflow. You can skip onboarding or run completely offline.
+4. **GitHub Releases for app updates.** Only when you click **Check for updates** in **Settings → Updates**, or periodically if you explicitly turn on **Check for updates automatically**.

@@ -29,7 +29,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" v
 
   <line x1="96" y1="452" x2="1104" y2="452" stroke="#2c2c32" stroke-width="1"/>
 
-  <text x="96" y="510" font-family="SF Pro Text, Inter, Helvetica Neue, Arial, sans-serif" font-size="24" fill="#a5a5af">Local-first Mac desktop workspace built on the Pi coding agent SDK · piframe.dev</text>
+  <text x="96" y="510" font-family="SF Pro Text, Inter, Helvetica Neue, Arial, sans-serif" font-size="24" fill="#a5a5af">Local Mac workspace for knowledge work, built on the Pi SDK · piframe.dev</text>
 </svg>`
 
 await sharp(Buffer.from(svg))

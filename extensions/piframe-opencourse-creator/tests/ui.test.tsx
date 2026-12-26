@@ -204,8 +204,9 @@ describe('piframe-opencourse-creator UI workspace', () => {
     })
     await flush()
 
-    // 1. Library view shows created course + version badge + Edit button, circular + rail button, no top Create button, no progress bar
-    expect(container.textContent).toContain('Course Creator')
+    // 1. Library view shows created course + version badge + Edit button, circular + rail button, no top title or Create button, no progress bar
+    expect(container.querySelector('.library-head h1')).toBeNull()
+    expect(container.querySelector('input[aria-label="Search created courses"]')).not.toBeNull()
     expect(container.textContent).toContain('Rust Basics')
     expect(container.textContent).toContain('v0.3.0')
     expect(container.querySelector('.library-head .actions')).toBeNull()
@@ -281,7 +282,7 @@ describe('piframe-opencourse-creator UI workspace', () => {
     })
     await flush()
 
-    expect(container.textContent).toContain('Course Creator')
+    expect(container.querySelector('input[aria-label="Search created courses"]')).not.toBeNull()
     expect(container.querySelector('.course-card')).not.toBeNull()
     expect(container.textContent).not.toContain('Edit course')
 

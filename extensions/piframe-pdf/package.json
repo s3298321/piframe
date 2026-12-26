@@ -1,6 +1,6 @@
 {
   "name": "piframe-pdf",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "PDF viewer extension for Pi and piframe powered by PDF.js",
   "type": "module",
   "license": "MIT",
@@ -28,6 +28,12 @@
   },
   "piframe": {
     "apiVersion": 1,
+    "topics": [
+      "Science",
+      "Research",
+      "Study",
+      "Office"
+    ],
     "fileHandlers": [
       {
         "id": "pdf-viewer",

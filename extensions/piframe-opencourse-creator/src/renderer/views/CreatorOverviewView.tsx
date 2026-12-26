@@ -1,5 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
-import { Badge, Banner, Button, ConfirmDialog, LoadingState } from '@piframe/ui/react'
+import { Badge, Banner, Button, ConfirmDialog, LoadingState, PillBar } from '@piframe/ui/react'
 import { runtimeLabel } from '../../core/toolchains/python'
 import type { CreatorCourseOverview } from '../../shared/types'
 import CourseDescription from '../components/CourseDescription'
@@ -97,7 +97,7 @@ export function CreatorOverviewView({
   if (!course) {
     return (
       <div className="body">
-        <div className="content scroll">
+        <div className="content content-glass scroll">
           <div className="detail">
             <LoadingState label="Loading course…" />
           </div>
@@ -110,7 +110,7 @@ export function CreatorOverviewView({
 
   return (
     <div className="body">
-      <div className="content scroll">
+      <div className="content content-glass scroll">
         <div className="detail">
           <div className="course-server-toolbar">
             <div className="course-card-origin course-origin-line">
@@ -118,7 +118,7 @@ export function CreatorOverviewView({
               <Badge mono>v{course.version ?? '0.1.0'}</Badge>
               {course.hasUnsavedDraft && <Badge tone="warn">Unsaved draft</Badge>}
             </div>
-            <div className="actions course-server-actions">
+            <PillBar className="actions course-server-actions">
               <Button
                 icon="edit"
                 variant="primary"
@@ -142,7 +142,7 @@ export function CreatorOverviewView({
               >
                 Delete course
               </Button>
-            </div>
+            </PillBar>
           </div>
 
           {course.coverUrl && (

@@ -69,6 +69,8 @@ import { createElectronAppUpdater, type AppUpdater } from './updates'
 import { RELEASE_REPO } from '../shared/updates/release'
 import { applyCustomUserDataDir } from './user-data'
 import {
+  computeOnboardingMinimumSize,
+  computeOnboardingWindowBounds,
   computeWelcomeMinimumSize,
   computeWelcomeWindowBounds,
   computeWorkspaceMinimumSize
@@ -639,6 +641,10 @@ async function openVaultWithLifecycleInner(
   await voiceService?.stopAllVoice(true)
   terminalManager?.disposeAll()
   terminalOpenByWindow.clear()
+  if (!hadVaultOpen && piService) {
+    // Allow any in-flight onboarding extension install to finish persisting before switching to workspace.
+    await piService.waitForPackageMutations().catch(() => undefined)
+  }
   await disposePiService()
 
   let state: VaultState
@@ -1134,6 +1140,9 @@ function registerIpcHandlers(): void {
   )
 
   // Packages & extensions
+  ipcMain.handle(IPC_CHANNELS.pi.getOfficialCatalog, async () =>
+    ensurePiService().getOfficialCatalog()
+  )
   ipcMain.handle(IPC_CHANNELS.pi.listPackages, async () => ensurePiService().listPackages())
   ipcMain.handle(
     IPC_CHANNELS.pi.installPackage,
@@ -1483,6 +1492,18 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.app.openWorkspaceWindow, (event, workspaceId: string) => {
     openWorkspaceWindow(BrowserWindow.fromWebContents(event.sender), workspaceId)
   })
+  ipcMain.handle(IPC_CHANNELS.app.resizeWelcomeWindow, (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || win.isDestroyed() || !opaqueWindows.has(win) || vaultManager?.getVaultPath() !== null) {
+      return
+    }
+    const { workArea } = screen.getDisplayMatching(win.getBounds())
+    const recentCount = vaultManager?.getRecent().length ?? 0
+    const minSize = computeWelcomeMinimumSize(workArea)
+    const bounds = computeWelcomeWindowBounds(workArea, recentCount)
+    win.setMinimumSize(minSize.width, minSize.height)
+    win.setBounds(bounds, true)
+  })
   ipcMain.handle(IPC_CHANNELS.app.getUpdate, () => {
     if (!appUpdater) throw new Error('AppUpdater is not initialized.')
     return appUpdater.getInfo()
@@ -1563,12 +1584,21 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
       : vaultManager?.getVaultPath() !== null
   const mode: WindowMode = isWorkspace ? 'workspace' : 'welcome'
   const recentCount = isWorkspace ? 0 : (vaultManager?.getRecent().length ?? 0)
+  const forceOnboarding = !isWorkspace && process.env['PIFRAME_SHOW_ONBOARDING'] === '1'
+  const onboardingCompleted =
+    vaultManager?.getScopedSettings().globalSettings.onboardingCompleted ?? false
+  const shouldShowOnboarding =
+    !isWorkspace && (forceOnboarding || (!onboardingCompleted && recentCount === 0))
   const initialBounds = isWorkspace
     ? (options?.bounds ?? workArea)
-    : computeWelcomeWindowBounds(workArea, recentCount)
+    : shouldShowOnboarding
+      ? computeOnboardingWindowBounds(workArea)
+      : computeWelcomeWindowBounds(workArea, recentCount)
   const initialMinSize = isWorkspace
     ? computeWorkspaceMinimumSize(workArea)
-    : computeWelcomeMinimumSize(workArea)
+    : shouldShowOnboarding
+      ? computeOnboardingMinimumSize(workArea)
+      : computeWelcomeMinimumSize(workArea)
   const surface = resolveWindowSurfaceOptions({
     mode,
     platform: process.platform,
@@ -1609,7 +1639,8 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
   windowContexts.set(wcId, {
     windowId: wcId,
     initialWorkspaceId: options?.initialWorkspaceId ?? null,
-    isSecondaryWindow: Boolean(options?.isSecondaryWindow)
+    isSecondaryWindow: Boolean(options?.isSecondaryWindow),
+    ...(forceOnboarding ? { forceOnboarding: true } : {})
   })
 
   const revealGate = createWindowRevealGate({
@@ -1749,9 +1780,28 @@ app.whenReady().then(() => {
 
   createWindow()
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+  app.on('activate', (_event, hasVisibleWindows) => {
+    if (shutdownPromise !== null || shutdownController.isQuitting()) {
+      return
+    }
+    const liveWindows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed())
+    if (liveWindows.length === 0) {
       createWindow()
+      return
+    }
+    if (!hasVisibleWindows) {
+      const restorable = liveWindows.find(
+        (w) =>
+          w !== transitioningWelcomeWindow &&
+          !pendingWindowReadyCallbacks.has(w.webContents.id)
+      )
+      if (restorable) {
+        if (restorable.isMinimized()) {
+          restorable.restore()
+        }
+        restorable.show()
+        restorable.focus()
+      }
     }
   })
 })

@@ -37,7 +37,7 @@ describe('piframe-opencourse dev-fixtures', () => {
 
     const courseService = new CourseService(vault)
     const courses = courseService.listCourses()
-    expect(courses.some((c) => c.courseId === courseId && c.slug === 'intro-local-first')).toBe(
+    expect(courses.some((c) => c.courseId === courseId && c.slug === 'intro-local')).toBe(
       true
     )
 

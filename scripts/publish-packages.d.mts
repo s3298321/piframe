@@ -4,9 +4,10 @@ export interface PublishablePackage {
   version: string
   relDir: string
   dir: string
-  kind: 'core-ui' | 'extension'
+  kind: 'core-ui' | 'core-lib' | 'extension'
   needsInstall: boolean
   usesUi: boolean
+  usesActivityLog?: boolean
   pkg: Record<string, unknown>
 }
 
@@ -57,6 +58,9 @@ export function runPublishPlan(
     skipInstall?: boolean
     exec?: (cmd: string, args: string[], cwd: string) => ExecResult
     log?: (line: string) => void
+    sleep?: (ms: number) => Promise<void>
+    publishDelayMs?: number
+    retryDelaysMs?: number[]
   }
 ): Promise<PublishPlanReport>
 export function formatSummaryMarkdown(

@@ -1,6 +1,6 @@
 # piframe Agent Guidelines
 
-`piframe` is a minimal, local-first Electron workspace and extension platform built directly on the `@earendil-works/pi-coding-agent` SDK.
+`piframe` is a minimal, local Electron workspace and extension platform built directly on the `@earendil-works/pi-coding-agent` SDK.
 
 ---
 

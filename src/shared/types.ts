@@ -74,6 +74,8 @@ export interface VaultSettings {
   dictationProvider: string | null
   /** Preferred dictation model ID for the active provider, or null for provider default. */
   dictationModel: string | null
+  /** Global-only flag tracking whether the user has completed or dismissed first-run onboarding. */
+  onboardingCompleted: boolean
 }
 
 export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
@@ -96,7 +98,8 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   voiceModel: null,
   voiceId: null,
   dictationProvider: null,
-  dictationModel: null
+  dictationModel: null,
+  onboardingCompleted: false
 }
 
 // Persistence and window broadcasts are different policies. Folder provider
@@ -117,6 +120,7 @@ export const PIFRAME_SETTING_KEYS = [
   'ribbonWorkspaceOrder',
   'showHiddenFiles',
   'fileHandlerOverrides',
+  'onboardingCompleted',
   ...PROVIDER_SETTING_KEYS
 ] as const satisfies ReadonlyArray<keyof VaultSettings>
 
@@ -146,6 +150,22 @@ export interface WindowContextInfo {
   windowId: number
   initialWorkspaceId: string | null
   isSecondaryWindow: boolean
+  /** True when PIFRAME_SHOW_ONBOARDING=1 forces the first-run onboarding flow on the welcome window. */
+  forceOnboarding?: boolean
+}
+
+export interface OfficialExtensionCatalogEntry {
+  name: string
+  version: string
+  description: string
+  installSpec: string
+  topics: string[]
+  surfaces: string[]
+}
+
+export interface OfficialExtensionCatalogResult {
+  entries: OfficialExtensionCatalogEntry[]
+  topics: string[]
 }
 
 export interface SessionClaimResult {

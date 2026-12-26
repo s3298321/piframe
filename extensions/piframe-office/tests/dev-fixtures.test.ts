@@ -30,7 +30,7 @@ describe('piframe-office dev-fixtures seed', () => {
     expect(existsSync(xlsxPath)).toBe(true)
 
     const doc = await readDocxBuffer(readFileSync(docxPath))
-    expect(doc.html).toContain('Local-First Workspace Brief')
+    expect(doc.html).toContain('Local Workspace Brief')
     expect(doc.html).toContain('<table')
     expect(doc.html).toContain('Markdown')
 

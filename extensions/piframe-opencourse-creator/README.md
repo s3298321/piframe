@@ -1,6 +1,6 @@
 # piframe-opencourse-creator
 
-Local-first OpenCourse authoring studio for [`pi`](https://github.com/earendil-works/pi) and `piframe`.
+Local OpenCourse authoring studio for [`pi`](https://github.com/earendil-works/pi) and `piframe`.
 
 ## Features
 - **Created courses library & overview**: Manage courses you authored without learner progress clutter, export portable `.zip` archives, or delete courses cleanly.

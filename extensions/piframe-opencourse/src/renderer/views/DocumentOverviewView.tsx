@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
-import { Badge, Banner, Button, ConfirmDialog, Input, LoadingState } from '@piframe/ui/react'
+import { Badge, Banner, Button, ConfirmDialog, Input, LoadingState, PillBar } from '@piframe/ui/react'
 import { documentProgressPercent } from '../../core/documents/progress'
 import type { DocumentView, ExtensionServicesApi } from '../../shared/types'
 import {
@@ -81,7 +81,7 @@ export function DocumentOverviewView({
   if (!doc) {
     return (
       <div className="body">
-        <div className="content scroll">
+        <div className="content content-glass scroll">
           <div className="detail">
             {error ? <Banner tone="err">{error}</Banner> : <LoadingState label="Loading document…" />}
           </div>
@@ -95,13 +95,13 @@ export function DocumentOverviewView({
 
   return (
     <div className="body">
-      <div className="content scroll">
+      <div className="content content-glass scroll">
         <div className="detail document-detail">
           <div className="course-server-toolbar">
             <div className="course-card-origin course-origin-line">
               <Badge>Local</Badge>
             </div>
-            <div className="actions course-server-actions">
+            <PillBar className="actions course-server-actions">
               <AssociateTacticalMenu
                 services={services}
                 kind="document"
@@ -124,14 +124,14 @@ export function DocumentOverviewView({
               >
                 Delete document
               </Button>
-            </div>
+            </PillBar>
           </div>
 
           {editingTitle ? (
             <div className="pf-inline-form" style={{ marginBottom: '0.75rem' }}>
               <Input
                 type="text"
-                surface="card"
+                surface="control"
                 value={titleDraft}
                 onChange={(e) => setTitleDraft(e.target.value)}
                 onKeyDown={(e) => {

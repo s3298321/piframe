@@ -18,10 +18,10 @@ test('top-level docs discovery includes all 6 user docs and ignores docs/superpo
   assert.ok(!files.some((f) => f.includes('superpowers')))
 })
 
-test('extension scanner reads all 13 extensions with npm:<name> install specs and surfaces', async () => {
+test('extension scanner reads all 12 extensions with npm:<name> install specs and surfaces', async () => {
   const { scanExtensions } = await import('./build-resources.mjs')
   const list = scanExtensions(repoDir)
-  assert.equal(list.length, 13)
+  assert.equal(list.length, 12)
   const md = list.find((e) => e.name === 'piframe-markdown')
   assert.ok(md)
   assert.equal(md.installSpec, 'npm:piframe-markdown')
@@ -218,4 +218,316 @@ test('docs index page is not duplicate-indexed by Pagefind or sitemap', async ()
   assert.ok(docsIndex.includes('indexable={false}'), 'docs/index.astro must opt out of duplicate Pagefind indexing')
   assert.ok(docsIndex.includes('canonicalPath={`/docs/${first.slug}`}'), 'docs/index.astro must set canonical to first doc')
   assert.ok(astroConfig.includes('404|docs'), 'astro.config.mjs sitemap filter must exclude duplicate /docs index')
+})
+
+test('hero Read the docs link aligns with the Download button rather than the full download stack', async () => {
+  const { readFileSync } = await import('node:fs')
+  const siteCss = readFileSync(resolve(repoDir, 'site', 'src', 'styles', 'site.css'), 'utf8')
+
+  const btnLgHeight = /\.btn\.lg\s*\{[^}]*height:\s*([^;]+);/s.exec(siteCss)?.[1]?.trim()
+  const heroActionsBlock = /\.hero-actions\s*\{([^}]*)\}/.exec(siteCss)?.[1] ?? ''
+  const heroArrowLinkBlock = /\.hero-actions\s*>\s*\.arrow-link\s*\{([^}]*)\}/.exec(siteCss)?.[1] ?? ''
+
+  assert.ok(btnLgHeight, '.btn.lg height rule should exist')
+  assert.match(heroActionsBlock, /align-items:\s*flex-start;/, '.hero-actions must align to top so .download-meta does not pull sibling links down')
+  assert.equal(
+    /(?:min-)?height:\s*([^;]+);/.exec(heroArrowLinkBlock)?.[1]?.trim(),
+    btnLgHeight,
+    '.hero-actions > .arrow-link height must match .btn.lg height to vertically center with the Download button'
+  )
+})
+
+test('download page build-from-source pre block contains no template indentation whitespace', async () => {
+  const { readFileSync } = await import('node:fs')
+  const downloadAstro = readFileSync(resolve(repoDir, 'site', 'src', 'pages', 'download.astro'), 'utf8')
+  const preBlock = /<pre><code>([\s\S]*?)<\/code><\/pre>/.exec(downloadAstro)?.[1]
+  assert.ok(preBlock, 'download.astro should render a <pre><code> block')
+  assert.ok(!preBlock.includes('\n'), '<pre><code> JSX expression must stay single-line so Astro does not emit template indentation/blank lines')
+})
+
+test('homepage preserves slogan and includes knowledge-work use cases section', async () => {
+  const { readFileSync } = await import('node:fs')
+  const indexAstro = readFileSync(resolve(repoDir, 'site', 'src', 'pages', 'index.astro'), 'utf8')
+  assert.ok(indexAstro.includes('There are many agent harnesses.'), 'homepage must preserve slogan line 1')
+  assert.ok(indexAstro.includes('This is one of them.'), 'homepage must preserve slogan line 2')
+  assert.ok(indexAstro.includes('id="use-cases"'), 'homepage must expose #use-cases section')
+  assert.ok(indexAstro.includes('knowledge work'), 'homepage must frame piframe for knowledge work')
+  for (const name of ['uc-science', 'uc-analysis', 'uc-office', 'uc-study', 'uc-productivity', 'uc-engineering']) {
+    assert.ok(indexAstro.includes(`${name}-dark.png`), `homepage missing ${name}-dark.png`)
+    assert.ok(indexAstro.includes(`${name}-light.png`), `homepage missing ${name}-light.png`)
+  }
+  assert.ok(indexAstro.includes('data-lightbox'), 'homepage must include screenshot lightbox dialog')
+})
+
+test('extension scanner discovers optional screenshots for visual extensions and skips headless ones', async () => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { scanExtensions, resolveExtensionScreenshot } = await import('./build-resources.mjs')
+
+  const list = scanExtensions(repoDir)
+  const byId = new Map(list.map((e) => [e.id, e]))
+
+  for (const id of [
+    'piframe-markdown',
+    'piframe-notebook',
+    'piframe-office',
+    'piframe-pdf',
+    'piframe-svg',
+    'piframe-text-editor',
+    'piframe-opencourse',
+    'piframe-opencourse-creator',
+    'piframe-organizer'
+  ]) {
+    assert.equal(byId.get(id)?.screenshot?.dark, `/extensions/${id}/preview.webp`, `${id} should expose screenshot`)
+  }
+  for (const id of ['piframe-awareness', 'piframe-private', 'piframe-ask-questions']) {
+    assert.equal(byId.get(id)?.screenshot, null, `${id} should not force a screenshot`)
+  }
+
+  // Verify manifest override, dark/light convention pair, and path traversal rejection
+  const dir = mkdtempSync(join(tmpdir(), 'piframe-ext-shot-'))
+  try {
+    assert.equal(resolveExtensionScreenshot(dir, { name: 'empty' }), null)
+
+    writeFileSync(join(dir, 'custom.png'), 'x')
+    const declared = resolveExtensionScreenshot(dir, {
+      name: 'demo',
+      piframe: { screenshot: { dark: './custom.png', alt: 'Demo shot' } }
+    })
+    assert.equal(declared?.alt, 'Demo shot')
+    assert.equal(declared?.darkSource, join(dir, 'custom.png'))
+    assert.equal(declared?.lightSource, join(dir, 'custom.png'))
+
+    // Path traversal outside extDir must be rejected
+    assert.equal(
+      resolveExtensionScreenshot(dir, { name: 'bad', piframe: { screenshot: '../outside.png' } }),
+      null
+    )
+
+    writeFileSync(join(dir, 'screenshot-dark.png'), 'd')
+    writeFileSync(join(dir, 'screenshot-light.png'), 'l')
+    const pair = resolveExtensionScreenshot(dir, { name: 'themed' })
+    assert.equal(pair?.darkSource, join(dir, 'screenshot-dark.png'))
+    assert.equal(pair?.lightSource, join(dir, 'screenshot-light.png'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('all 12 first-party extensions declare non-empty piframe.topics', async () => {
+  const { readdirSync, readFileSync, existsSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const extRoot = join(repoDir, 'extensions')
+  const dirs = readdirSync(extRoot).filter((d) => existsSync(join(extRoot, d, 'package.json'))).sort()
+  assert.equal(dirs.length, 12)
+  for (const dir of dirs) {
+    const pkg = JSON.parse(readFileSync(join(extRoot, dir, 'package.json'), 'utf8'))
+    assert.ok(
+      Array.isArray(pkg.piframe?.topics) && pkg.piframe.topics.length > 0,
+      `${dir}/package.json must declare non-empty piframe.topics`
+    )
+    for (const topic of pkg.piframe.topics) {
+      assert.equal(typeof topic, 'string')
+      assert.ok(topic.trim().length > 0)
+    }
+  }
+})
+
+test('fetchOfficialNpmExtensions verifies s3298321 maintainer on search and /latest, rejects spoofs, and degrades gracefully offline', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { fetchOfficialNpmExtensions } = await import('./build-resources.mjs')
+
+  const dir = mkdtempSync(join(tmpdir(), 'piframe-npm-cache-'))
+  const cacheFile = join(dir, 'npm-extensions.json')
+  try {
+    const fetchedUrls = []
+    const result = await fetchOfficialNpmExtensions({
+      cacheFile,
+      ci: true,
+      fetchJson: async (url) => {
+        fetchedUrls.push(url)
+        if (url.includes('/-/v1/search')) {
+          return {
+            objects: [
+              {
+                package: {
+                  name: 'piframe-lab',
+                  version: '0.4.0',
+                  description: 'External lab extension',
+                  publisher: { username: 's3298321' },
+                  maintainers: [{ username: 's3298321' }]
+                }
+              },
+              {
+                package: {
+                  name: 'piframe-spoof',
+                  version: '1.0.0',
+                  description: 'Mentions s3298321 only in description',
+                  publisher: { username: 'attacker' },
+                  maintainers: [{ username: 'attacker' }]
+                }
+              },
+              {
+                package: {
+                  name: 'unrelated-pkg',
+                  version: '1.0.0',
+                  description: 'Not prefixed with piframe-',
+                  publisher: { username: 's3298321' },
+                  maintainers: [{ username: 's3298321' }]
+                }
+              },
+              {
+                package: {
+                  name: 'piframe-hijacked',
+                  version: '0.2.0',
+                  description: 'Search had maintainer but /latest does not',
+                  publisher: { username: 's3298321' },
+                  maintainers: [{ username: 's3298321' }]
+                }
+              }
+            ]
+          }
+        }
+        if (url.endsWith('/piframe-lab/latest')) {
+          return {
+            name: 'piframe-lab',
+            version: '0.4.0',
+            description: 'External lab extension',
+            maintainers: [{ name: 's3298321' }],
+            repository: { url: 'git+https://github.com/s3298321/piframe-lab.git' },
+            piframe: {
+              apiVersion: 1,
+              topics: ['Science', 'Research'],
+              workspaces: [{ id: 'lab', label: 'Lab', entry: './dist/lab.mjs' }]
+            }
+          }
+        }
+        if (url.endsWith('/piframe-hijacked/latest')) {
+          return {
+            name: 'piframe-hijacked',
+            version: '0.2.0',
+            description: 'Hijacked',
+            maintainers: [{ name: 'other-user' }],
+            piframe: { apiVersion: 1, topics: ['Coding'] }
+          }
+        }
+        throw new Error(`404 ${url}`)
+      }
+    })
+
+    assert.equal(result?.length, 1)
+    assert.equal(result[0].name, 'piframe-lab')
+    assert.deepEqual(result[0].topics, ['Science', 'Research'])
+    assert.equal(result[0].category, 'Workspaces')
+    assert.equal(result[0].repoUrl, 'https://github.com/s3298321/piframe-lab')
+    assert.ok(!fetchedUrls.some((u) => u.includes('piframe-spoof')))
+    assert.ok(!fetchedUrls.some((u) => u.includes('unrelated-pkg')))
+
+    // Offline without cache degrades gracefully to null
+    const offline = await fetchOfficialNpmExtensions({
+      cacheFile: join(dir, 'missing-cache.json'),
+      ci: true,
+      fetchJson: async () => {
+        throw new Error('ENOTFOUND')
+      }
+    })
+    assert.equal(offline, null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('mergeExtensionsWithNpm includes external npm packages, preserves local screenshots, and falls back offline', async () => {
+  const { mergeExtensionsWithNpm } = await import('./build-resources.mjs')
+
+  const local = [
+    {
+      id: 'piframe-markdown',
+      name: 'piframe-markdown',
+      version: '0.1.0',
+      description: 'Local markdown',
+      category: 'File handlers',
+      surfaces: ['File handler'],
+      topics: ['Writing'],
+      fileExtensions: ['.md'],
+      filenames: [],
+      installSpec: 'npm:piframe-markdown',
+      repoUrl: 'https://github.com/s3298321/piframe/tree/main/extensions/piframe-markdown',
+      screenshot: { dark: '/extensions/piframe-markdown/preview.webp', light: '/extensions/piframe-markdown/preview.webp', alt: 'Preview' }
+    }
+  ]
+
+  const npmEntries = [
+    {
+      id: 'piframe-markdown',
+      name: 'piframe-markdown',
+      version: '0.2.0',
+      description: 'Published markdown',
+      category: 'File handlers',
+      surfaces: ['File handler', 'Settings tab'],
+      topics: ['Writing', 'Study'],
+      fileExtensions: ['.md'],
+      filenames: [],
+      installSpec: 'npm:piframe-markdown',
+      repoUrl: 'https://www.npmjs.com/package/piframe-markdown',
+      screenshot: null
+    },
+    {
+      id: 'piframe-lab',
+      name: 'piframe-lab',
+      version: '0.4.0',
+      description: 'External npm-only extension',
+      category: 'Workspaces',
+      surfaces: ['Workspace'],
+      topics: ['Science'],
+      fileExtensions: [],
+      filenames: [],
+      installSpec: 'npm:piframe-lab',
+      repoUrl: 'https://github.com/s3298321/piframe-lab',
+      screenshot: null
+    }
+  ]
+
+  const merged = mergeExtensionsWithNpm(local, npmEntries)
+  assert.equal(merged.length, 2)
+  const md = merged.find((e) => e.name === 'piframe-markdown')
+  const lab = merged.find((e) => e.name === 'piframe-lab')
+  assert.equal(md.version, '0.2.0')
+  assert.deepEqual(md.topics, ['Writing', 'Study'])
+  assert.equal(md.screenshot?.dark, '/extensions/piframe-markdown/preview.webp', 'local screenshot must be preserved')
+  assert.equal(md.repoUrl, 'https://github.com/s3298321/piframe/tree/main/extensions/piframe-markdown', 'local monorepo URL preserved')
+  assert.equal(lab.name, 'piframe-lab')
+  assert.deepEqual(lab.topics, ['Science'])
+
+  // Offline fallback returns local list unchanged
+  const fallback = mergeExtensionsWithNpm(local, null)
+  assert.equal(fallback.length, 1)
+  assert.equal(fallback[0].name, 'piframe-markdown')
+
+  // When npm has the same version as the local monorepo package, local unpublished edits take precedence
+  const sameVersionMerged = mergeExtensionsWithNpm(local, [
+    {
+      ...npmEntries[0],
+      version: '0.1.0',
+      description: 'Stale published description',
+      topics: []
+    }
+  ])
+  assert.equal(sameVersionMerged[0].description, 'Local markdown')
+  assert.deepEqual(sameVersionMerged[0].topics, ['Writing'])
+})
+
+test('extensions directory uses masonry tile columns so text-only cards do not stretch to match screenshot cards', async () => {
+  const { readFileSync } = await import('node:fs')
+  const siteCss = readFileSync(resolve(repoDir, 'site', 'src', 'styles', 'site.css'), 'utf8')
+  const cardsBlock = /\.ext-cards\s*\{([^}]*)\}/.exec(siteCss)?.[1] ?? ''
+  const cardBlock = /\.ext-card\s*\{([^}]*)\}/.exec(siteCss)?.[1] ?? ''
+  const cardPBlock = /\.ext-card\s+p\s*\{([^}]*)\}/.exec(siteCss)?.[1] ?? ''
+
+  assert.match(cardsBlock, /column-count:\s*2;/, '.ext-cards should pack tiles in masonry columns')
+  assert.match(cardBlock, /break-inside:\s*avoid;/, '.ext-card must not split across columns')
+  assert.ok(!/flex:\s*1/.test(cardPBlock), '.ext-card p must not flex-grow and create empty vertical voids')
 })

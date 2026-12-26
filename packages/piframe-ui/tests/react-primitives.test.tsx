@@ -13,15 +13,19 @@ import {
   FindBar,
   Icon,
   IconButton,
+  Input,
   Menu,
   PasswordInput,
+  PillBar,
   SearchInput,
   SegmentedControl,
+  Select,
   SettingsCard,
   SettingsHeader,
   SettingsScopeSwitch,
   SettingsStack,
-  Switch
+  Switch,
+  Textarea
 } from '../src/react/index'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -282,7 +286,7 @@ describe('Menu & ContextMenu cascading submenus', () => {
         items={[
           {
             id: 'associate',
-            label: 'Associate to tactical',
+            label: 'Associate to tactical goal',
             children: [
               { id: 't1', label: 'Finish Lab', checked: true, checkType: 'checkbox', onSelect: onSelectLeaf },
               { id: 't2', label: 'Renew passport', onSelect: vi.fn() }
@@ -292,7 +296,7 @@ describe('Menu & ContextMenu cascading submenus', () => {
       />
     )
     const parent = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
-      (el) => /Associate to tactical/i.test(el.textContent ?? '')
+      (el) => /Associate to tactical goal/i.test(el.textContent ?? '')
     )!
     expect(parent.getAttribute('aria-haspopup')).toBe('menu')
     expect(parent.getAttribute('aria-expanded')).toBe('false')
@@ -541,7 +545,7 @@ describe('Menu & ContextMenu cascading submenus', () => {
         items={[
           {
             id: 'parent',
-            label: 'Associate to tactical',
+            label: 'Associate to tactical goal',
             children: [{ id: 'child', label: 'Tactical A', onSelect: vi.fn() }]
           }
         ]}
@@ -627,5 +631,30 @@ describe('DatePicker', () => {
     })
     expect(onChange).toHaveBeenCalledWith('')
     expect(document.body.querySelector('.pf-date-popover')).toBeNull()
+  })
+})
+
+describe('PillBar and control surface primitives', () => {
+  it('renders PillBar with pf-pill-bar class and optional group label, and supports surface="control" on form inputs', () => {
+    const host = mount(
+      <div>
+        <PillBar ariaLabel="Actions" className="custom-actions">
+          <Button variant="ghost">Add</Button>
+        </PillBar>
+        <Input surface="control" aria-label="Control input" defaultValue="hello" />
+        <Select surface="control" aria-label="Control select" defaultValue="a">
+          <option value="a">A</option>
+        </Select>
+        <Textarea surface="control" aria-label="Control textarea" defaultValue="notes" />
+      </div>
+    )
+
+    const pill = host.querySelector<HTMLElement>('.pf-pill-bar.custom-actions')!
+    expect(pill).toBeTruthy()
+    expect(pill.getAttribute('role')).toBe('group')
+    expect(pill.getAttribute('aria-label')).toBe('Actions')
+    expect(host.querySelector('.pf-input--surface-control')).toBeTruthy()
+    expect(host.querySelector('.pf-select--surface-control')).toBeTruthy()
+    expect(host.querySelector('.pf-textarea--surface-control')).toBeTruthy()
   })
 })

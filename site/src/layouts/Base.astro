@@ -82,6 +82,7 @@ const year = new Date().getFullYear()
       <Brand />
       <nav class="header-nav" aria-label="Main">
         <a href="/#overview" aria-current={active === 'overview' ? 'page' : undefined}>Overview</a>
+        <a href="/#use-cases">Use cases</a>
         <a href="/extensions" aria-current={active === 'extensions' ? 'page' : undefined}>Extensions</a>
         <a href="/docs" aria-current={active === 'docs' ? 'page' : undefined}>Docs</a>
         <a href="/download" aria-current={active === 'download' ? 'page' : undefined}>Download</a>
@@ -116,6 +117,7 @@ const year = new Date().getFullYear()
     </div>
     <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile" data-menu hidden>
       <a href="/#overview">Overview</a>
+      <a href="/#use-cases">Use cases</a>
       <a href="/extensions">Extensions</a>
       <a href="/docs">Documentation</a>
       <a href="/download">Download</a>
@@ -131,12 +133,13 @@ const year = new Date().getFullYear()
     <div class="wrap footer-grid">
       <div class="footer-brand">
         <Brand />
-        <p>{SITE.slogan} Local-first Mac workspace built on the Pi coding agent SDK.</p>
+        <p>{SITE.slogan} Local Mac workspace for knowledge work, built on the Pi coding agent SDK.</p>
         <GitHubButton label="Star on GitHub" />
       </div>
       <nav class="footer-col" aria-label="Product">
         <h2>Product</h2>
         <a href="/download">Download</a>
+        <a href="/#use-cases">Use cases</a>
         <a href="/extensions">Extensions</a>
         <a href="/#overview">Overview</a>
         <a href={SITE.releasesUrl} rel="noopener noreferrer">Releases</a>

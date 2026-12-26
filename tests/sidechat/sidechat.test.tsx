@@ -1249,4 +1249,133 @@ describe('SideChatPanel', () => {
     expect(modelBtn.textContent).toContain('GPT-5 Codex')
     expect(modelBtn.textContent).not.toContain('claude-sonnet-4-5')
   })
+
+  it('hides the thinking effort dropdown and locks the composer when no provider is configured and selected', () => {
+    const emptyChat = makeChatState({
+      models: []
+    })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={emptyChat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    expect(container.querySelector('button.sidechat-provider')).toBeNull()
+    expect(container.querySelector('button.sidechat-model')).toBeNull()
+    expect(container.querySelector('button.sidechat-reasoning')).toBeNull()
+
+    const box = container.querySelector<HTMLDivElement>('.sidechat-box')!
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
+    const sendBtn = container.querySelector<HTMLButtonElement>('button.sidechat-send')!
+    expect(box.classList.contains('disabled')).toBe(true)
+    expect(box.getAttribute('aria-disabled')).toBe('true')
+    expect(textarea.disabled).toBe(true)
+    expect(sendBtn.disabled).toBe(true)
+
+    // Also hide and lock when catalog models exist but none are configured/available,
+    // even if the active session references a stale provider/model, has a saved draft,
+    // or has voice/dictation providers listed.
+    const staleSession = makeSession({ id: 'session-unconfigured-draft' })
+    const draftStorageKey = 'piframe:composer:/tmp/vault:composer:session-unconfigured-draft'
+    localStorage.setItem(draftStorageKey, 'unsent draft text')
+    const unconfiguredChat = makeChatState({
+      activeSession: staleSession,
+      sessions: [staleSession],
+      activeId: staleSession.id,
+      models: [
+        {
+          provider: 'anthropic',
+          id: 'claude-sonnet-4-5',
+          name: 'Claude Sonnet 4.5',
+          reasoning: true,
+          input: ['text', 'image'],
+          contextWindow: 200000,
+          maxTokens: 8192,
+          available: false
+        }
+      ],
+      voiceProviders: [
+        {
+          id: 'openai',
+          name: 'OpenAI',
+          transport: 'webrtc-sdp',
+          available: true,
+          models: [],
+          voices: [],
+          defaultModel: 'gpt-realtime',
+          defaultVoice: 'alloy'
+        }
+      ],
+      dictationProviders: [
+        {
+          id: 'groq',
+          name: 'Groq',
+          transport: 'batch-audio',
+          available: true,
+          defaultModel: 'whisper-large-v3-turbo',
+          models: [
+            {
+              id: 'whisper-large-v3-turbo',
+              name: 'Whisper Large v3 Turbo',
+              transport: 'batch-audio'
+            }
+          ]
+        }
+      ]
+    })
+
+    try {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={unconfiguredChat}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+
+      expect(container.querySelector('button.sidechat-provider')).toBeNull()
+      expect(container.querySelector('button.sidechat-model')).toBeNull()
+      expect(container.querySelector('button.sidechat-reasoning')).toBeNull()
+      expect(container.querySelector('button.sidechat-voice-btn')).toBeNull()
+
+      const lockedBox = container.querySelector<HTMLDivElement>('.sidechat-box')!
+      const lockedTextarea = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
+      const lockedSendBtn = container.querySelector<HTMLButtonElement>('button.sidechat-send')!
+      const lockedDictateBtn = container.querySelector<HTMLButtonElement>('button.sidechat-dictate')!
+      expect(lockedBox.classList.contains('disabled')).toBe(true)
+      expect(lockedBox.getAttribute('aria-disabled')).toBe('true')
+      expect(lockedTextarea.value).toBe('unsent draft text')
+      expect(lockedTextarea.disabled).toBe(true)
+      expect(lockedSendBtn.disabled).toBe(true)
+      expect(lockedDictateBtn.disabled).toBe(true)
+
+      act(() => {
+        lockedSendBtn.click()
+      })
+      expect(unconfiguredChat.send).not.toHaveBeenCalled()
+    } finally {
+      localStorage.removeItem(draftStorageKey)
+    }
+  })
 })

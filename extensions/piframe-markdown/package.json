@@ -1,6 +1,6 @@
 {
   "name": "piframe-markdown",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Live enhanced Markdown editor with KaTeX math, GFM tables, frontmatter, image paste/drop, and inline vector sketches for Pi and piframe",
   "type": "module",
   "license": "MIT",
@@ -29,6 +29,14 @@
   },
   "piframe": {
     "apiVersion": 1,
+    "topics": [
+      "Writing",
+      "Research",
+      "Science",
+      "Study",
+      "Office",
+      "Planning"
+    ],
     "fileHandlers": [
       {
         "id": "markdown-editor",

@@ -13,6 +13,7 @@ on:
       - site/**
       - docs/*.md
       - extensions/*/package.json
+      - extensions/*/screenshot*
       - packages/piframe-ui/src/styles/**
       - resources/icon.png
       - resources/logo.svg

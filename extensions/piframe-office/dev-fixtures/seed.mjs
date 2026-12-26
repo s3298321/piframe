@@ -110,7 +110,7 @@ function createSampleDocxBuffer() {
   <w:body>
     <w:p>
       <w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
-      <w:r><w:t>Local-First Workspace Brief</w:t></w:r>
+      <w:r><w:t>Local Workspace Brief</w:t></w:r>
     </w:p>
     <w:p>
       <w:r><w:t>This sample Word document is deterministically generated for testing </w:t></w:r>

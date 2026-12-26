@@ -32,10 +32,13 @@ import { AssociationPicker } from './AssociationPicker'
 import { InlinePlainText } from './InlinePlainText'
 import { JournalEditor, JournalHistory } from './JournalTimeline'
 import { KANBAN_COLUMNS } from './KanbanBoard'
+import { usePopupOriginMotion, type PopupOrigin } from '../popup-motion'
 
 export interface ItemDetailModalProps {
   hostRef: RefObject<HTMLElement | null>
   activeItem: OrganizerActiveItem
+  openKey?: string
+  origin?: PopupOrigin | null
   purposesEnabled: boolean
   strategicGoalsEnabled: boolean
   purposes: OrganizerPurpose[]
@@ -69,6 +72,8 @@ export interface ItemDetailModalProps {
 export function ItemDetailModal({
   hostRef,
   activeItem,
+  openKey,
+  origin,
   purposesEnabled,
   strategicGoalsEnabled,
   purposes,
@@ -104,7 +109,17 @@ export function ItemDetailModal({
   const [journalNewDraft, setJournalNewDraft] = useState('')
   const [journalSaving, setJournalSaving] = useState(false)
   const [journalFocusSignal, setJournalFocusSignal] = useState(0)
+  const backdropRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const editingFieldsRef = useRef(new Set<string>())
+
+  const { isClosing, animateClose } = usePopupOriginMotion({
+    hostRef,
+    backdropRef,
+    dialogRef,
+    origin,
+    openKey: openKey ?? `${activeItem.kind}:${activeItem.id}`
+  })
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const activeItemRef = useRef(activeItem)
   activeItemRef.current = activeItem
@@ -157,6 +172,7 @@ export function ItemDetailModal({
   }, [journalEditingId, journalNewDraft, handleFieldEditingChange])
 
   const requestClose = useCallback((): void => {
+    if (isClosing) return
     void flushJournalAutoSave()
     if (editingFieldsRef.current.size > 0) {
       setConfirmState({
@@ -170,13 +186,13 @@ export function ItemDetailModal({
         },
         onConfirm: () => {
           editingFieldsRef.current.clear()
-          onClose()
+          animateClose(onClose)
         }
       })
       return
     }
-    onClose()
-  }, [flushJournalAutoSave, onClose])
+    animateClose(onClose)
+  }, [isClosing, flushJournalAutoSave, animateClose, onClose])
 
   useEffect(() => {
     clearAutosaveTimer()
@@ -201,6 +217,7 @@ export function ItemDetailModal({
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
       if (event.defaultPrevented) return
+      if (isClosing) return
       if (confirmState !== null) return
       if (hostRef.current?.closest('[inert], [aria-hidden="true"]')) return
       if (hostRef.current?.querySelector('.org-create-dialog')) return
@@ -209,7 +226,7 @@ export function ItemDetailModal({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [hostRef, confirmState, requestClose])
+  }, [hostRef, isClosing, confirmState, requestClose])
 
   const purpose =
     activeItem.kind === 'purpose'
@@ -389,9 +406,11 @@ export function ItemDetailModal({
 
   return (
     <div
-      className="org-modal-backdrop"
+      ref={backdropRef}
+      className={`org-modal-backdrop${isClosing ? ' is-closing' : ''}`}
       role="presentation"
       onPointerDown={(event) => {
+        if (isClosing) return
         if (event.target === event.currentTarget) {
           event.preventDefault()
           requestClose()
@@ -399,10 +418,12 @@ export function ItemDetailModal({
       }}
     >
       <div
+        ref={dialogRef}
         className="org-detail-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={currentItem.title}
+        inert={isClosing || undefined}
       >
         <div className="org-detail-header">
           {notice && (

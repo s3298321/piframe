@@ -58,7 +58,7 @@ import McpSettingsTab from './McpSettingsTab'
 
 export type SettingsTab = SettingsTabId
 
-const PIFRAME_VERSION = '0.1.0'
+const PIFRAME_VERSION = '0.1.1'
 const PIFRAME_REPOSITORY_URL = 'https://github.com/s3298321/piframe'
 
 function formatOperatingSystem(platform: string): string {
@@ -2417,90 +2417,100 @@ export default function SettingsModal({
                             </div>
                           </div>
 
-                          <div className="settings-title-gen-fields">
-                            <div className="settings-form-grid">
-                              <label>
-                                <span>Provider</span>
-                                <select
-                                  aria-label="Voice mode provider"
-                                  value={activeVoiceProvider?.id ?? ''}
-                                  disabled={configuredVoiceProviders.length === 0}
-                                  onChange={(e) => {
-                                    const nextProviderId = e.target.value || null
-                                    const nextProvider = nextProviderId
-                                      ? configuredVoiceProviders.find(
-                                          (p) => p.id === nextProviderId
-                                        ) ?? null
-                                      : null
-                                    void applyPiframeSettingPatch({
-                                      voiceProvider: nextProvider?.id ?? null,
-                                      voiceModel: nextProvider ? nextProvider.defaultModel : null,
-                                      voiceId: nextProvider ? nextProvider.defaultVoice : null
-                                    })
-                                  }}
-                                >
-                                  {configuredVoiceProviders.length === 0 && (
-                                    <option value="" disabled />
-                                  )}
-                                  {configuredVoiceProviders.map((prov) => (
-                                    <option key={prov.id} value={prov.id}>
-                                      {prov.name}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-
-                              <label>
-                                <span>Model</span>
-                                <select
-                                  aria-label="Voice mode model"
-                                  value={activeVoiceModel}
-                                  disabled={!activeVoiceProvider || voiceModels.length === 0}
-                                  onChange={(e) => {
-                                    const nextModel = e.target.value || null
-                                    void applyPiframeSettingPatch({
-                                      ...(activeVoiceProvider
-                                        ? { voiceProvider: activeVoiceProvider.id }
-                                        : {}),
-                                      voiceModel: nextModel
-                                    })
-                                  }}
-                                >
-                                  {voiceModels.length === 0 && <option value="" disabled />}
-                                  {voiceModels.map((model) => (
-                                    <option key={model.id} value={model.id}>
-                                      {model.name || model.id}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-
-                              <label>
-                                <span>Voice</span>
-                                <select
-                                  aria-label="Voice mode persona"
-                                  value={activeVoiceId}
-                                  disabled={!activeVoiceProvider || voiceOptions.length === 0}
-                                  onChange={(e) => {
-                                    const nextVoice = e.target.value || null
-                                    void applyPiframeSettingPatch({
-                                      ...(activeVoiceProvider
-                                        ? { voiceProvider: activeVoiceProvider.id }
-                                        : {}),
-                                      voiceId: nextVoice
-                                    })
-                                  }}
-                                >
-                                  {voiceOptions.length === 0 && <option value="" disabled />}
-                                  {voiceOptions.map((voiceOpt) => (
-                                    <option key={voiceOpt.id} value={voiceOpt.id}>
-                                      {voiceOpt.name}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
+                          {configuredVoiceProviders.length === 0 ? (
+                            <div className="settings-title-gen-callout" role="status">
+                              <span className="meta">
+                                Configure an API key for a voice-capable provider to enable voice
+                                mode.
+                              </span>
+                              <ActionButton
+                                icon="key"
+                                className="secondary"
+                                onClick={() => selectSettingsTab('providers')}
+                              >
+                                Configure providers
+                              </ActionButton>
                             </div>
-                          </div>
+                          ) : (
+                            <div className="settings-title-gen-fields">
+                              <div className="settings-form-grid">
+                                <label>
+                                  <span>Provider</span>
+                                  <select
+                                    aria-label="Voice mode provider"
+                                    value={activeVoiceProvider?.id ?? ''}
+                                    onChange={(e) => {
+                                      const nextProviderId = e.target.value || null
+                                      const nextProvider = nextProviderId
+                                        ? configuredVoiceProviders.find(
+                                            (p) => p.id === nextProviderId
+                                          ) ?? null
+                                        : null
+                                      void applyPiframeSettingPatch({
+                                        voiceProvider: nextProvider?.id ?? null,
+                                        voiceModel: nextProvider ? nextProvider.defaultModel : null,
+                                        voiceId: nextProvider ? nextProvider.defaultVoice : null
+                                      })
+                                    }}
+                                  >
+                                    {configuredVoiceProviders.map((prov) => (
+                                      <option key={prov.id} value={prov.id}>
+                                        {prov.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+
+                                <label>
+                                  <span>Model</span>
+                                  <select
+                                    aria-label="Voice mode model"
+                                    value={activeVoiceModel}
+                                    disabled={!activeVoiceProvider || voiceModels.length === 0}
+                                    onChange={(e) => {
+                                      const nextModel = e.target.value || null
+                                      void applyPiframeSettingPatch({
+                                        ...(activeVoiceProvider
+                                          ? { voiceProvider: activeVoiceProvider.id }
+                                          : {}),
+                                        voiceModel: nextModel
+                                      })
+                                    }}
+                                  >
+                                    {voiceModels.map((model) => (
+                                      <option key={model.id} value={model.id}>
+                                        {model.name || model.id}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+
+                                <label>
+                                  <span>Voice</span>
+                                  <select
+                                    aria-label="Voice mode persona"
+                                    value={activeVoiceId}
+                                    disabled={!activeVoiceProvider || voiceOptions.length === 0}
+                                    onChange={(e) => {
+                                      const nextVoice = e.target.value || null
+                                      void applyPiframeSettingPatch({
+                                        ...(activeVoiceProvider
+                                          ? { voiceProvider: activeVoiceProvider.id }
+                                          : {}),
+                                        voiceId: nextVoice
+                                      })
+                                    }}
+                                  >
+                                    {voiceOptions.map((voiceOpt) => (
+                                      <option key={voiceOpt.id} value={voiceOpt.id}>
+                                        {voiceOpt.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              </div>
+                            </div>
+                          )}
                         </>
                       )
                     })()}
@@ -2976,7 +2986,7 @@ export default function SettingsModal({
                       <h3>piframe</h3>
                     </div>
                     <p className="settings-about-tagline">
-                      Minimal local-first Electron workspace and extension platform powered by pi.
+                      Minimal local Electron workspace and extension platform powered by pi.
                     </p>
                   </div>
 

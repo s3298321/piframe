@@ -1,6 +1,6 @@
 {
   "name": "piframe-awareness",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Workspace awareness tools for Pi and piframe (currently open file and last 15 navigation turns)",
   "type": "module",
   "license": "MIT",
@@ -23,6 +23,14 @@
   "pi": {
     "extensions": [
       "./index.ts"
+    ]
+  },
+  "piframe": {
+    "apiVersion": 1,
+    "topics": [
+      "Coding",
+      "Research",
+      "Writing"
     ]
   },
   "scripts": {

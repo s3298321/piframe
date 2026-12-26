@@ -140,7 +140,21 @@ describe('piframe-organizer Pi tools', () => {
     const source = readFileSync(path.resolve(import.meta.dirname, '../index.ts'), 'utf8')
     const importSpecifiers = [...source.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)].map((m) => m[1])
     expect(importSpecifiers.length).toBeGreaterThan(0)
-    expect(importSpecifiers.sort()).toEqual(['node:crypto', 'node:fs', 'node:path'])
+    expect(importSpecifiers.sort()).toEqual([
+      '@piframe/activity-log',
+      'node:crypto',
+      'node:fs',
+      'node:path'
+    ])
+
+    const bundledPath = path.resolve(import.meta.dirname, '../dist/piframe/pi-extension.mjs')
+    if (existsSync(bundledPath)) {
+      const bundledSource = readFileSync(bundledPath, 'utf8')
+      const bundledImports = [...bundledSource.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)].map(
+        (m) => m[1]
+      )
+      expect(bundledImports.every((spec) => spec.startsWith('node:'))).toBe(true)
+    }
   })
 
   it('supports full CRUD, journal entries, and associations in vanilla pi CLI mode (no __PIFRAME_ORGANIZER__)', async () => {

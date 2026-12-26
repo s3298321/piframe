@@ -1,6 +1,6 @@
 # Getting started with piframe
 
-piframe is a local-first Mac desktop workspace built directly on the [`@earendil-works/pi-coding-agent`](https://github.com/earendil-works/pi) SDK. It opens ordinary folders on your disk, shares its configuration and sessions with the `pi` CLI, and ships with zero built-in file viewers—you install only the extensions you want.
+piframe is a local Mac desktop workspace built directly on the [`@earendil-works/pi-coding-agent`](https://github.com/earendil-works/pi) SDK. It works in folders on your disk, shares its configuration and sessions with the `pi` CLI, and ships with zero built-in file viewers. You install only the extensions you want.
 
 ## Install
 
@@ -10,7 +10,7 @@ piframe is a local-first Mac desktop workspace built directly on the [`@earendil
 
 ## Connect a model provider
 
-If you already use `pi` in the terminal, piframe picks up your existing `~/.pi/agent/auth.json`, `models.json`, and `settings.json` automatically—no second login required.
+If you already use `pi` in the terminal, piframe picks up your existing `~/.pi/agent/auth.json`, `models.json`, and `settings.json` automatically. No second login required.
 
 Otherwise:
 
@@ -46,7 +46,7 @@ pi install npm:piframe-markdown
 pi install npm:piframe-text-editor
 ```
 
-See [Extensions](./extensions.md) for all thirteen first-party extensions, or [Working with piframe](./working-with-piframe.md) for the daily workflow.
+See [Extensions](./extensions.md) for all twelve first-party extensions, or [Working with piframe](./working-with-piframe.md) for the daily workflow.
 
 ## Keep piframe up to date
 

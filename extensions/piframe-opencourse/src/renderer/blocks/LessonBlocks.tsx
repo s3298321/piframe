@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
-import { Button, Input } from '@piframe/ui/react'
+import { Button, Disclosure, Input } from '@piframe/ui/react'
 import { renderFormula } from '../../core/formula'
 import { APP_SOURCE, parseVizMessage, type AppToViz } from '../../core/vizbridge'
 import type {
@@ -370,12 +370,11 @@ export function ExerciseBlockView({
       <Html className="prompt prose" lesson source={block.prompt} onOpenExternal={onOpenExternal} />
 
       {!brief && block.starter_code && (
-        <details>
-          <summary>Starter code</summary>
+        <Disclosure title="Starter code" className="exercise-disclosure">
           <pre>
             <code>{block.starter_code}</code>
           </pre>
-        </details>
+        </Disclosure>
       )}
 
       <div className="verify">
@@ -384,14 +383,13 @@ export function ExerciseBlockView({
       </div>
 
       {block.hints && block.hints.length > 0 && (
-        <details>
-          <summary>Hints ({block.hints.length})</summary>
-          <ul>
+        <Disclosure title={`Hints (${block.hints.length})`} className="exercise-disclosure">
+          <ul className="exercise-hints-list">
             {block.hints.map((hint, i) => (
               <Html as="li" key={i} lesson source={hint} onOpenExternal={onOpenExternal} />
             ))}
           </ul>
-        </details>
+        </Disclosure>
       )}
 
       <div className="actions">
@@ -424,12 +422,15 @@ export function ExerciseBlockView({
       </div>
 
       {solution !== null && (
-        <details open>
-          <summary>Reference solution</summary>
+        <Disclosure
+          title="Reference solution"
+          className="exercise-disclosure exercise-disclosure--solution"
+          defaultExpanded
+        >
           <pre>
             <code>{solution || 'This exercise has no reference solution yet.'}</code>
           </pre>
-        </details>
+        </Disclosure>
       )}
     </div>
   )

@@ -5,7 +5,7 @@ description: Conceptual model, personal strategic planning best practices, revie
 
 # Organizer Planning & Execution Guide
 
-Use this skill whenever you help the user plan, review, coach, or manage their work in **Organizer** — a local-first, file-backed personal planning system built around three tiers (**Purposes → Strategic Goals → Tacticals**), a Personal Kanban board, chronological journals, and cross-extension associations.
+Use this skill whenever you help the user plan, review, coach, or manage their work in **Organizer** — a local, file-backed personal planning system built around three tiers (**Purposes → Strategic Goals → Tacticals**), a Personal Kanban board, chronological journals, and cross-extension associations.
 
 ---
 

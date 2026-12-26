@@ -75,6 +75,7 @@
     + var(--pane-heading-padding-bottom)
   );
   --pill-header-height: var(--pane-heading-height);
+  --left-ribbon-width: calc(var(--pill-header-height, 40px) + 20px);
   background-color: var(--glass);
   background-image: var(--glass-grain);
   background-size: var(--grain-size);
@@ -2130,6 +2131,260 @@ button.ghost.settings-disclosure-toggle {
   opacity: 0;
   transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 }
+
+/* First-run onboarding screen */
+.onboarding-window {
+  --onboarding-pad: 72px;
+  background: var(--bg);
+}
+@media (max-width: 620px) {
+  .onboarding-window {
+    --onboarding-pad: 40px;
+  }
+}
+.onboarding-screen {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.onboarding-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  width: 100%;
+  margin: 0;
+  padding: calc(var(--onboarding-pad) - 36px) var(--onboarding-pad) 1.5rem;
+  box-sizing: border-box;
+}
+.onboarding-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.onboarding-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 0.2rem;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.onboarding-brand h1 {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  color: var(--fg);
+}
+.onboarding-intro {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.onboarding-intro code {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--fg);
+}
+.onboarding-alert {
+  margin: 0;
+}
+.onboarding-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding-top: 0.95rem;
+  border-top: 1px solid var(--border);
+}
+.onboarding-prompt {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--fg);
+}
+.onboarding-status-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.onboarding-error-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--err-border, var(--border));
+  border-radius: 8px;
+  background: var(--err-bg, var(--chip-bg));
+  color: var(--fg);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+.onboarding-error-text {
+  flex: 1;
+  min-width: 0;
+}
+.onboarding-pill-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.onboarding-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 0.78rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  background-clip: padding-box;
+  color: var(--fg);
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.onboarding-pill:hover {
+  background: var(--hover-bg);
+  border-color: var(--border-strong, var(--border));
+}
+.onboarding-pill.is-selected {
+  background: var(--accent);
+  color: var(--accent-fg, var(--bg));
+  border: 1px solid var(--border);
+  background-clip: padding-box;
+}
+.onboarding-ext-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.onboarding-ext-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  background-clip: padding-box;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.onboarding-ext-row:hover:not(:disabled):not(.is-installed) {
+  background: var(--hover-bg);
+  border-color: var(--border-strong, var(--border));
+}
+.onboarding-ext-row.is-installed,
+.onboarding-ext-row.is-installed:disabled {
+  cursor: default;
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--ok, #4ade80) 40%, var(--border));
+}
+.onboarding-ext-row:disabled {
+  cursor: progress;
+  opacity: 1;
+}
+.onboarding-ext-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.onboarding-ext-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.onboarding-ext-name {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+.onboarding-ext-surfaces {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.onboarding-ext-desc {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.onboarding-ext-error {
+  margin: 0.15rem 0 0;
+  font-size: 0.75rem;
+  color: var(--err, #f87171);
+}
+.onboarding-ext-indicator {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--muted);
+}
+.onboarding-ext-row.is-installed .onboarding-ext-indicator {
+  color: var(--ok, #4ade80);
+}
+.onboarding-ext-row.is-installing .onboarding-ext-indicator {
+  color: var(--fg);
+}
+.onboarding-empty {
+  font-size: 0.82rem;
+  color: var(--muted);
+  padding: 0.5rem 0;
+}
+.onboarding-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.25rem var(--onboarding-pad);
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.onboarding-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.onboarding-installed-count {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.onboarding-open-btn {
+  min-height: 32px;
+  font-weight: 500;
+}
 .welcome-recent-item:hover .welcome-recent-remove,
 .welcome-recent-item:focus-within .welcome-recent-remove,
 .welcome-recent-remove:focus-visible { opacity: 1; }
@@ -2149,8 +2404,8 @@ button.ghost.settings-disclosure-toggle {
    ========================================================================== */
 
 .left-ribbon {
-  flex: 0 0 calc(var(--pill-header-height, 40px) + 20px);
-  width: calc(var(--pill-header-height, 40px) + 20px);
+  flex: 0 0 var(--left-ribbon-width, calc(var(--pill-header-height, 40px) + 20px));
+  width: var(--left-ribbon-width, calc(var(--pill-header-height, 40px) + 20px));
   height: 100%;
   display: flex;
   flex-direction: column;

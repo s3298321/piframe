@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" width="720" height="320" role="img" aria-label="piframe Local-First Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" width="720" height="320" role="img" aria-label="piframe Local Architecture">
   <defs>
     <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#181920" />
@@ -10,7 +10,7 @@
   </defs>
 
   <rect x="0" y="0" width="720" height="320" rx="16" fill="url(#bgGrad)" />
-  <text x="36" y="44" fill="#f3f4f6" font-family="system-ui, -apple-system, sans-serif" font-size="18" font-weight="600">piframe Local-First Architecture</text>
+  <text x="36" y="44" fill="#f3f4f6" font-family="system-ui, -apple-system, sans-serif" font-size="18" font-weight="600">piframe Local Architecture</text>
   <text x="36" y="66" fill="#9ca3af" font-family="system-ui, -apple-system, sans-serif" font-size="12">Isolated Dev Environment · Pi SDK · Generic Extension Host</text>
 
   <!-- Vault Node -->

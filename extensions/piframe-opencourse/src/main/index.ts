@@ -9,6 +9,11 @@
  * `<vault>/.piframe/extension-settings/piframe-opencourse.json`.
  */
 import path from 'node:path'
+import { lessonKey } from '../core/manifest'
+import {
+  logOpenCourseActivity,
+  snippetForSummary
+} from '../shared/activity-log'
 import {
   EVENT_COURSES_CHANGED,
   EVENT_DOCUMENTS_CHANGED,
@@ -243,6 +248,25 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     return { ok: true }
   })
 
+  const courseTitle = (courseId: string): string =>
+    courses.getCourseView(courseId)?.title ?? courseId
+
+  const lessonTitle = (courseId: string, moduleId: string, lessonId: string): string => {
+    const view = courses.getCourseView(courseId)
+    const hit = view?.flatLessons.find(
+      (l) => l.lessonId === lessonId && (l.moduleId === moduleId || l.lessonId === lessonId)
+    )
+    return hit?.title ?? lessonId
+  }
+
+  const documentTitle = (docId: string): string => {
+    try {
+      return documents.getDocument(docId).title
+    } catch {
+      return docId
+    }
+  }
+
   // --- Courses & Progress ---
   ctx.registerRpc('courses.list', () => courses.listCourses())
   ctx.registerRpc('courses.get', (params) => {
@@ -251,15 +275,47 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
   ctx.registerRpc('courses.importBytes', async (params) => {
     const p = asRecord(params)
-    return courses.importCourseBytes(normalizeBytes(p.bytes))
+    const res = await courses.importCourseBytes(normalizeBytes(p.bytes))
+    if (res.status === 'ok') {
+      logOpenCourseActivity(vaultPath, {
+        actor: 'user',
+        action: 'course_imported',
+        entityType: 'course',
+        entityId: res.courseId,
+        entityTitle: res.title,
+        summary: `Imported course "${res.title}"`
+      })
+    }
+    return res
   })
   ctx.registerRpc('courses.importFile', async (params) => {
     const p = asRecord(params)
-    return courses.importCourseFile(requireString(p, 'zipPath'))
+    const res = await courses.importCourseFile(requireString(p, 'zipPath'))
+    if (res.status === 'ok') {
+      logOpenCourseActivity(vaultPath, {
+        actor: 'user',
+        action: 'course_imported',
+        entityType: 'course',
+        entityId: res.courseId,
+        entityTitle: res.title,
+        summary: `Imported course "${res.title}"`
+      })
+    }
+    return res
   })
   ctx.registerRpc('courses.remove', async (params) => {
     const p = asRecord(params)
-    await courses.removeCourse(requireString(p, 'courseId'))
+    const courseId = requireString(p, 'courseId')
+    const title = courseTitle(courseId)
+    await courses.removeCourse(courseId)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'course_deleted',
+      entityType: 'course',
+      entityId: courseId,
+      entityTitle: title,
+      summary: `Deleted course "${title}"`
+    })
     return { ok: true }
   })
 
@@ -281,28 +337,75 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
   ctx.registerRpc('progress.toggleLesson', (params) => {
     const p = asRecord(params)
-    return courses.toggleLesson(
-      requireString(p, 'courseId'),
-      requireString(p, 'moduleId'),
-      requireString(p, 'lessonId')
-    )
+    const courseId = requireString(p, 'courseId')
+    const moduleId = requireString(p, 'moduleId')
+    const lessonId = requireString(p, 'lessonId')
+    const progress = courses.toggleLesson(courseId, moduleId, lessonId)
+    const key = lessonKey(moduleId, lessonId)
+    const completed = progress.completedLessons.includes(key)
+    const title = lessonTitle(courseId, moduleId, lessonId)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: completed ? 'lesson_completed' : 'lesson_uncompleted',
+      entityType: 'lesson',
+      entityId: key,
+      entityTitle: title,
+      summary: `${completed ? 'Completed' : 'Unmarked'} lesson "${title}"`,
+      details: { courseId, moduleId, lessonId }
+    })
+    return progress
   })
   ctx.registerRpc('quiz.submit', (params) => {
     const p = asRecord(params)
+    const courseId = requireString(p, 'courseId')
+    const blockId = requireString(p, 'blockId')
     const answers = Array.isArray(p.answers) ? p.answers.map(String) : []
-    return courses.submitQuiz(requireString(p, 'courseId'), requireString(p, 'blockId'), answers)
+    const verdict = courses.submitQuiz(courseId, blockId, answers)
+    const cTitle = courseTitle(courseId)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'quiz_submitted',
+      entityType: 'quiz',
+      entityId: blockId,
+      entityTitle: `Quiz ${blockId}`,
+      summary: `Submitted quiz in "${cTitle}" (${verdict.isCorrect ? 'correct' : 'incorrect'})`,
+      details: { courseId, isCorrect: verdict.isCorrect, score: verdict.score }
+    })
+    return verdict
   })
   ctx.registerRpc('exercise.setDone', (params) => {
     const p = asRecord(params)
-    return courses.setExerciseDone(
-      requireString(p, 'courseId'),
-      requireString(p, 'blockId'),
-      Boolean(p.done)
-    )
+    const courseId = requireString(p, 'courseId')
+    const blockId = requireString(p, 'blockId')
+    const done = Boolean(p.done)
+    const progress = courses.setExerciseDone(courseId, blockId, done)
+    const cTitle = courseTitle(courseId)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: done ? 'exercise_completed' : 'exercise_uncompleted',
+      entityType: 'exercise',
+      entityId: blockId,
+      entityTitle: `Exercise ${blockId}`,
+      summary: `${done ? 'Completed' : 'Unmarked'} exercise in "${cTitle}"`,
+      details: { courseId }
+    })
+    return progress
   })
   ctx.registerRpc('exercise.getSolution', (params) => {
     const p = asRecord(params)
-    return courses.getExerciseSolution(requireString(p, 'courseId'), requireString(p, 'blockId'))
+    const courseId = requireString(p, 'courseId')
+    const blockId = requireString(p, 'blockId')
+    const solution = courses.getExerciseSolution(courseId, blockId)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'exercise_solution_viewed',
+      entityType: 'exercise',
+      entityId: blockId,
+      entityTitle: `Exercise ${blockId}`,
+      summary: `Viewed reference solution for exercise ${blockId}`,
+      details: { courseId }
+    })
+    return solution
   })
 
   // --- Existing Python 3 Environments (Zero Bundling) ---
@@ -337,12 +440,31 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     }
     envStore.upsertCustomEnv(validated.pythonPath, label)
     ctx.emit(EVENT_ENV_CHANGED, { courseId: null })
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'python_env_added',
+      entityType: 'python_env',
+      entityId: validated.pythonPath,
+      entityTitle: validated.name || validated.pythonPath,
+      summary: `Added Python environment "${validated.name || validated.pythonPath}"`
+    })
     return { environment: validated }
   })
   ctx.registerRpc('env.removeCustom', (params) => {
     const p = asRecord(params)
-    const removed = envStore.removeCustomEnv(requireString(p, 'pythonPath'))
-    if (removed) ctx.emit(EVENT_ENV_CHANGED, { courseId: null })
+    const pythonPath = requireString(p, 'pythonPath')
+    const removed = envStore.removeCustomEnv(pythonPath)
+    if (removed) {
+      ctx.emit(EVENT_ENV_CHANGED, { courseId: null })
+      logOpenCourseActivity(vaultPath, {
+        actor: 'user',
+        action: 'python_env_removed',
+        entityType: 'python_env',
+        entityId: pythonPath,
+        entityTitle: pythonPath,
+        summary: `Removed custom Python environment "${pythonPath}"`
+      })
+    }
     return { removed }
   })
   ctx.registerRpc('env.getSelection', async (params) => {
@@ -374,7 +496,19 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
 
     await notebooks.onEnvChanged(setAsVaultDefault || !courseId ? null : courseId)
     ctx.emit(EVENT_ENV_CHANGED, { courseId })
-    return notebooks.resolveSelection(courseId)
+    const resolved = await notebooks.resolveSelection(courseId)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'python_env_selected',
+      entityType: 'python_env',
+      entityId: courseId ?? 'vault-default',
+      entityTitle: resolved.environment?.name ?? pythonPath ?? 'None',
+      summary: pythonPath
+        ? `Selected Python environment "${resolved.environment?.name ?? pythonPath}"${courseId ? ` for "${courseTitle(courseId)}"` : ' as vault default'}`
+        : `Cleared Python environment${courseId ? ` for "${courseTitle(courseId)}"` : ''}`,
+      details: { courseId, pythonPath: resolved.pythonPath, setAsVaultDefault }
+    })
+    return resolved
   })
 
   // --- Python Notebooks & Inline Lesson Cells ---
@@ -384,18 +518,55 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
   ctx.registerRpc('notebook.save', (params) => {
     const p = asRecord(params)
+    const courseId = requireString(p, 'courseId')
     const cells = Array.isArray(p.cells)
       ? (p.cells as Array<{ id: string; content: string; cellType?: 'code' | 'markdown' }>)
       : []
-    return notebooks.saveNotebook(requireString(p, 'courseId'), Number(p.revision), cells)
+    const res = notebooks.saveNotebook(courseId, Number(p.revision), cells)
+    if (res.ok) {
+      const cTitle = courseTitle(courseId)
+      logOpenCourseActivity(vaultPath, {
+        actor: 'user',
+        action: 'notebook_saved',
+        entityType: 'notebook',
+        entityId: courseId,
+        entityTitle: `${cTitle} Notebook`,
+        summary: `Saved notebook for "${cTitle}" (${cells.length} cell${cells.length === 1 ? '' : 's'})`,
+        details: { courseId, cellCount: cells.length, revision: res.document.revision }
+      })
+    }
+    return res
   })
   ctx.registerRpc('notebook.clearOutput', (params) => {
     const p = asRecord(params)
-    return notebooks.clearCellOutput(requireString(p, 'courseId'), requireString(p, 'cellId'))
+    const courseId = requireString(p, 'courseId')
+    const cellId = requireString(p, 'cellId')
+    const res = notebooks.clearCellOutput(courseId, cellId)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'notebook_outputs_cleared',
+      entityType: 'notebook',
+      entityId: courseId,
+      entityTitle: `${courseTitle(courseId)} Notebook`,
+      summary: `Cleared output for notebook cell ${cellId}`,
+      details: { courseId, cellId }
+    })
+    return res
   })
   ctx.registerRpc('notebook.clearAllOutputs', (params) => {
     const p = asRecord(params)
-    return notebooks.clearAllOutputs(requireString(p, 'courseId'))
+    const courseId = requireString(p, 'courseId')
+    const res = notebooks.clearAllOutputs(courseId)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'notebook_outputs_cleared',
+      entityType: 'notebook',
+      entityId: courseId,
+      entityTitle: `${courseTitle(courseId)} Notebook`,
+      summary: `Cleared all outputs in "${courseTitle(courseId)}" notebook`,
+      details: { courseId }
+    })
+    return res
   })
   ctx.registerRpc('notebook.status', async (params) => {
     const p = asRecord(params)
@@ -405,7 +576,18 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     const p = asRecord(params)
     const target = p.target as CellRunRequest
     const code = typeof p.code === 'string' ? p.code : undefined
-    return notebooks.runCell(target, code)
+    const execution = await notebooks.runCell(target, code)
+    const courseId = target.courseId
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'notebook_cell_executed',
+      entityType: 'notebook',
+      entityId: target.cellId,
+      entityTitle: `${courseTitle(courseId)} (${target.kind === 'notebook' ? 'Notebook' : 'Lesson'} cell)`,
+      summary: `Executed Python ${target.kind === 'notebook' ? 'notebook' : 'lesson'} cell (${execution.status})`,
+      details: { courseId, targetKind: target.kind, status: execution.status }
+    })
+    return execution
   })
   ctx.registerRpc('notebook.stopLessonCell', async (params) => {
     const p = asRecord(params)
@@ -433,24 +615,61 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
   ctx.registerRpc('exercise.write', (params) => {
     const p = asRecord(params)
-    return exercises.writeExerciseFile(
-      { courseId: requireString(p, 'courseId'), blockId: requireString(p, 'blockId') },
+    const courseId = requireString(p, 'courseId')
+    const blockId = requireString(p, 'blockId')
+    const res = exercises.writeExerciseFile(
+      { courseId, blockId },
       typeof p.content === 'string' ? p.content : '',
       typeof p.expectedMtimeMs === 'number' ? p.expectedMtimeMs : null
     )
+    if (res.ok) {
+      logOpenCourseActivity(vaultPath, {
+        actor: 'user',
+        action: 'exercise_code_saved',
+        entityType: 'exercise',
+        entityId: blockId,
+        entityTitle: `Exercise ${blockId}`,
+        summary: `Saved exercise code in "${courseTitle(courseId)}"`,
+        details: { courseId }
+      })
+    }
+    return res
   })
   ctx.registerRpc('exercise.reset', (params) => {
     const p = asRecord(params)
-    return exercises.resetExerciseFile(p as unknown as ExerciseTarget)
+    const target = p as unknown as ExerciseTarget
+    const res = exercises.resetExerciseFile(target)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'exercise_reset',
+      entityType: 'exercise',
+      entityId: target.blockId,
+      entityTitle: `Exercise ${target.blockId}`,
+      summary: `Reset exercise ${target.blockId} to starter code`,
+      details: { courseId: target.courseId }
+    })
+    return res
   })
   ctx.registerRpc('exercise.runTests', async (params) => {
     const p = asRecord(params)
-    return exercises.runTests(
-      { courseId: requireString(p, 'courseId'), blockId: requireString(p, 'blockId') },
+    const courseId = requireString(p, 'courseId')
+    const blockId = requireString(p, 'blockId')
+    const res = await exercises.runTests(
+      { courseId, blockId },
       typeof p.content === 'string' ? p.content : '',
       typeof p.expectedMtimeMs === 'number' ? p.expectedMtimeMs : null,
       typeof p.cols === 'number' ? p.cols : 80
     )
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'exercise_tests_run',
+      entityType: 'exercise',
+      entityId: blockId,
+      entityTitle: `Exercise ${blockId}`,
+      summary: `Ran exercise checks (${res.status})`,
+      details: { courseId, status: res.status }
+    })
+    return res
   })
   ctx.registerRpc('exercise.cancelRun', () => {
     exercises.cancelRun()
@@ -460,18 +679,37 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   // --- Course Projects ---
   ctx.registerRpc('project.open', (params) => {
     const p = asRecord(params)
-    return projects.openProject(
-      { courseId: requireString(p, 'courseId'), moduleId: requireString(p, 'moduleId') },
-      Boolean(p.recreate)
-    )
+    const courseId = requireString(p, 'courseId')
+    const moduleId = requireString(p, 'moduleId')
+    const recreate = Boolean(p.recreate)
+    const res = projects.openProject({ courseId, moduleId }, recreate)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'project_opened',
+      entityType: 'project',
+      entityId: moduleId,
+      entityTitle: `${courseTitle(courseId)} Project`,
+      summary: `${recreate ? 'Recreated' : 'Opened'} project workspace in "${courseTitle(courseId)}"`,
+      details: { courseId, recreate }
+    })
+    return res
   })
   ctx.registerRpc('project.setDone', (params) => {
     const p = asRecord(params)
-    return courses.setProjectDone(
-      requireString(p, 'courseId'),
-      requireString(p, 'moduleId'),
-      Boolean(p.done)
-    )
+    const courseId = requireString(p, 'courseId')
+    const moduleId = requireString(p, 'moduleId')
+    const done = Boolean(p.done)
+    const progress = courses.setProjectDone(courseId, moduleId, done)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: done ? 'project_completed' : 'project_uncompleted',
+      entityType: 'project',
+      entityId: moduleId,
+      entityTitle: `${courseTitle(courseId)} Project`,
+      summary: `${done ? 'Completed' : 'Unmarked'} project in "${courseTitle(courseId)}"`,
+      details: { courseId }
+    })
+    return progress
   })
   ctx.registerRpc('project.openEditor', async (params) => {
     const p = asRecord(params)
@@ -491,26 +729,72 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   ctx.registerRpc('documents.importBytes', (params) => {
     const p = asRecord(params)
     const filename = typeof p.filename === 'string' ? p.filename : 'document.pdf'
-    return documents.importDocumentBytes(filename, normalizeBytes(p.bytes))
+    const res = documents.importDocumentBytes(filename, normalizeBytes(p.bytes))
+    if (res.status === 'ok' && !res.duplicate) {
+      logOpenCourseActivity(vaultPath, {
+        actor: 'user',
+        action: 'document_imported',
+        entityType: 'document',
+        entityId: res.document.id,
+        entityTitle: res.document.title,
+        summary: `Imported PDF document "${res.document.title}"`,
+        details: { pages: res.document.pages }
+      })
+    }
+    return res
   })
   ctx.registerRpc('documents.remove', async (params) => {
     const p = asRecord(params)
     const id = requireString(p, 'id')
+    const title = documentTitle(id)
     reviews.invalidateTarget(id)
     await documents.removeDocument(id)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'document_deleted',
+      entityType: 'document',
+      entityId: id,
+      entityTitle: title,
+      summary: `Deleted PDF document "${title}"`
+    })
     return { ok: true }
   })
   ctx.registerRpc('documents.rename', (params) => {
     const p = asRecord(params)
-    return documents.renameDocument(requireString(p, 'id'), requireString(p, 'title'))
+    const id = requireString(p, 'id')
+    const prevTitle = documentTitle(id)
+    const nextTitle = requireString(p, 'title')
+    const updated = documents.renameDocument(id, nextTitle)
+    if (prevTitle !== updated.title) {
+      logOpenCourseActivity(vaultPath, {
+        actor: 'user',
+        action: 'document_renamed',
+        entityType: 'document',
+        entityId: id,
+        entityTitle: updated.title,
+        summary: `Renamed PDF document "${prevTitle}" to "${updated.title}"`,
+        changes: [{ field: 'title', from: prevTitle, to: updated.title }]
+      })
+    }
+    return updated
   })
   ctx.registerRpc('documents.updateOverview', (params) => {
     const p = asRecord(params)
-    return documents.updateOverview(requireString(p, 'id'), {
+    const id = requireString(p, 'id')
+    const updated = documents.updateOverview(id, {
       ...(typeof p.title === 'string' ? { title: p.title } : {}),
       ...(typeof p.description === 'string' ? { description: p.description } : {}),
       ...(Array.isArray(p.tags) ? { tags: p.tags.map(String) } : {})
     })
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'document_updated',
+      entityType: 'document',
+      entityId: id,
+      entityTitle: updated.title,
+      summary: `Updated metadata on PDF document "${updated.title}"`
+    })
+    return updated
   })
   ctx.registerRpc('documents.setPage', (params) => {
     const p = asRecord(params)
@@ -519,7 +803,27 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
   ctx.registerRpc('documents.setProgress', (params) => {
     const p = asRecord(params)
-    return documents.setProgress(requireString(p, 'id'), Number(p.page))
+    const id = requireString(p, 'id')
+    let prevReadPage: number | null = null
+    try {
+      prevReadPage = documents.getDocument(id).readPage
+    } catch {
+      prevReadPage = null
+    }
+    const updated = documents.setProgress(id, Number(p.page))
+    if (prevReadPage !== null && updated.readPage !== prevReadPage) {
+      logOpenCourseActivity(vaultPath, {
+        actor: 'user',
+        action: 'document_progress_updated',
+        entityType: 'document',
+        entityId: id,
+        entityTitle: updated.title,
+        summary: `Read "${updated.title}" to page ${updated.readPage} of ${updated.pages}`,
+        changes: [{ field: 'readPage', from: prevReadPage, to: updated.readPage }],
+        details: { pages: updated.pages }
+      })
+    }
+    return updated
   })
   ctx.registerRpc('documents.search', (params) => {
     const p = asRecord(params)
@@ -545,10 +849,24 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
   ctx.registerRpc('review.start', (params) => {
     const p = asRecord(params)
-    return reviews.startSession(
+    const session = reviews.startSession(
       (p.target ?? p.courseId) as string | ReviewTarget,
       Number(p.count) as ReviewCount
     )
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'review_started',
+      entityType: 'review_session',
+      entityId: session.id,
+      entityTitle: session.title,
+      summary: `Started flashcard review for "${session.title}" (${session.total} cards)`,
+      details: {
+        targetKind: session.target.kind,
+        targetId: session.target.id,
+        total: session.total
+      }
+    })
+    return session
   })
   ctx.registerRpc('review.reveal', (params) => {
     const p = asRecord(params)
@@ -556,11 +874,43 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
   ctx.registerRpc('review.rate', (params) => {
     const p = asRecord(params)
-    return reviews.rateCard(
-      requireString(p, 'sessionId'),
-      requireString(p, 'cardId'),
-      requireString(p, 'rating') as ReviewRating
-    )
+    const sessionId = requireString(p, 'sessionId')
+    const cardId = requireString(p, 'cardId')
+    const rating = requireString(p, 'rating') as ReviewRating
+    const next = reviews.rateCard(sessionId, cardId, rating)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'review_rated',
+      entityType: 'review_session',
+      entityId: sessionId,
+      entityTitle: next.title,
+      summary: `Rated flashcard "${rating}" in "${next.title}" (${next.reviewed}/${next.total})`,
+      details: {
+        cardId,
+        rating,
+        reviewed: next.reviewed,
+        total: next.total,
+        targetKind: next.target.kind,
+        targetId: next.target.id
+      }
+    })
+    if (!next.card) {
+      logOpenCourseActivity(vaultPath, {
+        actor: 'user',
+        action: 'review_completed',
+        entityType: 'review_session',
+        entityId: sessionId,
+        entityTitle: next.title,
+        summary: `Completed flashcard review for "${next.title}" (${next.reviewed}/${next.total})`,
+        details: {
+          ratings: next.ratings,
+          total: next.total,
+          targetKind: next.target.kind,
+          targetId: next.target.id
+        }
+      })
+    }
+    return next
   })
   ctx.registerRpc('review.end', (params) => {
     const p = asRecord(params)
@@ -569,10 +919,18 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
   ctx.registerRpc('review.resetCard', (params) => {
     const p = asRecord(params)
-    reviews.resetCardProgress(
-      (p.target ?? p.courseId) as string | ReviewTarget,
-      requireString(p, 'cardId')
-    )
+    const target = (p.target ?? p.courseId) as string | ReviewTarget
+    const cardId = requireString(p, 'cardId')
+    reviews.resetCardProgress(target, cardId)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'flashcard_reset',
+      entityType: 'flashcard',
+      entityId: cardId,
+      entityTitle: cardId,
+      summary: `Reset FSRS progress for flashcard ${cardId}`,
+      details: typeof target === 'string' ? { targetKind: 'course', targetId: target } : { targetKind: target.kind, targetId: target.id }
+    })
     return { ok: true }
   })
   ctx.registerRpc('personalCards.list', (params) => {
@@ -581,16 +939,40 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
   ctx.registerRpc('personalCards.create', (params) => {
     const p = asRecord(params)
-    return reviews.createPersonalCard(
-      p.target as ReviewTarget,
+    const target = p.target as ReviewTarget
+    const created = reviews.createPersonalCard(
+      target,
       requireString(p, 'question'),
       requireString(p, 'answer'),
       typeof p.source === 'string' ? p.source : undefined
     )
+    const targetTitle = target.kind === 'course' ? courseTitle(target.id) : documentTitle(target.id)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'flashcard_created',
+      entityType: 'flashcard',
+      entityId: created.id,
+      entityTitle: snippetForSummary(created.question),
+      summary: `Created personal flashcard on "${targetTitle}": "${snippetForSummary(created.question)}"`,
+      details: { targetKind: target.kind, targetId: target.id }
+    })
+    return created
   })
   ctx.registerRpc('personalCards.delete', (params) => {
     const p = asRecord(params)
-    reviews.deletePersonalCard(p.target as ReviewTarget, requireString(p, 'cardId'))
+    const target = p.target as ReviewTarget
+    const cardId = requireString(p, 'cardId')
+    reviews.deletePersonalCard(target, cardId)
+    const targetTitle = target.kind === 'course' ? courseTitle(target.id) : documentTitle(target.id)
+    logOpenCourseActivity(vaultPath, {
+      actor: 'user',
+      action: 'flashcard_deleted',
+      entityType: 'flashcard',
+      entityId: cardId,
+      entityTitle: cardId,
+      summary: `Deleted personal flashcard from "${targetTitle}"`,
+      details: { targetKind: target.kind, targetId: target.id }
+    })
     return { ok: true }
   })
 

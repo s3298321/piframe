@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AskAboutPill,
   Banner,
   Button,
   ConfirmDialog,
   LoadingState,
+  PillBar,
   SegmentedControl,
   Tabs
 } from '@piframe/ui/react'
@@ -112,6 +114,8 @@ export function CourseEditorView({
   vaultPath,
   appearance,
   client,
+  topbarCenter,
+  topbarRight,
   onOpenChat,
   onAskAbout,
   onOpenExternal,
@@ -123,6 +127,8 @@ export function CourseEditorView({
   vaultPath: string
   appearance: 'dark' | 'light'
   client: CreatorClient
+  topbarCenter?: HTMLElement | null
+  topbarRight?: HTMLElement | null
   onOpenChat: () => void
   onAskAbout: (quote: ChatQuote) => void
   onOpenExternal?: (url: string) => Promise<void>
@@ -644,77 +650,82 @@ export function CourseEditorView({
     )
   }
 
+  const modeSwitch = (
+    <SegmentedControl
+      ariaLabel="Course editing mode"
+      variant="glass"
+      value={mode}
+      onChange={(next) => switchMode(next)}
+      options={[
+        { value: 'manual', label: 'Manual', icon: 'edit' },
+        { value: 'ai', label: 'AI', icon: 'sparkles' }
+      ]}
+    />
+  )
+
+  const savePill = (
+    <PillBar className="author-save-pill">
+      {conflict && (
+        <Button
+          variant="ghost"
+          disabled={busy || aiEditing}
+          onClick={() => setConfirmReloadOpen(true)}
+        >
+          Reload latest
+        </Button>
+      )}
+      <span
+        className={`author-save-state${aiEditing || unsaved ? ' unsaved' : ''}`}
+        role="status"
+      >
+        {saveLabel}
+      </span>
+      <Button
+        variant="ghost"
+        icon="save"
+        title="Save (⌘S)"
+        disabled={editingLocked || (!unsaved && !neverSaved)}
+        onClick={() => void executeSave(false)}
+      >
+        {busy ? 'Saving…' : 'Save'}
+      </Button>
+    </PillBar>
+  )
+
   return (
     <div className={`course-editor${mode === 'ai' ? ' ai-mode' : ''}`}>
-      <header className="author-header">
-        <div className="author-title">
-          <h1 title={manifest.title}>{manifest.title || 'Course editor'}</h1>
-        </div>
+      {topbarCenter ? createPortal(modeSwitch, topbarCenter) : null}
+      {topbarRight ? createPortal(savePill, topbarRight) : null}
 
-        <div className="author-mode-slot">
-          <SegmentedControl
-            ariaLabel="Course editing mode"
-            value={mode}
-            onChange={(next) => switchMode(next)}
-            options={[
-              { value: 'manual', label: 'Manual', icon: 'edit' },
-              { value: 'ai', label: 'AI', icon: 'sparkles' }
-            ]}
-          />
-        </div>
+      {(!topbarCenter || !topbarRight) && (
+        <header className="author-header">
+          <div className="author-mode-slot">{!topbarCenter ? modeSwitch : null}</div>
+          <div className="actions author-header-actions">{!topbarRight ? savePill : null}</div>
+        </header>
+      )}
 
-        <div className="actions author-header-actions">
-          {conflict && (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy || aiEditing}
-              onClick={() => setConfirmReloadOpen(true)}
+      {(showValidation || status) && (
+        <div className="author-notice">
+          {showValidation && (
+            <Banner
+              tone="err"
+              onDismiss={() => setValidationDismissed(true)}
             >
-              Reload latest
-            </Button>
+              <div>
+                <strong>Course validation</strong>
+                {errors.map((err) => (
+                  <div key={err}>{err}</div>
+                ))}
+              </div>
+            </Banner>
           )}
-          <div className="author-save-controls">
-            <span
-              className={`author-save-state${aiEditing || unsaved ? ' unsaved' : ''}`}
-              role="status"
-            >
-              {saveLabel}
-            </span>
-            <Button
-              icon="save"
-              title="Save (⌘S)"
-              disabled={editingLocked || (!unsaved && !neverSaved)}
-              onClick={() => void executeSave(false)}
-            >
-              {busy ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
+          {status && (
+            <Banner tone="info" onDismiss={() => setStatus('')}>
+              {status}
+            </Banner>
+          )}
         </div>
-
-        {(showValidation || status) && (
-          <div className="author-notice">
-            {showValidation && (
-              <Banner
-                tone="err"
-                onDismiss={() => setValidationDismissed(true)}
-              >
-                <div>
-                  <strong>Course validation</strong>
-                  {errors.map((err) => (
-                    <div key={err}>{err}</div>
-                  ))}
-                </div>
-              </Banner>
-            )}
-            {status && (
-              <Banner tone="info" onDismiss={() => setStatus('')}>
-                {status}
-              </Banner>
-            )}
-          </div>
-        )}
-      </header>
+      )}
 
       <EditorClientProvider value={client}>
         <EditorAppearanceProvider value={appearance}>
@@ -778,7 +789,7 @@ export function CourseEditorView({
               <section
                 hidden={mode === 'ai'}
                 inert={mode === 'ai'}
-                className="author-form scroll"
+                className="author-form pf-sheet-controls scroll"
               >
                 <fieldset disabled={editingLocked} inert={editingLocked}>
                   {location && selected && (

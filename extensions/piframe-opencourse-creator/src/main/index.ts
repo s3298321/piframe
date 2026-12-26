@@ -16,6 +16,7 @@ import {
   type CourseManifest,
   type PiframeMainContext
 } from '../shared/types'
+import { logCreatorActivity } from '../shared/activity-log'
 import { CreatorService } from './creator-service'
 
 export interface OpenCourseCreatorHostBridge {
@@ -92,6 +93,16 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     return { ok: true }
   })
 
+  const courseTitle = (courseId: string): string => {
+    try {
+      const authoring = service.getAuthoringCourse(courseId)
+      if (authoring.draft.manifest.title) return authoring.draft.manifest.title
+    } catch {
+      // fall through
+    }
+    return service.getCourseOverview(courseId)?.title ?? courseId
+  }
+
   // --- Created Courses List, Overview, Delete & Export ---
   ctx.registerRpc('courses.list', () => service.listCourses())
   ctx.registerRpc('courses.get', (params) => {
@@ -100,23 +111,63 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
   ctx.registerRpc('courses.create', (params) => {
     const p = asRecord(params)
-    return service.createCourse(
+    const created = service.createCourse(
       p.initial && typeof p.initial === 'object'
         ? (p.initial as Partial<CourseManifest>)
         : undefined
     )
+    logCreatorActivity(vaultPath, {
+      actor: 'user',
+      action: 'course_created',
+      entityType: 'course',
+      entityId: created.document.courseId,
+      entityTitle: created.draft.manifest.title,
+      summary: `Created course "${created.draft.manifest.title}"`,
+      details: {
+        slug: created.draft.manifest.slug,
+        version: created.draft.manifest.version
+      }
+    })
+    return created
   })
   ctx.registerRpc('courses.delete', async (params) => {
     const p = asRecord(params)
-    await service.deleteCourse(requireString(p, 'courseId'))
+    const courseId = requireString(p, 'courseId')
+    const title = courseTitle(courseId)
+    await service.deleteCourse(courseId)
+    logCreatorActivity(vaultPath, {
+      actor: 'user',
+      action: 'course_deleted',
+      entityType: 'course',
+      entityId: courseId,
+      entityTitle: title,
+      summary: `Deleted course "${title}"`
+    })
     return { ok: true }
   })
   ctx.registerRpc('courses.exportZip', async (params) => {
     const p = asRecord(params)
-    return service.exportCourseZip(
-      requireString(p, 'courseId'),
+    const courseId = requireString(p, 'courseId')
+    const title = courseTitle(courseId)
+    const res = await service.exportCourseZip(
+      courseId,
       typeof p.destinationPath === 'string' ? p.destinationPath : undefined
     )
+    if (res.saved || res.bytes) {
+      logCreatorActivity(vaultPath, {
+        actor: 'user',
+        action: 'course_exported',
+        entityType: 'course',
+        entityId: courseId,
+        entityTitle: title,
+        summary: `Exported course "${title}" to ZIP${res.filename ? ` (${res.filename})` : ''}`,
+        details: {
+          ...(res.filename ? { filename: res.filename } : {}),
+          ...(res.saved ? { savedPath: res.saved } : {})
+        }
+      })
+    }
+    return res
   })
 
   // --- Course Editor Sessions, Drafts, Saving & Attachments ---
@@ -143,27 +194,73 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
   ctx.registerRpc('editor.save', async (params) => {
     const p = asRecord(params)
-    return service.saveCourse(
-      requireString(p, 'courseId'),
+    const courseId = requireString(p, 'courseId')
+    const confirmDeletion = Boolean(p.confirmDeletion)
+    const res = await service.saveCourse(
+      courseId,
       Number(p.revision),
       Number(p.draftVersion),
-      Boolean(p.confirmDeletion)
+      confirmDeletion
     )
+    if (res.status === 'ok') {
+      const overview = service.getCourseOverview(courseId)
+      const title = overview?.title ?? courseTitle(courseId)
+      logCreatorActivity(vaultPath, {
+        actor: 'user',
+        action: 'course_saved',
+        entityType: 'course',
+        entityId: courseId,
+        entityTitle: title,
+        summary: `Saved course "${title}" (rev ${res.revision}${overview?.version ? `, v${overview.version}` : ''})`,
+        details: {
+          revision: res.revision,
+          ...(overview?.version ? { version: overview.version } : {}),
+          ...(confirmDeletion ? { confirmDeletion: true } : {})
+        }
+      })
+    }
+    return res
   })
   ctx.registerRpc('editor.discard', (params) => {
     const p = asRecord(params)
-    return service.discardDraft(requireString(p, 'courseId'))
+    const courseId = requireString(p, 'courseId')
+    const title = courseTitle(courseId)
+    const res = service.discardDraft(courseId)
+    logCreatorActivity(vaultPath, {
+      actor: 'user',
+      action: 'draft_discarded',
+      entityType: 'course',
+      entityId: courseId,
+      entityTitle: title,
+      summary: res.removed
+        ? `Discarded unsaved new course "${title}"`
+        : `Discarded unsaved draft changes for "${title}"`,
+      details: { removedUnsavedCourse: res.removed }
+    })
+    return res
   })
   ctx.registerRpc('editor.uploadAttachment', async (params) => {
     const p = asRecord(params)
-    return service.uploadAttachmentWithDialog(
-      requireString(p, 'courseId'),
-      requireString(p, 'kind') as AttachmentKind,
-      Boolean(p.folder)
-    )
+    const courseId = requireString(p, 'courseId')
+    const kind = requireString(p, 'kind') as AttachmentKind
+    const res = await service.uploadAttachmentWithDialog(courseId, kind, Boolean(p.folder))
+    if (res) {
+      logCreatorActivity(vaultPath, {
+        actor: 'user',
+        action: 'asset_uploaded',
+        entityType: 'asset',
+        entityId: res.attachment.id,
+        entityTitle: res.attachment.entry,
+        summary: `Uploaded ${kind} asset "${res.attachment.entry}" to "${courseTitle(courseId)}"`,
+        details: { courseId, kind, fileCount: res.attachment.files.length }
+      })
+    }
+    return res
   })
   ctx.registerRpc('editor.uploadAttachmentBytes', async (params) => {
     const p = asRecord(params)
+    const courseId = requireString(p, 'courseId')
+    const kind = requireString(p, 'kind') as AttachmentKind
     const rawFiles = Array.isArray(p.files) ? p.files : []
     const files = rawFiles.map((entry) => {
       const rec = asRecord(entry)
@@ -172,11 +269,17 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
         bytes: normalizeBytes(rec.bytes)
       }
     })
-    return service.uploadAttachmentBytes(
-      requireString(p, 'courseId'),
-      requireString(p, 'kind') as AttachmentKind,
-      files
-    )
+    const res = await service.uploadAttachmentBytes(courseId, kind, files)
+    logCreatorActivity(vaultPath, {
+      actor: 'user',
+      action: 'asset_uploaded',
+      entityType: 'asset',
+      entityId: res.attachment.id,
+      entityTitle: res.attachment.entry,
+      summary: `Uploaded ${kind} asset "${res.attachment.entry}" to "${courseTitle(courseId)}"`,
+      details: { courseId, kind, fileCount: res.attachment.files.length }
+    })
+    return res
   })
   ctx.registerRpc('editor.resolveAsset', (params) => {
     const p = asRecord(params)

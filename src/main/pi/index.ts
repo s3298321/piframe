@@ -17,6 +17,13 @@ export {
   updateCodemodeSettings
 } from './builtin-settings'
 export {
+  fetchOfficialExtensionCatalog,
+  type FetchOfficialCatalogOptions,
+  NPM_REGISTRY_ORIGIN,
+  OFFICIAL_NPM_MAINTAINER,
+  OFFICIAL_PACKAGE_PREFIX
+} from './catalog'
+export {
   getMcpToolExposure,
   loadPiMcpConfig,
   MCP_EXPOSURES,

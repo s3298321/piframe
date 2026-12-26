@@ -117,6 +117,25 @@ export function ToolbarSeparator(): JSX.Element {
   return <span className="pf-toolbar-sep" aria-hidden="true" />
 }
 
+export interface PillBarProps {
+  ariaLabel?: string
+  className?: string
+  children: ReactNode
+}
+
+/** 40px floating glass pill action bar matching the chat header and workspace top bars. */
+export function PillBar({ ariaLabel, className = '', children }: PillBarProps): JSX.Element {
+  return (
+    <div
+      role={ariaLabel ? 'group' : undefined}
+      aria-label={ariaLabel}
+      className={className ? `pf-pill-bar ${className}` : 'pf-pill-bar'}
+    >
+      {children}
+    </div>
+  )
+}
+
 export interface FindBarProps {
   value: string
   onChange: (value: string) => void

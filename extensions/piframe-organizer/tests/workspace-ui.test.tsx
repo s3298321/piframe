@@ -350,7 +350,7 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         id: 'g1',
         purposeId: 'p1',
         title: 'Ship Organizer',
-        definition: 'Complete local-first Kanban workspace.',
+        definition: 'Complete local Kanban workspace.',
         result: 'Usable daily across Bond and Panda themes.',
         targetDate: '2026-12-31',
         status: 'active',
@@ -2332,5 +2332,622 @@ describe('OrganizerApp Workspace UI', () => {
       unmount()
     })
     settingsHost.remove()
+  })
+
+  describe('popup origin animations', () => {
+    interface RecordedAnimation {
+      element: HTMLElement
+      keyframes: Keyframe[]
+      options: KeyframeAnimationOptions
+      cancelled: boolean
+      resolve: () => void
+      cancel: ReturnType<typeof vi.fn>
+    }
+
+    function makeDomRect(left: number, top: number, width: number, height: number): DOMRect {
+      return {
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({})
+      }
+    }
+
+    function installMockWebAnimations() {
+      const calls: RecordedAnimation[] = []
+      const originalAnimate = Element.prototype.animate
+
+      const animateMock = vi.fn(function (
+        this: HTMLElement,
+        keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
+        options?: number | KeyframeAnimationOptions
+      ): Animation {
+        let resolveFinished!: () => void
+        const finished = new Promise<Animation>((resolve) => {
+          resolveFinished = () => resolve(anim)
+        })
+        const record: RecordedAnimation = {
+          element: this,
+          keyframes: Array.isArray(keyframes) ? keyframes : [],
+          options: typeof options === 'number' ? { duration: options } : (options ?? {}),
+          cancelled: false,
+          resolve: () => resolveFinished(),
+          cancel: vi.fn(() => {
+            record.cancelled = true
+          })
+        }
+        const anim = {
+          finished,
+          cancel: record.cancel
+        } as unknown as Animation
+        calls.push(record)
+        return anim
+      })
+
+      Object.defineProperty(Element.prototype, 'animate', {
+        configurable: true,
+        writable: true,
+        value: animateMock
+      })
+
+      return {
+        calls,
+        restore: () => {
+          if (originalAnimate === undefined) {
+            delete (Element.prototype as { animate?: unknown }).animate
+          } else {
+            Object.defineProperty(Element.prototype, 'animate', {
+              configurable: true,
+              writable: true,
+              value: originalAnimate
+            })
+          }
+        }
+      }
+    }
+
+    function stubOrganizerRects() {
+      return vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement
+      ): DOMRect {
+        if (this.classList.contains('org-root')) return makeDomRect(0, 0, 1200, 800)
+        if (this.classList.contains('org-detail-dialog')) return makeDomRect(100, 80, 1000, 640)
+        if (this.classList.contains('org-create-dialog')) return makeDomRect(370, 220, 460, 360)
+        if (this.getAttribute('data-purpose-id') === 'p1') return makeDomRect(30, 60, 200, 48)
+        if (this.getAttribute('data-goal-id') === 'g1') return makeDomRect(260, 120, 220, 56)
+        if (this.getAttribute('data-tactical-id') === 't1') {
+          const col = this.closest<HTMLElement>('.org-column')
+          const state = col?.getAttribute('data-state')
+          return state === 'waiting'
+            ? makeDomRect(820, 240, 240, 100)
+            : makeDomRect(40, 240, 240, 100)
+        }
+        if (this.getAttribute('data-tactical-id') === 't-priv') {
+          return makeDomRect(420, 240, 240, 100)
+        }
+        if (this.closest('.org-header-actions')) return makeDomRect(980, 12, 120, 28)
+        if (this.closest('.org-column-actions')) return makeDomRect(240, 190, 24, 24)
+        return makeDomRect(0, 0, 0, 0)
+      })
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('animates card detail open from purpose, goal, and tactical cards and reverses on close', async () => {
+      const waapi = installMockWebAnimations()
+      stubOrganizerRects()
+      const harness = makeHarness({
+        snapshot: makeBaseSnapshot(),
+        purposesEnabled: true,
+        strategicGoalsEnabled: true
+      })
+      let unmount!: () => void
+      act(() => {
+        unmount = mountWorkspace(container, harness.ctx)
+      })
+      await flush()
+
+      try {
+        // 1. Tactical card open + close via Close button
+        const tacticalCard = container.querySelector<HTMLElement>('[data-tactical-id="t1"]')!
+        expect(tacticalCard).toBeTruthy()
+        act(() => {
+          tacticalCard.click()
+        })
+        await flush()
+
+        const detailDialog = container.querySelector<HTMLElement>('.org-detail-dialog')!
+        const backdrop = container.querySelector<HTMLElement>('.org-modal-backdrop')!
+        const openDialogCall = waapi.calls.find((c) => c.element === detailDialog)!
+        const openBackdropCall = waapi.calls.find((c) => c.element === backdrop)!
+        expect(openDialogCall).toBeTruthy()
+        expect(openDialogCall.options.duration).toBe(160)
+        expect(String(openDialogCall.keyframes[0]?.transform)).toContain('translate(-440px, -110px)')
+        expect(openDialogCall.keyframes[0]?.opacity).toBe(0)
+        expect(openDialogCall.keyframes[1]?.transform).toBe('translate(0px, 0px) scale(1)')
+        expect(openBackdropCall.options.duration).toBe(140)
+        expect(openBackdropCall.keyframes[0]?.opacity).toBe(0)
+        expect(openBackdropCall.keyframes[1]?.opacity).toBe(1)
+
+        // Closing starts 175ms reverse animation, disables interaction, and ignores duplicate close triggers
+        waapi.calls.length = 0
+        act(() => {
+          container.querySelector<HTMLButtonElement>('.org-detail-dialog button[aria-label="Close"]')!.click()
+        })
+        await flush()
+
+        expect(container.querySelector('.org-detail-dialog')).toBeTruthy()
+        expect(backdrop.classList.contains('is-closing')).toBe(true)
+        expect(detailDialog.hasAttribute('inert')).toBe(true)
+        const closeDialogCall = waapi.calls.find((c) => c.element === detailDialog)!
+        expect(closeDialogCall).toBeTruthy()
+        expect(closeDialogCall.options.duration).toBe(120)
+        expect(String(closeDialogCall.keyframes[1]?.transform)).toContain('translate(-440px, -110px)')
+        expect(closeDialogCall.keyframes[1]?.opacity).toBe(0)
+
+        // Duplicate Escape and Close clicks mid-close do not restart animation
+        const callCountBeforeDup = waapi.calls.length
+        act(() => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+          container.querySelector<HTMLButtonElement>('.org-detail-dialog button[aria-label="Close"]')!.click()
+        })
+        await flush()
+        expect(waapi.calls.length).toBe(callCountBeforeDup)
+        expect(container.querySelector('.org-detail-dialog')).toBeTruthy()
+
+        // Resolving close animation unmounts the dialog
+        act(() => {
+          closeDialogCall.resolve()
+        })
+        await flush()
+        expect(container.querySelector('.org-detail-dialog')).toBeNull()
+
+        // 2. Purpose card has data-purpose-id and animates from its origin
+        waapi.calls.length = 0
+        const purposeCard = container.querySelector<HTMLElement>('[data-purpose-id="p1"]')!
+        expect(purposeCard).toBeTruthy()
+        act(() => {
+          purposeCard.click()
+        })
+        await flush()
+        const purposeOpenCall = waapi.calls.find((c) =>
+          c.element.classList.contains('org-detail-dialog')
+        )!
+        expect(String(purposeOpenCall.keyframes[0]?.transform)).toContain('translate(-470px, -316px)')
+        act(() => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        })
+        await flush()
+        const purposeCloseCall = [...waapi.calls]
+          .reverse()
+          .find((c) => c.element.classList.contains('org-detail-dialog'))!
+        act(() => {
+          purposeCloseCall.resolve()
+        })
+        await flush()
+        expect(container.querySelector('.org-detail-dialog')).toBeNull()
+
+        // 3. Strategic Goal card has data-goal-id and animates from its origin
+        waapi.calls.length = 0
+        const goalCard = container.querySelector<HTMLElement>('[data-goal-id="g1"]')!
+        expect(goalCard).toBeTruthy()
+        act(() => {
+          goalCard.click()
+        })
+        await flush()
+        const goalOpenCall = waapi.calls.find((c) =>
+          c.element.classList.contains('org-detail-dialog')
+        )!
+        expect(String(goalOpenCall.keyframes[0]?.transform)).toContain('translate(-230px, -252px)')
+      } finally {
+        act(() => unmount())
+        waapi.restore()
+      }
+    })
+
+    it('re-targets close animation when a card moves columns and falls back when archived away', async () => {
+      const waapi = installMockWebAnimations()
+      stubOrganizerRects()
+      const harness = makeHarness({
+        snapshot: makeBaseSnapshot(),
+        purposesEnabled: true,
+        strategicGoalsEnabled: true
+      })
+      let unmount!: () => void
+      act(() => {
+        unmount = mountWorkspace(container, harness.ctx)
+      })
+      await flush()
+
+      try {
+        // Open t1 in requires_action (left: 40, cx: 160, dx: -440)
+        act(() => {
+          container.querySelector<HTMLElement>('[data-tactical-id="t1"]')!.click()
+        })
+        await flush()
+
+        // Move t1 to waiting column (left: 820, cx: 940, dx: +340)
+        const stateSelect = container.querySelector<HTMLSelectElement>('select[aria-label="State"]')!
+        act(() => {
+          setSelectValue(stateSelect, 'waiting')
+        })
+        await flush()
+
+        waapi.calls.length = 0
+        act(() => {
+          container.querySelector<HTMLButtonElement>('.org-detail-dialog button[aria-label="Close"]')!.click()
+        })
+        await flush()
+
+        const movedCloseCall = waapi.calls.find((c) =>
+          c.element.classList.contains('org-detail-dialog')
+        )!
+        expect(String(movedCloseCall.keyframes[1]?.transform)).toContain('translate(340px, -110px)')
+        act(() => {
+          movedCloseCall.resolve()
+        })
+        await flush()
+        expect(container.querySelector('.org-detail-dialog')).toBeNull()
+
+        // Re-open t1, then archive it (hidden from board since Show archived is off) -> centered fallback
+        act(() => {
+          container.querySelector<HTMLElement>('[data-tactical-id="t1"]')!.click()
+        })
+        await flush()
+        act(() => {
+          container
+            .querySelector<HTMLButtonElement>('.org-detail-dialog button[aria-label="More actions"]')!
+            .click()
+        })
+        await flush()
+        const archiveBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('.pf-menu-item')).find(
+          (item) => item.textContent?.includes('Archive')
+        )!
+        act(() => {
+          archiveBtn.click()
+        })
+        await flush()
+
+        waapi.calls.length = 0
+        act(() => {
+          container.querySelector<HTMLButtonElement>('.org-detail-dialog button[aria-label="Close"]')!.click()
+        })
+        await flush()
+        const fallbackCloseCall = waapi.calls.find((c) =>
+          c.element.classList.contains('org-detail-dialog')
+        )!
+        expect(fallbackCloseCall.keyframes[1]?.transform).toBe('translate(0px, 0px) scale(0.95)')
+      } finally {
+        act(() => unmount())
+        waapi.restore()
+      }
+    })
+
+    it('unmounts private card modal immediately on privacy lock without running close animation', async () => {
+      const waapi = installMockWebAnimations()
+      stubOrganizerRects()
+      const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+      let unmount!: () => void
+      act(() => {
+        unmount = mountWorkspace(container, harness.ctx)
+      })
+      await flush()
+
+      try {
+        act(() => {
+          container.querySelector<HTMLElement>('[data-tactical-id="t-priv"]')!.click()
+        })
+        await flush()
+        expect(container.querySelector('.org-detail-dialog')).toBeTruthy()
+
+        waapi.calls.length = 0
+        act(() => {
+          harness.emitFileLayerStatus({
+            registered: true,
+            extensionId: 'piframe-private',
+            label: 'Private Files',
+            initialized: true,
+            locked: true,
+            promptEntryUrl: null,
+            protectedFileCount: 1
+          })
+        })
+        await flush()
+
+        expect(container.querySelector('.org-detail-dialog')).toBeNull()
+        expect(waapi.calls).toHaveLength(0)
+      } finally {
+        act(() => unmount())
+        waapi.restore()
+      }
+    })
+
+    it('skips WAAPI animations and unmounts immediately when prefers-reduced-motion is enabled', async () => {
+      const waapi = installMockWebAnimations()
+      stubOrganizerRects()
+      vi.spyOn(window, 'matchMedia').mockReturnValue({
+        matches: true
+      } as MediaQueryList)
+      const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+      let unmount!: () => void
+      act(() => {
+        unmount = mountWorkspace(container, harness.ctx)
+      })
+      await flush()
+
+      try {
+        act(() => {
+          container.querySelector<HTMLElement>('[data-tactical-id="t1"]')!.click()
+        })
+        await flush()
+        expect(container.querySelector('.org-detail-dialog')).toBeTruthy()
+        expect(waapi.calls).toHaveLength(0)
+
+        act(() => {
+          container.querySelector<HTMLButtonElement>('.org-detail-dialog button[aria-label="Close"]')!.click()
+        })
+        await flush()
+        expect(container.querySelector('.org-detail-dialog')).toBeNull()
+        expect(waapi.calls).toHaveLength(0)
+      } finally {
+        act(() => unmount())
+        waapi.restore()
+      }
+    })
+
+    it('animates create modal open from header and column + buttons and reverses on Cancel, Escape, and submit', async () => {
+      const waapi = installMockWebAnimations()
+      stubOrganizerRects()
+      const harness = makeHarness({
+        snapshot: makeBaseSnapshot(),
+        purposesEnabled: true,
+        strategicGoalsEnabled: true
+      })
+      let unmount!: () => void
+      act(() => {
+        unmount = mountWorkspace(container, harness.ctx)
+      })
+      await flush()
+
+      try {
+        // 1. Header "+ Tactical Goal" button (left: 980, top: 12, 120x28 -> cx 1040, cy 26; dialog cx 600, cy 400 -> dx +440, dy -374)
+        const addTacticalBtn = Array.from(
+          container.querySelectorAll<HTMLButtonElement>('.org-header-actions button')
+        ).find((b) => b.textContent?.trim() === 'Tactical Goal')!
+        expect(addTacticalBtn).toBeTruthy()
+        act(() => {
+          addTacticalBtn.click()
+        })
+        await flush()
+
+        const createDialog = container.querySelector<HTMLElement>('.org-create-dialog')!
+        const backdrop = container.querySelector<HTMLElement>('.org-modal-backdrop')!
+        const openDialogCall = waapi.calls.find((c) => c.element === createDialog)!
+        const openBackdropCall = waapi.calls.find((c) => c.element === backdrop)!
+        expect(openDialogCall).toBeTruthy()
+        expect(openDialogCall.options.duration).toBe(160)
+        expect(String(openDialogCall.keyframes[0]?.transform)).toContain('translate(440px, -374px)')
+        expect(openDialogCall.keyframes[0]?.opacity).toBe(0)
+        expect(openBackdropCall.options.duration).toBe(140)
+
+        // Cancel starts 175ms reverse animation back to button, disables interaction, and ignores duplicate Escape/Cancel
+        waapi.calls.length = 0
+        const cancelBtn = Array.from(
+          createDialog.querySelectorAll<HTMLButtonElement>('button')
+        ).find((b) => b.textContent?.trim() === 'Cancel')!
+        act(() => {
+          cancelBtn.click()
+        })
+        await flush()
+
+        expect(container.querySelector('.org-create-dialog')).toBeTruthy()
+        expect(backdrop.classList.contains('is-closing')).toBe(true)
+        expect(createDialog.hasAttribute('inert')).toBe(true)
+        const closeCall = waapi.calls.find((c) => c.element === createDialog)!
+        expect(closeCall).toBeTruthy()
+        expect(closeCall.options.duration).toBe(120)
+        expect(String(closeCall.keyframes[1]?.transform)).toContain('translate(440px, -374px)')
+
+        const countBeforeDup = waapi.calls.length
+        act(() => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+          cancelBtn.click()
+        })
+        await flush()
+        expect(waapi.calls.length).toBe(countBeforeDup)
+
+        act(() => {
+          closeCall.resolve()
+        })
+        await flush()
+        expect(container.querySelector('.org-create-dialog')).toBeNull()
+
+        // 2. Column "+" button (left: 240, top: 190, 24x24 -> cx 252, cy 202; dialog cx 600, cy 400 -> dx -348, dy -198)
+        waapi.calls.length = 0
+        const quickCreateBtn = container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Add tactical goal to Requires action"]'
+        )!
+        act(() => {
+          quickCreateBtn.click()
+        })
+        await flush()
+
+        const colCreateDialog = container.querySelector<HTMLElement>('.org-create-dialog')!
+        const colOpenCall = waapi.calls.find((c) => c.element === colCreateDialog)!
+        expect(colOpenCall).toBeTruthy()
+        expect(String(colOpenCall.keyframes[0]?.transform)).toContain('translate(-348px, -198px)')
+
+        // Submitting form runs 175ms close animation before unmounting
+        waapi.calls.length = 0
+        act(() => {
+          setInputValue(colCreateDialog.querySelector<HTMLInputElement>('input')!, 'Animated Task')
+        })
+        act(() => {
+          colCreateDialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
+        })
+        await flush()
+
+        expect(container.querySelector('.org-create-dialog')).toBeTruthy()
+        const submitCloseCall = waapi.calls.find((c) => c.element === colCreateDialog)!
+        expect(submitCloseCall).toBeTruthy()
+        expect(submitCloseCall.options.duration).toBe(120)
+        act(() => {
+          submitCloseCall.resolve()
+        })
+        await flush()
+        expect(container.querySelector('.org-create-dialog')).toBeNull()
+      } finally {
+        act(() => unmount())
+        waapi.restore()
+      }
+    })
+
+    it('reopens the same card cleanly if clicked mid-close without letting the stale close finish dismiss it', async () => {
+      const waapi = installMockWebAnimations()
+      stubOrganizerRects()
+      const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+      let unmount!: () => void
+      act(() => {
+        unmount = mountWorkspace(container, harness.ctx)
+      })
+      await flush()
+
+      try {
+        const card = container.querySelector<HTMLElement>('[data-tactical-id="t1"]')!
+        act(() => {
+          card.click()
+        })
+        await flush()
+
+        // Start closing
+        waapi.calls.length = 0
+        act(() => {
+          container
+            .querySelector<HTMLButtonElement>('.org-detail-dialog button[aria-label="Close"]')!
+            .click()
+        })
+        await flush()
+
+        const staleCloseCall = waapi.calls.find((c) =>
+          c.element.classList.contains('org-detail-dialog')
+        )!
+        expect(staleCloseCall).toBeTruthy()
+        expect(container.querySelector('.org-modal-backdrop')?.classList.contains('is-closing')).toBe(
+          true
+        )
+
+        // Click the exact same card again mid-close
+        waapi.calls.length = 0
+        act(() => {
+          card.click()
+        })
+        await flush()
+
+        expect(staleCloseCall.cancelled).toBe(true)
+        const reopenCall = waapi.calls.find((c) =>
+          c.element.classList.contains('org-detail-dialog')
+        )!
+        expect(reopenCall).toBeTruthy()
+        expect(reopenCall.options.duration).toBe(160)
+        expect(container.querySelector('.org-modal-backdrop')?.classList.contains('is-closing')).toBe(
+          false
+        )
+
+        // Even if the stale close promise settles afterward, the reopened dialog remains open
+        act(() => {
+          staleCloseCall.resolve()
+        })
+        await flush()
+        expect(container.querySelector('.org-detail-dialog')).toBeTruthy()
+      } finally {
+        act(() => unmount())
+        waapi.restore()
+      }
+    })
+
+    it('blocks dismissing CreateItemModal while submitting so a pending submit cannot race with close', async () => {
+      const waapi = installMockWebAnimations()
+      stubOrganizerRects()
+      const harness = makeHarness({ snapshot: makeBaseSnapshot() })
+      let resolveCreate!: () => void
+      const baseImpl = harness.rpcCall.getMockImplementation()!
+      harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
+        if (method === 'organizer.createTactical') {
+          await new Promise<void>((resolve) => {
+            resolveCreate = resolve
+          })
+          return { id: 't-new' }
+        }
+        return baseImpl(method, params)
+      })
+
+      let unmount!: () => void
+      act(() => {
+        unmount = mountWorkspace(container, harness.ctx)
+      })
+      await flush()
+
+      try {
+        const addBtn = Array.from(
+          container.querySelectorAll<HTMLButtonElement>('.org-header-actions button')
+        ).find((b) => b.textContent?.trim() === 'Tactical Goal')!
+        act(() => {
+          addBtn.click()
+        })
+        await flush()
+
+        const dialog = container.querySelector<HTMLElement>('.org-create-dialog')!
+        const cancelBtn = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button')).find(
+          (b) => b.textContent?.trim() === 'Cancel'
+        )!
+        act(() => {
+          setInputValue(dialog.querySelector<HTMLInputElement>('input')!, 'In-flight Task')
+        })
+
+        waapi.calls.length = 0
+        act(() => {
+          dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
+        })
+        await flush()
+
+        // While submitting, Cancel is disabled and Escape / backdrop click do not trigger close
+        expect(cancelBtn.disabled).toBe(true)
+        act(() => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+          container
+            .querySelector<HTMLElement>('.org-modal-backdrop')!
+            .dispatchEvent(new Event('pointerdown', { bubbles: true }))
+        })
+        await flush()
+        expect(waapi.calls).toHaveLength(0)
+        expect(container.querySelector('.org-create-dialog')).toBeTruthy()
+
+        // Once submit finishes, close animation runs once and unmounts on finish
+        act(() => {
+          resolveCreate()
+        })
+        await flush()
+        const closeCall = waapi.calls.find((c) =>
+          c.element.classList.contains('org-create-dialog')
+        )!
+        expect(closeCall).toBeTruthy()
+        expect(closeCall.options.duration).toBe(120)
+        act(() => {
+          closeCall.resolve()
+        })
+        await flush()
+        expect(container.querySelector('.org-create-dialog')).toBeNull()
+      } finally {
+        act(() => unmount())
+        waapi.restore()
+      }
+    })
   })
 })

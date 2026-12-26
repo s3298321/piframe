@@ -6,16 +6,16 @@
   "importedAt": "2026-12-26T00:00:00.000Z",
   "manifest": {
     "schema_version": "1.9",
-    "slug": "intro-local-first",
-    "title": "Local-First Software Foundations",
+    "slug": "intro-local",
+    "title": "Local Software Foundations",
     "version": "1.0.0",
-    "description": "Hands-on introduction to file-backed local-first architecture, atomic persistence, spaced repetition math, and Python verification exercises.",
+    "description": "Hands-on introduction to file-backed local architecture, atomic persistence, spaced repetition math, and Python verification exercises.",
     "author": "piframe Dev Team",
     "difficulty": "beginner",
     "estimated_hours": 2,
     "subject": "Software Engineering",
     "python_version": ">=3.10",
-    "tags": ["local-first", "architecture", "python", "fsrs"],
+    "tags": ["local", "architecture", "python", "fsrs"],
     "modules": [
       {
         "nodeId": "10000001-0001-4000-8000-000000000001",
@@ -36,7 +36,7 @@
                 "nodeId": "10000001-0001-4000-8000-000000000010",
                 "slug": "intro-markdown",
                 "type": "markdown",
-                "content": "## Why Plain Files?\n\nLocal-first tools keep user data as **ordinary files on disk**—Markdown notes, JSON metadata, and append-only JSONL logs—so any tool, script, or version control system can inspect and back them up directly.\n\nTo prevent partial writes on crash, always write to a sibling temp file and call `renameSync` into place."
+                "content": "## Why Plain Files?\n\nLocal tools keep user data as **ordinary files on disk**—Markdown notes, JSON metadata, and append-only JSONL logs—so any tool, script, or version control system can inspect and back them up directly.\n\nTo prevent partial writes on crash, always write to a sibling temp file and call `renameSync` into place."
               },
               {
                 "nodeId": "10000001-0001-4000-8000-000000000011",
@@ -58,7 +58,7 @@
                 "type": "quiz",
                 "id": "quiz-atomic-write",
                 "kind": "single",
-                "question": "Why should a local-first store write to a sibling temporary file in the same directory before renaming?",
+                "question": "Why should a local store write to a sibling temporary file in the same directory before renaming?",
                 "options": [
                   {
                     "nodeId": "10000001-0001-4000-8000-000000000014",
@@ -117,7 +117,7 @@
                 "nodeId": "10000001-0001-4000-8000-000000000021",
                 "slug": "hash-cell",
                 "type": "python-cell",
-                "content": "import hashlib\npayload = b'local-first'\nprint(hashlib.sha256(payload).hexdigest()[:16])"
+                "content": "import hashlib\npayload = b'local'\nprint(hashlib.sha256(payload).hexdigest()[:16])"
               },
               {
                 "nodeId": "10000001-0001-4000-8000-000000000022",

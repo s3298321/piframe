@@ -202,3 +202,179 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Transparent Workspace Header (matches frosted shell & chat header pill height) */
+.pf-workspace-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex: 0 0 var(--pill-header-height, 40px);
+  height: var(--pill-header-height, 40px);
+  padding: 0 1rem;
+  box-sizing: border-box;
+  border-bottom: 0;
+  background: transparent;
+  min-width: 0;
+}
+
+.pf-workspace-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+/* Floating Glass Pill Action Bar (40px, 12px radius, ghost buttons inside) */
+.pf-pill-bar {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--pill-header-height, 40px);
+  padding: 0 4px;
+  border-radius: var(--pf-radius-xl, 12px);
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: inset 0 1px 0 var(--pill-highlight), var(--pill-shadow);
+  backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.08));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.08));
+  flex: none;
+}
+
+.pf-pill-bar > :is(.pf-btn, .pf-icon-btn, .pf-menu-trigger, a, button),
+.pf-pill-bar :is(.pf-btn, .pf-icon-btn, .pf-menu-trigger) {
+  box-sizing: border-box;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 0.65rem;
+  border: 0;
+  border-radius: var(--pf-radius-md, 8px);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.3;
+  background: transparent;
+  color: var(--fg);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: background-color var(--pf-dur-fast) ease, color var(--pf-dur-fast) ease;
+}
+
+.pf-pill-bar :is(.pf-icon-btn) {
+  width: 30px;
+  padding: 0;
+}
+
+.pf-pill-bar :is(.pf-btn--danger, .pf-btn--danger-subtle) {
+  color: var(--err);
+}
+
+.pf-pill-bar :is(.pf-btn, .pf-icon-btn, .pf-menu-trigger, a, button):not(:disabled):hover,
+.pf-pill-bar :is(.pf-menu-trigger).open {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg);
+}
+
+.pf-pill-bar :is(.pf-btn--danger, .pf-btn--danger-subtle):not(:disabled):hover {
+  background: color-mix(in srgb, var(--err) 14%, transparent);
+  color: var(--err);
+}
+
+.pf-pill-bar :is(.pf-btn, .pf-icon-btn, .pf-menu-trigger, a, button):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.pf-pill-bar :is(.pf-btn, .pf-icon-btn, .pf-menu-trigger, button):disabled {
+  opacity: 1;
+  background: transparent;
+  color: color-mix(in srgb, var(--fg) 38%, transparent);
+  border-color: transparent;
+}
+
+/* Translucent Glass Card (12px radius, whisper-quiet close-to-background border) */
+.pf-glass-card {
+  border: 1px solid var(--glass-card-border);
+  border-radius: var(--pf-radius-xl, 12px);
+  background: var(--glass-card-bg);
+  box-shadow: inset 0 1px 0 var(--glass-card-highlight);
+  backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
+  -webkit-backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
+  transition:
+    background-color var(--pf-dur-fast) ease,
+    border-color var(--pf-dur-fast) ease,
+    box-shadow var(--pf-dur-fast) ease;
+}
+
+.pf-glass-card--interactive {
+  cursor: pointer;
+}
+
+.pf-glass-card--interactive:hover {
+  background: var(--glass-card-bg-hover);
+  border-color: var(--glass-card-border-hover);
+}
+
+.pf-glass-card--interactive.is-active {
+  background: var(--glass-card-bg-active);
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 0 var(--pill-highlight),
+    inset 0 0 0 1px var(--selected-edge);
+}
+
+/* Subtle Inset Section Divider (respects parent padding) */
+.pf-inset-divider {
+  flex: none;
+  width: 100%;
+  height: 1px;
+  border: 0;
+  background: var(--pane-divider);
+}
+
+/* Animated Collapsible Container (grid-row 0fr <-> 1fr + opacity) */
+.pf-collapsible {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--pf-dur) var(--ease),
+    opacity 160ms ease,
+    visibility 0s linear var(--pf-dur);
+}
+
+.pf-collapsible[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    grid-template-rows var(--pf-dur) var(--ease),
+    opacity 160ms ease,
+    visibility 0s linear 0s;
+}
+
+.pf-collapsible-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+:root[data-reduced-transparency='true'] .pf-pill-bar,
+:root[data-reduced-transparency='true'] .pf-glass-card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .pf-pill-bar,
+  .pf-glass-card {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

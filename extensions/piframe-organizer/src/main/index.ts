@@ -2,7 +2,7 @@
  * `piframe.main` backend entry for `piframe-organizer`.
  *
  * Registers all `organizer.*` RPC handlers, the `'organizer.associations'` cross-extension
- * service, the cascading `'Associate to tactical'` file-tree context action provider, and
+ * service, the cascading `'Associate to tactical goal'` file-tree context action provider, and
  * `globalThis.__PIFRAME_ORGANIZER__` (strictly hiding private items from Pi sessions).
  *
  * Privacy is completely optional and delegated to the cross-extension `'vault.privacy'`

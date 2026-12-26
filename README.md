@@ -1,94 +1,193 @@
-# piframe
+<div align="center">
+  <img src="resources/logo.svg" width="52" height="52" alt="piframe logo" />
+  <h1>piframe</h1>
+  <p><strong>There are many agent harnesses. <em>This is one of them.</em></strong></p>
+  <p>
+    A local Mac workspace for knowledge work: research, analysis, office documents, study, and personal productivity.<br />
+    Built directly on the <a href="https://github.com/earendil-works/pi"><code>@earendil-works/pi-coding-agent</code></a> SDK.
+  </p>
+  <p>
+    <a href="https://piframe.dev">Website</a> ·
+    <a href="https://piframe.dev/download">Download</a> ·
+    <a href="https://piframe.dev/extensions">Extensions</a> ·
+    <a href="docs/getting-started.md">Docs</a> ·
+    <a href="https://github.com/s3298321/piframe/releases">Releases</a>
+  </p>
+</div>
 
-piframe is a minimal, local-first Electron workspace and extension platform powered directly by the [`@earendil-works/pi-coding-agent`](https://github.com/earendil-works/pi) SDK.
+<br />
 
-It behaves as a standard `pi` installation—managing global logins, custom providers, settings, packages, and project trust directly in `~/.pi/agent/` (or `PI_CODING_AGENT_DIR`) and `<vault>/.pi/`—so `piframe` and the `pi` CLI work seamlessly side-by-side.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/screens/hero-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="site/src/assets/screens/hero-light.png" />
+  <img src="site/src/assets/screens/hero-dark.png" alt="piframe workspace showing a folder tree, a live Markdown research review with KaTeX equations and tables, and a Pi side chat." />
+</picture>
 
-## Architecture
+<br />
 
-### Zero Built-in File Viewers
-piframe intentionally ships with **zero** built-in file viewers or editors. Selecting a file in the sidebar delegates rendering to whichever installed Pi extension registers a `fileHandler` for that file extension; otherwise piframe displays `"This file format can't be opened"` with a shortcut to **Settings → Extensions**.
+## What it is
 
-Extensions receive format-agnostic vault primitives (`stat`, `readText`, `readBytes`, `writeText`, `writeBytes`, `getAssetUrl`) over `window.piframe.files`.
+Most agent harnesses live in a thread-centric app, terminal, or code editor. piframe puts the same `@earendil-works/pi-coding-agent` SDK beside your actual files: notes, PDFs, spreadsheets, Word docs, notebooks, courses, and task boards.
 
-### Embedded Pi SDK (Full TUI Parity via GUI)
-- **Global `~/.pi/agent/` compatibility:** API keys, OAuth/device-code logins, custom compatible endpoints (`models.json`), global packages (`settings.json`), and project trust (`trust.json`) are managed in **Settings → Providers** and **Settings → Extensions** using `pi`'s own `ModelRuntime`, `DefaultPackageManager`, `SettingsManager`, and `ProjectTrustStore`.
-- **Base Pi tools & built-in extensions:** Sessions run via `createAgentSession` with base Pi tools (`read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`), Pi's built-in replaceable extensions (`mcp`, `codemode`, `tool-search` — honoring `~/.pi/agent/mcp.json`, trusted `<vault>/.pi/mcp.json`, and `-builtin:*` overrides in `settings.json`), plus any tools registered by installed Pi extensions.
+- **Built for knowledge work.** Work with Markdown notes, PDFs, Excel and Word files, Python notebooks, flashcards, and goal boards beside a Pi session, quoting any selected passage straight into chat with file context.
+- **Start empty, add what fits.** Core ships with zero built-in file viewers and zero bundled workflows. First-run onboarding recommends official extensions by work type, or install packages anytime from **Settings → Extensions** or `pi install`.
+- **Builds on your existing `pi` setup, never breaks it.** Reads `~/.pi/agent/` and `<vault>/.pi/` directly. Existing logins, models, built-in `mcp`/`codemode`, project trust, and JSONL sessions work on first launch, and you can jump between the app and `pi -c` anytime.
+- **Plain files on disk.** Folders stay ordinary folders with no database lock-in. Layout state in `.piframe/state.json` is written lazily and auto-gitignored, and sensitive folders can be encrypted locally off-limits to agents.
 
-### Sessions and windows
+## In practice
 
-piframe uses native Pi JSONL files. It checks `PI_CODING_AGENT_SESSION_DIR`, then `sessionDir` in Pi settings, then Pi’s default `~/.pi/agent/sessions/<encoded-cwd>/`. A macOS app launched from Finder may lack shell environment variables. Only sessions whose header identifies the open folder appear, even when two folders share a session directory.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/screens/notebook-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="site/src/assets/screens/notebook-light.png" />
+        <img src="site/src/assets/screens/notebook-dark.png" alt="piframe-notebook running a Python Jupyter notebook with inline charts beside a Pi side chat." />
+      </picture>
+      <br />
+      <strong>Notebooks &amp; analysis</strong><br />
+      Run <code>.ipynb</code> notebooks against existing Python 3 environments on your Mac beside notes and Pi chat.
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/screens/office-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="site/src/assets/screens/office-light.png" />
+        <img src="site/src/assets/screens/office-dark.png" alt="piframe-office editing an Excel workbook with live formulas beside a Pi side chat." />
+      </picture>
+      <br />
+      <strong>Spreadsheets &amp; office</strong><br />
+      Edit <code>.xlsx</code> spreadsheets with live formula evaluation and <code>.docx</code> memos in the same folder tree.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/screens/organizer-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="site/src/assets/screens/organizer-light.png" />
+        <img src="site/src/assets/screens/organizer-dark.png" alt="piframe-organizer Kanban board linking tactical goals directly to vault files." />
+      </picture>
+      <br />
+      <strong>Planning &amp; goals</strong><br />
+      Track strategic goals, routines, and waiting items on a local file-backed Kanban board linked to your documents.
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/screens/uc-study-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="site/src/assets/screens/uc-study-light.png" />
+        <img src="site/src/assets/screens/uc-study-dark.png" alt="piframe-opencourse showing local course modules and FSRS flashcards beside a Pi side chat." />
+      </picture>
+      <br />
+      <strong>Study &amp; courses</strong><br />
+      Study structured courses, lecture PDFs, exercises, and FSRS spaced-repetition flashcards in plain local files.
+    </td>
+  </tr>
+</table>
 
-One piframe window can own a chat at a time. Switch chats or close the window to release it. A separate Pi terminal can still open that file. Each process continues from its own current entry. Both branches stay on disk. The list and search reflect disk changes while the open transcript stays on its current branch. Reopening an idle chat follows Pi’s last entry in file order.
+## Use cases
 
-If a session disappears, piframe releases the claim, clears unread and search state, and blocks further edits. Pi can still write during a running turn, so wait for it to finish before deleting the file externally.
+Because core ships empty, each workflow assembles only the extensions it needs:
 
-Images are staged in a private temporary directory. Drafts and failed submissions keep their images for retry. Once Pi supplies an embedded preview, piframe releases the temporary copy. Reopened chats read the images from JSONL.
+| Focus | What you can do | Extensions |
+| --- | --- | --- |
+| **Science & research** | Read and quote PDFs, run local Python notebooks, write manuscripts with KaTeX math and diagrams | `piframe-pdf`, `piframe-notebook`, `piframe-markdown`, `piframe-svg`, `piframe-awareness` |
+| **Data & financial analysis** | Edit `.xlsx` models with live formulas, cross-check figures in Python, draft `.docx` memos, query MCP sources | `piframe-office`, `piframe-notebook`, `piframe-text-editor`, `piframe-ask-questions` |
+| **Office & operations** | Draft Word proposals, track budgets, manage deliverables in Kanban, encrypt confidential folders | `piframe-office`, `piframe-markdown`, `piframe-organizer`, `piframe-private` |
+| **Learning & exam prep** | Study local courses and lecture PDFs, turn notes into FSRS flashcards, author your own courses | `piframe-opencourse`, `piframe-opencourse-creator`, `piframe-pdf`, `piframe-markdown` |
+| **Personal productivity & writing** | Maintain Markdown notes with frontmatter and tasks, tie weekly routines to goals, encrypt personal journals | `piframe-markdown`, `piframe-organizer`, `piframe-private` |
+| **Engineering & technical writing** | Edit source code, Markdown RFCs, and SVG diagrams beside Pi chat and an integrated login shell | `piframe-text-editor`, `piframe-markdown`, `piframe-svg`, `piframe-awareness` |
 
-### Settings and storage
+Browse the full directory at [piframe.dev/extensions](https://piframe.dev/extensions) or install packages directly from the CLI:
 
-- Global preferences and recent folders live in `~/.piframe/settings.json` and `~/.piframe/recent-vaults.json`. Set `PIFRAME_HOME` to change the directory.
-- Folder overrides in `<vault>/.piframe/settings.json` take precedence over global preferences. Open With defaults and ribbon visibility apply to that folder. Voice, dictation and automatic title overrides require project approval in Pi. Unapproved folders use the global provider settings.
-- Settings changes update open windows while each keeps its own pane layout. `<vault>/.piframe/state.json` stores layout, navigation history and unread flags. `<vault>/.piframe/.gitignore` excludes `state.json` from Git (extensions manage their own `.gitignore` under `extension-data/<ext-id>/` for generated or ephemeral files).
-- If a settings file contains invalid JSON, Settings identifies the file. Repair or move it and retry the change. piframe leaves the damaged file intact.
-- Extension storage is split cleanly into two independent tiers:
-  - **Shared with vanilla `pi`** (for features active in both `pi` CLI and `piframe`): `<agentDir>/piframe-extension-{data,settings,secrets}/` and `<vault>/.pi/piframe-extension-{data,settings}/`.
-  - **Piframe-only** (for UI/backend features only used by `piframe`): `~/.piframe/extension-{data,settings,secrets}/` and `<vault>/.piframe/extension-{data,settings}/`.
+```bash
+pi install npm:piframe-markdown npm:piframe-pdf npm:piframe-office npm:piframe-notebook
+```
 
-### Unified Pi + piframe Extensions
-There is only one extension ecosystem: standard Pi extensions (in `~/.pi/agent/extensions/`, `<vault>/.pi/extensions/`, or installed via `pi install` / **Settings → Extensions**).
+## Pi compatibility & on-disk layout
 
-To progressively enhance `piframe` while remaining 100% compatible with vanilla `pi` TUI, a Pi extension simply adds an optional `"piframe"` field in its `package.json` (or sibling `piframe.json`) — completely ignored by vanilla `pi` TUI:
+Already using `pi`? Open piframe and your logins, models, MCP servers, extensions, project trust, and chat history are already there. Desktop UI state lives separately under `.piframe/`, so adopting piframe is strictly additive: no migration and no lock-in. Uninstall it anytime and your vanilla `pi` setup keeps working unchanged.
+
+```text
+~/.pi/agent/                   # shared with pi CLI (override: PI_CODING_AGENT_DIR)
+├── auth.json                  # API keys & OAuth (0o600)
+├── models.json                # custom endpoints
+├── settings.json              # global Pi settings & packages
+├── trust.json                 # approved folders
+├── mcp.json                   # MCP servers
+└── sessions/<encoded-cwd>/    # native Pi JSONL chats (no lockfiles)
+
+~/.piframe/                    # piframe-only global state (override: PIFRAME_HOME)
+├── settings.json              # Bond/Panda theme, UI prefs
+├── recent-vaults.json         # recent folders
+└── updates.json               # opt-in update check (off by default)
+
+<vault>/
+├── .pi/                       # project Pi config (trust-gated)
+└── .piframe/
+    ├── settings.json          # optional committable folder overrides
+    └── state.json             # gitignored layout & history (written lazily)
+```
+
+## Extensions
+
+There is one extension ecosystem: standard Pi packages. To add desktop UI surfaces while staying 100% compatible with vanilla `pi` TUI, add an optional `"piframe"` field in `package.json`:
 
 ```json
 {
-  "name": "my-pi-extension",
+  "name": "piframe-markdown",
   "pi": {
     "extensions": ["./index.ts"]
   },
   "piframe": {
     "apiVersion": 1,
-    "main": "./piframe/main.mjs",
+    "topics": ["Writing", "Research", "Science", "Study", "Office", "Planning"],
     "fileHandlers": [
-      { "id": "md", "label": "Markdown", "extensions": [".md"], "entry": "./piframe/editor.mjs" }
-    ],
-    "workspaces": [
-      { "id": "courses", "label": "Courses", "icon": "./piframe/icon.svg", "entry": "./piframe/workspace.mjs" }
-    ],
-    "chatBlocks": [
-      {
-        "id": "ask-questions",
-        "toolNames": ["ask_questions"],
-        "requestTypes": ["ask_questions.prompt"],
-        "entry": "./piframe/questions.mjs"
-      }
+      { "id": "markdown", "label": "Markdown", "extensions": [".md"], "entry": "./dist/piframe/editor.mjs" }
     ],
     "settingsTabs": [
-      {
-        "id": "my-settings",
-        "label": "My Extension",
-        "icon": "./piframe/icon.svg",
-        "entry": "./piframe/settings.mjs"
-      }
+      { "id": "markdown", "label": "Markdown", "icon": "./resources/icon.svg", "entry": "./dist/piframe/settings.mjs" }
     ]
   }
 }
 ```
 
-- **Renderer UI (`fileHandlers`, `workspaces`, `chatBlocks`, `settingsTabs`)**: Native ES modules served via `piframe-ext://<extensionId>/<path>` and mounted directly into the DOM via `export default function mount(container, ctx) { ... return () => cleanup() }`. Extension `settingsTabs` appear alphabetically after the built-in extension tabs (**MCP**, **Codemode**) and before **About** in Settings (extensions cannot modify built-in tabs).
-- **Extension Settings & Secrets (`ctx.settings`)**: Host-managed two-tier per-extension storage with independent, non-merged targets:
-  - Default `'piframe'` target (piframe-only UI/backend config): global settings in `~/.piframe/extension-settings/<ext-id>.json`, trusted vault overrides in `<vault>/.piframe/extension-settings/<ext-id>.json`, and global-only secrets (`0o600`, supporting Pi's `$ENV_VAR` and `!command` indirection) in `~/.piframe/extension-secrets/<ext-id>.json`.
-  - Shared `'pi'` target (for features active in both vanilla `pi` and `piframe`): global settings in `~/.pi/agent/piframe-extension-settings/<ext-id>.json`, trusted vault overrides in `<vault>/.pi/piframe-extension-settings/<ext-id>.json`, and global-only secrets (`0o600`) in `~/.pi/agent/piframe-extension-secrets/<ext-id>.json`.
-- **Pi Runtime Hooks**: Inside `index.ts`, check `ctx.ui?.piframe?.requestChatBlock(...)` for rich interactive chat blocks (falling back to standard `ctx.ui.*` in TUI), `globalThis.__PIFRAME__?.registerBackend(...)` for backend RPC handlers, and `globalThis.__PIFRAME__?.getSettings(extensionId)` for settings & secret resolution.
+Renderer modules (`fileHandlers`, `workspaces`, `chatBlocks`, `settingsTabs`) load directly as native ES modules over `piframe-ext://` with no iframes, and optional main-process modules (`main`, `fileLayer`) handle local runtimes, format codecs, or encryption. See [docs/building-extensions.md](docs/building-extensions.md) for the full API.
+
+## Download
+
+Signed macOS Apple silicon builds (macOS 13 Ventura or later), MIT licensed, zero telemetry:
+
+- [Download from piframe.dev](https://piframe.dev/download)
+- [GitHub Releases](https://github.com/s3298321/piframe/releases)
+
+Bring your own model keys in **Settings → Providers** or reuse your existing `~/.pi/agent/` setup.
 
 ## Development
 
-Requirements: Node.js 22.19 or later.
+Requires **Node.js 22.19 or later**.
 
 ```bash
 npm install
-npm run dev        # Electron app with hot reload
-npm run typecheck  # TypeScript checks (main/preload + renderer)
+npm run dev        # Electron app with hot reload (isolated dev vault)
+npm run typecheck  # TypeScript checks (packages, main/preload, renderer)
 npm test           # Vitest suite
 npm run build      # Production build into out/
 ```
+
+To preview the first-run onboarding flow locally in dev mode:
+
+```bash
+PIFRAME_SHOW_ONBOARDING=1 npm run dev
+```
+
+## Documentation
+
+- [Getting started](docs/getting-started.md)
+- [Working with piframe](docs/working-with-piframe.md)
+- [Extensions](docs/extensions.md)
+- [Building extensions](docs/building-extensions.md)
+- [Pi compatibility](docs/pi-compatibility.md)
+- [Storage and privacy](docs/storage-and-privacy.md)
+
+## License
+
+MIT

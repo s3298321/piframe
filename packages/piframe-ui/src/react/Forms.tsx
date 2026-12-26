@@ -10,7 +10,7 @@ import { Icon } from './Icon.js'
 import { IconButton } from './Button.js'
 
 export type ControlSize = 'sm' | 'md' | 'lg'
-export type ControlSurface = 'bg' | 'card'
+export type ControlSurface = 'bg' | 'card' | 'control'
 
 export interface InputProps extends Omit<ComponentPropsWithoutRef<'input'>, 'size'> {
   controlSize?: ControlSize
@@ -33,7 +33,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   const classes = [
     'pf-input',
     controlSize !== 'md' ? `pf-input--${controlSize}` : '',
-    surface === 'card' ? 'pf-input--surface-card' : '',
+    surface === 'card'
+      ? 'pf-input--surface-card'
+      : surface === 'control'
+        ? 'pf-input--surface-control'
+        : '',
     mono ? 'pf-input--mono' : '',
     className
   ]
@@ -152,7 +156,11 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
 ): JSX.Element {
   const classes = [
     'pf-textarea',
-    surface === 'card' ? 'pf-textarea--surface-card' : '',
+    surface === 'card'
+      ? 'pf-textarea--surface-card'
+      : surface === 'control'
+        ? 'pf-textarea--surface-control'
+        : '',
     mono ? 'pf-textarea--mono' : '',
     className
   ]
@@ -190,7 +198,11 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
   const classes = [
     'pf-select',
     controlSize === 'sm' ? 'pf-select--sm' : '',
-    surface === 'card' ? 'pf-select--surface-card' : '',
+    surface === 'card'
+      ? 'pf-select--surface-card'
+      : surface === 'control'
+        ? 'pf-select--surface-control'
+        : '',
     autoWidth ? 'pf-select--auto' : '',
     className
   ]

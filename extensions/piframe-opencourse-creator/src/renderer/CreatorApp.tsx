@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { ConfirmDialog } from '@piframe/ui/react'
+import { ConfirmDialog, PillBar } from '@piframe/ui/react'
 import type { ThemeState, WorkspaceExtensionContext } from '../shared/types'
 import { sameScreen, type CreatorScreen } from './routes'
 import { createCreatorClient } from './rpc-client'
@@ -16,6 +16,8 @@ export function CreatorApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Ele
     neverSaved: false
   })
   const [pendingNav, setPendingNav] = useState<CreatorScreen | null>(null)
+  const [topbarCenter, setTopbarCenter] = useState<HTMLDivElement | null>(null)
+  const [topbarRight, setTopbarRight] = useState<HTMLDivElement | null>(null)
   const editorHandleRef = useRef<CourseEditorHandle | null>(null)
 
   useEffect(() => {
@@ -95,10 +97,10 @@ export function CreatorApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Ele
       data-pf-transparent-pane=""
       data-appearance={theme.effectiveAppearance}
     >
-      <header className="occ-topbar">
+      <header className={`occ-topbar${back || screen.name === 'editor' ? '' : ' is-empty'}`}>
         <div className="occ-topbar-left">
           {back && (
-            <div className="crumbs">
+            <PillBar className="crumbs">
               <a
                 role="button"
                 tabIndex={0}
@@ -112,10 +114,11 @@ export function CreatorApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Ele
               >
                 ← {back.label}
               </a>
-            </div>
+            </PillBar>
           )}
         </div>
-        <div className="occ-topbar-right" />
+        <div ref={setTopbarCenter} className="occ-topbar-center" />
+        <div ref={setTopbarRight} className="occ-topbar-right" />
       </header>
 
       <div className="occ-workspace-stage">
@@ -139,6 +142,8 @@ export function CreatorApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Ele
             vaultPath={ctx.vaultPath}
             appearance={theme.effectiveAppearance}
             client={client}
+            topbarCenter={topbarCenter}
+            topbarRight={topbarRight}
             onOpenChat={ctx.chat.openChat}
             onAskAbout={ctx.chat.askAbout}
             onOpenExternal={ctx.onOpenExternal}

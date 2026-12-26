@@ -17,7 +17,7 @@ This vault lives in an isolated temporary directory created on your first `npm r
 - **PDF (`piframe-pdf`)**: `documents/sample-spec.pdf` (2 pages with outline bookmarks).
 - **Private Encryption (`piframe-private`)**: `private/secret-notes.md` is encrypted with the test passphrase **`piframe-dev`**.
 - **Workspaces**: Open **Organizer**, **OpenCourse**, and **OpenCourse Creator** from the left ribbon to explore pre-seeded boards and courses.
-- **Pi Chat & Memory**: Open the right chat panel to inspect seeded isolated Pi sessions; `piframe-memory` is seeded in the isolated `pi-agent` directory.
+- **Pi Chat**: Open the right chat panel to inspect seeded isolated Pi sessions.
 
 ## Persistence & Reset
 

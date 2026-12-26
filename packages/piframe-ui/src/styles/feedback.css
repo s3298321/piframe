@@ -276,7 +276,7 @@
 
 /* Animated Disclosure (OpenCourse disclosure pattern) */
 .pf-disclosure {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--pane-divider, var(--border));
 }
 
 .pf-disclosure:first-child {

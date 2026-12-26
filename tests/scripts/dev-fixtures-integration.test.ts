@@ -13,7 +13,7 @@ afterEach(() => {
 })
 
 describe('full repo dev environment end-to-end scaffold', () => {
-  it('registers all 13 repo extensions, seeds all fixtures & Pi sessions, persists edits, and keeps dev-fixtures out of npm files', async () => {
+  it('registers all 12 repo extensions, seeds all fixtures & Pi sessions, persists edits, and keeps dev-fixtures out of npm files', async () => {
     const devTarget = path.join(mkdtempSync(path.join(tmpdir(), 'piframe-e2e-dev-')), 'env')
     tempDirs.push(path.dirname(devTarget))
 
@@ -23,14 +23,14 @@ describe('full repo dev environment end-to-end scaffold', () => {
     })
 
     expect(envResult.created).toBe(true)
-    expect(envResult.extensions).toHaveLength(13)
+    expect(envResult.extensions).toHaveLength(12)
     expect(envResult.extensions).toContain('piframe-ask-questions')
     expect(envResult.extensions).toContain('piframe-awareness')
 
     const piSettings = JSON.parse(
       readFileSync(path.join(envResult.piAgentDir, 'settings.json'), 'utf8')
     ) as { packages: string[] }
-    expect(piSettings.packages).toHaveLength(13)
+    expect(piSettings.packages).toHaveLength(12)
 
     // Pre-trusted vault and blank auth/models
     expect(new ProjectTrustStore(envResult.piAgentDir).get(envResult.vaultDir)).toBe(true)
@@ -53,7 +53,7 @@ describe('full repo dev environment end-to-end scaffold', () => {
       '.piflock-vault',
       'private/.pifprivate',
       'private/secret-notes.md.pifenc',
-      '.pi/piframe-extension-data/piframe-organizer/purposes/Build Local-First Tools--p-local-first.json',
+      '.pi/piframe-extension-data/piframe-organizer/purposes/Build Local Tools--p-local.json',
       '.pi/piframe-extension-data/piframe-opencourse/courses/10000001-0000-4000-8000-000000000001/document.json',
       '.pi/piframe-extension-data/piframe-opencourse/courses/20000001-0000-4000-8000-000000000001/document.json'
     ]
@@ -62,16 +62,6 @@ describe('full repo dev environment end-to-end scaffold', () => {
         true
       )
     }
-
-    // Expected pi-agent memory fixtures
-    expect(
-      existsSync(
-        path.join(
-          envResult.piAgentDir,
-          'piframe-extension-data/piframe-memory/user/developer-profile.md'
-        )
-      )
-    ).toBe(true)
 
     // Seeded Pi JSONL sessions load cleanly
     expect(envResult.seededSessions.length).toBeGreaterThanOrEqual(2)

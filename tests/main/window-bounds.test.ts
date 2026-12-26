@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  computeOnboardingMinimumSize,
+  computeOnboardingWindowBounds,
   computeWelcomeMinimumSize,
   computeWelcomeWindowBounds,
   computeWorkspaceMinimumSize,
+  ONBOARDING_MIN_HEIGHT,
+  ONBOARDING_MIN_WIDTH,
+  ONBOARDING_WINDOW_HEIGHT,
+  ONBOARDING_WINDOW_WIDTH,
   WELCOME_BASE_HEIGHT,
   WELCOME_MAX_HEIGHT,
   WELCOME_MIN_HEIGHT,
@@ -62,6 +68,43 @@ describe('window bounds helpers', () => {
     expect(computeWorkspaceMinimumSize(workArea)).toEqual({
       width: WORKSPACE_MIN_WIDTH,
       height: WORKSPACE_MIN_HEIGHT
+    })
+  })
+
+  it('centers onboarding window on normal displays and clamps on small displays', () => {
+    const workArea = { x: 100, y: 25, width: 1440, height: 875 }
+    expect(ONBOARDING_WINDOW_WIDTH).toBe(700)
+    expect(ONBOARDING_WINDOW_HEIGHT).toBe(640)
+    expect(ONBOARDING_MIN_WIDTH).toBe(560)
+    expect(ONBOARDING_MIN_HEIGHT).toBe(480)
+
+    expect(computeOnboardingWindowBounds(workArea)).toEqual({
+      x: 470,
+      y: 143,
+      width: 700,
+      height: 640
+    })
+    expect(computeOnboardingMinimumSize(workArea)).toEqual({
+      width: 560,
+      height: 480
+    })
+
+    const small = { x: 0, y: 0, width: 600, height: 500 }
+    expect(computeOnboardingWindowBounds(small)).toEqual({
+      x: 0,
+      y: 0,
+      width: 600,
+      height: 500
+    })
+    expect(computeOnboardingMinimumSize(small)).toEqual({
+      width: 560,
+      height: 480
+    })
+
+    const tiny = { x: 0, y: 0, width: 480, height: 400 }
+    expect(computeOnboardingMinimumSize(tiny)).toEqual({
+      width: 480,
+      height: 400
     })
   })
 })

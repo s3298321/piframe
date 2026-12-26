@@ -68,6 +68,12 @@ import type {
   SavePreview
 } from '../shared/types'
 import {
+  logCreatorActivity,
+  snippetForSummary,
+  type CreatorLogAction,
+  type CreatorLogEntityType
+} from '../shared/activity-log'
+import {
   canonicalJSON,
   type EditSession,
   isSessionDirty,
@@ -160,6 +166,32 @@ function destIndex(value: unknown, length: number): number {
     throw new Error('Invalid destination index.')
   }
   return value
+}
+
+function mapNodeKindToEntityType(kind?: string): CreatorLogEntityType {
+  switch (kind) {
+    case 'module':
+      return 'module'
+    case 'lesson':
+      return 'lesson'
+    case 'project':
+    case 'project-definition':
+      return 'project'
+    case 'flashcard':
+      return 'flashcard'
+    case 'block':
+    case 'markdown':
+    case 'latex':
+    case 'python-cell':
+    case 'image':
+    case 'video':
+    case 'visualization':
+    case 'quiz':
+    case 'exercise':
+      return 'block'
+    default:
+      return 'element'
+  }
 }
 
 function slugifyTitle(title: string): string {
@@ -1348,6 +1380,18 @@ export class CreatorService {
 
         const created = this.createCourse(initial)
         this.callbacks.onOpenCourse?.(created.document.courseId)
+        logCreatorActivity(this.vaultPath, {
+          actor: 'agent',
+          action: 'course_created',
+          entityType: 'course',
+          entityId: created.document.courseId,
+          entityTitle: created.draft.manifest.title,
+          summary: `Created course "${created.draft.manifest.title}"`,
+          details: {
+            slug: created.draft.manifest.slug,
+            version: created.draft.manifest.version
+          }
+        })
         return {
           ok: true,
           result: {
@@ -1380,8 +1424,17 @@ export class CreatorService {
       const { document, draft } = this.getAuthoringCourse(courseId)
       const previous = draft.manifest
       const authored = authoringManifest(previous)
+      const previousNodeById = new Map(courseNodes(previous).map((n) => [n.id, n]))
       let next: CourseManifest | undefined
       let result: unknown
+      let pendingLog: {
+        action: CreatorLogAction
+        entityType: CreatorLogEntityType
+        entityId: string
+        entityTitle: string
+        summary: string
+        details?: Record<string, unknown>
+      } | null = null
 
       switch (toolName) {
         case 'course_creator_list_elements': {
@@ -1464,6 +1517,14 @@ export class CreatorService {
 
         case 'course_creator_set_course': {
           next = parseAuthoringManifest(args.course, previous)
+          pendingLog = {
+            action: 'course_replaced',
+            entityType: 'course',
+            entityId: courseId,
+            entityTitle: next.title,
+            summary: `Replaced draft of "${next.title}" (${next.modules.length} module${next.modules.length === 1 ? '' : 's'})`,
+            details: { courseId, moduleCount: next.modules.length }
+          }
           break
         }
 
@@ -1472,10 +1533,17 @@ export class CreatorService {
           if ('ref' in fields || 'nodeId' in fields) {
             throw new Error('An edit cannot change an element identity.')
           }
+          let targetEntityType: CreatorLogEntityType = 'course'
+          let targetEntityId = courseId
+          let targetEntityTitle = previous.title
           if (args.ref === undefined) {
             Object.assign(authored, fields)
+            if (typeof fields.title === 'string' && fields.title.trim()) {
+              targetEntityTitle = fields.title.trim()
+            }
           } else {
-            const element = findRef(authored, requiredString(args.ref, 'ref'))
+            const ref = requiredString(args.ref, 'ref')
+            const element = findRef(authored, ref)
             if (!element) throw new Error('That ref no longer exists.')
             if (
               element.type === 'image' &&
@@ -1486,8 +1554,23 @@ export class CreatorService {
               delete element.attribution
             }
             Object.assign(element, fields)
+            const prevNode = previousNodeById.get(ref)
+            targetEntityType = mapNodeKindToEntityType(prevNode?.kind ?? String(element.type ?? ''))
+            targetEntityId = ref
+            targetEntityTitle = snippetForSummary(
+              String(fields.title ?? prevNode?.label ?? element.title ?? element.slug ?? ref)
+            )
           }
           next = parseAuthoringManifest(authored, previous)
+          const updatedFields = Object.keys(fields)
+          pendingLog = {
+            action: 'element_updated',
+            entityType: targetEntityType,
+            entityId: targetEntityId,
+            entityTitle: targetEntityTitle,
+            summary: `Updated ${targetEntityType} "${targetEntityTitle}" (${updatedFields.join(', ')})`,
+            details: { courseId, updatedFields }
+          }
           break
         }
 
@@ -1521,6 +1604,32 @@ export class CreatorService {
           Object.assign(authored, currentFormat(authored))
           siblings.splice(destIndex(args.index, siblings.length), 0, element)
           next = parseAuthoringManifest(authored, previous)
+          const addedTitle = snippetForSummary(
+            String(element.title ?? element.question ?? element.slug ?? element.type ?? 'element')
+          )
+          pendingLog = {
+            action: 'element_added',
+            entityType:
+              args.collection === 'flashcards'
+                ? 'flashcard'
+                : mapNodeKindToEntityType(
+                    typeof element.type === 'string'
+                      ? element.type
+                      : args.parent_ref === undefined
+                        ? 'module'
+                        : Array.isArray(element.blocks)
+                          ? 'lesson'
+                          : 'block'
+                  ),
+            entityId: courseId,
+            entityTitle: addedTitle,
+            summary: `Added ${args.collection === 'flashcards' ? 'flashcard' : String(element.type ?? (args.parent_ref === undefined ? 'module' : 'element'))} "${addedTitle}" to "${next.title}"`,
+            details: {
+              courseId,
+              ...(typeof args.parent_ref === 'string' ? { parentRef: args.parent_ref } : {}),
+              ...(typeof args.collection === 'string' ? { collection: args.collection } : {})
+            }
+          }
           break
         }
 
@@ -1529,7 +1638,18 @@ export class CreatorService {
           if (!locateElement(previous, ref)) {
             throw new Error('That outline element no longer exists.')
           }
+          const prevNode = previousNodeById.get(ref)
+          const delType = mapNodeKindToEntityType(prevNode?.kind)
+          const delTitle = snippetForSummary(prevNode?.label ?? ref)
           next = deleteElement(previous, ref)
+          pendingLog = {
+            action: 'element_deleted',
+            entityType: delType,
+            entityId: ref,
+            entityTitle: delTitle,
+            summary: `Deleted ${delType} "${delTitle}" from "${previous.title}"`,
+            details: { courseId }
+          }
           break
         }
 
@@ -1538,15 +1658,27 @@ export class CreatorService {
           if (!locateElement(previous, ref)) {
             throw new Error('That outline element no longer exists.')
           }
+          const prevNode = previousNodeById.get(ref)
+          const dupType = mapNodeKindToEntityType(prevNode?.kind)
+          const dupTitle = snippetForSummary(prevNode?.label ?? ref)
           const copied = copyElement(previous, ref, newDraftRef)
           next = copied.manifest
           result = { ref: copied.id }
+          pendingLog = {
+            action: 'element_duplicated',
+            entityType: dupType,
+            entityId: copied.id,
+            entityTitle: dupTitle,
+            summary: `Duplicated ${dupType} "${dupTitle}" in "${previous.title}"`,
+            details: { courseId, sourceRef: ref }
+          }
           break
         }
 
         case 'course_creator_move_element': {
           next = structuredClone(previous)
-          const location = locateElement(next, requiredString(args.ref, 'ref'))
+          const ref = requiredString(args.ref, 'ref')
+          const location = locateElement(next, ref)
           if (!location) throw new Error('That outline element no longer exists.')
           let siblings = next.modules as unknown[]
           if (args.parent_ref !== undefined) {
@@ -1580,6 +1712,21 @@ export class CreatorService {
           const destination = destIndex(args.index, siblings.length - (same ? 1 : 0))
           const [element] = location.siblings.splice(location.index, 1)
           siblings.splice(destination, 0, element!)
+          const prevNode = previousNodeById.get(ref)
+          const mvType = mapNodeKindToEntityType(prevNode?.kind ?? location.kind)
+          const mvTitle = snippetForSummary(prevNode?.label ?? ref)
+          pendingLog = {
+            action: 'element_moved',
+            entityType: mvType,
+            entityId: ref,
+            entityTitle: mvTitle,
+            summary: `Moved ${mvType} "${mvTitle}" to index ${destination}`,
+            details: {
+              courseId,
+              index: destination,
+              ...(typeof args.parent_ref === 'string' ? { parentRef: args.parent_ref } : {})
+            }
+          }
           break
         }
 
@@ -1628,6 +1775,18 @@ export class CreatorService {
             version: draft.manifest.version,
             title: draft.manifest.title
           }
+          logCreatorActivity(this.vaultPath, {
+            actor: 'agent',
+            action: 'course_saved',
+            entityType: 'course',
+            entityId: courseId,
+            entityTitle: draft.manifest.title,
+            summary: `Saved course "${draft.manifest.title}" (rev ${saved.revision}${draft.manifest.version ? `, v${draft.manifest.version}` : ''})`,
+            details: {
+              revision: saved.revision,
+              ...(draft.manifest.version ? { version: draft.manifest.version } : {})
+            }
+          })
           break
         }
 
@@ -1672,6 +1831,21 @@ export class CreatorService {
           const imageUrl = requiredString(args.image_url, 'image_url', 2048)
           const upload = await this.importImageFromUrl(courseId, imageUrl, args.attribution, signal)
           result = upload.attachment
+          logCreatorActivity(this.vaultPath, {
+            actor: 'agent',
+            action: 'image_imported',
+            entityType: 'asset',
+            entityId: upload.attachment.id,
+            entityTitle: upload.attachment.entry,
+            summary: `Imported image "${upload.attachment.entry}" into "${previous.title}"`,
+            details: {
+              courseId,
+              imageUrl,
+              ...(upload.attachment.attribution?.license
+                ? { license: upload.attachment.attribution.license }
+                : {})
+            }
+          })
           break
         }
 
@@ -1683,6 +1857,15 @@ export class CreatorService {
             : []
           const upload = await this.writeAssetBundle(courseId, kind, entry, files)
           result = upload.attachment
+          logCreatorActivity(this.vaultPath, {
+            actor: 'agent',
+            action: 'asset_written',
+            entityType: 'asset',
+            entityId: upload.attachment.id,
+            entityTitle: upload.attachment.entry,
+            summary: `Wrote ${kind} asset "${upload.attachment.entry}" in "${previous.title}"`,
+            details: { courseId, kind, fileCount: upload.attachment.files.length }
+          })
           break
         }
 
@@ -1725,6 +1908,22 @@ export class CreatorService {
         this.callbacks.onDraftChanged?.(courseId, this.getAuthoringCourse(courseId))
         const oldRefs = new Set(courseNodes(previous).map((n) => n.id))
         const created = courseNodes(next).filter((n) => !oldRefs.has(n.id))
+        if (pendingLog) {
+          const firstCreated = pendingLog.action === 'element_added' ? created[0] : undefined
+          logCreatorActivity(this.vaultPath, {
+            actor: 'agent',
+            action: pendingLog.action,
+            entityType: firstCreated ? mapNodeKindToEntityType(firstCreated.kind) : pendingLog.entityType,
+            entityId: firstCreated ? firstCreated.id : pendingLog.entityId,
+            entityTitle: pendingLog.entityTitle,
+            summary: pendingLog.summary,
+            details: {
+              ...pendingLog.details,
+              draftVersion: saved.draftVersion,
+              ...(created.length > 0 ? { createdCount: created.length } : {})
+            }
+          })
+        }
         result = {
           ...(result && typeof result === 'object' ? (result as object) : {}),
           course_id: courseId,

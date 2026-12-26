@@ -1,0 +1,35 @@
+{
+  "name": "@piframe/activity-log",
+  "version": "0.1.1",
+  "description": "Zero-dependency append-only JSONL activity logging, querying, summarization, and Pi tool factory for piframe extensions",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://piframe.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s3298321/piframe.git",
+    "directory": "packages/piframe-activity-log"
+  },
+  "bugs": {
+    "url": "https://github.com/s3298321/piframe/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  }
+}

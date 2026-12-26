@@ -23,6 +23,13 @@ import {
   writeFileSync
 } from 'node:fs'
 import path from 'node:path'
+import { createActivityLogTools } from '@piframe/activity-log'
+import {
+  logOpenCourseActivity,
+  OPENCOURSE_LOG_ACTIONS,
+  OPENCOURSE_LOG_ENTITY_TYPES,
+  snippetForSummary
+} from './src/shared/activity-log'
 
 export const PROPOSE_FLASHCARDS_TOOL_NAME = 'propose_flashcards'
 export const PROPOSE_FLASHCARDS_REQUEST_TYPE = 'opencourse.propose_flashcards'
@@ -1167,7 +1174,35 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
               personal
             })
             getLiveHook(vaultPath)?.notifyReviewChanged?.({ kind: targetKind, id: targetId })
+            for (const card of savedCards) {
+              logOpenCourseActivity(vaultPath, {
+                actor: 'agent',
+                action: 'flashcard_created',
+                entityType: 'flashcard',
+                entityId: card.id,
+                entityTitle: snippetForSummary(card.question),
+                summary: `Saved proposed flashcard on "${targetTitle}": "${snippetForSummary(card.question)}"`,
+                details: { targetKind, targetId }
+              })
+            }
           }
+
+          logOpenCourseActivity(vaultPath, {
+            actor: 'agent',
+            action: 'flashcards_proposed',
+            entityType: targetKind,
+            entityId: targetId,
+            entityTitle: targetTitle,
+            summary: cancelled
+              ? `Proposed ${drafts.length} flashcard(s) on "${targetTitle}" (cancelled)`
+              : `Proposed ${drafts.length} flashcard(s) on "${targetTitle}" (${savedCards.length} saved, ${dismissedCards.length} dismissed)`,
+            details: {
+              proposedCount: drafts.length,
+              savedCount: savedCards.length,
+              dismissedCount: dismissedCards.length,
+              cancelled
+            }
+          })
 
           const details = {
             target: { kind: targetKind, id: targetId },
@@ -1192,7 +1227,19 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
           return errResult((err as Error).message)
         }
       }
-    }
+    },
+
+    ...createActivityLogTools({
+      toolPrefix: 'opencourse',
+      extensionLabel: 'OpenCourse',
+      relRoot: OPENCOURSE_REL_ROOT,
+      actions: OPENCOURSE_LOG_ACTIONS,
+      entityTypes: OPENCOURSE_LOG_ENTITY_TYPES,
+      seedEntityTypes: OPENCOURSE_LOG_ENTITY_TYPES,
+      searchDescription:
+        'Search and filter the OpenCourse activity log (activity.jsonl) across user and agent actions (course/document imports, lesson/exercise/project progress, quiz submissions, notebook runs, FSRS flashcard reviews, personal flashcard proposals, and Python environment changes). Supports actor, action(s), entityType, entityId, text query, date range, order, pagination, and compact output.',
+      resolveVaultPath
+    })
   ]
 }
 

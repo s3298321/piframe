@@ -38,7 +38,7 @@ Open a local login shell inside the workspace with **View → Terminal**. Termin
 
 Switch between **Bond** (dark), **Panda** (light), or **Match macOS** in **Settings → Appearance**.
 
-When you install workspace extensions (such as `piframe-organizer` or `piframe-opencourse`), their icons appear in the left ribbon. Switching between **Files** and other ribbon spaces parks inactive views in memory instead of unmounting them—your scroll position, open editors, and zoom level stay exactly where you left them.
+When you install workspace extensions (such as `piframe-organizer` or `piframe-opencourse`), their icons appear in the left ribbon. Switching between **Files** and other ribbon spaces parks inactive views in memory instead of unmounting them. Your scroll position, open editors, and zoom level stay exactly where you left them.
 
 ## Project trust
 

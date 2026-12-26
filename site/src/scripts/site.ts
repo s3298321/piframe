@@ -236,3 +236,80 @@ if (dialog) {
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 }
+
+/* ---------- screenshot lightbox ---------- */
+const lightbox = document.querySelector<HTMLDialogElement>('[data-lightbox]')
+if (lightbox) {
+  const titleEl = lightbox.querySelector<HTMLElement>('[data-lightbox-title]')
+  const bodyEl = lightbox.querySelector<HTMLElement>('[data-lightbox-body]')
+  const closeBtn = lightbox.querySelector<HTMLButtonElement>('[data-lightbox-close]')
+
+  for (const trigger of document.querySelectorAll<HTMLButtonElement>('[data-lightbox-trigger]')) {
+    trigger.addEventListener('click', () => {
+      const frame = trigger.querySelector('.window-frame')
+      if (!frame || !bodyEl) return
+      if (titleEl) titleEl.textContent = trigger.dataset['lightboxTrigger'] ?? ''
+      bodyEl.replaceChildren(frame.cloneNode(true))
+      if (!lightbox.open) lightbox.showModal()
+    })
+  }
+
+  closeBtn?.addEventListener('click', () => lightbox.close())
+  lightbox.addEventListener('click', (event) => {
+    if (event.target === lightbox) lightbox.close()
+  })
+}
+
+/* ---------- extensions directory search & filter ---------- */
+const extDirectory = document.querySelector<HTMLElement>('[data-ext-directory]')
+if (extDirectory) {
+  const searchInput = extDirectory.querySelector<HTMLInputElement>('[data-ext-search]')
+  const filterBtns = [...extDirectory.querySelectorAll<HTMLButtonElement>('[data-ext-category]')]
+  const cards = [...extDirectory.querySelectorAll<HTMLElement>('[data-ext-card]')]
+  const countEl = extDirectory.querySelector<HTMLElement>('[data-ext-count]')
+  const emptyEl = extDirectory.querySelector<HTMLElement>('[data-ext-empty]')
+  let activeCategory = 'all'
+
+  const applyFilter = (): void => {
+    const terms = (searchInput?.value ?? '')
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean)
+    let visible = 0
+    for (const card of cards) {
+      const cat = card.dataset['extCardCategory'] ?? ''
+      const haystack = card.dataset['extSearchText'] ?? ''
+      const matchesCategory = activeCategory === 'all' || cat === activeCategory
+      const matchesQuery = terms.every((term) => haystack.includes(term))
+      const show = matchesCategory && matchesQuery
+      card.hidden = !show
+      if (show) visible += 1
+    }
+    if (countEl) {
+      countEl.textContent =
+        visible === cards.length
+          ? `${cards.length} extensions`
+          : `${visible} of ${cards.length} extensions`
+    }
+    if (emptyEl) emptyEl.hidden = visible > 0
+  }
+
+  searchInput?.addEventListener('input', applyFilter)
+  searchInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && searchInput.value) {
+      searchInput.value = ''
+      applyFilter()
+    }
+  })
+
+  for (const btn of filterBtns) {
+    btn.addEventListener('click', () => {
+      activeCategory = btn.dataset['extCategory'] ?? 'all'
+      for (const other of filterBtns) {
+        other.setAttribute('aria-pressed', String(other === btn))
+      }
+      applyFilter()
+    })
+  }
+}

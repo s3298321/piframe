@@ -293,7 +293,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
     await flush()
 
     expect(container.querySelector('[data-associate-menu]')).toBeNull()
-    expect(container.textContent).not.toContain('Associate to tactical')
+    expect(container.textContent).not.toContain('Associate to tactical goal')
     expect(container.textContent).not.toContain('Associate')
     expect(fakeSvc.call).not.toHaveBeenCalled()
 
@@ -437,7 +437,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
     ).toHaveLength(2)
 
     const parentItem = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
-      (btn) => btn.textContent?.includes('Associate to tactical')
+      (btn) => btn.textContent?.includes('Associate to tactical goal')
     )!
     act(() => {
       parentItem.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
@@ -578,7 +578,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
     const client = createOpenCourseClient({ call: rpcCall as WorkspaceExtensionContext['rpc']['call'], onEvent: () => () => {} })
     const root = createRoot(container)
 
-    // 1. Course card in LibraryView: click trigger -> hover "Associate to tactical" -> click unassociated tactical
+    // 1. Course card in LibraryView: click trigger -> hover "Associate to tactical goal" -> click unassociated tactical
     act(() => {
       root.render(
         <LibraryView
@@ -600,7 +600,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
     expect(navigate).not.toHaveBeenCalled()
 
     const parentItem = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
-      (btn) => btn.textContent?.includes('Associate to tactical')
+      (btn) => btn.textContent?.includes('Associate to tactical goal')
     )!
     expect(parentItem).toBeTruthy()
     act(() => {
@@ -632,7 +632,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
       reference: '.pi/piframe-extension-data/piframe-opencourse/courses/course-123'
     })
 
-    // 2. CourseDetailView: unassociate already-associated tactical
+    // 2. CourseDetailView: top button says "Associate to tactical goal" and opens flat checklist directly
     act(() => {
       root.render(
         <CourseDetailView
@@ -649,20 +649,16 @@ describe('piframe-opencourse optional Organizer integration', () => {
 
     const detailTrigger = container.querySelector<HTMLButtonElement>('.course-server-actions .pf-menu-trigger')!
     expect(detailTrigger).toBeTruthy()
+    expect(detailTrigger.textContent).toContain('Associate to tactical goal')
     act(() => {
       detailTrigger.click()
     })
     await flush()
-    const detailParent = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
-      (btn) => btn.textContent?.includes('Associate to tactical')
-    )!
-    act(() => {
-      detailParent.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-    })
-    await flush()
+    expect(document.body.querySelector('.pf-menu-panel--submenu')).toBeNull()
     const detailItems = Array.from(
-      document.body.querySelectorAll<HTMLButtonElement>('.pf-menu-panel--submenu [role^="menuitem"]')
+      document.body.querySelectorAll<HTMLButtonElement>('.pf-menu-panel [role^="menuitem"]')
     )
+    expect(detailItems).toHaveLength(2)
     expect(detailItems[0]?.getAttribute('aria-checked')).toBe('true')
     act(() => {
       detailItems[0]!.click()
@@ -701,7 +697,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
     await flush()
     expect(navigate).not.toHaveBeenCalled()
     const docParent = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
-      (btn) => btn.textContent?.includes('Associate to tactical')
+      (btn) => btn.textContent?.includes('Associate to tactical goal')
     )!
     act(() => {
       docParent.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
@@ -723,7 +719,7 @@ describe('piframe-opencourse optional Organizer integration', () => {
       reference: '.pi/piframe-extension-data/piframe-opencourse/documents/doc-456'
     })
 
-    // 4. DocumentOverviewView renders Associate button
+    // 4. DocumentOverviewView renders "Associate to tactical goal" button
     act(() => {
       root.render(
         <DocumentOverviewView
@@ -735,7 +731,10 @@ describe('piframe-opencourse optional Organizer integration', () => {
       )
     })
     await flush()
-    expect(container.querySelector('.course-server-actions [data-associate-menu]')).not.toBeNull()
+    const docDetailTrigger = container.querySelector<HTMLButtonElement>(
+      '.course-server-actions [data-associate-menu] .pf-menu-trigger'
+    )
+    expect(docDetailTrigger?.textContent).toContain('Associate to tactical goal')
 
     act(() => {
       root.unmount()

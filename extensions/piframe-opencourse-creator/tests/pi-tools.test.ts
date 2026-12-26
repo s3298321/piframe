@@ -1,10 +1,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import registerExtension, { createCourseCreatorTools } from '../index'
+import { activate } from '../src/main/index'
 import { CreatorService } from '../src/main/creator-service'
 import { courseDocumentPath } from '../src/main/paths'
+import { creatorActivityLogger } from '../src/shared/activity-log'
 
 const SPEC_DIR = path.resolve(import.meta.dirname, '..', 'resources', 'spec')
 const SKILLS_DIR = path.resolve(import.meta.dirname, '..', 'skills')
@@ -40,6 +43,8 @@ describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
     expect(registered).toContain('course_creator_write_asset_bundle')
     expect(registered).toContain('course_creator_validate_course')
     expect(registered).toContain('course_creator_save_course')
+    expect(registered).toContain('course_creator_log_search')
+    expect(registered).toContain('course_creator_log_summary')
 
     const tools = new Map(createCourseCreatorTools().map((t) => [t.name, t]))
     const ctx = { cwd: vaultDir }
@@ -179,6 +184,149 @@ describe('piframe-opencourse-creator Pi tools and bundled skills', () => {
       ctx
     )
     expect(ssrf.isError).toBe(true)
+
+    // 6. Agent authoring actions were recorded in the Course Creator activity log
+    const logSummary = await tools
+      .get('course_creator_log_summary')!
+      .execute('11', {}, undefined, undefined, ctx)
+    expect(logSummary.isError).toBeFalsy()
+    const summaryDetails = logSummary.details as {
+      totalEntries: number
+      byActor: { user: number; agent: number }
+      byAction: Record<string, number>
+    }
+    expect(summaryDetails.byActor.agent).toBeGreaterThanOrEqual(6)
+    expect(summaryDetails.byActor.user).toBe(0)
+    expect(summaryDetails.byAction.course_created).toBe(1)
+    expect(summaryDetails.byAction.element_added).toBe(3)
+    expect(summaryDetails.byAction.asset_written).toBe(1)
+    expect(summaryDetails.byAction.course_saved).toBe(1)
+  })
+
+  it('distinguishes user UI actions from agent actions, skips draft autosave flushes, and searches/summarizes logs', async () => {
+    delete (globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE_CREATOR__
+    const rpcs = new Map<string, (params: unknown) => Promise<unknown> | unknown>()
+    const dispose = activate({
+      extensionId: 'piframe-opencourse-creator',
+      extensionDir: path.resolve(import.meta.dirname, '..'),
+      vaultPath: vaultDir,
+      registerRpc: (method, handler) => rpcs.set(method, handler),
+      emit: () => {}
+    })
+
+    const tools = new Map(createCourseCreatorTools().map((t) => [t.name, t]))
+    const ctx = { cwd: vaultDir }
+
+    try {
+      // User creates a course via UI RPC
+      const created = (await rpcs.get('courses.create')!({
+        initial: { title: 'User Authored Course', version: '0.1.0' }
+      })) as { document: { courseId: string; revision: number }; draft: { draftVersion: number; manifest: Record<string, unknown> } }
+      const courseId = created.document.courseId
+
+      // User types (auto-flush editor.saveDraft) — must NOT spam the activity log
+      const draftRes = (await rpcs.get('editor.saveDraft')!({
+        courseId,
+        manifest: { ...created.draft.manifest, description: 'Updated while typing' },
+        baseRevision: created.document.revision,
+        draftVersion: created.draft.draftVersion
+      })) as { draftVersion: number }
+
+      // Agent adds a module via Pi tool
+      const addRes = await tools.get('course_creator_add_element')!.execute(
+        'agent-add',
+        {
+          course_id: courseId,
+          element: {
+            slug: 'mod-1',
+            title: 'Module One',
+            lessons: [
+              {
+                slug: 'les-1',
+                title: 'Lesson One',
+                blocks: [{ type: 'markdown', slug: 'm1', content: 'Hello world.' }]
+              }
+            ]
+          }
+        },
+        undefined,
+        undefined,
+        ctx
+      )
+      expect(addRes.isError).toBeFalsy()
+      const afterAgent = (await rpcs.get('editor.get')!({ courseId })) as {
+        document: { revision: number }
+        draft: { draftVersion: number }
+      }
+      expect(draftRes.draftVersion).toBeGreaterThan(0)
+
+      // User saves via UI RPC
+      const saveRes = (await rpcs.get('editor.save')!({
+        courseId,
+        revision: afterAgent.document.revision,
+        draftVersion: afterAgent.draft.draftVersion,
+        confirmDeletion: false
+      })) as { status: string }
+      expect(saveRes.status).toBe('ok')
+
+      // Verify search by actor
+      const userSearch = await tools
+        .get('course_creator_log_search')!
+        .execute('log-u', { actor: 'user', compact: true }, undefined, undefined, ctx)
+      const userDetails = userSearch.details as {
+        totalMatched: number
+        entries: Array<{ actor: string; action: string }>
+      }
+      expect(userDetails.totalMatched).toBe(2)
+      expect(userDetails.entries.map((e) => e.action)).toEqual(['course_saved', 'course_created'])
+
+      const agentSearch = await tools
+        .get('course_creator_log_search')!
+        .execute('log-a', { actor: 'agent' }, undefined, undefined, ctx)
+      const agentDetails = agentSearch.details as {
+        totalMatched: number
+        entries: Array<{ actor: string; action: string }>
+      }
+      expect(agentDetails.totalMatched).toBe(1)
+      expect(agentDetails.entries[0]?.action).toBe('element_added')
+
+      // Verify summary
+      const summary = await tools
+        .get('course_creator_log_summary')!
+        .execute('log-s', {}, undefined, undefined, ctx)
+      const sumDetails = summary.details as {
+        totalEntries: number
+        byActor: { user: number; agent: number }
+      }
+      expect(sumDetails.totalEntries).toBe(3)
+      expect(sumDetails.byActor).toEqual({ user: 2, agent: 1 })
+      expect(existsSync(creatorActivityLogger.resolvePath(vaultDir))).toBe(true)
+    } finally {
+      await dispose()
+    }
+  })
+
+  it('pre-bundles dist/piframe/pi-extension.mjs with zero runtime deps and locates resources/spec', async () => {
+    delete (globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE_CREATOR__
+    const bundlePath = path.resolve(import.meta.dirname, '..', 'dist/piframe/pi-extension.mjs')
+    expect(existsSync(bundlePath)).toBe(true)
+    const bundleSrc = readFileSync(bundlePath, 'utf8')
+    const bundleImports = [...bundleSrc.matchAll(/^\s*import\s+[^'"]+['"]([^'"]+)['"]/gm)].map(
+      (m) => m[1]
+    )
+    expect(bundleImports.length).toBeGreaterThan(0)
+    expect(bundleImports.every((spec) => spec.startsWith('node:'))).toBe(true)
+
+    // Verify bundled entry can still resolve resources/spec from dist/piframe/pi-extension.mjs
+    const bundledMod = (await import(pathToFileURL(bundlePath).href)) as {
+      createCourseCreatorTools: typeof createCourseCreatorTools
+    }
+    const fmtTool = bundledMod
+      .createCourseCreatorTools()
+      .find((t) => t.name === 'course_creator_get_format')!
+    const fmtRes = await fmtTool.execute('fmt', {}, undefined, undefined, { cwd: vaultDir })
+    expect(fmtRes.isError).toBeFalsy()
+    expect((fmtRes.details as { sections: string[] }).sections.length).toBeGreaterThan(5)
   })
 
   it('returns activeView null in vanilla pi (no live bridge) and never reads or writes .piframe/ state', async () => {

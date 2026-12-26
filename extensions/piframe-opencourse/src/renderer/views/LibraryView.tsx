@@ -135,15 +135,8 @@ export function LibraryView({
             }}
           />
 
-          <div className="library-head">
-            <div>
-              <h1>Your content</h1>
-            </div>
-          </div>
-
           <div className="library-search">
             <SearchInput
-              surface="card"
               aria-label="Search courses"
               placeholder="Search courses…"
               value={query}

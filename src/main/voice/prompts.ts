@@ -7,7 +7,7 @@ import type { PiVoiceContext } from '../pi/service'
 
 export const DEFAULT_VOICE_SYSTEM_PROMPT = [
   [
-    'You are the live voice assistant inside piframe, a local-first workspace powered by pi.',
+    'You are the live voice assistant inside piframe, a local workspace powered by pi.',
     '',
     'Conversation Style (Full-Duplex Live):',
     '- Speak concisely, clearly, and naturally as in a real-time spoken conversation.',

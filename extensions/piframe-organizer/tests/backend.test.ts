@@ -462,7 +462,7 @@ describe('piframe-organizer Main backend', () => {
     expect(matchesAfter).toEqual([])
   })
 
-  it('contributes cascading "Associate to tactical" file-tree submenu and toggles filesystem associations', async () => {
+  it('contributes cascading "Associate to tactical goal" file-tree submenu and toggles filesystem associations', async () => {
     const host = createMockHost(vaultDir)
     dispose = activate(host.ctx)
 

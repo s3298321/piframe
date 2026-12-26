@@ -107,15 +107,8 @@ export function DocumentsView({
             }}
           />
 
-          <div className="library-head">
-            <div>
-              <h1>Your content</h1>
-            </div>
-          </div>
-
           <div className="library-search">
             <SearchInput
-              surface="card"
               aria-label="Find a document"
               placeholder="Search documents…"
               value={query}

@@ -43,6 +43,51 @@
   background-color: var(--card);
 }
 
+.pf-input--surface-control,
+.pf-select--surface-control,
+.pf-textarea--surface-control,
+.pf-sheet-controls :is(
+  input[type='text'],
+  input[type='search'],
+  input[type='password'],
+  input[type='number'],
+  input[type='url'],
+  input[type='date'],
+  select:not([multiple]):not([size]),
+  textarea,
+  .pf-input,
+  .pf-select,
+  .pf-textarea,
+  .pf-date-trigger
+) {
+  background-color: var(--control-bg);
+  border: 1px solid var(--control-border);
+  border-radius: var(--pf-radius-md, 8px);
+  box-shadow: var(--control-shadow);
+}
+
+.pf-sheet-controls :is(
+  input[type='text'],
+  input[type='search'],
+  input[type='password'],
+  input[type='number'],
+  input[type='url'],
+  input[type='date'],
+  select:not([multiple]):not([size]),
+  textarea,
+  .pf-input,
+  .pf-select,
+  .pf-textarea,
+  .pf-date-trigger
+):focus,
+.pf-sheet-controls .pf-select:focus-visible,
+.pf-sheet-controls .pf-date-trigger.open,
+.pf-sheet-controls .pf-date-trigger:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
 .pf-input--mono,
 .pf-textarea--mono {
   font-family: var(--font-mono);

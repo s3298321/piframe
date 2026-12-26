@@ -1,10 +1,10 @@
-# Publishes @piframe/ui and all first-party extensions under extensions/* to npm.
+# Publishes @piframe/ui, @piframe/activity-log, and all first-party extensions under extensions/* to npm.
 #
-# - Pull requests touching packages/piframe-ui/** or extensions/** run a full
+# - Pull requests touching packages/** or extensions/** run a full
 #   dry-run (typecheck, tests, build, and tarball entry verification) on the
 #   affected packages.
 # - Pushes to main check each package's version against npm and publish only
-#   packages whose package.json version is not on npm yet (@piframe/ui first).
+#   packages whose package.json version is not on npm yet (core packages first).
 # - Supports both npm Trusted Publishing (OIDC, no secrets needed once
 #   configured per package on npmjs.com) and a granular NPM_TOKEN repository
 #   secret (needed for the one-time initial publish of brand-new packages).
@@ -15,6 +15,7 @@ on:
     branches: [main]
     paths:
       - packages/piframe-ui/**
+      - packages/piframe-activity-log/**
       - extensions/**
       - scripts/publish-packages.mjs
       - .github/workflows/publish-packages.yml
@@ -22,6 +23,7 @@ on:
     branches: [main]
     paths:
       - packages/piframe-ui/**
+      - packages/piframe-activity-log/**
       - extensions/**
       - scripts/publish-packages.mjs
       - .github/workflows/publish-packages.yml
@@ -62,10 +64,11 @@ jobs:
         if: github.event_name != 'pull_request'
         run: npm install -g npm@^11.5.1
 
-      - name: Install root workspace dependencies and build @piframe/ui
+      - name: Install root workspace dependencies and build core packages
         run: |
           npm ci
           npm run build:ui
+          npm run build:activity-log
 
       - name: Collect changed files on pull request
         if: github.event_name == 'pull_request'
@@ -73,6 +76,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA" || true
           git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed-files.txt"
           cat "$RUNNER_TEMP/changed-files.txt"
 

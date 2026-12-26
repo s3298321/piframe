@@ -1002,7 +1002,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     })
   })
 
-  it('keeps Voice Mode dropdowns empty until configured and only lists configured providers without a banner', async () => {
+  it('shows a Configure providers callout for Voice Mode until a provider is configured and lists only configured providers', async () => {
     const makeProviders = (openaiAvailable: boolean, googleAvailable: boolean) => [
       {
         id: 'openai',
@@ -1103,44 +1103,50 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       await flushReact()
     }
 
-    // 1. Neither provider configured -> all three dropdowns are empty & disabled, no banner inside Voice Mode card
+    // 1. Neither provider configured -> shows Configure providers callout instead of empty dropdowns
     await renderModal('none-configured')
 
     const voiceCard = document.body.querySelector('.settings-voice-section') as HTMLElement
     expect(voiceCard).not.toBeNull()
-    expect(voiceCard.querySelector('.settings-title-gen-callout')).toBeNull()
     expect(voiceCard.textContent).toContain('OpenAI GPT-Live')
     expect(voiceCard.textContent).toContain('Google Gemini Live')
 
-    let providerSelect = voiceCard.querySelector(
-      'select[aria-label="Voice mode provider"]'
-    ) as HTMLSelectElement
-    let modelSelect = voiceCard.querySelector(
-      'select[aria-label="Voice mode model"]'
-    ) as HTMLSelectElement
-    let voiceSelect = voiceCard.querySelector(
-      'select[aria-label="Voice mode persona"]'
-    ) as HTMLSelectElement
+    const voiceCallout = voiceCard.querySelector('.settings-title-gen-callout') as HTMLElement | null
+    expect(voiceCallout).not.toBeNull()
+    expect(voiceCallout?.getAttribute('role')).toBe('status')
+    expect(voiceCallout?.textContent).toContain(
+      'Configure an API key for a voice-capable provider to enable voice mode.'
+    )
+    expect(voiceCard.querySelector('select[aria-label="Voice mode provider"]')).toBeNull()
+    expect(voiceCard.querySelector('select[aria-label="Voice mode model"]')).toBeNull()
+    expect(voiceCard.querySelector('select[aria-label="Voice mode persona"]')).toBeNull()
 
-    expect(providerSelect.value).toBe('')
-    expect(providerSelect.disabled).toBe(true)
-    expect(modelSelect.value).toBe('')
-    expect(modelSelect.disabled).toBe(true)
-    expect(voiceSelect.value).toBe('')
-    expect(voiceSelect.disabled).toBe(true)
+    const configureBtn = Array.from(voiceCallout!.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Configure providers'
+    ) as HTMLButtonElement | undefined
+    expect(configureBtn).toBeDefined()
+    await act(async () => {
+      configureBtn!.click()
+    })
+    expect(
+      document.body
+        .querySelector('button.settings-modal-tab[aria-selected="true"]')
+        ?.textContent?.trim()
+    ).toBe('Providers')
 
-    // 2. Only OpenAI configured -> only OpenAI appears in Provider dropdown
+    // 2. Only OpenAI configured -> hides callout and only OpenAI appears in Provider dropdown
     currentVoiceProviders = makeProviders(true, false)
     await renderModal('openai-only')
 
     const voiceCard2 = document.body.querySelector('.settings-voice-section') as HTMLElement
-    providerSelect = voiceCard2.querySelector(
+    expect(voiceCard2.querySelector('.settings-title-gen-callout')).toBeNull()
+    let providerSelect = voiceCard2.querySelector(
       'select[aria-label="Voice mode provider"]'
     ) as HTMLSelectElement
-    modelSelect = voiceCard2.querySelector(
+    let modelSelect = voiceCard2.querySelector(
       'select[aria-label="Voice mode model"]'
     ) as HTMLSelectElement
-    voiceSelect = voiceCard2.querySelector(
+    let voiceSelect = voiceCard2.querySelector(
       'select[aria-label="Voice mode persona"]'
     ) as HTMLSelectElement
 

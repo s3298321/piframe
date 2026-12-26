@@ -15,7 +15,7 @@ export interface SegmentedControlProps<T extends string = string> {
   options: ReadonlyArray<SegmentedOption<T>>
   onChange: (value: T) => void
   ariaLabel: string
-  variant?: 'pill' | 'rect'
+  variant?: 'pill' | 'rect' | 'glass'
   className?: string
 }
 
@@ -39,9 +39,14 @@ export function SegmentedControl<T extends string = string>({
       const rootRect = root.getBoundingClientRect()
       const activeRect = active.getBoundingClientRect()
       const useRect = activeRect.width > 0 && rootRect.width > 0
+      const parsedPad =
+        typeof getComputedStyle === 'function'
+          ? Number.parseFloat(getComputedStyle(root).paddingLeft)
+          : Number.NaN
+      const padLeft = Number.isFinite(parsedPad) && parsedPad > 0 ? parsedPad : variant === 'glass' ? 4 : 2
       const x = useRect
-        ? activeRect.left - rootRect.left - root.clientLeft - 2
-        : active.offsetLeft - 2
+        ? activeRect.left - rootRect.left - root.clientLeft - padLeft
+        : active.offsetLeft - padLeft
       const width = useRect ? activeRect.width : active.offsetWidth
       setThumb((prev) => (prev.x === x && prev.width === width ? prev : { x, width }))
     }
@@ -50,7 +55,7 @@ export function SegmentedControl<T extends string = string>({
     const observer = new ResizeObserver(measure)
     observer.observe(rootRef.current)
     return () => observer.disconnect()
-  }, [value, options])
+  }, [value, options, variant])
 
   return (
     <div
@@ -60,6 +65,7 @@ export function SegmentedControl<T extends string = string>({
       className={[
         'pf-segmented',
         variant === 'rect' ? 'pf-segmented--rect' : '',
+        variant === 'glass' ? 'pf-segmented--glass' : '',
         className
       ]
         .filter(Boolean)
@@ -91,7 +97,7 @@ export function SegmentedControl<T extends string = string>({
               if (!opt.disabled && opt.value !== value) onChange(opt.value)
             }}
           >
-            {opt.icon && <Icon name={opt.icon} size={13} />}
+            {opt.icon && <Icon name={opt.icon} size={variant === 'glass' ? 14 : 13} />}
             <span>{opt.label}</span>
           </button>
         )

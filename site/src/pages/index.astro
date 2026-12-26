@@ -8,29 +8,127 @@ import { SITE } from '../site.config'
 import { extensions, release } from '../lib/data'
 import heroDark from '../assets/screens/hero-dark.png'
 import heroLight from '../assets/screens/hero-light.png'
+import notebookDark from '../assets/screens/notebook-dark.png'
+import notebookLight from '../assets/screens/notebook-light.png'
+import officeDark from '../assets/screens/office-dark.png'
+import officeLight from '../assets/screens/office-light.png'
+import organizerDark from '../assets/screens/organizer-dark.png'
+import organizerLight from '../assets/screens/organizer-light.png'
 import extDark from '../assets/screens/extensions-dark.png'
 import extLight from '../assets/screens/extensions-light.png'
-import termDark from '../assets/screens/terminal-dark.png'
-import termLight from '../assets/screens/terminal-light.png'
+import ucScienceDark from '../assets/screens/uc-science-dark.png'
+import ucScienceLight from '../assets/screens/uc-science-light.png'
+import ucAnalysisDark from '../assets/screens/uc-analysis-dark.png'
+import ucAnalysisLight from '../assets/screens/uc-analysis-light.png'
+import ucOfficeDark from '../assets/screens/uc-office-dark.png'
+import ucOfficeLight from '../assets/screens/uc-office-light.png'
+import ucStudyDark from '../assets/screens/uc-study-dark.png'
+import ucStudyLight from '../assets/screens/uc-study-light.png'
+import ucProductivityDark from '../assets/screens/uc-productivity-dark.png'
+import ucProductivityLight from '../assets/screens/uc-productivity-light.png'
+import ucEngineeringDark from '../assets/screens/uc-engineering-dark.png'
+import ucEngineeringLight from '../assets/screens/uc-engineering-light.png'
 
 const featuredExtNames = [
   'piframe-markdown',
-  'piframe-text-editor',
   'piframe-pdf',
   'piframe-office',
   'piframe-notebook',
+  'piframe-organizer',
+  'piframe-opencourse',
   'piframe-private',
-  'piframe-organizer'
+  'piframe-text-editor'
 ]
 const featuredExtensions = featuredExtNames
   .map((name) => extensions.find((e) => e.name === name))
   .filter((e): e is NonNullable<typeof e> => Boolean(e))
 
+const useCases = [
+  {
+    role: 'Science & research',
+    summary: 'Literature reviews, lab notebooks, and reproducible calculations in one project folder.',
+    dark: ucScienceDark,
+    light: ucScienceLight,
+    alt: 'piframe-pdf displaying a four-hour utility storage benchmark PDF paper with Table 2 measurements beside a Pi side chat comparing cycle life and discount-rate sensitivity.',
+    tasks: [
+      'Read papers in PDF and quote passages directly into side chat with file context',
+      'Run Jupyter notebooks against your local Python 3 environment beside your notes',
+      'Write manuscripts and equations in Markdown with KaTeX math and inline sketches'
+    ],
+    stack: ['piframe-pdf', 'piframe-notebook', 'piframe-markdown', 'piframe-svg', 'piframe-awareness']
+  },
+  {
+    role: 'Data & financial analysis',
+    summary: 'Spreadsheets, Python models, and written briefs backed by auditable local files.',
+    dark: ucAnalysisDark,
+    light: ucAnalysisLight,
+    alt: 'piframe-office editing a quarterly unit-economics Excel workbook with live CAC payback formulas beside a Pi side chat breaking down drivers of payback improvement.',
+    tasks: [
+      'Inspect and edit .xlsx workbooks with live formula evaluation and multi-sheet views',
+      'Cross-check spreadsheet totals against Python notebooks and draft .docx committee memos',
+      'Connect local databases or internal APIs through built-in MCP server support'
+    ],
+    stack: ['piframe-office', 'piframe-notebook', 'piframe-text-editor', 'piframe-ask-questions']
+  },
+  {
+    role: 'Office & operations',
+    summary: 'Meeting notes, budgets, Word proposals, and confidential folders without cloud lock-in.',
+    dark: ucOfficeDark,
+    light: ucOfficeLight,
+    alt: 'piframe-office editing a formatted Word committee memo with a department variance table, an encrypted private folder in the sidebar, and a Pi side chat reviewing action items.',
+    tasks: [
+      'Draft Word briefs and track quarterly budgets in Excel inside the same folder tree',
+      'Track deliverables, waiting items, and recurring check-ins on a local Kanban board',
+      'Lock HR, legal, or financial folders with local encryption so Pi sessions cannot read them'
+    ],
+    stack: ['piframe-office', 'piframe-markdown', 'piframe-organizer', 'piframe-private']
+  },
+  {
+    role: 'Learning & Exam prep',
+    summary: 'Textbooks, spaced repetition, and coding or math exercises in plain local files.',
+    dark: ucStudyDark,
+    light: ucStudyLight,
+    alt: 'piframe-opencourse showing a local course with modules, completion progress, and ready FSRS flashcards beside a Pi side chat quizzing core concepts.',
+    tasks: [
+      'Study courses, lecture PDFs, and exercises inside the OpenCourse ribbon workspace',
+      'Turn highlighted passages or chat explanations into FSRS flashcards right from side chat',
+      'Author and export your own structured courses with Course Creator'
+    ],
+    stack: ['piframe-opencourse', 'piframe-opencourse-creator', 'piframe-pdf', 'piframe-markdown']
+  },
+  {
+    role: 'Personal productivity & writing',
+    summary: 'Long-form notes, weekly routines, and private journals kept strictly on your machine.',
+    dark: ucProductivityDark,
+    light: ucProductivityLight,
+    alt: 'piframe-markdown showing a weekly review note with YAML frontmatter, interactive task checkboxes, reading quotes, an encrypted private folder, and a Pi side chat planning Monday priorities.',
+    tasks: [
+      'Maintain a plain-Markdown vault with tables, frontmatter, checkboxes, and pasted images',
+      'Tie daily tasks and weekly routines to longer-term goals in Organizer',
+      'Encrypt personal folders with post-quantum local encryption and zero disk cache'
+    ],
+    stack: ['piframe-markdown', 'piframe-organizer', 'piframe-private']
+  },
+  {
+    role: 'Engineering & technical writing',
+    summary: 'Specs, diagrams, source code, and terminal sessions in one place.',
+    dark: ucEngineeringDark,
+    light: ucEngineeringLight,
+    alt: 'piframe-text-editor showing TypeScript retry-backoff code above an integrated login shell terminal and beside a Pi side chat reviewing edge cases.',
+    tasks: [
+      'Edit source files, Markdown RFCs, and SVG architecture diagrams side by side with Pi',
+      'Toggle the integrated login shell or run pi -c on the exact same JSONL chat session',
+      'Package domain prompts and custom tools as standard Pi extensions and skills'
+    ],
+    stack: ['piframe-text-editor', 'piframe-markdown', 'piframe-svg', 'piframe-awareness']
+  }
+] as const
+
 const jsonLd = {
   '@context': 'https://schema.org',
   '@type': 'SoftwareApplication',
   name: SITE.name,
-  applicationCategory: 'DeveloperApplication',
+  applicationCategory: 'ProductivityApplication',
   operatingSystem: `macOS (${SITE.minimumMacOS} or later)`,
   description: SITE.description,
   url: SITE.url,
@@ -51,9 +149,9 @@ const jsonLd = {
           <em>This is one of them.</em>
         </h1>
         <p class="hero-lede">
-          piframe is a local Mac desktop workspace built directly on the Pi coding agent SDK. It
-          allows to work with files, it's fully compatible with <code>pi</code> CLI, and ships
-          with minimal functionality - you add only the extensions you actually use.
+          piframe is a local Mac workspace for knowledge work: research, analysis, office documents,
+          study, and personal productivity. Built directly on the Pi coding agent SDK. Keep everything local files, stay 100% compatible with <code>pi</code> CLI, and add only the extensions
+          you actually need for your work.
         </p>
         <div class="hero-actions">
           <DownloadButton meta={true} />
@@ -65,14 +163,14 @@ const jsonLd = {
         <ul class="hero-facts">
           <li><Icon name="check" size={14} />Apple silicon · {SITE.minimumMacOS}+</li>
           <li><Icon name="check" size={14} />MIT licensed</li>
-          <li><Icon name="check" size={14} />No account or cloud sync</li>
+          <li><Icon name="check" size={14} />Plain local files, no cloud sync</li>
         </ul>
       </div>
 
       <WindowFrame
         dark={heroDark}
         light={heroLight}
-        alt="piframe workspace showing a folder tree on the left, a live-preview Markdown document with a table in the center, and a Pi side chat conversation on the right."
+        alt="piframe workspace showing a research folder tree on the left, a live-preview Markdown review with a KaTeX LCOS equation and comparison table in the center, and a Pi side chat checking table figures against a benchmark PDF on the right."
         eager
         widths={[720, 1080, 1440]}
         sizes="(max-width: 980px) 100vw, 58vw"
@@ -85,31 +183,31 @@ const jsonLd = {
     <div class="wrap">
       <header class="section-head">
         <span class="eyebrow">What it is</span>
-        <h2 class="section-title">A thin desktop shell around Pi, not a walled garden</h2>
+        <h2 class="section-title">An agent harness shaped for knowledge work</h2>
         <p class="section-lede">
-          piframe embeds <code>@earendil-works/pi-coding-agent</code> directly in Electron. No
-          background RPC daemons, no custom fork, no bundled editors you did not ask for.
+          Most agent harnesses live in a thread-centric app, terminal or code editor. piframe puts the same{' '}
+          <code>@earendil-works/pi-coding-agent</code> SDK beside your actual files: notes, PDFs,
+          spreadsheets, Word docs, notebooks, and task boards.
         </p>
       </header>
 
       <div class="facts-grid">
         <article class="fact-item">
           <span class="fact-index">01</span>
-          <h3>Embedded Pi SDK</h3>
+          <h3>Built for knowledge work</h3>
           <p>
-            Runs Pi’s seven base tools (<code>read</code>, <code>bash</code>, <code>edit</code>,{' '}
-            <code>write</code>, <code>grep</code>, <code>find</code>, <code>ls</code>) plus built-in{' '}
-            <code>mcp</code>, <code>codemode</code>, and <code>tool-search</code>. Core never
-            silently intercepts them.
+            Work with Markdown notes, PDFs, Excel and Word files, Python notebooks, flashcards, and
+            goal boards beside a Pi session - quoting any selected passage straight into chat.
           </p>
         </article>
 
         <article class="fact-item">
           <span class="fact-index">02</span>
-          <h3>Zero built-in viewers</h3>
+          <h3>Start empty, add what fits</h3>
           <p>
-            Core ships no file viewers and no bundled extensions. Open an unhandled file and piframe
-            says so plainly, with a link to <strong>Settings → Extensions</strong>.
+            Core ships with zero built-in file viewers and zero bundled workflows. Install only the
+            extensions your job uses from <strong>Settings → Extensions</strong> or{' '}
+            <code>pi install</code>.
           </p>
         </article>
 
@@ -118,8 +216,8 @@ const jsonLd = {
           <h3>Side-by-side with <code>pi</code> CLI</h3>
           <p>
             Reads and writes <code>~/.pi/agent/</code> and <code>&lt;vault&gt;/.pi/</code> directly.
-            Logins, custom models, packages, project trust, and JSONL sessions work identically in
-            both.
+            Logins, models, built-in <code>mcp</code>/<code>codemode</code>, project trust, and
+            JSONL sessions work identically in both.
           </p>
         </article>
 
@@ -127,8 +225,8 @@ const jsonLd = {
           <span class="fact-index">04</span>
           <h3>Plain files on disk</h3>
           <p>
-            Folders remain ordinary folders. Chats are native Pi JSONL branches, preferences are
-            atomic JSON, and opening a Git repo never dirties it.
+            Folders stay ordinary folders. Chats are native Pi JSONL branches, opening a Git repo
+            never dirties it, and sensitive files can be encrypted locally off-limits to agents.
           </p>
         </article>
       </div>
@@ -140,10 +238,10 @@ const jsonLd = {
     <div class="wrap" data-tabs>
       <header class="section-head">
         <span class="eyebrow">In practice</span>
-        <h2 class="section-title">How daily work looks</h2>
+        <h2 class="section-title">One window for reading, analysis, and planning</h2>
         <p class="section-lede">
-          Open a folder, add the file handlers or ribbon workspaces you want, and keep a Pi chat
-          and login shell one toggle away.
+          Open a folder, switch between files and ribbon workspaces without losing your scroll or
+          editor state, and keep a Pi chat or login shell one toggle away.
         </p>
       </header>
 
@@ -152,12 +250,34 @@ const jsonLd = {
           type="button"
           class="tab-btn"
           role="tab"
-          id="tab-notes"
+          id="tab-notebooks"
           aria-selected="true"
-          aria-controls="panel-notes"
+          aria-controls="panel-notebooks"
           tabindex="0"
         >
-          Notes &amp; side chat
+          Notebooks &amp; analysis
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          id="tab-office"
+          aria-selected="false"
+          aria-controls="panel-office"
+          tabindex="-1"
+        >
+          Spreadsheets &amp; office
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          id="tab-organizer"
+          aria-selected="false"
+          aria-controls="panel-organizer"
+          tabindex="-1"
+        >
+          Planning &amp; goals
         </button>
         <button
           type="button"
@@ -170,32 +290,79 @@ const jsonLd = {
         >
           Extensions &amp; trust
         </button>
-        <button
-          type="button"
-          class="tab-btn"
-          role="tab"
-          id="tab-terminal"
-          aria-selected="false"
-          aria-controls="panel-terminal"
-          tabindex="-1"
-        >
-          Code &amp; terminal
-        </button>
       </div>
 
-      <div class="showcase-panel" role="tabpanel" id="panel-notes" aria-labelledby="tab-notes">
+      <div class="showcase-panel" role="tabpanel" id="panel-notebooks" aria-labelledby="tab-notebooks">
         <WindowFrame
-          dark={heroDark}
-          light={heroLight}
-          alt="Live-preview Markdown editor beside a Pi side chat session."
+          dark={notebookDark}
+          light={notebookLight}
+          alt="piframe-notebook displaying a Python Jupyter notebook with sensitivity calculation code, stdout table, and inline SVG bar chart beside a Pi side chat."
           widths={[720, 1120, 1440]}
           sizes="(max-width: 980px) 100vw, 1120px"
         />
         <div class="showcase-caption">
           <p>
-            <strong>Files beside chat.</strong> Highlight text in a Markdown note, PDF, document, or
-            source file to send a structured <em>Ask about this</em> quote into the composer. Voice
-            mode and dictation live in the same chat layer when configured.
+            <strong>Run Python beside your notes.</strong> Open <code>.ipynb</code> notebooks
+            against any Python 3 environment already installed on your Mac - inspect tables and inline
+            plots, then ask Pi to check assumptions or summarize the results into a note or memo.
+          </p>
+          <div class="showcase-links">
+            <a class="arrow-link" href="/extensions">
+              <span>See piframe-notebook</span>
+              <Icon name="arrow-right" size={16} />
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div
+        class="showcase-panel"
+        role="tabpanel"
+        id="panel-office"
+        aria-labelledby="tab-office"
+        hidden
+      >
+        <WindowFrame
+          dark={officeDark}
+          light={officeLight}
+          alt="piframe-office editing a multi-sheet Excel budget spreadsheet with live SUM formulas in the formula bar beside a Pi side chat."
+          widths={[720, 1120, 1440]}
+          sizes="(max-width: 980px) 100vw, 1120px"
+        />
+        <div class="showcase-caption">
+          <p>
+            <strong>Edit Word and Excel locally.</strong> View and edit <code>.xlsx</code>{' '}
+            spreadsheets with formula evaluation and <code>.docx</code> memos in the same folder
+            tree while Pi cross-checks figures against your research notes or exports a clean brief.
+          </p>
+          <div class="showcase-links">
+            <a class="arrow-link" href="/extensions">
+              <span>See piframe-office</span>
+              <Icon name="arrow-right" size={16} />
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div
+        class="showcase-panel"
+        role="tabpanel"
+        id="panel-organizer"
+        aria-labelledby="tab-organizer"
+        hidden
+      >
+        <WindowFrame
+          dark={organizerDark}
+          light={organizerLight}
+          alt="piframe-organizer Kanban workspace showing Requires action, Requires routine, and Waiting columns with cards linked directly to notebook, spreadsheet, and PDF files."
+          widths={[720, 1120, 1440]}
+          sizes="(max-width: 980px) 100vw, 1120px"
+        />
+        <div class="showcase-caption">
+          <p>
+            <strong>File-backed goals and routines.</strong> Install <code>piframe-organizer</code>{' '}
+            to manage your strategic and tactical goals and linked vault files on a local Kanban
+            board. Every item is a plain JSON file Pi can read and update when asked.
           </p>
           <div class="showcase-links">
             <a class="arrow-link" href="/docs/working-with-piframe">
@@ -216,16 +383,16 @@ const jsonLd = {
         <WindowFrame
           dark={extDark}
           light={extLight}
-          alt="Settings modal on the Extensions tab showing This Vault and Global scope toggle, project trust status, package installer, and built-in MCP extension."
+          alt="Settings modal on the Extensions tab showing This Vault and Global scope toggle, project trust status, package installer, and built-in MCP and Codemode extensions."
           widths={[720, 1120, 1440]}
           sizes="(max-width: 980px) 100vw, 1120px"
         />
         <div class="showcase-caption">
           <p>
-            <strong>Explicit scope and trust.</strong> Install standard Pi packages globally or for
-            one trusted folder, hot-reload UI modules in place, and control built-in{' '}
+            <strong>Explicit scope and project trust.</strong> Install standard Pi packages globally
+            or for one trusted folder, hot-reload UI modules in place, and control built-in{' '}
             <code>mcp</code>, <code>codemode</code>, and <code>tool-search</code> extensions without
-            touching a config file by hand.
+            editing config files by hand.
           </p>
           <div class="showcase-links">
             <a class="arrow-link" href="/extensions">
@@ -235,65 +402,116 @@ const jsonLd = {
           </div>
         </div>
       </div>
+    </div>
+  </section>
 
-      <div
-        class="showcase-panel"
-        role="tabpanel"
-        id="panel-terminal"
-        aria-labelledby="tab-terminal"
-        hidden
-      >
-        <WindowFrame
-          dark={termDark}
-          light={termLight}
-          alt="TypeScript source editor above an integrated login shell terminal and Pi side chat."
-          widths={[720, 1120, 1440]}
-          sizes="(max-width: 980px) 100vw, 1120px"
-        />
-        <div class="showcase-caption">
-          <p>
-            <strong>Integrated login shell.</strong> Toggle <strong>View → Terminal</strong>{' '}
-            (<code>Control+`</code>) for a real macOS login shell with your full <code>PATH</code>.
-            Run <code>pi -c</code> on the exact same JSONL session file whenever you prefer the
-            terminal.
-          </p>
-          <div class="showcase-links">
-            <a class="arrow-link" href="/docs/pi-compatibility">
-              <span>Pi compatibility</span>
-              <Icon name="arrow-right" size={16} />
-            </a>
-          </div>
+  <!-- ============ use cases ============ -->
+  <section id="use-cases" class="section">
+    <div class="wrap">
+      <header class="section-head">
+        <span class="eyebrow">Use cases</span>
+        <h2 class="section-title">Different roles, different stacks</h2>
+        <p class="section-lede">
+          Because core ships empty, a lab researcher, a financial analyst, and someone organizing
+          personal study all assemble a different workspace from the same set of local extensions.
+        </p>
+      </header>
+
+      <div class="use-cases-grid">
+        {useCases.map((item) => (
+          <article class="use-case-card">
+            <button
+              type="button"
+              class="use-case-shot"
+              data-lightbox-trigger={item.role}
+              aria-label={`Inspect ${item.role} screenshot`}
+            >
+              <WindowFrame
+                dark={item.dark}
+                light={item.light}
+                alt={item.alt}
+                widths={[640, 1080, 1440]}
+                sizes="(max-width: 860px) 100vw, 540px"
+                class="use-case-frame"
+              />
+            </button>
+            <div class="use-case-body">
+              <div class="use-case-head">
+                <h3>{item.role}</h3>
+                <p class="use-case-summary">{item.summary}</p>
+              </div>
+              <ul class="use-case-list">
+                {item.tasks.map((task) => (
+                  <li>{task}</li>
+                ))}
+              </ul>
+              <div class="use-case-exts" aria-label={`Recommended extensions for ${item.role}`}>
+                {item.stack.map((pkg) => (
+                  <a class="chip chip-link" href="/extensions">{pkg}</a>
+                ))}
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+
+      <dialog class="lightbox-dialog" data-lightbox aria-label="Screenshot preview">
+        <div class="lightbox-head">
+          <strong data-lightbox-title></strong>
+          <button type="button" class="icon-btn" data-lightbox-close aria-label="Close preview">
+            <Icon name="x" size={16} />
+          </button>
         </div>
+        <div class="lightbox-body" data-lightbox-body></div>
+      </dialog>
+
+      <div class="split-cta">
+        <a class="arrow-link" href="/extensions">
+          <span>Explore all {extensions.length} extensions</span>
+          <Icon name="arrow-right" size={16} />
+        </a>
+        <a class="arrow-link" href="/docs/working-with-piframe">
+          <span>Read the workspace guide</span>
+          <Icon name="arrow-right" size={16} />
+        </a>
       </div>
     </div>
   </section>
 
-  <!-- ============ disk boundary ============ -->
+  <!-- ============ pi compatibility & layout ============ -->
   <section class="section">
     <div class="wrap split">
       <div>
-        <span class="eyebrow">Storage</span>
-        <h2 class="section-title">Clean boundary between <code>.pi/</code> and <code>.piframe/</code></h2>
+        <span class="eyebrow">Pi compatibility</span>
+        <h2 class="section-title">Builds on your existing Pi setup, never breaks it</h2>
         <p class="section-lede">
-          Anything shared with vanilla <code>pi</code> stays in <code>.pi/</code>. Anything
-          specific to the desktop UI stays in <code>.piframe/</code>. The two tiers never overwrite
-          each other.
+          Already using <code>pi</code>? Open piframe and your logins, models, MCP servers,
+          extensions, project trust, and chat history are already there. Desktop state stays
+          separate in <code>.piframe/</code>, so adopting it is strictly additive: no migration and
+          no lock-in.
         </p>
         <ul class="split-list">
           <li>
-            <strong>No lockfiles on sessions:</strong> Pi appends JSONL turns as tree branches, so a
-            terminal and a piframe window can share one session directory safely.
+            <strong>Zero setup if you have <code>pi</code>:</strong> Reads{' '}
+            <code>~/.pi/agent/</code> and <code>&lt;vault&gt;/.pi/</code> directly, so existing
+            keys, custom endpoints, skills, and trusted folders work on first launch.
           </li>
           <li>
-            <strong>Git-friendly folders:</strong> <code>&lt;vault&gt;/.piframe/state.json</code> is
-            written lazily and auto-gitignored; opening a clean repo leaves it clean.
+            <strong>Move freely between app and CLI:</strong> Chats are native Pi JSONL branches
+            with no lockfiles. Run <code>pi -c</code> in a terminal on the exact same session
+            whenever you want.
           </li>
           <li>
-            <strong>Main-process secrets:</strong> API keys and extension secrets live in{' '}
-            <code>0o600</code> files and never enter the renderer.
+            <strong>Leaves your repos and setup untouched:</strong> Layout state in{' '}
+            <code>.piframe/state.json</code> is written lazily and auto-gitignored. Uninstall
+            piframe anytime and your vanilla <code>pi</code> setup keeps working unchanged.
           </li>
         </ul>
         <div class="split-cta">
+          <a class="arrow-link" href="/docs/pi-compatibility">
+            <span>Pi compatibility</span>
+            <Icon name="arrow-right" size={16} />
+          </a>
           <a class="arrow-link" href="/docs/storage-and-privacy">
             <span>Storage and privacy</span>
             <Icon name="arrow-right" size={16} />
@@ -304,7 +522,7 @@ const jsonLd = {
       <div class="code-card">
         <div class="code-card-head">
           <span>On-disk layout</span>
-          <span>local files only</span>
+          <span>additive, local only</span>
         </div>
         <pre><code>~/.pi/agent/                   <span class="comment"># shared with pi CLI</span>
 ├── auth.json                  <span class="comment"># API keys &amp; OAuth (0o600)</span>
@@ -338,7 +556,7 @@ const jsonLd = {
           <p class="section-lede">
             A piframe extension is just a standard Pi package with an optional{' '}
             <code>"piframe"</code> field in <code>package.json</code>. Vanilla <code>pi</code> TUI
-            ignores that field; piframe loads its native ESM modules directly—no iframes.
+            ignores that field; piframe loads its native ESM modules directly. No iframes.
           </p>
           <div class="split-cta">
             <a class="arrow-link" href="/extensions">
@@ -394,19 +612,15 @@ const jsonLd = {
     <div class="wrap closing-inner">
       <div class="closing-copy">
         <span class="eyebrow">Get started</span>
-        <h2 class="section-title">Download it, or read the code.</h2>
+        <h2 class="section-title">Download, try out, contribute.</h2>
         <p class="section-lede">
           Signed macOS Apple silicon builds, MIT licensed, zero telemetry. Bring your own model
-          keys or existing <code>~/.pi/agent/</code> setup.
+          keys or just use your existing setup if you already use <code>pi</code>.
         </p>
       </div>
       <div class="closing-actions">
         <DownloadButton />
-        <GitHubButton label="View source" />
-        <a class="arrow-link" href="/docs/getting-started">
-          <span>Getting started</span>
-          <Icon name="arrow-right" size={16} />
-        </a>
+        <GitHubButton label="View source" size="lg" />
       </div>
     </div>
   </section>

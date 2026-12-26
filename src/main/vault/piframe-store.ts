@@ -79,6 +79,7 @@ export interface WorkspaceUiState {
 }
 
 const GLOBAL_SETTING_KEYS = new Set<PiframeSettingKey>(PIFRAME_SETTING_KEYS)
+const GLOBAL_ONLY_SETTING_KEYS = new Set<PiframeSettingKey>(['onboardingCompleted'])
 
 const TRUST_REQUIRED = new Set<PiframeSettingKey>(PROVIDER_SETTING_KEYS)
 
@@ -139,7 +140,8 @@ export function defaultGlobalSettings(): GlobalPiframeSettings {
     voiceModel: DEFAULT_VAULT_SETTINGS.voiceModel,
     voiceId: DEFAULT_VAULT_SETTINGS.voiceId,
     dictationProvider: DEFAULT_VAULT_SETTINGS.dictationProvider,
-    dictationModel: DEFAULT_VAULT_SETTINGS.dictationModel
+    dictationModel: DEFAULT_VAULT_SETTINGS.dictationModel,
+    onboardingCompleted: DEFAULT_VAULT_SETTINGS.onboardingCompleted
   }
 }
 
@@ -208,6 +210,7 @@ export function mergeVaultSettings(
 
   if (vaultOverrides) {
     for (const key of PIFRAME_SETTING_KEYS) {
+      if (GLOBAL_ONLY_SETTING_KEYS.has(key)) continue
       if (!trusted && TRUST_REQUIRED.has(key)) continue
       if (Object.prototype.hasOwnProperty.call(vaultOverrides, key) && vaultOverrides[key] !== undefined) {
         overriddenKeys.push(key)
@@ -236,7 +239,8 @@ export function mergeVaultSettings(
     voiceModel: effectiveGlobal.voiceModel,
     voiceId: effectiveGlobal.voiceId,
     dictationProvider: effectiveGlobal.dictationProvider,
-    dictationModel: effectiveGlobal.dictationModel
+    dictationModel: effectiveGlobal.dictationModel,
+    onboardingCompleted: effectiveGlobal.onboardingCompleted
   }
 
   return {
@@ -365,6 +369,7 @@ function sanitizeGlobalSettingValue<K extends PiframeSettingKey>(
       }
       return { ok: false }
     case 'showHiddenFiles':
+    case 'onboardingCompleted':
       if (typeof value === 'boolean') {
         return { ok: true, value: value as GlobalPiframeSettings[K] }
       }
@@ -635,6 +640,7 @@ export class PiframeStateStore {
     const raw = this.readRecord(getVaultSettingsPath(vaultPath))
     if (raw) {
       for (const key of PIFRAME_SETTING_KEYS) {
+        if (GLOBAL_ONLY_SETTING_KEYS.has(key)) continue
         if (!Object.prototype.hasOwnProperty.call(raw, key)) continue
         const sanitized = sanitizeGlobalSettingValue(key, raw[key])
         if (sanitized.ok) {
@@ -751,6 +757,7 @@ export class PiframeStateStore {
         const nextOverrides = cloneOverrides(overrides ?? {})
         let changed = false
         for (const [key, val] of settingEntries) {
+          if (GLOBAL_ONLY_SETTING_KEYS.has(key)) continue
           const sanitized = sanitizeGlobalSettingValue(key, val)
           if (sanitized.ok) {
             ;(nextOverrides as Record<string, unknown>)[key] = sanitized.value

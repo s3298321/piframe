@@ -27,7 +27,7 @@
 .org-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 0.75rem;
   flex: 0 0 var(--pill-header-height, 40px);
   height: var(--pill-header-height, 40px);
@@ -39,85 +39,7 @@
   min-width: 0;
 }
 
-.org-header-left {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.org-header-title {
-  margin: 0;
-  font-size: 1.25rem;
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-  color: var(--fg);
-  white-space: nowrap;
-}
-
-.org-header-actions {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: var(--pill-header-height, 40px);
-  padding: 0 4px;
-  border-radius: var(--pf-radius-xl, 12px);
-  background: var(--pill-bg);
-  border: 1px solid var(--pill-border);
-  box-shadow: inset 0 1px 0 var(--pill-highlight), var(--pill-shadow);
-  backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.08));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.08));
-  flex: none;
-}
-
-.org-header-actions .pf-btn {
-  box-sizing: border-box;
-  height: 30px;
-  min-height: 30px;
-  padding: 0 0.65rem;
-  border: 0;
-  border-radius: var(--pf-radius-md, 8px);
-  font-size: 0.82rem;
-  font-weight: 500;
-  line-height: 1.3;
-  background: transparent;
-  color: var(--fg);
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.org-header-actions .pf-btn:not(:disabled):hover {
-  color: var(--fg);
-  background: color-mix(in srgb, var(--fg) 10%, transparent);
-}
-
-.org-header-actions .pf-btn:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--accent-ring);
-}
-
-.org-header-actions .pf-btn:disabled {
-  opacity: 1;
-  background: transparent;
-  color: color-mix(in srgb, var(--fg) 38%, transparent);
-  border-color: transparent;
-}
-
-:root[data-reduced-transparency='true'] .org-header-actions {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .org-header-actions {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-}
+/* .org-header-actions inherits its 40px floating glass pill layout & button styling from @piframe/ui .pf-pill-bar. */
 
 /* ---------- Banners ---------- */
 
@@ -207,10 +129,10 @@
   min-width: 170px;
   max-width: 260px;
   padding: 0.58rem 0.8rem;
-  border: 1px solid color-mix(in srgb, color-mix(in srgb, var(--card) 88%, var(--fg) 12%) 42%, transparent);
+  border: 1px solid var(--glass-card-border);
   border-radius: var(--pf-radius-xl, 12px);
-  background: color-mix(in srgb, var(--card) 34%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--pill-highlight) 32%, transparent);
+  background: var(--glass-card-bg);
+  box-shadow: inset 0 1px 0 var(--glass-card-highlight);
   color: var(--fg);
   font-family: inherit;
   text-align: left;
@@ -224,12 +146,12 @@
 }
 
 .org-purpose-card:hover {
-  background: color-mix(in srgb, var(--card) 48%, transparent);
-  border-color: color-mix(in srgb, color-mix(in srgb, var(--card) 84%, var(--fg) 16%) 56%, transparent);
+  background: var(--glass-card-bg-hover);
+  border-color: var(--glass-card-border-hover);
 }
 
 .org-purpose-card.is-active {
-  background: color-mix(in srgb, var(--card) 56%, transparent);
+  background: var(--glass-card-bg-active);
   border-color: var(--accent);
   box-shadow:
     inset 0 1px 0 var(--pill-highlight),
@@ -327,9 +249,9 @@
   flex: 0 0 auto;
   min-width: 190px;
   max-width: 260px;
-  border: 1px solid var(--org-goal-border, color-mix(in srgb, color-mix(in srgb, var(--card) 88%, var(--fg) 12%) 42%, transparent));
+  border: 1px solid var(--org-goal-border, var(--glass-card-border));
   border-radius: var(--pf-radius-xl, 12px);
-  background: var(--org-goal-bg, color-mix(in srgb, var(--card) 34%, transparent));
+  background: var(--org-goal-bg, var(--glass-card-bg));
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--org-goal-tint, #ffffff) 6%, rgba(255, 255, 255, 0.03));
   color: var(--fg);
   font-family: inherit;
@@ -345,12 +267,12 @@
 }
 
 .org-goal-card:hover {
-  background: var(--org-goal-bg-hover, color-mix(in srgb, var(--card) 48%, transparent));
-  border-color: var(--org-goal-border-hover, var(--org-goal-border-strong, var(--border-strong)));
+  background: var(--org-goal-bg-hover, var(--glass-card-bg-hover));
+  border-color: var(--org-goal-border-hover, var(--org-goal-border-strong, var(--glass-card-border-hover)));
 }
 
 .org-goal-card.is-active {
-  background: var(--org-goal-bg-active, color-mix(in srgb, var(--card) 56%, transparent));
+  background: var(--org-goal-bg-active, var(--glass-card-bg-active));
   border-color: var(--org-goal-border-strong, var(--accent));
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--org-goal-tint, #ffffff) 20%, var(--pill-highlight)),
@@ -668,10 +590,10 @@
   flex-direction: column;
   gap: 0.32rem;
   padding: 0.65rem 0.78rem;
-  border: 1px solid color-mix(in srgb, color-mix(in srgb, var(--card) 88%, var(--fg) 12%) 42%, transparent);
+  border: 1px solid var(--glass-card-border);
   border-radius: var(--pf-radius-xl, 12px);
-  background: color-mix(in srgb, var(--card) 34%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--pill-highlight) 32%, transparent);
+  background: var(--glass-card-bg);
+  box-shadow: inset 0 1px 0 var(--glass-card-highlight);
   color: var(--fg);
   cursor: pointer;
   backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
@@ -683,8 +605,8 @@
 }
 
 .org-card:hover {
-  border-color: color-mix(in srgb, color-mix(in srgb, var(--card) 84%, var(--fg) 16%) 56%, transparent);
-  background: color-mix(in srgb, var(--card) 48%, transparent);
+  border-color: var(--glass-card-border-hover);
+  background: var(--glass-card-bg-hover);
 }
 
 .org-card.is-dragging {
@@ -893,34 +815,24 @@
   align-items: center;
   justify-content: center;
   padding: 1.25rem;
-  background: color-mix(in srgb, var(--overlay) 55%, transparent);
+  background: var(--sheet-backdrop, color-mix(in srgb, var(--overlay) 55%, transparent));
+}
+
+.org-modal-backdrop.is-closing {
+  pointer-events: none;
 }
 
 .org-detail-dialog,
 .org-create-dialog {
-  --org-popup-bg: #151517;
-  --org-popup-editor-bg: #111113;
-  --org-popup-surface: #1b1b1e;
-  --org-popup-control-bg: #101010;
-  --org-popup-control-border: #2a2a2a;
-  --org-popup-control-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transform-origin: center center;
+  --org-popup-bg: var(--sheet-bg, #151517);
+  --org-popup-editor-bg: var(--sheet-editor-bg, #111113);
+  --org-popup-surface: var(--sheet-surface, #1b1b1e);
+  --org-popup-control-bg: var(--control-bg, #101010);
+  --org-popup-control-border: var(--control-border, #2a2a2a);
+  --org-popup-control-shadow: var(--control-shadow, inset 0 1px 0 rgba(255, 255, 255, 0.06));
   --org-popup-divider: var(--pane-divider, #242424);
-  --org-popup-label-fg: #ffffff;
-  --chip-bg: var(--org-popup-surface);
-}
-
-:root[data-appearance='light'] .org-detail-dialog,
-:root[data-theme='panda'] .org-detail-dialog,
-:root[data-appearance='light'] .org-create-dialog,
-:root[data-theme='panda'] .org-create-dialog {
-  --org-popup-bg: var(--card);
-  --org-popup-editor-bg: #ffffff;
-  --org-popup-surface: #f4f3ef;
-  --org-popup-control-bg: #ffffff;
-  --org-popup-control-border: #e2e2e2;
-  --org-popup-control-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --org-popup-divider: var(--pane-divider, #dedede);
-  --org-popup-label-fg: var(--fg);
+  --org-popup-label-fg: var(--sheet-label-fg, var(--fg));
   --chip-bg: var(--org-popup-surface);
 }
 

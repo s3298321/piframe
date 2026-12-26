@@ -22,6 +22,7 @@ import ActionButton, { Icon } from './components/ActionButton'
 import ConfirmDialog, { type ConfirmRequest } from './components/ConfirmDialog'
 import LeftRibbon, { getRibbonWorkspaceKey } from './components/LeftRibbon'
 import OpenWithDialog from './components/OpenWithDialog'
+import OnboardingScreen from './components/OnboardingScreen'
 import PiframeLogo from './components/PiframeLogo'
 import TitleBar from './components/TitleBar'
 import VaultTrustDialog from './components/VaultTrustDialog'
@@ -243,6 +244,8 @@ export function App(): JSX.Element {
     initialWorkspaceId: null,
     isSecondaryWindow: false
   })
+  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(true)
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false)
   const [booting, setBooting] = useState(true)
   const [bootError, setBootError] = useState<string | null>(null)
   const [openingVault, setOpeningVault] = useState<{ path: string; name: string } | null>(null)
@@ -259,12 +262,15 @@ export function App(): JSX.Element {
     let cancelled = false
     void (async () => {
       try {
-        const [theme, state, recent, ctx] = await Promise.all([
+        const [theme, state, recent, ctx, scopedSettings] = await Promise.all([
           window.piframe.app.getTheme(),
           window.piframe.vault.getState(),
           window.piframe.vault.getRecent(),
           typeof window.piframe.app.getWindowContext === 'function'
             ? window.piframe.app.getWindowContext().catch(() => null)
+            : Promise.resolve(null),
+          typeof window.piframe.vault.getScopedSettings === 'function'
+            ? window.piframe.vault.getScopedSettings().catch(() => null)
             : Promise.resolve(null)
         ])
         const exts = state
@@ -272,6 +278,9 @@ export function App(): JSX.Element {
           : undefined
         if (cancelled) return
         if (ctx) setWindowContext(ctx)
+        if (scopedSettings) {
+          setOnboardingCompleted(Boolean(scopedSettings.globalSettings.onboardingCompleted))
+        }
         setThemeState(theme)
         applyDocumentTheme(theme)
         setInitialExtensions(exts)
@@ -373,6 +382,27 @@ export function App(): JSX.Element {
     if (picked) await openVault(picked)
   }, [openVault])
 
+  const handleOnboardingSkip = useCallback((): void => {
+    setOnboardingDismissed(true)
+    setOnboardingCompleted(true)
+    void window.piframe.vault
+      .updateSettings({ onboardingCompleted: true }, 'global')
+      .catch(() => undefined)
+    void window.piframe.app.resizeWelcomeWindow?.().catch(() => undefined)
+  }, [])
+
+  const handleOnboardingOpenVault = useCallback(async (): Promise<void> => {
+    if (openingVaultRef.current) return
+    const picked = await window.piframe.vault.pickFolder()
+    if (!picked) return
+    setOnboardingCompleted(true)
+    setOnboardingDismissed(true)
+    void window.piframe.vault
+      .updateSettings({ onboardingCompleted: true }, 'global')
+      .catch(() => undefined)
+    await openVault(picked)
+  }, [openVault])
+
   const removeRecentVault = useCallback(async (vaultPath: string): Promise<void> => {
     try {
       const updated = await window.piframe.vault.removeRecent(vaultPath)
@@ -408,6 +438,21 @@ export function App(): JSX.Element {
   }
 
   if (!vaultState) {
+    const showOnboarding =
+      !onboardingDismissed &&
+      (Boolean(windowContext.forceOnboarding) ||
+        (!onboardingCompleted && recentVaults.length === 0))
+
+    if (showOnboarding) {
+      return (
+        <OnboardingScreen
+          onSkip={handleOnboardingSkip}
+          onOpenVault={() => void handleOnboardingOpenVault()}
+          bootError={bootError}
+        />
+      )
+    }
+
     return (
       <div className="app welcome-window">
         <div className="welcome-dragbar" />

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { clampReadingScale } from '@piframe/ui/core'
+import { PillBar } from '@piframe/ui/react'
 import type {
   ActiveOpenCourseView,
   NotebookStatus,
@@ -297,6 +298,8 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
   const coursesActive = !reviewState && activeSection === 'courses'
   const documentsActive = !reviewState && activeSection === 'documents'
 
+  const hasTopbarContent = Boolean(back || (showCourseEnvSwitcher && activeCourseId))
+
   return (
     <div
       className="oc-root"
@@ -304,10 +307,10 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
       data-appearance={theme.effectiveAppearance}
     >
       {!reviewState && (
-        <header className="oc-topbar">
+        <header className={`oc-topbar${hasTopbarContent ? '' : ' is-empty'}`}>
           <div className="oc-topbar-left">
             {back && (
-              <div className="crumbs">
+              <PillBar className="crumbs">
                 <a
                   role="button"
                   tabIndex={0}
@@ -321,7 +324,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
                 >
                   ← {back.label}
                 </a>
-              </div>
+              </PillBar>
             )}
           </div>
 

@@ -189,6 +189,7 @@ const api: PiframeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.pi.deleteCustomProvider, providerId),
     discoverEndpointModels: (baseUrl: string, api: CustomProviderApi, apiKey?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.discoverEndpointModels, baseUrl, api, apiKey),
+    getOfficialCatalog: () => ipcRenderer.invoke(IPC_CHANNELS.pi.getOfficialCatalog),
     listPackages: () => ipcRenderer.invoke(IPC_CHANNELS.pi.listPackages),
     installPackage: (source: string, scope: PiPackageScope) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.installPackage, source, scope),
@@ -412,6 +413,7 @@ const api: PiframeApi = {
     getWindowContext: () => ipcRenderer.invoke(IPC_CHANNELS.app.getWindowContext),
     openWorkspaceWindow: (workspaceId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.app.openWorkspaceWindow, workspaceId),
+    resizeWelcomeWindow: () => ipcRenderer.invoke(IPC_CHANNELS.app.resizeWelcomeWindow),
     getUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.app.getUpdate),
     getRuntimeInfo: () => ipcRenderer.invoke(IPC_CHANNELS.app.getRuntimeInfo),
     checkUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.app.checkUpdate),

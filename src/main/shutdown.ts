@@ -16,6 +16,7 @@ export interface ShutdownController {
   onBeforeQuit: (event: { preventDefault: () => void }) => void
   onWindowAllClosed: (platform: NodeJS.Platform, context: WindowAllClosedContext) => void
   onTerminationSignal: () => void
+  isQuitting: () => boolean
 }
 
 /**
@@ -26,7 +27,22 @@ export function createShutdownController(options: ShutdownControllerOptions): Sh
   const timeoutMs = options.timeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS
   let isQuitting = false
   let isSignalExiting = false
+  let quitScheduled = false
   let boundedShutdownPromise: Promise<void> | null = null
+
+  const scheduleQuit = (): void => {
+    if (quitScheduled) return
+    quitScheduled = true
+    // Defer `app.quit()` to a macrotask so Electron's cancelled `before-quit`
+    // call stack finishes unwinding first; invoking `app.quit()` inside a
+    // microtask re-entrantly triggers a second `before-quit`, whose
+    // `is_shutting_down_` flag is then cleared when the outer prevented event
+    // returns, leaving a windowless zombie process on macOS.
+    setTimeout(() => {
+      quitScheduled = false
+      options.quit()
+    }, 0)
+  }
 
   const runShutdownBounded = (): Promise<void> => {
     if (boundedShutdownPromise) return boundedShutdownPromise
@@ -61,11 +77,17 @@ export function createShutdownController(options: ShutdownControllerOptions): Sh
       event.preventDefault()
       isQuitting = true
       void runShutdownBounded().finally(() => {
-        options.quit()
+        scheduleQuit()
       })
     },
 
     onWindowAllClosed(platform, { isDev, isPackaged }) {
+      if (isQuitting) {
+        void runShutdownBounded().finally(() => {
+          scheduleQuit()
+        })
+        return
+      }
       if (platform !== 'darwin' || isDev || !isPackaged) {
         options.quit()
       }
@@ -81,6 +103,10 @@ export function createShutdownController(options: ShutdownControllerOptions): Sh
       void runShutdownBounded().finally(() => {
         options.exit(0)
       })
+    },
+
+    isQuitting() {
+      return isQuitting
     }
   }
 }

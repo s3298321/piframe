@@ -224,13 +224,55 @@
   display: flex;
   flex-direction: column;
   padding: 1.15rem 1.3rem 1.05rem;
-  background: var(--card);
+  background: var(--sheet-bg);
   color: var(--fg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--pane-divider);
   border-radius: var(--pf-radius-xl);
   box-shadow: var(--pf-shadow-xl);
   animation: pf-surface-enter 180ms var(--ease);
   overflow: hidden;
+}
+
+.pf-dialog :is(
+  input[type='text'],
+  input[type='search'],
+  input[type='password'],
+  input[type='number'],
+  input[type='url'],
+  input[type='date'],
+  select:not([multiple]):not([size]),
+  textarea,
+  .pf-input,
+  .pf-select,
+  .pf-textarea,
+  .pf-date-trigger
+) {
+  background-color: var(--control-bg);
+  border: 1px solid var(--control-border);
+  border-radius: var(--pf-radius-md, 8px);
+  box-shadow: var(--control-shadow);
+}
+
+.pf-dialog :is(
+  input[type='text'],
+  input[type='search'],
+  input[type='password'],
+  input[type='number'],
+  input[type='url'],
+  input[type='date'],
+  select:not([multiple]):not([size]),
+  textarea,
+  .pf-input,
+  .pf-select,
+  .pf-textarea,
+  .pf-date-trigger
+):focus,
+.pf-dialog .pf-select:focus-visible,
+.pf-dialog .pf-date-trigger.open,
+.pf-dialog .pf-date-trigger:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
 .pf-dialog--md {

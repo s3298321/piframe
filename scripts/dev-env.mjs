@@ -173,6 +173,12 @@ export function ensureRepoExtensionsBuilt(repoRoot, options = {}) {
     uiBuilt = true
   }
 
+  const activityLogPkgDir = path.join(canonicalRepo, 'packages', 'piframe-activity-log')
+  const activityLogDistDir = path.join(activityLogPkgDir, 'dist')
+  if (existsSync(activityLogPkgDir) && !existsSync(activityLogDistDir)) {
+    runCommand('npm', ['run', 'build:activity-log'], canonicalRepo)
+  }
+
   for (const ext of discoverRepoExtensions(canonicalRepo)) {
     const hasBuildScript =
       typeof ext.pkg?.scripts?.build === 'string' && ext.pkg.scripts.build.trim().length > 0
@@ -243,7 +249,7 @@ function seedIsolatedPiSessions(vaultDir, piAgentDir) {
         title: 'Welcome to the dev vault',
         userText: 'Give me a quick tour of what is in this local dev test vault.',
         assistantText:
-          'This isolated dev vault (`piframe-dev-vault`) comes pre-loaded with all local repo extensions and sample content: Markdown notes (`Welcome.md`, `notes/architecture-notes.md`), source code (`code/`), an SVG diagram (`diagrams/system-overview.svg`), a Jupyter notebook (`notebooks/data-exploration.ipynb`), Office and PDF documents (`documents/`, `spreadsheets/`), an encrypted `private/` folder (passphrase: `piframe-dev`), plus Organizer, OpenCourse, and Memory data.\n\nEdits you make here persist across `npm run dev` restarts. Run `npm run dev:reset` whenever you want a fresh baseline.',
+          'This isolated dev vault (`piframe-dev-vault`) comes pre-loaded with all local repo extensions and sample content: Markdown notes (`Welcome.md`, `notes/architecture-notes.md`), source code (`code/`), an SVG diagram (`diagrams/system-overview.svg`), a Jupyter notebook (`notebooks/data-exploration.ipynb`), Office and PDF documents (`documents/`, `spreadsheets/`), an encrypted `private/` folder (passphrase: `piframe-dev`), plus Organizer and OpenCourse data.\n\nEdits you make here persist across `npm run dev` restarts. Run `npm run dev:reset` whenever you want a fresh baseline.',
         baseTs: DEV_VAULT_TIMESTAMP
       },
       {
@@ -395,7 +401,12 @@ export async function ensureDevEnvironment(options) {
     const trustStore = new ProjectTrustStore(piAgentDir)
     trustStore.set(vaultDir, true)
 
-    // Register the single recent vault in isolated PIFRAME_HOME.
+    // Register the single recent vault and mark onboarding complete in isolated PIFRAME_HOME.
+    writeFileSync(
+      path.join(piframeHomeDir, 'settings.json'),
+      `${JSON.stringify({ onboardingCompleted: true }, null, 2)}\n`,
+      'utf8'
+    )
     const recentVaults = [
       {
         path: vaultDir,

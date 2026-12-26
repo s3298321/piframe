@@ -4,18 +4,13 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
   type JSX
 } from 'react'
 import {
   Banner,
   Button,
-  Checkbox,
-  DatePicker,
-  Field,
-  Input,
   LoadingState,
-  Select
+  PillBar
 } from '@piframe/ui/react'
 import {
   SERVICE_PRIVACY,
@@ -36,10 +31,12 @@ import {
   type VaultTreeNode,
   type WorkspaceExtensionContext
 } from '../shared/types'
+import { CreateItemModal } from './components/CreateItemModal'
 import { HierarchyStrip, type PurposeFilter } from './components/HierarchyStrip'
 import { ItemDetailModal } from './components/ItemDetailModal'
-import { KANBAN_COLUMNS, KanbanBoard } from './components/KanbanBoard'
+import { KanbanBoard } from './components/KanbanBoard'
 import { buildGoalColorMap } from './goal-colors'
+import { captureElementOrigin, type PopupOrigin } from './popup-motion'
 import { createOrganizerRpcClient } from './rpc-client'
 
 const EMPTY_SNAPSHOT: OrganizerSnapshot = {
@@ -158,6 +155,8 @@ function findItemInSnapshot(
 interface CreateModalState {
   kind: OrganizerEntityKind
   defaultState?: TacticalState
+  origin?: PopupOrigin | null
+  openId: number
 }
 
 export interface OrganizerAppProps {
@@ -177,6 +176,8 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   const [goalFilter, setGoalFilter] = useState<string | null>(null)
   const [showArchived, setShowArchived] = useState(false)
   const [activeItem, setActiveItemState] = useState<OrganizerActiveItem | null>(null)
+  const [activeItemOrigin, setActiveItemOrigin] = useState<PopupOrigin | null>(null)
+  const [activeItemOpenId, setActiveItemOpenId] = useState(0)
   const [notice, setNotice] = useState<{ tone: 'info' | 'warn' | 'err'; text: string } | null>(
     null
   )
@@ -204,9 +205,24 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   const snapshotSeqRef = useRef(0)
   const privacyStatusSeqRef = useRef(0)
   const isLockedAuthoritativeRef = useRef(false)
+  const activeItemOpenIdRef = useRef(0)
+  const createOpenIdRef = useRef(0)
 
   const setActiveItem = useCallback(
-    (next: OrganizerActiveItem | null): void => {
+    (next: OrganizerActiveItem | null, originEl?: HTMLElement | null): void => {
+      if (next === null) {
+        setActiveItemOrigin(null)
+      } else {
+        const attr =
+          next.kind === 'purpose'
+            ? 'data-purpose-id'
+            : next.kind === 'goal'
+              ? 'data-goal-id'
+              : 'data-tactical-id'
+        activeItemOpenIdRef.current += 1
+        setActiveItemOpenId(activeItemOpenIdRef.current)
+        setActiveItemOrigin(captureElementOrigin(originEl, { attr, value: next.id }))
+      }
       setActiveItemState(next)
       void rpc.setActiveItem(next).catch(() => {})
     },
@@ -218,6 +234,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
       const currentActive = activeItemRef.current
       if (currentActive && !findItemInSnapshot(next, currentActive)) {
         activeItemRef.current = null
+        setActiveItemOrigin(null)
         setActiveItemState(null)
         void rpc.setActiveItem(null).catch(() => {})
       }
@@ -394,19 +411,6 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
     }
   }, [ctx.settings, setActiveItem])
 
-  useEffect(() => {
-    if (!createModal) return
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      if (event.defaultPrevented) return
-      if (rootRef.current?.closest('[inert], [aria-hidden="true"]')) return
-      event.preventDefault()
-      setCreateModal(null)
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [createModal])
-
   const goalColorById = useMemo(
     () => buildGoalColorMap(snapshot.goals, Object.keys(snapshot.lockedNameById.goals)),
     [snapshot.goals, snapshot.lockedNameById.goals]
@@ -474,7 +478,11 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
     }
   }
 
-  const openCreateModal = (kind: OrganizerEntityKind, defaultState?: TacticalState): void => {
+  const openCreateModal = (
+    kind: OrganizerEntityKind,
+    defaultState?: TacticalState,
+    originEl?: HTMLElement | null
+  ): void => {
     setCreateTitle('')
     setCreateTargetDate('')
     setCreatePrivate(false)
@@ -490,14 +498,19 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
     } else {
       setCreateParentId('')
     }
-    setCreateModal({ kind, defaultState })
+    createOpenIdRef.current += 1
+    setCreateModal({
+      kind,
+      defaultState,
+      origin: captureElementOrigin(originEl),
+      openId: createOpenIdRef.current
+    })
   }
 
-  const handleSubmitCreate = async (event: FormEvent): Promise<void> => {
-    event.preventDefault()
-    if (!createModal || submittingCreate) return
+  const handleSubmitCreate = async (): Promise<boolean> => {
+    if (!createModal || submittingCreate) return false
     const title = createTitle.trim()
-    if (!title) return
+    if (!title) return false
 
     setSubmittingCreate(true)
     try {
@@ -508,7 +521,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
         })
         if (!ok) {
           setSubmittingCreate(false)
-          return
+          return false
         }
         await refreshPrivacyStatus()
       }
@@ -532,13 +545,14 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
         })
       }
 
-      setCreateModal(null)
       await refreshSnapshot()
+      return true
     } catch (err) {
       setNotice({
         tone: 'err',
         text: err instanceof Error ? err.message : 'Failed to create item.'
       })
+      return false
     } finally {
       setSubmittingCreate(false)
     }
@@ -699,15 +713,12 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   return (
     <div ref={rootRef} className="org-root">
       <header className="org-header">
-        <div className="org-header-left">
-          <h1 className="org-header-title">Organizer</h1>
-        </div>
-        <div className="org-header-actions">
+        <PillBar className="org-header-actions">
           {purposesEnabled && (
             <Button
               variant="ghost"
               icon="plus"
-              onClick={() => openCreateModal('purpose')}
+              onClick={(event) => openCreateModal('purpose', undefined, event.currentTarget)}
             >
               Purpose
             </Button>
@@ -716,7 +727,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
             <Button
               variant="ghost"
               icon="plus"
-              onClick={() => openCreateModal('goal')}
+              onClick={(event) => openCreateModal('goal', undefined, event.currentTarget)}
             >
               Strategic Goal
             </Button>
@@ -724,11 +735,11 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
           <Button
             variant="ghost"
             icon="plus"
-            onClick={() => openCreateModal('tactical', 'requires_action')}
+            onClick={(event) => openCreateModal('tactical', 'requires_action', event.currentTarget)}
           >
             Tactical Goal
           </Button>
-        </div>
+        </PillBar>
       </header>
 
       {notice && !activeItem && !createModal && (
@@ -757,8 +768,8 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
             onSelectPurposeFilter={handleSelectPurposeFilter}
             onSelectGoalFilter={setGoalFilter}
             onToggleShowArchived={handleToggleShowArchived}
-            onOpenPurpose={(id) => setActiveItem({ kind: 'purpose', id })}
-            onOpenGoal={(id) => setActiveItem({ kind: 'goal', id })}
+            onOpenPurpose={(id, originEl) => setActiveItem({ kind: 'purpose', id }, originEl)}
+            onOpenGoal={(id, originEl) => setActiveItem({ kind: 'goal', id }, originEl)}
             onSetPurposeStatus={(id, status) => void handleUpdatePurpose(id, { status })}
             onSetGoalStatus={(id, status) => void handleUpdateGoal(id, { status })}
           />
@@ -772,10 +783,10 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
             showArchived={showArchived}
             showArchivedToggle={!purposesEnabled && !strategicGoalsEnabled}
             onToggleShowArchived={handleToggleShowArchived}
-            onOpenTactical={(id) => setActiveItem({ kind: 'tactical', id })}
+            onOpenTactical={(id, originEl) => setActiveItem({ kind: 'tactical', id }, originEl)}
             onMoveTactical={(id, nextState) => handleUpdateTactical(id, { state: nextState })}
             onSetTacticalStatus={(id, status) => void handleUpdateTactical(id, { status })}
-            onQuickCreate={(state) => openCreateModal('tactical', state)}
+            onQuickCreate={(state, originEl) => openCreateModal('tactical', state, originEl)}
             onOpenAssociation={handleOpenAssociation}
           />
         </>
@@ -785,6 +796,8 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
         <ItemDetailModal
           hostRef={rootRef}
           activeItem={activeItem}
+          openKey={`${activeItem.kind}:${activeItem.id}:${activeItemOpenId}`}
+          origin={activeItemOrigin}
           purposesEnabled={purposesEnabled}
           strategicGoalsEnabled={strategicGoalsEnabled}
           purposes={snapshot.purposes}
@@ -823,137 +836,33 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
       )}
 
       {createModal && (
-        <div
-          className="org-modal-backdrop"
-          role="presentation"
-          onPointerDown={(event) => {
-            if (event.target === event.currentTarget) {
-              event.preventDefault()
-              setCreateModal(null)
-            }
-          }}
-        >
-          <div
-            className="org-create-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`New ${createModal.kind}`}
-          >
-            <h2 className="org-create-title">
-              {createModal.kind === 'purpose'
-                ? 'New Purpose'
-                : createModal.kind === 'goal'
-                  ? 'New Strategic Goal'
-                  : 'New Tactical Goal'}
-            </h2>
-            {notice && (
-              <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>
-                {notice.text}
-              </Banner>
-            )}
-            <form className="org-create-form" onSubmit={(event) => void handleSubmitCreate(event)}>
-              <Field label="Title">
-                <Input
-                  autoFocus
-                  placeholder="Enter title..."
-                  value={createTitle}
-                  onChange={(event) => setCreateTitle(event.target.value)}
-                />
-              </Field>
-
-              {createModal.kind === 'goal' && purposesEnabled && (
-                <Field label="Purpose">
-                  <Select
-                    value={createParentId}
-                    onChange={(event) => setCreateParentId(event.target.value)}
-                  >
-                    <option value="">None (optional)</option>
-                    {snapshot.purposes
-                      .filter((purpose) => purpose.status === 'active' || showArchived)
-                      .map((purpose) => (
-                        <option key={purpose.id} value={purpose.id}>
-                          {purpose.title}
-                          {purpose.status === 'archived' ? ' (archived)' : ''}
-                        </option>
-                      ))}
-                  </Select>
-                </Field>
-              )}
-
-              {createModal.kind === 'tactical' && (
-                <>
-                  {strategicGoalsEnabled && (
-                    <Field label="Strategic Goal">
-                      <Select
-                        value={createParentId}
-                        onChange={(event) => setCreateParentId(event.target.value)}
-                      >
-                        <option value="">Standalone</option>
-                        {snapshot.goals
-                          .filter((goal) => goal.status === 'active' || showArchived)
-                          .map((goal) => (
-                            <option key={goal.id} value={goal.id}>
-                              {goal.title}
-                              {goal.status === 'archived' ? ' (archived)' : ''}
-                            </option>
-                          ))}
-                      </Select>
-                    </Field>
-                  )}
-
-                  <Field label="State">
-                    <Select
-                      value={createState}
-                      onChange={(event) =>
-                        setCreateState(event.target.value as TacticalState)
-                      }
-                    >
-                      {KANBAN_COLUMNS.map((col) => (
-                        <option key={col.state} value={col.state}>
-                          {col.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                </>
-              )}
-
-              {createModal.kind !== 'purpose' && (
-                <Field label="Target Date">
-                  <DatePicker
-                    aria-label="Target Date"
-                    value={createTargetDate}
-                    onChange={setCreateTargetDate}
-                  />
-                </Field>
-              )}
-
-              {privacyStatus.available && (
-                <Checkbox
-                  label="Private"
-                  checked={createPrivate}
-                  onChange={(event) => setCreatePrivate(event.target.checked)}
-                />
-              )}
-
-              <div className="org-create-actions">
-                <Button
-                  variant="secondary"
-                  onClick={() => setCreateModal(null)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={!createTitle.trim() || submittingCreate}
-                >
-                  Create
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <CreateItemModal
+          hostRef={rootRef}
+          kind={createModal.kind}
+          openKey={`create:${createModal.openId}`}
+          origin={createModal.origin}
+          purposesEnabled={purposesEnabled}
+          strategicGoalsEnabled={strategicGoalsEnabled}
+          purposes={snapshot.purposes}
+          goals={snapshot.goals}
+          showArchived={showArchived}
+          privacyAvailable={privacyStatus.available}
+          notice={notice}
+          onDismissNotice={() => setNotice(null)}
+          title={createTitle}
+          onTitleChange={setCreateTitle}
+          parentId={createParentId}
+          onParentIdChange={setCreateParentId}
+          state={createState}
+          onStateChange={setCreateState}
+          targetDate={createTargetDate}
+          onTargetDateChange={setCreateTargetDate}
+          isPrivate={createPrivate}
+          onPrivateChange={setCreatePrivate}
+          submitting={submittingCreate}
+          onSubmit={handleSubmitCreate}
+          onClose={() => setCreateModal(null)}
+        />
       )}
     </div>
   )

@@ -17,7 +17,7 @@ const buildLines = [
 ---
 <Base
   title="Download"
-  description={`Download piframe for Mac — signed Apple silicon DMG, free and open source under MIT. Requires ${SITE.minimumMacOS} or later.`}
+  description={`Download piframe for Mac. Signed Apple silicon DMG, free and open source under MIT. Requires ${SITE.minimumMacOS} or later.`}
   active="download"
 >
   <section class="page-head">
@@ -29,9 +29,7 @@ const buildLines = [
           {release ? (
             <p>
               Version {release.version}, published {formatDate(release.publishedAt)}.
-              {release.unsigned
-                ? ' Ad-hoc signed build.'
-                : ' Signed and notarized with Apple Developer ID.'}
+              {release.unsigned ? ' Ad-hoc signed build.' : ''}
             </p>
           ) : (
             <p>
@@ -79,41 +77,11 @@ const buildLines = [
       </section>
     )}
 
-    <section class="dl-section">
-      <h2>Install</h2>
-      <ol class="steps-grid">
-        <li class="step-card">
-          <span class="step-n">01</span>
-          <strong>Open the disk image</strong>
-          <p>
-            Double-click <code>{SITE.appAsset}</code> in your Downloads folder.
-          </p>
-        </li>
-        <li class="step-card">
-          <span class="step-n">02</span>
-          <strong>Drag to Applications</strong>
-          <p>
-            Drop <strong>piframe</strong> into your <strong>Applications</strong> folder so in-app
-            updates work cleanly.
-          </p>
-        </li>
-        <li class="step-card">
-          <span class="step-n">03</span>
-          <strong>Open and add extensions</strong>
-          <p>
-            Open a folder, sign in under <strong>Settings → Providers</strong> (or reuse{' '}
-            <code>~/.pi/agent/</code>), and install extensions. Updates are opt-in under{' '}
-            <strong>Settings → Updates</strong>.
-          </p>
-        </li>
-      </ol>
-    </section>
-
     {release && notes && (
       <section class="dl-section">
         <div class="dl-section-head">
           <h2>Release notes ({release.version})</h2>
-          <a class="arrow-link" href={release.url} rel="noopener noreferrer">
+          <a class="arrow-link" href={release.url} target="_blank" rel="noopener noreferrer">
             <span>On GitHub</span>
             <Icon name="arrow-up-right" size={15} />
           </a>
@@ -139,13 +107,7 @@ const buildLines = [
             <span data-copy-label>Copy</span>
           </button>
         </div>
-        <pre><code>{buildLines.map((line) => (
-          <>
-            <span class="prompt">$</span> {line.cmd}
-            {line.note && <span class="comment">{'  '}{line.note}</span>}
-            {'\n'}
-          </>
-        ))}</code></pre>
+        <pre><code>{buildLines.map((line, i) => (<>{i > 0 && '\n'}<span class="prompt">$</span> {line.cmd}{line.note && <span class="comment">{'  '}{line.note}</span>}</>))}</code></pre>
       </div>
     </section>
   </div>

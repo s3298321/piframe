@@ -19,6 +19,55 @@
   --pf-segmented-radius: var(--pf-radius-control);
 }
 
+.pf-segmented--glass {
+  --pf-segmented-radius: var(--pf-radius-xl, 12px);
+  box-sizing: border-box;
+  height: var(--pill-header-height, 40px);
+  padding: 4px;
+  background: var(--pill-bg);
+  border: 1px solid var(--pill-border);
+  box-shadow: inset 0 1px 0 var(--pill-highlight), var(--pill-shadow);
+  backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.08));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 16px)) saturate(var(--glass-saturation, 1.08));
+}
+
+.pf-segmented--glass .pf-segmented-thumb {
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  border-radius: var(--pf-radius-md, 8px);
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  box-shadow: none;
+}
+
+.pf-segmented--glass .pf-segmented-option {
+  padding: 0 12px;
+  border-radius: var(--pf-radius-md, 8px);
+  font-size: 0.82rem;
+}
+
+:root[data-appearance='light'] .pf-segmented--glass {
+  background: var(--pill-bg);
+  border-color: var(--pill-border);
+}
+
+:root[data-appearance='light'] .pf-segmented--glass .pf-segmented-thumb {
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 0.08);
+}
+
+:root[data-reduced-transparency='true'] .pf-segmented--glass {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .pf-segmented--glass {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 .pf-segmented-thumb {
   position: absolute;
   z-index: 0;
@@ -105,7 +154,7 @@
   display: flex;
   align-items: center;
   gap: 1rem;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--pane-divider, var(--border));
   overflow-x: auto;
 }
 

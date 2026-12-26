@@ -35,7 +35,7 @@ describe('piframe-opencourse-creator dev-fixtures', () => {
       '10000001-0000-4000-8000-000000000001',
       '20000001-0000-4000-8000-000000000001'
     ])
-    expect(courses.map((c) => c.slug).sort()).toEqual(['draft-python-cli', 'intro-local-first'])
+    expect(courses.map((c) => c.slug).sort()).toEqual(['draft-python-cli', 'intro-local'])
 
     for (const courseId of ids) {
       const docPath = path.join(

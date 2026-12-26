@@ -1,6 +1,6 @@
 /**
  * Typed access to build-time generated.json (stars, latest signed v* release, and
- * the 13 first-party extensions scanned from ../extensions).
+ * the 12 first-party extensions scanned from ../extensions).
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,6 +16,12 @@ export interface Release {
   asset: { size: number; downloads: number } | null
 }
 
+export interface ExtensionScreenshot {
+  dark: string
+  light: string
+  alt: string
+}
+
 export interface ExtensionEntry {
   id: string
   name: string
@@ -23,10 +29,12 @@ export interface ExtensionEntry {
   description: string
   category: 'File handlers' | 'Workspaces' | 'Chat & tools' | 'Privacy'
   surfaces: string[]
+  topics?: string[]
   fileExtensions: string[]
   filenames: string[]
   installSpec: string
   repoUrl: string
+  screenshot?: ExtensionScreenshot | null
 }
 
 export interface Generated {

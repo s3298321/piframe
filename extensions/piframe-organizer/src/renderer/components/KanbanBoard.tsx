@@ -178,9 +178,9 @@ interface KanbanColumnProps {
   onDropOnColumn: (state: TacticalState, droppedId: string | null) => void
   onDragStartCard: (id: string) => void
   onDragEndCard: () => void
-  onOpenTactical: (tacticalId: string) => void
+  onOpenTactical: (tacticalId: string, originEl?: HTMLElement | null) => void
   onContextMenuTactical: (tacticalId: string, point: { x: number; y: number }) => void
-  onQuickCreate: (state: TacticalState) => void
+  onQuickCreate: (state: TacticalState, originEl?: HTMLElement | null) => void
   onOpenAssociation: (assoc: TacticalAssociation) => void
 }
 
@@ -267,7 +267,7 @@ function KanbanColumn({
             icon="plus"
             size="sm"
             aria-label={`Add tactical goal to ${column.label}`}
-            onClick={() => onQuickCreate(column.state)}
+            onClick={(event) => onQuickCreate(column.state, event.currentTarget)}
           />
         </div>
       </header>
@@ -315,7 +315,7 @@ function KanbanColumn({
                 event.dataTransfer.setData('text/plain', tactical.id)
               }}
               onDragEnd={onDragEndCard}
-              onClick={() => onOpenTactical(tactical.id)}
+              onClick={(event) => onOpenTactical(tactical.id, event.currentTarget)}
               onContextMenu={(event) => {
                 event.preventDefault()
                 onContextMenuTactical(tactical.id, { x: event.clientX, y: event.clientY })
@@ -328,7 +328,10 @@ function KanbanColumn({
                   title={tactical.title}
                   onClick={(event) => {
                     event.stopPropagation()
-                    onOpenTactical(tactical.id)
+                    onOpenTactical(
+                      tactical.id,
+                      event.currentTarget.closest<HTMLElement>('.org-card')
+                    )
                   }}
                 >
                   {tactical.title}
@@ -376,13 +379,13 @@ export interface KanbanBoardProps {
   showArchived: boolean
   showArchivedToggle: boolean
   onToggleShowArchived: (next: boolean) => void
-  onOpenTactical: (tacticalId: string) => void
+  onOpenTactical: (tacticalId: string, originEl?: HTMLElement | null) => void
   onMoveTactical: (
     tacticalId: string,
     nextState: TacticalState
   ) => Promise<boolean | void> | boolean | void
   onSetTacticalStatus: (tacticalId: string, status: OrganizerEntityStatus) => void
-  onQuickCreate: (state: TacticalState) => void
+  onQuickCreate: (state: TacticalState, originEl?: HTMLElement | null) => void
   onOpenAssociation: (assoc: TacticalAssociation) => void
 }
 

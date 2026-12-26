@@ -28,7 +28,7 @@ const mail = `mailto:${SITE.contactEmail}`
     <h2>The piframe desktop app</h2>
     <ul>
       <li>
-        <strong>Local-first storage.</strong> Your folders, files, Pi JSONL sessions, preferences,
+        <strong>Local storage.</strong> Your folders, files, Pi JSONL sessions, preferences,
         and credentials stay on your Mac under <code>~/.pi/agent/</code>, <code>~/.piframe/</code>,
         and the folders you open. There is no piframe account or cloud sync server.
       </li>
@@ -41,6 +41,12 @@ const mail = `mailto:${SITE.contactEmail}`
         connect an MCP server, or install extensions, piframe sends requests directly to the model
         providers, MCP servers, or package registries you configured, under their respective
         privacy policies.
+      </li>
+      <li>
+        <strong>First-run onboarding catalog.</strong> On your very first launch before opening a
+        folder, piframe queries the public npm registry (<code>registry.npmjs.org</code>) to display
+        recommended official extensions and their work-type tags. You can skip onboarding or use the
+        app offline.
       </li>
       <li>
         <strong>Optional update checks.</strong> piframe checks GitHub Releases only when you click

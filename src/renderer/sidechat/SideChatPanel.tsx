@@ -1205,7 +1205,7 @@ export default function SideChatPanel({
 
   const trustPending = chat.piEnvironment.trust.state === 'pending'
   const hasConfiguredModel = chat.models.some((m) => m.available)
-  const piReady = !trustPending
+  const piReady = !trustPending && hasConfiguredModel
 
   const voiceAvailable = useMemo(() => {
     const list = chat.voiceProviders ?? []
@@ -2028,7 +2028,7 @@ export default function SideChatPanel({
           <div className="sidechat-transcript" ref={transcriptRef}>
             <div className="sidechat-scroll" ref={scroller} onScroll={onScroll}>
           <div ref={content}>
-            {chat.messages.length === 0 && chat.streamingText === null && piReady && hasConfiguredModel && (
+            {chat.messages.length === 0 && chat.streamingText === null && piReady && (
               <div className="sidechat-empty">
                 <p>Chat with pi about this vault.</p>
                 <p className="meta">
@@ -2464,7 +2464,10 @@ export default function SideChatPanel({
               />
             )}
 
-            {piReady && (
+            {piReady &&
+              availableProviders.length > 0 &&
+              activeProviderInfo &&
+              currentModelInfo && (
               <Menu
                 className="sidechat-reasoning"
                 panelClassName="chat-menu"

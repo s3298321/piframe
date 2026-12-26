@@ -16,7 +16,6 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  appendFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -30,6 +29,15 @@ import {
   writeFileSync
 } from 'node:fs'
 import path from 'node:path'
+import {
+  appendActivityLog as appendSharedActivityLog,
+  createActivityLogTools,
+  makeActivityLogEntry,
+  snippetForSummary,
+  type ActivityLogActor,
+  type ActivityLogEntry,
+  type ActivityLogFieldChange
+} from '@piframe/activity-log'
 
 const ORGANIZER_REL_ROOT = '.pi/piframe-extension-data/piframe-organizer'
 const ORGANIZER_LOG_FILENAME = 'activity.jsonl'
@@ -39,8 +47,6 @@ const MAX_ENTITY_ID_LEN = 128
 const VALID_ENTITY_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const JSON_SUFFIX = '.json'
 const ENCRYPTED_SUFFIX = '.json.pifenc'
-const SUMMARY_SNIPPET_MAX = 80
-const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
 
 type OrganizerCollection = 'purposes' | 'goals' | 'tacticals'
 type OrganizerEntityKind = 'purpose' | 'goal' | 'tactical'
@@ -53,7 +59,7 @@ type TacticalState =
   | 'benched'
   | 'done'
 
-type OrganizerLogActor = 'user' | 'agent'
+type OrganizerLogActor = ActivityLogActor
 type OrganizerLogAction =
   | 'created'
   | 'updated'
@@ -71,24 +77,8 @@ type OrganizerLogAction =
   | 'association_added'
   | 'association_removed'
 
-interface OrganizerLogFieldChange {
-  field: string
-  from: unknown
-  to: unknown
-}
-
-interface OrganizerLogEntry {
-  id: string
-  timestamp: string
-  actor: OrganizerLogActor
-  action: OrganizerLogAction
-  entityType: OrganizerEntityKind
-  entityId: string
-  entityTitle: string
-  summary: string
-  changes?: OrganizerLogFieldChange[]
-  details?: Record<string, unknown>
-}
+type OrganizerLogFieldChange = ActivityLogFieldChange
+type OrganizerLogEntry = ActivityLogEntry<OrganizerLogAction, OrganizerEntityKind>
 
 const VALID_ENTITY_KINDS = new Set<OrganizerEntityKind>(['purpose', 'goal', 'tactical'])
 const VALID_ENTITY_STATUSES = new Set<OrganizerEntityStatus>(['active', 'archived'])
@@ -99,7 +89,6 @@ const VALID_TACTICAL_STATES = new Set<TacticalState>([
   'benched',
   'done'
 ])
-const VALID_LOG_ACTORS = new Set<OrganizerLogActor>(['user', 'agent'])
 const LOG_ACTIONS_LIST: readonly OrganizerLogAction[] = [
   'created',
   'updated',
@@ -117,7 +106,6 @@ const LOG_ACTIONS_LIST: readonly OrganizerLogAction[] = [
   'association_added',
   'association_removed'
 ]
-const VALID_LOG_ACTIONS = new Set<OrganizerLogAction>(LOG_ACTIONS_LIST)
 
 interface PiToolTextContent {
   type: 'text'
@@ -958,73 +946,13 @@ function errResult(message: string): PiToolResult {
   }
 }
 
-function resolveContainedLogPath(vaultPath: string): string {
-  const expectedOrgRoot = resolveContainedOrganizerPath(vaultPath)
-  const candidate = path.join(expectedOrgRoot, ORGANIZER_LOG_FILENAME)
-  if (!isPathInsideRoot(expectedOrgRoot, candidate)) {
-    throw new Error('Organizer activity log path escapes storage root.')
-  }
-  try {
-    const st = lstatSync(candidate)
-    if (st.isSymbolicLink()) {
-      throw new Error('Organizer activity log must not be a symlink.')
-    }
-    const realCandidate = realpathSync(candidate)
-    if (realCandidate !== candidate) {
-      throw new Error('Organizer activity log path escapes canonical storage root.')
-    }
-  } catch (err) {
-    if (getNodeErrorCode(err) !== 'ENOENT') throw err
-  }
-  return candidate
-}
-
 function appendActivityLog(vaultPath: string, entries: readonly OrganizerLogEntry[]): void {
   if (entries.length === 0) return
   try {
-    const logPath = resolveContainedLogPath(vaultPath)
-    mkdirSync(path.dirname(logPath), { recursive: true })
-    const payload = `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`
-    appendFileSync(logPath, payload, 'utf8')
+    appendSharedActivityLog(vaultPath, ORGANIZER_REL_ROOT, entries, ORGANIZER_LOG_FILENAME)
   } catch {
     // Do not fail a committed disk mutation because activity log append failed.
   }
-}
-
-function readActivityLog(vaultPath: string): OrganizerLogEntry[] {
-  const logPath = resolveContainedLogPath(vaultPath)
-  if (!existsSync(logPath)) return []
-  const raw = readFileSync(logPath, 'utf8')
-  const entries: OrganizerLogEntry[] = []
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    try {
-      const parsed = JSON.parse(trimmed) as unknown
-      if (
-        typeof parsed === 'object' &&
-        parsed !== null &&
-        !Array.isArray(parsed) &&
-        typeof (parsed as { id?: unknown }).id === 'string' &&
-        typeof (parsed as { timestamp?: unknown }).timestamp === 'string' &&
-        typeof (parsed as { actor?: unknown }).actor === 'string' &&
-        typeof (parsed as { action?: unknown }).action === 'string' &&
-        typeof (parsed as { entityType?: unknown }).entityType === 'string' &&
-        typeof (parsed as { entityId?: unknown }).entityId === 'string'
-      ) {
-        entries.push(parsed as OrganizerLogEntry)
-      }
-    } catch {
-      // Skip malformed JSONL lines gracefully.
-    }
-  }
-  return entries
-}
-
-function snippetForSummary(text: string): string {
-  const oneLine = text.replace(/\s+/g, ' ').trim()
-  if (oneLine.length <= SUMMARY_SNIPPET_MAX) return oneLine
-  return `${oneLine.slice(0, SUMMARY_SNIPPET_MAX - 1)}…`
 }
 
 function entityKindLabel(kind: OrganizerEntityKind): string {
@@ -1044,18 +972,7 @@ function makeLogEntry(input: {
   changes?: OrganizerLogFieldChange[]
   details?: Record<string, unknown>
 }): OrganizerLogEntry {
-  return {
-    id: randomUUID(),
-    timestamp: input.timestamp ?? new Date().toISOString(),
-    actor: input.actor,
-    action: input.action,
-    entityType: input.entityType,
-    entityId: input.entityId,
-    entityTitle: input.entityTitle,
-    summary: input.summary,
-    ...(input.changes && input.changes.length > 0 ? { changes: input.changes } : {}),
-    ...(input.details && Object.keys(input.details).length > 0 ? { details: input.details } : {})
-  }
+  return makeActivityLogEntry(input)
 }
 
 function buildUpdateLogEntries(params: {
@@ -1180,118 +1097,6 @@ function buildUpdateLogEntries(params: {
   }
 
   return entries
-}
-
-function parseTimeBound(
-  raw: string | undefined,
-  bound: 'since' | 'until'
-): number | undefined {
-  if (raw === undefined) return undefined
-  const trimmed = raw.trim()
-  if (!trimmed) return undefined
-  const iso = ISO_DATE_ONLY_RE.test(trimmed)
-    ? `${trimmed}${bound === 'since' ? 'T00:00:00.000Z' : 'T23:59:59.999Z'}`
-    : trimmed
-  const ms = Date.parse(iso)
-  if (!Number.isFinite(ms)) {
-    throw new Error(`Invalid '${bound}' timestamp/date: '${raw}'.`)
-  }
-  return ms
-}
-
-function optionalLogActor(
-  obj: Record<string, unknown>,
-  field: string
-): OrganizerLogActor | undefined {
-  const value = optionalNonEmptyString(obj, field)
-  if (value === undefined) return undefined
-  if (!VALID_LOG_ACTORS.has(value as OrganizerLogActor)) {
-    throw new Error(`Invalid '${field}' parameter: expected 'user' or 'agent'.`)
-  }
-  return value as OrganizerLogActor
-}
-
-function optionalLogActions(obj: Record<string, unknown>): Set<OrganizerLogAction> | undefined {
-  const single = optionalNonEmptyString(obj, 'action')
-  const listRaw = obj.actions
-  if (single === undefined && listRaw === undefined) return undefined
-  const result = new Set<OrganizerLogAction>()
-  if (single !== undefined) {
-    if (!VALID_LOG_ACTIONS.has(single as OrganizerLogAction)) {
-      throw new Error(`Invalid 'action' parameter: '${single}'.`)
-    }
-    result.add(single as OrganizerLogAction)
-  }
-  if (listRaw !== undefined) {
-    if (!Array.isArray(listRaw)) {
-      throw new Error("Invalid 'actions' parameter: expected array of strings.")
-    }
-    for (const item of listRaw) {
-      if (typeof item !== 'string' || !VALID_LOG_ACTIONS.has(item as OrganizerLogAction)) {
-        throw new Error(`Invalid action in 'actions': '${String(item)}'.`)
-      }
-      result.add(item as OrganizerLogAction)
-    }
-  }
-  return result.size > 0 ? result : undefined
-}
-
-function optionalPositiveInt(
-  obj: Record<string, unknown>,
-  field: string,
-  defaultVal: number,
-  min: number,
-  max: number
-): number {
-  const raw = obj[field]
-  if (raw === undefined) return defaultVal
-  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < min) {
-    throw new Error(`Invalid '${field}' parameter: expected integer >= ${min}.`)
-  }
-  return Math.min(raw, max)
-}
-
-function matchesLogQuery(entry: OrganizerLogEntry, lowerQuery: string): boolean {
-  if (entry.entityTitle.toLowerCase().includes(lowerQuery)) return true
-  if (entry.summary.toLowerCase().includes(lowerQuery)) return true
-  if (entry.action.toLowerCase().includes(lowerQuery)) return true
-  if (entry.entityId.toLowerCase().includes(lowerQuery)) return true
-  if (entry.changes && JSON.stringify(entry.changes).toLowerCase().includes(lowerQuery)) {
-    return true
-  }
-  if (entry.details && JSON.stringify(entry.details).toLowerCase().includes(lowerQuery)) {
-    return true
-  }
-  return false
-}
-
-function filterLogEntries(
-  entries: readonly OrganizerLogEntry[],
-  filters: {
-    actor?: OrganizerLogActor
-    actions?: Set<OrganizerLogAction>
-    entityType?: OrganizerEntityKind
-    entityId?: string
-    query?: string
-    sinceMs?: number
-    untilMs?: number
-  }
-): OrganizerLogEntry[] {
-  const lowerQuery = filters.query?.trim().toLowerCase() || ''
-  return entries.filter((entry) => {
-    if (filters.actor && entry.actor !== filters.actor) return false
-    if (filters.actions && !filters.actions.has(entry.action)) return false
-    if (filters.entityType && entry.entityType !== filters.entityType) return false
-    if (filters.entityId && entry.entityId !== filters.entityId) return false
-    if (filters.sinceMs !== undefined || filters.untilMs !== undefined) {
-      const ts = Date.parse(entry.timestamp)
-      if (!Number.isFinite(ts)) return false
-      if (filters.sinceMs !== undefined && ts < filters.sinceMs) return false
-      if (filters.untilMs !== undefined && ts > filters.untilMs) return false
-    }
-    if (lowerQuery && !matchesLogQuery(entry, lowerQuery)) return false
-    return true
-  })
 }
 
 function unlinkPublicTacticalsForGoals(
@@ -2490,276 +2295,18 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       }
     },
 
-    {
-      name: 'organizer_log_search',
-      label: 'Search Organizer Activity Log',
-      description:
+    ...createActivityLogTools({
+      toolPrefix: 'organizer',
+      extensionLabel: 'Organizer',
+      relRoot: ORGANIZER_REL_ROOT,
+      filename: ORGANIZER_LOG_FILENAME,
+      actions: LOG_ACTIONS_LIST,
+      entityTypes: ['purpose', 'goal', 'tactical'] as const,
+      seedEntityTypes: ['purpose', 'goal', 'tactical'] as const,
+      searchDescription:
         'Search and filter the Organizer activity log (activity.jsonl) across user and agent actions (create, update, archive, unarchive, state change, target date changes, journal edits, associations, deletions). Supports actor, action(s), entityType, entityId, text query, date range, order, pagination, and compact output.',
-      promptSnippet: 'Search and inspect Organizer user/agent activity history',
-      parameters: {
-        type: 'object',
-        properties: {
-          actor: {
-            type: 'string',
-            enum: ['user', 'agent'],
-            description: "Filter by who performed the action ('user' in UI or 'agent' via Pi tools)."
-          },
-          action: {
-            type: 'string',
-            enum: [...LOG_ACTIONS_LIST],
-            description: 'Optional single action filter.'
-          },
-          actions: {
-            type: 'array',
-            items: { type: 'string', enum: [...LOG_ACTIONS_LIST] },
-            description: 'Optional list of actions to match (OR).'
-          },
-          entityType: {
-            type: 'string',
-            enum: ['purpose', 'goal', 'tactical'],
-            description: 'Optional entity type filter.'
-          },
-          entityId: {
-            type: 'string',
-            description: 'Optional exact entity ID to trace one item history.'
-          },
-          query: {
-            type: 'string',
-            description: 'Case-insensitive substring search across title, summary, changes, and details.'
-          },
-          since: {
-            type: 'string',
-            description: 'Inclusive lower bound (YYYY-MM-DD or ISO timestamp).'
-          },
-          until: {
-            type: 'string',
-            description: 'Inclusive upper bound (YYYY-MM-DD or ISO timestamp).'
-          },
-          order: {
-            type: 'string',
-            enum: ['desc', 'asc'],
-            description: "Sort order by timestamp: 'desc' (newest first, default) or 'asc' (oldest first)."
-          },
-          limit: {
-            type: 'integer',
-            description: 'Maximum number of entries to return (default 50, max 200).'
-          },
-          offset: {
-            type: 'integer',
-            description: 'Number of matching entries to skip for pagination (default 0).'
-          },
-          compact: {
-            type: 'boolean',
-            description: 'When true, omits verbose changes/details payloads for token-efficient scanning.'
-          }
-        },
-        additionalProperties: false
-      },
-      annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
-      executionMode: 'parallel',
-      async execute(_id, params, _sig, _onUpdate, ctx) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const actor = optionalLogActor(rec, 'actor')
-          const actions = optionalLogActions(rec)
-          const entityType = optionalEntityKind(rec, 'entityType')
-          const entityId = optionalNonEmptyString(rec, 'entityId')
-          const query = optionalString(rec, 'query')
-          const sinceMs = parseTimeBound(optionalNonEmptyString(rec, 'since'), 'since')
-          const untilMs = parseTimeBound(optionalNonEmptyString(rec, 'until'), 'until')
-          const orderRaw = optionalNonEmptyString(rec, 'order') ?? 'desc'
-          if (orderRaw !== 'desc' && orderRaw !== 'asc') {
-            return errResult("Invalid 'order' parameter: expected 'desc' or 'asc'.")
-          }
-          const limit = optionalPositiveInt(rec, 'limit', 50, 1, 200)
-          const offset = optionalPositiveInt(rec, 'offset', 0, 0, 100_000)
-          const compact = optionalBoolean(rec, 'compact') ?? false
-
-          const allEntries = readActivityLog(vaultPath)
-          const matched = filterLogEntries(allEntries, {
-            actor,
-            actions,
-            entityType,
-            entityId,
-            query,
-            sinceMs,
-            untilMs
-          })
-
-          const ordered = orderRaw === 'desc' ? [...matched].reverse() : matched
-          const sliced = ordered.slice(offset, offset + limit)
-          const entries = compact
-            ? sliced.map(({ id, timestamp, actor: a, action, entityType: et, entityId: eid, entityTitle, summary }) => ({
-                id,
-                timestamp,
-                actor: a,
-                action,
-                entityType: et,
-                entityId: eid,
-                entityTitle,
-                summary
-              }))
-            : sliced
-
-          return okJson({
-            totalMatched: matched.length,
-            returned: entries.length,
-            offset,
-            limit,
-            hasMore: offset + entries.length < matched.length,
-            entries
-          })
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
-      }
-    },
-
-    {
-      name: 'organizer_log_summary',
-      label: 'Summarize Organizer Activity Log',
-      description:
-        'Return a compact statistical overview of Organizer activity (counts by actor, action, entity type, daily breakdown, and most active entities) over an optional date range or filter, without dumping raw log entries.',
-      promptSnippet: 'Get high-level summary stats of Organizer activity log',
-      parameters: {
-        type: 'object',
-        properties: {
-          actor: {
-            type: 'string',
-            enum: ['user', 'agent'],
-            description: "Optional actor filter ('user' or 'agent')."
-          },
-          entityType: {
-            type: 'string',
-            enum: ['purpose', 'goal', 'tactical'],
-            description: 'Optional entity type filter.'
-          },
-          entityId: {
-            type: 'string',
-            description: 'Optional exact entity ID filter.'
-          },
-          since: {
-            type: 'string',
-            description: 'Inclusive lower bound (YYYY-MM-DD or ISO timestamp).'
-          },
-          until: {
-            type: 'string',
-            description: 'Inclusive upper bound (YYYY-MM-DD or ISO timestamp).'
-          },
-          topEntitiesLimit: {
-            type: 'integer',
-            description: 'Maximum number of top active entities to return (default 10, max 50).'
-          }
-        },
-        additionalProperties: false
-      },
-      annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false },
-      executionMode: 'parallel',
-      async execute(_id, params, _sig, _onUpdate, ctx) {
-        const vaultPath = resolveVaultPath(ctx)
-        if (!vaultPath) return errResult('No active vault found.')
-        try {
-          const rec = asRecord(params)
-          const actor = optionalLogActor(rec, 'actor')
-          const entityType = optionalEntityKind(rec, 'entityType')
-          const entityId = optionalNonEmptyString(rec, 'entityId')
-          const sinceMs = parseTimeBound(optionalNonEmptyString(rec, 'since'), 'since')
-          const untilMs = parseTimeBound(optionalNonEmptyString(rec, 'until'), 'until')
-          const topEntitiesLimit = optionalPositiveInt(rec, 'topEntitiesLimit', 10, 1, 50)
-
-          const allEntries = readActivityLog(vaultPath)
-          const matched = filterLogEntries(allEntries, {
-            actor,
-            entityType,
-            entityId,
-            sinceMs,
-            untilMs
-          })
-
-          const byActor: Record<OrganizerLogActor, number> = { user: 0, agent: 0 }
-          const byAction: Record<string, number> = {}
-          const byEntityType: Record<OrganizerEntityKind, number> = {
-            purpose: 0,
-            goal: 0,
-            tactical: 0
-          }
-          const byDayMap = new Map<string, { date: string; count: number; user: number; agent: number }>()
-          const entityMap = new Map<
-            string,
-            {
-              entityType: OrganizerEntityKind
-              entityId: string
-              entityTitle: string
-              count: number
-              lastTimestamp: string
-            }
-          >()
-
-          for (const entry of matched) {
-            if (entry.actor === 'user' || entry.actor === 'agent') {
-              byActor[entry.actor] += 1
-            }
-            byAction[entry.action] = (byAction[entry.action] ?? 0) + 1
-            if (
-              entry.entityType === 'purpose' ||
-              entry.entityType === 'goal' ||
-              entry.entityType === 'tactical'
-            ) {
-              byEntityType[entry.entityType] += 1
-            }
-
-            const day = entry.timestamp.slice(0, 10)
-            let dayBucket = byDayMap.get(day)
-            if (!dayBucket) {
-              dayBucket = { date: day, count: 0, user: 0, agent: 0 }
-              byDayMap.set(day, dayBucket)
-            }
-            dayBucket.count += 1
-            if (entry.actor === 'user') dayBucket.user += 1
-            if (entry.actor === 'agent') dayBucket.agent += 1
-
-            const key = `${entry.entityType}:${entry.entityId}`
-            const existing = entityMap.get(key)
-            if (existing) {
-              existing.count += 1
-              existing.entityTitle = entry.entityTitle
-              existing.lastTimestamp = entry.timestamp
-            } else {
-              entityMap.set(key, {
-                entityType: entry.entityType,
-                entityId: entry.entityId,
-                entityTitle: entry.entityTitle,
-                count: 1,
-                lastTimestamp: entry.timestamp
-              })
-            }
-          }
-
-          const byDay = [...byDayMap.values()].sort((a, b) => b.date.localeCompare(a.date))
-          const topEntities = [...entityMap.values()]
-            .sort(
-              (a, b) =>
-                b.count - a.count || b.lastTimestamp.localeCompare(a.lastTimestamp)
-            )
-            .slice(0, topEntitiesLimit)
-
-          return okJson({
-            totalEntries: matched.length,
-            firstTimestamp: matched.length > 0 ? matched[0]!.timestamp : null,
-            lastTimestamp: matched.length > 0 ? matched[matched.length - 1]!.timestamp : null,
-            byActor,
-            byAction,
-            byEntityType,
-            byDay,
-            topEntities
-          })
-        } catch (err) {
-          return errResult(err instanceof Error ? err.message : String(err))
-        }
-      }
-    }
+      resolveVaultPath
+    })
   ]
 }
 

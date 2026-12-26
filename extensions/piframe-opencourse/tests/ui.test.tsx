@@ -133,7 +133,8 @@ describe('piframe-opencourse UI & ChatBlock components', () => {
     })
     await flush()
 
-    expect(container.textContent).toContain('Your content')
+    expect(container.querySelector('.library-head h1')).toBeNull()
+    expect(container.textContent).not.toContain('Your content')
     expect(container.textContent).toContain('Python 101')
     expect(container.querySelector('.oc-topbar [role="radiogroup"]')).toBeNull()
 
@@ -161,7 +162,7 @@ describe('piframe-opencourse UI & ChatBlock components', () => {
     })
     await flush()
     const docsHost = container.querySelector<HTMLElement>('.oc-space-host[data-section="documents"]')!
-    expect(docsHost.textContent).toContain('Your content')
+    expect(docsHost.querySelector('.library-head h1')).toBeNull()
     expect(docsHost.textContent).toContain('No documents imported yet')
     expect(docsHost.querySelector('.library-head .actions')).toBeNull()
     const docAddBtn = docsHost.querySelector<HTMLButtonElement>('.documents-library-list .library-add-button')!
