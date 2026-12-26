@@ -119,25 +119,38 @@ describe('shared contracts', () => {
     )
 
     // Single outer frosted-grain canvas on writing-window only.
-    expect(stylesCss).toMatch(/\.app\.writing-window\s*\{[\s\S]*?background-color:\s*var\(--glass\)/)
-    expect(stylesCss).toMatch(/\.app\.writing-window\s*\{[\s\S]*?background-image:\s*var\(--glass-grain\)/)
+    expect(stylesCss).toMatch(/\.app\.writing-window\s*\{[^}]*background-color:\s*var\(--glass\)/)
+    expect(stylesCss).toMatch(/\.app\.writing-window\s*\{[^}]*background-image:\s*var\(--glass-grain\)/)
 
     // Titlebar, left-ribbon, and sidechat are transparent with no dividing borders.
-    expect(stylesCss).toMatch(/\.titlebar\s*\{[\s\S]*?background:\s*transparent;/)
+    expect(stylesCss).toMatch(/\.titlebar\s*\{[^}]*background:\s*transparent;/)
     expect(stylesCss).not.toMatch(/\.titlebar\s*\{[^}]*border-bottom:\s*1px/)
-    expect(stylesCss).toMatch(/\.left-ribbon\s*\{[\s\S]*?background:\s*transparent;/)
+    expect(stylesCss).toMatch(/\.left-ribbon\s*\{[^}]*background:\s*transparent;/)
     expect(stylesCss).not.toMatch(/\.left-ribbon\s*\{[^}]*border-right:\s*1px/)
-    expect(stylesCss).toMatch(/\.sidechat\s*\{[\s\S]*?background:\s*transparent;/)
+    expect(stylesCss).toMatch(/\.sidechat\s*\{[^}]*background:\s*transparent;/)
     expect(stylesCss).not.toMatch(/\.sidechat\s*\{[^}]*border-left:\s*1px/)
 
-    // File tree sidebar and terminal header use solid tinted surface inside rounded card.
+    // File tree sidebar and terminal header use solid tinted surface distinct from Panda reduced-transparency --glass (#f6f4f0).
     expect(stylesCss).not.toMatch(/\.sidebar\.writing-sidebar\s*\{[^}]*background-color:\s*var\(--sidebar-bg\)/)
+    expect(stylesCss).toMatch(
+      /\.sidebar\.writing-sidebar\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--card\)\s*78%,\s*var\(--bg\)\)/
+    )
     expect(terminalCss).not.toMatch(/\.terminal-header\s*\{[^}]*background:\s*var\(--sidebar-bg\)/)
+    expect(terminalCss).toMatch(
+      /\.terminal-header\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--card\)\s*78%,\s*var\(--bg\)\)/
+    )
 
-    // Center workspace island is rounded, opaque, borderless, and inset when chat is closed.
-    expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[\s\S]*?border-radius:\s*var\(--pf-radius-xl,\s*12px\)/)
-    expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[\s\S]*?background:\s*var\(--bg\)/)
+    // Center workspace island is rounded, opaque, borderless, inset when chat is closed,
+    // and keeps a hairline outline under reduced-transparency / high-contrast modes.
+    expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[^}]*border-radius:\s*var\(--pf-radius-xl,\s*12px\)/)
+    expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[^}]*background:\s*var\(--bg\)/)
     expect(workspaceCss).toMatch(/\.body\[data-chat-open='false'\]\s*>\s*\.piframe-center-column/)
+    expect(workspaceCss).toMatch(
+      /:root\[data-reduced-transparency='true'\]\s+\.piframe-center-column\s*\{[^}]*box-shadow:\s*0 0 0 1px var\(--border\)/
+    )
+    expect(workspaceCss).toMatch(
+      /@media\s*\(prefers-reduced-transparency:\s*reduce\),\s*\(prefers-contrast:\s*more\)\s*\{[\s\S]*?\.piframe-center-column\s*\{[^}]*box-shadow:\s*0 0 0 1px var\(--border\)/
+    )
     expect(appSource).toContain('data-chat-open={String(settings.chatOpen)}')
     expect(stylesCss).not.toMatch(/:root\[data-appearance='light'\]\s+\.titlebar\b/)
   })
@@ -148,15 +161,15 @@ describe('shared contracts', () => {
       'utf8'
     )
     expect(css).toMatch(
-      /\.sidechat-header,\s*\.sidechat-sessions-header\s*\{[\s\S]*?height:\s*var\(--sidechat-header-height\)[\s\S]*?border-radius:\s*var\(--pf-radius-pill,\s*999px\)[\s\S]*?background:\s*var\(--composer-bg\)[\s\S]*?border:\s*1px solid var\(--border\)/
+      /\.sidechat-header,\s*\.sidechat-sessions-header\s*\{[^}]*height:\s*var\(--sidechat-header-height\)[^}]*border-radius:\s*var\(--pf-radius-pill,\s*999px\)[^}]*background:\s*var\(--composer-bg\)[^}]*border:\s*1px solid var\(--border\)/
     )
     expect(css).not.toMatch(/\.sidechat-header,\s*\.sidechat-sessions-header\s*\{[^}]*border-bottom:\s*1px/)
-    expect(css).toMatch(/\.sidechat-sessions-header:focus-within\s*\{[\s\S]*?border-color:\s*var\(--accent\)/)
+    expect(css).toMatch(/\.sidechat-sessions-header:focus-within\s*\{[^}]*border-color:\s*var\(--accent\)/)
     expect(css).toMatch(
-      /\.sidechat-sessions-search input\[type=search\]\s*\{[\s\S]*?border:\s*0;[\s\S]*?background:\s*transparent;/
+      /\.sidechat-sessions-search input\[type=search\]\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;/
     )
     expect(css).toMatch(
-      /\.sidechat-sessions-search input\[type=search\]:focus\s*\{[\s\S]*?box-shadow:\s*none;/
+      /\.sidechat-sessions-search input\[type=search\]:focus\s*\{[^}]*box-shadow:\s*none;/
     )
   })
 })

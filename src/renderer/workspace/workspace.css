@@ -19,6 +19,17 @@
   margin-right: 10px;
 }
 
+/* Preserve a crisp rounded island silhouette when vibrancy/translucency is disabled or high contrast is active. */
+:root[data-reduced-transparency='true'] .piframe-center-column {
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .piframe-center-column {
+    box-shadow: 0 0 0 1px var(--border);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .piframe-center-column {
     transition: none;
