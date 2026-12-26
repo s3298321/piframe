@@ -1619,7 +1619,7 @@ function VaultWorkspaceShell({
         </Banner>
       )}
 
-      <div className="body">
+      <div className="body" data-chat-open={String(settings.chatOpen)}>
         <LeftRibbon
           activeWorkspaceId={effectiveWorkspaceId}
           workspaces={extensions.workspaces}

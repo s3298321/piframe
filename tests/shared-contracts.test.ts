@@ -99,4 +99,45 @@ describe('shared contracts', () => {
     expect(css).toContain('.left-ribbon-item.is-settling')
     expect(css).toContain('prefers-reduced-motion: reduce')
   })
+
+  it('defines unified frosted-grain shell canvas and borderless rounded workspace card', () => {
+    const stylesCss = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    const workspaceCss = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/workspace/workspace.css'),
+      'utf8'
+    )
+    const terminalCss = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/terminal/terminal.css'),
+      'utf8'
+    )
+    const appSource = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/App.tsx'),
+      'utf8'
+    )
+
+    // Single outer frosted-grain canvas on writing-window only.
+    expect(stylesCss).toMatch(/\.app\.writing-window\s*\{[\s\S]*?background-color:\s*var\(--glass\)/)
+    expect(stylesCss).toMatch(/\.app\.writing-window\s*\{[\s\S]*?background-image:\s*var\(--glass-grain\)/)
+
+    // Titlebar, left-ribbon, and sidechat are transparent with no dividing borders.
+    expect(stylesCss).toMatch(/\.titlebar\s*\{[\s\S]*?background:\s*transparent;/)
+    expect(stylesCss).not.toMatch(/\.titlebar\s*\{[^}]*border-bottom:\s*1px/)
+    expect(stylesCss).toMatch(/\.left-ribbon\s*\{[\s\S]*?background:\s*transparent;/)
+    expect(stylesCss).not.toMatch(/\.left-ribbon\s*\{[^}]*border-right:\s*1px/)
+    expect(stylesCss).toMatch(/\.sidechat\s*\{[\s\S]*?background:\s*transparent;/)
+    expect(stylesCss).not.toMatch(/\.sidechat\s*\{[^}]*border-left:\s*1px/)
+
+    // File tree sidebar and terminal header use solid tinted surface inside rounded card.
+    expect(stylesCss).not.toMatch(/\.sidebar\.writing-sidebar\s*\{[^}]*background-color:\s*var\(--sidebar-bg\)/)
+    expect(terminalCss).not.toMatch(/\.terminal-header\s*\{[^}]*background:\s*var\(--sidebar-bg\)/)
+
+    // Center workspace island is rounded, opaque, borderless, and inset when chat is closed.
+    expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[\s\S]*?border-radius:\s*var\(--pf-radius-xl,\s*12px\)/)
+    expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[\s\S]*?background:\s*var\(--bg\)/)
+    expect(workspaceCss).toMatch(/\.body\[data-chat-open='false'\]\s*>\s*\.piframe-center-column/)
+    expect(appSource).toContain('data-chat-open={String(settings.chatOpen)}')
+  })
 })
