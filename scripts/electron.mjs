@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { build, createServer } from 'vite'
+import { ensureDevEnvironment, ensureRepoExtensionsBuilt } from './dev-env.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const rootDir = resolve(__dirname, '..')
@@ -174,7 +175,39 @@ function waitForInitialWatchBuild(watcher, onRebuild) {
   })
 }
 
+export function parseDevCliOptions(argv, env = process.env) {
+  const args = Array.isArray(argv) ? argv : []
+  const envIsolated = env.PIFRAME_DEV_ISOLATED?.trim().toLowerCase()
+  const disabledByEnv = envIsolated === '0' || envIsolated === 'false'
+  const isolate = !disabledByEnv && !args.includes('--no-isolate')
+  const reset = args.includes('--reset')
+  return { isolate, reset }
+}
+
+export function buildDevElectronEnv(baseEnv, rendererUrl, devEnv) {
+  const env = { ...baseEnv, ELECTRON_RENDERER_URL: rendererUrl }
+  delete env.ELECTRON_RUN_AS_NODE
+  if (devEnv) {
+    env.PIFRAME_HOME = devEnv.piframeHomeDir
+    env.PI_CODING_AGENT_DIR = devEnv.piAgentDir
+    env.PIFRAME_USER_DATA_DIR = devEnv.userDataDir
+    delete env.PI_CODING_AGENT_SESSION_DIR
+  }
+  return env
+}
+
 async function runDev() {
+  const { isolate, reset } = parseDevCliOptions(process.argv.slice(3), process.env)
+  let devEnv = null
+  if (isolate) {
+    ensureRepoExtensionsBuilt(rootDir)
+    devEnv = await ensureDevEnvironment({ repoRoot: rootDir, reset })
+    const status = devEnv.created ? (reset ? 'reset & scaffolded' : 'scaffolded') : 'reused'
+    console.log(`[piframe dev] Using isolated env (${status}): ${devEnv.devRoot}`)
+    console.log(`[piframe dev] Dev vault: ${devEnv.vaultDir}`)
+    console.log(`[piframe dev] Reset anytime with: npm run dev:reset`)
+  }
+
   rmSync(outDir, { recursive: true, force: true })
 
   const rendererServer = await createServer(createRendererConfig('development'))
@@ -191,8 +224,7 @@ async function runDev() {
   let shuttingDown = false
 
   function launchElectron() {
-    const env = { ...process.env, ELECTRON_RENDERER_URL: rendererUrl }
-    delete env.ELECTRON_RUN_AS_NODE
+    const env = buildDevElectronEnv(process.env, rendererUrl, devEnv)
 
     const child = spawn(electronBinary, ['.'], {
       cwd: rootDir,
@@ -280,15 +312,21 @@ async function runPreview() {
   })
 }
 
-const command = process.argv[2] ?? 'build'
+async function runCli() {
+  const command = process.argv[2] ?? 'build'
 
-if (command === 'build') {
-  await runBuild()
-} else if (command === 'dev') {
-  await runDev()
-} else if (command === 'preview') {
-  await runPreview()
-} else {
-  console.error(`Unknown command: ${command}. Expected one of: dev, build, preview.`)
-  process.exit(1)
+  if (command === 'build') {
+    await runBuild()
+  } else if (command === 'dev') {
+    await runDev()
+  } else if (command === 'preview') {
+    await runPreview()
+  } else {
+    console.error(`Unknown command: ${command}. Expected one of: dev, build, preview.`)
+    process.exit(1)
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await runCli()
 }

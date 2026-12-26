@@ -10,6 +10,7 @@
   },
   "scripts": {
     "dev": "node scripts/electron.mjs dev",
+    "dev:reset": "node scripts/dev-env.mjs --reset",
     "build": "npm run build:ui && node scripts/electron.mjs build",
     "preview": "node scripts/electron.mjs preview",
     "typecheck": "tsc --noEmit -p packages/piframe-ui/tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
