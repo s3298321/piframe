@@ -27,6 +27,8 @@ export interface MenuItem {
   headingBefore?: string
   checked?: boolean
   checkType?: 'checkbox' | 'radio'
+  hideCheck?: boolean
+  closeOnSelect?: boolean
   danger?: boolean
   disabled?: boolean
   children?: MenuItem[]
@@ -77,7 +79,7 @@ function MenuPortal({
   focusRequestTick = 0
 }: MenuPortalProps): JSX.Element | null {
   const [at, setAt] = useState<{ top: number; left: number } | null>(null)
-  const [active, setActive] = useState(0)
+  const [active, setActive] = useState(-1)
   const [openSubmenuIndex, setOpenSubmenuIndex] = useState<number | null>(null)
   const [submenuAutoFocus, setSubmenuAutoFocus] = useState(false)
   const [submenuFocusTick, setSubmenuFocusTick] = useState(0)
@@ -203,14 +205,16 @@ function MenuPortal({
   useEffect(() => {
     if (!open) return
     clearSubmenu()
-    if (isSubmenu && !autoFocusOnOpen) {
-      setActive(-1)
+    if (isSubmenu && autoFocusOnOpen) {
+      const firstEnabled = itemsRef.current.findIndex((item) => !item.disabled)
+      setActive(firstEnabled)
+      panel.current?.focus()
       return
     }
-    const checked = itemsRef.current.findIndex((item) => item.checked && !item.disabled)
-    const firstEnabled = itemsRef.current.findIndex((item) => !item.disabled)
-    setActive(checked >= 0 ? checked : firstEnabled)
-    panel.current?.focus()
+    setActive(-1)
+    if (!isSubmenu) {
+      panel.current?.focus()
+    }
   }, [open, point, isSubmenu, autoFocusOnOpen, clearSubmenu])
 
   useEffect(() => {
@@ -272,7 +276,8 @@ function MenuPortal({
       openSubmenu(index, fromKeyboard)
       return
     }
-    if (closeOnSelect) closeRoot(true)
+    const shouldClose = item.closeOnSelect ?? closeOnSelect
+    if (shouldClose) closeRoot(true)
     else panel.current?.focus({ preventScroll: true })
     item.onSelect?.()
   }
@@ -375,6 +380,11 @@ function MenuPortal({
             left: at?.left ?? -9999,
             visibility: at ? 'visible' : 'hidden'
           }}
+          onMouseLeave={() => {
+            if (openSubmenuIndexRef.current === null) {
+              setActive(-1)
+            }
+          }}
           onKeyDown={onKeyDown}
         >
           {heading && (
@@ -414,6 +424,8 @@ function MenuPortal({
                   className={`pf-menu-item menu-item${
                     !item.disabled && (i === active || submenuOpen) ? ' active' : ''
                   }${item.danger ? ' danger' : ''}${item.checked ? ' checked' : ''}${
+                    item.hideCheck ? ' pf-menu-item--no-check' : ''
+                  }${
                     item.className ? ` ${item.className}` : ''
                   }`}
                   onMouseEnter={() => {

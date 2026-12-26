@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { describe, expect, it } from 'vitest'
+import TitleBar from '../../src/renderer/components/TitleBar'
 import {
   BOND_THEME,
   PANDA_THEME,
@@ -69,5 +72,45 @@ describe('DOM core utilities (DOMPurify, Shiki, MathML quoting, Themes)', () => 
     )
     expect(document.documentElement.dataset.appearance).toBe('light')
     expect(document.getElementById('piframe-panda-dark-chrome')).not.toBeNull()
+  })
+
+  it('renders TitleBar without Panda dark-chrome attribute so it inherits the frosted shell canvas', () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const prevResizeObserver = globalThis.ResizeObserver
+    if (typeof globalThis.ResizeObserver === 'undefined') {
+      globalThis.ResizeObserver = class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      } as unknown as typeof ResizeObserver
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => {
+        root.render(
+          <TitleBar
+            vault={{ path: '/tmp/vault', name: 'vault', lastOpenedAt: 0 }}
+            activeTitle="Doc.md"
+            chatOpen={true}
+            onToggleChat={() => undefined}
+          />
+        )
+      })
+      const header = host.querySelector('header.titlebar')
+      expect(header).not.toBeNull()
+      expect(header?.hasAttribute('data-dark-chrome')).toBe(false)
+    } finally {
+      act(() => {
+        root.unmount()
+      })
+      host.remove()
+      if (prevResizeObserver === undefined) {
+        delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver
+      } else {
+        globalThis.ResizeObserver = prevResizeObserver
+      }
+    }
   })
 })

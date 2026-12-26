@@ -1,0 +1,102 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { ProjectTrustStore, SessionManager } from '@earendil-works/pi-coding-agent'
+import { afterEach, describe, expect, it } from 'vitest'
+import { discoverRepoExtensions, ensureDevEnvironment } from '../../scripts/dev-env.mjs'
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '../..')
+
+const tempDirs: string[] = []
+afterEach(() => {
+  for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true })
+})
+
+describe('full repo dev environment end-to-end scaffold', () => {
+  it('registers all 13 repo extensions, seeds all fixtures & Pi sessions, persists edits, and keeps dev-fixtures out of npm files', async () => {
+    const devTarget = path.join(mkdtempSync(path.join(tmpdir(), 'piframe-e2e-dev-')), 'env')
+    tempDirs.push(path.dirname(devTarget))
+
+    const envResult = await ensureDevEnvironment({
+      repoRoot: REPO_ROOT,
+      env: { PIFRAME_DEV_DIR: devTarget }
+    })
+
+    expect(envResult.created).toBe(true)
+    expect(envResult.extensions).toHaveLength(13)
+    expect(envResult.extensions).toContain('piframe-ask-questions')
+    expect(envResult.extensions).toContain('piframe-awareness')
+
+    const piSettings = JSON.parse(
+      readFileSync(path.join(envResult.piAgentDir, 'settings.json'), 'utf8')
+    ) as { packages: string[] }
+    expect(piSettings.packages).toHaveLength(13)
+
+    // Pre-trusted vault and blank auth/models
+    expect(new ProjectTrustStore(envResult.piAgentDir).get(envResult.vaultDir)).toBe(true)
+    expect(existsSync(path.join(envResult.piAgentDir, 'auth.json'))).toBe(false)
+    expect(existsSync(path.join(envResult.piAgentDir, 'models.json'))).toBe(false)
+
+    // Expected vault fixtures from static + dynamic extensions
+    const expectedVaultPaths = [
+      'Welcome.md',
+      'notes/architecture-notes.md',
+      'code/hello.ts',
+      'code/config.json',
+      'code/Makefile',
+      'diagrams/system-overview.svg',
+      'notebooks/data-exploration.ipynb',
+      'documents/project-brief.docx',
+      'spreadsheets/budget-tracker.xlsx',
+      'documents/sample-spec.pdf',
+      '.piflock-vault',
+      'private/.pifprivate',
+      'private/secret-notes.md.pifenc',
+      '.pi/piframe-extension-data/piframe-organizer/purposes/Build Local-First Tools--p-local-first.json',
+      '.pi/piframe-extension-data/piframe-opencourse/courses/10000001-0000-4000-8000-000000000001/document.json',
+      '.pi/piframe-extension-data/piframe-opencourse/courses/20000001-0000-4000-8000-000000000001/document.json'
+    ]
+    for (const rel of expectedVaultPaths) {
+      expect(existsSync(path.join(envResult.vaultDir, rel)), `missing vault fixture: ${rel}`).toBe(
+        true
+      )
+    }
+
+    // Expected pi-agent memory fixtures
+    expect(
+      existsSync(
+        path.join(
+          envResult.piAgentDir,
+          'piframe-extension-data/piframe-memory/user/developer-profile.md'
+        )
+      )
+    ).toBe(true)
+
+    // Seeded Pi JSONL sessions load cleanly
+    expect(envResult.seededSessions.length).toBeGreaterThanOrEqual(2)
+    for (const sessionFile of envResult.seededSessions) {
+      const sm = SessionManager.open(sessionFile)
+      expect(sm.getHeader()?.cwd).toBe(envResult.vaultDir)
+      expect(sm.getSessionName()).toBeTruthy()
+    }
+
+    // Re-running reuses and preserves user files
+    writeFileSync(path.join(envResult.vaultDir, 'user-note.md'), 'persisted\n', 'utf8')
+    const second = await ensureDevEnvironment({
+      repoRoot: REPO_ROOT,
+      env: { PIFRAME_DEV_DIR: devTarget }
+    })
+    expect(second.created).toBe(false)
+    expect(readFileSync(path.join(second.vaultDir, 'user-note.md'), 'utf8')).toBe('persisted\n')
+
+    // Publish hygiene: no extension package.json "files" allowlist includes dev-fixtures
+    for (const ext of discoverRepoExtensions(REPO_ROOT)) {
+      const files = Array.isArray(ext.pkg.files) ? (ext.pkg.files as string[]) : []
+      expect(files.length, `${ext.id} should declare an explicit files allowlist`).toBeGreaterThan(0)
+      expect(
+        files.some((entry) => entry.includes('dev-fixtures')),
+        `${ext.id} must not publish dev-fixtures`
+      ).toBe(false)
+    }
+  })
+})

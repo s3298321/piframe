@@ -165,7 +165,17 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         ])
       },
       app: {
-        openExternal: vi.fn(async () => undefined)
+        openExternal: vi.fn(async () => undefined),
+        getRuntimeInfo: vi.fn(async () => ({
+          appVersion: '0.1.0',
+          electronVersion: '45.8.2',
+          chromeVersion: '146.0.7680.172',
+          nodeVersion: '22.22.0',
+          platform: 'darwin',
+          arch: 'arm64',
+          license: 'MIT',
+          repositoryUrl: 'https://github.com/s3298321/piframe'
+        }))
       }
     }
 
@@ -371,9 +381,16 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     await flushReact()
 
     expect(document.body.textContent).toContain('piframe')
-    expect(document.body.textContent).toContain('v0.1.0')
+    expect(document.body.textContent).toContain('0.1.0')
     expect(document.body.textContent).toContain('1.10.0')
-    expect(document.body.textContent).toContain('Loaded: 1 extension(s)')
+    expect(document.body.textContent).toContain('45.8.2')
+    expect(document.body.textContent).toContain('146.0.7680.172')
+    expect(document.body.textContent).toContain('22.22.0')
+    expect(document.body.textContent).toContain('macOS')
+    expect(document.body.textContent).toContain('arm64')
+    expect(document.body.textContent).toContain('MIT')
+    expect(document.body.textContent).toContain('github.com/s3298321/piframe')
+    expect(document.body.textContent).toContain('1 extension')
   })
 
   it('shows extension install feedback floating under the install block, auto-dismisses success after 3s, and keeps errors', async () => {
@@ -445,7 +462,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       expect(onPackageProgress).not.toHaveBeenCalled()
 
       const installBlock = document.body.querySelector('.settings-install-block')!
-      const installCard = installBlock.querySelector('.settings-install-card')!
+      const installCard = installBlock.querySelector('.settings-install-section')!
       const input = installBlock.querySelector('input[type="text"]') as HTMLInputElement
       const form = installBlock.querySelector('form') as HTMLFormElement
       const setInputValue = Object.getOwnPropertyDescriptor(
@@ -642,7 +659,17 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         }
       },
       app: {
-        openExternal: vi.fn(async () => undefined)
+        openExternal: vi.fn(async () => undefined),
+        getRuntimeInfo: vi.fn(async () => ({
+          appVersion: '0.1.0',
+          electronVersion: '45.8.2',
+          chromeVersion: '146.0.7680.172',
+          nodeVersion: '22.22.0',
+          platform: 'darwin',
+          arch: 'arm64',
+          license: 'MIT',
+          repositoryUrl: 'https://github.com/s3298321/piframe'
+        }))
       }
     }
 
@@ -1039,7 +1066,17 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         list: vi.fn(async () => [])
       },
       app: {
-        openExternal: vi.fn(async () => undefined)
+        openExternal: vi.fn(async () => undefined),
+        getRuntimeInfo: vi.fn(async () => ({
+          appVersion: '0.1.0',
+          electronVersion: '45.8.2',
+          chromeVersion: '146.0.7680.172',
+          nodeVersion: '22.22.0',
+          platform: 'darwin',
+          arch: 'arm64',
+          license: 'MIT',
+          repositoryUrl: 'https://github.com/s3298321/piframe'
+        }))
       }
     }
 
@@ -1069,7 +1106,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     // 1. Neither provider configured -> all three dropdowns are empty & disabled, no banner inside Voice Mode card
     await renderModal('none-configured')
 
-    const voiceCard = document.body.querySelector('.settings-voice-card') as HTMLElement
+    const voiceCard = document.body.querySelector('.settings-voice-section') as HTMLElement
     expect(voiceCard).not.toBeNull()
     expect(voiceCard.querySelector('.settings-title-gen-callout')).toBeNull()
     expect(voiceCard.textContent).toContain('OpenAI GPT-Live')
@@ -1096,7 +1133,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     currentVoiceProviders = makeProviders(true, false)
     await renderModal('openai-only')
 
-    const voiceCard2 = document.body.querySelector('.settings-voice-card') as HTMLElement
+    const voiceCard2 = document.body.querySelector('.settings-voice-section') as HTMLElement
     providerSelect = voiceCard2.querySelector(
       'select[aria-label="Voice mode provider"]'
     ) as HTMLSelectElement
@@ -1116,7 +1153,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     currentVoiceProviders = makeProviders(true, true)
     await renderModal('both-configured')
 
-    const voiceCard3 = document.body.querySelector('.settings-voice-card') as HTMLElement
+    const voiceCard3 = document.body.querySelector('.settings-voice-section') as HTMLElement
     providerSelect = voiceCard3.querySelector(
       'select[aria-label="Voice mode provider"]'
     ) as HTMLSelectElement
@@ -1211,7 +1248,17 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         list: vi.fn(async () => [])
       },
       app: {
-        openExternal: vi.fn(async () => undefined)
+        openExternal: vi.fn(async () => undefined),
+        getRuntimeInfo: vi.fn(async () => ({
+          appVersion: '0.1.0',
+          electronVersion: '45.8.2',
+          chromeVersion: '146.0.7680.172',
+          nodeVersion: '22.22.0',
+          platform: 'darwin',
+          arch: 'arm64',
+          license: 'MIT',
+          repositoryUrl: 'https://github.com/s3298321/piframe'
+        }))
       }
     }
 
@@ -1379,7 +1426,17 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         ])
       },
       app: {
-        openExternal: vi.fn(async () => undefined)
+        openExternal: vi.fn(async () => undefined),
+        getRuntimeInfo: vi.fn(async () => ({
+          appVersion: '0.1.0',
+          electronVersion: '45.8.2',
+          chromeVersion: '146.0.7680.172',
+          nodeVersion: '22.22.0',
+          platform: 'darwin',
+          arch: 'arm64',
+          license: 'MIT',
+          repositoryUrl: 'https://github.com/s3298321/piframe'
+        }))
       }
     }
 
@@ -1508,7 +1565,17 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
         list: vi.fn(async () => [])
       },
       app: {
-        openExternal: vi.fn(async () => undefined)
+        openExternal: vi.fn(async () => undefined),
+        getRuntimeInfo: vi.fn(async () => ({
+          appVersion: '0.1.0',
+          electronVersion: '45.8.2',
+          chromeVersion: '146.0.7680.172',
+          nodeVersion: '22.22.0',
+          platform: 'darwin',
+          arch: 'arm64',
+          license: 'MIT',
+          repositoryUrl: 'https://github.com/s3298321/piframe'
+        }))
       }
     }
 
@@ -2282,6 +2349,143 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       aboutTab.click()
     })
     await flushReact()
-    expect(document.body.textContent).toContain('v0.4.2')
+    expect(document.body.textContent).toContain('0.4.2')
+  })
+
+  it('expands OAuth sign-in inline inside the matching provider card and preserves prompts emitted before startOAuthLogin resolves', async () => {
+    let authHandler: ((event: any) => void) | null = null
+    const startOAuthLogin = vi.fn(async () => {
+      // Simulate real Main-process race where the first prompt event arrives before the invoke reply resolves
+      authHandler?.({
+        type: 'prompt',
+        flowId: 'flow-codex-1',
+        providerId: 'openai-codex',
+        promptId: 'p1',
+        message: 'Select OpenAI Codex login method:',
+        options: [
+          { id: 'browser', label: 'Browser login (default)' },
+          { id: 'device', label: 'Device code login (headless)' }
+        ]
+      })
+      return { flowId: 'flow-codex-1' }
+    })
+    const submitOAuthCode = vi.fn(async () => undefined)
+    const cancelOAuthFlow = vi.fn(async () => undefined)
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => ({
+          agentDir: '/Users/dev/.pi/agent',
+          sdkVersion: '1.11.0',
+          trust: { state: 'approved', detectedPaths: [], source: 'pi-trust-store' },
+          loadedExtensionCount: 0,
+          loadedSkillCount: 0,
+          loadedPromptCount: 0,
+          diagnostics: []
+        })),
+        listProviders: vi.fn(async () => [
+          {
+            id: 'openai-codex',
+            name: 'OpenAI Codex',
+            configured: false,
+            usingOAuth: false,
+            supportsOAuth: true,
+            supportsApiKey: false,
+            authSource: 'none'
+          }
+        ]),
+        listCustomProviders: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        listCommands: vi.fn(async () => []),
+        setApiKey: vi.fn(),
+        logoutProvider: vi.fn(),
+        startOAuthLogin,
+        submitOAuthCode,
+        cancelOAuthFlow,
+        onAuthFlowEvent: vi.fn((cb: (event: any) => void) => {
+          authHandler = cb
+          return () => {
+            authHandler = null
+          }
+        }),
+        discoverCustomEndpointModels: vi.fn(),
+        saveCustomProvider: vi.fn(),
+        deleteCustomProvider: vi.fn(),
+        installPackage: vi.fn(),
+        removePackage: vi.fn(),
+        updatePackages: vi.fn(),
+        reloadResources: vi.fn(),
+        setProjectTrust: vi.fn()
+      },
+      extensions: {
+        list: vi.fn(async () => [])
+      },
+      app: {
+        openExternal: vi.fn(async () => undefined)
+      }
+    }
+
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          vaultPath="/tmp/vault"
+          theme="bond"
+          settings={null}
+          onThemeChange={vi.fn(async () => undefined)}
+          onUpdateSettings={vi.fn(async () => undefined)}
+          onClose={vi.fn()}
+        />
+      )
+    })
+    await flushReact()
+
+    const codexCard = Array.from(document.body.querySelectorAll<HTMLElement>('.settings-card')).find(
+      (c) => c.textContent?.includes('OpenAI Codex')
+    )!
+    expect(codexCard).toBeDefined()
+
+    const signInBtn = Array.from(codexCard.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Sign in with OAuth')
+    ) as HTMLButtonElement
+    await act(async () => {
+      signInBtn.click()
+    })
+    await flushReact()
+
+    expect(startOAuthLogin).toHaveBeenCalledWith('openai-codex')
+
+    // Still only 1 card (expanded inline inside OpenAI Codex, NOT a separate card on top)
+    const cards = Array.from(document.body.querySelectorAll<HTMLElement>('.settings-card'))
+    expect(cards).toHaveLength(1)
+    expect(cards[0].classList.contains('settings-card-oauth-active')).toBe(true)
+    expect(cards[0].querySelector('.settings-oauth-flow')).not.toBeNull()
+    expect(cards[0].querySelector('.settings-oauth-options')).not.toBeNull()
+    expect(cards[0].textContent).not.toContain('Starting sign-in…')
+
+    const optionButtons = Array.from(
+      cards[0].querySelectorAll<HTMLButtonElement>('.settings-oauth-options button')
+    )
+    expect(optionButtons.map((b) => b.textContent?.trim())).toEqual([
+      'Browser login (default)',
+      'Device code login (headless)'
+    ])
+    // Compact inline buttons (not full-width block buttons)
+    expect(optionButtons.every((b) => !b.classList.contains('pf-btn--block'))).toBe(true)
+
+    await act(async () => {
+      optionButtons[0].click()
+    })
+    await flushReact()
+    expect(submitOAuthCode).toHaveBeenCalledWith('flow-codex-1', 'p1', 'browser')
+
+    const cancelBtn = Array.from(cards[0].querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Cancel'
+    ) as HTMLButtonElement
+    await act(async () => {
+      cancelBtn.click()
+    })
+    await flushReact()
+    expect(cancelOAuthFlow).toHaveBeenCalledWith('flow-codex-1')
+    expect(document.body.querySelector('.settings-oauth-flow')).toBeNull()
   })
 })

@@ -1,0 +1,20 @@
+{
+  "id": "t-audit-package-files",
+  "strategicGoalId": "g-dev-sandbox",
+  "title": "Audit extension package.json files allowlists",
+  "objective": "Confirm dev-fixtures folders are never included in npm pack output for any extension.",
+  "result": "All 13 extensions publish clean tarballs without dev fixtures.",
+  "targetDate": "2026-12-26",
+  "state": "done",
+  "associations": [],
+  "journal": [
+    {
+      "id": "j-t5-1",
+      "timestamp": "2026-12-26T00:30:00.000Z",
+      "text": "Verified every extension manifest uses an explicit files allowlist."
+    }
+  ],
+  "private": false,
+  "createdAt": "2026-12-25T20:00:00.000Z",
+  "updatedAt": "2026-12-26T00:30:00.000Z"
+}

@@ -1619,7 +1619,7 @@ function VaultWorkspaceShell({
         </Banner>
       )}
 
-      <div className="body">
+      <div className="body" data-chat-open={String(settings.chatOpen)}>
         <LeftRibbon
           activeWorkspaceId={effectiveWorkspaceId}
           workspaces={extensions.workspaces}
@@ -1635,6 +1635,56 @@ function VaultWorkspaceShell({
           onOpenSettings={() => onSetSettingsModal({ open: true, tab: 'providers' })}
         />
 
+        <div
+          className="piframe-files-sidebar-host"
+          data-active={String(effectiveWorkspaceId === 'files')}
+          inert={effectiveWorkspaceId !== 'files'}
+          aria-hidden={effectiveWorkspaceId !== 'files'}
+        >
+          <FileTreeSidebar
+            vault={vault}
+            recentVaults={recentVaults}
+            tree={tree}
+            showHiddenFiles={settings.showHiddenFiles}
+            expandedFolders={settings.expandedFolders}
+            onExpandedFoldersChange={(expandedFolders) => void updateSettings({ expandedFolders })}
+            activeFilePath={activeFilePath}
+            width={settings.sidebarWidth}
+            busy={busy}
+            onWidthChange={(sidebarWidth) => persistWidthDebounced({ sidebarWidth })}
+            onSelectFile={selectFile}
+            onCreateFile={handleCreateFile}
+            onCreateFolder={handleCreateFolder}
+            onRename={handleRename}
+            onDuplicate={handleDuplicate}
+            onDuplicateMany={handleDuplicateMany}
+            onCopyEntries={handleCopyEntries}
+            pendingRename={pendingRename}
+            onPendingRenameConsumed={() => setPendingRename(null)}
+            revealPath={revealPath}
+            onRevealPathConsumed={() => setRevealPath(null)}
+            onDelete={(node) => setPendingDelete([node])}
+            onDeleteMany={(nodes) => setPendingDelete(nodes)}
+            onMove={handleMove}
+            onMoveMany={handleMoveMany}
+            onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
+            onImportDropped={handleImportDropped}
+            onPickVault={() => void onPickVault()}
+            onSelectVault={(path) => void onSelectVault(path)}
+            getFileHandlers={getFileHandlersForPath}
+            onOpenWith={(node) => setPendingOpenWith(node)}
+            onLoadNodeContextActions={(node) =>
+              window.piframe.vault.getNodeContextActions?.(node.path) ?? Promise.resolve([])
+            }
+            onRunNodeContextAction={(actionId, node) =>
+              void handleRunNodeContextAction(actionId, node)
+            }
+            onRunBatchNodeContextAction={(items) =>
+              void handleRunBatchNodeContextAction(items)
+            }
+          />
+        </div>
+
         <div className="piframe-center-column">
           <div className="piframe-workspace-stage">
             <div
@@ -1643,49 +1693,6 @@ function VaultWorkspaceShell({
               inert={effectiveWorkspaceId !== 'files'}
               aria-hidden={effectiveWorkspaceId !== 'files'}
             >
-              <FileTreeSidebar
-                vault={vault}
-                recentVaults={recentVaults}
-                tree={tree}
-                showHiddenFiles={settings.showHiddenFiles}
-                expandedFolders={settings.expandedFolders}
-                onExpandedFoldersChange={(expandedFolders) => void updateSettings({ expandedFolders })}
-                activeFilePath={activeFilePath}
-                width={settings.sidebarWidth}
-                busy={busy}
-                onWidthChange={(sidebarWidth) => persistWidthDebounced({ sidebarWidth })}
-                onSelectFile={selectFile}
-                onCreateFile={handleCreateFile}
-                onCreateFolder={handleCreateFolder}
-                onRename={handleRename}
-                onDuplicate={handleDuplicate}
-                onDuplicateMany={handleDuplicateMany}
-                onCopyEntries={handleCopyEntries}
-                pendingRename={pendingRename}
-                onPendingRenameConsumed={() => setPendingRename(null)}
-                revealPath={revealPath}
-                onRevealPathConsumed={() => setRevealPath(null)}
-                onDelete={(node) => setPendingDelete([node])}
-                onDeleteMany={(nodes) => setPendingDelete(nodes)}
-                onMove={handleMove}
-                onMoveMany={handleMoveMany}
-                onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
-                onImportDropped={handleImportDropped}
-                onPickVault={() => void onPickVault()}
-                onSelectVault={(path) => void onSelectVault(path)}
-                getFileHandlers={getFileHandlersForPath}
-                onOpenWith={(node) => setPendingOpenWith(node)}
-                onLoadNodeContextActions={(node) =>
-                  window.piframe.vault.getNodeContextActions?.(node.path) ?? Promise.resolve([])
-                }
-                onRunNodeContextAction={(actionId, node) =>
-                  void handleRunNodeContextAction(actionId, node)
-                }
-                onRunBatchNodeContextAction={(items) =>
-                  void handleRunBatchNodeContextAction(items)
-                }
-              />
-
               <WorkspaceView
                 vaultPath={vault.path}
                 activeFilePath={activeFilePath}

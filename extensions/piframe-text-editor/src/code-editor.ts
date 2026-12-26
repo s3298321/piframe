@@ -8,7 +8,7 @@ import { createLanguageExtension } from './languages'
 import type { FloatingAskOffer, ThemeState } from './types'
 
 const externalDocument = Annotation.define<boolean>()
-const EDITOR_FONT_PX = 13
+const EDITOR_FONT_PX = 14
 const MONO_STACK = 'ui-monospace, SFMono-Regular, Menlo, Monaco, "Courier New", monospace'
 
 export interface EditorThemePalette {
@@ -27,7 +27,7 @@ export function readEditorTheme(themeOverride?: ThemeState): EditorThemePalette 
     return {
       dark,
       fg: dark ? '#dedee3' : '#252529',
-      bg: dark ? '#1d1d21' : '#f6f4f0',
+      bg: dark ? '#131313' : '#f6f4f0',
       muted: dark ? '#a5a5af' : '#686873',
       accent: dark ? '#e4e4e8' : '#35353c',
       activeLine: dark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(53, 53, 60, 0.04)',
@@ -45,7 +45,7 @@ export function readEditorTheme(themeOverride?: ThemeState): EditorThemePalette 
   return {
     dark,
     fg: token('--fg', dark ? '#dedee3' : '#252529'),
-    bg: token('--code-bg', dark ? '#1d1d21' : '#f6f4f0'),
+    bg: token('--text-editor-bg', dark ? '#131313' : '#f6f4f0'),
     muted: token('--muted', dark ? '#a5a5af' : '#686873'),
     accent: token('--accent', dark ? '#e4e4e8' : '#35353c'),
     activeLine: token(

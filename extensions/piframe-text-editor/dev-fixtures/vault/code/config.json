@@ -1,0 +1,13 @@
+{
+  "name": "piframe-dev-sample",
+  "version": "1.0.0",
+  "features": {
+    "isolatedDevEnv": true,
+    "persistAcrossRestarts": true,
+    "autoRegisterExtensions": true
+  },
+  "limits": {
+    "maxFileSizeMb": 25,
+    "autosaveDelayMs": 600
+  }
+}

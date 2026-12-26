@@ -40,6 +40,7 @@ describe('shared contracts', () => {
     expect(IPC_CHANNELS.app.getWindowContext).toBe('app:getWindowContext')
     expect(IPC_CHANNELS.app.openWorkspaceWindow).toBe('app:openWorkspaceWindow')
     expect(IPC_CHANNELS.app.getUpdate).toBe('app:getUpdate')
+    expect(IPC_CHANNELS.app.getRuntimeInfo).toBe('app:getRuntimeInfo')
     expect(IPC_CHANNELS.app.checkUpdate).toBe('app:checkUpdate')
     expect(IPC_CHANNELS.app.setUpdateAutomatic).toBe('app:setUpdateAutomatic')
     expect(IPC_CHANNELS.app.installUpdate).toBe('app:installUpdate')
@@ -98,5 +99,169 @@ describe('shared contracts', () => {
     expect(css).toContain('.left-ribbon-item.is-dragging')
     expect(css).toContain('.left-ribbon-item.is-settling')
     expect(css).toContain('prefers-reduced-motion: reduce')
+  })
+
+  it('defines unified frosted-grain shell canvas and borderless rounded workspace card', () => {
+    const stylesCss = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    const workspaceCss = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/workspace/workspace.css'),
+      'utf8'
+    )
+    const terminalCss = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/terminal/terminal.css'),
+      'utf8'
+    )
+    const appSource = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/App.tsx'),
+      'utf8'
+    )
+
+    // Single outer frosted-grain canvas on writing-window only.
+    expect(stylesCss).toMatch(/\.app\.writing-window\s*\{[^}]*background-color:\s*var\(--glass\)/)
+    expect(stylesCss).toMatch(/\.app\.writing-window\s*\{[^}]*background-image:\s*var\(--glass-grain\)/)
+
+    // Titlebar, left-ribbon, and sidechat are transparent with no dividing borders.
+    expect(stylesCss).toMatch(/\.titlebar\s*\{[^}]*background:\s*transparent;/)
+    expect(stylesCss).not.toMatch(/\.titlebar\s*\{[^}]*border-bottom:\s*1px/)
+    expect(stylesCss).toMatch(/\.titlebar \.chat-chip\.on\s*\{[^}]*background:\s*transparent;[^}]*color:\s*var\(--fg\);/)
+    expect(stylesCss).toMatch(/\.left-ribbon\s*\{[^}]*background:\s*transparent;/)
+    expect(stylesCss).toMatch(/\.left-ribbon\s*\{[^}]*padding:\s*0 10px 10px;/)
+    expect(stylesCss).toMatch(
+      /\.left-ribbon \.left-ribbon-btn\s*\{[^}]*width:\s*var\(--pill-header-height,\s*40px\);[^}]*height:\s*var\(--pill-header-height,\s*40px\);/
+    )
+    expect(stylesCss).toMatch(
+      /\.left-ribbon \.left-ribbon-btn\.active\s*\{[^}]*background:\s*var\(--pill-bg\);[^}]*border-color:\s*var\(--pill-border\);[^}]*backdrop-filter:\s*blur\(/
+    )
+    expect(stylesCss).not.toMatch(/\.left-ribbon\s*\{[^}]*border-right:\s*1px/)
+    expect(stylesCss).toMatch(/\.sidechat\s*\{[^}]*background:\s*transparent;/)
+    expect(stylesCss).not.toMatch(/\.sidechat\s*\{[^}]*border-left:\s*1px/)
+
+    // File tree sits on the unified frosted shell canvas (transparent, borderless) and is parked outside the rounded workspace card.
+    expect(stylesCss).toMatch(/\.sidebar\.writing-sidebar\s*\{[^}]*background:\s*transparent;/)
+    expect(stylesCss).not.toMatch(/\.sidebar\.writing-sidebar\s*\{[^}]*border-right:\s*1px/)
+    expect(stylesCss).toMatch(/\.writing-tree-row\s*\{[^}]*border-radius:\s*var\(--pf-radius-control\)/)
+    expect(workspaceCss).toMatch(/\.piframe-files-sidebar-host\[data-active='false'\]\s*\{[^}]*visibility:\s*hidden;/)
+    expect(appSource).toContain('className="piframe-files-sidebar-host"')
+    expect(appSource.indexOf('className="piframe-files-sidebar-host"')).toBeLessThan(
+      appSource.indexOf('className="piframe-center-column"')
+    )
+
+    // Terminal header inside the rounded card keeps a solid tinted surface distinct from Panda reduced-transparency --glass (#f6f4f0).
+    expect(terminalCss).not.toMatch(/\.terminal-header\s*\{[^}]*background:\s*var\(--sidebar-bg\)/)
+    expect(terminalCss).toMatch(
+      /\.terminal-header\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--card\)\s*78%,\s*var\(--bg\)\)/
+    )
+
+    // Center workspace island is rounded, opaque, borderless, inset when chat is closed,
+    // and keeps a hairline outline under reduced-transparency / high-contrast modes.
+    expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[^}]*border-radius:\s*var\(--pf-radius-xl,\s*12px\)/)
+    expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[^}]*background:\s*var\(--bg\)/)
+    expect(workspaceCss).toMatch(/\.body\[data-chat-open='false'\]\s*>\s*\.piframe-center-column/)
+    expect(workspaceCss).toMatch(
+      /:root\[data-reduced-transparency='true'\]\s+\.piframe-center-column\s*\{[^}]*box-shadow:\s*0 0 0 1px var\(--border\)/
+    )
+    expect(workspaceCss).toMatch(
+      /@media\s*\(prefers-reduced-transparency:\s*reduce\),\s*\(prefers-contrast:\s*more\)\s*\{[\s\S]*?\.piframe-center-column\s*\{[^}]*box-shadow:\s*0 0 0 1px var\(--border\)/
+    )
+    expect(appSource).toContain('data-chat-open={String(settings.chatOpen)}')
+    expect(stylesCss).not.toMatch(/:root\[data-appearance='light'\]\s+\.titlebar\b/)
+  })
+
+  it('styles vault sidebar header, chat title header, and sessions search header as matching rounded glass bars', () => {
+    const css = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    expect(css).toMatch(/\.app\.writing-window\s*\{[^}]*--pill-header-height:/)
+    expect(css).toMatch(
+      /\.sidebar-header\s*\{[^}]*height:\s*var\(--pill-header-height,\s*40px\)[^}]*border-radius:\s*var\(--pf-radius-xl,\s*12px\)[^}]*background:\s*var\(--pill-bg\)[^}]*border:\s*1px solid var\(--pill-border\)[^}]*backdrop-filter:\s*blur\(/
+    )
+    expect(css).toMatch(
+      /\.sidechat-header,\s*\.sidechat-sessions-header\s*\{[^}]*--sidechat-header-height:\s*var\(--pill-header-height,\s*40px\)[^}]*height:\s*var\(--sidechat-header-height\)[^}]*border-radius:\s*var\(--pf-radius-xl,\s*12px\)[^}]*background:\s*var\(--pill-bg\)[^}]*border:\s*1px solid var\(--pill-border\)[^}]*backdrop-filter:\s*blur\(/
+    )
+    expect(css).not.toMatch(/\.sidechat-header,\s*\.sidechat-sessions-header\s*\{[^}]*border-bottom:\s*1px/)
+    expect(css).toMatch(/\.sidechat-sessions-header:focus-within\s*\{[^}]*border-color:\s*var\(--accent\)/)
+    expect(css).toMatch(
+      /\.sidechat-sessions-search input\[type=search\]\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;/
+    )
+    expect(css).toMatch(
+      /\.sidechat-sessions-search input\[type=search\]:focus\s*\{[^}]*box-shadow:\s*none;/
+    )
+    expect(css).toMatch(
+      /\.chat-bubble\s*\{[^}]*background:\s*var\(--pill-bg\)[^}]*border:\s*1px solid var\(--pill-border\)[^}]*backdrop-filter:\s*blur\(/
+    )
+    expect(css).toMatch(
+      /\.sidechat-box\s*\{[^}]*background:\s*var\(--pill-bg\)[^}]*border:\s*1px solid var\(--pill-border\)[^}]*backdrop-filter:\s*blur\(/
+    )
+    expect(css).toMatch(
+      /\.sidebar-header \.sidebar-search-toggle\s*\{[^}]*width:\s*30px;[^}]*height:\s*30px;[^}]*border-radius:\s*var\(--pf-radius-md,\s*8px\);/
+    )
+    expect(css).toMatch(
+      /\.sidechat-back,\s*\.sidechat-new,\s*\.sidechat-more,\s*\.sidechat-sessions-new\s*\{[^}]*width:\s*30px;\s*height:\s*30px;[^}]*border-radius:\s*var\(--pf-radius-md,\s*8px\);/
+    )
+    expect(css).toMatch(
+      /\.sidechat-note\s*\{[^}]*background:\s*var\(--pill-bg\)[^}]*border:\s*1px solid var\(--pill-border\)[^}]*backdrop-filter:\s*blur\(/
+    )
+
+    const overlaysCss = readFileSync(
+      path.resolve(process.cwd(), 'packages/piframe-ui/src/styles/overlays.css'),
+      'utf8'
+    )
+    expect(overlaysCss).toMatch(
+      /\.pf-menu-panel\s*\{[^}]*border:\s*1px solid var\(--popover-glass-border\);[^}]*border-radius:\s*var\(--pf-radius-xl\);[^}]*background:\s*var\(--popover-glass-bg\);/
+    )
+    expect(overlaysCss).toMatch(
+      /\.pf-menu-item\s*\{[^}]*border-radius:\s*var\(--pf-radius-md\);/
+    )
+    expect(overlaysCss).toMatch(
+      /\.pf-tooltip\s*\{[^}]*border:\s*1px solid var\(--popover-glass-border\);[^}]*border-radius:\s*var\(--pf-radius-xl\);[^}]*background:\s*var\(--popover-glass-bg\);/
+    )
+    expect(css).toMatch(
+      /\.menu-panel,\s*\.tooltip\s*\{[^}]*border-radius:\s*var\(--pf-radius-xl,\s*12px\);[^}]*border:\s*1px solid var\(--popover-glass-border\);[^}]*background:\s*var\(--popover-glass-bg\);/
+    )
+    expect(css).toMatch(
+      /\.sidechat-session-popover\s*\{[^}]*border-radius:\s*var\(--pf-radius-xl,\s*12px\);[^}]*border:\s*1px solid var\(--popover-glass-border\);[^}]*background:\s*var\(--popover-glass-bg\);/
+    )
+  })
+
+  it('matches T3 Code settings surfaces and borders on .settings-modal for Bond and mirrored Panda light', () => {
+    const css = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    expect(css).toMatch(
+      /\.settings-modal\s*\{[^}]*--bg:\s*#000000;[^}]*--card:\s*#070707;[^}]*--border:\s*#131313;[^}]*--settings-nav-bg:\s*#111111;[^}]*--settings-nav-border:\s*#242424;[^}]*--settings-outer-border:\s*#141414;/
+    )
+    expect(css).toMatch(
+      /\.settings-modal\s*\{[^}]*width:\s*min\(1060px,\s*calc\(100vw - 64px\)\);[^}]*height:\s*min\(760px,\s*calc\(100vh - 76px\)\);[^}]*border:\s*1px solid var\(--settings-outer-border\);[^}]*border-radius:\s*16px;/
+    )
+    expect(css).toMatch(
+      /\.dialog-backdrop\s*\{[^}]*background:\s*var\(--overlay\);[^}]*-webkit-app-region:\s*no-drag;/
+    )
+    expect(css).toMatch(
+      /body:has\(>\s*\.dialog-backdrop,\s*>\s*\.pf-dialog-backdrop\)\s+#root\s*>\s*\.app\s*>\s*\*\s*\{[^}]*filter:\s*blur\(4px\);/
+    )
+    const overlaysCss = readFileSync(
+      path.resolve(process.cwd(), 'packages/piframe-ui/src/styles/overlays.css'),
+      'utf8'
+    )
+    expect(overlaysCss).toMatch(
+      /\.pf-dialog-backdrop\s*\{[^}]*background:\s*var\(--overlay\);[^}]*-webkit-app-region:\s*no-drag;/
+    )
+    expect(css).toMatch(
+      /\.settings-modal-nav\s*\{[^}]*border-right:\s*1px solid var\(--settings-nav-border\);[^}]*background:\s*var\(--settings-nav-bg\);/
+    )
+    expect(css).toMatch(
+      /\.settings-modal\s*\{[^}]*--settings-control-bg:\s*#101010;[^}]*--settings-control-border:\s*#2a2a2a;[^}]*--settings-control-shadow:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\.06\);/
+    )
+    expect(css).toMatch(
+      /\.settings-modal :is\([^{]*\.pf-input[^{]*\.pf-select[^{]*\)\s*\{[^}]*background-color:\s*var\(--settings-control-bg\);[^}]*border:\s*1px solid var\(--settings-control-border\);[^}]*border-radius:\s*var\(--pf-radius-md,\s*8px\);[^}]*box-shadow:\s*var\(--settings-control-shadow\);/
+    )
+    expect(css).toMatch(
+      /:root\[data-appearance='light'\]\s+\.settings-modal,\s*:root\[data-theme='panda'\]\s+\.settings-modal\s*\{[^}]*--bg:\s*#ffffff;[^}]*--card:\s*#f9f9f9;[^}]*--border:\s*#ececec;[^}]*--settings-nav-bg:\s*#f3f3f3;[^}]*--settings-nav-border:\s*#dedede;[^}]*--settings-outer-border:\s*#ebebeb;/
+    )
   })
 })

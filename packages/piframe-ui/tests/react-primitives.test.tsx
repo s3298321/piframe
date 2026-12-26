@@ -14,7 +14,6 @@ import {
   IconButton,
   Menu,
   PasswordInput,
-  ReadingSizePill,
   SearchInput,
   SegmentedControl,
   SettingsCard,
@@ -158,8 +157,7 @@ describe('@piframe/ui React primitives', () => {
     expect(onResult).toHaveBeenCalledWith(false)
   })
 
-  it('renders FilePaneHeader, ReadingSizePill, and FindBar', () => {
-    const onScale = vi.fn()
+  it('renders FilePaneHeader and FindBar', () => {
     const onFindClose = vi.fn()
     const onReveal = vi.fn()
     const host = mount(
@@ -178,13 +176,8 @@ describe('@piframe/ui React primitives', () => {
           onClose={onFindClose}
           matchCountText="1 / 3"
         />
-        <ReadingSizePill scale={1} onChange={onScale} />
       </div>
     )
-
-    const larger = host.querySelector('.pf-reading-size-larger') as HTMLButtonElement
-    act(() => larger.click())
-    expect(onScale).toHaveBeenCalledWith(1.1)
 
     const menuTrigger = host.querySelector('.workspace-menu-trigger') as HTMLButtonElement
     act(() => menuTrigger.click())
@@ -338,6 +331,12 @@ describe('Menu & ContextMenu cascading submenus', () => {
       />
     )
     const menus = document.body.querySelectorAll('[role="menu"]')
+    // Nothing highlighted on initial open before hover or keyboard navigation
+    expect(document.body.querySelectorAll('.pf-menu-item.active')).toHaveLength(0)
+    act(() => {
+      menus[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    expect(document.body.querySelectorAll('.pf-menu-item.active')).toHaveLength(1)
     act(() => {
       menus[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     })
@@ -348,6 +347,50 @@ describe('Menu & ContextMenu cascading submenus', () => {
       allMenus[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
     })
     expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(1)
+  })
+
+  it('keeps menu open for items with closeOnSelect=false, suppresses check icon with hideCheck, and clears highlight on mouseleave', () => {
+    const onToggle = vi.fn()
+    const host = mount(
+      <Menu
+        label="Options"
+        ariaLabel="Options"
+        items={[
+          {
+            id: 'wide',
+            label: 'Wide text',
+            hint: 'On',
+            checked: true,
+            checkType: 'checkbox',
+            hideCheck: true,
+            closeOnSelect: false,
+            onSelect: onToggle
+          },
+          { id: 'reveal', label: 'Reveal in Finder', onSelect: vi.fn() }
+        ]}
+      />
+    )
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!
+    act(() => trigger.click())
+    const panel = document.body.querySelector<HTMLElement>('.pf-menu-panel')!
+    const items = Array.from(panel.querySelectorAll<HTMLButtonElement>('.pf-menu-item'))
+    expect(items.every((el) => !el.classList.contains('active'))).toBe(true)
+    expect(items[0]!.classList.contains('pf-menu-item--no-check')).toBe(true)
+
+    act(() => {
+      items[0]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+    expect(items[0]!.classList.contains('active')).toBe(true)
+
+    act(() => items[0]!.click())
+    expect(onToggle).toHaveBeenCalledTimes(1)
+    // Menu stays open after toggling
+    expect(document.body.querySelector('.pf-menu-panel')).not.toBeNull()
+
+    act(() => {
+      panel.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }))
+    })
+    expect(items[0]!.classList.contains('active')).toBe(false)
   })
 
   it('flips submenu to the left when insufficient viewport width exists on the right', () => {
@@ -408,10 +451,12 @@ describe('Menu & ContextMenu cascading submenus', () => {
       />
     )
     const parent = document.body.querySelector<HTMLButtonElement>('[role="menuitem"]')!
+    const rootMenu = document.body.querySelector('[role="menu"]')!
     act(() => {
-      document.body
-        .querySelector('[role="menu"]')!
-        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      rootMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    act(() => {
+      rootMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
     const allMenus = document.body.querySelectorAll('[role="menu"]')
     expect(allMenus).toHaveLength(2)
@@ -454,7 +499,10 @@ describe('Menu & ContextMenu cascading submenus', () => {
       (el) => /Level 1/i.test(el.textContent ?? '')
     )!
 
-    // Open level 2 with ArrowRight, then level 3 with ArrowRight
+    // Select level 1 with ArrowDown, open level 2 with ArrowRight, then level 3 with ArrowRight
+    act(() => {
+      rootMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
     act(() => {
       rootMenu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     })

@@ -7,7 +7,6 @@ import {
   createFilePaneHeader,
   createFindBar,
   createPasswordInput,
-  createReadingSizePill,
   createSegmentedControl,
   createSettingsCard,
   createSettingsHeader,
@@ -59,10 +58,9 @@ describe('@piframe/ui vanilla DOM primitives', () => {
     expect(state.querySelector('.pf-state-card-title')?.textContent).toBe('Binary file')
   })
 
-  it('creates FilePaneHeader with working options menu, SegmentedControl, FindBar, ReadingSizePill, and Settings', () => {
+  it('creates FilePaneHeader with working options menu, SegmentedControl, FindBar, and Settings', () => {
     const onSelect = vi.fn()
     const onMode = vi.fn()
-    const onScale = vi.fn()
 
     const seg = createSegmentedControl({
       ariaLabel: 'Mode',
@@ -91,11 +89,6 @@ describe('@piframe/ui vanilla DOM primitives', () => {
     expect(item.textContent).toBe('Reveal in Finder')
     item.click()
     expect(onSelect).toHaveBeenCalledTimes(1)
-
-    const reading = createReadingSizePill({ scale: 1, onChange: onScale })
-    document.body.appendChild(reading.element)
-    reading.element.querySelector<HTMLButtonElement>('.pf-reading-size-smaller')!.click()
-    expect(onScale).toHaveBeenCalledWith(0.9)
 
     const find = createFindBar({
       variant: 'floating',

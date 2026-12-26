@@ -7,9 +7,14 @@ export interface ShutdownControllerOptions {
   timeoutMs?: number
 }
 
+export interface WindowAllClosedContext {
+  isDev: boolean
+  isPackaged: boolean
+}
+
 export interface ShutdownController {
   onBeforeQuit: (event: { preventDefault: () => void }) => void
-  onWindowAllClosed: (platform: NodeJS.Platform, isDev: boolean) => void
+  onWindowAllClosed: (platform: NodeJS.Platform, context: WindowAllClosedContext) => void
   onTerminationSignal: () => void
 }
 
@@ -60,8 +65,8 @@ export function createShutdownController(options: ShutdownControllerOptions): Sh
       })
     },
 
-    onWindowAllClosed(platform, isDev) {
-      if (platform !== 'darwin' || isDev) {
+    onWindowAllClosed(platform, { isDev, isPackaged }) {
+      if (platform !== 'darwin' || isDev || !isPackaged) {
         options.quit()
       }
     },

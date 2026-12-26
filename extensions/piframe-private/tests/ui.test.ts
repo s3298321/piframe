@@ -135,7 +135,7 @@ describe('piframe-private renderer UI', () => {
 
     expect(host.querySelector('.pf-settings-stack')).not.toBeNull()
     expect(host.querySelector('.pf-settings-header')).not.toBeNull()
-    expect(host.querySelectorAll('.pf-settings-card').length).toBeGreaterThanOrEqual(2)
+    expect(host.querySelectorAll('.pf-settings-section').length).toBeGreaterThanOrEqual(2)
     expect(host.querySelector('.pf-badge--ok')?.textContent).toBe('Unlocked')
     expect(host.querySelectorAll('.pf-password')).toHaveLength(3)
 

@@ -1,11 +1,4 @@
-import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
-import {
-  canStepReadingScale,
-  clampReadingScale,
-  formatReadingScale,
-  parseReadingPercent,
-  stepReadingScale
-} from '../core/reading-scale.js'
+import { useEffect, useRef, type JSX, type ReactNode } from 'react'
 import { IconButton } from './Button.js'
 import { Badge } from './Feedback.js'
 import { Input } from './Forms.js'
@@ -223,96 +216,6 @@ export function FindBar({
         />
       </div>
       {children}
-    </div>
-  )
-}
-
-export interface ReadingSizePillProps {
-  scale: number
-  onChange: (scale: number) => void
-  className?: string
-}
-
-/** Floating reading text-size pill (A+ / % / A-) matching OpenCourse's dark-chrome pill. */
-export function ReadingSizePill({
-  scale,
-  onChange,
-  className = ''
-}: ReadingSizePillProps): JSX.Element {
-  const safeScale = clampReadingScale(scale)
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  useEffect(() => {
-    if (editing) {
-      inputRef.current?.focus()
-      inputRef.current?.select()
-    }
-  }, [editing])
-
-  const commit = (): void => {
-    const parsed = parseReadingPercent(draft)
-    setEditing(false)
-    if (parsed !== null && parsed !== safeScale) {
-      onChange(parsed)
-    }
-  }
-
-  return (
-    <div className={className ? `pf-reading-size-strip reading-size-strip ${className}` : 'pf-reading-size-strip reading-size-strip'}>
-      <div className="pf-reading-size reading-size" role="group" aria-label="Text size">
-        <button
-          type="button"
-          className="pf-reading-size-larger reading-size-larger"
-          aria-label="Increase text size"
-          disabled={!canStepReadingScale(safeScale, 1)}
-          onClick={() => onChange(stepReadingScale(safeScale, 1))}
-        >
-          A<span>+</span>
-        </button>
-        {editing ? (
-          <input
-            ref={inputRef}
-            type="text"
-            className="pf-reading-size-field reading-size-field"
-            aria-label="Text size percentage"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={commit}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                commit()
-              } else if (event.key === 'Escape') {
-                event.preventDefault()
-                setEditing(false)
-              }
-            }}
-          />
-        ) : (
-          <button
-            type="button"
-            className="pf-reading-size-value reading-size-value"
-            aria-label={`Text size ${formatReadingScale(safeScale)} — click to edit`}
-            onClick={() => {
-              setDraft(String(Math.round(safeScale * 100)))
-              setEditing(true)
-            }}
-          >
-            {formatReadingScale(safeScale)}
-          </button>
-        )}
-        <button
-          type="button"
-          className="pf-reading-size-smaller reading-size-smaller"
-          aria-label="Decrease text size"
-          disabled={!canStepReadingScale(safeScale, -1)}
-          onClick={() => onChange(stepReadingScale(safeScale, -1))}
-        >
-          A<span>−</span>
-        </button>
-      </div>
     </div>
   )
 }

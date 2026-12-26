@@ -1,0 +1,14 @@
+{
+  "id": "t-benchmark-large-vault",
+  "strategicGoalId": null,
+  "title": "Benchmark file tree with 5,000 synthetic files",
+  "objective": "Profile recursive watcher debounce and virtualized sidebar rendering on large repositories.",
+  "result": "Sub-50ms tree updates under bulk git branch switches.",
+  "targetDate": null,
+  "state": "benched",
+  "associations": [],
+  "journal": [],
+  "private": false,
+  "createdAt": "2026-12-18T11:00:00.000Z",
+  "updatedAt": "2026-12-18T11:00:00.000Z"
+}

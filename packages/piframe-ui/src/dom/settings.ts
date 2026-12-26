@@ -98,6 +98,12 @@ export function createSettingsRow(options: {
   return row
 }
 
+export function createSettingsSection(className = ''): HTMLDivElement {
+  const section = document.createElement('div')
+  section.className = className ? `pf-settings-section ${className}` : 'pf-settings-section'
+  return section
+}
+
 export function createSettingsDivider(): HTMLDivElement {
   const div = document.createElement('div')
   div.className = 'pf-settings-divider'

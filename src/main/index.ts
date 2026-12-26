@@ -66,6 +66,8 @@ import {
 import { VoiceService, wantsMic } from './voice'
 import { createShutdownController } from './shutdown'
 import { createElectronAppUpdater, type AppUpdater } from './updates'
+import { RELEASE_REPO } from '../shared/updates/release'
+import { applyCustomUserDataDir } from './user-data'
 import {
   computeWelcomeMinimumSize,
   computeWelcomeWindowBounds,
@@ -95,6 +97,9 @@ interface DroppedFilePayload {
   sourcePath?: string
   bytes?: Uint8Array | ArrayBuffer
 }
+
+// Redirect Electron's userData directory when requested via PIFRAME_USER_DATA_DIR BEFORE `app.whenReady()`.
+applyCustomUserDataDir(app)
 
 // Register `piframe-asset://` and `piframe-ext://` as privileged schemes BEFORE `app.whenReady()`.
 protocol.registerSchemesAsPrivileged([
@@ -1482,6 +1487,16 @@ function registerIpcHandlers(): void {
     if (!appUpdater) throw new Error('AppUpdater is not initialized.')
     return appUpdater.getInfo()
   })
+  ipcMain.handle(IPC_CHANNELS.app.getRuntimeInfo, () => ({
+    appVersion: app.getVersion(),
+    electronVersion: process.versions.electron ?? '',
+    chromeVersion: process.versions.chrome ?? '',
+    nodeVersion: process.versions.node ?? '',
+    platform: process.platform,
+    arch: process.arch,
+    license: 'MIT',
+    repositoryUrl: `https://github.com/${RELEASE_REPO.owner}/${RELEASE_REPO.repo}`
+  }))
   ipcMain.handle(IPC_CHANNELS.app.checkUpdate, () => {
     if (!appUpdater) throw new Error('AppUpdater is not initialized.')
     return appUpdater.check(true)
@@ -1754,7 +1769,10 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
 }
 
 app.on('window-all-closed', () => {
-  shutdownController.onWindowAllClosed(process.platform, isDev)
+  shutdownController.onWindowAllClosed(process.platform, {
+    isDev,
+    isPackaged: app.isPackaged
+  })
 })
 
 app.on('before-quit', (event) => {

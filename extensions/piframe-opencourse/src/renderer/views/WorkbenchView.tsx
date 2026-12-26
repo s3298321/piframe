@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
-import { Badge, Banner, Button, ConfirmDialog, ReadingSizePill } from '@piframe/ui/react'
+import { Badge, Banner, Button, ConfirmDialog } from '@piframe/ui/react'
 import type {
   CourseProgress,
   ExerciseSession,
@@ -33,8 +33,6 @@ export function WorkbenchView({
   starterCode,
   lastRun,
   appearance,
-  readingScale,
-  onReadingScaleChange,
   client,
   envSelection,
   brief,
@@ -47,8 +45,6 @@ export function WorkbenchView({
   starterCode: string
   lastRun?: { at: string; passed: boolean }
   appearance: 'dark' | 'light'
-  readingScale: number
-  onReadingScaleChange: (scale: number) => void
   client: OpenCourseClient
   envSelection: PythonEnvSelection | null
   onOpenEnvPicker: () => void
@@ -268,7 +264,6 @@ export function WorkbenchView({
           </Button>
           {brief}
         </div>
-        <ReadingSizePill scale={readingScale} onChange={onReadingScaleChange} />
       </section>
       <div
         className="workbench-grip"

@@ -1325,6 +1325,24 @@ export class PiSdkService {
 
     this.assertSessionAccessible(sessionId, windowId)
     this.requireSessionFile(sessionId)
+
+    // If the session's model is missing or belongs to an unconfigured provider
+    // (e.g. a session created before switching providers), switch to a configured model.
+    const rt = await this.authManager.getRuntime()
+    if (!managed.session.model || !rt.hasConfiguredAuth(managed.session.model.provider)) {
+      const pkgSvc = this.ensurePackageService()
+      const fallback = this.resolveConfiguredFallbackModel(rt, pkgSvc.getSettingsManager())
+      if (fallback) {
+        await managed.session.setModel(fallback)
+        const updated = this.refreshSessionSummary(sessionId, {
+          provider: fallback.provider,
+          modelId: fallback.id
+        })
+        this.emit({ sessionId, type: 'session_updated', session: updated })
+        this.emit({ sessionId, type: 'state_changed', state: this.buildLiveState(managed) })
+      }
+    }
+
     const composed = quote ? `${formatQuotePrefix(quote)}${text}` : text
     const images = attachments?.length ? this.media.prepare(attachments) : undefined
 
@@ -1462,19 +1480,48 @@ export class PiSdkService {
     return true
   }
 
+  private resolveConfiguredFallbackModel(
+    rt: Awaited<ReturnType<PiAuthManager['getRuntime']>>,
+    settings: ReturnType<PiPackageService['getSettingsManager']>
+  ) {
+    const defProvider = settings.getDefaultProvider()
+    const defModelId = settings.getDefaultModel()
+    if (defProvider && defModelId && rt.hasConfiguredAuth(defProvider)) {
+      const defModel = rt.getModel(defProvider, defModelId)
+      if (defModel) return defModel
+    }
+    return rt.getModels().find((m) => rt.hasConfiguredAuth(m.provider))
+  }
+
   async getLiveState(sessionId?: string): Promise<PiLiveState | null> {
     if (!this.vault.getVaultPath()) return null
-    if (sessionId) {
-      const managed = this.sessions.get(sessionId)
-      if (managed) return this.buildLiveState(managed)
-    }
-
     const pkgSvc = this.ensurePackageService()
     const settings = pkgSvc.getSettingsManager()
     const rt = await this.authManager.getRuntime()
-    const defProvider = settings.getDefaultProvider()
-    const defModelId = settings.getDefaultModel()
-    const defModel = defProvider && defModelId ? rt.getModel(defProvider, defModelId) : undefined
+
+    if (sessionId) {
+      const managed = this.sessions.get(sessionId)
+      if (managed) {
+        if (
+          !managed.busy &&
+          !managed.session.isStreaming &&
+          (!managed.session.model || !rt.hasConfiguredAuth(managed.session.model.provider))
+        ) {
+          const fallback = this.resolveConfiguredFallbackModel(rt, settings)
+          if (fallback) {
+            await managed.session.setModel(fallback)
+            const updated = this.refreshSessionSummary(sessionId, {
+              provider: fallback.provider,
+              modelId: fallback.id
+            })
+            this.emit({ sessionId, type: 'session_updated', session: updated })
+          }
+        }
+        return this.buildLiveState(managed)
+      }
+    }
+
+    const defModel = this.resolveConfiguredFallbackModel(rt, settings)
 
     return {
       sessionId: sessionId ?? null,
@@ -1489,7 +1536,7 @@ export class PiSdkService {
             input: normalizeModelModalities(defModel.input),
             contextWindow: defModel.contextWindow,
             maxTokens: defModel.maxTokens,
-            available: rt.hasConfiguredAuth(defModel.provider)
+            available: true
           }
         : null,
       thinkingLevel: asThinkingLevel(settings.getDefaultThinkingLevel() ?? 'medium'),
@@ -2325,6 +2372,13 @@ export class PiSdkService {
       sessionManager,
       settingsManager
     })
+
+    if (!session.model || !modelRuntime.hasConfiguredAuth(session.model.provider)) {
+      const fallback = this.resolveConfiguredFallbackModel(modelRuntime, settingsManager)
+      if (fallback) {
+        await session.setModel(fallback)
+      }
+    }
 
     const hasPriorMessages = session.messages.length > 0
 

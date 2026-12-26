@@ -12,10 +12,10 @@ import {
   Button,
   Input,
   LoadingState,
-  SettingsCard,
   SettingsDivider,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
   SettingsStack
 } from '@piframe/ui/react'
 import {
@@ -43,25 +43,25 @@ const SETTINGS_CSS = `
   padding: 0.55rem 0.75rem;
   border-radius: var(--pf-radius-md);
   border: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--card);
   color: var(--fg);
   cursor: pointer;
   transition: background-color var(--pf-dur-fast) ease, border-color var(--pf-dur-fast) ease;
 }
 
 .oc-settings-env-option:hover:not([aria-disabled='true']) {
-  background: var(--chip-bg);
-  border-color: color-mix(in srgb, var(--border) 60%, var(--fg));
+  background: color-mix(in srgb, var(--fg) 5%, var(--card));
+  border-color: color-mix(in srgb, var(--border) 70%, var(--fg));
 }
 
 .oc-settings-env-option[aria-checked='true'] {
-  background: var(--selected);
-  border-color: var(--accent);
+  background: color-mix(in srgb, var(--fg) 6%, var(--card));
+  border-color: color-mix(in srgb, var(--border) 60%, var(--fg));
 }
 
 .oc-settings-env-option[aria-checked='true']:hover:not([aria-disabled='true']) {
-  background: var(--selected);
-  border-color: var(--accent);
+  background: color-mix(in srgb, var(--fg) 8%, var(--card));
+  border-color: color-mix(in srgb, var(--border) 50%, var(--fg));
 }
 
 .oc-settings-env-option[aria-disabled='true'] {
@@ -240,7 +240,7 @@ function OpenCourseSettingsView({ ctx }: { ctx: SettingsTabExtensionContext }): 
         </Banner>
       )}
 
-      <SettingsCard>
+      <SettingsSection>
         <SettingsRow
           align="top"
           title="Default Existing Python 3 Environment"
@@ -353,7 +353,7 @@ function OpenCourseSettingsView({ ctx }: { ctx: SettingsTabExtensionContext }): 
             Add &amp; Select
           </Button>
         </form>
-      </SettingsCard>
+      </SettingsSection>
     </SettingsStack>
   )
 }

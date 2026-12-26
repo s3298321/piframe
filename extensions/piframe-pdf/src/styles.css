@@ -2,15 +2,20 @@
    Generic chrome (header, options menu, toolbar, buttons, inputs, find bar, state/loading cards,
    tooltips, and ask-about pill) is provided by @piframe/ui (.pf-*). */
 
+.piframe-pdf-root,
+.piframe-pdf-root .pf-pane-header {
+  background: var(--text-editor-bg, #131313);
+}
+
 .piframe-pdf-root[data-appearance='dark'] {
   color-scheme: dark;
-  --pdf-backdrop: color-mix(in srgb, var(--bg, #111110) 85%, #888);
+  --pdf-backdrop: var(--text-editor-bg, #131313);
   --pdf-page-shadow: 0 2px 12px rgb(0 0 0 / 0.36);
 }
 
 .piframe-pdf-root[data-appearance='light'] {
   color-scheme: light;
-  --pdf-backdrop: color-mix(in srgb, var(--bg, #faf8f5) 88%, #888);
+  --pdf-backdrop: var(--text-editor-bg, #f6f4f0);
   --pdf-page-shadow: 0 2px 10px rgb(0 0 0 / 0.16);
 }
 
@@ -96,7 +101,7 @@
   flex: 1 1 0;
   min-height: 0;
   overflow: auto;
-  background: var(--pdf-backdrop, color-mix(in srgb, var(--bg, #111110) 85%, #888));
+  background: var(--pdf-backdrop, var(--text-editor-bg, #131313));
   overflow-anchor: none;
 }
 

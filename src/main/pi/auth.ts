@@ -302,18 +302,21 @@ export class PiAuthManager {
       }
     }
 
-    void rt
-      .login(providerId, 'oauth', interaction)
-      .then(() => {
-        emit({ flowId, providerId, type: 'success' })
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
-        emit({ flowId, providerId, type: 'error', message })
-      })
-      .finally(() => {
-        this.activeFlows.delete(flowId)
-      })
+    setImmediate(() => {
+      if (controller.signal.aborted || !this.activeFlows.has(flowId)) return
+      void rt
+        .login(providerId, 'oauth', interaction)
+        .then(() => {
+          emit({ flowId, providerId, type: 'success' })
+        })
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error)
+          emit({ flowId, providerId, type: 'error', message })
+        })
+        .finally(() => {
+          this.activeFlows.delete(flowId)
+        })
+    })
 
     return { flowId }
   }

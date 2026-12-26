@@ -502,11 +502,15 @@ export default function McpSettingsTab({
     setLocalBusy(true)
     try {
       const { flowId } = await window.piframe.pi.startMcpOAuthLogin(serverName)
-      setActiveOAuth({
-        flowId,
-        serverName,
-        statusText: 'Contacting authorization server…'
-      })
+      setActiveOAuth((prev) =>
+        prev && prev.flowId === flowId
+          ? prev
+          : {
+              flowId,
+              serverName,
+              statusText: 'Contacting authorization server…'
+            }
+      )
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -648,7 +652,7 @@ export default function McpSettingsTab({
         </Banner>
       )}
 
-      <div className="settings-card">
+      <div className="settings-section">
         <div className="settings-row-between" style={{ flexWrap: 'nowrap' }}>
           <div style={{ flex: '1 1 0', minWidth: 0 }}>
             <strong>Auto-enable Codemode for MCP</strong>
@@ -688,6 +692,8 @@ export default function McpSettingsTab({
           )}
         </div>
       </div>
+
+      <div className="settings-divider" />
 
       <div className="settings-row-between">
         <strong>Servers ({visibleServers.length})</strong>

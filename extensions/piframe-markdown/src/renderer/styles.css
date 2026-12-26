@@ -22,7 +22,7 @@
   height: 100%;
   background: transparent;
   color: var(--fg);
-  font-size: calc(16px * var(--reading-scale, 1));
+  font-size: calc(14px * var(--reading-scale, 1));
 }
 
 .pmd-page .writing-editor .cm-scroller {
@@ -59,7 +59,7 @@
 }
 
 .pmd-page .writing-heading-line-number {
-  font-size: calc(16px * var(--reading-scale, 1));
+  font-size: calc(14px * var(--reading-scale, 1));
   font-weight: 400;
   line-height: 1;
 }
@@ -136,6 +136,18 @@
 
 .pmd-page .writing-h3 {
   font-size: 1.25em;
+}
+
+.pmd-page .writing-h4 {
+  font-size: 1.12em;
+}
+
+.pmd-page .writing-h5 {
+  font-size: 1.04em;
+}
+
+.pmd-page .writing-h6 {
+  font-size: 1em;
 }
 
 .pmd-page .writing-blockquote {
@@ -219,11 +231,31 @@
 .pmd-page .writing-preview th {
   padding: 6px 12px;
   text-align: left;
+  font-size: 1em;
+  line-height: 1.55;
 }
 
 .pmd-page .writing-preview th {
   background: var(--chip-bg);
   font-weight: 600;
+}
+
+.pmd-page .writing-preview code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--code-bg);
+  padding: 0.08em 0.32em;
+  border-radius: 4px;
+}
+
+.pmd-page .writing-preview th code {
+  background: color-mix(in srgb, var(--bg) 45%, var(--chip-bg));
+}
+
+.pmd-page .writing-preview a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .pmd-page .writing-hr {

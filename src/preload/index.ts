@@ -413,6 +413,7 @@ const api: PiframeApi = {
     openWorkspaceWindow: (workspaceId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.app.openWorkspaceWindow, workspaceId),
     getUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.app.getUpdate),
+    getRuntimeInfo: () => ipcRenderer.invoke(IPC_CHANNELS.app.getRuntimeInfo),
     checkUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.app.checkUpdate),
     setUpdateAutomatic: (automatic: boolean) =>
       ipcRenderer.invoke(IPC_CHANNELS.app.setUpdateAutomatic, automatic),

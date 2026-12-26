@@ -34,19 +34,18 @@ export {
   createSettingsDivider,
   createSettingsHeader,
   createSettingsRow,
+  createSettingsSection,
   createSettingsStack
 } from './settings.js'
 export {
   createAskAboutPill,
   createFilePaneHeader,
   createFindBar,
-  createReadingSizePill,
   createToolbar,
   createToolbarGroup,
   createToolbarSeparator,
   type AskAboutPillHandle,
   type FilePaneHeaderHandle,
-  type FindBarHandle,
-  type ReadingSizePillHandle
+  type FindBarHandle
 } from './workspace.js'
 export { ICON_REGISTRY, isIconName, type IconName } from '../icons/registry.js'

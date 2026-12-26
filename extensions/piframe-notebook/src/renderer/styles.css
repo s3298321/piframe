@@ -45,26 +45,31 @@
   align-items: center;
   gap: 7px;
   max-width: 300px;
-  min-height: 28px;
-  padding: 0.2rem 0.65rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--chip-bg);
+  height: var(--pf-control-h-md, 28px);
+  padding: 0 0.6rem;
+  border-radius: var(--pf-radius-md, 8px);
+  border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  background: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  background-clip: padding-box;
   color: var(--fg);
   font-family: inherit;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color var(--pf-dur-fast, 140ms) ease,
+    border-color var(--pf-dur-fast, 140ms) ease,
+    color var(--pf-dur-fast, 140ms) ease;
 }
 
 .nb-venv-pill:hover,
 .nb-venv-pill.open {
-  border-color: color-mix(in srgb, var(--border) 60%, var(--fg));
-  background: color-mix(in srgb, var(--chip-bg) 88%, var(--fg));
+  border-color: color-mix(in srgb, var(--border) 85%, var(--fg));
+  background: color-mix(in srgb, var(--fg) 9%, var(--bg));
 }
 
 .nb-venv-pill.unconfigured {
-  border-color: color-mix(in srgb, var(--status-awaiting) 55%, var(--border));
+  border-color: color-mix(in srgb, var(--status-awaiting) 42%, var(--border));
   color: var(--fg);
 }
 
@@ -98,10 +103,10 @@
   max-height: 480px;
   display: flex;
   flex-direction: column;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: var(--pf-shadow-lg);
+  background: var(--popover-glass-bg, var(--card));
+  border: 1px solid var(--popover-glass-border, var(--border));
+  border-radius: var(--pf-radius-xl, 12px);
+  box-shadow: var(--popover-glass-shadow, var(--pf-shadow-lg));
   overflow: hidden;
 }
 
@@ -111,13 +116,13 @@
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--card) 70%, var(--bg));
+  border-bottom: 1px solid var(--popover-glass-border, var(--border));
+  background: transparent;
 }
 
 .nb-venv-popover-title {
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
@@ -134,7 +139,7 @@
   padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .nb-venv-popover-empty {
@@ -150,18 +155,22 @@
   align-items: center;
   gap: 8px;
   padding: 7px 9px;
-  border-radius: 7px;
+  border-radius: calc(var(--pf-radius-xl, 12px) - 6px);
   border: 1px solid transparent;
   background: transparent;
+  transition:
+    background-color var(--pf-dur-fast, 140ms) ease,
+    border-color var(--pf-dur-fast, 140ms) ease;
 }
 
 .nb-venv-item:hover {
   background: var(--hover-bg);
+  border-color: var(--hover-ring);
 }
 
 .nb-venv-item.selected {
-  background: var(--selected);
-  border-color: var(--selected-edge);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  border-color: color-mix(in srgb, var(--border) 65%, transparent);
 }
 
 .nb-venv-item-select {
@@ -221,8 +230,8 @@
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--card) 75%, var(--bg));
+  border-top: 1px solid var(--popover-glass-border, var(--border));
+  background: transparent;
 }
 
 .nb-custom-env-label {

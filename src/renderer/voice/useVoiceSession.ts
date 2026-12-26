@@ -46,6 +46,8 @@ export interface VoiceOriginRect {
   height: number
   paneWidth?: number
   paneHeight?: number
+  paneLeft?: number
+  paneTop?: number
 }
 
 export interface VoiceLiveTurn {

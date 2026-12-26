@@ -216,30 +216,23 @@ describe('piframe-text-editor mount lifecycle', () => {
     const cleanup = mount(container, ctx)
     await flushMicrotasks()
 
-    // Open options menu and toggle word wrap
+    // Open options menu and toggle word wrap (menu stays open and updates in-place)
     const menuTrigger = container.querySelector<HTMLButtonElement>('.workspace-menu-trigger')!
     menuTrigger.click()
     const firstMenuItems = Array.from(document.querySelectorAll<HTMLButtonElement>('.pf-menu-item'))
     const wrapBtn = firstMenuItems.find((b) => b.textContent?.includes('Word wrap'))!
     expect(wrapBtn.getAttribute('aria-checked')).toBe('false')
+    expect(wrapBtn.classList.contains('pf-menu-item--no-check')).toBe(true)
     wrapBtn.click()
 
-    // Reopen menu to verify checked state and trigger Reveal in Finder
-    menuTrigger.click()
-    const secondMenuItems = Array.from(
-      document.querySelectorAll<HTMLButtonElement>('.pf-menu-item')
-    )
-    const wrapBtnAfter = secondMenuItems.find((b) => b.textContent?.includes('Word wrap'))!
-    expect(wrapBtnAfter.getAttribute('aria-checked')).toBe('true')
-    const revealBtn = secondMenuItems.find((b) => b.textContent?.includes('Reveal in Finder'))!
+    // Menu remains open with updated checked state and On hint
+    expect(document.querySelector('.pf-menu-panel')).not.toBeNull()
+    expect(wrapBtn.getAttribute('aria-checked')).toBe('true')
+    expect(wrapBtn.textContent).toContain('On')
+    const revealBtn = firstMenuItems.find((b) => b.textContent?.includes('Reveal in Finder'))!
     revealBtn.click()
     expect(spies.onRevealInFinder).toHaveBeenCalledTimes(1)
-
-    // Reading scale pill A+
-    const largerBtn = container.querySelector<HTMLButtonElement>('.reading-size-larger')!
-    largerBtn.click()
-    expect(spies.onUpdateTextScale).toHaveBeenCalledWith(1.1)
-    expect(container.querySelector('.reading-size-value')?.textContent).toBe('110%')
+    expect(container.querySelector('.reading-size-larger')).toBeNull()
 
     cleanup()
   })

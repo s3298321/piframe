@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from 'react'
 import type { JSX } from 'react'
+import { createPortal } from 'react-dom'
 import { onThemeApplied } from '../../core'
 import {
   alphaToAtlasLevel,
@@ -20,6 +21,15 @@ export interface VoiceOriginRect {
   height: number
   paneWidth?: number
   paneHeight?: number
+  paneLeft?: number
+  paneTop?: number
+}
+
+interface OccluderRect {
+  left: number
+  top: number
+  right: number
+  bottom: number
 }
 
 export interface VoiceTransitionOverlayProps {
@@ -82,7 +92,27 @@ interface TransitionDotGrid {
   readonly cosC: Float32Array
 }
 
-let cachedGrid: { keyW: number; keyH: number; grid: TransitionDotGrid } | null = null
+let cachedGrid: {
+  key: string
+  grid: TransitionDotGrid
+} | null = null
+
+const WORKSPACE_CORNER_MARGIN_PX = 14
+
+function measureWorkspaceOccluder(shellEl: HTMLElement, shellRect: DOMRect): OccluderRect | null {
+  const centerEl = shellEl.querySelector<HTMLElement>('.piframe-center-column')
+  if (!centerEl) return null
+  const rect = centerEl.getBoundingClientRect()
+  if (rect.width <= WORKSPACE_CORNER_MARGIN_PX * 2 || rect.height <= WORKSPACE_CORNER_MARGIN_PX * 2) {
+    return null
+  }
+  return {
+    left: rect.left - shellRect.left + WORKSPACE_CORNER_MARGIN_PX,
+    top: rect.top - shellRect.top + WORKSPACE_CORNER_MARGIN_PX,
+    right: rect.right - shellRect.left - WORKSPACE_CORNER_MARGIN_PX,
+    bottom: rect.bottom - shellRect.top - WORKSPACE_CORNER_MARGIN_PX
+  }
+}
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value
@@ -109,19 +139,34 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * Precomputes the static dot-matrix grid sorted by radial distance from pane center,
+ * Precomputes the static dot-matrix grid sorted by radial distance from the wave epicenter,
  * with static trigonometric factors pre-split for angle-addition evaluation per frame.
  */
-function getTransitionDotGrid(width: number, height: number): TransitionDotGrid {
+function getTransitionDotGrid(
+  width: number,
+  height: number,
+  centerX = width * 0.5,
+  centerY = height * 0.5,
+  occluder: OccluderRect | null = null,
+  shellMode = false
+): TransitionDotGrid {
   const keyW = Math.max(1, Math.round(width))
   const keyH = Math.max(1, Math.round(height))
-  if (cachedGrid && cachedGrid.keyW === keyW && cachedGrid.keyH === keyH) {
+  const keyCx = Math.round(centerX)
+  const keyCy = Math.round(centerY)
+  const occKey = occluder
+    ? `${Math.round(occluder.left)},${Math.round(occluder.top)},${Math.round(occluder.right)},${Math.round(occluder.bottom)}`
+    : 'none'
+  const cacheKey = `${keyW}x${keyH}@${keyCx},${keyCy}|${occKey}|${shellMode ? 1 : 0}`
+  if (cachedGrid && cachedGrid.key === cacheKey) {
     return cachedGrid.grid
   }
 
-  const cx = width * 0.5
-  const cy = height * 0.5
-  const maxDist = Math.hypot(cx, cy) + 84
+  const cx = centerX
+  const cy = centerY
+  const maxDx = Math.max(cx, width - cx)
+  const maxDy = Math.max(cy, height - cy)
+  const maxDist = Math.hypot(maxDx, maxDy) + 84
   const startCol = cx - Math.ceil(cx / DOT_PITCH) * DOT_PITCH
   const startRow = cy - Math.ceil(cy / DOT_PITCH) * DOT_PITCH
 
@@ -132,7 +177,9 @@ function getTransitionDotGrid(width: number, height: number): TransitionDotGrid 
   for (let y = startRow; y <= height + DOT_PITCH; y += DOT_PITCH) {
     const dy = y - cy
     const dySq = dy * dy
+    const inOccY = occluder !== null && y > occluder.top && y < occluder.bottom
     for (let x = startCol; x <= width + DOT_PITCH; x += DOT_PITCH) {
+      if (inOccY && x > occluder!.left && x < occluder!.right) continue
       const dx = x - cx
       rawX.push(x)
       rawY.push(y)
@@ -169,7 +216,8 @@ function getTransitionDotGrid(width: number, height: number): TransitionDotGrid 
     xArr[i] = px
     yArr[i] = py
     distArr[i] = dist
-    radialDecayArr[i] = 1 - 0.22 * clamp(dist / maxDist, 0, 1)
+    const normDist = clamp(dist / maxDist, 0, 1)
+    radialDecayArr[i] = shellMode ? 1 - 0.54 * Math.pow(normDist, 1.15) : 1 - 0.22 * normDist
     centerExpArr[i] = Math.exp(-(dist * dist) * INV_TWO_CENTER_SIGMA_SQ)
 
     const a0 = 3 * theta + dist * 0.022
@@ -198,7 +246,7 @@ function getTransitionDotGrid(width: number, height: number): TransitionDotGrid 
     sinC: sinCArr,
     cosC: cosCArr
   }
-  cachedGrid = { keyW, keyH, grid }
+  cachedGrid = { key: cacheKey, grid }
   return grid
 }
 
@@ -320,8 +368,26 @@ function buildHaloKeyframes(cx: number, cy: number): Keyframe[] {
  * Warms the dot-matrix sprite atlas, GPU Canvas2D pipeline, and pane dot grid during idle
  * time so the very first click into voice mode starts with zero cold-start jank.
  */
-export function warmVoiceTransition(width?: number, height?: number): void {
+export function warmVoiceTransition(
+  width?: number,
+  height?: number,
+  paneEl?: HTMLElement | null
+): void {
   warmDotAtlas()
+  if (paneEl && typeof document !== 'undefined') {
+    const shellEl = paneEl.closest<HTMLElement>('.app.writing-window')
+    if (shellEl) {
+      const shellRect = shellEl.getBoundingClientRect()
+      const paneRect = paneEl.getBoundingClientRect()
+      if (shellRect.width > 0 && shellRect.height > 0 && paneRect.width > 0 && paneRect.height > 0) {
+        const waveCx = paneRect.left - shellRect.left + paneRect.width * 0.5
+        const waveCy = paneRect.top - shellRect.top + paneRect.height * 0.5
+        const occluder = measureWorkspaceOccluder(shellEl, shellRect)
+        getTransitionDotGrid(shellRect.width, shellRect.height, waveCx, waveCy, occluder, true)
+        return
+      }
+    }
+  }
   if (width && width > 0 && height && height > 0) {
     getTransitionDotGrid(width, height)
   }
@@ -393,28 +459,58 @@ export const VoiceTransitionOverlay = memo(function VoiceTransitionOverlay({
     })
 
     const startRect = originRectRef.current
-    let width = startRect?.paneWidth ?? 0
-    let height = startRect?.paneHeight ?? 0
-    if (width <= 0 || height <= 0) {
-      const rect = host.getBoundingClientRect()
-      width = Math.max(1, rect.width || host.clientWidth || 360)
-      height = Math.max(1, rect.height || host.clientHeight || 640)
+    let paneWidth = startRect?.paneWidth ?? 0
+    let paneHeight = startRect?.paneHeight ?? 0
+    const hostRect = host.getBoundingClientRect()
+    if (paneWidth <= 0 || paneHeight <= 0) {
+      paneWidth = Math.max(1, hostRect.width || host.clientWidth || 360)
+      paneHeight = Math.max(1, hostRect.height || host.clientHeight || 640)
     }
 
-    const cx = width * 0.5
-    const cy = height * 0.5
-    const grid = getTransitionDotGrid(width, height)
+    const cx = paneWidth * 0.5
+    const cy = paneHeight * 0.5
+
+    const shellEl = host.closest<HTMLElement>('.app.writing-window')
+    const shellRect = shellEl ? shellEl.getBoundingClientRect() : null
+    const useShellWave = Boolean(shellEl && shellRect && shellRect.width > 0 && shellRect.height > 0)
+
+    let canvasWidth = paneWidth
+    let canvasHeight = paneHeight
+    let waveCx = cx
+    let waveCy = cy
+    let occluder: OccluderRect | null = null
+
+    if (useShellWave && shellEl && shellRect) {
+      canvasWidth = Math.max(1, shellRect.width)
+      canvasHeight = Math.max(1, shellRect.height)
+      const paneLeft =
+        hostRect.width > 0 ? hostRect.left : (startRect?.paneLeft ?? shellRect.right - paneWidth)
+      const paneTop =
+        hostRect.height > 0 ? hostRect.top : (startRect?.paneTop ?? shellRect.bottom - paneHeight)
+      waveCx = paneLeft - shellRect.left + cx
+      waveCy = paneTop - shellRect.top + cy
+      occluder = measureWorkspaceOccluder(shellEl, shellRect)
+    }
+
+    const grid = getTransitionDotGrid(
+      canvasWidth,
+      canvasHeight,
+      waveCx,
+      waveCy,
+      occluder,
+      useShellWave
+    )
     const maxDist = grid.maxDist
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    const targetCanvasW = Math.max(1, Math.round(width * dpr))
-    const targetCanvasH = Math.max(1, Math.round(height * dpr))
+    const targetCanvasW = Math.max(1, Math.round(canvasWidth * dpr))
+    const targetCanvasH = Math.max(1, Math.round(canvasHeight * dpr))
     if (canvas.width !== targetCanvasW) canvas.width = targetCanvasW
     if (canvas.height !== targetCanvasH) canvas.height = targetCanvasH
     const ctx = canvas.getContext('2d')
 
-    const startX = startRect ? startRect.left + startRect.width * 0.5 : width - 32
-    const startY = startRect ? startRect.top + startRect.height * 0.5 : height - 34
+    const startX = startRect ? startRect.left + startRect.width * 0.5 : paneWidth - 32
+    const startY = startRect ? startRect.top + startRect.height * 0.5 : paneHeight - 34
     const startSize = startRect ? Math.max(24, Math.min(40, startRect.width || 30)) : 30
     const startScale = startSize / ORB_TARGET_SIZE
 
@@ -504,7 +600,7 @@ export const VoiceTransitionOverlay = memo(function VoiceTransitionOverlay({
       if (ctx) {
         if (elapsed >= FLOAT_DURATION_MS && elapsed <= FLOAT_DURATION_MS + WAVE_DURATION_MS) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-          ctx.clearRect(0, 0, width, height)
+          ctx.clearRect(0, 0, canvasWidth, canvasHeight)
           canvasDirty = true
 
           const waveT = clamp((elapsed - FLOAT_DURATION_MS) / WAVE_DURATION_MS, 0, 1)
@@ -514,11 +610,15 @@ export const VoiceTransitionOverlay = memo(function VoiceTransitionOverlay({
 
           if (globalEnv > 0.005) {
             const r1 = (1 - Math.pow(1 - waveT, 2.35)) * maxDist * 1.12
-            const sigma1 = 56 + waveT * 28
+            const sigma1 = useShellWave
+              ? Math.max(56, maxDist * 0.06) + waveT * Math.max(28, maxDist * 0.03)
+              : 56 + waveT * 28
 
             const t2 = clamp((waveT - 0.14) / 0.86, 0, 1)
             const r2 = (1 - Math.pow(1 - t2, 2.05)) * maxDist * 0.9
-            const sigma2 = 44 + t2 * 22
+            const sigma2 = useShellWave
+              ? Math.max(44, maxDist * 0.045) + t2 * Math.max(22, maxDist * 0.022)
+              : 44 + t2 * 22
 
             const centerEnv = waveT < 0.34 ? Math.sin((waveT / 0.34) * Math.PI) : 0
             const outerCull = r1 + sigma1 * 3.1
@@ -632,7 +732,7 @@ export const VoiceTransitionOverlay = memo(function VoiceTransitionOverlay({
           }
         } else if (canvasDirty) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-          ctx.clearRect(0, 0, width, height)
+          ctx.clearRect(0, 0, canvasWidth, canvasHeight)
           canvasDirty = false
         }
       }
@@ -670,17 +770,32 @@ export const VoiceTransitionOverlay = memo(function VoiceTransitionOverlay({
       }
     : { opacity: 0 }
 
+  const shellContainer =
+    typeof document !== 'undefined'
+      ? document.querySelector<HTMLElement>('.app.writing-window')
+      : null
+
   return (
-    <div className="voice-transition-overlay" ref={hostRef} aria-hidden="true">
-      {!reduced && (
-        <>
-          <canvas className="voice-transition-canvas" ref={canvasRef} />
-          <div className="voice-transition-orb-halo" ref={haloRef} />
-          <div className="voice-transition-orb" ref={orbRef} style={initialOrbStyle}>
-            <VoiceModeIcon size={20} />
-          </div>
-        </>
-      )}
-    </div>
+    <>
+      {!reduced &&
+        shellContainer &&
+        createPortal(
+          <div className="voice-transition-shell-layer" aria-hidden="true">
+            <canvas className="voice-transition-canvas" ref={canvasRef} />
+          </div>,
+          shellContainer
+        )}
+      <div className="voice-transition-overlay" ref={hostRef} aria-hidden="true">
+        {!reduced && (
+          <>
+            {!shellContainer && <canvas className="voice-transition-canvas" ref={canvasRef} />}
+            <div className="voice-transition-orb-halo" ref={haloRef} />
+            <div className="voice-transition-orb" ref={orbRef} style={initialOrbStyle}>
+              <VoiceModeIcon size={20} />
+            </div>
+          </>
+        )}
+      </div>
+    </>
   )
 })

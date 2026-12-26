@@ -6,7 +6,7 @@ describe('createShutdownController', () => {
     vi.useRealTimers()
   })
 
-  it('keeps macOS packaged app alive on window-all-closed, but quits in dev or on non-macOS', () => {
+  it('keeps macOS packaged app alive on window-all-closed, but quits unpackaged, dev, or non-macOS runs', () => {
     const quit = vi.fn()
     const controller = createShutdownController({
       shutdown: async () => undefined,
@@ -14,14 +14,17 @@ describe('createShutdownController', () => {
       exit: vi.fn()
     })
 
-    controller.onWindowAllClosed('darwin', false)
+    controller.onWindowAllClosed('darwin', { isDev: false, isPackaged: true })
     expect(quit).not.toHaveBeenCalled()
 
-    controller.onWindowAllClosed('darwin', true)
+    controller.onWindowAllClosed('darwin', { isDev: false, isPackaged: false })
     expect(quit).toHaveBeenCalledTimes(1)
 
-    controller.onWindowAllClosed('linux', false)
+    controller.onWindowAllClosed('darwin', { isDev: true, isPackaged: false })
     expect(quit).toHaveBeenCalledTimes(2)
+
+    controller.onWindowAllClosed('linux', { isDev: false, isPackaged: true })
+    expect(quit).toHaveBeenCalledTimes(3)
   })
 
   it('intercepts before-quit once, runs shutdown, and then re-invokes quit', async () => {

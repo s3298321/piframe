@@ -84,25 +84,25 @@ export {
   SettingsHeader,
   SettingsRow,
   SettingsScopeSwitch,
+  SettingsSection,
   SettingsStack,
   SettingsToggleRow,
   type SettingsCardProps,
   type SettingsHeaderProps,
   type SettingsRowProps,
   type SettingsScopeSwitchProps,
+  type SettingsSectionProps,
   type SettingsToggleRowProps
 } from './Settings.js'
 export {
   AskAboutPill,
   FilePaneHeader,
   FindBar,
-  ReadingSizePill,
   Toolbar,
   ToolbarGroup,
   ToolbarSeparator,
   type AskAboutPillProps,
   type FilePaneHeaderProps,
-  type FindBarProps,
-  type ReadingSizePillProps
+  type FindBarProps
 } from './Workspace.js'
 export { ICON_REGISTRY, isIconName, type IconName } from '../icons/registry.js'

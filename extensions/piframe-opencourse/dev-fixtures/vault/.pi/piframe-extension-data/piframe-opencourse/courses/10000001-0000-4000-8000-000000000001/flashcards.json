@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "states": {},
+  "personal": [
+    {
+      "id": "personal-card-1",
+      "target": {
+        "kind": "course",
+        "id": "10000001-0000-4000-8000-000000000001"
+      },
+      "question": "Which command resets the isolated piframe local dev environment from scratch?",
+      "answer": "Run `npm run dev:reset` (or `npm run dev -- --reset`).",
+      "createdAt": "2026-12-26T00:00:00.000Z",
+      "source": "dev-fixture",
+      "version": 1
+    }
+  ]
+}
