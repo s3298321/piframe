@@ -3,6 +3,8 @@
  * Pi extension tools, chat block, settings tab, and workspace renderer).
  */
 
+import type { ExtensionNavigationApi } from '@piframe/navigation'
+
 export const EXTENSION_ID = 'piframe-opencourse'
 /** Pi-shared domain data (courses, documents, progress, flashcards, notebooks, exercises, projects). */
 export const OPENCOURSE_REL_ROOT = '.pi/piframe-extension-data/piframe-opencourse'
@@ -20,6 +22,28 @@ export const EVENT_NAVIGATE = 'opencourse.navigate'
 export type OpenCourseNavigationTarget =
   | { kind: 'course'; courseId: string }
   | { kind: 'documentOverview'; documentId: string }
+
+export type OpenCourseNavigateView =
+  | 'library'
+  | 'course'
+  | 'lesson'
+  | 'notebook'
+  | 'project'
+  | 'documents'
+  | 'document_overview'
+  | 'document'
+  | 'review'
+
+export interface OpenCourseNavigatePayload {
+  view: OpenCourseNavigateView
+  course_id?: string
+  module_id?: string
+  lesson_id?: string
+  document_id?: string
+  page?: number
+  target_kind?: 'course' | 'document'
+  review_count?: ReviewCount
+}
 
 // =============================================================================
 // piframe Host Context Contracts (mirrors piframe/src/renderer/extensions/ExtensionHost.tsx)
@@ -70,6 +94,7 @@ export interface WorkspaceExtensionContext {
   readonly rpc: ExtensionRpcApi
   readonly settings: ExtensionSettingsApi
   readonly services?: ExtensionServicesApi
+  readonly navigation?: ExtensionNavigationApi
   readonly chat: {
     askAbout: (quote: ChatQuote) => void
     openChat: () => void

@@ -128,6 +128,7 @@ function PdfCanvasPage({
 export function DocumentReaderView({
   documentId,
   initialPage,
+  pageJumpRequest,
   vaultPath,
   active = true,
   client,
@@ -137,6 +138,7 @@ export function DocumentReaderView({
 }: {
   documentId: string
   initialPage?: number
+  pageJumpRequest?: { page: number; seq: number } | null
   vaultPath?: string
   active?: boolean
   client: OpenCourseClient
@@ -156,8 +158,9 @@ export function DocumentReaderView({
   const [password, setPassword] = useState('')
   const [submittedPassword, setSubmittedPassword] = useState<string | undefined>(undefined)
 
-  const [page, setPage] = useState(initialPage ?? initialSaved.page ?? 1)
-  const [pageInput, setPageInput] = useState(String(initialPage ?? initialSaved.page ?? 1))
+  const initialRequestedPage = pageJumpRequest?.page ?? initialPage
+  const [page, setPage] = useState(initialRequestedPage ?? initialSaved.page ?? 1)
+  const [pageInput, setPageInput] = useState(String(initialRequestedPage ?? initialSaved.page ?? 1))
   const [positionReady, setPositionReady] = useState(false)
   const [savingProgress, setSavingProgress] = useState(false)
   const [outlineRevealSignal, setOutlineRevealSignal] = useState(0)
@@ -181,6 +184,7 @@ export function DocumentReaderView({
   const rootRef = useRef<HTMLDivElement>(null)
   const readerRef = useRef<HTMLDivElement>(null)
   const savedPageRef = useRef(1)
+  const lastHandledJumpSeqRef = useRef<number | null>(null)
   const scrollSaveTimer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
@@ -203,13 +207,13 @@ export function DocumentReaderView({
       .then((d) => {
         setDoc(d)
         setTitleDraft(d.title)
-        if (!initialPage && d.lastPage > 1 && !positionReady) {
+        if (!initialPage && !pageJumpRequest && d.lastPage > 1 && !positionReady) {
           setPage(d.lastPage)
           setPageInput(String(d.lastPage))
         }
       })
       .catch((err: Error) => setError(err.message))
-  }, [client, documentId, initialPage, positionReady])
+  }, [client, documentId, initialPage, pageJumpRequest, positionReady])
 
   useEffect(() => {
     refresh()
@@ -326,16 +330,17 @@ export function DocumentReaderView({
   useLayoutEffect(() => {
     if (positionReady || !doc || !pdf) return
     const saved = loadViewState<DocumentReaderSavedState>(vaultPath, routeKey)
+    const requestedPage = pageJumpRequest?.page ?? initialPage
     const startPage = Math.max(
       1,
-      Math.min(pdf.numPages, initialPage ?? saved.page ?? doc.lastPage ?? 1)
+      Math.min(pdf.numPages, requestedPage ?? saved.page ?? doc.lastPage ?? 1)
     )
     savedPageRef.current = startPage
     setPage(startPage)
     setPageInput(String(startPage))
     onPageChange(startPage)
     if (readerRef.current) {
-      if (initialPage !== undefined) {
+      if (requestedPage !== undefined) {
         readerRef.current.scrollTop = Math.max(0, (offsets[startPage - 1] ?? GAP) - GAP)
       } else if (typeof saved.scrollTop === 'number' && saved.scrollTop > 0) {
         readerRef.current.scrollTop = saved.scrollTop
@@ -347,7 +352,22 @@ export function DocumentReaderView({
       }
     }
     setPositionReady(true)
-  }, [positionReady, doc, pdf, initialPage, onPageChange, vaultPath, routeKey, offsets])
+  }, [positionReady, doc, pdf, initialPage, pageJumpRequest?.page, onPageChange, vaultPath, routeKey, offsets])
+
+  useEffect(() => {
+    if (!pageJumpRequest) return
+    if (lastHandledJumpSeqRef.current === pageJumpRequest.seq) return
+    if (!pdf || !positionReady) {
+      const targetPage =
+        pdf || doc ? Math.max(1, Math.min(count, pageJumpRequest.page)) : Math.max(1, pageJumpRequest.page)
+      setPage(targetPage)
+      setPageInput(String(targetPage))
+      onPageChange(targetPage)
+      return
+    }
+    lastHandledJumpSeqRef.current = pageJumpRequest.seq
+    jump(pageJumpRequest.page)
+  }, [pageJumpRequest, pdf, doc, positionReady, count, jump, onPageChange])
 
   useEffect(() => {
     if (!findOpen || !query.trim()) {

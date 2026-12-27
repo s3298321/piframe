@@ -80,6 +80,7 @@
     "@codemirror/view": "^6.44.4",
     "@lezer/highlight": "^1.2.3",
     "@piframe/activity-log": "file:../../packages/piframe-activity-log",
+    "@piframe/navigation": "file:../../packages/piframe-navigation",
     "@piframe/ui": "file:../../packages/piframe-ui",
     "@types/node": "^22.20.0",
     "@types/react": "^19.2.18",
