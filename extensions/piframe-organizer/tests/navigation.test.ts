@@ -486,7 +486,7 @@ describe('piframe-organizer Pi navigation tools', () => {
         undefined
       )
 
-      // Public goal under a private (.pifenc) purpose must NOT leak or align purposeFilter to the private ID
+      // Public goal under a private (.pifenc) purpose must NOT leak the private ID and must reset purposeFilter to 'all'
       writeEncryptedFixture(tmpDir, 'purposes', 'Hidden Purpose--priv-parent.json.pifenc')
       const goalsDir = path.join(tmpDir, ORGANIZER_REL_ROOT, 'goals')
       mkdirSync(goalsDir, { recursive: true })
@@ -507,6 +507,7 @@ describe('piframe-organizer Pi navigation tools', () => {
           workspaceId: 'organizer',
           action: 'set_filters',
           payload: {
+            purposeFilter: 'all',
             goalFilter: 'g-child-priv'
           }
         },
@@ -895,5 +896,139 @@ describe('OrganizerApp renderer workspace navigation handling', () => {
       kind: 'goal',
       id: 'g-1'
     })
+  })
+
+  it('sanitizes active private Purpose/Goal UI filters from returned set_filters state without mutating user filters', async () => {
+    const snap: OrganizerSnapshot = {
+      purposes: [
+        makePurpose({ id: 'p-pub', title: 'Public Purpose' }),
+        makePurpose({ id: 'p-priv', title: 'Secret Purpose', private: true })
+      ],
+      goals: [
+        makeGoal({ id: 'g-pub', purposeId: 'p-pub', title: 'Public Goal' }),
+        makeGoal({ id: 'g-priv', purposeId: 'p-priv', title: 'Secret Goal', private: true })
+      ],
+      tacticals: [
+        makeTactical({ id: 't-pub', strategicGoalId: 'g-pub', title: 'Public Tactical' }),
+        makeTactical({ id: 't-priv', strategicGoalId: 'g-priv', title: 'Secret Tactical', private: true })
+      ],
+      lockedPrivateCount: 0,
+      lockedNameById: { purposes: {}, goals: {} }
+    }
+    const harness = mountHarness({
+      snapshot: snap,
+      purposesEnabled: true,
+      strategicGoalsEnabled: true
+    })
+    await flush()
+
+    // Simulate user manually filtering UI to unlocked private Purpose + Goal via context menus
+    const privPurposeCard = container.querySelector<HTMLButtonElement>('[data-purpose-id="p-priv"]')
+    expect(privPurposeCard).not.toBeNull()
+    act(() => {
+      privPurposeCard!.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })
+      )
+    })
+    await flush()
+    const usePurposeFilterItem = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"], [role="menuitem"]')].find(
+      (el) => el.textContent?.includes('Use as filter')
+    )
+    expect(usePurposeFilterItem).toBeDefined()
+    act(() => {
+      usePurposeFilterItem!.click()
+    })
+    await flush()
+
+    const privGoalCard = container.querySelector<HTMLButtonElement>('[data-goal-id="g-priv"]')
+    expect(privGoalCard).not.toBeNull()
+    act(() => {
+      privGoalCard!.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 })
+      )
+    })
+    await flush()
+    const useGoalFilterItem = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"], [role="menuitem"]')].find(
+      (el) => el.textContent?.includes('Use as filter')
+    )
+    expect(useGoalFilterItem).toBeDefined()
+    act(() => {
+      useGoalFilterItem!.click()
+    })
+    await flush()
+
+    expect(container.querySelector('[data-purpose-id="p-priv"]')?.classList.contains('is-active')).toBe(true)
+    expect(container.querySelector('[data-goal-id="g-priv"]')?.classList.contains('is-active')).toBe(true)
+    expect(container.textContent).toContain('Secret Tactical')
+    expect(container.textContent).not.toContain('Public Tactical')
+
+    // Partial set_filters({ showArchived: true }) must NOT leak p-priv or g-priv in returned state
+    // and must leave user's active UI filter intact
+    const res = await harness.dispatch('set_filters', { showArchived: true })
+    expect(res).toEqual({
+      ok: true,
+      state: {
+        purposeFilter: 'all',
+        goalFilter: null,
+        showArchived: true
+      }
+    })
+    expect(JSON.stringify(res)).not.toContain('p-priv')
+    expect(JSON.stringify(res)).not.toContain('g-priv')
+    expect(container.querySelector('[data-purpose-id="p-priv"]')?.classList.contains('is-active')).toBe(true)
+    expect(container.querySelector('[data-goal-id="g-priv"]')?.classList.contains('is-active')).toBe(true)
+    expect(container.textContent).toContain('Secret Tactical')
+    expect(container.textContent).not.toContain('Public Tactical')
+  })
+
+  it('resets purposeFilter from standalone to all when filtering by a public goal under a private parent purpose', async () => {
+    const snap: OrganizerSnapshot = {
+      purposes: [
+        makePurpose({ id: 'p-pub', title: 'Public Purpose' }),
+        makePurpose({ id: 'p-priv', title: 'Secret Purpose', private: true })
+      ],
+      goals: [
+        makeGoal({ id: 'g-child-priv', purposeId: 'p-priv', title: 'Public Goal Under Private Parent' })
+      ],
+      tacticals: [
+        makeTactical({
+          id: 't-standalone',
+          strategicGoalId: null,
+          title: 'Standalone Card'
+        }),
+        makeTactical({
+          id: 't-child',
+          strategicGoalId: 'g-child-priv',
+          title: 'Child Goal Card'
+        })
+      ],
+      lockedPrivateCount: 0,
+      lockedNameById: { purposes: {}, goals: {} }
+    }
+    const harness = mountHarness({
+      snapshot: snap,
+      purposesEnabled: true,
+      strategicGoalsEnabled: true
+    })
+    await flush()
+
+    // First switch board to standalone filter
+    const standaloneRes = await harness.dispatch('set_filters', { purposeFilter: 'standalone' })
+    expect(standaloneRes).toEqual({
+      ok: true,
+      state: { purposeFilter: 'standalone', goalFilter: null, showArchived: false }
+    })
+    expect(container.textContent).toContain('Standalone Card')
+    expect(container.textContent).not.toContain('Child Goal Card')
+
+    // Now filter directly by the public goal whose parent purpose is private
+    const goalRes = await harness.dispatch('set_filters', { goalFilter: 'g-child-priv' })
+    expect(goalRes).toEqual({
+      ok: true,
+      state: { purposeFilter: 'all', goalFilter: 'g-child-priv', showArchived: false }
+    })
+    expect(container.textContent).toContain('Child Goal Card')
+    expect(container.textContent).not.toContain('Standalone Card')
+    expect(container.querySelector('[data-goal-id="g-child-priv"]')?.classList.contains('is-active')).toBe(true)
   })
 })

@@ -610,16 +610,12 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
                 }
               }
             } else if (requestedPurpose === undefined) {
-              if (resolvedGoal.purposeId) {
-                const parentPurpose = snapshotRef.current.purposes.find(
-                  (p) => p.id === resolvedGoal.purposeId && !p.private
-                )
-                if (parentPurpose) {
-                  nextPurposeFilter = parentPurpose.id
-                }
-              } else {
-                nextPurposeFilter = 'all'
-              }
+              const parentPurpose = resolvedGoal.purposeId
+                ? snapshotRef.current.purposes.find(
+                    (p) => p.id === resolvedGoal.purposeId && !p.private
+                  )
+                : undefined
+              nextPurposeFilter = parentPurpose ? parentPurpose.id : 'all'
             }
           }
         }
@@ -668,11 +664,26 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
         setGoalFilter(nextGoalFilter)
         setShowArchived(nextShowArchived)
 
+        // Never leak private Purpose/Goal IDs back to Pi tool results if the user had
+        // manually filtered the UI to an unlocked private item.
+        const reportedPurposeFilter =
+          nextPurposeFilter === 'all' || nextPurposeFilter === 'standalone'
+            ? nextPurposeFilter
+            : snapshotRef.current.purposes.some((p) => p.id === nextPurposeFilter && !p.private)
+              ? nextPurposeFilter
+              : 'all'
+        const reportedGoalFilter =
+          nextGoalFilter === null
+            ? null
+            : snapshotRef.current.goals.some((g) => g.id === nextGoalFilter && !g.private)
+              ? nextGoalFilter
+              : null
+
         return {
           ok: true,
           state: {
-            purposeFilter: nextPurposeFilter,
-            goalFilter: nextGoalFilter,
+            purposeFilter: reportedPurposeFilter,
+            goalFilter: reportedGoalFilter,
             showArchived: nextShowArchived
           }
         }

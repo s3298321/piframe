@@ -2619,12 +2619,8 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
                   'purposes',
                   targetGoal.purposeId
                 )
-                if (alignedParentPurpose) {
-                  normalizedPurposeFilter = alignedParentPurpose.id
-                }
-              } else {
-                normalizedPurposeFilter = 'all'
               }
+              normalizedPurposeFilter = alignedParentPurpose ? alignedParentPurpose.id : 'all'
             }
           }
         }
