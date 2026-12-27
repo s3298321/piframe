@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import fs from 'node:fs'
+import path from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1377,5 +1379,162 @@ describe('SideChatPanel', () => {
     } finally {
       localStorage.removeItem(draftStorageKey)
     }
+  })
+
+  it('renders expanded 3-zone split without back button, with separate resizable sessions pane and active highlight', () => {
+    const s1 = makeSession({ id: 'session-1', title: 'Alpha thread' })
+    const s2 = makeSession({ id: 'session-2', title: 'Beta thread' })
+    const chat = makeChatState({
+      activeId: 'session-1',
+      activeSession: s1,
+      sessions: [s1, s2]
+    })
+    const onSessionsWidthChange = vi.fn()
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={420}
+          expanded={true}
+          sessionsWidth={300}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onSessionsWidthChange={onSessionsWidthChange}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const aside = container.querySelector<HTMLElement>('aside.sidechat')!
+    expect(aside.classList.contains('sidechat-expanded')).toBe(true)
+    expect(aside.dataset.expanded).toBe('true')
+    expect(container.querySelector('.sidechat-back')).toBeNull()
+    expect(container.querySelector('.sidechat-grip')).toBeNull()
+
+    const headerTitle = container.querySelector<HTMLElement>('.sidechat-header .sidechat-title')!
+    expect(headerTitle.textContent).toBe('Alpha thread')
+    expect(container.querySelector('.sidechat-header .sidechat-new')).toBeTruthy()
+    expect(container.querySelector('.sidechat-header .sidechat-more')).toBeTruthy()
+
+    // Both transcript and separate sessions pane with its own header are visible simultaneously
+    expect(container.querySelector('.sidechat-transcript')).toBeTruthy()
+    expect(container.querySelector('.sidechat-sessions')).toBeTruthy()
+    expect(container.querySelector('.sidechat-sessions-header')).toBeTruthy()
+
+    const activeRow = container.querySelector<HTMLButtonElement>('.sidechat-session-row.is-active')!
+    expect(activeRow.textContent).toContain('Alpha thread')
+
+    // Drag-delta resize on sessions grip
+    vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 1000,
+      top: 0,
+      bottom: 800,
+      width: 1000,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({})
+    } as DOMRect)
+
+    const sessionsGrip = container.querySelector<HTMLDivElement>(
+      '.sidechat-sessions-grip[aria-label="Resize sessions list"]'
+    )!
+    expect(sessionsGrip).toBeTruthy()
+
+    act(() => {
+      sessionsGrip.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 800 }))
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 760 }))
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 760 }))
+    })
+    expect(onSessionsWidthChange).toHaveBeenCalledWith(340)
+  })
+
+  it('resets narrow sessions view back to chat when entering expanded mode so no duplicate sessions list renders', () => {
+    const s1 = makeSession({ id: 'session-1', title: 'Solo thread' })
+    const chat = makeChatState({
+      activeId: 'session-1',
+      activeSession: s1,
+      sessions: [s1]
+    })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={420}
+          expanded={false}
+          sessionsWidth={280}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onSessionsWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    // Switch narrow drawer into Sessions view
+    const backBtn = container.querySelector<HTMLButtonElement>('.sidechat-back')!
+    act(() => {
+      backBtn.click()
+    })
+    expect(container.querySelector('.sidechat-transcript')).toBeNull()
+    expect(container.querySelectorAll('.sidechat-sessions')).toHaveLength(1)
+
+    // Enter expanded mode -> chat transcript is restored alongside a single Sessions pane
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={420}
+          expanded={true}
+          sessionsWidth={280}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onSessionsWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    expect(container.querySelectorAll('.sidechat-sessions')).toHaveLength(1)
+    expect(container.querySelector('.sidechat-transcript')).toBeTruthy()
+  })
+
+  it('defines a 600px max-width for chat body and composer while leaving the header full-width', () => {
+    const stylesCss = fs.readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    const voiceCss = fs.readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/voice.css'),
+      'utf8'
+    )
+
+    expect(stylesCss).toContain('--chat-content-max-width: 600px;')
+    expect(stylesCss).toMatch(
+      /\.sidechat-scroll-inner[\s\S]*?max-width:\s*var\(--chat-content-max-width,\s*600px\);[\s\S]*?margin-inline:\s*auto;/
+    )
+    expect(stylesCss).toMatch(
+      /\.sidechat-composer-inner[\s\S]*?max-width:\s*var\(--chat-content-max-width,\s*600px\);[\s\S]*?margin-inline:\s*auto;/
+    )
+    expect(voiceCss).toMatch(/\.voice-transcript-list[\s\S]*?max-width:\s*var\(--chat-content-max-width,\s*600px\);/)
+    expect(stylesCss).not.toMatch(/\.sidechat-header\s*\{[^}]*max-width:\s*var\(--chat-content-max-width/)
   })
 })
