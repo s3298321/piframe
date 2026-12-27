@@ -1,0 +1,91 @@
+import { realpathSync } from 'node:fs'
+import path from 'node:path'
+import type {
+  HostNavigationBridge,
+  HostNavigationOptions,
+  HostNavigationResult,
+  HostWorkspaceNavigationRequest,
+  NavigationToolContext,
+  NavigationToolResult
+} from './types.js'
+
+function safeRealpath(target: string): string {
+  try {
+    return realpathSync(target)
+  } catch {
+    return path.resolve(target)
+  }
+}
+
+export function resolveSessionId(ctx?: NavigationToolContext): string | undefined {
+  const raw = ctx?.ui?.piframe?.sessionId
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+export function getHostNavigationBridge(
+  ctx?: NavigationToolContext
+): { bridge: HostNavigationBridge; vaultPath: string } | null {
+  const host = (globalThis as { __PIFRAME__?: HostNavigationBridge }).__PIFRAME__
+  if (
+    !host ||
+    typeof host !== 'object' ||
+    typeof host.getVaultPath !== 'function' ||
+    !host.navigation ||
+    typeof host.navigation.navigateWorkspace !== 'function'
+  ) {
+    return null
+  }
+
+  const hostVault = host.getVaultPath()
+  if (typeof hostVault !== 'string' || !hostVault.trim()) {
+    return null
+  }
+
+  const cwd = typeof ctx?.cwd === 'string' && ctx.cwd.trim() ? ctx.cwd.trim() : null
+  if (cwd && safeRealpath(cwd) !== safeRealpath(hostVault)) {
+    return null
+  }
+
+  return { bridge: host, vaultPath: hostVault }
+}
+
+export function unavailableNavigationResult(
+  extensionLabel?: string
+): NavigationToolResult<{ error: string; reason: 'host_unavailable' }> {
+  const prefix =
+    typeof extensionLabel === 'string' && extensionLabel.trim().length > 0
+      ? `${extensionLabel.trim()} navigation`
+      : 'Workspace navigation'
+  const error = `${prefix} requires the piframe desktop app with this vault open.`
+  return {
+    content: [{ type: 'text', text: error }],
+    details: { error, reason: 'host_unavailable' },
+    isError: true
+  }
+}
+
+export async function navigateWorkspace<TState = unknown>(
+  ctx: NavigationToolContext | undefined,
+  request: HostWorkspaceNavigationRequest,
+  options?: Omit<HostNavigationOptions, 'sessionId'>
+): Promise<HostNavigationResult<TState>> {
+  const host = getHostNavigationBridge(ctx)
+  if (!host?.bridge.navigation) {
+    return {
+      ok: false,
+      error: 'Workspace navigation requires the piframe desktop app with this vault open.'
+    }
+  }
+
+  const sessionId = resolveSessionId(ctx)
+  const navOptions: HostNavigationOptions = {}
+  if (sessionId !== undefined) navOptions.sessionId = sessionId
+  if (options?.timeoutMs !== undefined) navOptions.timeoutMs = options.timeoutMs
+
+  return host.bridge.navigation.navigateWorkspace<TState>(
+    request,
+    Object.keys(navOptions).length > 0 ? navOptions : undefined
+  )
+}
