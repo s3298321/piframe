@@ -3,7 +3,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 describe('Chat layout CSS constraints', () => {
-  it('defines a 690px max-width for chat body, composer, and voice stage while leaving the header full-width with drop shadow and scroll fade', () => {
+  it('defines a 690px max-width for chat header, body, composer, and voice stage with header drop shadow and scroll fade', () => {
     const stylesCss = readFileSync(
       path.resolve(__dirname, '../../src/renderer/styles/styles.css'),
       'utf8'
@@ -23,8 +23,8 @@ describe('Chat layout CSS constraints', () => {
     expect(voiceCss).toMatch(
       /\.voice-transcript-list[\s\S]*?max-width:\s*var\(--chat-content-max-width,\s*690px\);/
     )
-    expect(stylesCss).not.toMatch(
-      /\.sidechat-header\s*\{[^}]*max-width:\s*var\(--chat-content-max-width/
+    expect(stylesCss).toMatch(
+      /\.sidechat-header\s*\{[^}]*width:\s*calc\(100%\s*-\s*1\.5rem\);[^}]*max-width:\s*var\(--chat-content-max-width,\s*690px\);[^}]*margin-inline:\s*auto;/
     )
     expect(stylesCss).toMatch(/\.sidechat-header\s*\{[^}]*box-shadow:[^}]*rgb\(var\(--shadow-rgb\)/)
     expect(stylesCss).toMatch(/\.sidechat-scroll\s*\{[^}]*mask-image:\s*linear-gradient\(to bottom,\s*transparent 0/)
