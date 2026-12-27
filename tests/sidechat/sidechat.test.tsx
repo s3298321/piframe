@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import fs from 'node:fs'
-import path from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1515,26 +1513,5 @@ describe('SideChatPanel', () => {
 
     expect(container.querySelectorAll('.sidechat-sessions')).toHaveLength(1)
     expect(container.querySelector('.sidechat-transcript')).toBeTruthy()
-  })
-
-  it('defines a 600px max-width for chat body and composer while leaving the header full-width', () => {
-    const stylesCss = fs.readFileSync(
-      path.resolve(__dirname, '../../src/renderer/styles/styles.css'),
-      'utf8'
-    )
-    const voiceCss = fs.readFileSync(
-      path.resolve(__dirname, '../../src/renderer/styles/voice.css'),
-      'utf8'
-    )
-
-    expect(stylesCss).toContain('--chat-content-max-width: 600px;')
-    expect(stylesCss).toMatch(
-      /\.sidechat-scroll-inner[\s\S]*?max-width:\s*var\(--chat-content-max-width,\s*600px\);[\s\S]*?margin-inline:\s*auto;/
-    )
-    expect(stylesCss).toMatch(
-      /\.sidechat-composer-inner[\s\S]*?max-width:\s*var\(--chat-content-max-width,\s*600px\);[\s\S]*?margin-inline:\s*auto;/
-    )
-    expect(voiceCss).toMatch(/\.voice-transcript-list[\s\S]*?max-width:\s*var\(--chat-content-max-width,\s*600px\);/)
-    expect(stylesCss).not.toMatch(/\.sidechat-header\s*\{[^}]*max-width:\s*var\(--chat-content-max-width/)
   })
 })

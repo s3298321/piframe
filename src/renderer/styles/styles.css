@@ -143,6 +143,14 @@
 .titlebar .chat-chip:hover {
   color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent);
 }
+.titlebar .chat-chip:disabled,
+.titlebar .chat-chip.is-disabled {
+  color: color-mix(in srgb, var(--muted) 55%, transparent);
+  opacity: 0.45;
+  cursor: default;
+  pointer-events: none;
+  background: transparent;
+}
 .titlebar .update-chip {
   display: inline-flex; align-items: center; gap: 0.35rem;
   height: 24px; padding: 0 0.55rem;
@@ -614,13 +622,23 @@
   interpolate-size: allow-keywords;
   overflow: clip;
   visibility: visible;
-  transition: width 380ms var(--ease), visibility 0s;
+  transition: width 380ms var(--ease), flex-grow 380ms var(--ease), visibility 0s;
+}
+.piframe-chat-host[data-expanded="true"] {
+  flex: 1 1 0;
+  width: auto;
+  max-width: none;
 }
 .piframe-chat-host[data-open="false"] {
   width: 0;
   visibility: hidden;
   pointer-events: none;
-  transition-delay: 0s, 380ms;
+  transition-delay: 0s, 0s, 380ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .piframe-chat-host {
+    transition: none;
+  }
 }
 @starting-style {
   .piframe-chat-host[data-open="true"] { width: 0; }

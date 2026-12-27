@@ -26,7 +26,7 @@ import type {
   VaultTreeNode,
   VaultWatchEvent
 } from '@shared/types'
-import type { IconName } from '@piframe/ui/core'
+import type { IconName } from '@piframe/ui/react'
 import type {
   ExtensionNavigationApi,
   WorkspaceNavigationCommand,

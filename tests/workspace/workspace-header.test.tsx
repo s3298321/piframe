@@ -22,8 +22,7 @@ const SVG_HANDLER: PiframeFileHandlerContribution = {
   extensionId: 'piframe-svg',
   label: 'SVG Viewer',
   extensions: ['.svg'],
-  entryUrl: 'piframe-ext://piframe-svg/dist/piframe/svg-viewer.mjs',
-  priority: 10
+  entryUrl: 'piframe-ext://piframe-svg/dist/piframe/svg-viewer.mjs'
 }
 
 const NOTE_HANDLER: PiframeFileHandlerContribution = {
@@ -31,8 +30,7 @@ const NOTE_HANDLER: PiframeFileHandlerContribution = {
   extensionId: 'piframe-markdown',
   label: 'Markdown Editor',
   extensions: ['.md'],
-  entryUrl: 'piframe-ext://piframe-markdown/dist/piframe/markdown.mjs',
-  priority: 10
+  entryUrl: 'piframe-ext://piframe-markdown/dist/piframe/markdown.mjs'
 }
 
 async function flushReact(): Promise<void> {

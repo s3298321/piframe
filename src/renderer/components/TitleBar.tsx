@@ -8,6 +8,7 @@ export interface TitleBarProps {
   vault: VaultInfo | null
   activeTitle: string | null
   chatOpen: boolean
+  chatToggleDisabled?: boolean
   onToggleChat: () => void
   onOpenUpdateSettings?: () => void
 }
@@ -20,6 +21,7 @@ export default function TitleBar({
   vault,
   activeTitle,
   chatOpen,
+  chatToggleDisabled = false,
   onToggleChat,
   onOpenUpdateSettings
 }: TitleBarProps): JSX.Element {
@@ -64,7 +66,14 @@ export default function TitleBar({
 
       <div className="titlebar-right" ref={controlsRef}>
         <UpdateButton onOpenSettings={onOpenUpdateSettings} />
-        {vault && <ChatToggle open={chatOpen} onClick={onToggleChat} subject={vault.name} />}
+        {vault && (
+          <ChatToggle
+            open={chatOpen}
+            disabled={chatToggleDisabled}
+            onClick={onToggleChat}
+            subject={vault.name}
+          />
+        )}
       </div>
     </header>
   )
