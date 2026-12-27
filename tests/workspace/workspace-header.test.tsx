@@ -379,4 +379,81 @@ describe('WorkspaceView core-owned FilePaneHeader & ctx.header', () => {
     ).map((el) => el.querySelector('.pf-menu-item-label')?.textContent)
     expect(labels).toEqual(['Reveal in Finder', 'Delete'])
   })
+
+  it('ignores late async ctx.header calls from an unmounted previous file', async () => {
+    let staleHeader: FileHandlerContext['header'] | null = null
+    const moduleLoader: ExtensionModuleLoader = async (entryUrl) => ({
+      default: (_mountEl, rawCtx) => {
+        const ctx = rawCtx as FileHandlerContext
+        if (entryUrl === SVG_HANDLER.entryUrl) {
+          staleHeader = ctx.header
+          ctx.header.setBadge('SVG')
+          ctx.header.setStatus('Loading…', 'muted')
+        } else {
+          ctx.header.setBadge('MD')
+          ctx.header.setStatus('Saved', 'muted')
+          ctx.header.setMenuItems([{ id: 'line-numbers', label: 'Line numbers', onSelect: vi.fn() }])
+        }
+      }
+    })
+
+    act(() => {
+      root.render(
+        <WorkspaceView
+          vaultPath="/vault"
+          activeFilePath="art/diagram.svg"
+          themeState={THEME}
+          fileHandler={SVG_HANDLER}
+          externalChangeVersion={0}
+          onAskAbout={vi.fn()}
+          onRevealInFinder={vi.fn()}
+          onDeleteFile={vi.fn()}
+          onCloseFile={vi.fn()}
+          onOpenSettings={vi.fn()}
+          moduleLoader={moduleLoader}
+        />
+      )
+    })
+    await flushReact()
+    expect(staleHeader).not.toBeNull()
+
+    // Switch to file B
+    act(() => {
+      root.render(
+        <WorkspaceView
+          vaultPath="/vault"
+          activeFilePath="notes/doc.md"
+          themeState={THEME}
+          fileHandler={NOTE_HANDLER}
+          externalChangeVersion={0}
+          onAskAbout={vi.fn()}
+          onRevealInFinder={vi.fn()}
+          onDeleteFile={vi.fn()}
+          onCloseFile={vi.fn()}
+          onOpenSettings={vi.fn()}
+          moduleLoader={moduleLoader}
+        />
+      )
+    })
+    await flushReact()
+
+    // Fire late async callbacks from outgoing file A -> must NOT wipe file B's header state
+    act(() => {
+      staleHeader!.setBadge('SVG')
+      staleHeader!.setStatus('Not saved', 'err')
+      staleHeader!.setMenuItems([{ id: 'stale', label: 'Stale item', onSelect: vi.fn() }])
+    })
+
+    const header = container.querySelector<HTMLElement>('.pf-pane-header')!
+    expect(header.querySelector('.pf-badge')?.textContent).toBe('MD')
+    expect(header.querySelector('.pf-pane-status')?.textContent).toBe('Saved')
+
+    act(() => {
+      header.querySelector<HTMLButtonElement>('.workspace-menu-trigger')!.click()
+    })
+    const labels = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).map((el) => el.querySelector('.pf-menu-item-label')?.textContent)
+    expect(labels).toEqual(['Line numbers', 'Reveal in Finder', 'Delete'])
+  })
 })

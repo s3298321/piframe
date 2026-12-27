@@ -558,6 +558,7 @@ function VaultWorkspaceShell({
   const [closingCenter, setClosingCenter] = useState<{
     filePath: string | null
     width: number
+    locked: boolean
   } | null>(null)
   const centerColumnRef = useRef<HTMLDivElement | null>(null)
   const closingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -815,13 +816,15 @@ function VaultWorkspaceShell({
         void refreshTree().then((nextTree) => {
           const current = activeFileRef.current
           if (current && !findNode(nextTree, current)) {
+            beginCollapseTransition(null, false)
+            setAutoFocusFilePath(null)
             setActiveFilePath(null)
-            void window.piframe.vault
-              .updateSettings({
-                activeFilePath: null,
-                ...(chatOpenRef.current ? {} : { chatOpen: true })
-              })
-              .catch(() => undefined)
+            const patch: Partial<VaultSettings> = {
+              activeFilePath: null,
+              ...(chatOpenRef.current ? {} : { chatOpen: true })
+            }
+            setSettings((prev) => ({ ...prev, ...patch }))
+            void window.piframe.vault.updateSettings(patch).catch(() => undefined)
           }
         })
       }
@@ -865,27 +868,34 @@ function VaultWorkspaceShell({
     }
   }, [isFilesNoFile, clearClosingTransition])
 
-  const beginCollapseTransition = useCallback((outgoingFilePath: string | null): void => {
-    const reducedMotion =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reducedMotion) return
-    const width = Math.round(centerColumnRef.current?.getBoundingClientRect().width ?? 0)
-    if (width <= 0) return
-    if (closingTimerRef.current !== null) {
-      clearTimeout(closingTimerRef.current)
-    }
-    setClosingCenter({ filePath: outgoingFilePath, width })
-    closingTimerRef.current = setTimeout(() => {
-      closingTimerRef.current = null
-      setClosingCenter(null)
-    }, 380)
-  }, [])
+  const beginCollapseTransition = useCallback(
+    (outgoingFilePath: string | null, outgoingLocked = false): void => {
+      const reducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (reducedMotion) return
+      const width = Math.round(centerColumnRef.current?.getBoundingClientRect().width ?? 0)
+      if (width <= 0) return
+      if (closingTimerRef.current !== null) {
+        clearTimeout(closingTimerRef.current)
+      }
+      setClosingCenter({ filePath: outgoingFilePath, width, locked: outgoingLocked })
+      closingTimerRef.current = setTimeout(() => {
+        closingTimerRef.current = null
+        setClosingCenter(null)
+      }, 380)
+    },
+    []
+  )
 
   const handleCloseFile = useCallback((): void => {
     const outgoing = activeFileRef.current
     if (!outgoing) return
-    beginCollapseTransition(outgoing)
+    const outgoingNode = findNode(treeRef.current, outgoing)
+    const outgoingLocked = Boolean(
+      outgoingNode?.kind === 'file' && outgoingNode.protected && fileLayerStatusRef.current?.locked
+    )
+    beginCollapseTransition(outgoing, outgoingLocked)
     setAutoFocusFilePath(null)
     setActiveFilePath(null)
     void updateSettings({
@@ -1516,13 +1526,18 @@ function VaultWorkspaceShell({
     [settings.chatOpen, updateSettings]
   )
 
-  const activeNode = useMemo(
-    () => (activeFilePath ? findNode(tree, activeFilePath) : null),
-    [tree, activeFilePath]
+  const displayedFilePath =
+    activeFilePath ?? (isFilesNoFile ? (closingCenter?.filePath ?? null) : null)
+
+  const displayedNode = useMemo(
+    () => (displayedFilePath ? findNode(tree, displayedFilePath) : null),
+    [tree, displayedFilePath]
   )
 
   const activeNodeLocked = Boolean(
-    activeNode?.kind === 'file' && activeNode.protected && fileLayerStatus?.locked
+    activeFilePath !== null
+      ? displayedNode?.kind === 'file' && displayedNode.protected && fileLayerStatus?.locked
+      : isFilesNoFile && closingCenter?.locked
   )
 
   const fileLayerPrompt = useMemo(() => {
@@ -1658,9 +1673,6 @@ function VaultWorkspaceShell({
     clearFileLayerPrompt,
     dismissFileLayerPrompt
   ])
-
-  const displayedFilePath =
-    activeFilePath ?? (isFilesNoFile ? (closingCenter?.filePath ?? null) : null)
 
   const activeFileHandler = useMemo(
     () =>

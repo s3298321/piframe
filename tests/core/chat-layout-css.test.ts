@@ -26,5 +26,8 @@ describe('Chat layout CSS constraints', () => {
     expect(stylesCss).not.toMatch(
       /\.sidechat-header\s*\{[^}]*max-width:\s*var\(--chat-content-max-width/
     )
+    expect(stylesCss).toMatch(
+      /\.sidechat-sessions-pane\s*\{[^}]*max-width:\s*calc\(100%\s*-\s*320px\)/
+    )
   })
 })

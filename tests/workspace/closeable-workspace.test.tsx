@@ -37,7 +37,10 @@ async function flushReact(): Promise<void> {
   })
 }
 
-function setupAppMocks(initialOverrides: Partial<VaultSettings> = {}) {
+function setupAppMocks(
+  initialOverrides: Partial<VaultSettings> = {},
+  options?: { protectedPaths?: string[]; fileLayerLocked?: boolean }
+) {
   let settings: VaultSettings = {
     ...DEFAULT_VAULT_SETTINGS,
     chatOpen: true,
@@ -47,6 +50,9 @@ function setupAppMocks(initialOverrides: Partial<VaultSettings> = {}) {
     ...initialOverrides
   }
 
+  const protectedSet = new Set(options?.protectedPaths ?? [])
+  const fileLayerLocked = Boolean(options?.fileLayerLocked)
+
   let currentTree: VaultTreeNode[] = [
     {
       path: 'notes',
@@ -54,11 +60,27 @@ function setupAppMocks(initialOverrides: Partial<VaultSettings> = {}) {
       kind: 'folder',
       extension: '',
       children: [
-        { path: 'notes/a.md', name: 'a.md', kind: 'file', extension: 'md', mtimeMs: 1 },
-        { path: 'notes/b.md', name: 'b.md', kind: 'file', extension: 'md', mtimeMs: 2 }
+        {
+          path: 'notes/a.md',
+          name: 'a.md',
+          kind: 'file',
+          extension: 'md',
+          mtimeMs: 1,
+          ...(protectedSet.has('notes/a.md') ? { protected: true } : {})
+        },
+        {
+          path: 'notes/b.md',
+          name: 'b.md',
+          kind: 'file',
+          extension: 'md',
+          mtimeMs: 2,
+          ...(protectedSet.has('notes/b.md') ? { protected: true } : {})
+        }
       ]
     }
   ]
+
+  const watchListeners = new Set<(event: { type: string; path?: string }) => void>()
 
   const updateSettings = vi.fn(async (patch: Partial<VaultSettings>) => {
     settings = { ...settings, ...patch }
@@ -101,15 +123,18 @@ function setupAppMocks(initialOverrides: Partial<VaultSettings> = {}) {
       getTree: vi.fn(async () => currentTree),
       updateSettings,
       onSettingsChanged: vi.fn(() => () => {}),
-      watch: vi.fn(() => () => {}),
+      watch: vi.fn((cb: (event: { type: string; path?: string }) => void) => {
+        watchListeners.add(cb)
+        return () => watchListeners.delete(cb)
+      }),
       getFileLayerStatus: vi.fn(async () => ({
-        registered: false,
-        extensionId: null,
-        label: null,
-        initialized: false,
-        locked: false,
-        promptEntryUrl: null,
-        protectedFileCount: 0
+        registered: fileLayerLocked,
+        extensionId: fileLayerLocked ? 'piframe-private' : null,
+        label: fileLayerLocked ? 'Private Files' : null,
+        initialized: fileLayerLocked,
+        locked: fileLayerLocked,
+        promptEntryUrl: fileLayerLocked ? 'piframe-ext://piframe-private/prompt.mjs' : null,
+        protectedFileCount: protectedSet.size
       })),
       onFileLayerStatusChanged: vi.fn(() => () => {})
     },
@@ -200,7 +225,21 @@ function setupAppMocks(initialOverrides: Partial<VaultSettings> = {}) {
     }
   }
 
-  return { updateSettings, deleteFile, getSettings: () => settings }
+  return {
+    updateSettings,
+    deleteFile,
+    getSettings: () => settings,
+    emitExternalDelete: (relPath: string) => {
+      currentTree = currentTree.map((folder) =>
+        folder.children
+          ? { ...folder, children: folder.children.filter((c) => c.path !== relPath) }
+          : folder
+      )
+      for (const listener of watchListeners) {
+        listener({ type: 'file-removed', path: relPath })
+      }
+    }
+  }
 }
 
 describe('Closeable file workspace in App', () => {
@@ -400,5 +439,78 @@ describe('Closeable file workspace in App', () => {
 
     expect(container.querySelector<HTMLElement>('.piframe-center-column')?.dataset.collapsed).toBe('false')
     expect(container.querySelector('.pf-pane-title')?.textContent).toBe('b.md')
+  })
+
+  it('does not mount the file handler extension while collapsing a locked file via header X button', async () => {
+    setupAppMocks(
+      { activeFilePath: 'notes/a.md', chatOpen: true },
+      { protectedPaths: ['notes/a.md'], fileLayerLocked: true }
+    )
+
+    await act(async () => {
+      root.render(<App />)
+    })
+    await flushReact()
+
+    const center = container.querySelector<HTMLElement>('.piframe-center-column')!
+    vi.spyOn(center, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 600,
+      top: 0,
+      bottom: 800,
+      width: 600,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({})
+    } as DOMRect)
+
+    // Locked file initially renders the lock prompt, never the file handler
+    expect(container.querySelector('[data-mock-mount="fileLayerPrompt"]')).toBeTruthy()
+    expect(container.querySelector('[data-mock-mount="fileHandler"]')).toBeNull()
+
+    const closeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Close file"]')!
+    await act(async () => {
+      closeBtn.click()
+    })
+
+    // During the 380ms collapse window, fileHandler must STILL not mount on the locked path
+    expect(center.dataset.closing).toBe('true')
+    expect(container.querySelector('[data-mock-mount="fileHandler"]')).toBeNull()
+  })
+
+  it('syncs local settings.chatOpen=true on external file deletion so chat stays open when reopening another file', async () => {
+    const { emitExternalDelete } = setupAppMocks({
+      activeFilePath: 'notes/a.md',
+      chatOpen: false
+    })
+
+    await act(async () => {
+      root.render(<App />)
+    })
+    await flushReact()
+
+    expect(container.querySelector<HTMLElement>('.piframe-chat-host')?.dataset.open).toBe('false')
+
+    // Simulate external deletion on disk while chat was hidden
+    await act(async () => {
+      emitExternalDelete('notes/a.md')
+    })
+    await flushReact()
+
+    expect(container.querySelector<HTMLElement>('.piframe-chat-host')?.dataset.expanded).toBe('true')
+    expect(container.querySelector<HTMLElement>('.piframe-chat-host')?.dataset.open).toBe('true')
+
+    // Opening another file must keep chat open rather than reverting to stale settings.chatOpen=false
+    const fileBtn = container.querySelector<HTMLButtonElement>(
+      '[data-tree-path="notes/b.md"] button.writing-tree-label'
+    )!
+    await act(async () => {
+      fileBtn.click()
+    })
+    await flushReact()
+
+    expect(container.querySelector<HTMLElement>('.piframe-chat-host')?.dataset.expanded).toBe('false')
+    expect(container.querySelector<HTMLElement>('.piframe-chat-host')?.dataset.open).toBe('true')
   })
 })

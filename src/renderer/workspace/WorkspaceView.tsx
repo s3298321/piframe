@@ -98,6 +98,8 @@ export function WorkspaceView({
   const mountIdentity = activeFilePath
     ? `${!activeNodeLocked && fileHandler ? `${fileHandler.extensionId}:${fileHandler.id}` : 'core'}:${activeFilePath}`
     : ''
+  const currentIdentityRef = useRef(mountIdentity)
+  currentIdentityRef.current = mountIdentity
 
   const [badgeState, setBadgeState] = useState<{ identity: string; value: string | null }>({
     identity: '',
@@ -137,12 +139,14 @@ export function WorkspaceView({
     return {
       actionsEl: extActionsEl,
       setBadge: (label) => {
+        if (identity !== currentIdentityRef.current) return
         const next = label && label.trim().length > 0 ? label.trim() : null
         setBadgeState((prev) =>
           prev.identity === identity && prev.value === next ? prev : { identity, value: next }
         )
       },
       setStatus: (text, tone = 'muted') => {
+        if (identity !== currentIdentityRef.current) return
         const next = text && text.trim().length > 0 ? { text, tone } : null
         setStatusState((prev) => {
           if (prev.identity === identity) {
@@ -155,6 +159,7 @@ export function WorkspaceView({
         })
       },
       setMenuItems: (items) => {
+        if (identity !== currentIdentityRef.current) return
         menuSourceRef.current = { identity, source: items }
         setMenuRevision((r) => r + 1)
       }
