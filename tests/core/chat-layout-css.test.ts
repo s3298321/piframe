@@ -46,4 +46,20 @@ describe('Chat layout CSS constraints', () => {
       /\.workspace-pane\s*>\s*\.pf-pane-header\s*\{[^}]*height:\s*calc\(var\(--pane-heading-height,\s*40px\)\s*\+\s*1px\);/
     )
   })
+
+  it('fades and hides chat chrome inside .sidechat-main during voice entering and active states', () => {
+    const voiceCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/voice.css'),
+      'utf8'
+    )
+    expect(voiceCss).toMatch(
+      /\.sidechat\s*>\s*\.sidechat-main\s*>\s*:is\(\.sidechat-header,\s*\.sidechat-note,\s*\.sidechat-transcript,\s*\.sidechat-composer\)/
+    )
+    expect(voiceCss).toMatch(
+      /\.sidechat:is\(\.sidechat-voice-entering,\s*\.voice-entering\)\s*>\s*\.sidechat-main\s*>\s*:is\(\.sidechat-header,\s*\.sidechat-note,\s*\.sidechat-transcript,\s*\.sidechat-composer\)[^{]*\{[^}]*opacity:\s*0;/
+    )
+    expect(voiceCss).toMatch(
+      /\.sidechat:is\(\.sidechat-voice-active,\s*\.voice-active\)\s*>\s*\.sidechat-main\s*>\s*:is\(\.sidechat-header,\s*\.sidechat-note,\s*\.sidechat-transcript,\s*\.sidechat-composer\)[^{]*\{[^}]*display:\s*none;/
+    )
+  })
 })

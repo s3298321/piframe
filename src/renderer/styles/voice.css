@@ -186,10 +186,12 @@
 }
 
 /* ---------- Sidechat voice-mode transition & stage ---------- */
+.sidechat > .sidechat-main > :is(.sidechat-header, .sidechat-note, .sidechat-transcript, .sidechat-composer),
 .sidechat > :is(.sidechat-header, .sidechat-note, .sidechat-transcript, .sidechat-composer) {
   transition: opacity 280ms var(--ease), transform 320ms var(--ease);
 }
 
+.sidechat:is(.sidechat-voice-entering, .voice-entering) > .sidechat-main > :is(.sidechat-header, .sidechat-note, .sidechat-transcript, .sidechat-composer),
 .sidechat:is(.sidechat-voice-entering, .voice-entering) > :is(.sidechat-header, .sidechat-note, .sidechat-transcript, .sidechat-composer) {
   opacity: 0;
   transform: scale(0.985);
@@ -197,6 +199,7 @@
   pointer-events: none;
 }
 
+.sidechat:is(.sidechat-voice-active, .voice-active) > .sidechat-main > :is(.sidechat-header, .sidechat-note, .sidechat-transcript, .sidechat-composer),
 .sidechat:is(.sidechat-voice-active, .voice-active) > :is(.sidechat-header, .sidechat-note, .sidechat-transcript, .sidechat-composer) {
   display: none;
 }

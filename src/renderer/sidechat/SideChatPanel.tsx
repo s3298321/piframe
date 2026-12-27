@@ -1003,6 +1003,7 @@ export default function SideChatPanel({
   const [sessionActionNote, setSessionActionNote] = useState<string | null>(null)
 
   const paneRef = useRef<HTMLElement | null>(null)
+  const mainPaneRef = useRef<HTMLDivElement | null>(null)
   const voiceBtnRef = useRef<HTMLButtonElement | null>(null)
   const voiceScrollRef = useRef<HTMLDivElement | null>(null)
   const moreBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -1265,7 +1266,7 @@ export default function SideChatPanel({
   useEffect(() => {
     if (!visible || !voiceAvailable) return
     const warm = (): void => {
-      const pane = paneRef.current
+      const pane = mainPaneRef.current ?? paneRef.current
       warmVoiceTransition(pane?.clientWidth, pane?.clientHeight, pane)
       warmWebRtcFactory()
     }
@@ -1808,7 +1809,7 @@ export default function SideChatPanel({
 
   const handleEnterVoice = useCallback((): void => {
     if (dictation.locked() || answering || voice.mode !== 'idle') return
-    const pane = paneRef.current?.getBoundingClientRect()
+    const pane = (mainPaneRef.current ?? paneRef.current)?.getBoundingClientRect()
     const btn = voiceBtnRef.current?.getBoundingClientRect()
     const origin =
       pane && btn && btn.width > 0 && btn.height > 0
@@ -1866,7 +1867,7 @@ export default function SideChatPanel({
         />
       )}
 
-      <div className="sidechat-main">
+      <div ref={mainPaneRef} className="sidechat-main">
       {showingNarrowSessions ? (
         <SessionsView
           sessions={chat.sessions}

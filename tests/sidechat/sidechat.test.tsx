@@ -1514,4 +1514,150 @@ describe('SideChatPanel', () => {
     expect(container.querySelectorAll('.sidechat-sessions')).toHaveLength(1)
     expect(container.querySelector('.sidechat-transcript')).toBeTruthy()
   })
+
+  it('centers the voice mode entry animation inside .sidechat-main rather than the full expanded .sidechat container', async () => {
+    const s1 = makeSession({ id: 'session-1', title: 'Voice thread' })
+    const chat = makeChatState({
+      activeId: 'session-1',
+      activeSession: s1,
+      sessions: [s1],
+      voiceProviders: [
+        {
+          id: 'openai',
+          name: 'OpenAI',
+          transport: 'webrtc-sdp',
+          available: true,
+          defaultModel: 'gpt-realtime',
+          defaultVoice: 'alloy',
+          models: [{ id: 'gpt-realtime', name: 'GPT Realtime' }],
+          voices: [{ id: 'alloy', name: 'Alloy' }]
+        }
+      ]
+    })
+
+    // Ensure voice.enter stays in 'entering' without throwing on missing preload API
+    ;(window as unknown as { piframe?: unknown }).piframe = {
+      pi: {
+        onEvent: vi.fn(() => () => undefined)
+      },
+      voice: {
+        ensureMicPermission: vi.fn(async () => ({ granted: false, status: 'denied' })),
+        createSession: vi.fn(async () => ({})),
+        end: vi.fn(async () => undefined)
+      }
+    }
+
+    const originalAnimate = HTMLElement.prototype.animate
+    const animateCalls: Array<{ el: HTMLElement; keyframes: Keyframe[] }> = []
+    HTMLElement.prototype.animate = vi.fn(function (
+      this: HTMLElement,
+      keyframes: Keyframe[] | PropertyIndexedKeyframes | null
+    ) {
+      if (Array.isArray(keyframes)) {
+        animateCalls.push({ el: this, keyframes })
+      }
+      return { currentTime: 0, cancel: vi.fn() } as unknown as Animation
+    })
+
+    const rafQueue: Array<(now: number) => void> = []
+    vi.stubGlobal('requestAnimationFrame', (cb: (now: number) => void) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+
+    try {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={420}
+            expanded={true}
+            sessionsWidth={300}
+            textScale={1}
+            chat={chat}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onSessionsWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+
+      const aside = container.querySelector<HTMLElement>('aside.sidechat')!
+      const mainPane = container.querySelector<HTMLElement>('.sidechat-main')!
+      const voiceBtn = container.querySelector<HTMLButtonElement>('.sidechat-voice-btn')!
+      expect(voiceBtn).toBeTruthy()
+
+      vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue({
+        left: 200,
+        top: 40,
+        width: 1000,
+        height: 800,
+        right: 1200,
+        bottom: 840,
+        x: 200,
+        y: 40,
+        toJSON: () => ({})
+      } as DOMRect)
+      vi.spyOn(mainPane, 'getBoundingClientRect').mockReturnValue({
+        left: 200,
+        top: 40,
+        width: 700,
+        height: 800,
+        right: 900,
+        bottom: 840,
+        x: 200,
+        y: 40,
+        toJSON: () => ({})
+      } as DOMRect)
+      vi.spyOn(voiceBtn, 'getBoundingClientRect').mockReturnValue({
+        left: 820,
+        top: 760,
+        width: 30,
+        height: 30,
+        right: 850,
+        bottom: 790,
+        x: 820,
+        y: 760,
+        toJSON: () => ({})
+      } as DOMRect)
+
+      act(() => {
+        voiceBtn.click()
+      })
+
+      expect(aside.classList.contains('sidechat-voice-entering')).toBe(true)
+
+      // Flush the first rAF so VoiceTransitionOverlay schedules orb/halo WAAPI animations
+      act(() => {
+        const frame = rafQueue.shift()
+        frame?.(16)
+      })
+
+      const orbCall = animateCalls.find((c) => c.el.classList.contains('voice-transition-orb'))
+      const haloCall = animateCalls.find((c) => c.el.classList.contains('voice-transition-orb-halo'))
+      expect(orbCall).toBeDefined()
+      expect(haloCall).toBeDefined()
+
+      // .sidechat-main is 700x800 => center is (350, 400).
+      // Orb is 40x40 (half=20) => translate3d(330.00px, 380.00px, 0) at center.
+      // Halo is 120x120 (half=60) => translate3d(290.00px, 340.00px, 0) at center.
+      const orbTransforms = orbCall!.keyframes.map((k) => String(k.transform ?? ''))
+      const haloTransforms = haloCall!.keyframes.map((k) => String(k.transform ?? ''))
+      expect(orbTransforms.some((t) => t.startsWith('translate3d(330.00px, 380.00px, 0)'))).toBe(true)
+      expect(haloTransforms.some((t) => t.startsWith('translate3d(290.00px, 340.00px, 0)'))).toBe(true)
+    } finally {
+      await act(async () => {
+        root.render(null)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      HTMLElement.prototype.animate = originalAnimate
+      delete (window as unknown as { piframe?: unknown }).piframe
+    }
+  })
 })
