@@ -2,8 +2,7 @@
    Generic chrome (header, options menu, toolbar, buttons, inputs, find bar, state/loading cards,
    tooltips, and ask-about pill) is provided by @piframe/ui (.pf-*). */
 
-.piframe-pdf-root,
-.piframe-pdf-root .pf-pane-header {
+.piframe-pdf-root {
   background: var(--text-editor-bg, #131313);
 }
 

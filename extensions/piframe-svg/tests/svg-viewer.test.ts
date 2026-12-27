@@ -89,6 +89,24 @@ function createMockContext(options: {
   const onUpdateTextScale = vi.fn()
   const onRevealInFinder = vi.fn()
   const onOpenSettings = vi.fn()
+  let menuSource:
+    | import('../src/types').FileHandlerHeaderMenuItem[]
+    | (() => import('../src/types').FileHandlerHeaderMenuItem[]) = []
+  const header = {
+    actionsEl: document.createElement('div'),
+    setBadge: vi.fn(),
+    setStatus: vi.fn(),
+    setMenuItems: vi.fn(
+      (
+        items:
+          | import('../src/types').FileHandlerHeaderMenuItem[]
+          | (() => import('../src/types').FileHandlerHeaderMenuItem[])
+      ) => {
+        menuSource = items
+      }
+    ),
+    getMenuItems: () => (typeof menuSource === 'function' ? menuSource() : menuSource)
+  }
 
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
@@ -103,6 +121,7 @@ function createMockContext(options: {
       readText,
       writeText
     },
+    header,
     chat: {
       askAbout
     },
@@ -125,6 +144,7 @@ function createMockContext(options: {
 
   return {
     ctx,
+    header,
     stat,
     readText,
     writeText,
@@ -191,12 +211,21 @@ describe('piframe-svg viewer', () => {
     expect(root).not.toBeNull()
     expect(root.dataset.viewMode).toBe('rendered')
 
-    const renderedTab = container.querySelector('button[data-mode="rendered"]') as HTMLButtonElement
-    const codeTab = container.querySelector('button[data-mode="code"]') as HTMLButtonElement
+    // Core owns FilePaneHeader — SVG extension mounts Rendered/Code switch into ctx.header.actionsEl
+    expect(container.querySelector('.pf-pane-header')).toBeNull()
+    expect(mock.header.setBadge).toHaveBeenCalledWith('SVG')
+    expect(mock.header.getMenuItems().map((item) => item.label)).toEqual(['Word wrap'])
+
+    const renderedTab = mock.header.actionsEl.querySelector(
+      'button[data-mode="rendered"]'
+    ) as HTMLButtonElement
+    const codeTab = mock.header.actionsEl.querySelector(
+      'button[data-mode="code"]'
+    ) as HTMLButtonElement
     expect(renderedTab.getAttribute('role')).toBe('radio')
     expect(renderedTab.getAttribute('aria-checked')).toBe('true')
     expect(codeTab.getAttribute('aria-checked')).toBe('false')
-    expect(container.querySelector('.pf-segmented-thumb')).not.toBeNull()
+    expect(mock.header.actionsEl.querySelector('.pf-segmented-thumb')).not.toBeNull()
 
     const renderedView = container.querySelector('.svg-rendered-view') as HTMLElement
     const codeView = container.querySelector('.svg-code-view') as HTMLElement
@@ -224,8 +253,12 @@ describe('piframe-svg viewer', () => {
     const cleanup = mount(container, mock.ctx)
     await flushMicrotasks()
 
-    const renderedTab = container.querySelector('button[data-mode="rendered"]') as HTMLButtonElement
-    const codeTab = container.querySelector('button[data-mode="code"]') as HTMLButtonElement
+    const renderedTab = mock.header.actionsEl.querySelector(
+      'button[data-mode="rendered"]'
+    ) as HTMLButtonElement
+    const codeTab = mock.header.actionsEl.querySelector(
+      'button[data-mode="code"]'
+    ) as HTMLButtonElement
     const renderedView = container.querySelector('.svg-rendered-view') as HTMLElement
     const codeView = container.querySelector('.svg-code-view') as HTMLElement
 
@@ -257,12 +290,13 @@ describe('piframe-svg viewer', () => {
     expect(codeView.style.display).toBe('')
 
     // Switch back to Rendered via ArrowLeft on radiogroup
-    const modeSwitch = container.querySelector('.svg-mode-switch') as HTMLElement
+    const modeSwitch = mock.header.actionsEl.querySelector('.svg-mode-switch') as HTMLElement
     modeSwitch.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true }))
     expect(renderedTab.getAttribute('aria-checked')).toBe('true')
     expect(renderedView.style.display).toBe('flex')
 
     cleanup()
+    expect(mock.header.actionsEl.querySelector('.svg-mode-switch')).toBeNull()
   })
 
   it('reflects Code view edits immediately in Rendered view and autosaves', async () => {
@@ -271,8 +305,12 @@ describe('piframe-svg viewer', () => {
     const cleanup = mount(container, mock.ctx)
     await vi.runAllTimersAsync()
 
-    const codeTab = container.querySelector('button[data-mode="code"]') as HTMLButtonElement
-    const renderedTab = container.querySelector('button[data-mode="rendered"]') as HTMLButtonElement
+    const codeTab = mock.header.actionsEl.querySelector(
+      'button[data-mode="code"]'
+    ) as HTMLButtonElement
+    const renderedTab = mock.header.actionsEl.querySelector(
+      'button[data-mode="rendered"]'
+    ) as HTMLButtonElement
     codeTab.click()
 
     const cmEditor = container.querySelector('.cm-editor') as HTMLElement
@@ -370,7 +408,7 @@ describe('piframe-svg viewer', () => {
     )
 
     // Make a dirty edit in Code view, then trigger an external change
-    ;(container.querySelector('button[data-mode="code"]') as HTMLButtonElement).click()
+    ;(mock.header.actionsEl.querySelector('button[data-mode="code"]') as HTMLButtonElement).click()
     const editorView = EditorView.findFromDOM(container.querySelector('.cm-editor') as HTMLElement)!
     editorView.dispatch({
       changes: { from: 0, to: editorView.state.doc.length, insert: SAMPLE_SVG }

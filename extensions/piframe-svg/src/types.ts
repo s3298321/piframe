@@ -53,6 +53,31 @@ export interface ExtensionFilesApi {
   getAssetUrl?: (relPath: string) => Promise<string>
 }
 
+export interface FileHandlerHeaderMenuItem {
+  id: string
+  label: string
+  icon?: string
+  hint?: string
+  checked?: boolean
+  checkType?: 'checkbox' | 'radio'
+  hideCheck?: boolean
+  closeOnSelect?: boolean
+  disabled?: boolean
+  danger?: boolean
+  separatorBefore?: boolean
+  className?: string
+  onSelect: () => void
+}
+
+export interface FileHandlerHeaderApi {
+  readonly actionsEl: HTMLDivElement
+  setBadge: (label: string | null) => void
+  setStatus: (text: string | null, tone?: 'muted' | 'dirty' | 'err') => void
+  setMenuItems: (
+    items: FileHandlerHeaderMenuItem[] | (() => FileHandlerHeaderMenuItem[])
+  ) => void
+}
+
 export interface FileHandlerContext {
   readonly kind: 'fileHandler'
   readonly extensionId: string
@@ -62,6 +87,7 @@ export interface FileHandlerContext {
   readonly theme: ThemeState
   readonly textScale?: number
   readonly files: ExtensionFilesApi
+  readonly header?: FileHandlerHeaderApi
   readonly chat: {
     askAbout: (quote: ChatQuote) => void
   }

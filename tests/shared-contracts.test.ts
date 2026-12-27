@@ -159,7 +159,7 @@ describe('shared contracts', () => {
     // so extensions that omit a background sit directly on the frosted glass shell and voice wave.
     expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[^}]*border-radius:\s*var\(--pf-radius-xl,\s*12px\)/)
     expect(workspaceCss).toMatch(/\.piframe-center-column\s*\{[^}]*background:\s*transparent/)
-    expect(workspaceCss).toMatch(/\.body\[data-chat-open='false'\]\s*>\s*\.piframe-center-column/)
+    expect(workspaceCss).toMatch(/\.body\[data-chat-open='false'\]\s+\.piframe-center-column/)
     expect(workspaceCss).toMatch(
       /\.workspace-pane\.workspace-extension-pane,[\s\S]*?background:\s*transparent;/
     )
@@ -169,7 +169,7 @@ describe('shared contracts', () => {
     expect(workspaceCss).toMatch(
       /@media\s*\(prefers-reduced-transparency:\s*reduce\),\s*\(prefers-contrast:\s*more\)\s*\{[\s\S]*?\.piframe-center-column:has\([\s\S]*?box-shadow:\s*0 0 0 1px var\(--border\)/
     )
-    expect(appSource).toContain('data-chat-open={String(settings.chatOpen)}')
+    expect(appSource).toContain('data-chat-open={String(effectiveChatOpen)}')
     expect(stylesCss).not.toMatch(/:root\[data-appearance='light'\]\s+\.titlebar\b/)
   })
 

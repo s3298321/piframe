@@ -96,6 +96,29 @@ function createMockContext(options: {
   const onRevealInFinder = vi.fn()
   const onOpenSettings = vi.fn()
 
+  let latestStatus: string | null = null
+  let menuSource:
+    | import('../src/types').FileHandlerHeaderMenuItem[]
+    | (() => import('../src/types').FileHandlerHeaderMenuItem[]) = []
+  const header = {
+    actionsEl: document.createElement('div'),
+    setBadge: vi.fn(),
+    setStatus: vi.fn((text: string | null) => {
+      latestStatus = text
+    }),
+    setMenuItems: vi.fn(
+      (
+        items:
+          | import('../src/types').FileHandlerHeaderMenuItem[]
+          | (() => import('../src/types').FileHandlerHeaderMenuItem[])
+      ) => {
+        menuSource = items
+      }
+    ),
+    getStatus: () => latestStatus,
+    getMenuItems: () => (typeof menuSource === 'function' ? menuSource() : menuSource)
+  }
+
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-text-editor',
@@ -106,6 +129,7 @@ function createMockContext(options: {
     theme: DEFAULT_THEME,
     textScale: 1,
     files: { stat, readText, readBytes, writeText },
+    header,
     chat: { askAbout },
     onExternalChange: (handler) => {
       externalListeners.add(handler)
@@ -126,6 +150,7 @@ function createMockContext(options: {
 
   return {
     ctx,
+    header,
     spies: { stat, readText, writeText, askAbout, onUpdateTextScale, onRevealInFinder },
     setDisk: (nextContent: string, nextHash: string) => {
       diskContent = nextContent
@@ -190,8 +215,8 @@ describe('piframe-text-editor mount lifecycle', () => {
     container.remove()
   })
 
-  it('loads a text file into CodeMirror 6 and displays title, language chip, and Saved status', async () => {
-    const { ctx, spies } = createMockContext({
+  it('loads a text file into CodeMirror 6 and reports language badge and Saved status via ctx.header', async () => {
+    const { ctx, header, spies } = createMockContext({
       filePath: 'src/hello.py',
       content: 'def greet():\n    return "hi"\n'
     })
@@ -201,9 +226,9 @@ describe('piframe-text-editor mount lifecycle', () => {
 
     expect(spies.stat).toHaveBeenCalledWith('src/hello.py')
     expect(spies.readText).toHaveBeenCalledWith('src/hello.py')
-    expect(container.querySelector('.pf-pane-title')?.textContent).toBe('hello.py')
-    expect(container.querySelector('.pte-lang-chip')?.textContent).toBe('Python')
-    expect(container.querySelector('.pf-pane-status')?.textContent).toBe('Saved')
+    expect(container.querySelector('.pf-pane-header')).toBeNull()
+    expect(header.setBadge).toHaveBeenCalledWith('Python')
+    expect(header.getStatus()).toBe('Saved')
     expect(container.querySelector('.cm-editor')).not.toBeNull()
     expect(container.querySelector('.cm-content')?.textContent).toContain('def greet():')
 
@@ -211,8 +236,8 @@ describe('piframe-text-editor mount lifecycle', () => {
     expect(container.querySelector('.pte-page')).toBeNull()
   })
 
-  it('supports options menu actions (word wrap, reveal in finder) and text scale pill', async () => {
-    const { ctx, spies } = createMockContext({
+  it('registers word wrap menu item via ctx.header without Reveal in Finder', async () => {
+    const { ctx, header } = createMockContext({
       filePath: 'notes.txt',
       content: 'hello world'
     })
@@ -220,29 +245,24 @@ describe('piframe-text-editor mount lifecycle', () => {
     const cleanup = mount(container, ctx)
     await flushMicrotasks()
 
-    // Open options menu and toggle word wrap (menu stays open and updates in-place)
-    const menuTrigger = container.querySelector<HTMLButtonElement>('.workspace-menu-trigger')!
-    menuTrigger.click()
-    const firstMenuItems = Array.from(document.querySelectorAll<HTMLButtonElement>('.pf-menu-item'))
-    const wrapBtn = firstMenuItems.find((b) => b.textContent?.includes('Word wrap'))!
-    expect(wrapBtn.getAttribute('aria-checked')).toBe('false')
-    expect(wrapBtn.classList.contains('pf-menu-item--no-check')).toBe(true)
-    wrapBtn.click()
+    const initialItems = header.getMenuItems()
+    expect(initialItems.map((i) => i.label)).toEqual(['Word wrap'])
+    expect(initialItems[0]?.checked).toBe(false)
+    expect(initialItems[0]?.hint).toBe('Off')
+    expect(initialItems[0]?.hideCheck).toBe(true)
+    expect(initialItems[0]?.closeOnSelect).toBe(false)
 
-    // Menu remains open with updated checked state and On hint
-    expect(document.querySelector('.pf-menu-panel')).not.toBeNull()
-    expect(wrapBtn.getAttribute('aria-checked')).toBe('true')
-    expect(wrapBtn.textContent).toContain('On')
-    const revealBtn = firstMenuItems.find((b) => b.textContent?.includes('Reveal in Finder'))!
-    revealBtn.click()
-    expect(spies.onRevealInFinder).toHaveBeenCalledTimes(1)
+    initialItems[0]!.onSelect()
+    const updatedItems = header.getMenuItems()
+    expect(updatedItems[0]?.checked).toBe(true)
+    expect(updatedItems[0]?.hint).toBe('On')
     expect(container.querySelector('.reading-size-larger')).toBeNull()
 
     cleanup()
   })
 
   it('autosaves edits with expectedHash and resolves save conflicts via Keep my edits / Reload from disk', async () => {
-    const { ctx, spies, setDisk, triggerExternalChange } = createMockContext({
+    const { ctx, header, spies, setDisk, triggerExternalChange } = createMockContext({
       filePath: 'app.ts',
       content: 'const x = 1\n',
       hash: 'h1'
@@ -264,18 +284,14 @@ describe('piframe-text-editor mount lifecycle', () => {
 
     // 2. Edit document and save immediately via Cmd+S (no redundant "Save now" menu item)
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 3\n' } })
-    expect(container.querySelector('.pf-pane-status')?.textContent).toBe('Saving…')
-    expect(
-      Array.from(document.querySelectorAll<HTMLButtonElement>('.pf-menu-item')).some((b) =>
-        b.textContent?.includes('Save now')
-      )
-    ).toBe(false)
+    expect(header.getStatus()).toBe('Saving…')
+    expect(header.getMenuItems().some((item) => item.label.includes('Save now'))).toBe(false)
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }))
     await flushMicrotasks()
 
     expect(spies.writeText).toHaveBeenCalledWith('app.ts', 'const x = 3\n', 'h2')
-    expect(container.querySelector('.pf-pane-status')?.textContent).toBe('Saved')
+    expect(header.getStatus()).toBe('Saved')
 
     // 3. Make dirty edit while disk changes externally -> triggers conflict banner
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 4\n' } })
@@ -295,7 +311,7 @@ describe('piframe-text-editor mount lifecycle', () => {
 
     expect(view.state.doc.toString()).toBe('const x = 99\n')
     expect(container.querySelector<HTMLElement>('.pte-conflict-banner')?.hidden).toBe(true)
-    expect(container.querySelector('.pf-pane-status')?.textContent).toBe('Saved')
+    expect(header.getStatus()).toBe('Saved')
 
     // 5. Conflict during write -> Keep my edits forces overwrite with expectedHash = null
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 100\n' } })
@@ -312,7 +328,7 @@ describe('piframe-text-editor mount lifecycle', () => {
 
     expect(spies.writeText).toHaveBeenLastCalledWith('app.ts', 'const x = 100\n', null)
     expect(container.querySelector<HTMLElement>('.pte-conflict-banner')?.hidden).toBe(true)
-    expect(container.querySelector('.pf-pane-status')?.textContent).toBe('Saved')
+    expect(header.getStatus()).toBe('Saved')
 
     // 6. Unmount flushes pending dirty non-conflicted draft
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'const x = 101\n' } })
@@ -370,7 +386,7 @@ describe('piframe-text-editor mount lifecycle', () => {
   })
 
   it('opens an extensionless file in Plain Text mode and defaults indentation to 4 spaces', async () => {
-    const { ctx } = createMockContext({
+    const { ctx, header } = createMockContext({
       filePath: 'notes/scratch',
       content: 'quick note\n'
     })
@@ -378,8 +394,8 @@ describe('piframe-text-editor mount lifecycle', () => {
     const cleanup = mount(container, ctx)
     await flushMicrotasks()
 
-    expect(container.querySelector('.pf-pane-title')?.textContent).toBe('scratch')
-    expect(container.querySelector('.pte-lang-chip')?.textContent).toBe('Plain Text')
+    expect(container.querySelector('.pf-pane-header')).toBeNull()
+    expect(header.setBadge).toHaveBeenCalledWith('Plain Text')
     expect(container.querySelector('.cm-content')?.textContent).toContain('quick note')
 
     const cmEl = container.querySelector<HTMLElement>('.cm-editor')!

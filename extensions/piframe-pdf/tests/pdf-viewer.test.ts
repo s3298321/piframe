@@ -203,6 +203,24 @@ function createMockContext(options: {
 
   const askAbout = vi.fn()
   const onRevealInFinder = vi.fn()
+  let menuSource:
+    | import('../src/types').FileHandlerHeaderMenuItem[]
+    | (() => import('../src/types').FileHandlerHeaderMenuItem[]) = []
+  const header = {
+    actionsEl: document.createElement('div'),
+    setBadge: vi.fn(),
+    setStatus: vi.fn(),
+    setMenuItems: vi.fn(
+      (
+        items:
+          | import('../src/types').FileHandlerHeaderMenuItem[]
+          | (() => import('../src/types').FileHandlerHeaderMenuItem[])
+      ) => {
+        menuSource = items
+      }
+    ),
+    getMenuItems: () => (typeof menuSource === 'function' ? menuSource() : menuSource)
+  }
 
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
@@ -212,6 +230,7 @@ function createMockContext(options: {
     externalChangeVersion: 0,
     theme: options.theme ?? BOND_THEME,
     files: { readBytes },
+    header,
     chat: { askAbout },
     onExternalChange: (handler) => {
       externalListeners.add(handler)
@@ -226,6 +245,7 @@ function createMockContext(options: {
 
   return {
     ctx,
+    header,
     spies: { readBytes, askAbout, onRevealInFinder },
     setDisk: (nextBytes: Uint8Array, nextHash: string, nextError: Error | null = null) => {
       currentBytes = nextBytes
@@ -291,8 +311,9 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
     expect(pdfMockState.lastReceivedData!.buffer).not.toBe(originalBytes.buffer)
     expect(Array.from(pdfMockState.lastReceivedData!)).toEqual([1, 2, 3, 4, 5])
 
-    // Header & toolbar state
-    expect(container.querySelector('.pf-pane-title')?.textContent).toBe('study.pdf')
+    // Header & toolbar state (core owns FilePaneHeader; extension sets PDF badge via ctx.header)
+    expect(container.querySelector('.pf-pane-header')).toBeNull()
+    expect(ctx.header?.setBadge).toHaveBeenCalledWith('PDF')
     expect(container.querySelector('.pdf-page-count')?.textContent).toBe('/ 3')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Current page"]')?.value).toBe('1')
     expect(container.querySelector('.pdf-zoom-value')?.textContent).toBe('100%')
@@ -854,39 +875,16 @@ describe('piframe-pdf mount lifecycle and viewer features', () => {
     const printSpy = vi.fn()
     vi.stubGlobal('print', printSpy)
 
-    const { ctx, spies } = createMockContext({ filePath: 'invoices/facture.pdf' })
+    const { ctx, header } = createMockContext({ filePath: 'invoices/facture.pdf' })
     const cleanup = mount(container, ctx)
     await flushMicrotasks()
 
-    // Old direct Reveal in Finder button in header is replaced by the three-dot File options trigger
-    expect(container.querySelector('.pf-pane-header button[aria-label="Reveal in Finder"]')).toBeNull()
-    const menuTrigger = container.querySelector<HTMLButtonElement>(
-      '.pf-pane-header button.workspace-menu-trigger[aria-label="File options"]'
-    )!
-    expect(menuTrigger).not.toBeNull()
-    expect(menuTrigger.getAttribute('aria-expanded')).toBe('false')
-    expect(document.body.querySelector('.pf-menu-panel')).toBeNull()
-
-    // Open menu -> contains Print… and Reveal in Finder
-    menuTrigger.click()
-    expect(menuTrigger.getAttribute('aria-expanded')).toBe('true')
-    const menuPanel = document.body.querySelector<HTMLElement>('.pf-menu-panel')!
-    expect(menuPanel).not.toBeNull()
-
-    const items = Array.from(menuPanel.querySelectorAll<HTMLButtonElement>('.pf-menu-item'))
-    const labels = items.map((el) => el.querySelector('.pf-menu-item-label')?.textContent)
-    expect(labels).toEqual(['Print…', 'Reveal in Finder'])
-
-    // Click Reveal in Finder -> triggers callback and closes menu
-    items[1]!.click()
-    expect(spies.onRevealInFinder).toHaveBeenCalledTimes(1)
-    expect(document.body.querySelector('.pf-menu-panel')).toBeNull()
-
-    // Reopen and close with outside click
-    menuTrigger.click()
-    expect(document.body.querySelector('.pf-menu-panel')).not.toBeNull()
-    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    expect(document.body.querySelector('.pf-menu-panel')).toBeNull()
+    // Core owns FilePaneHeader — PDF extension registers badge + Print… menu item via ctx.header
+    expect(container.querySelector('.pf-pane-header')).toBeNull()
+    expect(header.setBadge).toHaveBeenCalledWith('PDF')
+    const menuItems = header.getMenuItems()
+    expect(menuItems.map((item) => item.label)).toEqual(['Print…'])
+    expect(menuItems[0]?.disabled).toBe(false)
 
     // Print via toolbar button -> renders all 3 pages into .piframe-pdf-print-root, sets body print class, and invokes window.print()
     expect(document.body.classList.contains('piframe-pdf-printing')).toBe(false)
