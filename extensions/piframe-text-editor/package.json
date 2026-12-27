@@ -1,6 +1,6 @@
 {
   "name": "piframe-text-editor",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Plain-text and source code viewer & editor extension for Pi and piframe",
   "type": "module",
   "license": "MIT",
