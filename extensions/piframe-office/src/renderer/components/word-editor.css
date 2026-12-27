@@ -230,6 +230,7 @@
   font-size: calc(16px * var(--reading-scale, 1));
   line-height: var(--reading-line-height, 1.75);
   caret-color: var(--fg);
+  cursor: text;
   overflow-wrap: break-word;
 }
 

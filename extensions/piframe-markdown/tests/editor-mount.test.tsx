@@ -52,7 +52,11 @@ function createMockSettings(initial: Record<string, unknown> = {}) {
   return { api, data }
 }
 
-function createMockFileContext(initialContent: string, initialSettings: Record<string, unknown> = {}) {
+function createMockFileContext(
+  initialContent: string,
+  initialSettings: Record<string, unknown> = {},
+  options: { autoFocus?: boolean } = {}
+) {
   const fileStore = new Map<string, string>([['notes/demo.md', initialContent]])
   let diskHash = 'hash-1'
   let version = 1
@@ -100,6 +104,7 @@ function createMockFileContext(initialContent: string, initialSettings: Record<s
     extensionId: 'piframe-markdown',
     vaultPath: '/tmp/test-vault',
     filePath: 'notes/demo.md',
+    ...(options.autoFocus !== undefined ? { autoFocus: options.autoFocus } : {}),
     externalChangeVersion: 0,
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
     textScale: 1,
@@ -705,5 +710,80 @@ describe('piframe-markdown extension mount & settings tab', () => {
     await act(async () => {
       cleanup?.()
     })
+  })
+
+  it('locks cursor: text on the editor surface and cursor: default on gutters to prevent macOS cursor flicker', () => {
+    const styleCss = readFileSync(resolve(import.meta.dirname, '../src/renderer/styles.css'), 'utf8')
+    expect(styleCss).toMatch(/\.pmd-page \.writing-editor \.cm-scroller\s*\{[^}]*cursor:\s*text;/)
+    expect(styleCss).toMatch(/\.pmd-page \.writing-editor \.cm-content\s*\{[^}]*cursor:\s*text;/)
+    expect(styleCss).toMatch(/\.pmd-page \.writing-editor \.cm-gutters\s*\{[^}]*cursor:\s*default;/)
+    expect(styleCss).toMatch(/\.pmd-page \.sketch-tools\s*\{[^}]*cursor:\s*default;/)
+  })
+
+  it('focuses at the start of the file when ctx.autoFocus is true and does not steal focus otherwise', async () => {
+    // 1. autoFocus: true on a newly created empty markdown file focuses CodeMirror at position 0.
+    const fresh = createMockFileContext('', {}, { autoFocus: true })
+    let cleanupFresh: (() => void) | undefined
+    await act(async () => {
+      cleanupFresh = mountEditor(container, fresh.ctx)
+    })
+    await flushUi()
+
+    const freshView = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    expect(document.activeElement).toBe(freshView.contentDOM)
+    expect(freshView.state.selection.main.anchor).toBe(0)
+    expect(freshView.state.selection.main.head).toBe(0)
+    await act(async () => {
+      cleanupFresh?.()
+    })
+
+    // 2. autoFocus: false does not focus the editor.
+    const existing = createMockFileContext('# Existing\n', {}, { autoFocus: false })
+    let cleanupExisting: (() => void) | undefined
+    await act(async () => {
+      cleanupExisting = mountEditor(container, existing.ctx)
+    })
+    await flushUi()
+
+    const existingView = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    expect(document.activeElement).not.toBe(existingView.contentDOM)
+    await act(async () => {
+      cleanupExisting?.()
+    })
+
+    // 3. autoFocus: true does not steal focus if another input is already focused.
+    const externalInput = document.createElement('input')
+    document.body.appendChild(externalInput)
+    externalInput.focus()
+    expect(document.activeElement).toBe(externalInput)
+
+    const guarded = createMockFileContext('', {}, { autoFocus: true })
+    let cleanupGuarded: (() => void) | undefined
+    await act(async () => {
+      cleanupGuarded = mountEditor(container, guarded.ctx)
+    })
+    await flushUi()
+
+    expect(document.activeElement).toBe(externalInput)
+    await act(async () => {
+      cleanupGuarded?.()
+    })
+    externalInput.remove()
+
+    // 4. autoFocus: true does not focus when mounted inside an inert container.
+    container.setAttribute('inert', '')
+    const parked = createMockFileContext('', {}, { autoFocus: true })
+    let cleanupParked: (() => void) | undefined
+    await act(async () => {
+      cleanupParked = mountEditor(container, parked.ctx)
+    })
+    await flushUi()
+
+    const parkedView = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    expect(document.activeElement).not.toBe(parkedView.contentDOM)
+    await act(async () => {
+      cleanupParked?.()
+    })
+    container.removeAttribute('inert')
   })
 })

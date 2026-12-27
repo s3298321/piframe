@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { getIndentUnit, indentUnit } from '@codemirror/language'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -25,6 +27,7 @@ function createMockContext(options: {
   content?: string
   hash?: string
   size?: number
+  autoFocus?: boolean
   writeResult?: FileWriteResult | ((content: string, expectedHash?: string | null) => FileWriteResult)
 }) {
   const filePath = options.filePath ?? 'src/example.ts'
@@ -98,6 +101,7 @@ function createMockContext(options: {
     extensionId: 'piframe-text-editor',
     vaultPath: '/vault',
     filePath,
+    ...(options.autoFocus !== undefined ? { autoFocus: options.autoFocus } : {}),
     externalChangeVersion: 0,
     theme: DEFAULT_THEME,
     textScale: 1,
@@ -454,5 +458,92 @@ describe('piframe-text-editor mount lifecycle', () => {
     expect(view.state.doc.line(2).text).toBe('\treturn')
 
     cleanup()
+  })
+
+  it('locks cursor: text on the editor surface and cursor: default on gutters to prevent macOS cursor flicker', async () => {
+    const styleCss = readFileSync(resolve(import.meta.dirname, '../src/styles.css'), 'utf8')
+    expect(styleCss).toMatch(/\.pte-page \.writing-file-editor \.cm-scroller\s*\{[^}]*cursor:\s*text;/)
+    expect(styleCss).toMatch(/\.pte-page \.writing-file-editor \.cm-content\s*\{[^}]*cursor:\s*text;/)
+    expect(styleCss).toMatch(/\.pte-page \.writing-file-editor \.cm-gutters\s*\{[^}]*cursor:\s*default;/)
+
+    const { ctx } = createMockContext({
+      filePath: 'notes.txt',
+      content: 'hello world\n'
+    })
+    const cleanup = mount(container, ctx)
+    await flushMicrotasks()
+
+    const cmEl = container.querySelector<HTMLElement>('.cm-editor')!
+    const scroller = cmEl.querySelector<HTMLElement>('.cm-scroller')!
+    const content = cmEl.querySelector<HTMLElement>('.cm-content')!
+    const gutters = cmEl.querySelector<HTMLElement>('.cm-gutters')!
+    expect(getComputedStyle(scroller).cursor).toBe('text')
+    expect(getComputedStyle(content).cursor).toBe('text')
+    expect(getComputedStyle(gutters).cursor).toBe('default')
+
+    cleanup()
+  })
+
+  it('focuses at the start of the file when ctx.autoFocus is true and does not steal focus otherwise', async () => {
+    // 1. autoFocus: true on a newly created empty file focuses CodeMirror at position 0.
+    const fresh = createMockContext({
+      filePath: 'notes.txt',
+      content: '',
+      autoFocus: true
+    })
+    const cleanupFresh = mount(container, fresh.ctx)
+    await flushMicrotasks()
+
+    const freshView = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    expect(document.activeElement).toBe(freshView.contentDOM)
+    expect(freshView.state.selection.main.anchor).toBe(0)
+    expect(freshView.state.selection.main.head).toBe(0)
+    cleanupFresh()
+
+    // 2. autoFocus omitted/false does not focus the editor.
+    const existing = createMockContext({
+      filePath: 'existing.txt',
+      content: 'hello\n',
+      autoFocus: false
+    })
+    const cleanupExisting = mount(container, existing.ctx)
+    await flushMicrotasks()
+
+    const existingView = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    expect(document.activeElement).not.toBe(existingView.contentDOM)
+    cleanupExisting()
+
+    // 3. autoFocus: true does not steal focus if the user already focused another input.
+    const externalInput = document.createElement('input')
+    document.body.appendChild(externalInput)
+    externalInput.focus()
+    expect(document.activeElement).toBe(externalInput)
+
+    const guarded = createMockContext({
+      filePath: 'guarded.txt',
+      content: '',
+      autoFocus: true
+    })
+    const cleanupGuarded = mount(container, guarded.ctx)
+    await flushMicrotasks()
+
+    expect(document.activeElement).toBe(externalInput)
+    cleanupGuarded()
+    externalInput.remove()
+
+    // 4. autoFocus: true does not focus when mounted inside an inert container.
+    container.setAttribute('inert', '')
+    const parked = createMockContext({
+      filePath: 'parked.txt',
+      content: '',
+      autoFocus: true
+    })
+    const cleanupParked = mount(container, parked.ctx)
+    await flushMicrotasks()
+
+    const parkedView = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    expect(document.activeElement).not.toBe(parkedView.contentDOM)
+    cleanupParked()
+    container.removeAttribute('inert')
   })
 })

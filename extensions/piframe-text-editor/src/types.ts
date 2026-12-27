@@ -62,6 +62,7 @@ export interface FileHandlerContext {
   readonly extensionId: string
   readonly vaultPath: string
   readonly filePath: string
+  readonly autoFocus?: boolean
   readonly externalChangeVersion: number
   readonly theme: ThemeState
   readonly textScale?: number

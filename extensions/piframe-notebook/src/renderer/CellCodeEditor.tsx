@@ -120,16 +120,19 @@ function buildCellThemeExtensions(theme: CellEditorThemePalette, textScale: numb
           fontFamily: theme.mono,
           lineHeight: '1.55',
           overflow: 'auto',
-          maxHeight: '560px'
+          maxHeight: '560px',
+          cursor: 'text'
         },
         '.cm-content': {
-          padding: '8px 10px'
+          padding: '8px 10px',
+          cursor: 'text'
         },
         '.cm-gutters': {
           backgroundColor: theme.bg,
           color: theme.muted,
           border: 'none',
-          paddingLeft: '4px'
+          paddingLeft: '4px',
+          cursor: 'default'
         },
         '.cm-activeLine': { backgroundColor: theme.activeLine },
         '.cm-activeLineGutter': { backgroundColor: 'transparent', color: theme.fg },

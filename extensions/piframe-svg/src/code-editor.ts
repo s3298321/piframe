@@ -110,8 +110,9 @@ function buildThemeExtensions(theme: EditorThemePalette, textScale: number): Ext
           backgroundColor: theme.bg,
           color: theme.fg
         },
-        '.cm-scroller': { fontFamily: theme.mono, lineHeight: '1.6' },
-        '.cm-gutters': { backgroundColor: theme.bg, color: theme.muted, border: 'none' },
+        '.cm-scroller': { fontFamily: theme.mono, lineHeight: '1.6', cursor: 'text' },
+        '.cm-content': { cursor: 'text' },
+        '.cm-gutters': { backgroundColor: theme.bg, color: theme.muted, border: 'none', cursor: 'default' },
         '.cm-activeLine': { backgroundColor: theme.activeLine },
         '.cm-activeLineGutter': { backgroundColor: 'transparent', color: theme.fg },
         '.cm-cursor': { borderLeftColor: theme.accent },

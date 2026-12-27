@@ -22,8 +22,14 @@
 .pte-page .writing-file-editor .cm-scroller {
   overflow: auto;
   padding: 12px 20px;
+  cursor: text;
 }
 
 .pte-page .writing-file-editor .cm-content {
   padding: 4px 0 40vh;
+  cursor: text;
+}
+
+.pte-page .writing-file-editor .cm-gutters {
+  cursor: default;
 }

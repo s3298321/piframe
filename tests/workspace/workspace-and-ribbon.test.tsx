@@ -230,6 +230,62 @@ describe('WorkspaceView & LeftRibbon (zero built-in file viewers + extension mou
     expect(onExternal).toHaveBeenCalledTimes(1)
   })
 
+  it('forwards autoFocus flag to FileHandlerContext when opening a newly created file', async () => {
+    const receivedAutoFocus: Array<boolean | undefined> = []
+    const fileHandler: PiframeFileHandlerContribution = {
+      extensionId: 'piframe-text-editor',
+      id: 'text-editor',
+      label: 'Text & Code Editor',
+      extensions: ['.txt'],
+      entryUrl: 'piframe-ext://piframe-text-editor/piframe/editor.mjs?v=1'
+    }
+
+    const loader: ExtensionModuleLoader = async () => ({
+      default: (_el, rawCtx) => {
+        const ctx = rawCtx as FileHandlerContext
+        receivedAutoFocus.push(ctx.autoFocus)
+      }
+    })
+
+    await act(async () => {
+      root.render(
+        <WorkspaceView
+          vaultPath="/vault"
+          activeFilePath="untitled.txt"
+          autoFocus={true}
+          themeState={DEFAULT_THEME}
+          fileHandler={fileHandler}
+          externalChangeVersion={0}
+          onAskAbout={vi.fn()}
+          onRevealInFinder={vi.fn()}
+          onOpenSettings={vi.fn()}
+          moduleLoader={loader}
+        />
+      )
+    })
+    await flushReact()
+
+    await act(async () => {
+      root.render(
+        <WorkspaceView
+          vaultPath="/vault"
+          activeFilePath="existing.txt"
+          autoFocus={false}
+          themeState={DEFAULT_THEME}
+          fileHandler={fileHandler}
+          externalChangeVersion={0}
+          onAskAbout={vi.fn()}
+          onRevealInFinder={vi.fn()}
+          onOpenSettings={vi.fn()}
+          moduleLoader={loader}
+        />
+      )
+    })
+    await flushReact()
+
+    expect(receivedAutoFocus).toEqual([true, false])
+  })
+
   it('renders default Files button and extension workspaces in LeftRibbon', () => {
     const onSelectWorkspace = vi.fn()
     const workspaces: PiframeWorkspaceContribution[] = [

@@ -570,6 +570,7 @@ function VaultWorkspaceShell({
       filterHiddenTreeNodes(initialVaultState.tree, initialVaultState.settings.showHiddenFiles)
     )
   })
+  const [autoFocusFilePath, setAutoFocusFilePath] = useState<string | null>(null)
   const [quote, setQuote] = useState<ChatQuote | null>(null)
   const [externalChangeVersion, setExternalChangeVersion] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -837,8 +838,14 @@ function VaultWorkspaceShell({
     }
   }, [refreshTree])
 
+  useEffect(() => {
+    if (autoFocusFilePath !== null && activeFilePath !== autoFocusFilePath) {
+      setAutoFocusFilePath(null)
+    }
+  }, [activeFilePath, autoFocusFilePath])
+
   const selectFile = useCallback(
-    (relPath: string): void => {
+    (relPath: string, options?: { autoFocus?: boolean }): void => {
       const targetNode = findNode(treeRef.current, relPath)
       const currentExpanded = expandedFoldersRef.current
       if (targetNode?.kind === 'folder') {
@@ -851,6 +858,7 @@ function VaultWorkspaceShell({
         setRevealPath(relPath)
         return
       }
+      setAutoFocusFilePath(options?.autoFocus ? relPath : null)
       setActiveFilePath(relPath)
       const ancestors = ancestorFolders(relPath)
       const missingAncestors = ancestors.filter((folder) => !currentExpanded.includes(folder))
@@ -1051,7 +1059,7 @@ function VaultWorkspaceShell({
       try {
         const created = await window.piframe.files.createFile(parentRelPath, name, '')
         await refreshTree()
-        selectFile(created.path)
+        selectFile(created.path, { autoFocus: true })
       } catch (err) {
         if (isLockedLayerError(err)) {
           openFileLayerPrompt({
@@ -1887,6 +1895,7 @@ function VaultWorkspaceShell({
               <WorkspaceView
                 vaultPath={vault.path}
                 activeFilePath={activeFilePath}
+                autoFocus={activeFilePath !== null && autoFocusFilePath === activeFilePath}
                 activeNodeLocked={activeNodeLocked}
                 fileLayerPrompt={fileLayerPrompt}
                 onFileLayerUnlocked={() => {

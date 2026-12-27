@@ -610,6 +610,7 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
           ref={editorRef}
           filePath={filePath}
           initial={initialDoc}
+          autoFocus={Boolean(ctx.autoFocus)}
           assetsDir={settings.assetsDir}
           files={ctx.files}
           showLineNumbers={settings.showLineNumbers}

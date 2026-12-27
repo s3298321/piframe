@@ -48,6 +48,25 @@ function containsBinaryNul(text: string): boolean {
   return sample.includes('\u0000')
 }
 
+function canAutoFocusEditor(root: HTMLElement): boolean {
+  if (!root.isConnected || root.closest('[inert]')) return false
+  const active = document.activeElement
+  if (!active || active === document.body || active === document.documentElement) return true
+  if (root.contains(active)) return true
+  if (active.closest('[role="dialog"], [aria-modal="true"]')) return false
+  const tag = active.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return false
+  if (
+    active instanceof HTMLElement &&
+    (active.isContentEditable ||
+      active.getAttribute('contenteditable') === 'true' ||
+      active.getAttribute('contenteditable') === '')
+  ) {
+    return false
+  }
+  return true
+}
+
 /**
  * Mounts the CodeMirror 6 text/code viewer & editor into a piframe WorkspaceView container.
  * Reuses the autosave, SHA-256 conflict detection, external change reload, reading scale,
@@ -61,6 +80,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   const language = detectLanguage(filePath)
 
   let disposed = false
+  let autoFocusPending = Boolean(ctx.autoFocus)
   let draft: DraftState | null = null
   let conflict: ConflictState | null = null
   let saveTimer: ReturnType<typeof setTimeout> | null = null
@@ -374,6 +394,13 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
       },
       onOffer: renderAskOffer
     })
+
+    if (autoFocusPending) {
+      autoFocusPending = false
+      if (canAutoFocusEditor(root)) {
+        editorHandle.focusAtStart()
+      }
+    }
   }
 
   const showWarningCard = (
