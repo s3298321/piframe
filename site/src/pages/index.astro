@@ -8,14 +8,7 @@ import Icon from '../components/Icon.astro'
 import WindowFrame from '../components/WindowFrame.astro'
 import { SITE } from '../site.config'
 import { extensions, release } from '../lib/data'
-import notebookDark from '../assets/screens/notebook-dark.png'
-import notebookLight from '../assets/screens/notebook-light.png'
-import officeDark from '../assets/screens/office-dark.png'
-import officeLight from '../assets/screens/office-light.png'
-import organizerDark from '../assets/screens/organizer-dark.png'
-import organizerLight from '../assets/screens/organizer-light.png'
-import extDark from '../assets/screens/extensions-dark.png'
-import extLight from '../assets/screens/extensions-light.png'
+import demoGif from '../assets/demo.gif'
 import ucScienceDark from '../assets/screens/uc-science-dark.png'
 import ucScienceLight from '../assets/screens/uc-science-light.png'
 import ucAnalysisDark from '../assets/screens/uc-analysis-dark.png'
@@ -244,164 +237,34 @@ const jsonLd = {
 
   <!-- ============ working with piframe ============ -->
   <section class="section">
-    <div class="wrap" data-tabs>
+    <div class="wrap">
       <header class="section-head">
         <span class="eyebrow">In practice</span>
-        <h2 class="section-title">One window for reading, analysis, and planning</h2>
+        <h2 class="section-title">One window for reading, analysis, and voice</h2>
         <p class="section-lede">
-          Open a folder, switch between files and ribbon workspaces without losing your scroll or
-          editor state, and keep a Pi chat or login shell one toggle away.
+          Open a folder, switch between Markdown notes, Python notebooks, and live spreadsheets
+          without losing your state, and talk through your files with real-time Pi voice mode.
         </p>
       </header>
 
-      <div class="showcase-tabs" role="tablist" aria-label="Workspace views">
-        <button
-          type="button"
-          class="tab-btn"
-          role="tab"
-          id="tab-notebooks"
-          aria-selected="true"
-          aria-controls="panel-notebooks"
-          tabindex="0"
-        >
-          Notebooks &amp; analysis
-        </button>
-        <button
-          type="button"
-          class="tab-btn"
-          role="tab"
-          id="tab-office"
-          aria-selected="false"
-          aria-controls="panel-office"
-          tabindex="-1"
-        >
-          Spreadsheets &amp; office
-        </button>
-        <button
-          type="button"
-          class="tab-btn"
-          role="tab"
-          id="tab-organizer"
-          aria-selected="false"
-          aria-controls="panel-organizer"
-          tabindex="-1"
-        >
-          Planning &amp; goals
-        </button>
-        <button
-          type="button"
-          class="tab-btn"
-          role="tab"
-          id="tab-extensions"
-          aria-selected="false"
-          aria-controls="panel-extensions"
-          tabindex="-1"
-        >
-          Extensions &amp; trust
-        </button>
-      </div>
-
-      <div class="showcase-panel" role="tabpanel" id="panel-notebooks" aria-labelledby="tab-notebooks">
-        <WindowFrame
-          dark={notebookDark}
-          light={notebookLight}
-          alt="piframe-notebook displaying a Python Jupyter notebook with sensitivity calculation code, stdout table, and inline SVG bar chart beside a Pi side chat."
-          widths={[720, 1440, 2240, 2880]}
-          sizes="(max-width: 980px) 100vw, 1120px"
-        />
+      <div class="showcase-panel">
+        <figure class="window-frame showcase-demo">
+          <img
+            class="showcase-demo-img"
+            src={demoGif.src}
+            width={demoGif.width}
+            height={demoGif.height}
+            alt="Live piframe walkthrough showing Markdown with KaTeX math, Python notebook execution with an inline SVG chart, Excel formula recalculation, and real-time voice mode beside Pi side chat."
+            loading="lazy"
+            decoding="async"
+          />
+        </figure>
         <div class="showcase-caption">
           <p>
-            <strong>Run Python beside your notes.</strong> Open <code>.ipynb</code> notebooks
-            against any Python 3 environment already installed on your Mac - inspect tables and inline
-            plots, then ask Pi to check assumptions or summarize the results into a note or memo.
-          </p>
-          <div class="showcase-links">
-            <a class="arrow-link" href="/extensions">
-              <span>See piframe-notebook</span>
-              <Icon name="arrow-right" size={16} />
-            </a>
-          </div>
-        </div>
-      </div>
-
-      <div
-        class="showcase-panel"
-        role="tabpanel"
-        id="panel-office"
-        aria-labelledby="tab-office"
-        hidden
-      >
-        <WindowFrame
-          dark={officeDark}
-          light={officeLight}
-          alt="piframe-office editing a multi-sheet Excel budget spreadsheet with live SUM formulas in the formula bar beside a Pi side chat."
-          widths={[720, 1440, 2240, 2880]}
-          sizes="(max-width: 980px) 100vw, 1120px"
-        />
-        <div class="showcase-caption">
-          <p>
-            <strong>Edit Word and Excel locally.</strong> View and edit <code>.xlsx</code>{' '}
-            spreadsheets with formula evaluation and <code>.docx</code> memos in the same folder
-            tree while Pi cross-checks figures against your research notes or exports a clean brief.
-          </p>
-          <div class="showcase-links">
-            <a class="arrow-link" href="/extensions">
-              <span>See piframe-office</span>
-              <Icon name="arrow-right" size={16} />
-            </a>
-          </div>
-        </div>
-      </div>
-
-      <div
-        class="showcase-panel"
-        role="tabpanel"
-        id="panel-organizer"
-        aria-labelledby="tab-organizer"
-        hidden
-      >
-        <WindowFrame
-          dark={organizerDark}
-          light={organizerLight}
-          alt="piframe-organizer Kanban workspace showing Requires action, Requires routine, and Waiting columns with cards linked directly to notebook, spreadsheet, and PDF files."
-          widths={[720, 1440, 2240, 2880]}
-          sizes="(max-width: 980px) 100vw, 1120px"
-        />
-        <div class="showcase-caption">
-          <p>
-            <strong>File-backed goals and routines.</strong> Install <code>piframe-organizer</code>{' '}
-            to manage your strategic and tactical goals and linked vault files on a local Kanban
-            board. Every item is a plain JSON file Pi can read and update when asked.
-          </p>
-          <div class="showcase-links">
-            <a class="arrow-link" href="/docs/working-with-piframe">
-              <span>Working with piframe</span>
-              <Icon name="arrow-right" size={16} />
-            </a>
-          </div>
-        </div>
-      </div>
-
-      <div
-        class="showcase-panel"
-        role="tabpanel"
-        id="panel-extensions"
-        aria-labelledby="tab-extensions"
-        hidden
-      >
-        <WindowFrame
-          dark={extDark}
-          light={extLight}
-          alt="Settings modal on the Extensions tab showing This Vault and Global scope toggle, project trust status, package installer, and built-in MCP and Codemode extensions."
-          widths={[720, 1440, 2240, 2880]}
-          sizes="(max-width: 980px) 100vw, 1120px"
-        />
-        <div class="showcase-caption">
-          <p>
-            <strong>Explicit scope and project trust.</strong> Install standard Pi packages globally
-            or for one trusted folder, hot-reload UI modules in place, and control built-in{' '}
-            <code>mcp</code>, <code>codemode</code>, and <code>tool-search</code> extensions without
-            editing config files by hand.
+            <strong>Live files beside Pi.</strong> Render KaTeX equations and tables in Markdown,
+            execute <code>.ipynb</code> cells against your local Python 3 environment, recalculate{' '}
+            <code>.xlsx</code> formulas in place, and switch into real-time voice mode—all inside
+            one plain folder on disk.
           </p>
           <div class="showcase-links">
             <a class="arrow-link" href="/extensions">

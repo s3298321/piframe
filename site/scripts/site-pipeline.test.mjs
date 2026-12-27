@@ -562,3 +562,22 @@ test('lightbox triggers supply dedicated full-resolution screenshot URLs instead
   const frameImgBlock = /\.window-frame\s+img\s*\{([^}]*)\}/.exec(siteCss)?.[1] ?? ''
   assert.ok(!/display\s*:\s*block/.test(frameImgBlock), '.window-frame img must not override .theme-pic-light display: none')
 })
+
+test('GitHubButton icon, label, and star count share consistent vertical alignment metrics', async () => {
+  const { readFileSync } = await import('node:fs')
+  const siteCss = readFileSync(resolve(repoDir, 'site', 'src', 'styles', 'site.css'), 'utf8')
+  const iconAstro = readFileSync(resolve(repoDir, 'site', 'src', 'components', 'Icon.astro'), 'utf8')
+
+  const ghLinkBlock = /\.gh-link\s*\{([^}]*)\}/.exec(siteCss)?.[1] ?? ''
+  const ghCountBlock = /\.gh-count\s*\{([^}]*)\}/.exec(siteCss)?.[1] ?? ''
+
+  assert.match(ghLinkBlock, /line-height:\s*1;/, '.gh-link must set line-height: 1 so text is centered without inherited 1.55 leading')
+  assert.match(ghLinkBlock, /white-space:\s*nowrap;/, '.gh-link must prevent wrapping')
+  assert.match(ghCountBlock, /line-height:\s*1;/, '.gh-count must set line-height: 1')
+  assert.match(ghCountBlock, /font-variant-numeric:\s*tabular-nums;/, '.gh-count must keep tabular-nums')
+  assert.ok(!/font-family:\s*var\(--font-code\)/.test(ghCountBlock), '.gh-count must inherit the label font family to avoid cross-font baseline drift')
+  assert.ok(!/font-size:/.test(ghCountBlock), '.gh-count must inherit the button font size so sm and lg variants align with their label')
+
+  const ghIconPath = /name === 'github'[\s\S]*?<path d="([^"]+)"/.exec(iconAstro)?.[1] ?? ''
+  assert.ok(ghIconPath.startsWith('M15 21'), 'github icon should span y=3..21 to match sibling 24x24 header icons')
+})

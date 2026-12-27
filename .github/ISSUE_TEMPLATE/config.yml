@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Extension Ideas, Workflows & Q&A
+    url: https://github.com/s3298321/piframe/discussions
+    about: Ask questions, share workflows, or pitch ideas for new extensions in GitHub Discussions.
+  - name: Extension Authoring Docs
+    url: https://github.com/s3298321/piframe/blob/main/docs/building-extensions.md
+    about: Learn how to build standalone Pi/piframe extensions with custom file handlers, workspaces, or chat blocks.

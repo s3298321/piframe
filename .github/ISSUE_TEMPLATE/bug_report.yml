@@ -1,0 +1,52 @@
+name: Bug report
+description: Report a bug, crash, or Pi CLI parity issue
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Core app (workspace, file tree, chat, settings)
+        - Pi CLI / TUI parity
+        - First-party extension (piframe-*)
+        - Voice / dictation
+        - Installation / updater / packaging
+        - Website / docs
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a folder containing ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: piframe version, macOS/OS version, and extension name + version (if relevant).
+      placeholder: "piframe v0.1.1, macOS 15.2 (Apple silicon), piframe-office 0.1.1"
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Logs or screenshots
+      description: Optional error output, console logs, or screenshots (please redact any API keys or private paths).

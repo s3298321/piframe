@@ -337,6 +337,7 @@ input {
 .gh-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.4rem;
   height: 1.95rem;
   padding: 0 0.65rem;
@@ -344,6 +345,8 @@ input {
   border: 1px solid var(--hairline);
   font-size: 0.8125rem;
   font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   color: var(--muted);
   transition: color 140ms var(--ease), border-color 140ms var(--ease), background-color 140ms var(--ease);
 }
@@ -354,11 +357,29 @@ input {
   background: var(--hover-bg);
 }
 
+.gh-link svg,
+.btn svg {
+  flex-shrink: 0;
+}
+
 .gh-count {
-  font-family: var(--font-code);
-  font-size: 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  padding-left: 0.4rem;
+  border-left: 1px solid var(--hairline);
   font-variant-numeric: tabular-nums;
+  line-height: 1;
   color: var(--muted);
+  transition: border-color 140ms var(--ease);
+}
+
+.btn.lg .gh-count {
+  padding-left: 0.5rem;
+}
+
+.gh-link:hover .gh-count,
+.btn.secondary:hover .gh-count {
+  border-left-color: var(--border);
 }
 
 .icon-btn {
@@ -503,6 +524,10 @@ input {
 .window-frame img {
   width: 100%;
   height: auto;
+}
+
+.showcase-demo-img {
+  display: block;
 }
 
 /* ---------- hero ---------- */

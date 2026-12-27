@@ -17,11 +17,9 @@
 
 <br />
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/screens/hero-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="site/src/assets/screens/hero-light.png" />
-  <img src="site/src/assets/screens/hero-dark.png" alt="piframe workspace showing a folder tree, a live Markdown research review with KaTeX equations and tables, and a Pi side chat." />
-</picture>
+<p align="center">
+  <img src="site/src/assets/demo.gif" width="100%" alt="piframe live walkthrough showing Markdown with KaTeX math, live Python notebook execution with an inline SVG chart, Excel spreadsheet formula recalculation, and real-time voice mode beside Pi side chat." />
+</p>
 
 <br />
 
@@ -187,6 +185,17 @@ PIFRAME_SHOW_ONBOARDING=1 npm run dev
 - [Building extensions](docs/building-extensions.md)
 - [Pi compatibility](docs/pi-compatibility.md)
 - [Storage and privacy](docs/storage-and-privacy.md)
+
+## Contributing
+
+Contributions, bug reports, and extension ideas are welcome—see [CONTRIBUTING.md](CONTRIBUTING.md) for local setup and architectural guidelines, or start a thread in [GitHub Discussions](https://github.com/s3298321/piframe/discussions).
+
+Areas where help is especially welcome:
+
+- **Linux & Windows support** (packaging, platform paths, and window chrome)
+- **New extensions** (file handlers, workspaces, and chat blocks built as standard Pi packages)
+- **First-party extension polish** (`extensions/piframe-*`)
+- **Bug reports & `pi` CLI parity**
 
 ## License
 

@@ -1,0 +1,40 @@
+name: Feature or extension request
+description: Suggest an improvement to core, a first-party extension, or cross-platform support
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Category
+      options:
+        - Core host capability / extension API
+        - First-party extension improvement
+        - New extension idea
+        - Linux / Windows packaging & support
+        - Docs / onboarding
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Workflow or problem
+      description: What are you trying to do in your workspace, and where does piframe get in the way?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should this work? If it could live as an extension rather than in core, let us know.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: willingness
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd be interested in helping implement or test this
