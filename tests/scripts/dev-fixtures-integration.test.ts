@@ -13,7 +13,7 @@ afterEach(() => {
 })
 
 describe('full repo dev environment end-to-end scaffold', () => {
-  it('registers all 11 repo extensions, seeds all fixtures & Pi sessions, persists edits, and keeps dev-fixtures out of npm files', async () => {
+  it('registers all 11 repo extensions, seeds all fixtures & Pi sessions, persists edits, and publishes dev-fixtures for example vaults', async () => {
     const devTarget = path.join(mkdtempSync(path.join(tmpdir(), 'piframe-e2e-dev-')), 'env')
     tempDirs.push(path.dirname(devTarget))
 
@@ -80,14 +80,16 @@ describe('full repo dev environment end-to-end scaffold', () => {
     expect(second.created).toBe(false)
     expect(readFileSync(path.join(second.vaultDir, 'user-note.md'), 'utf8')).toBe('persisted\n')
 
-    // Publish hygiene: no extension package.json "files" allowlist includes dev-fixtures
+    // Publish hygiene: every extension declares an explicit "files" allowlist, and extensions
+    // that provide dev-fixtures/ include them so onboarding's Example Vault can seed samples.
     for (const ext of discoverRepoExtensions(REPO_ROOT)) {
       const files = Array.isArray(ext.pkg.files) ? (ext.pkg.files as string[]) : []
       expect(files.length, `${ext.id} should declare an explicit files allowlist`).toBeGreaterThan(0)
+      const hasDevFixtures = existsSync(path.join(ext.dir, 'dev-fixtures'))
       expect(
         files.some((entry) => entry.includes('dev-fixtures')),
-        `${ext.id} must not publish dev-fixtures`
-      ).toBe(false)
+        `${ext.id} should ${hasDevFixtures ? 'publish' : 'omit'} dev-fixtures`
+      ).toBe(hasDevFixtures)
     }
   })
 })

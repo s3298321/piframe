@@ -74,15 +74,35 @@ describe('window bounds helpers', () => {
   it('centers onboarding window on normal displays and clamps on small displays', () => {
     const workArea = { x: 100, y: 25, width: 1440, height: 875 }
     expect(ONBOARDING_WINDOW_WIDTH).toBe(700)
-    expect(ONBOARDING_WINDOW_HEIGHT).toBe(640)
+    expect(ONBOARDING_WINDOW_HEIGHT).toBe(680)
     expect(ONBOARDING_MIN_WIDTH).toBe(560)
     expect(ONBOARDING_MIN_HEIGHT).toBe(480)
 
     expect(computeOnboardingWindowBounds(workArea)).toEqual({
       x: 470,
-      y: 143,
+      y: 123,
       width: 700,
-      height: 640
+      height: 680
+    })
+
+    // Fits custom measured content height (clamped to min height and display work area)
+    expect(computeOnboardingWindowBounds(workArea, 742)).toEqual({
+      x: 470,
+      y: 92,
+      width: 700,
+      height: 742
+    })
+    expect(computeOnboardingWindowBounds(workArea, 300)).toEqual({
+      x: 470,
+      y: 223,
+      width: 700,
+      height: 480
+    })
+    expect(computeOnboardingWindowBounds(workArea, 1200)).toEqual({
+      x: 470,
+      y: 25,
+      width: 700,
+      height: 875
     })
     expect(computeOnboardingMinimumSize(workArea)).toEqual({
       width: 560,

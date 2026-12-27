@@ -19,6 +19,7 @@
   "files": [
     "index.ts",
     "dist/piframe/",
+    "dev-fixtures/",
     "README.md"
   ],
   "pi": {

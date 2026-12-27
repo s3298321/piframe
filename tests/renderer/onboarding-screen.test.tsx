@@ -75,36 +75,67 @@ describe('OnboardingScreen', () => {
     getOfficialCatalog?: () => Promise<OfficialExtensionCatalogResult>
     listPackages?: () => Promise<PiPackageInfo[]>
     installPackage?: (source: string, scope: 'user' | 'project') => Promise<PiPackageInfo[]>
+    pickFolder?: () => Promise<string | null>
+    createExampleVault?: () => Promise<string>
+    fitOnboardingWindow?: (contentHeight: number) => Promise<void>
   }) {
     const getOfficialCatalog = vi.fn(
       overrides?.getOfficialCatalog ?? (async () => SAMPLE_CATALOG)
     )
     const listPackages = vi.fn(overrides?.listPackages ?? (async () => []))
-    const installPackage = vi.fn(
-      overrides?.installPackage ?? (async () => [])
+    const installPackage = vi.fn(overrides?.installPackage ?? (async () => []))
+    const pickFolder = vi.fn(overrides?.pickFolder ?? (async () => '/Users/dev/my-vault'))
+    const createExampleVault = vi.fn(
+      overrides?.createExampleVault ?? (async () => '/tmp/piframe-example-vault')
     )
+    const fitOnboardingWindow = vi.fn(overrides?.fitOnboardingWindow ?? (async () => undefined))
     ;(window as unknown as { piframe: unknown }).piframe = {
+      app: {
+        fitOnboardingWindow
+      },
       pi: {
         getOfficialCatalog,
         listPackages,
         installPackage
+      },
+      vault: {
+        pickFolder,
+        createExampleVault
       }
     }
-    return { getOfficialCatalog, listPackages, installPackage }
+    return {
+      getOfficialCatalog,
+      listPackages,
+      installPackage,
+      pickFolder,
+      createExampleVault,
+      fitOnboardingWindow
+    }
   }
 
-  it('renders intro copy, work-type prompt, and dynamic topic pills from the official catalog', async () => {
+  function findButton(label: RegExp): HTMLButtonElement {
+    const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      label.test(b.textContent ?? '')
+    )
+    if (!btn) {
+      throw new Error(`Button matching ${label} not found`)
+    }
+    return btn
+  }
+
+  it('renders intro copy, work-type prompt, topic pills, and centered bottom action groups', async () => {
     installMockPiframe()
-    const onSkip = vi.fn()
-    const onOpenVault = vi.fn()
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={onSkip} onOpenVault={onOpenVault} />)
+      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVaultPath={vi.fn()} />)
     })
     await flushReact()
 
-    expect(container.textContent).toContain(
-      'What kind of work do you usually do? Select below to see recommended extensions.'
+    expect(container.querySelector('.onboarding-prompt-title')?.textContent).toBe(
+      'What will you use piframe for?'
+    )
+    expect(container.querySelector('.onboarding-prompt-subtitle')?.textContent).toBe(
+      'Select below to see recommended extensions.'
     )
 
     const pills = [...container.querySelectorAll<HTMLButtonElement>('[data-onboarding-topic]')]
@@ -114,15 +145,34 @@ describe('OnboardingScreen', () => {
       'Writing',
       'Coding'
     ])
-    // Before selecting any topic, no extension rows are shown yet.
     expect(container.querySelectorAll('[data-onboarding-ext]')).toHaveLength(0)
+
+    const labels = [...container.querySelectorAll('.onboarding-action-label')].map((el) =>
+      el.textContent?.replace(/\s+/g, ' ').trim()
+    )
+    expect(labels).toEqual([
+      'Open existing folder (or create a new one) as a piframe Vault:',
+      'If you want to test the capabilities of piframe, try this pre-created example Vault:'
+    ])
+    expect(findButton(/^Open Vault$/)).toBeDefined()
+    expect(findButton(/^Open Example Vault$/).className).toContain('onboarding-example-btn')
+    expect(findButton(/^Skip for now$/)).toBeDefined()
   })
 
-  it('toggles topic pills to show matching official extensions ranked by match count and hides non-matching ones', async () => {
-    installMockPiframe()
+  it('toggles topic pills to rank matching official extensions and omits surface badges', async () => {
+    installMockPiframe({
+      listPackages: async () => [
+        { source: 'npm:piframe-markdown', scope: 'user', filtered: false },
+        {
+          source: '/Users/dev/repos/piframe/extensions/piframe-pdf',
+          scope: 'user',
+          filtered: false
+        }
+      ]
+    })
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVault={vi.fn()} />)
+      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVaultPath={vi.fn()} />)
     })
     await flushReact()
 
@@ -144,8 +194,6 @@ describe('OnboardingScreen', () => {
     ].map((el) => el.dataset.onboardingExt)
     expect(afterScience).toEqual(['piframe-notebook', 'piframe-pdf'])
 
-    // Adding Coding ranks piframe-notebook first (matches 2 topics: Science + Coding),
-    // followed by piframe-pdf (1) and piframe-text-editor (1), excluding piframe-markdown (0).
     act(() => {
       codingPill.click()
     })
@@ -155,52 +203,47 @@ describe('OnboardingScreen', () => {
       (el) => el.dataset.onboardingExt
     )
     expect(afterBoth).toEqual(['piframe-notebook', 'piframe-pdf', 'piframe-text-editor'])
-  })
 
-  it('pre-marks packages already configured in listPackages() (both npm:<name> and local path)', async () => {
-    installMockPiframe({
-      listPackages: async () => [
-        { source: 'npm:piframe-markdown', scope: 'user', filtered: false },
-        {
-          source: '/Users/dev/repos/piframe/extensions/piframe-pdf',
-          scope: 'user',
-          filtered: false
-        }
-      ]
-    })
-
-    act(() => {
-      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVault={vi.fn()} />)
-    })
-    await flushReact()
-
-    const studyPill = container.querySelector<HTMLButtonElement>('[data-onboarding-topic="Study"]')!
-    act(() => {
-      studyPill.click()
-    })
-    await flushReact()
-
-    const mdRow = container.querySelector<HTMLElement>('[data-onboarding-ext="piframe-markdown"]')!
-    const pdfRow = container.querySelector<HTMLElement>('[data-onboarding-ext="piframe-pdf"]')!
-    const nbRow = container.querySelector<HTMLElement>('[data-onboarding-ext="piframe-notebook"]')!
-
-    expect(mdRow.dataset.state).toBe('installed')
+    const pdfRow = container.querySelector<HTMLButtonElement>('[data-onboarding-ext="piframe-pdf"]')!
+    const nbRow = container.querySelector<HTMLButtonElement>(
+      '[data-onboarding-ext="piframe-notebook"]'
+    )!
     expect(pdfRow.dataset.state).toBe('installed')
+    expect(pdfRow.disabled).toBe(true)
+    expect(pdfRow.parentElement?.getAttribute('role')).toBe('listitem')
     expect(nbRow.dataset.state).toBe('idle')
+    expect(pdfRow.querySelector('.onboarding-ext-surfaces')).toBeNull()
+    expect(pdfRow.textContent).not.toContain('File handler')
+    expect(pdfRow.textContent).not.toContain('Settings tab')
   })
 
-  it('installs an extension globally (user scope) with spinner while pending and checkmark when complete', async () => {
-    let resolveInstall!: () => void
-    const installPromise = new Promise<PiPackageInfo[]>((resolve) => {
-      resolveInstall = () =>
+  it('toggles extension selection without installing immediately, then runs staged install -> scaffold -> open on Open Example Vault', async () => {
+    const order: string[] = []
+    let resolveFirstInstall!: () => void
+    const firstInstallPromise = new Promise<PiPackageInfo[]>((resolve) => {
+      resolveFirstInstall = () =>
         resolve([{ source: 'npm:piframe-notebook', scope: 'user', filtered: false }])
     })
-    const { installPackage } = installMockPiframe({
-      installPackage: () => installPromise
+
+    const { installPackage, createExampleVault } = installMockPiframe({
+      installPackage: async (source, scope) => {
+        order.push(`install:${source}:${scope}`)
+        if (source === 'npm:piframe-notebook') {
+          return firstInstallPromise
+        }
+        return [{ source, scope, filtered: false }]
+      },
+      createExampleVault: async () => {
+        order.push('scaffold-example')
+        return '/tmp/piframe-example-vault'
+      }
+    })
+    const onOpenVaultPath = vi.fn(async (vaultPath: string) => {
+      order.push(`open:${vaultPath}`)
     })
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVault={vi.fn()} />)
+      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVaultPath={onOpenVaultPath} />)
     })
     await flushReact()
 
@@ -215,25 +258,205 @@ describe('OnboardingScreen', () => {
     const nbRow = container.querySelector<HTMLButtonElement>(
       '[data-onboarding-ext="piframe-notebook"]'
     )!
+    const pdfRow = container.querySelector<HTMLButtonElement>(
+      '[data-onboarding-ext="piframe-pdf"]'
+    )!
+
+    // Selecting cards toggles selection state without calling installPackage yet.
     act(() => {
       nbRow.click()
-    })
-
-    expect(installPackage).toHaveBeenCalledWith('npm:piframe-notebook', 'user')
-    expect(nbRow.getAttribute('aria-busy')).toBe('true')
-    expect(nbRow.dataset.state).toBe('installing')
-
-    await act(async () => {
-      resolveInstall()
-      await installPromise
+      pdfRow.click()
     })
     await flushReact()
 
-    expect(nbRow.getAttribute('aria-busy')).toBe('false')
-    expect(nbRow.dataset.state).toBe('installed')
+    expect(installPackage).not.toHaveBeenCalled()
+    expect(nbRow.dataset.state).toBe('selected')
+    expect(pdfRow.dataset.state).toBe('selected')
+    expect(container.querySelector('.onboarding-selection-note')?.textContent).toContain(
+      '2 extensions selected'
+    )
+
+    // Clicking Open Example Vault starts stage 1 (installing extensions) and shows live progress.
+    act(() => {
+      findButton(/^Open Example Vault$/).click()
+    })
+    await flushReact()
+
+    expect(container.querySelector('[data-stage="install"]')).not.toBeNull()
+    expect(container.querySelector('[data-stage="scaffold"]')).not.toBeNull()
+    expect(container.querySelector('[data-stage="open"]')).not.toBeNull()
+    expect(
+      container.querySelector<HTMLElement>('[data-install-item="piframe-notebook"]')?.dataset.state
+    ).toBe('active')
+    expect(createExampleVault).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveFirstInstall()
+      await firstInstallPromise
+    })
+    await flushReact()
+
+    expect(order).toEqual([
+      'install:npm:piframe-notebook:user',
+      'install:npm:piframe-pdf:user',
+      'scaffold-example',
+      'open:/tmp/piframe-example-vault'
+    ])
+    expect(onOpenVaultPath).toHaveBeenCalledWith('/tmp/piframe-example-vault')
   })
 
-  it('shows retryable error when offline while keeping Skip for now and Open Vault enabled', async () => {
+  it('picks folder first on Open Vault (cancel does not install) and installs selected extensions before opening or skipping', async () => {
+    const order: string[] = []
+    let pickedFolder: string | null = null
+    const { installPackage } = installMockPiframe({
+      pickFolder: async () => pickedFolder,
+      installPackage: async (source) => {
+        order.push(`install:${source}`)
+        return [{ source, scope: 'user', filtered: false }]
+      }
+    })
+    const onSkip = vi.fn(async () => {
+      order.push('skip')
+    })
+    const onOpenVaultPath = vi.fn(async (vaultPath: string) => {
+      order.push(`open:${vaultPath}`)
+    })
+
+    act(() => {
+      root.render(<OnboardingScreen onSkip={onSkip} onOpenVaultPath={onOpenVaultPath} />)
+    })
+    await flushReact()
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-onboarding-topic="Writing"]')!.click()
+    })
+    await flushReact()
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-onboarding-ext="piframe-markdown"]')!
+        .click()
+    })
+    await flushReact()
+
+    // Canceling folder picker does not install extensions or leave the selection view.
+    act(() => {
+      findButton(/^Open Vault$/).click()
+    })
+    await flushReact()
+    expect(installPackage).not.toHaveBeenCalled()
+    expect(onOpenVaultPath).not.toHaveBeenCalled()
+
+    // Picking a folder runs install -> open.
+    pickedFolder = '/Users/dev/notes-vault'
+    act(() => {
+      findButton(/^Open Vault$/).click()
+    })
+    await flushReact()
+    expect(order).toEqual(['install:npm:piframe-markdown', 'open:/Users/dev/notes-vault'])
+  })
+
+  it('installs selected extensions before completing Skip for now, and skips immediately when none selected', async () => {
+    const order: string[] = []
+    installMockPiframe({
+      installPackage: async (source) => {
+        order.push(`install:${source}`)
+        return [{ source, scope: 'user', filtered: false }]
+      }
+    })
+    const onSkip = vi.fn(async () => {
+      order.push('skip')
+    })
+
+    act(() => {
+      root.render(<OnboardingScreen onSkip={onSkip} onOpenVaultPath={vi.fn()} />)
+    })
+    await flushReact()
+
+    // No extensions selected -> immediate skip
+    act(() => {
+      findButton(/^Skip for now$/).click()
+    })
+    await flushReact()
+    expect(order).toEqual(['skip'])
+
+    // Now select an extension and click Skip for now -> installs first
+    order.length = 0
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-onboarding-topic="Writing"]')!.click()
+    })
+    await flushReact()
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-onboarding-ext="piframe-markdown"]')!
+        .click()
+    })
+    await flushReact()
+    act(() => {
+      findButton(/^Skip for now$/).click()
+    })
+    await flushReact()
+
+    expect(order).toEqual(['install:npm:piframe-markdown', 'skip'])
+  })
+
+  it('handles extension install failures gracefully with Retry failed and Continue anyway recovery', async () => {
+    let failPdf = true
+    const { installPackage, createExampleVault } = installMockPiframe({
+      installPackage: async (source) => {
+        if (source === 'npm:piframe-pdf' && failPdf) {
+          throw new Error('Registry timeout')
+        }
+        return [{ source, scope: 'user', filtered: false }]
+      }
+    })
+    const onOpenVaultPath = vi.fn(async () => undefined)
+
+    act(() => {
+      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVaultPath={onOpenVaultPath} />)
+    })
+    await flushReact()
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-onboarding-topic="Science"]')!.click()
+    })
+    await flushReact()
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[data-onboarding-ext="piframe-notebook"]')!
+        .click()
+      container.querySelector<HTMLButtonElement>('[data-onboarding-ext="piframe-pdf"]')!.click()
+    })
+    await flushReact()
+
+    act(() => {
+      findButton(/^Open Example Vault$/).click()
+    })
+    await flushReact()
+
+    // Notebook succeeded, PDF failed -> pauses before creating example vault
+    expect(
+      container.querySelector<HTMLElement>('[data-install-item="piframe-notebook"]')?.dataset.state
+    ).toBe('done')
+    expect(
+      container.querySelector<HTMLElement>('[data-install-item="piframe-pdf"]')?.dataset.state
+    ).toBe('error')
+    expect(container.textContent).toContain('Registry timeout')
+    expect(createExampleVault).not.toHaveBeenCalled()
+
+    // Retry failed only retries piframe-pdf and then creates + opens the example vault
+    failPdf = false
+    act(() => {
+      findButton(/^Retry failed$/).click()
+    })
+    await flushReact()
+
+    expect(installPackage).toHaveBeenCalledTimes(3) // notebook + failed pdf + retried pdf
+    expect(createExampleVault).toHaveBeenCalledTimes(1)
+    expect(onOpenVaultPath).toHaveBeenCalledWith('/tmp/piframe-example-vault')
+  })
+
+  it('shows retryable error when offline while keeping all action buttons enabled', async () => {
     let attempt = 0
     const { getOfficialCatalog } = installMockPiframe({
       getOfficialCatalog: async () => {
@@ -243,30 +466,19 @@ describe('OnboardingScreen', () => {
       }
     })
     const onSkip = vi.fn()
-    const onOpenVault = vi.fn()
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={onSkip} onOpenVault={onOpenVault} />)
+      root.render(<OnboardingScreen onSkip={onSkip} onOpenVaultPath={vi.fn()} />)
     })
     await flushReact()
 
     expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/offline|could not/i)
-
-    const skipBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      /skip for now/i.test(b.textContent ?? '')
-    )!
-    const openBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      /open vault/i.test(b.textContent ?? '')
-    )!
-    const retryBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      /retry/i.test(b.textContent ?? '')
-    )!
-
-    expect(skipBtn.disabled).toBe(false)
-    expect(openBtn.disabled).toBe(false)
+    expect(findButton(/^Open Vault$/).disabled).toBe(false)
+    expect(findButton(/^Open Example Vault$/).disabled).toBe(false)
+    expect(findButton(/^Skip for now$/).disabled).toBe(false)
 
     act(() => {
-      retryBtn.click()
+      findButton(/^Retry$/).click()
     })
     await flushReact()
 
@@ -274,72 +486,64 @@ describe('OnboardingScreen', () => {
     expect(container.querySelectorAll('[data-onboarding-topic]')).toHaveLength(4)
 
     act(() => {
-      skipBtn.click()
-      openBtn.click()
+      findButton(/^Skip for now$/).click()
     })
     expect(onSkip).toHaveBeenCalledTimes(1)
-    expect(onOpenVault).toHaveBeenCalledTimes(1)
   })
 
-  it('counts only official catalog extensions in footer, keeps native button role inside listitem, and disables installed rows', async () => {
-    installMockPiframe({
-      listPackages: async () => [
-        { source: 'npm:unrelated-third-party-pkg', scope: 'user', filtered: false },
-        { source: 'npm:piframe-markdown', scope: 'user', filtered: false }
-      ]
-    })
-
-    act(() => {
-      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVault={vi.fn()} />)
-    })
-    await flushReact()
-
-    // Only 1 official package is installed, not 2.
-    expect(container.querySelector('.onboarding-installed-count')?.textContent?.trim()).toBe(
-      '1 installed'
-    )
-
-    const writingPill = container.querySelector<HTMLButtonElement>(
-      '[data-onboarding-topic="Writing"]'
-    )!
-    act(() => {
-      writingPill.click()
-    })
-    await flushReact()
-
-    const mdBtn = container.querySelector<HTMLButtonElement>(
-      '[data-onboarding-ext="piframe-markdown"]'
-    )!
-    expect(mdBtn.getAttribute('role')).toBeNull()
-    expect(mdBtn.parentElement?.getAttribute('role')).toBe('listitem')
-    expect(mdBtn.disabled).toBe(true)
-  })
-
-  it('lists official extensions directly when published packages have no topics yet', async () => {
-    installMockPiframe({
-      getOfficialCatalog: async () => ({
-        topics: [],
-        entries: [
-          {
-            name: 'piframe-markdown',
-            version: '0.1.0',
-            description: 'Markdown editor',
-            installSpec: 'npm:piframe-markdown',
-            topics: [],
-            surfaces: ['File handler']
-          }
-        ]
+  it('auto-fits the onboarding window height once after catalog load and keeps it fixed when pills expand extensions', async () => {
+    const { fitOnboardingWindow } = installMockPiframe()
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        cb(0)
+        return 1
       })
-    })
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains('onboarding-content')) {
+          return {
+            height: 712,
+            width: 700,
+            top: 0,
+            left: 0,
+            right: 700,
+            bottom: 712,
+            x: 0,
+            y: 0,
+            toJSON: () => ({})
+          }
+        }
+        return {
+          height: 0,
+          width: 0,
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({})
+        }
+      })
 
     act(() => {
-      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVault={vi.fn()} />)
+      root.render(<OnboardingScreen onSkip={vi.fn()} onOpenVaultPath={vi.fn()} />)
     })
     await flushReact()
 
-    expect(container.querySelectorAll('[data-onboarding-topic]')).toHaveLength(0)
-    expect(
-      container.querySelector('[data-onboarding-ext="piframe-markdown"]')
-    ).not.toBeNull()
+    expect(fitOnboardingWindow).toHaveBeenCalledTimes(1)
+    expect(fitOnboardingWindow).toHaveBeenCalledWith(712)
+
+    // Clicking topic pills expands extension rows without resizing the window again.
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-onboarding-topic="Science"]')!.click()
+    })
+    await flushReact()
+    expect(fitOnboardingWindow).toHaveBeenCalledTimes(1)
+
+    rafSpy.mockRestore()
+    rectSpy.mockRestore()
   })
 })
