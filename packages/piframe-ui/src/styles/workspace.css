@@ -78,6 +78,17 @@
   flex: none;
 }
 
+.pf-pane-ext-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: none;
+}
+
+.pf-pane-ext-actions:empty {
+  display: none;
+}
+
 /* Secondary Toolbar */
 .pf-toolbar {
   flex: none;
