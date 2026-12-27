@@ -1,6 +1,6 @@
 {
   "name": "piframe-opencourse-creator",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Local OpenCourse authoring studio for Pi and piframe. Manual and AI course creation, live preview, versioning, and ZIP export",
   "type": "module",
   "license": "MIT",

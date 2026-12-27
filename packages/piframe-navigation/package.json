@@ -1,6 +1,6 @@
 {
   "name": "@piframe/navigation",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Zero-dependency host navigation bridge, Pi workspace navigation tool factory, and renderer subscription helper for piframe extensions",
   "type": "module",
   "sideEffects": false,
