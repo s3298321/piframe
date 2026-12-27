@@ -54,7 +54,13 @@ describe('Pi built-in extensions, all-extension enable/disable, and Codemode set
 
   it('lists and toggles built-in extensions globally and with vault overrides matching pi config', async () => {
     const initial = await service.listBuiltinExtensions()
-    expect(initial.map((b) => b.id)).toEqual(['mcp', 'codemode', 'tool-search'])
+    expect(initial.map((b) => b.id)).toEqual([
+      'mcp',
+      'codemode',
+      'tool-search',
+      'awareness',
+      'navigation'
+    ])
     expect(initial.every((b) => b.globalEnabled && b.projectOverride === 'inherit')).toBe(true)
 
     // Disable built-in MCP globally -> writes -builtin:mcp in <agentDir>/settings.json

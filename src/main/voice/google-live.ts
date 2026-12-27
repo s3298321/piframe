@@ -83,6 +83,13 @@ export function buildGeminiLiveSetupPayload(req: {
       },
       inputAudioTranscription: {},
       outputAudioTranscription: {},
+      realtimeInputConfig: {
+        automaticActivityDetection: {
+          disabled: false,
+          endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+          silenceDurationMs: 1100
+        }
+      },
       tools: [
         {
           functionDeclarations: [

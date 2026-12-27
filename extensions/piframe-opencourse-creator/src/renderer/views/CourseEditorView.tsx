@@ -100,17 +100,31 @@ function resolveAuthoringTarget(
   return { kind, ref: selected }
 }
 
+function findParentModuleId(manifest: CourseManifest, ref: string): string | null {
+  const loc = locateElement(manifest, ref)
+  if (!loc || loc.kind === 'module') return null
+  if (loc.kind === 'lesson') return loc.parentId
+  if (loc.parentId) {
+    const lessonLoc = locateElement(manifest, loc.parentId)
+    return lessonLoc?.parentId ?? null
+  }
+  return null
+}
+
 export interface CourseEditorHandle {
   courseId: string
   unsaved: boolean
   neverSaved: boolean
   flush: () => Promise<void>
   discard: () => Promise<void>
+  selectElement: (ref: string | null) => { ok: boolean; error?: string }
+  setMode: (mode: 'manual' | 'ai') => void
 }
 
 export function CourseEditorView({
   courseId,
-  initialSelected = null,
+  initialSelected,
+  initialMode,
   vaultPath,
   appearance,
   client,
@@ -124,6 +138,7 @@ export function CourseEditorView({
 }: {
   courseId: string
   initialSelected?: string | null
+  initialMode?: 'manual' | 'ai'
   vaultPath: string
   appearance: 'dark' | 'light'
   client: CreatorClient
@@ -146,15 +161,15 @@ export function CourseEditorView({
 
   const [data, setData] = useState<AuthoringCourse | null>(null)
   const [manifest, setManifest] = useState<CourseManifest | null>(null)
-  const [selected, setSelected] = useState<string | null>(
-    () => initialSelected ?? readSavedUi().selected ?? null
+  const [selected, setSelected] = useState<string | null>(() =>
+    initialSelected !== undefined ? initialSelected : (readSavedUi().selected ?? null)
   )
   const [collapsed, setCollapsed] = useState<string[]>(() => {
     const saved = readSavedUi().collapsed
     return Array.isArray(saved) ? saved.filter((ref): ref is string => typeof ref === 'string') : []
   })
   const [mode, setMode] = useState<'manual' | 'ai'>(() =>
-    readSavedUi().mode === 'ai' ? 'ai' : 'manual'
+    initialMode ?? (readSavedUi().mode === 'ai' ? 'ai' : 'manual')
   )
   const [aiEditing, setAiEditing] = useState(false)
   const [status, setStatus] = useState('')
@@ -202,16 +217,55 @@ export function CourseEditorView({
     }
   }, [storageKey, mode, selected, collapsed])
 
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+
   const switchMode = useCallback(
     (next: 'manual' | 'ai'): void => {
-      if (next === mode) return
+      if (next === modeRef.current) return
+      modeRef.current = next
       setSidebarChange('mode')
       setMode(next)
       if (next === 'ai') {
         onOpenChat()
       }
     },
-    [mode, onOpenChat]
+    [onOpenChat]
+  )
+
+  const selectElement = useCallback(
+    (ref: string | null): { ok: boolean; error?: string } => {
+      if (ref === null) {
+        setActiveElement(null)
+        setSelected(null)
+        return { ok: true }
+      }
+      const currentManifest = currentRef.current
+      if (!currentManifest) {
+        return { ok: false, error: `Course '${courseId}' is still loading.` }
+      }
+      const found = locateElement(currentManifest, ref)
+      if (!found) {
+        return { ok: false, error: `Element '${ref}' was not found in course '${courseId}'.` }
+      }
+      const parentModId = findParentModuleId(currentManifest, ref)
+      if (parentModId) {
+        setCollapsed((prev) =>
+          prev.includes(parentModId) ? prev.filter((id) => id !== parentModId) : prev
+        )
+      }
+      if (found.kind === 'block' || found.kind === 'flashcard') {
+        setActiveElement(ref)
+        setSelected(found.parentId)
+      } else {
+        setActiveElement(null)
+        setSelected(ref)
+      }
+      return { ok: true }
+    },
+    [courseId]
   )
 
   const switchTab = (next: 'outline' | 'elements'): void => {
@@ -244,10 +298,22 @@ export function CourseEditorView({
     setRemoteDirty(result.draft.dirty)
     setData(result)
     setManifest(result.draft.manifest)
-    setCollapsed((val) => retainCollapsed(val, result.draft.manifest, result.document.nodeRefMap))
-    setSelected((val) => {
-      const mapped = val ? (result.document.nodeRefMap?.[val] ?? val) : null
-      return mapped && locateElement(result.draft.manifest, mapped) ? mapped : null
+    const prevSelected = selectedRef.current
+    const mapped = prevSelected ? (result.document.nodeRefMap?.[prevSelected] ?? prevSelected) : null
+    const found = mapped ? locateElement(result.draft.manifest, mapped) : null
+    const nextSelected = found
+      ? found.kind === 'block' || found.kind === 'flashcard'
+        ? found.parentId
+        : mapped
+      : null
+    if (found && (found.kind === 'block' || found.kind === 'flashcard')) {
+      setActiveElement(mapped)
+    }
+    setSelected(nextSelected)
+    setCollapsed((val) => {
+      const retained = retainCollapsed(val, result.draft.manifest, result.document.nodeRefMap)
+      const parentModId = mapped && found ? findParentModuleId(result.draft.manifest, mapped) : null
+      return parentModId ? retained.filter((id) => id !== parentModId) : retained
     })
     setStatus(
       conflictedRef.current
@@ -522,10 +588,12 @@ export function CourseEditorView({
       flush,
       discard: async () => {
         await client.discardDraft(courseId)
-      }
+      },
+      selectElement,
+      setMode: switchMode
     })
     return () => onHandleChange(null)
-  }, [onHandleChange, courseId, unsaved, neverSaved, flush, client])
+  }, [onHandleChange, courseId, unsaved, neverSaved, flush, client, selectElement, switchMode])
 
   const addModule = (project = false): void => {
     const nodeId = uuid()

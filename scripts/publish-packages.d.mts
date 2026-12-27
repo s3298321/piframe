@@ -8,6 +8,7 @@ export interface PublishablePackage {
   needsInstall: boolean
   usesUi: boolean
   usesActivityLog?: boolean
+  usesNavigation?: boolean
   pkg: Record<string, unknown>
 }
 

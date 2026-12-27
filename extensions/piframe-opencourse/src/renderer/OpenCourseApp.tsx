@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { subscribeWorkspaceNavigation, type HostNavigationResult } from '@piframe/navigation'
 import { clampReadingScale } from '@piframe/ui/core'
 import { PillBar } from '@piframe/ui/react'
 import type {
   ActiveOpenCourseView,
   NotebookStatus,
+  OpenCourseNavigatePayload,
   OpenCourseNavigationTarget,
   PythonEnvSelection,
+  ReviewCount,
   ReviewSession,
+  ReviewTarget,
   ThemeState,
   WorkspaceExtensionContext
 } from '../shared/types'
@@ -19,7 +23,7 @@ import {
   type CoursesScreen,
   type DocumentsScreen
 } from './nav-state'
-import type { Screen } from './routes'
+import { targetBackScreen, type Screen } from './routes'
 import { createOpenCourseClient } from './rpc-client'
 import { CourseDetailView } from './views/CourseDetailView'
 import { DocumentOverviewView } from './views/DocumentOverviewView'
@@ -59,6 +63,11 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
   const [activeDocPage, setActiveDocPage] = useState<number>(1)
   const [coursesCount, setCoursesCount] = useState<number | undefined>(undefined)
   const [documentsCount, setDocumentsCount] = useState<number | undefined>(undefined)
+  const pageJumpSeqRef = useRef(0)
+  const [pageJumpState, setPageJumpState] = useState<{
+    documentId: string
+    request: { page: number; seq: number }
+  } | null>(null)
 
   const navigate = useCallback((next: Screen): void => {
     if (next.name === 'review') {
@@ -71,6 +80,9 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
       setEnvPickerOpen(false)
       setActiveSection('documents')
       setVisitedDocuments(true)
+      if (next.name !== 'document') {
+        setPageJumpState(null)
+      }
       setDocumentsScreen((prev) => (sameScreen(prev, next) ? prev : next))
       return
     }
@@ -113,6 +125,186 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
       off()
     }
   }, [client, navigate])
+
+  // Handle host workspace navigation commands (e.g. from Pi opencourse_navigate tool).
+  useEffect(() => {
+    const requireId = (raw: unknown): string | null =>
+      typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null
+
+    return subscribeWorkspaceNavigation(ctx.navigation, () => ({
+      navigate: async (rawPayload: unknown): Promise<HostNavigationResult> => {
+        if (!rawPayload || typeof rawPayload !== 'object') {
+          return { ok: false, error: 'Missing navigation payload.' }
+        }
+        const payload = rawPayload as Partial<OpenCourseNavigatePayload>
+        switch (payload.view) {
+          case 'library':
+            navigate({ name: 'library' })
+            return { ok: true, state: { view: 'library' } }
+
+          case 'course': {
+            const courseId = requireId(payload.course_id)
+            if (!courseId) return { ok: false, error: 'Missing required course_id.' }
+            navigate({ name: 'course', courseId })
+            return { ok: true, state: { view: 'course', course_id: courseId } }
+          }
+
+          case 'lesson': {
+            const courseId = requireId(payload.course_id)
+            const moduleId = requireId(payload.module_id)
+            const lessonId = requireId(payload.lesson_id)
+            if (!courseId || !moduleId || !lessonId) {
+              return {
+                ok: false,
+                error: 'course_id, module_id, and lesson_id are required for view "lesson".'
+              }
+            }
+            navigate({ name: 'lesson', courseId, moduleId, lessonId })
+            return {
+              ok: true,
+              state: {
+                view: 'lesson',
+                course_id: courseId,
+                module_id: moduleId,
+                lesson_id: lessonId
+              }
+            }
+          }
+
+          case 'notebook': {
+            const courseId = requireId(payload.course_id)
+            if (!courseId) return { ok: false, error: 'Missing required course_id.' }
+            navigate({ name: 'notebook', courseId })
+            return { ok: true, state: { view: 'notebook', course_id: courseId } }
+          }
+
+          case 'project': {
+            const courseId = requireId(payload.course_id)
+            const moduleId = requireId(payload.module_id)
+            if (!courseId || !moduleId) {
+              return {
+                ok: false,
+                error: 'course_id and module_id are required for view "project".'
+              }
+            }
+            navigate({ name: 'project', courseId, moduleId })
+            return {
+              ok: true,
+              state: { view: 'project', course_id: courseId, module_id: moduleId }
+            }
+          }
+
+          case 'documents':
+            navigate({ name: 'documents' })
+            return { ok: true, state: { view: 'documents' } }
+
+          case 'document_overview': {
+            const documentId = requireId(payload.document_id)
+            if (!documentId) return { ok: false, error: 'Missing required document_id.' }
+            navigate({ name: 'documentOverview', documentId })
+            return { ok: true, state: { view: 'document_overview', document_id: documentId } }
+          }
+
+          case 'document': {
+            const documentId = requireId(payload.document_id)
+            if (!documentId) return { ok: false, error: 'Missing required document_id.' }
+            if (payload.page !== undefined) {
+              if (
+                typeof payload.page !== 'number' ||
+                !Number.isInteger(payload.page) ||
+                payload.page < 1
+              ) {
+                return { ok: false, error: 'page must be a positive integer.' }
+              }
+              const seq = ++pageJumpSeqRef.current
+              setPageJumpState({ documentId, request: { page: payload.page, seq } })
+              navigate({ name: 'document', documentId, initialPage: payload.page })
+              return {
+                ok: true,
+                state: { view: 'document', document_id: documentId, page: payload.page }
+              }
+            }
+            setPageJumpState(null)
+            navigate({ name: 'document', documentId })
+            return { ok: true, state: { view: 'document', document_id: documentId } }
+          }
+
+          case 'review': {
+            const targetKind = payload.target_kind
+            if (targetKind !== 'course' && targetKind !== 'document') {
+              return {
+                ok: false,
+                error: 'target_kind ("course" or "document") is required for view "review".'
+              }
+            }
+            const targetId =
+              targetKind === 'course'
+                ? requireId(payload.course_id)
+                : requireId(payload.document_id)
+            if (!targetId) {
+              return {
+                ok: false,
+                error:
+                  targetKind === 'course'
+                    ? 'Missing required course_id for course review.'
+                    : 'Missing required document_id for document review.'
+              }
+            }
+            const count: ReviewCount = payload.review_count ?? 10
+            if (count !== 10 && count !== 15 && count !== 20) {
+              return { ok: false, error: 'review_count must be 10, 15, or 20.' }
+            }
+            const target: ReviewTarget = { kind: targetKind, id: targetId }
+            try {
+              const session = await client.startReview(target, count)
+              const cardsArray = (session as unknown as { cards?: unknown[] })?.cards
+              const cardCount =
+                typeof session?.total === 'number'
+                  ? session.total
+                  : Array.isArray(cardsArray)
+                    ? cardsArray.length
+                    : 0
+              const hasPlayableCard =
+                cardCount > 0 &&
+                (session.card !== null && session.card !== undefined
+                  ? true
+                  : Array.isArray(cardsArray) && cardsArray.length > 0)
+              if (!session || !hasPlayableCard) {
+                if (session?.id) {
+                  void client.endReview(session.id).catch(() => undefined)
+                }
+                return { ok: false, error: 'No flashcards due for review.' }
+              }
+              navigate({ name: 'review', session, from: targetBackScreen(target) })
+              return {
+                ok: true,
+                state: {
+                  view: 'review',
+                  target_kind: targetKind,
+                  ...(targetKind === 'course'
+                    ? { course_id: targetId }
+                    : { document_id: targetId }),
+                  sessionId: session.id,
+                  cardCount
+                }
+              }
+            } catch (err) {
+              return {
+                ok: false,
+                error: err instanceof Error ? err.message : String(err)
+              }
+            }
+          }
+
+          default:
+            return {
+              ok: false,
+              error: `Unsupported OpenCourse view '${String(payload.view)}'.`
+            }
+        }
+      }
+    }))
+  }, [ctx.navigation, client, navigate])
 
   // Keep both content tab counts live even when the other library view isn't mounted yet.
   useEffect(() => {
@@ -366,6 +558,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
 
           {coursesScreen.name === 'course' && (
             <CourseDetailView
+              key={coursesScreen.courseId}
               courseId={coursesScreen.courseId}
               client={client}
               envSelection={envSelection}
@@ -397,6 +590,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
 
           {coursesScreen.name === 'notebook' && (
             <NotebookView
+              key={coursesScreen.courseId}
               courseId={coursesScreen.courseId}
               vaultPath={ctx.vaultPath}
               active={coursesActive}
@@ -412,6 +606,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
 
           {coursesScreen.name === 'project' && (
             <ProjectView
+              key={`${coursesScreen.courseId}:${coursesScreen.moduleId}`}
               courseId={coursesScreen.courseId}
               moduleId={coursesScreen.moduleId}
               client={client}
@@ -444,6 +639,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
 
             {documentsScreen.name === 'documentOverview' && (
               <DocumentOverviewView
+                key={documentsScreen.documentId}
                 documentId={documentsScreen.documentId}
                 client={client}
                 onOpenExternal={ctx.onOpenExternal}
@@ -454,8 +650,14 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
 
             {documentsScreen.name === 'document' && (
               <DocumentReaderView
+                key={documentsScreen.documentId}
                 documentId={documentsScreen.documentId}
                 initialPage={documentsScreen.initialPage}
+                pageJumpRequest={
+                  pageJumpState?.documentId === documentsScreen.documentId
+                    ? pageJumpState.request
+                    : null
+                }
                 vaultPath={ctx.vaultPath}
                 active={documentsActive}
                 client={client}
@@ -470,6 +672,7 @@ export function OpenCourseApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.
         {reviewState && (
           <div className="oc-space-host" data-section="review" data-active="true">
             <ReviewView
+              key={reviewState.session.id}
               initialSession={reviewState.session}
               from={reviewState.from}
               client={client}

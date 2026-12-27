@@ -1,0 +1,36 @@
+{
+  "name": "@piframe/navigation",
+  "version": "0.1.2",
+  "description": "Zero-dependency host navigation bridge, Pi workspace navigation tool factory, and renderer subscription helper for piframe extensions",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "homepage": "https://piframe.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s3298321/piframe.git",
+    "directory": "packages/piframe-navigation"
+  },
+  "bugs": {
+    "url": "https://github.com/s3298321/piframe/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  }
+}

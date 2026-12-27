@@ -512,6 +512,7 @@ export class PiSdkService {
 
   private readonly registry = new SessionRegistry<ManagedSession>()
   private readonly sessions = this.registry.live
+  private readonly sessionLastWindow = new Map<string, number>()
   private readonly activeVoiceDelegations = new Map<string, ActiveVoiceDelegation>()
   private readonly searchIndex = new SessionSearchIndex()
   private readonly listeners = new Set<(event: PiStreamEvent) => void>()
@@ -1133,6 +1134,18 @@ export class PiSdkService {
     return this.registry.owner(sessionId)
   }
 
+  getSessionTargetWindowId(sessionId: string): { windowId: number | null; wasBound: boolean } {
+    const owner = this.registry.owner(sessionId)
+    if (owner !== null) {
+      return { windowId: owner, wasBound: true }
+    }
+    const last = this.sessionLastWindow.get(sessionId)
+    if (last !== undefined) {
+      return { windowId: last, wasBound: true }
+    }
+    return { windowId: null, wasBound: false }
+  }
+
   private isSessionViewed(id: string): boolean {
     return this.registry.isViewed(id)
   }
@@ -1167,7 +1180,11 @@ export class PiSdkService {
         this.registry.opened.set(sessionId, this.repository.open(sessionId, file))
       }
     }
-    return this.registry.claim(windowId, sessionId, id => this.ownershipChanged(id))
+    const result = this.registry.claim(windowId, sessionId, id => this.ownershipChanged(id))
+    if (result.claimed && sessionId !== null && windowId > 0) {
+      this.sessionLastWindow.set(sessionId, windowId)
+    }
+    return result
   }
 
   releaseWindow(windowId: number): void {
@@ -1194,6 +1211,9 @@ export class PiSdkService {
       this.registry.claim(ownerWindowId, sessionId, id => {
         if (id !== sessionId) this.ownershipChanged(id)
       })
+      if (ownerWindowId > 0) {
+        this.sessionLastWindow.set(sessionId, ownerWindowId)
+      }
     }
 
     const now = Date.now()
@@ -1267,6 +1287,7 @@ export class PiSdkService {
     const managed = this.sessions.get(id)
     if (managed) void this.disposeManagedSession(managed)
     this.registry.forget(id)
+    this.sessionLastWindow.delete(id)
     this.repository.forget(id)
     this.searchIndex.invalidate(id)
     this.vault.setSessionUnread(id, false)
@@ -1317,6 +1338,9 @@ export class PiSdkService {
 
   async setViewedSession(sessionId: string | null, windowId = 0): Promise<void> {
     if (!this.registry.view(windowId, sessionId) || !sessionId) return
+    if (windowId > 0) {
+      this.sessionLastWindow.set(sessionId, windowId)
+    }
     if (this.vault.isSessionUnread(sessionId)) {
       this.vault.setSessionUnread(sessionId, false)
       const updated = this.refreshSessionSummary(sessionId, { status: 'idle' })
@@ -1354,6 +1378,9 @@ export class PiSdkService {
     windowId?: number
   ): Promise<void> {
     this.assertSessionAccessible(sessionId, windowId)
+    if (windowId !== undefined && windowId > 0 && this.resolveSessionFile(sessionId)) {
+      this.sessionLastWindow.set(sessionId, windowId)
+    }
     if (windowId !== undefined && this.registry.owner(sessionId) === null) {
       this.claimSession(windowId, sessionId)
     }
@@ -1823,6 +1850,9 @@ export class PiSdkService {
 
   async getVoiceContext(sessionId: string, windowId?: number): Promise<PiVoiceContext> {
     this.assertSessionAccessible(sessionId, windowId)
+    if (windowId !== undefined && windowId > 0 && this.resolveSessionFile(sessionId)) {
+      this.sessionLastWindow.set(sessionId, windowId)
+    }
     const vaultPath = this.requireVaultPath()
     const managed = await this.ensureManagedSession(sessionId)
     this.assertSessionAccessible(sessionId, windowId)
@@ -2316,6 +2346,7 @@ export class PiSdkService {
     this.repository.dispose()
     this.media.dispose()
     this.registry.clear()
+    this.sessionLastWindow.clear()
     for (const delegation of [...this.activeVoiceDelegations.values()]) {
       delegation.aborted = true
       await delegation.abort().catch(() => undefined)

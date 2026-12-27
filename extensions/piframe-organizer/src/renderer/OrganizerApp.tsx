@@ -12,6 +12,7 @@ import {
   LoadingState,
   PillBar
 } from '@piframe/ui/react'
+import { subscribeWorkspaceNavigation } from '@piframe/navigation'
 import {
   SERVICE_PRIVACY,
   SETTING_PURPOSES_ENABLED,
@@ -22,7 +23,9 @@ import {
   type OrganizerActiveItem,
   type OrganizerEntityKind,
   type OrganizerPrivacyStatus,
+  type OrganizerPurpose,
   type OrganizerSnapshot,
+  type OrganizerStrategicGoal,
   type TacticalAssociation,
   type TacticalState,
   type UpdateGoalInput,
@@ -197,8 +200,23 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   purposeFilterRef.current = purposeFilter
   const goalFilterRef = useRef(goalFilter)
   goalFilterRef.current = goalFilter
+  const showArchivedRef = useRef(showArchived)
+  showArchivedRef.current = showArchived
+  const strategicGoalsEnabledRef = useRef(strategicGoalsEnabled)
+  strategicGoalsEnabledRef.current = strategicGoalsEnabled
+  const purposesEnabledRef = useRef(purposesEnabled)
+  purposesEnabledRef.current = purposesEnabled
+  const hierarchyLoadedRef = useRef(false)
+  const mountedRef = useRef(true)
   const privacyStatusRef = useRef(privacyStatus)
   privacyStatusRef.current = privacyStatus
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   // Monotonic guards to invalidate pre-lock async responses immediately on lock.
   const privacyEpochRef = useRef(0)
@@ -313,7 +331,21 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
         return privacyStatusRef.current
       }
       if (isPrivacyLocked(next)) {
-        purgePrivateState(next)
+        const wasUnlocked = !isPrivacyLocked(privacyStatusRef.current)
+        if (wasUnlocked) {
+          purgePrivateState(next)
+        } else {
+          isLockedAuthoritativeRef.current = true
+          const prev = privacyStatusRef.current
+          if (
+            prev.available !== next.available ||
+            prev.initialized !== next.initialized ||
+            prev.locked !== next.locked
+          ) {
+            privacyStatusRef.current = next
+            setPrivacyStatus(next)
+          }
+        }
       } else {
         isLockedAuthoritativeRef.current = false
         privacyStatusRef.current = next
@@ -324,7 +356,21 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
       if (reqEpoch !== privacyEpochRef.current || reqSeq !== privacyStatusSeqRef.current) {
         return privacyStatusRef.current
       }
-      purgePrivateState(DEFAULT_PRIVACY_STATUS)
+      const wasUnlocked = !isPrivacyLocked(privacyStatusRef.current)
+      if (wasUnlocked) {
+        purgePrivateState(DEFAULT_PRIVACY_STATUS)
+      } else {
+        isLockedAuthoritativeRef.current = true
+        const prev = privacyStatusRef.current
+        if (
+          prev.available !== DEFAULT_PRIVACY_STATUS.available ||
+          prev.initialized !== DEFAULT_PRIVACY_STATUS.initialized ||
+          prev.locked !== DEFAULT_PRIVACY_STATUS.locked
+        ) {
+          privacyStatusRef.current = DEFAULT_PRIVACY_STATUS
+          setPrivacyStatus(DEFAULT_PRIVACY_STATUS)
+        }
+      }
       return DEFAULT_PRIVACY_STATUS
     }
   }, [rpc, purgePrivateState])
@@ -370,46 +416,309 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
   }, [ctx.fileLayer, ctx.services, purgePrivateState, refreshPrivacyStatus, refreshSnapshot])
 
   // Load and reactively track optional hierarchy settings (both default false).
-  useEffect(() => {
-    let active = true
-    const loadHierarchySettings = async (): Promise<void> => {
-      try {
-        const [rawGoals, rawPurposes] = await Promise.all([
-          ctx.settings.get<unknown>(SETTING_STRATEGIC_GOALS_ENABLED, 'effective'),
-          ctx.settings.get<unknown>(SETTING_PURPOSES_ENABLED, 'effective')
-        ])
-        if (!active) return
-        const nextGoalsEnabled = rawGoals === true
-        const nextPurposesEnabled = nextGoalsEnabled && rawPurposes === true
-        setStrategicGoalsEnabled(nextGoalsEnabled)
-        setPurposesEnabled(nextPurposesEnabled)
-        if (!nextGoalsEnabled) {
-          goalFilterRef.current = null
-          setGoalFilter(null)
-          if (activeItemRef.current?.kind === 'goal') {
-            setActiveItem(null)
-          }
+  const loadHierarchySettings = useCallback(async (): Promise<{
+    strategicGoalsEnabled: boolean
+    purposesEnabled: boolean
+  }> => {
+    try {
+      const [rawGoals, rawPurposes] = await Promise.all([
+        ctx.settings.get<unknown>(SETTING_STRATEGIC_GOALS_ENABLED, 'effective'),
+        ctx.settings.get<unknown>(SETTING_PURPOSES_ENABLED, 'effective')
+      ])
+      if (!mountedRef.current) {
+        return {
+          strategicGoalsEnabled: rawGoals === true,
+          purposesEnabled: rawGoals === true && rawPurposes === true
         }
-        if (!nextPurposesEnabled) {
-          purposeFilterRef.current = 'all'
-          setPurposeFilter('all')
-          if (activeItemRef.current?.kind === 'purpose') {
-            setActiveItem(null)
-          }
+      }
+      const nextGoalsEnabled = rawGoals === true
+      const nextPurposesEnabled = nextGoalsEnabled && rawPurposes === true
+      hierarchyLoadedRef.current = true
+      strategicGoalsEnabledRef.current = nextGoalsEnabled
+      purposesEnabledRef.current = nextPurposesEnabled
+      setStrategicGoalsEnabled(nextGoalsEnabled)
+      setPurposesEnabled(nextPurposesEnabled)
+      if (!nextGoalsEnabled) {
+        goalFilterRef.current = null
+        setGoalFilter(null)
+        if (activeItemRef.current?.kind === 'goal') {
+          setActiveItem(null)
         }
-      } catch {
-        // Default to disabled if settings read fails.
+      }
+      if (!nextPurposesEnabled) {
+        purposeFilterRef.current = 'all'
+        setPurposeFilter('all')
+        if (activeItemRef.current?.kind === 'purpose') {
+          setActiveItem(null)
+        }
+      }
+      return {
+        strategicGoalsEnabled: nextGoalsEnabled,
+        purposesEnabled: nextPurposesEnabled
+      }
+    } catch {
+      hierarchyLoadedRef.current = true
+      return {
+        strategicGoalsEnabled: strategicGoalsEnabledRef.current,
+        purposesEnabled: purposesEnabledRef.current
       }
     }
+  }, [ctx.settings, setActiveItem])
+
+  useEffect(() => {
     void loadHierarchySettings()
     const offSettings = ctx.settings.onChange?.(() => {
       void loadHierarchySettings()
     })
     return () => {
-      active = false
       offSettings?.()
     }
-  }, [ctx.settings, setActiveItem])
+  }, [ctx.settings, loadHierarchySettings])
+
+  useEffect(() => {
+    return subscribeWorkspaceNavigation(ctx.navigation, () => ({
+      open_item: async (payload: unknown) => {
+        const rec =
+          typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+            ? (payload as Record<string, unknown>)
+            : {}
+        const entityType = rec.entityType
+        const id = typeof rec.id === 'string' ? rec.id.trim() : ''
+        if (
+          (entityType !== 'purpose' && entityType !== 'goal' && entityType !== 'tactical') ||
+          !id
+        ) {
+          return { ok: false, error: 'Invalid open_item payload.' }
+        }
+
+        const hierarchy = hierarchyLoadedRef.current
+          ? {
+              strategicGoalsEnabled: strategicGoalsEnabledRef.current,
+              purposesEnabled: purposesEnabledRef.current
+            }
+          : await loadHierarchySettings()
+
+        if (entityType === 'purpose' && !hierarchy.purposesEnabled) {
+          return { ok: false, error: 'Purposes are disabled in Organizer settings.' }
+        }
+        if (entityType === 'goal' && !hierarchy.strategicGoalsEnabled) {
+          return { ok: false, error: 'Strategic Goals are disabled in Organizer settings.' }
+        }
+
+        const target: OrganizerActiveItem = { kind: entityType, id }
+        let found = findItemInSnapshot(snapshotRef.current, target)
+        if (!found) {
+          await refreshSnapshot()
+          found = findItemInSnapshot(snapshotRef.current, target)
+        }
+
+        if (!found || found.private) {
+          return { ok: false, error: 'Item not found.' }
+        }
+
+        setCreateModal(null)
+        setActiveItem(target)
+        return {
+          ok: true,
+          state: { activeItem: target }
+        }
+      },
+
+      close_item: () => {
+        setCreateModal(null)
+        setActiveItem(null)
+        return {
+          ok: true,
+          state: { activeItem: null }
+        }
+      },
+
+      set_filters: async (payload: unknown) => {
+        const rec =
+          typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+            ? (payload as Record<string, unknown>)
+            : {}
+
+        const clearAll = rec.clearAll === true
+        const hasPurposeFilter =
+          typeof rec.purposeFilter === 'string' && rec.purposeFilter.trim().length > 0
+        const hasGoalFilter = rec.goalFilter !== undefined
+        const hasShowArchived = typeof rec.showArchived === 'boolean'
+
+        if (!clearAll && !hasPurposeFilter && !hasGoalFilter && !hasShowArchived) {
+          return { ok: false, error: 'At least one filter parameter must be provided.' }
+        }
+
+        const hierarchy = hierarchyLoadedRef.current
+          ? {
+              strategicGoalsEnabled: strategicGoalsEnabledRef.current,
+              purposesEnabled: purposesEnabledRef.current
+            }
+          : await loadHierarchySettings()
+
+        let nextPurposeFilter: PurposeFilter = clearAll ? 'all' : purposeFilterRef.current
+        let nextGoalFilter: string | null = clearAll ? null : goalFilterRef.current
+        let nextShowArchived: boolean = clearAll ? false : showArchivedRef.current
+
+        const requestedPurpose = hasPurposeFilter ? (rec.purposeFilter as string).trim() : undefined
+        const requestedGoal =
+          rec.goalFilter === null
+            ? null
+            : typeof rec.goalFilter === 'string' && rec.goalFilter.trim().length > 0
+              ? rec.goalFilter.trim()
+              : undefined
+        const requestedShowArchived = hasShowArchived ? (rec.showArchived as boolean) : undefined
+
+        if (requestedPurpose !== undefined && !hierarchy.purposesEnabled) {
+          return { ok: false, error: 'Purposes are disabled in Organizer settings.' }
+        }
+        if (hasGoalFilter && !hierarchy.strategicGoalsEnabled) {
+          return { ok: false, error: 'Strategic Goals are disabled in Organizer settings.' }
+        }
+        if (hasGoalFilter && rec.goalFilter !== null && requestedGoal === undefined) {
+          return { ok: false, error: "Invalid 'goalFilter' parameter." }
+        }
+
+        const needsPurposeLookup =
+          requestedPurpose !== undefined &&
+          requestedPurpose !== 'all' &&
+          requestedPurpose !== 'standalone'
+        const needsGoalLookup = typeof requestedGoal === 'string'
+
+        if (
+          (needsPurposeLookup &&
+            !snapshotRef.current.purposes.some((p) => p.id === requestedPurpose)) ||
+          (needsGoalLookup && !snapshotRef.current.goals.some((g) => g.id === requestedGoal))
+        ) {
+          await refreshSnapshot()
+        }
+
+        let resolvedPurpose: OrganizerPurpose | undefined
+        if (needsPurposeLookup) {
+          resolvedPurpose = snapshotRef.current.purposes.find((p) => p.id === requestedPurpose)
+          if (!resolvedPurpose || resolvedPurpose.private) {
+            return { ok: false, error: 'Purpose not found.' }
+          }
+        }
+
+        let resolvedGoal: OrganizerStrategicGoal | undefined
+        if (needsGoalLookup) {
+          resolvedGoal = snapshotRef.current.goals.find((g) => g.id === requestedGoal)
+          if (!resolvedGoal || resolvedGoal.private) {
+            return { ok: false, error: 'Strategic Goal not found.' }
+          }
+        }
+
+        if (requestedPurpose === 'standalone' && resolvedGoal) {
+          return {
+            ok: false,
+            error: "Cannot combine 'goalFilter' with purposeFilter 'standalone'."
+          }
+        }
+
+        if (requestedPurpose !== undefined) {
+          nextPurposeFilter = requestedPurpose
+          if (requestedPurpose === 'standalone') {
+            nextGoalFilter = null
+          } else if (!hasGoalFilter && nextGoalFilter !== null && requestedPurpose !== 'all') {
+            const existingGoal = snapshotRef.current.goals.find((g) => g.id === nextGoalFilter)
+            if (!existingGoal || existingGoal.purposeId !== requestedPurpose) {
+              nextGoalFilter = null
+            }
+          }
+        }
+
+        if (hasGoalFilter) {
+          nextGoalFilter = requestedGoal ?? null
+          if (resolvedGoal && hierarchy.purposesEnabled) {
+            if (requestedPurpose !== undefined && requestedPurpose !== 'all') {
+              if (resolvedGoal.purposeId !== requestedPurpose) {
+                return {
+                  ok: false,
+                  error: 'Strategic Goal does not belong to the specified Purpose.'
+                }
+              }
+            } else if (requestedPurpose === undefined) {
+              const parentPurpose = resolvedGoal.purposeId
+                ? snapshotRef.current.purposes.find(
+                    (p) => p.id === resolvedGoal.purposeId && !p.private
+                  )
+                : undefined
+              nextPurposeFilter = parentPurpose ? parentPurpose.id : 'all'
+            }
+          }
+        }
+
+        if (requestedShowArchived !== undefined) {
+          nextShowArchived = requestedShowArchived
+          if (!nextShowArchived) {
+            if (!hasGoalFilter && nextGoalFilter !== null) {
+              const selectedGoal = snapshotRef.current.goals.find((g) => g.id === nextGoalFilter)
+              if (selectedGoal?.status === 'archived') {
+                nextGoalFilter = null
+              }
+            }
+            if (
+              !hasPurposeFilter &&
+              nextPurposeFilter !== 'all' &&
+              nextPurposeFilter !== 'standalone'
+            ) {
+              const selectedPurpose = snapshotRef.current.purposes.find(
+                (p) => p.id === nextPurposeFilter
+              )
+              if (selectedPurpose?.status === 'archived') {
+                nextPurposeFilter = 'all'
+              }
+            }
+          }
+        } else {
+          const parentOfGoal = resolvedGoal?.purposeId
+            ? snapshotRef.current.purposes.find(
+                (p) => p.id === resolvedGoal.purposeId && !p.private
+              )
+            : undefined
+          if (
+            resolvedPurpose?.status === 'archived' ||
+            resolvedGoal?.status === 'archived' ||
+            parentOfGoal?.status === 'archived'
+          ) {
+            nextShowArchived = true
+          }
+        }
+
+        purposeFilterRef.current = nextPurposeFilter
+        goalFilterRef.current = nextGoalFilter
+        showArchivedRef.current = nextShowArchived
+        setPurposeFilter(nextPurposeFilter)
+        setGoalFilter(nextGoalFilter)
+        setShowArchived(nextShowArchived)
+
+        // Never leak private Purpose/Goal IDs back to Pi tool results if the user had
+        // manually filtered the UI to an unlocked private item.
+        const reportedPurposeFilter =
+          nextPurposeFilter === 'all' || nextPurposeFilter === 'standalone'
+            ? nextPurposeFilter
+            : snapshotRef.current.purposes.some((p) => p.id === nextPurposeFilter && !p.private)
+              ? nextPurposeFilter
+              : 'all'
+        const reportedGoalFilter =
+          nextGoalFilter === null
+            ? null
+            : snapshotRef.current.goals.some((g) => g.id === nextGoalFilter && !g.private)
+              ? nextGoalFilter
+              : null
+
+        return {
+          ok: true,
+          state: {
+            purposeFilter: reportedPurposeFilter,
+            goalFilter: reportedGoalFilter,
+            showArchived: nextShowArchived
+          }
+        }
+      }
+    }))
+  }, [ctx.navigation, loadHierarchySettings, refreshSnapshot, setActiveItem])
 
   const goalColorById = useMemo(
     () => buildGoalColorMap(snapshot.goals, Object.keys(snapshot.lockedNameById.goals)),

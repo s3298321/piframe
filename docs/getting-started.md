@@ -46,7 +46,7 @@ pi install npm:piframe-markdown
 pi install npm:piframe-text-editor
 ```
 
-See [Extensions](./extensions.md) for all twelve first-party extensions, or [Working with piframe](./working-with-piframe.md) for the daily workflow.
+See [Extensions](./extensions.md) for all eleven first-party extensions, or [Working with piframe](./working-with-piframe.md) for the daily workflow.
 
 ## Keep piframe up to date
 

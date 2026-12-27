@@ -89,12 +89,12 @@ Because core ships empty, each workflow assembles only the extensions it needs:
 
 | Focus | What you can do | Extensions |
 | --- | --- | --- |
-| **Science & research** | Read and quote PDFs, run local Python notebooks, write manuscripts with KaTeX math and diagrams | `piframe-pdf`, `piframe-notebook`, `piframe-markdown`, `piframe-svg`, `piframe-awareness` |
+| **Science & research** | Read and quote PDFs, run local Python notebooks, write manuscripts with KaTeX math and diagrams | `piframe-pdf`, `piframe-notebook`, `piframe-markdown`, `piframe-svg` |
 | **Data & financial analysis** | Edit `.xlsx` models with live formulas, cross-check figures in Python, draft `.docx` memos, query MCP sources | `piframe-office`, `piframe-notebook`, `piframe-text-editor`, `piframe-ask-questions` |
 | **Office & operations** | Draft Word proposals, track budgets, manage deliverables in Kanban, encrypt confidential folders | `piframe-office`, `piframe-markdown`, `piframe-organizer`, `piframe-private` |
 | **Learning & exam prep** | Study local courses and lecture PDFs, turn notes into FSRS flashcards, author your own courses | `piframe-opencourse`, `piframe-opencourse-creator`, `piframe-pdf`, `piframe-markdown` |
 | **Personal productivity & writing** | Maintain Markdown notes with frontmatter and tasks, tie weekly routines to goals, encrypt personal journals | `piframe-markdown`, `piframe-organizer`, `piframe-private` |
-| **Engineering & technical writing** | Edit source code, Markdown RFCs, and SVG diagrams beside Pi chat and an integrated login shell | `piframe-text-editor`, `piframe-markdown`, `piframe-svg`, `piframe-awareness` |
+| **Engineering & technical writing** | Edit source code, Markdown RFCs, and SVG diagrams beside Pi chat and an integrated login shell | `piframe-text-editor`, `piframe-markdown`, `piframe-svg` |
 
 Browse the full directory at [piframe.dev/extensions](https://piframe.dev/extensions) or install packages directly from the CLI:
 

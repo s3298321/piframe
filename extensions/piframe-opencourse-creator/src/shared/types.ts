@@ -1,6 +1,7 @@
 /**
  * Authoritative shared types for `piframe-opencourse-creator`.
  */
+import type { ExtensionNavigationApi } from '@piframe/navigation'
 
 export const EXTENSION_ID = 'piframe-opencourse-creator'
 export const OPENCOURSE_REL_ROOT = '.pi/piframe-extension-data/piframe-opencourse'
@@ -59,6 +60,7 @@ export interface WorkspaceExtensionContext {
     askAbout: (quote: ChatQuote) => void
     openChat: () => void
   }
+  readonly navigation?: ExtensionNavigationApi
   readonly onThemeChange?: (handler: (theme: ThemeState) => void) => () => void
   readonly onTextScaleChange?: (handler: (scale: number) => void) => () => void
   readonly onUpdateTextScale?: (scale: number) => void
@@ -448,3 +450,12 @@ export type ActiveCreatorView =
       target: AuthoringTarget
       draftVersion?: number
     }
+
+export type CourseCreatorNavigateView = 'library' | 'overview' | 'editor'
+
+export interface CourseCreatorNavigatePayload {
+  view: CourseCreatorNavigateView
+  course_id?: string
+  ref?: string | null
+  mode?: 'manual' | 'ai'
+}

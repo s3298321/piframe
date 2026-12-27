@@ -31,6 +31,7 @@ import type {
   FileTreeContextAction,
   FileWriteContext,
   FileWriteResult,
+  HostNavigationCommand,
   MicPermissionResult,
   NavigationEntry,
   OfficialExtensionCatalogResult,
@@ -64,6 +65,7 @@ import type {
   PiframeExtensionDescriptor,
   PiframeExtensionEvent,
   PiframeExtensionSettingsChangedEvent,
+  PiframeNavigationResult,
   PiframeSettingKey,
   PiframeSettingsScope,
   ResolvedPiframeSettings,
@@ -128,7 +130,10 @@ export const IPC_CHANNELS = {
   },
   nav: {
     setActiveFile: 'nav:setActiveFile',
-    getHistory: 'nav:getHistory'
+    setActiveWorkspace: 'nav:setActiveWorkspace',
+    getHistory: 'nav:getHistory',
+    onCommand: 'nav:command',
+    resolveCommand: 'nav:resolveCommand'
   },
   pi: {
     getEnvironment: 'pi:getEnvironment',
@@ -326,7 +331,10 @@ export interface PiframeApi {
   }
   nav: {
     setActiveFile: (relPath: string | null) => Promise<void>
+    setActiveWorkspace: (workspaceId: string) => Promise<void>
     getHistory: (limit?: number) => Promise<NavigationEntry[]>
+    onCommand: (handler: (command: HostNavigationCommand) => void) => () => void
+    resolveCommand: (requestId: string, result: PiframeNavigationResult) => Promise<void>
   }
   pi: {
     getEnvironment: () => Promise<PiEnvironmentInfo>

@@ -133,9 +133,9 @@ describe('fetchOfficialExtensionCatalog', () => {
             },
             {
               package: {
-                name: 'piframe-awareness',
+                name: 'piframe-agent-tools',
                 version: '0.1.0',
-                description: 'Awareness extension',
+                description: 'Agent tools extension',
                 maintainers: [{ username: OFFICIAL_NPM_MAINTAINER }]
               }
             }
@@ -173,11 +173,11 @@ describe('fetchOfficialExtensionCatalog', () => {
         })
       }
 
-      if (url.endsWith('/piframe-awareness/latest')) {
+      if (url.endsWith('/piframe-agent-tools/latest')) {
         return jsonResponse({
-          name: 'piframe-awareness',
+          name: 'piframe-agent-tools',
           version: '0.1.0',
-          description: 'Awareness extension',
+          description: 'Agent tools extension',
           maintainers: [{ name: OFFICIAL_NPM_MAINTAINER }],
           pi: { extensions: ['./dist/index.mjs'] },
           piframe: {
@@ -193,13 +193,13 @@ describe('fetchOfficialExtensionCatalog', () => {
     const result = await fetchOfficialExtensionCatalog({ fetchImpl: fetchMock as unknown as typeof fetch })
 
     expect(result.entries.map((e) => e.name)).toEqual([
-      'piframe-awareness',
+      'piframe-agent-tools',
       'piframe-notebook',
       'piframe-pdf'
     ])
     // Science: 3, Coding: 2, Research: 2 (Coding before Research alphabetically), Study: 1
     expect(result.topics).toEqual(['Science', 'Coding', 'Research', 'Study'])
-    expect(result.entries.find((e) => e.name === 'piframe-awareness')?.surfaces).toEqual(['Pi tools'])
+    expect(result.entries.find((e) => e.name === 'piframe-agent-tools')?.surfaces).toEqual(['Pi tools'])
     expect(result.entries.find((e) => e.name === 'piframe-notebook')?.surfaces).toEqual([
       'File handler',
       'Workspace',

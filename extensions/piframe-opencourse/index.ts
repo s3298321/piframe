@@ -24,12 +24,18 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { createActivityLogTools } from '@piframe/activity-log'
+import { createWorkspaceNavigationTool } from '@piframe/navigation'
 import {
   logOpenCourseActivity,
   OPENCOURSE_LOG_ACTIONS,
   OPENCOURSE_LOG_ENTITY_TYPES,
   snippetForSummary
 } from './src/shared/activity-log'
+import type {
+  OpenCourseNavigatePayload,
+  OpenCourseNavigateView,
+  ReviewCount
+} from './src/shared/types'
 
 export const PROPOSE_FLASHCARDS_TOOL_NAME = 'propose_flashcards'
 export const PROPOSE_FLASHCARDS_REQUEST_TYPE = 'opencourse.propose_flashcards'
@@ -270,6 +276,26 @@ function assertSafeId(raw: unknown, label: string): string {
   if (typeof raw !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(raw.trim())) {
     throw new Error(`Invalid ${label}.`)
   }
+  return raw.trim()
+}
+
+const VALID_NAVIGATE_VIEWS = new Set<OpenCourseNavigateView>([
+  'library',
+  'course',
+  'lesson',
+  'notebook',
+  'project',
+  'documents',
+  'document_overview',
+  'document',
+  'review'
+])
+
+const VALID_REVIEW_COUNTS = new Set<ReviewCount>([10, 15, 20])
+
+function readOptionalTrimmedString(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string') return ''
   return raw.trim()
 }
 
@@ -1239,6 +1265,332 @@ export function createOpenCourseTools(): PiToolDefinition<any, any>[] {
       searchDescription:
         'Search and filter the OpenCourse activity log (activity.jsonl) across user and agent actions (course/document imports, lesson/exercise/project progress, quiz submissions, notebook runs, FSRS flashcard reviews, personal flashcard proposals, and Python environment changes). Supports actor, action(s), entityType, entityId, text query, date range, order, pagination, and compact output.',
       resolveVaultPath
+    }),
+
+    createWorkspaceNavigationTool<
+      Record<string, unknown>,
+      'navigate',
+      OpenCourseNavigatePayload
+    >({
+      name: 'opencourse_navigate',
+      label: 'Navigate OpenCourse',
+      description:
+        'Switch to the OpenCourse workspace in piframe and navigate to a specific view: courses library, course overview, lesson, Python notebook, project, documents library, PDF document overview, PDF reader (with optional 1-based page jump), or start an FSRS flashcard review session.',
+      promptSnippet:
+        'Navigate OpenCourse to a library, course, lesson, notebook, project, PDF document/page, or flashcard review',
+      promptGuidelines: [
+        'Use opencourse_navigate to open courses, lessons, notebooks, projects, PDF documents (including jumping to a specific page), or launch flashcard reviews in piframe.',
+        'For lessons, module_id can be omitted when lesson_id is unique across the course.',
+        'For review, provide target_kind ("course" or "document") along with the matching course_id or document_id.'
+      ],
+      parameters: {
+        type: 'object',
+        properties: {
+          view: {
+            type: 'string',
+            enum: [
+              'library',
+              'course',
+              'lesson',
+              'notebook',
+              'project',
+              'documents',
+              'document_overview',
+              'document',
+              'review'
+            ],
+            description: 'Target OpenCourse view to open.'
+          },
+          course_id: {
+            type: 'string',
+            description:
+              'Course ID. Required for course, lesson, notebook, project, and review (when target_kind is "course").'
+          },
+          module_id: {
+            type: 'string',
+            description:
+              'Module ID. Required for project; optional for lesson (auto-resolved from lesson_id when unique).'
+          },
+          lesson_id: {
+            type: 'string',
+            description: 'Lesson ID. Required for lesson.'
+          },
+          document_id: {
+            type: 'string',
+            description:
+              'PDF document ID. Required for document_overview, document, and review (when target_kind is "document").'
+          },
+          page: {
+            type: 'integer',
+            minimum: 1,
+            description: '1-based PDF page number to jump to when view is "document".'
+          },
+          target_kind: {
+            type: 'string',
+            enum: ['course', 'document'],
+            description: 'Flashcard review target kind. Required for review.'
+          },
+          review_count: {
+            type: 'integer',
+            enum: [10, 15, 20],
+            description: 'Number of flashcards to review (10, 15, or 20; defaults to 10).'
+          }
+        },
+        required: ['view'],
+        additionalProperties: false
+      },
+      extensionId: 'piframe-opencourse',
+      workspaceId: 'opencourse',
+      extensionLabel: 'OpenCourse',
+      prepare(params, ctx) {
+        const vaultPath = resolveVaultPath(ctx)
+        if (!vaultPath) return { error: 'No active vault found.' }
+
+        const rec = params && typeof params === 'object' ? params : {}
+        const rawView = rec.view
+        if (typeof rawView !== 'string' || !VALID_NAVIGATE_VIEWS.has(rawView as OpenCourseNavigateView)) {
+          return {
+            error:
+              'Invalid view. Expected one of: library, course, lesson, notebook, project, documents, document_overview, document, review.'
+          }
+        }
+        const view = rawView as OpenCourseNavigateView
+
+        let page: number | undefined
+        if (rec.page !== undefined) {
+          if (typeof rec.page !== 'number' || !Number.isInteger(rec.page) || rec.page < 1) {
+            return { error: 'page must be a positive integer.' }
+          }
+          page = rec.page
+        }
+
+        let reviewCount: ReviewCount | undefined
+        if (rec.review_count !== undefined) {
+          if (
+            typeof rec.review_count !== 'number' ||
+            !VALID_REVIEW_COUNTS.has(rec.review_count as ReviewCount)
+          ) {
+            return { error: 'review_count must be 10, 15, or 20.' }
+          }
+          reviewCount = rec.review_count as ReviewCount
+        }
+
+        if (view === 'library') {
+          return {
+            action: 'navigate',
+            payload: { view: 'library' },
+            summary: 'Opened OpenCourse courses library.'
+          }
+        }
+
+        if (view === 'documents') {
+          return {
+            action: 'navigate',
+            payload: { view: 'documents' },
+            summary: 'Opened OpenCourse documents library.'
+          }
+        }
+
+        if (view === 'course' || view === 'notebook' || view === 'lesson' || view === 'project') {
+          const rawCourseId = readOptionalTrimmedString(rec.course_id)
+          if (!rawCourseId) {
+            return { error: `course_id is required for view "${view}".` }
+          }
+          const courseId = assertSafeId(rawCourseId, 'course_id')
+          const doc = loadCourseDoc(vaultPath, courseId)
+          if (!doc?.manifest) {
+            return { error: `Course "${courseId}" not found.` }
+          }
+
+          if (view === 'course') {
+            return {
+              action: 'navigate',
+              payload: { view: 'course', course_id: courseId },
+              summary: `Opened course "${doc.manifest.title}" in OpenCourse.`
+            }
+          }
+
+          if (view === 'notebook') {
+            return {
+              action: 'navigate',
+              payload: { view: 'notebook', course_id: courseId },
+              summary: `Opened Python notebook for "${doc.manifest.title}" in OpenCourse.`
+            }
+          }
+
+          const sections = buildCourseSections(doc, {})
+
+          if (view === 'project') {
+            const moduleId = readOptionalTrimmedString(rec.module_id)
+            if (!moduleId) {
+              return { error: 'module_id is required for view "project".' }
+            }
+            const project = sections.find(
+              (s) => s.kind === 'project' && s.module_id === moduleId
+            )
+            if (!project) {
+              return { error: `Project module "${moduleId}" not found in course "${courseId}".` }
+            }
+            return {
+              action: 'navigate',
+              payload: { view: 'project', course_id: courseId, module_id: moduleId },
+              summary: `Opened project "${project.title}" in "${doc.manifest.title}".`
+            }
+          }
+
+          // view === 'lesson'
+          const lessonId = readOptionalTrimmedString(rec.lesson_id)
+          if (!lessonId) {
+            return { error: 'lesson_id is required for view "lesson".' }
+          }
+          const explicitModuleId = readOptionalTrimmedString(rec.module_id)
+          if (explicitModuleId !== undefined) {
+            if (!explicitModuleId) {
+              return { error: 'Invalid module_id.' }
+            }
+            const match = sections.find(
+              (s) =>
+                s.kind === 'lesson' &&
+                s.module_id === explicitModuleId &&
+                s.lesson_id === lessonId
+            )
+            if (!match) {
+              return {
+                error: `Lesson "${lessonId}" in module "${explicitModuleId}" not found in course "${courseId}".`
+              }
+            }
+            return {
+              action: 'navigate',
+              payload: {
+                view: 'lesson',
+                course_id: courseId,
+                module_id: explicitModuleId,
+                lesson_id: lessonId
+              },
+              summary: `Opened lesson "${match.title}" in "${doc.manifest.title}".`
+            }
+          }
+
+          const matches = sections.filter(
+            (s) => s.kind === 'lesson' && s.lesson_id === lessonId
+          )
+          if (matches.length === 0) {
+            return { error: `Lesson "${lessonId}" not found in course "${courseId}".` }
+          }
+          if (matches.length > 1) {
+            return {
+              error: `Lesson "${lessonId}" exists in multiple modules (${matches.map((m) => m.module_id).join(', ')}); specify module_id.`
+            }
+          }
+          const resolved = matches[0]!
+          return {
+            action: 'navigate',
+            payload: {
+              view: 'lesson',
+              course_id: courseId,
+              module_id: resolved.module_id,
+              lesson_id: lessonId
+            },
+            summary: `Opened lesson "${resolved.title}" in "${doc.manifest.title}".`
+          }
+        }
+
+        if (view === 'document_overview' || view === 'document') {
+          const rawDocId = readOptionalTrimmedString(rec.document_id)
+          if (!rawDocId) {
+            return { error: `document_id is required for view "${view}".` }
+          }
+          const documentId = assertSafeId(rawDocId, 'document_id')
+          const meta = readJson<RawDocMeta>(
+            path.join(ocRoot(vaultPath), 'documents', documentId, 'meta.json')
+          )
+          if (!meta) {
+            return { error: `Document "${documentId}" not found.` }
+          }
+
+          if (view === 'document_overview') {
+            return {
+              action: 'navigate',
+              payload: { view: 'document_overview', document_id: documentId },
+              summary: `Opened document overview for "${meta.title}" in OpenCourse.`
+            }
+          }
+
+          const payload: OpenCourseNavigatePayload = {
+            view: 'document',
+            document_id: documentId,
+            ...(page !== undefined ? { page } : {})
+          }
+          return {
+            action: 'navigate',
+            payload,
+            summary:
+              page !== undefined
+                ? `Opened document "${meta.title}" at page ${page} in OpenCourse.`
+                : `Opened document "${meta.title}" in OpenCourse.`
+          }
+        }
+
+        // view === 'review'
+        const targetKind = rec.target_kind
+        if (targetKind !== 'course' && targetKind !== 'document') {
+          return { error: 'target_kind ("course" or "document") is required for view "review".' }
+        }
+        const count: ReviewCount = reviewCount ?? 10
+
+        if (targetKind === 'course') {
+          const rawCourseId = readOptionalTrimmedString(rec.course_id)
+          if (!rawCourseId) {
+            return { error: 'course_id is required for view "review" when target_kind is "course".' }
+          }
+          const courseId = assertSafeId(rawCourseId, 'course_id')
+          const doc = loadCourseDoc(vaultPath, courseId)
+          if (!doc?.manifest) {
+            return { error: `Course "${courseId}" not found.` }
+          }
+          return {
+            action: 'navigate',
+            payload: {
+              view: 'review',
+              target_kind: 'course',
+              course_id: courseId,
+              review_count: count
+            },
+            summary: `Started flashcard review for course "${doc.manifest.title}".`
+          }
+        }
+
+        const rawDocId = readOptionalTrimmedString(rec.document_id)
+        if (!rawDocId) {
+          return {
+            error: 'document_id is required for view "review" when target_kind is "document".'
+          }
+        }
+        const documentId = assertSafeId(rawDocId, 'document_id')
+        const meta = readJson<RawDocMeta>(
+          path.join(ocRoot(vaultPath), 'documents', documentId, 'meta.json')
+        )
+        if (!meta) {
+          return { error: `Document "${documentId}" not found.` }
+        }
+        return {
+          action: 'navigate',
+          payload: {
+            view: 'review',
+            target_kind: 'document',
+            document_id: documentId,
+            review_count: count
+          },
+          summary: `Started flashcard review for document "${meta.title}".`
+        }
+      },
+      formatSuccess(result, prepared) {
+        const state = result.state as { cardCount?: number } | undefined
+        if (prepared.payload?.view === 'review' && typeof state?.cardCount === 'number') {
+          return `${prepared.summary ?? 'Started flashcard review.'} (${state.cardCount} cards)`
+        }
+        return prepared.summary ?? result.message ?? 'Navigated OpenCourse.'
+      }
     })
   ]
 }

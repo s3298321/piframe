@@ -37,6 +37,7 @@ import {
   type PiQueueMode,
   type PiStreamingBehavior,
   type PiThinkingLevel,
+  type PiframeNavigationResult,
   type PiframeSettingKey,
   type PiframeSettingsScope,
   type TerminalCreateOptions,
@@ -54,6 +55,10 @@ import {
   PiframeExtensionManager,
   registerPiframeExtProtocol
 } from './extensions'
+import {
+  NavigationCoordinator,
+  type InstalledWorkspaceDescriptor
+} from './navigation/coordinator'
 import { cleanupChatMediaStagingDir, PiAuthManager, PiSdkService } from './pi'
 import { TerminalManager } from './terminal'
 import {
@@ -117,7 +122,6 @@ protocol.registerSchemesAsPrivileged([
 
 const windows = new Set<BrowserWindow>()
 const windowContexts = new Map<number, WindowContextInfo>()
-const activeFileByWindow = new Map<number, string | null>()
 const terminalOpenByWindow = new Map<number, boolean>()
 let transitioningWelcomeWindow: BrowserWindow | null = null
 const opaqueWindows = new WeakSet<BrowserWindow>()
@@ -125,6 +129,7 @@ let vaultOpenInFlight: Promise<VaultState> | null = null
 const pendingWindowReadyCallbacks = new Map<number, () => void>()
 let currentTheme: ThemeId = 'bond'
 let vaultManager: VaultManager | null = null
+let navigationCoordinator: NavigationCoordinator | null = null
 let authManager: PiAuthManager | null = null
 let extensionManager: PiframeExtensionManager | null = null
 let piService: PiSdkService | null = null
@@ -192,6 +197,13 @@ function sendToWindow(windowId: number, channel: string, payload: unknown): void
   }
 }
 
+function findWindowById(windowId: number): BrowserWindow | null {
+  for (const win of windows) {
+    if (!win.isDestroyed() && win.webContents.id === windowId) return win
+  }
+  return null
+}
+
 function isWorkspaceWindow(win: BrowserWindow | null): win is BrowserWindow {
   return Boolean(
     win &&
@@ -200,6 +212,10 @@ function isWorkspaceWindow(win: BrowserWindow | null): win is BrowserWindow {
       win !== transitioningWelcomeWindow &&
       vaultManager?.getVaultPath() !== null
   )
+}
+
+function isWorkspaceWindowById(windowId: number): boolean {
+  return isWorkspaceWindow(findWindowById(windowId))
 }
 
 function syncMenuForWindow(win: BrowserWindow | null): void {
@@ -226,15 +242,48 @@ function requireTerminalManager(): TerminalManager {
   return terminalManager
 }
 
-function getFocusedOrLatestActiveFile(): { path: string } | null {
-  const focused = BrowserWindow.getFocusedWindow()
-  if (focused && !focused.isDestroyed()) {
-    const focusedPath = activeFileByWindow.get(focused.webContents.id)
-    if (focusedPath !== undefined) {
-      return focusedPath === null ? null : { path: focusedPath }
-    }
+function requireNavigationCoordinator(): NavigationCoordinator {
+  if (!navigationCoordinator) {
+    navigationCoordinator = new NavigationCoordinator({
+      isWindowOpen: (windowId) => isWorkspaceWindowById(windowId),
+      getFocusedWindowId: () => {
+        const focused = BrowserWindow.getFocusedWindow()
+        return isWorkspaceWindow(focused) ? focused.webContents.id : null
+      },
+      sendCommand: (windowId, command) => {
+        sendToWindow(windowId, IPC_CHANNELS.nav.onCommand, command)
+      },
+      getSessionTargetWindowId: (sessionId) =>
+        piService?.getSessionTargetWindowId(sessionId) ?? { windowId: null, wasBound: false },
+      getVaultPath: () => vaultManager?.getVaultPath() ?? null,
+      resolveExistingVaultEntry: (relPath) =>
+        requireVaultManager().validateExistingVaultPath(relPath),
+      getInstalledWorkspaces: () => {
+        const exts = extensionManager?.getExtensions() ?? []
+        const out: InstalledWorkspaceDescriptor[] = []
+        for (const ext of exts) {
+          if (ext.enabled === false) continue
+          for (const ws of ext.workspaces) {
+            out.push({
+              extensionId: ws.extensionId,
+              workspaceId: ws.id,
+              label: ws.label,
+              ...(ws.iconUrl ? { icon: ws.iconUrl } : {}),
+              extensionName: ext.name,
+              ...(ws.order !== undefined ? { order: ws.order } : {})
+            })
+          }
+        }
+        return out
+      },
+      getHiddenRibbonWorkspaces: () =>
+        vaultManager?.getVaultPath() !== null
+          ? (vaultManager?.getSettings().hiddenRibbonWorkspaces ?? [])
+          : [],
+      getFallbackActiveFile: () => vaultManager?.getActiveFile() ?? null
+    })
   }
-  return vaultManager?.getActiveFile() ?? null
+  return navigationCoordinator
 }
 
 function extractSharedSettingsPatch(
@@ -354,10 +403,16 @@ function requireAuthManager(): PiAuthManager {
 
 function requireExtensionManager(): PiframeExtensionManager {
   if (!extensionManager) {
+    const nav = requireNavigationCoordinator()
     extensionManager = new PiframeExtensionManager({
       navigation: {
-        getActiveFile: () => getFocusedOrLatestActiveFile(),
-        getNavigationHistory: (limit) => vaultManager?.getNavigationHistory(limit) ?? []
+        getActiveFile: (options) => nav.getActiveFile(options),
+        getNavigationHistory: (limit) => vaultManager?.getNavigationHistory(limit) ?? [],
+        listWorkspaces: (options) => nav.listWorkspaces(options),
+        getActiveWorkspace: (options) => nav.getActiveWorkspace(options),
+        openFile: (relPath, options) => nav.openFile(relPath, options),
+        openWorkspace: (target, options) => nav.openWorkspace(target, options),
+        navigateWorkspace: (req, options) => nav.navigateWorkspace(req, options)
       },
       vault: {
         files: {
@@ -633,8 +688,8 @@ async function openVaultWithLifecycleInner(
         initialWorkspaceId: null,
         isSecondaryWindow: false
       })
-      activeFileByWindow.delete(targetWcId)
     }
+    navigationCoordinator?.handleVaultChanged()
   }
 
   dictationService?.stop(true)
@@ -851,6 +906,11 @@ async function shutdownServices(): Promise<void> {
     if (unsubUpdateEvents) {
       unsubUpdateEvents()
       unsubUpdateEvents = null
+    }
+    try {
+      navigationCoordinator?.dispose()
+    } catch {
+      // Best-effort cleanup during shutdown.
     }
     try {
       dictationService?.stop(false)
@@ -1085,11 +1145,25 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.nav.setActiveFile, (event, relPath: string | null) => {
     const vm = requireVaultManager()
     if (vm.getVaultPath() === null) return
-    activeFileByWindow.set(event.sender.id, relPath)
     vm.setActiveFile(relPath)
+    const normalized = relPath === null ? null : (vm.getActiveFile()?.path ?? relPath)
+    requireNavigationCoordinator().setWindowActiveFile(event.sender.id, normalized)
+  })
+  ipcMain.handle(IPC_CHANNELS.nav.setActiveWorkspace, (event, workspaceId: string) => {
+    const vm = requireVaultManager()
+    if (vm.getVaultPath() === null) return
+    if (typeof workspaceId !== 'string' || workspaceId.trim().length === 0) return
+    requireNavigationCoordinator().setWindowActiveWorkspace(event.sender.id, workspaceId.trim())
   })
   ipcMain.handle(IPC_CHANNELS.nav.getHistory, (_event, limit?: number) =>
     requireVaultManager().getNavigationHistory(limit)
+  )
+  ipcMain.handle(
+    IPC_CHANNELS.nav.resolveCommand,
+    (event, requestId: string, result: PiframeNavigationResult) => {
+      if (typeof requestId !== 'string' || !result || typeof result !== 'object') return
+      requireNavigationCoordinator().resolveCommand(requestId, result, event.sender.id)
+    }
   )
 
   // --- pi.* ---
@@ -1642,6 +1716,15 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
     isSecondaryWindow: Boolean(options?.isSecondaryWindow),
     ...(forceOnboarding ? { forceOnboarding: true } : {})
   })
+  if (isWorkspace) {
+    const initialWsId =
+      options?.initialWorkspaceId ??
+      (vaultManager?.getVaultPath() !== null
+        ? vaultManager?.getSettings().activeWorkspaceId
+        : undefined) ??
+      'files'
+    requireNavigationCoordinator().setWindowActiveWorkspace(wcId, initialWsId)
+  }
 
   const revealGate = createWindowRevealGate({
     onReveal: () => {
@@ -1661,7 +1744,7 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
   })
 
   const releaseWindowState = (): void => {
-    activeFileByWindow.delete(wcId)
+    navigationCoordinator?.handleWindowClosed(wcId)
     terminalOpenByWindow.delete(wcId)
     terminalManager?.disposeWindow(wcId)
     piService?.releaseWindow(wcId)
@@ -1760,6 +1843,9 @@ app.whenReady().then(() => {
   })
 
   app.on('browser-window-focus', (_event, win) => {
+    if (isWorkspaceWindow(win)) {
+      navigationCoordinator?.markWindowFocused(win.webContents.id)
+    }
     syncMenuForWindow(win)
   })
   app.on('browser-window-blur', () => {

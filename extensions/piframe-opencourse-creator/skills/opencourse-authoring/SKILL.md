@@ -43,6 +43,7 @@ Research sources and verification notes belong ONLY in chat, never inside learne
 
 ## Course format v1.9 and tool workflow
 - First call `course_creator_get_active_context` to see which course and element (`ref`) the author currently has selected in Course Creator. Treat "this block", "this lesson", or "this course" as that target unless the user specifies another.
+- Use `course_creator_navigate` to switch the Course Creator UI to the library, a course overview, or the course editor (optionally focusing an element `ref` or switching between `manual` and `ai` modes). If the currently open course has unsaved changes, save first with `course_creator_save_course` or ask the user before navigating away.
 - Use `course_creator_get_format` without a topic to discover format/schema sections, then read only the sections you need.
 - Use `course_creator_list_elements` and `course_creator_read_course` to inspect current refs and content before mutating. Never guess stale refs.
 - Use `course_creator_create_course` to start a brand-new course when none is open or when the user asks for a new course.

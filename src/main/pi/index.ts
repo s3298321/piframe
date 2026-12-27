@@ -9,6 +9,10 @@ export {
   type PiBuiltInExtensionsOptions
 } from './builtin-extensions'
 export {
+  createAwarenessExtension,
+  createNavigationExtension
+} from './workspace-extensions'
+export {
   getCodemodeSettings,
   listBuiltinExtensions,
   PI_BUILTIN_EXTENSION_CATALOG,

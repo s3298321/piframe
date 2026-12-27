@@ -286,6 +286,63 @@ export interface NavigationEntry {
   openedAt: number
 }
 
+export interface PiframeWorkspaceSummary {
+  kind: 'files' | 'extension'
+  /** Canonical ribbon key: `'files'` or `'<extensionId>:<workspaceId>'`. */
+  key: string
+  extensionId: string
+  workspaceId: string
+  label: string
+  icon?: string
+  extensionName?: string
+  hidden: boolean
+  order?: number
+}
+
+export interface PiframeActiveWorkspaceState {
+  kind: 'files' | 'extension'
+  workspaceId: string
+  extensionId?: string
+  label: string
+  activeFilePath?: string | null
+}
+
+export interface PiframeNavigationOptions {
+  sessionId?: string
+  timeoutMs?: number
+}
+
+export interface PiframeNavigationResult<TState = unknown> {
+  ok: boolean
+  state?: TState
+  message?: string
+  error?: string
+}
+
+export type PiframeWorkspaceTarget = string | { extensionId?: string; workspaceId: string }
+
+export interface PiframeWorkspaceNavigationRequest<
+  TAction extends string = string,
+  TPayload = unknown
+> {
+  extensionId: string
+  workspaceId: string
+  action?: TAction
+  payload?: TPayload
+}
+
+export type HostNavigationCommand =
+  | { requestId: string; kind: 'openFile'; relPath: string }
+  | { requestId: string; kind: 'openWorkspace'; workspaceId: string }
+  | {
+      requestId: string
+      kind: 'workspaceAction'
+      extensionId: string
+      workspaceId: string
+      action: string
+      payload?: unknown
+    }
+
 // =============================================================================
 // Chat, Sessions & Pi SDK Types
 // =============================================================================
@@ -752,7 +809,7 @@ export interface PiframeExtensionDescriptor {
 // Pi Built-in Extensions, Codemode & MCP Configuration
 // =============================================================================
 
-export type PiBuiltinExtensionId = 'mcp' | 'codemode' | 'tool-search'
+export type PiBuiltinExtensionId = 'mcp' | 'codemode' | 'tool-search' | 'awareness' | 'navigation'
 export type PiExtensionOverrideState = 'inherit' | 'enabled' | 'disabled'
 
 export interface PiBuiltinExtensionStatus {

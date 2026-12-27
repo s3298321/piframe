@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 describe('discoverPackages & repo package contracts', () => {
-  it('discovers core packages first followed by all 12 extensions in alphabetical order', () => {
+  it('discovers core packages first followed by all 11 extensions in alphabetical order', () => {
     const packages = discoverPackages(REPO_ROOT)
     expect(packages.length).toBe(14)
     expect(packages[0].name).toBe('@piframe/ui')
@@ -41,12 +41,16 @@ describe('discoverPackages & repo package contracts', () => {
     expect(packages[1].name).toBe('@piframe/activity-log')
     expect(packages[1].kind).toBe('core-lib')
     expect(packages[1].needsInstall).toBe(false)
+    expect(packages[2].name).toBe('@piframe/navigation')
+    expect(packages[2].kind).toBe('core-lib')
+    expect(packages[2].needsInstall).toBe(false)
 
-    const extensionNames = packages.slice(2).map((p) => p.name)
-    expect(extensionNames).toHaveLength(12)
+    const extensionNames = packages.slice(3).map((p) => p.name)
+    expect(extensionNames).toHaveLength(11)
     expect(extensionNames).toEqual([...extensionNames].sort())
     expect(extensionNames).toContain('piframe-markdown')
     expect(extensionNames).toContain('piframe-organizer')
+    expect(extensionNames).not.toContain('piframe-awareness')
   })
 
   it('validates publish metadata for every package in this repository', () => {
@@ -101,7 +105,68 @@ describe('filterPackages', () => {
     const names = selected.map((p) => p.name)
     expect(names[0]).toBe('@piframe/ui')
     expect(names).toContain('piframe-markdown')
-    expect(names).not.toContain('piframe-awareness')
+    expect(names).not.toContain('@piframe/navigation')
+  })
+
+  it('orders @piframe/navigation before extensions using @piframe/navigation when packages/piframe-navigation changes', () => {
+    const syntheticPackages = [
+      {
+        id: 'piframe-activity-log',
+        name: '@piframe/activity-log',
+        version: '0.1.0',
+        relDir: 'packages/piframe-activity-log',
+        dir: '/repo/packages/piframe-activity-log',
+        kind: 'core-lib' as const,
+        needsInstall: false,
+        usesUi: false,
+        usesActivityLog: false,
+        usesNavigation: false,
+        pkg: {}
+      },
+      {
+        id: 'piframe-navigation',
+        name: '@piframe/navigation',
+        version: '0.1.0',
+        relDir: 'packages/piframe-navigation',
+        dir: '/repo/packages/piframe-navigation',
+        kind: 'core-lib' as const,
+        needsInstall: false,
+        usesUi: false,
+        usesActivityLog: false,
+        usesNavigation: false,
+        pkg: {}
+      },
+      {
+        id: 'piframe-nav-consumer',
+        name: 'piframe-nav-consumer',
+        version: '0.1.0',
+        relDir: 'extensions/piframe-nav-consumer',
+        dir: '/repo/extensions/piframe-nav-consumer',
+        kind: 'extension' as const,
+        needsInstall: true,
+        usesUi: false,
+        usesActivityLog: false,
+        usesNavigation: true,
+        pkg: {}
+      },
+      {
+        id: 'piframe-unrelated',
+        name: 'piframe-unrelated',
+        version: '0.1.0',
+        relDir: 'extensions/piframe-unrelated',
+        dir: '/repo/extensions/piframe-unrelated',
+        kind: 'extension' as const,
+        needsInstall: true,
+        usesUi: false,
+        usesActivityLog: true,
+        usesNavigation: false,
+        pkg: {}
+      }
+    ]
+    const selected = filterPackages(syntheticPackages, {
+      changedFiles: ['packages/piframe-navigation/src/bridge.ts']
+    })
+    expect(selected.map((p) => p.name)).toEqual(['@piframe/navigation', 'piframe-nav-consumer'])
   })
 
   it('includes only the touched extension when a single extension changes', () => {
@@ -475,5 +540,62 @@ describe('runPublishPlan', () => {
     expect(report.ok).toBe(true)
     expect(publishAttempts).toBe(2)
     expect(sleeps).toEqual([100])
+  })
+
+  it('blocks extensions using @piframe/navigation when @piframe/navigation fails', async () => {
+    const root = makeTempDir()
+    const navPkg = {
+      ...makePackage(root, '@piframe/navigation', 'packages/piframe-navigation', {
+        files: ['dist/'],
+        pi: undefined,
+        piframe: undefined,
+        exports: { '.': { import: './dist/index.js', types: './dist/index.d.ts' } }
+      }),
+      id: 'piframe-navigation',
+      kind: 'core-lib' as const,
+      needsInstall: false,
+      usesUi: false,
+      usesActivityLog: false,
+      usesNavigation: false
+    }
+    const consumer = {
+      ...makePackage(root, 'piframe-nav-consumer', 'extensions/piframe-nav-consumer'),
+      usesUi: false,
+      usesNavigation: true
+    }
+    const independent = {
+      ...makePackage(root, 'piframe-independent', 'extensions/piframe-independent'),
+      usesUi: false,
+      usesNavigation: false
+    }
+
+    const exec = (_cmd: string, args: string[], cwd: string) => {
+      if (args[0] === 'run' && args[1] === 'test' && cwd.endsWith('piframe-navigation')) {
+        return { status: 1, stdout: '', stderr: 'nav test failed' }
+      }
+      if (args[0] === 'pack') {
+        return {
+          status: 0,
+          stdout: JSON.stringify([{ files: [{ path: 'index.ts' }, { path: 'dist/piframe/h.mjs' }] }]),
+          stderr: ''
+        }
+      }
+      return { status: 0, stdout: '', stderr: '' }
+    }
+
+    const report = await runPublishPlan([navPkg, consumer, independent], {
+      dryRun: true,
+      provenance: false,
+      skipInstall: true,
+      exec
+    })
+
+    expect(report.ok).toBe(false)
+    expect(report.results.map((r) => [r.name, r.status])).toEqual([
+      ['@piframe/navigation', 'failed'],
+      ['piframe-nav-consumer', 'failed'],
+      ['piframe-independent', 'verified']
+    ])
+    expect(report.results[1].reason).toContain('@piframe/navigation')
   })
 })

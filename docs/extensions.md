@@ -17,7 +17,7 @@ After installing or updating UI extensions, click **Reload** in **Settings → E
 
 ## First-party extensions
 
-The `piframe` repository ships twelve modular extensions under `extensions/`, published to npm as standalone packages so you install only what you need.
+The `piframe` repository ships eleven modular extensions under `extensions/`, published to npm as standalone packages so you install only what you need. Workspace awareness (`get_active_file`, `get_navigation_history`, `get_active_workspace`, `/awareness`) and UI navigation (`list_workspaces`, `open_file`, `open_workspace`) are built into piframe core as replaceable Pi extensions.
 
 ### File handlers
 
@@ -43,7 +43,6 @@ The `piframe` repository ships twelve modular extensions under `extensions/`, pu
 | Package | Surfaces | What it adds |
 | --- | --- | --- |
 | `piframe-ask-questions` | Pi tool + inline chat block | Structured `ask_questions` tool rendering interactive option cards in side chat (and falling back to standard TUI prompts in `pi` CLI). |
-| `piframe-awareness` | Pi tools | Gives Pi read-only awareness of the currently open file and recent navigation history (last 15 turns). |
 
 ### File layer (encryption)
 
@@ -63,6 +62,6 @@ npm run build
 pi install .
 ```
 
-Pure-TypeScript extensions with no browser UI (such as `piframe-awareness`) do not require a build step and can be installed directly by local path.
+Pure-TypeScript extensions with no browser UI do not require a build step and can be installed directly by local path.
 
 See [Building extensions](./building-extensions.md) to write your own.

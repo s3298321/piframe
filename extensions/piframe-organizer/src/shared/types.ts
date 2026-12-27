@@ -3,6 +3,8 @@
  * Pi extension tools, and workspace renderer).
  */
 
+import type { ExtensionNavigationApi } from '@piframe/navigation'
+
 export const EXTENSION_ID = 'piframe-organizer'
 export const ORGANIZER_REL_ROOT = '.pi/piframe-extension-data/piframe-organizer'
 export const ORGANIZER_LOG_FILENAME = 'activity.jsonl'
@@ -232,6 +234,7 @@ export interface WorkspaceExtensionContext {
   readonly settings: ExtensionSettingsApi
   readonly services: ExtensionServicesApi
   readonly fileLayer: ExtensionFileLayerApi
+  readonly navigation?: ExtensionNavigationApi
   readonly chat: {
     askAbout: (quote: ChatQuote) => void
     openChat: () => void
@@ -348,6 +351,26 @@ export interface OrganizerSnapshot {
 export interface OrganizerActiveItem {
   kind: OrganizerEntityKind
   id: string
+}
+
+export type OrganizerNavigationAction = 'open_item' | 'close_item' | 'set_filters'
+
+export interface OrganizerOpenItemPayload {
+  entityType: OrganizerEntityKind
+  id: string
+}
+
+export interface OrganizerSetFiltersPayload {
+  purposeFilter?: string
+  goalFilter?: string | null
+  showArchived?: boolean
+  clearAll?: boolean
+}
+
+export interface OrganizerFilterState {
+  purposeFilter: string
+  goalFilter: string | null
+  showArchived: boolean
 }
 
 export interface CreatePurposeInput {

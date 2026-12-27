@@ -5,6 +5,7 @@ export type CreatorScreen =
       name: 'editor'
       courseId: string
       initialSelected?: string | null
+      initialMode?: 'manual' | 'ai'
       from?: 'library' | 'overview'
     }
 

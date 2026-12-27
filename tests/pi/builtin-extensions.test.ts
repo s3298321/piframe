@@ -153,17 +153,19 @@ describe('PiSdkService built-in Pi CLI extensions parity (mcp, codemode, tool-se
     rmSync(tempDir, { recursive: true, force: true })
   })
 
-  it('loads built-in mcp/codemode/tool-search by default, exposes /mcp, and keeps built-ins hidden from user extension count', async () => {
+  it('loads built-in mcp/codemode/tool-search/awareness/navigation by default, exposes /mcp and /awareness, and keeps built-ins hidden from user extension count', async () => {
     const env = await service.getEnvironment()
     expect(env.loadedExtensionCount).toBe(0)
     expect(env.diagnostics).toEqual([])
 
     const commands = await service.listCommands()
     expect(commands.some((cmd) => cmd.name === 'mcp' && cmd.source === 'extension')).toBe(true)
+    expect(commands.some((cmd) => cmd.name === 'awareness' && cmd.source === 'extension')).toBe(true)
 
     const created = await service.createSession('Built-in MCP check')
     const sessionCommands = await service.listCommands(created.id)
     expect(sessionCommands.some((cmd) => cmd.name === 'mcp')).toBe(true)
+    expect(sessionCommands.some((cmd) => cmd.name === 'awareness')).toBe(true)
   })
 
   it('respects -builtin:mcp in settings.json just like pi CLI', async () => {

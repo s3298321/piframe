@@ -717,6 +717,24 @@ export class VaultManager {
     return resolveVaultPath(active.vaultPath, relPath, { mustExist: true })
   }
 
+  validateExistingVaultPath(relPath: string): { path: string; kind: 'file' | 'folder' } {
+    const active = this.requireActive()
+    const normalized = normalizeRelPath(relPath)
+    if (this.fileLayer?.isProtectedPath(active.vaultPath, normalized)) {
+      resolveVaultPath(active.vaultPath, normalized)
+      return { path: normalized, kind: 'file' }
+    }
+    const absPath = resolveVaultPath(active.vaultPath, normalized, { mustExist: true })
+    const st = statSync(absPath)
+    if (st.isDirectory()) {
+      return { path: normalized, kind: 'folder' }
+    }
+    if (st.isFile()) {
+      return { path: normalized, kind: 'file' }
+    }
+    throw new VaultPathError('EINVAL', `Path is neither a regular file nor a folder: ${relPath}`)
+  }
+
   revealInFinder(relPath: string): void {
     const active = this.requireActive()
     const intercepted = this.fileLayer?.resolveRevealPath?.(active.vaultPath, relPath)

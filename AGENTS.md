@@ -12,7 +12,7 @@
 - **Strict core agnosticism:** `src/` must NEVER hardcode knowledge, wording, buttons, or hooks for any individual extension. Core exposes generic interfaces only (`fileHandlers`, `workspaces`, `chatBlocks`, `settingsTabs`, `fileLayer`, `VaultTreeNode.badge`, `FileTreeContextAction`, `FileWriteContext.sourceFilePath`, `ctx.files`, `ctx.settings`, `ctx.backend`).
 - **Extension-to-extension decoupling:** Extensions must not couple to each other's internals (e.g., file viewers must know nothing about `piframe-private` encryption).
 - **Base Pi tools only in core; don't intercept them:** Core exposes only Pi's base tools (`read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`). Do not add `tool_result` hooks that silently intercept built-in Pi tools on behalf of extensions — let the model choose between default and extension-provided tools.
-- **Built-in Pi extensions parity:** Pass Pi's built-in replaceable extensions (`mcp`, `codemode`, `tool-search` with `{ builtin: true, replaceable: true }`) to `DefaultResourceLoader` so SDK sessions match `pi` CLI. Give each `AgentSession` (including voice delegation) its own `DefaultResourceLoader` so concurrent sessions don't collide on MCP servers.
+- **Built-in Pi extensions parity:** Pass Pi's built-in replaceable extensions (`mcp`, `codemode`, `tool-search` with `{ builtin: true, replaceable: true }`) plus piframe's built-in replaceable workspace extensions (`awareness`: `get_active_file`, `get_navigation_history`, `get_active_workspace`, `/awareness`; `navigation`: `list_workspaces`, `open_file`, `open_workspace`) to `DefaultResourceLoader` so SDK sessions match `pi` CLI while exposing core workspace awareness and navigation. Give each `AgentSession` (including voice delegation) its own `DefaultResourceLoader` so concurrent sessions don't collide on MCP servers.
 
 ---
 
@@ -95,6 +95,7 @@
 - **Prototype-preserving `fileLayer` proxy:** Never shallow-spread (`{ ...layer }`) an extension-supplied class instance; wrap with a `Proxy` preserving prototype methods and `this` binding.
 - **Extension view-state across file switches:** `<ExtensionMount>` keys on file path and unmounts on switch. Persist extension prefs via `ctx.settings` (project scope with user fallback + sync `localStorage` cache) and non-dirtying per-file view state (e.g., active Excel sheet) in `localStorage` without writing the file.
 - **Rich chat quotes (`Ask about this`):** Populate `quote.meta.label` (card header) and `quote.meta.context` (IDs + tool hints) so `SideChatPanel` renders meaningful labels and Pi receives structured context that stays hidden in displayed history.
+- **Live UI reactivity on Pi tool & external mutations:** Every Pi tool mutation MUST emit a change event to the renderer (`ctx.emit(...)` / `globalThis.__PIFRAME__?.emit(...)`), and every mounted view/modal (not just top-level lists) MUST subscribe and reflect updates immediately without requiring an extension reload. File handlers MUST subscribe to `ctx.onExternalChange` and auto-reload when clean (or show a conflict banner when dirty). Never let a parallel status/metadata RPC returning an unchanged state (e.g., an already-locked privacy check resolving faster than a disk-backed snapshot read) bump sequence/epoch counters and drop an in-flight data refresh — only invalidate epochs on actual state transitions (e.g., unlocked → locked). Add a regression test simulating out-of-order RPC resolution while an item/view is open.
 - **CodeMirror 6 block widgets:** Keep `margin: 0` on all CM6 block widgets (use inner padding/flex sizing) and register `lineNumberWidgetMarker` to prevent gutter line-number drift.
 
 ---
@@ -112,6 +113,7 @@
 - **Node.js `>= 22.19.0` required:** Verify `node -v` before running Vite 8 / Vitest 5 / TypeScript; if the default shell resolves an older Node (e.g., v18), prepend Node 22+ (e.g., from `nvm`) to `PATH`.
 - **Verification commands:**
   - After editing `packages/piframe-ui`: `npm run build:ui && npm run test:ui`
+  - After editing `packages/piframe-navigation`: `npm run build:navigation && npm run test:navigation`
   - Root app: `npm run typecheck && npm test && npm run build`
   - After editing any extension (`extensions/<ext>`): run `npm run typecheck && npm test && npm run build` inside that extension directory. Extension UIs load gitignored `dist/piframe/*.mjs` bundles; reload via **Settings → Extensions → Reload** (restart Electron for `out/main/` changes).
 - **Repo & test hygiene:**

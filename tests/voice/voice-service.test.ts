@@ -78,6 +78,7 @@ describe('OpenAiLiveVoiceProvider (GPT-Live only)', () => {
       expect(init?.method).toBe('POST')
       const body = JSON.parse(String(init?.body))
       expect(body.session.model).toBe('gpt-live-1.2')
+      expect(body.session.speech_eagerness).toBe('low')
       expect(body.session.delegation).toEqual({ type: 'client' })
       expect(body.session.store).toBe(false)
       expect(body.transport).toEqual({ type: 'webrtc', sdp: VALID_SDP_OFFER })
@@ -140,6 +141,13 @@ describe('GoogleLiveVoiceProvider (Gemini Live ephemeral token)', () => {
     expect(setup.model).toBe('models/gemini-live-duplex-1')
     expect(setup.inputAudioTranscription).toEqual({})
     expect(setup.outputAudioTranscription).toEqual({})
+    expect(setup.realtimeInputConfig).toEqual({
+      automaticActivityDetection: {
+        disabled: false,
+        endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+        silenceDurationMs: 1100
+      }
+    })
     const tools = setup.tools as Array<{
       functionDeclarations: Array<{ name: string; behavior: string }>
     }>
@@ -176,7 +184,7 @@ describe('VoiceService & VoiceProviderRegistry', () => {
       getSettings: () => ({ ...DEFAULT_VAULT_SETTINGS }),
       getVoiceContext: async () => ({
         vaultName: 'my-vault',
-        loadedExtensions: ['piframe-office', 'piframe-awareness'],
+        loadedExtensions: ['piframe-office', 'piframe-organizer'],
         loadedSkills: ['summarize'],
         recentTurns: [{ role: 'user', text: 'Hi' }],
         backgroundProvider: 'anthropic',
@@ -237,11 +245,11 @@ describe('VoiceService & VoiceProviderRegistry', () => {
     expect(wantsMic(99)).toBe(false)
   })
 
-  it('builds voice system instructions without injecting activeFilePath and instructs delegation for open-file queries', () => {
+  it('builds voice system instructions without injecting activeFilePath and instructs delegation for open-file and UI navigation queries', () => {
     const instructions = buildVoiceSystemInstructions(
       {
         vaultName: 'my-vault',
-        loadedExtensions: ['piframe-awareness'],
+        loadedExtensions: ['piframe-organizer'],
         loadedSkills: [],
         recentTurns: [],
         backgroundProvider: 'anthropic',
@@ -250,8 +258,11 @@ describe('VoiceService & VoiceProviderRegistry', () => {
       'google'
     )
     expect(instructions).toContain('Active vault: my-vault')
-    expect(instructions).toContain('Installed workspace extensions: piframe-awareness')
+    expect(instructions).toContain('Installed workspace extensions: piframe-organizer')
     expect(instructions).not.toContain('Currently open file:')
-    expect(instructions).toMatch(/currently open file or recent navigation history/i)
+    expect(instructions).toMatch(/currently open file, active workspace, or recent navigation history/i)
+    expect(instructions).toMatch(/open files or folders, switch workspaces, or navigate extension views/i)
+    expect(instructions).toMatch(/expect natural pauses/i)
+    expect(instructions).toMatch(/do not narrate routine navigation or visible ui actions/i)
   })
 })
