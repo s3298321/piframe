@@ -295,7 +295,7 @@
 
 .voice-transcript-list {
   width: 100%;
-  max-width: var(--chat-content-max-width, 600px);
+  max-width: var(--chat-content-max-width, 690px);
   margin-top: auto;
   margin-inline: auto;
   display: flex;
@@ -305,7 +305,7 @@
 
 .voice-transcript-empty {
   width: 100%;
-  max-width: var(--chat-content-max-width, 600px);
+  max-width: var(--chat-content-max-width, 690px);
   margin: auto auto 0.5rem;
   color: var(--muted);
   font-size: 0.86rem;
@@ -359,7 +359,7 @@
   flex-direction: column;
   gap: 0.4rem;
   width: 100%;
-  max-width: var(--chat-content-max-width, 600px);
+  max-width: var(--chat-content-max-width, 690px);
   margin-inline: auto;
   box-sizing: border-box;
   padding: 0.45rem 0.85rem 0.85rem;
