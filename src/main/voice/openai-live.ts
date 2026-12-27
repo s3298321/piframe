@@ -110,7 +110,7 @@ export class OpenAiLiveVoiceProvider implements VoiceProvider {
         model: req.model,
         instructions: req.instructions,
         store: false,
-        speech_eagerness: 'medium',
+        speech_eagerness: 'low',
         audio: {
           output: {
             voice: req.voice
