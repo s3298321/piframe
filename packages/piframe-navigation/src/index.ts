@@ -7,6 +7,7 @@ export type {
   HostNavigationResult,
   HostWorkspaceNavigationRequest,
   HostWorkspaceSummary,
+  HostWorkspaceTarget,
   NavigationEntry,
   NavigationToolContext,
   NavigationToolDefinition,

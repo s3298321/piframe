@@ -300,13 +300,19 @@ export function CourseEditorView({
     setManifest(result.draft.manifest)
     const prevSelected = selectedRef.current
     const mapped = prevSelected ? (result.document.nodeRefMap?.[prevSelected] ?? prevSelected) : null
-    const nextSelected = mapped && locateElement(result.draft.manifest, mapped) ? mapped : null
+    const found = mapped ? locateElement(result.draft.manifest, mapped) : null
+    const nextSelected = found
+      ? found.kind === 'block' || found.kind === 'flashcard'
+        ? found.parentId
+        : mapped
+      : null
+    if (found && (found.kind === 'block' || found.kind === 'flashcard')) {
+      setActiveElement(mapped)
+    }
     setSelected(nextSelected)
     setCollapsed((val) => {
       const retained = retainCollapsed(val, result.draft.manifest, result.document.nodeRefMap)
-      const parentModId = nextSelected
-        ? findParentModuleId(result.draft.manifest, nextSelected)
-        : null
+      const parentModId = mapped && found ? findParentModuleId(result.draft.manifest, mapped) : null
       return parentModId ? retained.filter((id) => id !== parentModId) : retained
     })
     setStatus(

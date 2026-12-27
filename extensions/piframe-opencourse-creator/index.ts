@@ -242,21 +242,25 @@ async function courseExistsInCreator(
   vaultPath: string,
   bridge: CreatorHostBridge | null,
   courseId: string
-): Promise<boolean> {
+): Promise<{ exists: boolean; unsavedNew?: boolean }> {
   if (typeof bridge?.runAuthoringTool === 'function') {
     const res = await bridge.runAuthoringTool('course_creator_list_courses', {})
     if (res.ok && res.result && typeof res.result === 'object') {
-      const courses = (res.result as { courses?: Array<{ course_id?: string }> }).courses
+      const courses = (
+        res.result as { courses?: Array<{ course_id?: string; unsaved_new?: boolean }> }
+      ).courses
       if (Array.isArray(courses)) {
-        return courses.some((c) => c?.course_id === courseId)
+        const match = courses.find((c) => c?.course_id === courseId)
+        if (!match) return { exists: false }
+        return { exists: true, unsavedNew: match.unsaved_new === true }
       }
     }
-    return false
+    return { exists: false }
   }
   const doc = readJson<RawDoc>(
     path.join(vaultPath, OPENCOURSE_REL_ROOT, 'courses', courseId, 'document.json')
   )
-  return Boolean(doc?.manifest && doc.source === 'created')
+  return { exists: Boolean(doc?.manifest && doc.source === 'created') }
 }
 
 async function courseElementExistsInCreator(
@@ -1221,12 +1225,17 @@ export function createCourseCreatorTools(): PiToolDefinition<any, any>[] {
           courseId = activeId
         }
 
-        const exists = await courseExistsInCreator(vaultPath, bridge, courseId)
-        if (!exists) {
+        const courseState = await courseExistsInCreator(vaultPath, bridge, courseId)
+        if (!courseState.exists) {
           return { error: `Course '${courseId}' not found.` }
         }
 
         if (view === 'overview') {
+          if (courseState.unsavedNew) {
+            return {
+              error: `Course '${courseId}' has not been saved yet and has no overview screen. Open it with view "editor" or save it first with course_creator_save_course.`
+            }
+          }
           return {
             action: 'navigate',
             payload: { view: 'overview', course_id: courseId },

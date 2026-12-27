@@ -394,6 +394,30 @@ describe('builtin:awareness and builtin:navigation Pi extensions', () => {
       expect((res.content[0] as { text: string }).text).toContain('Board')
       expect((res.content[0] as { text: string }).text).toContain('notes/intro.md')
 
+      // Throwing getActiveWorkspace -> degrades cleanly to unavailable without crashing
+      globalThis.__PIFRAME__ = makeHostBridge(vaultDir, {
+        navigation: {
+          getActiveWorkspace: () => {
+            throw new Error('bridge unavailable')
+          }
+        }
+      })
+      const threw = await tool.execute(
+        'call-throw',
+        {},
+        undefined,
+        undefined,
+        makeToolCtx({ cwd: vaultDir })
+      )
+      expect(threw.isError).toBeUndefined()
+      expect(threw.details).toMatchObject({
+        workspaceId: null,
+        extensionId: null,
+        label: null,
+        activeFilePath: null,
+        source: 'unavailable'
+      })
+
       // Without host bridge -> clean unavailable message
       delete globalThis.__PIFRAME__
       const unavailable = await tool.execute(

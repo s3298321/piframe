@@ -16,21 +16,24 @@ export function subscribeWorkspaceNavigation<
   }
 
   return navApi.onNavigate(async (command: WorkspaceNavigationCommand) => {
-    const action = command?.action
-    const handlers = typeof handlersOrGetter === 'function' ? handlersOrGetter() : handlersOrGetter
-    const handler =
-      handlers && typeof action === 'string' && Object.prototype.hasOwnProperty.call(handlers, action)
-        ? handlers[action]
-        : undefined
-
-    if (typeof handler !== 'function') {
-      return {
-        ok: false,
-        error: `Unsupported navigation action '${String(action)}'.`
-      }
-    }
-
     try {
+      const action = command?.action
+      const handlers =
+        typeof handlersOrGetter === 'function' ? handlersOrGetter() : handlersOrGetter
+      const handler =
+        handlers &&
+        typeof action === 'string' &&
+        Object.prototype.hasOwnProperty.call(handlers, action)
+          ? handlers[action]
+          : undefined
+
+      if (typeof handler !== 'function') {
+        return {
+          ok: false,
+          error: `Unsupported navigation action '${String(action)}'.`
+        }
+      }
+
       const result = await handler(command.payload)
       return result === undefined ? { ok: true } : result
     } catch (err) {

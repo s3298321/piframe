@@ -83,6 +83,7 @@ async function invokeHandler(
 export class WorkspaceNavigationRouter {
   private readonly handlers = new Map<string, WorkspaceNavigationHandler>()
   private readonly pending = new Map<string, PendingColdStartEntry>()
+  private readonly loadErrors = new Map<string, string>()
   private generation = 0
   private lastClearReason = DEFAULT_CANCEL_REASON
 
@@ -92,6 +93,7 @@ export class WorkspaceNavigationRouter {
     handler: WorkspaceNavigationHandler
   ): () => void {
     const key = workspaceKey(extensionId, workspaceId)
+    this.loadErrors.delete(key)
     this.handlers.set(key, handler)
 
     const buffered = this.pending.get(key)
@@ -128,6 +130,12 @@ export class WorkspaceNavigationRouter {
       return
     }
 
+    const loadError = this.loadErrors.get(key)
+    if (loadError !== undefined) {
+      deps.resolveCommand(cmd.requestId, { ok: false, error: loadError })
+      return
+    }
+
     const currentWorkspaceId = deps.getCurrentWorkspaceId()
     let previousWorkspaceId = currentWorkspaceId
     const existing = this.pending.get(key)
@@ -160,6 +168,9 @@ export class WorkspaceNavigationRouter {
     deps: WorkspaceNavigationRouterDeps
   ): void {
     const key = workspaceKey(extensionId, workspaceId)
+    const error = errorMessage.trim().length > 0 ? errorMessage : DEFAULT_LOAD_ERROR
+    this.loadErrors.set(key, error)
+
     const buffered = this.pending.get(key)
     if (!buffered) return
 
@@ -170,7 +181,6 @@ export class WorkspaceNavigationRouter {
     ) {
       deps.switchWorkspace(buffered.previousWorkspaceId)
     }
-    const error = errorMessage.trim().length > 0 ? errorMessage : DEFAULT_LOAD_ERROR
     deps.resolveCommand(buffered.cmd.requestId, { ok: false, error })
   }
 
@@ -185,6 +195,7 @@ export class WorkspaceNavigationRouter {
     const entries = [...this.pending.values()]
     this.pending.clear()
     this.handlers.clear()
+    this.loadErrors.clear()
 
     for (const entry of entries) {
       resolveCommand(entry.cmd.requestId, { ok: false, error })

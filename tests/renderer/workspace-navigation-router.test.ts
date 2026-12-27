@@ -363,6 +363,68 @@ describe('WorkspaceNavigationRouter', () => {
     })
   })
 
+  it('fails fast on repeated workspaceAction after a load error without switching or buffering, and recovers on registerHandler', async () => {
+    const router = new WorkspaceNavigationRouter()
+    const harness = createHarness('files')
+
+    await router.dispatchWorkspaceAction(
+      {
+        requestId: 'req-load-1',
+        kind: 'workspaceAction',
+        extensionId: 'piframe-broken',
+        workspaceId: 'broken',
+        action: 'open'
+      },
+      harness.deps
+    )
+    router.notifyLoadError('piframe-broken', 'broken', 'Module syntax error', harness.deps)
+    expect(harness.getCurrentWorkspaceId()).toBe('files')
+
+    harness.switchWorkspace.mockClear()
+    harness.resolveCommand.mockClear()
+
+    // Second action targeting the workspace parked in loadError must fail fast without switching
+    await router.dispatchWorkspaceAction(
+      {
+        requestId: 'req-load-2',
+        kind: 'workspaceAction',
+        extensionId: 'piframe-broken',
+        workspaceId: 'broken',
+        action: 'open'
+      },
+      harness.deps
+    )
+
+    expect(harness.switchWorkspace).not.toHaveBeenCalled()
+    expect(harness.getCurrentWorkspaceId()).toBe('files')
+    expect(harness.resolveCommand).toHaveBeenCalledTimes(1)
+    expect(harness.resolveCommand).toHaveBeenCalledWith('req-load-2', {
+      ok: false,
+      error: 'Module syntax error'
+    })
+
+    // Once a handler registers (e.g. after reload), loadError is cleared and dispatch succeeds
+    router.registerHandler('piframe-broken', 'broken', () => ({ ok: true, state: { fixed: true } }))
+    harness.resolveCommand.mockClear()
+
+    await router.dispatchWorkspaceAction(
+      {
+        requestId: 'req-load-3',
+        kind: 'workspaceAction',
+        extensionId: 'piframe-broken',
+        workspaceId: 'broken',
+        action: 'open'
+      },
+      harness.deps
+    )
+
+    expect(harness.switchWorkspace).toHaveBeenCalledWith('broken')
+    expect(harness.resolveCommand).toHaveBeenCalledWith('req-load-3', {
+      ok: true,
+      state: { fixed: true }
+    })
+  })
+
   it('normalizes void returns to { ok: true } and thrown errors to { ok: false, error }', async () => {
     const router = new WorkspaceNavigationRouter()
     const harness = createHarness('files')

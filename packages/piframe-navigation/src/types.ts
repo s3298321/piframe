@@ -4,18 +4,22 @@ export interface NavigationEntry {
 }
 
 export interface HostWorkspaceSummary {
+  kind: 'files' | 'extension'
+  key: string
   extensionId: string
   workspaceId: string
   label: string
   icon?: string
   extensionName?: string
+  hidden: boolean
+  order?: number
 }
 
 export interface HostActiveWorkspaceState {
   kind: 'files' | 'extension'
-  extensionId?: string
-  workspaceId?: string
-  label?: string
+  workspaceId: string
+  extensionId?: string | null
+  label: string
   activeFilePath?: string | null
 }
 
@@ -31,6 +35,8 @@ export interface HostNavigationResult<TState = unknown> {
   error?: string
 }
 
+export type HostWorkspaceTarget = string | { extensionId?: string; workspaceId: string }
+
 export interface HostWorkspaceNavigationRequest<
   TAction extends string = string,
   TPayload = unknown
@@ -42,15 +48,20 @@ export interface HostWorkspaceNavigationRequest<
 }
 
 export interface HostNavigationApi {
-  listWorkspaces: () => HostWorkspaceSummary[]
+  listWorkspaces: (options?: { includeHidden?: boolean }) => HostWorkspaceSummary[]
   getActiveWorkspace: (
     options?: HostNavigationOptions
   ) => Promise<HostActiveWorkspaceState | null> | HostActiveWorkspaceState | null
-  openFile: (filePath: string, options?: HostNavigationOptions) => Promise<HostNavigationResult>
-  openWorkspace: (
-    target: { extensionId: string; workspaceId: string },
+  openFile: (
+    relPath: string,
     options?: HostNavigationOptions
-  ) => Promise<HostNavigationResult>
+  ) => Promise<HostNavigationResult<{ path: string; kind: 'file' | 'folder' }>>
+  openWorkspace: (
+    target: HostWorkspaceTarget,
+    options?: HostNavigationOptions
+  ) => Promise<
+    HostNavigationResult<{ workspaceId: string; extensionId?: string | null; label: string }>
+  >
   navigateWorkspace: <TState = unknown>(
     request: HostWorkspaceNavigationRequest,
     options?: HostNavigationOptions
@@ -60,7 +71,7 @@ export interface HostNavigationApi {
 export interface HostNavigationBridge {
   readonly apiVersion: 1
   getVaultPath: () => string | null
-  getActiveFile?: () => { path: string } | null
+  getActiveFile?: (options?: { sessionId?: string }) => { path: string } | null
   getNavigationHistory?: (limit?: number) => NavigationEntry[]
   navigation?: HostNavigationApi
 }

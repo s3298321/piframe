@@ -23,10 +23,10 @@ import {
   getHostNavigationBridge,
   resolveSessionId,
   unavailableNavigationResult,
+  type HostNavigationBridge,
   type NavigationToolContext
 } from '@piframe/navigation'
 import type { NavigationEntry, PiframeWorkspaceSummary } from '../../shared/types'
-import type { PiframeGlobalHostBridge } from '../extensions/manager'
 
 export const GET_ACTIVE_FILE_TOOL_NAME = 'get_active_file'
 export const GET_NAVIGATION_HISTORY_TOOL_NAME = 'get_navigation_history'
@@ -192,13 +192,10 @@ function resolveCwd(ctx?: NavigationToolContext): string | null {
 
 function getMatchingAwarenessBridge(
   ctx?: NavigationToolContext
-): { bridge: PiframeGlobalHostBridge; vaultPath: string } | null {
+): { bridge: HostNavigationBridge; vaultPath: string } | null {
   const navHost = getHostNavigationBridge(ctx)
   if (navHost) {
-    return {
-      bridge: navHost.bridge as PiframeGlobalHostBridge,
-      vaultPath: navHost.vaultPath
-    }
+    return navHost
   }
 
   const bridge = globalThis.__PIFRAME__
@@ -236,7 +233,7 @@ function readWorkspaceStateJson(vaultPath: string): PersistedWorkspaceState | nu
   }
 }
 
-function readVisibleWorkspaces(bridge: PiframeGlobalHostBridge): PiframeWorkspaceSummary[] {
+function readVisibleWorkspaces(bridge: HostNavigationBridge): PiframeWorkspaceSummary[] {
   if (typeof bridge.navigation?.listWorkspaces !== 'function') return []
   try {
     const raw = bridge.navigation.listWorkspaces()
@@ -345,9 +342,20 @@ export async function readActiveWorkspaceState(
   }
 
   const sessionId = resolveSessionId(ctx)
-  const ws = await host.bridge.navigation.getActiveWorkspace(
-    sessionId !== undefined ? { sessionId } : undefined
-  )
+  let ws: Awaited<ReturnType<NonNullable<HostNavigationBridge['navigation']>['getActiveWorkspace']>>
+  try {
+    ws = await host.bridge.navigation.getActiveWorkspace(
+      sessionId !== undefined ? { sessionId } : undefined
+    )
+  } catch {
+    return {
+      workspaceId: null,
+      extensionId: null,
+      label: null,
+      activeFilePath: null,
+      source: 'unavailable'
+    }
+  }
   if (!ws) {
     return {
       workspaceId: null,
@@ -587,7 +595,7 @@ function createListWorkspacesTool(): ToolDefinition<ToolParameters, ListWorkspac
         }
       }
 
-      const workspaces = readVisibleWorkspaces(host.bridge as PiframeGlobalHostBridge)
+      const workspaces = readVisibleWorkspaces(host.bridge)
       const lines = [
         `Available workspaces (${workspaces.length}):`,
         ...workspaces.map((ws) =>
@@ -642,10 +650,9 @@ function createOpenFileTool(): ToolDefinition<ToolParameters, Record<string, unk
       }
 
       const sessionId = resolveSessionId(navCtx)
-      const bridge = host.bridge as PiframeGlobalHostBridge
-      let result: Awaited<ReturnType<PiframeGlobalHostBridge['navigation']['openFile']>>
+      let result: Awaited<ReturnType<NonNullable<HostNavigationBridge['navigation']>['openFile']>>
       try {
-        result = await bridge.navigation.openFile(
+        result = await host.bridge.navigation.openFile(
           targetPath,
           sessionId !== undefined ? { sessionId } : undefined
         )
@@ -713,11 +720,10 @@ function createOpenWorkspaceTool(): ToolDefinition<ToolParameters, Record<string
         return unavailableNavigationResult()
       }
 
-      const bridge = host.bridge as PiframeGlobalHostBridge
       const rawWorkspaceId = (params as OpenWorkspaceParams | undefined)?.workspaceId
       const targetWorkspaceId = typeof rawWorkspaceId === 'string' ? rawWorkspaceId.trim() : ''
       if (!targetWorkspaceId) {
-        const available = readVisibleWorkspaces(bridge)
+        const available = readVisibleWorkspaces(host.bridge)
         const baseError = 'A non-empty workspaceId is required.'
         return {
           content: [{ type: 'text', text: `${baseError}${formatWorkspaceHint(available)}` }],
@@ -727,14 +733,16 @@ function createOpenWorkspaceTool(): ToolDefinition<ToolParameters, Record<string
       }
 
       const sessionId = resolveSessionId(navCtx)
-      let result: Awaited<ReturnType<PiframeGlobalHostBridge['navigation']['openWorkspace']>>
+      let result: Awaited<
+        ReturnType<NonNullable<HostNavigationBridge['navigation']>['openWorkspace']>
+      >
       try {
-        result = await bridge.navigation.openWorkspace(
+        result = await host.bridge.navigation.openWorkspace(
           targetWorkspaceId,
           sessionId !== undefined ? { sessionId } : undefined
         )
       } catch (err) {
-        const available = readVisibleWorkspaces(bridge)
+        const available = readVisibleWorkspaces(host.bridge)
         const baseError = err instanceof Error ? err.message : String(err)
         return {
           content: [{ type: 'text', text: `${baseError}${formatWorkspaceHint(available)}` }],
@@ -748,7 +756,7 @@ function createOpenWorkspaceTool(): ToolDefinition<ToolParameters, Record<string
       }
 
       if (!result.ok) {
-        const available = readVisibleWorkspaces(bridge)
+        const available = readVisibleWorkspaces(host.bridge)
         const baseError =
           result.error || result.message || `Failed to open workspace "${targetWorkspaceId}".`
         return {

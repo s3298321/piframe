@@ -738,6 +738,21 @@ describe('OrganizerApp renderer workspace navigation handling', () => {
     expect(closeRes.ok).toBe(true)
     expect(harness.rpcCall).toHaveBeenCalledWith('organizer.setActiveItem', null)
     expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    // Open the Create modal and verify close_item dismisses it too
+    const createBtn = [...container.querySelectorAll<HTMLButtonElement>('header button')].find(
+      (btn) => btn.textContent?.includes('Tactical Goal')
+    )
+    expect(createBtn).toBeDefined()
+    act(() => {
+      createBtn!.click()
+    })
+    await flush()
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+
+    const closeCreateRes = await harness.dispatch('close_item')
+    expect(closeCreateRes.ok).toBe(true)
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
   })
 
   it('refuses open_item and set_filters targeting private: true items in snapshot (Review Focus #3)', async () => {

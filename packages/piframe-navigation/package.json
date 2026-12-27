@@ -3,6 +3,7 @@
   "version": "0.1.1",
   "description": "Zero-dependency host navigation bridge, Pi workspace navigation tool factory, and renderer subscription helper for piframe extensions",
   "type": "module",
+  "sideEffects": false,
   "license": "MIT",
   "homepage": "https://piframe.dev",
   "repository": {

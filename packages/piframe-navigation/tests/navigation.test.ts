@@ -228,5 +228,14 @@ describe('@piframe/navigation', () => {
       ok: false,
       error: 'Handler exploded'
     })
+
+    subscribeWorkspaceNavigation(navApi, () => {
+      throw new Error('Getter exploded')
+    })
+
+    expect(await registered?.({ action: 'anything' })).toEqual({
+      ok: false,
+      error: 'Getter exploded'
+    })
   })
 })

@@ -748,8 +748,11 @@ describe('OpenCourseApp workspace navigation + live PDF page jump + review launc
   })
 
   it('jumps to a new page on an already-open PDF without remounting or reloading (Review Focus #4)', async () => {
-    const { dispatchNavigate, activeViews, setPageCalls } = setupApp()
+    const { dispatchNavigate, activeViews, setPageCalls, rpcCall } = setupApp()
     await flush()
+
+    const countGetDocumentCalls = () =>
+      rpcCall.mock.calls.filter(([method]) => method === 'documents.get').length
 
     // Open doc-1 on page 2
     const firstRes = await dispatchNavigate({ view: 'document', document_id: 'doc-1', page: 2 })
@@ -761,6 +764,7 @@ describe('OpenCourseApp workspace navigation + live PDF page jump + review launc
     expect(pageInput).toBeTruthy()
     expect(pageInput.value).toBe('2')
     expect(pdfGetDocumentMock).toHaveBeenCalledTimes(1)
+    expect(countGetDocumentCalls()).toBe(1)
     const scrollTopAtPage2 = scrollContainer.scrollTop
     expect(scrollTopAtPage2).toBeGreaterThan(0)
 
@@ -770,8 +774,9 @@ describe('OpenCourseApp workspace navigation + live PDF page jump + review launc
     expect(secondRes.state).toMatchObject({ view: 'document', document_id: 'doc-1', page: 7 })
     await flush()
 
-    // Still the same PDF instance (no reload), now on page 7
+    // Still the same PDF instance (no reload) and no redundant client.getDocument RPC
     expect(pdfGetDocumentMock).toHaveBeenCalledTimes(1)
+    expect(countGetDocumentCalls()).toBe(1)
     expect(pageInput.value).toBe('7')
     expect(scrollContainer.scrollTop).toBeGreaterThan(scrollTopAtPage2)
     expect(setPageCalls).toContainEqual({ id: 'doc-1', page: 7 })
@@ -789,6 +794,7 @@ describe('OpenCourseApp workspace navigation + live PDF page jump + review launc
     expect(thirdRes.ok).toBe(true)
     await flush()
     expect(pageInput.value).toBe('7')
+    expect(countGetDocumentCalls()).toBe(1)
   })
 
   it('launches ReviewView when cards are due and returns sessionId + cardCount (Review Focus #4)', async () => {

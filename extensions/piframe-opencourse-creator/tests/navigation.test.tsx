@@ -15,7 +15,6 @@ import { createCourseCreatorTools } from '../index'
 import { CreatorApp } from '../src/renderer/CreatorApp'
 import { CreatorService } from '../src/main/creator-service'
 import type {
-  ActiveCreatorView,
   AuthoringCourse,
   CourseManifest,
   WorkspaceExtensionContext
@@ -235,6 +234,11 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
         ]
       }
     })
+    const saveRes = await service.runAuthoringTool('course_creator_save_course', {
+      course_id: courseId
+    })
+    expect(saveRes.ok).toBe(true)
+
     const els = await service.runAuthoringTool('course_creator_list_elements', {
       course_id: courseId
     })
@@ -357,6 +361,25 @@ describe('piframe-opencourse-creator Pi tool: course_creator_navigate', () => {
     expect(navigateWorkspace).not.toHaveBeenCalled()
   })
 
+  it('rejects overview navigation for unsaved_new courses and advises opening editor or saving first', async () => {
+    installHostNavigation()
+    const created = service.createCourse({ title: 'Unsaved Draft Course', version: '0.1.0' })
+    const courseId = created.document.courseId
+    const tool = getNavigateTool()
+
+    const res = await tool.execute(
+      'unsaved-ov',
+      { view: 'overview', course_id: courseId },
+      undefined,
+      undefined,
+      { cwd: vaultDir }
+    )
+    expect(res.isError).toBe(true)
+    expect(res.content[0]?.text).toMatch(/editor/i)
+    expect(res.content[0]?.text).toMatch(/course_creator_save_course/)
+    expect(navigateWorkspace).not.toHaveBeenCalled()
+  })
+
   it('validates course and ref from disk fallback when live creator bridge is absent', async () => {
     delete (globalThis as Record<string, unknown>).__PIFRAME_OPENCOURSE_CREATOR__
     installHostNavigation()
@@ -410,7 +433,6 @@ describe('piframe-opencourse-creator renderer: CreatorApp navigation & dirty-dra
   let container: HTMLDivElement
   let root: Root | null = null
   let navHandler: WorkspaceNavigationHandler | null = null
-  let activeViews: ActiveCreatorView[] = []
   let discardCalls: string[] = []
   let openChat: ReturnType<typeof vi.fn<() => void>>
 
@@ -427,14 +449,12 @@ describe('piframe-opencourse-creator renderer: CreatorApp navigation & dirty-dra
 
   const mountCreatorApp = async (courses: Record<string, AuthoringCourse>) => {
     navHandler = null
-    activeViews = []
     discardCalls = []
     openChat = vi.fn<() => void>()
 
     const rpcCall = vi.fn(async (method: string, params?: Record<string, unknown>) => {
       switch (method) {
         case 'context.setActiveView':
-          activeViews.push(params as ActiveCreatorView)
           return { ok: true }
         case 'courses.list':
           return Object.values(courses).map((c) => ({
@@ -633,6 +653,37 @@ describe('piframe-opencourse-creator renderer: CreatorApp navigation & dirty-dra
       container.querySelector<HTMLElement>('[data-authoring-preview-key]')?.dataset
         .authoringPreviewKey
     ).toBe('overview')
+  })
+
+  it('normalizes a cold-open block ref to its parent lesson, expands parent module, and activates the block element', async () => {
+    window.localStorage.setItem(
+      'piframe-creator:/tmp/vault:course-1:editor',
+      JSON.stringify({ mode: 'manual', selected: null, collapsed: [MOD_1_ID] })
+    )
+
+    await mountCreatorApp({
+      'course-1': makeAuthoringCourse('course-1', 'Rust Basics')
+    })
+
+    const res = await dispatchNav({
+      view: 'editor',
+      course_id: 'course-1',
+      ref: BLOCK_1_ID,
+      mode: 'manual'
+    })
+    expect(res.ok).toBe(true)
+    // Parent module is expanded and parent lesson is highlighted in the outline
+    const outline = container.querySelector('.author-outline')
+    expect(outline?.textContent).toContain('Move Semantics')
+    expect(outline?.querySelector('.outline-row.selected[aria-pressed="true"]')?.textContent).toContain(
+      'Move Semantics'
+    )
+    // Lesson workspace mounts with the target block present
+    expect(container.querySelector(`[data-element-id="${BLOCK_1_ID}"]`)).not.toBeNull()
+    expect(
+      container.querySelector<HTMLElement>('[data-authoring-preview-key]')?.dataset
+        .authoringPreviewKey
+    ).toBe(LESSON_1_ID)
   })
 
   it('blocks navigating away from a dirty course without opening ConfirmDialog and leaves edits untouched', async () => {

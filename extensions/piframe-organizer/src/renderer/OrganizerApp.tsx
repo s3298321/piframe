@@ -497,6 +497,7 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
       },
 
       close_item: () => {
+        setCreateModal(null)
         setActiveItem(null)
         return {
           ok: true,

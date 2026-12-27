@@ -44,6 +44,7 @@ jobs:
       - run: npm ci
       - run: npm run build:ui
       - run: npm run build:activity-log
+      - run: npm run build:navigation
       - run: npm run typecheck
       - run: npx vitest run tests/core/app-update.test.ts tests/main/updates.test.ts tests/main/update-install.test.ts tests/shared-contracts.test.ts tests/workspace/update-button.test.tsx tests/settings/settings-modal.test.tsx
       - run: npm run build

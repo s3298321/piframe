@@ -201,19 +201,31 @@ export function DocumentReaderView({
     }
   }, [])
 
+  const initialPageRef = useRef(initialPage)
+  initialPageRef.current = initialPage
+  const pageJumpRequestRef = useRef(pageJumpRequest)
+  pageJumpRequestRef.current = pageJumpRequest
+  const positionReadyRef = useRef(positionReady)
+  positionReadyRef.current = positionReady
+
   const refresh = useCallback(() => {
     void client
       .getDocument(documentId)
       .then((d) => {
         setDoc(d)
         setTitleDraft(d.title)
-        if (!initialPage && !pageJumpRequest && d.lastPage > 1 && !positionReady) {
+        if (
+          !initialPageRef.current &&
+          !pageJumpRequestRef.current &&
+          d.lastPage > 1 &&
+          !positionReadyRef.current
+        ) {
           setPage(d.lastPage)
           setPageInput(String(d.lastPage))
         }
       })
       .catch((err: Error) => setError(err.message))
-  }, [client, documentId, initialPage, pageJumpRequest, positionReady])
+  }, [client, documentId])
 
   useEffect(() => {
     refresh()
