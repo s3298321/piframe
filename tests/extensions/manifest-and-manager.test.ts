@@ -813,7 +813,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       const docs = await manager.callBackend('piframe-opencourse', 'documents.list')
       expect(docs).toEqual([])
 
-      // Pi's DefaultResourceLoader loads extensions/piframe-opencourse with zero errors and all 12 tools
+      // Pi's DefaultResourceLoader loads extensions/piframe-opencourse with zero errors and all 13 tools
       const loader = new DefaultResourceLoader({
         cwd: vaultDir,
         agentDir,
@@ -831,6 +831,7 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
         'opencourse_list_library',
         'opencourse_log_search',
         'opencourse_log_summary',
+        'opencourse_navigate',
         'opencourse_read_course_section',
         'opencourse_read_document_pages',
         'opencourse_read_notebook',

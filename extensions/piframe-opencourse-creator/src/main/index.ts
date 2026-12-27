@@ -21,6 +21,7 @@ import { CreatorService } from './creator-service'
 
 export interface OpenCourseCreatorHostBridge {
   vaultPath: string
+  getActiveView?: () => ActiveCreatorView
   runAuthoringTool: (
     toolName: string,
     rawArgs: unknown,
@@ -79,6 +80,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
 
   const bridge: OpenCourseCreatorHostBridge = {
     vaultPath,
+    getActiveView: () => service.getActiveView(),
     runAuthoringTool: (toolName, rawArgs, signal) =>
       service.runAuthoringTool(toolName, rawArgs, signal)
   }

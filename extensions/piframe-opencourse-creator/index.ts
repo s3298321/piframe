@@ -22,6 +22,7 @@ import {
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createActivityLogTools } from '@piframe/activity-log'
+import { createWorkspaceNavigationTool } from '@piframe/navigation'
 import {
   CREATOR_ACTIVITY_REL_ROOT,
   CREATOR_LOG_ACTIONS,
@@ -29,6 +30,11 @@ import {
   logCreatorActivity,
   snippetForSummary
 } from './src/shared/activity-log'
+import type {
+  ActiveCreatorView,
+  CourseCreatorNavigatePayload,
+  CourseCreatorNavigateView
+} from './src/shared/types'
 
 const OPENCOURSE_REL_ROOT = '.pi/piframe-extension-data/piframe-opencourse'
 const PAGE_CHARS = 24_000
@@ -80,6 +86,7 @@ interface PiExtensionAPI {
 
 interface CreatorHostBridge {
   vaultPath?: string
+  getActiveView?: () => ActiveCreatorView
   runAuthoringTool?: (
     toolName: string,
     rawArgs: unknown,
@@ -180,6 +187,113 @@ function assertSafeId(raw: unknown, label: string): string {
     throw new Error(`Invalid ${label}.`)
   }
   return raw.trim()
+}
+
+const VALID_NAVIGATE_VIEWS = new Set<CourseCreatorNavigateView>(['library', 'overview', 'editor'])
+
+const NON_SELECTABLE_KINDS = new Set([
+  'option',
+  'requirement',
+  'deliverable',
+  'support-file',
+  'starter-file',
+  'project-definition'
+])
+
+function hasSelectableRef(manifest: Record<string, any>, ref: string): boolean {
+  for (const mod of manifest.modules ?? []) {
+    if (mod?.nodeId === ref) return true
+    if (mod?.type === 'project') continue
+    for (const lesson of mod?.lessons ?? []) {
+      if (lesson?.nodeId === ref) return true
+      for (const block of lesson?.blocks ?? []) {
+        if (block?.nodeId === ref) return true
+      }
+      for (const card of lesson?.flashcards ?? []) {
+        if (card?.nodeId === ref) return true
+      }
+    }
+  }
+  return false
+}
+
+async function resolveActiveCourseId(bridge: CreatorHostBridge | null): Promise<string | null> {
+  if (!bridge) return null
+  if (typeof bridge.getActiveView === 'function') {
+    const view = bridge.getActiveView()
+    if (view && (view.kind === 'editor' || view.kind === 'overview') && view.courseId) {
+      return view.courseId
+    }
+    return null
+  }
+  if (typeof bridge.runAuthoringTool === 'function') {
+    const res = await bridge.runAuthoringTool('course_creator_get_active_context', {})
+    if (res.ok && res.result && typeof res.result === 'object') {
+      const view = (res.result as { activeView?: ActiveCreatorView | null }).activeView
+      if (view && (view.kind === 'editor' || view.kind === 'overview') && view.courseId) {
+        return view.courseId
+      }
+    }
+  }
+  return null
+}
+
+async function courseExistsInCreator(
+  vaultPath: string,
+  bridge: CreatorHostBridge | null,
+  courseId: string
+): Promise<boolean> {
+  if (typeof bridge?.runAuthoringTool === 'function') {
+    const res = await bridge.runAuthoringTool('course_creator_list_courses', {})
+    if (res.ok && res.result && typeof res.result === 'object') {
+      const courses = (res.result as { courses?: Array<{ course_id?: string }> }).courses
+      if (Array.isArray(courses)) {
+        return courses.some((c) => c?.course_id === courseId)
+      }
+    }
+    return false
+  }
+  const doc = readJson<RawDoc>(
+    path.join(vaultPath, OPENCOURSE_REL_ROOT, 'courses', courseId, 'document.json')
+  )
+  return Boolean(doc?.manifest && doc.source === 'created')
+}
+
+async function courseElementExistsInCreator(
+  vaultPath: string,
+  bridge: CreatorHostBridge | null,
+  courseId: string,
+  ref: string
+): Promise<boolean> {
+  if (typeof bridge?.runAuthoringTool === 'function') {
+    let cursor: number | null = 0
+    while (cursor !== null) {
+      const res = await bridge.runAuthoringTool('course_creator_list_elements', {
+        course_id: courseId,
+        cursor
+      })
+      if (!res.ok) return false
+      const payload = res.result as {
+        elements?: Array<{ ref?: string; kind?: string }>
+        nextCursor?: number | null
+      }
+      const elements = Array.isArray(payload?.elements) ? payload.elements : []
+      const match = elements.find((el) => el?.ref === ref)
+      if (match) {
+        return !match.kind || !NON_SELECTABLE_KINDS.has(match.kind)
+      }
+      cursor =
+        typeof payload?.nextCursor === 'number' && payload.nextCursor > cursor
+          ? payload.nextCursor
+          : null
+    }
+    return false
+  }
+  const doc = readJson<RawDoc>(
+    path.join(vaultPath, OPENCOURSE_REL_ROOT, 'courses', courseId, 'document.json')
+  )
+  if (!doc?.manifest || doc.source !== 'created') return false
+  return hasSelectableRef(doc.manifest, ref)
 }
 
 function visitRawNodes(
@@ -997,6 +1111,155 @@ export function createCourseCreatorTools(): PiToolDefinition<any, any>[] {
       seedEntityTypes: CREATOR_LOG_ENTITY_TYPES,
       actions: CREATOR_LOG_ACTIONS,
       resolveVaultPath
+    }),
+    createWorkspaceNavigationTool<
+      Record<string, unknown>,
+      'navigate',
+      CourseCreatorNavigatePayload
+    >({
+      name: 'course_creator_navigate',
+      label: 'Navigate Course Creator',
+      description:
+        'Switch to the Course Creator workspace in piframe and navigate to the courses library, a course overview, or the course editor (optionally focusing an element ref or switching between manual and AI editing modes).',
+      promptSnippet:
+        'Navigate Course Creator to the library, a course overview, or the course editor with optional element selection and editing mode',
+      promptGuidelines: [
+        'Use course_creator_navigate to open the Course Creator library, a course overview, or the course editor (and optionally focus an element ref or switch between manual and ai modes).',
+        'For overview or editor, course_id may be omitted to target the course currently active in Course Creator.',
+        'If the currently open course has unsaved changes, navigating away to another view or course is refused so edits are never lost; save with course_creator_save_course or ask the user first.'
+      ],
+      parameters: {
+        type: 'object',
+        properties: {
+          view: {
+            type: 'string',
+            enum: ['library', 'overview', 'editor'],
+            description: 'Target Course Creator view.'
+          },
+          course_id: {
+            type: 'string',
+            description:
+              'Course ID. Optional for overview and editor (defaults to the currently active course in Course Creator).'
+          },
+          ref: {
+            type: ['string', 'null'],
+            description:
+              'Optional element ref (module, lesson, project, block, or flashcard) to focus in the editor, or null for the course overview inside the editor.'
+          },
+          mode: {
+            type: 'string',
+            enum: ['manual', 'ai'],
+            description: 'Optional editor mode ("manual" or "ai") when opening or updating the editor.'
+          }
+        },
+        required: ['view'],
+        additionalProperties: false
+      },
+      extensionId: 'piframe-opencourse-creator',
+      workspaceId: 'opencourse-creator',
+      extensionLabel: 'Course Creator',
+      async prepare(rawParams, ctx) {
+        const rec =
+          rawParams && typeof rawParams === 'object' && !Array.isArray(rawParams)
+            ? rawParams
+            : {}
+        const view = rec.view as CourseCreatorNavigateView
+        if (typeof view !== 'string' || !VALID_NAVIGATE_VIEWS.has(view)) {
+          return { error: 'Invalid view. Choose one of: library, overview, editor.' }
+        }
+
+        const rawMode = rec.mode
+        let mode: 'manual' | 'ai' | undefined
+        if (rawMode !== undefined) {
+          if (rawMode !== 'manual' && rawMode !== 'ai') {
+            return { error: 'Invalid mode. Choose "manual" or "ai".' }
+          }
+          mode = rawMode
+        }
+
+        const rawRef = rec.ref
+        let ref: string | null | undefined
+        if (rawRef !== undefined) {
+          if (rawRef === null) {
+            ref = null
+          } else if (typeof rawRef === 'string' && rawRef.trim()) {
+            ref = rawRef.trim()
+          } else {
+            return { error: 'Invalid ref. Pass a non-empty element ref string or null.' }
+          }
+        }
+
+        if (view === 'library') {
+          return {
+            action: 'navigate',
+            payload: { view: 'library' },
+            summary: 'Opened Course Creator library.'
+          }
+        }
+
+        const vaultPath = resolveVaultPath(ctx)
+        if (!vaultPath) {
+          return { error: 'No active vault found.' }
+        }
+        const bridge = getLiveBridge(vaultPath)
+
+        let courseId: string
+        if (rec.course_id !== undefined) {
+          try {
+            courseId = assertSafeId(rec.course_id, 'course_id')
+          } catch (err) {
+            return { error: (err as Error).message }
+          }
+        } else {
+          const activeId = await resolveActiveCourseId(bridge)
+          if (!activeId) {
+            return {
+              error:
+                'No active course selected. Pass course_id (from course_creator_list_courses) or open a course first.'
+            }
+          }
+          courseId = activeId
+        }
+
+        const exists = await courseExistsInCreator(vaultPath, bridge, courseId)
+        if (!exists) {
+          return { error: `Course '${courseId}' not found.` }
+        }
+
+        if (view === 'overview') {
+          return {
+            action: 'navigate',
+            payload: { view: 'overview', course_id: courseId },
+            summary: `Opened course overview for '${courseId}' in Course Creator.`
+          }
+        }
+
+        if (typeof ref === 'string') {
+          const elementFound = await courseElementExistsInCreator(vaultPath, bridge, courseId, ref)
+          if (!elementFound) {
+            return { error: `Element '${ref}' was not found in course '${courseId}'.` }
+          }
+        }
+
+        const payload: CourseCreatorNavigatePayload = {
+          view: 'editor',
+          course_id: courseId,
+          ...(ref !== undefined ? { ref } : {}),
+          ...(mode !== undefined ? { mode } : {})
+        }
+        const suffixParts: string[] = []
+        if (typeof ref === 'string') suffixParts.push(`ref '${ref}'`)
+        else if (ref === null) suffixParts.push('course overview')
+        if (mode) suffixParts.push(`${mode} mode`)
+        return {
+          action: 'navigate',
+          payload,
+          summary:
+            suffixParts.length > 0
+              ? `Opened course '${courseId}' in Course Creator editor (${suffixParts.join(', ')}).`
+              : `Opened course '${courseId}' in Course Creator editor.`
+        }
+      }
     })
   ]
 }

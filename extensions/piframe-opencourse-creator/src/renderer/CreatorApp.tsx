@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { subscribeWorkspaceNavigation, type HostNavigationResult } from '@piframe/navigation'
 import { ConfirmDialog, PillBar } from '@piframe/ui/react'
-import type { ThemeState, WorkspaceExtensionContext } from '../shared/types'
+import type {
+  CourseCreatorNavigatePayload,
+  ThemeState,
+  WorkspaceExtensionContext
+} from '../shared/types'
 import { sameScreen, type CreatorScreen } from './routes'
 import { createCreatorClient } from './rpc-client'
 import { CourseEditorView, type CourseEditorHandle } from './views/CourseEditorView'
@@ -19,6 +24,10 @@ export function CreatorApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Ele
   const [topbarCenter, setTopbarCenter] = useState<HTMLDivElement | null>(null)
   const [topbarRight, setTopbarRight] = useState<HTMLDivElement | null>(null)
   const editorHandleRef = useRef<CourseEditorHandle | null>(null)
+  const screenRef = useRef<CreatorScreen>(screen)
+  screenRef.current = screen
+  const editorDirtyRef = useRef(editorDirty)
+  editorDirtyRef.current = editorDirty
 
   useEffect(() => {
     return ctx.onThemeChange?.((next) => setTheme(next))
@@ -44,6 +53,113 @@ export function CreatorApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Ele
   const commitNavigate = useCallback((next: CreatorScreen): void => {
     setScreen((prev) => (sameScreen(prev, next) ? prev : next))
   }, [])
+
+  useEffect(() => {
+    return subscribeWorkspaceNavigation(ctx.navigation, () => ({
+      navigate: (rawPayload: unknown): HostNavigationResult => {
+        const payload = (rawPayload ?? {}) as Partial<CourseCreatorNavigatePayload>
+        const view = payload.view
+        if (view !== 'library' && view !== 'overview' && view !== 'editor') {
+          return { ok: false, error: `Invalid view '${String(view)}'.` }
+        }
+        if (payload.mode !== undefined && payload.mode !== 'manual' && payload.mode !== 'ai') {
+          return { ok: false, error: `Invalid mode '${String(payload.mode)}'.` }
+        }
+
+        const current = screenRef.current
+        const dirty =
+          current.name === 'editor' &&
+          (editorDirtyRef.current.unsaved ||
+            editorDirtyRef.current.neverSaved ||
+            Boolean(editorHandleRef.current?.unsaved) ||
+            Boolean(editorHandleRef.current?.neverSaved))
+        const unsavedError =
+          'The currently open course has unsaved changes. Save it with course_creator_save_course or ask the user before navigating away.'
+
+        if (view === 'library') {
+          if (dirty) {
+            return { ok: false, error: unsavedError }
+          }
+          if (current.name === 'editor') {
+            void editorHandleRef.current?.discard().catch(() => {})
+          }
+          commitNavigate({ name: 'library' })
+          return { ok: true, state: { view: 'library' } }
+        }
+
+        const courseId = typeof payload.course_id === 'string' ? payload.course_id.trim() : ''
+        if (!courseId) {
+          return { ok: false, error: `Missing course_id for view '${view}'.` }
+        }
+
+        if (view === 'overview') {
+          if (dirty) {
+            return { ok: false, error: unsavedError }
+          }
+          if (current.name === 'editor') {
+            void editorHandleRef.current?.discard().catch(() => {})
+          }
+          commitNavigate({ name: 'overview', courseId })
+          return { ok: true, state: { view: 'overview', course_id: courseId } }
+        }
+
+        const leavingOpenCourse = current.name === 'editor' && current.courseId !== courseId
+        if (leavingOpenCourse && dirty) {
+          return { ok: false, error: unsavedError }
+        }
+
+        if (current.name === 'editor' && current.courseId === courseId) {
+          const handle = editorHandleRef.current
+          if (!handle) {
+            return { ok: false, error: `Course editor for '${courseId}' is not ready.` }
+          }
+          if (payload.ref !== undefined) {
+            const sel = handle.selectElement(payload.ref)
+            if (!sel.ok) {
+              return {
+                ok: false,
+                error:
+                  sel.error ??
+                  `Element '${String(payload.ref)}' was not found in course '${courseId}'.`
+              }
+            }
+          }
+          if (payload.mode !== undefined) {
+            handle.setMode(payload.mode)
+          }
+          return {
+            ok: true,
+            state: {
+              view: 'editor',
+              course_id: courseId,
+              ...(payload.ref !== undefined ? { ref: payload.ref } : {}),
+              ...(payload.mode !== undefined ? { mode: payload.mode } : {})
+            }
+          }
+        }
+
+        if (current.name === 'editor' && current.courseId !== courseId) {
+          void editorHandleRef.current?.discard().catch(() => {})
+        }
+        commitNavigate({
+          name: 'editor',
+          courseId,
+          ...(payload.ref !== undefined ? { initialSelected: payload.ref } : {}),
+          ...(payload.mode !== undefined ? { initialMode: payload.mode } : {}),
+          from: current.name === 'library' ? 'library' : 'overview'
+        })
+        return {
+          ok: true,
+          state: {
+            view: 'editor',
+            course_id: courseId,
+            ...(payload.ref !== undefined ? { ref: payload.ref } : {}),
+            ...(payload.mode !== undefined ? { mode: payload.mode } : {})
+          }
+        }
+      }
+    }))
+  }, [ctx.navigation, commitNavigate])
 
   const navigate = useCallback(
     (next: CreatorScreen): void => {
@@ -138,7 +254,8 @@ export function CreatorApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Ele
           <CourseEditorView
             key={screen.courseId}
             courseId={screen.courseId}
-            initialSelected={screen.initialSelected ?? null}
+            initialSelected={screen.initialSelected}
+            initialMode={screen.initialMode}
             vaultPath={ctx.vaultPath}
             appearance={theme.effectiveAppearance}
             client={client}
