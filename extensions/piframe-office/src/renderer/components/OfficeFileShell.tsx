@@ -12,10 +12,8 @@ import {
   AskAboutPill,
   Banner,
   Button,
-  FilePaneHeader,
   LoadingState,
-  StateCard,
-  type MenuItem
+  StateCard
 } from '@piframe/ui/react'
 import type {
   BinaryWarningResult,
@@ -23,6 +21,7 @@ import type {
   DocumentFileContentResult,
   DocumentPageMargins,
   FileHandlerContext,
+  FileHandlerHeaderMenuItem,
   OfficeExportPdfResult,
   OfficeSiblingFileResult,
   OfficeWriteResult,
@@ -702,8 +701,8 @@ export function OfficeFileShell({
   const isLegacyXls = isSpreadsheet && file.format === 'xls'
   const isEditable = (isDocument && !file.readOnly) || isSpreadsheet
 
-  const menuItems = useMemo<MenuItem[]>(() => {
-    const items: MenuItem[] = []
+  const menuItems = useMemo<FileHandlerHeaderMenuItem[]>(() => {
+    const items: FileHandlerHeaderMenuItem[] = []
     if (isDocument) {
       items.push({
         id: 'wide-text',
@@ -744,17 +743,8 @@ export function OfficeFileShell({
         }
       })
     }
-    items.push({
-      id: 'reveal-in-finder',
-      label: 'Reveal in Finder',
-      separatorBefore: items.length > 0,
-      onSelect: () => {
-        ctx.onRevealInFinder?.()
-      }
-    })
     return items
   }, [
-    ctx,
     exportingPdf,
     handleConvertToModern,
     handleExportPdf,
@@ -768,6 +758,18 @@ export function OfficeFileShell({
 
   const statusTone =
     status === 'Not saved' ? 'err' : status === 'Saving…' ? 'dirty' : 'muted'
+
+  useEffect(() => {
+    ctx.header?.setBadge(formatBadge || null)
+  }, [ctx.header, formatBadge])
+
+  useEffect(() => {
+    ctx.header?.setStatus(status || null, statusTone)
+  }, [ctx.header, status, statusTone])
+
+  useEffect(() => {
+    ctx.header?.setMenuItems(menuItems)
+  }, [ctx.header, menuItems])
 
   const clampedOffer = offer
     ? {
@@ -784,16 +786,6 @@ export function OfficeFileShell({
       data-office-appearance={theme.effectiveAppearance}
       style={{ '--reading-scale': String(textScale) } as CSSProperties}
     >
-      <FilePaneHeader
-        title={file?.name ?? fileName}
-        titleTooltip={filePath}
-        badge={formatBadge || undefined}
-        status={status || undefined}
-        statusTone={statusTone}
-        menuItems={menuItems}
-        menuHeading="File options"
-        menuLabel="File options"
-      />
 
       {error && (
         <Banner
