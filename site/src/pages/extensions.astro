@@ -110,6 +110,9 @@ function buildSearchIndex(ext: (typeof extensions)[number]): string {
                 type="button"
                 class="ext-card-shot"
                 data-lightbox-trigger={ext.name}
+                data-lightbox-dark={ext.screenshot.fullDark ?? ext.screenshot.dark}
+                data-lightbox-light={ext.screenshot.fullLight ?? ext.screenshot.light}
+                data-lightbox-alt={ext.screenshot.alt}
                 aria-label={`Inspect ${ext.name} screenshot`}
               >
                 <figure class="window-frame ext-card-frame">

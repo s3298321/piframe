@@ -1,13 +1,13 @@
 ---
+import { getImage } from 'astro:assets'
 import Base from '../layouts/Base.astro'
 import DownloadButton from '../components/DownloadButton.astro'
 import GitHubButton from '../components/GitHubButton.astro'
+import HeroDemo from '../components/HeroDemo.astro'
 import Icon from '../components/Icon.astro'
 import WindowFrame from '../components/WindowFrame.astro'
 import { SITE } from '../site.config'
 import { extensions, release } from '../lib/data'
-import heroDark from '../assets/screens/hero-dark.png'
-import heroLight from '../assets/screens/hero-light.png'
 import notebookDark from '../assets/screens/notebook-dark.png'
 import notebookLight from '../assets/screens/notebook-light.png'
 import officeDark from '../assets/screens/office-dark.png'
@@ -124,6 +124,22 @@ const useCases = [
   }
 ] as const
 
+const useCaseItems = await Promise.all(
+  useCases.map(async (item) => {
+    const [fullDark, fullLight] = await Promise.all([
+      getImage({ src: item.dark, width: 2880, format: 'webp', quality: 94 }),
+      getImage({ src: item.light, width: 2880, format: 'webp', quality: 94 })
+    ])
+    return {
+      ...item,
+      fullDark: fullDark.src,
+      fullLight: fullLight.src,
+      fullWidth: fullDark.attributes.width,
+      fullHeight: fullDark.attributes.height
+    }
+  })
+)
+
 const jsonLd = {
   '@context': 'https://schema.org',
   '@type': 'SoftwareApplication',
@@ -167,14 +183,7 @@ const jsonLd = {
         </ul>
       </div>
 
-      <WindowFrame
-        dark={heroDark}
-        light={heroLight}
-        alt="piframe workspace showing a research folder tree on the left, a live-preview Markdown review with a KaTeX LCOS equation and comparison table in the center, and a Pi side chat checking table figures against a benchmark PDF on the right."
-        eager
-        widths={[720, 1080, 1440]}
-        sizes="(max-width: 980px) 100vw, 58vw"
-      />
+      <HeroDemo />
     </div>
   </section>
 
@@ -297,7 +306,7 @@ const jsonLd = {
           dark={notebookDark}
           light={notebookLight}
           alt="piframe-notebook displaying a Python Jupyter notebook with sensitivity calculation code, stdout table, and inline SVG bar chart beside a Pi side chat."
-          widths={[720, 1120, 1440]}
+          widths={[720, 1440, 2240, 2880]}
           sizes="(max-width: 980px) 100vw, 1120px"
         />
         <div class="showcase-caption">
@@ -326,7 +335,7 @@ const jsonLd = {
           dark={officeDark}
           light={officeLight}
           alt="piframe-office editing a multi-sheet Excel budget spreadsheet with live SUM formulas in the formula bar beside a Pi side chat."
-          widths={[720, 1120, 1440]}
+          widths={[720, 1440, 2240, 2880]}
           sizes="(max-width: 980px) 100vw, 1120px"
         />
         <div class="showcase-caption">
@@ -355,7 +364,7 @@ const jsonLd = {
           dark={organizerDark}
           light={organizerLight}
           alt="piframe-organizer Kanban workspace showing Requires action, Requires routine, and Waiting columns with cards linked directly to notebook, spreadsheet, and PDF files."
-          widths={[720, 1120, 1440]}
+          widths={[720, 1440, 2240, 2880]}
           sizes="(max-width: 980px) 100vw, 1120px"
         />
         <div class="showcase-caption">
@@ -384,7 +393,7 @@ const jsonLd = {
           dark={extDark}
           light={extLight}
           alt="Settings modal on the Extensions tab showing This Vault and Global scope toggle, project trust status, package installer, and built-in MCP and Codemode extensions."
-          widths={[720, 1120, 1440]}
+          widths={[720, 1440, 2240, 2880]}
           sizes="(max-width: 980px) 100vw, 1120px"
         />
         <div class="showcase-caption">
@@ -418,12 +427,17 @@ const jsonLd = {
       </header>
 
       <div class="use-cases-grid">
-        {useCases.map((item) => (
+        {useCaseItems.map((item) => (
           <article class="use-case-card">
             <button
               type="button"
               class="use-case-shot"
               data-lightbox-trigger={item.role}
+              data-lightbox-dark={item.fullDark}
+              data-lightbox-light={item.fullLight}
+              data-lightbox-alt={item.alt}
+              data-lightbox-width={item.fullWidth}
+              data-lightbox-height={item.fullHeight}
               aria-label={`Inspect ${item.role} screenshot`}
             >
               <WindowFrame

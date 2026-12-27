@@ -1,0 +1,207 @@
+---
+/**
+ * Interactive static simulation of the piframe workspace for the homepage hero:
+ * a thin Markdown note pane beside an authentic Pi side chat panel.
+ * Renders complete, legible HTML with zero JS and zero inline styles; site.ts
+ * enhances it with live simulated turns, quote-from-note, and file-edit updates.
+ */
+import Icon from './Icon.astro'
+---
+<div
+  class="hero-demo"
+  data-hero-demo
+  role="region"
+  aria-label="Interactive piframe workspace preview: Markdown note beside Pi side chat"
+>
+  <div class="hero-demo-titlebar">
+    <span class="hero-demo-dots" aria-hidden="true">
+      <i></i><i></i><i></i>
+    </span>
+    <span class="hero-demo-win-title">literature-review.md</span>
+    <span class="hero-demo-assistant-chip">
+      <Icon name="panel-right" size={12} />
+      <span>Assistant</span>
+    </span>
+  </div>
+
+  <div class="hero-demo-panes">
+    <!-- Thin Markdown note pane -->
+    <section class="hero-md-pane" aria-label="Markdown document">
+      <header class="hero-pane-head">
+        <span class="hero-pane-title">literature-review.md</span>
+        <span class="hero-md-status" data-hero-save-status>Saved</span>
+      </header>
+
+      <div class="hero-md-body">
+        <h2 class="hero-md-h1">Grid Storage Cost Review</h2>
+        <p class="hero-md-p">
+          4-hour utility storage systems across Q3 telemetry (<code>r = 6.5%</code>).
+        </p>
+
+        <h3 class="hero-md-h2">Chemistry comparison</h3>
+        <div class="hero-md-table-wrap">
+          <table class="hero-md-table">
+            <thead>
+              <tr>
+                <th scope="col">Chemistry</th>
+                <th scope="col" class="num">RTE</th>
+                <th scope="col" class="num">LCOS</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>LFP (2026)</td>
+                <td class="num">88.4%</td>
+                <td class="num">$112</td>
+              </tr>
+              <tr
+                class="hero-md-row-interactive"
+                data-hero-quote-row
+                tabindex="0"
+                role="button"
+                aria-label="Quote Sodium-ion row in Pi chat"
+                title="Click to quote in Pi chat"
+              >
+                <td>
+                  <span class="hero-md-row-label">Sodium-ion</span>
+                  <span class="hero-md-ask-hint" aria-hidden="true">Ask Pi</span>
+                </td>
+                <td class="num">
+                  <span class="hero-md-cell-val" data-hero-rte-cell>84.1%</span>
+                </td>
+                <td class="num">$124</td>
+              </tr>
+              <tr>
+                <td>Vanadium flow</td>
+                <td class="num">72.5%</td>
+                <td class="num">$161</td>
+              </tr>
+              <tr>
+                <td>Pumped hydro</td>
+                <td class="num">79.0%</td>
+                <td class="num">$98</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="hero-md-h2">Findings</h3>
+        <ul class="hero-md-list">
+          <li><strong>LFP leads</strong> 4-hr dispatch under <code>r = 6.5%</code>.</li>
+          <li>Confirm 8.5% sweep in <code>cohort-telemetry.ipynb</code>.</li>
+          <li class="hero-md-footnote" data-hero-footnote hidden>
+            <strong>Footnote:</strong> Sodium-ion RTE aligned to Table 2 median (<code>83.5%</code>).
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Pi Side Chat simulation pane -->
+    <section class="hero-chat-pane" aria-label="Pi side chat simulation">
+      <header class="hero-chat-head">
+        <span class="hero-chat-head-icon" aria-hidden="true">
+          <Icon name="arrow-left" size={13} />
+        </span>
+        <span class="hero-chat-title">Literature review &amp; LCOS check</span>
+        <button
+          type="button"
+          class="hero-chat-reset"
+          data-hero-reset
+          aria-label="Reset chat simulation"
+          title="Reset simulation"
+        >
+          <Icon name="rotate-ccw" size={12} />
+        </button>
+      </header>
+
+      <div class="hero-chat-thread" data-hero-thread aria-live="polite">
+        <!-- Initial static exchange (complete on first paint & without JS) -->
+        <div class="hero-turn hero-turn-user">
+          <div class="hero-bubble">
+            Check the table in <code>literature-review.md</code> against <code>storage-benchmark-2026.pdf</code>.
+          </div>
+        </div>
+
+        <div class="hero-turn hero-turn-assistant">
+          <details class="hero-tool-summary">
+            <summary class="hero-tool-toggle">
+              <Icon name="wrench" size={11} />
+              <span>1 tool call</span>
+              <Icon name="chevron-right" size={11} class="hero-tool-chevron" />
+            </summary>
+            <div class="hero-tool-card">
+              <div class="hero-tool-head">
+                <span>read papers/storage-benchmark-2026.pdf</span>
+                <span class="hero-tool-ok">done</span>
+              </div>
+              <pre class="hero-tool-body">Table 2 (n=48): LFP 88.4% · Na-ion 83.5% · VRFB 72.5% · Hydro 79.0%</pre>
+            </div>
+          </details>
+          <div class="hero-assistant-text">
+            <p>
+              <strong>LFP</strong> and <strong>Pumped hydro</strong> match Table 2.{' '}
+              <strong>Sodium-ion</strong> is listed at <code>84.1%</code>—0.6 pts above the{' '}
+              <code>83.5%</code> published median.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-chat-footer">
+        <div class="hero-prompt-chips" data-hero-chips aria-label="Try a simulated prompt">
+          <button type="button" class="hero-chip-btn" data-hero-action="fix-note">
+            Update to 83.5%
+          </button>
+          <button type="button" class="hero-chip-btn" data-hero-action="compare">
+            LFP vs. hydro
+          </button>
+          <button type="button" class="hero-chip-btn" data-hero-action="quote">
+            Quote row
+          </button>
+        </div>
+
+        <form class="hero-composer-box" data-hero-form>
+          <div class="hero-composer-quote" data-hero-composer-quote hidden>
+            <div class="hero-quote-head">
+              <span class="hero-quote-label">LITERATURE-REVIEW.MD</span>
+              <button
+                type="button"
+                class="hero-quote-clear"
+                data-hero-quote-clear
+                aria-label="Remove quoted passage"
+              >
+                <Icon name="x" size={11} />
+              </button>
+            </div>
+            <blockquote data-hero-quote-text></blockquote>
+          </div>
+
+          <input
+            type="text"
+            class="hero-composer-input"
+            data-hero-input
+            placeholder="Ask anything, / for commands..."
+            aria-label="Send a simulated message to Pi"
+            autocomplete="off"
+          />
+          <div class="hero-composer-bar">
+            <span class="hero-model-meta">
+              <span class="hero-model-mark" aria-hidden="true">A\</span>
+              <span>Claude Fable 5</span>
+              <span class="hero-model-sep" aria-hidden="true">·</span>
+              <span>Medium</span>
+            </span>
+            <button
+              type="submit"
+              class="hero-send-btn"
+              data-hero-send
+              aria-label="Send message"
+            >
+              <Icon name="arrow-up" size={13} />
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </div>
+</div>

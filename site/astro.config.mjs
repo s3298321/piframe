@@ -22,8 +22,8 @@ export default defineConfig({
   markdown: { syntaxHighlight: false },
   image: {
     service: sharpImageService({
-      avif: { quality: 70 },
-      webp: { quality: 88, smartSubsample: true }
+      avif: { quality: 84 },
+      webp: { quality: 92, smartSubsample: true }
     })
   },
   integrations: [sitemap({ filter: (page) => !/\/(?:404|docs)\/?$/.test(page) })],

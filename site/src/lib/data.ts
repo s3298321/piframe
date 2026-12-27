@@ -19,6 +19,8 @@ export interface Release {
 export interface ExtensionScreenshot {
   dark: string
   light: string
+  fullDark?: string
+  fullLight?: string
   alt: string
 }
 

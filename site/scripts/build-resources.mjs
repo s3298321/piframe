@@ -146,11 +146,15 @@ export function scanExtensions(repoDir) {
           ? {
               dark: `/extensions/${dir}/preview.webp`,
               light: `/extensions/${dir}/preview.webp`,
+              fullDark: `/extensions/${dir}/preview-full.webp`,
+              fullLight: `/extensions/${dir}/preview-full.webp`,
               alt: foundShot.alt
             }
           : {
               dark: `/extensions/${dir}/preview-dark.webp`,
               light: `/extensions/${dir}/preview-light.webp`,
+              fullDark: `/extensions/${dir}/preview-dark-full.webp`,
+              fullLight: `/extensions/${dir}/preview-light-full.webp`,
               alt: foundShot.alt
             }
         : null
@@ -510,19 +514,31 @@ async function syncExtensionScreenshots(repoDir, pubDir, extensions) {
       tasks.push(
         sharp(found.darkSource)
           .resize({ width: 1440, withoutEnlargement: true })
-          .webp({ quality: 88 })
-          .toFile(join(destDir, 'preview.webp'))
+          .webp({ quality: 92, smartSubsample: true })
+          .toFile(join(destDir, 'preview.webp')),
+        sharp(found.darkSource)
+          .resize({ width: 2880, withoutEnlargement: true })
+          .webp({ quality: 94, smartSubsample: true })
+          .toFile(join(destDir, 'preview-full.webp'))
       )
     } else {
       tasks.push(
         sharp(found.darkSource)
           .resize({ width: 1440, withoutEnlargement: true })
-          .webp({ quality: 88 })
+          .webp({ quality: 92, smartSubsample: true })
           .toFile(join(destDir, 'preview-dark.webp')),
         sharp(found.lightSource)
           .resize({ width: 1440, withoutEnlargement: true })
-          .webp({ quality: 88 })
-          .toFile(join(destDir, 'preview-light.webp'))
+          .webp({ quality: 92, smartSubsample: true })
+          .toFile(join(destDir, 'preview-light.webp')),
+        sharp(found.darkSource)
+          .resize({ width: 2880, withoutEnlargement: true })
+          .webp({ quality: 94, smartSubsample: true })
+          .toFile(join(destDir, 'preview-dark-full.webp')),
+        sharp(found.lightSource)
+          .resize({ width: 2880, withoutEnlargement: true })
+          .webp({ quality: 94, smartSubsample: true })
+          .toFile(join(destDir, 'preview-light-full.webp'))
       )
     }
   }

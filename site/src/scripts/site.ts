@@ -244,12 +244,55 @@ if (lightbox) {
   const bodyEl = lightbox.querySelector<HTMLElement>('[data-lightbox-body]')
   const closeBtn = lightbox.querySelector<HTMLButtonElement>('[data-lightbox-close]')
 
+  const createLightboxImg = (
+    src: string,
+    alt: string,
+    className: string | null,
+    width?: string,
+    height?: string
+  ): HTMLImageElement => {
+    const img = document.createElement('img')
+    img.src = src
+    img.alt = alt
+    img.decoding = 'async'
+    if (className) img.className = className
+    if (width) img.setAttribute('width', width)
+    if (height) img.setAttribute('height', height)
+    return img
+  }
+
   for (const trigger of document.querySelectorAll<HTMLButtonElement>('[data-lightbox-trigger]')) {
     trigger.addEventListener('click', () => {
-      const frame = trigger.querySelector('.window-frame')
-      if (!frame || !bodyEl) return
+      if (!bodyEl) return
       if (titleEl) titleEl.textContent = trigger.dataset['lightboxTrigger'] ?? ''
-      bodyEl.replaceChildren(frame.cloneNode(true))
+
+      const fullDark = trigger.dataset['lightboxDark']
+      const fullLight = trigger.dataset['lightboxLight']
+      const alt = trigger.dataset['lightboxAlt'] ?? ''
+      const width = trigger.dataset['lightboxWidth']
+      const height = trigger.dataset['lightboxHeight']
+
+      if (fullDark) {
+        const figure = document.createElement('figure')
+        figure.className = 'window-frame'
+        if (!fullLight || fullDark === fullLight) {
+          figure.append(createLightboxImg(fullDark, alt, null, width, height))
+        } else {
+          const darkWrap = document.createElement('span')
+          darkWrap.className = 'theme-pic-dark'
+          darkWrap.append(createLightboxImg(fullDark, alt, null, width, height))
+          const lightWrap = document.createElement('span')
+          lightWrap.className = 'theme-pic-light'
+          lightWrap.append(createLightboxImg(fullLight, alt, null, width, height))
+          figure.append(darkWrap, lightWrap)
+        }
+        bodyEl.replaceChildren(figure)
+      } else {
+        const frame = trigger.querySelector('.window-frame')
+        if (!frame) return
+        bodyEl.replaceChildren(frame.cloneNode(true))
+      }
+
       if (!lightbox.open) lightbox.showModal()
     })
   }
@@ -258,6 +301,298 @@ if (lightbox) {
   lightbox.addEventListener('click', (event) => {
     if (event.target === lightbox) lightbox.close()
   })
+}
+
+/* ---------- hero interactive workspace & chat simulation ---------- */
+const heroDemo = document.querySelector<HTMLElement>('[data-hero-demo]')
+if (heroDemo) {
+  const thread = heroDemo.querySelector<HTMLElement>('[data-hero-thread]')
+  const form = heroDemo.querySelector<HTMLFormElement>('[data-hero-form]')
+  const input = heroDemo.querySelector<HTMLInputElement>('[data-hero-input]')
+  const sendBtn = heroDemo.querySelector<HTMLButtonElement>('[data-hero-send]')
+  const resetBtn = heroDemo.querySelector<HTMLButtonElement>('[data-hero-reset]')
+  const rteCell = heroDemo.querySelector<HTMLElement>('[data-hero-rte-cell]')
+  const footnote = heroDemo.querySelector<HTMLElement>('[data-hero-footnote]')
+  const saveStatus = heroDemo.querySelector<HTMLElement>('[data-hero-save-status]')
+  const quoteRow = heroDemo.querySelector<HTMLElement>('[data-hero-quote-row]')
+  const composerQuote = heroDemo.querySelector<HTMLElement>('[data-hero-composer-quote]')
+  const composerQuoteText = heroDemo.querySelector<HTMLElement>('[data-hero-quote-text]')
+  const quoteClearBtn = heroDemo.querySelector<HTMLButtonElement>('[data-hero-quote-clear]')
+  const chipBtns = [...heroDemo.querySelectorAll<HTMLButtonElement>('[data-hero-action]')]
+
+  if (thread && form && input && sendBtn) {
+    const initialThreadHtml = thread.innerHTML
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    let busy = false
+    let noteFixed = false
+    let attachedQuote: string | null = null
+    let timers: number[] = []
+    let autoPlayCancelled = false
+
+    const clearTimers = (): void => {
+      for (const id of timers) window.clearTimeout(id)
+      timers = []
+    }
+
+    const schedule = (fn: () => void, ms: number): void => {
+      const id = window.setTimeout(fn, reducedMotion ? 0 : ms)
+      timers.push(id)
+    }
+
+    const scrollThread = (): void => {
+      thread.scrollTop = thread.scrollHeight
+      window.requestAnimationFrame(() => {
+        thread.scrollTop = thread.scrollHeight
+      })
+    }
+
+    const setBusy = (next: boolean): void => {
+      busy = next
+      sendBtn.disabled = next
+      for (const btn of chipBtns) btn.disabled = next
+    }
+
+    const setQuote = (text: string | null): void => {
+      attachedQuote = text
+      if (composerQuote && composerQuoteText) {
+        composerQuote.hidden = !text
+        composerQuoteText.textContent = text ?? ''
+      }
+      quoteRow?.classList.toggle('is-quoted', Boolean(text))
+    }
+
+    const appendUserTurn = (text: string, quote: string | null = null): void => {
+      const turn = document.createElement('div')
+      turn.className = 'hero-turn hero-turn-user is-entering'
+      const bubble = document.createElement('div')
+      bubble.className = 'hero-bubble'
+      if (quote) {
+        const card = document.createElement('div')
+        card.className = 'hero-quote-card'
+        card.innerHTML = `<div class="hero-quote-head"><span class="hero-quote-label">LITERATURE-REVIEW.MD</span></div><blockquote>${escapeHtml(quote)}</blockquote>`
+        bubble.append(card)
+      }
+      const msg = document.createElement('span')
+      msg.textContent = text
+      bubble.append(msg)
+      turn.append(bubble)
+      thread.append(turn)
+      scrollThread()
+    }
+
+    const appendTyping = (): HTMLElement => {
+      const turn = document.createElement('div')
+      turn.className = 'hero-turn hero-turn-assistant'
+      turn.innerHTML = '<div class="hero-typing" aria-label="Pi is thinking"><i></i><i></i><i></i></div>'
+      thread.append(turn)
+      scrollThread()
+      return turn
+    }
+
+    interface SimResponse {
+      toolName?: string
+      toolOutput?: string
+      replyHtml: string
+      onComplete?: () => void
+    }
+
+    const appendAssistantTurn = (res: SimResponse): void => {
+      const turn = document.createElement('div')
+      turn.className = 'hero-turn hero-turn-assistant is-entering'
+
+      if (res.toolName && res.toolOutput) {
+        const details = document.createElement('details')
+        details.className = 'hero-tool-summary'
+        details.innerHTML =
+          `<summary class="hero-tool-toggle">` +
+          `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"/></svg>` +
+          `<span>1 tool call</span>` +
+          `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="hero-tool-chevron" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>` +
+          `</summary>` +
+          `<div class="hero-tool-card">` +
+          `<div class="hero-tool-head"><span>${escapeHtml(res.toolName)}</span><span class="hero-tool-ok">done</span></div>` +
+          `<pre class="hero-tool-body">${escapeHtml(res.toolOutput)}</pre>` +
+          `</div>`
+        turn.append(details)
+      }
+
+      const body = document.createElement('div')
+      body.className = 'hero-assistant-text'
+      body.innerHTML = res.replyHtml
+      turn.append(body)
+      thread.append(turn)
+      res.onComplete?.()
+      scrollThread()
+    }
+
+    const applyNoteFix = (): void => {
+      noteFixed = true
+      if (rteCell) {
+        rteCell.textContent = '83.5%'
+        rteCell.classList.add('is-updated')
+      }
+      if (footnote) footnote.hidden = false
+      if (saveStatus) {
+        saveStatus.textContent = 'Updated'
+        saveStatus.classList.add('is-updated')
+        schedule(() => {
+          saveStatus.textContent = 'Saved'
+          saveStatus.classList.remove('is-updated')
+        }, 1800)
+      }
+      const fixBtn = heroDemo.querySelector<HTMLButtonElement>('[data-hero-action="fix-note"]')
+      if (fixBtn) fixBtn.hidden = true
+    }
+
+    const runExchange = (userText: string, quote: string | null, response: SimResponse): void => {
+      if (busy) return
+      autoPlayCancelled = true
+      setBusy(true)
+      setQuote(null)
+      appendUserTurn(userText, quote)
+      const typing = appendTyping()
+      schedule(() => {
+        typing.remove()
+        appendAssistantTurn(response)
+        setBusy(false)
+      }, 650)
+    }
+
+    const triggerFixNote = (): void => {
+      runExchange('Yes—update Sodium-ion to 83.5% and add a footnote.', null, {
+        toolName: 'edit notes/literature-review.md',
+        toolOutput: '- | Sodium-ion | 84.1% | $124 |\n+ | Sodium-ion | 83.5% | $124 |\n+ - Footnote: Sodium-ion RTE aligned to Table 2 median (83.5%).',
+        replyHtml:
+          '<p>Updated Sodium-ion RTE to <code>83.5%</code> and added the Table 2 footnote in <code>literature-review.md</code>.</p>',
+        onComplete: applyNoteFix
+      })
+    }
+
+    const triggerCompare = (): void => {
+      runExchange('Compare LFP vs. pumped hydro at r = 8.5%.', null, {
+        toolName: 'read papers/storage-benchmark-2026.pdf',
+        toolOutput: 'Section 3: r=6.5% -> 8.5% | Pumped hydro +13.3% ($98 -> $111/MWh) | LFP +8.0% ($112 -> $121/MWh)',
+        replyHtml:
+          '<p>At <code>r = 8.5%</code>, <strong>pumped hydro</strong> rises <strong>+13.3%</strong> (front-loaded civil capex), while <strong>LFP</strong> rises <strong>+8.0%</strong> with no site-retrofit constraints.</p>'
+      })
+    }
+
+    const triggerQuoteRow = (): void => {
+      const rte = noteFixed ? '83.5%' : '84.1%'
+      const quote = `Sodium-ion · ${rte} RTE · $124/MWh`
+      runExchange('Why keep Sodium-ion in the memo if RTE trails LFP?', quote, {
+        toolName: 'read papers/storage-benchmark-2026.pdf',
+        toolOutput: 'Sodium-ion pilot: $149/kWh capex (lowest), strong cold-weather retention, 83.5% median AC RTE',
+        replyHtml:
+          '<p>It has the lowest upfront capex (<code>$149/kWh</code>) and strong cold-weather retention—worth flagging as a pilot option despite the <strong>4.9 pt</strong> RTE gap.</p>'
+      })
+    }
+
+    const resolveCustomReply = (text: string, quote: string | null): SimResponse => {
+      const q = text.toLowerCase()
+      if ((q.includes('update') || q.includes('fix') || q.includes('83.5') || q.includes('footnote')) && !noteFixed) {
+        return {
+          toolName: 'edit notes/literature-review.md',
+          toolOutput: '- | Sodium-ion | 84.1% | $124 |\n+ | Sodium-ion | 83.5% | $124 |\n+ - Footnote: Sodium-ion RTE aligned to Table 2 median (83.5%).',
+          replyHtml:
+            '<p>Done—updated Sodium-ion RTE to <code>83.5%</code> and appended the footnote in <code>literature-review.md</code>.</p>',
+          onComplete: applyNoteFix
+        }
+      }
+      if (q.includes('hydro') || q.includes('lfp') || q.includes('8.5') || q.includes('discount')) {
+        return {
+          toolName: 'read papers/storage-benchmark-2026.pdf',
+          toolOutput: 'LFP +8.0% ($112 -> $121/MWh) | Pumped hydro +13.3% ($98 -> $111/MWh) at r = 8.5%',
+          replyHtml:
+            '<p>Under <code>r = 8.5%</code>, <strong>LFP</strong> (+8.0%) is less rate-sensitive than <strong>pumped hydro</strong> (+13.3%) and avoids siting friction.</p>'
+        }
+      }
+      if (q.includes('sodium') || q.includes('na-ion') || quote) {
+        return {
+          replyHtml:
+            '<p><strong>Sodium-ion</strong> offers the lowest capex (<code>$149/kWh</code>) and solid cold-weather performance, though median AC RTE (<code>83.5%</code>) still trails LFP.</p>'
+        }
+      }
+      return {
+        replyHtml:
+          '<p>This is a static preview on <code>piframe.dev</code>. In the Mac app, Pi reads and edits your local folder directly and shares sessions with <code>pi</code> CLI.</p>'
+      }
+    }
+
+    for (const btn of chipBtns) {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset['heroAction']
+        if (action === 'fix-note') triggerFixNote()
+        else if (action === 'compare') triggerCompare()
+        else if (action === 'quote') triggerQuoteRow()
+      })
+    }
+
+    const handleQuoteRowActivate = (): void => {
+      autoPlayCancelled = true
+      const rte = noteFixed ? '83.5%' : '84.1%'
+      setQuote(`Sodium-ion · ${rte} RTE · $124/MWh`)
+      input.focus()
+      if (!input.value.trim()) {
+        input.value = 'Why keep Sodium-ion in the memo?'
+      }
+    }
+
+    quoteRow?.addEventListener('click', handleQuoteRowActivate)
+    quoteRow?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        handleQuoteRowActivate()
+      }
+    })
+
+    quoteClearBtn?.addEventListener('click', () => setQuote(null))
+
+    input.addEventListener('focus', () => {
+      autoPlayCancelled = true
+    })
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault()
+      const text = input.value.trim()
+      if (!text || busy) return
+      const currentQuote = attachedQuote
+      input.value = ''
+      runExchange(text, currentQuote, resolveCustomReply(text, currentQuote))
+    })
+
+    resetBtn?.addEventListener('click', () => {
+      clearTimers()
+      autoPlayCancelled = true
+      busy = false
+      noteFixed = false
+      setBusy(false)
+      setQuote(null)
+      input.value = ''
+      thread.innerHTML = initialThreadHtml
+      if (rteCell) {
+        rteCell.textContent = '84.1%'
+        rteCell.classList.remove('is-updated')
+      }
+      if (footnote) footnote.hidden = true
+      if (saveStatus) {
+        saveStatus.textContent = 'Saved'
+        saveStatus.classList.remove('is-updated')
+      }
+      const fixBtn = heroDemo.querySelector<HTMLButtonElement>('[data-hero-action="fix-note"]')
+      if (fixBtn) fixBtn.hidden = false
+      thread.scrollTop = 0
+    })
+
+    // Gentle one-shot auto-play of the note-edit turn once hero is visible (skipped on reduced motion)
+    if (!reducedMotion) {
+      schedule(() => {
+        if (!autoPlayCancelled && !busy && !noteFixed) {
+          triggerFixNote()
+        }
+      }, 2200)
+    }
+  }
 }
 
 /* ---------- extensions directory search & filter ---------- */

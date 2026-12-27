@@ -26,8 +26,9 @@ const decoding = eager ? 'sync' : 'async'
   <Picture
     src={dark}
     alt={alt}
-    formats={['avif', 'webp']}
+    formats={['webp']}
     fallbackFormat="webp"
+    quality={92}
     widths={widths}
     sizes={sizes}
     loading={loading}
@@ -38,8 +39,9 @@ const decoding = eager ? 'sync' : 'async'
   <Picture
     src={light}
     alt={alt}
-    formats={['avif', 'webp']}
+    formats={['webp']}
     fallbackFormat="webp"
+    quality={92}
     widths={widths}
     sizes={sizes}
     loading={loading}

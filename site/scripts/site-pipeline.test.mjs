@@ -531,3 +531,34 @@ test('extensions directory uses masonry tile columns so text-only cards do not s
   assert.match(cardBlock, /break-inside:\s*avoid;/, '.ext-card must not split across columns')
   assert.ok(!/flex:\s*1/.test(cardPBlock), '.ext-card p must not flex-grow and create empty vertical voids')
 })
+
+test('homepage hero renders interactive Markdown + Pi chat simulation instead of a static hero screenshot', async () => {
+  const { readFileSync } = await import('node:fs')
+  const indexAstro = readFileSync(resolve(repoDir, 'site', 'src', 'pages', 'index.astro'), 'utf8')
+  const heroDemoAstro = readFileSync(resolve(repoDir, 'site', 'src', 'components', 'HeroDemo.astro'), 'utf8')
+  assert.ok(indexAstro.includes('<HeroDemo />'), 'homepage hero must render HeroDemo')
+  assert.ok(!indexAstro.includes('hero-dark.png'), 'homepage should not import static hero-dark.png')
+  assert.ok(heroDemoAstro.includes('data-hero-demo'), 'HeroDemo must expose simulation root')
+  assert.ok(heroDemoAstro.includes('data-hero-thread'), 'HeroDemo must expose chat thread')
+  assert.ok(heroDemoAstro.includes('data-hero-rte-cell'), 'HeroDemo must expose live-editable Markdown cell')
+})
+
+test('lightbox triggers supply dedicated full-resolution screenshot URLs instead of cloning thumbnails', async () => {
+  const { readFileSync } = await import('node:fs')
+  const indexAstro = readFileSync(resolve(repoDir, 'site', 'src', 'pages', 'index.astro'), 'utf8')
+  const extAstro = readFileSync(resolve(repoDir, 'site', 'src', 'pages', 'extensions.astro'), 'utf8')
+  const { scanExtensions } = await import('./build-resources.mjs')
+
+  assert.ok(indexAstro.includes('width: 2880'), 'use-case lightbox should generate 2880px Retina images')
+  assert.ok(indexAstro.includes('data-lightbox-dark='), 'use-case lightbox trigger must pass full-res dark URL')
+  assert.ok(indexAstro.includes('data-lightbox-light='), 'use-case lightbox trigger must pass full-res light URL')
+  assert.ok(extAstro.includes('data-lightbox-dark='), 'extension lightbox trigger must pass full-res URL')
+
+  const md = scanExtensions(repoDir).find((e) => e.id === 'piframe-markdown')
+  assert.equal(md?.screenshot?.dark, '/extensions/piframe-markdown/preview.webp')
+  assert.equal(md?.screenshot?.fullDark, '/extensions/piframe-markdown/preview-full.webp')
+
+  const siteCss = readFileSync(resolve(repoDir, 'site', 'src', 'styles', 'site.css'), 'utf8')
+  const frameImgBlock = /\.window-frame\s+img\s*\{([^}]*)\}/.exec(siteCss)?.[1] ?? ''
+  assert.ok(!/display\s*:\s*block/.test(frameImgBlock), '.window-frame img must not override .theme-pic-light display: none')
+})
