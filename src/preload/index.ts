@@ -86,6 +86,7 @@ async function serializeDroppedFile(file: File): Promise<SerializedDroppedFile> 
 const api: PiframeApi = {
   vault: {
     pickFolder: () => ipcRenderer.invoke(IPC_CHANNELS.vault.pickFolder),
+    createExampleVault: () => ipcRenderer.invoke(IPC_CHANNELS.vault.createExampleVault),
     open: (vaultPath: string) => ipcRenderer.invoke(IPC_CHANNELS.vault.open, vaultPath),
     getRecent: () => ipcRenderer.invoke(IPC_CHANNELS.vault.getRecent),
     removeRecent: (vaultPath: string) =>
@@ -422,6 +423,8 @@ const api: PiframeApi = {
     openWorkspaceWindow: (workspaceId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.app.openWorkspaceWindow, workspaceId),
     resizeWelcomeWindow: () => ipcRenderer.invoke(IPC_CHANNELS.app.resizeWelcomeWindow),
+    fitOnboardingWindow: (contentHeight: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.app.fitOnboardingWindow, contentHeight),
     getUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.app.getUpdate),
     getRuntimeInfo: () => ipcRenderer.invoke(IPC_CHANNELS.app.getRuntimeInfo),
     checkUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.app.checkUpdate),

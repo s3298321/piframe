@@ -1,6 +1,6 @@
 {
   "name": "piframe-private",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Post-quantum encrypted private files and folders for piframe vaults (unreadable by Pi sessions and external apps)",
   "type": "module",
   "license": "MIT",
@@ -20,6 +20,7 @@
     "index.ts",
     "dist/piframe/",
     "resources/",
+    "dev-fixtures/",
     "README.md"
   ],
   "pi": {
@@ -30,10 +31,11 @@
   "piframe": {
     "apiVersion": 1,
     "topics": [
-      "Privacy",
       "Office",
       "Planning",
-      "Writing"
+      "Writing",
+      "Research",
+      "Analysis"
     ],
     "main": "./dist/piframe/main.mjs",
     "fileLayer": {

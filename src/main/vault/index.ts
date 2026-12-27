@@ -3,6 +3,14 @@
  */
 
 export {
+  EXAMPLE_VAULT_DIR_NAME,
+  EXAMPLE_VAULT_SENTINEL_REL_PATH,
+  scaffoldExampleVault,
+  type ExampleVaultExtensionSource,
+  type ScaffoldExampleVaultOptions,
+  type ScaffoldExampleVaultResult
+} from './example-vault'
+export {
   atomicWriteBytes,
   buildSingleNode,
   buildVaultTree,
