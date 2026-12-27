@@ -117,6 +117,7 @@
   - Root app: `npm run typecheck && npm test && npm run build`
   - After editing any extension (`extensions/<ext>`): run `npm run typecheck && npm test && npm run build` inside that extension directory. Extension UIs load gitignored `dist/piframe/*.mjs` bundles; reload via **Settings → Extensions → Reload** (restart Electron for `out/main/` changes).
 - **Repo & test hygiene:**
+  - Always delete merged feature branches on GitHub (`--delete-branch` or `git push origin --delete <branch>`) and locally after merging a PR.
   - Never run `git checkout` on older commits to inspect history (other concurrent threads may share the worktree) — use `git show <commit>:<path>`.
   - Vitest returns `""` for `.css?inline` imports; read CSS files via `fs.readFileSync` in tests asserting stylesheet rules.
   - If `rg` is unavailable/blocked in the shell sandbox, use `grep` or `git grep`.
