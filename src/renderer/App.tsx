@@ -4,7 +4,9 @@ import { createPortal } from 'react-dom'
 import { getFileHandlerKey } from '@shared/file-handlers'
 import type {
   ChatQuote,
+  HostNavigationCommand,
   PiframeExtensionDescriptor,
+  PiframeNavigationResult,
   PiframeSettingsScope,
   PiframeWorkspaceContribution,
   ThemeId,
@@ -37,6 +39,7 @@ import {
   type WorkspaceExtensionContext
 } from './extensions/ExtensionHost'
 import { useExtensions } from './extensions/useExtensions'
+import { WorkspaceNavigationRouter } from './navigation/workspace-navigation-router'
 import SettingsModal, { type SettingsTab } from './settings/SettingsModal'
 import FileTreeSidebar, { filterHiddenTreeNodes } from './sidebar/FileTreeSidebar'
 import SideChatPanel from './sidechat/SideChatPanel'
@@ -671,6 +674,25 @@ function VaultWorkspaceShell({
   // Fall back to 'files' if a previously selected extension workspace is hidden or no longer installed.
   const effectiveWorkspaceId = activeExtensionWorkspace ? activeExtensionWorkspace.id : 'files'
 
+  const effectiveWorkspaceIdRef = useRef(effectiveWorkspaceId)
+  effectiveWorkspaceIdRef.current = effectiveWorkspaceId
+  const extensionsRef = useRef(extensions)
+  extensionsRef.current = extensions
+  const hiddenRibbonWorkspaceSetRef = useRef(hiddenRibbonWorkspaceSet)
+  hiddenRibbonWorkspaceSetRef.current = hiddenRibbonWorkspaceSet
+
+  const navRouterRef = useRef<WorkspaceNavigationRouter | null>(null)
+  if (navRouterRef.current === null) {
+    navRouterRef.current = new WorkspaceNavigationRouter()
+  }
+
+  const resolveNavCommand = useCallback(
+    (requestId: string, result: PiframeNavigationResult): void => {
+      void window.piframe.nav?.resolveCommand?.(requestId, result)?.catch?.(() => undefined)
+    },
+    []
+  )
+
   // Keep visited extension workspaces mounted (parked) so switching between spaces
   // preserves exact navigation, scroll positions, editors, and iframes.
   const [visitedWorkspaceIds, setVisitedWorkspaceIds] = useState<string[]>(() =>
@@ -695,6 +717,7 @@ function VaultWorkspaceShell({
 
   const refreshTree = useCallback(async (): Promise<VaultTreeNode[]> => {
     const next = await window.piframe.vault.getTree()
+    treeRef.current = next
     setTree(next)
     return next
   }, [])
@@ -747,6 +770,17 @@ function VaultWorkspaceShell({
   useEffect(() => {
     void window.piframe.nav.setActiveFile(activeFilePath).catch(() => undefined)
   }, [activeFilePath])
+
+  useEffect(() => {
+    void window.piframe.nav?.setActiveWorkspace?.(effectiveWorkspaceId)?.catch?.(() => undefined)
+  }, [effectiveWorkspaceId])
+
+  useEffect(() => {
+    const router = navRouterRef.current!
+    return () => {
+      router.clear(resolveNavCommand, 'Navigation cancelled because the workspace closed.')
+    }
+  }, [vault.path, resolveNavCommand])
 
   useEffect(() => {
     window.piframe.terminal?.setVisibility?.(settings.terminalOpen)
@@ -855,6 +889,114 @@ function VaultWorkspaceShell({
     },
     [updateSettings]
   )
+
+  const handleSelectWorkspaceRef = useRef(handleSelectWorkspace)
+  handleSelectWorkspaceRef.current = handleSelectWorkspace
+
+  const getNavRouterDeps = useCallback(
+    () => ({
+      getCurrentWorkspaceId: () => effectiveWorkspaceIdRef.current,
+      switchWorkspace: (workspaceId: string) => {
+        handleSelectWorkspaceRef.current(workspaceId)
+      },
+      resolveCommand: resolveNavCommand
+    }),
+    [resolveNavCommand]
+  )
+
+  useEffect(() => {
+    const offCommand = window.piframe.nav?.onCommand?.((cmd: HostNavigationCommand) => {
+      if (cmd.kind === 'openFile') {
+        void (async () => {
+          try {
+            let match =
+              findNode(treeRef.current, cmd.relPath) ??
+              findVaultFileNode(treeRef.current, cmd.relPath)
+            if (!match) {
+              const latestTree = await refreshTree()
+              match =
+                findNode(latestTree, cmd.relPath) ??
+                findVaultFileNode(latestTree, cmd.relPath)
+            }
+            if (!match) {
+              resolveNavCommand(cmd.requestId, {
+                ok: false,
+                error: `Path '${cmd.relPath}' was not found in the vault.`
+              })
+              return
+            }
+            selectFile(match.path)
+            resolveNavCommand(cmd.requestId, {
+              ok: true,
+              state: { path: match.path, kind: match.kind }
+            })
+          } catch (err) {
+            resolveNavCommand(cmd.requestId, {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err)
+            })
+          }
+        })()
+        return
+      }
+
+      if (cmd.kind === 'openWorkspace') {
+        if (cmd.workspaceId === 'files') {
+          handleSelectWorkspaceRef.current('files')
+          resolveNavCommand(cmd.requestId, {
+            ok: true,
+            state: { workspaceId: 'files', label: 'Files' }
+          })
+          return
+        }
+        const ws = extensionsRef.current.findWorkspace(cmd.workspaceId)
+        if (!ws) {
+          resolveNavCommand(cmd.requestId, {
+            ok: false,
+            error: `Workspace '${cmd.workspaceId}' is not installed.`
+          })
+          return
+        }
+        if (hiddenRibbonWorkspaceSetRef.current.has(getRibbonWorkspaceKey(ws))) {
+          resolveNavCommand(cmd.requestId, {
+            ok: false,
+            error: `Workspace '${ws.label}' is hidden from the ribbon.`
+          })
+          return
+        }
+        handleSelectWorkspaceRef.current(ws.id)
+        resolveNavCommand(cmd.requestId, {
+          ok: true,
+          state: { workspaceId: ws.id, extensionId: ws.extensionId, label: ws.label }
+        })
+        return
+      }
+
+      if (cmd.kind === 'workspaceAction') {
+        const ws = extensionsRef.current.workspaces.find(
+          (item) => item.extensionId === cmd.extensionId && item.id === cmd.workspaceId
+        )
+        if (!ws) {
+          resolveNavCommand(cmd.requestId, {
+            ok: false,
+            error: `Workspace '${cmd.extensionId}:${cmd.workspaceId}' is not installed.`
+          })
+          return
+        }
+        if (hiddenRibbonWorkspaceSetRef.current.has(getRibbonWorkspaceKey(ws))) {
+          resolveNavCommand(cmd.requestId, {
+            ok: false,
+            error: `Workspace '${ws.label}' is hidden from the ribbon.`
+          })
+          return
+        }
+        void navRouterRef.current!.dispatchWorkspaceAction(cmd, getNavRouterDeps())
+      }
+    })
+    return () => {
+      offCommand?.()
+    }
+  }, [refreshTree, selectFile, resolveNavCommand, getNavRouterDeps])
 
   const handleHideRibbonWorkspace = useCallback(
     (workspaceKey: string): void => {
@@ -1546,6 +1688,10 @@ function VaultWorkspaceShell({
       settings: createExtensionSettingsApi(ws.extensionId),
       services: servicesApi,
       fileLayer: fileLayerApi,
+      navigation: {
+        onNavigate: (handler) =>
+          navRouterRef.current!.registerHandler(ws.extensionId, ws.id, handler)
+      },
       chat: {
         askAbout: handleAskAbout,
         openChat: () => {
@@ -1782,6 +1928,14 @@ function VaultWorkspaceShell({
                       context={wsCtx}
                       mountKey={`ws:${ws.extensionId}:${ws.id}:${vault.path}`}
                       className="workspace-extension-mount"
+                      onLoadError={(message) => {
+                        navRouterRef.current!.notifyLoadError(
+                          ws.extensionId,
+                          ws.id,
+                          message,
+                          getNavRouterDeps()
+                        )
+                      }}
                     />
                   </main>
                 </div>

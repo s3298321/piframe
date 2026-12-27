@@ -26,6 +26,13 @@ import type {
   VaultTreeNode,
   VaultWatchEvent
 } from '@shared/types'
+import type {
+  ExtensionNavigationApi,
+  WorkspaceNavigationCommand,
+  WorkspaceNavigationHandler
+} from '../navigation/workspace-navigation-router'
+
+export type { ExtensionNavigationApi, WorkspaceNavigationCommand, WorkspaceNavigationHandler }
 
 export type ExtensionCleanup = void | (() => void | Promise<void>)
 export type ExtensionMountFn<TContext = unknown> = (
@@ -158,6 +165,7 @@ export interface WorkspaceExtensionContext {
   readonly settings: ExtensionSettingsApi
   readonly services: ExtensionServicesApi
   readonly fileLayer: ExtensionFileLayerApi
+  readonly navigation: ExtensionNavigationApi
   readonly chat: {
     askAbout: (quote: ChatQuote) => void
     openChat: () => void
@@ -263,6 +271,8 @@ export interface ExtensionMountProps<TContext> {
   mountKey?: string
   /** Test seam for injecting a module loader in JSDOM/Vitest. */
   moduleLoader?: ExtensionModuleLoader
+  /** Optional callback invoked when the extension module fails to load or mount. */
+  onLoadError?: (message: string) => void
 }
 
 function ExtensionMountInner<TContext>({
@@ -271,11 +281,14 @@ function ExtensionMountInner<TContext>({
   context,
   className,
   mountKey,
-  moduleLoader = defaultModuleLoader
+  moduleLoader = defaultModuleLoader,
+  onLoadError
 }: ExtensionMountProps<TContext>): JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
   const contextRef = useRef<TContext>(context)
   contextRef.current = context
+  const onLoadErrorRef = useRef(onLoadError)
+  onLoadErrorRef.current = onLoadError
 
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -313,7 +326,9 @@ function ExtensionMountInner<TContext>({
         }
       } catch (err) {
         if (!disposed) {
-          setLoadError(err instanceof Error ? err.message : String(err))
+          const message = err instanceof Error ? err.message : String(err)
+          setLoadError(message)
+          onLoadErrorRef.current?.(message)
         }
       } finally {
         if (!disposed) {
