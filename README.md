@@ -1,7 +1,7 @@
 <div align="center">
   <img src="resources/logo.svg" width="52" height="52" alt="piframe logo" />
   <h1>piframe</h1>
-  <p><strong>There are many agent harnesses. <em>This is one of them.</em></strong></p>
+  <p><strong>There are many agent harnesses. This is one of them...</strong></p>
   <p>
     A local Mac workspace for knowledge work: research, analysis, office documents, study, and personal productivity.<br />
     Built directly on the <a href="https://github.com/earendil-works/pi"><code>@earendil-works/pi-coding-agent</code></a> SDK.
