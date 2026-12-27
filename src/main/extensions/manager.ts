@@ -29,14 +29,20 @@ import type {
   NavigationEntry,
   PiPackageInfo,
   PiPackageScope,
+  PiframeActiveWorkspaceState,
   PiframeChatBlockContribution,
   PiframeExtensionDescriptor,
   PiframeExtensionEvent,
   PiframeExtensionSettingsChangedEvent,
   PiframeFileHandlerContribution,
   PiframeFileLayerContribution,
+  PiframeNavigationOptions,
+  PiframeNavigationResult,
   PiframeSettingsTabContribution,
   PiframeWorkspaceContribution,
+  PiframeWorkspaceNavigationRequest,
+  PiframeWorkspaceSummary,
+  PiframeWorkspaceTarget,
   VaultFileLayerStatus
 } from '../../shared/types'
 import { ensurePiAgentPaths } from '../pi/agent-dir'
@@ -147,9 +153,44 @@ export interface PiframeMainContext {
   registerFileTreeContextActions: (provider: FileTreeContextActionProvider) => () => void
 }
 
+export interface PiframeHostNavigationBridgeApi {
+  listWorkspaces: (options?: { includeHidden?: boolean }) => PiframeWorkspaceSummary[]
+  getActiveWorkspace: (options?: { sessionId?: string }) => PiframeActiveWorkspaceState | null
+  openFile: (
+    relPath: string,
+    options?: PiframeNavigationOptions
+  ) => Promise<PiframeNavigationResult<{ path: string; kind: 'file' | 'folder' }>>
+  openWorkspace: (
+    target: PiframeWorkspaceTarget,
+    options?: PiframeNavigationOptions
+  ) => Promise<
+    PiframeNavigationResult<{ workspaceId: string; label: string; extensionId?: string }>
+  >
+  navigateWorkspace: <TState = unknown>(
+    req: PiframeWorkspaceNavigationRequest,
+    options?: PiframeNavigationOptions
+  ) => Promise<PiframeNavigationResult<TState>>
+}
+
 export interface PiframeNavigationPort {
-  getActiveFile: () => { path: string } | null
+  getActiveFile: (options?: { sessionId?: string }) => { path: string } | null
   getNavigationHistory: (limit?: number) => NavigationEntry[]
+  listWorkspaces?: (options?: { includeHidden?: boolean }) => PiframeWorkspaceSummary[]
+  getActiveWorkspace?: (options?: { sessionId?: string }) => PiframeActiveWorkspaceState | null
+  openFile?: (
+    relPath: string,
+    options?: PiframeNavigationOptions
+  ) => Promise<PiframeNavigationResult<{ path: string; kind: 'file' | 'folder' }>>
+  openWorkspace?: (
+    target: PiframeWorkspaceTarget,
+    options?: PiframeNavigationOptions
+  ) => Promise<
+    PiframeNavigationResult<{ workspaceId: string; label: string; extensionId?: string }>
+  >
+  navigateWorkspace?: <TState = unknown>(
+    req: PiframeWorkspaceNavigationRequest,
+    options?: PiframeNavigationOptions
+  ) => Promise<PiframeNavigationResult<TState>>
 }
 
 export interface PiframeExtensionManagerOptions {
@@ -161,8 +202,9 @@ export interface PiframeExtensionManagerOptions {
 export interface PiframeGlobalHostBridge {
   readonly apiVersion: 1
   getVaultPath: () => string | null
-  getActiveFile: () => { path: string } | null
+  getActiveFile: (options?: { sessionId?: string }) => { path: string } | null
   getNavigationHistory: (limit?: number) => NavigationEntry[]
+  navigation: PiframeHostNavigationBridgeApi
   registerBackend: (extensionId: string, handlers: Record<string, BackendRpcHandler>) => () => void
   emit: (extensionId: string, event: string, payload?: unknown) => void
   getSettings: (extensionId: string) => ExtensionBackendSettingsApi
@@ -316,8 +358,34 @@ export class PiframeExtensionManager {
     globalThis.__PIFRAME__ = {
       apiVersion: 1,
       getVaultPath: () => this.currentVaultPath,
-      getActiveFile: () => this.navigationPort?.getActiveFile() ?? null,
+      getActiveFile: (options) => this.navigationPort?.getActiveFile(options) ?? null,
       getNavigationHistory: (limit) => this.navigationPort?.getNavigationHistory(limit) ?? [],
+      navigation: {
+        listWorkspaces: (options) => this.navigationPort?.listWorkspaces?.(options) ?? [],
+        getActiveWorkspace: (options) =>
+          this.navigationPort?.getActiveWorkspace?.(options) ?? null,
+        openFile: async (relPath, options) => {
+          if (!this.navigationPort?.openFile) {
+            return { ok: false, error: 'Host navigation is unavailable.' }
+          }
+          return this.navigationPort.openFile(relPath, options)
+        },
+        openWorkspace: async (target, options) => {
+          if (!this.navigationPort?.openWorkspace) {
+            return { ok: false, error: 'Host navigation is unavailable.' }
+          }
+          return this.navigationPort.openWorkspace(target, options)
+        },
+        navigateWorkspace: async <TState = unknown>(
+          req: PiframeWorkspaceNavigationRequest,
+          options?: PiframeNavigationOptions
+        ): Promise<PiframeNavigationResult<TState>> => {
+          if (!this.navigationPort?.navigateWorkspace) {
+            return { ok: false, error: 'Host navigation is unavailable.' }
+          }
+          return this.navigationPort.navigateWorkspace<TState>(req, options)
+        }
+      },
       registerBackend: (extensionId, handlers) => {
         const map = this.getOrCreateRpcMap(extensionId)
         for (const [method, fn] of Object.entries(handlers)) {

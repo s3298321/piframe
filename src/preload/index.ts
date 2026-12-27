@@ -14,6 +14,7 @@ import type {
   ExtensionSettingsScope,
   ExtensionSettingsTarget,
   FileWriteContext,
+  HostNavigationCommand,
   PiAuthFlowEvent,
   PiBuiltinExtensionId,
   PiCodemodeSettingsPatch,
@@ -29,6 +30,7 @@ import type {
   PiThinkingLevel,
   PiframeExtensionEvent,
   PiframeExtensionSettingsChangedEvent,
+  PiframeNavigationResult,
   PiframeSettingKey,
   PiframeSettingsScope,
   TerminalCreateOptions,
@@ -162,7 +164,13 @@ const api: PiframeApi = {
   nav: {
     setActiveFile: (relPath: string | null) =>
       ipcRenderer.invoke(IPC_CHANNELS.nav.setActiveFile, relPath),
-    getHistory: (limit?: number) => ipcRenderer.invoke(IPC_CHANNELS.nav.getHistory, limit)
+    setActiveWorkspace: (workspaceId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.nav.setActiveWorkspace, workspaceId),
+    getHistory: (limit?: number) => ipcRenderer.invoke(IPC_CHANNELS.nav.getHistory, limit),
+    onCommand: (handler: (command: HostNavigationCommand) => void) =>
+      subscribe<HostNavigationCommand>(IPC_CHANNELS.nav.onCommand, handler),
+    resolveCommand: (requestId: string, result: PiframeNavigationResult) =>
+      ipcRenderer.invoke(IPC_CHANNELS.nav.resolveCommand, requestId, result)
   },
   pi: {
     getEnvironment: () => ipcRenderer.invoke(IPC_CHANNELS.pi.getEnvironment),

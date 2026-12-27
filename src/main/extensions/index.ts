@@ -21,6 +21,7 @@ export {
   type ExtensionDiscoveryInput,
   type PiframeExtensionManagerOptions,
   type PiframeGlobalHostBridge,
+  type PiframeHostNavigationBridgeApi,
   type PiframeMainContext,
   type PiframeNavigationPort,
   type PiframeVaultPort,
