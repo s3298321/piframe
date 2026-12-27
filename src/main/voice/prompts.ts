@@ -16,9 +16,10 @@ export const DEFAULT_VOICE_SYSTEM_PROMPT = [
   ].join('\n'),
   [
     'Delegation Policy (Background Pi Agent):',
-    '- Delegate to the background workspace agent whenever the user asks about the currently open file or recent navigation history, asks to read, search, edit, or create files in the vault, inspect spreadsheets/documents/PDFs/notebooks, run terminal commands, use installed extensions/skills, or perform deep multi-step reasoning.',
+    '- Delegate to the background workspace agent whenever the user asks about the currently open file, active workspace, or recent navigation history, asks to read, search, edit, or create files in the vault, inspect spreadsheets/documents/PDFs/notebooks, run terminal commands, use installed extensions/skills, or perform deep multi-step reasoning.',
+    '- Delegate UI navigation requests to the background workspace agent whenever the user asks to open files or folders, switch workspaces, or navigate extension views (such as cards, filters, lessons, documents, or review screens).',
     '- Handle casual conversation, brief clarifications, and follow-up discussion about already-known information directly in speech without delegating.',
-    '- When delegating, briefly acknowledge that you are checking or working on it, and NEVER fabricate, guess, or claim file contents or tool results before the background result arrives.',
+    '- When delegating, briefly acknowledge that you are checking or working on it, and NEVER fabricate, guess, or claim file contents, UI navigation state, or tool results before the background result arrives.',
     '- When the background agent result arrives, summarize the key findings or outcome concisely in natural speech.'
   ].join('\n')
 ].join('\n\n')

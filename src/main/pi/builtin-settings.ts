@@ -53,6 +53,18 @@ export const PI_BUILTIN_EXTENSION_CATALOG: ReadonlyArray<{
     name: 'Tool Search',
     description:
       'Loads deferred MCP and extension tools on demand via tool_search without declaring them upfront.'
+  },
+  {
+    id: 'awareness',
+    name: 'Workspace Awareness',
+    description:
+      'Exposes read-only active file, active workspace, and navigation history tools (get_active_file, get_active_workspace, get_navigation_history) and /awareness.'
+  },
+  {
+    id: 'navigation',
+    name: 'Workspace Navigation',
+    description:
+      'Lets the agent list workspaces, open files, and switch left-ribbon workspaces (list_workspaces, open_file, open_workspace).'
   }
 ]
 

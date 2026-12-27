@@ -237,7 +237,7 @@ describe('VoiceService & VoiceProviderRegistry', () => {
     expect(wantsMic(99)).toBe(false)
   })
 
-  it('builds voice system instructions without injecting activeFilePath and instructs delegation for open-file queries', () => {
+  it('builds voice system instructions without injecting activeFilePath and instructs delegation for open-file and UI navigation queries', () => {
     const instructions = buildVoiceSystemInstructions(
       {
         vaultName: 'my-vault',
@@ -252,6 +252,7 @@ describe('VoiceService & VoiceProviderRegistry', () => {
     expect(instructions).toContain('Active vault: my-vault')
     expect(instructions).toContain('Installed workspace extensions: piframe-awareness')
     expect(instructions).not.toContain('Currently open file:')
-    expect(instructions).toMatch(/currently open file or recent navigation history/i)
+    expect(instructions).toMatch(/currently open file, active workspace, or recent navigation history/i)
+    expect(instructions).toMatch(/open files or folders, switch workspaces, or navigate extension views/i)
   })
 })

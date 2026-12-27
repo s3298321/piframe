@@ -22,6 +22,7 @@ import {
   getAgentDir,
   type InlineExtension
 } from '@earendil-works/pi-coding-agent'
+import { createAwarenessExtension, createNavigationExtension } from './workspace-extensions'
 
 export interface PiBuiltInExtensionsOptions {
   agentDir: string
@@ -93,8 +94,9 @@ function createScopedMcpExtension(options: PiBuiltInExtensionsOptions): Extensio
 }
 
 /**
- * Returns the SDK-exported built-in extension factories matching `pi` CLI's default
- * built-in extensions (`codemode`, `tool-search`, `mcp`).
+ * Returns the built-in extension factories matching `pi` CLI's default built-in extensions
+ * (`codemode`, `tool-search`, `mcp`) plus piframe's built-in workspace extensions
+ * (`awareness`, `navigation`).
  */
 export function createPiBuiltInExtensions(
   options: PiBuiltInExtensionsOptions
@@ -115,6 +117,18 @@ export function createPiBuiltInExtensions(
     {
       name: 'mcp',
       factory: createScopedMcpExtension(options),
+      replaceable: true,
+      builtin: true
+    },
+    {
+      name: 'awareness',
+      factory: createAwarenessExtension(),
+      replaceable: true,
+      builtin: true
+    },
+    {
+      name: 'navigation',
+      factory: createNavigationExtension(),
       replaceable: true,
       builtin: true
     }

@@ -809,7 +809,7 @@ export interface PiframeExtensionDescriptor {
 // Pi Built-in Extensions, Codemode & MCP Configuration
 // =============================================================================
 
-export type PiBuiltinExtensionId = 'mcp' | 'codemode' | 'tool-search'
+export type PiBuiltinExtensionId = 'mcp' | 'codemode' | 'tool-search' | 'awareness' | 'navigation'
 export type PiExtensionOverrideState = 'inherit' | 'enabled' | 'disabled'
 
 export interface PiBuiltinExtensionStatus {
