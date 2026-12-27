@@ -148,6 +148,12 @@
   overflow: hidden;
 }
 
+/* Reserve 1px for the bottom divider so the header fill matches the full 40px height of vault & chat pills. */
+.workspace-pane > .pf-pane-header {
+  min-height: calc(var(--pane-heading-height, 40px) + 1px);
+  height: calc(var(--pane-heading-height, 40px) + 1px);
+}
+
 .workspace-pane-body {
   flex: 1 1 0;
   min-width: 0;

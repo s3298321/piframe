@@ -29,5 +29,19 @@ describe('Chat layout CSS constraints', () => {
     expect(stylesCss).toMatch(
       /\.sidechat-sessions-pane\s*\{[^}]*max-width:\s*calc\(100%\s*-\s*320px\)/
     )
+    // .sidechat must always lay out .sidechat-main and .sidechat-sessions-pane in a row
+    // so the hidden sessions pane (height: 100%) never steals vertical height and pushes the composer to the top.
+    expect(stylesCss).toMatch(/\.sidechat\s*\{[^}]*flex-direction:\s*row;/)
+    expect(stylesCss).toMatch(/\.sidechat-main\s*\{[^}]*height:\s*100%;/)
+  })
+
+  it('aligns the core file header fill height with the 40px vault and chat header pills', () => {
+    const workspaceCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/workspace/workspace.css'),
+      'utf8'
+    )
+    expect(workspaceCss).toMatch(
+      /\.workspace-pane\s*>\s*\.pf-pane-header\s*\{[^}]*height:\s*calc\(var\(--pane-heading-height,\s*40px\)\s*\+\s*1px\);/
+    )
   })
 })

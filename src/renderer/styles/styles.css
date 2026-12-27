@@ -648,7 +648,7 @@
 .sidechat {
   --chat-content-max-width: 600px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   flex-shrink: 1;
   min-width: 320px;
   background: transparent;
@@ -657,6 +657,7 @@
 }
 .sidechat-main {
   flex: 1 1 0;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -664,7 +665,6 @@
   position: relative;
 }
 .sidechat.sidechat-expanded {
-  flex-direction: row;
   width: 100%;
   min-width: 0;
 }
