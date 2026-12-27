@@ -331,7 +331,21 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
         return privacyStatusRef.current
       }
       if (isPrivacyLocked(next)) {
-        purgePrivateState(next)
+        const wasUnlocked = !isPrivacyLocked(privacyStatusRef.current)
+        if (wasUnlocked) {
+          purgePrivateState(next)
+        } else {
+          isLockedAuthoritativeRef.current = true
+          const prev = privacyStatusRef.current
+          if (
+            prev.available !== next.available ||
+            prev.initialized !== next.initialized ||
+            prev.locked !== next.locked
+          ) {
+            privacyStatusRef.current = next
+            setPrivacyStatus(next)
+          }
+        }
       } else {
         isLockedAuthoritativeRef.current = false
         privacyStatusRef.current = next
@@ -342,7 +356,21 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
       if (reqEpoch !== privacyEpochRef.current || reqSeq !== privacyStatusSeqRef.current) {
         return privacyStatusRef.current
       }
-      purgePrivateState(DEFAULT_PRIVACY_STATUS)
+      const wasUnlocked = !isPrivacyLocked(privacyStatusRef.current)
+      if (wasUnlocked) {
+        purgePrivateState(DEFAULT_PRIVACY_STATUS)
+      } else {
+        isLockedAuthoritativeRef.current = true
+        const prev = privacyStatusRef.current
+        if (
+          prev.available !== DEFAULT_PRIVACY_STATUS.available ||
+          prev.initialized !== DEFAULT_PRIVACY_STATUS.initialized ||
+          prev.locked !== DEFAULT_PRIVACY_STATUS.locked
+        ) {
+          privacyStatusRef.current = DEFAULT_PRIVACY_STATUS
+          setPrivacyStatus(DEFAULT_PRIVACY_STATUS)
+        }
+      }
       return DEFAULT_PRIVACY_STATUS
     }
   }, [rpc, purgePrivateState])

@@ -2095,6 +2095,127 @@ describe('OrganizerApp Workspace UI', () => {
     })
   })
 
+  it('updates an open tactical card and Kanban board immediately on organizer.changed when privacy is locked/unavailable and getPrivacyStatus resolves before getSnapshot', async () => {
+    const initialSnap: OrganizerSnapshot = {
+      purposes: [],
+      goals: [],
+      tacticals: [
+        {
+          id: 't-verify-handlers',
+          title: 'Test every file handler in Bond and Panda themes',
+          objective: 'Open all handlers.',
+          result: 'Consistent headers.',
+          state: 'requires_action',
+          targetDate: '2026-12-28',
+          strategicGoalId: null,
+          status: 'active',
+          private: false,
+          createdAt: '2026-12-25T10:00:00Z',
+          updatedAt: '2026-12-25T10:00:00Z',
+          journal: [
+            {
+              id: 'j-1',
+              timestamp: '2026-12-25T20:15:00Z',
+              text: 'Verify parked workspace state preservation'
+            }
+          ],
+          associations: []
+        }
+      ],
+      lockedPrivateCount: 0,
+      lockedNameById: { purposes: {}, goals: {} }
+    }
+
+    const harness = makeHarness({
+      snapshot: initialSnap,
+      fileLayerStatus: {
+        registered: false,
+        extensionId: null,
+        label: null,
+        initialized: false,
+        locked: true,
+        promptEntryUrl: null,
+        protectedFileCount: 0
+      }
+    })
+    const baseImpl = harness.rpcCall.getMockImplementation()!
+    let delaySnapshot = false
+    let resolveDelayedSnapshot: ((val: OrganizerSnapshot) => void) | null = null
+
+    harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
+      if (delaySnapshot && method === 'organizer.getSnapshot') {
+        return new Promise<OrganizerSnapshot>((resolve) => {
+          resolveDelayedSnapshot = resolve
+        })
+      }
+      return baseImpl(method, params)
+    })
+
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    // Open the tactical card modal
+    const card = container.querySelector<HTMLElement>('[data-tactical-id="t-verify-handlers"]')!
+    expect(card).toBeTruthy()
+    act(() => {
+      card.click()
+    })
+    await flush()
+
+    const dialog = container.querySelector<HTMLElement>('.org-detail-dialog')!
+    expect(dialog).toBeTruthy()
+    const stateSelect = dialog.querySelector<HTMLSelectElement>('select[aria-label="State"]')!
+    expect(stateSelect.value).toBe('requires_action')
+    expect(dialog.textContent).not.toContain('Finished testing every file handler')
+
+    // Simulate agent mutation (journal entry + state change) emitting organizer.changed,
+    // where in-memory getPrivacyStatus resolves BEFORE disk-backed getSnapshot.
+    const updatedSnap: OrganizerSnapshot = {
+      ...initialSnap,
+      tacticals: [
+        {
+          ...initialSnap.tacticals[0]!,
+          state: 'waiting',
+          journal: [
+            ...initialSnap.tacticals[0]!.journal,
+            {
+              id: 'j-2',
+              timestamp: '2026-12-27T07:58:18.280Z',
+              text: 'Finished testing every file handler in both the Bond and Panda themes.'
+            }
+          ]
+        }
+      ]
+    }
+
+    delaySnapshot = true
+    act(() => {
+      harness.setSnapshot(updatedSnap)
+    })
+    // Let getPrivacyStatus resolve first while getSnapshot is still pending
+    await flush()
+    expect(resolveDelayedSnapshot).not.toBeNull()
+
+    // Now resolve getSnapshot with the updated tactical
+    await act(async () => {
+      resolveDelayedSnapshot!(structuredClone(updatedSnap))
+      await Promise.resolve()
+    })
+    await flush()
+
+    expect(stateSelect.value).toBe('waiting')
+    expect(dialog.textContent).toContain(
+      'Finished testing every file handler in both the Bond and Panda themes.'
+    )
+
+    act(() => {
+      unmount()
+    })
+  })
+
   it('hides both Strategic Goals and Purposes by default and live-reveals each layer when enabled in Settings', async () => {
     const emptySnap: OrganizerSnapshot = {
       purposes: [],
