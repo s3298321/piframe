@@ -1,17 +1,18 @@
 /**
  * Minimal WorkspaceView — delegates opening files strictly to installed Pi+piframe
- * extension `fileHandlers`. With zero built-in file viewers, unsupported formats
- * show a clear empty state with a shortcut to Settings -> Extensions.
+ * extension `fileHandlers` while owning the standardized top FilePaneHeader
+ * (filename, extension badge, status, custom extension actions slot, three-dot
+ * menu with Reveal in Finder + Delete, and Close button).
  */
 
-import { useEffect, useMemo, useRef, type JSX } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type {
   ChatQuote,
   PiframeFileHandlerContribution,
   SettingsTabId,
   ThemeState
 } from '@shared/types'
-import { Button, StateCard } from '@piframe/ui/react'
+import { Button, FilePaneHeader, Icon, StateCard, type MenuItem } from '@piframe/ui/react'
 import {
   createExtensionFilesApi,
   createExtensionRpcApi,
@@ -19,6 +20,8 @@ import {
   ExtensionMount,
   type ExtensionModuleLoader,
   type FileHandlerContext,
+  type FileHandlerHeaderApi,
+  type FileHandlerHeaderMenuItem,
   type FileLayerPromptContext
 } from '../extensions/ExtensionHost'
 import './workspace.css'
@@ -42,6 +45,8 @@ export interface WorkspaceViewProps {
   onAskAbout: (quote: ChatQuote) => void
   onUpdateTextScale?: (scale: number) => void
   onRevealInFinder: (relPath: string) => void
+  onDeleteFile?: (relPath: string) => void
+  onCloseFile?: () => void
   onOpenSettings: (tab?: SettingsTabId) => void
   /** Test seam for injecting a module loader in JSDOM/Vitest. */
   moduleLoader?: ExtensionModuleLoader
@@ -58,6 +63,9 @@ function fileExtensionLabel(relPath: string): string | null {
   if (dot <= 0 || dot === name.length - 1) return null
   return name.slice(dot).toLowerCase()
 }
+
+type StatusState = { text: string; tone: 'muted' | 'dirty' | 'err' }
+type ExtensionMenuSource = FileHandlerHeaderMenuItem[] | (() => FileHandlerHeaderMenuItem[])
 
 const NOOP_UPDATE_SCALE = (): void => {}
 
@@ -76,6 +84,8 @@ export function WorkspaceView({
   onAskAbout,
   onUpdateTextScale = NOOP_UPDATE_SCALE,
   onRevealInFinder,
+  onDeleteFile,
+  onCloseFile,
   onOpenSettings,
   moduleLoader
 }: WorkspaceViewProps): JSX.Element {
@@ -84,6 +94,153 @@ export function WorkspaceView({
       createExtensionFilesApi(activeFilePath ? { sourceFilePath: activeFilePath } : undefined),
     [activeFilePath]
   )
+
+  const mountIdentity = activeFilePath
+    ? `${!activeNodeLocked && fileHandler ? `${fileHandler.extensionId}:${fileHandler.id}` : 'core'}:${activeFilePath}`
+    : ''
+
+  const [badgeState, setBadgeState] = useState<{ identity: string; value: string | null }>({
+    identity: '',
+    value: null
+  })
+  const [statusState, setStatusState] = useState<{ identity: string; value: StatusState | null }>({
+    identity: '',
+    value: null
+  })
+  const [menuRevision, setMenuRevision] = useState(0)
+
+  const menuSourceRef = useRef<{ identity: string; source: ExtensionMenuSource }>({
+    identity: '',
+    source: []
+  })
+  const customActionsHostRef = useRef<HTMLDivElement | null>(null)
+
+  const extActionsEl = useMemo(() => {
+    const el = document.createElement('div')
+    el.className = 'pf-pane-ext-actions-inner'
+    return el
+  }, [mountIdentity])
+
+  useLayoutEffect(() => {
+    const host = customActionsHostRef.current
+    if (!host) return
+    host.replaceChildren(extActionsEl)
+    return () => {
+      if (extActionsEl.parentNode === host) {
+        host.removeChild(extActionsEl)
+      }
+    }
+  }, [extActionsEl, activeFilePath, activeNodeLocked, fileHandler, extensionsLoading])
+
+  const headerApi = useMemo<FileHandlerHeaderApi>(() => {
+    const identity = mountIdentity
+    return {
+      actionsEl: extActionsEl,
+      setBadge: (label) => {
+        const next = label && label.trim().length > 0 ? label.trim() : null
+        setBadgeState((prev) =>
+          prev.identity === identity && prev.value === next ? prev : { identity, value: next }
+        )
+      },
+      setStatus: (text, tone = 'muted') => {
+        const next = text && text.trim().length > 0 ? { text, tone } : null
+        setStatusState((prev) => {
+          if (prev.identity === identity) {
+            if (prev.value === null && next === null) return prev
+            if (prev.value && next && prev.value.text === next.text && prev.value.tone === next.tone) {
+              return prev
+            }
+          }
+          return { identity, value: next }
+        })
+      },
+      setMenuItems: (items) => {
+        menuSourceRef.current = { identity, source: items }
+        setMenuRevision((r) => r + 1)
+      }
+    }
+  }, [extActionsEl, mountIdentity])
+
+  const activeBadge = badgeState.identity === mountIdentity ? badgeState.value : null
+  const activeStatus = statusState.identity === mountIdentity ? statusState.value : null
+
+  const bumpMenuRevision = useCallback((): void => {
+    setMenuRevision((r) => r + 1)
+  }, [])
+
+  const resolvedMenuItems = useMemo<MenuItem[]>(() => {
+    if (!activeFilePath) return []
+    const items: MenuItem[] = []
+    const hasMatchingExtMenu =
+      !activeNodeLocked &&
+      Boolean(fileHandler) &&
+      menuSourceRef.current.identity === mountIdentity
+
+    if (hasMatchingExtMenu) {
+      const source = menuSourceRef.current.source
+      const isGetter = typeof source === 'function'
+      let rawExtItems: FileHandlerHeaderMenuItem[] = []
+      try {
+        rawExtItems = isGetter ? source() : source
+      } catch {
+        rawExtItems = []
+      }
+      for (const item of rawExtItems) {
+        const originalOnSelect = item.onSelect
+        items.push({
+          id: item.id,
+          label: item.label,
+          icon: item.icon ? <Icon name={item.icon} size={14} /> : undefined,
+          hint: item.hint,
+          checked: item.checked,
+          checkType: item.checkType,
+          hideCheck: item.hideCheck,
+          closeOnSelect: item.closeOnSelect,
+          disabled: item.disabled,
+          danger: item.danger,
+          separatorBefore: item.separatorBefore,
+          className: item.className,
+          onSelect: () => {
+            originalOnSelect()
+            if (isGetter || item.closeOnSelect === false) {
+              bumpMenuRevision()
+            }
+          }
+        })
+      }
+    }
+
+    const hasExtItems = items.length > 0
+    items.push({
+      id: 'piframe:reveal-in-finder',
+      label: 'Reveal in Finder',
+      icon: <Icon name="folderOpen" size={14} />,
+      separatorBefore: hasExtItems,
+      onSelect: () => onRevealInFinder(activeFilePath)
+    })
+
+    if (onDeleteFile) {
+      items.push({
+        id: 'piframe:delete-file',
+        label: 'Delete',
+        icon: <Icon name="trash" size={14} />,
+        danger: true,
+        separatorBefore: true,
+        onSelect: () => onDeleteFile(activeFilePath)
+      })
+    }
+
+    return items
+  }, [
+    activeFilePath,
+    activeNodeLocked,
+    bumpMenuRevision,
+    fileHandler,
+    menuRevision,
+    mountIdentity,
+    onDeleteFile,
+    onRevealInFinder
+  ])
 
   const externalChangeListeners = useRef(new Set<() => void>())
   const themeListeners = useRef(new Set<(theme: ThemeState) => void>())
@@ -148,6 +305,7 @@ export function WorkspaceView({
       files: filesApi,
       rpc: createExtensionRpcApi(fileHandler.extensionId),
       settings: createExtensionSettingsApi(fileHandler.extensionId),
+      header: headerApi,
       chat: {
         askAbout: onAskAbout
       },
@@ -182,6 +340,7 @@ export function WorkspaceView({
     themeState,
     textScale,
     filesApi,
+    headerApi,
     onAskAbout,
     onUpdateTextScale,
     onRevealInFinder,
@@ -205,98 +364,122 @@ export function WorkspaceView({
   }, [activeFilePath, activeNodeLocked, fileLayerPrompt, vaultPath, themeState, onFileLayerUnlocked])
 
   if (!activeFilePath) {
-    return (
-      <main className="workspace-pane workspace-empty-state" aria-label="Workspace">
-        <StateCard
-          icon="folderOpen"
-          title="No file selected"
-          description="Select a file in the sidebar, install an extension to view files, or chat with pi."
-        />
-      </main>
-    )
+    return <main className="workspace-pane workspace-empty-state" aria-label="Workspace" />
   }
 
+  const headerNode = (
+    <FilePaneHeader
+      title={fileDisplayName(activeFilePath)}
+      titleTooltip={activeFilePath}
+      badge={activeBadge ?? undefined}
+      status={activeStatus?.text}
+      statusTone={activeStatus?.tone ?? 'muted'}
+      customActionsRef={customActionsHostRef}
+      menuItems={resolvedMenuItems}
+      menuHeading="File options"
+      menuLabel="File options"
+      menuTooltip="File options"
+      onMenuOpenChange={(open) => {
+        if (open) bumpMenuRevision()
+      }}
+      onClose={onCloseFile}
+      closeLabel="Close file"
+      closeTooltip="Close file"
+    />
+  )
+
   if (activeNodeLocked) {
-    if (fileLayerPrompt && lockPromptContext) {
-      return (
-        <main className="workspace-pane workspace-locked-state" aria-label="Workspace">
-          <ExtensionMount
-            entryUrl={fileLayerPrompt.entryUrl}
-            label={fileLayerPrompt.label}
-            context={lockPromptContext}
-            mountKey={`lock:${fileLayerPrompt.extensionId}:${vaultPath}:${activeFilePath}`}
-            className="file-layer-prompt-workspace"
-            moduleLoader={moduleLoader}
-          />
-        </main>
-      )
-    }
     return (
-      <main className="workspace-pane workspace-empty-state" aria-label="Workspace">
-        <StateCard
-          icon="lock"
-          title="File locked"
-          description={
-            <>
-              Unlock to view <code>{fileDisplayName(activeFilePath)}</code>.
-            </>
-          }
-        />
+      <main className="workspace-pane workspace-locked-state" aria-label="Workspace">
+        {headerNode}
+        <div className="workspace-pane-body workspace-pane-body--centered">
+          {fileLayerPrompt && lockPromptContext ? (
+            <ExtensionMount
+              entryUrl={fileLayerPrompt.entryUrl}
+              label={fileLayerPrompt.label}
+              context={lockPromptContext}
+              mountKey={`lock:${fileLayerPrompt.extensionId}:${vaultPath}:${activeFilePath}`}
+              className="file-layer-prompt-workspace"
+              moduleLoader={moduleLoader}
+            />
+          ) : (
+            <StateCard
+              icon="lock"
+              title="File locked"
+              description={
+                <>
+                  Unlock to view <code>{fileDisplayName(activeFilePath)}</code>.
+                </>
+              }
+            />
+          )}
+        </div>
       </main>
     )
   }
 
   if (!fileHandler || !handlerContext) {
     if (extensionsLoading) {
-      return <main className="workspace-pane" aria-label="Workspace" />
+      return (
+        <main className="workspace-pane" aria-label="Workspace">
+          {headerNode}
+          <div className="workspace-pane-body" />
+        </main>
+      )
     }
     const extLabel = fileExtensionLabel(activeFilePath)
     return (
       <main className="workspace-pane workspace-unsupported-state" aria-label="Workspace">
-        <StateCard
-          icon="file"
-          title="This file format can't be opened"
-          description={
-            <>
-              <code>{fileDisplayName(activeFilePath)}</code>
-              {extLabel ? (
-                <>
-                  {' '}
-                  (<code>{extLabel}</code>)
-                </>
-              ) : null}{' '}
-              has no installed extension registered to open it.
-            </>
-          }
-          actions={
-            <>
-              <Button icon="puzzle" onClick={() => onOpenSettings('extensions')}>
-                Manage Extensions
-              </Button>
-              <Button
-                icon="folderOpen"
-                variant="secondary"
-                onClick={() => onRevealInFinder(activeFilePath)}
-              >
-                Reveal in Finder
-              </Button>
-            </>
-          }
-        />
+        {headerNode}
+        <div className="workspace-pane-body workspace-pane-body--centered">
+          <StateCard
+            icon="file"
+            title="This file format can't be opened"
+            description={
+              <>
+                <code>{fileDisplayName(activeFilePath)}</code>
+                {extLabel ? (
+                  <>
+                    {' '}
+                    (<code>{extLabel}</code>)
+                  </>
+                ) : null}{' '}
+                has no installed extension registered to open it.
+              </>
+            }
+            actions={
+              <>
+                <Button icon="puzzle" onClick={() => onOpenSettings('extensions')}>
+                  Manage Extensions
+                </Button>
+                <Button
+                  icon="folderOpen"
+                  variant="secondary"
+                  onClick={() => onRevealInFinder(activeFilePath)}
+                >
+                  Reveal in Finder
+                </Button>
+              </>
+            }
+          />
+        </div>
       </main>
     )
   }
 
   return (
     <main className="workspace-pane workspace-extension-pane" aria-label="Workspace">
-      <ExtensionMount
-        entryUrl={fileHandler.entryUrl}
-        label={fileHandler.label}
-        context={handlerContext}
-        mountKey={`${fileHandler.extensionId}:${fileHandler.id}:${activeFilePath}`}
-        className="workspace-extension-mount"
-        moduleLoader={moduleLoader}
-      />
+      {headerNode}
+      <div className="workspace-pane-body">
+        <ExtensionMount
+          entryUrl={fileHandler.entryUrl}
+          label={fileHandler.label}
+          context={handlerContext}
+          mountKey={`${fileHandler.extensionId}:${fileHandler.id}:${activeFilePath}`}
+          className="workspace-extension-mount"
+          moduleLoader={moduleLoader}
+        />
+      </div>
     </main>
   )
 }
