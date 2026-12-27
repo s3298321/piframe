@@ -129,4 +129,61 @@ describe('design token parity between tokens.css and theme.ts', () => {
     expect(workspaceCss).toContain('.pf-inset-divider')
     expect(workspaceCss).toContain('.pf-collapsible')
   })
+
+  it('keeps .pf-icon-btn and .pf-btn menu triggers centered without .pf-menu-trigger padding/display overrides', () => {
+    const buttonsCss = readFileSync(
+      resolve(import.meta.dirname, '../src/styles/buttons.css'),
+      'utf8'
+    )
+    const overlaysCss = readFileSync(
+      resolve(import.meta.dirname, '../src/styles/overlays.css'),
+      'utf8'
+    )
+
+    const style = document.createElement('style')
+    style.textContent = `${tokensCss}\n${buttonsCss}\n${overlaysCss}\n.custom-menu-trigger { padding: 0 4px; }`
+    document.head.appendChild(style)
+
+    const iconTrigger = document.createElement('button')
+    iconTrigger.className = 'pf-menu-trigger menu-trigger shared-menu pf-icon-btn workspace-menu-trigger'
+    const btnTrigger = document.createElement('button')
+    btnTrigger.className = 'pf-menu-trigger menu-trigger shared-menu pf-btn pf-btn--secondary'
+    const plainTrigger = document.createElement('button')
+    plainTrigger.className = 'pf-menu-trigger menu-trigger shared-menu'
+    const customTrigger = document.createElement('button')
+    customTrigger.className = 'pf-menu-trigger custom-menu-trigger'
+
+    document.body.append(iconTrigger, btnTrigger, plainTrigger, customTrigger)
+    try {
+      const iconStyle = getComputedStyle(iconTrigger)
+      expect(iconStyle.display).toBe('inline-grid')
+      expect(iconStyle.paddingTop).toBe('0px')
+      expect(iconStyle.paddingRight).toBe('0px')
+      expect(iconStyle.paddingBottom).toBe('0px')
+      expect(iconStyle.paddingLeft).toBe('0px')
+
+      const btnStyle = getComputedStyle(btnTrigger)
+      expect(btnStyle.paddingLeft).toBe('10.4px')
+      expect(btnStyle.paddingRight).toBe('10.4px')
+
+      const plainStyle = getComputedStyle(plainTrigger)
+      expect(plainStyle.display).toBe('inline-flex')
+      expect(plainStyle.paddingLeft).toBe('8px')
+
+      const customStyle = getComputedStyle(customTrigger)
+      expect(customStyle.paddingLeft).toBe('4px')
+
+      iconTrigger.classList.add('open')
+      plainTrigger.classList.add('open')
+      expect(getComputedStyle(iconTrigger).backgroundImage).toContain('linear-gradient')
+      expect(getComputedStyle(plainTrigger).backgroundImage).toBe('none')
+      expect(getComputedStyle(plainTrigger).backgroundColor).toBe('rgb(43, 43, 48)')
+    } finally {
+      iconTrigger.remove()
+      btnTrigger.remove()
+      plainTrigger.remove()
+      customTrigger.remove()
+      style.remove()
+    }
+  })
 })
