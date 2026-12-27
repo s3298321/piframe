@@ -8,7 +8,7 @@
 }
 
 /* Menus */
-.pf-menu-trigger {
+.pf-menu-trigger:where(:not(.pf-icon-btn, .pf-btn)) {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
@@ -24,12 +24,12 @@
   transition: background-color var(--pf-dur-fast) ease, color var(--pf-dur-fast) ease;
 }
 
-.pf-menu-trigger:hover:not(:disabled),
-.pf-menu-trigger.open {
+.pf-menu-trigger:where(:not(.pf-icon-btn, .pf-btn)):hover:not(:disabled),
+.pf-menu-trigger:where(:not(.pf-icon-btn, .pf-btn)).open {
   background: var(--chip-bg);
 }
 
-.pf-menu-trigger:focus-visible {
+.pf-menu-trigger:where(:not(.pf-icon-btn, .pf-btn)):focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px var(--accent-ring);
 }

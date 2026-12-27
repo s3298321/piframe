@@ -64,6 +64,7 @@
   padding-inline: 20px;
   font-family: var(--font-reading);
   line-height: var(--reading-line-height);
+  cursor: text;
 }
 
 .pmd-page .writing-editor[data-layout='thin'] .cm-scroller {
@@ -75,12 +76,14 @@
   width: 0;
   padding: 16px 0 max(80px, 50vh);
   caret-color: var(--fg);
+  cursor: text;
 }
 
 .pmd-page .writing-editor .cm-gutters {
   background: transparent;
   color: color-mix(in srgb, var(--muted) 65%, var(--bg));
   border: 0;
+  cursor: default;
 }
 
 .pmd-page .writing-editor .cm-lineNumbers {
@@ -562,6 +565,7 @@
   border-radius: 5px;
   background: var(--bg);
   color: var(--fg);
+  cursor: default;
 }
 
 .pmd-page .sketch-tools button,

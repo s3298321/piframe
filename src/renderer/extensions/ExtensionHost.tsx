@@ -118,6 +118,8 @@ export interface FileHandlerContext {
   readonly extensionId: string
   readonly vaultPath: string
   readonly filePath: string
+  /** True when the host just created this file and wants the handler to focus at the start for immediate typing. */
+  readonly autoFocus?: boolean
   readonly externalChangeVersion: number
   readonly theme: ThemeState
   readonly textScale: number

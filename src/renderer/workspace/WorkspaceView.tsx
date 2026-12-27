@@ -26,6 +26,7 @@ import './workspace.css'
 export interface WorkspaceViewProps {
   vaultPath: string
   activeFilePath: string | null
+  autoFocus?: boolean
   activeNodeLocked?: boolean
   fileLayerPrompt?: {
     extensionId: string
@@ -63,6 +64,7 @@ const NOOP_UPDATE_SCALE = (): void => {}
 export function WorkspaceView({
   vaultPath,
   activeFilePath,
+  autoFocus = false,
   activeNodeLocked = false,
   fileLayerPrompt = null,
   onFileLayerUnlocked,
@@ -139,6 +141,7 @@ export function WorkspaceView({
       extensionId: fileHandler.extensionId,
       vaultPath,
       filePath: activeFilePath,
+      autoFocus,
       externalChangeVersion,
       theme: themeState,
       textScale,
@@ -172,6 +175,7 @@ export function WorkspaceView({
     }
   }, [
     activeFilePath,
+    autoFocus,
     fileHandler,
     vaultPath,
     externalChangeVersion,

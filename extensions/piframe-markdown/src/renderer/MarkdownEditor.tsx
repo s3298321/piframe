@@ -721,6 +721,7 @@ export interface MarkdownEditorHandle {
 export interface MarkdownEditorProps {
   filePath: string
   initial: string
+  autoFocus?: boolean
   assetsDir: string
   files: ExtensionFilesApi
   showLineNumbers?: boolean
@@ -731,6 +732,25 @@ export interface MarkdownEditorProps {
   onOffer: (offer: FloatingAskOffer | null) => void
   onError: (error: string) => void
   onSave: () => void
+}
+
+function canAutoFocusEditor(root: HTMLElement): boolean {
+  if (!root.isConnected || root.closest('[inert]')) return false
+  const active = document.activeElement
+  if (!active || active === document.body || active === document.documentElement) return true
+  if (root.contains(active)) return true
+  if (active.closest('[role="dialog"], [aria-modal="true"]')) return false
+  const tag = active.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return false
+  if (
+    active instanceof HTMLElement &&
+    (active.isContentEditable ||
+      active.getAttribute('contenteditable') === 'true' ||
+      active.getAttribute('contenteditable') === '')
+  ) {
+    return false
+  }
+  return true
 }
 
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
@@ -981,6 +1001,11 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       })
 
       view.current = editor
+
+      if (callbacks.current.autoFocus && host.current && canAutoFocusEditor(host.current)) {
+        editor.focus()
+        editor.dispatch({ selection: { anchor: 0 }, scrollIntoView: true })
+      }
 
       const outside = (event: Event): void => dismissSketch(editor, event.target)
       const onCopyOrCut = (): void => {

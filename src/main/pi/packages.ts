@@ -5,9 +5,16 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import {
+  accessSync,
+  constants as fsConstants,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync
+} from 'node:fs'
 import os from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { basename, delimiter, isAbsolute, join, resolve } from 'node:path'
 import {
   DefaultPackageManager,
   type ResolvedPaths,
@@ -20,61 +27,256 @@ import type {
 } from '../../shared/types'
 import { ensurePiAgentPaths } from './agent-dir'
 
+const PATH_SENTINEL_START = '__PIFRAME_PATH_START__'
+const PATH_SENTINEL_END = '__PIFRAME_PATH_END__'
+const DEFAULT_MACOS_PREFIXES = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']
+
 let cachedShellPath: string | null = null
 
+export interface ResolveHostPathOptions {
+  platform?: NodeJS.Platform
+  currentPath?: string
+  shell?: string
+  homeDir?: string
+  commonPrefixes?: string[]
+  bypassCache?: boolean
+}
+
+function isExecutableFile(filePath: string): boolean {
+  try {
+    if (!statSync(filePath).isFile()) return false
+    accessSync(filePath, fsConstants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function findExecutableInPath(binaryName: string, pathEnv: string): string | null {
-  for (const dir of pathEnv.split(':')) {
+  for (const dir of pathEnv.split(delimiter)) {
     if (!dir) continue
-    if (existsSync(join(dir, binaryName))) return join(dir, binaryName)
+    const candidate = join(dir, binaryName)
+    if (isExecutableFile(candidate)) return candidate
   }
   return null
 }
 
 /**
- * Resolves login-shell PATH on macOS so packaged Electron apps launched from Finder can
- * locate Homebrew / nvm / fnm / volta `npm` and `git` binaries.
+ * Finds the best `npm` executable in `pathEnv`, preferring one co-located with `node`
+ * (e.g. an nvm/volta/fnm bin dir) over an orphaned `npm` whose directory lacks `node`.
  */
-export function resolveHostPath(): string {
-  const currentPath = process.env.PATH ?? ''
-  if (process.platform !== 'darwin') return currentPath
-  if (cachedShellPath !== null) return cachedShellPath
-
-  if (findExecutableInPath('npm', currentPath) && findExecutableInPath('git', currentPath)) {
-    cachedShellPath = currentPath
-    return cachedShellPath
+export function findPreferredNpmExecutable(pathEnv: string): string | null {
+  for (const dir of pathEnv.split(delimiter)) {
+    if (!dir) continue
+    const npmCandidate = join(dir, 'npm')
+    const nodeCandidate = join(dir, 'node')
+    if (isExecutableFile(npmCandidate) && isExecutableFile(nodeCandidate)) {
+      return npmCandidate
+    }
   }
+  return findExecutableInPath('npm', pathEnv)
+}
 
-  const commonPrefixes = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']
-  const quickMerged = [
-    ...new Set([...currentPath.split(':'), ...commonPrefixes].filter(Boolean))
-  ].join(':')
-  if (findExecutableInPath('npm', quickMerged) && findExecutableInPath('git', quickMerged)) {
-    cachedShellPath = quickMerged
-    return cachedShellPath
+function hasRequiredToolchain(pathEnv: string): boolean {
+  return Boolean(
+    findExecutableInPath('node', pathEnv) &&
+      findExecutableInPath('npm', pathEnv) &&
+      findExecutableInPath('git', pathEnv)
+  )
+}
+
+function mergePathSegments(...segmentLists: string[][]): string {
+  const parts = new Set<string>()
+  for (const list of segmentLists) {
+    for (const raw of list) {
+      const trimmed = raw.trim()
+      if (trimmed) parts.add(trimmed)
+    }
   }
+  return [...parts].join(':')
+}
 
-  let resolved = currentPath
+function probeShellPath(shell: string, interactive: boolean): string | null {
   try {
-    const shell =
-      process.env.SHELL && existsSync(process.env.SHELL) ? process.env.SHELL : '/bin/zsh'
-    const res = spawnSync(shell, ['-lc', 'printf %s "$PATH"'], {
+    const isFish = basename(shell) === 'fish'
+    const cmd = isFish
+      ? `printf '${PATH_SENTINEL_START}%s${PATH_SENTINEL_END}' (string join : $PATH)`
+      : `printf '${PATH_SENTINEL_START}%s${PATH_SENTINEL_END}' "$PATH"`
+    const res = spawnSync(shell, [interactive ? '-ilc' : '-lc', cmd], {
       encoding: 'utf-8',
-      timeout: 2000,
+      timeout: interactive ? 4000 : 2000,
       stdio: ['ignore', 'pipe', 'ignore']
     })
-    if (res.status === 0 && res.stdout && res.stdout.trim().length > 0) {
-      resolved = res.stdout.trim()
-    }
+    if (res.status !== 0 || !res.stdout) return null
+    const startIdx = res.stdout.lastIndexOf(PATH_SENTINEL_START)
+    if (startIdx < 0) return null
+    const valueStart = startIdx + PATH_SENTINEL_START.length
+    const endIdx = res.stdout.indexOf(PATH_SENTINEL_END, valueStart)
+    if (endIdx < 0) return null
+    const extracted = res.stdout.slice(valueStart, endIdx).trim()
+    return extracted.length > 0 ? extracted : null
   } catch {
-    // Fall back to current PATH + common prefixes.
+    return null
+  }
+}
+
+function parseSemverTuple(versionDir: string): [number, number, number] | null {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/u.exec(versionDir.trim())
+  if (!match) return null
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+function compareSemverDesc(a: string, b: string): number {
+  const ta = parseSemverTuple(a)
+  const tb = parseSemverTuple(b)
+  if (!ta && !tb) return b.localeCompare(a)
+  if (!ta) return 1
+  if (!tb) return -1
+  if (ta[0] !== tb[0]) return tb[0] - ta[0]
+  if (ta[1] !== tb[1]) return tb[1] - ta[1]
+  return tb[2] - ta[2]
+}
+
+function resolveNvmBinDirs(homeDir: string): string[] {
+  const nvmDir = join(homeDir, '.nvm')
+  const versionsDir = join(nvmDir, 'versions', 'node')
+  if (!existsSync(versionsDir)) return []
+
+  let installed: string[]
+  try {
+    installed = readdirSync(versionsDir).sort(compareSemverDesc)
+  } catch {
+    return []
+  }
+  if (installed.length === 0) return []
+
+  const ordered: string[] = []
+  const aliasFile = join(nvmDir, 'alias', 'default')
+  if (existsSync(aliasFile)) {
+    try {
+      let target = readFileSync(aliasFile, 'utf-8').trim()
+      // Follow simple one-hop aliases like `lts/*` or `lts/jod`
+      for (let hop = 0; hop < 3 && target && !/^v?\d/u.test(target); hop++) {
+        if (isAbsolute(target) || target.split(/[\\/]/u).includes('..')) break
+        const nextAlias = join(nvmDir, 'alias', target)
+        if (!existsSync(nextAlias) || !statSync(nextAlias).isFile()) break
+        target = readFileSync(nextAlias, 'utf-8').trim()
+      }
+      if (target && target !== 'node' && target !== 'stable') {
+        const normalized = target.startsWith('v') ? target : `v${target}`
+        const matched = installed.find(
+          (dir) => dir === normalized || dir.startsWith(`${normalized}.`)
+        )
+        if (matched) {
+          ordered.push(join(versionsDir, matched, 'bin'))
+        }
+      }
+    } catch {
+      // Ignore unreadable alias files and fall back to highest installed version.
+    }
   }
 
-  const parts = new Set<string>()
-  for (const segment of [...resolved.split(':'), ...currentPath.split(':'), ...commonPrefixes]) {
-    if (segment && segment.trim()) parts.add(segment.trim())
+  for (const dir of installed) {
+    const binDir = join(versionsDir, dir, 'bin')
+    if (!ordered.includes(binDir)) ordered.push(binDir)
   }
-  cachedShellPath = [...parts].join(':')
-  return cachedShellPath
+  return ordered
+}
+
+function discoverFallbackNodeDirs(homeDir: string): string[] {
+  const candidates = [
+    join(homeDir, '.volta', 'bin'),
+    join(homeDir, '.fnm', 'current', 'bin'),
+    join(homeDir, 'Library', 'Application Support', 'fnm', 'current', 'bin'),
+    join(homeDir, '.asdf', 'shims'),
+    join(homeDir, '.local', 'share', 'mise', 'shims'),
+    join(homeDir, '.nodenv', 'shims'),
+    join(homeDir, '.nvm', 'current', 'bin'),
+    ...resolveNvmBinDirs(homeDir),
+    '/opt/homebrew/opt/node/bin',
+    '/usr/local/opt/node/bin',
+    join(homeDir, '.local', 'bin')
+  ]
+
+  // Prefer the first directory that provides both `node` and `npm`.
+  for (const dir of candidates) {
+    if (isExecutableFile(join(dir, 'node')) && isExecutableFile(join(dir, 'npm'))) {
+      return [dir]
+    }
+  }
+  for (const dir of candidates) {
+    if (isExecutableFile(join(dir, 'node'))) {
+      return [dir]
+    }
+  }
+  return []
+}
+
+/**
+ * Resolves login-shell PATH on macOS so packaged Electron apps launched from Finder can
+ * locate Homebrew / nvm / fnm / volta `node`, `npm`, and `git` binaries.
+ */
+export function resolveHostPath(options?: ResolveHostPathOptions): string {
+  const platform = options?.platform ?? process.platform
+  const currentPath = options?.currentPath ?? (process.env.PATH ?? '')
+  if (platform !== 'darwin') return currentPath
+
+  const useCache =
+    !options ||
+    (!options.bypassCache &&
+      options.platform === undefined &&
+      options.currentPath === undefined &&
+      options.shell === undefined &&
+      options.homeDir === undefined &&
+      options.commonPrefixes === undefined)
+
+  if (useCache && cachedShellPath !== null) return cachedShellPath
+
+  if (hasRequiredToolchain(currentPath)) {
+    if (useCache) cachedShellPath = currentPath
+    return currentPath
+  }
+
+  const commonPrefixes = options?.commonPrefixes ?? DEFAULT_MACOS_PREFIXES
+  const homeDir = options?.homeDir ?? os.homedir()
+  const requestedShell = options?.shell ?? process.env.SHELL
+  const shell = requestedShell && isExecutableFile(requestedShell) ? requestedShell : '/bin/zsh'
+
+  const loginPath = probeShellPath(shell, false)
+  let merged = mergePathSegments(
+    loginPath ? loginPath.split(':') : [],
+    currentPath.split(':'),
+    commonPrefixes
+  )
+
+  let interactivePath: string | null = null
+  if (!hasRequiredToolchain(merged)) {
+    interactivePath = probeShellPath(shell, true)
+    if (interactivePath) {
+      merged = mergePathSegments(
+        interactivePath.split(':'),
+        loginPath ? loginPath.split(':') : [],
+        currentPath.split(':'),
+        commonPrefixes
+      )
+    }
+  }
+
+  if (!hasRequiredToolchain(merged)) {
+    const fallbackNodeDirs = discoverFallbackNodeDirs(homeDir)
+    if (fallbackNodeDirs.length > 0) {
+      merged = mergePathSegments(
+        interactivePath ? interactivePath.split(':') : [],
+        loginPath ? loginPath.split(':') : [],
+        currentPath.split(':'),
+        fallbackNodeDirs,
+        commonPrefixes
+      )
+    }
+  }
+
+  if (useCache) cachedShellPath = merged
+  return merged
 }
 
 function isRemotePackageSource(source: string): boolean {
@@ -174,14 +376,17 @@ export class PiPackageService {
     if (hostPath && hostPath !== process.env.PATH) {
       process.env.PATH = hostPath
     }
-    const npmBin = findExecutableInPath('npm', hostPath)
-    if (npmBin && npmBin !== 'npm') {
-      this.settingsManager.applyOverrides({ npmCommand: [npmBin] })
+    if (!this.settingsManager.getNpmCommand()) {
+      const npmBin = findPreferredNpmExecutable(hostPath)
+      if (npmBin && npmBin !== 'npm') {
+        this.settingsManager.applyOverrides({ npmCommand: [npmBin] })
+      }
     }
   }
 
   async resolveResources(): Promise<ResolvedPaths> {
     await this.settingsManager.reload()
+    this.ensureHostPath()
     return this.packageManager.resolve()
   }
 
