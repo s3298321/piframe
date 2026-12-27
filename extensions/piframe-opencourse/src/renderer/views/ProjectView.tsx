@@ -54,10 +54,24 @@ export function ProjectView({
         if (alive) setError((err as Error).message)
       }
     })()
+    const offCourses = client.onCoursesChanged(() => {
+      void client
+        .getCourse(courseId)
+        .then((nextCourse) => {
+          if (!alive) return
+          if (!nextCourse || !findProject(nextCourse, moduleId)) {
+            navigate({ name: 'library' })
+            return
+          }
+          setCourse(nextCourse)
+        })
+        .catch(() => undefined)
+    })
     return () => {
       alive = false
+      offCourses()
     }
-  }, [client, courseId, moduleId, attempt])
+  }, [client, courseId, moduleId, attempt, navigate])
 
   const projectMod = course && findProject(course, moduleId)
   const neighbours = course ? itemSiblings(course, moduleId) : {}

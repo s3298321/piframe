@@ -92,6 +92,7 @@ Each surface receives its own typed context (`FileHandlerContext`, `WorkspaceExt
 - **Icons in `<img>`:** Ribbon and Settings render icons via `<img>`, where `stroke="currentColor"` renders black. Set explicit `width="16" height="16"` and `stroke="#8a8a94"` in SVG icons.
 - **Hot-reload safe styles:** Reference-count injected `<style id="...">` elements on mount, overwrite `existing.textContent` on acquire (so **Settings → Extensions → Reload** picks up CSS edits), and remove the tag on final unmount.
 - **Parked views:** Any `window` or `document` listener inside a workspace must bail out when inactive or inside `[inert]`.
+- **Live UI updates on agent & external changes:** When a Pi tool mutates extension data, always emit a change event to the renderer (`ctx.emit(...)` / `globalThis.__PIFRAME__?.emit(...)`), and make sure *every* mounted view and detail modal subscribes and derives displayed fields from the latest state so changes appear immediately (especially in Voice Mode) without needing an extension reload. For `fileHandlers`, subscribe to `ctx.onExternalChange` and reload cleanly on hash changes when not dirty (or surface a conflict banner when dirty). Avoid parallel status/metadata checks cancelling in-flight data refreshes when state hasn't actually transitioned (only bump invalidation epochs on real transitions such as unlocked → locked).
 
 ## Keeping vanilla `pi` CLI compatibility
 

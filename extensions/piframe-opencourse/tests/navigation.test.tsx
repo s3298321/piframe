@@ -30,7 +30,11 @@ vi.mock('../src/renderer/pdf/worker', () => ({
 
 import { createOpenCourseTools } from '../index'
 import { OpenCourseApp } from '../src/renderer/OpenCourseApp'
-import { EVENT_NAVIGATE, type WorkspaceExtensionContext } from '../src/shared/types'
+import {
+  EVENT_COURSES_CHANGED,
+  EVENT_NAVIGATE,
+  type WorkspaceExtensionContext
+} from '../src/shared/types'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -430,6 +434,8 @@ describe('OpenCourseApp workspace navigation + live PDF page jump + review launc
 
   function setupApp(options?: {
     startReviewImpl?: (params: unknown) => Promise<unknown> | unknown
+    getCourseTitle?: () => string
+    getProjectTitle?: () => string
   }) {
     let navHandler: WorkspaceNavigationHandler | null = null
     const eventListeners: Array<(evt: { extensionId: string; event: string; payload?: unknown }) => void> =
@@ -465,7 +471,7 @@ describe('OpenCourseApp workspace navigation + live PDF page jump + review launc
             revision: 1,
             schema_version: '1.9',
             slug: 'py-101',
-            title: 'Python 101',
+            title: options?.getCourseTitle ? options.getCourseTitle() : 'Python 101',
             source: 'imported',
             hasNotebook: true,
             hasPythonContent: true,
@@ -504,7 +510,7 @@ describe('OpenCourseApp workspace navigation + live PDF page jump + review launc
                 type: 'project',
                 slug: 'p1',
                 nodeId: 'p1',
-                title: 'CLI Project',
+                title: options?.getProjectTitle ? options.getProjectTitle() : 'CLI Project',
                 project: {
                   definition: 'Build a CLI tool',
                   requirements: [],
@@ -884,5 +890,41 @@ describe('OpenCourseApp workspace navigation + live PDF page jump + review launc
     emitEvent(EVENT_NAVIGATE, { kind: 'documentOverview', documentId: 'doc-1' })
     await flush()
     expect(activeViews.at(-1)).toEqual({ kind: 'documentOverview', documentId: 'doc-1' })
+  })
+
+  it('refreshes NotebookView and ProjectView live when coursesChanged fires', async () => {
+    let courseTitle = 'Python 101'
+    let projectTitle = 'CLI Project'
+    const { dispatchNavigate, emitEvent } = setupApp({
+      getCourseTitle: () => courseTitle,
+      getProjectTitle: () => projectTitle
+    })
+    await flush()
+
+    // Open NotebookView and verify live update on coursesChanged
+    expect((await dispatchNavigate({ view: 'notebook', course_id: 'c1' })).ok).toBe(true)
+    await flush()
+    expect(container.textContent).toContain('Python 101')
+
+    courseTitle = 'Python 101 (Revised)'
+    act(() => {
+      emitEvent(EVENT_COURSES_CHANGED)
+    })
+    await flush()
+    expect(container.textContent).toContain('Python 101 (Revised)')
+
+    // Open ProjectView and verify live update on coursesChanged
+    expect(
+      (await dispatchNavigate({ view: 'project', course_id: 'c1', module_id: 'p1' })).ok
+    ).toBe(true)
+    await flush()
+    expect(container.textContent).toContain('CLI Project')
+
+    projectTitle = 'CLI Project v2'
+    act(() => {
+      emitEvent(EVENT_COURSES_CHANGED)
+    })
+    await flush()
+    expect(container.textContent).toContain('CLI Project v2')
   })
 })

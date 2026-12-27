@@ -164,13 +164,27 @@ export function NotebookView({
         revisionRef.current = event.document.revision
       }
     })
+    const offCourses = client.onCoursesChanged(() => {
+      void client
+        .getCourse(courseId)
+        .then((next) => {
+          if (!alive) return
+          if (!next) {
+            navigate({ name: 'library' })
+            return
+          }
+          setCourse(next)
+        })
+        .catch(() => undefined)
+    })
     return () => {
       alive = false
       offNb()
+      offCourses()
       window.clearTimeout(saveTimer.current)
       window.clearTimeout(scrollSaveTimer.current)
     }
-  }, [client, courseId, vaultPath, routeKey])
+  }, [client, courseId, vaultPath, routeKey, navigate])
 
   useLayoutEffect(() => {
     if (!course || !progress || !cells) return
