@@ -479,4 +479,23 @@ describe('vault/piframe-store (PiframeStateStore & VaultManager — C1–C7, H1)
     expect(reloaded.getMergedSettings(vaultDir).settings.terminalHeight).toBe(340)
     expect(reloaded.getMergedSettings(vaultDirB).settings.terminalOpen).toBe(false)
   })
+
+  it('persists sessionsWidth in per-vault state.json with range validation [220, 600]', () => {
+    const store = new PiframeStateStore(piframeHomeDir)
+
+    expect(store.getMergedSettings(vaultDir).settings.sessionsWidth).toBe(280)
+
+    const updated = store.updateSettings(vaultDir, { sessionsWidth: 340 })
+    expect(updated.settings.sessionsWidth).toBe(340)
+    expect(existsSync(getVaultSettingsPath(vaultDir))).toBe(false)
+    expect(existsSync(getVaultStatePath(vaultDir))).toBe(true)
+
+    // Out-of-range or non-finite widths are ignored rather than corrupting state.
+    expect(store.updateSettings(vaultDir, { sessionsWidth: 100 }).settings.sessionsWidth).toBe(340)
+    expect(store.updateSettings(vaultDir, { sessionsWidth: 900 }).settings.sessionsWidth).toBe(340)
+    expect(store.updateSettings(vaultDir, { sessionsWidth: Number.NaN }).settings.sessionsWidth).toBe(340)
+
+    const reloaded = new PiframeStateStore(piframeHomeDir)
+    expect(reloaded.getMergedSettings(vaultDir).settings.sessionsWidth).toBe(340)
+  })
 })
