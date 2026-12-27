@@ -2082,7 +2082,7 @@ export default function SideChatPanel({
           <div ref={content} className="sidechat-scroll-inner">
             {chat.messages.length === 0 && chat.streamingText === null && piReady && (
               <div className="sidechat-empty">
-                <p>Chat with pi about this vault.</p>
+                <p>Work in this Vault with the Pi agent harness.</p>
                 <p className="meta">
                   Sessions, logins, models, and extensions share <code>~/.pi/agent/</code> with pi CLI.
                 </p>
