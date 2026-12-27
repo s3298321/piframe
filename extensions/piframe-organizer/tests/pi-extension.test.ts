@@ -30,7 +30,10 @@ const EXPECTED_TOOLS = [
   'organizer_manage_associations',
   'organizer_delete',
   'organizer_log_search',
-  'organizer_log_summary'
+  'organizer_log_summary',
+  'organizer_open_item',
+  'organizer_close_item',
+  'organizer_set_filters'
 ] as const
 
 interface RegisteredTool {
@@ -111,7 +114,7 @@ describe('piframe-organizer Pi tools', () => {
     rmSync(otherDir, { recursive: true, force: true })
   })
 
-  it('registers all 15 tools with zero third-party or relative imports and proper annotations', () => {
+  it('registers all 18 tools with zero third-party or relative imports and proper annotations', () => {
     expect([...tools.keys()].sort()).toEqual([...EXPECTED_TOOLS].sort())
 
     const readOnlyTools = [
@@ -142,8 +145,10 @@ describe('piframe-organizer Pi tools', () => {
     expect(importSpecifiers.length).toBeGreaterThan(0)
     expect(importSpecifiers.sort()).toEqual([
       '@piframe/activity-log',
+      '@piframe/navigation',
       'node:crypto',
       'node:fs',
+      'node:os',
       'node:path'
     ])
 

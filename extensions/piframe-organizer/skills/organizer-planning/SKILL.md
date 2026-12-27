@@ -117,6 +117,11 @@ Proactively point these out gently when reviewing the user's Organizer:
 - **Associations:** `organizer_manage_associations` (`action: "add" | "remove"` with `{ source, kind, name, reference }`)
 - **Deletion:** `organizer_delete` — **always confirm with the user before deleting** a Purpose or Strategic Goal (deleting a Goal unlinks its Tacticals to Standalone; deleting a Purpose deletes its child Goals and unlinks their Tacticals).
 
+### Navigating Organizer UI (piframe desktop)
+- **`organizer_open_item`:** Switch to Organizer and open a non-private Purpose, Strategic Goal, or Tactical detail modal (`{ entityType, id }`). Respects enabled hierarchy settings and refuses private items.
+- **`organizer_close_item`:** Close any currently open Organizer item modal (`{}`).
+- **`organizer_set_filters`:** Update board filters (`{ purposeFilter?, goalFilter?, showArchived?, clearAll? }`) — automatically aligns `purposeFilter` for goal-scoped filters and enables `showArchived` for archived targets unless `showArchived: false` is explicitly passed.
+
 When helping create a new Strategic Goal or decompose one into Tacticals, present a concise proposed plan (title, measurable result, target date, key risks, and 1–3 initial tacticals) and wait for approval before creating multiple items unless the user asked you to create them immediately.
 
 ### Resolving Cross-Extension Associations

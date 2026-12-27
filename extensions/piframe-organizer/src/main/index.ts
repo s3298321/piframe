@@ -17,6 +17,8 @@ import {
   SERVICE_OPENER_PREFIX,
   SERVICE_PRIVACY,
   SERVICE_PROVIDER_PREFIX,
+  SETTING_PURPOSES_ENABLED,
+  SETTING_STRATEGIC_GOALS_ENABLED,
   type AssociationRepertoireItem,
   type AssociationSourceDescriptor,
   type ExtensionBackendServicesApi,
@@ -51,6 +53,7 @@ const VALID_TACTICAL_STATES = new Set<TacticalState>([
 export interface OrganizerGlobalBridge {
   vaultPath: string | null
   getActiveItem: () => OrganizerActiveItem | null
+  getHierarchySettings: () => { strategicGoalsEnabled: boolean; purposesEnabled: boolean }
   notifyChanged: () => void
 }
 
@@ -350,6 +353,13 @@ export function activate(ctx: PiframeMainContext): () => void {
   const bridge: OrganizerGlobalBridge = {
     vaultPath: ctx.vaultPath,
     getActiveItem: () => (activeItem ? { kind: activeItem.kind, id: activeItem.id } : null),
+    getHierarchySettings: () => {
+      const strategicGoalsEnabled =
+        ctx.settings.get(SETTING_STRATEGIC_GOALS_ENABLED, 'effective') === true
+      const purposesEnabled =
+        strategicGoalsEnabled && ctx.settings.get(SETTING_PURPOSES_ENABLED, 'effective') === true
+      return { strategicGoalsEnabled, purposesEnabled }
+    },
     notifyChanged: emitChanged
   }
   globalThis.__PIFRAME_ORGANIZER__ = bridge

@@ -28,6 +28,7 @@ import {
   unlinkSync,
   writeFileSync
 } from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import {
   appendActivityLog as appendSharedActivityLog,
@@ -38,6 +39,7 @@ import {
   type ActivityLogEntry,
   type ActivityLogFieldChange
 } from '@piframe/activity-log'
+import { createWorkspaceNavigationTool } from '@piframe/navigation'
 
 const ORGANIZER_REL_ROOT = '.pi/piframe-extension-data/piframe-organizer'
 const ORGANIZER_LOG_FILENAME = 'activity.jsonl'
@@ -152,6 +154,7 @@ interface PiExtensionAPI {
 interface OrganizerHostHook {
   vaultPath?: string | null
   getActiveItem?: () => { kind: OrganizerEntityKind; id: string } | null
+  getHierarchySettings?: () => { strategicGoalsEnabled: boolean; purposesEnabled: boolean }
   notifyChanged?: () => void
 }
 
@@ -485,6 +488,73 @@ function getLiveHook(vaultPath: string): OrganizerHostHook | null {
   const hook = (globalThis as { __PIFRAME_ORGANIZER__?: OrganizerHostHook }).__PIFRAME_ORGANIZER__
   if (!hook || typeof hook.vaultPath !== 'string' || !hook.vaultPath) return null
   return safeRealpath(hook.vaultPath) === safeRealpath(vaultPath) ? hook : null
+}
+
+function readJsonRecordSafe(filePath: string): Record<string, unknown> {
+  if (!existsSync(filePath)) return {}
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+function resolvePiframeHomeDir(): string {
+  const envHome = process.env.PIFRAME_HOME
+  if (typeof envHome === 'string' && envHome.trim()) {
+    return path.resolve(envHome.trim())
+  }
+  return path.join(homedir(), '.piframe')
+}
+
+function resolveHierarchySettings(vaultPath: string): {
+  strategicGoalsEnabled: boolean
+  purposesEnabled: boolean
+} {
+  const live = getLiveHook(vaultPath)?.getHierarchySettings?.()
+  if (live && typeof live === 'object') {
+    const strategicGoalsEnabled = live.strategicGoalsEnabled === true
+    const purposesEnabled = strategicGoalsEnabled && live.purposesEnabled === true
+    return { strategicGoalsEnabled, purposesEnabled }
+  }
+
+  const globalSettingsPath = path.join(
+    resolvePiframeHomeDir(),
+    'extension-settings',
+    'piframe-organizer.json'
+  )
+  const vaultSettingsPath = path.join(
+    vaultPath,
+    '.piframe',
+    'extension-settings',
+    'piframe-organizer.json'
+  )
+  const effective = {
+    ...readJsonRecordSafe(globalSettingsPath),
+    ...readJsonRecordSafe(vaultSettingsPath)
+  }
+  const strategicGoalsEnabled = effective.strategicGoalsEnabled === true
+  const purposesEnabled = strategicGoalsEnabled && effective.purposesEnabled === true
+  return { strategicGoalsEnabled, purposesEnabled }
+}
+
+function findPublicEntityForNavigation<T extends AnyOrganizerEntity>(
+  vaultPath: string,
+  collection: OrganizerCollection,
+  id: string
+): T | null {
+  const entry = findEntry(vaultPath, collection, id)
+  if (!entry || entry.parsed.encrypted) {
+    return null
+  }
+  try {
+    return readPublicEntity<T>(entry)
+  } catch {
+    return null
+  }
 }
 
 function notifyHostChanged(vaultPath: string): void {
@@ -1145,7 +1215,7 @@ function unlinkPublicTacticalsForGoals(
 }
 
 // -----------------------------------------------------------------------------
-// Tool Definitions (15 tools)
+// Tool Definitions (18 tools)
 // -----------------------------------------------------------------------------
 
 export function createOrganizerTools(): PiToolDefinition<any, any>[] {
@@ -2306,6 +2376,291 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       searchDescription:
         'Search and filter the Organizer activity log (activity.jsonl) across user and agent actions (create, update, archive, unarchive, state change, target date changes, journal edits, associations, deletions). Supports actor, action(s), entityType, entityId, text query, date range, order, pagination, and compact output.',
       resolveVaultPath
+    }),
+
+    createWorkspaceNavigationTool<
+      Record<string, unknown>,
+      'open_item',
+      { entityType: OrganizerEntityKind; id: string }
+    >({
+      name: 'organizer_open_item',
+      label: 'Open Organizer Item',
+      description:
+        'Switch to the Organizer workspace in piframe and open the detail modal for a non-private Purpose, Strategic Goal, or Tactical Goal.',
+      promptSnippet: 'Open a Purpose, Strategic Goal, or Tactical Goal in Organizer',
+      parameters: {
+        type: 'object',
+        properties: {
+          entityType: {
+            type: 'string',
+            enum: ['purpose', 'goal', 'tactical'],
+            description: 'Entity type to open.'
+          },
+          id: {
+            type: 'string',
+            description: 'ID of the non-private Organizer item to open.'
+          }
+        },
+        required: ['entityType', 'id'],
+        additionalProperties: false
+      },
+      extensionId: 'piframe-organizer',
+      workspaceId: 'organizer',
+      extensionLabel: 'Organizer',
+      prepare(params, ctx) {
+        const vaultPath = resolveVaultPath(ctx)
+        if (!vaultPath) return { error: 'No active vault found.' }
+
+        const rec = asRecord(params)
+        const entityType = requireEntityKind(rec, 'entityType')
+        const id = requireNonEmptyString(rec, 'id')
+
+        const hierarchy = resolveHierarchySettings(vaultPath)
+        if (entityType === 'purpose' && !hierarchy.purposesEnabled) {
+          return { error: 'Purposes are disabled in Organizer settings.' }
+        }
+        if (entityType === 'goal' && !hierarchy.strategicGoalsEnabled) {
+          return { error: 'Strategic Goals are disabled in Organizer settings.' }
+        }
+
+        const item = findPublicEntityForNavigation<AnyOrganizerEntity>(
+          vaultPath,
+          kindToCollection(entityType),
+          id
+        )
+        if (!item) {
+          return { error: `${entityKindLabel(entityType)} not found.` }
+        }
+
+        return {
+          action: 'open_item',
+          payload: { entityType, id: item.id },
+          summary: `Opened ${entityKindLabel(entityType)} "${item.title}" in Organizer.`,
+          details: { entityType, id: item.id, title: item.title }
+        }
+      }
+    }),
+
+    createWorkspaceNavigationTool<Record<string, unknown>, 'close_item'>({
+      name: 'organizer_close_item',
+      label: 'Close Organizer Item',
+      description:
+        'Close any currently open Purpose, Strategic Goal, or Tactical Goal detail modal in the Organizer workspace.',
+      promptSnippet: 'Close the currently open Organizer item modal',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false
+      },
+      extensionId: 'piframe-organizer',
+      workspaceId: 'organizer',
+      extensionLabel: 'Organizer',
+      prepare() {
+        return {
+          action: 'close_item',
+          summary: 'Closed Organizer item modal.'
+        }
+      }
+    }),
+
+    createWorkspaceNavigationTool<
+      Record<string, unknown>,
+      'set_filters',
+      {
+        purposeFilter?: string
+        goalFilter?: string | null
+        showArchived?: boolean
+        clearAll?: boolean
+      }
+    >({
+      name: 'organizer_set_filters',
+      label: 'Set Organizer Board Filters',
+      description:
+        'Update Organizer board filters (purposeFilter, goalFilter, showArchived, or clearAll) in piframe.',
+      promptSnippet: 'Filter the Organizer board by Purpose, Strategic Goal, or archived status',
+      parameters: {
+        type: 'object',
+        properties: {
+          purposeFilter: {
+            type: 'string',
+            description: "Filter by Purpose ID, 'all', or 'standalone' (requires Purposes enabled)."
+          },
+          goalFilter: {
+            type: ['string', 'null'],
+            description:
+              'Filter by Strategic Goal ID, or null to clear goal filter (requires Strategic Goals enabled).'
+          },
+          showArchived: {
+            type: 'boolean',
+            description: 'Whether to show archived items on the Organizer board.'
+          },
+          clearAll: {
+            type: 'boolean',
+            description: 'When true, resets purposeFilter, goalFilter, and showArchived to defaults.'
+          }
+        },
+        additionalProperties: false
+      },
+      extensionId: 'piframe-organizer',
+      workspaceId: 'organizer',
+      extensionLabel: 'Organizer',
+      prepare(params, ctx) {
+        const vaultPath = resolveVaultPath(ctx)
+        if (!vaultPath) return { error: 'No active vault found.' }
+
+        const rec = asRecord(params)
+        const clearAll = optionalBoolean(rec, 'clearAll')
+        const rawPurposeFilter = optionalString(rec, 'purposeFilter')
+        const rawGoalFilter = optionalNullableString(rec, 'goalFilter')
+        const showArchived = optionalBoolean(rec, 'showArchived')
+
+        if (
+          clearAll === undefined &&
+          rawPurposeFilter === undefined &&
+          rawGoalFilter === undefined &&
+          showArchived === undefined
+        ) {
+          return {
+            error:
+              'At least one filter parameter (purposeFilter, goalFilter, showArchived, or clearAll) must be provided.'
+          }
+        }
+        if (
+          clearAll === false &&
+          rawPurposeFilter === undefined &&
+          rawGoalFilter === undefined &&
+          showArchived === undefined
+        ) {
+          return {
+            error:
+              'At least one filter change (purposeFilter, goalFilter, showArchived, or clearAll: true) must be provided.'
+          }
+        }
+
+        let normalizedPurposeFilter: string | undefined
+        if (rawPurposeFilter !== undefined) {
+          const trimmed = rawPurposeFilter.trim()
+          if (!trimmed) {
+            return {
+              error:
+                "Invalid 'purposeFilter' parameter: expected 'all', 'standalone', or a Purpose ID."
+            }
+          }
+          normalizedPurposeFilter = trimmed
+        }
+
+        let normalizedGoalFilter: string | null | undefined
+        if (rawGoalFilter !== undefined) {
+          if (rawGoalFilter === null) {
+            normalizedGoalFilter = null
+          } else {
+            const trimmed = rawGoalFilter.trim()
+            if (!trimmed) {
+              return {
+                error: "Invalid 'goalFilter' parameter: expected a Strategic Goal ID or null."
+              }
+            }
+            normalizedGoalFilter = trimmed
+          }
+        }
+
+        const hierarchy = resolveHierarchySettings(vaultPath)
+        if (normalizedPurposeFilter !== undefined && !hierarchy.purposesEnabled) {
+          return { error: 'Purposes are disabled in Organizer settings.' }
+        }
+        if (normalizedGoalFilter !== undefined && !hierarchy.strategicGoalsEnabled) {
+          return { error: 'Strategic Goals are disabled in Organizer settings.' }
+        }
+
+        let targetPurpose: OrganizerPurpose | null = null
+        if (
+          normalizedPurposeFilter !== undefined &&
+          normalizedPurposeFilter !== 'all' &&
+          normalizedPurposeFilter !== 'standalone'
+        ) {
+          targetPurpose = findPublicEntityForNavigation<OrganizerPurpose>(
+            vaultPath,
+            'purposes',
+            normalizedPurposeFilter
+          )
+          if (!targetPurpose) {
+            return { error: 'Purpose not found.' }
+          }
+        }
+
+        let targetGoal: OrganizerStrategicGoal | null = null
+        let alignedParentPurpose: OrganizerPurpose | null = null
+        if (typeof normalizedGoalFilter === 'string') {
+          if (normalizedPurposeFilter === 'standalone') {
+            return {
+              error: "Cannot combine 'goalFilter' with purposeFilter 'standalone'."
+            }
+          }
+          targetGoal = findPublicEntityForNavigation<OrganizerStrategicGoal>(
+            vaultPath,
+            'goals',
+            normalizedGoalFilter
+          )
+          if (!targetGoal) {
+            return { error: 'Strategic Goal not found.' }
+          }
+
+          if (hierarchy.purposesEnabled) {
+            if (normalizedPurposeFilter !== undefined && normalizedPurposeFilter !== 'all') {
+              if (targetGoal.purposeId !== normalizedPurposeFilter) {
+                return {
+                  error: 'Strategic Goal does not belong to the specified Purpose.'
+                }
+              }
+            } else if (normalizedPurposeFilter === undefined) {
+              if (targetGoal.purposeId) {
+                alignedParentPurpose = findPublicEntityForNavigation<OrganizerPurpose>(
+                  vaultPath,
+                  'purposes',
+                  targetGoal.purposeId
+                )
+                if (alignedParentPurpose) {
+                  normalizedPurposeFilter = alignedParentPurpose.id
+                }
+              } else {
+                normalizedPurposeFilter = 'all'
+              }
+            }
+          }
+        }
+
+        let normalizedShowArchived = showArchived
+        const targetsArchived =
+          targetPurpose?.status === 'archived' ||
+          targetGoal?.status === 'archived' ||
+          alignedParentPurpose?.status === 'archived'
+        if (targetsArchived && normalizedShowArchived === undefined) {
+          normalizedShowArchived = true
+        }
+
+        const payload: {
+          purposeFilter?: string
+          goalFilter?: string | null
+          showArchived?: boolean
+          clearAll?: boolean
+        } = {}
+        if (clearAll === true) payload.clearAll = true
+        if (normalizedPurposeFilter !== undefined) payload.purposeFilter = normalizedPurposeFilter
+        if (normalizedGoalFilter !== undefined) payload.goalFilter = normalizedGoalFilter
+        if (normalizedShowArchived !== undefined) payload.showArchived = normalizedShowArchived
+
+        return {
+          action: 'set_filters',
+          payload,
+          summary:
+            clearAll === true &&
+            normalizedPurposeFilter === undefined &&
+            normalizedGoalFilter === undefined &&
+            normalizedShowArchived === undefined
+              ? 'Cleared all Organizer board filters.'
+              : 'Updated Organizer board filters.'
+        }
+      }
     })
   ]
 }
