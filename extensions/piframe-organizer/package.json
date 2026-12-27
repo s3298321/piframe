@@ -1,6 +1,6 @@
 {
   "name": "piframe-organizer",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Local-only, file-backed Strategic Goals, Tactical Goals, and optional Purposes Kanban workspace for Pi and piframe",
   "type": "module",
   "license": "MIT",

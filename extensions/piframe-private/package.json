@@ -1,6 +1,6 @@
 {
   "name": "piframe-private",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Post-quantum encrypted private files and folders for piframe vaults (unreadable by Pi sessions and external apps)",
   "type": "module",
   "license": "MIT",
