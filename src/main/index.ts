@@ -64,6 +64,7 @@ import { TerminalManager } from './terminal'
 import {
   PIFRAME_ASSET_SCHEME_PRIVILEGE,
   registerPiframeAssetProtocol,
+  scaffoldExampleVault,
   UNREGISTERED_FILE_LAYER_STATUS,
   VaultManager,
   VaultPathError
@@ -991,6 +992,18 @@ function registerIpcHandlers(): void {
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
+  ipcMain.handle(IPC_CHANNELS.vault.createExampleVault, async () => {
+    const svc = ensurePiService()
+    await svc.waitForPackageMutations().catch(() => undefined)
+    await svc.ensureResourcesLoaded(true).catch(() => undefined)
+    const extensions = requireExtensionManager()
+      .getExtensions()
+      .filter((ext) => ext.enabled !== false)
+      .map((ext) => ({ id: ext.id, rootDir: ext.rootDir }))
+    const result = await scaffoldExampleVault({ extensions })
+    return result.vaultPath
+  })
+
   ipcMain.handle(IPC_CHANNELS.vault.open, async (event, vaultPath: string) =>
     openVaultWithLifecycle(vaultPath, BrowserWindow.fromWebContents(event.sender))
   )
@@ -1575,6 +1588,21 @@ function registerIpcHandlers(): void {
     const recentCount = vaultManager?.getRecent().length ?? 0
     const minSize = computeWelcomeMinimumSize(workArea)
     const bounds = computeWelcomeWindowBounds(workArea, recentCount)
+    win.setMinimumSize(minSize.width, minSize.height)
+    win.setBounds(bounds, true)
+  })
+  ipcMain.handle(IPC_CHANNELS.app.fitOnboardingWindow, (event, contentHeight: number) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || win.isDestroyed() || !opaqueWindows.has(win) || vaultManager?.getVaultPath() !== null) {
+      return
+    }
+    if (typeof contentHeight !== 'number' || !Number.isFinite(contentHeight) || contentHeight <= 0) {
+      return
+    }
+    const { workArea } = screen.getDisplayMatching(win.getBounds())
+    const frameHeightDelta = Math.max(0, win.getSize()[1] - win.getContentSize()[1])
+    const minSize = computeOnboardingMinimumSize(workArea)
+    const bounds = computeOnboardingWindowBounds(workArea, contentHeight + frameHeightDelta)
     win.setMinimumSize(minSize.width, minSize.height)
     win.setBounds(bounds, true)
   })

@@ -169,6 +169,29 @@ describe('PiSdkService package mutation serialization', () => {
     expect(onboardingBlock.length).toBeGreaterThan(0)
     expect(onboardingBlock).not.toContain('--surface')
     expect(onboardingBlock).not.toContain('--chip-hover')
+    expect(onboardingBlock).toMatch(/\.onboarding-brand h1\s*\{[^}]*font-size:\s*1\.65rem/s)
+    expect(onboardingBlock).toMatch(
+      /\.onboarding-prompt-title\s*\{[^}]*font-size:\s*1\.25rem[^}]*font-weight:\s*700[^}]*text-align:\s*center/s
+    )
+    expect(onboardingBlock).toMatch(
+      /\.onboarding-prompt-subtitle\s*\{[^}]*font-size:\s*0\.85rem[^}]*text-align:\s*center/s
+    )
+    expect(onboardingBlock).toMatch(
+      /\.onboarding-pill-cloud\s*\{[^}]*justify-content:\s*center[^}]*max-width:/s
+    )
+    expect(onboardingBlock).toMatch(
+      /\.onboarding-example-btn\.pf-btn\s*\{[^}]*background:\s*#2563eb[^}]*border:\s*1px solid var\(--border\)[^}]*background-clip:\s*padding-box/s
+    )
+    expect(onboardingBlock).toMatch(
+      /\.onboarding-body\s*\{[^}]*scrollbar-gutter:\s*stable both-edges/s
+    )
+    expect(onboardingBlock).toMatch(
+      /\.onboarding-content\s*\{[^}]*padding:\s*var\(--onboarding-pad\) calc\(var\(--onboarding-pad\) - 10px\)/s
+    )
+    expect(onboardingBlock).not.toMatch(/\.onboarding-footer\s*\{[^}]*margin-top:\s*auto/s)
+    expect(onboardingBlock).not.toContain('.onboarding-ext-surfaces')
     expect(IPC_CHANNELS.app.resizeWelcomeWindow).toBe('app:resizeWelcomeWindow')
+    expect(IPC_CHANNELS.app.fitOnboardingWindow).toBe('app:fitOnboardingWindow')
+    expect(IPC_CHANNELS.vault.createExampleVault).toBe('vault:createExampleVault')
   })
 })

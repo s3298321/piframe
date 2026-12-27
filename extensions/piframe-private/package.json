@@ -20,6 +20,7 @@
     "index.ts",
     "dist/piframe/",
     "resources/",
+    "dev-fixtures/",
     "README.md"
   ],
   "pi": {
@@ -30,10 +31,11 @@
   "piframe": {
     "apiVersion": 1,
     "topics": [
-      "Privacy",
       "Office",
       "Planning",
-      "Writing"
+      "Writing",
+      "Research",
+      "Analysis"
     ],
     "main": "./dist/piframe/main.mjs",
     "fileLayer": {

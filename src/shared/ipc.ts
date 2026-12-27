@@ -94,6 +94,7 @@ import type {
 export const IPC_CHANNELS = {
   vault: {
     pickFolder: 'vault:pickFolder',
+    createExampleVault: 'vault:createExampleVault',
     open: 'vault:open',
     getRecent: 'vault:getRecent',
     removeRecent: 'vault:removeRecent',
@@ -237,6 +238,7 @@ export const IPC_CHANNELS = {
     getWindowContext: 'app:getWindowContext',
     openWorkspaceWindow: 'app:openWorkspaceWindow',
     resizeWelcomeWindow: 'app:resizeWelcomeWindow',
+    fitOnboardingWindow: 'app:fitOnboardingWindow',
     getUpdate: 'app:getUpdate',
     getRuntimeInfo: 'app:getRuntimeInfo',
     checkUpdate: 'app:checkUpdate',
@@ -277,6 +279,7 @@ export const IPC_CHANNELS = {
 export interface PiframeApi {
   vault: {
     pickFolder: () => Promise<string | null>
+    createExampleVault: () => Promise<string>
     open: (vaultPath: string) => Promise<VaultState>
     getRecent: () => Promise<VaultInfo[]>
     removeRecent: (vaultPath: string) => Promise<VaultInfo[]>
@@ -521,6 +524,7 @@ export interface PiframeApi {
     getWindowContext: () => Promise<WindowContextInfo>
     openWorkspaceWindow: (workspaceId: string) => Promise<void>
     resizeWelcomeWindow: () => Promise<void>
+    fitOnboardingWindow: (contentHeight: number) => Promise<void>
     getUpdate: () => Promise<AppUpdateInfo>
     getRuntimeInfo: () => Promise<AppRuntimeInfo>
     checkUpdate: () => Promise<AppUpdateInfo>

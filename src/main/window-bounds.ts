@@ -17,7 +17,7 @@ export const WELCOME_BASE_HEIGHT = 200
 export const WELCOME_MAX_HEIGHT = 520
 
 export const ONBOARDING_WINDOW_WIDTH = 700
-export const ONBOARDING_WINDOW_HEIGHT = 640
+export const ONBOARDING_WINDOW_HEIGHT = 680
 export const ONBOARDING_MIN_WIDTH = 560
 export const ONBOARDING_MIN_HEIGHT = 480
 
@@ -49,9 +49,16 @@ export function computeWelcomeMinimumSize(workArea: WindowRect): WindowSize {
   }
 }
 
-export function computeOnboardingWindowBounds(workArea: WindowRect): WindowRect {
+export function computeOnboardingWindowBounds(
+  workArea: WindowRect,
+  desiredHeight?: number
+): WindowRect {
+  const rawHeight =
+    typeof desiredHeight === 'number' && Number.isFinite(desiredHeight) && desiredHeight > 0
+      ? Math.max(ONBOARDING_MIN_HEIGHT, Math.ceil(desiredHeight))
+      : ONBOARDING_WINDOW_HEIGHT
   const width = Math.min(ONBOARDING_WINDOW_WIDTH, workArea.width)
-  const height = Math.min(ONBOARDING_WINDOW_HEIGHT, workArea.height)
+  const height = Math.min(rawHeight, workArea.height)
   const x = Math.round(workArea.x + (workArea.width - width) / 2)
   const y = Math.round(workArea.y + (workArea.height - height) / 2)
 

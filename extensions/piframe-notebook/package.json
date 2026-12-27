@@ -20,6 +20,7 @@
     "index.ts",
     "dist/piframe/",
     "resources/worker.py",
+    "dev-fixtures/",
     "README.md"
   ],
   "pi": {

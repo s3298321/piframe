@@ -343,41 +343,51 @@ export function App(): JSX.Element {
     return () => window.removeEventListener('keydown', onKey)
   }, [vaultState])
 
-  const openVault = useCallback(async (vaultPath: string): Promise<void> => {
-    if (openingVaultRef.current) return
-    openingVaultRef.current = true
-    setBootError(null)
-    const openingFromWelcome = vaultStateRef.current === null
-    if (openingFromWelcome) {
-      setOpeningVault({ path: vaultPath, name: vaultNameFromPath(vaultPath) })
-    }
-    try {
-      if (openingFromWelcome) {
-        await waitForNextPaint()
+  const openVault = useCallback(
+    async (
+      vaultPath: string,
+      options?: { skipWelcomeLoader?: boolean; rethrow?: boolean }
+    ): Promise<void> => {
+      if (openingVaultRef.current) return
+      openingVaultRef.current = true
+      setBootError(null)
+      const openingFromWelcome = vaultStateRef.current === null
+      const showWelcomeLoader = openingFromWelcome && !options?.skipWelcomeLoader
+      if (showWelcomeLoader) {
+        setOpeningVault({ path: vaultPath, name: vaultNameFromPath(vaultPath) })
       }
-      const opened = await window.piframe.vault.open(vaultPath)
-      const [recent, exts] = await Promise.all([
-        window.piframe.vault.getRecent().catch(() => null),
-        window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
-      ])
-      setInitialExtensions(exts)
-      if (recent !== null) {
-        setRecentVaults(recent)
+      try {
+        if (showWelcomeLoader) {
+          await waitForNextPaint()
+        }
+        const opened = await window.piframe.vault.open(vaultPath)
+        const [recent, exts] = await Promise.all([
+          window.piframe.vault.getRecent().catch(() => null),
+          window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
+        ])
+        setInitialExtensions(exts)
+        if (recent !== null) {
+          setRecentVaults(recent)
+        }
+        setWindowContext((current) => ({
+          ...current,
+          initialWorkspaceId: null,
+          isSecondaryWindow: false
+        }))
+        setVaultState(opened)
+        setOpeningVault(null)
+      } catch (err) {
+        setOpeningVault(null)
+        if (options?.rethrow) {
+          throw err
+        }
+        setBootError((err as Error).message)
+      } finally {
+        openingVaultRef.current = false
       }
-      setWindowContext((current) => ({
-        ...current,
-        initialWorkspaceId: null,
-        isSecondaryWindow: false
-      }))
-      setVaultState(opened)
-      setOpeningVault(null)
-    } catch (err) {
-      setOpeningVault(null)
-      setBootError((err as Error).message)
-    } finally {
-      openingVaultRef.current = false
-    }
-  }, [])
+    },
+    []
+  )
 
   const pickVault = useCallback(async (): Promise<void> => {
     if (openingVaultRef.current) return
@@ -385,26 +395,27 @@ export function App(): JSX.Element {
     if (picked) await openVault(picked)
   }, [openVault])
 
-  const handleOnboardingSkip = useCallback((): void => {
+  const handleOnboardingSkip = useCallback(async (): Promise<void> => {
     setOnboardingDismissed(true)
     setOnboardingCompleted(true)
-    void window.piframe.vault
+    await window.piframe.vault
       .updateSettings({ onboardingCompleted: true }, 'global')
       .catch(() => undefined)
     void window.piframe.app.resizeWelcomeWindow?.().catch(() => undefined)
   }, [])
 
-  const handleOnboardingOpenVault = useCallback(async (): Promise<void> => {
-    if (openingVaultRef.current) return
-    const picked = await window.piframe.vault.pickFolder()
-    if (!picked) return
-    setOnboardingCompleted(true)
-    setOnboardingDismissed(true)
-    void window.piframe.vault
-      .updateSettings({ onboardingCompleted: true }, 'global')
-      .catch(() => undefined)
-    await openVault(picked)
-  }, [openVault])
+  const handleOnboardingOpenVaultPath = useCallback(
+    async (vaultPath: string): Promise<void> => {
+      if (openingVaultRef.current) return
+      await window.piframe.vault
+        .updateSettings({ onboardingCompleted: true }, 'global')
+        .catch(() => undefined)
+      await openVault(vaultPath, { skipWelcomeLoader: true, rethrow: true })
+      setOnboardingCompleted(true)
+      setOnboardingDismissed(true)
+    },
+    [openVault]
+  )
 
   const removeRecentVault = useCallback(async (vaultPath: string): Promise<void> => {
     try {
@@ -450,7 +461,7 @@ export function App(): JSX.Element {
       return (
         <OnboardingScreen
           onSkip={handleOnboardingSkip}
-          onOpenVault={() => void handleOnboardingOpenVault()}
+          onOpenVaultPath={handleOnboardingOpenVaultPath}
           bootError={bootError}
         />
       )
