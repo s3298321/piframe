@@ -12,16 +12,15 @@ import {
   AskAboutPill,
   Banner,
   Button,
-  FilePaneHeader,
   LoadingState,
-  StateCard,
-  type MenuItem
+  StateCard
 } from '@piframe/ui/react'
 import { normalizeMarkdownSettings } from '../core/settings'
 import { formatShortcutLabel } from '../core/sketch'
 import {
   DEFAULT_MARKDOWN_SETTINGS,
   type FileHandlerContext,
+  type FileHandlerHeaderMenuItem,
   type FloatingAskOffer,
   type MarkdownExtensionSettings,
   type ThemeState
@@ -448,19 +447,6 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
     editorRef.current?.insertSketch()
   }, [])
 
-  const handleRevealInFinder = useCallback((): void => {
-    if (ctx.onRevealInFinder) {
-      ctx.onRevealInFinder()
-      return
-    }
-    const winPiframe = (
-      window as unknown as { piframe?: { files?: { revealInFinder?: (p: string) => Promise<void> } } }
-    ).piframe
-    void winPiframe?.files?.revealInFinder?.(filePath).catch((cause: unknown) => {
-      setError(cause instanceof Error ? cause.message : String(cause))
-    })
-  }, [ctx, filePath])
-
   const handleAttachAskOffer = (): void => {
     if (!askOffer) return
     const current = askOffer
@@ -469,8 +455,8 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
     ctx.chat.askAbout(current.quote)
   }
 
-  const menuItems = useMemo<MenuItem[]>(() => {
-    const items: MenuItem[] = [
+  const menuItems = useMemo<FileHandlerHeaderMenuItem[]>(() => {
+    const items: FileHandlerHeaderMenuItem[] = [
       {
         id: 'line-numbers',
         label: 'Line numbers',
@@ -504,17 +490,9 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
         onSelect: handleInsertSketch
       })
     }
-    items.push({
-      id: 'reveal-in-finder',
-      label: 'Reveal in Finder',
-      separatorBefore: initialDoc === null,
-      className: 'workspace-menu-item',
-      onSelect: handleRevealInFinder
-    })
     return items
   }, [
     handleInsertSketch,
-    handleRevealInFinder,
     initialDoc,
     settings.showLineNumbers,
     settings.sketch.shortcut,
@@ -522,6 +500,17 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
     toggleLineNumbers,
     toggleWideText
   ])
+
+  const statusTone =
+    status === 'Not saved' ? 'err' : status === 'Saving…' ? 'dirty' : 'muted'
+
+  useEffect(() => {
+    ctx.header?.setStatus(status || null, statusTone)
+  }, [ctx.header, status, statusTone])
+
+  useEffect(() => {
+    ctx.header?.setMenuItems(menuItems)
+  }, [ctx.header, menuItems])
 
   const askX = askOffer ? Math.min(Math.max(askOffer.x, 72), Math.max(72, window.innerWidth - 72)) : 0
   const askY = askOffer ? Math.max(52, askOffer.y) : 0
@@ -532,15 +521,6 @@ export function MarkdownApp({ ctx, onRegisterFlush }: MarkdownAppProps): JSX.Ele
       data-layout="wide"
       style={{ '--reading-scale': String(textScale) } as CSSProperties}
     >
-      <FilePaneHeader
-        title={fileName}
-        titleTooltip={filePath}
-        status={status || undefined}
-        statusTone={status === 'Not saved' ? 'err' : status === 'Saving…' ? 'dirty' : 'muted'}
-        menuHeading="Note options"
-        menuLabel="Note options"
-        menuItems={menuItems}
-      />
 
       {error && (
         <Banner

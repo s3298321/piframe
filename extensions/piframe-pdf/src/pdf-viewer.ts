@@ -3,7 +3,6 @@ import {
   attachTooltip,
   createAskAboutPill,
   createButton,
-  createFilePaneHeader,
   createFindBar,
   createIconButton,
   createInput,
@@ -11,8 +10,7 @@ import {
   createStateCard,
   createToolbar,
   createToolbarGroup,
-  createToolbarSeparator,
-  type DomMenuItem
+  createToolbarSeparator
 } from '@piframe/ui/dom'
 import * as pdfjsLib from 'pdfjs-dist'
 import { AnnotationMode, type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist'
@@ -135,43 +133,23 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   }
   applyTheme(ctx.theme)
 
-  // --- Standardized Pane Header + Options Menu ---
-  const headerHandle = createFilePaneHeader({
-    title: fileName,
-    titleTooltip: filePath,
-    badge: 'PDF',
-    menuHeading: 'File options',
-    menuLabel: 'File options',
-    getMenuItems: (): DomMenuItem[] => {
-      const hasDoc = Boolean(pdf && totalPages > 0)
-      const items: DomMenuItem[] = [
-        {
-          id: 'print',
-          label: printing ? 'Preparing print…' : 'Print…',
-          icon: 'printer',
-          hint: '⌘P',
-          disabled: !hasDoc || printing,
-          onSelect: () => {
-            void printDocument()
-          }
+  // --- Core-owned Pane Header registration ---
+  ctx.header?.setBadge('PDF')
+  ctx.header?.setMenuItems(() => {
+    const hasDoc = Boolean(pdf && totalPages > 0)
+    return [
+      {
+        id: 'print',
+        label: printing ? 'Preparing print…' : 'Print…',
+        icon: 'printer',
+        hint: '⌘P',
+        disabled: !hasDoc || printing,
+        onSelect: () => {
+          void printDocument()
         }
-      ]
-      if (ctx.onRevealInFinder) {
-        items.push({
-          id: 'reveal',
-          label: 'Reveal in Finder',
-          icon: 'folderOpen',
-          onSelect: () => {
-            ctx.onRevealInFinder?.()
-          }
-        })
       }
-      return items
-    }
+    ]
   })
-  if (headerHandle.menuTrigger) {
-    addTooltip(headerHandle.menuTrigger, 'File options')
-  }
 
   // --- Toolbar ---
   const toolbar = createToolbar({ ariaLabel: 'PDF controls' })
@@ -346,7 +324,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     }
   })
 
-  root.append(headerHandle.element, toolbar, viewportWrap, askPill.element)
+  root.append(toolbar, viewportWrap, askPill.element)
   container.appendChild(root)
 
   // --- Helpers ---
@@ -453,7 +431,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     if (!pdf || totalPages <= 0 || printing || disposed) return
     const targetPdf = pdf
     const pageCount = totalPages
-    headerHandle.menuHandle?.close(false)
     cleanupPrintSheet()
 
     printing = true
@@ -1093,7 +1070,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   const onWindowKeyDown = (event: KeyboardEvent): void => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
       event.preventDefault()
-      headerHandle.menuHandle?.close(false)
       setFindOpen(true)
       return
     }
@@ -1103,7 +1079,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
       return
     }
     if (event.key === 'Escape') {
-      headerHandle.menuHandle?.close(false)
       if (findOpen) setFindOpen(false)
       renderAskOffer(null)
       return
@@ -1229,7 +1204,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     offThemeChange?.()
     offTextScaleChange?.()
     offExternalChange?.()
-    headerHandle.destroy()
     for (const destroyTooltip of tooltipCleanups) {
       destroyTooltip()
     }

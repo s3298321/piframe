@@ -1378,4 +1378,286 @@ describe('SideChatPanel', () => {
       localStorage.removeItem(draftStorageKey)
     }
   })
+
+  it('renders expanded 3-zone split without back button, with separate resizable sessions pane and active highlight', () => {
+    const s1 = makeSession({ id: 'session-1', title: 'Alpha thread' })
+    const s2 = makeSession({ id: 'session-2', title: 'Beta thread' })
+    const chat = makeChatState({
+      activeId: 'session-1',
+      activeSession: s1,
+      sessions: [s1, s2]
+    })
+    const onSessionsWidthChange = vi.fn()
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={420}
+          expanded={true}
+          sessionsWidth={300}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onSessionsWidthChange={onSessionsWidthChange}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const aside = container.querySelector<HTMLElement>('aside.sidechat')!
+    expect(aside.classList.contains('sidechat-expanded')).toBe(true)
+    expect(aside.dataset.expanded).toBe('true')
+    expect(container.querySelector('.sidechat-back')).toBeNull()
+    expect(container.querySelector('.sidechat-grip')).toBeNull()
+
+    const headerTitle = container.querySelector<HTMLElement>('.sidechat-header .sidechat-title')!
+    expect(headerTitle.textContent).toBe('Alpha thread')
+    expect(container.querySelector('.sidechat-header .sidechat-new')).toBeTruthy()
+    expect(container.querySelector('.sidechat-header .sidechat-more')).toBeTruthy()
+
+    // Both transcript and separate sessions pane with its own header are visible simultaneously
+    expect(container.querySelector('.sidechat-transcript')).toBeTruthy()
+    expect(container.querySelector('.sidechat-sessions')).toBeTruthy()
+    expect(container.querySelector('.sidechat-sessions-header')).toBeTruthy()
+
+    const activeRow = container.querySelector<HTMLButtonElement>('.sidechat-session-row.is-active')!
+    expect(activeRow.textContent).toContain('Alpha thread')
+
+    // Drag-delta resize on sessions grip
+    vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 1000,
+      top: 0,
+      bottom: 800,
+      width: 1000,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({})
+    } as DOMRect)
+
+    const sessionsGrip = container.querySelector<HTMLDivElement>(
+      '.sidechat-sessions-grip[aria-label="Resize sessions list"]'
+    )!
+    expect(sessionsGrip).toBeTruthy()
+
+    act(() => {
+      sessionsGrip.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 800 }))
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 760 }))
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 760 }))
+    })
+    expect(onSessionsWidthChange).toHaveBeenCalledWith(340)
+  })
+
+  it('resets narrow sessions view back to chat when entering expanded mode so no duplicate sessions list renders', () => {
+    const s1 = makeSession({ id: 'session-1', title: 'Solo thread' })
+    const chat = makeChatState({
+      activeId: 'session-1',
+      activeSession: s1,
+      sessions: [s1]
+    })
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={420}
+          expanded={false}
+          sessionsWidth={280}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onSessionsWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    // Switch narrow drawer into Sessions view
+    const backBtn = container.querySelector<HTMLButtonElement>('.sidechat-back')!
+    act(() => {
+      backBtn.click()
+    })
+    expect(container.querySelector('.sidechat-transcript')).toBeNull()
+    expect(container.querySelectorAll('.sidechat-sessions')).toHaveLength(1)
+
+    // Enter expanded mode -> chat transcript is restored alongside a single Sessions pane
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={420}
+          expanded={true}
+          sessionsWidth={280}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onSessionsWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    expect(container.querySelectorAll('.sidechat-sessions')).toHaveLength(1)
+    expect(container.querySelector('.sidechat-transcript')).toBeTruthy()
+  })
+
+  it('centers the voice mode entry animation inside .sidechat-main rather than the full expanded .sidechat container', async () => {
+    const s1 = makeSession({ id: 'session-1', title: 'Voice thread' })
+    const chat = makeChatState({
+      activeId: 'session-1',
+      activeSession: s1,
+      sessions: [s1],
+      voiceProviders: [
+        {
+          id: 'openai',
+          name: 'OpenAI',
+          transport: 'webrtc-sdp',
+          available: true,
+          defaultModel: 'gpt-realtime',
+          defaultVoice: 'alloy',
+          models: [{ id: 'gpt-realtime', name: 'GPT Realtime' }],
+          voices: [{ id: 'alloy', name: 'Alloy' }]
+        }
+      ]
+    })
+
+    // Ensure voice.enter stays in 'entering' without throwing on missing preload API
+    ;(window as unknown as { piframe?: unknown }).piframe = {
+      pi: {
+        onEvent: vi.fn(() => () => undefined)
+      },
+      voice: {
+        ensureMicPermission: vi.fn(async () => ({ granted: false, status: 'denied' })),
+        createSession: vi.fn(async () => ({})),
+        end: vi.fn(async () => undefined)
+      }
+    }
+
+    const originalAnimate = HTMLElement.prototype.animate
+    const animateCalls: Array<{ el: HTMLElement; keyframes: Keyframe[] }> = []
+    HTMLElement.prototype.animate = vi.fn(function (
+      this: HTMLElement,
+      keyframes: Keyframe[] | PropertyIndexedKeyframes | null
+    ) {
+      if (Array.isArray(keyframes)) {
+        animateCalls.push({ el: this, keyframes })
+      }
+      return { currentTime: 0, cancel: vi.fn() } as unknown as Animation
+    })
+
+    const rafQueue: Array<(now: number) => void> = []
+    vi.stubGlobal('requestAnimationFrame', (cb: (now: number) => void) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+
+    try {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={420}
+            expanded={true}
+            sessionsWidth={300}
+            textScale={1}
+            chat={chat}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onSessionsWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+
+      const aside = container.querySelector<HTMLElement>('aside.sidechat')!
+      const mainPane = container.querySelector<HTMLElement>('.sidechat-main')!
+      const voiceBtn = container.querySelector<HTMLButtonElement>('.sidechat-voice-btn')!
+      expect(voiceBtn).toBeTruthy()
+
+      vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue({
+        left: 200,
+        top: 40,
+        width: 1000,
+        height: 800,
+        right: 1200,
+        bottom: 840,
+        x: 200,
+        y: 40,
+        toJSON: () => ({})
+      } as DOMRect)
+      vi.spyOn(mainPane, 'getBoundingClientRect').mockReturnValue({
+        left: 200,
+        top: 40,
+        width: 700,
+        height: 800,
+        right: 900,
+        bottom: 840,
+        x: 200,
+        y: 40,
+        toJSON: () => ({})
+      } as DOMRect)
+      vi.spyOn(voiceBtn, 'getBoundingClientRect').mockReturnValue({
+        left: 820,
+        top: 760,
+        width: 30,
+        height: 30,
+        right: 850,
+        bottom: 790,
+        x: 820,
+        y: 760,
+        toJSON: () => ({})
+      } as DOMRect)
+
+      act(() => {
+        voiceBtn.click()
+      })
+
+      expect(aside.classList.contains('sidechat-voice-entering')).toBe(true)
+
+      // Flush the first rAF so VoiceTransitionOverlay schedules orb/halo WAAPI animations
+      act(() => {
+        const frame = rafQueue.shift()
+        frame?.(16)
+      })
+
+      const orbCall = animateCalls.find((c) => c.el.classList.contains('voice-transition-orb'))
+      const haloCall = animateCalls.find((c) => c.el.classList.contains('voice-transition-orb-halo'))
+      expect(orbCall).toBeDefined()
+      expect(haloCall).toBeDefined()
+
+      // .sidechat-main is 700x800 => center is (350, 400).
+      // Orb is 40x40 (half=20) => translate3d(330.00px, 380.00px, 0) at center.
+      // Halo is 120x120 (half=60) => translate3d(290.00px, 340.00px, 0) at center.
+      const orbTransforms = orbCall!.keyframes.map((k) => String(k.transform ?? ''))
+      const haloTransforms = haloCall!.keyframes.map((k) => String(k.transform ?? ''))
+      expect(orbTransforms.some((t) => t.startsWith('translate3d(330.00px, 380.00px, 0)'))).toBe(true)
+      expect(haloTransforms.some((t) => t.startsWith('translate3d(290.00px, 340.00px, 0)'))).toBe(true)
+    } finally {
+      await act(async () => {
+        root.render(null)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      HTMLElement.prototype.animate = originalAnimate
+      delete (window as unknown as { piframe?: unknown }).piframe
+    }
+  })
 })

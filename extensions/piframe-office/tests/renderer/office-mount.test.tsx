@@ -121,6 +121,23 @@ function createMockContext(
   const scaleUpdates: number[] = []
   let revealed = false
 
+  let latestMenuItems: import('../../src/shared/types').FileHandlerHeaderMenuItem[] = []
+  const header = {
+    actionsEl: document.createElement('div'),
+    setBadge: vi.fn(),
+    setStatus: vi.fn(),
+    setMenuItems: vi.fn(
+      (
+        items:
+          | import('../../src/shared/types').FileHandlerHeaderMenuItem[]
+          | (() => import('../../src/shared/types').FileHandlerHeaderMenuItem[])
+      ) => {
+        latestMenuItems = typeof items === 'function' ? items() : items
+      }
+    ),
+    getMenuItems: () => latestMenuItems
+  }
+
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-office',
@@ -134,6 +151,7 @@ function createMockContext(
         rpcHandler(method, params) as Promise<T>
     },
     ...(options?.settings ? { settings: options.settings } : {}),
+    header,
     chat: {
       askAbout: (quote) => {
         quotes.push(quote)
@@ -161,6 +179,7 @@ function createMockContext(
 
   return {
     ctx,
+    header,
     quotes,
     scaleUpdates,
     wasRevealed: () => revealed,
@@ -252,25 +271,21 @@ describe('piframe-office renderer mount bundles', () => {
     expect(page!.dataset.officeAppearance).toBe('dark')
     expect(container.textContent).toContain('Key migration milestone for Q3.')
 
-    // Wide text toggle updates inner .word-editor layout while keeping outer .po-page header corner-anchored
+    // Core owns FilePaneHeader — office extension pushes badge/status/menu items via ctx.header
+    expect(container.querySelector('.pf-pane-header')).toBeNull()
+    expect(mock.header.setBadge).toHaveBeenCalledWith('DOCX')
+
+    // Wide text toggle updates inner .word-editor layout
     const wordEditorEl = container.querySelector('.word-editor') as HTMLElement | null
     expect(wordEditorEl?.dataset.layout).toBe('thin')
-    const menuTrigger = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
-    await act(async () => {
-      menuTrigger.click()
-    })
-    const wordMenuLabels = Array.from(document.querySelectorAll('.pf-menu-item')).map((el) =>
-      el.textContent?.trim()
-    )
-    expect(wordMenuLabels.some((label) => label?.includes('Export as PDF'))).toBe(true)
-    expect(wordMenuLabels.some((label) => label?.includes('Reveal in Finder'))).toBe(true)
-    expect(wordMenuLabels.some((label) => label?.includes('Save a copy'))).toBe(false)
-    const wideToggle = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
-      el.textContent?.includes('Wide text')
-    ) as HTMLButtonElement
+    const wordMenuLabels = mock.header.getMenuItems().map((item) => item.label)
+    expect(wordMenuLabels.some((label) => label.includes('Export as PDF'))).toBe(true)
+    expect(wordMenuLabels.some((label) => label.includes('Reveal in Finder'))).toBe(false)
+    expect(wordMenuLabels.some((label) => label.includes('Save a copy'))).toBe(false)
+    const wideToggle = mock.header.getMenuItems().find((item) => item.id === 'wide-text')
     expect(wideToggle).toBeDefined()
     await act(async () => {
-      wideToggle.click()
+      wideToggle!.onSelect()
     })
     expect(wordEditorEl?.dataset.layout).toBe('wide')
     expect(page!.dataset.layout).toBe('wide')
@@ -389,20 +404,11 @@ describe('piframe-office renderer mount bundles', () => {
     expect(container.textContent).toContain('35')
     expect(container.textContent).toContain('Summary')
 
-    // File options menu omits "Save a copy" and keeps Export as PDF + Reveal in Finder
-    const sheetMenuTrigger = container.querySelector(
-      'button.workspace-menu-trigger'
-    ) as HTMLButtonElement
-    await act(async () => {
-      sheetMenuTrigger.click()
-    })
-    const sheetMenuLabels = Array.from(document.querySelectorAll('.pf-menu-item')).map((el) =>
-      el.textContent?.trim()
-    )
-    expect(sheetMenuLabels).toEqual(['Export as PDF', 'Reveal in Finder'])
-    await act(async () => {
-      sheetMenuTrigger.click()
-    })
+    // Core owns FilePaneHeader — spreadsheet pushes Export as PDF only (no Reveal in Finder / Save a copy)
+    expect(container.querySelector('.pf-pane-header')).toBeNull()
+    expect(mock.header.setBadge).toHaveBeenCalledWith('XLSX')
+    const sheetMenuLabels = mock.header.getMenuItems().map((item) => item.label)
+    expect(sheetMenuLabels).toEqual(['Export as PDF'])
 
     // Theme sync
     const page = container.querySelector('.po-page') as HTMLElement
@@ -628,16 +634,10 @@ describe('piframe-office renderer mount bundles', () => {
 
     expect(container.querySelector<HTMLElement>('.word-editor')?.dataset.layout).toBe('thin')
 
-    // Enable Wide text in docA
-    const trigger = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
+    // Enable Wide text in docA via ctx.header menu item
+    const wideToggle = mockA.header.getMenuItems().find((item) => item.id === 'wide-text')!
     await act(async () => {
-      trigger.click()
-    })
-    const wideToggle = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
-      el.textContent?.includes('Wide text')
-    ) as HTMLButtonElement
-    await act(async () => {
-      wideToggle.click()
+      wideToggle.onSelect()
     })
     await flushUi()
 
@@ -689,15 +689,9 @@ describe('piframe-office renderer mount bundles', () => {
     })
     await flushUi()
 
-    const trigger2 = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
+    const wideToggle2 = mockUntrusted.header.getMenuItems().find((item) => item.id === 'wide-text')!
     await act(async () => {
-      trigger2.click()
-    })
-    const wideToggle2 = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
-      el.textContent?.includes('Wide text')
-    ) as HTMLButtonElement
-    await act(async () => {
-      wideToggle2.click()
+      wideToggle2.onSelect()
     })
     await flushUi()
     expect(untrustedSettings.userData.get('textLayout')).toBe('wide')

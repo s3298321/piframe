@@ -658,3 +658,67 @@ describe('PillBar and control surface primitives', () => {
     expect(host.querySelector('.pf-textarea--surface-control')).toBeTruthy()
   })
 })
+
+describe('FilePaneHeader', () => {
+  it('renders customActionsRef slot before menu trigger with tooltip, onMenuOpenChange, and close button after menu trigger', () => {
+    const slotRef: { current: HTMLDivElement | null } = { current: null }
+    const onMenuOpenChange = vi.fn()
+    const onClose = vi.fn()
+    const host = mount(
+      <FilePaneHeader
+        title="diagram.svg"
+        badge="SVG"
+        status="Saved"
+        menuTooltip="File options"
+        onMenuOpenChange={onMenuOpenChange}
+        customActionsRef={slotRef}
+        onClose={onClose}
+        menuItems={[{ id: 'delete', label: 'Delete', danger: true, onSelect: vi.fn() }]}
+      />
+    )
+
+    const actions = host.querySelector<HTMLElement>('.pf-pane-actions')!
+    expect(actions).toBeTruthy()
+    expect(slotRef.current).toBeInstanceOf(HTMLDivElement)
+    expect(slotRef.current?.classList.contains('pf-pane-ext-actions')).toBe(true)
+
+    const menuTrigger = actions.querySelector<HTMLButtonElement>('.workspace-menu-trigger')!
+    const closeBtn = actions.querySelector<HTMLButtonElement>('button[aria-label="Close file"]')!
+    expect(menuTrigger).toBeTruthy()
+    expect(closeBtn).toBeTruthy()
+
+    // Order check: custom actions slot -> menu trigger -> close button
+    expect(
+      Boolean(slotRef.current!.compareDocumentPosition(menuTrigger) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true)
+    expect(
+      Boolean(menuTrigger.compareDocumentPosition(closeBtn) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true)
+
+    // Tooltip wraps menu trigger
+    const menuTooltipWrap = menuTrigger.closest('.pf-tooltip-trigger')
+    expect(menuTooltipWrap).toBeTruthy()
+
+    // Opening and closing menu fires onMenuOpenChange
+    act(() => {
+      menuTrigger.click()
+    })
+    expect(onMenuOpenChange).toHaveBeenCalledWith(true)
+
+    act(() => {
+      menuTrigger.click()
+    })
+    expect(onMenuOpenChange).toHaveBeenCalledWith(false)
+
+    // Clicking close fires onClose
+    act(() => {
+      closeBtn.click()
+    })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits close button when onClose is not provided', () => {
+    const host = mount(<FilePaneHeader title="notes.md" />)
+    expect(host.querySelector('button[aria-label="Close file"]')).toBeNull()
+  })
+})

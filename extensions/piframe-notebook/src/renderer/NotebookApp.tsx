@@ -4,10 +4,8 @@ import {
   AskAboutPill,
   Banner,
   Button,
-  FilePaneHeader,
   LoadingState,
-  StateCard,
-  type MenuItem
+  StateCard
 } from '@piframe/ui/react'
 import { createCell, parseNotebook, serializeNotebook } from '../core/notebook'
 import {
@@ -47,12 +45,6 @@ interface ConflictState {
   diskMtimeMs: number
 }
 
-function getFileBasename(filePath: string): string {
-  const normalized = filePath.replaceAll('\\', '/')
-  const idx = normalized.lastIndexOf('/')
-  return idx >= 0 ? normalized.slice(idx + 1) : normalized
-}
-
 function appendCellOutput(outputs: NotebookOutput[], next: NotebookOutput): NotebookOutput[] {
   if (next.output_type === 'stream' && outputs.length > 0) {
     const previous = outputs[outputs.length - 1]
@@ -70,7 +62,6 @@ export interface NotebookAppProps {
 
 export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Element {
   const filePath = ctx.filePath
-  const fileName = getFileBasename(filePath)
 
   const [loading, setLoading] = useState(true)
   const [parseError, setParseError] = useState<string | null>(null)
@@ -902,16 +893,16 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
     [flush]
   )
 
-  const menuItems = useMemo<MenuItem[]>(() => {
-    if (!ctx.onRevealInFinder) return []
-    return [
-      {
-        id: 'reveal-in-finder',
-        label: 'Reveal in Finder',
-        onSelect: () => ctx.onRevealInFinder?.()
-      }
-    ]
-  }, [ctx])
+  const saveStatusTone =
+    saveStatus === 'Not saved' ? 'err' : saveStatus === 'Saving…' ? 'dirty' : 'muted'
+
+  useEffect(() => {
+    ctx.header?.setStatus(saveStatus || null, saveStatusTone)
+  }, [ctx.header, saveStatus, saveStatusTone])
+
+  useEffect(() => {
+    ctx.header?.setMenuItems([])
+  }, [ctx.header])
 
   const hasOutputs = Boolean(doc?.cells.some((cell) => cell.outputs.length > 0))
   const queuedSet = new Set(kernelStatus?.queuedCellIds ?? [])
@@ -923,15 +914,6 @@ export function NotebookApp({ ctx, onRegisterFlush }: NotebookAppProps): JSX.Ele
       data-layout="wide"
       style={{ '--reading-scale': String(textScale) } as CSSProperties}
     >
-      <FilePaneHeader
-        title={fileName}
-        titleTooltip={filePath}
-        status={saveStatus || undefined}
-        statusTone={saveStatus === 'Not saved' ? 'err' : saveStatus === 'Saving…' ? 'dirty' : 'muted'}
-        menuHeading="Notebook options"
-        menuLabel="Notebook options"
-        menuItems={menuItems}
-      />
 
       {saveError && (
         <Banner

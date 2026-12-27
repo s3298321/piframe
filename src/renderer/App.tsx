@@ -41,7 +41,7 @@ import {
 import { useExtensions } from './extensions/useExtensions'
 import { WorkspaceNavigationRouter } from './navigation/workspace-navigation-router'
 import SettingsModal, { type SettingsTab } from './settings/SettingsModal'
-import FileTreeSidebar, { filterHiddenTreeNodes } from './sidebar/FileTreeSidebar'
+import FileTreeSidebar from './sidebar/FileTreeSidebar'
 import SideChatPanel from './sidechat/SideChatPanel'
 import { usePiChat } from './sidechat/usePiChat'
 import TerminalPanel from './terminal/TerminalPanel'
@@ -66,19 +66,6 @@ function findNode(nodes: VaultTreeNode[], relPath: string): VaultTreeNode | null
     if (node.path === relPath) return node
     if (node.kind === 'folder' && node.children) {
       const hit = findNode(node.children, relPath)
-      if (hit) return hit
-    }
-  }
-  return null
-}
-
-function firstFileInTree(nodes: VaultTreeNode[]): string | null {
-  for (const node of nodes) {
-    if (node.kind === 'file') return node.path
-  }
-  for (const node of nodes) {
-    if (node.kind === 'folder' && node.children) {
-      const hit = firstFileInTree(node.children)
       if (hit) return hit
     }
   }
@@ -577,10 +564,15 @@ function VaultWorkspaceShell({
   const [activeFilePath, setActiveFilePath] = useState<string | null>(() => {
     const saved = initialVaultState.settings.activeFilePath
     if (saved && findNode(initialVaultState.tree, saved)) return saved
-    return firstFileInTree(
-      filterHiddenTreeNodes(initialVaultState.tree, initialVaultState.settings.showHiddenFiles)
-    )
+    return null
   })
+  const [closingCenter, setClosingCenter] = useState<{
+    filePath: string | null
+    width: number
+    locked: boolean
+  } | null>(null)
+  const centerColumnRef = useRef<HTMLDivElement | null>(null)
+  const closingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [autoFocusFilePath, setAutoFocusFilePath] = useState<string | null>(null)
   const [quote, setQuote] = useState<ChatQuote | null>(null)
   const [externalChangeVersion, setExternalChangeVersion] = useState(0)
@@ -658,15 +650,11 @@ function VaultWorkspaceShell({
   activeFileRef.current = activeFilePath
   const expandedFoldersRef = useRef<string[]>(settings.expandedFolders)
   expandedFoldersRef.current = settings.expandedFolders
-  const showHiddenFilesRef = useRef(settings.showHiddenFiles)
-  showHiddenFilesRef.current = settings.showHiddenFiles
+  const chatOpenRef = useRef(settings.chatOpen)
+  chatOpenRef.current = settings.chatOpen
   const terminalOpenRef = useRef(settings.terminalOpen)
   terminalOpenRef.current = settings.terminalOpen
 
-  const chat = usePiChat(vault.path, settings.chatOpen, {
-    windowId: windowContext.windowId > 0 ? windowContext.windowId : null,
-    isSecondaryWindow: windowContext.isSecondaryWindow
-  })
   const extensions = useExtensions(vault.path, settings.fileHandlerOverrides, initialExtensions)
   const filesApi = useMemo(() => createExtensionFilesApi(), [])
   const servicesApi = useMemo(() => createExtensionServicesApi(), [])
@@ -685,6 +673,13 @@ function VaultWorkspaceShell({
 
   // Fall back to 'files' if a previously selected extension workspace is hidden or no longer installed.
   const effectiveWorkspaceId = activeExtensionWorkspace ? activeExtensionWorkspace.id : 'files'
+  const isFilesNoFile = effectiveWorkspaceId === 'files' && activeFilePath === null
+  const effectiveChatOpen = isFilesNoFile ? true : settings.chatOpen
+
+  const chat = usePiChat(vault.path, effectiveChatOpen, {
+    windowId: windowContext.windowId > 0 ? windowContext.windowId : null,
+    isSecondaryWindow: windowContext.isSecondaryWindow
+  })
 
   const effectiveWorkspaceIdRef = useRef(effectiveWorkspaceId)
   effectiveWorkspaceIdRef.current = effectiveWorkspaceId
@@ -832,9 +827,15 @@ function VaultWorkspaceShell({
         void refreshTree().then((nextTree) => {
           const current = activeFileRef.current
           if (current && !findNode(nextTree, current)) {
-            setActiveFilePath(
-              firstFileInTree(filterHiddenTreeNodes(nextTree, showHiddenFilesRef.current))
-            )
+            beginCollapseTransition(null, false)
+            setAutoFocusFilePath(null)
+            setActiveFilePath(null)
+            const patch: Partial<VaultSettings> = {
+              activeFilePath: null,
+              ...(chatOpenRef.current ? {} : { chatOpen: true })
+            }
+            setSettings((prev) => ({ ...prev, ...patch }))
+            void window.piframe.vault.updateSettings(patch).catch(() => undefined)
           }
         })
       }
@@ -855,6 +856,78 @@ function VaultWorkspaceShell({
     }
   }, [activeFilePath, autoFocusFilePath])
 
+  const clearClosingTransition = useCallback((): void => {
+    if (closingTimerRef.current !== null) {
+      clearTimeout(closingTimerRef.current)
+      closingTimerRef.current = null
+    }
+    setClosingCenter(null)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (closingTimerRef.current !== null) {
+        clearTimeout(closingTimerRef.current)
+        closingTimerRef.current = null
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isFilesNoFile) {
+      clearClosingTransition()
+    }
+  }, [isFilesNoFile, clearClosingTransition])
+
+  const beginCollapseTransition = useCallback(
+    (outgoingFilePath: string | null, outgoingLocked = false): void => {
+      const reducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (reducedMotion) return
+      const width = Math.round(centerColumnRef.current?.getBoundingClientRect().width ?? 0)
+      if (width <= 0) return
+      if (closingTimerRef.current !== null) {
+        clearTimeout(closingTimerRef.current)
+      }
+      setClosingCenter({ filePath: outgoingFilePath, width, locked: outgoingLocked })
+      closingTimerRef.current = setTimeout(() => {
+        closingTimerRef.current = null
+        setClosingCenter(null)
+      }, 380)
+    },
+    []
+  )
+
+  const handleCloseFile = useCallback((): void => {
+    const outgoing = activeFileRef.current
+    if (!outgoing) return
+    const outgoingNode = findNode(treeRef.current, outgoing)
+    const outgoingLocked = Boolean(
+      outgoingNode?.kind === 'file' && outgoingNode.protected && fileLayerStatusRef.current?.locked
+    )
+    beginCollapseTransition(outgoing, outgoingLocked)
+    setAutoFocusFilePath(null)
+    setActiveFilePath(null)
+    void updateSettings({
+      activeFilePath: null,
+      ...(chatOpenRef.current ? {} : { chatOpen: true })
+    })
+  }, [beginCollapseTransition, updateSettings])
+
+  const handleDeleteActiveFile = useCallback((relPath: string): void => {
+    const existing = findNode(treeRef.current, relPath)
+    const name = fileBasename(relPath) ?? relPath
+    const dot = name.lastIndexOf('.')
+    const targetNode: VaultTreeNode = existing ?? {
+      path: relPath,
+      name,
+      kind: 'file',
+      extension: dot > 0 ? name.slice(dot + 1) : ''
+    }
+    setPendingDelete([targetNode])
+  }, [])
+
   const selectFile = useCallback(
     (relPath: string, options?: { autoFocus?: boolean }): void => {
       const targetNode = findNode(treeRef.current, relPath)
@@ -869,6 +942,7 @@ function VaultWorkspaceShell({
         setRevealPath(relPath)
         return
       }
+      clearClosingTransition()
       setAutoFocusFilePath(options?.autoFocus ? relPath : null)
       setActiveFilePath(relPath)
       const ancestors = ancestorFolders(relPath)
@@ -881,7 +955,7 @@ function VaultWorkspaceShell({
           : {})
       })
     },
-    [updateSettings]
+    [clearClosingTransition, updateSettings]
   )
 
   const handleOpenVaultFile = useCallback(
@@ -1270,15 +1344,17 @@ function VaultWorkspaceShell({
             activeDeleted = true
           }
         }
-        const nextTree = await refreshTree()
+        await refreshTree()
         if (activeDeleted) {
-          const fallback = firstFileInTree(
-            filterHiddenTreeNodes(nextTree, showHiddenFilesRef.current)
-          )
-          setActiveFilePath(fallback)
-          void window.piframe.vault
-            .updateSettings({ activeFilePath: fallback })
-            .catch(() => undefined)
+          beginCollapseTransition(null)
+          setAutoFocusFilePath(null)
+          setActiveFilePath(null)
+          const patch: Partial<VaultSettings> = {
+            activeFilePath: null,
+            ...(chatOpenRef.current ? {} : { chatOpen: true })
+          }
+          setSettings((prev) => ({ ...prev, ...patch }))
+          void window.piframe.vault.updateSettings(patch).catch(() => undefined)
         }
       } catch (err) {
         await refreshTree()
@@ -1461,13 +1537,18 @@ function VaultWorkspaceShell({
     [settings.chatOpen, updateSettings]
   )
 
-  const activeNode = useMemo(
-    () => (activeFilePath ? findNode(tree, activeFilePath) : null),
-    [tree, activeFilePath]
+  const displayedFilePath =
+    activeFilePath ?? (isFilesNoFile ? (closingCenter?.filePath ?? null) : null)
+
+  const displayedNode = useMemo(
+    () => (displayedFilePath ? findNode(tree, displayedFilePath) : null),
+    [tree, displayedFilePath]
   )
 
   const activeNodeLocked = Boolean(
-    activeNode?.kind === 'file' && activeNode.protected && fileLayerStatus?.locked
+    activeFilePath !== null
+      ? displayedNode?.kind === 'file' && displayedNode.protected && fileLayerStatus?.locked
+      : isFilesNoFile && closingCenter?.locked
   )
 
   const fileLayerPrompt = useMemo(() => {
@@ -1607,10 +1688,10 @@ function VaultWorkspaceShell({
   const activeFileHandler = useMemo(
     () =>
       extensions.findFileHandler(
-        activeFilePath,
-        activeFilePath ? (sessionFileOverrides[activeFilePath] ?? null) : null
+        displayedFilePath,
+        displayedFilePath ? (sessionFileOverrides[displayedFilePath] ?? null) : null
       ),
-    [extensions, activeFilePath, sessionFileOverrides]
+    [extensions, displayedFilePath, sessionFileOverrides]
   )
 
   const getFileHandlersForPath = useCallback(
@@ -1818,7 +1899,8 @@ function VaultWorkspaceShell({
       <TitleBar
         vault={vault}
         activeTitle={activeTitle}
-        chatOpen={settings.chatOpen}
+        chatOpen={effectiveChatOpen}
+        chatToggleDisabled={isFilesNoFile}
         onToggleChat={() => void updateSettings({ chatOpen: !settings.chatOpen })}
         onOpenUpdateSettings={() => onSetSettingsModal({ open: true, tab: 'updates' })}
       />
@@ -1829,7 +1911,7 @@ function VaultWorkspaceShell({
         </Banner>
       )}
 
-      <div className="body" data-chat-open={String(settings.chatOpen)}>
+      <div className="body" data-chat-open={String(effectiveChatOpen)}>
         <LeftRibbon
           activeWorkspaceId={effectiveWorkspaceId}
           workspaces={extensions.workspaces}
@@ -1895,72 +1977,129 @@ function VaultWorkspaceShell({
           />
         </div>
 
-        <div className="piframe-center-column">
-          <div className="piframe-workspace-stage">
+        <div className="piframe-main-stage">
+          <div className="piframe-main-row" data-files-no-file={String(isFilesNoFile)}>
             <div
-              className="piframe-space-host"
-              data-active={String(effectiveWorkspaceId === 'files')}
-              inert={effectiveWorkspaceId !== 'files'}
-              aria-hidden={effectiveWorkspaceId !== 'files'}
+              ref={centerColumnRef}
+              className="piframe-center-column"
+              data-collapsed={String(isFilesNoFile)}
+              data-closing={String(Boolean(closingCenter && isFilesNoFile))}
+              inert={isFilesNoFile}
+              aria-hidden={isFilesNoFile}
+              style={
+                closingCenter && isFilesNoFile
+                  ? ({ '--collapse-from-width': `${closingCenter.width}px` } as CSSProperties)
+                  : undefined
+              }
             >
-              <WorkspaceView
-                vaultPath={vault.path}
-                activeFilePath={activeFilePath}
-                autoFocus={activeFilePath !== null && autoFocusFilePath === activeFilePath}
-                activeNodeLocked={activeNodeLocked}
-                fileLayerPrompt={fileLayerPrompt}
-                onFileLayerUnlocked={() => {
-                  void window.piframe.vault
-                    .getFileLayerStatus?.()
-                    .then((status) => {
-                      if (status) setFileLayerStatus(status)
-                    })
-                    .catch(() => undefined)
-                }}
-                themeState={themeState}
-                textScale={settings.textScale}
-                fileHandler={activeFileHandler}
-                extensionsLoading={extensions.loading}
-                externalChangeVersion={externalChangeVersion}
-                onAskAbout={handleAskAbout}
-                onUpdateTextScale={(textScale) => void updateSettings({ textScale })}
-                onRevealInFinder={(relPath) => void window.piframe.files.revealInFinder(relPath)}
-                onOpenSettings={(tab = 'extensions') => onSetSettingsModal({ open: true, tab })}
-              />
+              <div className="piframe-workspace-stage">
+                <div
+                  className="piframe-space-host"
+                  data-active={String(effectiveWorkspaceId === 'files')}
+                  inert={effectiveWorkspaceId !== 'files'}
+                  aria-hidden={effectiveWorkspaceId !== 'files'}
+                >
+                  <WorkspaceView
+                    vaultPath={vault.path}
+                    activeFilePath={displayedFilePath}
+                    autoFocus={activeFilePath !== null && autoFocusFilePath === activeFilePath}
+                    activeNodeLocked={activeNodeLocked}
+                    fileLayerPrompt={fileLayerPrompt}
+                    onFileLayerUnlocked={() => {
+                      void window.piframe.vault
+                        .getFileLayerStatus?.()
+                        .then((status) => {
+                          if (status) setFileLayerStatus(status)
+                        })
+                        .catch(() => undefined)
+                    }}
+                    themeState={themeState}
+                    textScale={settings.textScale}
+                    fileHandler={activeFileHandler}
+                    extensionsLoading={extensions.loading}
+                    externalChangeVersion={externalChangeVersion}
+                    onAskAbout={handleAskAbout}
+                    onUpdateTextScale={(textScale) => void updateSettings({ textScale })}
+                    onRevealInFinder={(relPath) =>
+                      void window.piframe.files.revealInFinder(relPath)
+                    }
+                    onDeleteFile={handleDeleteActiveFile}
+                    onCloseFile={handleCloseFile}
+                    onOpenSettings={(tab = 'extensions') =>
+                      onSetSettingsModal({ open: true, tab })
+                    }
+                  />
+                </div>
+
+                {mountedExtensionWorkspaces.map((ws) => {
+                  const wsCtx = workspaceContextsById.get(ws.id)
+                  if (!wsCtx) return null
+                  const isWsActive = effectiveWorkspaceId === ws.id
+                  return (
+                    <div
+                      key={`space:${ws.extensionId}:${ws.id}:${vault.path}`}
+                      className="piframe-space-host"
+                      data-active={String(isWsActive)}
+                      inert={!isWsActive}
+                      aria-hidden={!isWsActive}
+                    >
+                      <main
+                        className="workspace-pane workspace-extension-pane"
+                        aria-label={ws.label}
+                      >
+                        <ExtensionMount
+                          entryUrl={ws.entryUrl}
+                          label={ws.label}
+                          context={wsCtx}
+                          mountKey={`ws:${ws.extensionId}:${ws.id}:${vault.path}`}
+                          className="workspace-extension-mount"
+                          onLoadError={(message) => {
+                            navRouterRef.current!.notifyLoadError(
+                              ws.extensionId,
+                              ws.id,
+                              message,
+                              getNavRouterDeps()
+                            )
+                          }}
+                        />
+                      </main>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
 
-            {mountedExtensionWorkspaces.map((ws) => {
-              const wsCtx = workspaceContextsById.get(ws.id)
-              if (!wsCtx) return null
-              const isWsActive = effectiveWorkspaceId === ws.id
-              return (
-                <div
-                  key={`space:${ws.extensionId}:${ws.id}:${vault.path}`}
-                  className="piframe-space-host"
-                  data-active={String(isWsActive)}
-                  inert={!isWsActive}
-                  aria-hidden={!isWsActive}
-                >
-                  <main className="workspace-pane workspace-extension-pane" aria-label={ws.label}>
-                    <ExtensionMount
-                      entryUrl={ws.entryUrl}
-                      label={ws.label}
-                      context={wsCtx}
-                      mountKey={`ws:${ws.extensionId}:${ws.id}:${vault.path}`}
-                      className="workspace-extension-mount"
-                      onLoadError={(message) => {
-                        navRouterRef.current!.notifyLoadError(
-                          ws.extensionId,
-                          ws.id,
-                          message,
-                          getNavRouterDeps()
-                        )
-                      }}
-                    />
-                  </main>
-                </div>
-              )
-            })}
+            <div
+              className="piframe-chat-host"
+              data-open={String(effectiveChatOpen)}
+              data-expanded={String(isFilesNoFile)}
+              inert={!effectiveChatOpen}
+              aria-hidden={!effectiveChatOpen}
+            >
+              <SideChatPanel
+                vaultPath={vault.path}
+                visible={effectiveChatOpen}
+                width={settings.chatWidth}
+                expanded={isFilesNoFile}
+                sessionsWidth={settings.sessionsWidth}
+                textScale={settings.textScale}
+                chat={chat}
+                voiceProvider={settings.voiceProvider}
+                voiceModel={settings.voiceModel}
+                voiceId={settings.voiceId}
+                dictationProvider={settings.dictationProvider}
+                dictationModel={settings.dictationModel}
+                quote={quote}
+                extensions={extensions}
+                themeState={themeState}
+                onQuoteClear={() => setQuote(null)}
+                onAskAbout={handleAskAbout}
+                onWidthChange={(chatWidth) => persistWidthDebounced({ chatWidth })}
+                onSessionsWidthChange={(sessionsWidth) => persistWidthDebounced({ sessionsWidth })}
+                onOpenSettings={(tab = 'providers') => onSetSettingsModal({ open: true, tab })}
+                onOpenVaultFile={handleOpenVaultFile}
+              />
+            </div>
           </div>
 
           <TerminalPanel
@@ -1971,34 +2110,6 @@ function VaultWorkspaceShell({
             textScale={settings.textScale}
             onHeightChange={(terminalHeight) => persistWidthDebounced({ terminalHeight })}
             onHide={() => void updateSettings({ terminalOpen: false })}
-          />
-        </div>
-
-        <div
-          className="piframe-chat-host"
-          data-open={String(settings.chatOpen)}
-          inert={!settings.chatOpen}
-          aria-hidden={!settings.chatOpen}
-        >
-          <SideChatPanel
-            vaultPath={vault.path}
-            visible={settings.chatOpen}
-            width={settings.chatWidth}
-            textScale={settings.textScale}
-            chat={chat}
-            voiceProvider={settings.voiceProvider}
-            voiceModel={settings.voiceModel}
-            voiceId={settings.voiceId}
-            dictationProvider={settings.dictationProvider}
-            dictationModel={settings.dictationModel}
-            quote={quote}
-            extensions={extensions}
-            themeState={themeState}
-            onQuoteClear={() => setQuote(null)}
-            onAskAbout={handleAskAbout}
-            onWidthChange={(chatWidth) => persistWidthDebounced({ chatWidth })}
-            onOpenSettings={(tab = 'providers') => onSetSettingsModal({ open: true, tab })}
-            onOpenVaultFile={handleOpenVaultFile}
           />
         </div>
       </div>

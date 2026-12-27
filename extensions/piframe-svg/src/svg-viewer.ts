@@ -4,7 +4,6 @@ import {
   createAskAboutPill,
   createBanner,
   createButton,
-  createFilePaneHeader,
   createIcon,
   createIconButton,
   createInput,
@@ -13,8 +12,7 @@ import {
   createStateCard,
   createToolbar,
   createToolbarGroup,
-  createToolbarSeparator,
-  type DomMenuItem
+  createToolbarSeparator
 } from '@piframe/ui/dom'
 import { createSvgCodeEditor, type SvgCodeEditorHandle } from './code-editor'
 import stylesCss from './styles.css?inline'
@@ -170,47 +168,24 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     addTooltip(codeModeBtn, 'SVG source code view (⇧⌘V)')
   }
 
-  // --- Standardized Pane Header + Options Menu ---
-  const headerHandle = createFilePaneHeader({
-    title: fileName,
-    titleTooltip: filePath,
-    badge: 'SVG',
-    center: modeControl.element,
-    menuHeading: 'File options',
-    menuLabel: 'File options',
-    getMenuItems: (): DomMenuItem[] => {
-      const items: DomMenuItem[] = [
-        {
-          id: 'word-wrap',
-          label: 'Word wrap',
-          checked: wordWrap,
-          checkType: 'checkbox',
-          hideCheck: true,
-          closeOnSelect: false,
-          hint: wordWrap ? 'On' : 'Off',
-          onSelect: () => {
-            wordWrap = !wordWrap
-            editorHandle?.setWordWrap(wordWrap)
-          }
-        }
-      ]
-      if (ctx.onRevealInFinder) {
-        items.push({
-          id: 'reveal',
-          label: 'Reveal in Finder',
-          icon: 'folderOpen',
-          onSelect: () => {
-            ctx.onRevealInFinder?.()
-          }
-        })
+  // --- Core-owned Pane Header registration ---
+  ctx.header?.setBadge('SVG')
+  ctx.header?.actionsEl.appendChild(modeControl.element)
+  ctx.header?.setMenuItems(() => [
+    {
+      id: 'word-wrap',
+      label: 'Word wrap',
+      checked: wordWrap,
+      checkType: 'checkbox',
+      hideCheck: true,
+      closeOnSelect: false,
+      hint: wordWrap ? 'On' : 'Off',
+      onSelect: () => {
+        wordWrap = !wordWrap
+        editorHandle?.setWordWrap(wordWrap)
       }
-      return items
     }
-  })
-  headerHandle.statusEl.setAttribute('role', 'status')
-  if (headerHandle.menuTrigger) {
-    addTooltip(headerHandle.menuTrigger, 'File options')
-  }
+  ])
 
   // --- Error & Conflict Banners ---
   const retryBtn = createButton({
@@ -447,7 +422,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   })
 
   root.append(
-    headerHandle.element,
     errorBanner,
     conflictBanner,
     loadingEl,
@@ -461,7 +435,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   // --- Helpers ---
   const setStatus = (next: SaveStatus): void => {
     if (disposed) return
-    headerHandle.setStatus(next, next === 'Not saved' ? 'err' : 'muted')
+    ctx.header?.setStatus(next || null, next === 'Not saved' ? 'err' : next === 'Saving…' ? 'dirty' : 'muted')
   }
 
   const setError = (message: string): void => {
@@ -1072,7 +1046,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   const onWindowKeyDown = (event: KeyboardEvent): void => {
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v') {
       event.preventDefault()
-      headerHandle.menuHandle?.close(false)
       setViewMode(viewMode === 'rendered' ? 'code' : 'rendered')
       return
     }
@@ -1086,7 +1059,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     }
 
     if (event.key === 'Escape') {
-      headerHandle.menuHandle?.close(false)
       renderAskOffer(null)
       return
     }
@@ -1226,7 +1198,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
         .catch(() => undefined)
     }
     revokePreviewUrl()
-    headerHandle.destroy()
+    modeControl.element.remove()
     modeControl.destroy()
     for (const destroyTooltip of tooltipCleanups) {
       destroyTooltip()

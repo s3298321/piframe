@@ -71,6 +71,7 @@ export interface WorkspaceUiState {
   expandedFolders: string[]
   chatOpen: boolean
   chatWidth: number
+  sessionsWidth: number
   sidebarWidth: number
   terminalOpen: boolean
   terminalHeight: number
@@ -89,6 +90,7 @@ const WORKSPACE_STATE_SETTING_KEYS = new Set<keyof WorkspaceUiState>([
   'expandedFolders',
   'chatOpen',
   'chatWidth',
+  'sessionsWidth',
   'sidebarWidth',
   'terminalOpen',
   'terminalHeight'
@@ -152,6 +154,7 @@ export function defaultWorkspaceUiState(): WorkspaceUiState {
     expandedFolders: [],
     chatOpen: DEFAULT_VAULT_SETTINGS.chatOpen,
     chatWidth: DEFAULT_VAULT_SETTINGS.chatWidth,
+    sessionsWidth: DEFAULT_VAULT_SETTINGS.sessionsWidth,
     sidebarWidth: DEFAULT_VAULT_SETTINGS.sidebarWidth,
     terminalOpen: DEFAULT_VAULT_SETTINGS.terminalOpen,
     terminalHeight: DEFAULT_VAULT_SETTINGS.terminalHeight,
@@ -224,6 +227,7 @@ export function mergeVaultSettings(
     textScale: effectiveGlobal.textScale,
     chatOpen: ws.chatOpen,
     chatWidth: ws.chatWidth,
+    sessionsWidth: ws.sessionsWidth,
     sidebarWidth: ws.sidebarWidth,
     terminalOpen: ws.terminalOpen,
     terminalHeight: ws.terminalHeight,
@@ -429,6 +433,11 @@ function applyWorkspaceSetting(
     case 'chatWidth':
       if (typeof value === 'number' && Number.isFinite(value) && value >= 200 && value <= 1600) {
         target.chatWidth = value
+      }
+      break
+    case 'sessionsWidth':
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 220 && value <= 600) {
+        target.sessionsWidth = value
       }
       break
     case 'sidebarWidth':

@@ -99,6 +99,23 @@ function createMockFileContext(
     fileStore.delete(relPath)
   })
 
+  let latestMenuItems: import('../src/shared/types').FileHandlerHeaderMenuItem[] = []
+  const header = {
+    actionsEl: document.createElement('div'),
+    setBadge: vi.fn(),
+    setStatus: vi.fn(),
+    setMenuItems: vi.fn(
+      (
+        items:
+          | import('../src/shared/types').FileHandlerHeaderMenuItem[]
+          | (() => import('../src/shared/types').FileHandlerHeaderMenuItem[])
+      ) => {
+        latestMenuItems = typeof items === 'function' ? items() : items
+      }
+    ),
+    getMenuItems: () => latestMenuItems
+  }
+
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
     extensionId: 'piframe-markdown',
@@ -142,6 +159,7 @@ function createMockFileContext(
       delete: deleteFile
     },
     settings: settings.api,
+    header,
     chat: { askAbout },
     onExternalChange: (handler) => {
       externalListeners.add(handler)
@@ -162,6 +180,7 @@ function createMockFileContext(
 
   return {
     ctx,
+    header,
     fileStore,
     settings,
     writeText,
@@ -287,32 +306,24 @@ describe('piframe-markdown extension mount & settings tab', () => {
     expect(checkedBox?.classList.contains('checked')).toBe(true)
     expect(checkedBox?.querySelector('svg.writing-task-checkbox-mark')).not.toBeNull()
 
-    // Toggle Wide text & Line numbers from Note options menu (menu stays open across On/Off toggles)
-    const menuTrigger = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
+    // Core owns FilePaneHeader — markdown extension must not render .pf-pane-header or Reveal in Finder
+    expect(container.querySelector('.pf-pane-header')).toBeNull()
+    const initialMenuItems = mock.header.getMenuItems()
+    const initialMenuLabels = initialMenuItems.map((item) => item.label)
+    expect(initialMenuLabels).toEqual(['Line numbers', 'Wide text', 'Insert sketch'])
+    expect(initialMenuLabels.some((label) => label.includes('Reveal in Finder'))).toBe(false)
+
+    const wideItem = initialMenuItems.find((item) => item.id === 'wide-text')!
+    expect(wideItem.hideCheck).toBe(true)
+    expect(wideItem.closeOnSelect).toBe(false)
     await act(async () => {
-      menuTrigger.click()
+      wideItem.onSelect()
     })
-    const initialMenuLabels = Array.from(document.querySelectorAll('.pf-menu-item')).map((el) =>
-      el.textContent?.trim()
-    )
-    expect(initialMenuLabels.some((label) => label?.includes('Markdown settings'))).toBe(false)
-    const wideItem = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
-      el.textContent?.includes('Wide text')
-    ) as HTMLButtonElement
-    expect(wideItem.classList.contains('pf-menu-item--no-check')).toBe(true)
+    const lineNumItem = mock.header.getMenuItems().find((item) => item.id === 'line-numbers')!
     await act(async () => {
-      wideItem.click()
-    })
-    // Menu remains open after toggling Wide text
-    expect(document.querySelector('.pf-menu-panel')).not.toBeNull()
-    const lineNumItem = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
-      el.textContent?.includes('Line numbers')
-    ) as HTMLButtonElement
-    await act(async () => {
-      lineNumItem.click()
+      lineNumItem.onSelect()
     })
     await flushUi()
-    expect(document.querySelector('.pf-menu-panel')).not.toBeNull()
 
     expect(editor.dataset.layout).toBe('wide')
     expect(page.dataset.layout).toBe('wide')
@@ -455,16 +466,11 @@ describe('piframe-markdown extension mount & settings tab', () => {
     })
     await flushUi()
 
-    // Insert sketch via Note options menu
-    const menuTrigger = container.querySelector('button.workspace-menu-trigger') as HTMLButtonElement
+    // Insert sketch via core header menu item
+    const insertSketchBtn = mock.header.getMenuItems().find((item) => item.id === 'insert-sketch')!
+    expect(insertSketchBtn).toBeDefined()
     await act(async () => {
-      menuTrigger.click()
-    })
-    const insertSketchBtn = Array.from(document.querySelectorAll('.pf-menu-item')).find((el) =>
-      el.textContent?.includes('Insert sketch')
-    ) as HTMLButtonElement
-    await act(async () => {
-      insertSketchBtn.click()
+      insertSketchBtn.onSelect()
     })
     await flushUi()
 

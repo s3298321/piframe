@@ -1,9 +1,10 @@
-import { useEffect, useRef, type JSX, type ReactNode } from 'react'
+import { useEffect, useRef, type JSX, type ReactNode, type Ref } from 'react'
 import { IconButton } from './Button.js'
 import { Badge } from './Feedback.js'
 import { Input } from './Forms.js'
 import { Icon } from './Icon.js'
 import { Menu, type MenuItem } from './Menu.js'
+import { Tooltip } from './Overlays.js'
 
 export interface FilePaneHeaderProps {
   title: ReactNode
@@ -13,9 +14,15 @@ export interface FilePaneHeaderProps {
   statusTone?: 'muted' | 'dirty' | 'err'
   center?: ReactNode
   actions?: ReactNode
+  customActionsRef?: Ref<HTMLDivElement>
   menuItems?: MenuItem[]
   menuHeading?: string
   menuLabel?: string
+  menuTooltip?: string
+  onMenuOpenChange?: (open: boolean) => void
+  onClose?: () => void
+  closeLabel?: string
+  closeTooltip?: string
   borderless?: boolean
   className?: string
 }
@@ -28,12 +35,31 @@ export function FilePaneHeader({
   statusTone = 'muted',
   center,
   actions,
+  customActionsRef,
   menuItems,
   menuHeading,
   menuLabel = 'File options',
+  menuTooltip,
+  onMenuOpenChange,
+  onClose,
+  closeLabel = 'Close file',
+  closeTooltip = 'Close file',
   borderless = false,
   className = ''
 }: FilePaneHeaderProps): JSX.Element {
+  const menuEl =
+    menuItems && menuItems.length > 0 ? (
+      <Menu
+        label={<Icon name="moreHorizontal" size={16} />}
+        ariaLabel={menuLabel}
+        showCaret={false}
+        heading={menuHeading}
+        className="pf-icon-btn workspace-menu-trigger"
+        items={menuItems}
+        onOpenChange={onMenuOpenChange}
+      />
+    ) : null
+
   return (
     <header
       className={[
@@ -64,14 +90,16 @@ export function FilePaneHeader({
           </span>
         )}
         {actions}
-        {menuItems && menuItems.length > 0 && (
-          <Menu
-            label={<Icon name="moreHorizontal" size={16} />}
-            ariaLabel={menuLabel}
-            showCaret={false}
-            heading={menuHeading}
-            className="pf-icon-btn workspace-menu-trigger"
-            items={menuItems}
+        {customActionsRef && <div ref={customActionsRef} className="pf-pane-ext-actions" />}
+        {menuEl && (menuTooltip ? <Tooltip label={menuTooltip}>{menuEl}</Tooltip> : menuEl)}
+        {onClose && (
+          <IconButton
+            icon="close"
+            size="sm"
+            aria-label={closeLabel}
+            tooltip={closeTooltip}
+            className="workspace-close-btn"
+            onClick={onClose}
           />
         )}
       </div>

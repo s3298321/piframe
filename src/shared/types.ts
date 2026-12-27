@@ -43,6 +43,7 @@ export interface VaultSettings {
   textScale: number
   chatOpen: boolean
   chatWidth: number
+  sessionsWidth: number
   sidebarWidth: number
   terminalOpen: boolean
   terminalHeight: number
@@ -83,6 +84,7 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   textScale: 1,
   chatOpen: true,
   chatWidth: 420,
+  sessionsWidth: 280,
   sidebarWidth: 230,
   terminalOpen: false,
   terminalHeight: 260,

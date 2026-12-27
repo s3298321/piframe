@@ -1,0 +1,65 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+describe('Chat layout CSS constraints', () => {
+  it('defines a 690px max-width for chat header, body, composer, and voice stage with header drop shadow and scroll fade', () => {
+    const stylesCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    const voiceCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/voice.css'),
+      'utf8'
+    )
+
+    expect(stylesCss).toContain('--chat-content-max-width: 690px;')
+    expect(stylesCss).toMatch(
+      /\.sidechat-scroll-inner[\s\S]*?max-width:\s*var\(--chat-content-max-width,\s*690px\);[\s\S]*?margin-inline:\s*auto;/
+    )
+    expect(stylesCss).toMatch(
+      /\.sidechat-composer-inner[\s\S]*?max-width:\s*var\(--chat-content-max-width,\s*690px\);[\s\S]*?margin-inline:\s*auto;/
+    )
+    expect(voiceCss).toMatch(
+      /\.voice-transcript-list[\s\S]*?max-width:\s*var\(--chat-content-max-width,\s*690px\);/
+    )
+    expect(stylesCss).toMatch(
+      /\.sidechat-header\s*\{[^}]*width:\s*calc\(100%\s*-\s*1\.5rem\);[^}]*max-width:\s*var\(--chat-content-max-width,\s*690px\);[^}]*margin-inline:\s*auto;/
+    )
+    expect(stylesCss).toMatch(/\.sidechat-header\s*\{[^}]*box-shadow:[^}]*rgb\(var\(--shadow-rgb\)/)
+    expect(stylesCss).toMatch(/\.sidechat-scroll\s*\{[^}]*mask-image:\s*linear-gradient\(to bottom,\s*transparent 0/)
+    expect(stylesCss).toMatch(
+      /\.sidechat-sessions-pane\s*\{[^}]*max-width:\s*calc\(100%\s*-\s*320px\)/
+    )
+    // .sidechat must always lay out .sidechat-main and .sidechat-sessions-pane in a row
+    // so the hidden sessions pane (height: 100%) never steals vertical height and pushes the composer to the top.
+    expect(stylesCss).toMatch(/\.sidechat\s*\{[^}]*flex-direction:\s*row;/)
+    expect(stylesCss).toMatch(/\.sidechat-main\s*\{[^}]*height:\s*100%;/)
+  })
+
+  it('aligns the core file header fill height with the 40px vault and chat header pills', () => {
+    const workspaceCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/workspace/workspace.css'),
+      'utf8'
+    )
+    expect(workspaceCss).toMatch(
+      /\.workspace-pane\s*>\s*\.pf-pane-header\s*\{[^}]*height:\s*calc\(var\(--pane-heading-height,\s*40px\)\s*\+\s*1px\);/
+    )
+  })
+
+  it('fades and hides chat chrome inside .sidechat-main during voice entering and active states', () => {
+    const voiceCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/voice.css'),
+      'utf8'
+    )
+    expect(voiceCss).toMatch(
+      /\.sidechat\s*>\s*\.sidechat-main\s*>\s*:is\(\.sidechat-header,\s*\.sidechat-note,\s*\.sidechat-transcript,\s*\.sidechat-composer\)/
+    )
+    expect(voiceCss).toMatch(
+      /\.sidechat:is\(\.sidechat-voice-entering,\s*\.voice-entering\)\s*>\s*\.sidechat-main\s*>\s*:is\(\.sidechat-header,\s*\.sidechat-note,\s*\.sidechat-transcript,\s*\.sidechat-composer\)[^{]*\{[^}]*opacity:\s*0;/
+    )
+    expect(voiceCss).toMatch(
+      /\.sidechat:is\(\.sidechat-voice-active,\s*\.voice-active\)\s*>\s*\.sidechat-main\s*>\s*:is\(\.sidechat-header,\s*\.sidechat-note,\s*\.sidechat-transcript,\s*\.sidechat-composer\)[^{]*\{[^}]*display:\s*none;/
+    )
+  })
+})

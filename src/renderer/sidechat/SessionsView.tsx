@@ -13,6 +13,8 @@ import {
 export interface SessionsViewProps {
   sessions: PiSessionSummary[]
   currentWindowId?: number | null
+  activeSessionId?: string | null
+  expandedMode?: boolean
   onSelectSession: (id: string) => void
   onStartNew: () => void
   onRenameSession: (id: string, title: string) => Promise<void>
@@ -48,6 +50,7 @@ interface SessionRowItemProps {
   session: PiSessionSummary
   nowMs: number
   snippet?: string
+  active?: boolean
   ownedByOther?: boolean
   onSelect: (id: string) => void
   onContextMenu: (session: PiSessionSummary, event: ReactMouseEvent<HTMLButtonElement>) => void
@@ -58,6 +61,7 @@ function SessionRowItem({
   session,
   nowMs,
   snippet,
+  active = false,
   ownedByOther = false,
   onSelect,
   onContextMenu,
@@ -106,9 +110,10 @@ function SessionRowItem({
   const rowButton = (
     <button
       type="button"
-      className={`sidechat-session-row${transition ? ' title-updated' : ''}${
+      className={`sidechat-session-row${active ? ' is-active' : ''}${transition ? ' title-updated' : ''}${
         ownedByOther ? ' owned-by-other' : ''
       }`}
+      aria-current={active ? 'true' : undefined}
       aria-disabled={ownedByOther ? 'true' : undefined}
       tabIndex={ownedByOther ? -1 : undefined}
       onClick={() => {
@@ -309,6 +314,8 @@ function SessionRenameRow({
 export default function SessionsView({
   sessions,
   currentWindowId = null,
+  activeSessionId = null,
+  expandedMode = false,
   onSelectSession,
   onStartNew,
   onRenameSession,
@@ -479,6 +486,7 @@ export default function SessionsView({
               if (event.key === 'Escape') {
                 event.preventDefault()
                 if (query) setQuery('')
+                else if (expandedMode) event.currentTarget.blur()
                 else onExitToChat()
               }
             }}
@@ -572,6 +580,7 @@ export default function SessionsView({
                     session={session}
                     nowMs={nowMs}
                     snippet={snippet}
+                    active={activeSessionId !== null && session.id === activeSessionId}
                     ownedByOther={ownedByOther}
                     onSelect={onSelectSession}
                     onContextMenu={openContextMenuForRow}

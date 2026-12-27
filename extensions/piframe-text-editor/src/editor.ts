@@ -1,11 +1,8 @@
 import { clampReadingScale, createStyleManager } from '@piframe/ui/core'
 import {
-  attachTooltip,
   createAskAboutPill,
-  createBadge,
   createBanner,
   createButton,
-  createFilePaneHeader,
   createLoadingState,
   createStateCard
 } from '@piframe/ui/dom'
@@ -98,55 +95,23 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   root.dataset.layout = 'wide'
   root.style.setProperty('--reading-scale', String(textScale))
 
-  // Header
-  const header = createFilePaneHeader({
-    title: fileName,
-    titleTooltip: filePath,
-    menuHeading: 'File options',
-    menuLabel: 'File options',
-    getMenuItems: () => [
-      {
-        id: 'word-wrap',
-        label: 'Word wrap',
-        hint: wordWrap ? 'On' : 'Off',
-        checked: wordWrap,
-        checkType: 'checkbox',
-        hideCheck: true,
-        closeOnSelect: false,
-        onSelect: () => {
-          wordWrap = !wordWrap
-          editorHandle?.setWordWrap(wordWrap)
-        }
-      },
-      {
-        id: 'reveal',
-        label: 'Reveal in Finder',
-        onSelect: () => {
-          if (ctx.onRevealInFinder) {
-            ctx.onRevealInFinder()
-            return
-          }
-          const winPiframe = (
-            window as unknown as {
-              piframe?: { files?: { revealInFinder?: (p: string) => Promise<void> } }
-            }
-          ).piframe
-          void winPiframe?.files?.revealInFinder?.(filePath).catch((cause: unknown) => {
-            setError(cause instanceof Error ? cause.message : String(cause))
-          })
-        }
+  // Core-owned header registration
+  ctx.header?.setBadge(formatLanguageLabel(language))
+  ctx.header?.setMenuItems(() => [
+    {
+      id: 'word-wrap',
+      label: 'Word wrap',
+      hint: wordWrap ? 'On' : 'Off',
+      checked: wordWrap,
+      checkType: 'checkbox',
+      hideCheck: true,
+      closeOnSelect: false,
+      onSelect: () => {
+        wordWrap = !wordWrap
+        editorHandle?.setWordWrap(wordWrap)
       }
-    ]
-  })
-  header.statusEl.setAttribute('role', 'status')
-
-  const langBadge = createBadge({
-    label: formatLanguageLabel(language),
-    className: 'pte-lang-chip'
-  })
-  header.titleEl.after(langBadge)
-
-  const menuTooltip = header.menuTrigger ? attachTooltip(header.menuTrigger, 'File options') : null
+    }
+  ])
 
   // Error banner
   const retryBtn = createButton({
@@ -217,7 +182,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   })
 
   root.append(
-    header.element,
     errorBanner,
     conflictBanner,
     loadingEl,
@@ -230,7 +194,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
   const setStatus = (next: SaveStatus): void => {
     if (disposed) return
     const tone = next === 'Not saved' ? 'err' : next === 'Saving…' ? 'dirty' : 'muted'
-    header.setStatus(next, tone)
+    ctx.header?.setStatus(next || null, tone)
   }
 
   const setError = (message: string): void => {
@@ -547,8 +511,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     offThemeChange?.()
     offTextScaleChange?.()
     offExternalChange?.()
-    menuTooltip?.destroy()
-    header.destroy()
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = null

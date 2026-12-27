@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from 'react-dom'
 import type {
   ClipboardEvent as ReactClipboardEvent,
+  CSSProperties,
   DragEvent as ReactDragEvent,
   JSX,
   PointerEvent as ReactPointerEvent
@@ -57,6 +58,8 @@ export interface SideChatPanelProps {
   vaultPath: string
   visible: boolean
   width: number
+  expanded?: boolean
+  sessionsWidth?: number
   textScale: number
   chat: PiChatState
   voiceProvider?: string | null
@@ -71,12 +74,15 @@ export interface SideChatPanelProps {
   onQuoteClear: () => void
   onAskAbout: (quote: ChatQuote) => void
   onWidthChange: (width: number) => void
+  onSessionsWidthChange?: (width: number) => void
   onOpenSettings: (tab?: SettingsTab) => void
   onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
 }
 
 const MIN_WIDTH = 320
 const MIN_CONTENT = 300
+const MIN_SESSIONS_WIDTH = 220
+const MAX_SESSIONS_WIDTH = 600
 
 const THINKING_LABELS: Record<PiThinkingLevel, string> = {
   off: 'Off',
@@ -957,6 +963,8 @@ export default function SideChatPanel({
   vaultPath,
   visible,
   width,
+  expanded = false,
+  sessionsWidth = 280,
   textScale,
   chat,
   voiceProvider = null,
@@ -971,6 +979,7 @@ export default function SideChatPanel({
   onQuoteClear,
   onAskAbout,
   onWidthChange,
+  onSessionsWidthChange,
   onOpenSettings,
   onOpenVaultFile
 }: SideChatPanelProps): JSX.Element {
@@ -994,6 +1003,7 @@ export default function SideChatPanel({
   const [sessionActionNote, setSessionActionNote] = useState<string | null>(null)
 
   const paneRef = useRef<HTMLElement | null>(null)
+  const mainPaneRef = useRef<HTMLDivElement | null>(null)
   const voiceBtnRef = useRef<HTMLButtonElement | null>(null)
   const voiceScrollRef = useRef<HTMLDivElement | null>(null)
   const moreBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -1030,6 +1040,12 @@ export default function SideChatPanel({
     setSessionMenuOpen(false)
     setSessionActionNote(null)
   }, [chat.activeId, view])
+
+  useEffect(() => {
+    if (expanded) {
+      setView('chat')
+    }
+  }, [expanded])
 
   useEffect(() => {
     if (!sessionMenuOpen) return
@@ -1250,7 +1266,7 @@ export default function SideChatPanel({
   useEffect(() => {
     if (!visible || !voiceAvailable) return
     const warm = (): void => {
-      const pane = paneRef.current
+      const pane = mainPaneRef.current ?? paneRef.current
       warmVoiceTransition(pane?.clientWidth, pane?.clientHeight, pane)
       warmWebRtcFactory()
     }
@@ -1405,9 +1421,12 @@ export default function SideChatPanel({
   const startWidthDrag = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       event.preventDefault()
+      const startX = event.clientX
+      const startWidth = width
       const onMove = (move: PointerEvent): void => {
         const maxRoom = Math.max(MIN_WIDTH, window.innerWidth - MIN_CONTENT)
-        onWidthChange(Math.max(MIN_WIDTH, Math.min(maxRoom, window.innerWidth - move.clientX)))
+        const nextWidth = startWidth - (move.clientX - startX)
+        onWidthChange(Math.max(MIN_WIDTH, Math.min(maxRoom, nextWidth)))
       }
       const onUp = (): void => {
         window.removeEventListener('pointermove', onMove)
@@ -1416,7 +1435,32 @@ export default function SideChatPanel({
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onUp)
     },
-    [onWidthChange]
+    [onWidthChange, width]
+  )
+
+  const startSessionsWidthDrag = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (!onSessionsWidthChange) return
+      event.preventDefault()
+      const startX = event.clientX
+      const startWidth = sessionsWidth
+      const paneWidth = paneRef.current?.getBoundingClientRect().width ?? window.innerWidth
+      const maxAllowed = Math.max(
+        MIN_SESSIONS_WIDTH,
+        Math.min(MAX_SESSIONS_WIDTH, Math.round(paneWidth - MIN_WIDTH))
+      )
+      const onMove = (move: PointerEvent): void => {
+        const nextWidth = startWidth - (move.clientX - startX)
+        onSessionsWidthChange(Math.max(MIN_SESSIONS_WIDTH, Math.min(maxAllowed, nextWidth)))
+      }
+      const onUp = (): void => {
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+      }
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+    },
+    [onSessionsWidthChange, sessionsWidth]
   )
 
   const activeSession = chat.activeSession
@@ -1765,7 +1809,7 @@ export default function SideChatPanel({
 
   const handleEnterVoice = useCallback((): void => {
     if (dictation.locked() || answering || voice.mode !== 'idle') return
-    const pane = paneRef.current?.getBoundingClientRect()
+    const pane = (mainPaneRef.current ?? paneRef.current)?.getBoundingClientRect()
     const btn = voiceBtnRef.current?.getBoundingClientRect()
     const origin =
       pane && btn && btn.width > 0 && btn.height > 0
@@ -1788,7 +1832,7 @@ export default function SideChatPanel({
   const showVoiceButton =
     !hasComposerContent && !answering && piReady && dictation.phase === 'idle' && voiceAvailable
 
-  const sidechatClass = `sidechat${
+  const sidechatClass = `sidechat${expanded ? ' sidechat-expanded' : ''}${
     voice.mode === 'entering'
       ? ' sidechat-voice-entering'
       : voice.mode === 'active'
@@ -1800,25 +1844,31 @@ export default function SideChatPanel({
     ? 'Drop images to attach'
     : 'Drop images (switch to a vision-capable model to send)'
 
+  const showingNarrowSessions = !expanded && view === 'sessions'
+
   return (
     <aside
       ref={paneRef}
       className={sidechatClass}
-      style={{ width, flex: '0 1 auto' }}
+      data-expanded={String(expanded)}
+      style={expanded ? undefined : { width, flex: '0 1 auto' }}
       onDragEnter={handlePaneDragEnter}
       onDragOver={handlePaneDragOver}
       onDragLeave={handlePaneDragLeave}
       onDrop={handlePaneDrop}
     >
-      <div
-        className="sidechat-grip"
-        onPointerDown={startWidthDrag}
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize side chat"
-      />
+      {!expanded && (
+        <div
+          className="sidechat-grip"
+          onPointerDown={startWidthDrag}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize side chat"
+        />
+      )}
 
-      {view === 'sessions' ? (
+      <div ref={mainPaneRef} className="sidechat-main">
+      {showingNarrowSessions ? (
         <SessionsView
           sessions={chat.sessions}
           currentWindowId={chat.currentWindowId ?? null}
@@ -1840,18 +1890,20 @@ export default function SideChatPanel({
       ) : (
         <>
           <div className="sidechat-header">
-            <button
-              type="button"
-              className="sidechat-back"
-              title="All sessions"
-              aria-label="All sessions"
-              onClick={() => {
-                setView('sessions')
-                void chat.refreshSessions()
-              }}
-            >
-              <Icon name="left" />
-            </button>
+            {!expanded && (
+              <button
+                type="button"
+                className="sidechat-back"
+                title="All sessions"
+                aria-label="All sessions"
+                onClick={() => {
+                  setView('sessions')
+                  void chat.refreshSessions()
+                }}
+              >
+                <Icon name="left" />
+              </button>
+            )}
             <ChatHeaderTitle
               sessionId={chat.activeId}
               title={activeSession?.title.trim() || 'New chat'}
@@ -2027,10 +2079,10 @@ export default function SideChatPanel({
 
           <div className="sidechat-transcript" ref={transcriptRef}>
             <div className="sidechat-scroll" ref={scroller} onScroll={onScroll}>
-          <div ref={content}>
+          <div ref={content} className="sidechat-scroll-inner">
             {chat.messages.length === 0 && chat.streamingText === null && piReady && (
               <div className="sidechat-empty">
-                <p>Chat with pi about this vault.</p>
+                <p>Work in this Vault with the Pi agent harness.</p>
                 <p className="meta">
                   Sessions, logins, models, and extensions share <code>~/.pi/agent/</code> with pi CLI.
                 </p>
@@ -2223,6 +2275,7 @@ export default function SideChatPanel({
       )}
 
       <div className="sidechat-composer">
+        <div className="sidechat-composer-inner">
         {Object.keys(chat.extensionStatuses).length > 0 && (
           <div
             style={{
@@ -2588,6 +2641,7 @@ export default function SideChatPanel({
             )}
           </div>
         </div>
+        </div>
       </div>
         </>
       )}
@@ -2649,6 +2703,43 @@ export default function SideChatPanel({
           />
         </div>
       )}
+      </div>
+
+      <div
+        className="sidechat-sessions-pane"
+        data-open={String(expanded)}
+        inert={!expanded}
+        aria-hidden={!expanded}
+        style={{ '--sessions-width': `${sessionsWidth}px` } as CSSProperties}
+      >
+        {expanded && (
+          <>
+            <div
+              className="sidechat-sessions-grip"
+              onPointerDown={startSessionsWidthDrag}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize sessions list"
+            />
+            <SessionsView
+              sessions={chat.sessions}
+              currentWindowId={chat.currentWindowId ?? null}
+              activeSessionId={chat.activeId}
+              expandedMode={true}
+              onSelectSession={(id) => {
+                chat.openSession(id)
+              }}
+              onStartNew={() => {
+                chat.startNew()
+              }}
+              onRenameSession={chat.renameSession}
+              onDeleteSession={(session) => setConfirmDelete(session)}
+              onSearchSessions={chat.searchSessions}
+              onExitToChat={() => undefined}
+            />
+          </>
+        )}
+      </div>
 
       {dragActive && canAcceptMediaDrop && (
         <div className="sidechat-drop-overlay" aria-live="polite">

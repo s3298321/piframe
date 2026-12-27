@@ -203,6 +203,12 @@ function createMockContext(opts: MockContextOptions = {}) {
 
   const askAbout = vi.fn()
   const onUpdateTextScale = vi.fn()
+  const header = {
+    actionsEl: document.createElement('div'),
+    setBadge: vi.fn(),
+    setStatus: vi.fn(),
+    setMenuItems: vi.fn()
+  }
 
   const ctx: FileHandlerContext = {
     kind: 'fileHandler',
@@ -213,6 +219,7 @@ function createMockContext(opts: MockContextOptions = {}) {
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
     textScale: 1,
     files: { readText, writeText },
+    header,
     rpc: {
       call: rpcCall as FileHandlerContext['rpc']['call'],
       onEvent: (handler) => {
@@ -285,8 +292,8 @@ describe('piframe-notebook renderer UI (mount)', () => {
     })
     await flushUi()
 
-    // Renders filename, markdown preview, ANSI stdout, and sanitized HTML without scripts/onerror
-    expect(container.textContent).toContain('demo.ipynb')
+    // Core owns the filename header; extension renders markdown preview, ANSI stdout, and sanitized HTML without scripts/onerror
+    expect(container.querySelector('.pf-pane-header')).toBeNull()
     expect(container.querySelector('[data-testid="markdown-preview"]')?.textContent).toContain(
       'Intro'
     )
@@ -575,5 +582,25 @@ describe('piframe-notebook renderer UI (mount)', () => {
     })
     expect(view.state.selection.main.empty).toBe(true)
     expect(container.querySelector('button.ask-about')).toBeNull()
+  })
+
+  it('delegates header chrome to ctx.header without rendering its own FilePaneHeader', async () => {
+    const mock = createMockContext()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    let cleanup: (() => void) | undefined
+    await act(async () => {
+      cleanup = mount(container, mock.ctx)
+    })
+    await flushUi()
+
+    expect(container.querySelector('.pf-pane-header')).toBeNull()
+    expect(mock.ctx.header?.setStatus).toHaveBeenCalled()
+    expect(mock.ctx.header?.setMenuItems).toHaveBeenCalledWith([])
+
+    await act(async () => {
+      cleanup?.()
+    })
+    container.remove()
   })
 })

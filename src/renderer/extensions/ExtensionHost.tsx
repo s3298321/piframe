@@ -26,6 +26,7 @@ import type {
   VaultTreeNode,
   VaultWatchEvent
 } from '@shared/types'
+import type { IconName } from '@piframe/ui/react'
 import type {
   ExtensionNavigationApi,
   WorkspaceNavigationCommand,
@@ -113,6 +114,35 @@ export interface ExtensionSettingsApi {
   onChange: (handler: (event: PiframeExtensionSettingsChangedEvent) => void) => () => void
 }
 
+export interface FileHandlerHeaderMenuItem {
+  id: string
+  label: string
+  icon?: IconName
+  hint?: string
+  checked?: boolean
+  checkType?: 'checkbox' | 'radio'
+  hideCheck?: boolean
+  closeOnSelect?: boolean
+  disabled?: boolean
+  danger?: boolean
+  separatorBefore?: boolean
+  className?: string
+  onSelect: () => void
+}
+
+export interface FileHandlerHeaderApi {
+  /** Live DOM container mounted immediately to the left of the three-dot menu for extension controls. */
+  readonly actionsEl: HTMLDivElement
+  /** Set or clear the monospace badge next to the file name (e.g. 'PDF', 'SVG', 'DOCX', 'TS'). */
+  setBadge: (label: string | null) => void
+  /** Set or clear the status indicator next to the actions cluster (e.g. 'Saving…', 'Not saved'). */
+  setStatus: (text: string | null, tone?: 'muted' | 'dirty' | 'err') => void
+  /** Register extension-specific items for the core three-dot menu (array or lazy getter). */
+  setMenuItems: (
+    items: FileHandlerHeaderMenuItem[] | (() => FileHandlerHeaderMenuItem[])
+  ) => void
+}
+
 export interface FileHandlerContext {
   readonly kind: 'fileHandler'
   readonly extensionId: string
@@ -126,6 +156,7 @@ export interface FileHandlerContext {
   readonly files: ExtensionFilesApi
   readonly rpc: ExtensionRpcApi
   readonly settings: ExtensionSettingsApi
+  readonly header: FileHandlerHeaderApi
   readonly chat: {
     askAbout: (quote: ChatQuote) => void
   }

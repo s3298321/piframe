@@ -84,12 +84,6 @@ interface TransitionDotGrid {
   readonly dist: Float32Array
   readonly radialDecay: Float32Array
   readonly centerExp: Float32Array
-  readonly sinA: Float32Array
-  readonly cosA: Float32Array
-  readonly sinB: Float32Array
-  readonly cosB: Float32Array
-  readonly sinC: Float32Array
-  readonly cosC: Float32Array
 }
 
 let cachedGrid: {
@@ -171,8 +165,8 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * Precomputes the static dot-matrix grid sorted by radial distance from the wave epicenter,
- * with static trigonometric factors pre-split for angle-addition evaluation per frame.
+ * Precomputes the static dot-matrix grid sorted by radial distance from the wave epicenter
+ * for fast circular wave evaluation per frame.
  */
 function getTransitionDotGrid(
   width: number,
@@ -229,21 +223,12 @@ function getTransitionDotGrid(
   const distArr = new Float32Array(count)
   const radialDecayArr = new Float32Array(count)
   const centerExpArr = new Float32Array(count)
-  const sinAArr = new Float32Array(count)
-  const cosAArr = new Float32Array(count)
-  const sinBArr = new Float32Array(count)
-  const cosBArr = new Float32Array(count)
-  const sinCArr = new Float32Array(count)
-  const cosCArr = new Float32Array(count)
 
   for (let i = 0; i < count; i += 1) {
     const src = order[i]!
     const px = rawX[src]!
     const py = rawY[src]!
     const dist = rawDist[src]!
-    const dx = px - cx
-    const dy = py - cy
-    const theta = Math.atan2(dy, dx)
 
     xArr[i] = px
     yArr[i] = py
@@ -251,16 +236,6 @@ function getTransitionDotGrid(
     const normDist = clamp(dist / maxDist, 0, 1)
     radialDecayArr[i] = shellMode ? 1 - 0.54 * Math.pow(normDist, 1.15) : 1 - 0.22 * normDist
     centerExpArr[i] = Math.exp(-(dist * dist) * INV_TWO_CENTER_SIGMA_SQ)
-
-    const a0 = 3 * theta + dist * 0.022
-    const b0 = 2 * theta
-    const c0 = 5 * theta - dist * 0.015
-    sinAArr[i] = Math.sin(a0)
-    cosAArr[i] = Math.cos(a0)
-    sinBArr[i] = Math.sin(b0)
-    cosBArr[i] = Math.cos(b0)
-    sinCArr[i] = Math.sin(c0)
-    cosCArr[i] = Math.cos(c0)
   }
 
   const grid: TransitionDotGrid = {
@@ -270,13 +245,7 @@ function getTransitionDotGrid(
     y: yArr,
     dist: distArr,
     radialDecay: radialDecayArr,
-    centerExp: centerExpArr,
-    sinA: sinAArr,
-    cosA: cosAArr,
-    sinB: sinBArr,
-    cosB: cosBArr,
-    sinC: sinCArr,
-    cosC: cosCArr
+    centerExp: centerExpArr
   }
   cachedGrid = { key: cacheKey, grid }
   return grid
@@ -563,13 +532,7 @@ export const VoiceTransitionOverlay = memo(function VoiceTransitionOverlay({
       y: yArr,
       dist: distArr,
       radialDecay: radialDecayArr,
-      centerExp: centerExpArr,
-      sinA: sinAArr,
-      cosA: cosAArr,
-      sinB: sinBArr,
-      cosB: cosBArr,
-      sinC: sinCArr,
-      cosC: cosCArr
+      centerExp: centerExpArr
     } = grid
 
     let startTime: number | null = null
@@ -628,7 +591,7 @@ export const VoiceTransitionOverlay = memo(function VoiceTransitionOverlay({
         halo.style.opacity = haloStrength.toFixed(3)
       }
 
-      // 2. Monochrome dual-channel halftone wave propagation on canvas.
+      // 2. Monochrome circular halftone wave propagation on canvas.
       if (ctx) {
         if (elapsed >= FLOAT_DURATION_MS && elapsed <= FLOAT_DURATION_MS + WAVE_DURATION_MS) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -658,16 +621,6 @@ export const VoiceTransitionOverlay = memo(function VoiceTransitionOverlay({
             const invTwoSigma1Sq = 1 / (2 * sigma1 * sigma1)
             const invTwoSigma2Sq = 1 / (2 * sigma2 * sigma2)
 
-            const w1 = waveT * 5.2
-            const s1 = Math.sin(w1)
-            const c1 = Math.cos(w1)
-            const w2 = waveT * 3.6
-            const s2 = Math.sin(w2)
-            const c2 = Math.cos(w2)
-            const w3 = waveT * 3.8
-            const s3 = Math.sin(w3)
-            const c3 = Math.cos(w3)
-
             const startIdx = innerCull > 0 ? lowerBound(distArr, innerCull) : 0
             const endIdx = upperBound(distArr, outerCull > CENTER_GLOW_RADIUS ? outerCull : CENTER_GLOW_RADIUS)
 
@@ -691,12 +644,7 @@ export const VoiceTransitionOverlay = memo(function VoiceTransitionOverlay({
                 }
                 if (rawRing < 0.016) continue
 
-                const sinAW1 = sinAArr[i]! * c1 - cosAArr[i]! * s1
-                const cosBW2 = cosBArr[i]! * c2 + sinBArr[i]! * s2
-                const sinCW3 = sinCArr[i]! * c3 + cosCArr[i]! * s3
-                const lobe = 0.72 + 0.28 * (0.65 * (sinAW1 * cosBW2) + 0.35 * sinCW3)
-
-                let intensity = rawRing * lobe * radialDecayArr[i]! * globalEnv
+                let intensity = rawRing * radialDecayArr[i]! * globalEnv
                 if (intensity < 0.02) continue
                 if (intensity > 1) intensity = 1
 
@@ -734,12 +682,7 @@ export const VoiceTransitionOverlay = memo(function VoiceTransitionOverlay({
                 }
                 if (rawRing < 0.016) continue
 
-                const sinAW1 = sinAArr[i]! * c1 - cosAArr[i]! * s1
-                const cosBW2 = cosBArr[i]! * c2 + sinBArr[i]! * s2
-                const sinCW3 = sinCArr[i]! * c3 + cosCArr[i]! * s3
-                const lobe = 0.72 + 0.28 * (0.65 * (sinAW1 * cosBW2) + 0.35 * sinCW3)
-
-                let intensity = rawRing * lobe * radialDecayArr[i]! * globalEnv
+                let intensity = rawRing * radialDecayArr[i]! * globalEnv
                 if (intensity < 0.02) continue
                 if (intensity > 1) intensity = 1
 

@@ -542,6 +542,7 @@ export interface MenuProps {
   onDragEnd?: (event: DragEvent<HTMLButtonElement>) => void
   onClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void
   onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void
+  onOpenChange?: (open: boolean) => void
   'aria-current'?: 'page'
   items: MenuItem[]
 }
@@ -567,15 +568,26 @@ export function Menu({
   onDragEnd,
   onClick,
   onContextMenu,
+  onOpenChange,
   'aria-current': ariaCurrent,
   items
 }: MenuProps): JSX.Element {
   const [open, setOpen] = useState(false)
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const onOpenChangeRef = useRef(onOpenChange)
+  onOpenChangeRef.current = onOpenChange
+  const openRef = useRef(open)
+  openRef.current = open
 
   const close = useCallback((restoreFocus = true): void => {
-    setOpen(false)
+    if (openRef.current) {
+      openRef.current = false
+      setOpen(false)
+      onOpenChangeRef.current?.(false)
+    } else {
+      setOpen(false)
+    }
     if (restoreFocus) trigger.current?.focus()
   }, [])
 
@@ -585,7 +597,13 @@ export function Menu({
 
   const show = (nextPoint: { x: number; y: number } | null = null): void => {
     setPoint(nextPoint)
-    setOpen(true)
+    if (!openRef.current) {
+      openRef.current = true
+      setOpen(true)
+      onOpenChangeRef.current?.(true)
+    } else {
+      setOpen(true)
+    }
   }
 
   return (

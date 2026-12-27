@@ -475,4 +475,69 @@ describe('dotAtlas and VoiceTransitionOverlay optimizations', () => {
     })
     expect(interiorDots.length).toBeGreaterThan(20)
   })
+
+  it('renders a radially symmetric circular wave without angular lobe modulation', () => {
+    const rafQueue: Array<(now: number) => void> = []
+    vi.stubGlobal('requestAnimationFrame', (cb: (now: number) => void) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    vi.stubGlobal('devicePixelRatio', 1)
+
+    const onWaveComplete = vi.fn()
+    act(() => {
+      root.render(
+        <VoiceTransitionOverlay
+          active={true}
+          originRect={{ left: 175, top: 175, width: 30, height: 30, paneWidth: 380, paneHeight: 380 }}
+          onWaveComplete={onWaveComplete}
+        />
+      )
+    })
+
+    const canvas = container.querySelector('canvas.voice-transition-canvas') as HTMLCanvasElement
+    const ctx = contextsByCanvas.get(canvas)!
+
+    // Frame 1 anchors t=0, Frame 2 renders mid-wave expansion (t = 580ms).
+    act(() => {
+      rafQueue.shift()!(1000)
+    })
+    act(() => {
+      rafQueue.shift()!(1580)
+    })
+
+    const cx = 190
+    const cy = 190
+    // Collect main dot stamps (atlas row 0: sy === 0) keyed by quantized radial distance from epicenter.
+    const byRadius = new Map<string, Array<{ level: number; size: number }>>()
+    for (const call of ctx.drawImage.mock.calls) {
+      const sx = call[1] as number
+      const sy = call[2] as number
+      if (sy !== 0) continue
+      const dx = call[5] as number
+      const dy = call[6] as number
+      const dw = call[7] as number
+      const dh = call[8] as number
+      const dotX = dx + dw * 0.5
+      const dotY = dy + dh * 0.5
+      const dist = Math.hypot(dotX - cx, dotY - cy)
+      if (dist < 20) continue
+      const bucket = dist.toFixed(2)
+      const list = byRadius.get(bucket) ?? []
+      list.push({ level: sx, size: Number(dw.toFixed(4)) })
+      byRadius.set(bucket, list)
+    }
+
+    // Verify we inspected many multi-angle rings and every equidistant dot matches identically.
+    const multiPointRings = [...byRadius.values()].filter((points) => points.length >= 4)
+    expect(multiPointRings.length).toBeGreaterThan(20)
+    for (const points of multiPointRings) {
+      const first = points[0]!
+      for (const point of points) {
+        expect(point.level).toBe(first.level)
+        expect(point.size).toBe(first.size)
+      }
+    }
+  })
 })

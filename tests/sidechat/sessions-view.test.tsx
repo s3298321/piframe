@@ -1273,4 +1273,49 @@ describe('SessionsView window ownership UI', () => {
     expect(onSelectSession).toHaveBeenCalledWith('s-mine')
     expect(onSelectSession).toHaveBeenCalledWith('s-free')
   })
+
+  it('highlights activeSessionId and blurs search on Escape without exiting in expandedMode', () => {
+    const now = Date.now()
+    const onExitToChat = vi.fn()
+    const sessions: PiSessionSummary[] = [
+      makeSession({ id: 's-1', title: 'First thread', lastUserMessageAt: now - 1_000 }),
+      makeSession({ id: 's-2', title: 'Second thread', lastUserMessageAt: now - 2_000 })
+    ]
+
+    act(() => {
+      root.render(
+        <SessionsView
+          sessions={sessions}
+          activeSessionId="s-2"
+          expandedMode={true}
+          onSelectSession={vi.fn()}
+          onStartNew={vi.fn()}
+          onRenameSession={vi.fn().mockResolvedValue(undefined)}
+          onDeleteSession={vi.fn()}
+          onSearchSessions={vi.fn().mockResolvedValue([])}
+          onExitToChat={onExitToChat}
+        />
+      )
+    })
+
+    const rows = Array.from(container.querySelectorAll<HTMLButtonElement>('.sidechat-session-row'))
+    const first = rows.find((r) => r.textContent?.includes('First thread'))!
+    const second = rows.find((r) => r.textContent?.includes('Second thread'))!
+    expect(first.classList.contains('is-active')).toBe(false)
+    expect(first.getAttribute('aria-current')).toBeNull()
+    expect(second.classList.contains('is-active')).toBe(true)
+    expect(second.getAttribute('aria-current')).toBe('true')
+
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    act(() => {
+      search.focus()
+    })
+    expect(document.activeElement).toBe(search)
+
+    act(() => {
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(onExitToChat).not.toHaveBeenCalled()
+    expect(document.activeElement).not.toBe(search)
+  })
 })
