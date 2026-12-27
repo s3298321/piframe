@@ -101,7 +101,7 @@ Each surface receives its own typed context (`FileHandlerContext`, `WorkspaceExt
 
 ## Optional directory screenshots
 
-Extensions listed in `extensions/` can optionally include a preview screenshot that the site picks up automatically during build and displays on the `/extensions` directory card. Skip this for headless or background extensions (such as `piframe-awareness` or `piframe-private`).
+Extensions listed in `extensions/` can optionally include a preview screenshot that the site picks up automatically during build and displays on the `/extensions` directory card. Skip this for headless or background extensions (such as `piframe-private` or `piframe-ask-questions`).
 
 - **Convention (no manifest change needed):** place `screenshot.png` (or `.webp` / `.jpg`) at the extension root, or provide a theme pair as `screenshot-dark.png` and `screenshot-light.png`.
 - **Manifest override:** declare `"screenshot"` under `"piframe"` in `package.json` as a relative path string (`"./screenshot.png"`) or an object (`{ "dark": "./screenshot-dark.png", "light": "./screenshot-light.png", "alt": "..." }`).

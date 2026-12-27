@@ -54,6 +54,7 @@ export function discoverPackages(repoRoot) {
       needsInstall: false,
       usesUi: false,
       usesActivityLog: false,
+      usesNavigation: false,
       pkg
     })
   }
@@ -73,6 +74,27 @@ export function discoverPackages(repoRoot) {
       needsInstall: false,
       usesUi: false,
       usesActivityLog: false,
+      usesNavigation: false,
+      pkg
+    })
+  }
+
+  const navigationRelDir = 'packages/piframe-navigation'
+  const navigationDir = join(repoRoot, navigationRelDir)
+  const navigationPkgPath = join(navigationDir, 'package.json')
+  if (existsSync(navigationPkgPath)) {
+    const pkg = readJson(navigationPkgPath)
+    packages.push({
+      id: 'piframe-navigation',
+      name: String(pkg.name ?? ''),
+      version: String(pkg.version ?? ''),
+      relDir: navigationRelDir,
+      dir: navigationDir,
+      kind: 'core-lib',
+      needsInstall: false,
+      usesUi: false,
+      usesActivityLog: false,
+      usesNavigation: false,
       pkg
     })
   }
@@ -97,6 +119,10 @@ export function discoverPackages(repoRoot) {
         pkg.devDependencies?.['@piframe/activity-log'] ||
           pkg.dependencies?.['@piframe/activity-log']
       )
+      const usesNavigation = Boolean(
+        pkg.devDependencies?.['@piframe/navigation'] ||
+          pkg.dependencies?.['@piframe/navigation']
+      )
       packages.push({
         id: entry,
         name: String(pkg.name ?? entry),
@@ -107,6 +133,7 @@ export function discoverPackages(repoRoot) {
         needsInstall: true,
         usesUi,
         usesActivityLog,
+        usesNavigation,
         pkg
       })
     }
@@ -194,6 +221,9 @@ export function selectChangedPackages(packages, changedFiles) {
   const activityLogTouched = normalized.some((f) =>
     f.startsWith('packages/piframe-activity-log/')
   )
+  const navigationTouched = normalized.some((f) =>
+    f.startsWith('packages/piframe-navigation/')
+  )
   const touchedExtDirs = new Set()
   for (const f of normalized) {
     const match = /^extensions\/([^/]+)\//.exec(f)
@@ -202,7 +232,8 @@ export function selectChangedPackages(packages, changedFiles) {
 
   return packages.filter((pkg) => {
     if (uiTouched && (pkg.kind === 'core-ui' || pkg.usesUi)) return true
-    if (activityLogTouched && (pkg.kind === 'core-lib' || pkg.usesActivityLog)) return true
+    if (activityLogTouched && (pkg.id === 'piframe-activity-log' || pkg.usesActivityLog)) return true
+    if (navigationTouched && (pkg.id === 'piframe-navigation' || pkg.usesNavigation)) return true
     if (touchedExtDirs.has(pkg.relDir)) return true
     return false
   })
@@ -399,6 +430,7 @@ export async function runPublishPlan(
   const results = []
   let uiFailed = false
   let activityLogFailed = false
+  let navigationFailed = false
   let publishedAny = false
 
   for (const pkgInfo of packages) {
@@ -407,7 +439,8 @@ export async function runPublishPlan(
       const reason = `Invalid package metadata: ${meta.errors.join('; ')}`
       results.push({ name: pkgInfo.name, version: pkgInfo.version, status: 'failed', reason })
       if (pkgInfo.kind === 'core-ui') uiFailed = true
-      if (pkgInfo.kind === 'core-lib') activityLogFailed = true
+      if (pkgInfo.id === 'piframe-activity-log') activityLogFailed = true
+      if (pkgInfo.id === 'piframe-navigation') navigationFailed = true
       log(`[FAIL] ${pkgInfo.name}@${pkgInfo.version}: ${reason}`)
       continue
     }
@@ -426,6 +459,13 @@ export async function runPublishPlan(
       continue
     }
 
+    if (navigationFailed && pkgInfo.usesNavigation) {
+      const reason = 'Blocked because @piframe/navigation failed'
+      results.push({ name: pkgInfo.name, version: pkgInfo.version, status: 'failed', reason })
+      log(`[FAIL] ${pkgInfo.name}@${pkgInfo.version}: ${reason}`)
+      continue
+    }
+
     if (!dryRun) {
       const viewRes = exec('npm', ['view', `${pkgInfo.name}@${pkgInfo.version}`, 'version', '--json'], pkgInfo.dir)
       let published
@@ -435,7 +475,8 @@ export async function runPublishPlan(
         const reason = err instanceof Error ? err.message : String(err)
         results.push({ name: pkgInfo.name, version: pkgInfo.version, status: 'failed', reason })
         if (pkgInfo.kind === 'core-ui') uiFailed = true
-        if (pkgInfo.kind === 'core-lib') activityLogFailed = true
+        if (pkgInfo.id === 'piframe-activity-log') activityLogFailed = true
+        if (pkgInfo.id === 'piframe-navigation') navigationFailed = true
         log(`[FAIL] ${pkgInfo.name}@${pkgInfo.version}: ${reason}`)
         continue
       }
@@ -515,7 +556,8 @@ export async function runPublishPlan(
     if (failedReason) {
       results.push({ name: pkgInfo.name, version: pkgInfo.version, status: 'failed', reason: failedReason })
       if (pkgInfo.kind === 'core-ui') uiFailed = true
-      if (pkgInfo.kind === 'core-lib') activityLogFailed = true
+      if (pkgInfo.id === 'piframe-activity-log') activityLogFailed = true
+      if (pkgInfo.id === 'piframe-navigation') navigationFailed = true
       log(`[FAIL] ${pkgInfo.name}@${pkgInfo.version}: ${failedReason}`)
     } else {
       const status = dryRun ? 'verified' : 'published'

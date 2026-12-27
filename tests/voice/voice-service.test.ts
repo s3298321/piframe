@@ -176,7 +176,7 @@ describe('VoiceService & VoiceProviderRegistry', () => {
       getSettings: () => ({ ...DEFAULT_VAULT_SETTINGS }),
       getVoiceContext: async () => ({
         vaultName: 'my-vault',
-        loadedExtensions: ['piframe-office', 'piframe-awareness'],
+        loadedExtensions: ['piframe-office', 'piframe-organizer'],
         loadedSkills: ['summarize'],
         recentTurns: [{ role: 'user', text: 'Hi' }],
         backgroundProvider: 'anthropic',
@@ -241,7 +241,7 @@ describe('VoiceService & VoiceProviderRegistry', () => {
     const instructions = buildVoiceSystemInstructions(
       {
         vaultName: 'my-vault',
-        loadedExtensions: ['piframe-awareness'],
+        loadedExtensions: ['piframe-organizer'],
         loadedSkills: [],
         recentTurns: [],
         backgroundProvider: 'anthropic',
@@ -250,7 +250,7 @@ describe('VoiceService & VoiceProviderRegistry', () => {
       'google'
     )
     expect(instructions).toContain('Active vault: my-vault')
-    expect(instructions).toContain('Installed workspace extensions: piframe-awareness')
+    expect(instructions).toContain('Installed workspace extensions: piframe-organizer')
     expect(instructions).not.toContain('Currently open file:')
     expect(instructions).toMatch(/currently open file, active workspace, or recent navigation history/i)
     expect(instructions).toMatch(/open files or folders, switch workspaces, or navigate extension views/i)

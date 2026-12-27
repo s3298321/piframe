@@ -1,4 +1,4 @@
-# Publishes @piframe/ui, @piframe/activity-log, and all first-party extensions under extensions/* to npm.
+# Publishes @piframe/ui, @piframe/activity-log, @piframe/navigation, and all first-party extensions under extensions/* to npm.
 #
 # - Pull requests touching packages/** or extensions/** run a full
 #   dry-run (typecheck, tests, build, and tarball entry verification) on the
@@ -16,6 +16,7 @@ on:
     paths:
       - packages/piframe-ui/**
       - packages/piframe-activity-log/**
+      - packages/piframe-navigation/**
       - extensions/**
       - scripts/publish-packages.mjs
       - .github/workflows/publish-packages.yml
@@ -24,6 +25,7 @@ on:
     paths:
       - packages/piframe-ui/**
       - packages/piframe-activity-log/**
+      - packages/piframe-navigation/**
       - extensions/**
       - scripts/publish-packages.mjs
       - .github/workflows/publish-packages.yml
@@ -69,6 +71,7 @@ jobs:
           npm ci
           npm run build:ui
           npm run build:activity-log
+          npm run build:navigation
 
       - name: Collect changed files on pull request
         if: github.event_name == 'pull_request'

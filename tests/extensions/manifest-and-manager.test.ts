@@ -17,7 +17,7 @@ import {
   PiframeExtensionManager
 } from '../../src/main/extensions'
 import { VaultManager } from '../../src/main/vault'
-import piframeAwarenessExtension from '../../extensions/piframe-awareness/index'
+import { createAwarenessExtension } from '../../src/main/pi/workspace-extensions'
 import {
   createFileHandlerResolver,
   getFileHandlerKey,
@@ -657,18 +657,18 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     }
   })
 
-  it('exposes live VaultManager active file and navigation history via globalThis.__PIFRAME__ for piframe-awareness', async () => {
-    const extRoot = path.resolve(process.cwd(), 'extensions/piframe-awareness')
-    const meta = inspectExtensionDirectory(extRoot)
-    expect(meta.error).toBeUndefined()
-    expect(meta.id).toBe('piframe-awareness')
-    expect(meta.hasPiExtension).toBe(true)
-
+  it('exposes live VaultManager active file, navigation history, and active workspace via globalThis.__PIFRAME__ for builtin:awareness', async () => {
     const vm = new VaultManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
     const manager = new PiframeExtensionManager({
       navigation: {
         getActiveFile: () => vm.getActiveFile(),
-        getNavigationHistory: (limit) => vm.getNavigationHistory(limit)
+        getNavigationHistory: (limit) => vm.getNavigationHistory(limit),
+        getActiveWorkspace: () => ({
+          kind: 'files',
+          workspaceId: 'files',
+          label: 'Files',
+          activeFilePath: vm.getActiveFile()?.path ?? null
+        })
       }
     })
 
@@ -678,21 +678,11 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       }
       vm.open(vaultDir)
 
-      const discovered = await manager.reload({
+      await manager.reload({
         agentDir,
         vaultPath: vaultDir,
-        projectTrusted: false,
-        configuredPackages: [
-          {
-            source: extRoot,
-            scope: 'user',
-            filtered: false,
-            installedPath: extRoot,
-            version: meta.version
-          }
-        ]
+        projectTrusted: false
       })
-      expect(discovered.some((e) => e.id === 'piframe-awareness')).toBe(true)
 
       for (let i = 1; i <= 18; i += 1) {
         vm.setActiveFile(`note-${i}.md`)
@@ -700,11 +690,18 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
 
       expect(globalThis.__PIFRAME__?.getActiveFile()).toEqual({ path: 'note-18.md' })
       expect(globalThis.__PIFRAME__?.getNavigationHistory(15)).toHaveLength(15)
+      expect(globalThis.__PIFRAME__?.navigation.getActiveWorkspace()).toEqual({
+        kind: 'files',
+        workspaceId: 'files',
+        label: 'Files',
+        activeFilePath: 'note-18.md'
+      })
 
       const tools = new Map<string, any>()
-      piframeAwarenessExtension({
-        registerTool: (tool) => tools.set(tool.name, tool)
-      })
+      createAwarenessExtension()({
+        registerTool: (tool: any) => tools.set(tool.name, tool),
+        registerCommand: () => undefined
+      } as any)
 
       const activeResult = await tools.get('get_active_file').execute(
         'call-1',
@@ -732,19 +729,43 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       expect(historyResult.details.entries[0].path).toBe('note-18.md')
       expect(historyResult.details.entries[14].path).toBe('note-4.md')
 
-      // Verify Pi's DefaultResourceLoader loads extensions/piframe-awareness directly with zero errors
+      const workspaceResult = await tools.get('get_active_workspace').execute(
+        'call-3',
+        {},
+        undefined,
+        undefined,
+        { cwd: vaultDir }
+      )
+      expect(workspaceResult.details).toEqual({
+        kind: 'files',
+        workspaceId: 'files',
+        extensionId: null,
+        label: 'Files',
+        activeFilePath: 'note-18.md',
+        source: 'piframe-host'
+      })
+
+      // Verify Pi's DefaultResourceLoader loads builtin:awareness directly with zero errors
       const loader = new DefaultResourceLoader({
         cwd: vaultDir,
         agentDir,
-        additionalExtensionPaths: [extRoot]
+        extensionFactories: [
+          {
+            name: 'awareness',
+            factory: createAwarenessExtension(),
+            replaceable: true,
+            builtin: true
+          }
+        ]
       })
       await loader.reload()
       const extRes = loader.getExtensions()
       expect(extRes.errors).toEqual([])
-      const loadedAwareness = extRes.extensions.find((e) => e.path.includes('piframe-awareness'))
+      const loadedAwareness = extRes.extensions.find((e) => e.path.includes('awareness'))
       expect(loadedAwareness).toBeDefined()
       expect([...loadedAwareness!.tools.keys()].sort()).toEqual([
         'get_active_file',
+        'get_active_workspace',
         'get_navigation_history'
       ])
     } finally {

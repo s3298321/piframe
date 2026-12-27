@@ -179,6 +179,12 @@ export function ensureRepoExtensionsBuilt(repoRoot, options = {}) {
     runCommand('npm', ['run', 'build:activity-log'], canonicalRepo)
   }
 
+  const navigationPkgDir = path.join(canonicalRepo, 'packages', 'piframe-navigation')
+  const navigationDistDir = path.join(navigationPkgDir, 'dist')
+  if (existsSync(navigationPkgDir) && !existsSync(navigationDistDir)) {
+    runCommand('npm', ['run', 'build:navigation'], canonicalRepo)
+  }
+
   for (const ext of discoverRepoExtensions(canonicalRepo)) {
     const hasBuildScript =
       typeof ext.pkg?.scripts?.build === 'string' && ext.pkg.scripts.build.trim().length > 0

@@ -12,7 +12,7 @@
 - **Strict core agnosticism:** `src/` must NEVER hardcode knowledge, wording, buttons, or hooks for any individual extension. Core exposes generic interfaces only (`fileHandlers`, `workspaces`, `chatBlocks`, `settingsTabs`, `fileLayer`, `VaultTreeNode.badge`, `FileTreeContextAction`, `FileWriteContext.sourceFilePath`, `ctx.files`, `ctx.settings`, `ctx.backend`).
 - **Extension-to-extension decoupling:** Extensions must not couple to each other's internals (e.g., file viewers must know nothing about `piframe-private` encryption).
 - **Base Pi tools only in core; don't intercept them:** Core exposes only Pi's base tools (`read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`). Do not add `tool_result` hooks that silently intercept built-in Pi tools on behalf of extensions — let the model choose between default and extension-provided tools.
-- **Built-in Pi extensions parity:** Pass Pi's built-in replaceable extensions (`mcp`, `codemode`, `tool-search` with `{ builtin: true, replaceable: true }`) to `DefaultResourceLoader` so SDK sessions match `pi` CLI. Give each `AgentSession` (including voice delegation) its own `DefaultResourceLoader` so concurrent sessions don't collide on MCP servers.
+- **Built-in Pi extensions parity:** Pass Pi's built-in replaceable extensions (`mcp`, `codemode`, `tool-search` with `{ builtin: true, replaceable: true }`) plus piframe's built-in replaceable workspace extensions (`awareness`: `get_active_file`, `get_navigation_history`, `get_active_workspace`, `/awareness`; `navigation`: `list_workspaces`, `open_file`, `open_workspace`) to `DefaultResourceLoader` so SDK sessions match `pi` CLI while exposing core workspace awareness and navigation. Give each `AgentSession` (including voice delegation) its own `DefaultResourceLoader` so concurrent sessions don't collide on MCP servers.
 
 ---
 
@@ -112,6 +112,7 @@
 - **Node.js `>= 22.19.0` required:** Verify `node -v` before running Vite 8 / Vitest 5 / TypeScript; if the default shell resolves an older Node (e.g., v18), prepend Node 22+ (e.g., from `nvm`) to `PATH`.
 - **Verification commands:**
   - After editing `packages/piframe-ui`: `npm run build:ui && npm run test:ui`
+  - After editing `packages/piframe-navigation`: `npm run build:navigation && npm run test:navigation`
   - Root app: `npm run typecheck && npm test && npm run build`
   - After editing any extension (`extensions/<ext>`): run `npm run typecheck && npm test && npm run build` inside that extension directory. Extension UIs load gitignored `dist/piframe/*.mjs` bundles; reload via **Settings → Extensions → Reload** (restart Electron for `out/main/` changes).
 - **Repo & test hygiene:**
