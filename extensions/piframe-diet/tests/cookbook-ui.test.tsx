@@ -12,7 +12,10 @@ import {
   type Recipe,
   type WorkspaceExtensionContext
 } from '../src/shared/types'
+import { createRef } from 'react'
 import { DietApp } from '../src/renderer/DietApp'
+import { CookbookView } from '../src/renderer/components/CookbookView'
+import { createDietRpcClient } from '../src/renderer/rpc-client'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -954,5 +957,235 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     )
 
     wrapper.remove()
+  })
+
+  it('preserves inline macros when collapsed via Hide Macros and removes them only when cleared', async () => {
+    let savedPatch: Record<string, unknown> | null = null
+    const recipe = makeRecipe({
+      id: 'rcp-inline-macros',
+      title: 'Protein Shake',
+      ingredients: [
+        {
+          id: 'ing-whey',
+          primary: {
+            label: 'Whey Isolate',
+            quantity: 1,
+            unit: 'scoop',
+            macros: { protein: 25, carbs: 2, fat: 1 },
+            macroBasis: { amount: 1, unit: 'scoop' }
+          }
+        }
+      ]
+    })
+
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') {
+          return { inventory: [], recipes: [recipe], batches: [] }
+        }
+        if (method === 'diet.setActiveContext') return params
+        if (method === 'diet.updateRecipe') {
+          savedPatch = params as Record<string, unknown>
+          return { ...recipe, updatedAt: '2026-12-29T03:00:00.000Z' }
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+    await openCookbookTab(host)
+
+    // Enter Edit mode (inline macros panel starts expanded for ingredients with saved macros)
+    const editBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Edit'
+    )!
+    await act(async () => {
+      click(editBtn)
+    })
+
+    // Collapse via Hide Macros (should NOT delete saved macros or basis)
+    const hideBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Hide Macros'
+    )!
+    await act(async () => {
+      click(hideBtn)
+    })
+    expect(
+      Array.from(host.querySelectorAll('button')).some((b) => b.textContent?.trim() === 'Macros (set)')
+    ).toBe(true)
+
+    // Changing unit while collapsed must not wipe saved macroBasis
+    const saveBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Save Recipe'
+    )!
+    await act(async () => {
+      setInputValue(host.querySelector('input[name="ing-unit-0"]') as HTMLInputElement, 'g')
+    })
+    await act(async () => {
+      click(saveBtn)
+    })
+    await flush()
+
+    const savedIngredients = (savedPatch as { ingredients?: Array<{ primary: Record<string, unknown> }> } | null)
+      ?.ingredients
+    expect(savedIngredients?.[0].primary.macros).toEqual({ protein: 25, carbs: 2, fat: 1 })
+    expect(savedIngredients?.[0].primary.macroBasis).toEqual({ amount: 1, unit: 'scoop' })
+
+    // Re-open Edit mode, click Clear inside the macros panel, and verify inline macros are removed on Save
+    const editBtn2 = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Edit'
+    )!
+    await act(async () => {
+      click(editBtn2)
+    })
+    const clearBtn = host.querySelector(
+      'button[aria-label="Clear primary ingredient 1 macros"]'
+    ) as HTMLButtonElement
+    await act(async () => {
+      click(clearBtn)
+    })
+    const saveBtn2 = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Save Recipe'
+    )!
+    await act(async () => {
+      click(saveBtn2)
+    })
+    await flush()
+
+    const clearedIngredients = (savedPatch as { ingredients?: Array<{ primary: Record<string, unknown> }> } | null)
+      ?.ingredients
+    expect(clearedIngredients?.[0].primary.macros).toBeUndefined()
+    expect(clearedIngredients?.[0].primary.macroBasis).toBeUndefined()
+  })
+
+  it('inserts all Markdown snippets when uploading multiple images in one action', async () => {
+    const recipe = makeRecipe({
+      id: 'rcp-multi-img',
+      title: 'Meal Prep Platter',
+      instructions: 'Prep steps:'
+    })
+
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') {
+          return { inventory: [], recipes: [recipe], batches: [] }
+        }
+        if (method === 'diet.setActiveContext') return params
+        if (method === 'diet.addRecipeImage') {
+          const { filename } = params as { recipeId: string; filename: string; base64?: string }
+          const stem = filename.replace(/\.[^.]+$/, '')
+          return { imagePath: `images/${filename}`, markdown: `![${stem}](images/${filename})` }
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+    await openCookbookTab(host)
+
+    const editBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Edit'
+    )!
+    await act(async () => {
+      click(editBtn)
+    })
+
+    const fileInput = host.querySelector('input[type="file"]') as HTMLInputElement
+    const fileA = new File([new Uint8Array([137, 80, 78, 71])], 'first.png', { type: 'image/png' })
+    const fileB = new File([new Uint8Array([137, 80, 78, 71])], 'second.png', { type: 'image/png' })
+    Object.defineProperty(fileInput, 'files', { value: [fileA, fileB], configurable: true })
+
+    await act(async () => {
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    })
+    await flush()
+
+    const instructions = host.querySelector(
+      'textarea[name="recipeInstructions"]'
+    ) as HTMLTextAreaElement
+    expect(instructions.value).toContain('![first](images/first.png)')
+    expect(instructions.value).toContain('![second](images/second.png)')
+  })
+
+  it('refreshes batchMenuItems closure when onAddRecipeToBatch changes', async () => {
+    const recipes = [makeRecipe({ id: 'rcp-menu', title: 'Overnight Oats' })]
+    const batches = [makeBatch({ id: 'bat-1', title: 'Morning Prep' })]
+    const mock = makeMockCtx({ snapshot: { inventory: [], recipes, batches } })
+    const rpcClient = createDietRpcClient(mock.ctx.rpc)
+    const containerRef = createRef<HTMLDivElement>()
+    const firstHandler = vi.fn(async () => {})
+    const secondHandler = vi.fn(async () => {})
+
+    await act(async () => {
+      root.render(
+        <div ref={containerRef}>
+          <CookbookView
+            recipes={recipes}
+            inventory={[]}
+            batches={batches}
+            loading={false}
+            selectedRecipeId="rcp-menu"
+            onSelectRecipe={() => {}}
+            onAddRecipeToBatch={firstHandler}
+            createSignal={{ tab: 'cookbook', seq: 0 }}
+            rpcClient={rpcClient}
+            onReload={async () => {}}
+            onAskAbout={() => {}}
+            onOpenExternal={async () => {}}
+            externalChangeTick={0}
+            containerRef={containerRef}
+          />
+        </div>
+      )
+    })
+
+    // Re-render with same recipes/batches references but a new onAddRecipeToBatch callback.
+    await act(async () => {
+      root.render(
+        <div ref={containerRef}>
+          <CookbookView
+            recipes={recipes}
+            inventory={[]}
+            batches={batches}
+            loading={false}
+            selectedRecipeId="rcp-menu"
+            onSelectRecipe={() => {}}
+            onAddRecipeToBatch={secondHandler}
+            createSignal={{ tab: 'cookbook', seq: 0 }}
+            rpcClient={rpcClient}
+            onReload={async () => {}}
+            onAskAbout={() => {}}
+            onOpenExternal={async () => {}}
+            externalChangeTick={0}
+            containerRef={containerRef}
+          />
+        </div>
+      )
+    })
+
+    const addBatchTrigger = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Add to Batch')
+    )!
+    await act(async () => {
+      click(addBatchTrigger)
+    })
+    const existingBatchItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(
+      (m) => m.textContent?.includes('Morning Prep')
+    )!
+    await act(async () => {
+      click(existingBatchItem)
+    })
+    await flush()
+
+    expect(firstHandler).not.toHaveBeenCalled()
+    expect(secondHandler).toHaveBeenCalledTimes(1)
+    expect(secondHandler).toHaveBeenCalledWith('rcp-menu', 'bat-1')
   })
 })

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -157,6 +158,7 @@ export function CookbookView({
   const [deleteTarget, setDeleteTarget] = useState<Recipe | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busyBatchAdd, setBusyBatchAdd] = useState(false)
+  const busyBatchAddRef = useRef(false)
   const lastCreateSeqRef = useRef(createSignal.seq)
 
   useEffect(() => {
@@ -265,18 +267,23 @@ export function CookbookView({
     })
   }
 
-  const handleAddBatch = async (recipeId: string, existingBatchId?: string): Promise<void> => {
-    if (busyBatchAdd) return
-    setActionError(null)
-    setBusyBatchAdd(true)
-    try {
-      await onAddRecipeToBatch(recipeId, existingBatchId)
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusyBatchAdd(false)
-    }
-  }
+  const handleAddBatch = useCallback(
+    async (recipeId: string, existingBatchId?: string): Promise<void> => {
+      if (busyBatchAddRef.current) return
+      busyBatchAddRef.current = true
+      setActionError(null)
+      setBusyBatchAdd(true)
+      try {
+        await onAddRecipeToBatch(recipeId, existingBatchId)
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : String(err))
+      } finally {
+        busyBatchAddRef.current = false
+        setBusyBatchAdd(false)
+      }
+    },
+    [onAddRecipeToBatch]
+  )
 
   const handleConfirmDelete = async (confirmed: boolean): Promise<void> => {
     const target = deleteTarget
@@ -324,7 +331,7 @@ export function CookbookView({
       })
     })
     return items
-  }, [activeRecipe, inProgressBatches])
+  }, [activeRecipe, inProgressBatches, handleAddBatch])
 
   const handleEditorSaved = async (saved: Recipe): Promise<void> => {
     onSelectRecipe(saved.id)

@@ -964,12 +964,23 @@
   align-items: center;
 }
 
+.diet-ing-macros-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--pane-divider);
+}
+
 .diet-ing-macros-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--pane-divider);
+}
+
+.diet-ing-macros-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .diet-ing-alt-box {

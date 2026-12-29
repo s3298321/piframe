@@ -181,6 +181,10 @@ function parseTags(raw: string): string[] {
   return out
 }
 
+function hasInlineMacroValues(draft: IngredientSpecDraft): boolean {
+  return draft.protein.trim() !== '' || draft.carbs.trim() !== '' || draft.fat.trim() !== ''
+}
+
 function buildSpec(
   draft: IngredientSpecDraft,
   contextLabel: string
@@ -200,9 +204,7 @@ function buildSpec(
   const brand = draft.brand.trim()
   if (brand) spec.brand = brand
 
-  const hasAnyMacroText =
-    draft.protein.trim() !== '' || draft.carbs.trim() !== '' || draft.fat.trim() !== ''
-  if (draft.showMacros && hasAnyMacroText) {
+  if (hasInlineMacroValues(draft)) {
     const p = parseNonNegative(draft.protein || '0')
     const c = parseNonNegative(draft.carbs || '0')
     const f = parseNonNegative(draft.fat || '0')
@@ -433,19 +435,28 @@ export function RecipeEditor({
     }
   }
 
-  const insertAtCursor = (snippet: string): void => {
+  const insertAtCursor = (snippet: string, explicitRange?: { start: number; end: number }): void => {
     const textarea = instructionsRef.current
-    if (!textarea) {
-      setInstructions((prev) => (prev ? `${prev}\n${snippet}` : snippet))
-      return
-    }
-    const start = textarea.selectionStart ?? instructions.length
-    const end = textarea.selectionEnd ?? instructions.length
-    const before = instructions.slice(0, start)
-    const after = instructions.slice(end)
-    const prefix = before.length > 0 && !before.endsWith('\n') ? '\n' : ''
-    const suffix = after.length > 0 && !after.startsWith('\n') ? '\n' : ''
-    setInstructions(`${before}${prefix}${snippet}${suffix}${after}`)
+    const range =
+      explicitRange ??
+      (textarea
+        ? {
+            start: textarea.selectionStart ?? textarea.value.length,
+            end: textarea.selectionEnd ?? textarea.value.length
+          }
+        : null)
+    setInstructions((prev) => {
+      if (!range) {
+        return prev ? `${prev}\n${snippet}` : snippet
+      }
+      const start = Math.max(0, Math.min(range.start, prev.length))
+      const end = Math.max(start, Math.min(range.end, prev.length))
+      const before = prev.slice(0, start)
+      const after = prev.slice(end)
+      const prefix = before.length > 0 && !before.endsWith('\n') ? '\n' : ''
+      const suffix = after.length > 0 && !after.startsWith('\n') ? '\n' : ''
+      return `${before}${prefix}${snippet}${suffix}${after}`
+    })
   }
 
   const handleUploadFiles = async (files: File[]): Promise<void> => {
@@ -454,6 +465,14 @@ export function RecipeEditor({
       setImageNotice('Save the recipe first to attach images.')
       return
     }
+    const textarea = instructionsRef.current
+    const insertRange = textarea
+      ? {
+          start: textarea.selectionStart ?? textarea.value.length,
+          end: textarea.selectionEnd ?? textarea.value.length
+        }
+      : undefined
+    const insertedSnippets: string[] = []
     setImageNotice(null)
     setError(null)
     setUploadingImage(true)
@@ -476,7 +495,7 @@ export function RecipeEditor({
         const added = await rpcClient.addRecipeImage(recipe.id, { filename, base64 })
         loadedThumbsRef.current.add(`${recipe.id}::${added.imagePath}`)
         setLocalImages((prev) => (prev.includes(added.imagePath) ? prev : [...prev, added.imagePath]))
-        insertAtCursor(added.markdown)
+        insertedSnippets.push(added.markdown)
         if (SAFE_DATA_IMAGE_RE.test(base64)) {
           setThumbnails((prev) => ({ ...prev, [added.imagePath]: base64 }))
         }
@@ -485,6 +504,9 @@ export function RecipeEditor({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
+      if (insertedSnippets.length > 0) {
+        insertAtCursor(insertedSnippets.join('\n'), insertRange)
+      }
       setUploadingImage(false)
     }
   }
@@ -695,7 +717,7 @@ export function RecipeEditor({
           onChange={(e) => {
             const nextUnit = e.target.value
             const nextBasis =
-              !spec.showMacros && nextUnit.trim() ? defaultMacroBasis(nextUnit) : null
+              !hasInlineMacroValues(spec) && nextUnit.trim() ? defaultMacroBasis(nextUnit) : null
             onChange({
               ...spec,
               unit: nextUnit,
@@ -711,68 +733,100 @@ export function RecipeEditor({
           size="sm"
           onClick={() => onChange({ ...spec, showMacros: !spec.showMacros })}
         >
-          {spec.showMacros ? 'Hide Macros' : 'Macros'}
+          {spec.showMacros
+            ? 'Hide Macros'
+            : hasInlineMacroValues(spec)
+              ? 'Macros (set)'
+              : 'Macros'}
         </Button>
       </div>
 
       {spec.showMacros && (
-        <div className="diet-ing-macros-grid">
-          <Field label="Protein (g)">
-            <Input
-              name={`${prefix}-protein-${index}`}
-              type="number"
-              min="0"
-              step="any"
-              controlSize="sm"
-              value={spec.protein}
-              placeholder="0"
-              onChange={(e) => onChange({ ...spec, protein: e.target.value })}
-            />
-          </Field>
-          <Field label="Carbs (g)">
-            <Input
-              name={`${prefix}-carbs-${index}`}
-              type="number"
-              min="0"
-              step="any"
-              controlSize="sm"
-              value={spec.carbs}
-              placeholder="0"
-              onChange={(e) => onChange({ ...spec, carbs: e.target.value })}
-            />
-          </Field>
-          <Field label="Fat (g)">
-            <Input
-              name={`${prefix}-fat-${index}`}
-              type="number"
-              min="0"
-              step="any"
-              controlSize="sm"
-              value={spec.fat}
-              placeholder="0"
-              onChange={(e) => onChange({ ...spec, fat: e.target.value })}
-            />
-          </Field>
-          <Field label="Per amt">
-            <Input
-              name={`${prefix}-basis-amt-${index}`}
-              type="number"
-              min="0.001"
-              step="any"
-              controlSize="sm"
-              value={spec.basisAmount}
-              onChange={(e) => onChange({ ...spec, basisAmount: e.target.value })}
-            />
-          </Field>
-          <Field label="Basis unit">
-            <Input
-              name={`${prefix}-basis-unit-${index}`}
-              list="diet-recipe-unit-suggestions"
-              controlSize="sm"
-              value={spec.basisUnit}
-              onChange={(e) => onChange({ ...spec, basisUnit: e.target.value })}
-            />
-          </Field>
+        <div className="diet-ing-macros-panel">
+          <div className="diet-ing-macros-grid">
+            <Field label="Protein (g)">
+              <Input
+                name={`${prefix}-protein-${index}`}
+                type="number"
+                min="0"
+                step="any"
+                controlSize="sm"
+                value={spec.protein}
+                placeholder="0"
+                onChange={(e) => onChange({ ...spec, protein: e.target.value })}
+              />
+            </Field>
+            <Field label="Carbs (g)">
+              <Input
+                name={`${prefix}-carbs-${index}`}
+                type="number"
+                min="0"
+                step="any"
+                controlSize="sm"
+                value={spec.carbs}
+                placeholder="0"
+                onChange={(e) => onChange({ ...spec, carbs: e.target.value })}
+              />
+            </Field>
+            <Field label="Fat (g)">
+              <Input
+                name={`${prefix}-fat-${index}`}
+                type="number"
+                min="0"
+                step="any"
+                controlSize="sm"
+                value={spec.fat}
+                placeholder="0"
+                onChange={(e) => onChange({ ...spec, fat: e.target.value })}
+              />
+            </Field>
+            <Field label="Per amt">
+              <Input
+                name={`${prefix}-basis-amt-${index}`}
+                type="number"
+                min="0.001"
+                step="any"
+                controlSize="sm"
+                value={spec.basisAmount}
+                onChange={(e) => onChange({ ...spec, basisAmount: e.target.value })}
+              />
+            </Field>
+            <Field label="Basis unit">
+              <Input
+                name={`${prefix}-basis-unit-${index}`}
+                list="diet-recipe-unit-suggestions"
+                controlSize="sm"
+                value={spec.basisUnit}
+                onChange={(e) => onChange({ ...spec, basisUnit: e.target.value })}
+              />
+            </Field>
+          </div>
+          {hasInlineMacroValues(spec) && (
+            <div className="diet-ing-macros-actions">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                aria-label={`Clear ${prefix === 'ing' ? 'primary' : 'alternative'} ingredient ${index + 1} macros`}
+                onClick={() => {
+                  const basis = spec.unit.trim()
+                    ? defaultMacroBasis(spec.unit)
+                    : { amount: 100, unit: 'g' }
+                  onChange({
+                    ...spec,
+                    showMacros: false,
+                    protein: '',
+                    carbs: '',
+                    fat: '',
+                    basisAmount: String(basis.amount),
+                    basisUnit: basis.unit
+                  })
+                }}
+              >
+                Clear
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>
