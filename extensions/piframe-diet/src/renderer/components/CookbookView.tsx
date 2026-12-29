@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -12,16 +11,13 @@ import {
   Banner,
   Button,
   ConfirmDialog,
-  Icon,
   IconButton,
   LoadingState,
-  Menu,
   SearchInput,
   StateCard,
   StatusDot,
   Switch,
-  type BadgeTone,
-  type MenuItem
+  type BadgeTone
 } from '@piframe/ui/react'
 import type {
   BatchWithRequirements,
@@ -126,7 +122,6 @@ export interface CookbookViewProps {
   loading: boolean
   selectedRecipeId: string | null
   onSelectRecipe: (id: string | null) => void
-  onAddRecipeToBatch: (recipeId: string, existingBatchId?: string) => Promise<void>
   createSignal: DietCreateSignal
   rpcClient: DietRpcClient
   onReload: () => Promise<void>
@@ -144,7 +139,6 @@ export function CookbookView({
   loading,
   selectedRecipeId,
   onSelectRecipe,
-  onAddRecipeToBatch,
   createSignal,
   rpcClient,
   onReload,
@@ -160,8 +154,6 @@ export function CookbookView({
   const [mode, setMode] = useState<'read' | 'edit' | 'create'>('read')
   const [deleteTarget, setDeleteTarget] = useState<Recipe | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [busyBatchAdd, setBusyBatchAdd] = useState(false)
-  const busyBatchAddRef = useRef(false)
   const lastCreateSeqRef = useRef(createSignal.seq)
 
   useEffect(() => {
@@ -276,24 +268,6 @@ export function CookbookView({
     })
   }
 
-  const handleAddBatch = useCallback(
-    async (recipeId: string, existingBatchId?: string): Promise<void> => {
-      if (busyBatchAddRef.current) return
-      busyBatchAddRef.current = true
-      setActionError(null)
-      setBusyBatchAdd(true)
-      try {
-        await onAddRecipeToBatch(recipeId, existingBatchId)
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : String(err))
-      } finally {
-        busyBatchAddRef.current = false
-        setBusyBatchAdd(false)
-      }
-    },
-    [onAddRecipeToBatch]
-  )
-
   const handleConfirmDelete = async (confirmed: boolean): Promise<void> => {
     const target = deleteTarget
     if (!confirmed) {
@@ -315,32 +289,6 @@ export function CookbookView({
       setActionError(err instanceof Error ? err.message : String(err))
     }
   }
-
-  const batchMenuItems: MenuItem[] = useMemo(() => {
-    if (!activeRecipe) return []
-    const items: MenuItem[] = [
-      {
-        id: 'new-batch',
-        label: 'New batch with this recipe',
-        icon: <Icon name="plus" size={14} />,
-        onSelect: () => {
-          void handleAddBatch(activeRecipe.id)
-        }
-      }
-    ]
-    inProgressBatches.forEach((entry, idx) => {
-      items.push({
-        id: entry.batch.id,
-        label: entry.batch.title,
-        hint: `${entry.batch.dishes.length} dish${entry.batch.dishes.length === 1 ? '' : 'es'}`,
-        separatorBefore: idx === 0,
-        onSelect: () => {
-          void handleAddBatch(activeRecipe.id, entry.batch.id)
-        }
-      })
-    })
-    return items
-  }, [activeRecipe, inProgressBatches, handleAddBatch])
 
   const handleEditorSaved = async (saved: Recipe): Promise<void> => {
     onSelectRecipe(saved.id)
@@ -517,13 +465,6 @@ export function CookbookView({
               </div>
 
               <div className="diet-recipe-header-actions">
-                <Menu
-                  label="Add to Batch"
-                  className="diet-menu-trigger"
-                  disabled={busyBatchAdd}
-                  align="right"
-                  items={batchMenuItems}
-                />
                 <IconButton
                   icon="edit"
                   aria-label="Edit recipe"

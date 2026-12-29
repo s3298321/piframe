@@ -27,6 +27,7 @@ import {
   type BadgeTone
 } from '@piframe/ui/react'
 import type {
+  BatchDishInput,
   BatchDishPortionUsage,
   BatchRequirement,
   BatchRequirementStatus,
@@ -165,32 +166,62 @@ function buildShortfallMessage(entry: BatchWithRequirements): {
   }
 }
 
+interface NewBatchDishDraft {
+  key: string
+  recipeId: string
+  portions: string
+  multiplier: string
+}
+
 interface NewBatchDialogProps {
   open: boolean
+  recipes: Recipe[]
   containerRef: RefObject<HTMLDivElement | null>
   onClose: () => void
-  onCreate: (title: string, notes?: string) => Promise<void>
+  onCreate: (title: string, dishes: BatchDishInput[], notes?: string) => Promise<void>
 }
 
 function NewBatchDialog({
   open,
+  recipes,
   containerRef,
   onClose,
   onCreate
 }: NewBatchDialogProps): JSX.Element | null {
   const titleId = useId()
+  const rowCounterRef = useRef(0)
+  const wasOpenRef = useRef(false)
   const [title, setTitle] = useState('')
+  const [dishes, setDishes] = useState<NewBatchDishDraft[]>([])
   const [notes, setNotes] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      wasOpenRef.current = false
+      return
+    }
+    if (wasOpenRef.current) return
+    wasOpenRef.current = true
     setTitle('')
     setNotes('')
     setError(null)
     setSaving(false)
-  }, [open])
+    if (recipes.length > 0) {
+      rowCounterRef.current += 1
+      setDishes([
+        {
+          key: `nbd-${rowCounterRef.current}`,
+          recipeId: recipes[0].id,
+          portions: '1',
+          multiplier: '1'
+        }
+      ])
+    } else {
+      setDishes([])
+    }
+  }, [open, recipes])
 
   if (!open) return null
 
@@ -198,6 +229,33 @@ function NewBatchDialog({
     if (saving) return
     if (isWorkspaceInert(containerRef.current)) return
     onClose()
+  }
+
+  const handleAddDishRow = (): void => {
+    if (recipes.length === 0) return
+    const usedIds = new Set(dishes.map((d) => d.recipeId))
+    const nextRecipe = recipes.find((r) => !usedIds.has(r.id)) ?? recipes[0]
+    rowCounterRef.current += 1
+    setDishes((prev) => [
+      ...prev,
+      {
+        key: `nbd-${rowCounterRef.current}`,
+        recipeId: nextRecipe.id,
+        portions: '1',
+        multiplier: '1'
+      }
+    ])
+  }
+
+  const handleUpdateDishRow = (
+    key: string,
+    patch: Partial<Omit<NewBatchDishDraft, 'key'>>
+  ): void => {
+    setDishes((prev) => prev.map((row) => (row.key === key ? { ...row, ...patch } : row)))
+  }
+
+  const handleRemoveDishRow = (key: string): void => {
+    setDishes((prev) => prev.filter((row) => row.key !== key))
   }
 
   const handleSubmit = async (event: FormEvent): Promise<void> => {
@@ -208,10 +266,33 @@ function NewBatchDialog({
       setError('Batch title is required.')
       return
     }
+    const parsedDishes: BatchDishInput[] = []
+    for (let i = 0; i < dishes.length; i += 1) {
+      const row = dishes[i]
+      if (!row.recipeId) {
+        setError(`Select a recipe for dish ${i + 1}.`)
+        return
+      }
+      const portions = roundQuantity(Number(row.portions))
+      if (!Number.isFinite(portions) || portions < 0.001) {
+        setError(`Enter portions of at least 0.001 for dish ${i + 1}.`)
+        return
+      }
+      const multiplier = roundQuantity(Number(row.multiplier))
+      if (!Number.isFinite(multiplier) || multiplier < 0.001) {
+        setError(`Enter a multiplier of at least 0.001 for dish ${i + 1}.`)
+        return
+      }
+      parsedDishes.push({
+        recipeId: row.recipeId,
+        portions,
+        ...(Math.abs(multiplier - 1) > EPSILON ? { multiplier } : {})
+      })
+    }
     setError(null)
     setSaving(true)
     try {
-      await onCreate(trimmed, notes.trim() || undefined)
+      await onCreate(trimmed, parsedDishes, notes.trim() || undefined)
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -223,7 +304,7 @@ function NewBatchDialog({
   return (
     <Dialog
       open={open}
-      size="sm"
+      size="md"
       ariaLabelledBy={titleId}
       className="diet-dialog"
       onClose={handleClose}
@@ -245,6 +326,79 @@ function NewBatchDialog({
             onChange={(e) => setTitle(e.target.value)}
           />
         </Field>
+        <div className="diet-new-batch-dishes">
+          <div className="diet-new-batch-dishes-head">
+            <span className="diet-new-batch-dishes-label">Recipes</span>
+            {recipes.length > 0 && (
+              <Button variant="secondary" size="sm" icon="plus" onClick={handleAddDishRow}>
+                Add Recipe
+              </Button>
+            )}
+          </div>
+          {recipes.length === 0 ? (
+            <p className="diet-muted diet-recipe-empty-copy">
+              No recipes in Cookbook yet. You can create an empty batch now and add recipes later.
+            </p>
+          ) : dishes.length === 0 ? (
+            <p className="diet-muted diet-recipe-empty-copy">
+              No recipes selected yet. Click Add Recipe or create an empty batch.
+            </p>
+          ) : (
+            <div className="diet-new-batch-dish-list">
+              {dishes.map((row, idx) => (
+                <div key={row.key} className="diet-new-batch-dish-row">
+                  <Select
+                    aria-label={`Recipe ${idx + 1}`}
+                    name={`batchDishRecipe-${idx}`}
+                    value={row.recipeId}
+                    onChange={(e) => handleUpdateDishRow(row.key, { recipeId: e.target.value })}
+                  >
+                    {recipes.map((recipe) => (
+                      <option key={recipe.id} value={recipe.id}>
+                        {recipe.title}
+                      </option>
+                    ))}
+                  </Select>
+                  <Input
+                    type="number"
+                    min="0.001"
+                    step="1"
+                    aria-label={`Portions ${idx + 1}`}
+                    name={`batchDishPortions-${idx}`}
+                    value={row.portions}
+                    title="Portions"
+                    onChange={(e) => handleUpdateDishRow(row.key, { portions: e.target.value })}
+                  />
+                  <div className="diet-multiplier-input-wrap">
+                    <span className="diet-multiplier-prefix" aria-hidden="true">
+                      ×
+                    </span>
+                    <Input
+                      type="number"
+                      min="0.001"
+                      step="0.1"
+                      aria-label={`Multiplier ${idx + 1}`}
+                      name={`batchDishMultiplier-${idx}`}
+                      value={row.multiplier}
+                      title="Portion multiplier"
+                      onChange={(e) =>
+                        handleUpdateDishRow(row.key, { multiplier: e.target.value })
+                      }
+                    />
+                  </div>
+                  <IconButton
+                    icon="trash"
+                    variant="danger"
+                    size="sm"
+                    aria-label={`Remove dish ${idx + 1}`}
+                    tooltip="Remove"
+                    onClick={() => handleRemoveDishRow(row.key)}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
         <Field label="Notes (optional)" htmlFor={`${titleId}-notes`}>
           <Textarea
             id={`${titleId}-notes`}
@@ -620,9 +774,14 @@ export function BatchesView({
     [enqueueBatchMutation, rpcClient, onReload]
   )
 
-  const handleCreateBatch = async (title: string, notes?: string): Promise<void> => {
+  const handleCreateBatch = async (
+    title: string,
+    dishes: BatchDishInput[],
+    notes?: string
+  ): Promise<void> => {
     const created = await rpcClient.createBatch({
       title,
+      ...(dishes.length > 0 ? { dishes } : {}),
       ...(notes ? { notes } : {})
     })
     onSelectBatch(created.batch.id)
@@ -831,7 +990,8 @@ export function BatchesView({
           }
         />
         <NewBatchDialog
-          open={newBatchOpen}
+          open={isActive && newBatchOpen}
+          recipes={recipes}
           containerRef={containerRef}
           onClose={() => setNewBatchOpen(false)}
           onCreate={handleCreateBatch}
@@ -1663,6 +1823,7 @@ export function BatchesView({
 
       <NewBatchDialog
         open={isActive && newBatchOpen}
+        recipes={recipes}
         containerRef={containerRef}
         onClose={() => setNewBatchOpen(false)}
         onCreate={handleCreateBatch}

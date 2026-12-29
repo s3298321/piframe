@@ -213,29 +213,6 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
     })
   }
 
-  const handleAddRecipeToBatch = useCallback(
-    async (recipeId: string, existingBatchId?: string): Promise<void> => {
-      if (existingBatchId) {
-        const updated = await rpcClient.updateBatch(existingBatchId, {
-          addDishes: [{ recipeId, portions: 1 }]
-        })
-        await reloadSnapshot()
-        setSelectedBatchId(updated.batch.id)
-        setTab('batches')
-        return
-      }
-      const recipe = snapshot.recipes.find((r) => r.id === recipeId)
-      const created = await rpcClient.createBatch({
-        title: recipe ? `${recipe.title} Batch` : 'New Batch',
-        dishes: [{ recipeId, portions: 1 }]
-      })
-      await reloadSnapshot()
-      setSelectedBatchId(created.batch.id)
-      setTab('batches')
-    },
-    [rpcClient, reloadSnapshot, snapshot.recipes]
-  )
-
   return (
     <div ref={containerRef} className="diet-root" data-diet-tab={tab}>
       <header className="diet-header">
@@ -307,7 +284,6 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             loading={loading}
             selectedRecipeId={selectedRecipeId}
             onSelectRecipe={setSelectedRecipeId}
-            onAddRecipeToBatch={handleAddRecipeToBatch}
             createSignal={createSignal}
             rpcClient={rpcClient}
             onReload={reloadSnapshot}

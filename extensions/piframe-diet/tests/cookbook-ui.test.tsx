@@ -12,10 +12,7 @@ import {
   type Recipe,
   type WorkspaceExtensionContext
 } from '../src/shared/types'
-import { createRef } from 'react'
 import { DietApp } from '../src/renderer/DietApp'
-import { CookbookView } from '../src/renderer/components/CookbookView'
-import { createDietRpcClient } from '../src/renderer/rpc-client'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -438,27 +435,14 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
   })
 
-  it('calls ctx.chat.askAbout with recipe metadata and wires Add to Batch menu', async () => {
+  it('renders only borderless Edit and Delete icon buttons in Cookbook recipe header (no Ask Pi or Add to Batch)', async () => {
     const recipe = makeRecipe({ id: 'rcp-42', title: 'Teriyaki Beef Bowl' })
-    const inProgress = makeBatch({ id: 'bat-open', title: 'Sunday Prep' })
-    const doneBatch = makeBatch({ id: 'bat-done', title: 'Old Prep', status: 'done' })
-    let batches = [inProgress, doneBatch]
-
     const mock = makeMockCtx({
       call: async (method, params) => {
         if (method === 'diet.getSnapshot') {
-          return { inventory: [], recipes: [recipe], batches }
+          return { inventory: [], recipes: [recipe], batches: [] }
         }
         if (method === 'diet.setActiveContext') return params
-        if (method === 'diet.updateBatch') {
-          const rec = params as { id: string }
-          return batches.find((b) => b.batch.id === rec.id)!
-        }
-        if (method === 'diet.createBatch') {
-          const created = makeBatch({ id: 'bat-new', title: 'Teriyaki Beef Bowl Batch' })
-          batches = [...batches, created]
-          return created
-        }
         throw new Error(`Unexpected RPC: ${method}`)
       }
     })
@@ -469,36 +453,24 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     await flush()
     await openCookbookTab(host)
 
-    // Recipe header does not render an Ask Pi button
     const cookbookPane = host.querySelector('[data-diet-pane="cookbook"]') as HTMLElement
-    const askBtn = Array.from(cookbookPane.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Ask Pi')
-    )
-    expect(askBtn).toBeUndefined()
-
-    // Add to existing in_progress batch (done batch should not appear)
-    const addBatchTrigger = Array.from(host.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Add to Batch')
-    )!
-    await act(async () => {
-      click(addBatchTrigger)
-    })
-    const menuItems = Array.from(document.body.querySelectorAll('[role="menuitem"]'))
-    expect(menuItems.some((m) => m.textContent?.includes('Sunday Prep'))).toBe(true)
-    expect(menuItems.some((m) => m.textContent?.includes('Old Prep'))).toBe(false)
-
-    const existingBatchItem = menuItems.find((m) => m.textContent?.includes('Sunday Prep'))!
-    await act(async () => {
-      click(existingBatchItem)
-    })
-    await flush()
-
-    expect(mock.call).toHaveBeenCalledWith('diet.updateBatch', {
-      id: 'bat-open',
-      addDishes: [{ recipeId: 'rcp-42', portions: 1 }]
-    })
-    expect(host.querySelector('.diet-root')?.getAttribute('data-diet-tab')).toBe('batches')
-    expect(mock.activeContexts.at(-1)?.batchId).toBe('bat-open')
+    const headerActions = cookbookPane.querySelector('.diet-recipe-header-actions')!
+    const buttons = Array.from(headerActions.querySelectorAll('button'))
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0].getAttribute('aria-label')).toBe('Edit recipe')
+    expect(buttons[0].classList.contains('pf-icon-btn')).toBe(true)
+    expect(buttons[1].getAttribute('aria-label')).toBe('Delete recipe')
+    expect(buttons[1].classList.contains('pf-icon-btn--danger')).toBe(true)
+    expect(
+      Array.from(cookbookPane.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Ask Pi')
+      )
+    ).toBeUndefined()
+    expect(
+      Array.from(cookbookPane.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Add to Batch')
+      )
+    ).toBeUndefined()
   })
 
   it('disables Delete when referenced by an in_progress batch and allows Delete via ConfirmDialog otherwise', async () => {
@@ -1103,83 +1075,6 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     ) as HTMLTextAreaElement
     expect(instructions.value).toContain('![first](images/first.png)')
     expect(instructions.value).toContain('![second](images/second.png)')
-  })
-
-  it('refreshes batchMenuItems closure when onAddRecipeToBatch changes', async () => {
-    const recipes = [makeRecipe({ id: 'rcp-menu', title: 'Overnight Oats' })]
-    const batches = [makeBatch({ id: 'bat-1', title: 'Morning Prep' })]
-    const mock = makeMockCtx({
-      snapshot: { inventory: [], recipes, batches, batchPortionUsage: {}, regimeDates: [] }
-    })
-    const rpcClient = createDietRpcClient(mock.ctx.rpc)
-    const containerRef = createRef<HTMLDivElement>()
-    const firstHandler = vi.fn(async () => {})
-    const secondHandler = vi.fn(async () => {})
-
-    await act(async () => {
-      root.render(
-        <div ref={containerRef}>
-          <CookbookView
-            recipes={recipes}
-            inventory={[]}
-            batches={batches}
-            loading={false}
-            selectedRecipeId="rcp-menu"
-            onSelectRecipe={() => {}}
-            onAddRecipeToBatch={firstHandler}
-            createSignal={{ tab: 'cookbook', seq: 0 }}
-            rpcClient={rpcClient}
-            onReload={async () => {}}
-            onAskAbout={() => {}}
-            onOpenExternal={async () => {}}
-            externalChangeTick={0}
-            containerRef={containerRef}
-          />
-        </div>
-      )
-    })
-
-    // Re-render with same recipes/batches references but a new onAddRecipeToBatch callback.
-    await act(async () => {
-      root.render(
-        <div ref={containerRef}>
-          <CookbookView
-            recipes={recipes}
-            inventory={[]}
-            batches={batches}
-            loading={false}
-            selectedRecipeId="rcp-menu"
-            onSelectRecipe={() => {}}
-            onAddRecipeToBatch={secondHandler}
-            createSignal={{ tab: 'cookbook', seq: 0 }}
-            rpcClient={rpcClient}
-            onReload={async () => {}}
-            onAskAbout={() => {}}
-            onOpenExternal={async () => {}}
-            externalChangeTick={0}
-            containerRef={containerRef}
-          />
-        </div>
-      )
-    })
-
-    const addBatchTrigger = Array.from(host.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Add to Batch')
-    )!
-    await act(async () => {
-      click(addBatchTrigger)
-    })
-    const existingBatchItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(
-      (m) => m.textContent?.includes('Morning Prep')
-    )!
-    await act(async () => {
-      click(existingBatchItem)
-    })
-    await flush()
-
-    expect(firstHandler).not.toHaveBeenCalled()
-    expect(secondHandler).toHaveBeenCalledTimes(1)
-    expect(secondHandler).toHaveBeenCalledWith('rcp-menu', 'bat-1')
   })
 
   it('does not trigger autoCalculateMacros or overwrite stored macros on unrelated edits to an auto-calculated recipe', async () => {

@@ -1711,4 +1711,88 @@ describe('BatchesView and BatchRestockDialog', () => {
     const cancelledCard = batchesPane.querySelector('.diet-dish-card')!
     expect(cancelledCard.textContent).toContain('×1.1')
   })
+
+  it('allows selecting recipes with portions and multipliers inside NewBatchDialog', async () => {
+    const chicken = makeChickenRecipe()
+    const oats = makeOatsRecipe()
+    let createdPayload: unknown = null
+
+    const initialSnapshot: DietSnapshot = {
+      inventory: [],
+      recipes: [chicken, oats],
+      batches: [],
+      batchPortionUsage: {},
+      regimeDates: []
+    }
+    const { ctx } = makeMockCtx({
+      snapshot: initialSnapshot,
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') return initialSnapshot
+        if (method === 'diet.setActiveContext') return params
+        if (method === 'diet.createBatch') {
+          createdPayload = params
+          return wrapWithLiveRequirements(
+            {
+              id: 'bat-created',
+              title: 'Weekly Prep',
+              status: 'in_progress',
+              dishes: [],
+              createdAt: '2026-12-29T10:00:00.000Z',
+              updatedAt: '2026-12-29T10:00:00.000Z',
+              preparedAt: null,
+              cancelledAt: null
+            },
+            [chicken, oats],
+            []
+          )
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={ctx} />)
+    })
+    await flushPromises()
+
+    await act(async () => {
+      findButtonByText('Batches (0)', host)!.click()
+    })
+    await flushPromises()
+
+    await act(async () => {
+      findButtonByText('New Batch', host)!.click()
+    })
+    await flushPromises()
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog).not.toBeNull()
+
+    await act(async () => {
+      setNativeValue(dialog.querySelector('input[name="title"]') as HTMLInputElement, 'Weekly Prep')
+      setNativeValue(dialog.querySelector('input[name="batchDishPortions-0"]') as HTMLInputElement, '3')
+      setNativeValue(dialog.querySelector('input[name="batchDishMultiplier-0"]') as HTMLInputElement, '1.1')
+    })
+
+    // Add a second dish row -> picks the unused second recipe automatically
+    await act(async () => {
+      findButtonByText('Add Recipe', dialog)!.click()
+    })
+    await act(async () => {
+      setNativeValue(dialog.querySelector('input[name="batchDishPortions-1"]') as HTMLInputElement, '2')
+    })
+
+    await act(async () => {
+      ;(dialog.querySelector('button[type="submit"]') as HTMLButtonElement).click()
+    })
+    await flushPromises()
+
+    expect(createdPayload).toEqual({
+      title: 'Weekly Prep',
+      dishes: [
+        { recipeId: chicken.id, portions: 3, multiplier: 1.1 },
+        { recipeId: oats.id, portions: 2 }
+      ]
+    })
+  })
 })

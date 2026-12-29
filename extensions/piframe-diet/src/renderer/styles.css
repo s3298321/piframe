@@ -1330,6 +1330,38 @@
   color: var(--fg);
 }
 
+.diet-new-batch-dishes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diet-new-batch-dishes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.diet-new-batch-dishes-label {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.diet-new-batch-dish-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diet-new-batch-dish-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px 84px auto;
+  align-items: center;
+  gap: 6px;
+}
+
 .diet-mismatch-note {
   font-size: 0.72rem;
   color: var(--warn, var(--fg));
