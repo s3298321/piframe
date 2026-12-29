@@ -1,0 +1,238 @@
+/* Show the title bar itself through the reveal, without stacking its translucent fill. */
+.pomodoro {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--fg);
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+
+.pomodoro button {
+  font: inherit;
+  font-size: 12px;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.pomodoro .pomodoro-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+
+.pomodoro .pomodoro-icon:hover {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+.pomodoro button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* A small optical offset balances the clock inside the rounded hover target. */
+.pomodoro-clock {
+  display: inline-block;
+  position: relative;
+  top: 1px;
+  flex: none;
+  font-size: 19px;
+  width: 1em;
+  height: 1em;
+  color: inherit;
+}
+
+.pomodoro-clock::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 0.12em solid currentColor;
+  border-radius: 50%;
+}
+
+.pomodoro-clock svg {
+  display: block;
+}
+
+.pomodoro-clock-hand {
+  transform-box: view-box;
+  transform-origin: center;
+}
+
+.pomodoro-clock-hour {
+  transform: rotate(120deg);
+}
+
+.pomodoro-clock[data-state="running"] .pomodoro-clock-minute {
+  animation: pomodoro-minute-turn 8s linear infinite;
+}
+
+.pomodoro-clock[data-state="running"] .pomodoro-clock-hour {
+  animation: pomodoro-hour-turn 96s linear infinite;
+}
+
+@keyframes pomodoro-minute-turn {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pomodoro-hour-turn {
+  from {
+    transform: rotate(120deg);
+  }
+  to {
+    transform: rotate(480deg);
+  }
+}
+
+/* Lower the compact text strip optically without moving the clock or clipping the reveal. */
+.pomodoro-panel {
+  position: relative;
+  top: 2px;
+}
+
+.pomodoro-reveal {
+  flex: none;
+  overflow: hidden;
+  transition: width 320ms var(--ease);
+}
+
+.pomodoro-reveal-inner {
+  width: max-content;
+}
+
+.pomodoro-content {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-block: 1px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: var(--ui-line-height);
+}
+
+.pomodoro-content > :first-child {
+  margin-left: 4px;
+}
+
+.pomodoro-content > :last-child {
+  margin-right: 7px;
+}
+
+/* Lift the glass boxes around the glyphs; compensating padding keeps the labels on their baseline. */
+.pomodoro .pomodoro-yes {
+  position: relative;
+  top: -1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px 0;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  background-clip: padding-box;
+  color: var(--fg);
+  font-weight: 600;
+  line-height: inherit;
+}
+
+.pomodoro .pomodoro-yes:hover:not([aria-disabled='true']) {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+
+/* The sizer is the default length and the only in-flow text, so the field stays that wide while the value changes. */
+.pomodoro-duration {
+  position: relative;
+  display: inline-block;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+}
+
+.pomodoro-duration-sizer {
+  visibility: hidden;
+  white-space: pre;
+  pointer-events: none;
+}
+
+.pomodoro-duration input[type='text'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  box-shadow: none;
+  appearance: none;
+}
+
+.pomodoro-duration input[type='text']:focus {
+  outline: none;
+  box-shadow: none;
+  border-color: transparent;
+}
+
+.pomodoro-duration input[type='text'][readonly] {
+  pointer-events: none;
+}
+
+.pomodoro .pomodoro-yes[aria-disabled='true'] {
+  color: color-mix(in srgb, var(--fg) 45%, transparent);
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+  cursor: not-allowed;
+}
+
+.pomodoro-caption {
+  color: var(--muted);
+}
+
+.pomodoro-error {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--err);
+  white-space: nowrap;
+}
+
+.pomodoro .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pomodoro-reveal {
+    transition: none;
+  }
+  .pomodoro-clock[data-state="running"] .pomodoro-clock-hand {
+    animation: none;
+  }
+}

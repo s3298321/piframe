@@ -24,7 +24,8 @@ import {
   type PythonEnvSelection,
   type SettingsTabExtensionContext
 } from '../shared/types'
-import { createOpenCourseClient } from '../renderer/rpc-client'
+import { validPomodoroMinutes } from '../core/pomodoro'
+import { createOpenCourseClient, type OpenCourseClient } from '../renderer/rpc-client'
 
 const SETTINGS_STYLE_ID = 'piframe-opencourse-settings-styles'
 const SETTINGS_CSS = `
@@ -138,9 +139,198 @@ const SETTINGS_CSS = `
 .oc-settings-custom-label {
   flex: 1 1 110px;
 }
+
+.oc-pomodoro-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  margin-top: 0.75rem;
+}
+
+.oc-pomodoro-settings-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.15rem;
+}
+
+.oc-pomodoro-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.oc-pomodoro-settings-field-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.oc-pomodoro-settings-field input {
+  width: 140px;
+}
+
+.oc-pomodoro-settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.oc-pomodoro-settings-status {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
 `
 
 const settingsStyles = createStyleManager(SETTINGS_STYLE_ID, SETTINGS_CSS)
+
+function PomodoroSettingsSection({ client }: { client: OpenCourseClient }): JSX.Element {
+  const [study, setStudy] = useState('40')
+  const [rest, setRest] = useState('5')
+  const [loaded, setLoaded] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let alive = true
+    setError(null)
+    void client
+      .getPomodoroSettings()
+      .then((value) => {
+        if (!alive) return
+        setStudy(String(value.studyMinutes))
+        setRest(String(value.breakMinutes))
+        setLoaded(true)
+      })
+      .catch((err) => {
+        if (alive) setError((err as Error).message)
+      })
+    return () => {
+      alive = false
+    }
+  }, [client, attempt])
+
+  const studyNum = Number(study)
+  const restNum = Number(rest)
+  const valid =
+    study.trim() !== '' &&
+    rest.trim() !== '' &&
+    validPomodoroMinutes(studyNum) &&
+    validPomodoroMinutes(restNum)
+
+  const save = async (): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    setSaved(false)
+    try {
+      await client.setPomodoroSettings({ studyMinutes: studyNum, breakMinutes: restNum })
+      setSaved(true)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <SettingsSection>
+      <SettingsRow
+        align="top"
+        title="Study and break timers"
+        description="Start a session with the clock in the title bar. When study time ends, choose whether to start your break."
+      />
+
+      {error && (
+        <Banner tone="err" onDismiss={() => setError(null)}>
+          {error}
+        </Banner>
+      )}
+
+      <form
+        className="oc-pomodoro-settings-form"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (loaded && valid && !busy) void save()
+        }}
+      >
+        <div className="oc-pomodoro-settings-fields">
+          <label className="oc-pomodoro-settings-field">
+            <span className="oc-pomodoro-settings-field-label">
+              Study session <span className="pf-meta">minutes</span>
+            </span>
+            <Input
+              type="number"
+              min="1"
+              max="180"
+              step="1"
+              required
+              aria-label="Study session minutes"
+              value={study}
+              disabled={!loaded || busy}
+              onChange={(event) => {
+                setStudy(event.target.value)
+                setSaved(false)
+              }}
+            />
+          </label>
+          <label className="oc-pomodoro-settings-field">
+            <span className="oc-pomodoro-settings-field-label">
+              Break <span className="pf-meta">minutes</span>
+            </span>
+            <Input
+              type="number"
+              min="1"
+              max="180"
+              step="1"
+              required
+              aria-label="Break minutes"
+              value={rest}
+              disabled={!loaded || busy}
+              onChange={(event) => {
+                setRest(event.target.value)
+                setSaved(false)
+              }}
+            />
+          </label>
+        </div>
+        <p className="pf-meta" style={{ margin: 0 }}>
+          Choose 1–180 minutes. Changes apply to the next study session and its break. A length
+          entered on the clock applies to that session.
+        </p>
+        <div className="oc-pomodoro-settings-actions">
+          <Button
+            className="oc-pomodoro-settings-save"
+            type="submit"
+            variant="primary"
+            disabled={!loaded || !valid || busy}
+          >
+            {busy ? 'Saving' : 'Save'}
+          </Button>
+          {!loaded && error && (
+            <Button
+              className="oc-pomodoro-settings-retry"
+              type="button"
+              variant="secondary"
+              onClick={() => setAttempt((n) => n + 1)}
+            >
+              Retry
+            </Button>
+          )}
+          {saved && (
+            <p role="status" className="oc-pomodoro-settings-status">
+              Saved.
+            </p>
+          )}
+        </div>
+      </form>
+    </SettingsSection>
+  )
+}
 
 function OpenCourseSettingsView({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.Element {
   const client = useMemo(() => createOpenCourseClient(ctx.rpc), [ctx.rpc])
@@ -354,6 +544,8 @@ function OpenCourseSettingsView({ ctx }: { ctx: SettingsTabExtensionContext }): 
           </Button>
         </form>
       </SettingsSection>
+
+      <PomodoroSettingsSection client={client} />
     </SettingsStack>
   )
 }
