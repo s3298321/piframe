@@ -220,6 +220,31 @@
   height: auto;
 }
 
+.extension-mount-host.titlebar-item-mount,
+.extension-mount-host.titlebar-item-mount .extension-mount-canvas {
+  width: auto;
+  height: auto;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.extension-mount-error-compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--err-border);
+  background: var(--err-bg);
+  color: var(--err);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+}
+
 .extension-mount-loading {
   padding: 0.75rem 1rem;
   font-size: 0.84rem;

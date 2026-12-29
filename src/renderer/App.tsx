@@ -8,6 +8,7 @@ import type {
   PiframeExtensionDescriptor,
   PiframeNavigationResult,
   PiframeSettingsScope,
+  PiframeTitleBarItemContribution,
   PiframeWorkspaceContribution,
   ThemeId,
   ThemeState,
@@ -26,7 +27,7 @@ import LeftRibbon, { getRibbonWorkspaceKey } from './components/LeftRibbon'
 import OpenWithDialog from './components/OpenWithDialog'
 import OnboardingScreen from './components/OnboardingScreen'
 import PiframeLogo from './components/PiframeLogo'
-import TitleBar from './components/TitleBar'
+import TitleBar, { filterTitleBarItemsForWindow } from './components/TitleBar'
 import VaultTrustDialog from './components/VaultTrustDialog'
 import {
   createExtensionFilesApi,
@@ -36,6 +37,7 @@ import {
   ExtensionMount,
   type ExtensionFileLayerApi,
   type FileLayerPromptContext,
+  type TitleBarItemExtensionContext,
   type WorkspaceExtensionContext
 } from './extensions/ExtensionHost'
 import { useExtensions } from './extensions/useExtensions'
@@ -287,9 +289,16 @@ export function App(): JSX.Element {
       setThemeState(next)
       applyDocumentTheme(next)
     })
+    const offWindowContext =
+      typeof window.piframe.app.onWindowContextChanged === 'function'
+        ? window.piframe.app.onWindowContextChanged((next) => {
+            setWindowContext(next)
+          })
+        : () => {}
     return () => {
       cancelled = true
       offTheme()
+      offWindowContext()
     }
   }, [])
 
@@ -1845,6 +1854,44 @@ function VaultWorkspaceShell({
     return map
   }, [mountedExtensionWorkspaces, makeWorkspaceContext])
 
+  const visibleTitleBarItems = useMemo(
+    () => filterTitleBarItemsForWindow(extensions.titleBarItems, windowContext.isSecondaryWindow),
+    [extensions.titleBarItems, windowContext.isSecondaryWindow]
+  )
+
+  const makeTitleBarItemContext = useCallback(
+    (item: PiframeTitleBarItemContribution): TitleBarItemExtensionContext => ({
+      kind: 'titleBarItem',
+      extensionId: item.extensionId,
+      itemId: item.id,
+      windowId: windowContext.windowId,
+      isMainWindow: !windowContext.isSecondaryWindow,
+      vaultPath: vault.path,
+      theme: themeState,
+      rpc: createExtensionRpcApi(item.extensionId),
+      settings: createExtensionSettingsApi(item.extensionId),
+      services: servicesApi,
+      onThemeChange: (handler) => {
+        workspaceThemeListeners.current.add(handler)
+        return () => {
+          workspaceThemeListeners.current.delete(handler)
+        }
+      },
+      onOpenWorkspace: handleOpenWorkspace,
+      onOpenSettings: (tab = 'extensions') => onSetSettingsModal({ open: true, tab }),
+      onOpenExternal: (url) => window.piframe.app.openExternal(url)
+    }),
+    [
+      windowContext.windowId,
+      windowContext.isSecondaryWindow,
+      vault.path,
+      themeState,
+      servicesApi,
+      handleOpenWorkspace,
+      onSetSettingsModal
+    ]
+  )
+
   const needsInitialTrustPrompt =
     !chat.loading &&
     chat.piEnvironment.agentDir.length > 0 &&
@@ -1903,6 +1950,8 @@ function VaultWorkspaceShell({
         chatToggleDisabled={isFilesNoFile}
         onToggleChat={() => void updateSettings({ chatOpen: !settings.chatOpen })}
         onOpenUpdateSettings={() => onSetSettingsModal({ open: true, tab: 'updates' })}
+        titleBarItems={visibleTitleBarItems}
+        buildTitleBarItemContext={makeTitleBarItemContext}
       />
 
       {errorBanner && (

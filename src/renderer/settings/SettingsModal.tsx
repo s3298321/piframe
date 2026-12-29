@@ -2045,7 +2045,8 @@ export default function SettingsModal({
                           ext.fileHandlers.length > 0 ||
                           ext.workspaces.length > 0 ||
                           ext.chatBlocks.length > 0 ||
-                          (ext.settingsTabs ?? []).length > 0
+                          (ext.settingsTabs ?? []).length > 0 ||
+                          (ext.titleBarItems ?? []).length > 0
                         return (
                           <div
                             key={`${ext.scope}:${ext.id}`}
@@ -2117,6 +2118,11 @@ export default function SettingsModal({
                                         </span>
                                       )
                                     )}
+                                    {(ext.titleBarItems ?? []).map((tb) => (
+                                      <span key={tb.itemKey} className="plugin-chip">
+                                        Title Bar: {tb.label}
+                                      </span>
+                                    ))}
                                   </div>
                                 )}
                                 {ext.error && <p className="settings-ext-error">{ext.error}</p>}

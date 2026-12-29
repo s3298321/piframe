@@ -15,6 +15,7 @@ import {
   type PiframeExtensionDescriptor,
   type PiframeFileHandlerContribution,
   type PiframeSettingsTabContribution,
+  type PiframeTitleBarItemContribution,
   type PiframeWorkspaceContribution
 } from '@shared/types'
 
@@ -41,6 +42,28 @@ export function collectSortedExtensionSettingsTabs(
   })
 }
 
+export function collectSortedTitleBarItems(
+  extensions: readonly PiframeExtensionDescriptor[]
+): PiframeTitleBarItemContribution[] {
+  const all: PiframeTitleBarItemContribution[] = []
+  const seenKeys = new Set<string>()
+  for (const ext of extensions) {
+    if (ext.enabled === false) continue
+    for (const item of ext.titleBarItems ?? []) {
+      if (seenKeys.has(item.itemKey)) continue
+      seenKeys.add(item.itemKey)
+      all.push(item)
+    }
+  }
+  return all.sort((a, b) => {
+    const orderDiff = (a.order ?? 100) - (b.order ?? 100)
+    if (orderDiff !== 0) return orderDiff
+    const byLabel = a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })
+    if (byLabel !== 0) return byLabel
+    return a.itemKey.localeCompare(b.itemKey)
+  })
+}
+
 export { createFileHandlerLookup, createFileHandlerResolver }
 
 export interface ExtensionRegistryState {
@@ -48,6 +71,7 @@ export interface ExtensionRegistryState {
   loading: boolean
   workspaces: PiframeWorkspaceContribution[]
   settingsTabs: PiframeSettingsTabContribution[]
+  titleBarItems: PiframeTitleBarItemContribution[]
   findFileHandler: (
     relPath: string | null,
     fileOverride?: string | null
@@ -138,6 +162,11 @@ export function useExtensions(
     [extensions]
   )
 
+  const titleBarItems = useMemo<PiframeTitleBarItemContribution[]>(
+    () => collectSortedTitleBarItems(extensions),
+    [extensions]
+  )
+
   const findWorkspace = useCallback(
     (workspaceId: string): PiframeWorkspaceContribution | null =>
       workspaces.find((ws) => ws.id === workspaceId) ?? null,
@@ -173,6 +202,7 @@ export function useExtensions(
     loading,
     workspaces,
     settingsTabs,
+    titleBarItems,
     findFileHandler: fileHandlerLookup.findFileHandler,
     findFileHandlers: fileHandlerLookup.findFileHandlers,
     findWorkspace,

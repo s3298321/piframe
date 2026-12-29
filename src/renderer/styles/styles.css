@@ -115,7 +115,10 @@
 .titlebar-left {
   grid-column: 1; justify-self: start;
   padding-left: 76px;
+  min-width: 0;
   display: flex; align-items: center; gap: 0.35rem;
+}
+.titlebar-left > * {
   -webkit-app-region: no-drag;
 }
 .piframe-logo {

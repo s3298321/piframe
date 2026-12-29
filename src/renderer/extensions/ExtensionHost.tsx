@@ -249,6 +249,23 @@ export interface SettingsTabExtensionContext {
   readonly onClose: () => void
 }
 
+export interface TitleBarItemExtensionContext {
+  readonly kind: 'titleBarItem'
+  readonly extensionId: string
+  readonly itemId: string
+  readonly windowId: number
+  readonly isMainWindow: boolean
+  readonly vaultPath: string
+  readonly theme: ThemeState
+  readonly rpc: ExtensionRpcApi
+  readonly settings: ExtensionSettingsApi
+  readonly services: ExtensionServicesApi
+  readonly onThemeChange: (handler: (theme: ThemeState) => void) => () => void
+  readonly onOpenWorkspace: (extensionId: string, workspaceId: string) => void
+  readonly onOpenSettings: (tab?: SettingsTabId) => void
+  readonly onOpenExternal: (url: string) => Promise<void>
+}
+
 export interface FileLayerPromptContext {
   readonly kind: 'fileLayerPrompt'
   readonly extensionId: string
@@ -269,7 +286,7 @@ const defaultModuleLoader: ExtensionModuleLoader = async (entryUrl: string) => {
 }
 
 class ExtensionErrorBoundary extends Component<
-  { label: string; children: ReactNode },
+  { label: string; compact?: boolean; children: ReactNode },
   { error: Error | null }
 > {
   state: { error: Error | null } = { error: null }
@@ -284,6 +301,17 @@ class ExtensionErrorBoundary extends Component<
 
   render(): ReactNode {
     if (this.state.error) {
+      if (this.props.compact) {
+        return (
+          <span
+            className="extension-mount-error-compact"
+            role="alert"
+            title={`Extension error (${this.props.label}): ${this.state.error.message}`}
+          >
+            !
+          </span>
+        )
+      }
       return (
         <div className="extension-mount-error" role="alert">
           <strong>Extension error ({this.props.label})</strong>
@@ -300,6 +328,8 @@ export interface ExtensionMountProps<TContext> {
   label: string
   context: TContext
   className?: string
+  /** Compact inline mode (e.g. title bar): omits loading placeholder and collapses errors to an alert badge. */
+  compact?: boolean
   /** Optional key parts that force remounting when identity changes (e.g. filePath or requestId). */
   mountKey?: string
   /** Test seam for injecting a module loader in JSDOM/Vitest. */
@@ -313,6 +343,7 @@ function ExtensionMountInner<TContext>({
   label,
   context,
   className,
+  compact = false,
   mountKey,
   moduleLoader = defaultModuleLoader,
   onLoadError
@@ -385,15 +416,24 @@ function ExtensionMountInner<TContext>({
 
   return (
     <div className={`extension-mount-host ${className ?? ''}`.trim()}>
-      {loading && !loadError && (
+      {!compact && loading && !loadError && (
         <div className="extension-mount-loading meta">Loading {label}…</div>
       )}
-      {loadError && (
-        <div className="extension-mount-error" role="alert">
-          <strong>Failed to load extension ({label})</strong>
-          <p>{loadError}</p>
-        </div>
-      )}
+      {loadError &&
+        (compact ? (
+          <span
+            className="extension-mount-error-compact"
+            role="alert"
+            title={`Failed to load extension (${label}): ${loadError}`}
+          >
+            !
+          </span>
+        ) : (
+          <div className="extension-mount-error" role="alert">
+            <strong>Failed to load extension ({label})</strong>
+            <p>{loadError}</p>
+          </div>
+        ))}
       <div
         ref={hostRef}
         className="extension-mount-canvas"
@@ -539,7 +579,7 @@ export function createExtensionSettingsApi(extensionId: string): ExtensionSettin
 
 export function ExtensionMount<TContext>(props: ExtensionMountProps<TContext>): JSX.Element {
   return (
-    <ExtensionErrorBoundary label={props.label}>
+    <ExtensionErrorBoundary label={props.label} compact={props.compact}>
       <ExtensionMountInner {...props} />
     </ExtensionErrorBoundary>
   )

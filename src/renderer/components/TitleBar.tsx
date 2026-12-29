@@ -1,8 +1,20 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, JSX } from 'react'
-import type { VaultInfo } from '@shared/types'
+import type { PiframeTitleBarItemContribution, VaultInfo } from '@shared/types'
+import {
+  ExtensionMount,
+  type ExtensionModuleLoader,
+  type TitleBarItemExtensionContext
+} from '../extensions/ExtensionHost'
 import ChatToggle from './ChatToggle'
 import UpdateButton from './UpdateButton'
+
+export function filterTitleBarItemsForWindow(
+  items: readonly PiframeTitleBarItemContribution[],
+  isSecondaryWindow: boolean
+): PiframeTitleBarItemContribution[] {
+  return items.filter((item) => item.windows === 'all' || !isSecondaryWindow)
+}
 
 export interface TitleBarProps {
   vault: VaultInfo | null
@@ -11,11 +23,17 @@ export interface TitleBarProps {
   chatToggleDisabled?: boolean
   onToggleChat: () => void
   onOpenUpdateSettings?: () => void
+  titleBarItems?: PiframeTitleBarItemContribution[]
+  buildTitleBarItemContext?: (
+    item: PiframeTitleBarItemContribution
+  ) => TitleBarItemExtensionContext
+  moduleLoader?: ExtensionModuleLoader
 }
 
 /**
  * 38px macOS hiddenInset titlebar: draggable strip with 76px traffic-light clearance,
- * optically centered title via 3-column CSS grid, and right-side signature ChatToggle.
+ * optional extension title bar items on the left, optically centered title via 3-column
+ * CSS grid, and right-side signature ChatToggle.
  */
 export default function TitleBar({
   vault,
@@ -23,7 +41,10 @@ export default function TitleBar({
   chatOpen,
   chatToggleDisabled = false,
   onToggleChat,
-  onOpenUpdateSettings
+  onOpenUpdateSettings,
+  titleBarItems,
+  buildTitleBarItemContext,
+  moduleLoader
 }: TitleBarProps): JSX.Element {
   const controlsRef = useRef<HTMLDivElement>(null)
   const leftRef = useRef<HTMLDivElement>(null)
@@ -56,7 +77,21 @@ export default function TitleBar({
         } as CSSProperties
       }
     >
-      <div className="titlebar-left" ref={leftRef} />
+      <div className="titlebar-left" ref={leftRef}>
+        {buildTitleBarItemContext &&
+          (titleBarItems ?? []).map((item) => (
+            <ExtensionMount
+              key={item.itemKey}
+              entryUrl={item.entryUrl}
+              label={item.label}
+              context={buildTitleBarItemContext(item)}
+              className="titlebar-item-mount"
+              mountKey={item.itemKey}
+              moduleLoader={moduleLoader}
+              compact
+            />
+          ))}
+      </div>
 
       <div className="titlebar-center">
         <strong className="titlebar-title" title={centerTitle}>
