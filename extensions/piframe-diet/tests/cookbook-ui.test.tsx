@@ -84,7 +84,9 @@ function makeMockCtx(options: {
   let currentSnapshot: DietSnapshot = options.snapshot ?? {
     inventory: [],
     recipes: [],
-    batches: []
+    batches: [],
+    batchPortionUsage: {},
+    regimeDates: []
   }
 
   const call = vi.fn(async (method: string, params?: unknown) => {
@@ -274,7 +276,9 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
         macrosPerPortion: { protein: 25, carbs: 55, fat: 7 }
       })
     ]
-    const mock = makeMockCtx({ snapshot: { inventory, recipes, batches: [] } })
+    const mock = makeMockCtx({
+      snapshot: { inventory, recipes, batches: [], batchPortionUsage: {}, regimeDates: [] }
+    })
 
     await act(async () => {
       root.render(<DietApp ctx={mock.ctx} />)
@@ -373,7 +377,7 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     })
 
     const mock = makeMockCtx({
-      snapshot: { inventory, recipes: [recipe], batches: [] }
+      snapshot: { inventory, recipes: [recipe], batches: [], batchPortionUsage: {}, regimeDates: [] }
     })
 
     await act(async () => {
@@ -1119,7 +1123,9 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
   it('refreshes batchMenuItems closure when onAddRecipeToBatch changes', async () => {
     const recipes = [makeRecipe({ id: 'rcp-menu', title: 'Overnight Oats' })]
     const batches = [makeBatch({ id: 'bat-1', title: 'Morning Prep' })]
-    const mock = makeMockCtx({ snapshot: { inventory: [], recipes, batches } })
+    const mock = makeMockCtx({
+      snapshot: { inventory: [], recipes, batches, batchPortionUsage: {}, regimeDates: [] }
+    })
     const rpcClient = createDietRpcClient(mock.ctx.rpc)
     const containerRef = createRef<HTMLDivElement>()
     const firstHandler = vi.fn(async () => {})
@@ -1214,7 +1220,9 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
               })
             ],
             recipes: [recipe],
-            batches: []
+            batches: [],
+            batchPortionUsage: {},
+            regimeDates: []
           }
         }
         if (method === 'diet.setActiveContext') return params

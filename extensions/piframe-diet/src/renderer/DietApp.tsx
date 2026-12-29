@@ -27,7 +27,9 @@ import { createDietRpcClient } from './rpc-client'
 const EMPTY_SNAPSHOT: DietSnapshot = {
   inventory: [],
   recipes: [],
-  batches: []
+  batches: [],
+  batchPortionUsage: {},
+  regimeDates: []
 }
 
 const VALID_TABS = new Set<DietTab>(['inventory', 'cookbook', 'batches'])
@@ -133,7 +135,8 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
       .setActiveContext({
         tab,
         recipeId: selectedRecipeId,
-        batchId: selectedBatchId
+        batchId: selectedBatchId,
+        regimeDate: null
       })
       .catch(() => {})
   }, [rpcClient, tab, selectedRecipeId, selectedBatchId])

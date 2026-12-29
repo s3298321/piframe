@@ -70,7 +70,13 @@ afterEach(() => {
 describe('DietStore — lazy storage', () => {
   it('does not create .pi/ on instantiation or read calls on an empty vault', () => {
     const snap = store.getSnapshot()
-    expect(snap).toEqual({ inventory: [], recipes: [], batches: [] })
+    expect(snap).toEqual({
+      inventory: [],
+      recipes: [],
+      batches: [],
+      batchPortionUsage: {},
+      regimeDates: []
+    })
     expect(store.listInventory()).toEqual([])
     expect(store.listRecipes()).toEqual([])
     expect(store.listBatches()).toEqual([])
@@ -722,5 +728,132 @@ describe('DietStore — batch lifecycle, strict gate, immutability & recipe dele
     const reloadedDone = store.getBatch(done.batch.id)
     expect(reloadedDone?.batch.completedSnapshot?.dishes[0].recipeTitle).toBe('Protein Rice Bowl')
     expect(reloadedDone?.batch.completedSnapshot?.deductions.length).toBeGreaterThan(0)
+  })
+
+  it('persists batch dish multiplier, scales smart alternative choices by portions * multiplier, carries multiplier on duplicateBatch, and backward-compatibly loads legacy batches without multiplier', () => {
+    // Stock: 200 g Chicken (enough for 1 portion, NOT enough for 1 * 1.1 = 220 g), 300 g Turkey.
+    store.addInventoryItem({
+      label: 'Chicken Breast',
+      quantity: 200,
+      unit: 'g',
+      macros: { protein: 31, carbs: 0, fat: 3.6 }
+    })
+    store.addInventoryItem({
+      label: 'Turkey Breast',
+      quantity: 300,
+      unit: 'g',
+      macros: { protein: 29, carbs: 0, fat: 2 }
+    })
+    const recipe = store.createRecipe({
+      title: 'Protein Bowl',
+      ingredients: [
+        {
+          id: 'ing-prot',
+          primary: { label: 'Chicken Breast', quantity: 200, unit: 'g' },
+          alternative: { label: 'Turkey Breast', quantity: 200, unit: 'g' }
+        }
+      ],
+      macrosPerPortion: { protein: 60, carbs: 0, fat: 7 }
+    })
+
+    // Invalid multipliers are rejected on createBatch.
+    expect(() =>
+      store.createBatch({
+        title: 'Bad Batch',
+        dishes: [{ recipeId: recipe.id, portions: 1, multiplier: 0 }]
+      })
+    ).toThrow(DietValidationError)
+    expect(() =>
+      store.createBatch({
+        title: 'Bad Batch',
+        dishes: [{ recipeId: recipe.id, portions: 1, multiplier: -0.5 }]
+      })
+    ).toThrow(DietValidationError)
+
+    // Create with multiplier 1.1 -> effectivePortions = 1.1 -> needs 220 g -> picks Turkey alternative!
+    const created = store.createBatch({
+      title: 'Scaled Prep',
+      dishes: [{ recipeId: recipe.id, portions: 1, multiplier: 1.1 }]
+    })
+    const dishId = created.batch.dishes[0].dishId
+    expect(created.batch.dishes[0].multiplier).toBe(1.1)
+    expect(created.batch.dishes[0].ingredientChoices['ing-prot']).toBe('alternative')
+    expect(created.requirements?.requirements[0].requiredQuantity).toBe(220)
+    expect(created.requirements?.dishTotals[0].macrosPerPortion).toEqual({
+      protein: 66,
+      carbs: 0,
+      fat: 7.7
+    })
+
+    // Update multiplier to 0.9 -> persists rounded value.
+    const updated = store.updateBatch(created.batch.id, {
+      updateDishes: [{ dishId, multiplier: 0.91234 }]
+    })
+    expect(updated.batch.dishes[0].multiplier).toBe(0.912)
+    expect(() =>
+      store.updateBatch(created.batch.id, {
+        updateDishes: [{ dishId, multiplier: Number.NaN }]
+      })
+    ).toThrow(DietValidationError)
+
+    // Restore to 1.1, duplicate carries multiplier forward.
+    store.updateBatch(created.batch.id, {
+      updateDishes: [{ dishId, multiplier: 1.1 }]
+    })
+    const dup = store.duplicateBatch(created.batch.id, 'Scaled Prep Copy')
+    expect(dup.batch.dishes[0].multiplier).toBe(1.1)
+
+    // Complete batch writes multiplier into completedSnapshot.
+    const done = store.completeBatch(created.batch.id)
+    expect(done.batch.completedSnapshot?.dishes[0].multiplier).toBe(1.1)
+    expect(done.batch.completedSnapshot?.dishes[0].resolvedIngredients[0].quantityPerPortion).toBe(220)
+
+    // Backward-compatible load of legacy batch JSON missing multiplier on both dishes and completedSnapshot.
+    const legacyId = 'bat-legacy01'
+    const legacyPath = path.join(dietRoot(), 'batches', `legacy-prep--${legacyId}.json`)
+    fs.writeFileSync(
+      legacyPath,
+      JSON.stringify(
+        {
+          id: legacyId,
+          title: 'Legacy Prep',
+          status: 'done',
+          dishes: [
+            {
+              dishId: 'dsh-leg1',
+              recipeId: recipe.id,
+              portions: 2,
+              ingredientChoices: {}
+            }
+          ],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          preparedAt: '2026-01-01T01:00:00.000Z',
+          cancelledAt: null,
+          completedSnapshot: {
+            dishes: [
+              {
+                dishId: 'dsh-leg1',
+                recipeId: recipe.id,
+                recipeTitle: 'Protein Bowl',
+                portions: 2,
+                macrosPerPortion: { protein: 60, carbs: 0, fat: 7 },
+                totalMacros: { protein: 120, carbs: 0, fat: 14 },
+                resolvedIngredients: []
+              }
+            ],
+            totalPortions: 2,
+            totalMacros: { protein: 120, carbs: 0, fat: 14 },
+            deductions: []
+          }
+        },
+        null,
+        2
+      )
+    )
+    const legacyLoaded = store.getBatch(legacyId)!
+    expect(legacyLoaded.batch.dishes[0].multiplier).toBe(1)
+    expect(legacyLoaded.batch.completedSnapshot?.dishes[0].multiplier).toBe(1)
+    expect(store.getBatchPortionUsage()[`${legacyId}::dsh-leg1`].multiplier).toBe(1)
   })
 })

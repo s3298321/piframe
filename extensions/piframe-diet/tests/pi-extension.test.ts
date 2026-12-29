@@ -97,7 +97,8 @@ describe('piframe-diet Pi extension tools', () => {
     const activeContext: DietActiveContext = {
       tab: 'cookbook',
       recipeId: 'rcp-deadbeef',
-      batchId: null
+      batchId: null,
+      regimeDate: null
     }
     ;(globalThis as { __PIFRAME_DIET__?: DietGlobalBridge }).__PIFRAME_DIET__ = {
       vaultPath: tmpDir,
@@ -303,7 +304,7 @@ describe('piframe-diet Pi extension tools', () => {
     const notifyChanged = vi.fn()
     ;(globalThis as { __PIFRAME_DIET__?: DietGlobalBridge }).__PIFRAME_DIET__ = {
       vaultPath: tmpDir,
-      getActiveContext: () => ({ tab: 'inventory', recipeId: null, batchId: null }),
+      getActiveContext: () => ({ tab: 'inventory', recipeId: null, batchId: null, regimeDate: null }),
       notifyChanged
     }
 
@@ -442,7 +443,7 @@ describe('piframe-diet Pi extension tools', () => {
 
       ;(globalThis as { __PIFRAME_DIET__?: DietGlobalBridge }).__PIFRAME_DIET__ = {
         vaultPath: bridgeVault,
-        getActiveContext: () => ({ tab: 'inventory', recipeId: null, batchId: null }),
+        getActiveContext: () => ({ tab: 'inventory', recipeId: null, batchId: null, regimeDate: null }),
         notifyChanged: vi.fn()
       }
 
@@ -519,7 +520,7 @@ describe('piframe-diet Pi extension tools', () => {
     })
     ;(globalThis as { __PIFRAME_DIET__?: DietGlobalBridge }).__PIFRAME_DIET__ = {
       vaultPath: tmpDir,
-      getActiveContext: () => ({ tab: 'inventory', recipeId: null, batchId: null }),
+      getActiveContext: () => ({ tab: 'inventory', recipeId: null, batchId: null, regimeDate: null }),
       notifyChanged
     }
 

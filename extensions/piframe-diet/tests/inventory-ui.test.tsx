@@ -50,7 +50,9 @@ function makeSnapshot(items: InventoryItem[]): DietSnapshot {
   return {
     inventory: items,
     recipes: [],
-    batches: []
+    batches: [],
+    batchPortionUsage: {},
+    regimeDates: []
   }
 }
 
@@ -262,7 +264,8 @@ describe('DietApp shell and InventoryView', () => {
     expect(mock.activeContexts.at(-1)).toEqual({
       tab: 'inventory',
       recipeId: null,
-      batchId: null
+      batchId: null,
+      regimeDate: null
     })
 
     // Switch to Cookbook placeholder via navigation command
@@ -277,7 +280,8 @@ describe('DietApp shell and InventoryView', () => {
     expect(mock.activeContexts.at(-1)).toEqual({
       tab: 'cookbook',
       recipeId: 'rcp-abc',
-      batchId: null
+      batchId: null,
+      regimeDate: null
     })
 
     // Switch to Batches placeholder via tab click

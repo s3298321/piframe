@@ -11,13 +11,17 @@ import {
   DIET_REL_ROOT,
   MAX_RECIPE_IMAGE_BYTES,
   type AddInventoryItemInput,
+  type AddRegimeEntryInput,
   type Batch,
   type BatchDish,
   type BatchDishInput,
+  type BatchDishPortionUsage,
+  type BatchPlannedDeduction,
   type BatchStatus,
   type BatchWithRequirements,
   type CalculateRecipeMacrosResult,
   type CompleteBatchOptions,
+  type ConsumeRegimeEntryOptions,
   type CreateBatchInput,
   type CreateRecipeInput,
   type DietSnapshot,
@@ -29,11 +33,23 @@ import {
   type RecipeIngredient,
   type RecipeIngredientInput,
   type RecipeIngredientSpec,
+  type RegimeBatchEntry,
+  type RegimeConsumedSnapshot,
+  type RegimeCookbookEntry,
+  type RegimeDayFile,
+  type RegimeDayView,
+  type RegimeDeductionRecord,
+  type RegimeEntry,
+  type RegimeEntryStatus,
+  type RegimeEntryView,
+  type RegimeInventoryEntry,
+  type RegimeMealSlot,
   type RestockInventoryItemInput,
   type RestockResult,
   type UpdateBatchInput,
   type UpdateInventoryItemInput,
-  type UpdateRecipeInput
+  type UpdateRecipeInput,
+  type UpdateRegimeEntryInput
 } from '../shared/types'
 import {
   DietInsufficientInventoryError,
@@ -43,8 +59,18 @@ import {
   canMakeRecipeNow,
   resolveSmartIngredientChoices
 } from '../shared/batch-calc'
+import {
+  REGIME_MEAL_SLOTS,
+  batchDishUsageKey,
+  buildRegimeDayView,
+  computeBatchPortionUsage,
+  evaluateRegimeEntry,
+  isValidCalendarDate,
+  type RegimeEvaluationContext
+} from '../shared/regime-calc'
 import { parseRecipeMarkdown, serializeRecipeMarkdown } from '../shared/recipe-markdown'
 import {
+  EPSILON,
   areUnitsCompatible,
   defaultMacroBasis,
   getUnitFamily,
@@ -72,6 +98,8 @@ const BATCH_STATUS_ORDER: Record<BatchStatus, number> = {
   done: 1,
   cancelled: 2
 }
+const VALID_MEAL_SLOTS = new Set<RegimeMealSlot>(REGIME_MEAL_SLOTS)
+const VALID_REGIME_STATUSES = new Set<RegimeEntryStatus>(['planned', 'consumed'])
 
 export interface InventoryCandidateSummary {
   id: string
@@ -214,7 +242,7 @@ function assertSafeId(id: unknown, kind: string): string {
   return id
 }
 
-function generateId(prefix: 'inv' | 'rcp' | 'bat' | 'ing' | 'dsh'): string {
+function generateId(prefix: 'inv' | 'rcp' | 'bat' | 'ing' | 'dsh' | 'reg'): string {
   return `${prefix}-${crypto.randomBytes(4).toString('hex')}`
 }
 
@@ -324,6 +352,34 @@ function validateUnit(value: unknown, field: string): string {
     throw new DietValidationError(`Field "${field}" must be a non-empty unit string`)
   }
   return normalized
+}
+
+function validateMultiplier(value: unknown, field = 'multiplier'): number {
+  if (value === undefined) return 1
+  return roundQuantity(validatePositiveNumber(value, field))
+}
+
+function validateCalendarDate(value: unknown, field = 'date'): string {
+  if (typeof value !== 'string' || !isValidCalendarDate(value)) {
+    throw new DietValidationError(`Invalid ${field}: expected a valid YYYY-MM-DD calendar date`)
+  }
+  return value
+}
+
+function validateMealSlot(value: unknown, field = 'mealSlot'): RegimeMealSlot {
+  if (typeof value !== 'string' || !VALID_MEAL_SLOTS.has(value as RegimeMealSlot)) {
+    throw new DietValidationError(
+      `Invalid "${field}": expected "breakfast", "lunch", "dinner", or "other"`
+    )
+  }
+  return value as RegimeMealSlot
+}
+
+function validateRegimeStatus(value: unknown, field = 'status'): RegimeEntryStatus {
+  if (typeof value !== 'string' || !VALID_REGIME_STATUSES.has(value as RegimeEntryStatus)) {
+    throw new DietValidationError(`Invalid "${field}": expected "planned" or "consumed"`)
+  }
+  return value as RegimeEntryStatus
 }
 
 function validateMacros(value: unknown, field: string): Macros {
@@ -602,6 +658,7 @@ export class DietStore {
   private readonly inventoryPath: string
   private readonly recipesDir: string
   private readonly batchesDir: string
+  private readonly regimeDir: string
 
   constructor(vaultPath: string) {
     if (typeof vaultPath !== 'string' || vaultPath.trim().length === 0) {
@@ -612,6 +669,7 @@ export class DietStore {
     this.inventoryPath = path.join(this.rootDir, 'inventory.json')
     this.recipesDir = path.join(this.rootDir, 'recipes')
     this.batchesDir = path.join(this.rootDir, 'batches')
+    this.regimeDir = path.join(this.rootDir, 'regime')
   }
 
   // ---------------------------------------------------------------------------
@@ -811,7 +869,45 @@ export class DietStore {
     if (!isPlainObject(parsed) || typeof parsed.id !== 'string' || !Array.isArray(parsed.dishes)) {
       throw new DietValidationError(`Invalid batch file schema: ${path.basename(batchPath)}`)
     }
-    return parsed as unknown as Batch
+    const dishes: BatchDish[] = parsed.dishes.map((rawDish, idx) => {
+      if (!isPlainObject(rawDish)) {
+        throw new DietValidationError(
+          `Invalid batch dish entry at index ${idx}: ${path.basename(batchPath)}`
+        )
+      }
+      return {
+        ...(rawDish as unknown as BatchDish),
+        multiplier: validateMultiplier(rawDish.multiplier, `dishes[${idx}].multiplier`),
+        ingredientChoices: isPlainObject(rawDish.ingredientChoices)
+          ? ({ ...rawDish.ingredientChoices } as Record<string, 'primary' | 'alternative'>)
+          : {}
+      }
+    })
+    let completedSnapshot = parsed.completedSnapshot as Batch['completedSnapshot']
+    if (isPlainObject(parsed.completedSnapshot) && Array.isArray(parsed.completedSnapshot.dishes)) {
+      completedSnapshot = {
+        ...(parsed.completedSnapshot as unknown as NonNullable<Batch['completedSnapshot']>),
+        dishes: parsed.completedSnapshot.dishes.map((rawSnap, idx) => {
+          if (!isPlainObject(rawSnap)) {
+            throw new DietValidationError(
+              `Invalid completedSnapshot dish at index ${idx}: ${path.basename(batchPath)}`
+            )
+          }
+          return {
+            ...(rawSnap as unknown as NonNullable<Batch['completedSnapshot']>['dishes'][number]),
+            multiplier: validateMultiplier(
+              rawSnap.multiplier,
+              `completedSnapshot.dishes[${idx}].multiplier`
+            )
+          }
+        })
+      }
+    }
+    return {
+      ...(parsed as unknown as Batch),
+      dishes,
+      ...(completedSnapshot !== undefined ? { completedSnapshot } : {})
+    }
   }
 
   private findBatchFile(id: string): string | null {
@@ -949,6 +1045,261 @@ export class DietStore {
     return fs.readFileSync(sourceReal)
   }
 
+  private resolveRegimeDayPath(date: string): string {
+    validateCalendarDate(date)
+    this.assertRootSafe()
+    assertStrictlyInsideRoot(this.rootDir, this.regimeDir)
+    const dayPath = path.join(this.regimeDir, `${date}.json`)
+    assertStrictlyInsideRoot(this.regimeDir, dayPath)
+    return dayPath
+  }
+
+  private cloneRegimeEntry(raw: unknown, fileLabel: string, expectedDate: string): RegimeEntry {
+    if (!isPlainObject(raw)) {
+      throw new DietValidationError(`Invalid regime entry in ${fileLabel}`)
+    }
+    const id = assertSafeId(raw.id, 'regime entry')
+    const mealSlot = validateMealSlot(raw.mealSlot, 'mealSlot')
+    const status = validateRegimeStatus(raw.status, 'status')
+    const date = raw.date !== undefined ? validateCalendarDate(raw.date, 'date') : expectedDate
+    const createdAt = typeof raw.createdAt === 'string' ? raw.createdAt : nextTimestamp()
+    const updatedAt = typeof raw.updatedAt === 'string' ? raw.updatedAt : createdAt
+    const consumedAt = typeof raw.consumedAt === 'string' ? raw.consumedAt : null
+    const notes = typeof raw.notes === 'string' && raw.notes.trim().length > 0 ? raw.notes : undefined
+
+    let consumedSnapshot: RegimeConsumedSnapshot | undefined
+    if (isPlainObject(raw.consumedSnapshot)) {
+      const rawSnap = raw.consumedSnapshot
+      const rawMacros = isPlainObject(rawSnap.macros) ? rawSnap.macros : { protein: 0, carbs: 0, fat: 0 }
+      const deductions: RegimeDeductionRecord[] = Array.isArray(rawSnap.deductions)
+        ? rawSnap.deductions.map((d) => {
+            const rec = d as RegimeDeductionRecord
+            return {
+              ...rec,
+              macros: { ...rec.macros },
+              macroBasis: { ...rec.macroBasis }
+            }
+          })
+        : []
+      consumedSnapshot = {
+        title: typeof rawSnap.title === 'string' ? rawSnap.title : 'Unknown entry',
+        macros: {
+          protein: typeof rawMacros.protein === 'number' ? rawMacros.protein : 0,
+          carbs: typeof rawMacros.carbs === 'number' ? rawMacros.carbs : 0,
+          fat: typeof rawMacros.fat === 'number' ? rawMacros.fat : 0
+        },
+        kcal: typeof rawSnap.kcal === 'number' ? rawSnap.kcal : 0,
+        ...(rawSnap.macrosUnavailable === true ? { macrosUnavailable: true } : {}),
+        ...(typeof rawSnap.batchTitle === 'string' ? { batchTitle: rawSnap.batchTitle } : {}),
+        ...(typeof rawSnap.multiplier === 'number' ? { multiplier: rawSnap.multiplier } : {}),
+        deductions
+      }
+    }
+
+    const base = {
+      id,
+      date,
+      mealSlot,
+      status,
+      ...(notes !== undefined ? { notes } : {}),
+      createdAt,
+      updatedAt,
+      consumedAt,
+      ...(consumedSnapshot !== undefined ? { consumedSnapshot } : {})
+    }
+
+    if (raw.source === 'batch') {
+      return {
+        ...base,
+        source: 'batch',
+        batchId: assertSafeId(raw.batchId, 'batch'),
+        dishId: assertSafeId(raw.dishId, 'dish'),
+        portions: roundQuantity(validatePositiveNumber(raw.portions, 'portions'))
+      }
+    }
+    if (raw.source === 'cookbook') {
+      return {
+        ...base,
+        source: 'cookbook',
+        recipeId: assertSafeId(raw.recipeId, 'recipe'),
+        portions: roundQuantity(validatePositiveNumber(raw.portions, 'portions')),
+        multiplier: validateMultiplier(raw.multiplier, 'multiplier'),
+        ingredientChoices: isPlainObject(raw.ingredientChoices)
+          ? ({ ...raw.ingredientChoices } as Record<string, 'primary' | 'alternative'>)
+          : {}
+      }
+    }
+    if (raw.source === 'inventory') {
+      return {
+        ...base,
+        source: 'inventory',
+        inventoryItemId: assertSafeId(raw.inventoryItemId, 'inventory item'),
+        quantity: roundQuantity(validatePositiveNumber(raw.quantity, 'quantity')),
+        unit: validateUnit(raw.unit, 'unit')
+      }
+    }
+    throw new DietValidationError(`Invalid regime entry source in ${fileLabel}`)
+  }
+
+  private readRegimeDayEntries(date: string): RegimeEntry[] {
+    const dayPath = this.resolveRegimeDayPath(date)
+    if (!fs.existsSync(dayPath)) {
+      return []
+    }
+    const realPath = assertStrictlyInsideRoot(this.regimeDir, dayPath)
+    const raw = fs.readFileSync(realPath, 'utf8')
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      throw new DietValidationError(`Failed to parse regime day file as JSON: ${date}.json`)
+    }
+    if (
+      !isPlainObject(parsed) ||
+      parsed.version !== 1 ||
+      !Array.isArray(parsed.entries) ||
+      (parsed.date !== undefined && parsed.date !== date)
+    ) {
+      throw new DietValidationError(
+        `Invalid regime day file schema for ${date}.json (expected { version: 1, date: "${date}", entries: [] })`
+      )
+    }
+    return parsed.entries.map((entry) => this.cloneRegimeEntry(entry, `${date}.json`, date))
+  }
+
+  private readAllRegimeDays(): Map<string, RegimeEntry[]> {
+    this.assertRootSafe()
+    const days = new Map<string, RegimeEntry[]>()
+    if (!fs.existsSync(this.regimeDir)) {
+      return days
+    }
+    const regimeReal = assertStrictlyInsideRoot(this.rootDir, this.regimeDir)
+    const dirEntries = fs.readdirSync(regimeReal)
+    const dates: string[] = []
+    for (const file of dirEntries) {
+      if (file.startsWith('.') || !file.endsWith('.json')) continue
+      const dateStem = file.slice(0, -5)
+      if (!isValidCalendarDate(dateStem)) continue
+      const candidate = path.join(regimeReal, file)
+      try {
+        const realCandidate = assertStrictlyInsideRoot(regimeReal, candidate)
+        if (!fs.statSync(realCandidate).isFile()) continue
+      } catch {
+        continue
+      }
+      dates.push(dateStem)
+    }
+    dates.sort((a, b) => a.localeCompare(b))
+    for (const date of dates) {
+      const entries = this.readRegimeDayEntries(date)
+      if (entries.length > 0) {
+        days.set(date, entries)
+      }
+    }
+    return days
+  }
+
+  private writeRegimeDayFile(date: string, entries: RegimeEntry[]): void {
+    const dayPath = this.resolveRegimeDayPath(date)
+    if (entries.length === 0) {
+      if (fs.existsSync(dayPath)) {
+        assertStrictlyInsideRoot(this.regimeDir, dayPath)
+        if (fs.lstatSync(dayPath).isSymbolicLink()) {
+          throw new DietValidationError(`Refusing to delete symlinked regime day file: ${date}.json`)
+        }
+        fs.unlinkSync(dayPath)
+      }
+      return
+    }
+    const file: RegimeDayFile = { version: 1, date, entries }
+    this.writeFileAtomic(dayPath, `${JSON.stringify(file, null, 2)}\n`)
+  }
+
+  private throwConsumeBlocked(evalResult: RegimeEntryView, entry: RegimeEntry): never {
+    if ((entry.source === 'cookbook' || entry.source === 'inventory') && evalResult.shortfalls.length > 0) {
+      throw new DietInsufficientInventoryError({
+        missingRecipeIds: [],
+        shortfalls: evalResult.shortfalls,
+        emptyBatch: false
+      })
+    }
+    throw new DietValidationError(evalResult.blockers.join(' ') || 'Cannot consume regime entry.')
+  }
+
+  private applyRegimeDeductions(
+    inventory: InventoryItem[],
+    plannedDeductions: BatchPlannedDeduction[],
+    consumedAtIso: string
+  ): { updatedInventory: InventoryItem[]; deductions: RegimeDeductionRecord[] } {
+    const baseByItemId = new Map<string, number>()
+    for (const planned of plannedDeductions) {
+      baseByItemId.set(
+        planned.inventoryItemId,
+        (baseByItemId.get(planned.inventoryItemId) ?? 0) + planned.deductedBase
+      )
+    }
+
+    const updatedInventory: InventoryItem[] = []
+    const deductions: RegimeDeductionRecord[] = []
+    for (const item of inventory) {
+      const deductedBase = baseByItemId.get(item.id)
+      if (deductedBase === undefined) {
+        updatedInventory.push(this.cloneInventoryItem(item))
+        continue
+      }
+      const unitInfo = getUnitFamily(item.unit)
+      const deductedInUnit = deductedBase / unitInfo.toBaseFactor
+      const rawRemaining = item.quantity - deductedInUnit
+      const remainingQuantity = rawRemaining <= EPSILON ? 0 : roundQuantity(rawRemaining)
+      const deductedQuantity =
+        remainingQuantity === 0 ? roundQuantity(item.quantity) : roundQuantity(deductedInUnit)
+
+      updatedInventory.push({
+        ...this.cloneInventoryItem(item),
+        quantity: remainingQuantity,
+        updatedAt: consumedAtIso
+      })
+      deductions.push({
+        inventoryItemId: item.id,
+        label: item.label,
+        brand: item.brand,
+        deductedQuantity,
+        unit: item.unit,
+        remainingQuantity,
+        macros: { ...item.macros },
+        macroBasis: { ...item.macroBasis }
+      })
+    }
+    return { updatedInventory, deductions }
+  }
+
+  private buildConsumedSnapshot(
+    entry: RegimeEntry,
+    evalResult: RegimeEntryView,
+    ctx: RegimeEvaluationContext,
+    deductions: RegimeDeductionRecord[]
+  ): RegimeConsumedSnapshot {
+    const snapshot: RegimeConsumedSnapshot = {
+      title: evalResult.title,
+      macros: { ...evalResult.macros },
+      kcal: evalResult.kcal,
+      deductions
+    }
+    if (evalResult.macrosUnavailable) {
+      snapshot.macrosUnavailable = true
+    }
+    if (entry.source === 'batch') {
+      const usage = ctx.batchPortionUsage[batchDishUsageKey(entry.batchId, entry.dishId)]
+      if (usage) {
+        snapshot.batchTitle = usage.batchTitle
+        snapshot.multiplier = usage.multiplier
+      }
+    } else if (entry.source === 'cookbook') {
+      snapshot.multiplier = entry.multiplier
+    }
+    return snapshot
+  }
+
   private normalizeBatchDish(
     raw: BatchDishInput,
     recipeMap: Map<string, Recipe>,
@@ -966,6 +1317,7 @@ export class DietStore {
     const dishId =
       raw.dishId !== undefined ? assertSafeId(raw.dishId, 'dish') : generateId('dsh')
     const portions = roundQuantity(validatePositiveNumber(raw.portions, 'portions'))
+    const multiplier = validateMultiplier(raw.multiplier, 'multiplier')
     const validatedExplicit = validateIngredientChoicesMap(
       raw.ingredientChoices,
       recipe,
@@ -977,7 +1329,7 @@ export class DietStore {
     }
     const ingredientChoices = resolveSmartIngredientChoices(
       recipe,
-      portions,
+      portions * multiplier,
       inventory,
       mergedSticky
     )
@@ -985,6 +1337,7 @@ export class DietStore {
       dishId,
       recipeId,
       portions,
+      multiplier,
       ingredientChoices
     }
   }
@@ -996,10 +1349,13 @@ export class DietStore {
   getSnapshot(): DietSnapshot {
     const inventory = this.readInventoryItems()
     const recipes = this.readAllRecipes()
-    const batches = this.readAllBatchesRaw().map((batch) =>
-      this.wrapBatch(batch, recipes, inventory)
-    )
-    return { inventory, recipes, batches }
+    const batchesRaw = this.readAllBatchesRaw()
+    const batches = batchesRaw.map((batch) => this.wrapBatch(batch, recipes, inventory))
+    const regimeDays = this.readAllRegimeDays()
+    const regimeDates = Array.from(regimeDays.keys())
+    const allRegimeEntries = Array.from(regimeDays.values()).flat()
+    const batchPortionUsage = computeBatchPortionUsage(batchesRaw, recipes, allRegimeEntries)
+    return { inventory, recipes, batches, batchPortionUsage, regimeDates }
   }
 
   // ---------------------------------------------------------------------------
@@ -1744,6 +2100,10 @@ export class DietStore {
             upd.portions !== undefined
               ? roundQuantity(validatePositiveNumber(upd.portions, 'portions'))
               : current.portions
+          const multiplier =
+            upd.multiplier !== undefined
+              ? validateMultiplier(upd.multiplier, 'multiplier')
+              : current.multiplier ?? 1
           const validatedPatchChoices = validateIngredientChoicesMap(
             upd.ingredientChoices,
             recipe,
@@ -1756,9 +2116,10 @@ export class DietStore {
           dishes[idx] = {
             ...current,
             portions,
+            multiplier,
             ingredientChoices: resolveSmartIngredientChoices(
               recipe,
-              portions,
+              portions * multiplier,
               inventory,
               mergedSticky
             )
@@ -1930,9 +2291,617 @@ export class DietStore {
         return {
           recipeId: dish.recipeId,
           portions: dish.portions,
+          multiplier: dish.multiplier ?? 1,
           ingredientChoices: filteredChoices
         }
       })
     })
+  }
+
+  // ---------------------------------------------------------------------------
+  // Regime
+  // ---------------------------------------------------------------------------
+
+  listRegimeDates(): string[] {
+    return Array.from(this.readAllRegimeDays().keys())
+  }
+
+  getBatchPortionUsage(): Record<string, BatchDishPortionUsage> {
+    const batches = this.readAllBatchesRaw()
+    const recipes = this.readAllRecipes()
+    const allRegimeEntries = Array.from(this.readAllRegimeDays().values()).flat()
+    return computeBatchPortionUsage(batches, recipes, allRegimeEntries)
+  }
+
+  getRegimeDay(date: string): RegimeDayView {
+    const validDate = validateCalendarDate(date)
+    // Validate day path eagerly so escaping/dangling symlinks fail even before scanning.
+    this.resolveRegimeDayPath(validDate)
+    const regimeDays = this.readAllRegimeDays()
+    const dayEntries = regimeDays.get(validDate) ?? []
+    const allRegimeEntries = Array.from(regimeDays.values()).flat()
+    const batches = this.readAllBatchesRaw()
+    const recipes = this.readAllRecipes()
+    const inventory = this.readInventoryItems()
+    const ctx: RegimeEvaluationContext = {
+      batches,
+      recipes,
+      inventory,
+      batchPortionUsage: computeBatchPortionUsage(batches, recipes, allRegimeEntries)
+    }
+    return buildRegimeDayView(validDate, dayEntries, ctx)
+  }
+
+  listRegimeRange(
+    startDate: string,
+    endDate: string,
+    status?: RegimeEntryStatus
+  ): RegimeDayView[] {
+    const start = validateCalendarDate(startDate, 'startDate')
+    const end = validateCalendarDate(endDate, 'endDate')
+    if (start > end) {
+      throw new DietValidationError(`startDate "${start}" must not be after endDate "${end}"`)
+    }
+    const statusFilter = status !== undefined ? validateRegimeStatus(status, 'status') : undefined
+    const regimeDays = this.readAllRegimeDays()
+    const allRegimeEntries = Array.from(regimeDays.values()).flat()
+    const batches = this.readAllBatchesRaw()
+    const recipes = this.readAllRecipes()
+    const inventory = this.readInventoryItems()
+    const ctx: RegimeEvaluationContext = {
+      batches,
+      recipes,
+      inventory,
+      batchPortionUsage: computeBatchPortionUsage(batches, recipes, allRegimeEntries)
+    }
+
+    const result: RegimeDayView[] = []
+    for (const [date, entries] of regimeDays.entries()) {
+      if (date < start || date > end) continue
+      const filtered =
+        statusFilter !== undefined ? entries.filter((e) => e.status === statusFilter) : entries
+      if (filtered.length === 0) continue
+      result.push(buildRegimeDayView(date, filtered, ctx))
+    }
+    return result
+  }
+
+  addRegimeEntry(input: AddRegimeEntryInput): RegimeEntryView {
+    if (!isPlainObject(input)) {
+      throw new DietValidationError('addRegimeEntry input must be an object')
+    }
+    const date = validateCalendarDate(input.date, 'date')
+    // Eagerly check path containment / dangling symlinks before any work.
+    this.resolveRegimeDayPath(date)
+    const mealSlot = validateMealSlot(input.mealSlot, 'mealSlot')
+    const notes = validateOptionalText(input.notes, 'notes')
+    if (input.consumeNow !== undefined && typeof input.consumeNow !== 'boolean') {
+      throw new DietValidationError('Field "consumeNow" must be a boolean')
+    }
+    const consumeNow = input.consumeNow === true
+
+    const inventory = this.readInventoryItems()
+    const recipes = this.readAllRecipes()
+    const batches = this.readAllBatchesRaw()
+    const regimeDays = this.readAllRegimeDays()
+    const dayEntries = [...(regimeDays.get(date) ?? [])]
+    const allRegimeEntries = Array.from(regimeDays.values()).flat()
+    const batchPortionUsage = computeBatchPortionUsage(batches, recipes, allRegimeEntries)
+    const ctx: RegimeEvaluationContext = { batches, recipes, inventory, batchPortionUsage }
+
+    const id = generateId('reg')
+    const now = nextTimestamp()
+    const base = {
+      id,
+      date,
+      mealSlot,
+      status: 'planned' as const,
+      ...(notes !== undefined ? { notes } : {}),
+      createdAt: now,
+      updatedAt: now,
+      consumedAt: null
+    }
+
+    let entry: RegimeEntry
+    if (input.source === 'batch') {
+      const batchId = assertSafeId(input.batchId, 'batch')
+      const dishId = assertSafeId(input.dishId, 'dish')
+      const portions = roundQuantity(validatePositiveNumber(input.portions, 'portions'))
+      const batch = batches.find((b) => b.id === batchId)
+      if (!batch) {
+        throw new DietNotFoundError(`Batch not found: "${batchId}"`)
+      }
+      if (batch.status === 'cancelled') {
+        throw new DietValidationError('Cannot add a Regime entry from a cancelled batch.')
+      }
+      const usage = batchPortionUsage[batchDishUsageKey(batchId, dishId)]
+      if (!usage) {
+        throw new DietNotFoundError(`Dish "${dishId}" not found in batch "${batchId}"`)
+      }
+      if (portions > usage.remainingUnallocated + EPSILON) {
+        throw new DietValidationError(
+          `Only ${usage.remainingUnallocated} unallocated portion(s) remain for "${usage.recipeTitle}" in batch "${usage.batchTitle}".`
+        )
+      }
+      entry = { ...base, source: 'batch', batchId, dishId, portions } satisfies RegimeBatchEntry
+    } else if (input.source === 'cookbook') {
+      const recipeId = assertSafeId(input.recipeId, 'recipe')
+      const recipe = recipes.find((r) => r.id === recipeId)
+      if (!recipe) {
+        throw new DietNotFoundError(`Recipe not found: "${recipeId}"`)
+      }
+      const portions = roundQuantity(validatePositiveNumber(input.portions, 'portions'))
+      const multiplier = validateMultiplier(input.multiplier, 'multiplier')
+      const validatedExplicit = validateIngredientChoicesMap(
+        input.ingredientChoices,
+        recipe,
+        'ingredientChoices'
+      )
+      const ingredientChoices = resolveSmartIngredientChoices(
+        recipe,
+        portions * multiplier,
+        inventory,
+        validatedExplicit
+      )
+      entry = {
+        ...base,
+        source: 'cookbook',
+        recipeId,
+        portions,
+        multiplier,
+        ingredientChoices
+      } satisfies RegimeCookbookEntry
+    } else if (input.source === 'inventory') {
+      const inventoryItemId = assertSafeId(input.inventoryItemId, 'inventory item')
+      const item = inventory.find((candidate) => candidate.id === inventoryItemId)
+      if (!item) {
+        throw new DietNotFoundError(`Inventory item not found: "${inventoryItemId}"`)
+      }
+      const quantity = roundQuantity(validatePositiveNumber(input.quantity, 'quantity'))
+      const unit = validateUnit(input.unit, 'unit')
+      if (!areUnitsCompatible(unit, item.unit)) {
+        throw new DietUnitMismatchError(
+          `Cannot log "${item.label}" (${item.id}) in "${unit}": item uses incompatible unit "${item.unit}"`,
+          unit,
+          [toCandidate(item)]
+        )
+      }
+      entry = {
+        ...base,
+        source: 'inventory',
+        inventoryItemId,
+        quantity,
+        unit
+      } satisfies RegimeInventoryEntry
+    } else {
+      throw new DietValidationError(
+        `Invalid source "${String((input as { source?: unknown }).source)}": expected "batch", "cookbook", or "inventory"`
+      )
+    }
+
+    if (consumeNow) {
+      const evalResult = evaluateRegimeEntry(entry, ctx)
+      if (!evalResult.canConsume) {
+        this.throwConsumeBlocked(evalResult, entry)
+      }
+      let nextInventory = inventory
+      let deductions: RegimeDeductionRecord[] = []
+      if (entry.source === 'cookbook' || entry.source === 'inventory') {
+        const applied = this.applyRegimeDeductions(inventory, evalResult.plannedDeductions, now)
+        nextInventory = applied.updatedInventory
+        deductions = applied.deductions
+        this.writeInventoryItems(nextInventory)
+      }
+      const consumedSnapshot = this.buildConsumedSnapshot(entry, evalResult, ctx, deductions)
+      const consumedEntry: RegimeEntry = {
+        ...entry,
+        status: 'consumed',
+        consumedAt: now,
+        consumedSnapshot
+      }
+      dayEntries.push(consumedEntry)
+      this.writeRegimeDayFile(date, dayEntries)
+      const nextAll = [...allRegimeEntries, consumedEntry]
+      const nextCtx: RegimeEvaluationContext = {
+        batches,
+        recipes,
+        inventory: nextInventory,
+        batchPortionUsage: computeBatchPortionUsage(batches, recipes, nextAll)
+      }
+      return evaluateRegimeEntry(consumedEntry, nextCtx)
+    }
+
+    dayEntries.push(entry)
+    this.writeRegimeDayFile(date, dayEntries)
+    const nextAll = [...allRegimeEntries, entry]
+    const nextCtx: RegimeEvaluationContext = {
+      batches,
+      recipes,
+      inventory,
+      batchPortionUsage: computeBatchPortionUsage(batches, recipes, nextAll)
+    }
+    return evaluateRegimeEntry(entry, nextCtx)
+  }
+
+  updateRegimeEntry(date: string, id: string, patch: UpdateRegimeEntryInput): RegimeEntryView {
+    const sourceDate = validateCalendarDate(date, 'date')
+    assertSafeId(id, 'regime entry')
+    if (!isPlainObject(patch)) {
+      throw new DietValidationError('updateRegimeEntry patch must be an object')
+    }
+    const sourceEntries = this.readRegimeDayEntries(sourceDate)
+    const idx = sourceEntries.findIndex((entry) => entry.id === id)
+    if (idx === -1) {
+      throw new DietNotFoundError(`Regime entry "${id}" not found on ${sourceDate}`)
+    }
+    const existing = sourceEntries[idx]
+    if (existing.status === 'consumed') {
+      throw new DietValidationError('Undo consumption before editing this entry.')
+    }
+    checkExpectedUpdatedAt(existing.updatedAt, patch.expectedUpdatedAt, 'regime entry', id)
+
+    const targetDate =
+      patch.newDate !== undefined ? validateCalendarDate(patch.newDate, 'newDate') : sourceDate
+    const mealSlot =
+      patch.mealSlot !== undefined ? validateMealSlot(patch.mealSlot, 'mealSlot') : existing.mealSlot
+    const nowIso = nextTimestamp(existing.updatedAt)
+
+    const inventory = this.readInventoryItems()
+    const recipes = this.readAllRecipes()
+    const batches = this.readAllBatchesRaw()
+    const regimeDays = this.readAllRegimeDays()
+    const allRegimeEntries = Array.from(regimeDays.values()).flat()
+
+    const applyNotes = (target: RegimeEntry): void => {
+      if (patch.notes === null) {
+        delete target.notes
+      } else if (patch.notes !== undefined) {
+        const notes = validateOptionalText(patch.notes, 'notes')
+        if (notes === undefined) {
+          delete target.notes
+        } else {
+          target.notes = notes
+        }
+      }
+    }
+
+    let updated: RegimeEntry
+    if (existing.source === 'batch') {
+      const nextBatchId =
+        patch.batchId !== undefined ? assertSafeId(patch.batchId, 'batch') : existing.batchId
+      const nextDishId =
+        patch.dishId !== undefined ? assertSafeId(patch.dishId, 'dish') : existing.dishId
+      const nextPortions =
+        patch.portions !== undefined
+          ? roundQuantity(validatePositiveNumber(patch.portions, 'portions'))
+          : existing.portions
+      const refChanged = nextBatchId !== existing.batchId || nextDishId !== existing.dishId
+      const increasedPortions = nextPortions > existing.portions + EPSILON
+
+      if (refChanged || increasedPortions) {
+        const batch = batches.find((b) => b.id === nextBatchId)
+        if (!batch) {
+          throw new DietNotFoundError(`Batch not found: "${nextBatchId}"`)
+        }
+        if (batch.status === 'cancelled') {
+          throw new DietValidationError('Cannot assign a Regime entry to a cancelled batch.')
+        }
+        const usageWithoutSelf = computeBatchPortionUsage(
+          batches,
+          recipes,
+          allRegimeEntries.filter((entry) => entry.id !== existing.id)
+        )
+        const usage = usageWithoutSelf[batchDishUsageKey(nextBatchId, nextDishId)]
+        if (!usage) {
+          throw new DietNotFoundError(`Dish "${nextDishId}" not found in batch "${nextBatchId}"`)
+        }
+        if (nextPortions > usage.remainingUnallocated + EPSILON) {
+          throw new DietValidationError(
+            `Only ${usage.remainingUnallocated} unallocated portion(s) remain for "${usage.recipeTitle}" in batch "${usage.batchTitle}".`
+          )
+        }
+      }
+
+      updated = {
+        ...existing,
+        date: targetDate,
+        mealSlot,
+        batchId: nextBatchId,
+        dishId: nextDishId,
+        portions: nextPortions,
+        updatedAt: nowIso
+      }
+      applyNotes(updated)
+    } else if (existing.source === 'cookbook') {
+      const nextRecipeId =
+        patch.recipeId !== undefined ? assertSafeId(patch.recipeId, 'recipe') : existing.recipeId
+      const recipeChanged = nextRecipeId !== existing.recipeId
+      const cookbookFieldChanged =
+        recipeChanged ||
+        patch.portions !== undefined ||
+        patch.multiplier !== undefined ||
+        patch.ingredientChoices !== undefined
+      const recipe = recipes.find((r) => r.id === nextRecipeId)
+      if (cookbookFieldChanged && !recipe) {
+        throw new DietNotFoundError(`Recipe not found: "${nextRecipeId}"`)
+      }
+      const nextPortions =
+        patch.portions !== undefined
+          ? roundQuantity(validatePositiveNumber(patch.portions, 'portions'))
+          : existing.portions
+      const nextMultiplier =
+        patch.multiplier !== undefined
+          ? validateMultiplier(patch.multiplier, 'multiplier')
+          : existing.multiplier
+
+      let nextChoices: Record<string, 'primary' | 'alternative'> = { ...existing.ingredientChoices }
+      if (recipe && cookbookFieldChanged) {
+        const validatedPatch = validateIngredientChoicesMap(
+          patch.ingredientChoices,
+          recipe,
+          'ingredientChoices'
+        )
+        const sticky: Record<string, 'primary' | 'alternative'> = recipeChanged
+          ? validatedPatch
+          : { ...existing.ingredientChoices, ...validatedPatch }
+        nextChoices = resolveSmartIngredientChoices(
+          recipe,
+          nextPortions * nextMultiplier,
+          inventory,
+          sticky
+        )
+      }
+
+      updated = {
+        ...existing,
+        date: targetDate,
+        mealSlot,
+        recipeId: nextRecipeId,
+        portions: nextPortions,
+        multiplier: nextMultiplier,
+        ingredientChoices: nextChoices,
+        updatedAt: nowIso
+      }
+      applyNotes(updated)
+    } else {
+      const nextItemId =
+        patch.inventoryItemId !== undefined
+          ? assertSafeId(patch.inventoryItemId, 'inventory item')
+          : existing.inventoryItemId
+      const nextQuantity =
+        patch.quantity !== undefined
+          ? roundQuantity(validatePositiveNumber(patch.quantity, 'quantity'))
+          : existing.quantity
+      const nextUnit =
+        patch.unit !== undefined ? validateUnit(patch.unit, 'unit') : existing.unit
+      const itemOrUnitChanged =
+        nextItemId !== existing.inventoryItemId || patch.unit !== undefined
+      if (itemOrUnitChanged) {
+        const item = inventory.find((candidate) => candidate.id === nextItemId)
+        if (!item) {
+          throw new DietNotFoundError(`Inventory item not found: "${nextItemId}"`)
+        }
+        if (!areUnitsCompatible(nextUnit, item.unit)) {
+          throw new DietUnitMismatchError(
+            `Cannot log "${item.label}" (${item.id}) in "${nextUnit}": item uses incompatible unit "${item.unit}"`,
+            nextUnit,
+            [toCandidate(item)]
+          )
+        }
+      }
+
+      updated = {
+        ...existing,
+        date: targetDate,
+        mealSlot,
+        inventoryItemId: nextItemId,
+        quantity: nextQuantity,
+        unit: nextUnit,
+        updatedAt: nowIso
+      }
+      applyNotes(updated)
+    }
+
+    if (targetDate === sourceDate) {
+      const nextSourceEntries = sourceEntries.map((entry) => (entry.id === id ? updated : entry))
+      this.writeRegimeDayFile(sourceDate, nextSourceEntries)
+    } else {
+      // Cross-date move: write destination FIRST, then update/unlink source.
+      const destEntries = this.readRegimeDayEntries(targetDate)
+      this.writeRegimeDayFile(targetDate, [...destEntries, updated])
+      const nextSourceEntries = sourceEntries.filter((entry) => entry.id !== id)
+      this.writeRegimeDayFile(sourceDate, nextSourceEntries)
+    }
+
+    const nextAll = allRegimeEntries.map((entry) => (entry.id === id ? updated : entry))
+    const nextCtx: RegimeEvaluationContext = {
+      batches,
+      recipes,
+      inventory,
+      batchPortionUsage: computeBatchPortionUsage(batches, recipes, nextAll)
+    }
+    return evaluateRegimeEntry(updated, nextCtx)
+  }
+
+  consumeRegimeEntry(
+    date: string,
+    id: string,
+    opts?: ConsumeRegimeEntryOptions
+  ): RegimeEntryView {
+    const validDate = validateCalendarDate(date, 'date')
+    assertSafeId(id, 'regime entry')
+    if (opts !== undefined && !isPlainObject(opts)) {
+      throw new DietValidationError('consumeRegimeEntry options must be an object')
+    }
+    const dayEntries = this.readRegimeDayEntries(validDate)
+    const idx = dayEntries.findIndex((entry) => entry.id === id)
+    if (idx === -1) {
+      throw new DietNotFoundError(`Regime entry "${id}" not found on ${validDate}`)
+    }
+    const existing = dayEntries[idx]
+    if (existing.status === 'consumed') {
+      throw new DietValidationError('Regime entry is already consumed.')
+    }
+
+    const nowIso = nextTimestamp(existing.updatedAt)
+    const consumedAt =
+      opts?.consumedAt !== undefined
+        ? validateIsoTimestamp(opts.consumedAt, 'consumedAt')
+        : nowIso
+
+    const inventory = this.readInventoryItems()
+    const recipes = this.readAllRecipes()
+    const batches = this.readAllBatchesRaw()
+    const regimeDays = this.readAllRegimeDays()
+    const allRegimeEntries = Array.from(regimeDays.values()).flat()
+    const ctx: RegimeEvaluationContext = {
+      batches,
+      recipes,
+      inventory,
+      batchPortionUsage: computeBatchPortionUsage(batches, recipes, allRegimeEntries)
+    }
+
+    const evalResult = evaluateRegimeEntry(existing, ctx)
+    if (!evalResult.canConsume) {
+      this.throwConsumeBlocked(evalResult, existing)
+    }
+
+    let nextInventory = inventory
+    let deductions: RegimeDeductionRecord[] = []
+    if (existing.source === 'cookbook' || existing.source === 'inventory') {
+      const applied = this.applyRegimeDeductions(inventory, evalResult.plannedDeductions, nowIso)
+      nextInventory = applied.updatedInventory
+      deductions = applied.deductions
+      // Write inventory.json atomically FIRST before marking the day entry consumed.
+      this.writeInventoryItems(nextInventory)
+    }
+
+    const consumedSnapshot = this.buildConsumedSnapshot(existing, evalResult, ctx, deductions)
+    const consumedEntry: RegimeEntry = {
+      ...existing,
+      status: 'consumed',
+      updatedAt: nowIso,
+      consumedAt,
+      consumedSnapshot
+    }
+    dayEntries[idx] = consumedEntry
+    this.writeRegimeDayFile(validDate, dayEntries)
+
+    const nextAll = allRegimeEntries.map((entry) => (entry.id === id ? consumedEntry : entry))
+    const nextCtx: RegimeEvaluationContext = {
+      batches,
+      recipes,
+      inventory: nextInventory,
+      batchPortionUsage: computeBatchPortionUsage(batches, recipes, nextAll)
+    }
+    return evaluateRegimeEntry(consumedEntry, nextCtx)
+  }
+
+  unconsumeRegimeEntry(date: string, id: string): RegimeEntryView {
+    const validDate = validateCalendarDate(date, 'date')
+    assertSafeId(id, 'regime entry')
+    const dayEntries = this.readRegimeDayEntries(validDate)
+    const idx = dayEntries.findIndex((entry) => entry.id === id)
+    if (idx === -1) {
+      throw new DietNotFoundError(`Regime entry "${id}" not found on ${validDate}`)
+    }
+    const existing = dayEntries[idx]
+    if (existing.status !== 'consumed') {
+      throw new DietValidationError('Only consumed entries can be undone.')
+    }
+
+    const nowIso = nextTimestamp(existing.updatedAt)
+    const deductions = existing.consumedSnapshot?.deductions ?? []
+    let nextInventory = this.readInventoryItems()
+
+    if (deductions.length > 0) {
+      for (const deduction of deductions) {
+        const byId = nextInventory.find((item) => item.id === deduction.inventoryItemId)
+        if (byId && areUnitsCompatible(deduction.unit, byId.unit)) {
+          const from = getUnitFamily(deduction.unit)
+          const to = getUnitFamily(byId.unit)
+          const added = (deduction.deductedQuantity * from.toBaseFactor) / to.toBaseFactor
+          byId.quantity = roundQuantity(byId.quantity + added)
+          byId.updatedAt = nextTimestamp(byId.updatedAt)
+          continue
+        }
+
+        const normLabel = normalizeLabel(deduction.label)
+        const normBrand = normalizeBrand(deduction.brand)
+        const compatibleMatches = nextInventory.filter(
+          (item) =>
+            normalizeLabel(item.label) === normLabel &&
+            normalizeBrand(item.brand) === normBrand &&
+            areUnitsCompatible(deduction.unit, item.unit)
+        )
+        if (compatibleMatches.length > 0) {
+          compatibleMatches.sort((a, b) => {
+            const cmp = compareTimestampsDesc(a.updatedAt, b.updatedAt)
+            return cmp !== 0 ? cmp : a.id.localeCompare(b.id)
+          })
+          const target = compatibleMatches[0]
+          const from = getUnitFamily(deduction.unit)
+          const to = getUnitFamily(target.unit)
+          const added = (deduction.deductedQuantity * from.toBaseFactor) / to.toBaseFactor
+          target.quantity = roundQuantity(target.quantity + added)
+          target.updatedAt = nextTimestamp(target.updatedAt)
+          continue
+        }
+
+        // Reuse original inventoryItemId whenever unoccupied so other planned entries heal.
+        const idOccupied = nextInventory.some((item) => item.id === deduction.inventoryItemId)
+        nextInventory.push({
+          id: idOccupied ? generateId('inv') : deduction.inventoryItemId,
+          label: deduction.label,
+          brand: deduction.brand,
+          quantity: roundQuantity(deduction.deductedQuantity),
+          unit: deduction.unit,
+          macros: { ...deduction.macros },
+          macroBasis: { ...deduction.macroBasis },
+          createdAt: nowIso,
+          updatedAt: nowIso
+        })
+      }
+      // Write inventory.json atomically FIRST before marking the day entry planned again.
+      this.writeInventoryItems(nextInventory)
+    }
+
+    const plannedEntry: RegimeEntry = {
+      ...existing,
+      status: 'planned',
+      consumedAt: null,
+      updatedAt: nowIso
+    }
+    delete plannedEntry.consumedSnapshot
+    dayEntries[idx] = plannedEntry
+    this.writeRegimeDayFile(validDate, dayEntries)
+
+    const batches = this.readAllBatchesRaw()
+    const recipes = this.readAllRecipes()
+    const regimeDays = this.readAllRegimeDays()
+    const allRegimeEntries = Array.from(regimeDays.values()).flat()
+    const nextCtx: RegimeEvaluationContext = {
+      batches,
+      recipes,
+      inventory: nextInventory,
+      batchPortionUsage: computeBatchPortionUsage(batches, recipes, allRegimeEntries)
+    }
+    return evaluateRegimeEntry(plannedEntry, nextCtx)
+  }
+
+  deleteRegimeEntry(date: string, id: string): { deleted: true; id: string; date: string } {
+    const validDate = validateCalendarDate(date, 'date')
+    assertSafeId(id, 'regime entry')
+    const dayEntries = this.readRegimeDayEntries(validDate)
+    const existing = dayEntries.find((entry) => entry.id === id)
+    if (!existing) {
+      throw new DietNotFoundError(`Regime entry "${id}" not found on ${validDate}`)
+    }
+    if (existing.status === 'consumed') {
+      throw new DietValidationError('Undo consumption before deleting this entry.')
+    }
+    const nextEntries = dayEntries.filter((entry) => entry.id !== id)
+    this.writeRegimeDayFile(validDate, nextEntries)
+    return { deleted: true, id, date: validDate }
   }
 }

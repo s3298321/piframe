@@ -34,7 +34,9 @@ function emptySnapshot(): DietSnapshot {
   return {
     inventory: [],
     recipes: [],
-    batches: []
+    batches: [],
+    batchPortionUsage: {},
+    regimeDates: []
   }
 }
 
@@ -42,7 +44,8 @@ function defaultActiveContext(): DietActiveContext {
   return {
     tab: 'inventory',
     recipeId: null,
-    batchId: null
+    batchId: null,
+    regimeDate: null
   }
 }
 
@@ -326,7 +329,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     const tab = requireDietTab(rec, 'tab')
     const recipeId = optionalNullableId(rec, 'recipeId')
     const batchId = optionalNullableId(rec, 'batchId')
-    activeContext = { tab, recipeId, batchId }
+    activeContext = { tab, recipeId, batchId, regimeDate: null }
     return { ...activeContext }
   })
 

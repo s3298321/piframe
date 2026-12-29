@@ -151,11 +151,18 @@ describe('piframe-diet main RPC backend — registration & null vault', () => {
     expect(globalThis.__PIFRAME_DIET__?.getActiveContext()).toEqual({
       tab: 'inventory',
       recipeId: null,
-      batchId: null
+      batchId: null,
+      regimeDate: null
     })
 
     const snapshot = await harness.callRpc<DietSnapshot>('diet.getSnapshot')
-    expect(snapshot).toEqual({ inventory: [], recipes: [], batches: [] })
+    expect(snapshot).toEqual({
+      inventory: [],
+      recipes: [],
+      batches: [],
+      batchPortionUsage: {},
+      regimeDates: []
+    })
     expect(harness.emitted).toEqual([])
   })
 
@@ -168,7 +175,9 @@ describe('piframe-diet main RPC backend — registration & null vault', () => {
     expect(await harness.callRpc<DietSnapshot>('diet.getSnapshot')).toEqual({
       inventory: [],
       recipes: [],
-      batches: []
+      batches: [],
+      batchPortionUsage: {},
+      regimeDates: []
     })
 
     const callsRequiringVault: Array<[string, unknown]> = [
@@ -453,7 +462,7 @@ describe('piframe-diet main RPC backend — global bridge & validation', () => {
       tab: 'cookbook',
       recipeId: 'rcp-1234abcd'
     })
-    expect(ctx1).toEqual({ tab: 'cookbook', recipeId: 'rcp-1234abcd', batchId: null })
+    expect(ctx1).toEqual({ tab: 'cookbook', recipeId: 'rcp-1234abcd', batchId: null, regimeDate: null })
     expect(globalThis.__PIFRAME_DIET__?.getActiveContext()).toEqual(ctx1)
     // setActiveContext must NOT emit EVENT_DIET_CHANGED
     expect(harness.emitted).toEqual([])
@@ -463,7 +472,7 @@ describe('piframe-diet main RPC backend — global bridge & validation', () => {
       recipeId: null,
       batchId: 'bat-deadbeef'
     })
-    expect(ctx2).toEqual({ tab: 'batches', recipeId: null, batchId: 'bat-deadbeef' })
+    expect(ctx2).toEqual({ tab: 'batches', recipeId: null, batchId: 'bat-deadbeef', regimeDate: null })
     expect(globalThis.__PIFRAME_DIET__?.getActiveContext()).toEqual(ctx2)
     expect(harness.emitted).toEqual([])
 
@@ -477,7 +486,7 @@ describe('piframe-diet main RPC backend — global bridge & validation', () => {
       recipeId: '   ',
       batchId: '   '
     })
-    expect(ctx3).toEqual({ tab: 'inventory', recipeId: null, batchId: null })
+    expect(ctx3).toEqual({ tab: 'inventory', recipeId: null, batchId: null, regimeDate: null })
 
     // Old deactivate() does not clobber a newer bridge instance
     const harness2 = createMockContext(vaultPath)
@@ -488,7 +497,7 @@ describe('piframe-diet main RPC backend — global bridge & validation', () => {
     harness.clearEmitted()
     deactivate()
     expect(globalThis.__PIFRAME_DIET__).toBe(bridge2)
-    expect(bridge.getActiveContext()).toEqual({ tab: 'inventory', recipeId: null, batchId: null })
+    expect(bridge.getActiveContext()).toEqual({ tab: 'inventory', recipeId: null, batchId: null, regimeDate: null })
     // notifyChanged after deactivate is a no-op
     bridge.notifyChanged()
     expect(harness.emitted).toEqual([])

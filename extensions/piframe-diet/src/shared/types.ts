@@ -504,6 +504,7 @@ export interface BatchDishInput {
   dishId?: string
   recipeId: string
   portions: number
+  multiplier?: number
   ingredientChoices?: Record<string, 'primary' | 'alternative'>
 }
 
@@ -522,6 +523,7 @@ export interface UpdateBatchInput {
   updateDishes?: Array<{
     dishId: string
     portions?: number
+    multiplier?: number
     ingredientChoices?: Record<string, 'primary' | 'alternative'>
   }>
   expectedUpdatedAt?: string
@@ -693,18 +695,21 @@ export interface ConsumeRegimeEntryOptions {
 // Snapshot, Active Context, Bridge & Navigation Types
 // =============================================================================
 
-export type DietTab = 'inventory' | 'cookbook' | 'batches'
+export type DietTab = 'inventory' | 'cookbook' | 'batches' | 'regime'
 
 export interface DietActiveContext {
   tab: DietTab
   recipeId: string | null
   batchId: string | null
+  regimeDate: string | null
 }
 
 export interface DietSnapshot {
   inventory: InventoryItem[]
   recipes: Recipe[]
   batches: BatchWithRequirements[]
+  batchPortionUsage: Record<string, BatchDishPortionUsage>
+  regimeDates: string[]
 }
 
 export interface DietGlobalBridge {
@@ -719,6 +724,7 @@ export interface DietNavigationPayload {
   tab?: DietTab
   recipeId?: string | null
   batchId?: string | null
+  date?: string
 }
 
 export interface DietNavigationCommand {

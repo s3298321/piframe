@@ -363,7 +363,9 @@ describe('BatchesView and BatchRestockDialog', () => {
       snapshot: {
         inventory: overrides.inventory,
         recipes: overrides.recipes,
-        batches: overrides.batches
+        batches: overrides.batches,
+        batchPortionUsage: {},
+        regimeDates: []
       },
       call: overrides.rpcCall
     })
@@ -952,10 +954,22 @@ describe('BatchesView and BatchRestockDialog', () => {
     const updateResolvers: Array<() => void> = []
     const updateCalls: unknown[] = []
     const { ctx, askAbout } = makeMockCtx({
-      snapshot: { inventory, recipes: [chicken, oats], batches: [active] },
+      snapshot: {
+        inventory,
+        recipes: [chicken, oats],
+        batches: [active],
+        batchPortionUsage: {},
+        regimeDates: []
+      },
       call: async (method, params) => {
         if (method === 'diet.getSnapshot') {
-          return { inventory, recipes: [chicken, oats], batches: [active] }
+          return {
+            inventory,
+            recipes: [chicken, oats],
+            batches: [active],
+            batchPortionUsage: {},
+            regimeDates: []
+          }
         }
         if (method === 'diet.setActiveContext') return params
         if (method === 'diet.updateBatch') {
@@ -1160,7 +1174,13 @@ describe('BatchesView and BatchRestockDialog', () => {
 
     const containerRef = createRef<HTMLDivElement | null>()
     const { ctx, call } = makeMockCtx({
-      snapshot: { inventory: initialInventory, recipes: [chicken], batches: [active] },
+      snapshot: {
+        inventory: initialInventory,
+        recipes: [chicken],
+        batches: [active],
+        batchPortionUsage: {},
+        regimeDates: []
+      },
       call: async (method) => {
         if (method === 'diet.restockInventoryItem') {
           return {
