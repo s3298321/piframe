@@ -1,0 +1,1122 @@
+// @vitest-environment jsdom
+import { act, createRef } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  EVENT_DIET_CHANGED,
+  type BatchRequirementsResult,
+  type BatchWithRequirements,
+  type DietActiveContext,
+  type DietSnapshot,
+  type InventoryItem,
+  type Recipe,
+  type WorkspaceExtensionContext
+} from '../src/shared/types'
+import { calculateBatchRequirements } from '../src/shared/batch-calc'
+import { DietApp } from '../src/renderer/DietApp'
+import { BatchesView } from '../src/renderer/components/BatchesView'
+import { createDietRpcClient } from '../src/renderer/rpc-client'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+function makeItem(
+  overrides: Partial<InventoryItem> & { id: string; label: string }
+): InventoryItem {
+  return {
+    brand: '',
+    quantity: 500,
+    unit: 'g',
+    macros: { protein: 31, carbs: 0, fat: 3.6 },
+    macroBasis: { amount: 100, unit: 'g' },
+    createdAt: '2026-12-20T10:00:00.000Z',
+    updatedAt: '2026-12-20T10:00:00.000Z',
+    ...overrides
+  }
+}
+
+function makeChickenRecipe(): Recipe {
+  return {
+    id: 'rcp-chicken01',
+    title: 'Lemon Herb Chicken & Rice',
+    tags: ['meal-prep', 'high-protein'],
+    servingsNote: '1 bowl',
+    prepMinutes: 15,
+    cookMinutes: 25,
+    ingredients: [
+      {
+        id: 'ing-chk',
+        primary: { label: 'Chicken Breast', quantity: 200, unit: 'g' },
+        alternative: { label: 'Turkey Breast', quantity: 200, unit: 'g' }
+      },
+      {
+        id: 'ing-rice',
+        primary: { label: 'Jasmine Rice', quantity: 100, unit: 'g' }
+      },
+      {
+        id: 'ing-garlic',
+        primary: { label: 'Garlic', quantity: 2, unit: 'clove' }
+      }
+    ],
+    macrosPerPortion: { protein: 66, carbs: 78, fat: 8 },
+    macrosAutoCalculated: true,
+    instructions: 'Cook rice and grill chicken.',
+    images: [],
+    createdAt: '2026-12-20T10:00:00.000Z',
+    updatedAt: '2026-12-20T10:00:00.000Z'
+  }
+}
+
+function makeOatsRecipe(): Recipe {
+  return {
+    id: 'rcp-oats01',
+    title: 'Greek Yogurt Berry Oats',
+    tags: ['breakfast'],
+    servingsNote: '1 jar',
+    prepMinutes: 5,
+    cookMinutes: 0,
+    ingredients: [
+      {
+        id: 'ing-oats',
+        primary: { label: 'Rolled Oats', quantity: 60, unit: 'g' }
+      },
+      {
+        id: 'ing-yogurt',
+        primary: { label: 'Greek Yogurt', quantity: 150, unit: 'g' }
+      }
+    ],
+    macrosPerPortion: { protein: 22, carbs: 45, fat: 6 },
+    macrosAutoCalculated: false,
+    instructions: 'Stir and chill overnight.',
+    images: [],
+    createdAt: '2026-12-20T10:00:00.000Z',
+    updatedAt: '2026-12-20T10:00:00.000Z'
+  }
+}
+
+function wrapWithLiveRequirements(
+  batch: BatchWithRequirements['batch'],
+  recipes: Recipe[],
+  inventory: InventoryItem[]
+): BatchWithRequirements {
+  const requirements: BatchRequirementsResult | null =
+    batch.status === 'in_progress'
+      ? calculateBatchRequirements(batch, recipes, inventory)
+      : null
+  return { batch, requirements }
+}
+
+function makeDoneBatch(): BatchWithRequirements {
+  return {
+    batch: {
+      id: 'bat-done01',
+      title: 'Sunday Prep',
+      status: 'done',
+      notes: 'Stored in glass containers.',
+      dishes: [
+        {
+          dishId: 'dsh-done-1',
+          recipeId: 'rcp-chicken01',
+          portions: 2,
+          ingredientChoices: {
+            'ing-chk': 'primary',
+            'ing-rice': 'primary',
+            'ing-garlic': 'primary'
+          }
+        }
+      ],
+      createdAt: '2026-12-21T09:00:00.000Z',
+      updatedAt: '2026-12-21T11:30:00.000Z',
+      preparedAt: '2026-12-21T11:30:00.000Z',
+      cancelledAt: null,
+      completedSnapshot: {
+        dishes: [
+          {
+            dishId: 'dsh-done-1',
+            recipeId: 'rcp-chicken01',
+            recipeTitle: 'Frozen Lemon Chicken',
+            portions: 2,
+            macrosPerPortion: { protein: 66, carbs: 78, fat: 8 },
+            totalMacros: { protein: 132, carbs: 156, fat: 16 },
+            resolvedIngredients: [
+              {
+                ingredientId: 'ing-chk',
+                choice: 'primary',
+                label: 'Chicken Breast',
+                brand: 'Kirkland',
+                quantityPerPortion: 200,
+                totalQuantity: 400,
+                unit: 'g'
+              },
+              {
+                ingredientId: 'ing-rice',
+                choice: 'primary',
+                label: 'Jasmine Rice',
+                quantityPerPortion: 100,
+                totalQuantity: 200,
+                unit: 'g'
+              }
+            ]
+          }
+        ],
+        totalPortions: 2,
+        totalMacros: { protein: 132, carbs: 156, fat: 16 },
+        deductions: [
+          {
+            inventoryItemId: 'inv-chk',
+            label: 'Chicken Breast',
+            brand: 'Kirkland',
+            deductedQuantity: 400,
+            unit: 'g',
+            remainingQuantity: 600
+          },
+          {
+            inventoryItemId: 'inv-rice',
+            label: 'Jasmine Rice',
+            brand: 'Royal',
+            deductedQuantity: 200,
+            unit: 'g',
+            remainingQuantity: 300
+          }
+        ]
+      }
+    },
+    requirements: null
+  }
+}
+
+function makeCancelledBatch(): BatchWithRequirements {
+  return {
+    batch: {
+      id: 'bat-cancel01',
+      title: 'Skipped Midweek Prep',
+      status: 'cancelled',
+      dishes: [
+        {
+          dishId: 'dsh-can-1',
+          recipeId: 'rcp-oats01',
+          portions: 2,
+          ingredientChoices: {}
+        }
+      ],
+      createdAt: '2026-12-22T09:00:00.000Z',
+      updatedAt: '2026-12-22T10:00:00.000Z',
+      preparedAt: null,
+      cancelledAt: '2026-12-22T10:00:00.000Z'
+    },
+    requirements: null
+  }
+}
+
+function makeMockCtx(options: {
+  snapshot: DietSnapshot
+  call?: (method: string, params?: unknown) => Promise<unknown>
+}) {
+  const eventHandlers = new Set<
+    (event: { extensionId: string; event: string; payload?: unknown }) => void
+  >()
+  const askAbout = vi.fn()
+  const call = vi.fn(async (method: string, params?: unknown) => {
+    if (options.call) {
+      return options.call(method, params)
+    }
+    if (method === 'diet.getSnapshot') return options.snapshot
+    if (method === 'diet.setActiveContext') return params as DietActiveContext
+    throw new Error(`Unexpected RPC: ${method}`)
+  })
+
+  const ctx: WorkspaceExtensionContext = {
+    kind: 'workspace',
+    extensionId: 'piframe-diet',
+    workspaceId: 'diet',
+    vaultPath: '/mock/vault',
+    theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
+    textScale: 1,
+    vault: {
+      getTree: async () => [],
+      watch: () => () => {}
+    },
+    rpc: {
+      call: call as WorkspaceExtensionContext['rpc']['call'],
+      onEvent: (handler) => {
+        eventHandlers.add(handler)
+        return () => {
+          eventHandlers.delete(handler)
+        }
+      }
+    },
+    settings: {
+      getAll: async () => ({}),
+      get: async () => undefined,
+      set: async () => {},
+      delete: async () => {},
+      reset: async () => {}
+    },
+    services: {
+      has: async () => false,
+      list: async () => [],
+      call: async () => {
+        throw new Error('no service')
+      },
+      onChanged: () => () => {}
+    },
+    fileLayer: {
+      getStatus: async () => ({
+        registered: false,
+        extensionId: null,
+        label: null,
+        initialized: false,
+        locked: false,
+        promptEntryUrl: null,
+        protectedFileCount: 0
+      }),
+      onStatusChanged: () => () => {},
+      requestAuth: async () => false,
+      lock: async () => {}
+    },
+    chat: {
+      askAbout,
+      openChat: vi.fn()
+    },
+    onThemeChange: () => () => {},
+    onTextScaleChange: () => () => {},
+    onUpdateTextScale: () => {},
+    onRevealInFinder: () => {},
+    onOpenExternal: async () => {},
+    onSelectFile: () => {},
+    onOpenWorkspace: () => {},
+    onOpenSettings: () => {}
+  }
+
+  return {
+    ctx,
+    call,
+    askAbout,
+    emitChanged: () => {
+      for (const handler of eventHandlers) {
+        handler({ extensionId: 'piframe-diet', event: EVENT_DIET_CHANGED })
+      }
+    }
+  }
+}
+
+function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): void {
+  const proto =
+    el instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : el instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+  setter?.call(el, value)
+  el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+}
+
+function findButtonByText(text: string, root: ParentNode = document): HTMLButtonElement | undefined {
+  return Array.from(root.querySelectorAll('button')).find((btn) =>
+    (btn.textContent ?? '').trim().includes(text)
+  )
+}
+
+function findExactButton(text: string, root: ParentNode = document): HTMLButtonElement | undefined {
+  return Array.from(root.querySelectorAll('button')).find(
+    (btn) => (btn.textContent ?? '').trim() === text
+  )
+}
+
+async function flushPromises(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+}
+
+describe('BatchesView and BatchRestockDialog', () => {
+  let host: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+  })
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount()
+    })
+    host.remove()
+    document.body.innerHTML = ''
+    vi.restoreAllMocks()
+  })
+
+  function renderView(overrides: Partial<Parameters<typeof BatchesView>[0]> & {
+    batches: BatchWithRequirements[]
+    recipes: Recipe[]
+    inventory: InventoryItem[]
+    rpcCall?: (method: string, params?: unknown) => Promise<unknown>
+  }) {
+    const { ctx, call, askAbout } = makeMockCtx({
+      snapshot: {
+        inventory: overrides.inventory,
+        recipes: overrides.recipes,
+        batches: overrides.batches
+      },
+      call: overrides.rpcCall
+    })
+    const rpcClient = createDietRpcClient(ctx.rpc)
+    const onSelectBatch = overrides.onSelectBatch ?? vi.fn()
+    const onOpenRecipe = overrides.onOpenRecipe ?? vi.fn()
+    const onReload = overrides.onReload ?? vi.fn(async () => {})
+    const onAskAbout = overrides.onAskAbout ?? askAbout
+    const containerRef = overrides.containerRef ?? createRef<HTMLDivElement | null>()
+
+    return {
+      call,
+      onSelectBatch,
+      onOpenRecipe,
+      onReload,
+      onAskAbout,
+      containerRef,
+      render: async (nextSelectedId?: string | null, nextBatches?: BatchWithRequirements[]) => {
+        await act(async () => {
+          root.render(
+            <div ref={containerRef}>
+              <BatchesView
+                batches={nextBatches ?? overrides.batches}
+                recipes={overrides.recipes}
+                inventory={overrides.inventory}
+                loading={overrides.loading ?? false}
+                selectedBatchId={nextSelectedId !== undefined ? nextSelectedId : (overrides.selectedBatchId ?? null)}
+                onSelectBatch={onSelectBatch}
+                onOpenRecipe={onOpenRecipe}
+                createSignal={overrides.createSignal ?? { tab: 'batches', seq: 0 }}
+                rpcClient={rpcClient}
+                onReload={onReload}
+                onAskAbout={onAskAbout}
+                containerRef={containerRef}
+              />
+            </div>
+          )
+        })
+      }
+    }
+  }
+
+  it('groups and filters batches by All, In Progress, Done, and Cancelled', async () => {
+    const chicken = makeChickenRecipe()
+    const oats = makeOatsRecipe()
+    const inventory = [
+      makeItem({ id: 'inv-chk', label: 'Chicken Breast', quantity: 500, unit: 'g' })
+    ]
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Week 52 Meal Prep',
+        status: 'in_progress',
+        dishes: [{ dishId: 'dsh-1', recipeId: chicken.id, portions: 2, ingredientChoices: {} }],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken, oats],
+      inventory
+    )
+    const done = makeDoneBatch()
+    const cancelled = makeCancelledBatch()
+
+    const { render } = renderView({
+      batches: [active, done, cancelled],
+      recipes: [chicken, oats],
+      inventory
+    })
+    await render()
+
+    const sidebar = host.querySelector('.diet-split-sidebar')!
+    expect(sidebar.textContent).toContain('Week 52 Meal Prep')
+    expect(sidebar.textContent).toContain('Sunday Prep')
+    expect(sidebar.textContent).toContain('Skipped Midweek Prep')
+
+    // Group headings exist in All mode
+    const groupHeadings = Array.from(sidebar.querySelectorAll('.diet-batch-group-label')).map((el) =>
+      el.textContent?.trim()
+    )
+    expect(groupHeadings).toEqual(['In Progress', 'Done', 'Cancelled'])
+
+    const filterGroup = sidebar.querySelector('[aria-label="Filter batches by status"]')!
+    await act(async () => {
+      findExactButton('Done', filterGroup)!.click()
+    })
+    expect(sidebar.textContent).toContain('Sunday Prep')
+    expect(sidebar.textContent).not.toContain('Week 52 Meal Prep')
+    expect(sidebar.textContent).not.toContain('Skipped Midweek Prep')
+
+    await act(async () => {
+      findExactButton('Cancelled', filterGroup)!.click()
+    })
+    expect(sidebar.textContent).toContain('Skipped Midweek Prep')
+    expect(sidebar.textContent).not.toContain('Sunday Prep')
+
+    await act(async () => {
+      findExactButton('In Progress', filterGroup)!.click()
+    })
+    expect(sidebar.textContent).toContain('Week 52 Meal Prep')
+    expect(sidebar.textContent).not.toContain('Skipped Midweek Prep')
+  })
+
+  it('renders dishes, portion steppers, Primary/Alternative toggle, requirement filters, and strict Mark Done gate', async () => {
+    const chicken = makeChickenRecipe()
+    const oats = makeOatsRecipe()
+    const inventory = [
+      makeItem({ id: 'inv-chk', label: 'Chicken Breast', quantity: 500, unit: 'g' }), // available (need 400g)
+      makeItem({ id: 'inv-trky', label: 'Turkey Breast', quantity: 600, unit: 'g' }), // alt available
+      makeItem({ id: 'inv-rice', label: 'Jasmine Rice', quantity: 50, unit: 'g' }), // partial (need 200g, missing 150g)
+      makeItem({ id: 'inv-garlic-g', label: 'Garlic', quantity: 80, unit: 'g' }) // unit_mismatch vs clove!
+    ]
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Week 52 Meal Prep',
+        status: 'in_progress',
+        dishes: [
+          {
+            dishId: 'dsh-1',
+            recipeId: chicken.id,
+            portions: 2,
+            ingredientChoices: { 'ing-chk': 'primary' }
+          }
+        ],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken, oats],
+      inventory
+    )
+
+    const onOpenRecipe = vi.fn()
+    const { render, call } = renderView({
+      batches: [active],
+      recipes: [chicken, oats],
+      inventory,
+      selectedBatchId: active.batch.id,
+      onOpenRecipe,
+      rpcCall: async (method) => {
+        if (method === 'diet.updateBatch') return active
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+    await render()
+
+    // Strict gate: Mark Done is disabled and inline Banner explains shortfall + mismatch
+    const markDoneBtn = findExactButton('Mark Done', host)!
+    expect(markDoneBtn.disabled).toBe(true)
+    const banner = host.querySelector('.pf-banner')!
+    expect(banner.textContent).toContain('Cannot mark done')
+    expect(banner.textContent).toMatch(/Jasmine Rice|short/i)
+    expect(banner.textContent).toMatch(/Garlic|mismatch/i)
+
+    // Clicking recipe title invokes onOpenRecipe
+    const recipeLink = findButtonByText('Lemon Herb Chicken & Rice', host)!
+    await act(async () => {
+      recipeLink.click()
+    })
+    expect(onOpenRecipe).toHaveBeenCalledWith('rcp-chicken01')
+
+    // Portion stepper + calls updateBatch
+    const incBtn = host.querySelector('button[aria-label="Increase portions for Lemon Herb Chicken & Rice"]') as HTMLButtonElement
+    await act(async () => {
+      incBtn.click()
+    })
+    await flushPromises()
+    expect(call).toHaveBeenCalledWith('diet.updateBatch', {
+      id: 'bat-active01',
+      updateDishes: [{ dishId: 'dsh-1', portions: 3 }]
+    })
+
+    // Primary <-> Alternative toggle calls updateBatch with ingredientChoices
+    const altBtn = findButtonByText('Alternative: Turkey Breast', host)!
+    await act(async () => {
+      altBtn.click()
+    })
+    await flushPromises()
+    expect(call).toHaveBeenCalledWith('diet.updateBatch', {
+      id: 'bat-active01',
+      updateDishes: [{ dishId: 'dsh-1', ingredientChoices: { 'ing-chk': 'alternative' } }]
+    })
+
+    // Requirements filter tabs
+    const reqTabs = host.querySelector('[aria-label="Filter requirements"]')!
+    expect(host.textContent).toContain('Chicken Breast')
+    expect(host.textContent).toContain('Jasmine Rice')
+    expect(host.textContent).toContain('Garlic')
+
+    await act(async () => {
+      findButtonByText('To Buy', reqTabs)!.click()
+    })
+    let tableText = host.querySelector('.diet-req-table')!.textContent ?? ''
+    expect(tableText).toContain('Jasmine Rice')
+    expect(tableText).not.toContain('Chicken Breast')
+    expect(tableText).not.toContain('Garlic')
+
+    await act(async () => {
+      findButtonByText('Available', reqTabs)!.click()
+    })
+    tableText = host.querySelector('.diet-req-table')!.textContent ?? ''
+    expect(tableText).toContain('Chicken Breast')
+    expect(tableText).not.toContain('Jasmine Rice')
+
+    await act(async () => {
+      findButtonByText('Unit Mismatch', reqTabs)!.click()
+    })
+    tableText = host.querySelector('.diet-req-table')!.textContent ?? ''
+    expect(tableText).toContain('Garlic')
+    expect(tableText).toContain('80 g')
+    expect(tableText).not.toContain('Jasmine Rice')
+  })
+
+  it('opens BatchRestockDialog pre-filled for existing compatible item and submits quick top-up without macros', async () => {
+    const chicken = makeChickenRecipe()
+    const inventory = [
+      makeItem({ id: 'inv-chk', label: 'Chicken Breast', quantity: 500, unit: 'g' }),
+      makeItem({
+        id: 'inv-rice',
+        label: 'Jasmine Rice',
+        brand: 'Royal',
+        quantity: 50,
+        unit: 'g',
+        macros: { protein: 7, carbs: 79, fat: 0.6 },
+        macroBasis: { amount: 100, unit: 'g' }
+      }),
+      makeItem({ id: 'inv-garlic', label: 'Garlic', quantity: 10, unit: 'clove' })
+    ]
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Week 52 Meal Prep',
+        status: 'in_progress',
+        dishes: [{ dishId: 'dsh-1', recipeId: chicken.id, portions: 2, ingredientChoices: {} }],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken],
+      inventory
+    )
+
+    const { render, call, onReload } = renderView({
+      batches: [active],
+      recipes: [chicken],
+      inventory,
+      selectedBatchId: active.batch.id,
+      rpcCall: async (method, params) => {
+        if (method === 'diet.restockInventoryItem') {
+          return {
+            item: { ...inventory[1], quantity: 200 },
+            created: false,
+            addedQuantity: 150,
+            addedUnit: 'g'
+          }
+        }
+        throw new Error(`Unexpected RPC: ${method} ${JSON.stringify(params)}`)
+      }
+    })
+    await render()
+
+    const restockBtn = host.querySelector(
+      'button[aria-label="Restock Jasmine Rice"]'
+    ) as HTMLButtonElement
+    await act(async () => {
+      restockBtn.click()
+    })
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Restock Jasmine Rice')
+    const qtyInput = dialog.querySelector('input[name="quantity"]') as HTMLInputElement
+    const unitInput = dialog.querySelector('input[name="unit"]') as HTMLInputElement
+    expect(qtyInput.value).toBe('150')
+    expect(unitInput.value).toBe('g')
+
+    const itemSelect = dialog.querySelector('select[name="existingItemId"]') as HTMLSelectElement
+    expect(itemSelect.value).toBe('inv-rice')
+
+    // Submit directly without entering macros
+    const submitBtn = findExactButton('Restock Item', dialog)!
+    await act(async () => {
+      submitBtn.click()
+    })
+    await flushPromises()
+
+    expect(call).toHaveBeenCalledWith('diet.restockInventoryItem', {
+      id: 'inv-rice',
+      quantity: 150,
+      unit: 'g'
+    })
+    expect(onReload).toHaveBeenCalled()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('opens BatchRestockDialog in create-new mode when no compatible item exists and submits brand and macros', async () => {
+    const chicken = makeChickenRecipe()
+    const inventory = [
+      makeItem({ id: 'inv-chk', label: 'Chicken Breast', quantity: 500, unit: 'g' }),
+      makeItem({ id: 'inv-garlic', label: 'Garlic', quantity: 10, unit: 'clove' })
+    ]
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Week 52 Meal Prep',
+        status: 'in_progress',
+        dishes: [{ dishId: 'dsh-1', recipeId: chicken.id, portions: 2, ingredientChoices: {} }],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken],
+      inventory
+    )
+
+    const { render, call } = renderView({
+      batches: [active],
+      recipes: [chicken],
+      inventory,
+      selectedBatchId: active.batch.id,
+      rpcCall: async (method) => {
+        if (method === 'diet.restockInventoryItem') {
+          return {
+            item: makeItem({ id: 'inv-new', label: 'Jasmine Rice', brand: 'Nishiki', quantity: 200 }),
+            created: true,
+            addedQuantity: 200,
+            addedUnit: 'g'
+          }
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+    await render()
+
+    const restockBtn = host.querySelector(
+      'button[aria-label="Restock Jasmine Rice"]'
+    ) as HTMLButtonElement
+    await act(async () => {
+      restockBtn.click()
+    })
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect((dialog.querySelector('input[name="quantity"]') as HTMLInputElement).value).toBe('200')
+    expect((dialog.querySelector('input[name="unit"]') as HTMLInputElement).value).toBe('g')
+
+    await act(async () => {
+      setNativeValue(dialog.querySelector('input[name="brand"]') as HTMLInputElement, 'Nishiki')
+      setNativeValue(dialog.querySelector('input[name="protein"]') as HTMLInputElement, '7')
+      setNativeValue(dialog.querySelector('input[name="carbs"]') as HTMLInputElement, '79')
+      setNativeValue(dialog.querySelector('input[name="fat"]') as HTMLInputElement, '0.6')
+    })
+
+    const submitBtn = findExactButton('Add & Restock', dialog)!
+    await act(async () => {
+      submitBtn.click()
+    })
+    await flushPromises()
+
+    expect(call).toHaveBeenCalledWith('diet.restockInventoryItem', {
+      label: 'Jasmine Rice',
+      brand: 'Nishiki',
+      quantity: 200,
+      unit: 'g',
+      macros: { protein: 7, carbs: 79, fat: 0.6 },
+      macroBasis: { amount: 100, unit: 'g' }
+    })
+  })
+
+  it('guards BatchRestockDialog Escape close while workspace is inert or saving', async () => {
+    const chicken = makeChickenRecipe()
+    const inventory = [
+      makeItem({ id: 'inv-chk', label: 'Chicken Breast', quantity: 500, unit: 'g' }),
+      makeItem({ id: 'inv-rice', label: 'Jasmine Rice', quantity: 50, unit: 'g' }),
+      makeItem({ id: 'inv-garlic', label: 'Garlic', quantity: 10, unit: 'clove' })
+    ]
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Week 52 Meal Prep',
+        status: 'in_progress',
+        dishes: [{ dishId: 'dsh-1', recipeId: chicken.id, portions: 2, ingredientChoices: {} }],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken],
+      inventory
+    )
+
+    let resolveRestock!: (value: unknown) => void
+    const { render, containerRef } = renderView({
+      batches: [active],
+      recipes: [chicken],
+      inventory,
+      selectedBatchId: active.batch.id,
+      rpcCall: (method) => {
+        if (method === 'diet.restockInventoryItem') {
+          return new Promise((resolve) => {
+            resolveRestock = resolve
+          })
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+    await render()
+
+    await act(async () => {
+      ;(host.querySelector('button[aria-label="Restock Jasmine Rice"]') as HTMLButtonElement).click()
+    })
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    // Mark workspace inert -> Escape must NOT close dialog
+    containerRef.current!.setAttribute('inert', '')
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    containerRef.current!.removeAttribute('inert')
+    // Start saving -> Escape must NOT close dialog while in-flight
+    await act(async () => {
+      findExactButton('Restock Item', document.body.querySelector('[role="dialog"]')!)!.click()
+    })
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    await act(async () => {
+      resolveRestock({
+        item: inventory[1],
+        created: false,
+        addedQuantity: 150,
+        addedUnit: 'g'
+      })
+    })
+    await flushPromises()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('summarizes planned deductions in ConfirmDialog and calls completeBatch only when confirmed', async () => {
+    const chicken = makeChickenRecipe()
+    const inventory = [
+      makeItem({ id: 'inv-chk', label: 'Chicken Breast', brand: 'Kirkland', quantity: 1000, unit: 'g' }),
+      makeItem({ id: 'inv-rice', label: 'Jasmine Rice', brand: 'Royal', quantity: 500, unit: 'g' }),
+      makeItem({ id: 'inv-garlic', label: 'Garlic', quantity: 10, unit: 'clove' })
+    ]
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Ready Prep Batch',
+        status: 'in_progress',
+        dishes: [{ dishId: 'dsh-1', recipeId: chicken.id, portions: 2, ingredientChoices: {} }],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken],
+      inventory
+    )
+    expect(active.requirements?.canComplete).toBe(true)
+
+    const { render, call, onReload } = renderView({
+      batches: [active],
+      recipes: [chicken],
+      inventory,
+      selectedBatchId: active.batch.id,
+      rpcCall: async (method) => {
+        if (method === 'diet.completeBatch') {
+          return makeDoneBatch()
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+    await render()
+
+    const markDoneBtn = findExactButton('Mark Done', host)!
+    expect(markDoneBtn.disabled).toBe(false)
+
+    await act(async () => {
+      markDoneBtn.click()
+    })
+
+    const confirm = document.body.querySelector('[role="alertdialog"]')!
+    expect(confirm.textContent).toContain('Chicken Breast')
+    expect(confirm.textContent).toContain('400 g')
+    expect(confirm.textContent).toContain('Jasmine Rice')
+    expect(confirm.textContent).toContain('200 g')
+    expect(confirm.textContent).toContain('Garlic')
+    expect(confirm.textContent).toContain('4 clove')
+
+    // Cancel first -> no completeBatch RPC
+    await act(async () => {
+      findExactButton('Cancel', confirm)!.click()
+    })
+    expect(call).not.toHaveBeenCalledWith('diet.completeBatch', expect.anything())
+
+    // Confirm -> executes completeBatch
+    await act(async () => {
+      markDoneBtn.click()
+    })
+    const confirmAgain = document.body.querySelector('[role="alertdialog"]')!
+    await act(async () => {
+      findExactButton('Mark Done', confirmAgain)!.click()
+    })
+    await flushPromises()
+    expect(call).toHaveBeenCalledWith('diet.completeBatch', { id: 'bat-active01' })
+    expect(onReload).toHaveBeenCalled()
+  })
+
+  it('renders done batch read-only with frozen snapshot deductions, hides Edit/Cancel/Delete, and duplicates on click', async () => {
+    const done = makeDoneBatch()
+    const duplicated = {
+      ...done,
+      batch: { ...done.batch, id: 'bat-copy01', title: 'Sunday Prep (Copy)', status: 'in_progress' as const, preparedAt: null }
+    }
+    const onSelectBatch = vi.fn()
+    const { render, call, onReload } = renderView({
+      batches: [done],
+      recipes: [makeChickenRecipe()],
+      inventory: [],
+      selectedBatchId: done.batch.id,
+      onSelectBatch,
+      rpcCall: async (method) => {
+        if (method === 'diet.duplicateBatch') return duplicated
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+    await render()
+
+    expect(host.textContent).toMatch(/Prepared on .* · Locked/)
+    expect(host.textContent).toContain('Frozen Lemon Chicken')
+    expect(host.textContent).toContain('Consumed Inventory')
+    expect(host.textContent).toContain('Kirkland')
+    expect(host.textContent).toContain('400 g')
+    expect(host.textContent).toContain('600 g')
+
+    // No edit/cancel/delete/mark-done buttons in detail header
+    const detailHeader = host.querySelector('.diet-detail-header')!
+    expect(findExactButton('Cancel Batch', detailHeader)).toBeUndefined()
+    expect(findExactButton('Delete', detailHeader)).toBeUndefined()
+    expect(findExactButton('Mark Done', detailHeader)).toBeUndefined()
+    expect(detailHeader.querySelector('button[aria-label="Edit batch title"]')).toBeNull()
+
+    // Duplicate as New Batch
+    const dupBtn = findExactButton('Duplicate as New Batch', detailHeader)!
+    await act(async () => {
+      dupBtn.click()
+    })
+    await flushPromises()
+    expect(call).toHaveBeenCalledWith('diet.duplicateBatch', { id: 'bat-done01' })
+    expect(onReload).toHaveBeenCalled()
+    expect(onSelectBatch).toHaveBeenCalledWith('bat-copy01')
+  })
+
+  it('serializes concurrent dish mutations and supports Ask Pi, Add Recipe, and DietApp navigation', async () => {
+    const chicken = makeChickenRecipe()
+    const oats = makeOatsRecipe()
+    const inventory = [
+      makeItem({ id: 'inv-chk', label: 'Chicken Breast', quantity: 1000, unit: 'g' })
+    ]
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Dual Dish Prep',
+        status: 'in_progress',
+        dishes: [
+          { dishId: 'dsh-1', recipeId: chicken.id, portions: 2, ingredientChoices: {} },
+          { dishId: 'dsh-2', recipeId: oats.id, portions: 1, ingredientChoices: {} }
+        ],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken, oats],
+      inventory
+    )
+
+    const updateResolvers: Array<() => void> = []
+    const updateCalls: unknown[] = []
+    const { ctx, askAbout } = makeMockCtx({
+      snapshot: { inventory, recipes: [chicken, oats], batches: [active] },
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') {
+          return { inventory, recipes: [chicken, oats], batches: [active] }
+        }
+        if (method === 'diet.setActiveContext') return params
+        if (method === 'diet.updateBatch') {
+          updateCalls.push(params)
+          await new Promise<void>((resolve) => {
+            updateResolvers.push(resolve)
+          })
+          return active
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={ctx} />)
+    })
+    await flushPromises()
+
+    // Switch to Batches tab — must NOT open a stale New Batch dialog
+    await act(async () => {
+      findButtonByText('Batches (1)', host)!.click()
+    })
+    await flushPromises()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    // Click Ask Pi and verify meta label + context with batchId and tool hints
+    await act(async () => {
+      findExactButton('Ask Pi', host)!.click()
+    })
+    expect(askAbout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        meta: expect.objectContaining({
+          label: 'Dual Dish Prep',
+          context: expect.stringContaining('bat-active01')
+        })
+      })
+    )
+    expect(askAbout.mock.calls[0][0].meta.context).toContain('diet_get_batch')
+    expect(askAbout.mock.calls[0][0].meta.context).toContain('diet_complete_batch')
+
+    // Click + on BOTH dishes rapidly — second call waits for first to complete (serialized queue)
+    const incChicken = host.querySelector(
+      'button[aria-label="Increase portions for Lemon Herb Chicken & Rice"]'
+    ) as HTMLButtonElement
+    const incOats = host.querySelector(
+      'button[aria-label="Increase portions for Greek Yogurt Berry Oats"]'
+    ) as HTMLButtonElement
+    await act(async () => {
+      incChicken.click()
+      incOats.click()
+    })
+    await flushPromises()
+    expect(updateCalls).toHaveLength(1)
+    expect(updateCalls[0]).toEqual({
+      id: 'bat-active01',
+      updateDishes: [{ dishId: 'dsh-1', portions: 3 }]
+    })
+
+    await act(async () => {
+      updateResolvers[0]()
+    })
+    await flushPromises()
+    expect(updateCalls).toHaveLength(2)
+    expect(updateCalls[1]).toEqual({
+      id: 'bat-active01',
+      updateDishes: [{ dishId: 'dsh-2', portions: 2 }]
+    })
+    await act(async () => {
+      updateResolvers[1]()
+    })
+    await flushPromises()
+
+    // Clicking recipe title in DietApp navigates to Cookbook selecting that recipe
+    await act(async () => {
+      findButtonByText('Greek Yogurt Berry Oats', host)!.click()
+    })
+    await flushPromises()
+    expect(host.querySelector('[data-diet-tab]')?.getAttribute('data-diet-tab')).toBe('cookbook')
+    expect(host.querySelector('.diet-recipe-heading')?.textContent).toBe('Greek Yogurt Berry Oats')
+  })
+
+  it('supports inline title edit, cancel, delete for cancelled batch, Add Recipe picker, and New Batch dialog', async () => {
+    const chicken = makeChickenRecipe()
+    const oats = makeOatsRecipe()
+    const cancelled = makeCancelledBatch()
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Editable Prep',
+        status: 'in_progress',
+        dishes: [{ dishId: 'dsh-1', recipeId: chicken.id, portions: 1, ingredientChoices: {} }],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken, oats],
+      []
+    )
+    const { render, call } = renderView({
+      batches: [active, cancelled],
+      recipes: [chicken, oats],
+      inventory: [],
+      selectedBatchId: active.batch.id,
+      rpcCall: async (method) => {
+        if (method === 'diet.updateBatch') return active
+        if (method === 'diet.deleteBatch') return { deleted: true, id: cancelled.batch.id }
+        if (method === 'diet.cancelBatch') return cancelled
+        if (method === 'diet.createBatch') return active
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+    await render()
+
+    // Inline title edit
+    await act(async () => {
+      ;(host.querySelector('button[aria-label="Edit batch title"]') as HTMLButtonElement).click()
+    })
+    const titleInput = host.querySelector('input[aria-label="Batch title"]') as HTMLInputElement
+    await act(async () => {
+      setNativeValue(titleInput, 'Renamed Prep')
+    })
+    await act(async () => {
+      findExactButton('Save', host)!.click()
+    })
+    await flushPromises()
+    expect(call).toHaveBeenCalledWith('diet.updateBatch', {
+      id: 'bat-active01',
+      title: 'Renamed Prep'
+    })
+
+    // Add Recipe picker
+    await act(async () => {
+      findButtonByText('Add Recipe', host)!.click()
+    })
+    const addDialog = document.body.querySelector('[role="dialog"]')!
+    await act(async () => {
+      setNativeValue(addDialog.querySelector('select[name="recipeId"]') as HTMLSelectElement, 'rcp-oats01')
+      setNativeValue(addDialog.querySelector('input[name="portions"]') as HTMLInputElement, '2.5')
+    })
+    await act(async () => {
+      findExactButton('Add to Batch', addDialog)!.click()
+    })
+    await flushPromises()
+    expect(call).toHaveBeenCalledWith('diet.updateBatch', {
+      id: 'bat-active01',
+      addDishes: [{ recipeId: 'rcp-oats01', portions: 2.5 }]
+    })
+
+    // Cancelled batch offers Duplicate + Delete (not Cancel Batch)
+    await render('bat-cancel01')
+    const header = host.querySelector('.diet-detail-header')!
+    expect(findExactButton('Cancel Batch', header)).toBeUndefined()
+    expect(findExactButton('Duplicate as New Batch', header)).toBeDefined()
+    await act(async () => {
+      findExactButton('Delete', header)!.click()
+    })
+    await act(async () => {
+      findExactButton('Delete', document.body.querySelector('[role="alertdialog"]')!)!.click()
+    })
+    await flushPromises()
+    expect(call).toHaveBeenCalledWith('diet.deleteBatch', { id: 'bat-cancel01' })
+  })
+})

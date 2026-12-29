@@ -9,8 +9,7 @@ import {
 import {
   Banner,
   Button,
-  SegmentedControl,
-  StateCard
+  SegmentedControl
 } from '@piframe/ui/react'
 import { subscribeWorkspaceNavigation } from '@piframe/navigation'
 import type {
@@ -19,6 +18,7 @@ import type {
   DietTab,
   WorkspaceExtensionContext
 } from '../shared/types'
+import { BatchesView } from './components/BatchesView'
 import { CookbookView } from './components/CookbookView'
 import { InventoryView } from './components/InventoryView'
 import { createDietRpcClient } from './rpc-client'
@@ -257,14 +257,23 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             containerRef={containerRef}
           />
         ) : (
-          <div className="diet-placeholder">
-            <StateCard
-              centered
-              icon="clipboard"
-              title="Batches"
-              description={`${snapshot.batches.length} cooking batch${snapshot.batches.length === 1 ? '' : 'es'}. Plan meals, review grocery shortfalls, and complete prep logs.`}
-            />
-          </div>
+          <BatchesView
+            batches={snapshot.batches}
+            recipes={snapshot.recipes}
+            inventory={snapshot.inventory}
+            loading={loading}
+            selectedBatchId={selectedBatchId}
+            onSelectBatch={setSelectedBatchId}
+            onOpenRecipe={(recipeId) => {
+              setSelectedRecipeId(recipeId)
+              setTab('cookbook')
+            }}
+            createSignal={createSignal}
+            rpcClient={rpcClient}
+            onReload={reloadSnapshot}
+            onAskAbout={(quote) => ctx.chat.askAbout(quote)}
+            containerRef={containerRef}
+          />
         )}
       </main>
     </div>

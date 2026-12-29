@@ -1,0 +1,1550 @@
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type JSX,
+  type RefObject
+} from 'react'
+import {
+  Badge,
+  Banner,
+  Button,
+  ConfirmDialog,
+  Dialog,
+  Field,
+  Icon,
+  IconButton,
+  Input,
+  LoadingState,
+  Select,
+  StateCard,
+  Tabs,
+  Textarea,
+  type BadgeTone
+} from '@piframe/ui/react'
+import type {
+  BatchRequirement,
+  BatchRequirementStatus,
+  BatchStatus,
+  BatchWithRequirements,
+  ChatQuote,
+  InventoryItem,
+  Macros,
+  Recipe,
+  RecipeIngredientSpec,
+  RestockInventoryItemInput,
+  UpdateBatchInput
+} from '../../shared/types'
+import {
+  EPSILON,
+  areUnitsCompatible,
+  computeKcal,
+  getUnitFamily,
+  normalizeLabel,
+  roundMacro,
+  roundQuantity
+} from '../../shared/units'
+import type { DietCreateSignal } from '../DietApp'
+import type { DietRpcClient } from '../rpc-client'
+import { BatchRestockDialog } from './BatchRestockDialog'
+import { isWorkspaceInert } from './InventoryItemDialog'
+
+type BatchFilter = 'all' | BatchStatus
+type RequirementFilter = 'all' | 'to_buy' | 'available' | 'unit_mismatch'
+
+const STATUS_META: Record<BatchStatus, { label: string; tone: BadgeTone }> = {
+  in_progress: { label: 'In Progress', tone: 'accent' },
+  done: { label: 'Done', tone: 'ok' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' }
+}
+
+const REQ_STATUS_META: Record<BatchRequirementStatus, { label: string; tone: BadgeTone }> = {
+  available: { label: 'Available', tone: 'ok' },
+  partial: { label: 'Partial', tone: 'warn' },
+  missing: { label: 'Missing', tone: 'err' },
+  unit_mismatch: { label: 'Unit Mismatch', tone: 'warn' }
+}
+
+const STATUS_GROUPS: ReadonlyArray<{ status: BatchStatus; label: string }> = [
+  { status: 'in_progress', label: 'In Progress' },
+  { status: 'done', label: 'Done' },
+  { status: 'cancelled', label: 'Cancelled' }
+]
+
+const ZERO_MACROS: Macros = { protein: 0, carbs: 0, fat: 0 }
+
+function formatDate(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const date = new Date(iso)
+  if (!Number.isFinite(date.getTime())) return iso
+  return date.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC'
+  })
+}
+
+function formatMacroLine(macros: Macros): string {
+  return `${roundMacro(macros.protein)}g P · ${roundMacro(macros.carbs)}g C · ${roundMacro(macros.fat)}g F · ${computeKcal(macros)} kcal`
+}
+
+function isSpecCovered(spec: RecipeIngredientSpec, portions: number, inventory: InventoryItem[]): boolean {
+  const normLabel = normalizeLabel(spec.label)
+  const unitInfo = getUnitFamily(spec.unit)
+  const requiredBase = spec.quantity * portions * unitInfo.toBaseFactor
+  let totalBase = 0
+  for (const item of inventory) {
+    if (normalizeLabel(item.label) !== normLabel) continue
+    if (!Number.isFinite(item.quantity) || item.quantity <= 0) continue
+    if (!areUnitsCompatible(item.unit, spec.unit)) continue
+    totalBase += item.quantity * getUnitFamily(item.unit).toBaseFactor
+  }
+  return totalBase + EPSILON >= requiredBase
+}
+
+function buildDeductionSummary(entry: BatchWithRequirements): string {
+  const reqs = entry.requirements?.requirements ?? []
+  const lines: string[] = []
+  for (const req of reqs) {
+    for (const d of req.plannedDeductions) {
+      const brandPart = d.brand ? ` (${d.brand})` : ''
+      lines.push(
+        `${d.label}${brandPart}: ${roundQuantity(d.deductedQuantity)} ${d.unit} (${roundQuantity(d.remainingQuantity)} ${d.unit} remaining)`
+      )
+    }
+  }
+  if (lines.length === 0) {
+    return 'Mark this batch as done? Its preparation date and contents will be locked.'
+  }
+  return `Deduct from inventory: ${lines.join('; ')}. Once marked done, the preparation date and batch contents are locked.`
+}
+
+function buildShortfallMessage(entry: BatchWithRequirements): {
+  tone: 'info' | 'warn' | 'err'
+  text: string
+} | null {
+  const reqs = entry.requirements
+  if (!reqs || reqs.canComplete) return null
+  if (entry.batch.dishes.length === 0) {
+    return {
+      tone: 'info',
+      text: 'Add at least one recipe to calculate requirements and complete this batch.'
+    }
+  }
+  if (reqs.missingRecipeIds.length > 0) {
+    return {
+      tone: 'err',
+      text: `Cannot mark done: references missing recipe(s): ${reqs.missingRecipeIds.join(', ')}.`
+    }
+  }
+  const shortItems = reqs.requirements.filter(
+    (r) => r.status === 'missing' || r.status === 'partial'
+  )
+  const mismatchItems = reqs.requirements.filter((r) => r.status === 'unit_mismatch')
+  const parts: string[] = []
+  if (shortItems.length > 0) {
+    parts.push(
+      `${shortItems.length} missing/short item${shortItems.length === 1 ? '' : 's'} (${shortItems.map((r) => r.label).join(', ')})`
+    )
+  }
+  if (mismatchItems.length > 0) {
+    parts.push(
+      `${mismatchItems.length} unit mismatch${mismatchItems.length === 1 ? '' : 'es'} (${mismatchItems.map((r) => r.label).join(', ')})`
+    )
+  }
+  return {
+    tone: 'warn',
+    text: `Cannot mark done yet: ${parts.join(' and ')}. Restock or resolve items below to continue.`
+  }
+}
+
+interface NewBatchDialogProps {
+  open: boolean
+  containerRef: RefObject<HTMLDivElement | null>
+  onClose: () => void
+  onCreate: (title: string, notes?: string) => Promise<void>
+}
+
+function NewBatchDialog({
+  open,
+  containerRef,
+  onClose,
+  onCreate
+}: NewBatchDialogProps): JSX.Element | null {
+  const titleId = useId()
+  const [title, setTitle] = useState('')
+  const [notes, setNotes] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setTitle('')
+    setNotes('')
+    setError(null)
+    setSaving(false)
+  }, [open])
+
+  if (!open) return null
+
+  const handleClose = (): void => {
+    if (saving) return
+    if (isWorkspaceInert(containerRef.current)) return
+    onClose()
+  }
+
+  const handleSubmit = async (event: FormEvent): Promise<void> => {
+    event.preventDefault()
+    if (saving) return
+    const trimmed = title.trim()
+    if (!trimmed) {
+      setError('Batch title is required.')
+      return
+    }
+    setError(null)
+    setSaving(true)
+    try {
+      await onCreate(trimmed, notes.trim() || undefined)
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      size="sm"
+      ariaLabelledBy={titleId}
+      className="diet-dialog"
+      onClose={handleClose}
+    >
+      <div className="diet-dialog-header">
+        <h2 id={titleId} className="diet-dialog-title">
+          New Batch
+        </h2>
+      </div>
+      <form className="diet-dialog-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
+        {error && <Banner tone="err">{error}</Banner>}
+        <Field label="Title" htmlFor={`${titleId}-title`}>
+          <Input
+            id={`${titleId}-title`}
+            name="title"
+            value={title}
+            placeholder="e.g. Week 52 Meal Prep"
+            autoFocus
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </Field>
+        <Field label="Notes (optional)" htmlFor={`${titleId}-notes`}>
+          <Textarea
+            id={`${titleId}-notes`}
+            name="notes"
+            rows={2}
+            value={notes}
+            placeholder="Container plan or prep notes"
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </Field>
+        <div className="diet-dialog-actions">
+          <Button variant="secondary" disabled={saving} onClick={handleClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={saving}>
+            {saving ? 'Creating…' : 'Create Batch'}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+interface AddRecipeDialogProps {
+  open: boolean
+  recipes: Recipe[]
+  containerRef: RefObject<HTMLDivElement | null>
+  onClose: () => void
+  onAdd: (recipeId: string, portions: number) => Promise<void>
+}
+
+function AddRecipeDialog({
+  open,
+  recipes,
+  containerRef,
+  onClose,
+  onAdd
+}: AddRecipeDialogProps): JSX.Element | null {
+  const titleId = useId()
+  const [recipeId, setRecipeId] = useState('')
+  const [portions, setPortions] = useState('1')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setRecipeId(recipes[0]?.id ?? '')
+    setPortions('1')
+    setError(null)
+    setSaving(false)
+  }, [open, recipes])
+
+  if (!open) return null
+
+  const handleClose = (): void => {
+    if (saving) return
+    if (isWorkspaceInert(containerRef.current)) return
+    onClose()
+  }
+
+  const handleSubmit = async (event: FormEvent): Promise<void> => {
+    event.preventDefault()
+    if (saving) return
+    if (!recipeId) {
+      setError('Select a recipe.')
+      return
+    }
+    const parsed = Number(portions)
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setError('Enter portions greater than 0.')
+      return
+    }
+    setError(null)
+    setSaving(true)
+    try {
+      await onAdd(recipeId, roundQuantity(parsed))
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      size="sm"
+      ariaLabelledBy={titleId}
+      className="diet-dialog"
+      onClose={handleClose}
+    >
+      <div className="diet-dialog-header">
+        <h2 id={titleId} className="diet-dialog-title">
+          Add Recipe to Batch
+        </h2>
+      </div>
+      <form className="diet-dialog-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
+        {error && <Banner tone="err">{error}</Banner>}
+        {recipes.length === 0 ? (
+          <p className="diet-muted diet-recipe-empty-copy">
+            Your cookbook is empty. Create a recipe first to add it to this batch.
+          </p>
+        ) : (
+          <>
+            <Field label="Recipe" htmlFor={`${titleId}-recipe`}>
+              <Select
+                id={`${titleId}-recipe`}
+                name="recipeId"
+                value={recipeId}
+                onChange={(e) => setRecipeId(e.target.value)}
+              >
+                {recipes.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.title}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Portions" htmlFor={`${titleId}-portions`}>
+              <Input
+                id={`${titleId}-portions`}
+                name="portions"
+                type="number"
+                min="0.01"
+                step="any"
+                value={portions}
+                onChange={(e) => setPortions(e.target.value)}
+              />
+            </Field>
+          </>
+        )}
+        <div className="diet-dialog-actions">
+          <Button variant="secondary" disabled={saving} onClick={handleClose}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={saving || recipes.length === 0}
+          >
+            {saving ? 'Adding…' : 'Add to Batch'}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+export interface BatchesViewProps {
+  batches: BatchWithRequirements[]
+  recipes: Recipe[]
+  inventory: InventoryItem[]
+  loading: boolean
+  selectedBatchId: string | null
+  onSelectBatch: (id: string | null) => void
+  onOpenRecipe: (recipeId: string) => void
+  createSignal: DietCreateSignal
+  rpcClient: DietRpcClient
+  onReload: () => Promise<void>
+  onAskAbout: (quote: ChatQuote) => void
+  containerRef: RefObject<HTMLDivElement | null>
+}
+
+export function BatchesView({
+  batches,
+  recipes,
+  inventory,
+  loading,
+  selectedBatchId,
+  onSelectBatch,
+  onOpenRecipe,
+  createSignal,
+  rpcClient,
+  onReload,
+  onAskAbout,
+  containerRef
+}: BatchesViewProps): JSX.Element {
+  const [statusFilter, setStatusFilter] = useState<BatchFilter>('all')
+  const [reqFilter, setReqFilter] = useState<RequirementFilter>('all')
+  const [newBatchOpen, setNewBatchOpen] = useState(false)
+  const [addRecipeOpen, setAddRecipeOpen] = useState(false)
+  const [restockTarget, setRestockTarget] = useState<BatchRequirement | null>(null)
+  const [confirmKind, setConfirmKind] = useState<'complete' | 'cancel' | 'delete' | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [editingTitle, setEditingTitle] = useState(false)
+  const [titleDraft, setTitleDraft] = useState('')
+  const [portionDrafts, setPortionDrafts] = useState<Record<string, string>>({})
+  const [duplicating, setDuplicating] = useState(false)
+  const [pendingOps, setPendingOps] = useState<Record<string, number>>({})
+
+  const mountedRef = useRef(true)
+  const lastCreateSeqRef = useRef(createSignal.seq)
+  const batchQueueRef = useRef(new Map<string, Promise<void>>())
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (createSignal.tab === 'batches' && createSignal.seq > lastCreateSeqRef.current) {
+      lastCreateSeqRef.current = createSignal.seq
+      setActionError(null)
+      setNewBatchOpen(true)
+    }
+  }, [createSignal])
+
+  const recipeMap = useMemo(() => {
+    const map = new Map<string, Recipe>()
+    for (const r of recipes) map.set(r.id, r)
+    return map
+  }, [recipes])
+
+  const filteredBatches = useMemo(() => {
+    if (statusFilter === 'all') return batches
+    return batches.filter((entry) => entry.batch.status === statusFilter)
+  }, [batches, statusFilter])
+
+  const groupedBatches = useMemo(() => {
+    if (statusFilter !== 'all') {
+      const meta = STATUS_META[statusFilter]
+      return [{ status: statusFilter, label: meta.label, items: filteredBatches }]
+    }
+    return STATUS_GROUPS.map((group) => ({
+      ...group,
+      items: filteredBatches.filter((entry) => entry.batch.status === group.status)
+    })).filter((group) => group.items.length > 0)
+  }, [filteredBatches, statusFilter])
+
+  const activeEntry = useMemo(() => {
+    if (selectedBatchId) {
+      return batches.find((entry) => entry.batch.id === selectedBatchId) ?? null
+    }
+    return filteredBatches[0] ?? null
+  }, [selectedBatchId, batches, filteredBatches])
+
+  const activeBatch = activeEntry?.batch ?? null
+
+  useEffect(() => {
+    setEditingTitle(false)
+    setTitleDraft(activeBatch?.title ?? '')
+    setConfirmKind(null)
+    setRestockTarget(null)
+    setAddRecipeOpen(false)
+    setActionError(null)
+    setReqFilter('all')
+    setPortionDrafts({})
+  }, [activeBatch?.id])
+
+  const enqueueBatchMutation = useCallback(
+    (batchId: string, opKey: string, task: () => Promise<void>): Promise<void> => {
+      const prev = batchQueueRef.current.get(batchId) ?? Promise.resolve()
+      setPendingOps((current) => ({ ...current, [opKey]: (current[opKey] ?? 0) + 1 }))
+
+      const next = prev
+        .catch(() => {})
+        .then(async () => {
+          try {
+            await task()
+          } catch (err) {
+            if (mountedRef.current) {
+              setActionError(err instanceof Error ? err.message : String(err))
+            }
+          } finally {
+            if (mountedRef.current) {
+              setPendingOps((current) => {
+                const count = (current[opKey] ?? 1) - 1
+                if (count <= 0) {
+                  const copy = { ...current }
+                  delete copy[opKey]
+                  return copy
+                }
+                return { ...current, [opKey]: count }
+              })
+            }
+          }
+        })
+
+      batchQueueRef.current.set(batchId, next)
+      return next
+    },
+    []
+  )
+
+  const handleUpdateBatch = useCallback(
+    async (batchId: string, patch: UpdateBatchInput, opKey = batchId): Promise<void> => {
+      setActionError(null)
+      await enqueueBatchMutation(batchId, opKey, async () => {
+        await rpcClient.updateBatch(batchId, patch)
+        await onReload()
+      })
+    },
+    [enqueueBatchMutation, rpcClient, onReload]
+  )
+
+  const handleCreateBatch = async (title: string, notes?: string): Promise<void> => {
+    const created = await rpcClient.createBatch({
+      title,
+      ...(notes ? { notes } : {})
+    })
+    onSelectBatch(created.batch.id)
+    await onReload()
+  }
+
+  const handleAddRecipe = async (recipeId: string, portions: number): Promise<void> => {
+    if (!activeBatch) return
+    await rpcClient.updateBatch(activeBatch.id, {
+      addDishes: [{ recipeId, portions }]
+    })
+    await onReload()
+  }
+
+  const handleRestockSubmit = async (input: RestockInventoryItemInput): Promise<void> => {
+    await rpcClient.restockInventoryItem(input)
+    await onReload()
+  }
+
+  const handleSaveTitle = async (): Promise<void> => {
+    if (!activeBatch) return
+    const trimmed = titleDraft.trim()
+    if (!trimmed) {
+      setActionError('Batch title cannot be empty.')
+      return
+    }
+    setEditingTitle(false)
+    if (trimmed === activeBatch.title) return
+    await handleUpdateBatch(activeBatch.id, { title: trimmed }, `${activeBatch.id}:title`)
+  }
+
+  const handleDuplicate = async (): Promise<void> => {
+    if (!activeBatch || duplicating) return
+    setDuplicating(true)
+    setActionError(null)
+    try {
+      const created = await rpcClient.duplicateBatch(activeBatch.id)
+      onSelectBatch(created.batch.id)
+      await onReload()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (mountedRef.current) setDuplicating(false)
+    }
+  }
+
+  const handleConfirmResult = async (confirmed: boolean): Promise<void> => {
+    const kind = confirmKind
+    if (!confirmed) {
+      if (isWorkspaceInert(containerRef.current)) return
+      setConfirmKind(null)
+      return
+    }
+    setConfirmKind(null)
+    if (!activeBatch || !kind) return
+    setActionError(null)
+    try {
+      if (kind === 'complete') {
+        await rpcClient.completeBatch(activeBatch.id)
+        await onReload()
+      } else if (kind === 'cancel') {
+        await rpcClient.cancelBatch(activeBatch.id)
+        await onReload()
+      } else if (kind === 'delete') {
+        await rpcClient.deleteBatch(activeBatch.id)
+        if (selectedBatchId === activeBatch.id) {
+          onSelectBatch(null)
+        }
+        await onReload()
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const handleAskPi = (entry: BatchWithRequirements | null): void => {
+    if (!entry) {
+      onAskAbout({
+        text: 'Help me plan a new meal-prep batch using recipes from my cookbook and current inventory.',
+        source: 'extension',
+        meta: {
+          label: 'Diet Batches',
+          context:
+            'Workspace: piframe-diet (Batches tab). Use diet_list_batches, diet_list_recipes, diet_list_inventory, and diet_create_batch to plan batches.'
+        }
+      })
+      return
+    }
+    onAskAbout({
+      text: `Let's review the batch "${entry.batch.title}" (${STATUS_META[entry.batch.status].label}).`,
+      source: 'extension',
+      meta: {
+        label: entry.batch.title,
+        context: `Workspace: piframe-diet (Batches tab). Batch ID: ${entry.batch.id}. Status: ${entry.batch.status}. Use diet_get_batch, diet_update_batch, diet_restock_inventory_item, diet_complete_batch, and diet_list_inventory to inspect or manage this batch.`
+      }
+    })
+  }
+
+  const reqs = activeEntry?.requirements?.requirements ?? []
+  const reqCounts = useMemo(() => {
+    let toBuy = 0
+    let available = 0
+    let unitMismatch = 0
+    for (const r of reqs) {
+      if (r.status === 'available') available++
+      else if (r.status === 'unit_mismatch') unitMismatch++
+      else toBuy++
+    }
+    return { all: reqs.length, toBuy, available, unitMismatch }
+  }, [reqs])
+
+  const visibleRequirements = useMemo(() => {
+    if (reqFilter === 'all') return reqs
+    if (reqFilter === 'available') return reqs.filter((r) => r.status === 'available')
+    if (reqFilter === 'unit_mismatch') return reqs.filter((r) => r.status === 'unit_mismatch')
+    return reqs.filter((r) => r.status === 'missing' || r.status === 'partial')
+  }, [reqs, reqFilter])
+
+  const summaryPortions =
+    activeBatch?.status === 'done' && activeBatch.completedSnapshot
+      ? activeBatch.completedSnapshot.totalPortions
+      : activeEntry?.requirements
+        ? activeEntry.requirements.totalPortions
+        : activeBatch
+          ? roundQuantity(activeBatch.dishes.reduce((sum, d) => sum + d.portions, 0))
+          : 0
+
+  const summaryMacros =
+    activeBatch?.status === 'done' && activeBatch.completedSnapshot
+      ? activeBatch.completedSnapshot.totalMacros
+      : activeEntry?.requirements
+        ? activeEntry.requirements.totalMacros
+        : ZERO_MACROS
+
+  const shortfallBanner =
+    activeEntry && activeBatch?.status === 'in_progress'
+      ? buildShortfallMessage(activeEntry)
+      : null
+
+  const getBatchRowMeta = (entry: BatchWithRequirements): { portions: number; dateLabel: string } => {
+    if (entry.batch.status === 'done') {
+      return {
+        portions:
+          entry.batch.completedSnapshot?.totalPortions ??
+          roundQuantity(entry.batch.dishes.reduce((sum, d) => sum + d.portions, 0)),
+        dateLabel: `Prepared ${formatDate(entry.batch.preparedAt)}`
+      }
+    }
+    if (entry.batch.status === 'cancelled') {
+      return {
+        portions: roundQuantity(entry.batch.dishes.reduce((sum, d) => sum + d.portions, 0)),
+        dateLabel: `Cancelled ${formatDate(entry.batch.cancelledAt ?? entry.batch.updatedAt)}`
+      }
+    }
+    return {
+      portions:
+        entry.requirements?.totalPortions ??
+        roundQuantity(entry.batch.dishes.reduce((sum, d) => sum + d.portions, 0)),
+      dateLabel: `Updated ${formatDate(entry.batch.updatedAt)}`
+    }
+  }
+
+  if (loading && batches.length === 0) {
+    return (
+      <div className="diet-empty">
+        <LoadingState label="Loading batches…" />
+      </div>
+    )
+  }
+
+  if (batches.length === 0) {
+    return (
+      <div className="diet-empty">
+        <StateCard
+          centered
+          icon="clipboard"
+          title="No cooking batches yet"
+          description="Plan a batch from your cookbook to calculate exact grocery requirements, swap alternatives, and deduct stock when cooked."
+          actions={
+            <>
+              <Button variant="primary" icon="plus" onClick={() => setNewBatchOpen(true)}>
+                New Batch
+              </Button>
+              <Button variant="secondary" icon="sparkles" onClick={() => handleAskPi(null)}>
+                Ask Pi
+              </Button>
+            </>
+          }
+        />
+        <NewBatchDialog
+          open={newBatchOpen}
+          containerRef={containerRef}
+          onClose={() => setNewBatchOpen(false)}
+          onCreate={handleCreateBatch}
+        />
+      </div>
+    )
+  }
+
+  const commitPortionInput = (dishId: string, currentPortions: number): void => {
+    if (!activeBatch) return
+    const raw = portionDrafts[dishId]
+    if (raw === undefined) return
+    setPortionDrafts((prev) => {
+      const next = { ...prev }
+      delete next[dishId]
+      return next
+    })
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed) || parsed <= 0) return
+    const rounded = roundQuantity(parsed)
+    if (Math.abs(rounded - currentPortions) <= EPSILON) return
+    void handleUpdateBatch(
+      activeBatch.id,
+      { updateDishes: [{ dishId, portions: rounded }] },
+      `${activeBatch.id}:${dishId}`
+    )
+  }
+
+  return (
+    <div className="diet-split diet-batches">
+      <aside className="diet-split-sidebar" aria-label="Batch list">
+        <div className="diet-sidebar-controls">
+          <div
+            className="diet-batch-status-filters"
+            role="group"
+            aria-label="Filter batches by status"
+          >
+            {(
+              [
+                { value: 'all', label: 'All' },
+                { value: 'in_progress', label: 'In Progress' },
+                { value: 'done', label: 'Done' },
+                { value: 'cancelled', label: 'Cancelled' }
+              ] as const
+            ).map((opt) => {
+              const selected = statusFilter === opt.value
+              return (
+                <Button
+                  key={opt.value}
+                  size="sm"
+                  variant={selected ? 'primary' : 'secondary'}
+                  aria-pressed={selected}
+                  onClick={() => setStatusFilter(opt.value)}
+                >
+                  {opt.label}
+                </Button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="diet-list">
+          {groupedBatches.length === 0 ? (
+            <div className="diet-list-empty">
+              <span className="diet-muted">No matching batches.</span>
+            </div>
+          ) : (
+            groupedBatches.map((group) => (
+              <div key={group.status} className="diet-batch-group">
+                <div className="diet-batch-group-label">{group.label}</div>
+                {group.items.map((entry) => {
+                  const isSelected = activeBatch?.id === entry.batch.id
+                  const meta = STATUS_META[entry.batch.status]
+                  const info = getBatchRowMeta(entry)
+                  return (
+                    <button
+                      key={entry.batch.id}
+                      type="button"
+                      className={`diet-list-row${isSelected ? ' is-active' : ''}`}
+                      aria-current={isSelected ? 'true' : undefined}
+                      onClick={() => onSelectBatch(entry.batch.id)}
+                    >
+                      <div className="diet-recipe-row-top">
+                        <span className="diet-recipe-row-title">{entry.batch.title}</span>
+                        <Badge tone={meta.tone}>{meta.label}</Badge>
+                      </div>
+                      <span className="diet-recipe-row-meta">
+                        {entry.batch.dishes.length} dish
+                        {entry.batch.dishes.length === 1 ? '' : 'es'} · {info.portions} portion
+                        {info.portions === 1 ? '' : 's'}
+                      </span>
+                      <span className="diet-recipe-row-sub">{info.dateLabel}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            ))
+          )}
+        </div>
+      </aside>
+
+      <section className="diet-split-detail">
+        {actionError && (
+          <div className="diet-banner-wrap">
+            <Banner tone="err" onDismiss={() => setActionError(null)}>
+              {actionError}
+            </Banner>
+          </div>
+        )}
+
+        {!activeEntry || !activeBatch ? (
+          <div className="diet-empty">
+            <StateCard
+              centered
+              icon="clipboard"
+              title="Select a batch"
+              description="Choose a cooking batch from the list to review dishes, requirements, and deductions."
+            />
+          </div>
+        ) : (
+          <>
+            <div className="diet-detail-header diet-recipe-read-header">
+              <div className="diet-recipe-title-block">
+                {activeBatch.status === 'in_progress' && editingTitle ? (
+                  <form
+                    className="diet-batch-title-edit"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void handleSaveTitle()
+                    }}
+                  >
+                    <Input
+                      aria-label="Batch title"
+                      value={titleDraft}
+                      autoFocus
+                      onChange={(e) => setTitleDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          if (isWorkspaceInert(containerRef.current)) return
+                          e.stopPropagation()
+                          setTitleDraft(activeBatch.title)
+                          setEditingTitle(false)
+                        }
+                      }}
+                    />
+                    <Button type="submit" size="sm" variant="primary">
+                      Save
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setTitleDraft(activeBatch.title)
+                        setEditingTitle(false)
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </form>
+                ) : (
+                  <div className="diet-batch-heading-row">
+                    <h2 className="diet-recipe-heading">{activeBatch.title}</h2>
+                    {activeBatch.status === 'in_progress' && (
+                      <IconButton
+                        icon="edit"
+                        size="sm"
+                        aria-label="Edit batch title"
+                        tooltip="Edit title"
+                        onClick={() => {
+                          setTitleDraft(activeBatch.title)
+                          setEditingTitle(true)
+                        }}
+                      />
+                    )}
+                    <Badge tone={STATUS_META[activeBatch.status].tone}>
+                      {STATUS_META[activeBatch.status].label}
+                    </Badge>
+                  </div>
+                )}
+
+                <div className="diet-recipe-meta-line">
+                  {activeBatch.status === 'done' && (
+                    <span className="diet-batch-locked-label">
+                      <Icon name="lock" size={12} />
+                      <span>
+                        Prepared on {formatDate(activeBatch.preparedAt)} · Locked
+                      </span>
+                    </span>
+                  )}
+                  {activeBatch.status === 'cancelled' && (
+                    <span className="diet-muted">
+                      Cancelled on {formatDate(activeBatch.cancelledAt ?? activeBatch.updatedAt)} ·
+                      Read-only
+                    </span>
+                  )}
+                  {activeBatch.status === 'in_progress' && (
+                    <span className="diet-muted">
+                      Updated {formatDate(activeBatch.updatedAt)}
+                    </span>
+                  )}
+                  {activeBatch.notes && <span className="diet-muted">· {activeBatch.notes}</span>}
+                </div>
+              </div>
+
+              <div className="diet-recipe-header-actions">
+                <Button
+                  variant="secondary"
+                  icon="sparkles"
+                  onClick={() => handleAskPi(activeEntry)}
+                >
+                  Ask Pi
+                </Button>
+
+                {activeBatch.status === 'in_progress' && (
+                  <>
+                    <Button
+                      variant="primary"
+                      icon="check"
+                      disabled={!activeEntry.requirements?.canComplete}
+                      onClick={() => setConfirmKind('complete')}
+                    >
+                      Mark Done
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      icon="close"
+                      onClick={() => setConfirmKind('cancel')}
+                    >
+                      Cancel Batch
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      icon="trash"
+                      onClick={() => setConfirmKind('delete')}
+                    >
+                      Delete
+                    </Button>
+                  </>
+                )}
+
+                {activeBatch.status === 'done' && (
+                  <Button
+                    variant="secondary"
+                    icon="copy"
+                    disabled={duplicating}
+                    onClick={() => void handleDuplicate()}
+                  >
+                    Duplicate as New Batch
+                  </Button>
+                )}
+
+                {activeBatch.status === 'cancelled' && (
+                  <>
+                    <Button
+                      variant="secondary"
+                      icon="copy"
+                      disabled={duplicating}
+                      onClick={() => void handleDuplicate()}
+                    >
+                      Duplicate as New Batch
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      icon="trash"
+                      onClick={() => setConfirmKind('delete')}
+                    >
+                      Delete
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="diet-detail-body">
+              {shortfallBanner && (
+                <Banner tone={shortfallBanner.tone}>{shortfallBanner.text}</Banner>
+              )}
+
+              <section className="diet-section">
+                <div className="diet-section-head">
+                  <h3 className="diet-section-title">Batch Macros</h3>
+                  <Badge tone="neutral">
+                    {summaryPortions} portion{summaryPortions === 1 ? '' : 's'}
+                  </Badge>
+                </div>
+                <div className="diet-macro-strip">
+                  <div className="diet-macro-cell">
+                    <span className="diet-macro-cell-label">Protein</span>
+                    <span className="diet-macro-cell-value">
+                      {roundMacro(summaryMacros.protein)}g
+                    </span>
+                  </div>
+                  <div className="diet-macro-cell">
+                    <span className="diet-macro-cell-label">Carbs</span>
+                    <span className="diet-macro-cell-value">
+                      {roundMacro(summaryMacros.carbs)}g
+                    </span>
+                  </div>
+                  <div className="diet-macro-cell">
+                    <span className="diet-macro-cell-label">Fat</span>
+                    <span className="diet-macro-cell-value">{roundMacro(summaryMacros.fat)}g</span>
+                  </div>
+                  <div className="diet-macro-cell">
+                    <span className="diet-macro-cell-label">Energy</span>
+                    <span className="diet-macro-cell-value">
+                      {computeKcal(summaryMacros)} kcal
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              <section className="diet-section">
+                <div className="diet-section-head">
+                  <h3 className="diet-section-title">Dishes</h3>
+                  {activeBatch.status === 'in_progress' && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon="plus"
+                      onClick={() => setAddRecipeOpen(true)}
+                    >
+                      Add Recipe
+                    </Button>
+                  )}
+                </div>
+
+                {activeBatch.status === 'done' && activeBatch.completedSnapshot ? (
+                  <div className="diet-dish-list">
+                    {activeBatch.completedSnapshot.dishes.map((snap) => {
+                      const liveExists = recipeMap.has(snap.recipeId)
+                      return (
+                        <div key={snap.dishId} className="diet-dish-card">
+                          <div className="diet-dish-head">
+                            <div className="diet-dish-title-block">
+                              {liveExists ? (
+                                <button
+                                  type="button"
+                                  className="diet-dish-link"
+                                  onClick={() => onOpenRecipe(snap.recipeId)}
+                                >
+                                  {snap.recipeTitle}
+                                </button>
+                              ) : (
+                                <span className="diet-dish-title-static">{snap.recipeTitle}</span>
+                              )}
+                              <span className="diet-muted diet-dish-macros">
+                                {formatMacroLine(snap.totalMacros)}
+                              </span>
+                            </div>
+                            <Badge tone="neutral">
+                              {snap.portions} portion{snap.portions === 1 ? '' : 's'}
+                            </Badge>
+                          </div>
+
+                          {snap.resolvedIngredients.length > 0 && (
+                            <div className="diet-dish-resolved-list">
+                              {snap.resolvedIngredients.map((ing) => (
+                                <div key={ing.ingredientId} className="diet-dish-resolved-row">
+                                  <span>
+                                    {ing.label}
+                                    {ing.brand ? ` (${ing.brand})` : ''}
+                                  </span>
+                                  <span className="diet-tabular diet-muted">
+                                    {roundQuantity(ing.totalQuantity)} {ing.unit}
+                                    {ing.choice === 'alternative' ? ' · Alt' : ''}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : activeBatch.dishes.length === 0 ? (
+                  <p className="diet-muted diet-recipe-empty-copy">
+                    No dishes added yet.
+                  </p>
+                ) : (
+                  <div className="diet-dish-list">
+                    {activeBatch.dishes.map((dish) => {
+                      const recipe = recipeMap.get(dish.recipeId)
+                      const dishTotal = activeEntry.requirements?.dishTotals.find(
+                        (t) => t.dishId === dish.dishId
+                      )
+                      const title = recipe?.title ?? `Deleted recipe (${dish.recipeId})`
+                      const altIngredients =
+                        recipe?.ingredients.filter((ing) => ing.alternative !== undefined) ?? []
+                      const isEditable = activeBatch.status === 'in_progress'
+                      const isPending = Boolean(pendingOps[`${activeBatch.id}:${dish.dishId}`])
+                      const displayPortion =
+                        portionDrafts[dish.dishId] ?? String(dish.portions)
+
+                      return (
+                        <div key={dish.dishId} className="diet-dish-card">
+                          <div className="diet-dish-head">
+                            <div className="diet-dish-title-block">
+                              {recipe ? (
+                                <button
+                                  type="button"
+                                  className="diet-dish-link"
+                                  onClick={() => onOpenRecipe(recipe.id)}
+                                >
+                                  {title}
+                                </button>
+                              ) : (
+                                <span className="diet-dish-title-static">{title}</span>
+                              )}
+                              {dishTotal && (
+                                <span className="diet-muted diet-dish-macros">
+                                  {formatMacroLine(dishTotal.totalMacros)}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="diet-dish-controls">
+                              {isEditable ? (
+                                <>
+                                  <div className="diet-portion-stepper">
+                                    <IconButton
+                                      icon="minus"
+                                      size="sm"
+                                      variant="secondary"
+                                      disabled={dish.portions <= 1}
+                                      aria-label={`Decrease portions for ${title}`}
+                                      onClick={() =>
+                                        void handleUpdateBatch(
+                                          activeBatch.id,
+                                          {
+                                            updateDishes: [
+                                              {
+                                                dishId: dish.dishId,
+                                                portions: roundQuantity(dish.portions - 1)
+                                              }
+                                            ]
+                                          },
+                                          `${activeBatch.id}:${dish.dishId}`
+                                        )
+                                      }
+                                    />
+                                    <Input
+                                      type="number"
+                                      min="0.01"
+                                      step="any"
+                                      controlSize="sm"
+                                      className="diet-portion-input"
+                                      aria-label={`Portions for ${title}`}
+                                      value={displayPortion}
+                                      onChange={(e) =>
+                                        setPortionDrafts((prev) => ({
+                                          ...prev,
+                                          [dish.dishId]: e.target.value
+                                        }))
+                                      }
+                                      onBlur={() => commitPortionInput(dish.dishId, dish.portions)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.currentTarget.blur()
+                                        }
+                                      }}
+                                    />
+                                    <IconButton
+                                      icon="plus"
+                                      size="sm"
+                                      variant="secondary"
+                                      aria-label={`Increase portions for ${title}`}
+                                      onClick={() =>
+                                        void handleUpdateBatch(
+                                          activeBatch.id,
+                                          {
+                                            updateDishes: [
+                                              {
+                                                dishId: dish.dishId,
+                                                portions: roundQuantity(dish.portions + 1)
+                                              }
+                                            ]
+                                          },
+                                          `${activeBatch.id}:${dish.dishId}`
+                                        )
+                                      }
+                                    />
+                                  </div>
+                                  <IconButton
+                                    icon="trash"
+                                    size="sm"
+                                    disabled={isPending}
+                                    aria-label={`Remove ${title}`}
+                                    tooltip="Remove dish"
+                                    onClick={() =>
+                                      void handleUpdateBatch(
+                                        activeBatch.id,
+                                        { removeDishIds: [dish.dishId] },
+                                        `${activeBatch.id}:${dish.dishId}`
+                                      )
+                                    }
+                                  />
+                                </>
+                              ) : (
+                                <Badge tone="neutral">
+                                  {dish.portions} portion{dish.portions === 1 ? '' : 's'}
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+
+                          {altIngredients.length > 0 && (
+                            <div className="diet-dish-alts">
+                              {altIngredients.map((ing) => {
+                                const alt = ing.alternative!
+                                const choice =
+                                  dish.ingredientChoices[ing.id] === 'alternative'
+                                    ? 'alternative'
+                                    : 'primary'
+                                const primaryTotal = roundQuantity(
+                                  ing.primary.quantity * dish.portions
+                                )
+                                const altTotal = roundQuantity(alt.quantity * dish.portions)
+                                const primaryCovered = isSpecCovered(
+                                  ing.primary,
+                                  dish.portions,
+                                  inventory
+                                )
+                                const altCovered = isSpecCovered(alt, dish.portions, inventory)
+
+                                return (
+                                  <div key={ing.id} className="diet-alt-toggle-row">
+                                    <span className="diet-alt-toggle-label">Ingredient choice:</span>
+                                    <div className="diet-alt-toggle-buttons">
+                                      <Button
+                                        size="sm"
+                                        variant={choice === 'primary' ? 'primary' : 'secondary'}
+                                        disabled={!isEditable}
+                                        aria-pressed={choice === 'primary'}
+                                        onClick={() => {
+                                          if (choice === 'primary' || !isEditable) return
+                                          void handleUpdateBatch(
+                                            activeBatch.id,
+                                            {
+                                              updateDishes: [
+                                                {
+                                                  dishId: dish.dishId,
+                                                  ingredientChoices: { [ing.id]: 'primary' }
+                                                }
+                                              ]
+                                            },
+                                            `${activeBatch.id}:${dish.dishId}`
+                                          )
+                                        }}
+                                      >
+                                        Primary: {ing.primary.label} ({primaryTotal}{' '}
+                                        {ing.primary.unit})
+                                      </Button>
+                                      <Badge tone={primaryCovered ? 'ok' : 'err'}>
+                                        {primaryCovered ? 'In stock' : 'Short'}
+                                      </Badge>
+                                      <Button
+                                        size="sm"
+                                        variant={
+                                          choice === 'alternative' ? 'primary' : 'secondary'
+                                        }
+                                        disabled={!isEditable}
+                                        aria-pressed={choice === 'alternative'}
+                                        onClick={() => {
+                                          if (choice === 'alternative' || !isEditable) return
+                                          void handleUpdateBatch(
+                                            activeBatch.id,
+                                            {
+                                              updateDishes: [
+                                                {
+                                                  dishId: dish.dishId,
+                                                  ingredientChoices: { [ing.id]: 'alternative' }
+                                                }
+                                              ]
+                                            },
+                                            `${activeBatch.id}:${dish.dishId}`
+                                          )
+                                        }}
+                                      >
+                                        Alternative: {alt.label} ({altTotal} {alt.unit})
+                                      </Button>
+                                      <Badge tone={altCovered ? 'ok' : 'err'}>
+                                        {altCovered ? 'In stock' : 'Short'}
+                                      </Badge>
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {activeBatch.status === 'in_progress' && (
+                <section className="diet-section">
+                  <div className="diet-section-head">
+                    <h3 className="diet-section-title">Requirements &amp; Grocery List</h3>
+                  </div>
+
+                  <Tabs
+                    value={reqFilter}
+                    onChange={setReqFilter}
+                    ariaLabel="Filter requirements"
+                    items={[
+                      { id: 'all', label: 'All', count: reqCounts.all },
+                      { id: 'to_buy', label: 'To Buy', count: reqCounts.toBuy },
+                      { id: 'available', label: 'Available', count: reqCounts.available },
+                      {
+                        id: 'unit_mismatch',
+                        label: 'Unit Mismatch',
+                        count: reqCounts.unitMismatch
+                      }
+                    ]}
+                  />
+
+                  {visibleRequirements.length === 0 ? (
+                    <p className="diet-muted diet-recipe-empty-copy">
+                      No ingredients match this filter.
+                    </p>
+                  ) : (
+                    <div className="diet-recipe-table-wrap">
+                      <table className="diet-table diet-req-table">
+                        <thead>
+                          <tr>
+                            <th>Ingredient</th>
+                            <th>Required</th>
+                            <th>In Stock</th>
+                            <th>To Buy</th>
+                            <th>Status</th>
+                            <th className="diet-table-col-actions">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {visibleRequirements.map((req) => {
+                            const statusMeta = REQ_STATUS_META[req.status]
+                            const sourceSummary = req.sources
+                              .map(
+                                (s) =>
+                                  `${s.recipeTitle} (${s.portions}p) · ${roundQuantity(s.quantity)} ${s.unit}`
+                              )
+                              .join(', ')
+                            const mismatchSummary =
+                              req.status === 'unit_mismatch'
+                                ? req.incompatibleItems
+                                    .map(
+                                      (item) =>
+                                        `${item.brand ? `${item.brand} ` : ''}${roundQuantity(item.quantity)} ${item.unit}`
+                                    )
+                                    .join(', ')
+                                : null
+                            return (
+                              <tr key={req.key}>
+                                <td>
+                                  <div className="diet-item-cell">
+                                    <span className="diet-item-label">{req.label}</span>
+                                    <span className="diet-item-notes">{sourceSummary}</span>
+                                    {mismatchSummary && (
+                                      <span className="diet-mismatch-note">
+                                        In stock as {mismatchSummary} — incompatible with{' '}
+                                        {req.requiredUnit}. Update Inventory or restock in a
+                                        compatible unit.
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="diet-tabular">
+                                  {roundQuantity(req.requiredQuantity)} {req.requiredUnit}
+                                </td>
+                                <td className="diet-tabular">
+                                  {roundQuantity(req.availableQuantity)} {req.availableUnit}
+                                </td>
+                                <td className="diet-tabular">
+                                  {req.missingBase > EPSILON
+                                    ? `${roundQuantity(req.missingQuantity)} ${req.missingUnit}`
+                                    : '—'}
+                                </td>
+                                <td>
+                                  <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
+                                </td>
+                                <td className="diet-table-col-actions">
+                                  {(req.status === 'missing' || req.status === 'partial') && (
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      aria-label={`Restock ${req.label}`}
+                                      onClick={() => setRestockTarget(req)}
+                                    >
+                                      Restock
+                                    </Button>
+                                  )}
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {activeBatch.status === 'done' && activeBatch.completedSnapshot && (
+                <section className="diet-section">
+                  <div className="diet-section-head">
+                    <h3 className="diet-section-title">Consumed Inventory</h3>
+                    <Badge tone="ok">Frozen snapshot</Badge>
+                  </div>
+                  <div className="diet-recipe-table-wrap">
+                    <table className="diet-table">
+                      <thead>
+                        <tr>
+                          <th>Item</th>
+                          <th>Brand</th>
+                          <th>Deducted</th>
+                          <th>Remaining at Completion</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeBatch.completedSnapshot.deductions.map((d) => (
+                          <tr key={`${d.inventoryItemId}-${d.unit}`}>
+                            <td className="diet-item-label">{d.label}</td>
+                            <td className="diet-muted">{d.brand || '—'}</td>
+                            <td className="diet-tabular">
+                              {roundQuantity(d.deductedQuantity)} {d.unit}
+                            </td>
+                            <td className="diet-tabular">
+                              {roundQuantity(d.remainingQuantity)} {d.unit}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+
+              {activeBatch.status === 'cancelled' && (
+                <Banner tone="info">
+                  This batch was cancelled. No inventory items were deducted.
+                </Banner>
+              )}
+            </div>
+          </>
+        )}
+      </section>
+
+      <NewBatchDialog
+        open={newBatchOpen}
+        containerRef={containerRef}
+        onClose={() => setNewBatchOpen(false)}
+        onCreate={handleCreateBatch}
+      />
+
+      <AddRecipeDialog
+        open={addRecipeOpen}
+        recipes={recipes}
+        containerRef={containerRef}
+        onClose={() => setAddRecipeOpen(false)}
+        onAdd={handleAddRecipe}
+      />
+
+      <BatchRestockDialog
+        open={Boolean(restockTarget)}
+        requirement={restockTarget}
+        inventory={inventory}
+        containerRef={containerRef}
+        onClose={() => setRestockTarget(null)}
+        onSubmit={handleRestockSubmit}
+      />
+
+      {confirmKind === 'complete' && activeEntry && (
+        <ConfirmDialog
+          request={{
+            title: `Complete "${activeEntry.batch.title}"?`,
+            detail: buildDeductionSummary(activeEntry),
+            confirmLabel: 'Mark Done',
+            cancelLabel: 'Cancel'
+          }}
+          onResult={(confirmed) => void handleConfirmResult(confirmed)}
+        />
+      )}
+
+      {confirmKind === 'cancel' && activeBatch && (
+        <ConfirmDialog
+          request={{
+            title: 'Cancel batch?',
+            detail: `Cancel "${activeBatch.title}"? No inventory items will be deducted.`,
+            confirmLabel: 'Cancel Batch',
+            cancelLabel: 'Keep Batch',
+            danger: true
+          }}
+          onResult={(confirmed) => void handleConfirmResult(confirmed)}
+        />
+      )}
+
+      {confirmKind === 'delete' && activeBatch && (
+        <ConfirmDialog
+          request={{
+            title: 'Delete batch?',
+            detail: `Permanently delete "${activeBatch.title}"?`,
+            confirmLabel: 'Delete',
+            cancelLabel: 'Cancel',
+            danger: true
+          }}
+          onResult={(confirmed) => void handleConfirmResult(confirmed)}
+        />
+      )}
+    </div>
+  )
+}

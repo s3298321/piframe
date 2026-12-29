@@ -1083,6 +1083,185 @@
   font-size: 0.74rem;
 }
 
+/* ---------- Batches View ---------- */
+
+.diet-batch-status-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.diet-batch-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.diet-batch-group + .diet-batch-group {
+  margin-top: 8px;
+}
+
+.diet-batch-group-label {
+  padding: 2px 8px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.diet-batch-heading-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.diet-batch-title-edit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.diet-batch-title-edit .pf-input {
+  min-width: 200px;
+  max-width: 340px;
+}
+
+.diet-batch-locked-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.diet-dish-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diet-dish-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control, 6px);
+  background: var(--card);
+}
+
+.diet-dish-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.diet-dish-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.diet-dish-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.diet-dish-link:hover {
+  text-decoration: underline;
+}
+
+.diet-dish-title-static {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.diet-dish-macros {
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.diet-dish-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.diet-portion-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.diet-portion-input {
+  width: 64px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.diet-dish-alts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pane-divider);
+}
+
+.diet-alt-toggle-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diet-alt-toggle-label {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.diet-alt-toggle-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.diet-dish-resolved-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--pane-divider);
+}
+
+.diet-dish-resolved-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--fg);
+}
+
+.diet-mismatch-note {
+  font-size: 0.72rem;
+  color: var(--warn, var(--fg));
+}
+
 @media (max-width: 720px) {
   .diet-split {
     grid-template-columns: 1fr;

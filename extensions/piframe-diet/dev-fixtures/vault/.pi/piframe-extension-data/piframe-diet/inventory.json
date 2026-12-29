@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "inv-chicken",
+      "label": "Chicken Breast",
+      "brand": "Kirkland",
+      "quantity": 500,
+      "unit": "g",
+      "macros": { "protein": 31, "carbs": 0, "fat": 3.6 },
+      "macroBasis": { "amount": 100, "unit": "g" },
+      "notes": "Boneless skinless fillets, chilled",
+      "createdAt": "2026-12-20T09:00:00.000Z",
+      "updatedAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "id": "inv-turkey",
+      "label": "Turkey Breast",
+      "brand": "Jennie-O",
+      "quantity": 450,
+      "unit": "g",
+      "macros": { "protein": 29, "carbs": 0, "fat": 1.8 },
+      "macroBasis": { "amount": 100, "unit": "g" },
+      "notes": "Lean alternative for meal prep",
+      "createdAt": "2026-12-20T09:05:00.000Z",
+      "updatedAt": "2026-12-27T12:00:00.000Z"
+    },
+    {
+      "id": "inv-rice",
+      "label": "Jasmine Rice",
+      "brand": "Royal",
+      "quantity": 100,
+      "unit": "g",
+      "macros": { "protein": 7, "carbs": 79, "fat": 0.6 },
+      "macroBasis": { "amount": 100, "unit": "g" },
+      "notes": "Dry weight",
+      "createdAt": "2026-12-19T14:00:00.000Z",
+      "updatedAt": "2026-12-26T15:00:00.000Z"
+    },
+    {
+      "id": "inv-lemon",
+      "label": "Lemon",
+      "brand": "",
+      "quantity": 0,
+      "unit": "pcs",
+      "macros": { "protein": 0.6, "carbs": 5, "fat": 0.2 },
+      "macroBasis": { "amount": 1, "unit": "pcs" },
+      "notes": "Out of stock; restock before cooking",
+      "createdAt": "2026-12-18T11:00:00.000Z",
+      "updatedAt": "2026-12-28T08:00:00.000Z"
+    },
+    {
+      "id": "inv-oil",
+      "label": "Olive Oil",
+      "brand": "California Olive Ranch",
+      "quantity": 500,
+      "unit": "ml",
+      "macros": { "protein": 0, "carbs": 0, "fat": 92 },
+      "macroBasis": { "amount": 100, "unit": "ml" },
+      "createdAt": "2026-12-15T10:00:00.000Z",
+      "updatedAt": "2026-12-20T10:00:00.000Z"
+    },
+    {
+      "id": "inv-oats",
+      "label": "Rolled Oats",
+      "brand": "Quaker",
+      "quantity": 800,
+      "unit": "g",
+      "macros": { "protein": 13, "carbs": 67, "fat": 7 },
+      "macroBasis": { "amount": 100, "unit": "g" },
+      "createdAt": "2026-12-15T10:10:00.000Z",
+      "updatedAt": "2026-12-21T16:30:00.000Z"
+    },
+    {
+      "id": "inv-yogurt",
+      "label": "Greek Yogurt",
+      "brand": "Fage",
+      "quantity": 500,
+      "unit": "g",
+      "macros": { "protein": 10, "carbs": 3.6, "fat": 0.4 },
+      "macroBasis": { "amount": 100, "unit": "g" },
+      "notes": "0% plain",
+      "createdAt": "2026-12-16T09:00:00.000Z",
+      "updatedAt": "2026-12-21T16:30:00.000Z"
+    },
+    {
+      "id": "inv-berries",
+      "label": "Mixed Berries",
+      "brand": "Wyman's",
+      "quantity": 150,
+      "unit": "g",
+      "macros": { "protein": 0.7, "carbs": 12, "fat": 0.3 },
+      "macroBasis": { "amount": 100, "unit": "g" },
+      "notes": "Frozen blend",
+      "createdAt": "2026-12-17T18:00:00.000Z",
+      "updatedAt": "2026-12-21T16:30:00.000Z"
+    }
+  ]
+}
