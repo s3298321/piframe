@@ -469,18 +469,12 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     await flush()
     await openCookbookTab(host)
 
-    // Ask Pi
+    // Recipe header does not render an Ask Pi button
     const cookbookPane = host.querySelector('[data-diet-pane="cookbook"]') as HTMLElement
     const askBtn = Array.from(cookbookPane.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Ask Pi')
-    )!
-    await act(async () => {
-      click(askBtn)
-    })
-    expect(mock.askAbout).toHaveBeenCalledTimes(1)
-    const quote = mock.askAbout.mock.calls[0][0]
-    expect(quote.meta?.label).toBe('Teriyaki Beef Bowl')
-    expect(String(quote.meta?.context)).toContain('rcp-42')
+    )
+    expect(askBtn).toBeUndefined()
 
     // Add to existing in_progress batch (done batch should not appear)
     const addBatchTrigger = Array.from(host.querySelectorAll('button')).find((b) =>

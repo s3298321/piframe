@@ -525,13 +525,6 @@ export function CookbookView({
                 />
                 <Button
                   variant="secondary"
-                  icon="sparkles"
-                  onClick={() => handleAskPi(activeRecipe)}
-                >
-                  Ask Pi
-                </Button>
-                <Button
-                  variant="secondary"
                   icon="edit"
                   onClick={() => {
                     setActionError(null)
