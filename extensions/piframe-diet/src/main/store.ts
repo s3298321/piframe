@@ -354,9 +354,17 @@ function validateUnit(value: unknown, field: string): string {
   return normalized
 }
 
+function validatePositiveQuantity(value: unknown, field: string): number {
+  const rounded = roundQuantity(validatePositiveNumber(value, field))
+  if (rounded <= 0) {
+    throw new DietValidationError(`Field "${field}" must be at least 0.001`)
+  }
+  return rounded
+}
+
 function validateMultiplier(value: unknown, field = 'multiplier'): number {
   if (value === undefined) return 1
-  return roundQuantity(validatePositiveNumber(value, field))
+  return validatePositiveQuantity(value, field)
 }
 
 function validateCalendarDate(value: unknown, field = 'date'): string {
@@ -398,7 +406,7 @@ function validateMacroBasis(value: unknown, field: string): MacroBasis {
     throw new DietValidationError(`Field "${field}" must be an object with amount and unit`)
   }
   return {
-    amount: roundQuantity(validatePositiveNumber(value.amount, `${field}.amount`)),
+    amount: validatePositiveQuantity(value.amount, `${field}.amount`),
     unit: validateUnit(value.unit, `${field}.unit`)
   }
 }
@@ -460,7 +468,7 @@ function normalizeIngredientSpec(raw: unknown, field: string): RecipeIngredientS
   const unit = validateUnit(raw.unit, `${field}.unit`)
   const spec: RecipeIngredientSpec = {
     label: validateNonEmptyString(raw.label, `${field}.label`),
-    quantity: roundQuantity(validatePositiveNumber(raw.quantity, `${field}.quantity`)),
+    quantity: validatePositiveQuantity(raw.quantity, `${field}.quantity`),
     unit
   }
   const brand = validateOptionalText(raw.brand, `${field}.brand`)
@@ -1114,7 +1122,7 @@ export class DietStore {
         source: 'batch',
         batchId: assertSafeId(raw.batchId, 'batch'),
         dishId: assertSafeId(raw.dishId, 'dish'),
-        portions: roundQuantity(validatePositiveNumber(raw.portions, 'portions'))
+        portions: validatePositiveQuantity(raw.portions, 'portions')
       }
     }
     if (raw.source === 'cookbook') {
@@ -1122,7 +1130,7 @@ export class DietStore {
         ...base,
         source: 'cookbook',
         recipeId: assertSafeId(raw.recipeId, 'recipe'),
-        portions: roundQuantity(validatePositiveNumber(raw.portions, 'portions')),
+        portions: validatePositiveQuantity(raw.portions, 'portions'),
         multiplier: validateMultiplier(raw.multiplier, 'multiplier'),
         ingredientChoices: isPlainObject(raw.ingredientChoices)
           ? ({ ...raw.ingredientChoices } as Record<string, 'primary' | 'alternative'>)
@@ -1134,7 +1142,7 @@ export class DietStore {
         ...base,
         source: 'inventory',
         inventoryItemId: assertSafeId(raw.inventoryItemId, 'inventory item'),
-        quantity: roundQuantity(validatePositiveNumber(raw.quantity, 'quantity')),
+        quantity: validatePositiveQuantity(raw.quantity, 'quantity'),
         unit: validateUnit(raw.unit, 'unit')
       }
     }
@@ -1316,7 +1324,7 @@ export class DietStore {
     }
     const dishId =
       raw.dishId !== undefined ? assertSafeId(raw.dishId, 'dish') : generateId('dsh')
-    const portions = roundQuantity(validatePositiveNumber(raw.portions, 'portions'))
+    const portions = validatePositiveQuantity(raw.portions, 'portions')
     const multiplier = validateMultiplier(raw.multiplier, 'multiplier')
     const validatedExplicit = validateIngredientChoicesMap(
       raw.ingredientChoices,
@@ -1452,7 +1460,7 @@ export class DietStore {
     if (!isPlainObject(input)) {
       throw new DietValidationError('restockInventoryItem input must be an object')
     }
-    const quantity = roundQuantity(validatePositiveNumber(input.quantity, 'quantity'))
+    const quantity = validatePositiveQuantity(input.quantity, 'quantity')
     const restockUnit = validateUnit(input.unit, 'unit')
     const items = this.readInventoryItems()
 
@@ -2098,7 +2106,7 @@ export class DietStore {
           }
           const portions =
             upd.portions !== undefined
-              ? roundQuantity(validatePositiveNumber(upd.portions, 'portions'))
+              ? validatePositiveQuantity(upd.portions, 'portions')
               : current.portions
           const multiplier =
             upd.multiplier !== undefined
@@ -2406,7 +2414,7 @@ export class DietStore {
     if (input.source === 'batch') {
       const batchId = assertSafeId(input.batchId, 'batch')
       const dishId = assertSafeId(input.dishId, 'dish')
-      const portions = roundQuantity(validatePositiveNumber(input.portions, 'portions'))
+      const portions = validatePositiveQuantity(input.portions, 'portions')
       const batch = batches.find((b) => b.id === batchId)
       if (!batch) {
         throw new DietNotFoundError(`Batch not found: "${batchId}"`)
@@ -2430,7 +2438,7 @@ export class DietStore {
       if (!recipe) {
         throw new DietNotFoundError(`Recipe not found: "${recipeId}"`)
       }
-      const portions = roundQuantity(validatePositiveNumber(input.portions, 'portions'))
+      const portions = validatePositiveQuantity(input.portions, 'portions')
       const multiplier = validateMultiplier(input.multiplier, 'multiplier')
       const validatedExplicit = validateIngredientChoicesMap(
         input.ingredientChoices,
@@ -2457,7 +2465,7 @@ export class DietStore {
       if (!item) {
         throw new DietNotFoundError(`Inventory item not found: "${inventoryItemId}"`)
       }
-      const quantity = roundQuantity(validatePositiveNumber(input.quantity, 'quantity'))
+      const quantity = validatePositiveQuantity(input.quantity, 'quantity')
       const unit = validateUnit(input.unit, 'unit')
       if (!areUnitsCompatible(unit, item.unit)) {
         throw new DietUnitMismatchError(
@@ -2573,7 +2581,7 @@ export class DietStore {
         patch.dishId !== undefined ? assertSafeId(patch.dishId, 'dish') : existing.dishId
       const nextPortions =
         patch.portions !== undefined
-          ? roundQuantity(validatePositiveNumber(patch.portions, 'portions'))
+          ? validatePositiveQuantity(patch.portions, 'portions')
           : existing.portions
       const refChanged = nextBatchId !== existing.batchId || nextDishId !== existing.dishId
       const increasedPortions = nextPortions > existing.portions + EPSILON
@@ -2627,7 +2635,7 @@ export class DietStore {
       }
       const nextPortions =
         patch.portions !== undefined
-          ? roundQuantity(validatePositiveNumber(patch.portions, 'portions'))
+          ? validatePositiveQuantity(patch.portions, 'portions')
           : existing.portions
       const nextMultiplier =
         patch.multiplier !== undefined
@@ -2670,7 +2678,7 @@ export class DietStore {
           : existing.inventoryItemId
       const nextQuantity =
         patch.quantity !== undefined
-          ? roundQuantity(validatePositiveNumber(patch.quantity, 'quantity'))
+          ? validatePositiveQuantity(patch.quantity, 'quantity')
           : existing.quantity
       const nextUnit =
         patch.unit !== undefined ? validateUnit(patch.unit, 'unit') : existing.unit

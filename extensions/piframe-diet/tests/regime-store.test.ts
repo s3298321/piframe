@@ -692,4 +692,99 @@ describe('DietStore — Regime From Cookbook & From Inventory strict gate & loss
     // Confirm DietConflictError still protects done batches (sanity import check)
     expect(DietConflictError).toBeDefined()
   })
+
+  it('rejects tiny positive portions, multipliers, and quantities that round to 0 so files are never bricked', () => {
+    const { chicken } = addChickenAndRice()
+    const recipe = createChickenBowlRecipe()
+    const batch = store.createBatch({
+      title: 'Tiny Guard Prep',
+      dishes: [{ recipeId: recipe.id, portions: 2 }]
+    })
+    const dishId = batch.batch.dishes[0].dishId
+
+    expect(() =>
+      store.addRegimeEntry({
+        date: '2026-12-29',
+        mealSlot: 'lunch',
+        source: 'batch',
+        batchId: batch.batch.id,
+        dishId,
+        portions: 0.0004
+      })
+    ).toThrow(DietValidationError)
+
+    expect(() =>
+      store.addRegimeEntry({
+        date: '2026-12-29',
+        mealSlot: 'lunch',
+        source: 'cookbook',
+        recipeId: recipe.id,
+        portions: 0.0004
+      })
+    ).toThrow(DietValidationError)
+
+    expect(() =>
+      store.addRegimeEntry({
+        date: '2026-12-29',
+        mealSlot: 'lunch',
+        source: 'cookbook',
+        recipeId: recipe.id,
+        portions: 1,
+        multiplier: 0.0004
+      })
+    ).toThrow(DietValidationError)
+
+    expect(() =>
+      store.addRegimeEntry({
+        date: '2026-12-29',
+        mealSlot: 'breakfast',
+        source: 'inventory',
+        inventoryItemId: chicken.id,
+        quantity: 0.0004,
+        unit: 'g'
+      })
+    ).toThrow(DietValidationError)
+
+    // Verify updateRegimeEntry rejects 0.0004 for all three sources as well.
+    const batchEntry = store.addRegimeEntry({
+      date: '2026-12-29',
+      mealSlot: 'lunch',
+      source: 'batch',
+      batchId: batch.batch.id,
+      dishId,
+      portions: 1
+    })
+    const cookbookEntry = store.addRegimeEntry({
+      date: '2026-12-29',
+      mealSlot: 'dinner',
+      source: 'cookbook',
+      recipeId: recipe.id,
+      portions: 1,
+      multiplier: 1
+    })
+    const invEntry = store.addRegimeEntry({
+      date: '2026-12-29',
+      mealSlot: 'breakfast',
+      source: 'inventory',
+      inventoryItemId: chicken.id,
+      quantity: 100,
+      unit: 'g'
+    })
+
+    expect(() =>
+      store.updateRegimeEntry('2026-12-29', batchEntry.entry.id, { portions: 0.0004 })
+    ).toThrow(DietValidationError)
+    expect(() =>
+      store.updateRegimeEntry('2026-12-29', cookbookEntry.entry.id, { portions: 0.0004 })
+    ).toThrow(DietValidationError)
+    expect(() =>
+      store.updateRegimeEntry('2026-12-29', cookbookEntry.entry.id, { multiplier: 0.0004 })
+    ).toThrow(DietValidationError)
+    expect(() =>
+      store.updateRegimeEntry('2026-12-29', invEntry.entry.id, { quantity: 0.0004 })
+    ).toThrow(DietValidationError)
+
+    // Day file remains readable and valid.
+    expect(store.getRegimeDay('2026-12-29').entries).toHaveLength(3)
+  })
 })

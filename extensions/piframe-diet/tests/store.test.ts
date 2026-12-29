@@ -756,7 +756,7 @@ describe('DietStore — batch lifecycle, strict gate, immutability & recipe dele
       macrosPerPortion: { protein: 60, carbs: 0, fat: 7 }
     })
 
-    // Invalid multipliers are rejected on createBatch.
+    // Invalid multipliers (including values > 0 that round to 0 at 3 decimals) are rejected on createBatch.
     expect(() =>
       store.createBatch({
         title: 'Bad Batch',
@@ -767,6 +767,18 @@ describe('DietStore — batch lifecycle, strict gate, immutability & recipe dele
       store.createBatch({
         title: 'Bad Batch',
         dishes: [{ recipeId: recipe.id, portions: 1, multiplier: -0.5 }]
+      })
+    ).toThrow(DietValidationError)
+    expect(() =>
+      store.createBatch({
+        title: 'Bad Batch',
+        dishes: [{ recipeId: recipe.id, portions: 1, multiplier: 0.0004 }]
+      })
+    ).toThrow(DietValidationError)
+    expect(() =>
+      store.createBatch({
+        title: 'Bad Batch',
+        dishes: [{ recipeId: recipe.id, portions: 0.0004 }]
       })
     ).toThrow(DietValidationError)
 
@@ -793,6 +805,16 @@ describe('DietStore — batch lifecycle, strict gate, immutability & recipe dele
     expect(() =>
       store.updateBatch(created.batch.id, {
         updateDishes: [{ dishId, multiplier: Number.NaN }]
+      })
+    ).toThrow(DietValidationError)
+    expect(() =>
+      store.updateBatch(created.batch.id, {
+        updateDishes: [{ dishId, multiplier: 0.0004 }]
+      })
+    ).toThrow(DietValidationError)
+    expect(() =>
+      store.updateBatch(created.batch.id, {
+        updateDishes: [{ dishId, portions: 0.0004 }]
       })
     ).toThrow(DietValidationError)
 
