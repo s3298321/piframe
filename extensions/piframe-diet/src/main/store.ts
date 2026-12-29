@@ -1069,7 +1069,15 @@ export class DietStore {
     const id = assertSafeId(raw.id, 'regime entry')
     const mealSlot = validateMealSlot(raw.mealSlot, 'mealSlot')
     const status = validateRegimeStatus(raw.status, 'status')
-    const date = raw.date !== undefined ? validateCalendarDate(raw.date, 'date') : expectedDate
+    let date = expectedDate
+    if (raw.date !== undefined) {
+      date = validateCalendarDate(raw.date, 'date')
+      if (date !== expectedDate) {
+        throw new DietValidationError(
+          `Regime entry "${id}" date "${date}" does not match day file "${expectedDate}" in ${fileLabel}`
+        )
+      }
+    }
     const createdAt = typeof raw.createdAt === 'string' ? raw.createdAt : nextTimestamp()
     const updatedAt = typeof raw.updatedAt === 'string' ? raw.updatedAt : createdAt
     const consumedAt = typeof raw.consumedAt === 'string' ? raw.consumedAt : null
@@ -1079,16 +1087,38 @@ export class DietStore {
     if (isPlainObject(raw.consumedSnapshot)) {
       const rawSnap = raw.consumedSnapshot
       const rawMacros = isPlainObject(rawSnap.macros) ? rawSnap.macros : { protein: 0, carbs: 0, fat: 0 }
-      const deductions: RegimeDeductionRecord[] = Array.isArray(rawSnap.deductions)
-        ? rawSnap.deductions.map((d) => {
-            const rec = d as RegimeDeductionRecord
-            return {
-              ...rec,
-              macros: { ...rec.macros },
-              macroBasis: { ...rec.macroBasis }
-            }
-          })
-        : []
+      let deductions: RegimeDeductionRecord[] = []
+      if (rawSnap.deductions !== undefined) {
+        if (!Array.isArray(rawSnap.deductions)) {
+          throw new DietValidationError(
+            `Invalid consumedSnapshot.deductions in ${fileLabel}: expected an array`
+          )
+        }
+        deductions = rawSnap.deductions.map((d, idx) => {
+          const field = `consumedSnapshot.deductions[${idx}]`
+          if (!isPlainObject(d)) {
+            throw new DietValidationError(`Invalid ${field} in ${fileLabel}: expected an object`)
+          }
+          if (typeof d.brand !== 'string') {
+            throw new DietValidationError(`Field "${field}.brand" must be a string`)
+          }
+          return {
+            inventoryItemId: assertSafeId(d.inventoryItemId, `${field}.inventoryItemId`),
+            label: validateNonEmptyString(d.label, `${field}.label`),
+            brand: d.brand,
+            deductedQuantity: validatePositiveQuantity(
+              d.deductedQuantity,
+              `${field}.deductedQuantity`
+            ),
+            unit: validateUnit(d.unit, `${field}.unit`),
+            remainingQuantity: roundQuantity(
+              validateNonNegativeNumber(d.remainingQuantity, `${field}.remainingQuantity`)
+            ),
+            macros: validateMacros(d.macros, `${field}.macros`),
+            macroBasis: validateMacroBasis(d.macroBasis, `${field}.macroBasis`)
+          }
+        })
+      }
       consumedSnapshot = {
         title: typeof rawSnap.title === 'string' ? rawSnap.title : 'Unknown entry',
         macros: {
@@ -1126,15 +1156,29 @@ export class DietStore {
       }
     }
     if (raw.source === 'cookbook') {
+      const ingredientChoices: Record<string, 'primary' | 'alternative'> = {}
+      if (raw.ingredientChoices !== undefined) {
+        if (!isPlainObject(raw.ingredientChoices)) {
+          throw new DietValidationError(
+            `Invalid ingredientChoices in ${fileLabel}: expected an object`
+          )
+        }
+        for (const [ingId, choice] of Object.entries(raw.ingredientChoices)) {
+          if (choice !== 'primary' && choice !== 'alternative') {
+            throw new DietValidationError(
+              `Invalid ingredient choice "${String(choice)}" for "${ingId}" in ${fileLabel}`
+            )
+          }
+          ingredientChoices[ingId] = choice
+        }
+      }
       return {
         ...base,
         source: 'cookbook',
         recipeId: assertSafeId(raw.recipeId, 'recipe'),
         portions: validatePositiveQuantity(raw.portions, 'portions'),
         multiplier: validateMultiplier(raw.multiplier, 'multiplier'),
-        ingredientChoices: isPlainObject(raw.ingredientChoices)
-          ? ({ ...raw.ingredientChoices } as Record<string, 'primary' | 'alternative'>)
-          : {}
+        ingredientChoices
       }
     }
     if (raw.source === 'inventory') {
@@ -1228,7 +1272,8 @@ export class DietStore {
       throw new DietInsufficientInventoryError({
         missingRecipeIds: [],
         shortfalls: evalResult.shortfalls,
-        emptyBatch: false
+        emptyBatch: false,
+        prefix: 'Cannot consume regime entry due to insufficient inventory'
       })
     }
     throw new DietValidationError(evalResult.blockers.join(' ') || 'Cannot consume regime entry.')

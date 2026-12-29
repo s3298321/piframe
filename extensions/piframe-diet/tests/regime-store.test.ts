@@ -468,7 +468,8 @@ describe('DietStore — Regime From Cookbook & From Inventory strict gate & loss
     store.updateInventoryItem(rice.id, { quantity: 50 })
     const invBeforeFail = fs.readFileSync(inventoryFile(), 'utf8')
     const dayBeforeFail = fs.readFileSync(regimeDayFile('2026-12-29'), 'utf8')
-    expect(() =>
+    let cookbookErr: unknown
+    try {
       store.addRegimeEntry({
         date: '2026-12-29',
         mealSlot: 'dinner',
@@ -478,7 +479,14 @@ describe('DietStore — Regime From Cookbook & From Inventory strict gate & loss
         multiplier: 1.1,
         consumeNow: true
       })
-    ).toThrow(DietInsufficientInventoryError)
+    } catch (err) {
+      cookbookErr = err
+    }
+    expect(cookbookErr).toBeInstanceOf(DietInsufficientInventoryError)
+    expect((cookbookErr as Error).message).toMatch(
+      /^Cannot consume regime entry due to insufficient inventory/
+    )
+    expect((cookbookErr as Error).message).not.toContain('Cannot complete batch')
     expect(fs.readFileSync(inventoryFile(), 'utf8')).toBe(invBeforeFail)
     expect(fs.readFileSync(regimeDayFile('2026-12-29'), 'utf8')).toBe(dayBeforeFail)
 
@@ -666,7 +674,8 @@ describe('DietStore — Regime From Cookbook & From Inventory strict gate & loss
 
     // Over-sized inventory entry throws DietInsufficientInventoryError with zero writes on consumeNow.
     const dayBefore = fs.readFileSync(regimeDayFile('2026-12-29'), 'utf8')
-    expect(() =>
+    let invErr: unknown
+    try {
       store.addRegimeEntry({
         date: '2026-12-29',
         mealSlot: 'dinner',
@@ -676,7 +685,14 @@ describe('DietStore — Regime From Cookbook & From Inventory strict gate & loss
         unit: 'pcs',
         consumeNow: true
       })
-    ).toThrow(DietInsufficientInventoryError)
+    } catch (err) {
+      invErr = err
+    }
+    expect(invErr).toBeInstanceOf(DietInsufficientInventoryError)
+    expect((invErr as Error).message).toMatch(
+      /^Cannot consume regime entry due to insufficient inventory/
+    )
+    expect((invErr as Error).message).not.toContain('Cannot complete batch')
     expect(fs.readFileSync(regimeDayFile('2026-12-29'), 'utf8')).toBe(dayBefore)
 
     // Consuming a batch entry after deleting its recipe leaves frozen batch snapshot untouched.
@@ -786,5 +802,91 @@ describe('DietStore — Regime From Cookbook & From Inventory strict gate & loss
 
     // Day file remains readable and valid.
     expect(store.getRegimeDay('2026-12-29').entries).toHaveLength(3)
+  })
+
+  it('rejects malformed regime entry disk schemas (mismatched date, invalid consumedSnapshot.deductions, invalid ingredientChoices)', () => {
+    const validDeduction = {
+      inventoryItemId: 'inv-1234abcd',
+      label: 'Greek Yogurt',
+      brand: 'Fage',
+      deductedQuantity: 100,
+      unit: 'g',
+      remainingQuantity: 200,
+      macros: { protein: 10, carbs: 4, fat: 0 },
+      macroBasis: { amount: 100, unit: 'g' }
+    }
+
+    const writeDay = (entry: Record<string, unknown>) => {
+      fs.mkdirSync(regimeDir(), { recursive: true })
+      fs.writeFileSync(
+        regimeDayFile('2026-12-29'),
+        JSON.stringify({ version: 1, date: '2026-12-29', entries: [entry] })
+      )
+    }
+
+    const baseConsumedEntry = (deductions: unknown) => ({
+      id: 'reg-1234abcd',
+      date: '2026-12-29',
+      mealSlot: 'breakfast',
+      source: 'inventory',
+      inventoryItemId: 'inv-1234abcd',
+      quantity: 100,
+      unit: 'g',
+      status: 'consumed',
+      createdAt: '2026-12-29T08:00:00.000Z',
+      updatedAt: '2026-12-29T08:00:00.000Z',
+      consumedAt: '2026-12-29T08:00:00.000Z',
+      consumedSnapshot: {
+        title: 'Greek Yogurt',
+        macros: { protein: 10, carbs: 4, fat: 0 },
+        kcal: 56,
+        deductions
+      }
+    })
+
+    // Mismatched entry.date relative to day filename
+    writeDay({
+      ...baseConsumedEntry([validDeduction]),
+      date: '2026-12-30'
+    })
+    expect(() => store.getRegimeDay('2026-12-29')).toThrow(DietValidationError)
+
+    // Non-array deductions and malformed deduction entries
+    const badDeductionsList: unknown[] = [
+      'not-an-array',
+      ['not-an-object'],
+      [{ ...validDeduction, inventoryItemId: '../escape' }],
+      [{ ...validDeduction, label: '   ' }],
+      [{ ...validDeduction, brand: 42 }],
+      [{ ...validDeduction, deductedQuantity: 0 }],
+      [{ ...validDeduction, deductedQuantity: -1 }],
+      [{ ...validDeduction, remainingQuantity: -5 }],
+      [{ ...validDeduction, unit: '' }],
+      [{ ...validDeduction, macros: null }],
+      [{ ...validDeduction, macroBasis: { amount: 0, unit: 'g' } }]
+    ]
+    for (const badDeductions of badDeductionsList) {
+      writeDay(baseConsumedEntry(badDeductions))
+      expect(() => store.getRegimeDay('2026-12-29')).toThrow(DietValidationError)
+    }
+
+    // Invalid ingredientChoices shape and value on cookbook entry
+    for (const badChoices of ['bad', ['primary'], { 'ing-1': 'substitute' }]) {
+      writeDay({
+        id: 'reg-5678ef01',
+        date: '2026-12-29',
+        mealSlot: 'lunch',
+        source: 'cookbook',
+        recipeId: 'rcp-1234abcd',
+        portions: 1,
+        multiplier: 1,
+        ingredientChoices: badChoices,
+        status: 'planned',
+        createdAt: '2026-12-29T08:00:00.000Z',
+        updatedAt: '2026-12-29T08:00:00.000Z',
+        consumedAt: null
+      })
+      expect(() => store.getRegimeDay('2026-12-29')).toThrow(DietValidationError)
+    }
   })
 })

@@ -1327,4 +1327,224 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
 
     wrapper.remove()
   })
+
+  it('gates batch unallocated portions in live preview, adds back self in Edit mode, and keeps Save Changes enabled when reducing an over-allocated entry', async () => {
+    const today = formatLocalDate()
+    const fixture = makeFixtureData(today)
+    const twoPortionBatch: Batch = {
+      id: 'bat-two',
+      title: 'Two Portion Prep',
+      status: 'done',
+      dishes: [
+        {
+          dishId: 'dsh-two-1',
+          recipeId: 'rcp-bowl',
+          portions: 2,
+          multiplier: 1,
+          ingredientChoices: { 'ing-meat': 'primary' }
+        }
+      ],
+      createdAt: '2026-12-20T09:00:00.000Z',
+      updatedAt: '2026-12-20T12:00:00.000Z',
+      preparedAt: '2026-12-20T12:00:00.000Z',
+      cancelledAt: null,
+      completedSnapshot: {
+        dishes: [
+          {
+            dishId: 'dsh-two-1',
+            recipeId: 'rcp-bowl',
+            recipeTitle: 'Chicken Rice Bowl',
+            portions: 2,
+            multiplier: 1,
+            macrosPerPortion: { protein: 40, carbs: 50, fat: 8 },
+            totalMacros: { protein: 80, carbs: 100, fat: 16 },
+            resolvedIngredients: []
+          }
+        ],
+        totalPortions: 2,
+        totalMacros: { protein: 80, carbs: 100, fat: 16 },
+        deductions: []
+      }
+    }
+    const overBatch: Batch = {
+      id: 'bat-over',
+      title: 'Shrunk Prep',
+      status: 'done',
+      dishes: [
+        {
+          dishId: 'dsh-over-1',
+          recipeId: 'rcp-bowl',
+          portions: 1.5,
+          multiplier: 1,
+          ingredientChoices: { 'ing-meat': 'primary' }
+        }
+      ],
+      createdAt: '2026-12-20T09:00:00.000Z',
+      updatedAt: '2026-12-20T12:00:00.000Z',
+      preparedAt: '2026-12-20T12:00:00.000Z',
+      cancelledAt: null,
+      completedSnapshot: {
+        dishes: [
+          {
+            dishId: 'dsh-over-1',
+            recipeId: 'rcp-bowl',
+            recipeTitle: 'Chicken Rice Bowl',
+            portions: 1.5,
+            multiplier: 1,
+            macrosPerPortion: { protein: 40, carbs: 50, fat: 8 },
+            totalMacros: { protein: 60, carbs: 75, fat: 12 },
+            resolvedIngredients: []
+          }
+        ],
+        totalPortions: 1.5,
+        totalMacros: { protein: 60, carbs: 75, fat: 12 },
+        deductions: []
+      }
+    }
+    const plannedOne: RegimeEntry = {
+      id: 'reg-two-planned',
+      date: today,
+      mealSlot: 'lunch',
+      source: 'batch',
+      batchId: 'bat-two',
+      dishId: 'dsh-two-1',
+      portions: 1,
+      status: 'planned',
+      createdAt: '2026-12-29T08:00:00.000Z',
+      updatedAt: '2026-12-29T08:00:00.000Z',
+      consumedAt: null
+    }
+    const plannedOver: RegimeEntry = {
+      id: 'reg-over-planned',
+      date: today,
+      mealSlot: 'dinner',
+      source: 'batch',
+      batchId: 'bat-over',
+      dishId: 'dsh-over-1',
+      portions: 2,
+      status: 'planned',
+      createdAt: '2026-12-29T08:10:00.000Z',
+      updatedAt: '2026-12-29T08:10:00.000Z',
+      consumedAt: null
+    }
+    const batches = [twoPortionBatch, overBatch]
+    const entries = [plannedOne, plannedOver]
+    const snapshot = makeSnapshot({
+      inventory: fixture.inventory,
+      recipes: fixture.recipes,
+      batches,
+      regimeEntries: entries
+    })
+
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') return snapshot
+        if (method === 'diet.setActiveContext') return params
+        if (method === 'diet.getRegimeDay') {
+          return makeDayView(
+            (params as { date: string }).date,
+            entries,
+            fixture.recipes,
+            fixture.inventory,
+            batches
+          )
+        }
+        if (method === 'diet.updateRegimeEntry') {
+          return evaluateRegimeEntry(plannedOver, {
+            batches,
+            recipes: fixture.recipes,
+            inventory: fixture.inventory,
+            batchPortionUsage: snapshot.batchPortionUsage
+          })
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+    await act(async () => {
+      click(findRegimeTab(host))
+    })
+    await flush()
+
+    // Create mode: total=2, consumed=0, planned=1 -> remainingUnallocated=1
+    await act(async () => {
+      click(findButtonByText('Add Entry', host.querySelector('.diet-header')!)!)
+    })
+    const createDialog = document.body.querySelector('[role="dialog"]')!
+    const createSelect = createDialog.querySelector('select[name="batchDishKey"]') as HTMLSelectElement
+    expect(createSelect.textContent).toContain('Two Portion Prep (1 / 2 available)')
+
+    const createPortions = createDialog.querySelector('input[name="portions"]') as HTMLInputElement
+    await act(async () => {
+      setInputValue(createPortions, '2')
+    })
+    expect(createDialog.textContent).toContain('Only 1 unallocated portion(s) remain for this batch dish.')
+    expect(createDialog.textContent).not.toContain('Ready to log as consumed.')
+    expect(findButtonByText('Log Consumed', createDialog)!.disabled).toBe(true)
+
+    await act(async () => {
+      setInputValue(createPortions, '1')
+    })
+    expect(createDialog.textContent).toContain('Ready to log as consumed.')
+    expect(findButtonByText('Log Consumed', createDialog)!.disabled).toBe(false)
+
+    await act(async () => {
+      click(findButtonByText('Cancel', createDialog)!)
+    })
+
+    // Edit mode on plannedOne (1 portion): dropdown adds back self -> 2 / 2 available
+    const plannedCard = host.querySelector('[data-entry-id="reg-two-planned"]')!
+    await act(async () => {
+      click(plannedCard.querySelector('button[aria-label^="Edit "]')!)
+    })
+    const editDialog = document.body.querySelector('[role="dialog"]')!
+    const editSelect = editDialog.querySelector('select[name="batchDishKey"]') as HTMLSelectElement
+    expect(editSelect.textContent).toContain('Two Portion Prep (2 / 2 available)')
+
+    const editPortions = editDialog.querySelector('input[name="portions"]') as HTMLInputElement
+    await act(async () => {
+      setInputValue(editPortions, '2')
+    })
+    expect(editDialog.textContent).toContain('Ready to log as consumed.')
+    expect(editDialog.textContent).not.toContain('unallocated portion(s)')
+
+    await act(async () => {
+      setInputValue(editPortions, '2.5')
+    })
+    expect(editDialog.textContent).toContain('Only 2 unallocated portion(s) remain for this batch dish.')
+
+    await act(async () => {
+      click(findButtonByText('Cancel', editDialog)!)
+    })
+
+    // Edit mode on already over-allocated dish (total=1.5, planned=2): reducing 2 -> 1.8 remains savable
+    const overCard = host.querySelector('[data-entry-id="reg-over-planned"]')!
+    await act(async () => {
+      click(overCard.querySelector('button[aria-label^="Edit "]')!)
+    })
+    const overDialog = document.body.querySelector('[role="dialog"]')!
+    const overPortions = overDialog.querySelector('input[name="portions"]') as HTMLInputElement
+    await act(async () => {
+      setInputValue(overPortions, '1.8')
+    })
+    expect(overDialog.textContent).not.toContain('unallocated portion(s)')
+    const saveChangesBtn = findButtonByText('Save Changes', overDialog)!
+    expect(saveChangesBtn.disabled).toBe(false)
+    await act(async () => {
+      click(saveChangesBtn)
+    })
+    await flush()
+    expect(mock.call).toHaveBeenCalledWith('diet.updateRegimeEntry', {
+      date: today,
+      id: 'reg-over-planned',
+      mealSlot: 'dinner',
+      batchId: 'bat-over',
+      dishId: 'dsh-over-1',
+      portions: 1.8
+    })
+  })
 })

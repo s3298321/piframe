@@ -44,6 +44,7 @@ export class DietInsufficientInventoryError extends Error {
     missingRecipeIds: string[]
     shortfalls: BatchRequirement[]
     emptyBatch: boolean
+    prefix?: string
   }) {
     const parts: string[] = []
     if (params.emptyBatch) {
@@ -67,7 +68,8 @@ export class DietInsufficientInventoryError extends Error {
       }
     }
     const detail = parts.length > 0 ? `: ${parts.join('; ')}` : ''
-    super(`Cannot complete batch due to insufficient inventory${detail}`)
+    const prefix = params.prefix ?? 'Cannot complete batch due to insufficient inventory'
+    super(`${prefix}${detail}`)
     this.name = 'DietInsufficientInventoryError'
     this.missingRecipeIds = [...params.missingRecipeIds]
     this.shortfalls = [...params.shortfalls]

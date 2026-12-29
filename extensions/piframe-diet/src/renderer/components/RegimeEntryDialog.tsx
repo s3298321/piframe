@@ -93,10 +93,30 @@ function parsePositive(raw: string): number | null {
   return num
 }
 
-function formatBatchOptionLabel(usage: BatchDishPortionUsage): string {
+function getAvailableForAllocation(
+  usage: BatchDishPortionUsage,
+  editingEntry: RegimeEntry | null
+): number {
+  const isEditingSameDish =
+    editingEntry !== null &&
+    editingEntry.status === 'planned' &&
+    editingEntry.source === 'batch' &&
+    editingEntry.batchId === usage.batchId &&
+    editingEntry.dishId === usage.dishId
+  const raw = roundQuantity(
+    usage.remainingUnallocated + (isEditingSameDish ? editingEntry.portions : 0)
+  )
+  return isEditingSameDish ? Math.min(usage.remainingForConsumption, raw) : raw
+}
+
+function formatBatchOptionLabel(
+  usage: BatchDishPortionUsage,
+  editingEntry: RegimeEntry | null
+): string {
+  const available = getAvailableForAllocation(usage, editingEntry)
   const multSuffix =
     Math.abs(usage.multiplier - 1) > EPSILON ? ` · ×${roundQuantity(usage.multiplier)}` : ''
-  return `${usage.recipeTitle} — ${usage.batchTitle} (${roundQuantity(usage.remainingUnallocated)} / ${roundQuantity(usage.totalPortions)} available${multSuffix})`
+  return `${usage.recipeTitle} — ${usage.batchTitle} (${available} / ${roundQuantity(usage.totalPortions)} available${multSuffix})`
 }
 
 export interface RegimeEntryDialogProps {
@@ -382,12 +402,39 @@ export function RegimeEntryDialog({
       }
     }
 
-    return evaluateRegimeEntry(synthetic, {
+    const baseEval = evaluateRegimeEntry(synthetic, {
       batches: rawBatches,
       recipes,
       inventory,
       batchPortionUsage: batchPortionUsage ?? {}
     })
+
+    if (source === 'batch' && selectedBatchUsage && parsedPortions !== null) {
+      const isEditingSameDish =
+        entry !== null &&
+        entry.status === 'planned' &&
+        entry.source === 'batch' &&
+        entry.batchId === selectedBatchUsage.batchId &&
+        entry.dishId === selectedBatchUsage.dishId
+      const roundedPortions = roundQuantity(parsedPortions)
+      const needsAllocationCheck =
+        !isEditingSameDish || roundedPortions > entry.portions + EPSILON
+      if (needsAllocationCheck) {
+        const availableForAllocation = getAvailableForAllocation(selectedBatchUsage, entry)
+        if (roundedPortions > availableForAllocation + EPSILON) {
+          const blocker = `Only ${availableForAllocation} unallocated portion(s) remain for this batch dish.`
+          return {
+            ...baseEval,
+            canConsume: false,
+            blockers: baseEval.blockers.includes(blocker)
+              ? baseEval.blockers
+              : [...baseEval.blockers, blocker]
+          }
+        }
+      }
+    }
+
+    return baseEval
   }, [
     open,
     date,
@@ -402,7 +449,7 @@ export function RegimeEntryDialog({
     inventoryItemId,
     parsedQuantity,
     trimmedUnit,
-    entry?.id,
+    entry,
     rawBatches,
     recipes,
     inventory,
@@ -670,7 +717,7 @@ export function RegimeEntryDialog({
                           const key = batchDishUsageKey(usage.batchId, usage.dishId)
                           return (
                             <option key={key} value={key}>
-                              {formatBatchOptionLabel(usage)}
+                              {formatBatchOptionLabel(usage, entry)}
                             </option>
                           )
                         })}
@@ -682,7 +729,7 @@ export function RegimeEntryDialog({
                           const key = batchDishUsageKey(usage.batchId, usage.dishId)
                           return (
                             <option key={key} value={key}>
-                              {formatBatchOptionLabel(usage)}
+                              {formatBatchOptionLabel(usage, entry)}
                             </option>
                           )
                         })}
