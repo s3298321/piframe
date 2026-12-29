@@ -651,7 +651,7 @@ describe('Pomodoro title bar widget', () => {
     )
   })
 
-  it('defines animations, reduced-motion, and bordered action chip in pomodoro.css', () => {
+  it('defines animations, reduced-motion, and borderless hover-only buttons in pomodoro.css', () => {
     const css = readFileSync(
       path.resolve(import.meta.dirname, '../src/titlebar/pomodoro.css'),
       'utf8'
@@ -659,7 +659,9 @@ describe('Pomodoro title bar widget', () => {
     expect(css).toContain('.pomodoro-clock[data-state="running"]')
     expect(css).toMatch(/\.pomodoro-reveal\s*\{[^}]*transition:\s*width\s+320ms\s+var\(--ease\)/)
     expect(css).toContain('prefers-reduced-motion: reduce')
-    expect(css).toMatch(/\.pomodoro \.pomodoro-yes\s*\{[^}]*border:\s*1px solid/)
+    expect(css).toMatch(/\.pomodoro \.pomodoro-icon\s*\{[^}]*background:\s*transparent;[^}]*border:\s*0;/)
+    expect(css).toMatch(/\.pomodoro \.pomodoro-yes\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;/)
+    expect(css).toMatch(/\.pomodoro \.pomodoro-yes:hover:not\(\[aria-disabled='true'\]\)\s*\{[^}]*background:\s*color-mix\(/)
   })
 })
 

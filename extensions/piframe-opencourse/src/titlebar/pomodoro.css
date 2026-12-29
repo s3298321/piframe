@@ -12,8 +12,11 @@
 .pomodoro button {
   font: inherit;
   font-size: 12px;
+  border: 0;
+  background: transparent;
   box-shadow: none;
   cursor: pointer;
+  transition: background-color var(--pf-dur-fast, 140ms) ease;
 }
 
 .pomodoro .pomodoro-icon {
@@ -25,11 +28,11 @@
   padding: 0;
   color: inherit;
   background: transparent;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 7px;
 }
 
-.pomodoro .pomodoro-icon:hover {
+.pomodoro .pomodoro-icon:hover:not(:disabled) {
   background: color-mix(in srgb, var(--fg) 8%, transparent);
 }
 
@@ -132,7 +135,7 @@
   margin-right: 7px;
 }
 
-/* Lift the glass boxes around the glyphs; compensating padding keeps the labels on their baseline. */
+/* Borderless transparent action button with a light translucent hover surface. */
 .pomodoro .pomodoro-yes {
   position: relative;
   top: -1px;
@@ -142,16 +145,15 @@
   padding: 2px 6px 0;
   height: 22px;
   border-radius: 5px;
-  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
-  background: color-mix(in srgb, var(--fg) 5%, transparent);
-  background-clip: padding-box;
+  border: 0;
+  background: transparent;
   color: var(--fg);
   font-weight: 600;
   line-height: inherit;
 }
 
 .pomodoro .pomodoro-yes:hover:not([aria-disabled='true']) {
-  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
 }
 
 /* The sizer is the default length and the only in-flow text, so the field stays that wide while the value changes. */
@@ -201,7 +203,7 @@
 
 .pomodoro .pomodoro-yes[aria-disabled='true'] {
   color: color-mix(in srgb, var(--fg) 45%, transparent);
-  background: color-mix(in srgb, var(--fg) 3%, transparent);
+  background: transparent;
   cursor: not-allowed;
 }
 
@@ -232,6 +234,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .pomodoro button,
   .pomodoro-reveal {
     transition: none;
   }
