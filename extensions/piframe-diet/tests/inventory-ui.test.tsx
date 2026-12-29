@@ -466,26 +466,10 @@ describe('DietApp shell and InventoryView', () => {
     })
     expect(host.textContent).toContain('Rolled Oats')
 
-    // 2. Quick +/- adjustment on Greek Yogurt (500 g -> 600 g -> 500 g)
-    const incBtn = host.querySelector('button[aria-label="Increase Greek Yogurt"]')!
-    await act(async () => {
-      click(incBtn)
-    })
-    await flush()
-    expect(mock.call).toHaveBeenCalledWith('diet.updateInventoryItem', {
-      id: 'inv-1',
-      quantity: 600
-    })
-
-    const decBtn = host.querySelector('button[aria-label="Decrease Greek Yogurt"]')!
-    await act(async () => {
-      click(decBtn)
-    })
-    await flush()
-    expect(mock.call).toHaveBeenCalledWith('diet.updateInventoryItem', {
-      id: 'inv-1',
-      quantity: 500
-    })
+    // 2. Stock column omits +/- buttons and exposes only Restock
+    expect(host.querySelector('button[aria-label="Increase Greek Yogurt"]')).toBeNull()
+    expect(host.querySelector('button[aria-label="Decrease Greek Yogurt"]')).toBeNull()
+    expect(host.querySelector('button[aria-label="Restock Greek Yogurt"]')).not.toBeNull()
 
     // 3. Edit Greek Yogurt via dialog
     const editBtn = host.querySelector('button[aria-label="Edit Greek Yogurt"]')!
@@ -721,16 +705,16 @@ describe('DietApp shell and InventoryView', () => {
       makeItem({ id: 'inv-a', label: 'Alpha Oats', quantity: 500, unit: 'g' }),
       makeItem({ id: 'inv-b', label: 'Beta Rice', quantity: 500, unit: 'g' })
     ]
-    const updateA = createDeferred<InventoryItem>()
-    const updateB = createDeferred<InventoryItem>()
+    const deleteA = createDeferred<{ deleted: true; id: string }>()
+    const deleteB = createDeferred<{ deleted: true; id: string }>()
 
     const mock = makeMockCtx({
       call: async (method, params) => {
         if (method === 'diet.getSnapshot') return makeSnapshot(items)
         if (method === 'diet.setActiveContext') return params
-        if (method === 'diet.updateInventoryItem') {
+        if (method === 'diet.deleteInventoryItem') {
           const { id } = params as { id: string }
-          return id === 'inv-a' ? updateA.promise : updateB.promise
+          return id === 'inv-a' ? deleteA.promise : deleteB.promise
         }
         throw new Error(`Unexpected RPC: ${method}`)
       }
@@ -741,38 +725,52 @@ describe('DietApp shell and InventoryView', () => {
     })
     await flush()
 
-    const incA = host.querySelector('button[aria-label="Increase Alpha Oats"]') as HTMLButtonElement
-    const incB = host.querySelector('button[aria-label="Increase Beta Rice"]') as HTMLButtonElement
+    const restockA = host.querySelector('button[aria-label="Restock Alpha Oats"]') as HTMLButtonElement
+    const restockB = host.querySelector('button[aria-label="Restock Beta Rice"]') as HTMLButtonElement
+    const deleteBtnA = host.querySelector('button[aria-label="Delete Alpha Oats"]') as HTMLButtonElement
+    const deleteBtnB = host.querySelector('button[aria-label="Delete Beta Rice"]') as HTMLButtonElement
 
-    // Start mutation on row A, then on row B while A is still in flight.
+    // Start delete mutation on row A, then on row B while A is still in flight.
     await act(async () => {
-      click(incA)
+      click(deleteBtnA)
     })
-    expect(incA.disabled).toBe(true)
-    expect(incB.disabled).toBe(false)
+    await act(async () => {
+      const confirmBtn = Array.from(document.body.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Delete'
+      )!
+      click(confirmBtn)
+    })
+    expect(restockA.disabled).toBe(true)
+    expect(restockB.disabled).toBe(false)
 
     await act(async () => {
-      click(incB)
+      click(deleteBtnB)
+    })
+    await act(async () => {
+      const confirmBtn = Array.from(document.body.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Delete'
+      )!
+      click(confirmBtn)
     })
     // Both rows must remain disabled simultaneously.
-    expect(incA.disabled).toBe(true)
-    expect(incB.disabled).toBe(true)
+    expect(restockA.disabled).toBe(true)
+    expect(restockB.disabled).toBe(true)
 
     // Resolving row A must NOT clear row B's busy state.
     await act(async () => {
-      updateA.resolve(makeItem({ id: 'inv-a', label: 'Alpha Oats', quantity: 600, unit: 'g' }))
+      deleteA.resolve({ deleted: true, id: 'inv-a' })
     })
     await flush()
-    expect(incA.disabled).toBe(false)
-    expect(incB.disabled).toBe(true)
+    expect(restockA.disabled).toBe(false)
+    expect(restockB.disabled).toBe(true)
 
     // Resolving row B clears row B's busy state.
     await act(async () => {
-      updateB.resolve(makeItem({ id: 'inv-b', label: 'Beta Rice', quantity: 600, unit: 'g' }))
+      deleteB.resolve({ deleted: true, id: 'inv-b' })
     })
     await flush()
-    expect(incA.disabled).toBe(false)
-    expect(incB.disabled).toBe(false)
+    expect(restockA.disabled).toBe(false)
+    expect(restockB.disabled).toBe(false)
   })
 
   it('sorts count-unit items with mass macroBasis accurately under Highest Protein', async () => {

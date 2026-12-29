@@ -303,12 +303,6 @@
   white-space: nowrap;
 }
 
-.diet-stock-stepper {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .diet-stock-value {
   display: inline-flex;
   align-items: center;

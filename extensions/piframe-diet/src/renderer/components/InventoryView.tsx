@@ -298,21 +298,6 @@ export function InventoryView({
     await onMutated()
   }
 
-  const handleAdjustQuantity = async (item: InventoryItem, delta: number): Promise<void> => {
-    const nextQty = roundQuantity(Math.max(0, item.quantity + delta))
-    if (nextQty === item.quantity) return
-    if (!markBusy(item.id)) return
-    setActionError(null)
-    try {
-      await rpcClient.updateInventoryItem(item.id, { quantity: nextQty })
-      await onMutated()
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err))
-    } finally {
-      clearBusy(item.id)
-    }
-  }
-
   const handleConfirmDelete = async (confirmed: boolean): Promise<void> => {
     const target = deleteTarget
     if (!confirmed) {
@@ -430,7 +415,6 @@ export function InventoryView({
             <tbody>
               {filteredItems.map((item) => {
                 const isZero = item.quantity <= 0
-                const step = getQuickStep(item.unit)
                 const isBusy = busyIds.has(item.id)
                 return (
                   <tr key={item.id} className={isZero ? 'is-out-of-stock' : undefined}>
@@ -445,35 +429,17 @@ export function InventoryView({
                     </td>
                     <td>
                       <div className="diet-stock-cell">
-                        <div className="diet-stock-stepper">
-                          <IconButton
-                            icon="minus"
-                            variant="secondary"
-                            size="sm"
-                            aria-label={`Decrease ${item.label}`}
-                            disabled={isBusy || isZero}
-                            onClick={() => void handleAdjustQuantity(item, -step)}
-                          />
-                          <span className="diet-stock-value">
-                            {isZero ? (
-                              <Badge tone="neutral" className="diet-stock-zero-badge">
-                                0 {item.unit}
-                              </Badge>
-                            ) : (
-                              <span>
-                                {roundQuantity(item.quantity)} {item.unit}
-                              </span>
-                            )}
-                          </span>
-                          <IconButton
-                            icon="plus"
-                            variant="secondary"
-                            size="sm"
-                            aria-label={`Increase ${item.label}`}
-                            disabled={isBusy}
-                            onClick={() => void handleAdjustQuantity(item, step)}
-                          />
-                        </div>
+                        <span className="diet-stock-value">
+                          {isZero ? (
+                            <Badge tone="neutral" className="diet-stock-zero-badge">
+                              0 {item.unit}
+                            </Badge>
+                          ) : (
+                            <span>
+                              {roundQuantity(item.quantity)} {item.unit}
+                            </span>
+                          )}
+                        </span>
                         {isZero && (
                           <Badge tone="warn" className="diet-stock-zero-badge">
                             Out of stock
