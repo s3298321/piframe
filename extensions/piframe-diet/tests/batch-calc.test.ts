@@ -138,6 +138,82 @@ describe('resolveSmartIngredientChoices', () => {
       'ing-1': 'alternative'
     })
   })
+
+  it('decrements working stock pool across repeated-label ingredients for both auto-resolved and sticky choices', () => {
+    const repeated = makeRecipe({
+      id: 'rcp-repeated',
+      title: 'Two-Stage Chicken',
+      ingredients: [
+        {
+          id: 'ing-1',
+          primary: { label: 'Chicken Breast', quantity: 200, unit: 'g' },
+          alternative: { label: 'Turkey Breast', quantity: 200, unit: 'g' }
+        },
+        {
+          id: 'ing-2',
+          primary: { label: 'Chicken Breast', quantity: 200, unit: 'g' },
+          alternative: { label: 'Turkey Breast', quantity: 200, unit: 'g' }
+        }
+      ]
+    })
+    const inventory: InventoryItem[] = [
+      makeItem({ id: 'inv-chk', label: 'Chicken Breast', quantity: 250, unit: 'g' }),
+      makeItem({ id: 'inv-trk', label: 'Turkey Breast', quantity: 500, unit: 'g' })
+    ]
+
+    // Auto-resolved: first line consumes 200 g chicken (50 g left), second falls back to turkey
+    expect(canMakeRecipeNow(repeated, inventory, 1)).toBe(true)
+    const autoChoices = resolveSmartIngredientChoices(repeated, 1, inventory)
+    expect(autoChoices).toEqual({
+      'ing-1': 'primary',
+      'ing-2': 'alternative'
+    })
+
+    // Resulting choices must satisfy calculateBatchRequirements with zero shortfall
+    const batch = makeBatch({
+      id: 'bat-rep',
+      title: 'Repeated Check',
+      dishes: [{ dishId: 'd-1', recipeId: 'rcp-repeated', portions: 1, ingredientChoices: autoChoices }]
+    })
+    expect(calculateBatchRequirements(batch, [repeated], inventory).canComplete).toBe(true)
+
+    // Sticky choice on the second line reserves 200 g chicken first, forcing first line to turkey
+    expect(
+      resolveSmartIngredientChoices(repeated, 1, inventory, { 'ing-2': 'primary' })
+    ).toEqual({
+      'ing-1': 'alternative',
+      'ing-2': 'primary'
+    })
+
+    // Sticky alternative on the second line consumes turkey first so first line stays primary
+    expect(
+      resolveSmartIngredientChoices(repeated, 1, inventory, { 'ing-2': 'alternative' })
+    ).toEqual({
+      'ing-1': 'primary',
+      'ing-2': 'alternative'
+    })
+
+    // Fixed primary-only line reserves chicken first so an earlier line with alternative falls back
+    const withFixed = makeRecipe({
+      id: 'rcp-fixed',
+      title: 'Fixed Plus Alt',
+      ingredients: [
+        {
+          id: 'ing-alt',
+          primary: { label: 'Chicken Breast', quantity: 200, unit: 'g' },
+          alternative: { label: 'Turkey Breast', quantity: 200, unit: 'g' }
+        },
+        {
+          id: 'ing-fixed',
+          primary: { label: 'Chicken Breast', quantity: 200, unit: 'g' }
+        }
+      ]
+    })
+    expect(resolveSmartIngredientChoices(withFixed, 1, inventory)).toEqual({
+      'ing-alt': 'alternative',
+      'ing-fixed': 'primary'
+    })
+  })
 })
 
 describe('calculateBatchRequirements', () => {

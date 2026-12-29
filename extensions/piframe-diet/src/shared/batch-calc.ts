@@ -123,6 +123,22 @@ function isSpecCoveredByPool(
   }
 }
 
+function consumeFromPool(pool: Map<string, number>, key: string, requiredBase: number): void {
+  if (!Number.isFinite(requiredBase) || requiredBase <= 0) return
+  const remaining = (pool.get(key) ?? 0) - requiredBase
+  pool.set(key, remaining <= EPSILON ? 0 : remaining)
+}
+
+function reserveSpecInPool(
+  spec: RecipeIngredientSpec,
+  portions: number,
+  pool: Map<string, number>
+): void {
+  const unitInfo = getUnitFamily(spec.unit)
+  const key = makePoolKey(normalizeLabel(spec.label), unitInfo.family)
+  consumeFromPool(pool, key, spec.quantity * portions * unitInfo.toBaseFactor)
+}
+
 function resolveIngredientSpec(
   ingredient: RecipeIngredient,
   ingredientChoices: Readonly<Record<string, 'primary' | 'alternative'>>
@@ -138,9 +154,10 @@ function resolveIngredientSpec(
 
 /**
  * Resolves smart default `'primary' | 'alternative'` ingredient choices for a
- * dish. Existing entries in `existingChoices` are preserved (sticky) whenever
- * the ingredient still supports that choice; ingredients without an alternative
- * always resolve to `'primary'`.
+ * dish. Sticky entries in `existingChoices` and primary-only ingredients are
+ * reserved first against a shared working stock pool, and each subsequent
+ * ingredient decrements that pool so repeated labels align with
+ * `canMakeRecipeNow` and avoid avoidable batch shortfalls.
  */
 export function resolveSmartIngredientChoices(
   recipe: Recipe,
@@ -149,30 +166,57 @@ export function resolveSmartIngredientChoices(
   existingChoices?: Record<string, 'primary' | 'alternative'>
 ): Record<string, 'primary' | 'alternative'> {
   const pool = buildStockPoolByLabelFamily(inventory)
-  const choices: Record<string, 'primary' | 'alternative'> = {}
+  const resolved = new Map<string, 'primary' | 'alternative'>()
 
+  // Pass 1: lock and reserve sticky choices and ingredients without alternatives.
   for (const ingredient of recipe.ingredients) {
     if (existingChoices && Object.hasOwn(existingChoices, ingredient.id)) {
       const existing = existingChoices[ingredient.id]
-      choices[ingredient.id] =
+      const choice: 'primary' | 'alternative' =
         existing === 'alternative' && ingredient.alternative ? 'alternative' : 'primary'
+      resolved.set(ingredient.id, choice)
+      reserveSpecInPool(
+        choice === 'alternative' && ingredient.alternative
+          ? ingredient.alternative
+          : ingredient.primary,
+        portions,
+        pool
+      )
       continue
     }
 
     if (!ingredient.alternative) {
-      choices[ingredient.id] = 'primary'
-      continue
-    }
-
-    if (isSpecCoveredByPool(ingredient.primary, portions, pool).covered) {
-      choices[ingredient.id] = 'primary'
-    } else if (isSpecCoveredByPool(ingredient.alternative, portions, pool).covered) {
-      choices[ingredient.id] = 'alternative'
-    } else {
-      choices[ingredient.id] = 'primary'
+      resolved.set(ingredient.id, 'primary')
+      reserveSpecInPool(ingredient.primary, portions, pool)
     }
   }
 
+  // Pass 2: resolve remaining ingredients against the decremented pool.
+  for (const ingredient of recipe.ingredients) {
+    if (resolved.has(ingredient.id) || !ingredient.alternative) continue
+
+    const primaryCheck = isSpecCoveredByPool(ingredient.primary, portions, pool)
+    if (primaryCheck.covered) {
+      resolved.set(ingredient.id, 'primary')
+      consumeFromPool(pool, primaryCheck.key, primaryCheck.requiredBase)
+      continue
+    }
+
+    const altCheck = isSpecCoveredByPool(ingredient.alternative, portions, pool)
+    if (altCheck.covered) {
+      resolved.set(ingredient.id, 'alternative')
+      consumeFromPool(pool, altCheck.key, altCheck.requiredBase)
+      continue
+    }
+
+    resolved.set(ingredient.id, 'primary')
+    consumeFromPool(pool, primaryCheck.key, primaryCheck.requiredBase)
+  }
+
+  const choices: Record<string, 'primary' | 'alternative'> = {}
+  for (const ingredient of recipe.ingredients) {
+    choices[ingredient.id] = resolved.get(ingredient.id) ?? 'primary'
+  }
   return choices
 }
 
@@ -266,16 +310,14 @@ export function canMakeRecipeNow(
   for (const ingredient of recipe.ingredients) {
     const primaryCheck = isSpecCoveredByPool(ingredient.primary, portions, pool)
     if (primaryCheck.covered) {
-      const remaining = (pool.get(primaryCheck.key) ?? 0) - primaryCheck.requiredBase
-      pool.set(primaryCheck.key, remaining <= EPSILON ? 0 : remaining)
+      consumeFromPool(pool, primaryCheck.key, primaryCheck.requiredBase)
       continue
     }
 
     if (ingredient.alternative) {
       const altCheck = isSpecCoveredByPool(ingredient.alternative, portions, pool)
       if (altCheck.covered) {
-        const remaining = (pool.get(altCheck.key) ?? 0) - altCheck.requiredBase
-        pool.set(altCheck.key, remaining <= EPSILON ? 0 : remaining)
+        consumeFromPool(pool, altCheck.key, altCheck.requiredBase)
         continue
       }
     }
