@@ -1119,4 +1119,251 @@ describe('BatchesView and BatchRestockDialog', () => {
     await flushPromises()
     expect(call).toHaveBeenCalledWith('diet.deleteBatch', { id: 'bat-cancel01' })
   })
+
+  it('falls back cleanly in BatchRestockDialog when compatible items disappear or change unit while open', async () => {
+    const chicken = makeChickenRecipe()
+    const riceA = makeItem({
+      id: 'inv-rice-1',
+      label: 'Jasmine Rice',
+      brand: 'Royal',
+      quantity: 50,
+      unit: 'g'
+    })
+    const riceB = makeItem({
+      id: 'inv-rice-2',
+      label: 'Jasmine Rice',
+      brand: 'Lundberg',
+      quantity: 25,
+      unit: 'g'
+    })
+    const initialInventory = [
+      makeItem({ id: 'inv-chk', label: 'Chicken Breast', quantity: 500, unit: 'g' }),
+      riceA,
+      riceB,
+      makeItem({ id: 'inv-garlic', label: 'Garlic', quantity: 10, unit: 'clove' })
+    ]
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Week 52 Meal Prep',
+        status: 'in_progress',
+        dishes: [{ dishId: 'dsh-1', recipeId: chicken.id, portions: 2, ingredientChoices: {} }],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken],
+      initialInventory
+    )
+
+    const containerRef = createRef<HTMLDivElement | null>()
+    const { ctx, call } = makeMockCtx({
+      snapshot: { inventory: initialInventory, recipes: [chicken], batches: [active] },
+      call: async (method) => {
+        if (method === 'diet.restockInventoryItem') {
+          return {
+            item: makeItem({ id: 'inv-new', label: 'Jasmine Rice', brand: 'Nishiki', quantity: 250 }),
+            created: true,
+            addedQuantity: 250,
+            addedUnit: 'g'
+          }
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+    const rpcClient = createDietRpcClient(ctx.rpc)
+
+    const renderWithInventory = async (inv: InventoryItem[]) => {
+      await act(async () => {
+        root.render(
+          <div ref={containerRef}>
+            <BatchesView
+              batches={[active]}
+              recipes={[chicken]}
+              inventory={inv}
+              loading={false}
+              selectedBatchId={active.batch.id}
+              onSelectBatch={vi.fn()}
+              onOpenRecipe={vi.fn()}
+              createSignal={{ tab: 'batches', seq: 0 }}
+              rpcClient={rpcClient}
+              onReload={vi.fn(async () => {})}
+              onAskAbout={vi.fn()}
+              containerRef={containerRef}
+            />
+          </div>
+        )
+      })
+    }
+
+    await renderWithInventory(initialInventory)
+
+    await act(async () => {
+      ;(host.querySelector('button[aria-label="Restock Jasmine Rice"]') as HTMLButtonElement).click()
+    })
+
+    let dialog = document.body.querySelector('[role="dialog"]')!
+    expect((dialog.querySelector('select[name="existingItemId"]') as HTMLSelectElement).value).toBe('inv-rice-1')
+
+    // User customizes quantity before background updates arrive
+    await act(async () => {
+      setNativeValue(dialog.querySelector('input[name="quantity"]') as HTMLInputElement, '250')
+    })
+
+    // First background update deletes inv-rice-1 -> falls back to inv-rice-2 without wiping quantity
+    await renderWithInventory([initialInventory[0], riceB, initialInventory[3]])
+    dialog = document.body.querySelector('[role="dialog"]')!
+    expect((dialog.querySelector('select[name="existingItemId"]') as HTMLSelectElement).value).toBe('inv-rice-2')
+    expect((dialog.querySelector('input[name="quantity"]') as HTMLInputElement).value).toBe('250')
+
+    // Second background update switches riceB to an incompatible unit -> compatibleItems drops to 0
+    await renderWithInventory([
+      initialInventory[0],
+      { ...riceB, unit: 'pcs' },
+      initialInventory[3]
+    ])
+    dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('select[name="existingItemId"]')).toBeNull()
+    expect(dialog.querySelector('[aria-label="Restock mode"]')).toBeNull()
+    expect((dialog.querySelector('input[name="label"]') as HTMLInputElement).value).toBe('Jasmine Rice')
+    expect((dialog.querySelector('input[name="quantity"]') as HTMLInputElement).value).toBe('250')
+    expect(findExactButton('Add & Restock', dialog)).toBeDefined()
+
+    await act(async () => {
+      setNativeValue(dialog.querySelector('input[name="brand"]') as HTMLInputElement, 'Nishiki')
+      setNativeValue(dialog.querySelector('input[name="protein"]') as HTMLInputElement, '7')
+      setNativeValue(dialog.querySelector('input[name="carbs"]') as HTMLInputElement, '79')
+      setNativeValue(dialog.querySelector('input[name="fat"]') as HTMLInputElement, '0.6')
+    })
+    await act(async () => {
+      findExactButton('Add & Restock', dialog)!.click()
+    })
+    await flushPromises()
+
+    expect(call).toHaveBeenCalledWith('diet.restockInventoryItem', {
+      label: 'Jasmine Rice',
+      brand: 'Nishiki',
+      quantity: 250,
+      unit: 'g',
+      macros: { protein: 7, carbs: 79, fat: 0.6 },
+      macroBasis: { amount: 100, unit: 'g' }
+    })
+  })
+
+  it('serializes handleAddRecipe and completeBatch through the per-batch queue and rethrows AddRecipe errors', async () => {
+    const chicken = makeChickenRecipe()
+    const oats = makeOatsRecipe()
+    const inventory = [
+      makeItem({ id: 'inv-chk', label: 'Chicken Breast', quantity: 1000, unit: 'g' }),
+      makeItem({ id: 'inv-rice', label: 'Jasmine Rice', quantity: 500, unit: 'g' }),
+      makeItem({ id: 'inv-garlic', label: 'Garlic', quantity: 10, unit: 'clove' })
+    ]
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Ready Serialized Batch',
+        status: 'in_progress',
+        dishes: [{ dishId: 'dsh-1', recipeId: chicken.id, portions: 2, ingredientChoices: {} }],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken, oats],
+      inventory
+    )
+    expect(active.requirements?.canComplete).toBe(true)
+
+    const events: string[] = []
+    let resolvePortion!: () => void
+    let rejectAddDish!: (err: Error) => void
+    let resolveComplete!: () => void
+
+    const { render } = renderView({
+      batches: [active],
+      recipes: [chicken, oats],
+      inventory,
+      selectedBatchId: active.batch.id,
+      rpcCall: (method, params) => {
+        if (method === 'diet.updateBatch') {
+          const rec = params as Record<string, unknown>
+          if (Array.isArray(rec.addDishes)) {
+            events.push('update:addDishes')
+            return new Promise((_resolve, reject) => {
+              rejectAddDish = reject
+            })
+          }
+          events.push('update:portions')
+          return new Promise((resolve) => {
+            resolvePortion = () => resolve(active)
+          })
+        }
+        if (method === 'diet.completeBatch') {
+          events.push('completeBatch')
+          return new Promise((resolve) => {
+            resolveComplete = () => resolve(makeDoneBatch())
+          })
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+    await render()
+
+    // 1. Start slow portion stepper update
+    await act(async () => {
+      ;(
+        host.querySelector(
+          'button[aria-label="Increase portions for Lemon Herb Chicken & Rice"]'
+        ) as HTMLButtonElement
+      ).click()
+    })
+    await flushPromises()
+    expect(events).toEqual(['update:portions'])
+
+    // 2. While portion update is in flight, submit Add Recipe -> must wait in queue
+    await act(async () => {
+      findButtonByText('Add Recipe', host)!.click()
+    })
+    const addDialog = document.body.querySelector('[role="dialog"]')!
+    await act(async () => {
+      setNativeValue(addDialog.querySelector('select[name="recipeId"]') as HTMLSelectElement, 'rcp-oats01')
+      findExactButton('Add to Batch', addDialog)!.click()
+    })
+    await flushPromises()
+    expect(events).toEqual(['update:portions'])
+
+    // 3. While both are in flight, confirm Mark Done -> must wait behind Add Recipe
+    await act(async () => {
+      findExactButton('Mark Done', host)!.click()
+    })
+    await act(async () => {
+      findExactButton('Mark Done', document.body.querySelector('[role="alertdialog"]')!)!.click()
+    })
+    await flushPromises()
+    expect(events).toEqual(['update:portions'])
+
+    // 4. Finish portion update -> Add Recipe runs next; Mark Done still queued
+    await act(async () => {
+      resolvePortion()
+    })
+    await flushPromises()
+    expect(events).toEqual(['update:portions', 'update:addDishes'])
+
+    // 5. Fail Add Recipe -> dialog stays open showing inline error AND Mark Done still runs next
+    await act(async () => {
+      rejectAddDish(new Error('Add dish failed'))
+    })
+    await flushPromises()
+    expect(events).toEqual(['update:portions', 'update:addDishes', 'completeBatch'])
+    const stillOpenDialog = document.body.querySelector('[role="dialog"]')!
+    expect(stillOpenDialog.textContent).toContain('Add dish failed')
+
+    // 6. Finish completeBatch cleanly
+    await act(async () => {
+      resolveComplete()
+    })
+    await flushPromises()
+    expect(events).toEqual(['update:portions', 'update:addDishes', 'completeBatch'])
+  })
 })

@@ -192,9 +192,14 @@ export function BatchRestockDialog({
 
   if (!open || !requirement) return null
 
+  const effectiveMode: RestockMode = compatibleItems.length === 0 ? 'new' : mode
+  const effectiveSelectedItemId = compatibleItems.some((item) => item.id === selectedItemId)
+    ? selectedItemId
+    : (compatibleItems[0]?.id ?? '')
+
   const selectedItem =
-    mode === 'existing'
-      ? compatibleItems.find((item) => item.id === selectedItemId) ?? null
+    effectiveMode === 'existing'
+      ? compatibleItems.find((item) => item.id === effectiveSelectedItemId) ?? null
       : null
 
   const handleUnitChange = (nextUnit: string): void => {
@@ -229,8 +234,8 @@ export function BatchRestockDialog({
     if (parsedQty === null) nextErrors.quantity = 'Enter a quantity greater than 0.'
     if (!trimmedUnit) nextErrors.unit = 'Unit is required.'
 
-    if (mode === 'existing') {
-      if (!selectedItemId) {
+    if (effectiveMode === 'existing') {
+      if (!effectiveSelectedItemId) {
         nextErrors.existingItemId = 'Select an inventory item to top up.'
       }
       setErrors(nextErrors)
@@ -240,7 +245,7 @@ export function BatchRestockDialog({
       setSaving(true)
       try {
         await onSubmit({
-          id: selectedItemId,
+          id: effectiveSelectedItemId,
           quantity: roundQuantity(parsedQty!),
           unit: normalizeUnit(trimmedUnit)
         })
@@ -326,7 +331,7 @@ export function BatchRestockDialog({
 
         {compatibleItems.length > 0 && (
           <SegmentedControl
-            value={mode}
+            value={effectiveMode}
             options={[
               { value: 'existing', label: 'Top up existing' },
               { value: 'new', label: 'Create new item' }
@@ -340,7 +345,7 @@ export function BatchRestockDialog({
           />
         )}
 
-        {mode === 'existing' ? (
+        {effectiveMode === 'existing' ? (
           <>
             <Field
               label="Inventory item"
@@ -350,7 +355,7 @@ export function BatchRestockDialog({
               <Select
                 id={`${titleId}-existing`}
                 name="existingItemId"
-                value={selectedItemId}
+                value={effectiveSelectedItemId}
                 invalid={Boolean(errors.existingItemId)}
                 onChange={(e) => setSelectedItemId(e.target.value)}
               >
@@ -430,7 +435,7 @@ export function BatchRestockDialog({
           </Field>
         </div>
 
-        {mode === 'new' && (
+        {effectiveMode === 'new' && (
           <>
             <div className="diet-form-row-2">
               <Field
@@ -540,7 +545,7 @@ export function BatchRestockDialog({
           <Button type="submit" variant="primary" disabled={saving}>
             {saving
               ? 'Saving…'
-              : mode === 'existing'
+              : effectiveMode === 'existing'
                 ? 'Restock Item'
                 : 'Add & Restock'}
           </Button>

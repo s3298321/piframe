@@ -496,9 +496,17 @@ export function BatchesView({
   }, [activeBatch?.id])
 
   const enqueueBatchMutation = useCallback(
-    (batchId: string, opKey: string, task: () => Promise<void>): Promise<void> => {
+    (
+      batchId: string,
+      opKey: string,
+      task: () => Promise<void>,
+      opts?: { rethrow?: boolean }
+    ): Promise<void> => {
       const prev = batchQueueRef.current.get(batchId) ?? Promise.resolve()
       setPendingOps((current) => ({ ...current, [opKey]: (current[opKey] ?? 0) + 1 }))
+
+      let capturedError: unknown
+      let hasError = false
 
       const next = prev
         .catch(() => {})
@@ -506,7 +514,9 @@ export function BatchesView({
           try {
             await task()
           } catch (err) {
-            if (mountedRef.current) {
+            capturedError = err
+            hasError = true
+            if (!opts?.rethrow && mountedRef.current) {
               setActionError(err instanceof Error ? err.message : String(err))
             }
           } finally {
@@ -525,7 +535,11 @@ export function BatchesView({
         })
 
       batchQueueRef.current.set(batchId, next)
-      return next
+      return next.then(() => {
+        if (hasError && opts?.rethrow) {
+          throw capturedError
+        }
+      })
     },
     []
   )
@@ -552,10 +566,18 @@ export function BatchesView({
 
   const handleAddRecipe = async (recipeId: string, portions: number): Promise<void> => {
     if (!activeBatch) return
-    await rpcClient.updateBatch(activeBatch.id, {
-      addDishes: [{ recipeId, portions }]
-    })
-    await onReload()
+    const batchId = activeBatch.id
+    await enqueueBatchMutation(
+      batchId,
+      `${batchId}:add-recipe`,
+      async () => {
+        await rpcClient.updateBatch(batchId, {
+          addDishes: [{ recipeId, portions }]
+        })
+        await onReload()
+      },
+      { rethrow: true }
+    )
   }
 
   const handleRestockSubmit = async (input: RestockInventoryItemInput): Promise<void> => {
@@ -599,24 +621,24 @@ export function BatchesView({
     }
     setConfirmKind(null)
     if (!activeBatch || !kind) return
+    const batchId = activeBatch.id
+    const shouldClearSelection = selectedBatchId === batchId
     setActionError(null)
-    try {
+    await enqueueBatchMutation(batchId, `${batchId}:${kind}`, async () => {
       if (kind === 'complete') {
-        await rpcClient.completeBatch(activeBatch.id)
+        await rpcClient.completeBatch(batchId)
         await onReload()
       } else if (kind === 'cancel') {
-        await rpcClient.cancelBatch(activeBatch.id)
+        await rpcClient.cancelBatch(batchId)
         await onReload()
       } else if (kind === 'delete') {
-        await rpcClient.deleteBatch(activeBatch.id)
-        if (selectedBatchId === activeBatch.id) {
+        await rpcClient.deleteBatch(batchId)
+        if (shouldClearSelection) {
           onSelectBatch(null)
         }
         await onReload()
       }
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err))
-    }
+    })
   }
 
   const handleAskPi = (entry: BatchWithRequirements | null): void => {
