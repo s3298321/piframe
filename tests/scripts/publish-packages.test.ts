@@ -294,6 +294,7 @@ describe('collectRequiredPackEntries & validatePackedFiles', () => {
         workspaces: [{ entry: './dist/piframe/workspace.mjs', icon: './resources/icon.svg' }],
         chatBlocks: [{ entry: './dist/piframe/block.mjs' }],
         settingsTabs: [{ entry: './dist/piframe/settings.mjs', icon: './resources/tab.svg' }],
+        titleBarItems: [{ entry: './dist/piframe/titlebar.mjs' }],
         fileLayer: { promptEntry: './dist/piframe/prompt.mjs' }
       }
     }
@@ -310,6 +311,7 @@ describe('collectRequiredPackEntries & validatePackedFiles', () => {
       'dist/piframe/block.mjs',
       'dist/piframe/settings.mjs',
       'resources/tab.svg',
+      'dist/piframe/titlebar.mjs',
       'dist/piframe/prompt.mjs'
     ])
 

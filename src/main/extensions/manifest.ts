@@ -7,7 +7,11 @@
 
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
-import { BUILTIN_SETTINGS_TAB_IDS, type PiframeFileHandlerPriority } from '../../shared/types'
+import {
+  BUILTIN_SETTINGS_TAB_IDS,
+  type PiframeFileHandlerPriority,
+  type PiframeTitleBarWindowScope
+} from '../../shared/types'
 
 export const SUPPORTED_PIFRAME_API_VERSION = 1
 
@@ -46,6 +50,14 @@ export interface RawPiframeSettingsTab {
   entry: string
 }
 
+export interface RawPiframeTitleBarItem {
+  id: string
+  label: string
+  entry: string
+  windows: PiframeTitleBarWindowScope
+  order?: number
+}
+
 export interface RawPiframeFileLayer {
   id: string
   label: string
@@ -60,6 +72,7 @@ export interface ParsedPiframeManifest {
   workspaces: RawPiframeWorkspace[]
   chatBlocks: RawPiframeChatBlock[]
   settingsTabs: RawPiframeSettingsTab[]
+  titleBarItems: RawPiframeTitleBarItem[]
   fileLayer?: RawPiframeFileLayer
 }
 
@@ -321,6 +334,47 @@ export function parsePiframeManifestObject(
     }
   }
 
+  const titleBarItems: RawPiframeTitleBarItem[] = []
+  const seenTitleBarItemIds = new Set<string>()
+  if (Array.isArray(raw.titleBarItems)) {
+    for (let i = 0; i < raw.titleBarItems.length; i += 1) {
+      const item = raw.titleBarItems[i]
+      if (!isRecord(item)) continue
+      const id =
+        typeof item.id === 'string' && item.id.trim()
+          ? sanitizeId(item.id)
+          : `titlebar-item-${i + 1}`
+      if (seenTitleBarItemIds.has(id)) {
+        throw new Error(`Duplicate piframe.titleBarItems id '${id}'.`)
+      }
+      seenTitleBarItemIds.add(id)
+      const label =
+        typeof item.label === 'string' && item.label.trim() ? item.label.trim() : id
+      if (typeof item.entry !== 'string') {
+        throw new Error(`piframe.titleBarItems[${i}].entry must be a string path.`)
+      }
+      const entry = resolveExtensionRelativePath(rootDir, item.entry)
+      let windows: PiframeTitleBarWindowScope = 'main'
+      if (item.windows !== undefined) {
+        if (item.windows !== 'main' && item.windows !== 'all') {
+          throw new Error(
+            `piframe.titleBarItems[${i}].windows must be 'main' or 'all', got '${String(item.windows)}'.`
+          )
+        }
+        windows = item.windows
+      }
+      const order =
+        typeof item.order === 'number' && Number.isFinite(item.order) ? item.order : undefined
+      titleBarItems.push({
+        id,
+        label,
+        entry,
+        windows,
+        ...(order !== undefined ? { order } : {})
+      })
+    }
+  }
+
   let fileLayer: RawPiframeFileLayer | undefined
   if (raw.fileLayer !== undefined) {
     if (!isRecord(raw.fileLayer)) {
@@ -349,6 +403,7 @@ export function parsePiframeManifestObject(
     workspaces,
     chatBlocks,
     settingsTabs,
+    titleBarItems,
     ...(fileLayer ? { fileLayer } : {})
   }
 }

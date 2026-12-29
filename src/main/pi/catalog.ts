@@ -66,6 +66,7 @@ interface NpmLatestManifest {
     workspaces?: unknown
     chatBlocks?: unknown
     settingsTabs?: unknown
+    titleBarItems?: unknown
     fileLayer?: unknown
   }
 }
@@ -158,6 +159,7 @@ function deriveSurfaces(manifest: NpmLatestManifest): string[] {
     if (Array.isArray(pf.workspaces) && pf.workspaces.length > 0) surfaces.push('Workspace')
     if (Array.isArray(pf.chatBlocks) && pf.chatBlocks.length > 0) surfaces.push('Chat block')
     if (Array.isArray(pf.settingsTabs) && pf.settingsTabs.length > 0) surfaces.push('Settings tab')
+    if (Array.isArray(pf.titleBarItems) && pf.titleBarItems.length > 0) surfaces.push('Title bar')
     if (pf.fileLayer) surfaces.push('File layer')
   }
   if (surfaces.length === 0) {

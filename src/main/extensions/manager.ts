@@ -39,6 +39,7 @@ import type {
   PiframeNavigationOptions,
   PiframeNavigationResult,
   PiframeSettingsTabContribution,
+  PiframeTitleBarItemContribution,
   PiframeWorkspaceContribution,
   PiframeWorkspaceNavigationRequest,
   PiframeWorkspaceSummary,
@@ -139,6 +140,10 @@ export interface PiframeVaultPort {
   ) => () => void
 }
 
+export interface PiframeSystemPort {
+  onResume: (handler: () => void) => () => void
+}
+
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
@@ -151,6 +156,7 @@ export interface PiframeMainContext {
   fileLayer: ExtensionBackendFileLayerApi
   registerFileLayer: (layer: VaultFileLayerRegistration) => () => void
   registerFileTreeContextActions: (provider: FileTreeContextActionProvider) => () => void
+  onSystemResume: (handler: () => void) => () => void
 }
 
 export interface PiframeHostNavigationBridgeApi {
@@ -196,6 +202,7 @@ export interface PiframeNavigationPort {
 export interface PiframeExtensionManagerOptions {
   navigation?: PiframeNavigationPort
   vault?: PiframeVaultPort
+  system?: PiframeSystemPort
   piframeHomeDir?: string
 }
 
@@ -324,6 +331,7 @@ export class PiframeExtensionManager {
   private readonly fileLayerDisposers: Array<() => void> = []
   private readonly contextActionDisposers: Array<() => void> = []
   private readonly fileLayerStatusDisposers: Array<() => void> = []
+  private readonly systemResumeDisposers: Array<() => void> = []
   private readonly services = new Map<
     string,
     { extensionId: string; handlers: Record<string, BackendRpcHandler> }
@@ -337,11 +345,13 @@ export class PiframeExtensionManager {
   private readonly settingsStore: ExtensionSettingsStore
   private navigationPort: PiframeNavigationPort | null = null
   private vaultPort: PiframeVaultPort | null = null
+  private systemPort: PiframeSystemPort | null = null
   private lifecycleQueue: Promise<void> = Promise.resolve()
 
   constructor(options?: PiframeExtensionManagerOptions) {
     this.navigationPort = options?.navigation ?? null
     this.vaultPort = options?.vault ?? null
+    this.systemPort = options?.system ?? null
     this.settingsStore = new ExtensionSettingsStore({ piframeHomeDir: options?.piframeHomeDir })
     this.installGlobalHostBridge()
   }
@@ -670,7 +680,8 @@ export class PiframeExtensionManager {
           fileHandlers: [],
           workspaces: [],
           chatBlocks: [],
-          settingsTabs: []
+          settingsTabs: [],
+          titleBarItems: []
         }
         // Project overrides user if same ID.
         if (!byId.has(id) || candidate.scope === 'project') {
@@ -735,6 +746,18 @@ export class PiframeExtensionManager {
         entryUrl: toExtensionModuleUrl(meta.id, st.entry, this.reloadVersion)
       }))
 
+      const titleBarItems: PiframeTitleBarItemContribution[] = (
+        meta.piframe?.titleBarItems ?? []
+      ).map((tb) => ({
+        extensionId: meta.id,
+        id: tb.id,
+        itemKey: `${meta.id}:${tb.id}`,
+        label: tb.label,
+        entryUrl: toExtensionModuleUrl(meta.id, tb.entry, this.reloadVersion),
+        windows: tb.windows,
+        ...(tb.order !== undefined ? { order: tb.order } : {})
+      }))
+
       const fileLayer: PiframeFileLayerContribution | undefined = meta.piframe?.fileLayer
         ? {
             extensionId: meta.id,
@@ -770,6 +793,7 @@ export class PiframeExtensionManager {
         workspaces,
         chatBlocks,
         settingsTabs,
+        titleBarItems,
         ...(fileLayer ? { fileLayer } : {}),
         ...(meta.error ? { error: meta.error } : {})
       }
@@ -958,6 +982,20 @@ export class PiframeExtensionManager {
         }
         this.contextActionDisposers.push(cleanup)
         return cleanup
+      },
+      onSystemResume: (handler) => {
+        if (!this.systemPort?.onResume) {
+          return () => {}
+        }
+        const unsub = this.systemPort.onResume(handler)
+        let disposed = false
+        const cleanup = (): void => {
+          if (disposed) return
+          disposed = true
+          unsub()
+        }
+        this.systemResumeDisposers.push(cleanup)
+        return cleanup
       }
     }
 
@@ -1033,6 +1071,17 @@ export class PiframeExtensionManager {
       this.fileLayerStatusDisposers.length
     )
     for (const unregister of statusDisposers) {
+      try {
+        unregister()
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+    const resumeDisposers = this.systemResumeDisposers.splice(
+      0,
+      this.systemResumeDisposers.length
+    )
+    for (const unregister of resumeDisposers) {
       try {
         unregister()
       } catch {

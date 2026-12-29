@@ -752,6 +752,20 @@ export interface PiframeSettingsTabContribution {
   entryUrl: string
 }
 
+export type PiframeTitleBarWindowScope = 'main' | 'all'
+
+export interface PiframeTitleBarItemContribution {
+  extensionId: string
+  id: string
+  /** Unique namespaced item key: `<extensionId>:<id>`. */
+  itemKey: string
+  label: string
+  /** Resolved `piframe-ext://<extensionId>/<entry>?v=<rev>` URL. */
+  entryUrl: string
+  windows: PiframeTitleBarWindowScope
+  order?: number
+}
+
 export interface PiframeFileLayerContribution {
   extensionId: string
   id: string
@@ -803,6 +817,7 @@ export interface PiframeExtensionDescriptor {
   workspaces: PiframeWorkspaceContribution[]
   chatBlocks: PiframeChatBlockContribution[]
   settingsTabs: PiframeSettingsTabContribution[]
+  titleBarItems?: PiframeTitleBarItemContribution[]
   fileLayer?: PiframeFileLayerContribution
   error?: string
 }

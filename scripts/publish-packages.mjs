@@ -348,6 +348,7 @@ export function collectRequiredPackEntries(pkg) {
       add(t.entry)
       add(t.icon)
     }
+    for (const tb of pf.titleBarItems ?? []) add(tb.entry)
     if (pf.fileLayer) add(pf.fileLayer.promptEntry)
   }
 
