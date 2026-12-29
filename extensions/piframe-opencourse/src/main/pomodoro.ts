@@ -23,6 +23,19 @@ export class PomodoroTimer {
     return this.state
   }
 
+  /**
+   * Re-syncs the active timeout against wall-clock time after system sleep/resume.
+   * Needed because monotonic timers pause during OS sleep while `Date.now()` advances.
+   */
+  syncClock(): PomodoroState {
+    const state = this.get()
+    if ('endsAt' in state.cycle) {
+      clearTimeout(this.timeout)
+      this.timeout = setTimeout(() => this.get(), Math.max(0, state.cycle.endsAt - Date.now()))
+    }
+    return state
+  }
+
   command(command: PomodoroCommand): PomodoroState {
     const { cycle, revision } = this.get()
     // Two windows can answer the same prompt. Only the first answer applies.

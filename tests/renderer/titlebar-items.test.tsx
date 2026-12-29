@@ -2,7 +2,11 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import TitleBar, { filterTitleBarItemsForWindow } from '../../src/renderer/components/TitleBar'
+import TitleBar, {
+  computeTitleBarLeftWidth,
+  filterTitleBarItemsForWindow
+} from '../../src/renderer/components/TitleBar'
+import { createWindowContextHydrator } from '../../src/renderer/window-context'
 import type {
   ExtensionModuleExports,
   ExtensionModuleLoader,
@@ -288,5 +292,30 @@ describe('TitleBar extension items', () => {
     expect(alert?.getAttribute('title')).toContain('Boom module load')
     expect(container.querySelector('.titlebar-left .extension-mount-error')).toBeNull()
     expect(container.querySelector('.titlebar-left .stub-healthy')?.textContent).toBe('OK')
+  })
+
+  it('caps --titlebar-left-width so right-side controls remain reachable on narrow windows', () => {
+    // Wide window: uses full measured left width
+    expect(computeTitleBarLeftWidth(220, 140, 1200)).toBe(220)
+    // Narrow window: caps left width so controlsWidth + gap + titlebar padding fit
+    expect(computeTitleBarLeftWidth(500, 140, 480)).toBeLessThanOrEqual(480 - 140 - 48)
+    expect(computeTitleBarLeftWidth(50, 140, 480)).toBe(104)
+  })
+
+  it('ignores stale initial getWindowContext once a live onWindowContextChanged promotion arrives', () => {
+    const applied: Array<{ windowId: number; isSecondaryWindow: boolean }> = []
+    const hydrator = createWindowContextHydrator((ctx) => {
+      applied.push({ windowId: ctx.windowId, isSecondaryWindow: ctx.isSecondaryWindow })
+    })
+
+    // Live promotion arrives before initial getWindowContext() settles
+    hydrator.applyLive({ windowId: 2, initialWorkspaceId: 'opencourse', isSecondaryWindow: false })
+    hydrator.applyInitial({
+      windowId: 2,
+      initialWorkspaceId: 'opencourse',
+      isSecondaryWindow: true
+    })
+
+    expect(applied).toEqual([{ windowId: 2, isSecondaryWindow: false }])
   })
 })

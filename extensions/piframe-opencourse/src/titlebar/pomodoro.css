@@ -211,6 +211,9 @@
 
 .pomodoro-error {
   margin-left: 6px;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   color: var(--err);
   white-space: nowrap;

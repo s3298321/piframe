@@ -280,6 +280,7 @@ describe('shared contracts', () => {
     )
 
     expect(stylesCss).toMatch(/\.titlebar-left\s*\{[^}]*padding-left:\s*76px;/)
+    expect(stylesCss).toMatch(/\.titlebar-left\s*\{[^}]*overflow:\s*hidden;/)
     expect(stylesCss).not.toMatch(/\.titlebar-left\s*\{[^}]*-webkit-app-region:\s*no-drag;/)
     expect(stylesCss).toMatch(/\.titlebar-left\s*>\s*\*[^}]*-webkit-app-region:\s*no-drag;/)
     expect(workspaceCss).toMatch(

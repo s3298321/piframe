@@ -119,7 +119,7 @@ function registerPomodoroHandlers(ctx: PiframeMainContext): () => void {
     ctx.emit(EVENT_POMODORO_CHANGED, state)
   })
   const unsubResume = ctx.onSystemResume?.(() => {
-    pomodoro.get()
+    pomodoro.syncClock()
   })
 
   ctx.registerRpc('pomodoro.getState', () => pomodoro.get())

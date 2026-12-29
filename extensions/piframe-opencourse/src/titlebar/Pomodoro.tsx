@@ -48,7 +48,7 @@ export default function Pomodoro({ rpc }: { rpc: ExtensionRpcApi }): JSX.Element
     if (value.revision < latest.current.revision) return
     if (value.revision !== latest.current.revision) {
       if (panel.current?.contains(document.activeElement)) icon.current?.focus()
-      setPrompt(skipToStart.current ? 'start' : null)
+      setPrompt(skipToStart.current && value.cycle.phase === 'idle' ? 'start' : null)
       skipToStart.current = false
       setBreakHeld(false)
       setFocused(false)
@@ -153,7 +153,10 @@ export default function Pomodoro({ rpc }: { rpc: ExtensionRpcApi }): JSX.Element
         ...(validPomodoroSeconds(seconds) ? { seconds } : {})
       })
       .then(receive)
-      .catch((err) => setError((err as Error).message))
+      .catch((err) => {
+        skipToStart.current = false
+        setError((err as Error).message)
+      })
   }
 
   const restoreFocus = (): void => {
@@ -351,7 +354,7 @@ export default function Pomodoro({ rpc }: { rpc: ExtensionRpcApi }): JSX.Element
         </PomodoroReveal>
       </div>
       {error && (
-        <span className="pomodoro-error" role="alert">
+        <span className="pomodoro-error" role="alert" title={error}>
           {error}
         </span>
       )}

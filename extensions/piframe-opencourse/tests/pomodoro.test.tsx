@@ -602,6 +602,55 @@ describe('Pomodoro title bar widget', () => {
     expect(await timer()).toBe('40:00')
   })
 
+  it('does not open Start session over an active break when another window accepts breakReady first', async () => {
+    await render()
+    await start()
+    await advance(40 * 60_000)
+    expect(phase()).toBe('breakReady')
+
+    // Hold Window A's dismiss RPC in-flight while Window B starts the break
+    let resolveDismiss!: (state: PomodoroState) => void
+    const baseCall = rpc.call
+    vi.mocked(rpc.call).mockImplementation(async (method: string, params?: unknown) => {
+      if (method === 'pomodoro.command' && (params as PomodoroCommand)?.action === 'dismiss') {
+        return new Promise<PomodoroState>((done) => {
+          resolveDismiss = done
+        })
+      }
+      return baseCall(method, params)
+    })
+
+    // Window A clicks clock during breakReady (sets skipToStart=true and sends dismiss rev 2)
+    await click('.pomodoro-icon')
+    // Window B accepts break first -> broadcasts rev 3 { phase: 'break' }
+    await act(async () => {
+      service.command({ action: 'break', revision: 2 })
+    })
+    // Stale dismiss resolves with rev 3
+    await act(async () => resolveDismiss(service.get()))
+
+    expect(phase()).toBe('break')
+    expect(expanded()).toBe(false)
+    expect(container.querySelector('.pomodoro-yes')?.textContent).not.toBe('Start session')
+  })
+
+  it('truncates long RPC error text with a tooltip instead of expanding the title bar', async () => {
+    const longError = 'Backend RPC failed: ' + 'x'.repeat(200)
+    getStateSpy.mockRejectedValueOnce(new Error(longError))
+    await render()
+    const alert = container.querySelector<HTMLElement>('.pomodoro-error[role="alert"]')
+    expect(alert).not.toBeNull()
+    expect(alert?.getAttribute('title')).toBe(longError)
+
+    const css = readFileSync(
+      path.resolve(import.meta.dirname, '../src/titlebar/pomodoro.css'),
+      'utf8'
+    )
+    expect(css).toMatch(
+      /\.pomodoro-error\s*\{[^}]*max-width:[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/
+    )
+  })
+
   it('defines animations, reduced-motion, and bordered action chip in pomodoro.css', () => {
     const css = readFileSync(
       path.resolve(import.meta.dirname, '../src/titlebar/pomodoro.css'),

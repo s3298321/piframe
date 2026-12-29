@@ -147,6 +147,27 @@ describe('PomodoroTimer state machine', () => {
     vi.advanceTimersByTime(600_000)
     expect(changed).not.toHaveBeenCalled()
   })
+
+  it('reschedules active timeout after mid-session sleep where wall clock jumps past monotonic timer', () => {
+    const { timer, changed } = setup()
+    // Start 60s study at t=1_000 -> endsAt=61_000 (initial setTimeout armed for 60_000ms)
+    timer.command({ action: 'start', revision: 0 })
+    changed.mockClear()
+
+    // Simulate macOS sleep: wall clock jumps +40s to t=41_000 while libuv timer wheel stays paused
+    vi.setSystemTime(41_000)
+    timer.syncClock()
+    expect(timer.get().cycle.phase).toBe('study')
+    expect(changed).not.toHaveBeenCalled()
+
+    // Only 20s remain until endsAt=61_000; rescheduled timeout must fire at +20s, not +60s
+    vi.advanceTimersByTime(20_000)
+    expect(changed).toHaveBeenCalledWith({
+      revision: 2,
+      cycle: { phase: 'breakReady', breakMinutes: 2 }
+    })
+    timer.dispose()
+  })
 })
 
 describe('OpenCourse backend Pomodoro RPCs, settings, and system resume', () => {

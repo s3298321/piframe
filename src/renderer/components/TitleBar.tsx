@@ -16,6 +16,27 @@ export function filterTitleBarItemsForWindow(
   return items.filter((item) => item.windows === 'all' || !isSecondaryWindow)
 }
 
+const MIN_TITLEBAR_LEFT_WIDTH = 104
+const TITLEBAR_CHROME_RESERVE = 48
+
+/**
+ * Caps `--titlebar-left-width` against the header width so wide left-zone items
+ * never push right-side controls (`UpdateButton` / `ChatToggle`) off-screen.
+ */
+export function computeTitleBarLeftWidth(
+  measuredLeftWidth: number,
+  controlsWidth: number,
+  headerWidth: number
+): number {
+  const base = Math.max(MIN_TITLEBAR_LEFT_WIDTH, measuredLeftWidth)
+  if (headerWidth <= 0) return base
+  const maxAllowed = Math.max(
+    MIN_TITLEBAR_LEFT_WIDTH,
+    headerWidth - controlsWidth - TITLEBAR_CHROME_RESERVE
+  )
+  return Math.min(base, maxAllowed)
+}
+
 export interface TitleBarProps {
   vault: VaultInfo | null
   activeTitle: string | null
@@ -46,22 +67,27 @@ export default function TitleBar({
   buildTitleBarItemContext,
   moduleLoader
 }: TitleBarProps): JSX.Element {
+  const headerRef = useRef<HTMLElement>(null)
   const controlsRef = useRef<HTMLDivElement>(null)
   const leftRef = useRef<HTMLDivElement>(null)
   const [controlsWidth, setControlsWidth] = useState(120)
-  const [leftWidth, setLeftWidth] = useState(104)
+  const [leftWidth, setLeftWidth] = useState(MIN_TITLEBAR_LEFT_WIDTH)
 
   useLayoutEffect(() => {
     const controls = controlsRef.current
     if (!controls) return
     const measure = (): void => {
-      setControlsWidth(Math.max(100, controls.getBoundingClientRect().width))
-      setLeftWidth(Math.max(104, leftRef.current?.getBoundingClientRect().width ?? 104))
+      const nextControlsWidth = Math.max(100, controls.getBoundingClientRect().width)
+      const measuredLeft = leftRef.current?.getBoundingClientRect().width ?? MIN_TITLEBAR_LEFT_WIDTH
+      const headerWidth = headerRef.current?.getBoundingClientRect().width ?? 0
+      setControlsWidth(nextControlsWidth)
+      setLeftWidth(computeTitleBarLeftWidth(measuredLeft, nextControlsWidth, headerWidth))
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(controls)
     if (leftRef.current) observer.observe(leftRef.current)
+    if (headerRef.current) observer.observe(headerRef.current)
     return () => observer.disconnect()
   }, [])
 
@@ -69,6 +95,7 @@ export default function TitleBar({
 
   return (
     <header
+      ref={headerRef}
       className="titlebar"
       style={
         {

@@ -47,6 +47,7 @@ import FileTreeSidebar from './sidebar/FileTreeSidebar'
 import SideChatPanel from './sidechat/SideChatPanel'
 import { usePiChat } from './sidechat/usePiChat'
 import TerminalPanel from './terminal/TerminalPanel'
+import { createWindowContextHydrator } from './window-context'
 import { WorkspaceView } from './workspace/WorkspaceView'
 
 function applyDocumentTheme(state: ThemeState): void {
@@ -252,6 +253,16 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     let cancelled = false
+    const windowContextHydrator = createWindowContextHydrator((next) => {
+      if (!cancelled) setWindowContext(next)
+    })
+    const offWindowContext =
+      typeof window.piframe.app.onWindowContextChanged === 'function'
+        ? window.piframe.app.onWindowContextChanged((next) => {
+            windowContextHydrator.applyLive(next)
+          })
+        : () => {}
+
     void (async () => {
       try {
         const [theme, state, recent, ctx, scopedSettings] = await Promise.all([
@@ -269,7 +280,7 @@ export function App(): JSX.Element {
           ? await window.piframe.extensions.list().catch(() => [] as PiframeExtensionDescriptor[])
           : undefined
         if (cancelled) return
-        if (ctx) setWindowContext(ctx)
+        if (ctx) windowContextHydrator.applyInitial(ctx)
         if (scopedSettings) {
           setOnboardingCompleted(Boolean(scopedSettings.globalSettings.onboardingCompleted))
         }
@@ -289,12 +300,6 @@ export function App(): JSX.Element {
       setThemeState(next)
       applyDocumentTheme(next)
     })
-    const offWindowContext =
-      typeof window.piframe.app.onWindowContextChanged === 'function'
-        ? window.piframe.app.onWindowContextChanged((next) => {
-            setWindowContext(next)
-          })
-        : () => {}
     return () => {
       cancelled = true
       offTheme()

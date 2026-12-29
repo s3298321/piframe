@@ -116,6 +116,8 @@
   grid-column: 1; justify-self: start;
   padding-left: 76px;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   display: flex; align-items: center; gap: 0.35rem;
 }
 .titlebar-left > * {
