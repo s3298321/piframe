@@ -66,17 +66,29 @@
   border-color: var(--err-border);
 }
 
-.diet-root .pf-btn--md,
+.diet-root .pf-btn:not(.pf-btn--sm):not(.pf-btn--lg),
+.diet-dialog .pf-btn:not(.pf-btn--sm):not(.pf-btn--lg),
+.diet-popover .pf-btn:not(.pf-btn--sm):not(.pf-btn--lg),
 .diet-root .pf-input:not(.pf-input--sm):not(.pf-input--lg),
-.diet-root .pf-select:not(.pf-select--sm) {
+.diet-dialog .pf-input:not(.pf-input--sm):not(.pf-input--lg),
+.diet-popover .pf-input:not(.pf-input--sm):not(.pf-input--lg),
+.diet-root .pf-select:not(.pf-select--sm),
+.diet-dialog .pf-select:not(.pf-select--sm),
+.diet-popover .pf-select:not(.pf-select--sm) {
   height: var(--pf-control-h-md, 28px);
   font-size: 0.78rem;
   font-weight: 500;
 }
 
 .diet-root .pf-btn--sm,
+.diet-dialog .pf-btn--sm,
+.diet-popover .pf-btn--sm,
 .diet-root .pf-input--sm,
-.diet-root .pf-select--sm {
+.diet-dialog .pf-input--sm,
+.diet-popover .pf-input--sm,
+.diet-root .pf-select--sm,
+.diet-dialog .pf-select--sm,
+.diet-popover .pf-select--sm {
   font-weight: 500;
 }
 

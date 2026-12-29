@@ -54,7 +54,7 @@ function getQuickStep(unit: string): number {
 }
 
 function getProteinSortValue(item: InventoryItem): number {
-  const info = getUnitFamily(item.unit)
+  const info = getUnitFamily(item.macroBasis.unit)
   if (info.family === 'mass') {
     const scaled = scaleMacros(100, 'g', item.macros, item.macroBasis)
     if (scaled) return scaled.protein
@@ -210,10 +210,32 @@ export function InventoryView({
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<InventoryItem | null>(null)
   const [restockItemId, setRestockItemId] = useState<string | null>(null)
-  const [busyId, setBusyId] = useState<string | null>(null)
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set())
+  const busyIdsRef = useRef<Set<string>>(new Set())
   const [actionError, setActionError] = useState<string | null>(null)
   const restockAnchorRefs = useRef(new Map<string, HTMLButtonElement | null>())
   const activeRestockAnchorRef = useRef<HTMLButtonElement | null>(null)
+
+  const markBusy = (id: string): boolean => {
+    if (busyIdsRef.current.has(id)) return false
+    busyIdsRef.current.add(id)
+    setBusyIds((prev) => {
+      const next = new Set(prev)
+      next.add(id)
+      return next
+    })
+    return true
+  }
+
+  const clearBusy = (id: string): void => {
+    busyIdsRef.current.delete(id)
+    setBusyIds((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+  }
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -267,18 +289,17 @@ export function InventoryView({
   }
 
   const handleAdjustQuantity = async (item: InventoryItem, delta: number): Promise<void> => {
-    if (busyId === item.id) return
     const nextQty = roundQuantity(Math.max(0, item.quantity + delta))
     if (nextQty === item.quantity) return
+    if (!markBusy(item.id)) return
     setActionError(null)
-    setBusyId(item.id)
     try {
       await rpcClient.updateInventoryItem(item.id, { quantity: nextQty })
       await onMutated()
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusyId(null)
+      clearBusy(item.id)
     }
   }
 
@@ -291,15 +312,15 @@ export function InventoryView({
     }
     setDeleteTarget(null)
     if (!target) return
+    if (!markBusy(target.id)) return
     setActionError(null)
-    setBusyId(target.id)
     try {
       await rpcClient.deleteInventoryItem(target.id)
       await onMutated()
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusyId(null)
+      clearBusy(target.id)
     }
   }
 
@@ -400,7 +421,7 @@ export function InventoryView({
               {filteredItems.map((item) => {
                 const isZero = item.quantity <= 0
                 const step = getQuickStep(item.unit)
-                const isBusy = busyId === item.id
+                const isBusy = busyIds.has(item.id)
                 return (
                   <tr key={item.id} className={isZero ? 'is-out-of-stock' : undefined}>
                     <td>

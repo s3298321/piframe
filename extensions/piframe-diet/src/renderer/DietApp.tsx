@@ -20,7 +20,6 @@ import type {
   WorkspaceExtensionContext
 } from '../shared/types'
 import { InventoryView } from './components/InventoryView'
-import { isWorkspaceInert } from './components/InventoryItemDialog'
 import { createDietRpcClient } from './rpc-client'
 
 const EMPTY_SNAPSHOT: DietSnapshot = {
@@ -133,18 +132,6 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
       })
       .catch(() => {})
   }, [rpcClient, tab, selectedRecipeId, selectedBatchId])
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (isWorkspaceInert(containerRef.current)) return
-      if (event.key === 'Escape' && inventoryAddOpen) {
-        event.preventDefault()
-        setInventoryAddOpen(false)
-      }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [inventoryAddOpen])
 
   const tabOptions = useMemo(
     () => [

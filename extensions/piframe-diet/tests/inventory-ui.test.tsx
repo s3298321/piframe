@@ -205,6 +205,10 @@ describe('piframe-diet styles.css design tokens', () => {
     expect(css).toContain('border-bottom: 1px solid var(--pane-divider)')
     expect(css).toContain(':where(')
     expect(css).toContain('background-clip: padding-box')
+    expect(css).not.toContain('.pf-btn--md')
+    expect(css).toContain('.diet-root .pf-btn:not(.pf-btn--sm):not(.pf-btn--lg)')
+    expect(css).toContain('.diet-dialog .pf-btn:not(.pf-btn--sm):not(.pf-btn--lg)')
+    expect(css).toContain('.diet-popover .pf-btn:not(.pf-btn--sm):not(.pf-btn--lg)')
     expect(css).not.toMatch(/font-weight:\s*550\b/)
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     expect(css).not.toMatch(/\brgba?\s*\(/)
@@ -644,5 +648,178 @@ describe('DietApp shell and InventoryView', () => {
     })
     expect(document.getElementById('piframe-diet-styles')).toBeNull()
     mountEl.remove()
+  })
+
+  it('blocks Escape from dismissing Add Item dialog while save is in flight', async () => {
+    const saveDeferred = createDeferred<InventoryItem>()
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') return makeSnapshot([])
+        if (method === 'diet.setActiveContext') return params
+        if (method === 'diet.addInventoryItem') return saveDeferred.promise
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+
+    const addBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Add Item')
+    )!
+    await act(async () => {
+      click(addBtn)
+    })
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    await act(async () => {
+      setInputValue(dialog.querySelector('input[name="label"]') as HTMLInputElement, 'Salmon')
+      setInputValue(dialog.querySelector('input[name="quantity"]') as HTMLInputElement, '400')
+      setInputValue(dialog.querySelector('input[name="unit"]') as HTMLInputElement, 'g')
+      setInputValue(dialog.querySelector('input[name="protein"]') as HTMLInputElement, '20')
+      setInputValue(dialog.querySelector('input[name="carbs"]') as HTMLInputElement, '0')
+      setInputValue(dialog.querySelector('input[name="fat"]') as HTMLInputElement, '13')
+    })
+
+    await act(async () => {
+      click(dialog.querySelector('button[type="submit"]') as HTMLButtonElement)
+    })
+    expect(dialog.textContent).toContain('Saving…')
+
+    // Pressing Escape while saving must NOT close the dialog.
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    // Once save resolves, dialog closes normally.
+    await act(async () => {
+      saveDeferred.resolve(
+        makeItem({
+          id: 'inv-salmon',
+          label: 'Salmon',
+          quantity: 400,
+          unit: 'g',
+          macros: { protein: 20, carbs: 0, fat: 13 },
+          macroBasis: { amount: 100, unit: 'g' }
+        })
+      )
+    })
+    await flush()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('tracks busy state independently per row during concurrent mutations', async () => {
+    const items = [
+      makeItem({ id: 'inv-a', label: 'Alpha Oats', quantity: 500, unit: 'g' }),
+      makeItem({ id: 'inv-b', label: 'Beta Rice', quantity: 500, unit: 'g' })
+    ]
+    const updateA = createDeferred<InventoryItem>()
+    const updateB = createDeferred<InventoryItem>()
+
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') return makeSnapshot(items)
+        if (method === 'diet.setActiveContext') return params
+        if (method === 'diet.updateInventoryItem') {
+          const { id } = params as { id: string }
+          return id === 'inv-a' ? updateA.promise : updateB.promise
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+
+    const incA = host.querySelector('button[aria-label="Increase Alpha Oats"]') as HTMLButtonElement
+    const incB = host.querySelector('button[aria-label="Increase Beta Rice"]') as HTMLButtonElement
+
+    // Start mutation on row A, then on row B while A is still in flight.
+    await act(async () => {
+      click(incA)
+    })
+    expect(incA.disabled).toBe(true)
+    expect(incB.disabled).toBe(false)
+
+    await act(async () => {
+      click(incB)
+    })
+    // Both rows must remain disabled simultaneously.
+    expect(incA.disabled).toBe(true)
+    expect(incB.disabled).toBe(true)
+
+    // Resolving row A must NOT clear row B's busy state.
+    await act(async () => {
+      updateA.resolve(makeItem({ id: 'inv-a', label: 'Alpha Oats', quantity: 600, unit: 'g' }))
+    })
+    await flush()
+    expect(incA.disabled).toBe(false)
+    expect(incB.disabled).toBe(true)
+
+    // Resolving row B clears row B's busy state.
+    await act(async () => {
+      updateB.resolve(makeItem({ id: 'inv-b', label: 'Beta Rice', quantity: 600, unit: 'g' }))
+    })
+    await flush()
+    expect(incA.disabled).toBe(false)
+    expect(incB.disabled).toBe(false)
+  })
+
+  it('sorts count-unit items with mass macroBasis accurately under Highest Protein', async () => {
+    const items = [
+      makeItem({
+        id: 'inv-1',
+        label: 'Tuna Can',
+        quantity: 3,
+        unit: 'can',
+        macros: { protein: 24, carbs: 0, fat: 1 },
+        macroBasis: { amount: 100, unit: 'g' }
+      }),
+      makeItem({
+        id: 'inv-2',
+        label: 'Whey Isolate',
+        quantity: 10,
+        unit: 'scoop',
+        macros: { protein: 22, carbs: 1, fat: 1 },
+        macroBasis: { amount: 1, unit: 'scoop' }
+      }),
+      makeItem({
+        id: 'inv-3',
+        label: 'Chicken Breast',
+        quantity: 500,
+        unit: 'g',
+        macros: { protein: 31, carbs: 0, fat: 3.6 },
+        macroBasis: { amount: 100, unit: 'g' }
+      }),
+      makeItem({
+        id: 'inv-4',
+        label: 'Greek Yogurt',
+        quantity: 2,
+        unit: 'pack',
+        macros: { protein: 10, carbs: 4, fat: 0 },
+        macroBasis: { amount: 100, unit: 'g' }
+      })
+    ]
+    const mock = makeMockCtx({ snapshot: makeSnapshot(items) })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+
+    const sortSelect = host.querySelector('select[aria-label="Sort inventory"]') as HTMLSelectElement
+    await act(async () => {
+      sortSelect.value = 'protein'
+      sortSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const labels = Array.from(host.querySelectorAll('.diet-item-label')).map((el) => el.textContent)
+    // Chicken Breast (31/100g) > Tuna Can (24/100g) > Whey Isolate (22/scoop) > Greek Yogurt (10/100g)
+    expect(labels).toEqual(['Chicken Breast', 'Tuna Can', 'Whey Isolate', 'Greek Yogurt'])
   })
 })
