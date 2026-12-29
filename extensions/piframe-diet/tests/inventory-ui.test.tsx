@@ -257,7 +257,8 @@ describe('DietApp shell and InventoryView', () => {
     expect(radios.map((r) => r.textContent?.trim())).toEqual([
       'Inventory (1)',
       'Cookbook (0)',
-      'Batches (0)'
+      'Batches (0)',
+      'Regime'
     ])
     expect(radios[0].getAttribute('aria-checked')).toBe('true')
     expect(mock.call).toHaveBeenCalledWith('diet.getSnapshot')

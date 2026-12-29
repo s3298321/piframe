@@ -19,20 +19,24 @@ import type {
   DietTab,
   WorkspaceExtensionContext
 } from '../shared/types'
+import { formatLocalDate, isValidCalendarDate } from '../shared/regime-calc'
 import { BatchesView } from './components/BatchesView'
 import { CookbookView } from './components/CookbookView'
 import { InventoryView } from './components/InventoryView'
+import { RegimeView } from './components/RegimeView'
 import { createDietRpcClient } from './rpc-client'
 
+const EMPTY_USAGE = {}
+const EMPTY_DATES: string[] = []
 const EMPTY_SNAPSHOT: DietSnapshot = {
   inventory: [],
   recipes: [],
   batches: [],
-  batchPortionUsage: {},
-  regimeDates: []
+  batchPortionUsage: EMPTY_USAGE,
+  regimeDates: EMPTY_DATES
 }
 
-const VALID_TABS = new Set<DietTab>(['inventory', 'cookbook', 'batches'])
+const VALID_TABS = new Set<DietTab>(['inventory', 'cookbook', 'batches', 'regime'])
 
 export interface DietCreateSignal {
   tab: DietTab
@@ -48,6 +52,7 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
   const inventoryPaneRef = useRef<HTMLDivElement | null>(null)
   const cookbookPaneRef = useRef<HTMLDivElement | null>(null)
   const batchesPaneRef = useRef<HTMLDivElement | null>(null)
+  const regimePaneRef = useRef<HTMLDivElement | null>(null)
   const mountedRef = useRef(true)
   const reloadSeqRef = useRef(0)
 
@@ -56,6 +61,7 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
   const [tab, setTab] = useState<DietTab>('inventory')
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null)
+  const [selectedRegimeDate, setSelectedRegimeDate] = useState<string>(() => formatLocalDate())
   const [snapshot, setSnapshot] = useState<DietSnapshot>(EMPTY_SNAPSHOT)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -118,6 +124,16 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
           setSelectedBatchId(payload.batchId ?? null)
           if (!nextTab && payload.batchId) nextTab = 'batches'
         }
+        if (payload?.date !== undefined) {
+          if (!isValidCalendarDate(payload.date)) {
+            return {
+              ok: false,
+              error: `Invalid regime date "${String(payload.date)}".`
+            }
+          }
+          setSelectedRegimeDate(payload.date)
+          if (!nextTab) nextTab = 'regime'
+        }
         if (nextTab) {
           setTab(nextTab)
           if (nextTab !== 'inventory') {
@@ -136,16 +152,17 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
         tab,
         recipeId: selectedRecipeId,
         batchId: selectedBatchId,
-        regimeDate: null
+        regimeDate: tab === 'regime' ? selectedRegimeDate : null
       })
       .catch(() => {})
-  }, [rpcClient, tab, selectedRecipeId, selectedBatchId])
+  }, [rpcClient, tab, selectedRecipeId, selectedBatchId, selectedRegimeDate])
 
   useLayoutEffect(() => {
     const panes: Array<[HTMLDivElement | null, DietTab]> = [
       [inventoryPaneRef.current, 'inventory'],
       [cookbookPaneRef.current, 'cookbook'],
-      [batchesPaneRef.current, 'batches']
+      [batchesPaneRef.current, 'batches'],
+      [regimePaneRef.current, 'regime']
     ]
     for (const [el, paneTab] of panes) {
       if (!el) continue
@@ -161,7 +178,8 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
     () => [
       { value: 'inventory' as const, label: `Inventory (${snapshot.inventory.length})` },
       { value: 'cookbook' as const, label: `Cookbook (${snapshot.recipes.length})` },
-      { value: 'batches' as const, label: `Batches (${snapshot.batches.length})` }
+      { value: 'batches' as const, label: `Batches (${snapshot.batches.length})` },
+      { value: 'regime' as const, label: 'Regime' }
     ],
     [snapshot.inventory.length, snapshot.recipes.length, snapshot.batches.length]
   )
@@ -175,7 +193,13 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
   }
 
   const primaryCtaLabel =
-    tab === 'inventory' ? 'Add Item' : tab === 'cookbook' ? 'New Recipe' : 'New Batch'
+    tab === 'inventory'
+      ? 'Add Item'
+      : tab === 'cookbook'
+        ? 'New Recipe'
+        : tab === 'batches'
+          ? 'New Batch'
+          : 'Add Entry'
 
   const handleAskPiInventory = (): void => {
     ctx.chat.askAbout({
@@ -304,7 +328,7 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             batches={snapshot.batches}
             recipes={snapshot.recipes}
             inventory={snapshot.inventory}
-            batchPortionUsage={snapshot.batchPortionUsage}
+            batchPortionUsage={snapshot.batchPortionUsage ?? EMPTY_USAGE}
             loading={loading}
             selectedBatchId={selectedBatchId}
             onSelectBatch={setSelectedBatchId}
@@ -317,6 +341,37 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             onReload={reloadSnapshot}
             onAskAbout={(quote) => ctx.chat.askAbout(quote)}
             containerRef={batchesPaneRef}
+          />
+        </div>
+        <div
+          ref={regimePaneRef}
+          className={`diet-tab-pane${tab !== 'regime' ? ' diet-tab-pane--parked' : ''}`}
+          data-diet-pane="regime"
+          aria-hidden={tab !== 'regime' ? true : undefined}
+        >
+          <RegimeView
+            isActive={tab === 'regime'}
+            selectedDate={selectedRegimeDate}
+            onSelectDate={setSelectedRegimeDate}
+            onOpenRecipe={(recipeId) => {
+              setSelectedRecipeId(recipeId)
+              setTab('cookbook')
+            }}
+            onOpenBatch={(batchId) => {
+              setSelectedBatchId(batchId)
+              setTab('batches')
+            }}
+            batches={snapshot.batches}
+            recipes={snapshot.recipes}
+            inventory={snapshot.inventory}
+            batchPortionUsage={snapshot.batchPortionUsage ?? EMPTY_USAGE}
+            regimeDates={snapshot.regimeDates ?? EMPTY_DATES}
+            externalChangeTick={externalChangeTick}
+            createSignal={createSignal}
+            rpcClient={rpcClient}
+            onMutated={reloadSnapshot}
+            onAskAbout={(quote) => ctx.chat.askAbout(quote)}
+            containerRef={regimePaneRef}
           />
         </div>
       </main>

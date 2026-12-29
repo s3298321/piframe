@@ -1,0 +1,1313 @@
+// @vitest-environment jsdom
+import fs from 'node:fs'
+import path from 'node:path'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  EVENT_DIET_CHANGED,
+  type Batch,
+  type BatchWithRequirements,
+  type DietActiveContext,
+  type DietSnapshot,
+  type InventoryItem,
+  type Recipe,
+  type RegimeDayView,
+  type RegimeEntry,
+  type RegimeEntryView,
+  type WorkspaceExtensionContext
+} from '../src/shared/types'
+import { calculateBatchRequirements } from '../src/shared/batch-calc'
+import {
+  batchDishUsageKey,
+  buildRegimeDayView,
+  computeBatchPortionUsage,
+  evaluateRegimeEntry,
+  formatLocalDate,
+  shiftCalendarDate
+} from '../src/shared/regime-calc'
+import { DietApp } from '../src/renderer/DietApp'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+interface Deferred<T> {
+  promise: Promise<T>
+  resolve: (value: T) => void
+  reject: (reason?: unknown) => void
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function makeItem(
+  overrides: Partial<InventoryItem> & { id: string; label: string }
+): InventoryItem {
+  return {
+    brand: '',
+    quantity: 500,
+    unit: 'g',
+    macros: { protein: 20, carbs: 0, fat: 5 },
+    macroBasis: { amount: 100, unit: 'g' },
+    createdAt: '2026-12-20T10:00:00.000Z',
+    updatedAt: '2026-12-20T10:00:00.000Z',
+    ...overrides
+  }
+}
+
+function makeRecipe(overrides: Partial<Recipe> & { id: string; title: string }): Recipe {
+  return {
+    tags: [],
+    ingredients: [
+      {
+        id: 'ing-protein',
+        primary: { label: 'Chicken Breast', quantity: 200, unit: 'g' },
+        alternative: { label: 'Turkey Breast', quantity: 200, unit: 'g' }
+      }
+    ],
+    macrosPerPortion: { protein: 40, carbs: 20, fat: 10 },
+    macrosAutoCalculated: false,
+    instructions: 'Cook and serve.',
+    images: [],
+    createdAt: '2026-12-20T10:00:00.000Z',
+    updatedAt: '2026-12-20T10:00:00.000Z',
+    ...overrides
+  }
+}
+
+function makeBatchWithReqs(
+  batch: Batch,
+  recipes: Recipe[],
+  inventory: InventoryItem[]
+): BatchWithRequirements {
+  return {
+    batch,
+    requirements:
+      batch.status === 'in_progress'
+        ? calculateBatchRequirements(batch, recipes, inventory)
+        : null
+  }
+}
+
+function makeSnapshot(params: {
+  inventory: InventoryItem[]
+  recipes: Recipe[]
+  batches: Batch[]
+  regimeEntries?: RegimeEntry[]
+  regimeDates?: string[]
+}): DietSnapshot {
+  const entries = params.regimeEntries ?? []
+  const usage = computeBatchPortionUsage(params.batches, params.recipes, entries)
+  const dates =
+    params.regimeDates ??
+    Array.from(new Set(entries.map((entry) => entry.date))).sort()
+  return {
+    inventory: params.inventory,
+    recipes: params.recipes,
+    batches: params.batches.map((b) => makeBatchWithReqs(b, params.recipes, params.inventory)),
+    batchPortionUsage: usage,
+    regimeDates: dates
+  }
+}
+
+function makeEmptyDay(date: string): RegimeDayView {
+  const empty = { macros: { protein: 0, carbs: 0, fat: 0 }, kcal: 0, entryCount: 0 }
+  return {
+    date,
+    entries: [],
+    consumedTotals: empty,
+    plannedTotals: empty,
+    fullDayTotals: empty,
+    slotTotals: {
+      breakfast: { consumed: empty, fullDay: empty },
+      lunch: { consumed: empty, fullDay: empty },
+      dinner: { consumed: empty, fullDay: empty },
+      other: { consumed: empty, fullDay: empty }
+    }
+  }
+}
+
+function makeMockCtx(options: {
+  snapshot?: DietSnapshot
+  call?: (method: string, params?: unknown) => Promise<unknown>
+}) {
+  const eventHandlers = new Set<
+    (event: { extensionId: string; event: string; payload?: unknown }) => void
+  >()
+  let navigateHandler:
+    | ((command: {
+        action: string
+        payload?: unknown
+      }) => Promise<{ ok: boolean; error?: string }>)
+    | null = null
+  const activeContexts: DietActiveContext[] = []
+  let currentSnapshot =
+    options.snapshot ?? makeSnapshot({ inventory: [], recipes: [], batches: [] })
+
+  const call = vi.fn(async (method: string, params?: unknown) => {
+    if (options.call) {
+      return options.call(method, params)
+    }
+    if (method === 'diet.getSnapshot') return currentSnapshot
+    if (method === 'diet.setActiveContext') {
+      const val = params as DietActiveContext
+      activeContexts.push(val)
+      return val
+    }
+    if (method === 'diet.getRegimeDay') {
+      const { date } = params as { date: string }
+      return makeEmptyDay(date)
+    }
+    throw new Error(`Unexpected RPC call: ${method}`)
+  })
+
+  const askAbout = vi.fn()
+  const openChat = vi.fn()
+
+  const ctx: WorkspaceExtensionContext = {
+    kind: 'workspace',
+    extensionId: 'piframe-diet',
+    workspaceId: 'diet',
+    vaultPath: '/mock/vault',
+    theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
+    textScale: 1,
+    vault: {
+      getTree: async () => [],
+      watch: () => () => {}
+    },
+    rpc: {
+      call: call as WorkspaceExtensionContext['rpc']['call'],
+      onEvent: (handler) => {
+        eventHandlers.add(handler)
+        return () => {
+          eventHandlers.delete(handler)
+        }
+      }
+    },
+    settings: {
+      getAll: async () => ({}),
+      get: async () => undefined,
+      set: async () => {},
+      delete: async () => {},
+      reset: async () => {}
+    },
+    services: {
+      has: async () => false,
+      list: async () => [],
+      call: async () => {
+        throw new Error('no service')
+      },
+      onChanged: () => () => {}
+    },
+    fileLayer: {
+      getStatus: async () => ({
+        registered: false,
+        extensionId: null,
+        label: null,
+        initialized: false,
+        locked: false,
+        promptEntryUrl: null,
+        protectedFileCount: 0
+      }),
+      onStatusChanged: () => () => {},
+      requestAuth: async () => false,
+      lock: async () => {}
+    },
+    navigation: {
+      onNavigate: (handler) => {
+        navigateHandler = handler as typeof navigateHandler
+        return () => {
+          navigateHandler = null
+        }
+      }
+    },
+    chat: {
+      askAbout,
+      openChat
+    },
+    onThemeChange: () => () => {},
+    onTextScaleChange: () => () => {},
+    onUpdateTextScale: () => {},
+    onRevealInFinder: () => {},
+    onOpenExternal: async () => {},
+    onSelectFile: () => {},
+    onOpenWorkspace: () => {},
+    onOpenSettings: () => {}
+  }
+
+  return {
+    ctx,
+    call,
+    askAbout,
+    openChat,
+    activeContexts,
+    setSnapshot(next: DietSnapshot) {
+      currentSnapshot = next
+    },
+    emitChanged() {
+      for (const handler of eventHandlers) {
+        handler({ extensionId: 'piframe-diet', event: EVENT_DIET_CHANGED })
+      }
+    },
+    async navigate(action: string, payload?: unknown) {
+      if (!navigateHandler) throw new Error('No navigation handler registered')
+      return navigateHandler({ action, payload })
+    }
+  }
+}
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+}
+
+function click(el: Element): void {
+  el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+}
+
+function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto =
+    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+  if (!setter) throw new Error('Missing value setter')
+  setter.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+function setSelectValue(el: HTMLSelectElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+  if (!setter) throw new Error('Missing select value setter')
+  setter.call(el, value)
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+function findRegimeTab(host: HTMLElement): HTMLButtonElement {
+  const radios = Array.from(
+    host.querySelectorAll('[role="radiogroup"][aria-label="Diet sections"] [role="radio"]')
+  ) as HTMLButtonElement[]
+  const regimeBtn = radios.find((el) => el.textContent?.trim() === 'Regime')
+  if (!regimeBtn) throw new Error('Regime tab button not found')
+  return regimeBtn
+}
+
+function findButtonByText(text: string, root: ParentNode = document): HTMLButtonElement | undefined {
+  return Array.from(root.querySelectorAll('button')).find(
+    (btn) => btn.textContent?.trim() === text
+  ) as HTMLButtonElement | undefined
+}
+
+function makeFixtureData(today: string) {
+  const tomorrow = shiftCalendarDate(today, 1)
+  const yesterday = shiftCalendarDate(today, -1)
+
+  const inventory: InventoryItem[] = [
+    makeItem({
+      id: 'inv-chicken',
+      label: 'Chicken Breast',
+      brand: 'Kirkland',
+      quantity: 300,
+      unit: 'g',
+      macros: { protein: 31, carbs: 0, fat: 3.6 },
+      macroBasis: { amount: 100, unit: 'g' }
+    }),
+    makeItem({
+      id: 'inv-turkey',
+      label: 'Turkey Breast',
+      brand: 'Perdue',
+      quantity: 500,
+      unit: 'g',
+      macros: { protein: 29, carbs: 0, fat: 2 },
+      macroBasis: { amount: 100, unit: 'g' }
+    }),
+    makeItem({
+      id: 'inv-yogurt',
+      label: 'Greek Yogurt',
+      brand: 'Fage',
+      quantity: 400,
+      unit: 'g',
+      macros: { protein: 10, carbs: 3.6, fat: 0 },
+      macroBasis: { amount: 100, unit: 'g' }
+    }),
+    makeItem({
+      id: 'inv-whey',
+      label: 'Whey Isolate',
+      brand: 'Optimum',
+      quantity: 10,
+      unit: 'can',
+      macros: { protein: 25, carbs: 1, fat: 0.5 },
+      macroBasis: { amount: 100, unit: 'g' }
+    })
+  ]
+
+  const recipes: Recipe[] = [
+    makeRecipe({
+      id: 'rcp-bowl',
+      title: 'Chicken Rice Bowl',
+      ingredients: [
+        {
+          id: 'ing-meat',
+          primary: { label: 'Chicken Breast', quantity: 200, unit: 'g' },
+          alternative: { label: 'Turkey Breast', quantity: 200, unit: 'g' }
+        }
+      ],
+      macrosPerPortion: { protein: 40, carbs: 50, fat: 8 }
+    })
+  ]
+
+  const batches: Batch[] = [
+    {
+      id: 'bat-done',
+      title: 'Sunday Prep',
+      status: 'done',
+      dishes: [
+        {
+          dishId: 'dsh-done-1',
+          recipeId: 'rcp-bowl',
+          portions: 4,
+          multiplier: 1.1,
+          ingredientChoices: { 'ing-meat': 'primary' }
+        }
+      ],
+      createdAt: '2026-12-20T09:00:00.000Z',
+      updatedAt: '2026-12-20T12:00:00.000Z',
+      preparedAt: '2026-12-20T12:00:00.000Z',
+      cancelledAt: null,
+      completedSnapshot: {
+        dishes: [
+          {
+            dishId: 'dsh-done-1',
+            recipeId: 'rcp-bowl',
+            recipeTitle: 'Chicken Rice Bowl',
+            portions: 4,
+            multiplier: 1.1,
+            macrosPerPortion: { protein: 44, carbs: 55, fat: 8.8 },
+            totalMacros: { protein: 176, carbs: 220, fat: 35.2 },
+            resolvedIngredients: []
+          }
+        ],
+        totalPortions: 4,
+        totalMacros: { protein: 176, carbs: 220, fat: 35.2 },
+        deductions: []
+      }
+    },
+    {
+      id: 'bat-active',
+      title: 'Midweek Prep',
+      status: 'in_progress',
+      dishes: [
+        {
+          dishId: 'dsh-act-1',
+          recipeId: 'rcp-bowl',
+          portions: 2,
+          multiplier: 1,
+          ingredientChoices: { 'ing-meat': 'primary' }
+        }
+      ],
+      createdAt: '2026-12-21T09:00:00.000Z',
+      updatedAt: '2026-12-21T09:00:00.000Z',
+      preparedAt: null,
+      cancelledAt: null
+    }
+  ]
+
+  const regimeEntries: RegimeEntry[] = [
+    {
+      id: 'reg-consumed-1',
+      date: today,
+      mealSlot: 'breakfast',
+      source: 'inventory',
+      inventoryItemId: 'inv-yogurt',
+      quantity: 200,
+      unit: 'g',
+      status: 'consumed',
+      createdAt: '2026-12-29T07:00:00.000Z',
+      updatedAt: '2026-12-29T07:05:00.000Z',
+      consumedAt: '2026-12-29T07:05:00.000Z',
+      consumedSnapshot: {
+        title: 'Greek Yogurt',
+        macros: { protein: 20, carbs: 7.2, fat: 0 },
+        kcal: 109,
+        deductions: [
+          {
+            inventoryItemId: 'inv-yogurt',
+            label: 'Greek Yogurt',
+            brand: 'Fage',
+            deductedQuantity: 200,
+            unit: 'g',
+            remainingQuantity: 400,
+            macros: { protein: 10, carbs: 3.6, fat: 0 },
+            macroBasis: { amount: 100, unit: 'g' }
+          }
+        ]
+      }
+    },
+    {
+      id: 'reg-planned-ready',
+      date: today,
+      mealSlot: 'lunch',
+      source: 'batch',
+      batchId: 'bat-done',
+      dishId: 'dsh-done-1',
+      portions: 1,
+      status: 'planned',
+      notes: 'Pack for office',
+      createdAt: '2026-12-29T07:10:00.000Z',
+      updatedAt: '2026-12-29T07:10:00.000Z',
+      consumedAt: null
+    },
+    {
+      id: 'reg-planned-blocked',
+      date: today,
+      mealSlot: 'dinner',
+      source: 'batch',
+      batchId: 'bat-active',
+      dishId: 'dsh-act-1',
+      portions: 1,
+      status: 'planned',
+      createdAt: '2026-12-29T07:20:00.000Z',
+      updatedAt: '2026-12-29T07:20:00.000Z',
+      consumedAt: null
+    },
+    {
+      id: 'reg-yesterday',
+      date: yesterday,
+      mealSlot: 'other',
+      source: 'inventory',
+      inventoryItemId: 'inv-yogurt',
+      quantity: 100,
+      unit: 'g',
+      status: 'consumed',
+      createdAt: '2026-12-28T15:00:00.000Z',
+      updatedAt: '2026-12-28T15:00:00.000Z',
+      consumedAt: '2026-12-28T15:00:00.000Z',
+      consumedSnapshot: {
+        title: 'Greek Yogurt',
+        macros: { protein: 10, carbs: 3.6, fat: 0 },
+        kcal: 54,
+        deductions: []
+      }
+    }
+  ]
+
+  return { today, tomorrow, yesterday, inventory, recipes, batches, regimeEntries }
+}
+
+function makeDayView(
+  date: string,
+  allEntries: RegimeEntry[],
+  recipes: Recipe[],
+  inventory: InventoryItem[],
+  batches: Batch[]
+): RegimeDayView {
+  const usage = computeBatchPortionUsage(batches, recipes, allEntries)
+  const dayEntries = allEntries.filter((entry) => entry.date === date)
+  return buildRegimeDayView(date, dayEntries, {
+    batches,
+    recipes,
+    inventory,
+    batchPortionUsage: usage
+  })
+}
+
+describe('Regime tab styles', () => {
+  it('keeps Bond/Panda token-only CSS with no hardcoded color literals or font-weight 550', () => {
+    const cssPath = path.resolve(import.meta.dirname, '../src/renderer/styles.css')
+    const css = fs.readFileSync(cssPath, 'utf8')
+    expect(css).not.toMatch(/font-weight:\s*550\b/)
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
+    expect(css).not.toMatch(/\brgba?\s*\(/)
+    expect(css).not.toMatch(/\bhsla?\s*\(/)
+  })
+})
+
+describe('DietApp RegimeView & RegimeEntryDialog', () => {
+  let host: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+  })
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount()
+    })
+    host.remove()
+    document.body.innerHTML = ''
+  })
+
+  it('renders 4th Regime tab, defaults to local date, navigates days via Prev/Today/Next/7-day strip with dots, and shows Consumed vs Full-Day totals and 4 slots', async () => {
+    const today = formatLocalDate()
+    const fixture = makeFixtureData(today)
+    const snapshot = makeSnapshot(fixture)
+
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') return snapshot
+        if (method === 'diet.setActiveContext') {
+          mock.activeContexts.push(params as DietActiveContext)
+          return params
+        }
+        if (method === 'diet.getRegimeDay') {
+          const { date } = params as { date: string }
+          return makeDayView(
+            date,
+            fixture.regimeEntries,
+            fixture.recipes,
+            fixture.inventory,
+            fixture.batches
+          )
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+
+    const radios = Array.from(
+      host.querySelectorAll('[role="radiogroup"][aria-label="Diet sections"] [role="radio"]')
+    )
+    expect(radios.map((el) => el.textContent?.trim())).toEqual([
+      'Inventory (4)',
+      'Cookbook (1)',
+      'Batches (2)',
+      'Regime'
+    ])
+
+    await act(async () => {
+      click(findRegimeTab(host))
+    })
+    await flush()
+
+    // Header CTA switches to Add Entry
+    expect(host.querySelector('.diet-header-actions')?.textContent?.trim()).toBe('Add Entry')
+    expect(mock.activeContexts.at(-1)).toEqual({
+      tab: 'regime',
+      recipeId: null,
+      batchId: null,
+      regimeDate: today
+    })
+
+    // Daily totals strip shows Consumed AND Full Day (incl. Planned)
+    const summary = host.querySelector('.diet-regime-summary')
+    expect(summary).not.toBeNull()
+    expect(summary?.textContent).toContain('Consumed')
+    expect(summary?.textContent).toContain('109 kcal')
+    expect(summary?.textContent).toContain('Full Day')
+
+    // All 4 meal slots rendered
+    const regimePane = host.querySelector('[data-diet-pane="regime"]')!
+    expect(regimePane.textContent).toContain('Breakfast')
+    expect(regimePane.textContent).toContain('Lunch')
+    expect(regimePane.textContent).toContain('Dinner')
+    expect(regimePane.textContent).toContain('Other')
+
+    // 7-day strip centered on today shows dot markers for dates in regimeDates
+    const stripBtns = Array.from(
+      regimePane.querySelectorAll('.diet-day-strip-btn')
+    ) as HTMLButtonElement[]
+    expect(stripBtns).toHaveLength(7)
+    expect(stripBtns[3].getAttribute('data-date')).toBe(today)
+    expect(stripBtns[3].getAttribute('aria-pressed')).toBe('true')
+    expect(stripBtns[3].querySelector('.diet-day-dot')).not.toBeNull()
+    expect(stripBtns[2].getAttribute('data-date')).toBe(fixture.yesterday)
+    expect(stripBtns[2].querySelector('.diet-day-dot')).not.toBeNull()
+    expect(stripBtns[4].querySelector('.diet-day-dot')).toBeNull()
+
+    // Prev button navigates to yesterday
+    await act(async () => {
+      click(regimePane.querySelector('button[aria-label="Previous day"]')!)
+    })
+    await flush()
+    expect(mock.activeContexts.at(-1)?.regimeDate).toBe(fixture.yesterday)
+    expect(mock.call).toHaveBeenCalledWith('diet.getRegimeDay', { date: fixture.yesterday })
+
+    // Next button returns to today, Next again goes to tomorrow
+    await act(async () => {
+      click(regimePane.querySelector('button[aria-label="Next day"]')!)
+    })
+    await flush()
+    await act(async () => {
+      click(regimePane.querySelector('button[aria-label="Next day"]')!)
+    })
+    await flush()
+    expect(mock.activeContexts.at(-1)?.regimeDate).toBe(fixture.tomorrow)
+
+    // Today button jumps back to today
+    await act(async () => {
+      click(findButtonByText('Today', regimePane)!)
+    })
+    await flush()
+    expect(mock.activeContexts.at(-1)?.regimeDate).toBe(today)
+
+    // Clicking yesterday on 7-day strip selects yesterday
+    const yesterdayBtn = regimePane.querySelector(
+      `.diet-day-strip-btn[data-date="${fixture.yesterday}"]`
+    )!
+    await act(async () => {
+      click(yesterdayBtn)
+    })
+    await flush()
+    expect(mock.activeContexts.at(-1)?.regimeDate).toBe(fixture.yesterday)
+  })
+
+  it('opens RegimeEntryDialog across From Batch, From Cookbook (multiplier + alt toggle + live stock), and From Inventory with Save as Planned / Log Consumed gating', async () => {
+    const today = formatLocalDate()
+    const fixture = makeFixtureData(today)
+    const snapshot = makeSnapshot(fixture)
+    const addCalls: unknown[] = []
+
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') return snapshot
+        if (method === 'diet.setActiveContext') return params
+        if (method === 'diet.getRegimeDay') {
+          return makeDayView(
+            (params as { date: string }).date,
+            fixture.regimeEntries,
+            fixture.recipes,
+            fixture.inventory,
+            fixture.batches
+          )
+        }
+        if (method === 'diet.addRegimeEntry') {
+          addCalls.push(params)
+          const dummy: RegimeEntryView = evaluateRegimeEntry(
+            fixture.regimeEntries[0],
+            {
+              batches: fixture.batches,
+              recipes: fixture.recipes,
+              inventory: fixture.inventory,
+              batchPortionUsage: snapshot.batchPortionUsage
+            }
+          )
+          return dummy
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+    await act(async () => {
+      click(findRegimeTab(host))
+    })
+    await flush()
+
+    // Open via slot "+ Add" for Breakfast
+    const addBreakfastBtn = host.querySelector('button[aria-label="Add to Breakfast"]')!
+    await act(async () => {
+      click(addBreakfastBtn)
+    })
+
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    expect(dialog).not.toBeNull()
+    expect((dialog.querySelector('select[name="mealSlot"]') as HTMLSelectElement).value).toBe(
+      'breakfast'
+    )
+
+    // 1. From Batch: grouped Ready (Done) and In Progress (Plan Ahead)
+    const batchSelect = dialog.querySelector('select[name="batchDishKey"]') as HTMLSelectElement
+    const optgroups = Array.from(batchSelect.querySelectorAll('optgroup')).map((g) => g.label)
+    expect(optgroups).toEqual(['Ready (Done)', 'In Progress (Plan Ahead)'])
+    expect(batchSelect.textContent).toContain('3 / 4 available')
+    expect(batchSelect.textContent).toContain('×1.1')
+
+    // Select in_progress batch dish -> Log Consumed disabled with inline reason
+    const inProgressKey = batchDishUsageKey('bat-active', 'dsh-act-1')
+    await act(async () => {
+      setSelectValue(batchSelect, inProgressKey)
+    })
+    const logBtnBatch = findButtonByText('Log Consumed', dialog)!
+    expect(logBtnBatch.disabled).toBe(true)
+    expect(dialog.textContent).toContain('still in progress')
+
+    // Switch to Ready (Done) batch dish -> Log Consumed enabled
+    const doneKey = batchDishUsageKey('bat-done', 'dsh-done-1')
+    await act(async () => {
+      setSelectValue(batchSelect, doneKey)
+    })
+    expect(findButtonByText('Log Consumed', dialog)!.disabled).toBe(false)
+
+    // Switch to From Cookbook via SegmentedControl
+    const sourceRadios = Array.from(
+      dialog.querySelectorAll('[role="radiogroup"][aria-label="Entry source"] [role="radio"]')
+    ) as HTMLButtonElement[]
+    await act(async () => {
+      click(sourceRadios[1]) // From Cookbook
+    })
+
+    // Enter portions: 2, multiplier: 1.1 -> needs 440 g meat; Chicken has 300 g (short), Turkey has 500 g (smart default or toggle)
+    const portionsInput = dialog.querySelector('input[name="portions"]') as HTMLInputElement
+    const multInput = dialog.querySelector('input[name="multiplier"]') as HTMLInputElement
+    await act(async () => {
+      setInputValue(portionsInput, '2')
+      setInputValue(multInput, '1.1')
+    })
+
+    // Toggle explicitly to Chicken Breast (primary, only 300g available < 440g needed) -> Log Consumed disabled with blocker
+    const chickenToggle = findButtonByText('Chicken Breast (200 g)', dialog)!
+    await act(async () => {
+      click(chickenToggle)
+    })
+    expect(findButtonByText('Log Consumed', dialog)!.disabled).toBe(true)
+    expect(dialog.textContent).toContain('Chicken Breast')
+    expect(dialog.textContent).toContain('missing')
+
+    // Toggle to Turkey Breast (alternative, 500g available >= 440g needed) -> Log Consumed enabled
+    const turkeyToggle = findButtonByText('Turkey Breast (200 g)', dialog)!
+    await act(async () => {
+      click(turkeyToggle)
+    })
+    expect(findButtonByText('Log Consumed', dialog)!.disabled).toBe(false)
+    // Scaled macros: 2 * 1.1 * 40g P = 88g P
+    expect(dialog.textContent).toContain('88g P')
+
+    // Submit with Save as Planned
+    await act(async () => {
+      click(findButtonByText('Save as Planned', dialog)!)
+    })
+    await flush()
+
+    expect(addCalls[0]).toEqual({
+      source: 'cookbook',
+      date: today,
+      mealSlot: 'breakfast',
+      recipeId: 'rcp-bowl',
+      portions: 2,
+      multiplier: 1.1,
+      ingredientChoices: { 'ing-meat': 'alternative' },
+      consumeNow: false
+    })
+
+    // Re-open via header "+ Add Entry" and test From Inventory
+    await act(async () => {
+      click(findButtonByText('Add Entry', host.querySelector('.diet-header')!)!)
+    })
+    const dialog2 = document.body.querySelector('[role="dialog"]')!
+    const sourceRadios2 = Array.from(
+      dialog2.querySelectorAll('[role="radiogroup"][aria-label="Entry source"] [role="radio"]')
+    ) as HTMLButtonElement[]
+    await act(async () => {
+      click(sourceRadios2[2]) // From Inventory
+    })
+
+    const invSelect = dialog2.querySelector('select[name="inventoryItemId"]') as HTMLSelectElement
+    await act(async () => {
+      setSelectValue(invSelect, 'inv-yogurt')
+    })
+    const qtyInput = dialog2.querySelector('input[name="quantity"]') as HTMLInputElement
+    const unitInput = dialog2.querySelector('input[name="unit"]') as HTMLInputElement
+    expect(unitInput.value).toBe('g')
+
+    // Request more than available (500 g > 400 g stock) -> Log Consumed disabled
+    await act(async () => {
+      setInputValue(qtyInput, '500')
+    })
+    expect(findButtonByText('Log Consumed', dialog2)!.disabled).toBe(true)
+    expect(dialog2.textContent).toContain('Insufficient stock')
+
+    // Reduce to valid amount (150 g) and click Log Consumed
+    await act(async () => {
+      setInputValue(qtyInput, '150')
+    })
+    expect(findButtonByText('Log Consumed', dialog2)!.disabled).toBe(false)
+    await act(async () => {
+      click(findButtonByText('Log Consumed', dialog2)!)
+    })
+    await flush()
+
+    expect(addCalls[1]).toEqual({
+      source: 'inventory',
+      date: today,
+      mealSlot: 'lunch',
+      inventoryItemId: 'inv-yogurt',
+      quantity: 150,
+      unit: 'g',
+      consumeNow: true
+    })
+  })
+
+  it('handles planned entry actions (disabled/enabled Mark Consumed, Edit, Delete) and consumed entry Undo with ConfirmDialog', async () => {
+    const today = formatLocalDate()
+    const fixture = makeFixtureData(today)
+    const snapshot = makeSnapshot(fixture)
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') return snapshot
+        if (method === 'diet.setActiveContext') return params
+        if (method === 'diet.getRegimeDay') {
+          return makeDayView(
+            (params as { date: string }).date,
+            fixture.regimeEntries,
+            fixture.recipes,
+            fixture.inventory,
+            fixture.batches
+          )
+        }
+        if (method === 'diet.consumeRegimeEntry') {
+          const { date, id } = params as { date: string; id: string }
+          return evaluateRegimeEntry(fixture.regimeEntries.find((e) => e.id === id)!, {
+            batches: fixture.batches,
+            recipes: fixture.recipes,
+            inventory: fixture.inventory,
+            batchPortionUsage: snapshot.batchPortionUsage
+          })
+        }
+        if (method === 'diet.updateRegimeEntry') {
+          return evaluateRegimeEntry(fixture.regimeEntries[1], {
+            batches: fixture.batches,
+            recipes: fixture.recipes,
+            inventory: fixture.inventory,
+            batchPortionUsage: snapshot.batchPortionUsage
+          })
+        }
+        if (method === 'diet.deleteRegimeEntry') {
+          const { date, id } = params as { date: string; id: string }
+          return { deleted: true, date, id }
+        }
+        if (method === 'diet.unconsumeRegimeEntry') {
+          return evaluateRegimeEntry(fixture.regimeEntries[0], {
+            batches: fixture.batches,
+            recipes: fixture.recipes,
+            inventory: fixture.inventory,
+            batchPortionUsage: snapshot.batchPortionUsage
+          })
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+    await act(async () => {
+      click(findRegimeTab(host))
+    })
+    await flush()
+
+    const blockedCard = host.querySelector('[data-entry-id="reg-planned-blocked"]')!
+    expect(blockedCard.textContent).toContain('Batch is still in progress')
+    expect(findButtonByText('Mark Consumed', blockedCard)!.disabled).toBe(true)
+
+    const readyCard = host.querySelector('[data-entry-id="reg-planned-ready"]')!
+    const markBtn = findButtonByText('Mark Consumed', readyCard)!
+    expect(markBtn.disabled).toBe(false)
+    await act(async () => {
+      click(markBtn)
+    })
+    await flush()
+    expect(mock.call).toHaveBeenCalledWith('diet.consumeRegimeEntry', {
+      date: today,
+      id: 'reg-planned-ready'
+    })
+
+    // Edit planned entry -> source locked, Save Changes button
+    await act(async () => {
+      click(readyCard.querySelector('button[aria-label^="Edit "]')!)
+    })
+    const editDialog = document.body.querySelector('[role="dialog"]')!
+    expect(editDialog.textContent).toContain('Edit Regime Entry')
+    const sourceRadios = Array.from(
+      editDialog.querySelectorAll('[role="radiogroup"][aria-label="Entry source"] [role="radio"]')
+    ) as HTMLButtonElement[]
+    expect(sourceRadios[0].disabled).toBe(false)
+    expect(sourceRadios[1].disabled).toBe(true)
+    expect(sourceRadios[2].disabled).toBe(true)
+    await act(async () => {
+      setInputValue(editDialog.querySelector('textarea[name="notes"]') as HTMLTextAreaElement, 'Extra sauce')
+    })
+    await act(async () => {
+      click(findButtonByText('Save Changes', editDialog)!)
+    })
+    await flush()
+    expect(mock.call).toHaveBeenCalledWith('diet.updateRegimeEntry', {
+      date: today,
+      id: 'reg-planned-ready',
+      mealSlot: 'lunch',
+      batchId: 'bat-done',
+      dishId: 'dsh-done-1',
+      portions: 1,
+      notes: 'Extra sauce'
+    })
+
+    // Delete planned entry with ConfirmDialog
+    await act(async () => {
+      click(readyCard.querySelector('button[aria-label^="Delete "]')!)
+    })
+    const delConfirm = document.body.querySelector('[role="alertdialog"]')!
+    await act(async () => {
+      click(delConfirm.querySelector('.dialog-confirm')!)
+    })
+    await flush()
+    expect(mock.call).toHaveBeenCalledWith('diet.deleteRegimeEntry', {
+      date: today,
+      id: 'reg-planned-ready'
+    })
+
+    // Consumed entry shows Consumed badge + Undo with ConfirmDialog
+    const consumedCard = host.querySelector('[data-entry-id="reg-consumed-1"]')!
+    expect(consumedCard.textContent).toContain('Consumed')
+    const undoBtn = findButtonByText('Undo', consumedCard)!
+    await act(async () => {
+      click(undoBtn)
+    })
+    const undoConfirm = document.body.querySelector('[role="alertdialog"]')!
+    expect(undoConfirm.textContent).toContain('Inventory')
+    await act(async () => {
+      click(undoConfirm.querySelector('.dialog-confirm')!)
+    })
+    await flush()
+    expect(mock.call).toHaveBeenCalledWith('diet.unconsumeRegimeEntry', {
+      date: today,
+      id: 'reg-consumed-1'
+    })
+  })
+
+  it('supports live EVENT_DIET_CHANGED reload, generation-guarded out-of-order day fetch, programmatic navigation, overlay isolation, preserved drafts, and Ask Pi', async () => {
+    const today = formatLocalDate()
+    const fixture = makeFixtureData(today)
+    const snapshot = makeSnapshot(fixture)
+    const staleDec30 = createDeferred<RegimeDayView>()
+    const freshDec30 = createDeferred<RegimeDayView>()
+    let dec30Calls = 0
+
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') return snapshot
+        if (method === 'diet.setActiveContext') {
+          mock.activeContexts.push(params as DietActiveContext)
+          return params
+        }
+        if (method === 'diet.getRegimeDay') {
+          const { date } = params as { date: string }
+          if (date === '2026-12-30') {
+            dec30Calls += 1
+            if (dec30Calls === 1) return staleDec30.promise
+            return freshDec30.promise
+          }
+          return makeDayView(
+            date,
+            fixture.regimeEntries,
+            fixture.recipes,
+            fixture.inventory,
+            fixture.batches
+          )
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+
+    // Programmatic navigate to Regime on 2026-12-30
+    await act(async () => {
+      const res = await mock.navigate('navigate', { tab: 'regime', date: '2026-12-30' })
+      expect(res).toEqual({ ok: true })
+    })
+    expect(mock.activeContexts.at(-1)).toEqual({
+      tab: 'regime',
+      recipeId: null,
+      batchId: null,
+      regimeDate: '2026-12-30'
+    })
+
+    // Emit EVENT_DIET_CHANGED so a newer request for 2026-12-30 overlaps the first
+    await act(async () => {
+      mock.emitChanged()
+    })
+    expect(dec30Calls).toBe(2)
+
+    const freshEntry: RegimeEntry = {
+      id: 'reg-fresh',
+      date: '2026-12-30',
+      mealSlot: 'lunch',
+      source: 'inventory',
+      inventoryItemId: 'inv-yogurt',
+      quantity: 100,
+      unit: 'g',
+      status: 'consumed',
+      createdAt: '2026-12-30T12:00:00.000Z',
+      updatedAt: '2026-12-30T12:00:00.000Z',
+      consumedAt: '2026-12-30T12:00:00.000Z',
+      consumedSnapshot: {
+        title: 'Fresh Yogurt Entry',
+        macros: { protein: 10, carbs: 3.6, fat: 0 },
+        kcal: 54,
+        deductions: []
+      }
+    }
+    const staleEntry: RegimeEntry = {
+      ...freshEntry,
+      id: 'reg-stale',
+      consumedSnapshot: {
+        ...freshEntry.consumedSnapshot!,
+        title: 'Stale Yogurt Entry'
+      }
+    }
+
+    await act(async () => {
+      freshDec30.resolve(
+        makeDayView('2026-12-30', [freshEntry], fixture.recipes, fixture.inventory, fixture.batches)
+      )
+    })
+    await flush()
+    expect(host.textContent).toContain('Fresh Yogurt Entry')
+
+    await act(async () => {
+      staleDec30.resolve(
+        makeDayView('2026-12-30', [staleEntry], fixture.recipes, fixture.inventory, fixture.batches)
+      )
+    })
+    await flush()
+    expect(host.textContent).toContain('Fresh Yogurt Entry')
+    expect(host.textContent).not.toContain('Stale Yogurt Entry')
+
+    // Ask Pi passes date in meta.label and meta.context
+    const regimePane = host.querySelector('[data-diet-pane="regime"]')!
+    await act(async () => {
+      click(findButtonByText('Ask Pi', regimePane)!)
+    })
+    expect(mock.askAbout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'extension',
+        meta: expect.objectContaining({
+          label: 'Regime: 2026-12-30',
+          context: expect.stringContaining('2026-12-30')
+        })
+      })
+    )
+
+    // Open RegimeEntryDialog, type notes, emit EVENT_DIET_CHANGED -> draft preserved
+    await act(async () => {
+      click(findButtonByText('Add Entry', host.querySelector('.diet-header')!)!)
+    })
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const notesInput = dialog.querySelector('textarea[name="notes"]') as HTMLTextAreaElement
+    await act(async () => {
+      setInputValue(notesInput, 'Keep this note')
+    })
+    await act(async () => {
+      mock.emitChanged()
+    })
+    await flush()
+    expect((dialog.querySelector('textarea[name="notes"]') as HTMLTextAreaElement).value).toBe(
+      'Keep this note'
+    )
+
+    // Switch tab away -> portaled dialog hidden, selectedDate preserved on return
+    await act(async () => {
+      await mock.navigate('navigate', { tab: 'inventory' })
+    })
+    await flush()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => {
+      await mock.navigate('navigate', { tab: 'regime' })
+    })
+    await flush()
+    expect(mock.activeContexts.at(-1)?.regimeDate).toBe('2026-12-30')
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    // Dismiss dialog, open Undo ConfirmDialog, switch away -> ConfirmDialog cleared
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    const freshCard = host.querySelector('[data-entry-id="reg-fresh"]')!
+    await act(async () => {
+      click(findButtonByText('Undo', freshCard)!)
+    })
+    expect(document.body.querySelector('[role="alertdialog"]')).not.toBeNull()
+
+    await act(async () => {
+      await mock.navigate('navigate', { tab: 'batches' })
+    })
+    await flush()
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
+  })
+
+  it('guards Escape while saving and while [inert], rejects invalid navigation dates, renders macrosUnavailable, and links batch/recipe entries', async () => {
+    const today = formatLocalDate()
+    const tomorrow = shiftCalendarDate(today, 1)
+    const fixture = makeFixtureData(today)
+    const unavailableEntry: RegimeEntry = {
+      id: 'reg-unavail',
+      date: today,
+      mealSlot: 'other',
+      source: 'inventory',
+      inventoryItemId: 'inv-whey',
+      quantity: 2,
+      unit: 'can',
+      status: 'planned',
+      createdAt: '2026-12-29T10:00:00.000Z',
+      updatedAt: '2026-12-29T10:00:00.000Z',
+      consumedAt: null
+    }
+    const cookbookEntry: RegimeEntry = {
+      id: 'reg-cook',
+      date: today,
+      mealSlot: 'other',
+      source: 'cookbook',
+      recipeId: 'rcp-bowl',
+      portions: 1,
+      multiplier: 1.1,
+      ingredientChoices: { 'ing-meat': 'alternative' },
+      status: 'planned',
+      createdAt: '2026-12-29T10:05:00.000Z',
+      updatedAt: '2026-12-29T10:05:00.000Z',
+      consumedAt: null
+    }
+    const entries = [...fixture.regimeEntries, unavailableEntry, cookbookEntry]
+    const snapshot = makeSnapshot({ ...fixture, regimeEntries: entries })
+    const saveDeferred = createDeferred<RegimeEntryView>()
+
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') return snapshot
+        if (method === 'diet.setActiveContext') {
+          mock.activeContexts.push(params as DietActiveContext)
+          return params
+        }
+        if (method === 'diet.getRegimeDay') {
+          return makeDayView(
+            (params as { date: string }).date,
+            entries,
+            fixture.recipes,
+            fixture.inventory,
+            fixture.batches
+          )
+        }
+        if (method === 'diet.addRegimeEntry') {
+          return saveDeferred.promise
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    const wrapper = document.createElement('div')
+    wrapper.appendChild(host)
+    document.body.appendChild(wrapper)
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+
+    // Invalid calendar date rejected cleanly
+    await act(async () => {
+      const res = await mock.navigate('navigate', { tab: 'regime', date: '2026-02-31' })
+      expect(res.ok).toBe(false)
+    })
+
+    await act(async () => {
+      click(findRegimeTab(host))
+    })
+    await flush()
+
+    // macrosUnavailable rendered cleanly
+    const unavailCard = host.querySelector('[data-entry-id="reg-unavail"]')!
+    expect(unavailCard.textContent).toContain('Macros unavailable for unit')
+
+    // Clicking cookbook entry title navigates to Cookbook with that recipe
+    const cookCard = host.querySelector('[data-entry-id="reg-cook"]')!
+    await act(async () => {
+      click(cookCard.querySelector('.diet-dish-link')!)
+    })
+    await flush()
+    expect(mock.activeContexts.at(-1)).toEqual({
+      tab: 'cookbook',
+      recipeId: 'rcp-bowl',
+      batchId: null,
+      regimeDate: null
+    })
+
+    // Return via date-only navigation (infers tab: 'regime')
+    await act(async () => {
+      const res = await mock.navigate('navigate', { date: today })
+      expect(res).toEqual({ ok: true })
+    })
+    await flush()
+    expect(mock.activeContexts.at(-1)?.tab).toBe('regime')
+
+    // Clicking batch entry title navigates to Batches with that batch
+    const batchCard = host.querySelector('[data-entry-id="reg-planned-ready"]')!
+    await act(async () => {
+      click(batchCard.querySelector('.diet-dish-link')!)
+    })
+    await flush()
+    expect(mock.activeContexts.at(-1)).toEqual({
+      tab: 'batches',
+      recipeId: 'rcp-bowl',
+      batchId: 'bat-done',
+      regimeDate: null
+    })
+
+    // Back to Regime, open dialog, guard Escape while [inert]
+    await act(async () => {
+      click(findRegimeTab(host))
+    })
+    await flush()
+    await act(async () => {
+      click(findButtonByText('Add Entry', host.querySelector('.diet-header')!)!)
+    })
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    wrapper.setAttribute('inert', '')
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    wrapper.removeAttribute('inert')
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    await act(async () => {
+      click(findButtonByText('Save as Planned', dialog)!)
+    })
+    expect(dialog.textContent).toContain('Saving…')
+
+    // Escape blocked while save is in flight
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    await act(async () => {
+      saveDeferred.resolve(
+        evaluateRegimeEntry(
+          { ...cookbookEntry, date: tomorrow },
+          {
+            batches: fixture.batches,
+            recipes: fixture.recipes,
+            inventory: fixture.inventory,
+            batchPortionUsage: snapshot.batchPortionUsage
+          }
+        )
+      )
+    })
+    await flush()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    wrapper.remove()
+  })
+})

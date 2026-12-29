@@ -1320,6 +1320,284 @@
   color: var(--warn, var(--fg));
 }
 
+/* ---------- Regime View ---------- */
+
+.diet-regime {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.diet-regime-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  flex: none;
+  border-bottom: 1px solid var(--pane-divider);
+  background: var(--bg);
+}
+
+.diet-regime-date-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.diet-regime-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.diet-day-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 14px;
+  flex: none;
+  border-bottom: 1px solid var(--pane-divider);
+  background: var(--bg);
+}
+
+.diet-day-strip-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 46px;
+  padding: 6px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control, 6px);
+  background: var(--card);
+  color: var(--fg);
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.diet-day-strip-btn:hover {
+  background: var(--hover-bg);
+}
+
+.diet-day-strip-btn.is-today {
+  border-color: var(--accent);
+}
+
+.diet-day-strip-btn.is-selected {
+  background: var(--selected);
+  border-color: var(--selected-edge);
+}
+
+.diet-day-strip-weekday {
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.diet-day-strip-num {
+  font-size: 0.86rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+
+.diet-day-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.diet-regime-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 14px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.diet-regime-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.diet-regime-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control, 6px);
+  background: var(--card);
+}
+
+.diet-regime-summary-card.is-consumed {
+  border-color: var(--accent);
+}
+
+.diet-regime-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.diet-regime-summary-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.diet-regime-summary-value {
+  font-size: 0.96rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+
+.diet-regime-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.diet-regime-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diet-regime-slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--pane-divider);
+}
+
+.diet-regime-slot-title-group {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.diet-regime-slot-meta {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.diet-regime-slot-empty {
+  margin: 0;
+  padding: 6px 2px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.diet-regime-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diet-regime-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control, 6px);
+  background: var(--card);
+}
+
+.diet-regime-card.is-consumed {
+  border-color: color-mix(in srgb, var(--ok, var(--accent)) 40%, var(--border));
+}
+
+.diet-regime-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.diet-regime-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 180px;
+  flex: 1 1 220px;
+}
+
+.diet-regime-card-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.diet-regime-card-sub {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.diet-regime-card-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.diet-regime-card-macros {
+  font-size: 0.79rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+/* ---------- Regime Entry Dialog ---------- */
+
+.diet-regime-source-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.diet-regime-eval {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diet-regime-eval-ok {
+  margin: 0;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--ok, var(--fg));
+}
+
 @media (max-width: 720px) {
   .diet-split {
     grid-template-columns: 1fr;
