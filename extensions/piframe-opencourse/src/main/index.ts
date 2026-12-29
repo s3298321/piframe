@@ -11,6 +11,12 @@
 import path from 'node:path'
 import { lessonKey } from '../core/manifest'
 import {
+  normalizePomodoroSettings,
+  validPomodoroMinutes,
+  type PomodoroCommand,
+  type PomodoroSettings
+} from '../core/pomodoro'
+import {
   logOpenCourseActivity,
   snippetForSummary
 } from '../shared/activity-log'
@@ -20,6 +26,7 @@ import {
   EVENT_ENV_CHANGED,
   EVENT_NAVIGATE,
   EVENT_NOTEBOOK,
+  EVENT_POMODORO_CHANGED,
   EVENT_REVIEW_CHANGED,
   EVENT_RUN_DATA,
   EXTENSION_ID,
@@ -40,6 +47,7 @@ import { DocumentService } from './document-service'
 import { OpenCourseEnvStore } from './env-store'
 import { ExerciseService } from './exercise-service'
 import { NotebookService } from './notebook-service'
+import { PomodoroTimer } from './pomodoro'
 import { ProjectService } from './project-service'
 import { discoverPythonEnvironments, validatePythonInterpreter } from './python-env'
 import { ReviewService } from './review-service'
@@ -85,7 +93,48 @@ function normalizeBytes(input: unknown): Uint8Array {
   throw new Error('Expected Uint8Array or ArrayBuffer payload.')
 }
 
+function registerPomodoroHandlers(ctx: PiframeMainContext): () => void {
+  const readSettings = (): PomodoroSettings => {
+    try {
+      return normalizePomodoroSettings(ctx.settings?.get('pomodoro', 'user', 'piframe'))
+    } catch {
+      return normalizePomodoroSettings(null)
+    }
+  }
+
+  const writeSettings = (raw: unknown): PomodoroSettings => {
+    const value = asRecord(raw)
+    if (!validPomodoroMinutes(value.studyMinutes) || !validPomodoroMinutes(value.breakMinutes)) {
+      throw new Error('Study and break durations must be whole numbers between 1 and 180 minutes.')
+    }
+    const next: PomodoroSettings = {
+      studyMinutes: value.studyMinutes,
+      breakMinutes: value.breakMinutes
+    }
+    ctx.settings?.set('pomodoro', next, 'user', 'piframe')
+    return next
+  }
+
+  const pomodoro = new PomodoroTimer(readSettings, (state) => {
+    ctx.emit(EVENT_POMODORO_CHANGED, state)
+  })
+  const unsubResume = ctx.onSystemResume?.(() => {
+    pomodoro.get()
+  })
+
+  ctx.registerRpc('pomodoro.getState', () => pomodoro.get())
+  ctx.registerRpc('pomodoro.command', (params) => pomodoro.command(params as PomodoroCommand))
+  ctx.registerRpc('pomodoro.getSettings', () => readSettings())
+  ctx.registerRpc('pomodoro.setSettings', (params) => writeSettings(params))
+
+  return () => {
+    unsubResume?.()
+    pomodoro.dispose()
+  }
+}
+
 export function activate(ctx: PiframeMainContext): () => Promise<void> {
+  const disposePomodoro = registerPomodoroHandlers(ctx)
   const vaultPath = ctx.vaultPath
   if (!vaultPath) {
     // Vault not yet opened; register a friendly error handler on basic calls.
@@ -93,7 +142,9 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
     ctx.registerRpc('documents.list', () => [])
     ctx.registerRpc('env.discover', async () => discoverPythonEnvironments())
     ctx.registerRpc('opencourse.consumePendingNavigation', () => null)
-    return async () => {}
+    return async () => {
+      disposePomodoro()
+    }
   }
 
   let pendingNavigation: OpenCourseNavigationTarget | null = null
@@ -977,6 +1028,7 @@ export function activate(ctx: PiframeMainContext): () => Promise<void> {
   })
 
   return async () => {
+    disposePomodoro()
     pendingNavigation = null
     unregisterProvider?.()
     unregisterOpener?.()
