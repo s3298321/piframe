@@ -1,0 +1,583 @@
+/* piframe-diet — domain styles scoped under .diet-root and portaled .diet-dialog / .diet-popover.
+   All colors, surfaces, borders, radii, and typography come from @piframe/ui Bond/Panda tokens. */
+
+:where(.diet-root, .diet-root *, .diet-dialog, .diet-dialog *, .diet-popover, .diet-popover *) {
+  box-sizing: border-box;
+}
+
+.diet-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--fg);
+  background: var(--bg);
+  font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+  font-size: var(--ui-size, 15px);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- Button Borders & Inline Control Consistency ---------- */
+
+.diet-root .pf-btn:not(.pf-btn--ghost),
+.diet-dialog .pf-btn:not(.pf-btn--ghost),
+.diet-popover .pf-btn:not(.pf-btn--ghost) {
+  border: 1px solid var(--border);
+  background-clip: padding-box;
+}
+
+.diet-root .pf-btn--danger,
+.diet-root .pf-btn--danger-subtle,
+.diet-dialog .pf-btn--danger,
+.diet-dialog .pf-btn--danger-subtle,
+.diet-popover .pf-btn--danger,
+.diet-popover .pf-btn--danger-subtle {
+  border-color: var(--err-border);
+}
+
+.diet-root .pf-btn--primary:disabled,
+.diet-dialog .pf-btn--primary:disabled,
+.diet-popover .pf-btn--primary:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--accent) 45%, var(--card));
+  color: color-mix(in srgb, var(--accent-fg) 50%, var(--card));
+  border-color: var(--border);
+}
+
+.diet-root .pf-btn--secondary:disabled,
+.diet-dialog .pf-btn--secondary:disabled,
+.diet-popover .pf-btn--secondary:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--chip-bg) 50%, var(--card));
+  color: color-mix(in srgb, var(--fg) 45%, var(--card));
+  border-color: var(--border);
+}
+
+.diet-root .pf-btn--danger:disabled,
+.diet-dialog .pf-btn--danger:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--danger-solid-bg) 45%, var(--card));
+  color: color-mix(in srgb, var(--danger-solid-fg) 50%, var(--card));
+  border-color: var(--err-border);
+}
+
+.diet-root .pf-btn--md,
+.diet-root .pf-input:not(.pf-input--sm):not(.pf-input--lg),
+.diet-root .pf-select:not(.pf-select--sm) {
+  height: var(--pf-control-h-md, 28px);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.diet-root .pf-btn--sm,
+.diet-root .pf-input--sm,
+.diet-root .pf-select--sm {
+  font-weight: 500;
+}
+
+/* ---------- Unified Pane Header ---------- */
+
+.diet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 0 0 var(--pane-heading-height, 40px);
+  height: var(--pane-heading-height, 40px);
+  padding: 6px 14px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--pane-divider);
+  background: var(--bg);
+  min-width: 0;
+}
+
+.diet-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.diet-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.diet-header-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.diet-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+/* ---------- Body & Banners ---------- */
+
+.diet-banner-wrap {
+  flex: none;
+  padding: 8px 14px 0;
+}
+
+.diet-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.diet-placeholder {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+/* ---------- Inventory View ---------- */
+
+.diet-inventory {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.diet-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  flex: none;
+  border-bottom: 1px solid var(--pane-divider);
+  background: var(--bg);
+}
+
+.diet-toolbar-search {
+  flex: 1 1 220px;
+  min-width: 160px;
+  max-width: 340px;
+}
+
+.diet-toolbar-filter {
+  flex: 0 0 auto;
+}
+
+.diet-toolbar-sort {
+  flex: 0 0 auto;
+  width: 168px;
+}
+
+.diet-inventory-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 14px 18px;
+}
+
+.diet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.diet-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 10px 10px 8px;
+  text-align: left;
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--bg);
+  border-bottom: 1px solid var(--pane-divider);
+  white-space: nowrap;
+}
+
+.diet-table td {
+  padding: 10px;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--pane-divider);
+  color: var(--fg);
+}
+
+.diet-table tbody tr:hover td {
+  background: var(--hover-bg);
+}
+
+.diet-table tr.is-out-of-stock td {
+  color: color-mix(in srgb, var(--fg) 72%, var(--muted));
+}
+
+.diet-table-col-actions {
+  text-align: right;
+  width: 96px;
+}
+
+.diet-item-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+}
+
+.diet-item-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.diet-item-label {
+  font-weight: 600;
+  font-size: 0.86rem;
+  color: var(--fg);
+}
+
+.diet-item-brand {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.diet-item-notes {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.diet-stock-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.diet-stock-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.diet-stock-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 68px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.diet-stock-zero-badge {
+  opacity: 0.82;
+}
+
+.diet-macros-summary {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.79rem;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.diet-macros-basis {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.diet-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+/* ---------- Restock Popover ---------- */
+
+.diet-popover {
+  width: 248px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.diet-popover-title {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.diet-popover-sub {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.diet-popover-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.diet-popover-fields {
+  display: grid;
+  grid-template-columns: 1fr 84px;
+  gap: 8px;
+}
+
+.diet-popover-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* ---------- Inventory Item Dialog ---------- */
+
+.diet-dialog {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.diet-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.diet-dialog-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.diet-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.diet-form-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.diet-form-row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.diet-macro-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control, 6px);
+  background: var(--card);
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.diet-dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ---------- Shared Master-Detail Split Layout (Reused by Cookbook & Batches) ---------- */
+
+.diet-split {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.diet-split-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--pane-divider);
+  background: var(--bg);
+}
+
+.diet-sidebar-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-bottom: 1px solid var(--pane-divider);
+  flex: none;
+}
+
+.diet-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.diet-list-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--pf-radius-control, 6px);
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.diet-list-row:hover {
+  background: var(--hover-bg);
+}
+
+.diet-list-row.is-active {
+  background: var(--selected);
+  border-color: var(--selected-edge);
+}
+
+.diet-split-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.diet-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--pane-divider);
+  flex: none;
+}
+
+.diet-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 18px 28px;
+}
+
+.diet-macro-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.diet-macro-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control, 6px);
+  background: var(--card);
+  font-variant-numeric: tabular-nums;
+}
+
+.diet-macro-cell-label {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.diet-macro-cell-value {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.diet-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diet-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.diet-section-title {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.diet-muted {
+  color: var(--muted);
+}
+
+.diet-empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+@media (max-width: 720px) {
+  .diet-split {
+    grid-template-columns: 1fr;
+  }
+
+  .diet-split-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--pane-divider);
+    max-height: 240px;
+  }
+
+  .diet-form-row-2,
+  .diet-form-row-3,
+  .diet-macro-strip {
+    grid-template-columns: 1fr;
+  }
+}
