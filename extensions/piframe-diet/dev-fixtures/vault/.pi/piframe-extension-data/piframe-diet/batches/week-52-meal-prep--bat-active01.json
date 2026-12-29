@@ -8,6 +8,7 @@
       "dishId": "dsh-active-1",
       "recipeId": "rcp-chicken01",
       "portions": 2,
+      "multiplier": 1.1,
       "ingredientChoices": {
         "ing-chicken": "primary",
         "ing-rice": "primary",
