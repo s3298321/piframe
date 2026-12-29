@@ -466,10 +466,15 @@ describe('DietApp shell and InventoryView', () => {
     })
     expect(host.textContent).toContain('Rolled Oats')
 
-    // 2. Stock column omits +/- buttons and exposes only Restock
+    // 2. Stock column omits +/- buttons and exposes only Restock; Delete icon uses danger variant
     expect(host.querySelector('button[aria-label="Increase Greek Yogurt"]')).toBeNull()
     expect(host.querySelector('button[aria-label="Decrease Greek Yogurt"]')).toBeNull()
     expect(host.querySelector('button[aria-label="Restock Greek Yogurt"]')).not.toBeNull()
+    expect(
+      host
+        .querySelector('button[aria-label="Delete Greek Yogurt"]')
+        ?.classList.contains('pf-icon-btn--danger')
+    ).toBe(true)
 
     // 3. Edit Greek Yogurt via dialog
     const editBtn = host.querySelector('button[aria-label="Edit Greek Yogurt"]')!

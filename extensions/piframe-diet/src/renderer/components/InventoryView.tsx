@@ -486,6 +486,7 @@ export function InventoryView({
                         />
                         <IconButton
                           icon="trash"
+                          variant="danger"
                           size="sm"
                           aria-label={`Delete ${item.label}`}
                           tooltip="Delete"

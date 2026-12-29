@@ -573,6 +573,7 @@ export function RegimeView({
                                         />
                                         <IconButton
                                           icon="trash"
+                                          variant="danger"
                                           size="sm"
                                           aria-label={`Delete ${view.title}`}
                                           tooltip="Delete"

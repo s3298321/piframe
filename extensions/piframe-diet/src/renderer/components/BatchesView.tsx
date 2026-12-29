@@ -1395,6 +1395,7 @@ export function BatchesView({
                                   </div>
                                   <IconButton
                                     icon="trash"
+                                    variant="danger"
                                     size="sm"
                                     disabled={isPending}
                                     aria-label={`Remove ${title}`}

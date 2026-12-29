@@ -984,6 +984,7 @@ export function RecipeEditor({
                     )}
                     <IconButton
                       icon="trash"
+                      variant="danger"
                       size="sm"
                       aria-label={`Remove ingredient ${idx + 1}`}
                       tooltip="Remove"
