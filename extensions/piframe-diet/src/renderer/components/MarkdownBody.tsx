@@ -112,6 +112,7 @@ export interface MarkdownBodyProps {
   onOpenExternal: (url: string) => Promise<void>
   cacheKey: string
   containerRef: RefObject<HTMLDivElement | null>
+  isActive?: boolean
 }
 
 interface LightboxImage {
@@ -126,7 +127,8 @@ export function MarkdownBody({
   rpcClient,
   onOpenExternal,
   cacheKey,
-  containerRef
+  containerRef,
+  isActive = true
 }: MarkdownBodyProps): JSX.Element {
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const cacheRef = useRef<Map<string, string>>(new Map())
@@ -232,6 +234,12 @@ export function MarkdownBody({
     }
   }, [sanitizedHtml, resolvedImages, failedPaths])
 
+  useEffect(() => {
+    if (!isActive) {
+      setLightbox(null)
+    }
+  }, [isActive])
+
   const openLightboxForImg = (img: HTMLImageElement): void => {
     if (isWorkspaceInert(containerRef.current)) return
     const imagePath = img.getAttribute('data-diet-image')
@@ -282,7 +290,7 @@ export function MarkdownBody({
         }}
       />
 
-      {lightbox && (
+      {isActive && lightbox && (
         <Dialog
           open
           size="lg"

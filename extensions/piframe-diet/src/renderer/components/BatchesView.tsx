@@ -405,6 +405,7 @@ export interface BatchesViewProps {
   onReload: () => Promise<void>
   onAskAbout: (quote: ChatQuote) => void
   containerRef: RefObject<HTMLDivElement | null>
+  isActive?: boolean
 }
 
 export function BatchesView({
@@ -419,7 +420,8 @@ export function BatchesView({
   rpcClient,
   onReload,
   onAskAbout,
-  containerRef
+  containerRef,
+  isActive = true
 }: BatchesViewProps): JSX.Element {
   const [statusFilter, setStatusFilter] = useState<BatchFilter>('all')
   const [reqFilter, setReqFilter] = useState<RequirementFilter>('all')
@@ -444,6 +446,12 @@ export function BatchesView({
       mountedRef.current = false
     }
   }, [])
+
+  useEffect(() => {
+    if (!isActive) {
+      setConfirmKind(null)
+    }
+  }, [isActive])
 
   useEffect(() => {
     if (createSignal.tab === 'batches' && createSignal.seq > lastCreateSeqRef.current) {
@@ -1507,14 +1515,14 @@ export function BatchesView({
       </section>
 
       <NewBatchDialog
-        open={newBatchOpen}
+        open={isActive && newBatchOpen}
         containerRef={containerRef}
         onClose={() => setNewBatchOpen(false)}
         onCreate={handleCreateBatch}
       />
 
       <AddRecipeDialog
-        open={addRecipeOpen}
+        open={isActive && addRecipeOpen}
         recipes={recipes}
         containerRef={containerRef}
         onClose={() => setAddRecipeOpen(false)}
@@ -1522,7 +1530,7 @@ export function BatchesView({
       />
 
       <BatchRestockDialog
-        open={Boolean(restockTarget)}
+        open={isActive && Boolean(restockTarget)}
         requirement={restockTarget}
         inventory={inventory}
         containerRef={containerRef}
@@ -1530,7 +1538,7 @@ export function BatchesView({
         onSubmit={handleRestockSubmit}
       />
 
-      {confirmKind === 'complete' && activeEntry && (
+      {isActive && confirmKind === 'complete' && activeEntry && (
         <ConfirmDialog
           request={{
             title: `Complete "${activeEntry.batch.title}"?`,
@@ -1542,7 +1550,7 @@ export function BatchesView({
         />
       )}
 
-      {confirmKind === 'cancel' && activeBatch && (
+      {isActive && confirmKind === 'cancel' && activeBatch && (
         <ConfirmDialog
           request={{
             title: 'Cancel batch?',
@@ -1555,7 +1563,7 @@ export function BatchesView({
         />
       )}
 
-      {confirmKind === 'delete' && activeBatch && (
+      {isActive && confirmKind === 'delete' && activeBatch && (
         <ConfirmDialog
           request={{
             title: 'Delete batch?',

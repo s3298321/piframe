@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -192,6 +193,7 @@ export interface InventoryViewProps {
   onMutated: () => Promise<void>
   onAskPi: () => void
   containerRef: RefObject<HTMLDivElement | null>
+  isActive?: boolean
 }
 
 export function InventoryView({
@@ -202,7 +204,8 @@ export function InventoryView({
   rpcClient,
   onMutated,
   onAskPi,
-  containerRef
+  containerRef,
+  isActive = true
 }: InventoryViewProps): JSX.Element {
   const [query, setQuery] = useState('')
   const [stockFilter, setStockFilter] = useState<StockFilter>('all')
@@ -215,6 +218,13 @@ export function InventoryView({
   const [actionError, setActionError] = useState<string | null>(null)
   const restockAnchorRefs = useRef(new Map<string, HTMLButtonElement | null>())
   const activeRestockAnchorRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (!isActive) {
+      setRestockItemId(null)
+      setDeleteTarget(null)
+    }
+  }, [isActive])
 
   const markBusy = (id: string): boolean => {
     if (busyIdsRef.current.has(id)) return false
@@ -526,7 +536,7 @@ export function InventoryView({
         </div>
       )}
 
-      {activeRestockItem && (
+      {isActive && activeRestockItem && (
         <RestockPopover
           key={activeRestockItem.id}
           item={activeRestockItem}
@@ -539,7 +549,7 @@ export function InventoryView({
       )}
 
       <InventoryItemDialog
-        open={dialogOpen}
+        open={isActive && dialogOpen}
         item={editingItem}
         containerRef={containerRef}
         onClose={handleCloseDialog}
@@ -547,7 +557,7 @@ export function InventoryView({
         onSaveUpdate={handleSaveUpdate}
       />
 
-      {deleteTarget && (
+      {isActive && deleteTarget && (
         <ConfirmDialog
           request={{
             title: 'Delete inventory item?',

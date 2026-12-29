@@ -133,6 +133,7 @@ export interface CookbookViewProps {
   onOpenExternal: (url: string) => Promise<void>
   externalChangeTick: number
   containerRef: RefObject<HTMLDivElement | null>
+  isActive?: boolean
 }
 
 export function CookbookView({
@@ -149,7 +150,8 @@ export function CookbookView({
   onAskAbout,
   onOpenExternal,
   externalChangeTick,
-  containerRef
+  containerRef,
+  isActive = true
 }: CookbookViewProps): JSX.Element {
   const [query, setQuery] = useState('')
   const [activeTag, setActiveTag] = useState<string | null>(null)
@@ -160,6 +162,12 @@ export function CookbookView({
   const [busyBatchAdd, setBusyBatchAdd] = useState(false)
   const busyBatchAddRef = useRef(false)
   const lastCreateSeqRef = useRef(createSignal.seq)
+
+  useEffect(() => {
+    if (!isActive) {
+      setDeleteTarget(null)
+    }
+  }, [isActive])
 
   useEffect(() => {
     if (createSignal.tab === 'cookbook' && createSignal.seq > lastCreateSeqRef.current) {
@@ -686,6 +694,7 @@ export function CookbookView({
                     onOpenExternal={onOpenExternal}
                     cacheKey={`${activeRecipe.updatedAt}:${externalChangeTick}:${activeRecipe.images.join('|')}`}
                     containerRef={containerRef}
+                    isActive={isActive}
                   />
                 )}
               </section>
@@ -694,7 +703,7 @@ export function CookbookView({
         )}
       </section>
 
-      {deleteTarget && (
+      {isActive && deleteTarget && (
         <ConfirmDialog
           request={{
             title: 'Delete recipe?',

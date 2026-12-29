@@ -861,4 +861,53 @@ describe('DietApp shell and InventoryView', () => {
     expect((popoverB.querySelector('input[name="restockQuantity"]') as HTMLInputElement).value).toBe('1')
     expect((popoverB.querySelector('input[name="restockUnit"]') as HTMLInputElement).value).toBe('pcs')
   })
+
+  it('does not strand portaled overlays over the new tab on programmatic tab switch', async () => {
+    const items = [makeItem({ id: 'inv-a', label: 'Chicken Breast', quantity: 500, unit: 'g' })]
+    const mock = makeMockCtx({ snapshot: makeSnapshot(items) })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+
+    // Open Edit dialog (portaled into document.body) on Inventory tab
+    const editBtn = host.querySelector('button[aria-label="Edit Chicken Breast"]')!
+    await act(async () => {
+      click(editBtn)
+    })
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    // Programmatically navigate to Cookbook while Edit dialog is open
+    await act(async () => {
+      await mock.navigate('navigate', { tab: 'cookbook' })
+    })
+    await flush()
+
+    // Portaled dialog must not linger over Cookbook
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    // Switching back to Inventory should re-show the dialog and keep it dismissible
+    await act(async () => {
+      await mock.navigate('navigate', { tab: 'inventory' })
+    })
+    await flush()
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    // Transient ConfirmDialog is cleared when switching away programmatically
+    const deleteBtn = host.querySelector('button[aria-label="Delete Chicken Breast"]')!
+    await act(async () => {
+      click(deleteBtn)
+    })
+    expect(document.body.querySelector('[role="alertdialog"], [role="dialog"]')).not.toBeNull()
+    await act(async () => {
+      await mock.navigate('navigate', { tab: 'batches' })
+    })
+    await flush()
+    expect(document.body.querySelector('[role="alertdialog"], [role="dialog"]')).toBeNull()
+  })
 })

@@ -255,6 +255,7 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
           aria-hidden={tab !== 'inventory' ? true : undefined}
         >
           <InventoryView
+            isActive={tab === 'inventory'}
             items={snapshot.inventory}
             loading={loading}
             addOpen={inventoryAddOpen}
@@ -272,6 +273,7 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
           aria-hidden={tab !== 'cookbook' ? true : undefined}
         >
           <CookbookView
+            isActive={tab === 'cookbook'}
             recipes={snapshot.recipes}
             inventory={snapshot.inventory}
             batches={snapshot.batches}
@@ -295,6 +297,7 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
           aria-hidden={tab !== 'batches' ? true : undefined}
         >
           <BatchesView
+            isActive={tab === 'batches'}
             batches={snapshot.batches}
             recipes={snapshot.recipes}
             inventory={snapshot.inventory}
