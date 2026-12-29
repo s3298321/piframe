@@ -528,6 +528,7 @@ export function InventoryView({
 
       {activeRestockItem && (
         <RestockPopover
+          key={activeRestockItem.id}
           item={activeRestockItem}
           anchorRef={activeRestockAnchorRef}
           containerRef={containerRef}

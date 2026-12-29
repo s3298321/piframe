@@ -288,7 +288,8 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     expect(listText()).toContain('Protein Oats')
 
     // Search filter
-    const search = host.querySelector('input[type="search"]') as HTMLInputElement
+    const cookbookPane = host.querySelector('[data-diet-pane="cookbook"]') as HTMLElement
+    const search = cookbookPane.querySelector('input[type="search"]') as HTMLInputElement
     await act(async () => {
       setInputValue(search, 'salmon')
     })
@@ -465,7 +466,8 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     await openCookbookTab(host)
 
     // Ask Pi
-    const askBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+    const cookbookPane = host.querySelector('[data-diet-pane="cookbook"]') as HTMLElement
+    const askBtn = Array.from(cookbookPane.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Ask Pi')
     )!
     await act(async () => {
@@ -1187,5 +1189,210 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     expect(firstHandler).not.toHaveBeenCalled()
     expect(secondHandler).toHaveBeenCalledTimes(1)
     expect(secondHandler).toHaveBeenCalledWith('rcp-menu', 'bat-1')
+  })
+
+  it('does not trigger autoCalculateMacros or overwrite stored macros on unrelated edits to an auto-calculated recipe', async () => {
+    const savedPatches: Array<Record<string, unknown>> = []
+    const recipe = makeRecipe({
+      id: 'rcp-auto-preserve',
+      title: 'Macro Preserved Bowl',
+      macrosPerPortion: { protein: 62, carbs: 10, fat: 7.2 },
+      macrosAutoCalculated: true,
+      instructions: 'Original step.'
+    })
+
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') {
+          return {
+            inventory: [
+              // Inventory changed dramatically since recipe creation
+              makeItem({
+                id: 'inv-1',
+                label: 'Chicken Breast',
+                macros: { protein: 1, carbs: 99, fat: 50 }
+              })
+            ],
+            recipes: [recipe],
+            batches: []
+          }
+        }
+        if (method === 'diet.setActiveContext') return params
+        if (method === 'diet.updateRecipe') {
+          savedPatches.push(params as Record<string, unknown>)
+          return { ...recipe, updatedAt: '2026-12-29T04:00:00.000Z' }
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+    await openCookbookTab(host)
+
+    const cookbookPane = host.querySelector('[data-diet-pane="cookbook"]') as HTMLElement
+    await act(async () => {
+      click(
+        Array.from(cookbookPane.querySelectorAll('button')).find(
+          (b) => b.textContent?.trim() === 'Edit'
+        )!
+      )
+    })
+
+    await act(async () => {
+      setInputValue(
+        cookbookPane.querySelector('input[name="recipeTitle"]') as HTMLInputElement,
+        'Macro Preserved Bowl Renamed'
+      )
+      setInputValue(
+        cookbookPane.querySelector('textarea[name="recipeInstructions"]') as HTMLTextAreaElement,
+        'Updated instructions only.'
+      )
+    })
+
+    await act(async () => {
+      click(
+        Array.from(cookbookPane.querySelectorAll('button')).find(
+          (b) => b.textContent?.trim() === 'Save Recipe'
+        )!
+      )
+    })
+    await flush()
+
+    expect(savedPatches).toHaveLength(1)
+    expect(savedPatches[0].autoCalculateMacros).toBeUndefined()
+    expect(savedPatches[0].macrosAutoCalculated).toBe(true)
+    expect(savedPatches[0].macrosPerPortion).toEqual({ protein: 62, carbs: 10, fat: 7.2 })
+    expect(savedPatches[0].title).toBe('Macro Preserved Bowl Renamed')
+    expect(savedPatches[0].instructions).toBe('Updated instructions only.')
+
+    // Manually editing a macro field flips macrosAutoCalculated to false without autoCalculateMacros
+    await act(async () => {
+      click(
+        Array.from(cookbookPane.querySelectorAll('button')).find(
+          (b) => b.textContent?.trim() === 'Edit'
+        )!
+      )
+    })
+    await act(async () => {
+      setInputValue(cookbookPane.querySelector('input[name="recipeProtein"]') as HTMLInputElement, '55')
+    })
+    await act(async () => {
+      click(
+        Array.from(cookbookPane.querySelectorAll('button')).find(
+          (b) => b.textContent?.trim() === 'Save Recipe'
+        )!
+      )
+    })
+    await flush()
+
+    expect(savedPatches).toHaveLength(2)
+    expect(savedPatches[1].autoCalculateMacros).toBeUndefined()
+    expect(savedPatches[1].macrosAutoCalculated).toBe(false)
+    expect(savedPatches[1].macrosPerPortion).toEqual({ protein: 55, carbs: 10, fat: 7.2 })
+  })
+
+  it('parks inactive internal tab panes preserving RecipeEditor draft and blocking Cmd/Ctrl+S while parked', async () => {
+    const recipe = makeRecipe({
+      id: 'rcp-park',
+      title: 'Saved Title',
+      instructions: 'Saved instructions.'
+    })
+    const mock = makeMockCtx({
+      call: async (method, params) => {
+        if (method === 'diet.getSnapshot') {
+          return { inventory: [], recipes: [recipe], batches: [] }
+        }
+        if (method === 'diet.setActiveContext') return params
+        if (method === 'diet.updateRecipe') {
+          return { ...recipe, ...(params as Partial<Recipe>), updatedAt: '2026-12-29T05:00:00.000Z' }
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+    await openCookbookTab(host)
+
+    const inventoryPane = host.querySelector('[data-diet-pane="inventory"]') as HTMLElement
+    const cookbookPane = host.querySelector('[data-diet-pane="cookbook"]') as HTMLElement
+    const batchesPane = host.querySelector('[data-diet-pane="batches"]') as HTMLElement
+
+    expect(cookbookPane.hasAttribute('inert')).toBe(false)
+    expect(cookbookPane.getAttribute('aria-hidden')).toBeNull()
+    expect(inventoryPane.hasAttribute('inert')).toBe(true)
+    expect(inventoryPane.getAttribute('aria-hidden')).toBe('true')
+    expect(inventoryPane.classList.contains('diet-tab-pane--parked')).toBe(true)
+    expect(batchesPane.hasAttribute('inert')).toBe(true)
+
+    // Enter Edit mode and type unsaved draft changes
+    await act(async () => {
+      click(
+        Array.from(cookbookPane.querySelectorAll('button')).find(
+          (b) => b.textContent?.trim() === 'Edit'
+        )!
+      )
+    })
+    await act(async () => {
+      setInputValue(
+        cookbookPane.querySelector('input[name="recipeTitle"]') as HTMLInputElement,
+        'Draft Across Tabs'
+      )
+      setInputValue(
+        cookbookPane.querySelector('textarea[name="recipeInstructions"]') as HTMLTextAreaElement,
+        'Keep me alive while parked.'
+      )
+    })
+
+    // Switch to Inventory tab -> Cookbook pane stays mounted & parked with inert + aria-hidden
+    const tabRadios = Array.from(
+      host.querySelectorAll('[role="radiogroup"][aria-label="Diet sections"] [role="radio"]')
+    )
+    await act(async () => {
+      click(tabRadios[0])
+    })
+    await flush()
+
+    expect(cookbookPane.hasAttribute('inert')).toBe(true)
+    expect(cookbookPane.getAttribute('aria-hidden')).toBe('true')
+    expect(cookbookPane.classList.contains('diet-tab-pane--parked')).toBe(true)
+    expect(inventoryPane.hasAttribute('inert')).toBe(false)
+
+    // Cmd/Ctrl+S while Cookbook is parked MUST NOT submit the recipe
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true })
+      )
+    })
+    await flush()
+    expect(mock.call).not.toHaveBeenCalledWith('diet.updateRecipe', expect.anything())
+
+    // Switch back to Cookbook -> draft is completely preserved and Cmd/Ctrl+S saves again
+    await openCookbookTab(host)
+    expect(cookbookPane.hasAttribute('inert')).toBe(false)
+    expect(cookbookPane.getAttribute('aria-hidden')).toBeNull()
+    expect((cookbookPane.querySelector('input[name="recipeTitle"]') as HTMLInputElement).value).toBe(
+      'Draft Across Tabs'
+    )
+    expect(
+      (cookbookPane.querySelector('textarea[name="recipeInstructions"]') as HTMLTextAreaElement)
+        .value
+    ).toBe('Keep me alive while parked.')
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true })
+      )
+    })
+    await flush()
+    expect(mock.call).toHaveBeenCalledWith(
+      'diet.updateRecipe',
+      expect.objectContaining({ id: 'rcp-park', title: 'Draft Across Tabs' })
+    )
   })
 })

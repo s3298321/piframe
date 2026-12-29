@@ -928,10 +928,14 @@ export class DietStore {
     if (!stat.isFile()) {
       throw new DietValidationError(`sourcePath must refer to a regular file: ${sourcePath}`)
     }
+    const sourceBase = path.basename(sourceReal)
+    if (sourceBase.startsWith('.')) {
+      throw new DietValidationError(`sourcePath must not refer to a dotfile: ${sourcePath}`)
+    }
     const sourceExt = path.extname(sourceReal).toLowerCase()
-    if (sourceExt.length > 0 && !ALLOWED_IMAGE_EXT_SET.has(sourceExt)) {
+    if (!ALLOWED_IMAGE_EXT_SET.has(sourceExt)) {
       throw new DietValidationError(
-        `Unsupported source image extension "${sourceExt}". Allowed: ${ALLOWED_IMAGE_EXTENSIONS.join(', ')}`
+        `Unsupported source image extension "${sourceExt || '(none)'}". Allowed: ${ALLOWED_IMAGE_EXTENSIONS.join(', ')}`
       )
     }
     if (stat.size === 0) {
@@ -1370,6 +1374,13 @@ export class DietStore {
             })()
         : existing.instructions
 
+    if (
+      patch.macrosAutoCalculated !== undefined &&
+      typeof patch.macrosAutoCalculated !== 'boolean'
+    ) {
+      throw new DietValidationError('Field "macrosAutoCalculated" must be a boolean')
+    }
+
     let macrosPerPortion = { ...existing.macrosPerPortion }
     let macrosAutoCalculated = existing.macrosAutoCalculated
     if (patch.autoCalculateMacros === true) {
@@ -1378,7 +1389,9 @@ export class DietStore {
       macrosAutoCalculated = true
     } else if (patch.macrosPerPortion !== undefined) {
       macrosPerPortion = validateMacros(patch.macrosPerPortion, 'macrosPerPortion')
-      macrosAutoCalculated = false
+      macrosAutoCalculated = patch.macrosAutoCalculated ?? false
+    } else if (patch.macrosAutoCalculated !== undefined) {
+      macrosAutoCalculated = patch.macrosAutoCalculated
     }
 
     const updated: Recipe = {

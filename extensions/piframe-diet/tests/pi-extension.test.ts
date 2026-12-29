@@ -511,4 +511,36 @@ describe('piframe-diet Pi extension tools', () => {
       markdown: '![dish photo](images/dish-photo.png)'
     })
   })
+
+  it('swallows notifyChanged errors so persisted write tool calls still succeed', async () => {
+    const tools = registerTools()
+    const notifyChanged = vi.fn(() => {
+      throw new Error('host notification failed')
+    })
+    ;(globalThis as { __PIFRAME_DIET__?: DietGlobalBridge }).__PIFRAME_DIET__ = {
+      vaultPath: tmpDir,
+      getActiveContext: () => ({ tab: 'inventory', recipeId: null, batchId: null }),
+      notifyChanged
+    }
+
+    const addRes = await callTool(
+      tools,
+      'diet_add_inventory_item',
+      {
+        label: 'Greek Yogurt',
+        quantity: 400,
+        unit: 'g',
+        macros: { protein: 10, carbs: 4, fat: 0 }
+      },
+      tmpDir
+    )
+    expect(addRes.isError).toBeUndefined()
+    expect(notifyChanged).toHaveBeenCalledTimes(1)
+
+    const listRes = await callTool(tools, 'diet_list_inventory', {}, tmpDir)
+    expect(listRes.isError).toBeUndefined()
+    expect((listRes.details as { count: number; items: Array<{ label: string }> }).items).toEqual([
+      expect.objectContaining({ label: 'Greek Yogurt', quantity: 400, unit: 'g' })
+    ])
+  })
 })

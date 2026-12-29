@@ -352,6 +352,7 @@ export interface UpdateRecipeInput {
   cookMinutes?: number | null
   ingredients?: RecipeIngredientInput[]
   macrosPerPortion?: Macros
+  macrosAutoCalculated?: boolean
   autoCalculateMacros?: boolean
   instructions?: string
   expectedUpdatedAt?: string

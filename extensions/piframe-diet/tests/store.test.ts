@@ -282,13 +282,36 @@ describe('DietStore — recipes CRUD & Markdown persistence', () => {
     expect(store.getRecipe(created.id)?.macrosPerPortion).toEqual({ protein: 60, carbs: 0, fat: 6 })
     expect(fs.readFileSync(oldMdPath, 'utf8')).toBe(mdBefore)
 
+    // Preserving macrosAutoCalculated: true with macrosPerPortion does NOT recompute from changed inventory.
+    const preserved = store.updateRecipe(created.id, {
+      title: 'Garlic Chicken Bowl Updated',
+      macrosPerPortion: { protein: 60, carbs: 0, fat: 6 },
+      macrosAutoCalculated: true
+    })
+    expect(preserved.macrosAutoCalculated).toBe(true)
+    expect(preserved.macrosPerPortion).toEqual({ protein: 60, carbs: 0, fat: 6 })
+
+    // Invalid macrosAutoCalculated type is rejected.
+    expect(() =>
+      store.updateRecipe(created.id, {
+        macrosAutoCalculated: 'yes' as unknown as boolean
+      })
+    ).toThrow(DietValidationError)
+
+    // Providing macrosPerPortion without macrosAutoCalculated/autoCalculateMacros flips to manual.
+    const manual = store.updateRecipe(created.id, {
+      macrosPerPortion: { protein: 55, carbs: 1, fat: 7 }
+    })
+    expect(manual.macrosAutoCalculated).toBe(false)
+    expect(manual.macrosPerPortion).toEqual({ protein: 55, carbs: 1, fat: 7 })
+
     // Renaming title renames the folder while preserving id.
     const renamed = store.updateRecipe(created.id, { title: 'Spicy Chicken Rice' })
     expect(renamed.id).toBe(created.id)
     const newDir = path.join(dietRoot(), 'recipes', `spicy-chicken-rice--${created.id}`)
     expect(fs.existsSync(oldDir)).toBe(false)
     expect(fs.existsSync(path.join(newDir, 'recipe.md'))).toBe(true)
-    expect(renamed.macrosPerPortion).toEqual({ protein: 60, carbs: 0, fat: 6 })
+    expect(renamed.macrosPerPortion).toEqual({ protein: 55, carbs: 1, fat: 7 })
 
     // Filters: query, tag, canMakeNow (Olive Oil is missing -> false).
     expect(store.listRecipes({ query: 'spicy' })).toHaveLength(1)
@@ -433,6 +456,24 @@ describe('DietStore — recipe image security & operations', () => {
         sourcePath: 'link-outside.png'
       })
     ).toThrow(DietValidationError)
+
+    // sourcePath pointing to dotfiles (.env, .hidden.png), extensionless files, or symlink to dotfile must be blocked.
+    const envFile = path.join(vaultDir, '.env')
+    fs.writeFileSync(envFile, 'SECRET=1')
+    const extensionlessFile = path.join(vaultDir, 'secretfile')
+    fs.writeFileSync(extensionlessFile, ONE_PX_PNG)
+    const hiddenPng = path.join(vaultDir, '.hidden.png')
+    fs.writeFileSync(hiddenPng, ONE_PX_PNG)
+    const symlinkToEnv = path.join(vaultDir, 'looks-like.png')
+    fs.symlinkSync(envFile, symlinkToEnv)
+    for (const blockedSource of ['.env', 'secretfile', '.hidden.png', 'looks-like.png']) {
+      expect(() =>
+        store.addRecipeImage(recipe.id, {
+          filename: 'attempt.png',
+          sourcePath: blockedSource
+        })
+      ).toThrow(DietValidationError)
+    }
 
     // sourcePath pointing into .pi/ or .piframe/ (including mixed-case on macOS APFS and nested segments) must be blocked.
     const piSecret = path.join(vaultDir, '.pi', 'secret.png')

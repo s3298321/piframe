@@ -325,6 +325,7 @@ export function RecipeEditor({
   const [macrosAutoCalculated, setMacrosAutoCalculated] = useState(
     recipe ? recipe.macrosAutoCalculated : false
   )
+  const [recalculateOnSave, setRecalculateOnSave] = useState(false)
   const [instructions, setInstructions] = useState(recipe?.instructions ?? '')
   const [localImages, setLocalImages] = useState<string[]>(recipe ? [...recipe.images] : [])
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({})
@@ -347,6 +348,7 @@ export function RecipeEditor({
     setCarbs(next ? String(next.macrosPerPortion.carbs) : '0')
     setFat(next ? String(next.macrosPerPortion.fat) : '0')
     setMacrosAutoCalculated(next ? next.macrosAutoCalculated : false)
+    setRecalculateOnSave(false)
     setInstructions(next?.instructions ?? '')
     setLocalImages(next ? [...next.images] : [])
     loadedThumbsRef.current.clear()
@@ -427,6 +429,7 @@ export function RecipeEditor({
       setCarbs(String(result.macrosPerPortion.carbs))
       setFat(String(result.macrosPerPortion.fat))
       setMacrosAutoCalculated(true)
+      setRecalculateOnSave(true)
       setUnmatchedIngredients(result.unmatchedIngredients)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -613,7 +616,9 @@ export function RecipeEditor({
           cookMinutes: parsedCook ?? null,
           ingredients: built.ingredients,
           macrosPerPortion,
-          autoCalculateMacros: macrosAutoCalculated,
+          ...(recalculateOnSave
+            ? { autoCalculateMacros: true }
+            : { macrosAutoCalculated }),
           instructions
         }
         saved = await rpcClient.updateRecipe(recipe.id, patch)
@@ -623,7 +628,7 @@ export function RecipeEditor({
           tags,
           ingredients: built.ingredients,
           macrosPerPortion,
-          autoCalculateMacros: macrosAutoCalculated,
+          autoCalculateMacros: recalculateOnSave,
           instructions,
           ...(trimmedServings.length > 0 ? { servingsNote: trimmedServings } : {}),
           ...(parsedPrep !== undefined ? { prepMinutes: parsedPrep } : {}),
@@ -649,6 +654,7 @@ export function RecipeEditor({
     tagsText,
     servingsNote,
     macrosAutoCalculated,
+    recalculateOnSave,
     instructions,
     recipe,
     rpcClient,
@@ -1050,6 +1056,7 @@ export function RecipeEditor({
                 value={protein}
                 onChange={(e) => {
                   setMacrosAutoCalculated(false)
+                  setRecalculateOnSave(false)
                   setProtein(e.target.value)
                 }}
               />
@@ -1063,6 +1070,7 @@ export function RecipeEditor({
                 value={carbs}
                 onChange={(e) => {
                   setMacrosAutoCalculated(false)
+                  setRecalculateOnSave(false)
                   setCarbs(e.target.value)
                 }}
               />
@@ -1076,6 +1084,7 @@ export function RecipeEditor({
                 value={fat}
                 onChange={(e) => {
                   setMacrosAutoCalculated(false)
+                  setRecalculateOnSave(false)
                   setFat(e.target.value)
                 }}
               />

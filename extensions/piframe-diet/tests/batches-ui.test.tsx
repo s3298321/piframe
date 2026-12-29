@@ -982,8 +982,9 @@ describe('BatchesView and BatchRestockDialog', () => {
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
 
     // Click Ask Pi and verify meta label + context with batchId and tool hints
+    const batchesPane = host.querySelector('[data-diet-pane="batches"]') as HTMLElement
     await act(async () => {
-      findExactButton('Ask Pi', host)!.click()
+      findExactButton('Ask Pi', batchesPane)!.click()
     })
     expect(askAbout).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1030,7 +1031,7 @@ describe('BatchesView and BatchRestockDialog', () => {
 
     // Clicking recipe title in DietApp navigates to Cookbook selecting that recipe
     await act(async () => {
-      findButtonByText('Greek Yogurt Berry Oats', host)!.click()
+      findButtonByText('Greek Yogurt Berry Oats', batchesPane)!.click()
     })
     await flushPromises()
     expect(host.querySelector('[data-diet-tab]')?.getAttribute('data-diet-tab')).toBe('cookbook')

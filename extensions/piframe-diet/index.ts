@@ -176,7 +176,11 @@ function createStore(ctx?: PiToolContext): DietStore {
 function notifyDietChanged(): void {
   const bridge = getDietBridge()
   if (typeof bridge?.notifyChanged === 'function') {
-    bridge.notifyChanged()
+    try {
+      bridge.notifyChanged()
+    } catch {
+      // Host notification error must not fail an already-persisted write.
+    }
   }
 }
 

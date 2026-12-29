@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -42,6 +43,9 @@ export interface DietAppProps {
 
 export function DietApp({ ctx }: DietAppProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const inventoryPaneRef = useRef<HTMLDivElement | null>(null)
+  const cookbookPaneRef = useRef<HTMLDivElement | null>(null)
+  const batchesPaneRef = useRef<HTMLDivElement | null>(null)
   const mountedRef = useRef(true)
   const reloadSeqRef = useRef(0)
 
@@ -133,6 +137,22 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
       })
       .catch(() => {})
   }, [rpcClient, tab, selectedRecipeId, selectedBatchId])
+
+  useLayoutEffect(() => {
+    const panes: Array<[HTMLDivElement | null, DietTab]> = [
+      [inventoryPaneRef.current, 'inventory'],
+      [cookbookPaneRef.current, 'cookbook'],
+      [batchesPaneRef.current, 'batches']
+    ]
+    for (const [el, paneTab] of panes) {
+      if (!el) continue
+      if (tab === paneTab) {
+        el.removeAttribute('inert')
+      } else {
+        el.setAttribute('inert', '')
+      }
+    }
+  }, [tab])
 
   const tabOptions = useMemo(
     () => [
@@ -227,8 +247,13 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
         </div>
       )}
 
-      <main className="diet-body">
-        {tab === 'inventory' ? (
+      <main className="diet-body diet-main">
+        <div
+          ref={inventoryPaneRef}
+          className={`diet-tab-pane${tab !== 'inventory' ? ' diet-tab-pane--parked' : ''}`}
+          data-diet-pane="inventory"
+          aria-hidden={tab !== 'inventory' ? true : undefined}
+        >
           <InventoryView
             items={snapshot.inventory}
             loading={loading}
@@ -237,9 +262,15 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             rpcClient={rpcClient}
             onMutated={reloadSnapshot}
             onAskPi={handleAskPiInventory}
-            containerRef={containerRef}
+            containerRef={inventoryPaneRef}
           />
-        ) : tab === 'cookbook' ? (
+        </div>
+        <div
+          ref={cookbookPaneRef}
+          className={`diet-tab-pane${tab !== 'cookbook' ? ' diet-tab-pane--parked' : ''}`}
+          data-diet-pane="cookbook"
+          aria-hidden={tab !== 'cookbook' ? true : undefined}
+        >
           <CookbookView
             recipes={snapshot.recipes}
             inventory={snapshot.inventory}
@@ -254,9 +285,15 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             onAskAbout={(quote) => ctx.chat.askAbout(quote)}
             onOpenExternal={ctx.onOpenExternal}
             externalChangeTick={externalChangeTick}
-            containerRef={containerRef}
+            containerRef={cookbookPaneRef}
           />
-        ) : (
+        </div>
+        <div
+          ref={batchesPaneRef}
+          className={`diet-tab-pane${tab !== 'batches' ? ' diet-tab-pane--parked' : ''}`}
+          data-diet-pane="batches"
+          aria-hidden={tab !== 'batches' ? true : undefined}
+        >
           <BatchesView
             batches={snapshot.batches}
             recipes={snapshot.recipes}
@@ -272,9 +309,9 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             rpcClient={rpcClient}
             onReload={reloadSnapshot}
             onAskAbout={(quote) => ctx.chat.askAbout(quote)}
-            containerRef={containerRef}
+            containerRef={batchesPaneRef}
           />
-        )}
+        </div>
       </main>
     </div>
   )

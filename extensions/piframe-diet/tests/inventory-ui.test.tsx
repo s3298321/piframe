@@ -822,4 +822,43 @@ describe('DietApp shell and InventoryView', () => {
     // Chicken Breast (31/100g) > Tuna Can (24/100g) > Whey Isolate (22/scoop) > Greek Yogurt (10/100g)
     expect(labels).toEqual(['Chicken Breast', 'Tuna Can', 'Whey Isolate', 'Greek Yogurt'])
   })
+
+  it('resets qty, unit, and error when switching RestockPopover directly between inventory items', async () => {
+    const items = [
+      makeItem({ id: 'inv-a', label: 'Chicken Breast', quantity: 500, unit: 'g' }),
+      makeItem({ id: 'inv-b', label: 'Eggs', quantity: 6, unit: 'pcs' })
+    ]
+    const mock = makeMockCtx({ snapshot: makeSnapshot(items) })
+
+    await act(async () => {
+      root.render(<DietApp ctx={mock.ctx} />)
+    })
+    await flush()
+
+    // Open Restock on item A (g), edit qty/unit, and trigger validation error
+    const restockA = host.querySelector('button[aria-label="Restock Chicken Breast"]')!
+    await act(async () => {
+      click(restockA)
+    })
+    const popoverA = document.body.querySelector('[role="dialog"][aria-label="Restock item"]')!
+    await act(async () => {
+      setInputValue(popoverA.querySelector('input[name="restockQuantity"]') as HTMLInputElement, '0')
+      setInputValue(popoverA.querySelector('input[name="restockUnit"]') as HTMLInputElement, 'kg')
+    })
+    await act(async () => {
+      click(popoverA.querySelector('button[type="submit"]') as HTMLButtonElement)
+    })
+    expect(popoverA.textContent).toContain('Enter a quantity greater than 0.')
+
+    // Switch directly to Restock on item B (pcs) without closing first
+    const restockB = host.querySelector('button[aria-label="Restock Eggs"]')!
+    await act(async () => {
+      click(restockB)
+    })
+    const popoverB = document.body.querySelector('[role="dialog"][aria-label="Restock item"]')!
+    expect(popoverB.textContent).toContain('Restock Eggs')
+    expect(popoverB.textContent).not.toContain('Enter a quantity greater than 0.')
+    expect((popoverB.querySelector('input[name="restockQuantity"]') as HTMLInputElement).value).toBe('1')
+    expect((popoverB.querySelector('input[name="restockUnit"]') as HTMLInputElement).value).toBe('pcs')
+  })
 })
