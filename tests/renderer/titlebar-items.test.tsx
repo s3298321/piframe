@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import TitleBar, { filterTitleBarItemsForWindow } from '../../src/renderer/components/TitleBar'
 import type {
+  ExtensionModuleExports,
   ExtensionModuleLoader,
   TitleBarItemExtensionContext
 } from '../../src/renderer/extensions/ExtensionHost'
@@ -76,7 +75,7 @@ function makeStubContext(
     vaultPath: '/tmp/vault',
     theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
     rpc: {
-      call: async () => undefined,
+      call: (async () => undefined) as TitleBarItemExtensionContext['rpc']['call'],
       onEvent: () => () => {}
     },
     settings: {
@@ -94,7 +93,7 @@ function makeStubContext(
     services: {
       has: async () => false,
       list: async () => [],
-      call: async () => undefined,
+      call: (async () => undefined) as TitleBarItemExtensionContext['services']['call'],
       onChanged: () => () => {}
     },
     onThemeChange: () => () => {},
@@ -170,9 +169,7 @@ describe('TitleBar extension items', () => {
     const allItem = makeItem('oc', 'pomodoro', { label: 'Pomodoro', windows: 'all' })
     const mainItem = makeItem('org', 'status', { label: 'Status', windows: 'main' })
 
-    let resolveAllImport!: (mod: {
-      default: (el: HTMLElement, ctx: TitleBarItemExtensionContext) => () => void
-    }) => void
+    let resolveAllImport!: (mod: ExtensionModuleExports) => void
     let allMountCount = 0
     let allCleanupCount = 0
     let mainMountCount = 0
@@ -202,7 +199,7 @@ describe('TitleBar extension items', () => {
       await act(async () => {
         root.render(
           <TitleBar
-            vault={{ path: '/tmp/vault', name: 'Vault' }}
+            vault={{ path: '/tmp/vault', name: 'Vault', lastOpenedAt: 0 }}
             activeTitle="OpenCourse"
             chatOpen={false}
             onToggleChat={() => {}}
@@ -272,7 +269,7 @@ describe('TitleBar extension items', () => {
     await act(async () => {
       root.render(
         <TitleBar
-          vault={{ path: '/tmp/vault', name: 'Vault' }}
+          vault={{ path: '/tmp/vault', name: 'Vault', lastOpenedAt: 0 }}
           activeTitle="Vault"
           chatOpen={false}
           onToggleChat={() => {}}
@@ -291,23 +288,5 @@ describe('TitleBar extension items', () => {
     expect(alert?.getAttribute('title')).toContain('Boom module load')
     expect(container.querySelector('.titlebar-left .extension-mount-error')).toBeNull()
     expect(container.querySelector('.titlebar-left .stub-healthy')?.textContent).toBe('OK')
-  })
-
-  it('keeps traffic-light clearance draggable while making mounted items no-drag and auto-sized', () => {
-    const stylesCss = readFileSync(
-      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
-      'utf8'
-    )
-    const workspaceCss = readFileSync(
-      path.resolve(process.cwd(), 'src/renderer/workspace/workspace.css'),
-      'utf8'
-    )
-
-    expect(stylesCss).toMatch(/\.titlebar-left\s*\{[^}]*padding-left:\s*76px;/)
-    expect(stylesCss).not.toMatch(/\.titlebar-left\s*\{[^}]*-webkit-app-region:\s*no-drag;/)
-    expect(stylesCss).toMatch(/\.titlebar-left\s*>\s*\*[^}]*-webkit-app-region:\s*no-drag;/)
-    expect(workspaceCss).toMatch(
-      /\.extension-mount-host\.titlebar-item-mount[\s\S]*?width:\s*auto;[\s\S]*?height:\s*auto;/
-    )
   })
 })

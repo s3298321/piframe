@@ -268,4 +268,22 @@ describe('shared contracts', () => {
       /:root\[data-appearance='light'\]\s+\.settings-modal,\s*:root\[data-theme='panda'\]\s+\.settings-modal\s*\{[^}]*--bg:\s*#ffffff;[^}]*--card:\s*#f9f9f9;[^}]*--border:\s*#ececec;[^}]*--settings-nav-bg:\s*#f3f3f3;[^}]*--settings-nav-border:\s*#dedede;[^}]*--settings-outer-border:\s*#ebebeb;/
     )
   })
+
+  it('keeps titlebar-left clearance draggable while making mounted titleBarItems no-drag and auto-sized', () => {
+    const stylesCss = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    const workspaceCss = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/workspace/workspace.css'),
+      'utf8'
+    )
+
+    expect(stylesCss).toMatch(/\.titlebar-left\s*\{[^}]*padding-left:\s*76px;/)
+    expect(stylesCss).not.toMatch(/\.titlebar-left\s*\{[^}]*-webkit-app-region:\s*no-drag;/)
+    expect(stylesCss).toMatch(/\.titlebar-left\s*>\s*\*[^}]*-webkit-app-region:\s*no-drag;/)
+    expect(workspaceCss).toMatch(
+      /\.extension-mount-host\.titlebar-item-mount[\s\S]*?width:\s*auto;[\s\S]*?height:\s*auto;/
+    )
+  })
 })
