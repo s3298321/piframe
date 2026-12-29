@@ -434,16 +434,27 @@ describe('DietStore — recipe image security & operations', () => {
       })
     ).toThrow(DietValidationError)
 
-    // sourcePath pointing into .pi/ must also be blocked.
+    // sourcePath pointing into .pi/ or .piframe/ (including mixed-case on macOS APFS and nested segments) must be blocked.
     const piSecret = path.join(vaultDir, '.pi', 'secret.png')
     fs.mkdirSync(path.dirname(piSecret), { recursive: true })
     fs.writeFileSync(piSecret, ONE_PX_PNG)
-    expect(() =>
-      store.addRecipeImage(recipe.id, {
-        filename: 'secret.png',
-        sourcePath: '.pi/secret.png'
-      })
-    ).toThrow(DietValidationError)
+    const piframeSecret = path.join(vaultDir, '.piframe', 'secret.png')
+    fs.mkdirSync(path.dirname(piframeSecret), { recursive: true })
+    fs.writeFileSync(piframeSecret, ONE_PX_PNG)
+    for (const blockedSource of [
+      '.pi/secret.png',
+      '.PI/secret.png',
+      '.piframe/secret.png',
+      '.PiFrame/secret.png',
+      'sub/.PI/secret.png'
+    ]) {
+      expect(() =>
+        store.addRecipeImage(recipe.id, {
+          filename: 'secret.png',
+          sourcePath: blockedSource
+        })
+      ).toThrow(DietValidationError)
+    }
 
     // Symlink placed directly inside recipe images/ pointing outside must be rejected on read/delete.
     const imagesDir = path.join(

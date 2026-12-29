@@ -913,8 +913,11 @@ export class DietStore {
     const sourceReal = assertStrictlyInsideRoot(vaultReal, candidateAbs)
 
     const relFromVault = path.relative(vaultReal, sourceReal)
-    const topSegment = relFromVault.split(path.sep)[0]
-    if (topSegment === '.pi' || topSegment === '.piframe') {
+    const hasReservedSegment = relFromVault.split(path.sep).some((segment) => {
+      const lower = segment.toLowerCase()
+      return lower === '.pi' || lower === '.piframe'
+    })
+    if (hasReservedSegment) {
       throw new DietValidationError('sourcePath must not reference .pi/ or .piframe/')
     }
 
