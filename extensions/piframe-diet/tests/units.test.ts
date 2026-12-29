@@ -110,4 +110,20 @@ describe('units & macro math', () => {
     expect(custom).toEqual({ family: 'custom:clove', baseUnit: 'clove', toBaseFactor: 1 })
     expect(formatDisplayQuantity(4, custom.family, custom.baseUnit)).toEqual({ quantity: 4, unit: 'clove' })
   })
+
+  it('ignores Object.prototype property names when resolving arbitrary unit strings', () => {
+    for (const key of ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty']) {
+      const normalized = key.toLowerCase()
+      expect(normalizeUnit(key)).toBe(normalized)
+      expect(getUnitFamily(key)).toEqual({
+        family: `custom:${normalized}`,
+        baseUnit: normalized,
+        toBaseFactor: 1
+      })
+    }
+    expect(areUnitsCompatible('constructor', '__proto__')).toBe(false)
+    expect(areUnitsCompatible('constructor', 'toString')).toBe(false)
+    expect(convertUnit(1, 'constructor', '__proto__')).toBeNull()
+    expect(convertUnit(1, 'constructor', 'toString')).toBeNull()
+  })
 })

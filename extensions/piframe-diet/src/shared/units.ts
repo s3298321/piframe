@@ -97,17 +97,15 @@ export function normalizeBrand(brand?: string): string {
 
 export function normalizeUnit(unit: string): string {
   const cleaned = unit.trim().toLowerCase().replace(/\s+/g, ' ')
-  const known = KNOWN_UNITS[cleaned]
-  if (known) return known.canonical
-  const singular = COUNTABLE_PLURALS[cleaned]
-  if (singular) return singular
+  if (Object.hasOwn(KNOWN_UNITS, cleaned)) return KNOWN_UNITS[cleaned].canonical
+  if (Object.hasOwn(COUNTABLE_PLURALS, cleaned)) return COUNTABLE_PLURALS[cleaned]
   return cleaned
 }
 
 export function getUnitFamily(unit: string): UnitFamilyInfo {
   const norm = normalizeUnit(unit)
-  const known = KNOWN_UNITS[norm]
-  if (known) {
+  if (Object.hasOwn(KNOWN_UNITS, norm)) {
+    const known = KNOWN_UNITS[norm]
     return {
       family: known.family,
       baseUnit: known.baseUnit,
