@@ -370,7 +370,6 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             createSignal={createSignal}
             rpcClient={rpcClient}
             onMutated={reloadSnapshot}
-            onAskAbout={(quote) => ctx.chat.askAbout(quote)}
             containerRef={regimePaneRef}
           />
         </div>

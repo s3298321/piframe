@@ -27,7 +27,6 @@ import {
 import type {
   BatchDishPortionUsage,
   BatchWithRequirements,
-  ChatQuote,
   InventoryItem,
   Recipe,
   RegimeDayView,
@@ -97,7 +96,6 @@ export interface RegimeViewProps {
   createSignal: DietCreateSignal
   rpcClient: DietRpcClient
   onMutated: () => Promise<void>
-  onAskAbout: (quote: ChatQuote) => void
   containerRef: RefObject<HTMLDivElement | null>
 }
 
@@ -116,7 +114,6 @@ export function RegimeView({
   createSignal,
   rpcClient,
   onMutated,
-  onAskAbout,
   containerRef
 }: RegimeViewProps): JSX.Element {
   const [dayView, setDayView] = useState<RegimeDayView | null>(null)
@@ -321,17 +318,6 @@ export function RegimeView({
     }
   }
 
-  const handleAskPi = (): void => {
-    onAskAbout({
-      text: `Let's review and plan my meals for ${selectedDate}.`,
-      source: 'extension',
-      meta: {
-        label: `Regime: ${selectedDate}`,
-        context: `Workspace: piframe-diet (Regime tab). Date: ${selectedDate}. Use diet_get_regime_day, diet_list_available_batch_portions, diet_add_regime_entry, and diet_consume_regime_entry to inspect or update meals for this day.`
-      }
-    })
-  }
-
   return (
     <div className="diet-regime">
       <div className="diet-regime-topbar">
@@ -370,12 +356,6 @@ export function RegimeView({
             onClick={() => onSelectDate(shiftCalendarDate(selectedDate, 1))}
           >
             Next
-          </Button>
-        </div>
-
-        <div className="diet-regime-topbar-actions">
-          <Button variant="secondary" size="sm" icon="sparkles" onClick={handleAskPi}>
-            Ask Pi
           </Button>
         </div>
       </div>

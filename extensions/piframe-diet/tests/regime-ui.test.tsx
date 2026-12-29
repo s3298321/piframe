@@ -982,7 +982,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     })
   })
 
-  it('supports live EVENT_DIET_CHANGED reload, generation-guarded out-of-order day fetch, programmatic navigation, overlay isolation, preserved drafts, and Ask Pi', async () => {
+  it('supports live EVENT_DIET_CHANGED reload, generation-guarded out-of-order day fetch, programmatic navigation, overlay isolation, and preserved drafts without Ask Pi button', async () => {
     const today = formatLocalDate()
     const fixture = makeFixtureData(today)
     const snapshot = makeSnapshot(fixture)
@@ -1084,20 +1084,12 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     expect(host.textContent).toContain('Fresh Yogurt Entry')
     expect(host.textContent).not.toContain('Stale Yogurt Entry')
 
-    // Ask Pi passes date in meta.label and meta.context
+    // Regime topbar keeps date controls on a single left-aligned row with no Ask Pi button
     const regimePane = host.querySelector('[data-diet-pane="regime"]')!
-    await act(async () => {
-      click(findButtonByText('Ask Pi', regimePane)!)
-    })
-    expect(mock.askAbout).toHaveBeenCalledWith(
-      expect.objectContaining({
-        source: 'extension',
-        meta: expect.objectContaining({
-          label: 'Regime: 2026-12-30',
-          context: expect.stringContaining('2026-12-30')
-        })
-      })
-    )
+    expect(findButtonByText('Ask Pi', regimePane)).toBeUndefined()
+    const css = fs.readFileSync(path.resolve(import.meta.dirname, '../src/renderer/styles.css'), 'utf8')
+    expect(css).toMatch(/\.diet-regime-date-controls\s*\{[^}]*flex-wrap:\s*nowrap/)
+    expect(css).toMatch(/\.diet-regime-date-controls\s+\.pf-date-trigger\s*\{[^}]*width:\s*auto/)
 
     // Open RegimeEntryDialog, type notes, emit EVENT_DIET_CHANGED -> draft preserved
     await act(async () => {

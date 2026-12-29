@@ -1333,9 +1333,8 @@
 
 .diet-regime-topbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   padding: 10px 14px;
   flex: none;
@@ -1345,15 +1344,20 @@
 
 .diet-regime-date-controls {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
-.diet-regime-topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.diet-regime-date-controls .pf-btn {
+  flex: 0 0 auto;
+}
+
+.diet-regime-date-controls .pf-date-trigger {
+  width: auto;
+  min-width: 148px;
+  flex: 0 0 auto;
 }
 
 .diet-day-strip {
