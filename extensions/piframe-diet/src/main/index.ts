@@ -8,6 +8,8 @@
 import {
   EVENT_DIET_CHANGED,
   type AddInventoryItemInput,
+  type AddRegimeEntryInput,
+  type ConsumeRegimeEntryOptions,
   type CreateBatchInput,
   type CreateRecipeInput,
   type DietActiveContext,
@@ -19,11 +21,13 @@ import {
   type RestockInventoryItemInput,
   type UpdateBatchInput,
   type UpdateInventoryItemInput,
-  type UpdateRecipeInput
+  type UpdateRecipeInput,
+  type UpdateRegimeEntryInput
 } from '../shared/types'
+import { isValidCalendarDate } from '../shared/regime-calc'
 import { DietNotFoundError, DietStore, DietValidationError } from './store'
 
-const VALID_DIET_TABS = new Set<DietTab>(['inventory', 'cookbook', 'batches'])
+const VALID_DIET_TABS = new Set<DietTab>(['inventory', 'cookbook', 'batches', 'regime'])
 
 declare global {
   // eslint-disable-next-line no-var
@@ -83,11 +87,27 @@ function optionalNullableId(obj: Record<string, unknown>, field: string): string
   return trimmed.length > 0 ? trimmed : null
 }
 
+function optionalNullableCalendarDate(obj: Record<string, unknown>, field: string): string | null {
+  const value = obj[field]
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') {
+    throw new DietValidationError(`Invalid "${field}" parameter: expected string or null`)
+  }
+  const trimmed = value.trim()
+  if (trimmed.length === 0) return null
+  if (!isValidCalendarDate(trimmed)) {
+    throw new DietValidationError(
+      `Invalid "${field}" parameter: expected a valid YYYY-MM-DD calendar date`
+    )
+  }
+  return trimmed
+}
+
 function requireDietTab(obj: Record<string, unknown>, field: string): DietTab {
   const value = obj[field]
   if (typeof value !== 'string' || !VALID_DIET_TABS.has(value as DietTab)) {
     throw new DietValidationError(
-      `Invalid "${field}" parameter: expected "inventory", "cookbook", or "batches"`
+      `Invalid "${field}" parameter: expected "inventory", "cookbook", "batches", or "regime"`
     )
   }
   return value as DietTab
@@ -321,6 +341,69 @@ export function activate(ctx: PiframeMainContext): () => void {
   })
 
   // ---------------------------------------------------------------------------
+  // Regime RPCs
+  // ---------------------------------------------------------------------------
+
+  ctx.registerRpc('diet.getRegimeDay', (params) => {
+    const activeStore = requireStore()
+    const rec = requireObject(params, 'diet.getRegimeDay')
+    const date = requireString(rec, 'date')
+    return activeStore.getRegimeDay(date)
+  })
+
+  ctx.registerRpc('diet.addRegimeEntry', (params) => {
+    const activeStore = requireStore()
+    const rec = requireObject(params, 'diet.addRegimeEntry')
+    const created = activeStore.addRegimeEntry(rec as unknown as AddRegimeEntryInput)
+    emitChanged()
+    return created
+  })
+
+  ctx.registerRpc('diet.updateRegimeEntry', (params) => {
+    const activeStore = requireStore()
+    const rec = requireObject(params, 'diet.updateRegimeEntry')
+    const date = requireString(rec, 'date')
+    const id = requireString(rec, 'id')
+    const { date: _date, id: _id, ...patch } = rec
+    const updated = activeStore.updateRegimeEntry(date, id, patch as UpdateRegimeEntryInput)
+    emitChanged()
+    return updated
+  })
+
+  ctx.registerRpc('diet.consumeRegimeEntry', (params) => {
+    const activeStore = requireStore()
+    const rec = requireObject(params, 'diet.consumeRegimeEntry')
+    const date = requireString(rec, 'date')
+    const id = requireString(rec, 'id')
+    const consumedAt = optionalString(rec, 'consumedAt')
+    const opts: ConsumeRegimeEntryOptions | undefined =
+      consumedAt !== undefined ? { consumedAt } : undefined
+    const consumed = activeStore.consumeRegimeEntry(date, id, opts)
+    emitChanged()
+    return consumed
+  })
+
+  ctx.registerRpc('diet.unconsumeRegimeEntry', (params) => {
+    const activeStore = requireStore()
+    const rec = requireObject(params, 'diet.unconsumeRegimeEntry')
+    const date = requireString(rec, 'date')
+    const id = requireString(rec, 'id')
+    const planned = activeStore.unconsumeRegimeEntry(date, id)
+    emitChanged()
+    return planned
+  })
+
+  ctx.registerRpc('diet.deleteRegimeEntry', (params) => {
+    const activeStore = requireStore()
+    const rec = requireObject(params, 'diet.deleteRegimeEntry')
+    const date = requireString(rec, 'date')
+    const id = requireString(rec, 'id')
+    const result = activeStore.deleteRegimeEntry(date, id)
+    emitChanged()
+    return result
+  })
+
+  // ---------------------------------------------------------------------------
   // Active Context RPC
   // ---------------------------------------------------------------------------
 
@@ -329,7 +412,8 @@ export function activate(ctx: PiframeMainContext): () => void {
     const tab = requireDietTab(rec, 'tab')
     const recipeId = optionalNullableId(rec, 'recipeId')
     const batchId = optionalNullableId(rec, 'batchId')
-    activeContext = { tab, recipeId, batchId, regimeDate: null }
+    const regimeDate = optionalNullableCalendarDate(rec, 'regimeDate')
+    activeContext = { tab, recipeId, batchId, regimeDate }
     return { ...activeContext }
   })
 

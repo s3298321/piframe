@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DietActiveContext, DietGlobalBridge } from '../src/shared/types'
+import { formatLocalDate } from '../src/shared/regime-calc'
 import { DietStore } from '../src/main/store'
 import piframeDietExtension, {
   createDietTools,
@@ -30,6 +31,14 @@ const EXPECTED_TOOL_NAMES = [
   'diet_update_batch',
   'diet_complete_batch',
   'diet_cancel_batch',
+  'diet_get_regime_day',
+  'diet_list_regime_range',
+  'diet_list_available_batch_portions',
+  'diet_add_regime_entry',
+  'diet_update_regime_entry',
+  'diet_consume_regime_entry',
+  'diet_unconsume_regime_entry',
+  'diet_delete_regime_entry',
   'diet_navigate'
 ] as const
 
@@ -77,13 +86,13 @@ describe('piframe-diet Pi extension tools', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  it('registers all 19 exact diet tools via default export and createDietTools', () => {
+  it('registers all 27 exact diet tools via default export and createDietTools', () => {
     const fromFactory = createDietTools().map((t) => t.name)
-    expect(fromFactory).toHaveLength(19)
+    expect(fromFactory).toHaveLength(27)
     expect(new Set(fromFactory)).toEqual(new Set(EXPECTED_TOOL_NAMES))
 
     const registered = registerTools()
-    expect(registered.size).toBe(19)
+    expect(registered.size).toBe(27)
     expect(Array.from(registered.keys()).sort()).toEqual([...EXPECTED_TOOL_NAMES].sort())
   })
 
@@ -95,10 +104,10 @@ describe('piframe-diet Pi extension tools', () => {
     expect(cliRes.details).toEqual({ mode: 'cli' })
 
     const activeContext: DietActiveContext = {
-      tab: 'cookbook',
+      tab: 'regime',
       recipeId: 'rcp-deadbeef',
       batchId: null,
-      regimeDate: null
+      regimeDate: '2026-12-30'
     }
     ;(globalThis as { __PIFRAME_DIET__?: DietGlobalBridge }).__PIFRAME_DIET__ = {
       vaultPath: tmpDir,
@@ -110,9 +119,10 @@ describe('piframe-diet Pi extension tools', () => {
     expect(hostedRes.isError).toBeUndefined()
     expect(hostedRes.details).toEqual({
       mode: 'piframe',
-      tab: 'cookbook',
+      tab: 'regime',
       recipeId: 'rcp-deadbeef',
-      batchId: null
+      batchId: null,
+      regimeDate: '2026-12-30'
     })
   })
 
@@ -543,5 +553,343 @@ describe('piframe-diet Pi extension tools', () => {
     expect((listRes.details as { count: number; items: Array<{ label: string }> }).items).toEqual([
       expect.objectContaining({ label: 'Greek Yogurt', quantity: 400, unit: 'g' })
     ])
+  })
+
+  it('runs end-to-end Regime workflow with batch multiplier, gating, consumeNow, undo, range query, and notifyChanged', async () => {
+    const tools = registerTools()
+    const notifyChanged = vi.fn()
+    ;(globalThis as { __PIFRAME_DIET__?: DietGlobalBridge }).__PIFRAME_DIET__ = {
+      vaultPath: tmpDir,
+      getActiveContext: () => ({
+        tab: 'regime',
+        recipeId: null,
+        batchId: null,
+        regimeDate: '2026-12-29'
+      }),
+      notifyChanged
+    }
+
+    // Seed inventory (enough for 2 × 1.1 batch + 1 × 1.2 cookbook meal)
+    await callTool(
+      tools,
+      'diet_add_inventory_item',
+      {
+        label: 'Chicken Breast',
+        quantity: 1000,
+        unit: 'g',
+        macros: { protein: 30, carbs: 0, fat: 3 }
+      },
+      tmpDir
+    )
+    await callTool(
+      tools,
+      'diet_add_inventory_item',
+      {
+        label: 'Rice',
+        quantity: 1000,
+        unit: 'g',
+        macros: { protein: 7, carbs: 78, fat: 1 }
+      },
+      tmpDir
+    )
+    const recRes = await callTool(
+      tools,
+      'diet_create_recipe',
+      {
+        title: 'Chicken Rice',
+        autoCalculateMacros: true,
+        ingredients: [
+          { primary: { label: 'Chicken Breast', quantity: 200, unit: 'g' } },
+          { primary: { label: 'Rice', quantity: 100, unit: 'g' } }
+        ]
+      },
+      tmpDir
+    )
+    const recipeId = (recRes.details as { recipe: { id: string } }).recipe.id
+    notifyChanged.mockClear()
+
+    // 1. Create batch with multiplier: 1.1 (2 portions -> 2.2 effective portions: 440g chicken, 220g rice)
+    const batRes = await callTool(
+      tools,
+      'diet_create_batch',
+      {
+        title: 'Prep Batch',
+        dishes: [{ recipeId, portions: 2, multiplier: 1.1 }]
+      },
+      tmpDir
+    )
+    expect(batRes.isError).toBeUndefined()
+    const batchId = (batRes.details as { batch: { id: string } }).batch.id
+    const dishId = (
+      batRes.details as { batch: { dishes: Array<{ dishId: string; multiplier?: number }> } }
+    ).batch.dishes[0].dishId
+    expect(
+      (batRes.details as { batch: { dishes: Array<{ multiplier?: number }> } }).batch.dishes[0]
+        .multiplier
+    ).toBe(1.1)
+    expect(notifyChanged).toHaveBeenCalledTimes(1)
+
+    // Verify diet_update_batch accepts multiplier per dish and update back to 1.1
+    const updBat = await callTool(
+      tools,
+      'diet_update_batch',
+      {
+        id: batchId,
+        updateDishes: [{ dishId, multiplier: 1.15 }]
+      },
+      tmpDir
+    )
+    expect(updBat.isError).toBeUndefined()
+    expect(
+      (updBat.details as { batch: { dishes: Array<{ multiplier?: number }> } }).batch.dishes[0]
+        .multiplier
+    ).toBe(1.15)
+    expect(notifyChanged).toHaveBeenCalledTimes(2)
+
+    await callTool(
+      tools,
+      'diet_update_batch',
+      {
+        id: batchId,
+        updateDishes: [{ dishId, multiplier: 1.1 }]
+      },
+      tmpDir
+    )
+    expect(notifyChanged).toHaveBeenCalledTimes(3)
+
+    // 2. Plan a batch Regime entry while batch is still in_progress
+    const batchEntryAdd = await callTool(
+      tools,
+      'diet_add_regime_entry',
+      {
+        date: '2026-12-29',
+        mealSlot: 'lunch',
+        source: 'batch',
+        batchId,
+        dishId,
+        portions: 1,
+        notes: 'Leftover lunch'
+      },
+      tmpDir
+    )
+    expect(batchEntryAdd.isError).toBeUndefined()
+    const batchEntryId = (batchEntryAdd.details as { entry: { id: string } }).entry.id
+    expect((batchEntryAdd.details as { canConsume: boolean }).canConsume).toBe(false)
+    expect(notifyChanged).toHaveBeenCalledTimes(4)
+
+    // 3. Consume while in_progress must fail and NOT notify
+    const blockedConsume = await callTool(
+      tools,
+      'diet_consume_regime_entry',
+      { date: '2026-12-29', id: batchEntryId },
+      tmpDir
+    )
+    expect(blockedConsume.isError).toBe(true)
+    expect(notifyChanged).toHaveBeenCalledTimes(4)
+
+    // 4. Complete batch (deducts 440g chicken -> 560g, 220g rice -> 780g)
+    const compRes = await callTool(tools, 'diet_complete_batch', { id: batchId }, tmpDir)
+    expect(compRes.isError).toBeUndefined()
+    expect(notifyChanged).toHaveBeenCalledTimes(5)
+
+    // 5. Inspect available batch portions (read-only: no notify)
+    const availRes = await callTool(tools, 'diet_list_available_batch_portions', {}, tmpDir)
+    expect(availRes.isError).toBeUndefined()
+    const availItems = (
+      availRes.details as {
+        count: number
+        items: Array<{
+          batchId: string
+          dishId: string
+          multiplier: number
+          totalPortions: number
+          plannedPortions: number
+          remainingForConsumption: number
+          remainingUnallocated: number
+        }>
+      }
+    ).items
+    expect(availItems).toHaveLength(1)
+    expect(availItems[0]).toMatchObject({
+      batchId,
+      dishId,
+      multiplier: 1.1,
+      totalPortions: 2,
+      plannedPortions: 1,
+      remainingForConsumption: 2,
+      remainingUnallocated: 1
+    })
+    expect(notifyChanged).toHaveBeenCalledTimes(5)
+
+    // 6. Consume the batch entry (must NOT deduct inventory again)
+    const consumedBatchEntry = await callTool(
+      tools,
+      'diet_consume_regime_entry',
+      { date: '2026-12-29', id: batchEntryId },
+      tmpDir
+    )
+    expect(consumedBatchEntry.isError).toBeUndefined()
+    expect(
+      (consumedBatchEntry.details as { entry: { status: string } }).entry.status
+    ).toBe('consumed')
+    expect(notifyChanged).toHaveBeenCalledTimes(6)
+
+    const invAfterBatchConsume = await callTool(tools, 'diet_list_inventory', {}, tmpDir)
+    const invItemsAfterBatch = (
+      invAfterBatchConsume.details as { items: Array<{ label: string; quantity: number }> }
+    ).items
+    expect(invItemsAfterBatch.find((i) => i.label === 'Chicken Breast')?.quantity).toBe(560)
+    expect(invItemsAfterBatch.find((i) => i.label === 'Rice')?.quantity).toBe(780)
+
+    // Verify diet_list_batches and diet_get_batch expose portionUsage per dish
+    const listedBatches = await callTool(tools, 'diet_list_batches', {}, tmpDir)
+    expect(
+      (
+        listedBatches.details as {
+          batches: Array<{
+            dishes: Array<{
+              multiplier: number
+              portionUsage: {
+                consumedPortions: number
+                plannedPortions: number
+                remainingForConsumption: number
+                remainingUnallocated: number
+              }
+            }>
+          }>
+        }
+      ).batches[0].dishes[0]
+    ).toMatchObject({
+      multiplier: 1.1,
+      portionUsage: {
+        consumedPortions: 1,
+        plannedPortions: 0,
+        remainingForConsumption: 1,
+        remainingUnallocated: 1
+      }
+    })
+    const batchDetail = await callTool(tools, 'diet_get_batch', { id: batchId }, tmpDir)
+    expect(
+      (
+        batchDetail.details as {
+          batch: {
+            dishes: Array<{
+              multiplier: number
+              portionUsage: {
+                consumedPortions: number
+                plannedPortions: number
+                remainingForConsumption: number
+                remainingUnallocated: number
+              }
+            }>
+          }
+        }
+      ).batch.dishes[0]
+    ).toMatchObject({
+      multiplier: 1.1,
+      portionUsage: {
+        consumedPortions: 1,
+        plannedPortions: 0,
+        remainingForConsumption: 1,
+        remainingUnallocated: 1
+      }
+    })
+    expect(notifyChanged).toHaveBeenCalledTimes(6)
+
+    // 7. Add cookbook Regime entry with multiplier: 1.2 and consumeNow: true (240g chicken, 120g rice)
+    const cookEntryAdd = await callTool(
+      tools,
+      'diet_add_regime_entry',
+      {
+        date: '2026-12-30',
+        mealSlot: 'dinner',
+        source: 'cookbook',
+        recipeId,
+        portions: 1,
+        multiplier: 1.2,
+        consumeNow: true
+      },
+      tmpDir
+    )
+    expect(cookEntryAdd.isError).toBeUndefined()
+    const cookEntryId = (cookEntryAdd.details as { entry: { id: string; status: string } }).entry.id
+    expect((cookEntryAdd.details as { entry: { status: string } }).entry.status).toBe('consumed')
+    expect(notifyChanged).toHaveBeenCalledTimes(7)
+
+    const invAfterCookConsume = await callTool(tools, 'diet_list_inventory', {}, tmpDir)
+    const invItemsAfterCook = (
+      invAfterCookConsume.details as { items: Array<{ label: string; quantity: number }> }
+    ).items
+    expect(invItemsAfterCook.find((i) => i.label === 'Chicken Breast')?.quantity).toBe(320)
+    expect(invItemsAfterCook.find((i) => i.label === 'Rice')?.quantity).toBe(660)
+
+    // 8. Undo cookbook entry -> restores inventory losslessly
+    const undoneCook = await callTool(
+      tools,
+      'diet_unconsume_regime_entry',
+      { date: '2026-12-30', id: cookEntryId },
+      tmpDir
+    )
+    expect(undoneCook.isError).toBeUndefined()
+    expect((undoneCook.details as { entry: { status: string } }).entry.status).toBe('planned')
+    expect(notifyChanged).toHaveBeenCalledTimes(8)
+
+    const invAfterUndo = await callTool(tools, 'diet_list_inventory', {}, tmpDir)
+    const invItemsAfterUndo = (
+      invAfterUndo.details as { items: Array<{ label: string; quantity: number }> }
+    ).items
+    expect(invItemsAfterUndo.find((i) => i.label === 'Chicken Breast')?.quantity).toBe(560)
+    expect(invItemsAfterUndo.find((i) => i.label === 'Rice')?.quantity).toBe(780)
+
+    // 9. Update planned cookbook entry (move to 2026-12-31)
+    const movedCook = await callTool(
+      tools,
+      'diet_update_regime_entry',
+      {
+        date: '2026-12-30',
+        id: cookEntryId,
+        newDate: '2026-12-31',
+        mealSlot: 'lunch',
+        multiplier: 1.0
+      },
+      tmpDir
+    )
+    expect(movedCook.isError).toBeUndefined()
+    expect((movedCook.details as { entry: { date: string; mealSlot: string; multiplier: number } }).entry).toMatchObject({
+      date: '2026-12-31',
+      mealSlot: 'lunch',
+      multiplier: 1
+    })
+    expect(notifyChanged).toHaveBeenCalledTimes(9)
+
+    // 10. Read default local-today day + range query (no notify)
+    const todayDay = await callTool(tools, 'diet_get_regime_day', {}, tmpDir)
+    expect(todayDay.isError).toBeUndefined()
+    expect((todayDay.details as { date: string }).date).toBe(formatLocalDate())
+
+    const rangeRes = await callTool(
+      tools,
+      'diet_list_regime_range',
+      { startDate: '2026-12-29', endDate: '2026-12-31' },
+      tmpDir
+    )
+    expect(rangeRes.isError).toBeUndefined()
+    expect(
+      (rangeRes.details as { dayCount: number; days: Array<{ date: string }> }).days.map(
+        (d) => d.date
+      )
+    ).toEqual(['2026-12-29', '2026-12-31'])
+    expect(notifyChanged).toHaveBeenCalledTimes(9)
+
+    // 11. Delete planned cookbook entry
+    const delEntry = await callTool(
+      tools,
+      'diet_delete_regime_entry',
+      { date: '2026-12-31', id: cookEntryId },
+      tmpDir
+    )
+    expect(delEntry.isError).toBeUndefined()
+    expect(delEntry.details).toEqual({ deleted: true, id: cookEntryId, date: '2026-12-31' })
+    expect(notifyChanged).toHaveBeenCalledTimes(10)
   })
 })

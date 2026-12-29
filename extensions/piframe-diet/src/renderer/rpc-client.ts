@@ -1,9 +1,11 @@
 import {
   EVENT_DIET_CHANGED,
   type AddInventoryItemInput,
+  type AddRegimeEntryInput,
   type BatchWithRequirements,
   type CalculateRecipeMacrosResult,
   type CompleteBatchOptions,
+  type ConsumeRegimeEntryOptions,
   type CreateBatchInput,
   type CreateRecipeInput,
   type DietActiveContext,
@@ -12,11 +14,14 @@ import {
   type InventoryItem,
   type Recipe,
   type RecipeIngredient,
+  type RegimeDayView,
+  type RegimeEntryView,
   type RestockInventoryItemInput,
   type RestockResult,
   type UpdateBatchInput,
   type UpdateInventoryItemInput,
-  type UpdateRecipeInput
+  type UpdateRecipeInput,
+  type UpdateRegimeEntryInput
 } from '../shared/types'
 
 export interface AddRecipeImageInput {
@@ -38,6 +43,12 @@ export interface ReadRecipeImageResult {
 export interface DeleteResult {
   deleted: true
   id: string
+}
+
+export interface DeleteRegimeEntryResult {
+  deleted: true
+  id: string
+  date: string
 }
 
 export interface DeleteRecipeImageResult {
@@ -65,6 +76,20 @@ export interface DietRpcClient {
   cancelBatch: (id: string) => Promise<BatchWithRequirements>
   deleteBatch: (id: string) => Promise<DeleteResult>
   duplicateBatch: (id: string, title?: string) => Promise<BatchWithRequirements>
+  getRegimeDay: (date: string) => Promise<RegimeDayView>
+  addRegimeEntry: (input: AddRegimeEntryInput) => Promise<RegimeEntryView>
+  updateRegimeEntry: (
+    date: string,
+    id: string,
+    patch: UpdateRegimeEntryInput
+  ) => Promise<RegimeEntryView>
+  consumeRegimeEntry: (
+    date: string,
+    id: string,
+    opts?: ConsumeRegimeEntryOptions
+  ) => Promise<RegimeEntryView>
+  unconsumeRegimeEntry: (date: string, id: string) => Promise<RegimeEntryView>
+  deleteRegimeEntry: (date: string, id: string) => Promise<DeleteRegimeEntryResult>
   setActiveContext: (context: DietActiveContext) => Promise<DietActiveContext>
   onChanged: (handler: () => void) => () => void
 }
@@ -103,6 +128,20 @@ export function createDietRpcClient(rpc: ExtensionRpcApi): DietRpcClient {
         id,
         ...(title !== undefined ? { title } : {})
       }),
+    getRegimeDay: (date) => rpc.call<RegimeDayView>('diet.getRegimeDay', { date }),
+    addRegimeEntry: (input) => rpc.call<RegimeEntryView>('diet.addRegimeEntry', input),
+    updateRegimeEntry: (date, id, patch) =>
+      rpc.call<RegimeEntryView>('diet.updateRegimeEntry', { date, id, ...patch }),
+    consumeRegimeEntry: (date, id, opts) =>
+      rpc.call<RegimeEntryView>('diet.consumeRegimeEntry', {
+        date,
+        id,
+        ...(opts?.consumedAt !== undefined ? { consumedAt: opts.consumedAt } : {})
+      }),
+    unconsumeRegimeEntry: (date, id) =>
+      rpc.call<RegimeEntryView>('diet.unconsumeRegimeEntry', { date, id }),
+    deleteRegimeEntry: (date, id) =>
+      rpc.call<DeleteRegimeEntryResult>('diet.deleteRegimeEntry', { date, id }),
     setActiveContext: (context) => rpc.call<DietActiveContext>('diet.setActiveContext', context),
     onChanged: (handler) =>
       rpc.onEvent((event) => {

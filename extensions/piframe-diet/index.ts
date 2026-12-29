@@ -26,6 +26,8 @@ import {
 } from './src/main/store'
 import type {
   AddInventoryItemInput,
+  AddRegimeEntryInput,
+  BatchDishPortionUsage,
   BatchRequirement,
   BatchRequirementStatus,
   BatchStatus,
@@ -37,14 +39,21 @@ import type {
   DietTab,
   InventoryItem,
   RecipeIngredientSpec,
+  RegimeEntryStatus,
   RestockInventoryItemInput,
   UpdateBatchInput,
   UpdateInventoryItemInput,
-  UpdateRecipeInput
+  UpdateRecipeInput,
+  UpdateRegimeEntryInput
 } from './src/shared/types'
 import {
   canMakeRecipeNow
 } from './src/shared/batch-calc'
+import {
+  batchDishUsageKey,
+  formatLocalDate,
+  isValidCalendarDate
+} from './src/shared/regime-calc'
 import {
   EPSILON,
   computeKcal,
@@ -65,8 +74,9 @@ export interface PiExtensionAPI {
   registerTool: (tool: PiToolDefinition) => void
 }
 
-const VALID_DIET_TABS = new Set<DietTab>(['inventory', 'cookbook', 'batches'])
+const VALID_DIET_TABS = new Set<DietTab>(['inventory', 'cookbook', 'batches', 'regime'])
 const VALID_BATCH_STATUSES = new Set<BatchStatus>(['in_progress', 'done', 'cancelled'])
+const VALID_REGIME_STATUSES = new Set<RegimeEntryStatus>(['planned', 'consumed'])
 
 const MACROS_SCHEMA = {
   type: 'object',
@@ -127,6 +137,11 @@ const BATCH_DISH_SCHEMA = {
     dishId: { type: 'string', description: 'Optional stable dish ID ("dsh-...").' },
     recipeId: { type: 'string', description: 'Recipe ID ("rcp-...").' },
     portions: { type: 'number', exclusiveMinimum: 0, description: 'Number of portions (> 0; fractional allowed).' },
+    multiplier: {
+      type: 'number',
+      exclusiveMinimum: 0,
+      description: 'Optional recipe portion multiplier (> 0, default 1, e.g. 1.1).'
+    },
     ingredientChoices: INGREDIENT_CHOICES_SCHEMA
   },
   required: ['recipeId', 'portions'],
@@ -361,14 +376,52 @@ function computeSpecAvailability(
   }
 }
 
-function formatBatchResponse(wrapped: BatchWithRequirements): Record<string, unknown> {
+function summarizePortionUsage(usage: BatchDishPortionUsage) {
+  return {
+    consumedPortions: usage.consumedPortions,
+    plannedPortions: usage.plannedPortions,
+    remainingForConsumption: usage.remainingForConsumption,
+    remainingUnallocated: usage.remainingUnallocated
+  }
+}
+
+function formatBatchResponse(
+  wrapped: BatchWithRequirements,
+  portionUsageMap?: Record<string, BatchDishPortionUsage>
+): Record<string, unknown> {
   const { batch, requirements } = wrapped
+  const enrichedDishes = batch.dishes.map((dish) => {
+    const usage =
+      portionUsageMap && (batch.status === 'done' || batch.status === 'in_progress')
+        ? portionUsageMap[batchDishUsageKey(batch.id, dish.dishId)]
+        : undefined
+    return {
+      ...dish,
+      multiplier: usage?.multiplier ?? dish.multiplier ?? 1,
+      ...(usage ? { portionUsage: summarizePortionUsage(usage) } : {})
+    }
+  })
+  const formattedBatch = {
+    ...batch,
+    dishes: enrichedDishes,
+    ...(batch.completedSnapshot
+      ? {
+          completedSnapshot: {
+            ...batch.completedSnapshot,
+            dishes: batch.completedSnapshot.dishes.map((dish) => ({
+              ...dish,
+              multiplier: dish.multiplier ?? 1
+            }))
+          }
+        }
+      : {})
+  }
   if (requirements) {
     const shoppingList: BatchRequirement[] = requirements.requirements.filter(
       (req) => req.status !== 'available'
     )
     return {
-      batch,
+      batch: formattedBatch,
       requirements,
       shoppingList,
       canComplete: requirements.canComplete,
@@ -376,16 +429,16 @@ function formatBatchResponse(wrapped: BatchWithRequirements): Record<string, unk
       kcal: computeKcal(requirements.totalMacros)
     }
   }
-  if (batch.status === 'done' && batch.completedSnapshot) {
+  if (formattedBatch.status === 'done' && formattedBatch.completedSnapshot) {
     return {
-      batch,
-      completedSnapshot: batch.completedSnapshot,
-      totalMacros: batch.completedSnapshot.totalMacros,
-      kcal: computeKcal(batch.completedSnapshot.totalMacros)
+      batch: formattedBatch,
+      completedSnapshot: formattedBatch.completedSnapshot,
+      totalMacros: formattedBatch.completedSnapshot.totalMacros,
+      kcal: computeKcal(formattedBatch.completedSnapshot.totalMacros)
     }
   }
   return {
-    batch,
+    batch: formattedBatch,
     requirements: null
   }
 }
@@ -424,14 +477,14 @@ function createNavigateTool(): PiToolDefinition {
     name: 'diet_navigate',
     label: 'Navigate Diet Workspace',
     description:
-      'Open the Diet workspace in piframe and switch to a tab (inventory, cookbook, batches), optionally selecting a recipe or batch by ID.',
-    promptSnippet: 'Open the Diet workspace to a specific tab, recipe, or batch',
+      'Open the Diet workspace in piframe and switch to a tab (inventory, cookbook, batches, regime), optionally selecting a recipe, batch, or Regime date.',
+    promptSnippet: 'Open the Diet workspace to a specific tab, recipe, batch, or Regime date',
     parameters: {
       type: 'object',
       properties: {
         tab: {
           type: 'string',
-          enum: ['inventory', 'cookbook', 'batches'],
+          enum: ['inventory', 'cookbook', 'batches', 'regime'],
           description: 'Target tab in the Diet workspace.'
         },
         recipeId: {
@@ -441,6 +494,10 @@ function createNavigateTool(): PiToolDefinition {
         batchId: {
           type: ['string', 'null'],
           description: 'Optional batch ID ("bat-...") to select in Batches, or null to clear.'
+        },
+        date: {
+          type: 'string',
+          description: 'Optional calendar date ("YYYY-MM-DD") to display in the Regime tab.'
         }
       },
       additionalProperties: false
@@ -455,10 +512,20 @@ function createNavigateTool(): PiToolDefinition {
         let tab: DietTab | undefined
         if (rawTab !== undefined) {
           if (typeof rawTab !== 'string' || !VALID_DIET_TABS.has(rawTab as DietTab)) {
-            const error = 'Invalid "tab" parameter: expected "inventory", "cookbook", or "batches".'
+            const error =
+              'Invalid "tab" parameter: expected "inventory", "cookbook", "batches", or "regime".'
             return { error, details: { error, code: 'EVALIDATION' } }
           }
           tab = rawTab as DietTab
+        }
+
+        let date: string | undefined
+        if (rec.date !== undefined) {
+          if (typeof rec.date !== 'string' || !isValidCalendarDate(rec.date)) {
+            const error = 'Invalid "date" parameter: expected a valid YYYY-MM-DD calendar date.'
+            return { error, details: { error, code: 'EVALIDATION' } }
+          }
+          date = rec.date
         }
 
         const store = createStore(ctx)
@@ -502,6 +569,8 @@ function createNavigateTool(): PiToolDefinition {
             tab = 'cookbook'
           } else if (typeof batchId === 'string' && typeof recipeId !== 'string') {
             tab = 'batches'
+          } else if (date !== undefined && typeof recipeId !== 'string' && typeof batchId !== 'string') {
+            tab = 'regime'
           }
         }
 
@@ -509,11 +578,12 @@ function createNavigateTool(): PiToolDefinition {
         if (tab !== undefined) payload.tab = tab
         if (recipeId !== undefined) payload.recipeId = recipeId
         if (batchId !== undefined) payload.batchId = batchId
+        if (date !== undefined) payload.date = date
 
         return {
           action: 'navigate',
           payload,
-          summary: `Navigated Diet workspace${tab ? ` to ${tab}` : ''}${typeof recipeId === 'string' ? ` (recipe ${recipeId})` : ''}${typeof batchId === 'string' ? ` (batch ${batchId})` : ''}.`,
+          summary: `Navigated Diet workspace${tab ? ` to ${tab}` : ''}${typeof recipeId === 'string' ? ` (recipe ${recipeId})` : ''}${typeof batchId === 'string' ? ` (batch ${batchId})` : ''}${date ? ` (date ${date})` : ''}.`,
           details: payload
         }
       } catch (err) {
@@ -530,14 +600,14 @@ function createNavigateTool(): PiToolDefinition {
 export function createDietTools(): PiToolDefinition[] {
   return [
     // -------------------------------------------------------------------------
-    // Read Tools (6)
+    // Read Tools (9)
     // -------------------------------------------------------------------------
     wrapTool({
       name: 'diet_get_active_context',
       label: 'Get Active Diet Context',
       description:
-        'Return the active tab (inventory, cookbook, batches), selected recipeId, and selected batchId in piframe, or { mode: "cli" } when running outside piframe.',
-      promptSnippet: 'Inspect which Diet tab, recipe, or batch the user currently has open',
+        'Return the active tab (inventory, cookbook, batches, regime), selected recipeId, selected batchId, and active regimeDate in piframe, or { mode: "cli" } when running outside piframe.',
+      promptSnippet: 'Inspect which Diet tab, recipe, batch, or Regime date the user currently has open',
       parameters: {
         type: 'object',
         properties: {},
@@ -554,7 +624,8 @@ export function createDietTools(): PiToolDefinition[] {
           mode: 'piframe' as const,
           tab: active.tab,
           recipeId: active.recipeId,
-          batchId: active.batchId
+          batchId: active.batchId,
+          regimeDate: active.regimeDate
         }
       }
     }),
@@ -686,8 +757,8 @@ export function createDietTools(): PiToolDefinition[] {
       name: 'diet_list_batches',
       label: 'List Cooking Batches',
       description:
-        'List cooking batches with optional status filter (in_progress, done, cancelled), including dish counts, total portions, canComplete (for in_progress), and preparedAt (for done).',
-      promptSnippet: 'List meal-prep batches and their completion status',
+        'List cooking batches with optional status filter (in_progress, done, cancelled), including per-dish multiplier and portionUsage (for done/in_progress batches), total portions, canComplete (for in_progress), and preparedAt (for done).',
+      promptSnippet: 'List meal-prep batches, their multipliers, portion usage, and completion status',
       parameters: {
         type: 'object',
         properties: {
@@ -713,6 +784,7 @@ export function createDietTools(): PiToolDefinition[] {
           status = rawStatus as BatchStatus
         }
         const store = createStore(ctx)
+        const portionUsageMap = store.getBatchPortionUsage()
         const batches = store
           .listBatches(status !== undefined ? { status } : undefined)
           .map(({ batch, requirements }) => {
@@ -724,11 +796,25 @@ export function createDietTools(): PiToolDefinition[] {
               : batch.completedSnapshot
                 ? batch.completedSnapshot.totalPortions
                 : roundQuantity(batch.dishes.reduce((sum, dish) => sum + dish.portions, 0))
+            const dishes = batch.dishes.map((dish) => {
+              const usage =
+                batch.status === 'done' || batch.status === 'in_progress'
+                  ? portionUsageMap[batchDishUsageKey(batch.id, dish.dishId)]
+                  : undefined
+              return {
+                dishId: dish.dishId,
+                recipeId: dish.recipeId,
+                portions: dish.portions,
+                multiplier: usage?.multiplier ?? dish.multiplier ?? 1,
+                ...(usage ? { portionUsage: summarizePortionUsage(usage) } : {})
+              }
+            })
             return {
               id: batch.id,
               title: batch.title,
               status: batch.status,
               dishCount: batch.dishes.length,
+              dishes,
               totalPortions,
               ...(totalMacros !== undefined
                 ? { totalMacros, kcal: computeKcal(totalMacros) }
@@ -748,8 +834,8 @@ export function createDietTools(): PiToolDefinition[] {
       name: 'diet_get_batch',
       label: 'Get Cooking Batch',
       description:
-        'Read full batch detail by ID. For in_progress batches, returns live requirements, shopping list, total macros, and canComplete. For done batches, returns the immutable completedSnapshot.',
-      promptSnippet: 'Inspect a batch, its grocery shortfalls, or its frozen completion snapshot',
+        'Read full batch detail by ID, including per-dish multiplier and portionUsage (for done/in_progress batches). For in_progress batches, returns live requirements, shopping list, total macros, and canComplete. For done batches, returns the immutable completedSnapshot.',
+      promptSnippet: 'Inspect a batch, its grocery shortfalls, multipliers, portion usage, or frozen snapshot',
       parameters: {
         type: 'object',
         properties: {
@@ -767,7 +853,120 @@ export function createDietTools(): PiToolDefinition[] {
         if (!wrapped) {
           throw new DietNotFoundError(`Batch not found: "${id}"`)
         }
-        return formatBatchResponse(wrapped)
+        return formatBatchResponse(wrapped, store.getBatchPortionUsage())
+      }
+    }),
+
+    wrapTool({
+      name: 'diet_get_regime_day',
+      label: 'Get Regime Day',
+      description:
+        'Return all planned and consumed Regime meal entries, blockers, shortfalls, and consumed/planned/full-day/slot macro totals for a calendar date (defaults to local today YYYY-MM-DD).',
+      promptSnippet: 'Inspect planned and eaten meals and macro totals for a day',
+      parameters: {
+        type: 'object',
+        properties: {
+          date: {
+            type: 'string',
+            description: 'Optional calendar date ("YYYY-MM-DD"). Defaults to local today.'
+          }
+        },
+        additionalProperties: false
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+      handler(params, ctx) {
+        const rec = asRecord(params ?? {})
+        const date = optionalStringParam(rec, 'date') ?? formatLocalDate()
+        const store = createStore(ctx)
+        return store.getRegimeDay(date)
+      }
+    }),
+
+    wrapTool({
+      name: 'diet_list_regime_range',
+      label: 'List Regime Range',
+      description:
+        'Return Regime day views for dates with entries between startDate and endDate inclusive (YYYY-MM-DD), optionally filtered by status (planned or consumed).',
+      promptSnippet: 'Review meal plans or consumption logs across a date range',
+      parameters: {
+        type: 'object',
+        properties: {
+          startDate: { type: 'string', description: 'Start calendar date ("YYYY-MM-DD", inclusive).' },
+          endDate: { type: 'string', description: 'End calendar date ("YYYY-MM-DD", inclusive).' },
+          status: {
+            type: 'string',
+            enum: ['planned', 'consumed'],
+            description: 'Optional entry status filter.'
+          }
+        },
+        required: ['startDate', 'endDate'],
+        additionalProperties: false
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+      handler(params, ctx) {
+        const rec = asRecord(params ?? {})
+        const startDate = requireStringParam(rec, 'startDate')
+        const endDate = requireStringParam(rec, 'endDate')
+        const rawStatus = rec.status
+        let status: RegimeEntryStatus | undefined
+        if (rawStatus !== undefined) {
+          if (
+            typeof rawStatus !== 'string' ||
+            !VALID_REGIME_STATUSES.has(rawStatus as RegimeEntryStatus)
+          ) {
+            throw new DietValidationError('Field "status" must be "planned" or "consumed"')
+          }
+          status = rawStatus as RegimeEntryStatus
+        }
+        const store = createStore(ctx)
+        const days = store.listRegimeRange(startDate, endDate, status)
+        return {
+          startDate,
+          endDate,
+          ...(status !== undefined ? { status } : {}),
+          dayCount: days.length,
+          days
+        }
+      }
+    }),
+
+    wrapTool({
+      name: 'diet_list_available_batch_portions',
+      label: 'List Available Batch Portions',
+      description:
+        'List batch dishes that still have unallocated portions available to plan or log in Regime (including baked-in multiplier and macrosPerPortion). Set includeInProgress: false to show only ready (done) batches.',
+      promptSnippet: 'Check leftover portions from cooked or in-progress batches before planning meals',
+      parameters: {
+        type: 'object',
+        properties: {
+          includeInProgress: {
+            type: 'boolean',
+            description: 'Include in_progress batch dishes for planning ahead (default true).'
+          }
+        },
+        additionalProperties: false
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+      handler(params, ctx) {
+        const rec = asRecord(params ?? {})
+        const includeInProgress = rec.includeInProgress !== false
+        const store = createStore(ctx)
+        const usageMap = store.getBatchPortionUsage()
+        const items = Object.values(usageMap)
+          .filter((usage) => {
+            if (usage.remainingUnallocated <= EPSILON) return false
+            if (usage.batchStatus === 'done') return true
+            return includeInProgress && usage.batchStatus === 'in_progress'
+          })
+          .sort((a, b) => {
+            if (a.batchStatus !== b.batchStatus) {
+              return a.batchStatus === 'done' ? -1 : 1
+            }
+            const titleCmp = a.batchTitle.localeCompare(b.batchTitle)
+            if (titleCmp !== 0) return titleCmp
+            return a.recipeTitle.localeCompare(b.recipeTitle)
+          })
+        return { count: items.length, items }
       }
     }),
 
@@ -1080,7 +1279,7 @@ export function createDietTools(): PiToolDefinition[] {
       name: 'diet_create_batch',
       label: 'Create Cooking Batch',
       description:
-        'Create an in_progress meal-prep batch with dishes and portions, applying smart defaults for ingredient alternatives, and return live requirements and shopping list.',
+        'Create an in_progress meal-prep batch with dishes, portions, and optional per-dish multiplier (default 1), applying smart defaults for ingredient alternatives, and return live requirements and shopping list.',
       promptSnippet: 'Plan a new meal-prep batch and compute grocery shortfalls',
       parameters: {
         type: 'object',
@@ -1090,7 +1289,7 @@ export function createDietTools(): PiToolDefinition[] {
           dishes: {
             type: 'array',
             items: BATCH_DISH_SCHEMA,
-            description: 'Dishes (recipes + portions + optional ingredientChoices).'
+            description: 'Dishes (recipes + portions + optional multiplier + optional ingredientChoices).'
           }
         },
         required: ['title'],
@@ -1110,8 +1309,8 @@ export function createDietTools(): PiToolDefinition[] {
       name: 'diet_update_batch',
       label: 'Update Cooking Batch',
       description:
-        'Modify an in_progress batch (title, notes, replace dishes, addDishes, removeDishIds, updateDishes portions or ingredientChoices). Rejects done or cancelled batches.',
-      promptSnippet: 'Adjust dishes, portions, or ingredient substitutions in an active batch',
+        'Modify an in_progress batch (title, notes, replace dishes, addDishes, removeDishIds, updateDishes portions, multiplier, or ingredientChoices). Rejects done or cancelled batches.',
+      promptSnippet: 'Adjust dishes, portions, multipliers, or ingredient substitutions in an active batch',
       parameters: {
         type: 'object',
         properties: {
@@ -1128,6 +1327,11 @@ export function createDietTools(): PiToolDefinition[] {
               properties: {
                 dishId: { type: 'string' },
                 portions: { type: 'number', exclusiveMinimum: 0 },
+                multiplier: {
+                  type: 'number',
+                  exclusiveMinimum: 0,
+                  description: 'Optional recipe portion multiplier (> 0, default 1, e.g. 1.1).'
+                },
                 ingredientChoices: INGREDIENT_CHOICES_SCHEMA
               },
               required: ['dishId'],
@@ -1205,6 +1409,206 @@ export function createDietTools(): PiToolDefinition[] {
         const cancelled = store.cancelBatch(id)
         notifyDietChanged()
         return formatBatchResponse(cancelled)
+      }
+    }),
+
+    // -------------------------------------------------------------------------
+    // Regime Write Tools (5)
+    // -------------------------------------------------------------------------
+    wrapTool({
+      name: 'diet_add_regime_entry',
+      label: 'Add Regime Entry',
+      description:
+        'Plan or immediately log a Regime meal entry on a calendar date (source: "batch", "cookbook", or "inventory"). Set consumeNow: true to validate and mark consumed atomically (cookbook/inventory deduct stock; batch tracks portions with no inventory deduction).',
+      promptSnippet: 'Plan or log a meal from a batch, cookbook recipe, or inventory item',
+      parameters: {
+        type: 'object',
+        properties: {
+          date: { type: 'string', description: 'Calendar date ("YYYY-MM-DD").' },
+          mealSlot: {
+            type: 'string',
+            enum: ['breakfast', 'lunch', 'dinner', 'other'],
+            description: 'Meal slot on the day timeline.'
+          },
+          source: {
+            type: 'string',
+            enum: ['batch', 'cookbook', 'inventory'],
+            description: 'Entry source type.'
+          },
+          batchId: { type: 'string', description: 'Batch ID ("bat-...") when source is "batch".' },
+          dishId: { type: 'string', description: 'Dish ID ("dsh-...") when source is "batch".' },
+          recipeId: { type: 'string', description: 'Recipe ID ("rcp-...") when source is "cookbook".' },
+          portions: {
+            type: 'number',
+            exclusiveMinimum: 0,
+            description: 'Number of portions (> 0) for "batch" or "cookbook" entries.'
+          },
+          multiplier: {
+            type: 'number',
+            exclusiveMinimum: 0,
+            description: 'Optional recipe portion multiplier (> 0, default 1, e.g. 1.2) for "cookbook" entries.'
+          },
+          ingredientChoices: INGREDIENT_CHOICES_SCHEMA,
+          inventoryItemId: {
+            type: 'string',
+            description: 'Inventory item ID ("inv-...") when source is "inventory".'
+          },
+          quantity: {
+            type: 'number',
+            exclusiveMinimum: 0,
+            description: 'Quantity (> 0) when source is "inventory".'
+          },
+          unit: { type: 'string', description: 'Unit string when source is "inventory".' },
+          notes: { type: 'string', description: 'Optional meal note.' },
+          consumeNow: {
+            type: 'boolean',
+            description: 'When true, validate availability and mark consumed immediately.'
+          }
+        },
+        required: ['date', 'mealSlot', 'source'],
+        additionalProperties: false
+      },
+      annotations: WRITE_ANNOTATIONS,
+      handler(params, ctx) {
+        const rec = asRecord(params ?? {})
+        const store = createStore(ctx)
+        const created = store.addRegimeEntry(rec as unknown as AddRegimeEntryInput)
+        notifyDietChanged()
+        return created
+      }
+    }),
+
+    wrapTool({
+      name: 'diet_update_regime_entry',
+      label: 'Update Regime Entry',
+      description:
+        'Update a planned Regime entry (including moving date via newDate, changing mealSlot, notes, or source-specific fields such as portions, multiplier, ingredientChoices, quantity, unit). Rejects consumed entries — undo first.',
+      promptSnippet: 'Edit or reschedule a planned Regime meal entry',
+      parameters: {
+        type: 'object',
+        properties: {
+          date: { type: 'string', description: 'Current calendar date ("YYYY-MM-DD").' },
+          id: { type: 'string', description: 'Regime entry ID ("reg-...").' },
+          newDate: { type: 'string', description: 'Optional destination date ("YYYY-MM-DD").' },
+          mealSlot: {
+            type: 'string',
+            enum: ['breakfast', 'lunch', 'dinner', 'other']
+          },
+          notes: { type: ['string', 'null'] },
+          batchId: { type: 'string' },
+          dishId: { type: 'string' },
+          recipeId: { type: 'string' },
+          portions: { type: 'number', exclusiveMinimum: 0 },
+          multiplier: { type: 'number', exclusiveMinimum: 0 },
+          ingredientChoices: INGREDIENT_CHOICES_SCHEMA,
+          inventoryItemId: { type: 'string' },
+          quantity: { type: 'number', exclusiveMinimum: 0 },
+          unit: { type: 'string' },
+          expectedUpdatedAt: { type: 'string' }
+        },
+        required: ['date', 'id'],
+        additionalProperties: false
+      },
+      annotations: WRITE_ANNOTATIONS,
+      handler(params, ctx) {
+        const rec = asRecord(params ?? {})
+        const date = requireStringParam(rec, 'date')
+        const id = requireStringParam(rec, 'id')
+        const { date: _date, id: _id, ...patch } = rec
+        const store = createStore(ctx)
+        const updated = store.updateRegimeEntry(date, id, patch as UpdateRegimeEntryInput)
+        notifyDietChanged()
+        return updated
+      }
+    }),
+
+    wrapTool({
+      name: 'diet_consume_regime_entry',
+      label: 'Consume Regime Entry',
+      description:
+        'Mark a planned Regime entry as consumed (optional consumedAt ISO timestamp). Strictly gated: rejects in_progress/cancelled batches and insufficient/mismatched inventory with zero disk changes.',
+      promptSnippet: 'Mark a planned meal as eaten and deduct inventory when applicable',
+      parameters: {
+        type: 'object',
+        properties: {
+          date: { type: 'string', description: 'Calendar date ("YYYY-MM-DD").' },
+          id: { type: 'string', description: 'Regime entry ID ("reg-...").' },
+          consumedAt: {
+            type: 'string',
+            description: 'Optional ISO-8601 timestamp for when the meal was eaten.'
+          }
+        },
+        required: ['date', 'id'],
+        additionalProperties: false
+      },
+      annotations: WRITE_ANNOTATIONS,
+      handler(params, ctx) {
+        const rec = asRecord(params ?? {})
+        const date = requireStringParam(rec, 'date')
+        const id = requireStringParam(rec, 'id')
+        const consumedAt = optionalStringParam(rec, 'consumedAt')
+        const store = createStore(ctx)
+        const consumed = store.consumeRegimeEntry(
+          date,
+          id,
+          consumedAt !== undefined ? { consumedAt } : undefined
+        )
+        notifyDietChanged()
+        return consumed
+      }
+    }),
+
+    wrapTool({
+      name: 'diet_unconsume_regime_entry',
+      label: 'Undo Regime Consumption',
+      description:
+        'Revert a consumed Regime entry back to planned and losslessly restore any deducted Inventory quantities (or free batch portions). Use this instead of manual inventory math to undo mistakes.',
+      promptSnippet: 'Undo a logged meal and restore deducted inventory or batch portions',
+      parameters: {
+        type: 'object',
+        properties: {
+          date: { type: 'string', description: 'Calendar date ("YYYY-MM-DD").' },
+          id: { type: 'string', description: 'Regime entry ID ("reg-...").' }
+        },
+        required: ['date', 'id'],
+        additionalProperties: false
+      },
+      annotations: WRITE_ANNOTATIONS,
+      handler(params, ctx) {
+        const rec = asRecord(params ?? {})
+        const date = requireStringParam(rec, 'date')
+        const id = requireStringParam(rec, 'id')
+        const store = createStore(ctx)
+        const planned = store.unconsumeRegimeEntry(date, id)
+        notifyDietChanged()
+        return planned
+      }
+    }),
+
+    wrapTool({
+      name: 'diet_delete_regime_entry',
+      label: 'Delete Regime Entry',
+      description:
+        'Delete a planned Regime entry from a calendar date (unlinking the day file when empty). Rejects consumed entries — undo first.',
+      promptSnippet: 'Remove a planned meal entry from the Regime timeline',
+      parameters: {
+        type: 'object',
+        properties: {
+          date: { type: 'string', description: 'Calendar date ("YYYY-MM-DD").' },
+          id: { type: 'string', description: 'Regime entry ID ("reg-...").' }
+        },
+        required: ['date', 'id'],
+        additionalProperties: false
+      },
+      annotations: DESTRUCTIVE_ANNOTATIONS,
+      handler(params, ctx) {
+        const rec = asRecord(params ?? {})
+        const date = requireStringParam(rec, 'date')
+        const id = requireStringParam(rec, 'id')
+        const store = createStore(ctx)
+        const result = store.deleteRegimeEntry(date, id)
+        notifyDietChanged()
+        return result
       }
     }),
 

@@ -13,6 +13,8 @@ import {
   type InventoryItem,
   type PiframeMainContext,
   type Recipe,
+  type RegimeDayView,
+  type RegimeEntryView,
   type RestockResult
 } from '../src/shared/types'
 import { DietNotFoundError, DietValidationError } from '../src/main/store'
@@ -41,6 +43,12 @@ const EXPECTED_RPC_METHODS = [
   'diet.cancelBatch',
   'diet.deleteBatch',
   'diet.duplicateBatch',
+  'diet.getRegimeDay',
+  'diet.addRegimeEntry',
+  'diet.updateRegimeEntry',
+  'diet.consumeRegimeEntry',
+  'diet.unconsumeRegimeEntry',
+  'diet.deleteRegimeEntry',
   'diet.setActiveContext'
 ] as const
 
@@ -139,7 +147,7 @@ afterEach(() => {
 })
 
 describe('piframe-diet main RPC backend — registration & null vault', () => {
-  it('registers all 20 RPC methods and exposes globalThis.__PIFRAME_DIET__', async () => {
+  it('registers all 26 RPC methods and exposes globalThis.__PIFRAME_DIET__', async () => {
     const vaultPath = makeTempVault()
     const harness = createMockContext(vaultPath)
     const deactivate = activate(harness.ctx)
@@ -204,7 +212,23 @@ describe('piframe-diet main RPC backend — registration & null vault', () => {
       ['diet.completeBatch', { id: 'bat-00000001' }],
       ['diet.cancelBatch', { id: 'bat-00000001' }],
       ['diet.deleteBatch', { id: 'bat-00000001' }],
-      ['diet.duplicateBatch', { id: 'bat-00000001' }]
+      ['diet.duplicateBatch', { id: 'bat-00000001' }],
+      ['diet.getRegimeDay', { date: '2026-12-29' }],
+      [
+        'diet.addRegimeEntry',
+        {
+          date: '2026-12-29',
+          mealSlot: 'lunch',
+          source: 'inventory',
+          inventoryItemId: 'inv-00000001',
+          quantity: 100,
+          unit: 'g'
+        }
+      ],
+      ['diet.updateRegimeEntry', { date: '2026-12-29', id: 'reg-00000001', notes: 'Updated' }],
+      ['diet.consumeRegimeEntry', { date: '2026-12-29', id: 'reg-00000001' }],
+      ['diet.unconsumeRegimeEntry', { date: '2026-12-29', id: 'reg-00000001' }],
+      ['diet.deleteRegimeEntry', { date: '2026-12-29', id: 'reg-00000001' }]
     ]
 
     for (const [method, params] of callsRequiringVault) {
@@ -450,6 +474,94 @@ describe('piframe-diet main RPC backend — inventory, recipes, images & batches
     expect(harness.emitted).toEqual([{ event: EVENT_DIET_CHANGED, payload: undefined }])
     expect(globalThis.__PIFRAME_DIET__?.getActiveContext().batchId).toBeNull()
   })
+
+  it('delegates Regime RPCs and emits EVENT_DIET_CHANGED only on mutations', async () => {
+    const vaultPath = makeTempVault()
+    const harness = createMockContext(vaultPath)
+    cleanups.push(activate(harness.ctx))
+
+    const yogurt = await harness.callRpc<InventoryItem>('diet.addInventoryItem', {
+      label: 'Greek Yogurt',
+      quantity: 500,
+      unit: 'g',
+      macros: { protein: 10, carbs: 4, fat: 0 }
+    })
+    harness.clearEmitted()
+
+    const emptyDay = await harness.callRpc<RegimeDayView>('diet.getRegimeDay', {
+      date: '2026-12-29'
+    })
+    expect(emptyDay.date).toBe('2026-12-29')
+    expect(emptyDay.entries).toEqual([])
+    expect(harness.emitted).toEqual([])
+
+    const added = await harness.callRpc<RegimeEntryView>('diet.addRegimeEntry', {
+      date: '2026-12-29',
+      mealSlot: 'breakfast',
+      source: 'inventory',
+      inventoryItemId: yogurt.id,
+      quantity: 200,
+      unit: 'g',
+      notes: 'Morning snack'
+    })
+    expect(added.entry.status).toBe('planned')
+    expect(added.entry.date).toBe('2026-12-29')
+    expect(harness.emitted).toEqual([{ event: EVENT_DIET_CHANGED, payload: undefined }])
+
+    harness.clearEmitted()
+    const loadedDay = await harness.callRpc<RegimeDayView>('diet.getRegimeDay', {
+      date: '2026-12-29'
+    })
+    expect(loadedDay.entries).toHaveLength(1)
+    expect(harness.emitted).toEqual([])
+
+    const updated = await harness.callRpc<RegimeEntryView>('diet.updateRegimeEntry', {
+      date: '2026-12-29',
+      id: added.entry.id,
+      newDate: '2026-12-30',
+      mealSlot: 'other',
+      notes: 'Moved snack'
+    })
+    expect(updated.entry.date).toBe('2026-12-30')
+    expect(updated.entry.mealSlot).toBe('other')
+    expect(updated.entry.notes).toBe('Moved snack')
+    expect(harness.emitted).toEqual([{ event: EVENT_DIET_CHANGED, payload: undefined }])
+
+    harness.clearEmitted()
+    const consumed = await harness.callRpc<RegimeEntryView>('diet.consumeRegimeEntry', {
+      date: '2026-12-30',
+      id: added.entry.id,
+      consumedAt: '2026-12-30T10:30:00.000Z'
+    })
+    expect(consumed.entry.status).toBe('consumed')
+    expect(consumed.entry.consumedAt).toBe('2026-12-30T10:30:00.000Z')
+    expect(harness.emitted).toEqual([{ event: EVENT_DIET_CHANGED, payload: undefined }])
+
+    harness.clearEmitted()
+    const undone = await harness.callRpc<RegimeEntryView>('diet.unconsumeRegimeEntry', {
+      date: '2026-12-30',
+      id: added.entry.id
+    })
+    expect(undone.entry.status).toBe('planned')
+    expect(harness.emitted).toEqual([{ event: EVENT_DIET_CHANGED, payload: undefined }])
+
+    harness.clearEmitted()
+    const deleted = await harness.callRpc<{ deleted: true; id: string; date: string }>(
+      'diet.deleteRegimeEntry',
+      {
+        date: '2026-12-30',
+        id: added.entry.id
+      }
+    )
+    expect(deleted).toEqual({ deleted: true, id: added.entry.id, date: '2026-12-30' })
+    expect(harness.emitted).toEqual([{ event: EVENT_DIET_CHANGED, payload: undefined }])
+
+    harness.clearEmitted()
+    const afterDelete = await harness.callRpc<DietSnapshot>('diet.getSnapshot')
+    expect(afterDelete.inventory[0].quantity).toBe(500)
+    expect(afterDelete.regimeDates).toEqual([])
+    expect(harness.emitted).toEqual([])
+  })
 })
 
 describe('piframe-diet main RPC backend — global bridge & validation', () => {
@@ -487,6 +599,26 @@ describe('piframe-diet main RPC backend — global bridge & validation', () => {
       batchId: '   '
     })
     expect(ctx3).toEqual({ tab: 'inventory', recipeId: null, batchId: null, regimeDate: null })
+
+    // Regime tab and validated regimeDate
+    const ctx4 = await harness.callRpc<DietActiveContext>('diet.setActiveContext', {
+      tab: 'regime',
+      regimeDate: '2026-12-30'
+    })
+    expect(ctx4).toEqual({
+      tab: 'regime',
+      recipeId: null,
+      batchId: null,
+      regimeDate: '2026-12-30'
+    })
+    expect(globalThis.__PIFRAME_DIET__?.getActiveContext()).toEqual(ctx4)
+
+    const ctx5 = await harness.callRpc<DietActiveContext>('diet.setActiveContext', {
+      tab: 'regime',
+      regimeDate: '   '
+    })
+    expect(ctx5).toEqual({ tab: 'regime', recipeId: null, batchId: null, regimeDate: null })
+    expect(harness.emitted).toEqual([{ event: EVENT_DIET_CHANGED, payload: undefined }])
 
     // Old deactivate() does not clobber a newer bridge instance
     const harness2 = createMockContext(vaultPath)
@@ -545,6 +677,27 @@ describe('piframe-diet main RPC backend — global bridge & validation', () => {
     ).rejects.toBeInstanceOf(DietValidationError)
     await expect(
       harness.callRpc('diet.setActiveContext', { tab: 'cookbook', recipeId: 99 })
+    ).rejects.toBeInstanceOf(DietValidationError)
+    await expect(
+      harness.callRpc('diet.setActiveContext', { tab: 'regime', regimeDate: '2026-02-31' })
+    ).rejects.toBeInstanceOf(DietValidationError)
+    await expect(
+      harness.callRpc('diet.setActiveContext', { tab: 'regime', regimeDate: 20261230 })
+    ).rejects.toBeInstanceOf(DietValidationError)
+    await expect(
+      harness.callRpc('diet.getRegimeDay', { date: '2026-02-31' })
+    ).rejects.toBeInstanceOf(DietValidationError)
+    await expect(
+      harness.callRpc('diet.updateRegimeEntry', { date: '2026-12-29' })
+    ).rejects.toBeInstanceOf(DietValidationError)
+    await expect(
+      harness.callRpc('diet.consumeRegimeEntry', { date: '2026-12-29', id: 'reg-1', consumedAt: 42 })
+    ).rejects.toBeInstanceOf(DietValidationError)
+    await expect(
+      harness.callRpc('diet.unconsumeRegimeEntry', { date: ' ', id: 'reg-1' })
+    ).rejects.toBeInstanceOf(DietValidationError)
+    await expect(
+      harness.callRpc('diet.deleteRegimeEntry', { id: 'reg-1' })
     ).rejects.toBeInstanceOf(DietValidationError)
 
     expect(spyEmit).not.toHaveBeenCalled()

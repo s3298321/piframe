@@ -173,4 +173,80 @@ describe('diet_navigate tool', () => {
     expect(invalidTab.isError).toBe(true)
     expect(navigateWorkspace).not.toHaveBeenCalled()
   })
+
+  it('forwards tab: "regime" with valid date and rejects invalid calendar dates', async () => {
+    const navigateWorkspace = vi.fn().mockResolvedValue({ ok: true, state: { ok: true } })
+    ;(globalThis as { __PIFRAME__?: HostNavigationBridge }).__PIFRAME__ = {
+      apiVersion: 1,
+      getVaultPath: () => tmpDir,
+      navigation: {
+        listWorkspaces: () => [],
+        getActiveWorkspace: () => null,
+        openFile: vi.fn(),
+        openWorkspace: vi.fn(),
+        navigateWorkspace
+      }
+    }
+
+    const tool = getNavTool()
+
+    const regimeRes = await tool.execute(
+      'call-regime',
+      { tab: 'regime', date: '2026-12-30' },
+      undefined,
+      undefined,
+      { cwd: tmpDir }
+    )
+    expect(regimeRes.isError).toBeUndefined()
+    expect(navigateWorkspace).toHaveBeenLastCalledWith(
+      {
+        extensionId: 'piframe-diet',
+        workspaceId: 'diet',
+        action: 'navigate',
+        payload: { tab: 'regime', date: '2026-12-30' }
+      },
+      undefined
+    )
+
+    const inferredRes = await tool.execute(
+      'call-regime-inferred',
+      { date: '2026-12-31' },
+      undefined,
+      undefined,
+      { cwd: tmpDir }
+    )
+    expect(inferredRes.isError).toBeUndefined()
+    expect(navigateWorkspace).toHaveBeenLastCalledWith(
+      {
+        extensionId: 'piframe-diet',
+        workspaceId: 'diet',
+        action: 'navigate',
+        payload: { tab: 'regime', date: '2026-12-31' }
+      },
+      undefined
+    )
+
+    navigateWorkspace.mockClear()
+    const invalidDate = await tool.execute(
+      'call-invalid-date',
+      { tab: 'regime', date: '2026-02-31' },
+      undefined,
+      undefined,
+      { cwd: tmpDir }
+    )
+    expect(invalidDate.isError).toBe(true)
+    expect((invalidDate.details as { code?: string }).code).toBe('EVALIDATION')
+    expect(navigateWorkspace).not.toHaveBeenCalled()
+
+    const nonStringDate = await tool.execute(
+      'call-nonstring-date',
+      { tab: 'regime', date: 20261230 },
+      undefined,
+      undefined,
+      { cwd: tmpDir }
+    )
+    expect(nonStringDate.isError).toBe(true)
+    expect((nonStringDate.details as { code?: string }).code).toBe('EVALIDATION')
+    expect(navigateWorkspace).not.toHaveBeenCalled()
+  })
 })
