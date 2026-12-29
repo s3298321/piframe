@@ -42,7 +42,8 @@ import type {
   VaultSettings,
   VaultWatchEvent,
   VoiceConnectArgs,
-  VoiceTurnCommit
+  VoiceTurnCommit,
+  WindowContextInfo
 } from '../shared/types'
 
 interface SerializedDroppedFile {
@@ -420,6 +421,8 @@ const api: PiframeApi = {
     openExternal: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.app.openExternal, url),
     windowReady: () => ipcRenderer.send(IPC_CHANNELS.app.windowReady),
     getWindowContext: () => ipcRenderer.invoke(IPC_CHANNELS.app.getWindowContext),
+    onWindowContextChanged: (handler: (ctx: WindowContextInfo) => void) =>
+      subscribe<WindowContextInfo>(IPC_CHANNELS.app.onWindowContextChanged, handler),
     openWorkspaceWindow: (workspaceId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.app.openWorkspaceWindow, workspaceId),
     resizeWelcomeWindow: () => ipcRenderer.invoke(IPC_CHANNELS.app.resizeWelcomeWindow),

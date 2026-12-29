@@ -236,6 +236,7 @@ export const IPC_CHANNELS = {
     openExternal: 'app:openExternal',
     windowReady: 'app:windowReady',
     getWindowContext: 'app:getWindowContext',
+    onWindowContextChanged: 'app:windowContextChanged',
     openWorkspaceWindow: 'app:openWorkspaceWindow',
     resizeWelcomeWindow: 'app:resizeWelcomeWindow',
     fitOnboardingWindow: 'app:fitOnboardingWindow',
@@ -522,6 +523,7 @@ export interface PiframeApi {
     openExternal: (url: string) => Promise<void>
     windowReady: () => void
     getWindowContext: () => Promise<WindowContextInfo>
+    onWindowContextChanged: (handler: (ctx: WindowContextInfo) => void) => () => void
     openWorkspaceWindow: (workspaceId: string) => Promise<void>
     resizeWelcomeWindow: () => Promise<void>
     fitOnboardingWindow: (contentHeight: number) => Promise<void>

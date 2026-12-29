@@ -38,6 +38,7 @@ describe('shared contracts', () => {
     expect(IPC_CHANNELS.extensions.onSettingsChanged).toBe('extensions:settings:changed')
     expect(IPC_CHANNELS.app.windowReady).toBe('app:windowReady')
     expect(IPC_CHANNELS.app.getWindowContext).toBe('app:getWindowContext')
+    expect(IPC_CHANNELS.app.onWindowContextChanged).toBe('app:windowContextChanged')
     expect(IPC_CHANNELS.app.openWorkspaceWindow).toBe('app:openWorkspaceWindow')
     expect(IPC_CHANNELS.app.getUpdate).toBe('app:getUpdate')
     expect(IPC_CHANNELS.app.getRuntimeInfo).toBe('app:getRuntimeInfo')
