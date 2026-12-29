@@ -1583,6 +1583,15 @@
 
 /* ---------- Regime Entry Dialog ---------- */
 
+.diet-dialog .pf-segmented {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.diet-dialog .pf-segmented .pf-segmented-option {
+  flex: 1 1 0;
+}
+
 .diet-regime-source-fields {
   display: flex;
   flex-direction: column;

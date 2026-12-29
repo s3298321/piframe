@@ -1090,6 +1090,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     const css = fs.readFileSync(path.resolve(import.meta.dirname, '../src/renderer/styles.css'), 'utf8')
     expect(css).toMatch(/\.diet-regime-date-controls\s*\{[^}]*flex-wrap:\s*nowrap/)
     expect(css).toMatch(/\.diet-regime-date-controls\s+\.pf-date-trigger\s*\{[^}]*width:\s*auto/)
+    expect(css).toMatch(/\.diet-dialog\s+\.pf-segmented\s+\.pf-segmented-option\s*\{[^}]*flex:\s*1\s+1\s+0/)
 
     // Open RegimeEntryDialog, type notes, emit EVENT_DIET_CHANGED -> draft preserved
     await act(async () => {
