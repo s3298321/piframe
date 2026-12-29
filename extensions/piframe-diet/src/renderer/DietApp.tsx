@@ -304,6 +304,7 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             batches={snapshot.batches}
             recipes={snapshot.recipes}
             inventory={snapshot.inventory}
+            batchPortionUsage={snapshot.batchPortionUsage}
             loading={loading}
             selectedBatchId={selectedBatchId}
             onSelectBatch={setSelectedBatchId}

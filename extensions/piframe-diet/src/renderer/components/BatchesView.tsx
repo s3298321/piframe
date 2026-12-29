@@ -27,6 +27,7 @@ import {
   type BadgeTone
 } from '@piframe/ui/react'
 import type {
+  BatchDishPortionUsage,
   BatchRequirement,
   BatchRequirementStatus,
   BatchStatus,
@@ -39,6 +40,7 @@ import type {
   RestockInventoryItemInput,
   UpdateBatchInput
 } from '../../shared/types'
+import { batchDishUsageKey } from '../../shared/regime-calc'
 import {
   EPSILON,
   areUnitsCompatible,
@@ -271,7 +273,7 @@ interface AddRecipeDialogProps {
   recipes: Recipe[]
   containerRef: RefObject<HTMLDivElement | null>
   onClose: () => void
-  onAdd: (recipeId: string, portions: number) => Promise<void>
+  onAdd: (recipeId: string, portions: number, multiplier: number) => Promise<void>
 }
 
 function AddRecipeDialog({
@@ -284,6 +286,7 @@ function AddRecipeDialog({
   const titleId = useId()
   const [recipeId, setRecipeId] = useState('')
   const [portions, setPortions] = useState('1')
+  const [multiplier, setMultiplier] = useState('1')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -291,11 +294,31 @@ function AddRecipeDialog({
     if (!open) return
     setRecipeId(recipes[0]?.id ?? '')
     setPortions('1')
+    setMultiplier('1')
     setError(null)
     setSaving(false)
   }, [open, recipes])
 
   if (!open) return null
+
+  const parsedPreviewPortions = Number(portions)
+  const parsedPreviewMultiplier = Number(multiplier)
+  const roundedPreviewPortions =
+    Number.isFinite(parsedPreviewPortions) && parsedPreviewPortions > 0
+      ? roundQuantity(parsedPreviewPortions)
+      : null
+  const roundedPreviewMultiplier =
+    Number.isFinite(parsedPreviewMultiplier) && parsedPreviewMultiplier > 0
+      ? roundQuantity(parsedPreviewMultiplier)
+      : null
+  const effectivePreview =
+    roundedPreviewPortions !== null &&
+    roundedPreviewPortions > 0 &&
+    roundedPreviewMultiplier !== null &&
+    roundedPreviewMultiplier >= 0.001 &&
+    Math.abs(roundedPreviewMultiplier - 1) > EPSILON
+      ? roundQuantity(roundedPreviewPortions * roundedPreviewMultiplier)
+      : null
 
   const handleClose = (): void => {
     if (saving) return
@@ -310,15 +333,26 @@ function AddRecipeDialog({
       setError('Select a recipe.')
       return
     }
-    const parsed = Number(portions)
-    if (!Number.isFinite(parsed) || parsed <= 0) {
+    const parsedPortions = Number(portions)
+    const roundedPortions = roundQuantity(parsedPortions)
+    if (!Number.isFinite(parsedPortions) || parsedPortions <= 0 || roundedPortions <= 0) {
       setError('Enter portions greater than 0.')
+      return
+    }
+    const parsedMultiplier = Number(multiplier)
+    const roundedMultiplier = roundQuantity(parsedMultiplier)
+    if (
+      !Number.isFinite(parsedMultiplier) ||
+      parsedMultiplier <= 0 ||
+      roundedMultiplier < 0.001
+    ) {
+      setError('Enter a multiplier of at least 0.001.')
       return
     }
     setError(null)
     setSaving(true)
     try {
-      await onAdd(recipeId, roundQuantity(parsed))
+      await onAdd(recipeId, roundedPortions, roundedMultiplier)
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -362,17 +396,36 @@ function AddRecipeDialog({
                 ))}
               </Select>
             </Field>
-            <Field label="Portions" htmlFor={`${titleId}-portions`}>
-              <Input
-                id={`${titleId}-portions`}
-                name="portions"
-                type="number"
-                min="0.01"
-                step="any"
-                value={portions}
-                onChange={(e) => setPortions(e.target.value)}
-              />
-            </Field>
+            <div className="diet-form-row-2">
+              <Field label="Portions" htmlFor={`${titleId}-portions`}>
+                <Input
+                  id={`${titleId}-portions`}
+                  name="portions"
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  value={portions}
+                  onChange={(e) => setPortions(e.target.value)}
+                />
+              </Field>
+              <Field label="Multiplier" htmlFor={`${titleId}-multiplier`}>
+                <Input
+                  id={`${titleId}-multiplier`}
+                  name="dishMultiplier"
+                  type="number"
+                  min="0.001"
+                  step="0.1"
+                  value={multiplier}
+                  onChange={(e) => setMultiplier(e.target.value)}
+                />
+              </Field>
+            </div>
+            {effectivePreview !== null && (
+              <p className="diet-muted diet-multiplier-preview">
+                Effective: {roundedPreviewPortions} × {roundedPreviewMultiplier} ={' '}
+                {effectivePreview} base {effectivePreview === 1 ? 'portion' : 'portions'}
+              </p>
+            )}
           </>
         )}
         <div className="diet-dialog-actions">
@@ -396,6 +449,7 @@ export interface BatchesViewProps {
   batches: BatchWithRequirements[]
   recipes: Recipe[]
   inventory: InventoryItem[]
+  batchPortionUsage?: Record<string, BatchDishPortionUsage>
   loading: boolean
   selectedBatchId: string | null
   onSelectBatch: (id: string | null) => void
@@ -412,6 +466,7 @@ export function BatchesView({
   batches,
   recipes,
   inventory,
+  batchPortionUsage,
   loading,
   selectedBatchId,
   onSelectBatch,
@@ -433,6 +488,7 @@ export function BatchesView({
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
   const [portionDrafts, setPortionDrafts] = useState<Record<string, string>>({})
+  const [multiplierDrafts, setMultiplierDrafts] = useState<Record<string, string>>({})
   const [duplicating, setDuplicating] = useState(false)
   const [pendingOps, setPendingOps] = useState<Record<string, number>>({})
 
@@ -501,6 +557,7 @@ export function BatchesView({
     setActionError(null)
     setReqFilter('all')
     setPortionDrafts({})
+    setMultiplierDrafts({})
   }, [activeBatch?.id])
 
   const enqueueBatchMutation = useCallback(
@@ -572,7 +629,11 @@ export function BatchesView({
     await onReload()
   }
 
-  const handleAddRecipe = async (recipeId: string, portions: number): Promise<void> => {
+  const handleAddRecipe = async (
+    recipeId: string,
+    portions: number,
+    multiplier: number
+  ): Promise<void> => {
     if (!activeBatch) return
     const batchId = activeBatch.id
     await enqueueBatchMutation(
@@ -580,7 +641,13 @@ export function BatchesView({
       `${batchId}:add-recipe`,
       async () => {
         await rpcClient.updateBatch(batchId, {
-          addDishes: [{ recipeId, portions }]
+          addDishes: [
+            {
+              recipeId,
+              portions,
+              ...(Math.abs(multiplier - 1) > EPSILON ? { multiplier } : {})
+            }
+          ]
         })
         await onReload()
       },
@@ -789,6 +856,26 @@ export function BatchesView({
     void handleUpdateBatch(
       activeBatch.id,
       { updateDishes: [{ dishId, portions: rounded }] },
+      `${activeBatch.id}:${dishId}`
+    )
+  }
+
+  const commitMultiplierInput = (dishId: string, currentMultiplier: number): void => {
+    if (!activeBatch) return
+    const raw = multiplierDrafts[dishId]
+    if (raw === undefined) return
+    setMultiplierDrafts((prev) => {
+      const next = { ...prev }
+      delete next[dishId]
+      return next
+    })
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed) || parsed <= 0) return
+    const rounded = roundQuantity(parsed)
+    if (rounded < 0.001 || Math.abs(rounded - currentMultiplier) <= EPSILON) return
+    void handleUpdateBatch(
+      activeBatch.id,
+      { updateDishes: [{ dishId, multiplier: rounded }] },
       `${activeBatch.id}:${dishId}`
     )
   }
@@ -1095,28 +1182,49 @@ export function BatchesView({
                   <div className="diet-dish-list">
                     {activeBatch.completedSnapshot.dishes.map((snap) => {
                       const liveExists = recipeMap.has(snap.recipeId)
+                      const snapMultiplier = roundQuantity(snap.multiplier ?? 1)
+                      const hasMultiplier = Math.abs(snapMultiplier - 1) > EPSILON
+                      const usage =
+                        batchPortionUsage?.[batchDishUsageKey(activeBatch.id, snap.dishId)]
+                      const remainingLabel = usage
+                        ? `${roundQuantity(usage.remainingForConsumption)} / ${roundQuantity(usage.totalPortions)} left${usage.plannedPortions > EPSILON ? ` · ${roundQuantity(usage.plannedPortions)} planned` : ''}`
+                        : null
                       return (
                         <div key={snap.dishId} className="diet-dish-card">
                           <div className="diet-dish-head">
                             <div className="diet-dish-title-block">
-                              {liveExists ? (
-                                <button
-                                  type="button"
-                                  className="diet-dish-link"
-                                  onClick={() => onOpenRecipe(snap.recipeId)}
-                                >
-                                  {snap.recipeTitle}
-                                </button>
-                              ) : (
-                                <span className="diet-dish-title-static">{snap.recipeTitle}</span>
-                              )}
+                              <div className="diet-dish-title-row">
+                                {liveExists ? (
+                                  <button
+                                    type="button"
+                                    className="diet-dish-link"
+                                    onClick={() => onOpenRecipe(snap.recipeId)}
+                                  >
+                                    {snap.recipeTitle}
+                                  </button>
+                                ) : (
+                                  <span className="diet-dish-title-static">{snap.recipeTitle}</span>
+                                )}
+                                {hasMultiplier && (
+                                  <Badge tone="neutral">×{snapMultiplier}</Badge>
+                                )}
+                              </div>
                               <span className="diet-muted diet-dish-macros">
                                 {formatMacroLine(snap.totalMacros)}
                               </span>
                             </div>
-                            <Badge tone="neutral">
-                              {snap.portions} portion{snap.portions === 1 ? '' : 's'}
-                            </Badge>
+                            <div className="diet-dish-badges">
+                              <Badge tone="neutral">
+                                {snap.portions} portion{snap.portions === 1 ? '' : 's'}
+                              </Badge>
+                              {remainingLabel && (
+                                <Badge
+                                  tone={usage!.remainingForConsumption > EPSILON ? 'ok' : 'neutral'}
+                                >
+                                  {remainingLabel}
+                                </Badge>
+                              )}
+                            </div>
                           </div>
 
                           {snap.resolvedIngredients.length > 0 && (
@@ -1157,22 +1265,32 @@ export function BatchesView({
                       const isPending = Boolean(pendingOps[`${activeBatch.id}:${dish.dishId}`])
                       const displayPortion =
                         portionDrafts[dish.dishId] ?? String(dish.portions)
+                      const currentMultiplier = roundQuantity(dish.multiplier ?? 1)
+                      const hasMultiplier = Math.abs(currentMultiplier - 1) > EPSILON
+                      const displayMultiplier =
+                        multiplierDrafts[dish.dishId] ?? String(currentMultiplier)
+                      const effectivePortions = dish.portions * currentMultiplier
 
                       return (
                         <div key={dish.dishId} className="diet-dish-card">
                           <div className="diet-dish-head">
                             <div className="diet-dish-title-block">
-                              {recipe ? (
-                                <button
-                                  type="button"
-                                  className="diet-dish-link"
-                                  onClick={() => onOpenRecipe(recipe.id)}
-                                >
-                                  {title}
-                                </button>
-                              ) : (
-                                <span className="diet-dish-title-static">{title}</span>
-                              )}
+                              <div className="diet-dish-title-row">
+                                {recipe ? (
+                                  <button
+                                    type="button"
+                                    className="diet-dish-link"
+                                    onClick={() => onOpenRecipe(recipe.id)}
+                                  >
+                                    {title}
+                                  </button>
+                                ) : (
+                                  <span className="diet-dish-title-static">{title}</span>
+                                )}
+                                {hasMultiplier && (
+                                  <Badge tone="neutral">×{currentMultiplier}</Badge>
+                                )}
+                              </div>
                               {dishTotal && (
                                 <span className="diet-muted diet-dish-macros">
                                   {formatMacroLine(dishTotal.totalMacros)}
@@ -1247,6 +1365,34 @@ export function BatchesView({
                                       }
                                     />
                                   </div>
+                                  <div className="diet-multiplier-control">
+                                    <span className="diet-multiplier-prefix" aria-hidden="true">
+                                      ×
+                                    </span>
+                                    <Input
+                                      type="number"
+                                      min="0.001"
+                                      step="0.1"
+                                      controlSize="sm"
+                                      className="diet-multiplier-input"
+                                      aria-label={`Multiplier for ${title}`}
+                                      value={displayMultiplier}
+                                      onChange={(e) =>
+                                        setMultiplierDrafts((prev) => ({
+                                          ...prev,
+                                          [dish.dishId]: e.target.value
+                                        }))
+                                      }
+                                      onBlur={() =>
+                                        commitMultiplierInput(dish.dishId, currentMultiplier)
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.currentTarget.blur()
+                                        }
+                                      }}
+                                    />
+                                  </div>
                                   <IconButton
                                     icon="trash"
                                     size="sm"
@@ -1279,15 +1425,15 @@ export function BatchesView({
                                     ? 'alternative'
                                     : 'primary'
                                 const primaryTotal = roundQuantity(
-                                  ing.primary.quantity * dish.portions
+                                  ing.primary.quantity * effectivePortions
                                 )
-                                const altTotal = roundQuantity(alt.quantity * dish.portions)
+                                const altTotal = roundQuantity(alt.quantity * effectivePortions)
                                 const primaryCovered = isSpecCovered(
                                   ing.primary,
-                                  dish.portions,
+                                  effectivePortions,
                                   inventory
                                 )
-                                const altCovered = isSpecCovered(alt, dish.portions, inventory)
+                                const altCovered = isSpecCovered(alt, effectivePortions, inventory)
 
                                 return (
                                   <div key={ing.id} className="diet-alt-toggle-row">

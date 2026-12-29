@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   EVENT_DIET_CHANGED,
+  type BatchDishPortionUsage,
   type BatchRequirementsResult,
   type BatchWithRequirements,
   type DietActiveContext,
@@ -13,6 +14,7 @@ import {
   type WorkspaceExtensionContext
 } from '../src/shared/types'
 import { calculateBatchRequirements } from '../src/shared/batch-calc'
+import { batchDishUsageKey } from '../src/shared/regime-calc'
 import { DietApp } from '../src/renderer/DietApp'
 import { BatchesView } from '../src/renderer/components/BatchesView'
 import { createDietRpcClient } from '../src/renderer/rpc-client'
@@ -357,6 +359,7 @@ describe('BatchesView and BatchRestockDialog', () => {
     batches: BatchWithRequirements[]
     recipes: Recipe[]
     inventory: InventoryItem[]
+    batchPortionUsage?: Record<string, BatchDishPortionUsage>
     rpcCall?: (method: string, params?: unknown) => Promise<unknown>
   }) {
     const { ctx, call, askAbout } = makeMockCtx({
@@ -364,7 +367,7 @@ describe('BatchesView and BatchRestockDialog', () => {
         inventory: overrides.inventory,
         recipes: overrides.recipes,
         batches: overrides.batches,
-        batchPortionUsage: {},
+        batchPortionUsage: overrides.batchPortionUsage ?? {},
         regimeDates: []
       },
       call: overrides.rpcCall
@@ -391,6 +394,7 @@ describe('BatchesView and BatchRestockDialog', () => {
                 batches={nextBatches ?? overrides.batches}
                 recipes={overrides.recipes}
                 inventory={overrides.inventory}
+                batchPortionUsage={overrides.batchPortionUsage}
                 loading={overrides.loading ?? false}
                 selectedBatchId={nextSelectedId !== undefined ? nextSelectedId : (overrides.selectedBatchId ?? null)}
                 onSelectBatch={onSelectBatch}
@@ -1386,5 +1390,325 @@ describe('BatchesView and BatchRestockDialog', () => {
     })
     await flushPromises()
     expect(events).toEqual(['update:portions', 'update:addDishes', 'completeBatch'])
+  })
+
+  it('submits dish multiplier from AddRecipeDialog with live effective-portions preview', async () => {
+    const chicken = makeChickenRecipe()
+    const oats = makeOatsRecipe()
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Multiplier Prep',
+        status: 'in_progress',
+        dishes: [{ dishId: 'dsh-1', recipeId: chicken.id, portions: 1, ingredientChoices: {} }],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken, oats],
+      []
+    )
+    const { render, call } = renderView({
+      batches: [active],
+      recipes: [chicken, oats],
+      inventory: [],
+      selectedBatchId: active.batch.id,
+      rpcCall: async (method) => {
+        if (method === 'diet.updateBatch') return active
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+    await render()
+
+    await act(async () => {
+      findButtonByText('Add Recipe', host)!.click()
+    })
+    const addDialog = document.body.querySelector('[role="dialog"]')!
+    const multInput = addDialog.querySelector('input[name="dishMultiplier"]') as HTMLInputElement
+    expect(multInput).not.toBeNull()
+    expect(multInput.value).toBe('1')
+    expect(multInput.step).toBe('0.1')
+
+    await act(async () => {
+      setNativeValue(addDialog.querySelector('select[name="recipeId"]') as HTMLSelectElement, 'rcp-oats01')
+      setNativeValue(addDialog.querySelector('input[name="portions"]') as HTMLInputElement, '2')
+      setNativeValue(multInput, '0')
+    })
+
+    await act(async () => {
+      findExactButton('Add to Batch', addDialog)!.click()
+    })
+    expect(addDialog.textContent).toContain('at least 0.001')
+    expect(call).not.toHaveBeenCalledWith('diet.updateBatch', expect.anything())
+
+    await act(async () => {
+      setNativeValue(multInput, '1.1')
+    })
+
+    expect(addDialog.textContent).toContain('Effective: 2 × 1.1 = 2.2 base portions')
+
+    await act(async () => {
+      findExactButton('Add to Batch', addDialog)!.click()
+    })
+    await flushPromises()
+
+    expect(call).toHaveBeenCalledWith('diet.updateBatch', {
+      id: 'bat-active01',
+      addDishes: [{ recipeId: 'rcp-oats01', portions: 2, multiplier: 1.1 }]
+    })
+  })
+
+  it('allows inline multiplier editing on in_progress dish cards serialized through batchQueueRef and renders ×1.1 badge', async () => {
+    const chicken = makeChickenRecipe()
+    const oats = makeOatsRecipe()
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-active01',
+        title: 'Scaled Prep',
+        status: 'in_progress',
+        dishes: [
+          {
+            dishId: 'dsh-1',
+            recipeId: chicken.id,
+            portions: 2,
+            multiplier: 1.1,
+            ingredientChoices: {}
+          },
+          {
+            dishId: 'dsh-2',
+            recipeId: oats.id,
+            portions: 1,
+            ingredientChoices: {}
+          }
+        ],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken, oats],
+      []
+    )
+
+    const updateCalls: unknown[] = []
+    const resolvers: Array<() => void> = []
+
+    const { render } = renderView({
+      batches: [active],
+      recipes: [chicken, oats],
+      inventory: [],
+      selectedBatchId: active.batch.id,
+      rpcCall: (method, params) => {
+        if (method === 'diet.updateBatch') {
+          updateCalls.push(params)
+          return new Promise((resolve) => {
+            resolvers.push(() => resolve(active))
+          })
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      }
+    })
+    await render()
+
+    const dishCards = host.querySelectorAll('.diet-dish-card')
+    expect(dishCards).toHaveLength(2)
+    expect(dishCards[0].textContent).toContain('×1.1')
+    expect(dishCards[1].textContent).not.toContain('×1.1')
+
+    const multInput = dishCards[0].querySelector(
+      'input[aria-label="Multiplier for Lemon Herb Chicken & Rice"]'
+    ) as HTMLInputElement
+    expect(multInput).not.toBeNull()
+    expect(multInput.value).toBe('1.1')
+
+    // Start slow portion update on dish 2, then commit multiplier change on dish 1 while in flight
+    await act(async () => {
+      ;(
+        host.querySelector(
+          'button[aria-label="Increase portions for Greek Yogurt Berry Oats"]'
+        ) as HTMLButtonElement
+      ).click()
+    })
+    await flushPromises()
+    expect(updateCalls).toHaveLength(1)
+
+    await act(async () => {
+      multInput.focus()
+      setNativeValue(multInput, '1.25')
+    })
+    await act(async () => {
+      multInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushPromises()
+    // Queued behind dish 2 portion increment
+    expect(updateCalls).toHaveLength(1)
+
+    await act(async () => {
+      resolvers[0]()
+    })
+    await flushPromises()
+    expect(updateCalls).toHaveLength(2)
+    expect(updateCalls[1]).toEqual({
+      id: 'bat-active01',
+      updateDishes: [{ dishId: 'dsh-1', multiplier: 1.25 }]
+    })
+
+    await act(async () => {
+      resolvers[1]()
+    })
+    await flushPromises()
+  })
+
+  it('renders ×1.1 badges and remaining portion readouts on done and cancelled batch dish cards and wires batchPortionUsage from DietApp', async () => {
+    const chicken = makeChickenRecipe()
+    const oats = makeOatsRecipe()
+    const doneWithTwoDishes: BatchWithRequirements = {
+      batch: {
+        id: 'bat-done02',
+        title: 'Big Sunday Prep',
+        status: 'done',
+        dishes: [
+          {
+            dishId: 'dsh-1',
+            recipeId: chicken.id,
+            portions: 4,
+            multiplier: 1.1,
+            ingredientChoices: {}
+          },
+          {
+            dishId: 'dsh-2',
+            recipeId: oats.id,
+            portions: 4,
+            ingredientChoices: {}
+          }
+        ],
+        createdAt: '2026-12-21T09:00:00.000Z',
+        updatedAt: '2026-12-21T11:30:00.000Z',
+        preparedAt: '2026-12-21T11:30:00.000Z',
+        cancelledAt: null,
+        completedSnapshot: {
+          dishes: [
+            {
+              dishId: 'dsh-1',
+              recipeId: chicken.id,
+              recipeTitle: chicken.title,
+              portions: 4,
+              multiplier: 1.1,
+              macrosPerPortion: { protein: 72.6, carbs: 85.8, fat: 8.8 },
+              totalMacros: { protein: 290.4, carbs: 343.2, fat: 35.2 },
+              resolvedIngredients: []
+            },
+            {
+              dishId: 'dsh-2',
+              recipeId: oats.id,
+              recipeTitle: oats.title,
+              portions: 4,
+              multiplier: 1,
+              macrosPerPortion: { protein: 22, carbs: 45, fat: 6 },
+              totalMacros: { protein: 88, carbs: 180, fat: 24 },
+              resolvedIngredients: []
+            }
+          ],
+          totalPortions: 8,
+          totalMacros: { protein: 378.4, carbs: 523.2, fat: 59.2 },
+          deductions: []
+        }
+      },
+      requirements: null
+    }
+    const cancelledWithMult: BatchWithRequirements = {
+      batch: {
+        id: 'bat-cancel02',
+        title: 'Cancelled Scaled Prep',
+        status: 'cancelled',
+        dishes: [
+          {
+            dishId: 'dsh-c1',
+            recipeId: oats.id,
+            portions: 2,
+            multiplier: 1.1,
+            ingredientChoices: {}
+          }
+        ],
+        createdAt: '2026-12-22T09:00:00.000Z',
+        updatedAt: '2026-12-22T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: '2026-12-22T10:00:00.000Z'
+      },
+      requirements: null
+    }
+
+    const batchPortionUsage: Record<string, BatchDishPortionUsage> = {
+      [batchDishUsageKey('bat-done02', 'dsh-1')]: {
+        batchId: 'bat-done02',
+        dishId: 'dsh-1',
+        batchTitle: 'Big Sunday Prep',
+        batchStatus: 'done',
+        recipeId: chicken.id,
+        recipeTitle: chicken.title,
+        multiplier: 1.1,
+        macrosPerPortion: { protein: 72.6, carbs: 85.8, fat: 8.8 },
+        kcalPerPortion: 713,
+        totalPortions: 4,
+        consumedPortions: 1,
+        plannedPortions: 1,
+        remainingForConsumption: 3,
+        remainingUnallocated: 2
+      },
+      [batchDishUsageKey('bat-done02', 'dsh-2')]: {
+        batchId: 'bat-done02',
+        dishId: 'dsh-2',
+        batchTitle: 'Big Sunday Prep',
+        batchStatus: 'done',
+        recipeId: oats.id,
+        recipeTitle: oats.title,
+        multiplier: 1,
+        macrosPerPortion: { protein: 22, carbs: 45, fat: 6 },
+        kcalPerPortion: 322,
+        totalPortions: 4,
+        consumedPortions: 2,
+        plannedPortions: 0,
+        remainingForConsumption: 2,
+        remainingUnallocated: 2
+      }
+    }
+
+    const { ctx } = makeMockCtx({
+      snapshot: {
+        inventory: [],
+        recipes: [chicken, oats],
+        batches: [doneWithTwoDishes, cancelledWithMult],
+        batchPortionUsage,
+        regimeDates: ['2026-12-29']
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={ctx} />)
+    })
+    await flushPromises()
+
+    await act(async () => {
+      findButtonByText('Batches (2)', host)!.click()
+    })
+    await flushPromises()
+
+    const batchesPane = host.querySelector('[data-diet-pane="batches"]')!
+    const doneCards = batchesPane.querySelectorAll('.diet-dish-card')
+    expect(doneCards).toHaveLength(2)
+
+    expect(doneCards[0].textContent).toContain('×1.1')
+    expect(doneCards[0].textContent).toContain('3 / 4 left · 1 planned')
+    expect(doneCards[1].textContent).not.toContain('×1')
+    expect(doneCards[1].textContent).toContain('2 / 4 left')
+    expect(doneCards[1].textContent).not.toContain('planned')
+
+    await act(async () => {
+      findButtonByText('Cancelled Scaled Prep', batchesPane)!.click()
+    })
+    await flushPromises()
+    const cancelledCard = batchesPane.querySelector('.diet-dish-card')!
+    expect(cancelledCard.textContent).toContain('×1.1')
   })
 })

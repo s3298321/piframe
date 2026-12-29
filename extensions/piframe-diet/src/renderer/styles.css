@@ -1187,6 +1187,20 @@
   min-width: 0;
 }
 
+.diet-dish-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.diet-dish-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .diet-dish-link {
   padding: 0;
   border: 0;
@@ -1217,6 +1231,7 @@
 .diet-dish-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -1229,6 +1244,30 @@
 .diet-portion-input {
   width: 64px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.diet-multiplier-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.diet-multiplier-prefix {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.diet-multiplier-input {
+  width: 60px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.diet-multiplier-preview {
+  margin: 0;
+  font-size: 0.76rem;
   font-variant-numeric: tabular-nums;
 }
 
