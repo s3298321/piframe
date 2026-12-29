@@ -548,10 +548,11 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     await act(async () => {
       click(lockedRow)
     })
-    const deleteLockedBtn = Array.from(host.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Delete'
+    const deleteLockedBtn = host.querySelector(
+      'button[aria-label="Delete recipe"]'
     ) as HTMLButtonElement
     expect(deleteLockedBtn.disabled).toBe(true)
+    expect(deleteLockedBtn.classList.contains('pf-icon-btn--danger')).toBe(true)
     expect(host.textContent).toContain('Weeknight Prep')
 
     // Free Salad is only in a done batch -> Delete is enabled and confirms
@@ -561,8 +562,8 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     await act(async () => {
       click(freeRow)
     })
-    const deleteFreeBtn = Array.from(host.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Delete'
+    const deleteFreeBtn = host.querySelector(
+      'button[aria-label="Delete recipe"]'
     ) as HTMLButtonElement
     expect(deleteFreeBtn.disabled).toBe(false)
     await act(async () => {
@@ -657,9 +658,7 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     await openCookbookTab(host)
 
     // Enter Edit mode
-    const editBtn = Array.from(host.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Edit'
-    )!
+    const editBtn = host.querySelector('button[aria-label="Edit recipe"]')!
     await act(async () => {
       click(editBtn)
     })
@@ -878,9 +877,7 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     await openCookbookTab(host)
 
     // Enter Edit mode and make unsaved edits
-    const editBtn = Array.from(host.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Edit'
-    )!
+    const editBtn = host.querySelector('button[aria-label="Edit recipe"]')!
     await act(async () => {
       click(editBtn)
     })
@@ -999,9 +996,7 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     await openCookbookTab(host)
 
     // Enter Edit mode (inline macros panel starts expanded for ingredients with saved macros)
-    const editBtn = Array.from(host.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Edit'
-    )!
+    const editBtn = host.querySelector('button[aria-label="Edit recipe"]')!
     await act(async () => {
       click(editBtn)
     })
@@ -1035,9 +1030,7 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     expect(savedIngredients?.[0].primary.macroBasis).toEqual({ amount: 1, unit: 'scoop' })
 
     // Re-open Edit mode, click Clear inside the macros panel, and verify inline macros are removed on Save
-    const editBtn2 = Array.from(host.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Edit'
-    )!
+    const editBtn2 = host.querySelector('button[aria-label="Edit recipe"]')!
     await act(async () => {
       click(editBtn2)
     })
@@ -1089,9 +1082,7 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     await flush()
     await openCookbookTab(host)
 
-    const editBtn = Array.from(host.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Edit'
-    )!
+    const editBtn = host.querySelector('button[aria-label="Edit recipe"]')!
     await act(async () => {
       click(editBtn)
     })
@@ -1237,9 +1228,7 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     const cookbookPane = host.querySelector('[data-diet-pane="cookbook"]') as HTMLElement
     await act(async () => {
       click(
-        Array.from(cookbookPane.querySelectorAll('button')).find(
-          (b) => b.textContent?.trim() === 'Edit'
-        )!
+        cookbookPane.querySelector('button[aria-label="Edit recipe"]')!
       )
     })
 
@@ -1273,9 +1262,7 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     // Manually editing a macro field flips macrosAutoCalculated to false without autoCalculateMacros
     await act(async () => {
       click(
-        Array.from(cookbookPane.querySelectorAll('button')).find(
-          (b) => b.textContent?.trim() === 'Edit'
-        )!
+        cookbookPane.querySelector('button[aria-label="Edit recipe"]')!
       )
     })
     await act(async () => {
@@ -1335,9 +1322,7 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     // Enter Edit mode and type unsaved draft changes
     await act(async () => {
       click(
-        Array.from(cookbookPane.querySelectorAll('button')).find(
-          (b) => b.textContent?.trim() === 'Edit'
-        )!
+        cookbookPane.querySelector('button[aria-label="Edit recipe"]')!
       )
     })
     await act(async () => {

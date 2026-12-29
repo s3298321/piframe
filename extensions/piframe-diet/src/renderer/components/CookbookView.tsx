@@ -13,6 +13,7 @@ import {
   Button,
   ConfirmDialog,
   Icon,
+  IconButton,
   LoadingState,
   Menu,
   SearchInput,
@@ -523,29 +524,27 @@ export function CookbookView({
                   align="right"
                   items={batchMenuItems}
                 />
-                <Button
-                  variant="secondary"
+                <IconButton
                   icon="edit"
+                  aria-label="Edit recipe"
+                  tooltip="Edit"
                   onClick={() => {
                     setActionError(null)
                     setMode('edit')
                   }}
-                >
-                  Edit
-                </Button>
-                <Button
-                  variant="secondary"
+                />
+                <IconButton
                   icon="trash"
-                  disabled={blockingBatches.length > 0}
-                  title={
+                  variant="danger"
+                  aria-label="Delete recipe"
+                  tooltip={
                     blockingBatches.length > 0
                       ? `Used in in-progress batch: ${blockingBatches.map((b) => b.batch.title).join(', ')}`
-                      : undefined
+                      : 'Delete'
                   }
+                  disabled={blockingBatches.length > 0}
                   onClick={() => setDeleteTarget(activeRecipe)}
-                >
-                  Delete
-                </Button>
+                />
               </div>
             </div>
 

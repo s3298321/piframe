@@ -717,6 +717,27 @@
   flex: 0 0 auto;
 }
 
+.diet-recipe-header-actions .pf-icon-btn {
+  border-color: transparent;
+  background: transparent;
+}
+
+.diet-recipe-header-actions .pf-icon-btn:not(.pf-icon-btn--danger) {
+  color: var(--fg);
+}
+
+.diet-recipe-header-actions .pf-icon-btn:not(.pf-icon-btn--danger):not(:disabled):hover {
+  background: var(--hover-bg);
+  border-color: var(--border);
+  color: var(--fg);
+}
+
+.diet-recipe-header-actions .pf-icon-btn--danger:not(:disabled):hover {
+  background: var(--err-bg);
+  border-color: var(--err-border);
+  color: var(--err);
+}
+
 .diet-recipe-table-wrap {
   border: 1px solid var(--pane-divider);
   border-radius: var(--pf-radius-control, 6px);
