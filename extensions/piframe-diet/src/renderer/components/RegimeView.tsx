@@ -152,6 +152,8 @@ export function RegimeView({
       setHasActivated(true)
     } else {
       setConfirmTarget(null)
+      setDialogOpen(false)
+      setEditingEntry(null)
     }
   }, [isActive])
 
@@ -344,6 +346,7 @@ export function RegimeView({
             Prev
           </Button>
           <DatePicker
+            key={isActive ? 'active' : 'parked'}
             ariaLabel="Regime date"
             controlSize="sm"
             value={selectedDate}

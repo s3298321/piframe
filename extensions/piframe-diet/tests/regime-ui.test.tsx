@@ -1116,7 +1116,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       'Keep this note'
     )
 
-    // Switch tab away -> portaled dialog hidden, selectedDate preserved on return
+    // Switch tab away -> portaled dialog dismissed, selectedDate preserved and dialog stays closed on return
     await act(async () => {
       await mock.navigate('navigate', { tab: 'inventory' })
     })
@@ -1128,12 +1128,29 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     })
     await flush()
     expect(mock.activeContexts.at(-1)?.regimeDate).toBe('2026-12-30')
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
 
-    // Dismiss dialog, open Undo ConfirmDialog, switch away -> ConfirmDialog cleared
+    // Open top-bar DatePicker popover, switch tab away -> popover is dismissed and stays closed on return
+    const dateTrigger = regimePane.querySelector('button[aria-label="Regime date"]')!
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      click(dateTrigger)
     })
+    expect(document.body.querySelector('[role="dialog"][aria-label="Regime date"]')).not.toBeNull()
+
+    await act(async () => {
+      await mock.navigate('navigate', { tab: 'inventory' })
+    })
+    await flush()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => {
+      await mock.navigate('navigate', { tab: 'regime' })
+    })
+    await flush()
+    expect(mock.activeContexts.at(-1)?.regimeDate).toBe('2026-12-30')
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    // Open Undo ConfirmDialog, switch away -> ConfirmDialog cleared
     const freshCard = host.querySelector('[data-entry-id="reg-fresh"]')!
     await act(async () => {
       click(findButtonByText('Undo', freshCard)!)
