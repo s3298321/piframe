@@ -19,6 +19,7 @@ import type {
   DietTab,
   WorkspaceExtensionContext
 } from '../shared/types'
+import { CookbookView } from './components/CookbookView'
 import { InventoryView } from './components/InventoryView'
 import { createDietRpcClient } from './rpc-client'
 
@@ -165,9 +166,28 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
     })
   }
 
-  // Retain shared state references cleanly for Tasks 8 (Cookbook) and 9 (Batches).
-  void externalChangeTick
-  void createSignal
+  const handleAddRecipeToBatch = useCallback(
+    async (recipeId: string, existingBatchId?: string): Promise<void> => {
+      if (existingBatchId) {
+        const updated = await rpcClient.updateBatch(existingBatchId, {
+          addDishes: [{ recipeId, portions: 1 }]
+        })
+        await reloadSnapshot()
+        setSelectedBatchId(updated.batch.id)
+        setTab('batches')
+        return
+      }
+      const recipe = snapshot.recipes.find((r) => r.id === recipeId)
+      const created = await rpcClient.createBatch({
+        title: recipe ? `${recipe.title} Batch` : 'New Batch',
+        dishes: [{ recipeId, portions: 1 }]
+      })
+      await reloadSnapshot()
+      setSelectedBatchId(created.batch.id)
+      setTab('batches')
+    },
+    [rpcClient, reloadSnapshot, snapshot.recipes]
+  )
 
   return (
     <div ref={containerRef} className="diet-root" data-diet-tab={tab}>
@@ -220,14 +240,22 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             containerRef={containerRef}
           />
         ) : tab === 'cookbook' ? (
-          <div className="diet-placeholder">
-            <StateCard
-              centered
-              icon="book"
-              title="Cookbook"
-              description={`${snapshot.recipes.length} saved recipe${snapshot.recipes.length === 1 ? '' : 's'}. Browse recipes, nutrition per portion, and ingredient alternatives.`}
-            />
-          </div>
+          <CookbookView
+            recipes={snapshot.recipes}
+            inventory={snapshot.inventory}
+            batches={snapshot.batches}
+            loading={loading}
+            selectedRecipeId={selectedRecipeId}
+            onSelectRecipe={setSelectedRecipeId}
+            onAddRecipeToBatch={handleAddRecipeToBatch}
+            createSignal={createSignal}
+            rpcClient={rpcClient}
+            onReload={reloadSnapshot}
+            onAskAbout={(quote) => ctx.chat.askAbout(quote)}
+            onOpenExternal={ctx.onOpenExternal}
+            externalChangeTick={externalChangeTick}
+            containerRef={containerRef}
+          />
         ) : (
           <div className="diet-placeholder">
             <StateCard
