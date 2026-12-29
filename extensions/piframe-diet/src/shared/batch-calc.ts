@@ -366,6 +366,8 @@ export function calculateBatchRequirements(
   let totalFat = 0
 
   for (const dish of batch.dishes) {
+    const mult = dish.multiplier ?? 1
+    const effectivePortions = dish.portions * mult
     totalPortions += dish.portions
     const recipe = recipeMap.get(dish.recipeId)
     if (!recipe) {
@@ -385,14 +387,14 @@ export function calculateBatchRequirements(
     }
 
     const macrosPerPortion: Macros = {
-      protein: roundMacro(recipe.macrosPerPortion.protein),
-      carbs: roundMacro(recipe.macrosPerPortion.carbs),
-      fat: roundMacro(recipe.macrosPerPortion.fat)
+      protein: roundMacro(recipe.macrosPerPortion.protein * mult),
+      carbs: roundMacro(recipe.macrosPerPortion.carbs * mult),
+      fat: roundMacro(recipe.macrosPerPortion.fat * mult)
     }
     const dishTotalMacros: Macros = {
-      protein: roundMacro(recipe.macrosPerPortion.protein * dish.portions),
-      carbs: roundMacro(recipe.macrosPerPortion.carbs * dish.portions),
-      fat: roundMacro(recipe.macrosPerPortion.fat * dish.portions)
+      protein: roundMacro(recipe.macrosPerPortion.protein * effectivePortions),
+      carbs: roundMacro(recipe.macrosPerPortion.carbs * effectivePortions),
+      fat: roundMacro(recipe.macrosPerPortion.fat * effectivePortions)
     }
     totalProtein += dishTotalMacros.protein
     totalCarbs += dishTotalMacros.carbs
@@ -412,7 +414,7 @@ export function calculateBatchRequirements(
       const unitInfo = getUnitFamily(spec.unit)
       const normalizedLabel = normalizeLabel(spec.label)
       const poolKey = makePoolKey(normalizedLabel, unitInfo.family)
-      const lineQty = spec.quantity * dish.portions
+      const lineQty = spec.quantity * effectivePortions
       const lineBase = lineQty * unitInfo.toBaseFactor
       const trimmedBrand = spec.brand?.trim() ?? ''
       const normalizedBrand = normalizeBrand(trimmedBrand)
@@ -686,6 +688,8 @@ export function applyBatchDeductions(
 
   const dishSnapshots: BatchDishSnapshot[] = batch.dishes.map((dish) => {
     const recipe = recipeMap.get(dish.recipeId)!
+    const mult = dish.multiplier ?? 1
+    const effectivePortions = dish.portions * mult
     const resolvedIngredients = recipe.ingredients.map((ingredient) => {
       const { choice, spec } = resolveIngredientSpec(ingredient, dish.ingredientChoices)
       const trimmedBrand = spec.brand?.trim() ?? ''
@@ -694,8 +698,8 @@ export function applyBatchDeductions(
         choice,
         label: spec.label.trim(),
         ...(trimmedBrand.length > 0 ? { brand: trimmedBrand } : {}),
-        quantityPerPortion: roundQuantity(spec.quantity),
-        totalQuantity: roundQuantity(spec.quantity * dish.portions),
+        quantityPerPortion: roundQuantity(spec.quantity * mult),
+        totalQuantity: roundQuantity(spec.quantity * effectivePortions),
         unit: normalizeUnit(spec.unit)
       }
     })
@@ -705,15 +709,16 @@ export function applyBatchDeductions(
       recipeId: recipe.id,
       recipeTitle: recipe.title,
       portions: dish.portions,
+      multiplier: mult,
       macrosPerPortion: {
-        protein: roundMacro(recipe.macrosPerPortion.protein),
-        carbs: roundMacro(recipe.macrosPerPortion.carbs),
-        fat: roundMacro(recipe.macrosPerPortion.fat)
+        protein: roundMacro(recipe.macrosPerPortion.protein * mult),
+        carbs: roundMacro(recipe.macrosPerPortion.carbs * mult),
+        fat: roundMacro(recipe.macrosPerPortion.fat * mult)
       },
       totalMacros: {
-        protein: roundMacro(recipe.macrosPerPortion.protein * dish.portions),
-        carbs: roundMacro(recipe.macrosPerPortion.carbs * dish.portions),
-        fat: roundMacro(recipe.macrosPerPortion.fat * dish.portions)
+        protein: roundMacro(recipe.macrosPerPortion.protein * effectivePortions),
+        carbs: roundMacro(recipe.macrosPerPortion.carbs * effectivePortions),
+        fat: roundMacro(recipe.macrosPerPortion.fat * effectivePortions)
       },
       resolvedIngredients
     }

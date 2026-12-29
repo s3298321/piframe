@@ -756,6 +756,7 @@ describe('applyBatchDeductions', () => {
           recipeId: 'rcp-1',
           recipeTitle: 'Turkey Rice Bowl',
           portions: 2,
+          multiplier: 1,
           macrosPerPortion: { protein: 45, carbs: 50, fat: 9 },
           totalMacros: { protein: 90, carbs: 100, fat: 18 },
           resolvedIngredients: [
@@ -983,5 +984,156 @@ describe('canMakeRecipeNow', () => {
     expect(
       canMakeRecipeNow(shared, [makeItem({ id: '1', label: 'Chicken Breast', quantity: 200, unit: 'g' })])
     ).toBe(true)
+  })
+})
+
+describe('batch dish portion multipliers', () => {
+  it('scales ingredient requirements, dishTotals, totalMacros, and BatchDishSnapshot with multiplier 1.1 and portions 2 with zero float dust', () => {
+    const recipe = makeRecipe({
+      id: 'rcp-mult',
+      title: 'Chicken Rice Bowl',
+      macrosPerPortion: { protein: 40, carbs: 50, fat: 10 },
+      ingredients: [
+        {
+          id: 'ing-chicken',
+          primary: { label: 'Chicken Breast', quantity: 200, unit: 'g' }
+        }
+      ]
+    })
+    const batch = makeBatch({
+      id: 'bat-mult',
+      title: 'Scaled Prep',
+      dishes: [
+        {
+          dishId: 'dsh-mult',
+          recipeId: 'rcp-mult',
+          portions: 2,
+          multiplier: 1.1,
+          ingredientChoices: { 'ing-chicken': 'primary' }
+        }
+      ]
+    })
+    const inventory: InventoryItem[] = [
+      makeItem({ id: 'inv-chk', label: 'Chicken Breast', quantity: 440, unit: 'g' })
+    ]
+    const originalInventory = structuredClone(inventory)
+
+    const calc = calculateBatchRequirements(batch, [recipe], inventory)
+    expect(calc.canComplete).toBe(true)
+    expect(calc.totalPortions).toBe(2)
+    expect(calc.dishTotals).toEqual([
+      {
+        dishId: 'dsh-mult',
+        recipeId: 'rcp-mult',
+        recipeTitle: 'Chicken Rice Bowl',
+        portions: 2,
+        macrosPerPortion: { protein: 44, carbs: 55, fat: 11 },
+        totalMacros: { protein: 88, carbs: 110, fat: 22 }
+      }
+    ])
+    expect(calc.totalMacros).toEqual({ protein: 88, carbs: 110, fat: 22 })
+    expect(calc.requirements).toHaveLength(1)
+    expect(calc.requirements[0]).toMatchObject({
+      normalizedLabel: 'chicken breast',
+      totalRequiredBase: 440,
+      requiredQuantity: 440,
+      requiredUnit: 'g',
+      totalStockBase: 440,
+      availableQuantity: 440,
+      availableUnit: 'g',
+      missingBase: 0,
+      missingQuantity: 0,
+      status: 'available'
+    })
+    expect(calc.requirements[0].sources[0]).toMatchObject({
+      portions: 2,
+      quantity: 440,
+      unit: 'g'
+    })
+    expect(calc.requirements[0].plannedDeductions).toEqual([
+      {
+        inventoryItemId: 'inv-chk',
+        label: 'Chicken Breast',
+        brand: '',
+        deductedBase: 440,
+        deductedQuantity: 440,
+        unit: 'g',
+        remainingQuantity: 0
+      }
+    ])
+
+    const preparedAt = '2026-12-29T10:00:00.000Z'
+    const { updatedInventory, completedSnapshot } = applyBatchDeductions(
+      batch,
+      [recipe],
+      inventory,
+      preparedAt
+    )
+    expect(inventory).toEqual(originalInventory)
+    expect(updatedInventory[0].quantity).toBe(0)
+    expect(completedSnapshot.totalPortions).toBe(2)
+    expect(completedSnapshot.totalMacros).toEqual({ protein: 88, carbs: 110, fat: 22 })
+    expect(completedSnapshot.dishes).toEqual([
+      {
+        dishId: 'dsh-mult',
+        recipeId: 'rcp-mult',
+        recipeTitle: 'Chicken Rice Bowl',
+        portions: 2,
+        multiplier: 1.1,
+        macrosPerPortion: { protein: 44, carbs: 55, fat: 11 },
+        totalMacros: { protein: 88, carbs: 110, fat: 22 },
+        resolvedIngredients: [
+          {
+            ingredientId: 'ing-chicken',
+            choice: 'primary',
+            label: 'Chicken Breast',
+            quantityPerPortion: 220,
+            totalQuantity: 440,
+            unit: 'g'
+          }
+        ]
+      }
+    ])
+  })
+
+  it('defaults legacy BatchDish without multiplier to 1 and writes multiplier: 1 in completedSnapshot', () => {
+    const recipe = makeRecipe({
+      id: 'rcp-leg',
+      title: 'Legacy Oats',
+      macrosPerPortion: { protein: 12, carbs: 40, fat: 5 },
+      ingredients: [{ id: 'i-1', primary: { label: 'Oats', quantity: 80, unit: 'g' } }]
+    })
+    const batch = makeBatch({
+      id: 'bat-leg',
+      title: 'Legacy Prep',
+      dishes: [
+        {
+          dishId: 'dsh-leg',
+          recipeId: 'rcp-leg',
+          portions: 2,
+          ingredientChoices: { 'i-1': 'primary' }
+        }
+      ]
+    })
+    const inventory = [makeItem({ id: 'inv-oats', label: 'Oats', quantity: 160, unit: 'g' })]
+
+    const calc = calculateBatchRequirements(batch, [recipe], inventory)
+    expect(calc.canComplete).toBe(true)
+    expect(calc.requirements[0].requiredQuantity).toBe(160)
+    expect(calc.totalMacros).toEqual({ protein: 24, carbs: 80, fat: 10 })
+
+    const { updatedInventory, completedSnapshot } = applyBatchDeductions(
+      batch,
+      [recipe],
+      inventory,
+      '2026-12-29T10:00:00.000Z'
+    )
+    expect(updatedInventory[0].quantity).toBe(0)
+    expect(completedSnapshot.dishes[0].multiplier).toBe(1)
+    expect(completedSnapshot.dishes[0].macrosPerPortion).toEqual({ protein: 12, carbs: 40, fat: 5 })
+    expect(completedSnapshot.dishes[0].resolvedIngredients[0]).toMatchObject({
+      quantityPerPortion: 80,
+      totalQuantity: 160
+    })
   })
 })

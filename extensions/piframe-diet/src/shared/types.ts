@@ -373,6 +373,7 @@ export interface BatchDish {
   dishId: string
   recipeId: string
   portions: number
+  multiplier?: number
   ingredientChoices: Record<string, 'primary' | 'alternative'>
 }
 
@@ -390,6 +391,7 @@ export interface BatchDishSnapshot {
   recipeId: string
   recipeTitle: string
   portions: number
+  multiplier?: number
   macrosPerPortion: Macros
   totalMacros: Macros
   resolvedIngredients: Array<{
@@ -527,6 +529,164 @@ export interface UpdateBatchInput {
 
 export interface CompleteBatchOptions {
   preparedAt?: string
+}
+
+// =============================================================================
+// Regime Types
+// =============================================================================
+
+export type RegimeMealSlot = 'breakfast' | 'lunch' | 'dinner' | 'other'
+export type RegimeEntryStatus = 'planned' | 'consumed'
+export type RegimeEntrySource = 'batch' | 'cookbook' | 'inventory'
+
+export interface RegimeDeductionRecord extends BatchDeductionRecord {
+  macros: Macros
+  macroBasis: MacroBasis
+}
+
+export interface RegimeConsumedSnapshot {
+  title: string
+  macros: Macros
+  kcal: number
+  macrosUnavailable?: boolean
+  batchTitle?: string
+  multiplier?: number
+  deductions: RegimeDeductionRecord[]
+}
+
+export interface RegimeEntryBase {
+  id: string
+  date: string
+  mealSlot: RegimeMealSlot
+  status: RegimeEntryStatus
+  notes?: string
+  createdAt: string
+  updatedAt: string
+  consumedAt: string | null
+  consumedSnapshot?: RegimeConsumedSnapshot
+}
+
+export interface RegimeBatchEntry extends RegimeEntryBase {
+  source: 'batch'
+  batchId: string
+  dishId: string
+  portions: number
+}
+
+export interface RegimeCookbookEntry extends RegimeEntryBase {
+  source: 'cookbook'
+  recipeId: string
+  portions: number
+  multiplier: number
+  ingredientChoices: Record<string, 'primary' | 'alternative'>
+}
+
+export interface RegimeInventoryEntry extends RegimeEntryBase {
+  source: 'inventory'
+  inventoryItemId: string
+  quantity: number
+  unit: string
+}
+
+export type RegimeEntry = RegimeBatchEntry | RegimeCookbookEntry | RegimeInventoryEntry
+
+export interface RegimeDayFile {
+  version: 1
+  date: string
+  entries: RegimeEntry[]
+}
+
+export interface BatchDishPortionUsage {
+  batchId: string
+  dishId: string
+  batchTitle: string
+  batchStatus: BatchStatus
+  recipeId: string
+  recipeTitle: string
+  multiplier: number
+  macrosPerPortion: Macros
+  kcalPerPortion: number
+  totalPortions: number
+  consumedPortions: number
+  plannedPortions: number
+  remainingForConsumption: number
+  remainingUnallocated: number
+}
+
+export interface RegimeMacroTotals {
+  macros: Macros
+  kcal: number
+  entryCount: number
+}
+
+export interface RegimeEntryView {
+  entry: RegimeEntry
+  title: string
+  subtitle?: string
+  macros: Macros
+  kcal: number
+  macrosUnavailable: boolean
+  canConsume: boolean
+  blockers: string[]
+  shortfalls: BatchRequirement[]
+  plannedDeductions: BatchPlannedDeduction[]
+}
+
+export interface RegimeDayView {
+  date: string
+  entries: RegimeEntryView[]
+  consumedTotals: RegimeMacroTotals
+  plannedTotals: RegimeMacroTotals
+  fullDayTotals: RegimeMacroTotals
+  slotTotals: Record<RegimeMealSlot, { consumed: RegimeMacroTotals; fullDay: RegimeMacroTotals }>
+}
+
+export interface AddRegimeEntryBaseInput {
+  date: string
+  mealSlot: RegimeMealSlot
+  notes?: string
+  consumeNow?: boolean
+}
+
+export type AddRegimeEntryInput =
+  | (AddRegimeEntryBaseInput & {
+      source: 'batch'
+      batchId: string
+      dishId: string
+      portions: number
+    })
+  | (AddRegimeEntryBaseInput & {
+      source: 'cookbook'
+      recipeId: string
+      portions: number
+      multiplier?: number
+      ingredientChoices?: Record<string, 'primary' | 'alternative'>
+    })
+  | (AddRegimeEntryBaseInput & {
+      source: 'inventory'
+      inventoryItemId: string
+      quantity: number
+      unit: string
+    })
+
+export interface UpdateRegimeEntryInput {
+  newDate?: string
+  mealSlot?: RegimeMealSlot
+  notes?: string | null
+  batchId?: string
+  dishId?: string
+  recipeId?: string
+  portions?: number
+  multiplier?: number
+  ingredientChoices?: Record<string, 'primary' | 'alternative'>
+  inventoryItemId?: string
+  quantity?: number
+  unit?: string
+  expectedUpdatedAt?: string
+}
+
+export interface ConsumeRegimeEntryOptions {
+  consumedAt?: string
 }
 
 // =============================================================================
