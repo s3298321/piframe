@@ -262,7 +262,11 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
               >
                 {label}
                 {id === 'ledger' && reviewCount > 0 ? (
-                  <span className="fin-review-pill">{reviewCount}</span>
+                  <span
+                    className="fin-review-dot"
+                    title={`${reviewCount} ${reviewCount === 1 ? 'entry needs' : 'entries need'} review`}
+                    aria-label={`${reviewCount} ${reviewCount === 1 ? 'entry needs' : 'entries need'} review`}
+                  />
                 ) : null}
               </Button>
             ))}
