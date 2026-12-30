@@ -46,7 +46,7 @@ const COMPOSIO_SEARCH_QUERY =
   'list google calendars, list google calendar events, create update delete google calendar event'
 
 const TOOLKIT_AUTH_TEXT_RE =
-  /connection_required|COMPOSIO_MANAGE_CONNECTIONS|no active connection|active connection.*required|toolkit.*not.*connected|connect.*google\s*calendar|not\s+connected.*googlecalendar/i
+  /connection_required|COMPOSIO_MANAGE_CONNECTIONS|no active connection|active connection.*required|toolkit.*not.*connected|not\s+connected.*googlecalendar|(?:please\s+|must\s+|need\s+to\s+)connect\s+(?:your\s+)?google\s*calendar|google\s*calendar\s+(?:is\s+)?(?:not\s+connected|disconnected|requires\s+(?:auth|connection|re-?authentication))/i
 
 const SYNC_TOKEN_EXPIRED_RE =
   /\b410\b.*sync|sync\s*token.*(no longer valid|expired|invalid)|full\s*sync\s*required|fullSyncRequired/i
@@ -152,7 +152,8 @@ function extractErrorTextFromObject(obj: Record<string, unknown>): string | null
   return null
 }
 
-function isSyncTokenExpiredError(value: unknown): boolean {
+function isSyncTokenExpiredError(value: unknown, depth = 0): boolean {
+  if (depth > 5 || value === null || value === undefined) return false
   if (typeof value === 'string') {
     return SYNC_TOKEN_EXPIRED_RE.test(value)
   }
@@ -166,6 +167,12 @@ function isSyncTokenExpiredError(value: unknown): boolean {
   const errText = extractErrorTextFromObject(value)
   if (errText && SYNC_TOKEN_EXPIRED_RE.test(errText)) return true
   if (typeof value.status === 'string' && SYNC_TOKEN_EXPIRED_RE.test(value.status)) return true
+  for (const nestedKey of ['error', 'data', 'response_data', 'result', 'response']) {
+    const nested = value[nestedKey]
+    if (!isPlainObject(nested)) continue
+    if (Array.isArray(nested.items) || Array.isArray(nested.events)) continue
+    if (isSyncTokenExpiredError(nested, depth + 1)) return true
+  }
   return false
 }
 
@@ -173,12 +180,16 @@ function isSessionExpiredMessage(message: string): boolean {
   return SESSION_EXPIRED_RE.test(message)
 }
 
-function checkToolkitConnectionStatuses(payload: unknown): CalendarSyncAuthRequiredError | null {
+function checkToolkitConnectionStatuses(
+  payload: unknown
+): CalendarSyncAuthRequiredError | 'active' | null {
   if (!isPlainObject(payload)) return null
   const containers: Record<string, unknown>[] = [payload]
   if (isPlainObject(payload.data)) containers.push(payload.data)
   if (isPlainObject(payload.response_data)) containers.push(payload.response_data)
   if (isPlainObject(payload.result)) containers.push(payload.result)
+
+  let confirmedActive = false
 
   for (const container of containers) {
     const statuses = container.toolkit_connection_statuses
@@ -205,9 +216,18 @@ function checkToolkitConnectionStatuses(payload: unknown): CalendarSyncAuthRequi
           { layer: 'toolkit', connectUrl }
         )
       }
+      const active =
+        entry.has_active_connection === true ||
+        entry.active === true ||
+        entry.connected === true ||
+        statusText === 'active' ||
+        statusText === 'connected'
+      if (active) {
+        confirmedActive = true
+      }
     }
   }
-  return null
+  return confirmedActive ? 'active' : null
 }
 
 /**
@@ -217,13 +237,15 @@ function checkToolkitConnectionStatuses(payload: unknown): CalendarSyncAuthRequi
  */
 function detectToolkitAuthError(
   payload: unknown,
-  isErrorEnvelope = false
+  isErrorEnvelope = false,
+  confirmedActive = false
 ): CalendarSyncAuthRequiredError | null {
-  const statusErr = checkToolkitConnectionStatuses(payload)
-  if (statusErr) return statusErr
+  const statusCheck = checkToolkitConnectionStatuses(payload)
+  if (statusCheck instanceof CalendarSyncAuthRequiredError) return statusCheck
+  const isActive = confirmedActive || statusCheck === 'active'
 
   if (typeof payload === 'string') {
-    if (TOOLKIT_AUTH_TEXT_RE.test(payload)) {
+    if (isErrorEnvelope && !isActive && TOOLKIT_AUTH_TEXT_RE.test(payload)) {
       return new CalendarSyncAuthRequiredError(
         'Connect Google Calendar in Composio to resume sync.',
         { layer: 'toolkit', connectUrl: findConnectUrl(payload) }
@@ -247,21 +269,31 @@ function detectToolkitAuthError(
     codeValue === 'connection_required' ||
     codeValue === 'auth_required'
 
-  const metaFields = [
+  const errorFields = [
     payload.error,
     payload.error_message,
     payload.errorMessage,
-    payload.message,
     payload.status,
     payload.code,
-    payload.required_action,
-    payload.recommended_action,
-    payload.next_step,
     payload.toolkit_connection_status,
     payload.connection_status
   ]
 
-  for (const field of metaFields) {
+  const advisoryFields = [
+    payload.message,
+    payload.required_action,
+    payload.recommended_action,
+    payload.next_step
+  ]
+
+  const fieldsToScan =
+    failed && !isActive
+      ? [...errorFields, ...advisoryFields]
+      : isActive && !failed
+        ? []
+        : errorFields
+
+  for (const field of fieldsToScan) {
     if (typeof field === 'string' && TOOLKIT_AUTH_TEXT_RE.test(field)) {
       return new CalendarSyncAuthRequiredError(
         'Connect Google Calendar in Composio to resume sync.',
@@ -269,7 +301,7 @@ function detectToolkitAuthError(
       )
     }
     if (isPlainObject(field)) {
-      const nested = detectToolkitAuthError(field, failed)
+      const nested = detectToolkitAuthError(field, failed, isActive)
       if (nested) {
         return new CalendarSyncAuthRequiredError(nested.message, {
           layer: 'toolkit',
@@ -300,7 +332,7 @@ function detectToolkitAuthError(
     if (isPlainObject(nested)) {
       // Do not inspect event payload objects or lists that already carry `items`.
       if (Array.isArray(nested.items) || Array.isArray(nested.events)) continue
-      const inner = detectToolkitAuthError(nested, failed)
+      const inner = detectToolkitAuthError(nested, failed, isActive)
       if (inner) {
         return new CalendarSyncAuthRequiredError(inner.message, {
           layer: 'toolkit',
@@ -661,8 +693,12 @@ function normalizeRemoteEvent(
   const status = normalizeStatus(obj.status ?? fallback?.event?.status)
   const deleted = status === 'cancelled' || obj.deleted === true
 
-  const startInfo = extractDateBound(obj.start ?? obj.start_datetime ?? obj.startDateTime)
-  const endInfo = extractDateBound(obj.end ?? obj.end_datetime ?? obj.endDateTime)
+  const startInfo = extractDateBound(
+    obj.start ?? obj.start_datetime ?? obj.startDateTime ?? obj.start_date ?? obj.startDate
+  )
+  const endInfo = extractDateBound(
+    obj.end ?? obj.end_datetime ?? obj.endDateTime ?? obj.end_date ?? obj.endDate
+  )
 
   let allDay = fallback?.event?.allDay ?? false
   let start = fallback?.event?.start ?? ''

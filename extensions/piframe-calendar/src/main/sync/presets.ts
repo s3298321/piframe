@@ -115,7 +115,40 @@ function isObjectPropertySchema(schema: Record<string, unknown> | undefined): bo
 function isStringArrayItemSchema(schema: Record<string, unknown> | undefined): boolean {
   if (!schema) return false
   const items = schema.items
-  return isPlainObject(items) && items.type === 'string'
+  if (isPlainObject(items) && items.type === 'string') return true
+  if (Array.isArray(schema.anyOf)) {
+    return schema.anyOf.some((entry) => isPlainObject(entry) && isStringArrayItemSchema(entry))
+  }
+  if (Array.isArray(schema.oneOf)) {
+    return schema.oneOf.some((entry) => isPlainObject(entry) && isStringArrayItemSchema(entry))
+  }
+  return false
+}
+
+function isStringPropertySchema(schema: Record<string, unknown> | undefined): boolean {
+  if (!schema) return false
+  if (schema.type === 'string') return true
+  if (
+    Array.isArray(schema.type) &&
+    schema.type.includes('string') &&
+    !schema.type.includes('array')
+  ) {
+    return true
+  }
+  const union = Array.isArray(schema.anyOf)
+    ? schema.anyOf
+    : Array.isArray(schema.oneOf)
+      ? schema.oneOf
+      : null
+  if (union) {
+    const nonNull = union.filter((entry) => isPlainObject(entry) && entry.type !== 'null')
+    return (
+      nonNull.length > 0 &&
+      nonNull.some((entry) => isPlainObject(entry) && isStringPropertySchema(entry)) &&
+      !nonNull.some((entry) => isPlainObject(entry) && entry.type === 'array')
+    )
+  }
+  return false
 }
 
 function compactIsoDateToRfc5545(value: string, allDay: boolean): string {
@@ -415,7 +448,8 @@ export function buildSchemaMappedArgs(
   const event = values.event
   if (!event) return args
 
-  if (operation === 'updateEvent' && values.eventId !== undefined) {
+  const isUpdate = operation === 'updateEvent'
+  if (isUpdate && values.eventId !== undefined) {
     const key = resolveKey('eventId', ['event_id', 'eventId', 'id'], 'event_id', 'eventId')
     if (key) args[key] = values.eventId
   }
@@ -423,7 +457,7 @@ export function buildSchemaMappedArgs(
   const titleKey = resolveKey('title', ['summary', 'title', 'name'], 'summary', 'summary')
   if (titleKey) args[titleKey] = event.title
 
-  if (event.description) {
+  if (event.description || (isUpdate && event.description !== undefined)) {
     const descKey = resolveKey(
       'description',
       ['description', 'body', 'notes'],
@@ -433,7 +467,7 @@ export function buildSchemaMappedArgs(
     if (descKey) args[descKey] = event.description
   }
 
-  if (event.location) {
+  if (event.location || (isUpdate && event.location !== undefined)) {
     const locKey = resolveKey('location', ['location', 'place'], 'location', 'location')
     if (locKey) args[locKey] = event.location
   }
@@ -504,7 +538,7 @@ export function buildSchemaMappedArgs(
     }
   }
 
-  if (event.attendees && event.attendees.length > 0 && hasSchemaProps) {
+  if (event.attendees && (event.attendees.length > 0 || isUpdate) && hasSchemaProps) {
     const attKey = pickProp(props, ['attendees'], customArgMap?.attendees)
     if (attKey) {
       if (isStringArrayItemSchema(props[attKey])) {
@@ -523,7 +557,7 @@ export function buildSchemaMappedArgs(
     const recKey = pickProp(props, ['recurrence'], customArgMap?.recurrence)
     if (recKey) {
       const lines = formatRecurrenceLines(event)
-      args[recKey] = props[recKey]?.type === 'string' ? lines[0] : lines
+      args[recKey] = isStringPropertySchema(props[recKey]) ? lines[0] : lines
     }
   }
 

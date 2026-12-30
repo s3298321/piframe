@@ -1037,4 +1037,170 @@ describe('createMcpCalendarSyncAdapter', () => {
       allDay: false
     })
   })
+
+  it('does not trigger toolkit auth on active connections with guidance, success messages, or connection-timeout errors', async () => {
+    const routerTools: ExtensionMcpToolDescriptor[] = [
+      { name: 'COMPOSIO_SEARCH_TOOLS', inputSchema: { type: 'object', properties: {} } },
+      { name: 'COMPOSIO_MULTI_EXECUTE_TOOL', inputSchema: { type: 'object', properties: {} } }
+    ]
+
+    const mcpActive = makeMockMcp(routerTools, async (_server, toolName) => {
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonTextResult({
+          data: {
+            session_id: 'sess_active',
+            toolkit_connection_statuses: [
+              { toolkit: 'googlecalendar', has_active_connection: true }
+            ],
+            recommended_action: 'Use COMPOSIO_MANAGE_CONNECTIONS only if a toolkit is inactive.',
+            message: 'Successfully connected to Google Calendar'
+          }
+        })
+      }
+      return jsonTextResult({
+        successful: true,
+        message: 'Successfully connected to Google Calendar',
+        data: { results: [{ tool_slug: 'GOOGLECALENDAR_EVENTS_LIST', response: { successful: true, data: { items: [] } } }] }
+      })
+    })
+
+    const activeAdapter = createMcpCalendarSyncAdapter({
+      mcp: mcpActive,
+      serverName: 'rube',
+      preset: 'auto'
+    })
+    const probe = await activeAdapter.probe()
+    expect(probe.ok).toBe(true)
+    expect(probe.authRequired).toBeUndefined()
+
+    const mcpTimeout = makeMockMcp(DIRECT_TOOLS, async () =>
+      jsonTextResult({
+        successful: false,
+        error: 'Failed to connect to Google Calendar: ETIMEDOUT'
+      })
+    )
+    const timeoutAdapter = createMcpCalendarSyncAdapter({
+      mcp: mcpTimeout,
+      serverName: 'composio',
+      preset: 'auto'
+    })
+    await expect(timeoutAdapter.pullChanges({ remoteCalendarId: 'primary' })).rejects.not.toBeInstanceOf(
+      CalendarSyncAuthRequiredError
+    )
+  })
+
+  it('maps nested Google API v3 410 error envelopes to fullSyncRequired=true', async () => {
+    const mcp = makeMockMcp(DIRECT_TOOLS, async (_server, toolName, args) => {
+      if (toolName === 'GOOGLECALENDAR_EVENTS_LIST' && args?.sync_token === 'stale-1') {
+        return jsonTextResult({ error: { code: 410, message: 'Gone' } }, true)
+      }
+      return jsonTextResult({ successful: false, data: { status_code: 410, message: 'Gone' } })
+    })
+
+    const adapter = createMcpCalendarSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'auto'
+    })
+
+    expect(
+      await adapter.pullChanges({ remoteCalendarId: 'primary', syncToken: 'stale-1' })
+    ).toEqual({ events: [], fullSyncRequired: true })
+    expect(
+      await adapter.pullChanges({ remoteCalendarId: 'primary', syncToken: 'stale-2' })
+    ).toEqual({ events: [], fullSyncRequired: true })
+  })
+
+  it('parses inbound start_date/end_date all-day payloads', async () => {
+    const mcp = makeMockMcp(DIRECT_TOOLS, async () =>
+      jsonTextResult({
+        data: {
+          items: [
+            {
+              id: 'all_day_snake',
+              summary: 'Company Retreat',
+              start_date: '2026-12-28',
+              end_date: '2026-12-30'
+            }
+          ]
+        }
+      })
+    )
+
+    const adapter = createMcpCalendarSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'auto'
+    })
+
+    const pulled = await adapter.pullChanges({ remoteCalendarId: 'primary' })
+    expect(pulled.events[0]).toMatchObject({
+      remoteId: 'all_day_snake',
+      title: 'Company Retreat',
+      start: '2026-12-28',
+      end: '2026-12-30',
+      allDay: true
+    })
+  })
+
+  it('preserves cleared description, location, and attendees on updateEvent and unwraps nullable anyOf schemas', () => {
+    const args = buildSchemaMappedArgs(
+      'updateEvent',
+      {
+        type: 'object',
+        properties: {
+          calendar_id: { type: 'string' },
+          event_id: { type: 'string' },
+          summary: { type: 'string' },
+          description: { type: 'string' },
+          location: { type: 'string' },
+          start_datetime: { type: 'string' },
+          end_datetime: { type: 'string' },
+          attendees: {
+            anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }]
+          },
+          recurrence: {
+            anyOf: [{ type: 'string' }, { type: 'null' }]
+          }
+        }
+      },
+      {
+        calendarId: 'primary',
+        eventId: 'evt_r_1',
+        event: makeSampleEvent({
+          description: '',
+          location: '',
+          attendees: [],
+          recurrence: { rrule: 'FREQ=WEEKLY;BYDAY=MO' }
+        })
+      }
+    )
+
+    expect(args.description).toBe('')
+    expect(args.location).toBe('')
+    expect(args.attendees).toEqual([])
+    expect(args.recurrence).toBe('RRULE:FREQ=WEEKLY;BYDAY=MO')
+
+    const createArgs = buildSchemaMappedArgs(
+      'createEvent',
+      {
+        type: 'object',
+        properties: {
+          calendar_id: { type: 'string' },
+          summary: { type: 'string' },
+          start_datetime: { type: 'string' },
+          end_datetime: { type: 'string' },
+          attendees: {
+            anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }]
+          }
+        }
+      },
+      {
+        calendarId: 'primary',
+        event: makeSampleEvent({ attendees: [{ email: 'bob@example.com', name: 'Bob' }] })
+      }
+    )
+
+    expect(createArgs.attendees).toEqual(['bob@example.com'])
+  })
 })
