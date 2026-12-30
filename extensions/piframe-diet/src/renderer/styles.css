@@ -118,22 +118,30 @@
   font-weight: 500;
 }
 
-.diet-root .pf-icon-btn {
+.diet-root .pf-icon-btn,
+.diet-dialog .pf-icon-btn,
+.diet-popover .pf-icon-btn {
   border-color: transparent;
   background: transparent;
 }
 
-.diet-root .pf-icon-btn:not(.pf-icon-btn--danger) {
+.diet-root .pf-icon-btn:not(.pf-icon-btn--danger),
+.diet-dialog .pf-icon-btn:not(.pf-icon-btn--danger),
+.diet-popover .pf-icon-btn:not(.pf-icon-btn--danger) {
   color: var(--fg);
 }
 
-.diet-root .pf-icon-btn:not(.pf-icon-btn--danger):not(:disabled):hover {
+.diet-root .pf-icon-btn:not(.pf-icon-btn--danger):not(:disabled):hover,
+.diet-dialog .pf-icon-btn:not(.pf-icon-btn--danger):not(:disabled):hover,
+.diet-popover .pf-icon-btn:not(.pf-icon-btn--danger):not(:disabled):hover {
   background: var(--hover-bg);
   border-color: transparent;
   color: var(--fg);
 }
 
-.diet-root .pf-icon-btn--danger:not(:disabled):hover {
+.diet-root .pf-icon-btn--danger:not(:disabled):hover,
+.diet-dialog .pf-icon-btn--danger:not(:disabled):hover,
+.diet-popover .pf-icon-btn--danger:not(:disabled):hover {
   background: var(--err-bg);
   border-color: transparent;
   color: var(--err);
@@ -2044,10 +2052,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-.diet-multiplier-control {
+.diet-multiplier-control,
+.diet-multiplier-input-wrap {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+}
+
+.diet-multiplier-input-wrap .pf-input {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .diet-multiplier-prefix {
