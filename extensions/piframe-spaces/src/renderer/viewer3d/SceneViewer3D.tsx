@@ -340,6 +340,8 @@ export function SceneViewer3D({
     const ndc = new THREE.Vector2()
     let downX = 0
     let downY = 0
+    let lastX = 0
+    let lastY = 0
     let isLooking = false
     let pointerDownOnCanvas = false
 
@@ -348,6 +350,8 @@ export function SceneViewer3D({
       if (!isVisibleRef.current) return
       downX = e.clientX
       downY = e.clientY
+      lastX = e.clientX
+      lastY = e.clientY
       pointerDownOnCanvas = e.button === 0
       if (cameraModeRef.current === 'walk' && e.button === 0) {
         isLooking = true
@@ -356,12 +360,15 @@ export function SceneViewer3D({
 
     const handlePointerMove = (e: PointerEvent) => {
       if (!isLooking || cameraModeRef.current !== 'walk' || !isVisibleRef.current) return
-      const dx = e.movementX
-      const dy = e.movementY
-      walkStateRef.current.yaw -= dx * 0.004
+      const dx = e.clientX - lastX
+      const dy = e.clientY - lastY
+      lastX = e.clientX
+      lastY = e.clientY
+      // Grab-the-world drag-look: dragging right pans view left (+yaw), dragging up tilts view down (-pitch)
+      walkStateRef.current.yaw += dx * 0.004
       walkStateRef.current.pitch = Math.max(
         -WALK_PITCH_LIMIT,
-        Math.min(WALK_PITCH_LIMIT, walkStateRef.current.pitch - dy * 0.004)
+        Math.min(WALK_PITCH_LIMIT, walkStateRef.current.pitch + dy * 0.004)
       )
       camera.rotation.order = 'YXZ'
       camera.rotation.set(walkStateRef.current.pitch, walkStateRef.current.yaw, 0)
