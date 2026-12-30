@@ -37,6 +37,7 @@ export interface CalendarSidebarProps {
   onCreateCalendar: (input: CreateCalendarInput) => Promise<CalendarRecord>
   onUpdateCalendar: (id: string, patch: UpdateCalendarInput) => Promise<CalendarRecord>
   onDeleteCalendar: (id: string) => Promise<void>
+  onError?: (err: unknown) => void
 }
 
 interface CalendarFormState {
@@ -57,7 +58,8 @@ export function CalendarSidebar({
   onToggleCalendar,
   onCreateCalendar,
   onUpdateCalendar,
-  onDeleteCalendar
+  onDeleteCalendar,
+  onError
 }: CalendarSidebarProps): JSX.Element {
   const [miniMonth, setMiniMonth] = useState(anchorDate)
   const [formState, setFormState] = useState<CalendarFormState | null>(null)
@@ -271,6 +273,7 @@ export function CalendarSidebar({
       {formState && (
         <Dialog
           className="cal-dialog"
+          dismissible={!confirmDelete}
           ariaLabel={formState.mode === 'create' ? 'New calendar' : 'Edit calendar'}
           onClose={() => setFormState(null)}
         >
@@ -343,7 +346,9 @@ export function CalendarSidebar({
             const target = confirmDelete
             setConfirmDelete(null)
             if (confirmed) {
-              void onDeleteCalendar(target.id)
+              void onDeleteCalendar(target.id).catch((err: unknown) => {
+                onError?.(err)
+              })
             }
           }}
         />

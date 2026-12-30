@@ -79,6 +79,7 @@ export interface UseCalendarDataResult {
   loading: boolean
   syncingNow: boolean
   error: string | null
+  reportError: (err: unknown) => void
   clearError: () => void
   refresh: () => Promise<void>
   syncNow: () => Promise<void>
@@ -274,6 +275,11 @@ export function useCalendarData(
     loading,
     syncingNow,
     error,
+    reportError: useCallback((err: unknown) => {
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    }, []),
     clearError: useCallback(() => setError(null), []),
     refresh: fetchSnapshot,
     syncNow,

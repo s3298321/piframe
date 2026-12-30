@@ -4,7 +4,7 @@ import type { SettingsTabExtensionContext } from '../shared/types'
 import { SettingsApp } from './SettingsApp'
 import calendarCss from './styles.css?inline'
 
-const STYLE_ID = 'piframe-calendar-styles'
+const STYLE_ID = 'piframe-calendar-settings-styles'
 const calendarStyles = createStyleManager(STYLE_ID, calendarCss)
 
 export function mount(container: HTMLElement, ctx: SettingsTabExtensionContext): () => void {

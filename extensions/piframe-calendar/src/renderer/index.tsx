@@ -179,9 +179,11 @@ export function CalendarApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.El
 
   const handleToggleCalendar = useCallback(
     (cal: CalendarRecord): void => {
-      void data.updateCalendar(cal.id, { visible: cal.visible === false })
+      void data.updateCalendar(cal.id, { visible: cal.visible === false }).catch((err: unknown) => {
+        data.reportError(err)
+      })
     },
-    [data.updateCalendar]
+    [data.updateCalendar, data.reportError]
   )
 
   const eventsByIdRef = useRef(eventsById)
@@ -237,6 +239,12 @@ export function CalendarApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.El
       if (event.metaKey || event.ctrlKey || event.altKey) return
       if (isEditableElement(event.target) || isEditableElement(document.activeElement)) return
       if (dialogState) return
+      if (
+        document.body.querySelector('[role="dialog"], [role="alertdialog"]') ||
+        (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]'))
+      ) {
+        return
+      }
 
       const key = event.key
       if (key === 't' || key === 'T') {
@@ -318,6 +326,7 @@ export function CalendarApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.El
             onCreateCalendar={data.createCalendar}
             onUpdateCalendar={data.updateCalendar}
             onDeleteCalendar={data.deleteCalendar}
+            onError={data.reportError}
           />
         )}
 

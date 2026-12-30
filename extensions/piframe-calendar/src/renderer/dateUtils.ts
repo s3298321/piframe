@@ -348,13 +348,28 @@ export function addMinutesToLocalDateTime(dateTimeLocal: string, minutes: number
   return `${y}-${m}-${day}T${hh}:${mm}`
 }
 
-export function formatIsoForSave(value: string, allDay: boolean): string {
+export function extractIsoOffsetSuffix(iso: string): string {
+  const match = /(Z|[+-]\d{2}:\d{2})$/.exec(iso.trim())
+  return match ? match[1] : ''
+}
+
+export function isSafeHttpUrl(url: string | null | undefined): url is string {
+  return typeof url === 'string' && /^https?:\/\//i.test(url.trim())
+}
+
+export function formatIsoForSave(value: string, allDay: boolean, offsetSuffix = ''): string {
   const trimmed = value.trim()
   if (allDay) {
     return extractDateOnly(trimmed)
   }
+  if (/(Z|[+-]\d{2}:\d{2})$/.test(trimmed)) {
+    return trimmed
+  }
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) {
-    return `${trimmed}:00`
+    return `${trimmed}:00${offsetSuffix}`
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(trimmed)) {
+    return `${trimmed}${offsetSuffix}`
   }
   return trimmed
 }

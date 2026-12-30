@@ -9,7 +9,7 @@ import {
   type StatusDotTone
 } from '@piframe/ui/react'
 import type { CalendarSyncStatusSnapshot } from '../../shared/types'
-import { formatRelativeTimestamp } from '../dateUtils'
+import { formatRelativeTimestamp, isSafeHttpUrl } from '../dateUtils'
 
 export interface SyncStatusPopoverProps {
   status: CalendarSyncStatusSnapshot
@@ -96,7 +96,7 @@ export function SyncStatusPopover({
           </Banner>
         )}
 
-        {status.connectUrl && (
+        {isSafeHttpUrl(status.connectUrl) && (
           <Button
             variant="secondary"
             size="sm"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type JSX } from 'react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import {
   Badge,
   Banner,
@@ -29,7 +29,7 @@ import type {
   SettingsTabExtensionContext,
   SyncLogEntry
 } from '../shared/types'
-import { formatRelativeTimestamp } from './dateUtils'
+import { formatRelativeTimestamp, isSafeHttpUrl } from './dateUtils'
 
 function normalizeLinkedList(value: unknown): CalendarLinkedCalendar[] {
   if (!Array.isArray(value)) return []
@@ -106,6 +106,18 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   const [defaultDuration, setDefaultDuration] = useState('60')
   const [timeFormat, setTimeFormat] = useState<'12h' | '24h'>('24h')
 
+  // Track last loaded/saved inheritable values so onBlur skips redundant writes when unchanged.
+  const loadedValuesRef = useRef({
+    pollIntervalSeconds: 120,
+    lookbackDays: 90,
+    lookaheadDays: 365,
+    defaultDuration: 60,
+    workingHoursStart: 9,
+    workingHoursEnd: 17,
+    defaultTimezone: '',
+    customToolsJson: '{}'
+  })
+
   // On-demand probe state (populated ONLY when clicking Test & Discover)
   const [probing, setProbing] = useState(false)
   const [probeResult, setProbeResult] = useState<CalendarProbeResult | null>(null)
@@ -141,25 +153,45 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
           ? (all['sync.conflictPolicy'] as CalendarConflictPolicy)
           : 'last-write-wins'
       )
-      setPollIntervalSeconds(
-        typeof all['sync.pollIntervalSeconds'] === 'number'
-          ? String(all['sync.pollIntervalSeconds'])
-          : '120'
-      )
-      setAutoPushOnChange(
-        typeof all['sync.autoPushOnChange'] === 'boolean' ? all['sync.autoPushOnChange'] : true
-      )
-      setLookbackDays(
-        typeof all['sync.lookbackDays'] === 'number' ? String(all['sync.lookbackDays']) : '90'
-      )
-      setLookaheadDays(
-        typeof all['sync.lookaheadDays'] === 'number' ? String(all['sync.lookaheadDays']) : '365'
-      )
-      setCustomTools(
+      const loadedPoll =
+        typeof all['sync.pollIntervalSeconds'] === 'number' ? all['sync.pollIntervalSeconds'] : 120
+      const loadedLookback =
+        typeof all['sync.lookbackDays'] === 'number' ? all['sync.lookbackDays'] : 90
+      const loadedLookahead =
+        typeof all['sync.lookaheadDays'] === 'number' ? all['sync.lookaheadDays'] : 365
+      const loadedCustomTools =
         all['sync.mcp.customTools'] && typeof all['sync.mcp.customTools'] === 'object'
           ? (all['sync.mcp.customTools'] as CustomMcpToolMapping)
           : {}
+      const loadedTimezone =
+        typeof all['ui.defaultTimezone'] === 'string' ? all['ui.defaultTimezone'] : ''
+      const loadedWorkStart =
+        typeof all['ui.workingHoursStart'] === 'number' ? all['ui.workingHoursStart'] : 9
+      const loadedWorkEnd =
+        typeof all['ui.workingHoursEnd'] === 'number' ? all['ui.workingHoursEnd'] : 17
+      const loadedDuration =
+        typeof all['ui.defaultEventDurationMinutes'] === 'number'
+          ? all['ui.defaultEventDurationMinutes']
+          : 60
+
+      loadedValuesRef.current = {
+        pollIntervalSeconds: loadedPoll,
+        lookbackDays: loadedLookback,
+        lookaheadDays: loadedLookahead,
+        defaultDuration: loadedDuration,
+        workingHoursStart: loadedWorkStart,
+        workingHoursEnd: loadedWorkEnd,
+        defaultTimezone: loadedTimezone,
+        customToolsJson: JSON.stringify(loadedCustomTools)
+      }
+
+      setPollIntervalSeconds(String(loadedPoll))
+      setAutoPushOnChange(
+        typeof all['sync.autoPushOnChange'] === 'boolean' ? all['sync.autoPushOnChange'] : true
       )
+      setLookbackDays(String(loadedLookback))
+      setLookaheadDays(String(loadedLookahead))
+      setCustomTools(loadedCustomTools)
 
       setDefaultView(
         typeof all['ui.defaultView'] === 'string'
@@ -169,21 +201,11 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
       setWeekStartsOn(
         typeof all['ui.weekStartsOn'] === 'number' ? String(all['ui.weekStartsOn']) : '1'
       )
-      setDefaultTimezone(
-        typeof all['ui.defaultTimezone'] === 'string' ? all['ui.defaultTimezone'] : ''
-      )
-      setWorkingHoursStart(
-        typeof all['ui.workingHoursStart'] === 'number' ? String(all['ui.workingHoursStart']) : '9'
-      )
-      setWorkingHoursEnd(
-        typeof all['ui.workingHoursEnd'] === 'number' ? String(all['ui.workingHoursEnd']) : '17'
-      )
+      setDefaultTimezone(loadedTimezone)
+      setWorkingHoursStart(String(loadedWorkStart))
+      setWorkingHoursEnd(String(loadedWorkEnd))
       setShowWeekNumbers(all['ui.showWeekNumbers'] === true)
-      setDefaultDuration(
-        typeof all['ui.defaultEventDurationMinutes'] === 'number'
-          ? String(all['ui.defaultEventDurationMinutes'])
-          : '60'
-      )
+      setDefaultDuration(String(loadedDuration))
       setTimeFormat(all['ui.timeFormat'] === '12h' ? '12h' : '24h')
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
@@ -435,8 +457,11 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                 value={pollIntervalSeconds}
                 onChange={(e) => setPollIntervalSeconds(e.target.value)}
                 onBlur={() => {
-                  const parsed = Math.max(0, Number.parseInt(pollIntervalSeconds, 10) || 0)
+                  const raw = Number.parseInt(pollIntervalSeconds, 10)
+                  const parsed = Math.max(0, Number.isNaN(raw) ? 0 : raw)
                   setPollIntervalSeconds(String(parsed))
+                  if (parsed === loadedValuesRef.current.pollIntervalSeconds) return
+                  loadedValuesRef.current.pollIntervalSeconds = parsed
                   void writeInheritable('sync.pollIntervalSeconds', parsed)
                 }}
               />
@@ -466,8 +491,11 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                   value={lookbackDays}
                   onChange={(e) => setLookbackDays(e.target.value)}
                   onBlur={() => {
-                    const parsed = Math.max(0, Number.parseInt(lookbackDays, 10) || 0)
+                    const raw = Number.parseInt(lookbackDays, 10)
+                    const parsed = Math.max(0, Number.isNaN(raw) ? 0 : raw)
                     setLookbackDays(String(parsed))
+                    if (parsed === loadedValuesRef.current.lookbackDays) return
+                    loadedValuesRef.current.lookbackDays = parsed
                     void writeInheritable('sync.lookbackDays', parsed)
                   }}
                 />
@@ -478,8 +506,11 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                   value={lookaheadDays}
                   onChange={(e) => setLookaheadDays(e.target.value)}
                   onBlur={() => {
-                    const parsed = Math.max(1, Number.parseInt(lookaheadDays, 10) || 365)
+                    const raw = Number.parseInt(lookaheadDays, 10)
+                    const parsed = Math.max(1, Number.isNaN(raw) ? 365 : raw)
                     setLookaheadDays(String(parsed))
+                    if (parsed === loadedValuesRef.current.lookaheadDays) return
+                    loadedValuesRef.current.lookaheadDays = parsed
                     void writeInheritable('sync.lookaheadDays', parsed)
                   }}
                 />
@@ -517,7 +548,12 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                       onChange={(e) =>
                         setCustomTools((prev) => ({ ...prev, [field]: e.target.value }))
                       }
-                      onBlur={() => void writeInheritable('sync.mcp.customTools', customTools)}
+                      onBlur={() => {
+                        const serialized = JSON.stringify(customTools)
+                        if (serialized === loadedValuesRef.current.customToolsJson) return
+                        loadedValuesRef.current.customToolsJson = serialized
+                        void writeInheritable('sync.mcp.customTools', customTools)
+                      }}
                     />
                   </Field>
                 ))}
@@ -567,12 +603,12 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                 {probeResult.ok
                   ? `Connected to ${probeResult.serverName} (${probeResult.detectedPreset ?? 'custom'}, ${probeResult.toolCount} tools).`
                   : probeResult.error ?? 'Probe failed.'}
-                {probeResult.connectUrl && (
+                {isSafeHttpUrl(probeResult.connectUrl) && (
                   <>
                     {' '}
                     <a
                       className="cal-connect-link"
-                      href={probeResult.connectUrl}
+                      href={probeResult.connectUrl.trim()}
                       target="_blank"
                       rel="noreferrer"
                     >
@@ -785,8 +821,11 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                 value={defaultDuration}
                 onChange={(e) => setDefaultDuration(e.target.value)}
                 onBlur={() => {
-                  const parsed = Math.max(15, Number.parseInt(defaultDuration, 10) || 60)
+                  const raw = Number.parseInt(defaultDuration, 10)
+                  const parsed = Math.max(15, Number.isNaN(raw) ? 60 : raw)
                   setDefaultDuration(String(parsed))
+                  if (parsed === loadedValuesRef.current.defaultDuration) return
+                  loadedValuesRef.current.defaultDuration = parsed
                   void writeInheritable('ui.defaultEventDurationMinutes', parsed)
                 }}
               />
@@ -800,8 +839,11 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                 value={workingHoursStart}
                 onChange={(e) => setWorkingHoursStart(e.target.value)}
                 onBlur={() => {
-                  const parsed = Math.min(23, Math.max(0, Number.parseInt(workingHoursStart, 10) || 0))
+                  const raw = Number.parseInt(workingHoursStart, 10)
+                  const parsed = Math.min(23, Math.max(0, Number.isNaN(raw) ? 0 : raw))
                   setWorkingHoursStart(String(parsed))
+                  if (parsed === loadedValuesRef.current.workingHoursStart) return
+                  loadedValuesRef.current.workingHoursStart = parsed
                   void writeInheritable('ui.workingHoursStart', parsed)
                 }}
               />
@@ -815,8 +857,11 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                 value={workingHoursEnd}
                 onChange={(e) => setWorkingHoursEnd(e.target.value)}
                 onBlur={() => {
-                  const parsed = Math.min(24, Math.max(1, Number.parseInt(workingHoursEnd, 10) || 17))
+                  const raw = Number.parseInt(workingHoursEnd, 10)
+                  const parsed = Math.min(24, Math.max(1, Number.isNaN(raw) ? 17 : raw))
                   setWorkingHoursEnd(String(parsed))
+                  if (parsed === loadedValuesRef.current.workingHoursEnd) return
+                  loadedValuesRef.current.workingHoursEnd = parsed
                   void writeInheritable('ui.workingHoursEnd', parsed)
                 }}
               />
@@ -827,7 +872,12 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                 value={defaultTimezone}
                 placeholder="System timezone"
                 onChange={(e) => setDefaultTimezone(e.target.value)}
-                onBlur={() => void writeInheritable('ui.defaultTimezone', defaultTimezone.trim())}
+                onBlur={() => {
+                  const trimmed = defaultTimezone.trim()
+                  if (trimmed === loadedValuesRef.current.defaultTimezone) return
+                  loadedValuesRef.current.defaultTimezone = trimmed
+                  void writeInheritable('ui.defaultTimezone', trimmed)
+                }}
               />
             </Field>
           </div>

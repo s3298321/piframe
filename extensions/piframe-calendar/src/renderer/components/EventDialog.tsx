@@ -27,9 +27,11 @@ import type {
 } from '../../shared/types'
 import {
   extractDateOnly,
+  extractIsoOffsetSuffix,
   formatDateHeading,
   formatIsoForSave,
   formatTimeFromIso,
+  isSafeHttpUrl,
   toDateTimeInputValue
 } from '../dateUtils'
 
@@ -59,6 +61,8 @@ interface EventDraft {
   allDay: boolean
   start: string
   end: string
+  startOffset: string
+  endOffset: string
   timezone: string
   location: string
   status: CalendarEventStatus
@@ -77,6 +81,8 @@ function eventToDraft(event: CalendarEvent): EventDraft {
     allDay: event.allDay,
     start: event.allDay ? extractDateOnly(event.start) : toDateTimeInputValue(event.start),
     end: event.allDay ? extractDateOnly(event.end) : toDateTimeInputValue(event.end),
+    startOffset: event.allDay ? '' : extractIsoOffsetSuffix(event.start),
+    endOffset: event.allDay ? '' : extractIsoOffsetSuffix(event.end),
     timezone: event.timezone ?? '',
     location: event.location ?? '',
     status: event.status ?? 'confirmed',
@@ -107,6 +113,8 @@ function prefillToDraft(
     allDay,
     start: allDay ? extractDateOnly(startRaw) : toDateTimeInputValue(startRaw),
     end: allDay ? extractDateOnly(endRaw) : toDateTimeInputValue(endRaw),
+    startOffset: allDay ? '' : extractIsoOffsetSuffix(startRaw),
+    endOffset: allDay ? '' : extractIsoOffsetSuffix(endRaw),
     timezone: prefill.timezone ?? defaultTz,
     location: prefill.location ?? '',
     status: prefill.status ?? 'confirmed',
@@ -217,11 +225,11 @@ export function EventDialog({
         const s = extractDateOnly(prev.start)
         const rawEnd = extractDateOnly(prev.end)
         const e = rawEnd <= s ? addDaysDateOnly(s, 1) : rawEnd
-        return { ...prev, allDay: true, start: s, end: e }
+        return { ...prev, allDay: true, start: s, end: e, startOffset: '', endOffset: '' }
       }
       const s = `${extractDateOnly(prev.start)}T09:00`
       const e = `${extractDateOnly(prev.start)}T10:00`
-      return { ...prev, allDay: false, start: s, end: e }
+      return { ...prev, allDay: false, start: s, end: e, startOffset: '', endOffset: '' }
     })
     setDirty(true)
   }
@@ -245,8 +253,8 @@ export function EventDialog({
       setErrorMsg('Event title is required.')
       return
     }
-    const start = formatIsoForSave(draft.start, draft.allDay)
-    const end = formatIsoForSave(draft.end, draft.allDay)
+    const start = formatIsoForSave(draft.start, draft.allDay, draft.startOffset)
+    const end = formatIsoForSave(draft.end, draft.allDay, draft.endOffset)
     if (!start || !end) {
       setErrorMsg('Start and end times are required.')
       return
@@ -365,6 +373,7 @@ export function EventDialog({
       <Dialog
         size="md"
         className="cal-dialog"
+        dismissible={!confirmDelete}
         ariaLabel={mode === 'create' ? 'New calendar event' : (event?.title ?? 'Calendar event')}
         onClose={onClose}
       >
@@ -449,7 +458,7 @@ export function EventDialog({
                   ))}
                 </div>
               )}
-              {event.remote?.htmlLink && (
+              {isSafeHttpUrl(event.remote?.htmlLink) && (
                 <div className="cal-detail-row">
                   <Button
                     variant="ghost"

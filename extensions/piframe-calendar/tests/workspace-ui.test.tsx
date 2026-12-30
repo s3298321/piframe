@@ -662,6 +662,206 @@ describe('piframe-calendar workspace UI', () => {
     expect(container.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Agenda')
     expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Board Sync')
   })
+
+  it('keeps workspace style tag intact when settings tab mounts and unmounts', async () => {
+    const { default: mountWorkspace } = await import('../src/renderer/index')
+    const { default: mountSettings } = await import('../src/renderer/settings')
+
+    const wsHarness = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'calendar.getSnapshot') return makeSnapshot()
+        if (method === 'calendar.setActiveContext') return null
+        return null
+      }
+    })
+    const settingsContainer = document.createElement('div')
+    document.body.appendChild(settingsContainer)
+    const stHarness = createMockSettingsContext({
+      vaultPath: '/tmp/test-vault',
+      projectTrusted: true,
+      rpcImpl: (method) => {
+        if (method === 'calendar.listMcpServers') return []
+        if (method === 'calendar.getSyncStatus') return DEFAULT_SYNC_STATUS
+        if (method === 'calendar.getSyncLogs') return []
+        if (method === 'calendar.getSnapshot') return makeSnapshot()
+        return null
+      }
+    })
+
+    let unmountSettings: (() => void) | null = null
+    await act(async () => {
+      cleanup = mountWorkspace(container, wsHarness.ctx)
+      unmountSettings = mountSettings(settingsContainer, stHarness.ctx)
+      await flushMicrotasks()
+    })
+
+    expect(document.getElementById('piframe-calendar-styles')).not.toBeNull()
+    expect(document.getElementById('piframe-calendar-settings-styles')).not.toBeNull()
+
+    act(() => {
+      unmountSettings?.()
+    })
+    settingsContainer.remove()
+
+    expect(document.getElementById('piframe-calendar-styles')).not.toBeNull()
+    expect(document.getElementById('piframe-calendar-settings-styles')).toBeNull()
+  })
+
+  it('preserves timezone offset suffixes when editing and saving an event', async () => {
+    const { default: mountWorkspace } = await import('../src/renderer/index')
+    const todayPrefix = makeEvent().start.slice(0, 10)
+    const offsetEvent = makeEvent({
+      id: 'evt_offset',
+      title: 'NYC Call',
+      start: `${todayPrefix}T10:00:00-05:00`,
+      end: `${todayPrefix}T11:00:00-05:00`
+    })
+
+    const harness = createMockWorkspaceContext({
+      rpcImpl: (method, params) => {
+        if (method === 'calendar.getSnapshot') return makeSnapshot({ events: [offsetEvent] })
+        if (method === 'calendar.setActiveContext') return null
+        if (method === 'calendar.updateEvent') {
+          return { ...offsetEvent, ...(params as Record<string, unknown>) }
+        }
+        return null
+      }
+    })
+
+    await act(async () => {
+      cleanup = mountWorkspace(container, harness.ctx)
+      await flushMicrotasks()
+    })
+
+    await act(async () => {
+      container.querySelector<HTMLElement>('[data-event-id="evt_offset"]')!.click()
+      await flushMicrotasks()
+    })
+    await act(async () => {
+      findButtonByText(document.body.querySelector('[role="dialog"]')!, 'Edit')!.click()
+      await flushMicrotasks()
+    })
+
+    const titleInput = document.body.querySelector<HTMLInputElement>(
+      '[role="dialog"] input[placeholder="Event title"]'
+    )!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(titleInput, 'NYC Call Updated')
+      titleInput.dispatchEvent(new Event('input', { bubbles: true }))
+      await flushMicrotasks()
+    })
+
+    await act(async () => {
+      findButtonByText(document.body.querySelector('[role="dialog"]')!, 'Save')!.click()
+      await flushMicrotasks()
+    })
+
+    expect(harness.rpcCall).toHaveBeenCalledWith(
+      'calendar.updateEvent',
+      expect.objectContaining({
+        id: 'evt_offset',
+        title: 'NYC Call Updated',
+        start: `${todayPrefix}T10:00:00-05:00`,
+        end: `${todayPrefix}T11:00:00-05:00`
+      })
+    )
+  })
+
+  it('closes only the nested ConfirmDialog on Escape and keeps EventDialog open', async () => {
+    const { default: mountWorkspace } = await import('../src/renderer/index')
+    const event = makeEvent({ id: 'evt_esc', title: 'Escape Test' })
+    const harness = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'calendar.getSnapshot') return makeSnapshot({ events: [event] })
+        if (method === 'calendar.setActiveContext') return null
+        return null
+      }
+    })
+
+    await act(async () => {
+      cleanup = mountWorkspace(container, harness.ctx)
+      await flushMicrotasks()
+    })
+
+    await act(async () => {
+      container.querySelector<HTMLElement>('[data-event-id="evt_esc"]')!.click()
+      await flushMicrotasks()
+    })
+    await act(async () => {
+      findButtonByText(document.body.querySelector('[role="dialog"]')!, 'Delete')!.click()
+      await flushMicrotasks()
+    })
+
+    expect(document.body.querySelector('[role="alertdialog"]')).not.toBeNull()
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await flushMicrotasks()
+    })
+
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Escape Test')
+  })
+
+  it('blocks window shortcuts while a sidebar dialog or SyncStatusPopover is open and surfaces updateCalendar errors', async () => {
+    const { default: mountWorkspace } = await import('../src/renderer/index')
+    const harness = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'calendar.getSnapshot') return makeSnapshot()
+        if (method === 'calendar.setActiveContext') return null
+        if (method === 'calendar.updateCalendar') throw new Error('Calendar write failed')
+        return null
+      }
+    })
+
+    await act(async () => {
+      cleanup = mountWorkspace(container, harness.ctx)
+      await flushMicrotasks()
+    })
+
+    // Open New Calendar dialog from sidebar
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Add calendar"]')!.click()
+      await flushMicrotasks()
+    })
+    const headingBefore = container.querySelector('.cal-period-label')?.textContent
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      await flushMicrotasks()
+    })
+    expect(container.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Week')
+    expect(container.querySelector('.cal-period-label')?.textContent).toBe(headingBefore)
+
+    // Close sidebar dialog and open SyncStatusPopover
+    await act(async () => {
+      findButtonByText(document.body.querySelector('[role="dialog"]')!, 'Cancel')!.click()
+      await flushMicrotasks()
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label^="Sync status:"]')!.click()
+      await flushMicrotasks()
+    })
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', bubbles: true }))
+      await flushMicrotasks()
+    })
+    expect(container.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain('Week')
+
+    // Close popover and trigger failing updateCalendar toggle
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await flushMicrotasks()
+    })
+    await act(async () => {
+      findButtonByText(container, 'Personal')!.click()
+      await flushMicrotasks()
+    })
+    expect(container.textContent).toContain('Calendar write failed')
+  })
 })
 
 describe('piframe-calendar settings tab', () => {
@@ -817,6 +1017,124 @@ describe('piframe-calendar settings tab', () => {
     )
     expect(syncToggleNoVault?.disabled).toBe(true)
     expect(container.textContent?.toLowerCase()).toContain('vault')
+
+    // Unmount and mount with untrusted vault (vaultPath set, projectTrusted: false)
+    act(() => {
+      cleanup?.()
+      cleanup = null
+    })
+
+    const untrustedHarness = createMockSettingsContext({
+      vaultPath: '/tmp/test-vault',
+      projectTrusted: false,
+      project: {
+        'sync.linkedCalendars': [
+          {
+            localCalendarId: 'personal',
+            remoteCalendarId: 'primary',
+            remoteCalendarName: 'Untrusted Link',
+            enabled: true
+          }
+        ]
+      },
+      rpcImpl: (method) => {
+        if (method === 'calendar.listMcpServers') return []
+        if (method === 'calendar.getSyncStatus') return DEFAULT_SYNC_STATUS
+        if (method === 'calendar.getSyncLogs') return []
+        if (method === 'calendar.getSnapshot') return makeSnapshot()
+        return null
+      }
+    })
+
+    await act(async () => {
+      cleanup = mountSettings(container, untrustedHarness.ctx)
+      await flushMicrotasks()
+    })
+
+    const syncToggleUntrusted = container.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Enable two-way sync"]'
+    )
+    expect(syncToggleUntrusted?.disabled).toBe(true)
+    expect(container.textContent?.toLowerCase()).toContain('trust')
+    for (const el of [
+      ...Array.from(container.querySelectorAll<HTMLSelectElement>('.cal-link-row select')),
+      ...Array.from(container.querySelectorAll<HTMLButtonElement>('.cal-link-row button'))
+    ]) {
+      expect(el.disabled).toBe(true)
+    }
+  })
+
+  it('skips redundant settings writes on blur when values are unchanged and blocks unsafe connectUrl schemes', async () => {
+    const { default: mountSettings } = await import('../src/renderer/settings')
+    const harness = createMockSettingsContext({
+      vaultPath: '/tmp/test-vault',
+      projectTrusted: true,
+      user: {
+        'sync.mcp.serverName': 'bad-server',
+        'sync.pollIntervalSeconds': 120,
+        'sync.lookbackDays': 90,
+        'sync.lookaheadDays': 365,
+        'ui.defaultTimezone': 'UTC',
+        'ui.defaultEventDurationMinutes': 60,
+        'ui.workingHoursStart': 9,
+        'ui.workingHoursEnd': 17
+      },
+      rpcImpl: (method) => {
+        if (method === 'calendar.listMcpServers') {
+          return [
+            {
+              name: 'bad-server',
+              scope: 'global',
+              enabled: true,
+              transport: 'http',
+              usesOAuth: true,
+              hasStoredOAuthCredentials: false
+            }
+          ]
+        }
+        if (method === 'calendar.getSyncStatus') return DEFAULT_SYNC_STATUS
+        if (method === 'calendar.getSyncLogs') return []
+        if (method === 'calendar.getSnapshot') return makeSnapshot()
+        if (method === 'calendar.probeSync') {
+          return {
+            ok: false,
+            serverName: 'bad-server',
+            detectedPreset: null,
+            toolCount: 0,
+            matchedTools: {},
+            calendars: [],
+            needsAuth: true,
+            connectUrl: 'javascript:alert(1)',
+            error: 'Auth required'
+          }
+        }
+        return null
+      }
+    })
+
+    await act(async () => {
+      cleanup = mountSettings(container, harness.ctx)
+      await flushMicrotasks()
+    })
+
+    // Blur every text/number input without changing values -> zero settingsSet calls
+    const inputs = Array.from(container.querySelectorAll<HTMLInputElement>('input'))
+    expect(inputs.length).toBeGreaterThanOrEqual(6)
+    await act(async () => {
+      for (const input of inputs) {
+        input.dispatchEvent(new FocusEvent('focus', { bubbles: true }))
+        input.dispatchEvent(new FocusEvent('blur', { bubbles: true }))
+      }
+      await flushMicrotasks()
+    })
+    expect(harness.settingsSet).not.toHaveBeenCalled()
+
+    // Probe returns javascript: connectUrl -> must NOT render an anchor
+    await act(async () => {
+      findButtonByText(container, 'Test & Discover')!.click()
+      await flushMicrotasks()
+    })
+    expect(container.querySelector('a.cal-connect-link')).toBeNull()
   })
 })
 
