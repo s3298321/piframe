@@ -336,6 +336,7 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
             <section
               className={`fin-panel ${tab !== 'overview' ? 'fin-panel--parked' : ''}`}
               aria-hidden={tab !== 'overview'}
+              inert={tab !== 'overview'}
             >
               <OverviewView
                 snapshot={snapshot}
@@ -348,9 +349,11 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
             <section
               className={`fin-panel ${tab !== 'spending' ? 'fin-panel--parked' : ''}`}
               aria-hidden={tab !== 'spending'}
+              inert={tab !== 'spending'}
             >
               <SpendingView
                 snapshot={snapshot}
+                rpcClient={rpcClient}
                 subview={spendingSubview}
                 onSubviewChange={setSpendingSubview}
                 onSaveScoreNote={handleSaveScoreNote}
@@ -361,6 +364,7 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
             <section
               className={`fin-panel ${tab !== 'net-worth' ? 'fin-panel--parked' : ''}`}
               aria-hidden={tab !== 'net-worth'}
+              inert={tab !== 'net-worth'}
             >
               <NetWorthView
                 snapshot={snapshot}
@@ -374,6 +378,7 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
             <section
               className={`fin-panel ${tab !== 'portfolio' ? 'fin-panel--parked' : ''}`}
               aria-hidden={tab !== 'portfolio'}
+              inert={tab !== 'portfolio'}
             >
               <PortfolioView
                 snapshot={snapshot}
@@ -387,6 +392,7 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
             <section
               className={`fin-panel ${tab !== 'ledger' ? 'fin-panel--parked' : ''}`}
               aria-hidden={tab !== 'ledger'}
+              inert={tab !== 'ledger'}
             >
               <LedgerView
                 snapshot={snapshot}

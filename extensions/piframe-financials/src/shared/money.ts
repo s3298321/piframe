@@ -47,8 +47,19 @@ function normalizeDecimalString(raw: string, decimalSep?: '.' | ','): string {
   if (!trimmed) return ''
   // Parenthesized accounting negative e.g. "(123.45)"
   const parenNeg = trimmed.startsWith('(') && trimmed.endsWith(')')
-  let cleaned = trimmed.replace(/[^0-9,.+\-]/g, '')
-  if (!cleaned) return ''
+  const unwrapped = parenNeg ? trimmed.slice(1, -1).trim() : trimmed
+  // Strip known currency symbols/codes and spaces (including NBSP / French narrow NBSP \u202f)
+  const withoutCurrency = unwrapped
+    .replace(/(?:EUR|USD|GBP|CHF|JPY|CAD|AUD)/gi, '')
+    .replace(/[€$£¥\s\u00a0\u202f]/g, '')
+
+  // Reject any unexpected non-numeric characters (e.g. "N/A", "abc", "12abc34")
+  if (!withoutCurrency || !/^[+\-]?\d[\d.,]*$|^[+\-]?[.,]\d+$/.test(withoutCurrency)) {
+    throw new Error(`Invalid numeric value: "${raw}"`)
+  }
+
+  let cleaned = withoutCurrency
+  const hasUsdOrAngloSymbol = /[$£¥]/.test(unwrapped) || /\b(?:USD|GBP|CAD|AUD)\b/i.test(unwrapped)
 
   if (decimalSep === ',') {
     cleaned = cleaned.replaceAll('.', '').replace(',', '.')
@@ -56,7 +67,6 @@ function normalizeDecimalString(raw: string, decimalSep?: '.' | ','): string {
     cleaned = cleaned.replaceAll(',', '')
   } else {
     if (cleaned.includes(',') && cleaned.includes('.')) {
-      // Whichever appears last is the decimal separator
       if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
         cleaned = cleaned.replaceAll('.', '').replace(',', '.')
       } else {
@@ -64,7 +74,10 @@ function normalizeDecimalString(raw: string, decimalSep?: '.' | ','): string {
       }
     } else if (cleaned.includes(',')) {
       const parts = cleaned.split(',')
-      if (parts.length === 2 && parts[1].length <= 8) {
+      if (parts.length === 2 && parts[1].length === 3 && hasUsdOrAngloSymbol) {
+        // e.g. "$1,531" -> thousands separator
+        cleaned = cleaned.replaceAll(',', '')
+      } else if (parts.length === 2 && parts[1].length <= 8) {
         cleaned = `${parts[0]}.${parts[1]}`
       } else {
         cleaned = cleaned.replaceAll(',', '')

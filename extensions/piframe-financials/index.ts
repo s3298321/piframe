@@ -41,7 +41,6 @@ import {
   type SetOverrideInput,
   type TransactionQueryFilter
 } from './src/shared/types'
-import { computeSpendingAnalysis } from './src/shared/spending'
 
 export type PiToolContext = NavigationToolContext
 export type PiToolResult<TDetails = unknown> = NavigationToolResult<TDetails>
@@ -268,11 +267,7 @@ export function createFinancialsTools(): PiToolDefinition[] {
         const endDate = typeof rec.endDate === 'string' ? rec.endDate : undefined
         const analysis =
           startDate || endDate
-            ? computeSpendingAnalysis(
-                store.listTransactions({ limit: 100000 }).items,
-                snap.settings,
-                { startDate, endDate }
-              )
+            ? store.getSpendingAnalysis({ startDate, endDate })
             : snap.spendingAnalysis
         return {
           baseCurrency: snap.baseCurrency,

@@ -6,7 +6,7 @@
  */
 
 import { useRef, useState, type JSX } from 'react'
-import { Button, Checkbox, Input, SegmentedControl } from '@piframe/ui/react'
+import { Banner, Button, Checkbox, Input, SegmentedControl } from '@piframe/ui/react'
 import type {
   FinancialsSettings,
   FinancialsSnapshot,
@@ -40,19 +40,65 @@ export function RulesSheet({
 
   const [subtab, setSubtab] = useState<'general' | 'spending' | 'prices'>('general')
   const [settingsDraft, setSettingsDraft] = useState<FinancialsSettings>(snapshot.settings)
-  const [pricesDraft, setPricesDraft] = useState<PriceSourcesConfig>(snapshot.priceSources)
+  const [equitiesJson, setEquitiesJson] = useState<string>(() =>
+    JSON.stringify(snapshot.priceSources.equities, null, 2)
+  )
+  const [cryptoJson, setCryptoJson] = useState<string>(() =>
+    JSON.stringify(snapshot.priceSources.crypto, null, 2)
+  )
+  const [pricesDirty, setPricesDirty] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
   const handleClose = (): void => animateClose(onClose)
 
   const handleSave = async (): Promise<void> => {
+    setErrorMsg(null)
+    let nextPrices: PriceSourcesConfig | null = null
+
+    if (pricesDirty) {
+      let parsedEquities: unknown
+      let parsedCrypto: unknown
+      try {
+        parsedEquities = JSON.parse(equitiesJson)
+      } catch (err) {
+        setErrorMsg(
+          `Invalid Equities JSON: ${err instanceof Error ? err.message : String(err)}`
+        )
+        return
+      }
+      if (!parsedEquities || typeof parsedEquities !== 'object' || Array.isArray(parsedEquities)) {
+        setErrorMsg('Invalid Equities JSON: expected a JSON object.')
+        return
+      }
+      try {
+        parsedCrypto = JSON.parse(cryptoJson)
+      } catch (err) {
+        setErrorMsg(
+          `Invalid Crypto JSON: ${err instanceof Error ? err.message : String(err)}`
+        )
+        return
+      }
+      if (!parsedCrypto || typeof parsedCrypto !== 'object' || Array.isArray(parsedCrypto)) {
+        setErrorMsg('Invalid Crypto JSON: expected a JSON object.')
+        return
+      }
+      nextPrices = {
+        ...snapshot.priceSources,
+        equities: parsedEquities as PriceSourcesConfig['equities'],
+        crypto: parsedCrypto as Record<string, string>
+      }
+    }
+
     setSaving(true)
     try {
       await onSaveSettings(settingsDraft)
-      if (subtab === 'prices') {
-        await onSavePriceSources(pricesDraft)
+      if (nextPrices) {
+        await onSavePriceSources(nextPrices)
       }
       handleClose()
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
       setSaving(false)
     }
@@ -97,6 +143,7 @@ export function RulesSheet({
         </div>
 
         <div className="fin-sheet-body">
+          {errorMsg ? <Banner tone="err">{errorMsg}</Banner> : null}
           {subtab === 'general' ? (
             <div className="fin-sheet-inset">
               <div className="fin-form-grid">
@@ -262,14 +309,11 @@ export function RulesSheet({
                 <textarea
                   className="fin-textarea fin-mono"
                   style={{ minHeight: 140 }}
-                  defaultValue={JSON.stringify(pricesDraft.equities, null, 2)}
-                  onBlur={(e) => {
-                    try {
-                      const parsed = JSON.parse(e.target.value) as PriceSourcesConfig['equities']
-                      setPricesDraft({ ...pricesDraft, equities: parsed })
-                    } catch {
-                      // keep previous valid JSON
-                    }
+                  value={equitiesJson}
+                  onChange={(e) => {
+                    setEquitiesJson(e.target.value)
+                    setPricesDirty(true)
+                    setErrorMsg(null)
                   }}
                 />
               </div>
@@ -278,14 +322,11 @@ export function RulesSheet({
                 <textarea
                   className="fin-textarea fin-mono"
                   style={{ minHeight: 90 }}
-                  defaultValue={JSON.stringify(pricesDraft.crypto, null, 2)}
-                  onBlur={(e) => {
-                    try {
-                      const parsed = JSON.parse(e.target.value) as Record<string, string>
-                      setPricesDraft({ ...pricesDraft, crypto: parsed })
-                    } catch {
-                      // keep previous valid JSON
-                    }
+                  value={cryptoJson}
+                  onChange={(e) => {
+                    setCryptoJson(e.target.value)
+                    setPricesDirty(true)
+                    setErrorMsg(null)
                   }}
                 />
               </div>

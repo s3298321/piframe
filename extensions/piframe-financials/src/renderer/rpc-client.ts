@@ -21,6 +21,7 @@ import {
   type ProjectionState,
   type RecurringMerchantRule,
   type SetOverrideInput,
+  type SpendingAnalysisSummary,
   type TransactionQueryFilter,
   type TransactionQueryResult,
   type ValuationSnapshot
@@ -28,6 +29,10 @@ import {
 
 export interface FinancialsRpcClient {
   getSnapshot: (opts?: { todayIso?: string }) => Promise<FinancialsSnapshot>
+  getSpendingAnalysis: (range?: {
+    startDate?: string
+    endDate?: string
+  }) => Promise<SpendingAnalysisSummary>
   listTransactions: (filter?: TransactionQueryFilter) => Promise<TransactionQueryResult>
   setTransactionOverride: (input: SetOverrideInput) => Promise<FinancialsSnapshot>
   deleteTransactionOverride: (transactionId: string) => Promise<FinancialsSnapshot>
@@ -72,6 +77,8 @@ export interface FinancialsRpcClient {
 export function createFinancialsRpcClient(rpc: ExtensionRpcApi): FinancialsRpcClient {
   return {
     getSnapshot: (opts) => rpc.call<FinancialsSnapshot>('financials.getSnapshot', opts ?? {}),
+    getSpendingAnalysis: (range) =>
+      rpc.call<SpendingAnalysisSummary>('financials.getSpendingAnalysis', range ?? {}),
     listTransactions: (filter) =>
       rpc.call<TransactionQueryResult>('financials.listTransactions', filter ?? {}),
     setTransactionOverride: (input) =>

@@ -6,16 +6,18 @@
  * - Refund Audit: every Refund credit, attribution basis, purchase link & manual link override
  */
 
-import { useMemo, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { Badge, Button, DatePicker, Input, SegmentedControl } from '@piframe/ui/react'
 import { formatMinor } from '../../shared/money'
-import type { FinancialsSnapshot } from '../../shared/types'
+import type { FinancialsSnapshot, SpendingAnalysisSummary } from '../../shared/types'
+import type { FinancialsRpcClient } from '../rpc-client'
 import { SpendingStackedBarChart } from './SvgCharts'
 
 export type SpendingSubview = 'analysis' | 'score' | 'recurring' | 'refunds'
 
 export interface SpendingViewProps {
   snapshot: FinancialsSnapshot
+  rpcClient: FinancialsRpcClient
   subview: SpendingSubview
   onSubviewChange: (next: SpendingSubview) => void
   onSaveScoreNote: (month: string, recommendation: string) => Promise<void>
@@ -24,6 +26,7 @@ export interface SpendingViewProps {
 
 export function SpendingView({
   snapshot,
+  rpcClient,
   subview,
   onSubviewChange,
   onSaveScoreNote,
@@ -32,30 +35,51 @@ export function SpendingView({
   const { spendingAnalysis, spendingScores, recurringMerchants, baseCurrency, settings } = snapshot
   const [filterStart, setFilterStart] = useState(spendingAnalysis.startDate)
   const [filterEnd, setFilterEnd] = useState(spendingAnalysis.endDate)
+  const [customRange, setCustomRange] = useState(false)
+  const [remoteAnalysis, setRemoteAnalysis] = useState<SpendingAnalysisSummary | null>(null)
+  const querySeqRef = useRef(0)
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({})
   const [savingMonth, setSavingMonth] = useState<string | null>(null)
   const [linkDrafts, setLinkDrafts] = useState<Record<string, string>>({})
 
-  // Filter monthly bars client-side when the user narrows the date window
-  const filteredMonthly = useMemo(() => {
-    const startYm = filterStart ? filterStart.slice(0, 7) : ''
-    const endYm = filterEnd ? filterEnd.slice(0, 7) : ''
-    return spendingAnalysis.monthly.filter(
-      (m) => (!startYm || m.month >= startYm) && (!endYm || m.month <= endYm)
-    )
-  }, [spendingAnalysis.monthly, filterStart, filterEnd])
-
-  const filteredTotals = useMemo(() => {
-    let nec = 0
-    let yel = 0
-    let red = 0
-    for (const m of filteredMonthly) {
-      nec += m.necessitiesMinor
-      yel += m.justifiableMinor
-      red += m.unjustifiableMinor
+  useEffect(() => {
+    if (!customRange) {
+      setFilterStart(spendingAnalysis.startDate)
+      setFilterEnd(spendingAnalysis.endDate)
+      setRemoteAnalysis(null)
     }
-    return { nec, yel, red, yelRed: yel + red, total: nec + yel + red }
-  }, [filteredMonthly])
+  }, [customRange, spendingAnalysis.startDate, spendingAnalysis.endDate])
+
+  useEffect(() => {
+    if (!customRange) return
+    let active = true
+    const seq = ++querySeqRef.current
+    void rpcClient
+      .getSpendingAnalysis({
+        startDate: filterStart || undefined,
+        endDate: filterEnd || undefined
+      })
+      .then((res) => {
+        if (!active || seq !== querySeqRef.current) return
+        if (res && Array.isArray(res.monthly)) {
+          setRemoteAnalysis(res)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [customRange, filterStart, filterEnd, rpcClient, snapshot])
+
+  const activeAnalysis = customRange && remoteAnalysis ? remoteAnalysis : spendingAnalysis
+  const filteredMonthly = activeAnalysis.monthly
+  const filteredTotals = {
+    nec: activeAnalysis.necessitiesMinor,
+    yel: activeAnalysis.justifiableMinor,
+    red: activeAnalysis.unjustifiableMinor,
+    yelRed: activeAnalysis.yellowPlusRedMinor,
+    total: activeAnalysis.totalMinor
+  }
 
   const handleSaveNote = async (month: string, currentVal: string): Promise<void> => {
     setSavingMonth(month)
@@ -82,9 +106,37 @@ export function SpendingView({
         />
         {subview === 'analysis' ? (
           <div className="fin-inline-group">
-            <DatePicker value={filterStart} onChange={setFilterStart} aria-label="Spending start date" />
+            <DatePicker
+              value={filterStart}
+              onChange={(val) => {
+                setFilterStart(val)
+                setCustomRange(true)
+              }}
+              aria-label="Spending start date"
+            />
             <span className="fin-subtitle">to</span>
-            <DatePicker value={filterEnd} onChange={setFilterEnd} aria-label="Spending end date" />
+            <DatePicker
+              value={filterEnd}
+              onChange={(val) => {
+                setFilterEnd(val)
+                setCustomRange(true)
+              }}
+              aria-label="Spending end date"
+            />
+            {customRange ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setCustomRange(false)
+                  setFilterStart(spendingAnalysis.startDate)
+                  setFilterEnd(spendingAnalysis.endDate)
+                  setRemoteAnalysis(null)
+                }}
+              >
+                Reset
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -187,7 +239,7 @@ export function SpendingView({
                     </tr>
                   </thead>
                   <tbody>
-                    {spendingAnalysis.reductionTargets.map((t) => (
+                    {activeAnalysis.reductionTargets.map((t) => (
                       <tr key={`${t.group}-${t.category}`}>
                         <td>{t.category}</td>
                         <td>

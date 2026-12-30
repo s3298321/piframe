@@ -137,28 +137,16 @@ function classifyWithCompiled(
     if (c === 'Salaires') {
       flow = 'Income'
       category = 'Salary'
-    } else if (
-      d.includes('revolut') ||
-      /^(vir\. vers |virement vers )?(m )?sergei kravtsov$/.test(d) ||
-      d === 'sergei kravtsov'
-    ) {
+    } else if (d.includes('revolut')) {
       flow = 'Internal transfer'
       category = 'Own-account transfer'
-    } else if (c === 'Virement interne' || d.includes('xpollens')) {
+    } else if (c === 'Virement interne') {
       flow = 'Internal transfer'
       category = 'Savings / other own account'
-    } else if (d.includes('bnp paribas') && tx.sourceDetail.toLowerCase().includes('rachat')) {
+    } else if (tx.sourceDetail.toLowerCase().includes('rachat')) {
       flow = 'Investment transfer'
-      category = 'BNP redemption'
+      category = 'Investment redemption'
       note = 'Confirm product. Redemption proceeds are not salary or investment profit.'
-    } else if (d.includes('boursorama')) {
-      flow = 'Unclassified outflow'
-      category = 'Possible own-account funding'
-      note = 'Confirm whether this card payment funded your own Boursorama account.'
-    } else if (d.includes('audras')) {
-      flow = 'Capital payment'
-      category = 'Property deposit (provisional)'
-      note = 'Confirm purpose of property-related payment.'
     } else if (
       a > 0 &&
       (['Utilities', 'Bank fees', 'Health', 'Taxes and administration'].includes(category) ||
@@ -180,19 +168,11 @@ function classifyWithCompiled(
     if (/etoro|binance|digital assets|investissement|margin trading/.test(d)) {
       flow = 'Investment transfer'
       category = 'Broker / crypto funding'
-    } else if (d.includes('paiement envoyé par') && !d.includes('kravtsov')) {
-      flow = 'Unclassified inflow'
-      category = 'Third-party receipt'
-      note = 'Confirm sale proceeds, refund or other receipt; not an own-account transfer.'
     } else if (d === 'recharge') {
       flow = 'Unclassified inflow'
       category = 'Possible investment withdrawal'
       note = 'Generic recharge; confirm originating account. Excluded from income.'
-    } else if (
-      c === 'Rechargez' ||
-      d.startsWith('to sergei kravtsov') ||
-      d.includes('paiement envoyé par m kravtsov')
-    ) {
+    } else if (c === 'Rechargez') {
       flow = 'Internal transfer'
       category = 'Own-account transfer'
     } else if (c === 'Changes') {

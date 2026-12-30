@@ -7,7 +7,7 @@
  */
 
 import { isValidIsoDate, roundMoney } from './money'
-import { convertViaEcb } from './valuation'
+import { convertViaEcb, isFxDateFresh } from './valuation'
 import type {
   CashTransaction,
   ComputedProperty,
@@ -26,7 +26,11 @@ export function computeNetWorth(input: {
   todayIso: string
 }): NetWorthComputed {
   const { state, valuation, transactions, latestQuotes, baseCurrency, todayIso } = input
-  const fxMap = latestQuotes?.fxUnitsPerEur ?? valuation?.fxUnitsPerEur ?? { EUR: 1.0 }
+  const rawFxDate = latestQuotes?.fxDate ?? valuation?.fxDate ?? null
+  const fxFresh = rawFxDate ? isFxDateFresh(rawFxDate, todayIso) : false
+  const fxMap = fxFresh
+    ? (latestQuotes?.fxUnitsPerEur ?? valuation?.fxUnitsPerEur ?? { EUR: 1.0 })
+    : { EUR: 1.0 }
   const txById = new Map<string, CashTransaction>()
   for (const tx of transactions) {
     txById.set(tx.transactionId, tx)

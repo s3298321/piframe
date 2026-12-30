@@ -97,6 +97,17 @@ export function activate(ctx: PiframeMainContext): () => void {
     return requireStore().listTransactions(filter)
   })
 
+  ctx.registerRpc('financials.getSpendingAnalysis', (params) => {
+    const rec = (params && typeof params === 'object' ? params : {}) as {
+      startDate?: string
+      endDate?: string
+    }
+    return requireStore().getSpendingAnalysis({
+      startDate: typeof rec.startDate === 'string' && rec.startDate ? rec.startDate : undefined,
+      endDate: typeof rec.endDate === 'string' && rec.endDate ? rec.endDate : undefined
+    })
+  })
+
   ctx.registerRpc('financials.setTransactionOverride', (params) => {
     const input = requireObj(params, 'financials.setTransactionOverride') as unknown as SetOverrideInput
     const snap = requireStore().setTransactionOverride(input)

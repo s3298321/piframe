@@ -23,23 +23,37 @@ export function ProjectionView({
 }: ProjectionViewProps): JSX.Element {
   const { projection, projectionState, netWorth, baseCurrency } = snapshot
   const [draft, setDraft] = useState<ProjectionState>(projectionState)
+  const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    setDraft(projectionState)
-  }, [projectionState])
+    if (!dirty) {
+      setDraft(projectionState)
+    }
+  }, [projectionState, dirty])
+
+  const patchDraft = (patch: Partial<ProjectionState>): void => {
+    setDirty(true)
+    setDraft((prev) => ({ ...prev, ...patch }))
+  }
+
+  const updateDraft = (updater: (prev: ProjectionState) => ProjectionState): void => {
+    setDirty(true)
+    setDraft(updater)
+  }
 
   const handleSave = async (): Promise<void> => {
     setSaving(true)
     try {
       await onSaveProjection(draft)
+      setDirty(false)
     } finally {
       setSaving(false)
     }
   }
 
   const handleSeedFromNetWorth = (): void => {
-    setDraft((prev) =>
+    updateDraft((prev) =>
       seedProjectionFromNetWorth(prev, netWorth, new Date().toISOString().slice(0, 10))
     )
   }
@@ -119,7 +133,7 @@ export function ProjectionView({
             <Input
               controlSize="sm"
               value={draft.openingDate}
-              onChange={(e) => setDraft({ ...draft, openingDate: e.target.value })}
+              onChange={(e) => patchDraft({ openingDate: e.target.value })}
             />
           </div>
           <div className="fin-field">
@@ -128,7 +142,7 @@ export function ProjectionView({
               controlSize="sm"
               type="number"
               value={draft.horizonMonths}
-              onChange={(e) => setDraft({ ...draft, horizonMonths: Number(e.target.value) || 12 })}
+              onChange={(e) => patchDraft({ horizonMonths: Number(e.target.value) || 12 })}
             />
           </div>
           <div className="fin-field">
@@ -137,7 +151,7 @@ export function ProjectionView({
               controlSize="sm"
               type="number"
               value={draft.openingCash}
-              onChange={(e) => setDraft({ ...draft, openingCash: Number(e.target.value) || 0 })}
+              onChange={(e) => patchDraft({ openingCash: Number(e.target.value) || 0 })}
             />
           </div>
           <div className="fin-field">
@@ -146,7 +160,7 @@ export function ProjectionView({
               controlSize="sm"
               type="number"
               value={draft.openingPortfolio}
-              onChange={(e) => setDraft({ ...draft, openingPortfolio: Number(e.target.value) || 0 })}
+              onChange={(e) => patchDraft({ openingPortfolio: Number(e.target.value) || 0 })}
             />
           </div>
           <div className="fin-field">
@@ -155,7 +169,7 @@ export function ProjectionView({
               controlSize="sm"
               type="number"
               value={draft.openingRetirement}
-              onChange={(e) => setDraft({ ...draft, openingRetirement: Number(e.target.value) || 0 })}
+              onChange={(e) => patchDraft({ openingRetirement: Number(e.target.value) || 0 })}
             />
           </div>
           <div className="fin-field">
@@ -165,7 +179,7 @@ export function ProjectionView({
               type="number"
               value={draft.monthlyIncomeTarget}
               onChange={(e) =>
-                setDraft({ ...draft, monthlyIncomeTarget: Number(e.target.value) || 0 })
+                patchDraft({ monthlyIncomeTarget: Number(e.target.value) || 0 })
               }
             />
           </div>
@@ -175,7 +189,7 @@ export function ProjectionView({
               controlSize="sm"
               type="number"
               value={draft.greenLivingTarget}
-              onChange={(e) => setDraft({ ...draft, greenLivingTarget: Number(e.target.value) || 0 })}
+              onChange={(e) => patchDraft({ greenLivingTarget: Number(e.target.value) || 0 })}
             />
           </div>
           <div className="fin-field">
@@ -184,7 +198,7 @@ export function ProjectionView({
               controlSize="sm"
               type="number"
               value={draft.yellowTarget}
-              onChange={(e) => setDraft({ ...draft, yellowTarget: Number(e.target.value) || 0 })}
+              onChange={(e) => patchDraft({ yellowTarget: Number(e.target.value) || 0 })}
             />
           </div>
           <div className="fin-field">
@@ -193,7 +207,7 @@ export function ProjectionView({
               controlSize="sm"
               type="number"
               value={draft.redTarget}
-              onChange={(e) => setDraft({ ...draft, redTarget: Number(e.target.value) || 0 })}
+              onChange={(e) => patchDraft({ redTarget: Number(e.target.value) || 0 })}
             />
           </div>
           <div className="fin-field">
@@ -203,7 +217,7 @@ export function ProjectionView({
               type="number"
               value={draft.monthlyInvestmentCeiling}
               onChange={(e) =>
-                setDraft({ ...draft, monthlyInvestmentCeiling: Number(e.target.value) || 0 })
+                patchDraft({ monthlyInvestmentCeiling: Number(e.target.value) || 0 })
               }
             />
           </div>
@@ -213,7 +227,7 @@ export function ProjectionView({
               controlSize="sm"
               type="number"
               value={draft.reserveMonths}
-              onChange={(e) => setDraft({ ...draft, reserveMonths: Number(e.target.value) || 0 })}
+              onChange={(e) => patchDraft({ reserveMonths: Number(e.target.value) || 0 })}
             />
           </div>
           <div className="fin-field">
@@ -222,7 +236,7 @@ export function ProjectionView({
               controlSize="sm"
               type="number"
               value={draft.minLiquidReserve}
-              onChange={(e) => setDraft({ ...draft, minLiquidReserve: Number(e.target.value) || 0 })}
+              onChange={(e) => patchDraft({ minLiquidReserve: Number(e.target.value) || 0 })}
             />
           </div>
         </div>
@@ -381,7 +395,7 @@ export function ProjectionView({
                       value={draft.actualNetInvestedByMonth[m.month] ?? ''}
                       placeholder="—"
                       onChange={(e) =>
-                        setDraft((prev) => ({
+                        updateDraft((prev) => ({
                           ...prev,
                           actualNetInvestedByMonth: {
                             ...prev.actualNetInvestedByMonth,

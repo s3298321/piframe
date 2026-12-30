@@ -36,16 +36,25 @@ export function NetWorthView({
 }: NetWorthViewProps): JSX.Element {
   const { netWorth, netWorthState, baseCurrency } = snapshot
   const [draft, setDraft] = useState<NetWorthState>(netWorthState)
+  const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    setDraft(netWorthState)
-  }, [netWorthState])
+    if (!dirty) {
+      setDraft(netWorthState)
+    }
+  }, [netWorthState, dirty])
+
+  const updateDraft = (updater: (prev: NetWorthState) => NetWorthState): void => {
+    setDirty(true)
+    setDraft(updater)
+  }
 
   const handleSave = async (next: NetWorthState = draft): Promise<void> => {
     setSaving(true)
     try {
       await onSaveNetWorth(next)
+      setDirty(false)
     } finally {
       setSaving(false)
     }
@@ -53,7 +62,7 @@ export function NetWorthView({
 
   const addAccount = (): void => {
     const id = `acc-${Date.now().toString(36)}`
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       additionalAccounts: [
         ...prev.additionalAccounts,
@@ -71,14 +80,14 @@ export function NetWorthView({
   }
 
   const updateAccount = (idx: number, patch: Partial<AdditionalAccountEntry>): void => {
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       additionalAccounts: prev.additionalAccounts.map((a, i) => (i === idx ? { ...a, ...patch } : a))
     }))
   }
 
   const removeAccount = (idx: number): void => {
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       additionalAccounts: prev.additionalAccounts.filter((_, i) => i !== idx)
     }))
@@ -86,7 +95,7 @@ export function NetWorthView({
 
   const addProperty = (): void => {
     const id = `prop-${Date.now().toString(36)}`
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       properties: [
         ...prev.properties,
@@ -111,14 +120,14 @@ export function NetWorthView({
   }
 
   const updateProperty = (idx: number, patch: Partial<PropertyEntry>): void => {
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       properties: prev.properties.map((p, i) => (i === idx ? { ...p, ...patch } : p))
     }))
   }
 
   const addMortgageMovement = (propIdx: number): void => {
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       properties: prev.properties.map((p, i) =>
         i === propIdx
@@ -253,7 +262,7 @@ export function NetWorthView({
           </div>
 
           {draft.properties.map((prop, idx) => {
-            const comp = netWorth.properties[idx]
+            const comp = netWorth.properties.find((p) => p.id === prop.id)
             return (
               <div className="fin-card" key={prop.id}>
                 <div className="fin-card-header">
@@ -280,7 +289,7 @@ export function NetWorthView({
                       variant="ghost"
                       size="sm"
                       onClick={() =>
-                        setDraft((prev) => ({
+                        updateDraft((prev) => ({
                           ...prev,
                           properties: prev.properties.filter((_, i) => i !== idx)
                         }))

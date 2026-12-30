@@ -4,7 +4,7 @@
  * Monthly cash-flow table, and ranked Spending Categories breakdown.
  */
 
-import { useState, type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import { Badge, Button, DatePicker } from '@piframe/ui/react'
 import { formatMinor } from '../../shared/money'
 import type { FinancialsSnapshot } from '../../shared/types'
@@ -22,7 +22,15 @@ export function OverviewView({
   const { overview, monthly, categories, baseCurrency } = snapshot
   const [startDate, setStartDate] = useState(overview.reportStart)
   const [endDate, setEndDate] = useState(overview.reportEnd)
+  const [edited, setEdited] = useState(false)
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!edited) {
+      setStartDate(overview.reportStart)
+      setEndDate(overview.reportEnd)
+    }
+  }, [edited, overview.reportStart, overview.reportEnd])
 
   const dirty = startDate !== overview.reportStart || endDate !== overview.reportEnd
   const maxCatMinor = Math.max(...categories.map((c) => Math.max(0, c.netMinor)), 1)
@@ -31,6 +39,7 @@ export function OverviewView({
     setSaving(true)
     try {
       await onUpdateReportWindow(startDate, endDate)
+      setEdited(false)
     } finally {
       setSaving(false)
     }
@@ -41,9 +50,23 @@ export function OverviewView({
       <div className="fin-toolbar-row">
         <div className="fin-inline-group">
           <span className="fin-subtitle">Report window</span>
-          <DatePicker value={startDate} onChange={setStartDate} aria-label="Report start date" />
+          <DatePicker
+            value={startDate}
+            onChange={(val) => {
+              setStartDate(val)
+              setEdited(true)
+            }}
+            aria-label="Report start date"
+          />
           <span className="fin-subtitle">to</span>
-          <DatePicker value={endDate} onChange={setEndDate} aria-label="Report end date" />
+          <DatePicker
+            value={endDate}
+            onChange={(val) => {
+              setEndDate(val)
+              setEdited(true)
+            }}
+            aria-label="Report end date"
+          />
           {dirty ? (
             <Button variant="primary" size="sm" disabled={saving} onClick={() => void handleApplyWindow()}>
               Apply

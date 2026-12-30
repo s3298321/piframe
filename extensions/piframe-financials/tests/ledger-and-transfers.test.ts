@@ -228,11 +228,11 @@ describe('ledger reconciliation, overlap anomalies, transfer matching & overview
     const ce: ParsedRawFileResult = parseRawBankFile({
       sourceFile: 'ce.csv',
       bytes: makeCeCsv([
-        '15/11/2025;SCHNEIDER ELECTRIC IND;VIR;R1;SALAIRE;Virement recu;Revenus;Salaires;;+3000,00;15/11/2025;15/11/2025;0',
+        '15/11/2025;ACME PAYROLL;VIR;R1;SALAIRE;Virement recu;Revenus;Salaires;;+3000,00;15/11/2025;15/11/2025;0',
         '15/11/2025;Carrefour;CB;R2;;Carte;Alim;Hyper/supermarche;-100,00;;15/11/2025;15/11/2025;0',
-        '01/12/2025;SCHNEIDER ELECTRIC IND;VIR;R3;SALAIRE;Virement recu;Revenus;Salaires;;+3000,00;01/12/2025;01/12/2025;0',
+        '01/12/2025;ACME PAYROLL;VIR;R3;SALAIRE;Virement recu;Revenus;Salaires;;+3000,00;01/12/2025;01/12/2025;0',
         '10/12/2025;Carrefour;CB;R4;;Carte;Alim;Hyper/supermarche;-200,00;;10/12/2025;10/12/2025;0',
-        '12/12/2025;AUDRAS ET DELAUNO;VIR;R5;;Virement;Autre;Virement emis;-6950,00;;12/12/2025;12/12/2025;0',
+        '12/12/2025;NOTARY ESCROW OFFICE;VIR;R5;;Virement;Autre;Virement emis;-6950,00;;12/12/2025;12/12/2025;0',
         '05/01/2026;Carrefour;CB;R6;;Carte;Alim;Hyper/supermarche;-50,00;;05/01/2026;05/01/2026;0'
       ]),
       baseCurrency: 'EUR'
@@ -245,7 +245,14 @@ describe('ledger reconciliation, overlap anomalies, transfer matching & overview
     const rec = reconcileLedger({
       parsedFiles: [ce],
       manualTransactions: [],
-      overrides: [],
+      overrides: [
+        {
+          transactionId: ce.transactions[4].transactionId,
+          flow: 'Capital payment',
+          category: 'Property purchase deposit',
+          note: 'Notary escrow'
+        }
+      ],
       settings
     })
     const { overview, monthly, categories } = computeOverviewAndMonthly(

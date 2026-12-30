@@ -7,7 +7,7 @@
  * - Missing/invalid/split-flagged valuations remain `null`, never `0`.
  */
 
-import { roundMoney } from './money'
+import { daysBetweenIso, isValidIsoDate, roundMoney } from './money'
 import type {
   CashSnapshot,
   EquityPriceSource,
@@ -238,18 +238,29 @@ export function convertViaEcb(
   return (amount / fromPerEur) * basePerEur
 }
 
+export function isFxDateFresh(fxDate: string | null | undefined, todayIso?: string): boolean {
+  if (!todayIso) return true
+  if (!fxDate || !isValidIsoDate(fxDate) || !isValidIsoDate(todayIso)) return false
+  const age = daysBetweenIso(fxDate, todayIso)
+  return age >= 0 && age <= 7
+}
+
 export function valuePortfolio(input: {
   holdings: MergedHolding[]
   cashBalances: ExportedCashBalance[]
   cashSnapshots: CashSnapshot[]
   quotesFile: LatestQuotesFile | null
   baseCurrency: string
+  todayIso?: string
 }): ValuationSnapshot {
-  const { holdings, cashBalances, cashSnapshots, quotesFile, baseCurrency } = input
-  const fxMap = quotesFile?.fxUnitsPerEur ?? { EUR: 1.0 }
+  const { holdings, cashBalances, cashSnapshots, quotesFile, baseCurrency, todayIso } = input
+  const fxFresh = quotesFile ? isFxDateFresh(quotesFile.fxDate, todayIso) : false
+  const fxMap = quotesFile && fxFresh ? quotesFile.fxUnitsPerEur : { EUR: 1.0 }
   const warnings: string[] = []
   if (quotesFile?.errors?.FX) {
     warnings.push(`FX error: ${quotesFile.errors.FX}`)
+  } else if (quotesFile && todayIso && !fxFresh && quotesFile.fxDate) {
+    warnings.push(`Cached ECB FX (${quotesFile.fxDate}) is older than 7 days — refresh quotes to re-value foreign currencies.`)
   }
 
   const valuedHoldings: ValuedHoldingRow[] = []
@@ -372,7 +383,7 @@ export function valuePortfolio(input: {
   }
 
   const recordedCashBase =
-    cashRows.length === 0
+    cashRows.length === 0 || cashHasMissingFx
       ? null
       : roundMoney(cashRows.reduce((acc, c) => acc + (c.baseBalance ?? 0), 0))
 

@@ -66,6 +66,7 @@ import {
   type ProjectionState,
   type RecurringMerchantRule,
   type SetOverrideInput,
+  type SpendingAnalysisSummary,
   type SpendingScoreNote,
   type TransactionOverride,
   type TransactionQueryFilter,
@@ -149,61 +150,99 @@ function resolveClosestExistingAncestor(targetPath: string): string {
   return cur
 }
 
-function assertPathContained(rootDir: string, targetPath: string): string {
+function canonicalizePath(targetPath: string): string {
+  const resolved = path.resolve(targetPath)
+  const ancestor = resolveClosestExistingAncestor(resolved)
+  const realAncestor = fs.realpathSync(ancestor)
+  const tail = path.relative(ancestor, resolved)
+  return tail ? path.join(realAncestor, tail) : realAncestor
+}
+
+function assertFiniteNumber(value: unknown, label: string): number {
+  const num = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(num)) {
+    throw new FinancialsValidationError(`Invalid ${label}: expected a finite number`)
+  }
+  return num
+}
+
+function assertPathContained(vaultPath: string, rootDir: string, targetPath: string): string {
+  const resolvedVault = path.resolve(vaultPath)
   const resolvedRoot = path.resolve(rootDir)
   const resolvedTarget = path.resolve(targetPath)
 
-  // Lexical check first
-  const rel = path.relative(resolvedRoot, resolvedTarget)
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+  // Lexical checks: target must be inside rootDir and rootDir inside vaultPath
+  const relFromRoot = path.relative(resolvedRoot, resolvedTarget)
+  if (relFromRoot.startsWith('..') || path.isAbsolute(relFromRoot)) {
     throw new FinancialsSecurityError(`Path escapes financials store root: "${targetPath}"`)
   }
-
-  // Symlink check on closest existing ancestor (and root if it exists)
-  if (fs.existsSync(resolvedRoot)) {
-    const realRoot = fs.realpathSync(resolvedRoot)
-    const existingAncestor = resolveClosestExistingAncestor(resolvedTarget)
-    const realAncestor = fs.realpathSync(existingAncestor)
-    // Allow ancestor to be above root only if root doesn't exist yet; otherwise ancestor must be within realRoot
-    const relReal = path.relative(realRoot, realAncestor)
-    if (relReal.startsWith('..') || path.isAbsolute(relReal)) {
-      throw new FinancialsSecurityError(`Symlink escape detected for path: "${targetPath}"`)
-    }
+  const relFromVault = path.relative(resolvedVault, resolvedTarget)
+  if (relFromVault.startsWith('..') || path.isAbsolute(relFromVault)) {
+    throw new FinancialsSecurityError(`Path escapes vault root: "${targetPath}"`)
   }
 
-  // Also check every existing intermediate component between root and target for symlinks
-  const segments = rel ? rel.split(path.sep) : []
-  let probe = resolvedRoot
-  for (const seg of segments) {
+  // Canonicalize vault root (must exist or resolve closest ancestor)
+  const realVault = fs.existsSync(resolvedVault)
+    ? fs.realpathSync(resolvedVault)
+    : canonicalizePath(resolvedVault)
+
+  // Walk EVERY existing component from vaultPath down to targetPath (catches pre-init .pi symlink escapes)
+  const vaultSegments = relFromVault ? relFromVault.split(path.sep) : []
+  let probe = resolvedVault
+  for (const seg of vaultSegments) {
     probe = path.join(probe, seg)
     if (fs.existsSync(probe)) {
       const stat = fs.lstatSync(probe)
       if (stat.isSymbolicLink()) {
         const realProbe = fs.realpathSync(probe)
-        const realRoot = fs.existsSync(resolvedRoot) ? fs.realpathSync(resolvedRoot) : resolvedRoot
-        const relProbe = path.relative(realRoot, realProbe)
-        if (relProbe.startsWith('..') || path.isAbsolute(relProbe)) {
+        const relProbeToVault = path.relative(realVault, realProbe)
+        if (relProbeToVault.startsWith('..') || path.isAbsolute(relProbeToVault)) {
           throw new FinancialsSecurityError(`Escaping symlink blocked: "${probe}"`)
         }
       }
     }
   }
 
+  // Canonical target must remain inside canonical vault and canonical rootDir
+  const canonicalTarget = canonicalizePath(resolvedTarget)
+  const relCanonVault = path.relative(realVault, canonicalTarget)
+  if (relCanonVault.startsWith('..') || path.isAbsolute(relCanonVault)) {
+    throw new FinancialsSecurityError(`Symlink escape detected for path: "${targetPath}"`)
+  }
+
+  if (fs.existsSync(resolvedRoot)) {
+    const realRoot = fs.realpathSync(resolvedRoot)
+    const relCanonRoot = path.relative(realRoot, canonicalTarget)
+    if (relCanonRoot.startsWith('..') || path.isAbsolute(relCanonRoot)) {
+      throw new FinancialsSecurityError(`Symlink escape detected for path: "${targetPath}"`)
+    }
+  }
+
   return resolvedTarget
 }
 
-function writeAtomicBytes(rootDir: string, targetPath: string, data: Uint8Array | string): void {
-  const safePath = assertPathContained(rootDir, targetPath)
+function writeAtomicBytes(
+  vaultPath: string,
+  rootDir: string,
+  targetPath: string,
+  data: Uint8Array | string
+): void {
+  const safePath = assertPathContained(vaultPath, rootDir, targetPath)
   const parent = path.dirname(safePath)
-  assertPathContained(rootDir, parent)
+  assertPathContained(vaultPath, rootDir, parent)
   fs.mkdirSync(parent, { recursive: true })
   const tmpPath = `${safePath}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`
   fs.writeFileSync(tmpPath, data)
   fs.renameSync(tmpPath, safePath)
 }
 
-function writeAtomicJson(rootDir: string, targetPath: string, value: unknown): void {
-  writeAtomicBytes(rootDir, targetPath, `${JSON.stringify(value, null, 2)}\n`)
+function writeAtomicJson(
+  vaultPath: string,
+  rootDir: string,
+  targetPath: string,
+  value: unknown
+): void {
+  writeAtomicBytes(vaultPath, rootDir, targetPath, `${JSON.stringify(value, null, 2)}\n`)
 }
 
 function readJsonIfExists<T>(filePath: string): T | null {
@@ -339,7 +378,7 @@ export class FinancialsStore {
             : ''
       }))
     )
-    writeAtomicBytes(this.rootDir, this.configPath('overrides.csv'), csv)
+    writeAtomicBytes(this.vaultPath, this.rootDir, this.configPath('overrides.csv'), csv)
   }
 
   readCashSnapshots(): CashSnapshot[] {
@@ -368,7 +407,7 @@ export class FinancialsStore {
         source: s.source
       }))
     )
-    writeAtomicBytes(this.rootDir, this.configPath('cash-snapshots.csv'), csv)
+    writeAtomicBytes(this.vaultPath, this.rootDir, this.configPath('cash-snapshots.csv'), csv)
   }
 
   readHoldingSnapshots(): HoldingSnapshot[] {
@@ -403,7 +442,7 @@ export class FinancialsStore {
         source: s.source
       }))
     )
-    writeAtomicBytes(this.rootDir, this.configPath('holdings-snapshots.csv'), csv)
+    writeAtomicBytes(this.vaultPath, this.rootDir, this.configPath('holdings-snapshots.csv'), csv)
   }
 
   readPriceSources(): PriceSourcesConfig {
@@ -505,7 +544,7 @@ export class FinancialsStore {
         note: t.note
       }))
     )
-    writeAtomicBytes(this.rootDir, this.statePath('manual-transactions.csv'), csv)
+    writeAtomicBytes(this.vaultPath, this.rootDir, this.statePath('manual-transactions.csv'), csv)
   }
 
   readNetWorthState(): NetWorthState {
@@ -543,7 +582,7 @@ export class FinancialsStore {
   }
 
   private writeRawMeta(meta: Record<string, RawFileMetaRecord>): void {
-    writeAtomicJson(this.rootDir, this.configPath('raw-meta.json'), meta)
+    writeAtomicJson(this.vaultPath, this.rootDir, this.configPath('raw-meta.json'), meta)
   }
 
   // ---------------------------------------------------------------------------
@@ -559,7 +598,7 @@ export class FinancialsStore {
     const results: ParsedRawFileResult[] = []
 
     for (const rel of relFiles) {
-      const fullPath = assertPathContained(this.rootDir, path.join(rawRoot, rel))
+      const fullPath = assertPathContained(this.vaultPath, this.rootDir, path.join(rawRoot, rel))
       const bytes = fs.readFileSync(fullPath)
       const fileMeta = meta[rel]
       const profile = fileMeta?.profileId ? profileById.get(fileMeta.profileId) : undefined
@@ -671,7 +710,8 @@ export class FinancialsStore {
       cashBalances: ledger.cashBalances,
       cashSnapshots,
       quotesFile: latestQuotes,
-      baseCurrency: settings.baseCurrency
+      baseCurrency: settings.baseCurrency,
+      todayIso
     })
 
     const netWorth = computeNetWorth({
@@ -770,6 +810,7 @@ export class FinancialsStore {
     const { ledger, inferredPositions, investmentControls, cfdReconciliation, valuation } = data
 
     writeAtomicBytes(
+      this.vaultPath,
       this.rootDir,
       this.derivedPath('transactions.csv'),
       serializeCsv(
@@ -817,6 +858,7 @@ export class FinancialsStore {
     )
 
     writeAtomicBytes(
+      this.vaultPath,
       this.rootDir,
       this.derivedPath('investment-events.csv'),
       serializeCsv(
@@ -860,6 +902,7 @@ export class FinancialsStore {
     )
 
     writeAtomicBytes(
+      this.vaultPath,
       this.rootDir,
       this.derivedPath('transfer-matches.csv'),
       serializeCsv(
@@ -897,6 +940,7 @@ export class FinancialsStore {
     )
 
     writeAtomicBytes(
+      this.vaultPath,
       this.rootDir,
       this.derivedPath('positions.csv'),
       serializeCsv(
@@ -913,6 +957,7 @@ export class FinancialsStore {
     )
 
     writeAtomicBytes(
+      this.vaultPath,
       this.rootDir,
       this.derivedPath('cash-balances.csv'),
       serializeCsv(
@@ -929,6 +974,7 @@ export class FinancialsStore {
     )
 
     writeAtomicBytes(
+      this.vaultPath,
       this.rootDir,
       this.derivedPath('review-queue.csv'),
       serializeCsv(
@@ -948,6 +994,7 @@ export class FinancialsStore {
     )
 
     writeAtomicBytes(
+      this.vaultPath,
       this.rootDir,
       this.derivedPath('provenance.csv'),
       serializeCsv(
@@ -962,6 +1009,7 @@ export class FinancialsStore {
     )
 
     writeAtomicBytes(
+      this.vaultPath,
       this.rootDir,
       this.derivedPath('quality-checks.csv'),
       serializeCsv(
@@ -978,6 +1026,7 @@ export class FinancialsStore {
     )
 
     writeAtomicBytes(
+      this.vaultPath,
       this.rootDir,
       this.derivedPath('investment-controls.csv'),
       serializeCsv(
@@ -993,12 +1042,13 @@ export class FinancialsStore {
       )
     )
 
-    writeAtomicJson(this.rootDir, this.derivedPath('import-manifest.json'), ledger.manifest)
-    writeAtomicJson(this.rootDir, this.derivedPath('cfd-reconciliation.json'), cfdReconciliation)
-    writeAtomicJson(this.rootDir, this.derivedPath('valuation.json'), valuation)
+    writeAtomicJson(this.vaultPath, this.rootDir, this.derivedPath('import-manifest.json'), ledger.manifest)
+    writeAtomicJson(this.vaultPath, this.rootDir, this.derivedPath('cfd-reconciliation.json'), cfdReconciliation)
+    writeAtomicJson(this.vaultPath, this.rootDir, this.derivedPath('valuation.json'), valuation)
 
     if (cfdReconciliation.hasDedicatedStatement) {
       writeAtomicBytes(
+        this.vaultPath,
         this.rootDir,
         this.derivedPath('cfd-closed-trades.csv'),
         serializeCsv(
@@ -1018,6 +1068,7 @@ export class FinancialsStore {
         )
       )
       writeAtomicBytes(
+        this.vaultPath,
         this.rootDir,
         this.derivedPath('cfd-fees.csv'),
         serializeCsv(
@@ -1047,6 +1098,18 @@ export class FinancialsStore {
   rebuild(opts?: { todayIso?: string }): FinancialsSnapshot {
     const todayIso = opts?.todayIso || formatIsoDate(new Date())
     return this.computeSnapshotInternal(todayIso, true)
+  }
+
+  getSpendingAnalysis(range?: {
+    startDate?: string
+    endDate?: string
+  }): SpendingAnalysisSummary {
+    const settings = this.readSettings()
+    const overrides = this.readOverrides()
+    const manualTransactions = this.readManualTransactions()
+    const parsedFiles = this.isInitialized() ? this.parseAllRawFiles(settings) : []
+    const ledger = reconcileLedger({ parsedFiles, manualTransactions, overrides, settings })
+    return computeSpendingAnalysis(ledger.transactions, settings, range)
   }
 
   listTransactions(filter: TransactionQueryFilter = {}): TransactionQueryResult {
@@ -1107,8 +1170,38 @@ export class FinancialsStore {
       ? settings.csvProfiles.find((p) => p.id === input.profileId)
       : undefined
 
+    // Preserve raw/ byte-immutability on filename collisions:
+    // reuse exact filename if bytes are identical; otherwise pick first free suffixed name (-2, -3, ...).
+    const incomingSha = crypto.createHash('sha256').update(bytes).digest('hex')
+    const ext = path.extname(safeFilename)
+    const stem = ext ? safeFilename.slice(0, -ext.length) : safeFilename
+    let finalFilename = safeFilename
+    let shouldWriteRaw = true
+    let suffix = 1
+    for (;;) {
+      const candidatePath = assertPathContained(
+        this.vaultPath,
+        this.rootDir,
+        this.rawPath(batchDate, finalFilename)
+      )
+      if (!fs.existsSync(candidatePath)) {
+        shouldWriteRaw = true
+        break
+      }
+      const existingSha = crypto
+        .createHash('sha256')
+        .update(fs.readFileSync(candidatePath))
+        .digest('hex')
+      if (existingSha === incomingSha) {
+        shouldWriteRaw = false
+        break
+      }
+      suffix += 1
+      finalFilename = `${stem}-${suffix}${ext}`
+    }
+
     // Validate parse BEFORE writing to disk
-    const relArchivePath = `${batchDate}/${safeFilename}`
+    const relArchivePath = `${batchDate}/${finalFilename}`
     const parsedIncoming = parseRawBankFile({
       sourceFile: relArchivePath,
       bytes,
@@ -1131,8 +1224,15 @@ export class FinancialsStore {
     const existingIds = new Set(beforeLedger.transactions.map((t) => t.transactionId))
     const existingEventIds = new Set(beforeLedger.investmentEvents.map((e) => e.eventId))
 
-    // Archive original bytes immutably
-    writeAtomicBytes(this.rootDir, this.rawPath(batchDate, safeFilename), bytes)
+    // Archive original bytes immutably (never overwrite a different file)
+    if (shouldWriteRaw) {
+      writeAtomicBytes(
+        this.vaultPath,
+        this.rootDir,
+        this.rawPath(batchDate, finalFilename),
+        bytes
+      )
+    }
 
     // Save adapter metadata if non-auto or custom profile/account
     if (
@@ -1193,7 +1293,7 @@ export class FinancialsStore {
       throw new FinancialsValidationError('No legacy files supplied for import.')
     }
 
-    // Validate every relative path upfront before writing anything
+    // Validate and parse EVERY incoming file into an in-memory staging plan BEFORE writing anything to disk
     const validated = input.files.map((f) => ({
       relPath: assertSafeRelativePosixPath(f.relPath),
       bytes: Buffer.from(f.contentBase64, 'base64')
@@ -1206,14 +1306,18 @@ export class FinancialsStore {
     let importedQuotes = false
 
     const settings = this.readSettings()
+    const stagedWrites: Array<{ dest: string; data: Uint8Array | string }> = []
+    let stagedOverrides: TransactionOverride[] | null = null
+    let stagedCashSnapshots: CashSnapshot[] | null = null
+    let stagedHoldingSnapshots: HoldingSnapshot[] | null = null
 
     for (const file of validated) {
       const lower = file.relPath.toLowerCase()
       if (lower.startsWith('raw/') && lower.endsWith('.csv')) {
         const subRel = file.relPath.slice('raw/'.length)
         const parts = subRel.split('/')
-        const dest = this.rawPath(...parts)
-        writeAtomicBytes(this.rootDir, dest, file.bytes)
+        const dest = assertPathContained(this.vaultPath, this.rootDir, this.rawPath(...parts))
+        stagedWrites.push({ dest, data: file.bytes })
         importedRawFiles += 1
       } else if (lower === 'config/settings.json') {
         const legacy = JSON.parse(file.bytes.toString('utf-8')) as Record<string, unknown>
@@ -1232,42 +1336,26 @@ export class FinancialsStore {
             ...(legacy.ce_category_map as Record<string, string>)
           }
         }
-        // Also seed canonical necessity merchants & employer reimbursement rules from legacy conventions
-        settings.spendingGroups.necessityMerchants = Array.from(
-          new Set([
-            ...settings.spendingGroups.necessityMerchants,
-            'FONCIA ALPES DAUPHINE',
-            'SYNDICAT DE COPROPRIETE FONCIA GROUPE',
-            'EMERIA EUROPE',
-            'GEG',
-            'GAZ ET ELECTRICITE DE',
-            'BOUYGUES TELECOM',
-            'FREE MOBILE',
-            'BASIC FIT II',
-            'Basic-Fit',
-            'COTISATIONS BANCAIRES',
-            'REMISE COTISATIONS',
-            'YouTube',
-            'Netflix',
-            'Uk Fm'
-          ])
-        )
-        if (
-          !settings.employerReimbursementRules.some(
-            (r) => r.payerMerchant.toUpperCase() === 'SCHNEIDER ELECTRIC IND'
+        if (Array.isArray(legacy.necessity_merchants)) {
+          settings.spendingGroups.necessityMerchants = Array.from(
+            new Set([
+              ...settings.spendingGroups.necessityMerchants,
+              ...legacy.necessity_merchants.map(String)
+            ])
           )
-        ) {
-          settings.employerReimbursementRules.push({
-            payerMerchant: 'SCHNEIDER ELECTRIC IND',
-            category: 'Restaurants and cafes',
-            windowDays: 60
-          })
         }
-        writeAtomicJson(this.rootDir, this.configPath('settings.json'), settings)
+        if (Array.isArray(legacy.employer_reimbursement_rules)) {
+          settings.employerReimbursementRules =
+            legacy.employer_reimbursement_rules as FinancialsSettings['employerReimbursementRules']
+        }
+        stagedWrites.push({
+          dest: this.configPath('settings.json'),
+          data: `${JSON.stringify(settings, null, 2)}\n`
+        })
       } else if (lower === 'config/overrides.csv') {
         const rows = parseCsvObjects(file.bytes.toString('utf-8'))
-        const existing = this.readOverrides()
-        const byId = new Map(existing.map((o) => [o.transactionId, o]))
+        const base: TransactionOverride[] = stagedOverrides ?? this.readOverrides()
+        const byId = new Map<string, TransactionOverride>(base.map((o) => [o.transactionId, o]))
         for (const r of rows) {
           const tid = (r.transaction_id ?? '').trim()
           if (!tid) continue
@@ -1281,7 +1369,7 @@ export class FinancialsStore {
           })
           importedOverrides += 1
         }
-        this.writeOverrides(Array.from(byId.values()))
+        stagedOverrides = Array.from(byId.values())
       } else if (lower === 'config/cash-snapshots.csv') {
         const rows = parseCsvObjects(file.bytes.toString('utf-8'))
         const snaps: CashSnapshot[] = rows
@@ -1294,7 +1382,7 @@ export class FinancialsStore {
             source: (r.source ?? '').trim()
           }))
         importedCashSnapshots = snaps.length
-        this.writeCashSnapshots(snaps)
+        stagedCashSnapshots = snaps
       } else if (lower === 'config/holdings-snapshots.csv') {
         const rows = parseCsvObjects(file.bytes.toString('utf-8'))
         const snaps: HoldingSnapshot[] = rows
@@ -1311,7 +1399,7 @@ export class FinancialsStore {
             }
           })
         importedHoldingSnapshots = snaps.length
-        this.writeHoldingSnapshots(snaps)
+        stagedHoldingSnapshots = snaps
       } else if (lower === 'config/price-sources.json') {
         const legacy = JSON.parse(file.bytes.toString('utf-8')) as Record<string, unknown>
         const next: PriceSourcesConfig = {
@@ -1330,7 +1418,10 @@ export class FinancialsStore {
             (typeof legacy.fxFeed === 'string' && legacy.fxFeed) ||
             createDefaultPriceSources().fxFeed
         }
-        writeAtomicJson(this.rootDir, this.configPath('price-sources.json'), next)
+        stagedWrites.push({
+          dest: this.configPath('price-sources.json'),
+          data: `${JSON.stringify(next, null, 2)}\n`
+        })
       } else if (lower === 'config/recurring-merchants.json') {
         const parsed = JSON.parse(file.bytes.toString('utf-8')) as unknown
         if (Array.isArray(parsed)) {
@@ -1353,7 +1444,10 @@ export class FinancialsStore {
               note: obj.note || ''
             }
           })
-          writeAtomicJson(this.rootDir, this.configPath('recurring-merchants.json'), rules)
+          stagedWrites.push({
+            dest: this.configPath('recurring-merchants.json'),
+            data: `${JSON.stringify(rules, null, 2)}\n`
+          })
         }
       } else if (lower === 'data/latest-quotes.json') {
         const legacy = JSON.parse(file.bytes.toString('utf-8')) as Record<string, unknown>
@@ -1388,32 +1482,46 @@ export class FinancialsStore {
                 : null,
           fxSource: String(legacy.fx_source ?? legacy.fxSource ?? '')
         }
-        writeAtomicJson(this.rootDir, this.derivedPath('latest-quotes.json'), translated)
+        stagedWrites.push({
+          dest: this.derivedPath('latest-quotes.json'),
+          data: `${JSON.stringify(translated, null, 2)}\n`
+        })
         importedQuotes = true
       } else if (lower.startsWith('data/valuation-history/') && lower.endsWith('.json')) {
+        JSON.parse(file.bytes.toString('utf-8'))
         const name = assertSafeFilenameSegment(path.basename(file.relPath), 'valuation history filename')
-        writeAtomicBytes(
-          this.rootDir,
-          path.join(this.rootDir, 'derived', 'valuation-history', name),
-          file.bytes
-        )
+        stagedWrites.push({
+          dest: path.join(this.rootDir, 'derived', 'valuation-history', name),
+          data: file.bytes
+        })
       } else if (lower === 'state/net-worth.json') {
-        writeAtomicBytes(this.rootDir, this.statePath('net-worth.json'), file.bytes)
+        JSON.parse(file.bytes.toString('utf-8'))
+        stagedWrites.push({ dest: this.statePath('net-worth.json'), data: file.bytes })
       } else if (lower === 'state/projection.json') {
-        writeAtomicBytes(this.rootDir, this.statePath('projection.json'), file.bytes)
+        JSON.parse(file.bytes.toString('utf-8'))
+        stagedWrites.push({ dest: this.statePath('projection.json'), data: file.bytes })
       } else if (lower === 'state/spending-scores.json') {
-        writeAtomicBytes(this.rootDir, this.statePath('spending-scores.json'), file.bytes)
+        JSON.parse(file.bytes.toString('utf-8'))
+        stagedWrites.push({ dest: this.statePath('spending-scores.json'), data: file.bytes })
       }
     }
 
+    // All files parsed & validated cleanly — now commit staged writes atomically
+    for (const item of stagedWrites) {
+      writeAtomicBytes(this.vaultPath, this.rootDir, item.dest, item.data)
+    }
+    if (stagedOverrides) this.writeOverrides(stagedOverrides)
+    if (stagedCashSnapshots) this.writeCashSnapshots(stagedCashSnapshots)
+    if (stagedHoldingSnapshots) this.writeHoldingSnapshots(stagedHoldingSnapshots)
+
     if (input.seed?.netWorth) {
-      writeAtomicJson(this.rootDir, this.statePath('net-worth.json'), input.seed.netWorth)
+      writeAtomicJson(this.vaultPath, this.rootDir, this.statePath('net-worth.json'), input.seed.netWorth)
     }
     if (input.seed?.projection) {
-      writeAtomicJson(this.rootDir, this.statePath('projection.json'), input.seed.projection)
+      writeAtomicJson(this.vaultPath, this.rootDir, this.statePath('projection.json'), input.seed.projection)
     }
     if (input.seed?.spendingScores) {
-      writeAtomicJson(this.rootDir, this.statePath('spending-scores.json'), input.seed.spendingScores)
+      writeAtomicJson(this.vaultPath, this.rootDir, this.statePath('spending-scores.json'), input.seed.spendingScores)
     }
 
     const snapshot = this.rebuild()
@@ -1443,8 +1551,8 @@ export class FinancialsStore {
       throw new FinancialsNotFoundError(`Source folder not found: "${sourceFolderPath}"`)
     }
     const realSrc = fs.realpathSync(resolvedSrc)
-    const resolvedRoot = path.resolve(this.rootDir)
-    if (realSrc === resolvedRoot || realSrc.startsWith(`${resolvedRoot}${path.sep}`)) {
+    const canonicalRoot = canonicalizePath(this.rootDir)
+    if (realSrc === canonicalRoot || realSrc.startsWith(`${canonicalRoot}${path.sep}`)) {
       throw new FinancialsSecurityError('Source folder cannot point inside the Financials store.')
     }
 
@@ -1509,8 +1617,8 @@ export class FinancialsStore {
       throw new FinancialsNotFoundError(`CSV file not found: "${sourceFilePath}"`)
     }
     const realFile = fs.realpathSync(resolved)
-    const resolvedRoot = path.resolve(this.rootDir)
-    if (realFile.startsWith(`${resolvedRoot}${path.sep}`)) {
+    const canonicalRoot = canonicalizePath(this.rootDir)
+    if (realFile === canonicalRoot || realFile.startsWith(`${canonicalRoot}${path.sep}`)) {
       throw new FinancialsSecurityError('Source CSV cannot point inside the Financials store.')
     }
     const bytes = fs.readFileSync(realFile)
@@ -1532,15 +1640,28 @@ export class FinancialsStore {
       throw new FinancialsValidationError(`Invalid flow "${input.flow}"`)
     }
 
+    if (
+      input.baseAmountMinorOverride !== undefined &&
+      input.baseAmountMinorOverride !== null
+    ) {
+      assertFiniteNumber(input.baseAmountMinorOverride, 'baseAmountMinorOverride')
+    }
+
     const overrides = this.readOverrides()
     const idx = overrides.findIndex((o) => o.transactionId === tid)
     const prev = idx >= 0 ? overrides[idx] : null
+    const hasClassificationUpdate =
+      (input.flow !== undefined && input.flow !== '') ||
+      (input.category !== undefined && input.category.trim() !== '')
     const next: TransactionOverride = {
       transactionId: tid,
       flow: input.flow !== undefined ? input.flow : (prev?.flow ?? ''),
       category: input.category !== undefined ? input.category.trim() : (prev?.category ?? ''),
       note: input.note !== undefined ? input.note : (prev?.note ?? ''),
-      resolved: input.resolved !== undefined ? input.resolved : (prev?.resolved ?? true),
+      resolved:
+        input.resolved !== undefined
+          ? input.resolved
+          : (prev?.resolved ?? hasClassificationUpdate),
       baseAmountMinorOverride:
         input.baseAmountMinorOverride !== undefined
           ? input.baseAmountMinorOverride
@@ -1569,13 +1690,19 @@ export class FinancialsStore {
     if (!VALID_FLOW_SET.has(input.flow)) {
       throw new FinancialsValidationError(`Invalid flow "${input.flow}"`)
     }
+    const safeAmountMinor = Math.round(assertFiniteNumber(input.amountMinor, 'amountMinor'))
+    if (input.baseAmountMinor !== undefined && input.baseAmountMinor !== null) {
+      assertFiniteNumber(input.baseAmountMinor, 'baseAmountMinor')
+    }
     const settings = this.readSettings()
     const currency = (input.currency || settings.baseCurrency).trim().toUpperCase()
     const baseAmountMinor =
       input.baseAmountMinor !== undefined
-        ? input.baseAmountMinor
+        ? input.baseAmountMinor === null
+          ? null
+          : Math.round(input.baseAmountMinor)
         : currency === settings.baseCurrency.toUpperCase()
-          ? input.amountMinor
+          ? safeAmountMinor
           : null
 
     const id = `manual-${crypto.randomUUID().slice(0, 12)}`
@@ -1587,7 +1714,7 @@ export class FinancialsStore {
       date: input.date,
       operationDate: input.operationDate?.trim() || input.date,
       description: input.description.trim(),
-      amountMinor: Math.round(input.amountMinor),
+      amountMinor: safeAmountMinor,
       baseAmountMinor,
       currency,
       balanceMinor: null,
@@ -1634,6 +1761,12 @@ export class FinancialsStore {
     if (patch.flow && !VALID_FLOW_SET.has(patch.flow)) {
       throw new FinancialsValidationError(`Invalid flow "${patch.flow}"`)
     }
+    if (patch.amountMinor !== undefined) {
+      assertFiniteNumber(patch.amountMinor, 'amountMinor')
+    }
+    if (patch.baseAmountMinor !== undefined && patch.baseAmountMinor !== null) {
+      assertFiniteNumber(patch.baseAmountMinor, 'baseAmountMinor')
+    }
     items[idx] = {
       ...cur,
       date: patch.date ?? cur.date,
@@ -1671,7 +1804,7 @@ export class FinancialsStore {
       spendingScore: { ...cur.spendingScore, ...(patch.spendingScore ?? {}) },
       reviewRules: { ...cur.reviewRules, ...(patch.reviewRules ?? {}) }
     }
-    writeAtomicJson(this.rootDir, this.configPath('settings.json'), next)
+    writeAtomicJson(this.vaultPath, this.rootDir, this.configPath('settings.json'), next)
     return this.rebuild()
   }
 
@@ -1682,6 +1815,7 @@ export class FinancialsStore {
     if (!snap.account.trim()) {
       throw new FinancialsValidationError('Cash snapshot account is required')
     }
+    const balance = assertFiniteNumber(snap.balance, 'cash snapshot balance')
     const snaps = this.readCashSnapshots()
     const idx = snaps.findIndex(
       (s) => s.account === snap.account.trim() && s.asOf === snap.asOf
@@ -1690,7 +1824,7 @@ export class FinancialsStore {
       asOf: snap.asOf,
       account: snap.account.trim(),
       currency: (snap.currency || 'EUR').trim().toUpperCase(),
-      balance: Number(snap.balance),
+      balance,
       source: snap.source.trim() || 'User confirmation'
     }
     if (idx >= 0) snaps[idx] = clean
@@ -1714,6 +1848,11 @@ export class FinancialsStore {
     if (!snap.account.trim() || !snap.instrument.trim()) {
       throw new FinancialsValidationError('Holding snapshot account and instrument are required')
     }
+    const units = assertFiniteNumber(snap.units, 'holding snapshot units')
+    const costBasisBase =
+      snap.costBasisBase !== undefined && snap.costBasisBase !== null
+        ? assertFiniteNumber(snap.costBasisBase, 'holding snapshot costBasisBase')
+        : null
     const snaps = this.readHoldingSnapshots()
     const idx = snaps.findIndex(
       (s) =>
@@ -1725,11 +1864,8 @@ export class FinancialsStore {
       asOf: snap.asOf,
       account: snap.account.trim(),
       instrument: snap.instrument.trim(),
-      units: Number(snap.units),
-      costBasisBase:
-        snap.costBasisBase !== undefined && snap.costBasisBase !== null
-          ? Number(snap.costBasisBase)
-          : null,
+      units,
+      costBasisBase,
       source: snap.source.trim() || 'User confirmation'
     }
     if (idx >= 0) snaps[idx] = clean
@@ -1747,12 +1883,12 @@ export class FinancialsStore {
   }
 
   updatePriceSources(next: PriceSourcesConfig): FinancialsSnapshot {
-    writeAtomicJson(this.rootDir, this.configPath('price-sources.json'), next)
+    writeAtomicJson(this.vaultPath, this.rootDir, this.configPath('price-sources.json'), next)
     return this.rebuild()
   }
 
   updateRecurringMerchants(rules: RecurringMerchantRule[]): FinancialsSnapshot {
-    writeAtomicJson(this.rootDir, this.configPath('recurring-merchants.json'), rules)
+    writeAtomicJson(this.vaultPath, this.rootDir, this.configPath('recurring-merchants.json'), rules)
     return this.rebuild()
   }
 
@@ -1763,11 +1899,12 @@ export class FinancialsStore {
     const now = opts.now ?? new Date()
     const priceSources = this.readPriceSources()
     const quotesFile = await fetchLiveQuotes(priceSources, opts.mode, now, this.httpGet)
-    writeAtomicJson(this.rootDir, this.derivedPath('latest-quotes.json'), quotesFile)
+    writeAtomicJson(this.vaultPath, this.rootDir, this.derivedPath('latest-quotes.json'), quotesFile)
 
     const safeStamp = quotesFile.retrievedAt.replaceAll(':', '').replaceAll('+', '_')
     const histName = assertSafeFilenameSegment(`${safeStamp}-${opts.mode}.json`, 'history filename')
     writeAtomicJson(
+      this.vaultPath,
       this.rootDir,
       path.join(this.rootDir, 'derived', 'valuation-history', histName),
       quotesFile
@@ -1786,17 +1923,17 @@ export class FinancialsStore {
       recommendation: note.recommendation,
       updatedAt: note.updatedAt || new Date().toISOString()
     }
-    writeAtomicJson(this.rootDir, this.statePath('spending-scores.json'), notes)
+    writeAtomicJson(this.vaultPath, this.rootDir, this.statePath('spending-scores.json'), notes)
     return this.getSnapshot()
   }
 
   updateNetWorth(next: NetWorthState): FinancialsSnapshot {
-    writeAtomicJson(this.rootDir, this.statePath('net-worth.json'), netWorthFallbackSafe(next))
+    writeAtomicJson(this.vaultPath, this.rootDir, this.statePath('net-worth.json'), netWorthFallbackSafe(next))
     return this.getSnapshot()
   }
 
   updateProjection(next: ProjectionState): FinancialsSnapshot {
-    writeAtomicJson(this.rootDir, this.statePath('projection.json'), next)
+    writeAtomicJson(this.vaultPath, this.rootDir, this.statePath('projection.json'), next)
     return this.getSnapshot()
   }
 }
