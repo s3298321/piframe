@@ -24,6 +24,18 @@ import {
 
 export type SortDirection = 'asc' | 'desc'
 
+export interface WorkbookMutationOptions {
+  /** Whether to recalculate formulas immediately after the mutation (default: true). */
+  recalculate?: boolean
+}
+
+export interface CellBatchInput {
+  row: number
+  col: number
+  rawInput?: string
+  stylePatch?: Partial<SpreadsheetCellStyle>
+}
+
 export interface WorkbookHistory {
   past: SpreadsheetWorkbookData[]
   present: SpreadsheetWorkbookData
@@ -107,22 +119,75 @@ export function setCellInput(
   sheetIndex: number,
   row: number,
   col: number,
-  rawInput: string
+  rawInput: string,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  return setCellsBatch(wb, sheetIndex, [{ row, col, rawInput }], options)
+}
+
+/**
+ * Apply a batch of cell raw inputs and/or style patches to a single sheet in one pass
+ * (cloning `sheet.cells` once and recalculating at most once).
+ */
+export function setCellsBatch(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  entries: readonly CellBatchInput[],
+  options?: WorkbookMutationOptions
 ): SpreadsheetWorkbookData {
   const sheet = wb.sheets[sheetIndex]
-  if (!sheet || row < 0 || col < 0) return wb
+  if (!sheet || entries.length === 0) return wb
 
-  const address = formatCellRef(row, col)
   const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
-  applyRawInputToCellMap(nextCells, address, rawInput)
+  let maxRow = sheet.rowCount
+  let maxCol = sheet.colCount
+  let touched = false
+
+  for (const entry of entries) {
+    if (entry.row < 0 || entry.col < 0) continue
+    touched = true
+    const address = formatCellRef(entry.row, entry.col)
+
+    if (entry.rawInput !== undefined) {
+      applyRawInputToCellMap(nextCells, address, entry.rawInput)
+    }
+
+    if (entry.stylePatch !== undefined) {
+      const updatesNumFmt = Object.prototype.hasOwnProperty.call(entry.stylePatch, 'numFmt')
+      const existing = nextCells[address]
+      const mergedStyle = mergeStylePatch(existing?.style, entry.stylePatch)
+      if (existing || mergedStyle) {
+        const nextCell: SpreadsheetCellData = existing ? { ...existing } : {}
+        if (mergedStyle) {
+          nextCell.style = mergedStyle
+        } else {
+          delete nextCell.style
+        }
+        if (updatesNumFmt && nextCell.value !== undefined) {
+          nextCell.display = formatCellDisplay(nextCell.value, nextCell.style?.numFmt)
+        }
+        if (isCellCompletelyEmpty(nextCell)) {
+          delete nextCells[address]
+        } else {
+          nextCells[address] = nextCell
+        }
+      }
+    }
+
+    if (entry.row + 1 > maxRow) maxRow = entry.row + 1
+    if (entry.col + 1 > maxCol) maxCol = entry.col + 1
+  }
+
+  if (!touched) return wb
 
   const nextSheet: SpreadsheetSheetData = {
     ...sheet,
     cells: nextCells,
-    rowCount: Math.max(sheet.rowCount, row + 1),
-    colCount: Math.max(sheet.colCount, col + 1)
+    rowCount: maxRow,
+    colCount: maxCol
   }
-  return recalculateWorkbook(replaceSheet(wb, sheetIndex, nextSheet))
+  const updated = replaceSheet(wb, sheetIndex, nextSheet)
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
 
 /** Clear values and formulas across a cell range (preserving cell styles) and recalculate. */
@@ -130,7 +195,7 @@ export function clearRange(
   wb: SpreadsheetWorkbookData,
   sheetIndex: number,
   range: CellRange,
-  options?: { clearStyles?: boolean }
+  options?: { clearStyles?: boolean; recalculate?: boolean }
 ): SpreadsheetWorkbookData {
   const sheet = wb.sheets[sheetIndex]
   if (!sheet) return wb
@@ -167,7 +232,8 @@ export function clearRange(
   }
 
   if (!changed) return wb
-  return recalculateWorkbook(replaceSheet(wb, sheetIndex, { ...sheet, cells: nextCells }))
+  const updated = replaceSheet(wb, sheetIndex, { ...sheet, cells: nextCells })
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
 
 /** Merge a partial style patch onto every cell in a range, updating formatted displays if numFmt changes. */
@@ -239,40 +305,96 @@ export function toggleMergeRange(
   return replaceSheet(wb, sheetIndex, { ...sheet, merges: nextMerges })
 }
 
+/** Insert `count` blank rows at `atRow`, shifting cells, merges, row heights, and formula references in one pass. */
+export function insertRows(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  atRow: number,
+  count: number,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  const n = Math.floor(count)
+  if (!Number.isFinite(n) || n <= 0) return wb
+  return shiftSheetAxis(wb, sheetIndex, 'row', Math.max(0, atRow), n, options)
+}
+
+/** Delete `count` rows starting at `atRow`, shifting cells, merges, row heights, and formula references in one pass. */
+export function deleteRows(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  atRow: number,
+  count: number,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  const n = Math.floor(count)
+  if (!Number.isFinite(n) || n <= 0) return wb
+  return shiftSheetAxis(wb, sheetIndex, 'row', Math.max(0, atRow), -n, options)
+}
+
+/** Insert `count` blank columns at `atCol`, shifting cells, merges, column widths, and formula references in one pass. */
+export function insertCols(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  atCol: number,
+  count: number,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  const n = Math.floor(count)
+  if (!Number.isFinite(n) || n <= 0) return wb
+  return shiftSheetAxis(wb, sheetIndex, 'col', Math.max(0, atCol), n, options)
+}
+
+/** Delete `count` columns starting at `atCol`, shifting cells, merges, column widths, and formula references in one pass. */
+export function deleteCols(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  atCol: number,
+  count: number,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  const n = Math.floor(count)
+  if (!Number.isFinite(n) || n <= 0) return wb
+  return shiftSheetAxis(wb, sheetIndex, 'col', Math.max(0, atCol), -n, options)
+}
+
 /** Insert a blank row at `atRow`, shifting cells, merges, row heights, and formula references. */
 export function insertRow(
   wb: SpreadsheetWorkbookData,
   sheetIndex: number,
-  atRow: number
+  atRow: number,
+  options?: WorkbookMutationOptions
 ): SpreadsheetWorkbookData {
-  return shiftSheetAxis(wb, sheetIndex, 'row', Math.max(0, atRow), 1)
+  return insertRows(wb, sheetIndex, atRow, 1, options)
 }
 
 /** Delete the row at `atRow`, shifting cells, merges, row heights, and formula references. */
 export function deleteRow(
   wb: SpreadsheetWorkbookData,
   sheetIndex: number,
-  atRow: number
+  atRow: number,
+  options?: WorkbookMutationOptions
 ): SpreadsheetWorkbookData {
-  return shiftSheetAxis(wb, sheetIndex, 'row', Math.max(0, atRow), -1)
+  return deleteRows(wb, sheetIndex, atRow, 1, options)
 }
 
 /** Insert a blank column at `atCol`, shifting cells, merges, column widths, and formula references. */
 export function insertCol(
   wb: SpreadsheetWorkbookData,
   sheetIndex: number,
-  atCol: number
+  atCol: number,
+  options?: WorkbookMutationOptions
 ): SpreadsheetWorkbookData {
-  return shiftSheetAxis(wb, sheetIndex, 'col', Math.max(0, atCol), 1)
+  return insertCols(wb, sheetIndex, atCol, 1, options)
 }
 
 /** Delete the column at `atCol`, shifting cells, merges, column widths, and formula references. */
 export function deleteCol(
   wb: SpreadsheetWorkbookData,
   sheetIndex: number,
-  atCol: number
+  atCol: number,
+  options?: WorkbookMutationOptions
 ): SpreadsheetWorkbookData {
-  return shiftSheetAxis(wb, sheetIndex, 'col', Math.max(0, atCol), -1)
+  return deleteCols(wb, sheetIndex, atCol, 1, options)
 }
 
 /**
@@ -284,7 +406,8 @@ export function sortSheetByColumn(
   sheetIndex: number,
   col: number,
   direction: SortDirection,
-  range?: CellRange
+  range?: CellRange,
+  options?: WorkbookMutationOptions
 ): SpreadsheetWorkbookData {
   const sheet = wb.sheets[sheetIndex]
   if (!sheet || col < 0) return wb
@@ -339,7 +462,8 @@ export function sortSheetByColumn(
     }
   }
 
-  return recalculateWorkbook(replaceSheet(wb, sheetIndex, { ...sheet, cells: nextCells }))
+  const updated = replaceSheet(wb, sheetIndex, { ...sheet, cells: nextCells })
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
 
 /** Add a new empty sheet with an optional name (auto-disambiguated if taken) and activate it. */
@@ -365,7 +489,8 @@ export function addSheet(wb: SpreadsheetWorkbookData, name?: string): Spreadshee
 export function renameSheet(
   wb: SpreadsheetWorkbookData,
   sheetIndex: number,
-  newName: string
+  newName: string,
+  options?: WorkbookMutationOptions
 ): SpreadsheetWorkbookData {
   const target = wb.sheets[sheetIndex]
   const trimmed = newName.trim()
@@ -396,16 +521,18 @@ export function renameSheet(
     }
   })
 
-  return recalculateWorkbook({
+  const updated = {
     ...wb,
     sheets: nextSheets
-  })
+  }
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
 
 /** Delete the sheet at `sheetIndex` (no-op if it is the last remaining sheet) and recalculate. */
 export function deleteSheet(
   wb: SpreadsheetWorkbookData,
-  sheetIndex: number
+  sheetIndex: number,
+  options?: WorkbookMutationOptions
 ): SpreadsheetWorkbookData {
   if (wb.sheets.length <= 1 || sheetIndex < 0 || sheetIndex >= wb.sheets.length) {
     return wb
@@ -418,17 +545,19 @@ export function deleteSheet(
   } else if (currentActive >= nextSheets.length) {
     nextActive = nextSheets.length - 1
   }
-  return recalculateWorkbook({
+  const updated = {
     ...wb,
     sheets: nextSheets,
     activeSheetIndex: nextActive
-  })
+  }
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
 
 /** Duplicate the sheet at `sheetIndex` right after it with a unique copy name. */
 export function duplicateSheet(
   wb: SpreadsheetWorkbookData,
-  sheetIndex: number
+  sheetIndex: number,
+  options?: WorkbookMutationOptions
 ): SpreadsheetWorkbookData {
   const source = wb.sheets[sheetIndex]
   if (!source) return wb
@@ -468,11 +597,12 @@ export function duplicateSheet(
     copiedSheet,
     ...wb.sheets.slice(sheetIndex + 1)
   ]
-  return recalculateWorkbook({
+  const updated = {
     ...wb,
     sheets: nextSheets,
     activeSheetIndex: sheetIndex + 1
-  })
+  }
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
 
 /** Reorder a sheet from `fromIndex` to `toIndex`, keeping `activeSheetIndex` tracking the active sheet. */
@@ -546,7 +676,7 @@ export function copyRangeWithFormulaShift(
   sheetIndex: number,
   sourceRange: CellRange,
   targetRange: CellRange,
-  options?: { copyStyles?: boolean }
+  options?: { copyStyles?: boolean; recalculate?: boolean }
 ): SpreadsheetWorkbookData {
   const sheet = wb.sheets[sheetIndex]
   if (!sheet) return wb
@@ -622,14 +752,13 @@ export function copyRangeWithFormulaShift(
     }
   }
 
-  return recalculateWorkbook(
-    replaceSheet(wb, sheetIndex, {
-      ...sheet,
-      cells: nextCells,
-      rowCount: maxRow,
-      colCount: maxCol
-    })
-  )
+  const updated = replaceSheet(wb, sheetIndex, {
+    ...sheet,
+    cells: nextCells,
+    rowCount: maxRow,
+    colCount: maxCol
+  })
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
 
 /**
@@ -765,12 +894,14 @@ function shiftSheetAxis(
   sheetIndex: number,
   axis: ShiftAxis,
   atIndex: number,
-  delta: number
+  delta: number,
+  options?: WorkbookMutationOptions
 ): SpreadsheetWorkbookData {
   const targetSheet = wb.sheets[sheetIndex]
-  if (!targetSheet) return wb
+  if (!targetSheet || delta === 0) return wb
 
   const targetName = targetSheet.name
+  const delEnd = delta < 0 ? atIndex - delta - 1 : -1
   const nextSheets: SpreadsheetSheetData[] = wb.sheets.map((sheet, idx) => {
     if (idx !== sheetIndex) {
       const updatedCells: Record<string, SpreadsheetCellData> = {}
@@ -797,8 +928,8 @@ function shiftSheetAxis(
       if (delta > 0) {
         if (axisVal >= atIndex) nextAxisVal = axisVal + delta
       } else {
-        if (axisVal === atIndex) continue
-        if (axisVal > atIndex) nextAxisVal = axisVal + delta
+        if (axisVal >= atIndex && axisVal <= delEnd) continue
+        if (axisVal > delEnd) nextAxisVal = axisVal + delta
       }
 
       const nextRow = axis === 'row' ? nextAxisVal : coord.row
@@ -861,10 +992,11 @@ function shiftSheetAxis(
     return nextSheet
   })
 
-  return recalculateWorkbook({
+  const updated = {
     ...wb,
     sheets: nextSheets
-  })
+  }
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
 
 function shiftMerges(
@@ -874,6 +1006,7 @@ function shiftMerges(
   delta: number
 ): SpreadsheetMergeRange[] {
   const result: SpreadsheetMergeRange[] = []
+  const delEnd = delta < 0 ? atIndex - delta - 1 : -1
   for (const merge of merges) {
     const start = axis === 'row' ? merge.startRow : merge.startCol
     const end = axis === 'row' ? merge.endRow : merge.endCol
@@ -888,8 +1021,10 @@ function shiftMerges(
         nextEnd = end + delta
       }
     } else {
-      if (start > atIndex) nextStart = start + delta
-      if (end >= atIndex) nextEnd = end + delta
+      if (start > delEnd) nextStart = start + delta
+      else if (start >= atIndex) nextStart = atIndex
+      if (end > delEnd) nextEnd = end + delta
+      else if (end >= atIndex) nextEnd = atIndex - 1
       if (nextEnd < nextStart) continue
     }
 
@@ -911,14 +1046,15 @@ function shiftDimensionMap(
   delta: number
 ): Record<number, number> {
   const next: Record<number, number> = {}
+  const delEnd = delta < 0 ? atIndex - delta - 1 : -1
   for (const [keyStr, value] of Object.entries(dims)) {
     const idx = Number(keyStr)
     if (!Number.isInteger(idx) || idx < 0) continue
     if (delta > 0) {
       next[idx >= atIndex ? idx + delta : idx] = value
     } else {
-      if (idx === atIndex) continue
-      next[idx > atIndex ? idx + delta : idx] = value
+      if (idx >= atIndex && idx <= delEnd) continue
+      next[idx > delEnd ? idx + delta : idx] = value
     }
   }
   return next
@@ -926,13 +1062,14 @@ function shiftDimensionMap(
 
 function shiftRowIndexList(rows: number[], atIndex: number, delta: number): number[] {
   const next: number[] = []
+  const delEnd = delta < 0 ? atIndex - delta - 1 : -1
   for (const r of rows) {
     if (!Number.isInteger(r) || r < 0) continue
     if (delta > 0) {
       next.push(r >= atIndex ? r + delta : r)
     } else {
-      if (r === atIndex) continue
-      next.push(r > atIndex ? r + delta : r)
+      if (r >= atIndex && r <= delEnd) continue
+      next.push(r > delEnd ? r + delta : r)
     }
   }
   return next
@@ -945,6 +1082,7 @@ function shiftAutoFilter(
   delta: number
 ): SpreadsheetSheetData['autoFilter'] {
   if (!autoFilter) return undefined
+  const delEnd = delta < 0 ? atIndex - delta - 1 : -1
   const { range } = autoFilter
   const start = axis === 'row' ? range.startRow : range.startCol
   const end = axis === 'row' ? range.endRow : range.endCol
@@ -959,8 +1097,10 @@ function shiftAutoFilter(
       nextEnd = end + delta
     }
   } else {
-    if (start > atIndex) nextStart = start + delta
-    if (end >= atIndex) nextEnd = end + delta
+    if (start > delEnd) nextStart = start + delta
+    else if (start >= atIndex) nextStart = atIndex
+    if (end > delEnd) nextEnd = end + delta
+    else if (end >= atIndex) nextEnd = atIndex - 1
     if (nextEnd < nextStart) return undefined
   }
 
@@ -977,8 +1117,8 @@ function shiftAutoFilter(
       if (delta > 0) {
         nextColumns[col >= atIndex ? col + delta : col] = filter
       } else {
-        if (col === atIndex) continue
-        nextColumns[col > atIndex ? col + delta : col] = filter
+        if (col >= atIndex && col <= delEnd) continue
+        nextColumns[col > delEnd ? col + delta : col] = filter
       }
     } else {
       nextColumns[col] = filter
@@ -990,9 +1130,9 @@ function shiftAutoFilter(
     if (delta > 0) {
       nextSort =
         nextSort.col >= atIndex ? { ...nextSort, col: nextSort.col + delta } : nextSort
-    } else if (nextSort.col === atIndex) {
+    } else if (nextSort.col >= atIndex && nextSort.col <= delEnd) {
       nextSort = undefined
-    } else if (nextSort.col > atIndex) {
+    } else if (nextSort.col > delEnd) {
       nextSort = { ...nextSort, col: nextSort.col + delta }
     }
   }

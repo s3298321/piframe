@@ -59,6 +59,7 @@ export {
   undoHistory,
   redoHistory,
   setCellInput,
+  setCellsBatch,
   clearRange,
   applyRangeStyle,
   toggleMergeRange,
@@ -66,6 +67,10 @@ export {
   deleteRow,
   insertCol,
   deleteCol,
+  insertRows,
+  deleteRows,
+  insertCols,
+  deleteCols,
   sortSheetByColumn,
   addSheet,
   renameSheet,
@@ -78,6 +83,8 @@ export {
   autoFitColumnWidths,
   serializeRangeToTsv,
   pasteTsvIntoRange,
+  type CellBatchInput,
   type SortDirection,
-  type WorkbookHistory
+  type WorkbookHistory,
+  type WorkbookMutationOptions
 } from './operations'
