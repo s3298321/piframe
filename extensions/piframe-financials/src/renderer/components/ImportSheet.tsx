@@ -5,8 +5,8 @@
  * - Import History (`import-manifest.json` + running-balance `quality-checks.csv`)
  */
 
-import { useRef, useState, type ChangeEvent, type JSX } from 'react'
-import { Badge, Banner, Button, Input, SegmentedControl, Select } from '@piframe/ui/react'
+import { useRef, useState, type ChangeEvent, type DragEvent, type JSX } from 'react'
+import { Badge, Banner, Button, Icon, Input, SegmentedControl, Select } from '@piframe/ui/react'
 import type {
   CsvAdapterSelection,
   CsvImportProfile,
@@ -45,6 +45,8 @@ export function ImportSheet({
 }: ImportSheetProps): JSX.Element {
   const backdropRef = useRef<HTMLDivElement | null>(null)
   const dialogRef = useRef<HTMLDivElement | null>(null)
+  const csvInputRef = useRef<HTMLInputElement | null>(null)
+  const folderInputRef = useRef<HTMLInputElement | null>(null)
   const { animateClose } = usePopupOriginMotion({
     backdropRef,
     dialogRef,
@@ -57,6 +59,7 @@ export function ImportSheet({
   const [profileId, setProfileId] = useState<string>(snapshot.settings.csvProfiles[0]?.id ?? '')
   const [batchDate, setBatchDate] = useState<string>(new Date().toISOString().slice(0, 10))
   const [busy, setBusy] = useState(false)
+  const [dragActive, setDragActive] = useState(false)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -83,9 +86,7 @@ export function ImportSheet({
 
   const handleClose = (): void => animateClose(onClose)
 
-  const handleCsvFileChange = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const file = e.target.files?.[0]
-    if (!file) return
+  const processCsvFile = async (file: File): Promise<void> => {
     setBusy(true)
     setErrorMsg(null)
     setStatusMsg(null)
@@ -131,7 +132,26 @@ export function ImportSheet({
       }
     } finally {
       setBusy(false)
+    }
+  }
+
+  const handleCsvFileChange = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try {
+      await processCsvFile(file)
+    } finally {
       e.target.value = ''
+    }
+  }
+
+  const handleCsvDrop = (e: DragEvent<HTMLDivElement>): void => {
+    e.preventDefault()
+    setDragActive(false)
+    if (busy) return
+    const file = e.dataTransfer?.files?.[0]
+    if (file) {
+      void processCsvFile(file)
     }
   }
 
@@ -295,18 +315,56 @@ export function ImportSheet({
                   ) : null}
                 </div>
 
-                <div className="fin-dropzone">
-                  <p className="fin-subtitle">
-                    Select a bank CSV export. Original bytes are archived immutably in{' '}
-                    <span className="fin-mono">raw/{batchDate}/</span>.
-                  </p>
+                <div
+                  className={`fin-dropzone${dragActive ? ' is-dragover' : ''}${busy ? ' is-disabled' : ''}`}
+                  role="button"
+                  tabIndex={busy ? -1 : 0}
+                  onClick={() => {
+                    if (!busy) csvInputRef.current?.click()
+                  }}
+                  onKeyDown={(e) => {
+                    if (!busy && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault()
+                      csvInputRef.current?.click()
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault()
+                    if (!busy) setDragActive(true)
+                  }}
+                  onDragLeave={() => setDragActive(false)}
+                  onDrop={handleCsvDrop}
+                >
                   <input
+                    ref={csvInputRef}
+                    className="fin-sr-file-input"
                     type="file"
                     accept=".csv,text/csv"
                     disabled={busy}
                     aria-label="Upload bank CSV"
                     onChange={(e) => void handleCsvFileChange(e)}
                   />
+                  <div className="fin-dropzone-icon" aria-hidden="true">
+                    <Icon name="upload" size={18} />
+                  </div>
+                  <div className="fin-dropzone-title">
+                    {busy ? 'Importing statement…' : 'Drop a bank CSV here, or browse'}
+                  </div>
+                  <p className="fin-subtitle">
+                    Original bytes are archived immutably in{' '}
+                    <code className="fin-mono">raw/{batchDate}/</code>
+                  </p>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      csvInputRef.current?.click()
+                    }}
+                  >
+                    {busy ? 'Importing…' : 'Choose CSV File'}
+                  </Button>
                 </div>
               </div>
 
@@ -390,14 +448,32 @@ export function ImportSheet({
 
           {subtab === 'migrate' ? (
             <div className="fin-sheet-inset">
-              <h4 className="fin-section-title">Migrate Existing `finance-tracker` Folder</h4>
+              <h4 className="fin-section-title">
+                Migrate Existing <code className="fin-mono">finance-tracker</code> Folder
+              </h4>
               <p className="fin-subtitle">
-                Pick your existing folder to import `raw/`, `config/` (overrides, rules, snapshots,
-                price sources, recurring merchants), and saved quotes. Your original folder is never
+                Pick your existing folder to import <code className="fin-mono">raw/</code>,{' '}
+                <code className="fin-mono">config/</code> (overrides, rules, snapshots, price
+                sources, recurring merchants), and saved quotes. Your original folder is never
                 modified.
               </p>
-              <div className="fin-dropzone">
+              <div
+                className={`fin-dropzone${busy ? ' is-disabled' : ''}`}
+                role="button"
+                tabIndex={busy ? -1 : 0}
+                onClick={() => {
+                  if (!busy) folderInputRef.current?.click()
+                }}
+                onKeyDown={(e) => {
+                  if (!busy && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault()
+                    folderInputRef.current?.click()
+                  }
+                }}
+              >
                 <input
+                  ref={folderInputRef}
+                  className="fin-sr-file-input"
                   type="file"
                   webkitdirectory=""
                   multiple
@@ -405,6 +481,29 @@ export function ImportSheet({
                   aria-label="Select legacy finance-tracker folder"
                   onChange={(e) => void handleLegacyFolderPick(e)}
                 />
+                <div className="fin-dropzone-icon" aria-hidden="true">
+                  <Icon name="folderOpen" size={18} />
+                </div>
+                <div className="fin-dropzone-title">
+                  {busy ? 'Migrating folder…' : 'Select your finance-tracker folder'}
+                </div>
+                <p className="fin-subtitle">
+                  Reads <code className="fin-mono">raw/</code>,{' '}
+                  <code className="fin-mono">config/</code>,{' '}
+                  <code className="fin-mono">state/</code>, and{' '}
+                  <code className="fin-mono">data/latest-quotes.json</code>
+                </p>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    folderInputRef.current?.click()
+                  }}
+                >
+                  {busy ? 'Migrating…' : 'Choose Folder'}
+                </Button>
               </div>
             </div>
           ) : null}
