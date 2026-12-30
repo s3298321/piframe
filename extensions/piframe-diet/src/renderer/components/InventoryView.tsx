@@ -191,7 +191,7 @@ export interface InventoryViewProps {
   onAddOpenChange: (open: boolean) => void
   rpcClient: DietRpcClient
   onMutated: () => Promise<void>
-  onAskPi: () => void
+  onAskPi?: () => void
   containerRef: RefObject<HTMLDivElement | null>
   isActive?: boolean
 }

@@ -10,7 +10,9 @@ import {
 import {
   Banner,
   Button,
-  SegmentedControl
+  DatePicker,
+  PillBar,
+  type IconName
 } from '@piframe/ui/react'
 import { subscribeWorkspaceNavigation } from '@piframe/navigation'
 import type {
@@ -22,8 +24,10 @@ import type {
 import { formatLocalDate, isValidCalendarDate } from '../shared/regime-calc'
 import { BatchesView } from './components/BatchesView'
 import { CookbookView } from './components/CookbookView'
+import { DietSheetModal, type DietSheetKind } from './components/DietSheetModal'
 import { InventoryView } from './components/InventoryView'
 import { RegimeView } from './components/RegimeView'
+import { captureElementOrigin, type PopupOrigin } from './popup-motion'
 import { createDietRpcClient } from './rpc-client'
 
 const EMPTY_USAGE = {}
@@ -49,28 +53,36 @@ export interface DietAppProps {
 
 export function DietApp({ ctx }: DietAppProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const regimePaneRef = useRef<HTMLDivElement | null>(null)
   const inventoryPaneRef = useRef<HTMLDivElement | null>(null)
   const cookbookPaneRef = useRef<HTMLDivElement | null>(null)
   const batchesPaneRef = useRef<HTMLDivElement | null>(null)
-  const regimePaneRef = useRef<HTMLDivElement | null>(null)
+  const inventoryBtnRef = useRef<HTMLButtonElement | null>(null)
+  const cookbookBtnRef = useRef<HTMLButtonElement | null>(null)
+  const batchesBtnRef = useRef<HTMLButtonElement | null>(null)
   const mountedRef = useRef(true)
   const reloadSeqRef = useRef(0)
 
   const rpcClient = useMemo(() => createDietRpcClient(ctx.rpc), [ctx.rpc])
 
-  const [tab, setTab] = useState<DietTab>('inventory')
+  const [openSheet, setOpenSheet] = useState<DietSheetKind | null>(null)
+  const [sheetOrigin, setSheetOrigin] = useState<PopupOrigin | null>(null)
+  const [sheetOpenSeq, setSheetOpenSeq] = useState(0)
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null)
   const [selectedRegimeDate, setSelectedRegimeDate] = useState<string>(() => formatLocalDate())
+  const [scrollToDateSeq, setScrollToDateSeq] = useState(0)
   const [snapshot, setSnapshot] = useState<DietSnapshot>(EMPTY_SNAPSHOT)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [externalChangeTick, setExternalChangeTick] = useState(0)
   const [inventoryAddOpen, setInventoryAddOpen] = useState(false)
   const [createSignal, setCreateSignal] = useState<DietCreateSignal>({
-    tab: 'inventory',
+    tab: 'regime',
     seq: 0
   })
+
+  const todayIso = formatLocalDate()
 
   useEffect(() => {
     mountedRef.current = true
@@ -106,6 +118,35 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
     })
   }, [rpcClient, reloadSnapshot])
 
+  const getTriggerForSheet = useCallback((kind: DietSheetKind): HTMLButtonElement | null => {
+    if (kind === 'inventory') return inventoryBtnRef.current
+    if (kind === 'cookbook') return cookbookBtnRef.current
+    return batchesBtnRef.current
+  }, [])
+
+  const openSheetFrom = useCallback(
+    (kind: DietSheetKind, triggerEl?: HTMLElement | null): void => {
+      const sourceEl = triggerEl ?? getTriggerForSheet(kind)
+      setSheetOrigin(captureElementOrigin(sourceEl))
+      setOpenSheet(kind)
+      setSheetOpenSeq((n) => n + 1)
+      if (kind !== 'inventory') {
+        setInventoryAddOpen(false)
+      }
+    },
+    [getTriggerForSheet]
+  )
+
+  const closeSheet = useCallback((): void => {
+    setOpenSheet(null)
+    setInventoryAddOpen(false)
+  }, [])
+
+  const handleJumpToDate = useCallback((date: string): void => {
+    setSelectedRegimeDate(date)
+    setScrollToDateSeq((n) => n + 1)
+  }, [])
+
   useEffect(() => {
     return subscribeWorkspaceNavigation(ctx.navigation, () => ({
       navigate: (payload?: DietNavigationPayload) => {
@@ -132,107 +173,150 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             }
           }
           setSelectedRegimeDate(payload.date)
+          setScrollToDateSeq((n) => n + 1)
           if (!nextTab) nextTab = 'regime'
         }
-        if (nextTab) {
-          setTab(nextTab)
-          if (nextTab !== 'inventory') {
-            setInventoryAddOpen(false)
-          }
+        if (nextTab === 'regime') {
+          closeSheet()
+        } else if (nextTab === 'inventory' || nextTab === 'cookbook' || nextTab === 'batches') {
+          openSheetFrom(nextTab)
         }
         void reloadSnapshot()
         return { ok: true }
       }
     }))
-  }, [ctx.navigation, reloadSnapshot])
+  }, [ctx.navigation, reloadSnapshot, openSheetFrom, closeSheet])
+
+  const activeTab: DietTab = openSheet ?? 'regime'
 
   useEffect(() => {
     void rpcClient
       .setActiveContext({
-        tab,
-        recipeId: selectedRecipeId,
-        batchId: selectedBatchId,
-        regimeDate: tab === 'regime' ? selectedRegimeDate : null
+        tab: activeTab,
+        recipeId: openSheet === 'cookbook' ? selectedRecipeId : null,
+        batchId: openSheet === 'batches' ? selectedBatchId : null,
+        regimeDate: selectedRegimeDate
       })
       .catch(() => {})
-  }, [rpcClient, tab, selectedRecipeId, selectedBatchId, selectedRegimeDate])
+  }, [rpcClient, activeTab, openSheet, selectedRecipeId, selectedBatchId, selectedRegimeDate])
 
   useLayoutEffect(() => {
-    const panes: Array<[HTMLDivElement | null, DietTab]> = [
+    const panes: Array<[HTMLDivElement | null, DietSheetKind]> = [
       [inventoryPaneRef.current, 'inventory'],
       [cookbookPaneRef.current, 'cookbook'],
-      [batchesPaneRef.current, 'batches'],
-      [regimePaneRef.current, 'regime']
+      [batchesPaneRef.current, 'batches']
     ]
-    for (const [el, paneTab] of panes) {
+    for (const [el, kind] of panes) {
       if (!el) continue
-      if (tab === paneTab) {
+      const htmlEl = el as HTMLElement & { inert?: boolean }
+      const isActivePane = openSheet === kind
+      htmlEl.inert = !isActivePane
+      if (isActivePane) {
         el.removeAttribute('inert')
       } else {
         el.setAttribute('inert', '')
       }
     }
-  }, [tab])
+  }, [openSheet])
 
-  const tabOptions = useMemo(
-    () => [
-      { value: 'inventory' as const, label: `Inventory (${snapshot.inventory.length})` },
-      { value: 'cookbook' as const, label: `Cookbook (${snapshot.recipes.length})` },
-      { value: 'batches' as const, label: `Batches (${snapshot.batches.length})` },
-      { value: 'regime' as const, label: 'Regime' }
-    ],
-    [snapshot.inventory.length, snapshot.recipes.length, snapshot.batches.length]
+  const activeBatchCount = useMemo(
+    () => snapshot.batches.filter((b) => b.batch.status === 'in_progress').length,
+    [snapshot.batches]
   )
 
-  const handlePrimaryCta = (): void => {
-    if (tab === 'inventory') {
-      setInventoryAddOpen(true)
-      return
-    }
-    setCreateSignal((prev) => ({ tab, seq: prev.seq + 1 }))
-  }
+  const sheetTitle = useMemo(() => {
+    if (openSheet === 'inventory') return `Inventory (${snapshot.inventory.length})`
+    if (openSheet === 'cookbook') return `Cookbook (${snapshot.recipes.length})`
+    if (openSheet === 'batches') return `Batches (${snapshot.batches.length})`
+    return ''
+  }, [openSheet, snapshot.inventory.length, snapshot.recipes.length, snapshot.batches.length])
 
-  const primaryCtaLabel =
-    tab === 'inventory'
-      ? 'Add Item'
-      : tab === 'cookbook'
-        ? 'New Recipe'
-        : tab === 'batches'
-          ? 'New Batch'
-          : 'Add Entry'
-
-  const handleAskPiInventory = (): void => {
-    ctx.chat.askAbout({
-      text: 'Help me populate and organize my kitchen inventory with realistic macro estimates.',
-      source: 'extension',
-      meta: {
-        label: 'Diet Inventory',
-        context:
-          'Workspace: piframe-diet (Inventory tab). Use diet_list_inventory, diet_add_inventory_item, and diet_restock_inventory_item to inspect or update kitchen stock.'
+  const sheetPrimaryAction = useMemo(():
+    | { label: string; icon?: IconName; onClick: () => void }
+    | undefined => {
+    if (openSheet === 'inventory') {
+      return {
+        label: 'Add Item',
+        icon: 'plus',
+        onClick: () => setInventoryAddOpen(true)
       }
-    })
-  }
+    }
+    if (openSheet === 'cookbook') {
+      return {
+        label: 'New Recipe',
+        icon: 'plus',
+        onClick: () => setCreateSignal((prev) => ({ tab: 'cookbook', seq: prev.seq + 1 }))
+      }
+    }
+    if (openSheet === 'batches') {
+      return {
+        label: 'New Batch',
+        icon: 'plus',
+        onClick: () => setCreateSignal((prev) => ({ tab: 'batches', seq: prev.seq + 1 }))
+      }
+    }
+    return undefined
+  }, [openSheet])
 
   return (
-    <div ref={containerRef} className="diet-root" data-diet-tab={tab}>
+    <div ref={containerRef} className="diet-root" data-diet-tab={activeTab}>
       <header className="diet-header">
         <div className="diet-header-left">
-          <h1 className="diet-title">Diet</h1>
+          <PillBar className="diet-header-nav-pill" aria-label="Date navigation">
+            <Button
+              variant="ghost"
+              disabled={selectedRegimeDate === todayIso}
+              onClick={() => handleJumpToDate(todayIso)}
+            >
+              Today
+            </Button>
+            <DatePicker
+              key={openSheet === null ? 'active' : 'parked'}
+              ariaLabel="Regime date"
+              controlSize="sm"
+              value={selectedRegimeDate}
+              onChange={(next) => {
+                if (next && isValidCalendarDate(next)) handleJumpToDate(next)
+              }}
+            />
+          </PillBar>
         </div>
 
-        <SegmentedControl
-          value={tab}
-          options={tabOptions}
-          onChange={setTab}
-          ariaLabel="Diet sections"
-          className="diet-header-tabs"
-        />
-
-        <div className="diet-header-actions">
-          <Button variant="primary" icon="plus" onClick={handlePrimaryCta}>
-            {primaryCtaLabel}
+        <PillBar aria-label="Diet sections">
+          <Button
+            ref={inventoryBtnRef}
+            variant="ghost"
+            className={`diet-header-pill-btn${openSheet === 'inventory' ? ' is-active' : ''}`}
+            aria-pressed={openSheet === 'inventory'}
+            onClick={(e) => openSheetFrom('inventory', e.currentTarget)}
+          >
+            Inventory
           </Button>
-        </div>
+          <Button
+            ref={cookbookBtnRef}
+            variant="ghost"
+            className={`diet-header-pill-btn${openSheet === 'cookbook' ? ' is-active' : ''}`}
+            aria-pressed={openSheet === 'cookbook'}
+            onClick={(e) => openSheetFrom('cookbook', e.currentTarget)}
+          >
+            Cookbook
+          </Button>
+          <Button
+            ref={batchesBtnRef}
+            variant="ghost"
+            className={`diet-header-pill-btn${openSheet === 'batches' ? ' is-active' : ''}`}
+            aria-pressed={openSheet === 'batches'}
+            onClick={(e) => openSheetFrom('batches', e.currentTarget)}
+          >
+            Batches
+            {activeBatchCount > 0 && (
+              <span
+                className="diet-header-badge-dot"
+                aria-label={`${activeBatchCount} in progress`}
+              />
+            )}
+          </Button>
+        </PillBar>
       </header>
 
       {loadError && (
@@ -241,7 +325,7 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             tone="err"
             variant="bar"
             actions={
-              <Button variant="secondary" size="sm" onClick={() => void reloadSnapshot()}>
+              <Button variant="ghost" size="sm" onClick={() => void reloadSnapshot()}>
                 Retry
               </Button>
             }
@@ -251,33 +335,66 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
         </div>
       )}
 
-      <main className="diet-body diet-main">
+      <main ref={regimePaneRef} className="diet-main" data-diet-pane="regime">
+        <RegimeView
+          isActive={openSheet === null}
+          selectedDate={selectedRegimeDate}
+          scrollToDateSeq={scrollToDateSeq}
+          onSelectDate={setSelectedRegimeDate}
+          onOpenRecipe={(recipeId) => {
+            setSelectedRecipeId(recipeId)
+            openSheetFrom('cookbook')
+          }}
+          onOpenBatch={(batchId) => {
+            setSelectedBatchId(batchId)
+            openSheetFrom('batches')
+          }}
+          batches={snapshot.batches}
+          recipes={snapshot.recipes}
+          inventory={snapshot.inventory}
+          batchPortionUsage={snapshot.batchPortionUsage ?? EMPTY_USAGE}
+          regimeDates={snapshot.regimeDates ?? EMPTY_DATES}
+          externalChangeTick={externalChangeTick}
+          rpcClient={rpcClient}
+          onMutated={reloadSnapshot}
+          containerRef={regimePaneRef}
+        />
+      </main>
+
+      <DietSheetModal
+        hostRef={containerRef}
+        openSheet={openSheet}
+        openSeq={sheetOpenSeq}
+        origin={sheetOrigin}
+        title={sheetTitle}
+        primaryAction={sheetPrimaryAction}
+        onClose={closeSheet}
+      >
         <div
           ref={inventoryPaneRef}
-          className={`diet-tab-pane${tab !== 'inventory' ? ' diet-tab-pane--parked' : ''}`}
+          className={`diet-sheet-pane${openSheet !== 'inventory' ? ' diet-sheet-pane--parked' : ''}`}
           data-diet-pane="inventory"
-          aria-hidden={tab !== 'inventory' ? true : undefined}
+          aria-hidden={openSheet !== 'inventory' ? true : undefined}
         >
           <InventoryView
-            isActive={tab === 'inventory'}
+            isActive={openSheet === 'inventory'}
             items={snapshot.inventory}
             loading={loading}
             addOpen={inventoryAddOpen}
             onAddOpenChange={setInventoryAddOpen}
             rpcClient={rpcClient}
             onMutated={reloadSnapshot}
-            onAskPi={handleAskPiInventory}
             containerRef={inventoryPaneRef}
           />
         </div>
         <div
           ref={cookbookPaneRef}
-          className={`diet-tab-pane${tab !== 'cookbook' ? ' diet-tab-pane--parked' : ''}`}
+          className={`diet-sheet-pane${openSheet !== 'cookbook' ? ' diet-sheet-pane--parked' : ''}`}
           data-diet-pane="cookbook"
-          aria-hidden={tab !== 'cookbook' ? true : undefined}
+          aria-hidden={openSheet !== 'cookbook' ? true : undefined}
         >
           <CookbookView
-            isActive={tab === 'cookbook'}
+            isActive={openSheet === 'cookbook'}
             recipes={snapshot.recipes}
             inventory={snapshot.inventory}
             batches={snapshot.batches}
@@ -287,7 +404,6 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             createSignal={createSignal}
             rpcClient={rpcClient}
             onReload={reloadSnapshot}
-            onAskAbout={(quote) => ctx.chat.askAbout(quote)}
             onOpenExternal={ctx.onOpenExternal}
             externalChangeTick={externalChangeTick}
             containerRef={cookbookPaneRef}
@@ -295,12 +411,12 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
         </div>
         <div
           ref={batchesPaneRef}
-          className={`diet-tab-pane${tab !== 'batches' ? ' diet-tab-pane--parked' : ''}`}
+          className={`diet-sheet-pane${openSheet !== 'batches' ? ' diet-sheet-pane--parked' : ''}`}
           data-diet-pane="batches"
-          aria-hidden={tab !== 'batches' ? true : undefined}
+          aria-hidden={openSheet !== 'batches' ? true : undefined}
         >
           <BatchesView
-            isActive={tab === 'batches'}
+            isActive={openSheet === 'batches'}
             batches={snapshot.batches}
             recipes={snapshot.recipes}
             inventory={snapshot.inventory}
@@ -310,46 +426,15 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             onSelectBatch={setSelectedBatchId}
             onOpenRecipe={(recipeId) => {
               setSelectedRecipeId(recipeId)
-              setTab('cookbook')
+              openSheetFrom('cookbook')
             }}
             createSignal={createSignal}
             rpcClient={rpcClient}
             onReload={reloadSnapshot}
-            onAskAbout={(quote) => ctx.chat.askAbout(quote)}
             containerRef={batchesPaneRef}
           />
         </div>
-        <div
-          ref={regimePaneRef}
-          className={`diet-tab-pane${tab !== 'regime' ? ' diet-tab-pane--parked' : ''}`}
-          data-diet-pane="regime"
-          aria-hidden={tab !== 'regime' ? true : undefined}
-        >
-          <RegimeView
-            isActive={tab === 'regime'}
-            selectedDate={selectedRegimeDate}
-            onSelectDate={setSelectedRegimeDate}
-            onOpenRecipe={(recipeId) => {
-              setSelectedRecipeId(recipeId)
-              setTab('cookbook')
-            }}
-            onOpenBatch={(batchId) => {
-              setSelectedBatchId(batchId)
-              setTab('batches')
-            }}
-            batches={snapshot.batches}
-            recipes={snapshot.recipes}
-            inventory={snapshot.inventory}
-            batchPortionUsage={snapshot.batchPortionUsage ?? EMPTY_USAGE}
-            regimeDates={snapshot.regimeDates ?? EMPTY_DATES}
-            externalChangeTick={externalChangeTick}
-            createSignal={createSignal}
-            rpcClient={rpcClient}
-            onMutated={reloadSnapshot}
-            containerRef={regimePaneRef}
-          />
-        </div>
-      </main>
+      </DietSheetModal>
     </div>
   )
 }

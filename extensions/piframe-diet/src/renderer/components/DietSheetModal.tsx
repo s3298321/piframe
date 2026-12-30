@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject
 } from 'react'
-import { Button, IconButton } from '@piframe/ui/react'
+import { Button, IconButton, type IconName } from '@piframe/ui/react'
 import { usePopupOriginMotion, type PopupOrigin } from '../popup-motion'
 import { isWorkspaceInert } from './InventoryItemDialog'
 
@@ -19,7 +19,7 @@ export interface DietSheetModalProps {
   openSeq: number
   origin: PopupOrigin | null
   title: string
-  primaryAction?: { label: string; onClick: () => void }
+  primaryAction?: { label: string; icon?: IconName; onClick: () => void }
   onClose: () => void
   children: ReactNode
 }
@@ -125,7 +125,7 @@ export function DietSheetModal({
           <h2 className="diet-sheet-title">{title}</h2>
           <div className="diet-sheet-header-actions">
             {primaryAction ? (
-              <Button variant="ghost" onClick={primaryAction.onClick}>
+              <Button variant="ghost" icon={primaryAction.icon} onClick={primaryAction.onClick}>
                 {primaryAction.label}
               </Button>
             ) : null}

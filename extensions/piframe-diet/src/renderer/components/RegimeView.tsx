@@ -12,7 +12,6 @@ import {
   Banner,
   Button,
   ConfirmDialog,
-  DatePicker,
   IconButton,
   LoadingState,
   StateCard,
@@ -21,7 +20,6 @@ import {
 import {
   REGIME_MEAL_SLOTS,
   formatLocalDate,
-  isValidCalendarDate,
   shiftCalendarDate
 } from '../../shared/regime-calc'
 import type {
@@ -37,7 +35,6 @@ import type {
   RegimeMealSlot
 } from '../../shared/types'
 import { roundMacro } from '../../shared/units'
-import type { DietCreateSignal } from '../DietApp'
 import type { DietRpcClient } from '../rpc-client'
 import { isWorkspaceInert } from './InventoryItemDialog'
 import { RegimeEntryDialog } from './RegimeEntryDialog'
@@ -55,19 +52,46 @@ const SOURCE_BADGE: Record<RegimeEntrySource, { label: string; tone: BadgeTone }
   inventory: { label: 'Inventory', tone: 'neutral' }
 }
 
-const DAY_OFFSETS = [-3, -2, -1, 0, 1, 2, 3] as const
+const INITIAL_RAIL_RADIUS_DAYS = 30
+const EXPAND_RAIL_STEP_DAYS = 30
+const AUTO_EXPAND_PADDING_DAYS = 14
 
 function formatMacroTotals(totals: RegimeMacroTotals): string {
   return `${roundMacro(totals.macros.protein)}g P · ${roundMacro(totals.macros.carbs)}g C · ${roundMacro(totals.macros.fat)}g F · ${totals.kcal} kcal`
 }
 
-function formatStripDay(iso: string): { weekday: string; dayNum: string } {
+function parseIsoParts(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number)
-  const localDate = new Date(y, m - 1, d)
+  return new Date(y, m - 1, d)
+}
+
+function formatRailDay(iso: string): {
+  weekday: string
+  dayNum: string
+  monthKey: string
+  monthLabel: string
+} {
+  const localDate = parseIsoParts(iso)
+  const [y, m, d] = iso.split('-')
   return {
     weekday: localDate.toLocaleDateString(undefined, { weekday: 'short' }),
-    dayNum: String(d)
+    dayNum: String(Number(d)),
+    monthKey: `${y}-${m}`,
+    monthLabel: localDate.toLocaleDateString(undefined, {
+      month: 'short',
+      year: 'numeric'
+    })
   }
+}
+
+function formatFullDayHeading(iso: string): string {
+  const localDate = parseIsoParts(iso)
+  return localDate.toLocaleDateString(undefined, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric'
+  })
 }
 
 function formatConsumedTime(iso: string | null): string | null {
@@ -77,6 +101,18 @@ function formatConsumedTime(iso: string | null): string | null {
   return dt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 }
 
+function buildDateRange(startIso: string, endIso: string): string[] {
+  const dates: string[] = []
+  let current = startIso
+  let guard = 0
+  while (current <= endIso && guard < 1500) {
+    dates.push(current)
+    current = shiftCalendarDate(current, 1)
+    guard += 1
+  }
+  return dates
+}
+
 type ConfirmTarget =
   | { kind: 'delete'; view: RegimeEntryView }
   | { kind: 'undo'; view: RegimeEntryView }
@@ -84,6 +120,7 @@ type ConfirmTarget =
 export interface RegimeViewProps {
   isActive: boolean
   selectedDate: string
+  scrollToDateSeq: number
   onSelectDate: (date: string) => void
   onOpenRecipe: (recipeId: string) => void
   onOpenBatch: (batchId: string) => void
@@ -93,7 +130,6 @@ export interface RegimeViewProps {
   batchPortionUsage: Record<string, BatchDishPortionUsage>
   regimeDates: string[]
   externalChangeTick: number
-  createSignal: DietCreateSignal
   rpcClient: DietRpcClient
   onMutated: () => Promise<void>
   containerRef: RefObject<HTMLDivElement | null>
@@ -102,6 +138,7 @@ export interface RegimeViewProps {
 export function RegimeView({
   isActive,
   selectedDate,
+  scrollToDateSeq,
   onSelectDate,
   onOpenRecipe,
   onOpenBatch,
@@ -111,11 +148,18 @@ export function RegimeView({
   batchPortionUsage,
   regimeDates,
   externalChangeTick,
-  createSignal,
   rpcClient,
   onMutated,
   containerRef
 }: RegimeViewProps): JSX.Element {
+  const todayIso = formatLocalDate()
+
+  const [rangeStart, setRangeStart] = useState<string>(() =>
+    shiftCalendarDate(todayIso, -INITIAL_RAIL_RADIUS_DAYS)
+  )
+  const [rangeEnd, setRangeEnd] = useState<string>(() =>
+    shiftCalendarDate(todayIso, INITIAL_RAIL_RADIUS_DAYS)
+  )
   const [dayView, setDayView] = useState<RegimeDayView | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -126,16 +170,15 @@ export function RegimeView({
   const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget | null>(null)
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set())
 
+  const railRef = useRef<HTMLElement | null>(null)
   const mountedRef = useRef(true)
   const loadSeqRef = useRef(0)
   const dayViewDateRef = useRef<string | null>(null)
   const selectedDateRef = useRef(selectedDate)
   selectedDateRef.current = selectedDate
   const busyIdsRef = useRef<Set<string>>(new Set())
-  const lastCreateSeqRef = useRef(createSignal.seq)
-  const [hasActivated, setHasActivated] = useState(isActive)
-
-  const todayIso = formatLocalDate()
+  const pendingScrollDateRef = useRef<string | null>(selectedDate)
+  const lastScrollSeqRef = useRef<number>(scrollToDateSeq)
 
   useEffect(() => {
     mountedRef.current = true
@@ -145,14 +188,45 @@ export function RegimeView({
   }, [])
 
   useEffect(() => {
-    if (isActive) {
-      setHasActivated(true)
-    } else {
+    if (!isActive) {
       setConfirmTarget(null)
       setDialogOpen(false)
       setEditingEntry(null)
     }
   }, [isActive])
+
+  // Auto-expand the vertical date rail whenever selectedDate jumps outside [rangeStart, rangeEnd]
+  useEffect(() => {
+    if (selectedDate < rangeStart) {
+      setRangeStart(shiftCalendarDate(selectedDate, -AUTO_EXPAND_PADDING_DAYS))
+    } else if (selectedDate > rangeEnd) {
+      setRangeEnd(shiftCalendarDate(selectedDate, AUTO_EXPAND_PADDING_DAYS))
+    }
+  }, [selectedDate, rangeStart, rangeEnd])
+
+  // Track explicit jump requests (Today click, DatePicker, diet_navigate)
+  useEffect(() => {
+    if (scrollToDateSeq !== lastScrollSeqRef.current) {
+      lastScrollSeqRef.current = scrollToDateSeq
+      pendingScrollDateRef.current = selectedDate
+    }
+  }, [scrollToDateSeq, selectedDate])
+
+  // Scroll the target date row into view once rendered inside the rail
+  useEffect(() => {
+    const targetDate = pendingScrollDateRef.current
+    if (!targetDate) return
+    if (targetDate < rangeStart || targetDate > rangeEnd) return
+    const rail = railRef.current
+    if (!rail) return
+    const el = rail.querySelector<HTMLElement>(`[data-date="${targetDate}"]`)
+    if (el) {
+      pendingScrollDateRef.current = null
+      if (typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ block: 'center' })
+      }
+    }
+  }, [rangeStart, rangeEnd, scrollToDateSeq, selectedDate])
 
   const loadDay = useCallback(
     async (date: string): Promise<void> => {
@@ -189,19 +263,8 @@ export function RegimeView({
   )
 
   useEffect(() => {
-    if (!hasActivated) return
     void loadDay(selectedDate)
-  }, [hasActivated, selectedDate, externalChangeTick, loadDay])
-
-  useEffect(() => {
-    if (createSignal.tab === 'regime' && createSignal.seq > lastCreateSeqRef.current) {
-      lastCreateSeqRef.current = createSignal.seq
-      setActionError(null)
-      setEditingEntry(null)
-      setDialogSlot('lunch')
-      setDialogOpen(true)
-    }
-  }, [createSignal])
+  }, [selectedDate, externalChangeTick, loadDay])
 
   const markBusy = (id: string): boolean => {
     if (busyIdsRef.current.has(id)) return false
@@ -228,20 +291,44 @@ export function RegimeView({
   const recipeIds = useMemo(() => new Set(recipes.map((r) => r.id)), [recipes])
   const batchIds = useMemo(() => new Set(batches.map((b) => b.batch.id)), [batches])
 
-  const stripDays = useMemo(
-    () =>
-      DAY_OFFSETS.map((offset) => {
-        const iso = shiftCalendarDate(selectedDate, offset)
-        return {
-          iso,
-          ...formatStripDay(iso),
-          isToday: iso === todayIso,
-          isSelected: iso === selectedDate,
-          hasEntries: regimeDatesSet.has(iso)
+  const railGroups = useMemo(() => {
+    const dates = buildDateRange(rangeStart, rangeEnd)
+    const groups: Array<{
+      monthKey: string
+      monthLabel: string
+      days: Array<{
+        iso: string
+        weekday: string
+        dayNum: string
+        isToday: boolean
+        isSelected: boolean
+        hasEntries: boolean
+      }>
+    }> = []
+
+    for (const iso of dates) {
+      const info = formatRailDay(iso)
+      let currentGroup = groups[groups.length - 1]
+      if (!currentGroup || currentGroup.monthKey !== info.monthKey) {
+        currentGroup = {
+          monthKey: info.monthKey,
+          monthLabel: info.monthLabel,
+          days: []
         }
-      }),
-    [selectedDate, todayIso, regimeDatesSet]
-  )
+        groups.push(currentGroup)
+      }
+      currentGroup.days.push({
+        iso,
+        weekday: info.weekday,
+        dayNum: info.dayNum,
+        isToday: iso === todayIso,
+        isSelected: iso === selectedDate,
+        hasEntries: regimeDatesSet.has(iso)
+      })
+    }
+
+    return groups
+  }, [rangeStart, rangeEnd, todayIso, selectedDate, regimeDatesSet])
 
   const entriesBySlot = useMemo(() => {
     const grouped: Record<RegimeMealSlot, RegimeEntryView[]> = {
@@ -319,97 +406,104 @@ export function RegimeView({
   }
 
   return (
-    <div className="diet-regime">
-      <div className="diet-regime-topbar">
-        <div className="diet-regime-date-controls">
+    <div className="diet-stage">
+      <aside ref={railRef} className="diet-date-rail" aria-label="Date timeline">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="diet-rail-edge-btn"
+          onClick={() =>
+            setRangeStart((prev) => shiftCalendarDate(prev, -EXPAND_RAIL_STEP_DAYS))
+          }
+        >
+          Load earlier
+        </Button>
+
+        {railGroups.map((group) => (
+          <div key={group.monthKey} role="group" aria-label={group.monthLabel}>
+            <div className="diet-rail-month">{group.monthLabel}</div>
+            {group.days.map((day) => {
+              const classes = [
+                'diet-day-row',
+                day.isToday ? 'is-today' : '',
+                day.isSelected ? 'is-selected' : ''
+              ]
+                .filter(Boolean)
+                .join(' ')
+              return (
+                <button
+                  key={day.iso}
+                  type="button"
+                  data-date={day.iso}
+                  aria-label={day.iso}
+                  aria-pressed={day.isSelected}
+                  className={classes}
+                  onClick={() => onSelectDate(day.iso)}
+                >
+                  <span className="diet-day-row-left">
+                    <span className="diet-day-row-weekday">{day.weekday}</span>
+                    <span className="diet-day-row-num">{day.dayNum}</span>
+                  </span>
+                  <span className="diet-day-row-right">
+                    {day.isToday && <span className="diet-day-today-tag">Today</span>}
+                    {day.hasEntries && <span className="diet-day-dot" aria-hidden="true" />}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        ))}
+
+        <Button
+          variant="ghost"
+          size="sm"
+          className="diet-rail-edge-btn"
+          onClick={() =>
+            setRangeEnd((prev) => shiftCalendarDate(prev, EXPAND_RAIL_STEP_DAYS))
+          }
+        >
+          Load more
+        </Button>
+      </aside>
+
+      <section className="diet-day-pane" aria-label="Selected day meals">
+        <div className="diet-day-heading-bar">
+          <div className="diet-day-heading-group">
+            <h2 className="diet-day-heading">{formatFullDayHeading(selectedDate)}</h2>
+            {selectedDate === todayIso && <Badge tone="accent">Today</Badge>}
+          </div>
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
-            icon="chevronLeft"
-            aria-label="Previous day"
-            onClick={() => onSelectDate(shiftCalendarDate(selectedDate, -1))}
+            icon="plus"
+            onClick={() => openAddDialog('lunch')}
           >
-            Prev
-          </Button>
-          <DatePicker
-            key={isActive ? 'active' : 'parked'}
-            ariaLabel="Regime date"
-            controlSize="sm"
-            value={selectedDate}
-            onChange={(next) => {
-              if (next && isValidCalendarDate(next)) onSelectDate(next)
-            }}
-          />
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={selectedDate === todayIso}
-            onClick={() => onSelectDate(todayIso)}
-          >
-            Today
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            iconRight="chevronRight"
-            aria-label="Next day"
-            onClick={() => onSelectDate(shiftCalendarDate(selectedDate, 1))}
-          >
-            Next
+            Add Entry
           </Button>
         </div>
-      </div>
 
-      <div className="diet-day-strip" role="group" aria-label="Week strip">
-        {stripDays.map((day) => {
-          const classes = [
-            'diet-day-strip-btn',
-            day.isToday ? 'is-today' : '',
-            day.isSelected ? 'is-selected' : ''
-          ]
-            .filter(Boolean)
-            .join(' ')
-          return (
-            <button
-              key={day.iso}
-              type="button"
-              data-date={day.iso}
-              aria-label={day.iso}
-              aria-pressed={day.isSelected}
-              className={classes}
-              onClick={() => onSelectDate(day.iso)}
-            >
-              <span className="diet-day-strip-weekday">{day.weekday}</span>
-              <span className="diet-day-strip-num">{day.dayNum}</span>
-              {day.hasEntries && <span className="diet-day-dot" aria-hidden="true" />}
-            </button>
-          )
-        })}
-      </div>
+        {(loadError || actionError) && (
+          <div className="diet-section">
+            {loadError && (
+              <Banner
+                tone="err"
+                actions={
+                  <Button variant="ghost" size="sm" onClick={() => void loadDay(selectedDate)}>
+                    Retry
+                  </Button>
+                }
+              >
+                Failed to load Regime day: {loadError}
+              </Banner>
+            )}
+            {actionError && (
+              <Banner tone="err" onDismiss={() => setActionError(null)}>
+                {actionError}
+              </Banner>
+            )}
+          </div>
+        )}
 
-      {(loadError || actionError) && (
-        <div className="diet-banner-wrap">
-          {loadError && (
-            <Banner
-              tone="err"
-              actions={
-                <Button variant="secondary" size="sm" onClick={() => void loadDay(selectedDate)}>
-                  Retry
-                </Button>
-              }
-            >
-              Failed to load Regime day: {loadError}
-            </Banner>
-          )}
-          {actionError && (
-            <Banner tone="err" onDismiss={() => setActionError(null)}>
-              {actionError}
-            </Banner>
-          )}
-        </div>
-      )}
-
-      <div className="diet-regime-scroll">
         {loading && !currentDay ? (
           <div className="diet-empty">
             <LoadingState label="Loading meal timeline…" />
@@ -456,7 +550,7 @@ export function RegimeView({
                   <section key={slot} className="diet-regime-slot" data-meal-slot={slot}>
                     <div className="diet-regime-slot-head">
                       <div className="diet-regime-slot-title-group">
-                        <h3 className="diet-section-title">{SLOT_LABELS[slot]}</h3>
+                        <h3 className="diet-regime-slot-label">{SLOT_LABELS[slot]}</h3>
                         <span className="diet-regime-slot-meta">
                           {slotEntries.length === 0
                             ? 'Empty'
@@ -466,7 +560,7 @@ export function RegimeView({
                         </span>
                       </div>
                       <Button
-                        variant="secondary"
+                        variant="ghost"
                         size="sm"
                         icon="plus"
                         aria-label={`Add to ${SLOT_LABELS[slot]}`}
@@ -556,7 +650,7 @@ export function RegimeView({
                                     {entry.status === 'planned' ? (
                                       <>
                                         <Button
-                                          variant="primary"
+                                          variant="ghost"
                                           size="sm"
                                           disabled={!view.canConsume || isBusy}
                                           onClick={() => void handleConsume(view)}
@@ -585,7 +679,7 @@ export function RegimeView({
                                       </>
                                     ) : (
                                       <Button
-                                        variant="secondary"
+                                        variant="ghost"
                                         size="sm"
                                         icon="undo"
                                         disabled={isBusy}
@@ -621,14 +715,14 @@ export function RegimeView({
               title="No timeline data available"
               description="Try reloading this date or add your first meal entry."
               actions={
-                <Button variant="primary" icon="plus" onClick={() => openAddDialog('lunch')}>
+                <Button variant="ghost" icon="plus" onClick={() => openAddDialog('lunch')}>
                   Add Entry
                 </Button>
               }
             />
           </div>
         )}
-      </div>
+      </section>
 
       <RegimeEntryDialog
         open={isActive && dialogOpen}

@@ -611,7 +611,7 @@ export interface BatchesViewProps {
   createSignal: DietCreateSignal
   rpcClient: DietRpcClient
   onReload: () => Promise<void>
-  onAskAbout: (quote: ChatQuote) => void
+  onAskAbout?: (quote: ChatQuote) => void
   containerRef: RefObject<HTMLDivElement | null>
   isActive?: boolean
 }
@@ -877,7 +877,7 @@ export function BatchesView({
 
   const handleAskPi = (entry: BatchWithRequirements | null): void => {
     if (!entry) {
-      onAskAbout({
+      onAskAbout?.({
         text: 'Help me plan a new meal-prep batch using recipes from my cookbook and current inventory.',
         source: 'extension',
         meta: {
@@ -888,7 +888,7 @@ export function BatchesView({
       })
       return
     }
-    onAskAbout({
+    onAskAbout?.({
       text: `Let's review the batch "${entry.batch.title}" (${STATUS_META[entry.batch.status].label}).`,
       source: 'extension',
       meta: {

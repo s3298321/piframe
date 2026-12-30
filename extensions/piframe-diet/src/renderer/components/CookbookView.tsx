@@ -125,7 +125,7 @@ export interface CookbookViewProps {
   createSignal: DietCreateSignal
   rpcClient: DietRpcClient
   onReload: () => Promise<void>
-  onAskAbout: (quote: ChatQuote) => void
+  onAskAbout?: (quote: ChatQuote) => void
   onOpenExternal: (url: string) => Promise<void>
   externalChangeTick: number
   containerRef: RefObject<HTMLDivElement | null>
@@ -247,7 +247,7 @@ export function CookbookView({
 
   const handleAskPi = (recipe: Recipe | null): void => {
     if (!recipe) {
-      onAskAbout({
+      onAskAbout?.({
         text: 'Help me create a new balanced recipe using ingredients in my kitchen inventory.',
         source: 'extension',
         meta: {
@@ -258,7 +258,7 @@ export function CookbookView({
       })
       return
     }
-    onAskAbout({
+    onAskAbout?.({
       text: `Let's review or adapt the recipe "${recipe.title}".`,
       source: 'extension',
       meta: {
