@@ -8,7 +8,6 @@ Local-only, file-backed architectural floor plan, utility rough-in, and 3D inter
 - **Interactive 3D & X-ray viewer (`SceneViewer3D`):** Real-time Three.js interior scene with procedural PBR materials, wall-cutaway mode, first-person walkthrough, custom `.glb` furniture model assets, and X-ray visibility toggles for in-wall, under-floor, and in-ceiling electrical, plumbing, HVAC, lighting, and network points/runs.
 - **Lineage-aware Diff Mode:** Compare any renovation scenario against `As-Built` in 2D, 3D, and summary counts. Detects added, removed, and modified elements, highlights uncovered load-bearing spans (`loadBearingAlert`), and recognizes finish-only `splitFromWallId` splits without false demolition alerts.
 - **Quantity takeoffs:** Live net room areas/perimeters, wall finish areas net of openings per face, wall core lengths, and 3D utility run lengths.
-- **Ask Pi integration:** Send selected walls, rooms, openings, utilities, or furniture directly to piframe side chat with structured metadata and tool hints.
 - **Bidirectional Pi CLI parity:** `dist/piframe/pi-extension.mjs` bundles the store, geometry, measurement, and diff engines with zero third-party runtime imports, so vanilla `pi` CLI edits the exact same vault files as the desktop workspace.
 
 ## Storage Location

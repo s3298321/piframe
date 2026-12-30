@@ -2,14 +2,13 @@
  * Root workspace shell for `piframe-spaces`.
  * Coordinates live RPC sync (monotonic fetch sequence counter + serialized
  * floor write queue), undo/redo, lock/branch/diff workflows, drag-delta split
- * pane resizing, parked-view [inert]-safe keyboard shortcuts, Ask Pi quoting,
+ * pane resizing, parked-view [inert]-safe keyboard shortcuts,
  * trace/GLB asset loading, and `@piframe/navigation` integration.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { subscribeWorkspaceNavigation } from '@piframe/navigation'
 import {
-  AskAboutPill,
   Banner,
   Button,
   LoadingState,
@@ -17,15 +16,9 @@ import {
 } from '@piframe/ui/react'
 import { FURNITURE_CATALOG } from '../shared/catalog'
 import { computeScenarioDiff } from '../shared/diff'
-import {
-  polygonAreaSqMm,
-  polygonPerimeterMm,
-  wallLengthMm,
-  wallTangentAndNormals
-} from '../shared/geometry'
+import { wallTangentAndNormals } from '../shared/geometry'
 import {
   EVENT_SPACES_CHANGED,
-  type ChatQuote,
   type DisplayUnit,
   type DraftTool,
   type Floor,
@@ -49,7 +42,7 @@ import {
   type Wall,
   type WorkspaceExtensionContext
 } from '../shared/types'
-import { formatArea, formatLength, roundMm } from '../shared/units'
+import { roundMm } from '../shared/units'
 import { CatalogDrawer, type CatalogTab } from './components/CatalogDrawer'
 import { InspectorPanel } from './components/InspectorPanel'
 import { ScenarioDialogs, type SpacesDialogState } from './components/ScenarioDialogs'
@@ -241,141 +234,6 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
     bytes[i] = binary.charCodeAt(i)
   }
   return bytes.buffer
-}
-
-function buildAskQuote(
-  space: SpaceRecord,
-  scenarioDoc: ScenarioDocument,
-  floor: Floor,
-  selection: SelectionTarget,
-  displayUnit: DisplayUnit,
-  viewMode: ViewMode
-): ChatQuote {
-  const scenSummary = space.scenarios.find((s) => s.id === scenarioDoc.id)
-  const baseLines = [
-    `spaceId: ${space.id}`,
-    `spaceName: ${space.name}`,
-    `scenarioId: ${scenarioDoc.id}`,
-    `scenarioName: ${scenSummary?.name ?? scenarioDoc.id}`,
-    `isAsBuilt: ${Boolean(scenSummary?.isAsBuilt)}`,
-    `isLocked: ${Boolean(scenSummary?.isLocked)}`,
-    `floorId: ${floor.id}`,
-    `floorName: ${floor.name}`,
-    `viewMode: ${viewMode}`
-  ]
-
-  let label = `${floor.name} · ${scenSummary?.name ?? space.name}`
-  let text = `${space.name} — ${floor.name} (${scenSummary?.name ?? 'Scenario'})`
-
-  if (selection?.kind === 'wall') {
-    const w = floor.walls.find((x) => x.id === selection.id)
-    if (w) {
-      const lenStr = formatLength(wallLengthMm(w), displayUnit)
-      const thickStr = formatLength(w.thicknessMm, displayUnit)
-      label = `Wall · ${lenStr}`
-      text = `Wall ${w.id} (${lenStr} long, ${thickStr} thick, core: ${w.core.material}, load-bearing: ${w.core.loadBearing ? 'yes' : 'no'})`
-      baseLines.push(
-        `selectionKind: wall`,
-        `selectionId: ${w.id}`,
-        `wallLength: ${lenStr} (${roundMm(wallLengthMm(w))} mm)`,
-        `thickness: ${thickStr} (${w.thicknessMm} mm)`,
-        `coreMaterial: ${w.core.material}`,
-        `loadBearing: ${w.core.loadBearing}`,
-        `leftFinish: ${w.leftFinish.material} (${w.leftFinish.color})`,
-        `rightFinish: ${w.rightFinish.material} (${w.rightFinish.color})`,
-        `hint: Use spaces_get_floor or spaces_upsert_walls to inspect or update this wall.`
-      )
-    }
-  } else if (selection?.kind === 'room') {
-    const r = floor.rooms.find((x) => x.id === selection.id)
-    if (r) {
-      const areaStr = formatArea(polygonAreaSqMm(r.polygon), displayUnit)
-      const perimStr = formatLength(polygonPerimeterMm(r.polygon), displayUnit)
-      label = `${r.name} · ${areaStr}`
-      text = `Room "${r.name}" (${r.category}, ${areaStr}, perimeter ${perimStr})`
-      baseLines.push(
-        `selectionKind: room`,
-        `selectionId: ${r.id}`,
-        `roomName: ${r.name}`,
-        `category: ${r.category}`,
-        `area: ${areaStr}`,
-        `perimeter: ${perimStr}`,
-        `floorFinish: ${r.floorFinish.material} (${r.floorFinish.color})`,
-        `ceilingFinish: ${r.ceilingFinish.material} (${r.ceilingFinish.color})`
-      )
-    }
-  } else if (selection?.kind === 'opening') {
-    const o = floor.openings.find((x) => x.id === selection.id)
-    if (o) {
-      const dims = `${formatLength(o.widthMm, displayUnit)} × ${formatLength(o.heightMm, displayUnit)}`
-      label = `Opening · ${o.kind} (${dims})`
-      text = `${o.kind} on wall ${o.wallId} (${dims}, sill ${formatLength(o.sillHeightMm, displayUnit)})`
-      baseLines.push(
-        `selectionKind: opening`,
-        `selectionId: ${o.id}`,
-        `openingKind: ${o.kind}`,
-        `wallId: ${o.wallId}`,
-        `dimensions: ${dims}`
-      )
-    }
-  } else if (selection?.kind === 'furniture') {
-    const f = floor.furniture.find((x) => x.id === selection.id)
-    if (f) {
-      const dims = `${formatLength(f.widthMm, displayUnit)} × ${formatLength(f.depthMm, displayUnit)} × ${formatLength(f.heightMm, displayUnit)}`
-      label = `${f.name} · ${dims}`
-      text = `Furniture "${f.name}" (${f.preset}, ${dims}, ${f.material} ${f.color})`
-      baseLines.push(
-        `selectionKind: furniture`,
-        `selectionId: ${f.id}`,
-        `preset: ${f.preset}`,
-        `dimensions: ${dims}`,
-        `positionMm: (${f.x}, ${f.y}, ${f.elevationMm})`,
-        `rotationDeg: ${f.rotationDeg}`
-      )
-    }
-  } else if (selection?.kind === 'utility-point') {
-    const p = floor.utilityPoints.find((x) => x.id === selection.id)
-    if (p) {
-      label = `${p.kind} · ${p.system}`
-      text = `Utility point ${p.kind} (${p.system}, elevation ${formatLength(p.elevationMm, displayUnit)})`
-      baseLines.push(
-        `selectionKind: utility-point`,
-        `selectionId: ${p.id}`,
-        `system: ${p.system}`,
-        `kind: ${p.kind}`,
-        `elevationMm: ${p.elevationMm}`
-      )
-    }
-  } else if (selection?.kind === 'utility-run') {
-    const r = floor.utilityRuns.find((x) => x.id === selection.id)
-    if (r) {
-      label = `${r.kind} · ${r.system}`
-      text = `Utility run ${r.kind} (${r.system}, ${r.mounting}, ${r.points.length} vertices)`
-      baseLines.push(
-        `selectionKind: utility-run`,
-        `selectionId: ${r.id}`,
-        `system: ${r.system}`,
-        `kind: ${r.kind}`,
-        `mounting: ${r.mounting}`
-      )
-    }
-  } else if (selection?.kind === 'annotation') {
-    const a = floor.annotations.find((x) => x.id === selection.id)
-    if (a) {
-      label = `Annotation`
-      text = `Annotation: ${a.text}`
-      baseLines.push(`selectionKind: annotation`, `selectionId: ${a.id}`)
-    }
-  }
-
-  return {
-    source: 'extension',
-    text,
-    meta: {
-      label,
-      context: baseLines.join('\n')
-    }
-  }
 }
 
 export function SpacesApp({
@@ -1360,19 +1218,6 @@ export function SpacesApp({
     [activeFloor, activeSpace, ctx.rpc, handleCommitFloor, isReadOnly]
   )
 
-  const handleAskPi = useCallback(() => {
-    if (!activeSpace || !scenarioDoc || !activeFloor) return
-    const quote = buildAskQuote(
-      activeSpace,
-      scenarioDoc,
-      activeFloor,
-      selection,
-      displayUnit,
-      viewMode
-    )
-    ctx.chat.askAbout(quote)
-  }, [activeFloor, activeSpace, ctx.chat, displayUnit, scenarioDoc, selection, viewMode])
-
   const diffTotal = diff
     ? diff.counts.added + diff.counts.removed + diff.counts.modified
     : 0
@@ -1627,14 +1472,6 @@ export function SpacesApp({
                     : 'No differences from As-Built'}
                 </div>
               )}
-
-              <AskAboutPill
-                x={0}
-                y={0}
-                label={selection ? 'Ask Pi about this' : 'Ask Pi'}
-                className="spaces-ask-pill"
-                onAsk={handleAskPi}
-              />
             </div>
 
             <TraceCalibrateBar

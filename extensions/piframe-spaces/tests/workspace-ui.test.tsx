@@ -509,37 +509,21 @@ describe('SpacesApp workspace UI & lifecycle', () => {
     expect(container.textContent).toMatch(/1 modified/i)
   })
 
-  it('invokes ctx.chat.askAbout with non-empty meta.label and structured meta.context when clicking Ask Pi', async () => {
-    const seeded = seedWallInSpace(harness.store)
+  it('does not render any Ask Pi floating button in the workspace stage', async () => {
+    seedWallInSpace(harness.store)
 
     await act(async () => {
       root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
     })
     await flush()
 
-    // Select wall
     await act(async () => {
       ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
     })
     await flush()
 
-    // Click AskAboutPill
-    const askBtn = container.querySelector('.pf-ask-about') as HTMLButtonElement
-    expect(askBtn).toBeTruthy()
-    await act(async () => {
-      askBtn.click()
-    })
-
-    expect(harness.askAboutSpy).toHaveBeenCalledTimes(1)
-    const quote = harness.askAboutSpy.mock.calls[0][0] as ChatQuote
-    expect(typeof quote.meta?.label).toBe('string')
-    expect((quote.meta?.label as string).length).toBeGreaterThan(0)
-    const context = String(quote.meta?.context ?? '')
-    expect(context).toContain(seeded.spaceId)
-    expect(context).toContain(seeded.scenarioId)
-    expect(context).toContain(seeded.floorId)
-    expect(context).toContain('wall-north')
-    expect(context).toMatch(/4\.00 m|400 cm|4000 mm/)
+    expect(container.querySelector('.pf-ask-about')).toBeNull()
+    expect(container.textContent).not.toMatch(/Ask Pi/i)
   })
 
   it('Review Focus #5: discards stale out-of-order spaces.getSpace responses after a newer EVENT_SPACES_CHANGED refresh', async () => {
@@ -974,15 +958,6 @@ describe('SpacesApp workspace UI & lifecycle', () => {
       ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
     })
     await flush()
-
-    await act(async () => {
-      clickButtonByText(container, /^Ask Pi about this$/i)
-    })
-    await flush()
-    expect(harness.askAboutSpy).toHaveBeenCalledTimes(1)
-    const quote = harness.askAboutSpy.mock.calls[0][0] as ChatQuote
-    expect(quote.meta?.context).toContain('spaces_get_floor')
-    expect(quote.meta?.context).not.toContain('spaces_get_space')
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
