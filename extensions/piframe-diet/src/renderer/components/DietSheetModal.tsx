@@ -62,19 +62,20 @@ export function DietSheetModal({
     active: openSheet !== null
   })
 
-  const isParked = openSheet === null && !isClosing
+  const isParked = openSheet === null
+  const isInert = isParked || isClosing
 
   useLayoutEffect(() => {
     const el = backdropRef.current
     if (!el) return
     const htmlEl = el as HTMLElement & { inert?: boolean }
-    htmlEl.inert = isParked
-    if (isParked) {
+    htmlEl.inert = isInert
+    if (isInert) {
       el.setAttribute('inert', '')
     } else {
       el.removeAttribute('inert')
     }
-  }, [isParked])
+  }, [isInert])
 
   const requestClose = useCallback((): void => {
     if (openSheet === null || isClosing) return

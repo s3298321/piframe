@@ -301,8 +301,6 @@ export function usePopupOriginMotion({
         () => {
           if (token !== closeTokenRef.current) return
           closingRef.current = false
-          setIsClosing(false)
-          cancelAnimations()
           onComplete()
         },
         () => {

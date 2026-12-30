@@ -1031,4 +1031,75 @@ describe('DietApp shell and InventoryView', () => {
     await flush()
     expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
   })
+
+  it('keeps close fill:forwards animation active until backdrop is parked (no snap-back jitter on close)', async () => {
+    const mock = makeMockCtx({ snapshot: makeSnapshot([]) })
+    const animations: Array<{
+      el: HTMLElement
+      finished: Deferred<void>
+      cancel: ReturnType<typeof vi.fn>
+      parkedAtCancel: boolean | null
+    }> = []
+
+    const originalAnimate = HTMLElement.prototype.animate
+    HTMLElement.prototype.animate = function mockAnimate() {
+      const finished = createDeferred<void>()
+      const record: (typeof animations)[number] = {
+        el: this,
+        finished,
+        cancel: vi.fn(() => {
+          const backdrop = host.querySelector('.diet-sheet-backdrop')
+          record.parkedAtCancel = Boolean(backdrop?.classList.contains('diet-sheet-backdrop--parked'))
+        }),
+        parkedAtCancel: null
+      }
+      animations.push(record)
+      return {
+        finished: finished.promise,
+        cancel: record.cancel
+      } as unknown as Animation
+    }
+
+    try {
+      await act(async () => {
+        root.render(<DietApp ctx={mock.ctx} />)
+      })
+      await flush()
+
+      await openSheet(host, 'Inventory')
+      const countAfterOpen = animations.length
+      expect(countAfterOpen).toBeGreaterThanOrEqual(1)
+
+      // Start close animation
+      await act(async () => {
+        click(host.querySelector('.diet-sheet-header button[aria-label="Close"]')!)
+      })
+      const closeAnims = animations.slice(countAfterOpen)
+      expect(closeAnims.length).toBeGreaterThanOrEqual(2)
+      const dialogCloseAnim = closeAnims[0]
+      const backdropCloseAnim = closeAnims[1]
+
+      // Backdrop stays unparked while close animation is in progress
+      expect(
+        host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+      ).toBe(false)
+
+      // Resolve close animation -> backdrop must be parked BEFORE cancel() strips fill:'forwards'
+      await act(async () => {
+        dialogCloseAnim.finished.resolve()
+        backdropCloseAnim.finished.resolve()
+        await Promise.resolve()
+      })
+      await flush()
+
+      expect(
+        host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+      ).toBe(true)
+      expect(dialogCloseAnim.cancel).toHaveBeenCalled()
+      expect(dialogCloseAnim.parkedAtCancel).toBe(true)
+      expect(backdropCloseAnim.parkedAtCancel).toBe(true)
+    } finally {
+      HTMLElement.prototype.animate = originalAnimate
+    }
+  })
 })

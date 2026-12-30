@@ -662,6 +662,14 @@
   background: var(--sheet-backdrop, color-mix(in srgb, var(--overlay) 55%, transparent));
 }
 
+.diet-sheet-backdrop:not(.diet-sheet-backdrop--parked) {
+  will-change: opacity;
+}
+
+.diet-sheet-backdrop:not(.diet-sheet-backdrop--parked) .diet-sheet-dialog {
+  will-change: transform, opacity;
+}
+
 .diet-sheet-backdrop.is-closing {
   pointer-events: none;
 }
