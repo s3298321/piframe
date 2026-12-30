@@ -188,7 +188,8 @@ export const ICON_REGISTRY = {
   ],
   moon: [p('M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z')],
   selectAll: [r('3', '3', '18', '18', { rx: '2' }), p('m7 12 3 3 7-7')],
-  unselectAll: [r('3', '3', '18', '18', { rx: '2' })]
+  unselectAll: [r('3', '3', '18', '18', { rx: '2' })],
+  panelLeft: [r('3', '3', '18', '18', { rx: '2' }), p('M9 3v18')]
 } as const satisfies Record<string, readonly IconShape[]>
 
 export type IconName = keyof typeof ICON_REGISTRY

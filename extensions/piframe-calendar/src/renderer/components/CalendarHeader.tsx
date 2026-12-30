@@ -59,7 +59,7 @@ export function CalendarHeader({
       <div className="cal-header-left">
         <PillBar className="cal-header-pill cal-header-pill--nav">
           <IconButton
-            icon="calendar"
+            icon="panelLeft"
             size="sm"
             active={sidebarOpen}
             aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
