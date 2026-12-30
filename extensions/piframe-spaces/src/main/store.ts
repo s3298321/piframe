@@ -385,35 +385,48 @@ function lstatIfExists(targetPath: string): fs.Stats | null {
   }
 }
 
-function canonicalizePath(targetPath: string, seen = new Set<string>()): string {
-  const resolved = path.resolve(targetPath)
-  const tail: string[] = []
-  let current = resolved
+const MAX_SYMLINK_EXPANSIONS = 40
 
-  while (true) {
-    const stats = lstatIfExists(current)
-    if (stats) {
-      if (stats.isSymbolicLink()) {
-        if (seen.has(current)) {
-          throw new SpacesValidationError(`Symlink cycle detected at "${targetPath}".`)
-        }
-        seen.add(current)
-        const linkTarget = fs.readlinkSync(current)
-        const nextAbs = path.resolve(path.dirname(current), linkTarget)
-        const canonicalTarget = canonicalizePath(nextAbs, seen)
-        return tail.length > 0 ? path.join(canonicalTarget, ...tail.reverse()) : canonicalTarget
+function canonicalizePath(targetPath: string): string {
+  const abs = path.resolve(targetPath)
+  const { root } = path.parse(abs)
+  const queue = abs.slice(root.length).split(path.sep).filter(Boolean)
+  let current = root
+  let expansions = 0
+
+  while (queue.length > 0) {
+    const seg = queue.shift()!
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') {
+      current = path.dirname(current)
+      continue
+    }
+    const next = path.join(current, seg)
+    const stats = lstatIfExists(next)
+    if (!stats) {
+      return path.resolve(current, seg, ...queue)
+    }
+    if (stats.isSymbolicLink()) {
+      expansions += 1
+      if (expansions > MAX_SYMLINK_EXPANSIONS) {
+        throw new SpacesValidationError(`Symlink cycle or too many symlink levels at "${targetPath}".`)
       }
-      const real = fs.realpathSync(current)
-      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real
+      const linkTarget = fs.readlinkSync(next)
+      if (path.isAbsolute(linkTarget)) {
+        const linkRoot = path.parse(linkTarget).root
+        const linkSegs = linkTarget.slice(linkRoot.length).split(path.sep).filter(Boolean)
+        current = linkRoot
+        queue.unshift(...linkSegs)
+      } else {
+        const linkSegs = linkTarget.split(path.sep).filter(Boolean)
+        queue.unshift(...linkSegs)
+      }
+      continue
     }
-
-    const parent = path.dirname(current)
-    if (parent === current) {
-      return resolved
-    }
-    tail.push(path.basename(current))
-    current = parent
+    current = next
   }
+
+  return current
 }
 
 function isPathWithin(rootCanonical: string, targetCanonical: string, allowEqual: boolean): boolean {

@@ -166,6 +166,24 @@ describe('SpacesStore path containment and asset validation', () => {
     // Dangling symlink pointing outside root must also be rejected
     fs.symlinkSync(path.join(externalDir, 'nonexistent.png'), path.join(assetsDir, 'trace-dangling.png'))
     expect(() => store.readAsset('space-sec', 'assets/trace-dangling.png')).toThrow(SpacesValidationError)
+
+    // Relative symlink inside a symlinked ancestor pointing to a shallower dir within rootDir
+    // must resolve against the canonical parent directory and reject root escape.
+    store.createSpace({ id: 'space-sym-ancestor', name: 'Symlink Ancestor' })
+    const rootDir = path.join(tempVault, SPACES_REL_ROOT)
+    const outsideRootSecret = path.join(tempVault, '.pi', 'piframe-extension-data', 'secret.png')
+    fs.writeFileSync(outsideRootSecret, Buffer.from('outside-root-secret'))
+    const spaceSymDir = path.join(rootDir, 'spaces', 'space-sym-ancestor')
+    fs.symlinkSync('../..', path.join(spaceSymDir, 'assets'))
+    fs.symlinkSync('../../secret.png', path.join(rootDir, 'spaces', 'trace-rel-escape.png'))
+
+    expect(() => store.readAsset('space-sym-ancestor', 'assets/trace-rel-escape.png')).toThrow(
+      SpacesValidationError
+    )
+    expect(() => store.deleteAsset('space-sym-ancestor', 'assets/trace-rel-escape.png')).toThrow(
+      SpacesValidationError
+    )
+    expect(fs.existsSync(outsideRootSecret)).toBe(true)
   })
 
   it('rejects disallowed extensions (.svg, .exe, .gltf) and mismatched kind/extension', () => {
@@ -202,6 +220,20 @@ describe('SpacesStore path containment and asset validation', () => {
     fs.writeFileSync(bigGlbPath, Buffer.alloc(MAX_GLB_MODEL_BYTES + 1, 2))
     expect(() =>
       store.addAsset('space-big', { kind: 'model', filename: 'huge.glb', sourcePath: bigGlbPath })
+    ).toThrow(SpacesValidationError)
+
+    // Malformed base64
+    expect(() =>
+      store.addAsset('space-big', { kind: 'trace', filename: 'bad.png', base64: 'not!valid@base64' })
+    ).toThrow(SpacesValidationError)
+    expect(() =>
+      store.addAsset('space-big', { kind: 'trace', filename: 'bad.png', base64: 'abc' })
+    ).toThrow(SpacesValidationError)
+
+    // Oversized base64 (pre-decode rejection for > MAX_TRACE_IMAGE_BYTES)
+    const oversizedBase64 = 'A'.repeat(Math.ceil((MAX_TRACE_IMAGE_BYTES + 4) / 3) * 4)
+    expect(() =>
+      store.addAsset('space-big', { kind: 'trace', filename: 'huge.png', base64: oversizedBase64 })
     ).toThrow(SpacesValidationError)
   })
 
@@ -258,6 +290,61 @@ describe('SpacesStore path containment and asset validation', () => {
     store.upsertFloor(space.id, branch.scenario.id, { id: floorId, traceUnderlay: null })
     expect(store.deleteAsset(space.id, uploaded.assetPath)).toEqual({ deleted: true })
     expect(() => store.readAsset(space.id, uploaded.assetPath)).toThrow(SpacesNotFoundError)
+
+    // Custom .glb referenced by furniture[].customModelAsset is preserved until cleared
+    const glbPayload = Buffer.from('fake-glb-bytes').toString('base64')
+    const glbAsset = store.addAsset('space-ref', {
+      kind: 'model',
+      filename: 'chair.glb',
+      base64: glbPayload
+    })
+    store.upsertFurniture(space.id, scenario.id, floorId, [
+      {
+        id: 'furn-glb',
+        name: 'Custom Chair',
+        preset: 'armchair',
+        x: 1200,
+        y: 1200,
+        customModelAsset: glbAsset.assetPath
+      }
+    ])
+    expect(store.deleteAsset(space.id, glbAsset.assetPath)).toEqual({
+      deleted: false,
+      keptBecauseReferenced: true
+    })
+    store.deleteFurniture(space.id, scenario.id, floorId, ['furn-glb'])
+    expect(store.deleteAsset(space.id, glbAsset.assetPath)).toEqual({ deleted: true })
+
+    // Asset referenced only by an archived scenario must remain protected
+    const archPayload = Buffer.from('archived-trace-bytes').toString('base64')
+    const archAsset = store.addAsset('space-ref', {
+      kind: 'trace',
+      filename: 'old-plan.png',
+      base64: archPayload
+    })
+    store.upsertFloor(space.id, scenario.id, {
+      id: floorId,
+      traceUnderlay: {
+        assetPath: archAsset.assetPath,
+        filename: 'old-plan.png',
+        naturalWidthPx: 800,
+        naturalHeightPx: 600,
+        originXMm: 0,
+        originYMm: 0,
+        scaleMmPerPx: 10,
+        rotationDeg: 0,
+        opacity: 0.5,
+        visible: true,
+        locked: false
+      }
+    })
+    // Option A has no traceUnderlay; promoting Option A archives As-Built which still references archAsset
+    store.promoteScenario(space.id, branch.scenario.id)
+    expect(store.deleteAsset(space.id, archAsset.assetPath)).toEqual({
+      deleted: false,
+      keptBecauseReferenced: true
+    })
+    expect(store.readAsset(space.id, archAsset.assetPath).base64).toBe(archPayload)
   })
 })
 
@@ -473,6 +560,25 @@ describe('SpacesStore wall split, opening bounds, and cascade invariants', () =>
         { clampOpenings: true }
       )
     ).toThrow(/door-slide/)
+
+    // Lowering wall.heightMm past a hosted opening fails both without and with clampOpenings: true
+    // and leaves on-disk scenario JSON untouched.
+    const diskBeforeHeight = fs.readFileSync(scenarioFilePath(space.id, scenario.id), 'utf8')
+    expect(() =>
+      store.upsertWalls(space.id, scenario.id, floorId, [{ id: 'w-c', heightMm: 1800 }])
+    ).toThrow(/door-slide/)
+    expect(fs.readFileSync(scenarioFilePath(space.id, scenario.id), 'utf8')).toBe(diskBeforeHeight)
+
+    expect(() =>
+      store.upsertWalls(
+        space.id,
+        scenario.id,
+        floorId,
+        [{ id: 'w-c', heightMm: 1800 }],
+        { clampOpenings: true }
+      )
+    ).toThrow(/door-slide/)
+    expect(fs.readFileSync(scenarioFilePath(space.id, scenario.id), 'utf8')).toBe(diskBeforeHeight)
   })
 
   it('recomputes attached UtilityPoint coordinates when moving a wall', () => {
