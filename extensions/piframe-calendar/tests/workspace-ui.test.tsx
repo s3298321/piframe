@@ -437,6 +437,102 @@ describe('piframe-calendar workspace UI', () => {
     expect(dialog!.querySelectorAll('.pf-time-trigger').length).toBe(2)
   })
 
+  it('selects 30-minute intervals via click-and-drag (downward, upward, and single click) and opens EventDialog prefilled with that period', async () => {
+    const { default: mountWorkspace } = await import('../src/renderer/index')
+    const snapshot = makeSnapshot({ events: [], occurrences: [] })
+    const harness = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'calendar.getSnapshot') return snapshot
+        if (method === 'calendar.setActiveContext') return null
+        if (method === 'calendar.getSyncStatus') return DEFAULT_SYNC_STATUS
+        return null
+      }
+    })
+
+    await act(async () => {
+      cleanup = mountWorkspace(container, harness.ctx)
+      await flushMicrotasks()
+    })
+
+    // Each day column has 48 half-hour slots
+    const firstCol = container.querySelector<HTMLElement>('.cal-timegrid-col')
+    expect(firstCol).not.toBeNull()
+    const colDate = firstCol!.dataset.date!
+    const slots = firstCol!.querySelectorAll<HTMLButtonElement>('[data-slot-index]')
+    expect(slots.length).toBe(48)
+
+    // 1. Click-and-drag downward from 09:30 (slot 19) to 11:00 (slot 22 -> ends at 11:30)
+    const slot19 = firstCol!.querySelector<HTMLButtonElement>('[data-slot-index="19"]')!
+    const slot22 = firstCol!.querySelector<HTMLButtonElement>('[data-slot-index="22"]')!
+
+    await act(async () => {
+      slot19.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    })
+    await act(async () => {
+      slot22.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+    })
+
+    const preview = firstCol!.querySelector('.cal-drag-selection')
+    expect(preview).not.toBeNull()
+    expect(preview?.textContent).toContain('09:30')
+    expect(preview?.textContent).toContain('11:30')
+
+    await act(async () => {
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    const startTimeBtn = dialog!.querySelector<HTMLButtonElement>('button[aria-label="Start time"]')
+    const endTimeBtn = dialog!.querySelector<HTMLButtonElement>('button[aria-label="End time"]')
+    expect(startTimeBtn?.textContent).toContain('09:30')
+    expect(endTimeBtn?.textContent).toContain('11:30')
+
+    // Close dialog
+    await act(async () => {
+      findButtonByText(dialog!, 'Cancel')!.click()
+    })
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    // 2. Drag upward from 14:00 (slot 28) to 13:00 (slot 26 -> 13:00 to 14:30)
+    const slot28 = firstCol!.querySelector<HTMLButtonElement>('[data-slot-index="28"]')!
+    const slot26 = firstCol!.querySelector<HTMLButtonElement>('[data-slot-index="26"]')!
+    await act(async () => {
+      slot28.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    })
+    await act(async () => {
+      slot26.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+    await act(async () => {
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+
+    const dialog2 = document.body.querySelector('[role="dialog"]')
+    expect(dialog2).not.toBeNull()
+    expect(dialog2!.querySelector('button[aria-label="Start time"]')?.textContent).toContain('13:00')
+    expect(dialog2!.querySelector('button[aria-label="End time"]')?.textContent).toContain('14:30')
+    expect(colDate).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+
+    await act(async () => {
+      findButtonByText(dialog2!, 'Cancel')!.click()
+    })
+
+    // 3. Single click on 15:30 (slot 31 -> 15:30 to 16:00)
+    const slot31 = firstCol!.querySelector<HTMLButtonElement>('[data-slot-index="31"]')!
+    await act(async () => {
+      slot31.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    })
+    await act(async () => {
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+
+    const dialog3 = document.body.querySelector('[role="dialog"]')
+    expect(dialog3).not.toBeNull()
+    expect(dialog3!.querySelector('button[aria-label="Start time"]')?.textContent).toContain('15:30')
+    expect(dialog3!.querySelector('button[aria-label="End time"]')?.textContent).toContain('16:00')
+  })
+
   it('keeps snapshot refresh intact when syncStatus arrives mid-flight and updates open EventDialog on calendar.changed', async () => {
     const { default: mountWorkspace } = await import('../src/renderer/index')
     const initialEvent = makeEvent({

@@ -373,9 +373,18 @@ export function CalendarApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.El
               occurrences={visibleOccurrences}
               calendarsById={calendarsById}
               onOpenEvent={handleOpenOccurrence}
-              onCreateAtSlot={(date, hour) => {
-                const start = `${date}T${String(hour).padStart(2, '0')}:00:00`
-                const end = `${addMinutesToLocalDateTime(start.slice(0, 16), data.uiSettings.defaultEventDurationMinutes || 60)}:00`
+              onCreateAtInterval={(date, startMinutes, endMinutes) => {
+                const startH = String(Math.floor(startMinutes / 60)).padStart(2, '0')
+                const startM = String(startMinutes % 60).padStart(2, '0')
+                const start = `${date}T${startH}:${startM}:00`
+                let end: string
+                if (endMinutes >= 24 * 60) {
+                  end = `${addDaysDateOnly(date, 1)}T00:00:00`
+                } else {
+                  const endH = String(Math.floor(endMinutes / 60)).padStart(2, '0')
+                  const endM = String(endMinutes % 60).padStart(2, '0')
+                  end = `${date}T${endH}:${endM}:00`
+                }
                 openNewEventDialog({ allDay: false, start, end })
               }}
               onSelectDay={(date) => {

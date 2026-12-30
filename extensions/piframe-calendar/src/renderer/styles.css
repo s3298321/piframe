@@ -844,16 +844,26 @@
   border-right: 0;
 }
 
+.cal-timegrid.is-selecting {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: ns-resize;
+}
+
 .cal-timegrid-slot {
   position: absolute;
   left: 0;
   right: 0;
   border: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--pane-divider) 45%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--pane-divider) 50%, transparent);
   background: transparent;
   padding: 0;
   cursor: pointer;
   transition: background-color 100ms ease;
+}
+
+.cal-timegrid-slot.is-hour-start {
+  border-bottom: 1px dashed color-mix(in srgb, var(--pane-divider) 32%, transparent);
 }
 
 .cal-timegrid-slot.is-working {
@@ -862,6 +872,33 @@
 
 .cal-timegrid-slot:hover {
   background: var(--hover-bg);
+}
+
+.cal-drag-selection {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  z-index: 3;
+  display: flex;
+  align-items: flex-start;
+  padding: 3px 7px;
+  border: 1px solid var(--accent);
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 18%, var(--sheet-surface));
+  box-shadow: inset 0 1px 0 var(--glass-card-highlight);
+  color: var(--fg);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.cal-drag-selection-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cal-now-line {
