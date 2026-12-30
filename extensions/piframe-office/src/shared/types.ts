@@ -216,6 +216,146 @@ export interface SpreadsheetDataValidationRule {
   error?: string
 }
 
+/**
+ * Subset of cell styling applicable by an OOXML differential format (`<dxf>`).
+ * Boolean font flags are tri-state: `true` turns on, `false` explicitly turns off base cell style, `undefined` inherits.
+ */
+export interface SpreadsheetDifferentialStyle {
+  bold?: boolean
+  italic?: boolean
+  underline?: boolean
+  strike?: boolean
+  color?: string
+  fill?: string
+  borders?: SpreadsheetCellBorders
+  numFmt?: string
+}
+
+export type SpreadsheetCfOperator =
+  | 'lessThan'
+  | 'lessThanOrEqual'
+  | 'equal'
+  | 'notEqual'
+  | 'greaterThanOrEqual'
+  | 'greaterThan'
+  | 'between'
+  | 'notBetween'
+
+export type SpreadsheetCfValueObjectType =
+  | 'min'
+  | 'max'
+  | 'num'
+  | 'percent'
+  | 'percentile'
+  | 'formula'
+
+export interface SpreadsheetCfValueObject {
+  type: SpreadsheetCfValueObjectType
+  /** Numeric string or formula string (omitted for `'min'` / `'max'`). */
+  value?: string
+  /** For `iconSet` thresholds: `true` => `>=` threshold (Excel default), `false` => `>` threshold. */
+  gte?: boolean
+}
+
+export interface SpreadsheetCfColorScaleStop {
+  type: SpreadsheetCfValueObjectType
+  value?: string
+  /** Normalized uppercase `#RRGGBB` color. */
+  color: string
+}
+
+export type SpreadsheetCfIconSetName =
+  | '3Arrows'
+  | '3ArrowsGray'
+  | '3Flags'
+  | '3TrafficLights1'
+  | '3TrafficLights2'
+  | '3Signs'
+  | '3Symbols'
+  | '3Symbols2'
+  | '4Arrows'
+  | '4ArrowsGray'
+  | '4RedToBlack'
+  | '4Rating'
+  | '4TrafficLights'
+  | '5Arrows'
+  | '5ArrowsGray'
+  | '5Rating'
+  | '5Quarters'
+
+export type SpreadsheetConditionalFormatRuleType =
+  | 'cellIs'
+  | 'containsText'
+  | 'notContainsText'
+  | 'beginsWith'
+  | 'endsWith'
+  | 'containsBlanks'
+  | 'notContainsBlanks'
+  | 'containsErrors'
+  | 'notContainsErrors'
+  | 'duplicateValues'
+  | 'uniqueValues'
+  | 'top10'
+  | 'aboveAverage'
+  | 'expression'
+  | 'colorScale'
+  | 'dataBar'
+  | 'iconSet'
+
+export interface SpreadsheetConditionalFormatRule {
+  /** Stable identifier within the sheet (used for UI/Pi edit, reorder, delete; not serialized to OOXML). */
+  id: string
+  /** One or more normalized 0-based inclusive cell ranges (mirrors OOXML `sqref`). */
+  ranges: SpreadsheetMergeRange[]
+  /** 1-based Excel evaluation priority (`1` = highest priority). */
+  priority: number
+  /** When `true` and this rule matches a cell, skip lower-priority rules for that cell. */
+  stopIfTrue?: boolean
+  type: SpreadsheetConditionalFormatRuleType
+
+  /** Differential style applied by non-visual rules. */
+  style?: SpreadsheetDifferentialStyle
+
+  /** `cellIs` comparison operator. */
+  operator?: SpreadsheetCfOperator
+  /** Primary formula or literal operand (`cellIs`, `expression`). */
+  formula1?: string
+  /** Secondary formula or literal operand (`cellIs` `between` / `notBetween`). */
+  formula2?: string
+  /** Substring/prefix/suffix operand (`containsText`, `notContainsText`, `beginsWith`, `endsWith`). */
+  text?: string
+
+  /** `top10` options. */
+  rank?: number
+  percent?: boolean
+  bottom?: boolean
+
+  /** `aboveAverage` options. */
+  above?: boolean
+  equalAverage?: boolean
+  stdDev?: number
+
+  /** `colorScale` stops (2 or 3 stops ordered min -> [mid] -> max). */
+  colorScale?: SpreadsheetCfColorScaleStop[]
+
+  /** `dataBar` configuration. */
+  dataBar?: {
+    min?: SpreadsheetCfValueObject
+    max?: SpreadsheetCfValueObject
+    color: string
+    showValue?: boolean
+  }
+
+  /** `iconSet` configuration. */
+  iconSet?: {
+    name: SpreadsheetCfIconSetName
+    /** Boundary thresholds between icons (`count = iconCount - 1`, ascending). */
+    thresholds: SpreadsheetCfValueObject[]
+    reverse?: boolean
+    showValue?: boolean
+  }
+}
+
 export interface SpreadsheetFreezePane {
   /** Number of frozen top rows (0 = no frozen rows). */
   rows: number
@@ -242,6 +382,8 @@ export interface SpreadsheetSheetData {
   hiddenCols?: number[]
   /** Active Excel Data Validation rules on this sheet. */
   dataValidations?: SpreadsheetDataValidationRule[]
+  /** Active Excel Conditional Formatting rules on this sheet (sorted by priority). */
+  conditionalFormats?: SpreadsheetConditionalFormatRule[]
 }
 
 export interface SpreadsheetWorkbookData {

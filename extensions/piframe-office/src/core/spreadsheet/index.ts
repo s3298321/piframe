@@ -88,6 +88,16 @@ export {
 } from './validation'
 
 export {
+  MODELED_CF_TYPES,
+  CF_ICON_SET_COUNTS,
+  evaluateSheetConditionalFormats,
+  summarizeConditionalFormatRule,
+  type ResolvedDataBar,
+  type ResolvedIcon,
+  type ResolvedConditionalFormat
+} from './conditional-formatting'
+
+export {
   createHistory,
   canUndo,
   canRedo,
