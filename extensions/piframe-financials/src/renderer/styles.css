@@ -89,11 +89,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  height: var(--pane-heading-height, 40px);
-  min-height: var(--pane-heading-height, 40px);
-  padding: 6px 14px;
+  flex: 0 0 var(--pill-header-height, 40px);
+  height: var(--pill-header-height, 40px);
+  min-height: var(--pill-header-height, 40px);
+  padding: 0 14px;
   background: transparent;
-  border-bottom: 1px solid var(--pane-divider);
+  border-bottom: 0;
   flex-shrink: 0;
 }
 
