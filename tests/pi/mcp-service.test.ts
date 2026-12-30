@@ -1,17 +1,23 @@
+import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
+  rmdirSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
-import { PiAuthManager, PiMcpAuthStore, PiSdkService } from '../../src/main/pi'
+import { PiAuthManager, PiMcpAuthStore, PiMcpService, PiSdkService } from '../../src/main/pi'
 import { VaultManager } from '../../src/main/vault'
 
 const MOCK_STDIO_MCP_SERVER = `
@@ -55,6 +61,26 @@ rl.on('line', (line) => {
         ]
       }
     }) + '\\n')
+  } else if (msg.method === 'tools/call') {
+    const params = msg.params ?? {}
+    if (params.name === 'fail_tool') {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {
+          content: [{ type: 'text', text: 'tool failed intentionally' }],
+          isError: true
+        }
+      }) + '\\n')
+    } else {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify({ echoed: params.arguments }) }]
+        }
+      }) + '\\n')
+    }
   }
 })
 rl.on('close', () => {
@@ -247,5 +273,275 @@ describe('PiMcpService & mcp.json configuration parity', () => {
     expect(srv.connectionState).toBe('failed')
     expect(srv.error).toBeTruthy()
     expect(srv.stderrTail).toContain('fatal: missing API token')
+  })
+
+  it('lists configured servers statically without spawning stdio processes', async () => {
+    await service.saveMcpServer('docs', 'user', {
+      transport: 'stdio',
+      command: process.execPath,
+      args: [serverScript],
+      env: { MCP_PROBE_LOG: probeLog },
+      description: 'Documentation helper'
+    })
+    await service.saveMcpServer('off', 'user', {
+      transport: 'stdio',
+      command: process.execPath,
+      args: [serverScript],
+      enabled: false,
+      env: { MCP_PROBE_LOG: probeLog }
+    })
+
+    const mcpSvc = new PiMcpService({ agentDir, authManager })
+    try {
+      const configured = mcpSvc.listConfiguredServers({
+        vaultPath: vaultDir,
+        projectTrusted: true
+      })
+      expect(configured).toEqual([
+        {
+          name: 'docs',
+          scope: 'global',
+          enabled: true,
+          transport: 'stdio',
+          usesOAuth: false,
+          hasStoredOAuthCredentials: false,
+          description: 'Documentation helper'
+        },
+        {
+          name: 'off',
+          scope: 'global',
+          enabled: false,
+          transport: 'stdio',
+          usesOAuth: false,
+          hasStoredOAuthCredentials: false
+        }
+      ])
+      expect(existsSync(probeLog)).toBe(false)
+    } finally {
+      await mcpSvc.dispose()
+    }
+  })
+
+  it('reuses a pooled stdio client across calls and closes on idle TTL and dispose()', async () => {
+    await service.saveMcpServer('docs', 'user', {
+      transport: 'stdio',
+      command: process.execPath,
+      args: [serverScript],
+      env: { MCP_PROBE_LOG: probeLog }
+    })
+
+    const mcpSvc = new PiMcpService({
+      agentDir,
+      authManager,
+      runtimePoolIdleMs: 120
+    })
+    const ctx = { vaultPath: vaultDir, projectTrusted: true }
+    try {
+      const tools = await mcpSvc.listToolsForServer(ctx, 'docs')
+      expect(tools).toHaveLength(2)
+      expect(tools[0]!.inputSchema).toEqual({ type: 'object', properties: {} })
+
+      const [callA, callB] = await Promise.all([
+        mcpSvc.callToolOnServer(ctx, 'docs', 'search_docs', { q: 'alpha' }),
+        mcpSvc.callToolOnServer(ctx, 'docs', 'search_docs', { q: 'beta' })
+      ])
+      expect(callA.isError).toBeUndefined()
+      expect(callA.content).toEqual([
+        { type: 'text', text: JSON.stringify({ echoed: { q: 'alpha' } }) }
+      ])
+      expect(callB.content).toEqual([
+        { type: 'text', text: JSON.stringify({ echoed: { q: 'beta' } }) }
+      ])
+
+      const errorResult = await mcpSvc.callToolOnServer(ctx, 'docs', 'fail_tool', {})
+      expect(errorResult.isError).toBe(true)
+      expect(errorResult.content).toEqual([
+        { type: 'text', text: 'tool failed intentionally' }
+      ])
+
+      const spawnedBeforeIdle = readFileSync(probeLog, 'utf8')
+        .trim()
+        .split('\n')
+        .filter((line) => line === 'spawned')
+      expect(spawnedBeforeIdle).toHaveLength(1)
+
+      // Wait for idle TTL to close the pooled subprocess
+      const waitForClosedCount = async (expected: number): Promise<void> => {
+        const deadline = Date.now() + 2000
+        while (Date.now() < deadline) {
+          const lines = readFileSync(probeLog, 'utf8').trim().split('\n')
+          const closed = lines.filter((line) => line === 'closed').length
+          if (closed >= expected) return
+          await new Promise((resolve) => setTimeout(resolve, 25))
+        }
+        throw new Error(`Timed out waiting for ${expected} closed events`)
+      }
+      await waitForClosedCount(1)
+
+      // Next call spawns a fresh process, and dispose() closes it promptly
+      await mcpSvc.callToolOnServer(ctx, 'docs', 'search_docs', { q: 'gamma' })
+      const spawnedAfterIdle = readFileSync(probeLog, 'utf8')
+        .trim()
+        .split('\n')
+        .filter((line) => line === 'spawned')
+      expect(spawnedAfterIdle).toHaveLength(2)
+
+      await mcpSvc.dispose()
+      await waitForClosedCount(2)
+    } finally {
+      await mcpSvc.dispose()
+    }
+  })
+
+  it('throws typed McpExtensionError codes for missing and disabled servers', async () => {
+    await service.saveMcpServer('off', 'user', {
+      transport: 'stdio',
+      command: process.execPath,
+      args: [serverScript],
+      enabled: false,
+      env: { MCP_PROBE_LOG: probeLog }
+    })
+
+    const mcpSvc = new PiMcpService({ agentDir, authManager })
+    const ctx = { vaultPath: vaultDir, projectTrusted: true }
+    try {
+      await expect(mcpSvc.callToolOnServer(ctx, 'missing', 'search_docs')).rejects.toMatchObject({
+        code: 'MCP_SERVER_NOT_FOUND'
+      })
+      await expect(mcpSvc.callToolOnServer(ctx, 'off', 'search_docs')).rejects.toMatchObject({
+        code: 'MCP_SERVER_DISABLED'
+      })
+      await expect(mcpSvc.listToolsForServer(ctx, 'missing')).rejects.toMatchObject({
+        code: 'MCP_SERVER_NOT_FOUND'
+      })
+      await expect(mcpSvc.listToolsForServer(ctx, 'off')).rejects.toMatchObject({
+        code: 'MCP_SERVER_DISABLED'
+      })
+      expect(existsSync(probeLog)).toBe(false)
+    } finally {
+      await mcpSvc.dispose()
+    }
+  })
+
+  it('serializes refresh locks with Pi lockfile names, reclaims stale locks, and writes mcp-auth.json atomically at 0o600', async () => {
+    const store = new PiMcpAuthStore(agentDir)
+    const serverName = 'calendar'
+    const serverUrl = 'https://mcp.calendar.example.com/mcp'
+    const key = `mcp__${serverName}|${serverUrl}`
+    const hash = createHash('sha256').update(key).digest('hex').slice(0, 16)
+    const expectedLockPath = path.join(agentDir, `mcp-auth-refresh-${hash}.lock`)
+
+    const events: string[] = []
+    const serverStore = store.forServer(serverName, serverUrl)
+
+    await Promise.all([
+      serverStore.withRefreshLock(async () => {
+        expect(existsSync(expectedLockPath)).toBe(true)
+        events.push('c1:start')
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        events.push('c1:end')
+      }),
+      new Promise<void>((resolve) => setTimeout(resolve, 10)).then(() =>
+        serverStore.withRefreshLock(async () => {
+          expect(existsSync(expectedLockPath)).toBe(true)
+          events.push('c2:start')
+          events.push('c2:end')
+        })
+      )
+    ])
+
+    expect(events).toEqual(['c1:start', 'c1:end', 'c2:start', 'c2:end'])
+    expect(existsSync(expectedLockPath)).toBe(false)
+
+    // Stale lock (>20s old) is reclaimed cleanly
+    mkdirSync(expectedLockPath)
+    const staleDate = new Date(Date.now() - 25_000)
+    utimesSync(expectedLockPath, staleDate, staleDate)
+
+    let reclaimed = false
+    await serverStore.withRefreshLock(async () => {
+      reclaimed = true
+      expect(existsSync(expectedLockPath)).toBe(true)
+    })
+    expect(reclaimed).toBe(true)
+    expect(existsSync(expectedLockPath)).toBe(false)
+
+    // Concurrent saves preserve both server entries, write atomically with 0o600, and leave no .tmp files
+    const storeA = store.forServer('alpha', 'https://a.example.com/mcp')
+    const storeB = store.forServer('beta', 'https://b.example.com/mcp')
+    await Promise.all([
+      Promise.resolve().then(() =>
+        storeA.save({
+          serverUrl: 'https://a.example.com/mcp',
+          tokens: { access_token: 'tok-a', token_type: 'Bearer' }
+        })
+      ),
+      Promise.resolve().then(() =>
+        storeB.save({
+          serverUrl: 'https://b.example.com/mcp',
+          tokens: { access_token: 'tok-b', token_type: 'Bearer' }
+        })
+      )
+    ])
+
+    const authFile = path.join(agentDir, 'mcp-auth.json')
+    const rawAuth = JSON.parse(readFileSync(authFile, 'utf8'))
+    expect(rawAuth['mcp__alpha|https://a.example.com/mcp']?.tokens?.access_token).toBe('tok-a')
+    expect(rawAuth['mcp__beta|https://b.example.com/mcp']?.tokens?.access_token).toBe('tok-b')
+    expect(statSync(authFile).mode & 0o777).toBe(0o600)
+    expect(readdirSync(agentDir).filter((name) => name.endsWith('.tmp'))).toEqual([])
+    expect(existsSync(`${authFile}.lock`)).toBe(false)
+  })
+
+  it('does not delete a replaced lock directory on stale-owner release and keeps concurrent stale takeover exclusive', async () => {
+    const store = new PiMcpAuthStore(agentDir)
+    const serverName = 'calendar'
+    const serverUrl = 'https://mcp.calendar.example.com/mcp'
+    const key = `mcp__${serverName}|${serverUrl}`
+    const hash = createHash('sha256').update(key).digest('hex').slice(0, 16)
+    const expectedLockPath = path.join(agentDir, `mcp-auth-refresh-${hash}.lock`)
+    const heldOldLockPath = path.join(tempDir, 'old-lock-holder')
+    const serverStore = store.forServer(serverName, serverUrl)
+
+    // Simulate another process replacing a stalled holder's lock directory with a distinct inode.
+    let replacementIno = 0n
+    await serverStore.withRefreshLock(async () => {
+      const originalIno = statSync(expectedLockPath, { bigint: true }).ino
+      renameSync(expectedLockPath, heldOldLockPath)
+      mkdirSync(expectedLockPath)
+      replacementIno = statSync(expectedLockPath, { bigint: true }).ino
+      expect(replacementIno).not.toBe(originalIno)
+    })
+
+    // Original owner's release() must leave the new owner's lock intact.
+    expect(existsSync(expectedLockPath)).toBe(true)
+    expect(statSync(expectedLockPath, { bigint: true }).ino).toBe(replacementIno)
+    rmdirSync(expectedLockPath)
+    rmdirSync(heldOldLockPath)
+
+    // Concurrent stale-lock takeover: 4 contenders observe the same stale lock simultaneously.
+    mkdirSync(expectedLockPath)
+    const staleDate = new Date(Date.now() - 25_000)
+    utimesSync(expectedLockPath, staleDate, staleDate)
+
+    let active = 0
+    let maxActive = 0
+    await Promise.all(
+      [1, 2, 3, 4].map(() =>
+        serverStore.withRefreshLock(async () => {
+          const myIno = statSync(expectedLockPath, { bigint: true }).ino
+          active += 1
+          maxActive = Math.max(maxActive, active)
+          await new Promise((resolve) => setTimeout(resolve, 25))
+          expect(existsSync(expectedLockPath)).toBe(true)
+          expect(statSync(expectedLockPath, { bigint: true }).ino).toBe(myIno)
+          active -= 1
+        })
+      )
+    )
+
+    expect(maxActive).toBe(1)
+    expect(existsSync(expectedLockPath)).toBe(false)
+    expect(existsSync(`${expectedLockPath}.reclaim`)).toBe(false)
   })
 })

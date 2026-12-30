@@ -11,16 +11,31 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
+  McpAbortError,
   McpAuthRequiredError,
   McpClient,
+  McpConnectionClosedError,
   McpError,
   McpInitializeRejectedError,
   mcpNamespace,
+  McpSessionExpiredError,
+  McpTimeoutError,
   STATELESS_PROTOCOL_VERSION,
   StdioTransport,
   StreamableHttpTransport,
@@ -31,6 +46,7 @@ import {
   createMcpAuthProvider,
   listenForLoopbackSignIn,
   McpOAuthAuthorizationRequiredError,
+  McpRefreshLockBusyError,
   McpSignInCancelledError,
   startMcpSignIn,
   waitForLoopbackSignIn,
@@ -41,6 +57,10 @@ import {
 } from '@earendil-works/pi-mcp/oauth'
 import { VERSION as PI_SDK_VERSION } from '@earendil-works/pi-coding-agent'
 import type {
+  ExtensionMcpCallOptions,
+  ExtensionMcpServerSummary,
+  ExtensionMcpToolCallResult,
+  ExtensionMcpToolDescriptor,
   PiMcpAuthFlowEvent,
   PiMcpConnectionState,
   PiMcpServerConfigInput,
@@ -50,6 +70,13 @@ import type {
   PiMcpToolInfo,
   PiPackageScope
 } from '../../shared/types'
+
+export type {
+  ExtensionMcpCallOptions,
+  ExtensionMcpServerSummary,
+  ExtensionMcpToolCallResult,
+  ExtensionMcpToolDescriptor
+}
 import type { PiAuthManager } from './auth'
 import {
   getMcpToolExposure,
@@ -68,6 +95,15 @@ import { resolveHostPath } from './packages'
 
 const STDERR_TAIL_CHARS = 2000
 const PROBE_TIMEOUT_MS = 15_000
+const REFRESH_LOCK_STALE_MS = 20_000
+const REFRESH_LOCK_WAIT_MS = 25_000
+const REFRESH_LOCK_RETRY_MS = 100
+const FILE_LOCK_STALE_MS = 10_000
+const FILE_LOCK_WAIT_MS = 10_000
+const FILE_LOCK_RETRY_MS = 25
+const DEFAULT_RUNTIME_POOL_IDLE_MS = 45_000
+const DEFAULT_RUNTIME_TIMEOUT_MS = 60_000
+const SYNC_SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4))
 const PI_CLIENT_METADATA_DOCUMENTS = {
   baseUrl: 'https://pi.dev/oauth',
   listsRedirectUrl: isClientMetadataDocumentCallback
@@ -77,6 +113,30 @@ const PI_CLIENT_IDENTITY = {
   clientMetadataDocuments: PI_CLIENT_METADATA_DOCUMENTS
 }
 
+export type McpExtensionErrorCode =
+  | 'MCP_UNAVAILABLE'
+  | 'MCP_SERVER_NOT_FOUND'
+  | 'MCP_SERVER_DISABLED'
+  | 'MCP_AUTH_REQUIRED'
+  | 'MCP_TIMEOUT'
+  | 'MCP_CALL_FAILED'
+
+export class McpExtensionError extends Error {
+  readonly code: McpExtensionErrorCode
+
+  constructor(code: McpExtensionErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'McpExtensionError'
+    this.code = code
+  }
+}
+
+interface DirLockOptions {
+  staleMs: number
+  waitMs: number
+  retryMs: number
+}
+
 interface ProbeSnapshot {
   connectionState: PiMcpConnectionState
   error?: string
@@ -84,6 +144,19 @@ interface ProbeSnapshot {
   tools: Array<{ name: string; description?: string }>
   hasResources: boolean
   challenge?: OAuthChallenge
+}
+
+interface PooledClientEntry {
+  key: string
+  serverName: string
+  client?: McpClient
+  transport?: McpTransport
+  connectPromise: Promise<McpClient>
+  connected: boolean
+  inFlight: number
+  idleTimer?: ReturnType<typeof setTimeout>
+  closed: boolean
+  closePromise?: Promise<void>
 }
 
 interface ActiveOAuthFlow {
@@ -98,6 +171,190 @@ export interface PiMcpServiceOptions {
   authManager: PiAuthManager
   openExternal?: (url: string) => Promise<void> | void
   onAuthFlowEvent?: (event: PiMcpAuthFlowEvent) => void
+  /** Idle TTL before pooled runtime MCP clients are closed (defaults to 45s). */
+  runtimePoolIdleMs?: number
+}
+
+interface DirLockIdentity {
+  dev: bigint
+  ino: bigint
+}
+
+function readLockStat(
+  lockPath: string
+): (DirLockIdentity & { mtimeMs: number }) | undefined {
+  try {
+    const stat = statSync(lockPath, { bigint: true })
+    return { dev: stat.dev, ino: stat.ino, mtimeMs: Number(stat.mtimeMs) }
+  } catch (err) {
+    const code = err instanceof Error && 'code' in err ? err.code : undefined
+    if (code === 'ENOENT') return undefined
+    throw err
+  }
+}
+
+function sameLockIdentity(a: DirLockIdentity, b: DirLockIdentity): boolean {
+  return a.dev === b.dev && a.ino === b.ino
+}
+
+function mkdirAndCaptureIdentity(lockPath: string): DirLockIdentity | undefined {
+  mkdirSync(lockPath)
+  const stat = readLockStat(lockPath)
+  return stat ? { dev: stat.dev, ino: stat.ino } : undefined
+}
+
+function releaseDirLockIfOwned(lockPath: string, owner: DirLockIdentity): void {
+  const current = readLockStat(lockPath)
+  if (!current || !sameLockIdentity(current, owner)) {
+    return
+  }
+  try {
+    rmdirSync(lockPath)
+  } catch (err) {
+    const code = err instanceof Error && 'code' in err ? err.code : undefined
+    if (code === 'ENOENT' || code === 'ENOTEMPTY' || code === 'EEXIST') return
+  }
+}
+
+function tryAcquireDirLock(lockPath: string, staleMs: number): DirLockIdentity | undefined {
+  try {
+    return mkdirAndCaptureIdentity(lockPath)
+  } catch (err) {
+    const code = err instanceof Error && 'code' in err ? err.code : undefined
+    if (code !== 'EEXIST') {
+      throw err
+    }
+  }
+
+  const observed = readLockStat(lockPath)
+  if (!observed || Date.now() - observed.mtimeMs <= staleMs) {
+    return undefined
+  }
+
+  // Serialize stale takeover via a sibling guard directory so two contenders
+  // observing the same stale mtime cannot delete each other's newly created lock.
+  const reclaimPath = `${lockPath}.reclaim`
+  let reclaimOwner: DirLockIdentity | undefined
+  try {
+    reclaimOwner = mkdirAndCaptureIdentity(reclaimPath)
+  } catch (err) {
+    const code = err instanceof Error && 'code' in err ? err.code : undefined
+    if (code !== 'EEXIST') throw err
+    const reclaimStat = readLockStat(reclaimPath)
+    if (reclaimStat && Date.now() - reclaimStat.mtimeMs > staleMs) {
+      releaseDirLockIfOwned(reclaimPath, reclaimStat)
+    }
+    return undefined
+  }
+  if (!reclaimOwner) return undefined
+
+  try {
+    const current = readLockStat(lockPath)
+    if (
+      current &&
+      sameLockIdentity(current, observed) &&
+      Date.now() - current.mtimeMs > staleMs
+    ) {
+      releaseDirLockIfOwned(lockPath, current)
+    }
+    try {
+      return mkdirAndCaptureIdentity(lockPath)
+    } catch (retryErr) {
+      const retryCode = retryErr instanceof Error && 'code' in retryErr ? retryErr.code : undefined
+      if (retryCode === 'EEXIST') return undefined
+      throw retryErr
+    }
+  } finally {
+    releaseDirLockIfOwned(reclaimPath, reclaimOwner)
+  }
+}
+
+function makeLockBusyError(lockPath: string): NodeJS.ErrnoException {
+  const err = new Error(`Lock busy: ${lockPath}`) as NodeJS.ErrnoException
+  err.code = 'ELOCKED'
+  return err
+}
+
+async function acquireDirLock(lockPath: string, options: DirLockOptions): Promise<() => void> {
+  const { staleMs, waitMs, retryMs } = options
+  mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 })
+  const deadline = Date.now() + waitMs
+  let owner: DirLockIdentity | undefined
+  while (!(owner = tryAcquireDirLock(lockPath, staleMs))) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      throw makeLockBusyError(lockPath)
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(retryMs, remaining)))
+  }
+
+  const acquiredOwner = owner
+  let released = false
+  const heartbeatIntervalMs = Math.max(100, Math.floor(staleMs / 2))
+  const heartbeat = setInterval(() => {
+    if (released) return
+    try {
+      const current = readLockStat(lockPath)
+      if (!current || !sameLockIdentity(current, acquiredOwner)) {
+        clearInterval(heartbeat)
+        return
+      }
+      const now = new Date()
+      utimesSync(lockPath, now, now)
+    } catch {
+      clearInterval(heartbeat)
+    }
+  }, heartbeatIntervalMs)
+  heartbeat.unref?.()
+
+  return () => {
+    if (released) return
+    released = true
+    clearInterval(heartbeat)
+    releaseDirLockIfOwned(lockPath, acquiredOwner)
+  }
+}
+
+function withDirLockSync<T>(lockPath: string, options: DirLockOptions, fn: () => T): T {
+  const { staleMs, waitMs, retryMs } = options
+  mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 })
+  const deadline = Date.now() + waitMs
+  let owner: DirLockIdentity | undefined
+  while (!(owner = tryAcquireDirLock(lockPath, staleMs))) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      throw makeLockBusyError(lockPath)
+    }
+    Atomics.wait(SYNC_SLEEP_BUFFER, 0, 0, Math.max(1, Math.min(retryMs, remaining)))
+  }
+  try {
+    return fn()
+  } finally {
+    releaseDirLockIfOwned(lockPath, owner)
+  }
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) {
+    return Promise.reject(new McpAbortError('MCP request aborted.'))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(new McpAbortError('MCP request aborted.'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      }
+    )
+  })
 }
 
 function storeKeys(name: string, serverUrl: string): { key: string; legacyKey: string } {
@@ -175,15 +432,31 @@ function oauthSettingsFromConfig(config: RawMcpHttpConfig): McpOAuthSettings {
   }
 }
 
-/** Pi-compatible `mcp-auth.json` credential store sharing keys & format with `pi` CLI. */
+/** Pi-compatible `mcp-auth.json` credential store sharing keys, format & lockfiles with `pi` CLI. */
 export class PiMcpAuthStore {
+  private readonly agentDir: string
   private readonly filePath: string
+  private readonly lockPath: string
 
   constructor(agentDir: string) {
+    this.agentDir = agentDir
     this.filePath = path.join(agentDir, 'mcp-auth.json')
+    this.lockPath = `${this.filePath}.lock`
   }
 
-  private readAll(): Record<string, McpOAuthState> {
+  private withFileLock<T>(fn: () => T): T {
+    return withDirLockSync(
+      this.lockPath,
+      {
+        staleMs: FILE_LOCK_STALE_MS,
+        waitMs: FILE_LOCK_WAIT_MS,
+        retryMs: FILE_LOCK_RETRY_MS
+      },
+      fn
+    )
+  }
+
+  private readAllUnlocked(): Record<string, McpOAuthState> {
     if (!existsSync(this.filePath)) return {}
     try {
       const content = readFileSync(this.filePath, 'utf8').trim()
@@ -197,16 +470,51 @@ export class PiMcpAuthStore {
     }
   }
 
-  private writeAll(states: Record<string, McpOAuthState>): void {
+  private writeAllUnlocked(states: Record<string, McpOAuthState>): void {
     mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 })
-    writeFileSync(this.filePath, `${JSON.stringify(states, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600
-    })
+    const tempPath = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`
     try {
-      chmodSync(this.filePath, 0o600)
-    } catch {
-      // Best-effort on platforms without POSIX chmod.
+      writeFileSync(tempPath, `${JSON.stringify(states, null, 2)}\n`, {
+        encoding: 'utf8',
+        mode: 0o600
+      })
+      renameSync(tempPath, this.filePath)
+      try {
+        chmodSync(this.filePath, 0o600)
+      } catch {
+        // Best-effort on platforms without POSIX chmod.
+      }
+    } catch (err) {
+      rmSync(tempPath, { force: true })
+      throw err
+    }
+  }
+
+  private readAll(): Record<string, McpOAuthState> {
+    if (!existsSync(this.filePath)) return {}
+    return this.withFileLock(() => this.readAllUnlocked())
+  }
+
+  async withRefreshLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const hash = createHash('sha256').update(key).digest('hex').slice(0, 16)
+    const lockPath = path.join(this.agentDir, `mcp-auth-refresh-${hash}.lock`)
+    let release: () => void
+    try {
+      release = await acquireDirLock(lockPath, {
+        staleMs: REFRESH_LOCK_STALE_MS,
+        waitMs: REFRESH_LOCK_WAIT_MS,
+        retryMs: REFRESH_LOCK_RETRY_MS
+      })
+    } catch (err) {
+      if (err instanceof Error && 'code' in err && err.code === 'ELOCKED') {
+        throw new McpRefreshLockBusyError()
+      }
+      throw err
+    }
+    try {
+      return await fn()
+    } finally {
+      release()
     }
   }
 
@@ -222,35 +530,43 @@ export class PiMcpAuthStore {
   }
 
   remove(name: string, serverUrl: string): boolean {
+    if (!existsSync(this.filePath)) return false
     const { key, legacyKey } = storeKeys(name, serverUrl)
-    const states = this.readAll()
-    const target = key in states ? key : legacyKey in states ? legacyKey : undefined
-    if (!target) return false
-    delete states[target]
-    this.writeAll(states)
-    return true
+    return this.withFileLock(() => {
+      const states = this.readAllUnlocked()
+      const target = key in states ? key : legacyKey in states ? legacyKey : undefined
+      if (!target) return false
+      delete states[target]
+      this.writeAllUnlocked(states)
+      return true
+    })
   }
 
   forServer(name: string, serverUrl: string): McpOAuthServerStore {
     const { key, legacyKey } = storeKeys(name, serverUrl)
     return {
       load: () => {
-        const states = this.readAll()
-        if (states[key] || !states[legacyKey]) {
-          return states[key]
-        }
-        const migrated = states[legacyKey]
-        states[key] = migrated
-        delete states[legacyKey]
-        this.writeAll(states)
-        return migrated
+        if (!existsSync(this.filePath)) return undefined
+        return this.withFileLock(() => {
+          const states = this.readAllUnlocked()
+          if (states[key] || !states[legacyKey]) {
+            return states[key]
+          }
+          const migrated = states[legacyKey]
+          states[key] = migrated
+          delete states[legacyKey]
+          this.writeAllUnlocked(states)
+          return migrated
+        })
       },
       save: (state: McpOAuthState) => {
-        const states = this.readAll()
-        states[key] = state
-        this.writeAll(states)
+        this.withFileLock(() => {
+          const states = this.readAllUnlocked()
+          states[key] = state
+          this.writeAllUnlocked(states)
+        })
       },
-      withRefreshLock: async <T>(fn: () => Promise<T>): Promise<T> => fn()
+      withRefreshLock: <T>(fn: () => Promise<T>): Promise<T> => this.withRefreshLock(key, fn)
     }
   }
 }
@@ -260,16 +576,20 @@ export class PiMcpService {
   private readonly authManager: PiAuthManager
   private readonly openExternal?: (url: string) => Promise<void> | void
   private readonly onAuthFlowEvent?: (event: PiMcpAuthFlowEvent) => void
+  private readonly runtimePoolIdleMs: number
   private readonly authStore: PiMcpAuthStore
   private readonly probeCache = new Map<string, ProbeSnapshot>()
   private readonly activeProbeControllers = new Set<AbortController>()
   private readonly activeOAuthFlows = new Map<string, ActiveOAuthFlow>()
+  private readonly runtimePool = new Map<string, PooledClientEntry>()
+  private readonly pendingCloses = new Set<Promise<void>>()
 
   constructor(options: PiMcpServiceOptions) {
     this.agentDir = options.agentDir
     this.authManager = options.authManager
     this.openExternal = options.openExternal
     this.onAuthFlowEvent = options.onAuthFlowEvent
+    this.runtimePoolIdleMs = options.runtimePoolIdleMs ?? DEFAULT_RUNTIME_POOL_IDLE_MS
     this.authStore = new PiMcpAuthStore(this.agentDir)
   }
 
@@ -282,6 +602,362 @@ export class PiMcpService {
 
   private cacheKey(entry: LoadedMcpServerEntry): string {
     return `${entry.name}\0${entry.source}\0${entry.overridePath ?? ''}\0${JSON.stringify(entry.config)}`
+  }
+
+  private runtimePoolKey(entry: LoadedMcpServerEntry, cwd: string): string {
+    return `${entry.name}\0${cwd}\0${JSON.stringify(entry.config)}`
+  }
+
+  /** Static summary of configured MCP servers for extensions (spawns zero processes). */
+  listConfiguredServers(context: {
+    vaultPath: string | null
+    projectTrusted: boolean
+  }): ExtensionMcpServerSummary[] {
+    const loaded = loadPiMcpConfig({
+      agentDir: this.agentDir,
+      vaultPath: context.vaultPath,
+      projectTrusted: context.projectTrusted
+    })
+
+    return loaded.servers.map((entry) => {
+      const oauth = usesOAuth(entry.config)
+      const hasStoredOAuthCredentials =
+        oauth && 'url' in entry.config
+          ? this.authStore.hasTokens(entry.name, entry.config.url)
+          : false
+      const authProvider = 'url' in entry.config ? entry.config.auth?.provider : undefined
+      return {
+        name: entry.name,
+        scope: entry.scope,
+        enabled: entry.config.enabled !== false,
+        transport: 'url' in entry.config ? 'http' : 'stdio',
+        usesOAuth: oauth,
+        hasStoredOAuthCredentials,
+        ...(entry.config.description ? { description: entry.config.description } : {}),
+        ...(authProvider ? { authProvider } : {})
+      }
+    })
+  }
+
+  /** Lists tools exposed by a configured, enabled MCP server using the idle-pooled client. */
+  async listToolsForServer(
+    context: { vaultPath: string | null; projectTrusted: boolean },
+    serverName: string,
+    options?: ExtensionMcpCallOptions
+  ): Promise<ExtensionMcpToolDescriptor[]> {
+    const entry = this.resolveEnabledServerEntry(context, serverName)
+    const cwd = context.vaultPath ?? this.agentDir
+    return this.withPooledClient(entry, cwd, options, async (client, timeoutMs, signal) => {
+      if (client.serverCapabilities?.tools === undefined) return []
+      const tools = await client.listTools({ signal, timeoutMs })
+      return tools.map((tool) => ({
+        name: tool.name,
+        ...(tool.title ? { title: tool.title } : {}),
+        ...(tool.description ? { description: tool.description } : {}),
+        inputSchema: tool.inputSchema
+      }))
+    })
+  }
+
+  /** Invokes a tool on a configured, enabled MCP server using the idle-pooled client. */
+  async callToolOnServer(
+    context: { vaultPath: string | null; projectTrusted: boolean },
+    serverName: string,
+    toolName: string,
+    args?: Record<string, unknown>,
+    options?: ExtensionMcpCallOptions
+  ): Promise<ExtensionMcpToolCallResult> {
+    const entry = this.resolveEnabledServerEntry(context, serverName)
+    const cwd = context.vaultPath ?? this.agentDir
+    return this.withPooledClient(entry, cwd, options, async (client, timeoutMs, signal) => {
+      const result = await client.callTool(toolName, args, { signal, timeoutMs })
+      return {
+        content: result.content,
+        ...(result.structuredContent !== undefined
+          ? { structuredContent: result.structuredContent }
+          : {}),
+        ...(result.isError !== undefined ? { isError: result.isError } : {})
+      }
+    })
+  }
+
+  private resolveEnabledServerEntry(
+    context: { vaultPath: string | null; projectTrusted: boolean },
+    serverName: string
+  ): LoadedMcpServerEntry {
+    const loaded = loadPiMcpConfig({
+      agentDir: this.agentDir,
+      vaultPath: context.vaultPath,
+      projectTrusted: context.projectTrusted
+    })
+    const entry = loaded.servers.find((s) => s.name === serverName)
+    if (!entry) {
+      throw new McpExtensionError(
+        'MCP_SERVER_NOT_FOUND',
+        `No MCP server named "${serverName}" is configured.`
+      )
+    }
+    if (entry.config.enabled === false) {
+      throw new McpExtensionError(
+        'MCP_SERVER_DISABLED',
+        `MCP server "${serverName}" is disabled.`
+      )
+    }
+    return entry
+  }
+
+  private isAuthFailure(err: unknown): boolean {
+    return (
+      err instanceof McpAuthRequiredError ||
+      err instanceof McpOAuthAuthorizationRequiredError
+    )
+  }
+
+  private isTimeoutOrAbort(err: unknown, aborted: boolean): boolean {
+    return (
+      aborted ||
+      err instanceof McpTimeoutError ||
+      err instanceof McpAbortError ||
+      (err instanceof Error && err.name === 'AbortError')
+    )
+  }
+
+  private toMcpExtensionError(
+    err: unknown,
+    serverName: string,
+    aborted = false
+  ): McpExtensionError {
+    if (err instanceof McpExtensionError) return err
+    if (this.isAuthFailure(err)) {
+      return new McpExtensionError(
+        'MCP_AUTH_REQUIRED',
+        `MCP server "${serverName}" requires authorization.`,
+        { cause: err }
+      )
+    }
+    if (this.isTimeoutOrAbort(err, aborted)) {
+      return new McpExtensionError(
+        'MCP_TIMEOUT',
+        `MCP server "${serverName}" request timed out or was cancelled.`,
+        { cause: err }
+      )
+    }
+    const message = err instanceof Error ? err.message : String(err)
+    return new McpExtensionError(
+      'MCP_CALL_FAILED',
+      `MCP server "${serverName}" error: ${message}`,
+      { cause: err }
+    )
+  }
+
+  private async connectPooledEntry(
+    pooled: PooledClientEntry,
+    entry: LoadedMcpServerEntry,
+    cwd: string,
+    connectTimeoutMs: number
+  ): Promise<McpClient> {
+    const protocol = entry.config.protocol === '2026-07-28' ? '2026-07-28' : 'auto'
+    const createClient = (mode: 'auto' | '2026-07-28'): McpClient =>
+      new McpClient({
+        name: 'pi',
+        version: PI_SDK_VERSION,
+        protocol: mode === '2026-07-28' ? STATELESS_PROTOCOL_VERSION : 'auto',
+        requestTimeoutMs: connectTimeoutMs,
+        connectTimeoutMs
+      })
+
+    const closeAndThrow = async (
+      c: McpClient | undefined,
+      t: McpTransport | undefined
+    ): Promise<never> => {
+      if (c) {
+        await c.close().catch(() => undefined)
+      } else if (t) {
+        await t.close().catch(() => undefined)
+      }
+      throw new McpExtensionError(
+        'MCP_UNAVAILABLE',
+        `MCP server "${entry.name}" connection was closed.`
+      )
+    }
+
+    const built = await this.createTransport(entry, cwd, () => undefined)
+    if (pooled.closed) {
+      return closeAndThrow(undefined, built.transport)
+    }
+    pooled.transport = built.transport
+    let client = createClient(protocol)
+    pooled.client = client
+
+    try {
+      await client.connect(built.transport)
+    } catch (err) {
+      if (pooled.closed) {
+        return closeAndThrow(client, built.transport)
+      }
+      if (protocol === 'auto' && err instanceof McpInitializeRejectedError) {
+        await client.close().catch(() => undefined)
+        const retryBuilt = await this.createTransport(entry, cwd, () => undefined)
+        if (pooled.closed) {
+          return closeAndThrow(undefined, retryBuilt.transport)
+        }
+        pooled.transport = retryBuilt.transport
+        client = createClient('2026-07-28')
+        pooled.client = client
+        await client.connect(retryBuilt.transport)
+      } else {
+        throw err
+      }
+    }
+
+    if (pooled.closed) {
+      return closeAndThrow(client, pooled.transport)
+    }
+
+    client.onClose(() => {
+      if (this.runtimePool.get(pooled.key) === pooled) {
+        this.runtimePool.delete(pooled.key)
+      }
+      if (pooled.idleTimer) {
+        clearTimeout(pooled.idleTimer)
+        pooled.idleTimer = undefined
+      }
+      pooled.closed = true
+    })
+    pooled.connected = true
+    if (pooled.inFlight === 0 && this.runtimePool.get(pooled.key) === pooled) {
+      this.armIdleTimer(pooled)
+    }
+    return client
+  }
+
+  private armIdleTimer(pooled: PooledClientEntry): void {
+    if (pooled.idleTimer) {
+      clearTimeout(pooled.idleTimer)
+    }
+    pooled.idleTimer = setTimeout(() => {
+      if (!pooled.closed && pooled.inFlight === 0) {
+        void this.evictPooledEntry(pooled)
+      }
+    }, this.runtimePoolIdleMs)
+    pooled.idleTimer.unref?.()
+  }
+
+  private evictPooledEntry(pooled: PooledClientEntry): Promise<void> {
+    if (this.runtimePool.get(pooled.key) === pooled) {
+      this.runtimePool.delete(pooled.key)
+    }
+    if (pooled.idleTimer) {
+      clearTimeout(pooled.idleTimer)
+      pooled.idleTimer = undefined
+    }
+    if (pooled.closePromise) {
+      return pooled.closePromise
+    }
+    pooled.closed = true
+    const closePromise = (async () => {
+      if (pooled.client) {
+        await pooled.client.close().catch(() => undefined)
+      } else if (pooled.transport) {
+        await pooled.transport.close().catch(() => undefined)
+      }
+    })().finally(() => {
+      this.pendingCloses.delete(closePromise)
+    })
+    pooled.closePromise = closePromise
+    this.pendingCloses.add(closePromise)
+    return closePromise
+  }
+
+  private async withPooledClient<T>(
+    entry: LoadedMcpServerEntry,
+    cwd: string,
+    options: ExtensionMcpCallOptions | undefined,
+    fn: (client: McpClient, timeoutMs: number, signal: AbortSignal | undefined) => Promise<T>
+  ): Promise<T> {
+    if (options?.signal?.aborted) {
+      throw new McpExtensionError(
+        'MCP_TIMEOUT',
+        `MCP server "${entry.name}" request timed out or was cancelled.`
+      )
+    }
+    this.ensureHostPath()
+
+    const callTimeoutMs =
+      options?.timeoutMs ??
+      (entry.config.timeout !== undefined ? entry.config.timeout * 1000 : DEFAULT_RUNTIME_TIMEOUT_MS)
+    const serverTimeoutMs =
+      entry.config.timeout !== undefined ? entry.config.timeout * 1000 : DEFAULT_RUNTIME_TIMEOUT_MS
+    const poolKey = this.runtimePoolKey(entry, cwd)
+    let pooled = this.runtimePool.get(poolKey)
+    if (!pooled || pooled.closed) {
+      const next: PooledClientEntry = {
+        key: poolKey,
+        serverName: entry.name,
+        connectPromise: undefined as unknown as Promise<McpClient>,
+        connected: false,
+        inFlight: 0,
+        closed: false
+      }
+      next.connectPromise = this.connectPooledEntry(next, entry, cwd, serverTimeoutMs).catch((err) => {
+        void this.evictPooledEntry(next)
+        throw err
+      })
+      pooled = next
+      this.runtimePool.set(poolKey, pooled)
+    }
+
+    if (pooled.idleTimer) {
+      clearTimeout(pooled.idleTimer)
+      pooled.idleTimer = undefined
+    }
+    pooled.inFlight += 1
+
+    const controller = new AbortController()
+    let timedOut = false
+    const timer =
+      callTimeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true
+            controller.abort()
+          }, callTimeoutMs)
+        : undefined
+    const onCallerAbort = (): void => controller.abort()
+    options?.signal?.addEventListener('abort', onCallerAbort, { once: true })
+
+    let client: McpClient | undefined
+    try {
+      client = await raceWithAbort(pooled.connectPromise, controller.signal)
+      return await fn(client, callTimeoutMs, controller.signal)
+    } catch (err) {
+      const aborted = timedOut || Boolean(options?.signal?.aborted)
+      if (this.isAuthFailure(err)) {
+        void this.evictPooledEntry(pooled)
+      } else if (this.isTimeoutOrAbort(err, aborted)) {
+        if (client?.connectionState === 'closed') {
+          void this.evictPooledEntry(pooled)
+        }
+      } else if (
+        err instanceof McpConnectionClosedError ||
+        err instanceof McpSessionExpiredError ||
+        !(err instanceof McpError)
+      ) {
+        void this.evictPooledEntry(pooled)
+      }
+      throw this.toMcpExtensionError(err, entry.name, aborted)
+    } finally {
+      if (timer) clearTimeout(timer)
+      options?.signal?.removeEventListener('abort', onCallerAbort)
+      pooled.inFlight = Math.max(0, pooled.inFlight - 1)
+      if (
+        !pooled.closed &&
+        pooled.connected &&
+        pooled.inFlight === 0 &&
+        this.runtimePool.get(poolKey) === pooled
+      ) {
+        this.armIdleTimer(pooled)
+      }
+    }
   }
 
   /** Purely static snapshot of MCP config & stored OAuth state (spawns zero processes). */
@@ -878,6 +1554,8 @@ export class PiMcpService {
       flow.controller.abort()
     }
     this.activeOAuthFlows.clear()
+    const evictions = [...this.runtimePool.values()].map((entry) => this.evictPooledEntry(entry))
+    await Promise.all([...evictions, ...this.pendingCloses])
   }
 
   private invalidateCacheForName(name: string): void {
@@ -885,6 +1563,11 @@ export class PiMcpService {
     for (const key of [...this.probeCache.keys()]) {
       if (key.startsWith(prefix)) {
         this.probeCache.delete(key)
+      }
+    }
+    for (const entry of [...this.runtimePool.values()]) {
+      if (entry.serverName === name) {
+        void this.evictPooledEntry(entry)
       }
     }
   }

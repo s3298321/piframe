@@ -547,6 +547,19 @@ export class PiSdkService {
         }
       }
     })
+    const resolveMcpCallContext = (): { vaultPath: string | null; projectTrusted: boolean } => {
+      const vaultPath = this.vault.getVaultPath()
+      const projectTrusted =
+        evaluateVaultTrust(vaultPath, { piAgentDir: this.agentDir }).state === 'approved'
+      return { vaultPath, projectTrusted }
+    }
+    this.extensionManager.setMcpPort({
+      listServers: () => this.mcpService.listConfiguredServers(resolveMcpCallContext()),
+      listTools: (serverName, options) =>
+        this.mcpService.listToolsForServer(resolveMcpCallContext(), serverName, options),
+      callTool: (serverName, toolName, args, options) =>
+        this.mcpService.callToolOnServer(resolveMcpCallContext(), serverName, toolName, args, options)
+    })
     this.extensionManager.getSettingsStore().setProjectTrustEnsurer((vaultPath) => {
       if (this.vault.getVaultPath() !== vaultPath) return false
       return this.ensureVaultTrustForExplicitWrite('project')
@@ -2352,6 +2365,7 @@ export class PiSdkService {
       await delegation.abort().catch(() => undefined)
     }
     this.activeVoiceDelegations.clear()
+    this.extensionManager.setMcpPort(null)
     this.extensionManager.getSettingsStore().setProjectTrustEnsurer(undefined)
     this.unsubPkgProgress?.()
     this.unsubPkgProgress = null

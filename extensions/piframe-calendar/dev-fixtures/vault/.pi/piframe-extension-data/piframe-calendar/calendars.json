@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "calendars": [
+    {
+      "id": "personal",
+      "name": "Personal",
+      "color": "#3b82f6",
+      "description": "Personal events and reminders",
+      "timezone": "UTC",
+      "visible": true,
+      "isDefault": true,
+      "createdAt": "2026-12-01T09:00:00.000Z",
+      "updatedAt": "2026-12-01T09:00:00.000Z"
+    },
+    {
+      "id": "work",
+      "name": "Work",
+      "color": "#10b981",
+      "description": "Team meetings and planning",
+      "timezone": "UTC",
+      "visible": true,
+      "isDefault": false,
+      "createdAt": "2026-12-01T09:00:00.000Z",
+      "updatedAt": "2026-12-01T09:00:00.000Z"
+    }
+  ]
+}
