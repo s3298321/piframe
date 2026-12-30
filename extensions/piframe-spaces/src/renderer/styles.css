@@ -210,6 +210,9 @@
 }
 
 .spaces-header-pill .pf-select {
+  height: 30px;
+  font-size: 0.82rem;
+  font-weight: 500;
   border-color: transparent;
   background-color: transparent;
   box-shadow: none;

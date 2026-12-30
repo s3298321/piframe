@@ -314,6 +314,7 @@ export function TopBar({
       {activeSpace && activeScenario && (
         <div className="spaces-topbar-center">
           <SegmentedControl<ViewMode>
+            variant="glass"
             ariaLabel="View mode"
             value={viewMode}
             onChange={onChangeViewMode}
