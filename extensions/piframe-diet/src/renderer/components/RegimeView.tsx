@@ -548,14 +548,6 @@ export function RegimeView({
             <h2 className="diet-day-heading">{formatFullDayHeading(selectedDate)}</h2>
             {selectedDate === todayIso && <Badge tone="accent">Today</Badge>}
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            icon="plus"
-            onClick={() => openInlineComposer('lunch')}
-          >
-            Add Entry
-          </Button>
         </div>
 
         {(loadError || actionError) && (
@@ -805,10 +797,10 @@ export function RegimeView({
               centered
               icon="calendar"
               title="No timeline data available"
-              description="Try reloading this date or add your first meal entry."
+              description="Try reloading this date to view your meal slots."
               actions={
-                <Button variant="ghost" icon="plus" onClick={() => openInlineComposer('lunch')}>
-                  Add Entry
+                <Button variant="ghost" onClick={() => void loadDay(selectedDate)}>
+                  Retry
                 </Button>
               }
             />

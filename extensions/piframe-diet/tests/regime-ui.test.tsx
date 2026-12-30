@@ -841,9 +841,12 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     })
     expect(composer.textContent).toContain('Added “Chicken Rice Bowl”')
 
-    // Move inline composer to Lunch via "+ Add Entry", search "yogurt", select via Enter, test Inventory presets & Log Consumed
+    // No generic "Add Entry" button — users add directly inside Breakfast, Lunch, Dinner, or Other
+    expect(findButtonByText('Add Entry', host)).toBeUndefined()
+
+    // Move inline composer to Lunch via slot "+ Add", search "yogurt", select via Enter, test Inventory presets & Log Consumed
     await act(async () => {
-      click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
+      click(host.querySelector('button[aria-label="Add to Lunch"]')!)
     })
     const lunchComposer = host.querySelector('[data-inline-composer="lunch"]')!
     expect(lunchComposer).not.toBeNull()
@@ -1132,7 +1135,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
 
     // Open inline composer, pick item, expand + Note, type notes, emit EVENT_DIET_CHANGED -> draft preserved
     await act(async () => {
-      click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
+      click(host.querySelector('button[aria-label="Add to Lunch"]')!)
     })
     const composer = host.querySelector('[data-inline-composer="lunch"]')!
     expect(composer).not.toBeNull()
@@ -1321,7 +1324,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     })
     await flush()
     await act(async () => {
-      click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
+      click(host.querySelector('button[aria-label="Add to Lunch"]')!)
     })
     const composer = host.querySelector('[data-inline-composer="lunch"]')!
     expect(composer).not.toBeNull()
@@ -1511,7 +1514,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
 
     // Inline create mode: total=2, consumed=0, planned=1 -> remainingUnallocated=1
     await act(async () => {
-      click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
+      click(host.querySelector('button[aria-label="Add to Lunch"]')!)
     })
     const createComposer = host.querySelector('[data-inline-composer="lunch"]')!
     expect(createComposer.textContent).toContain('1 / 2 left')
