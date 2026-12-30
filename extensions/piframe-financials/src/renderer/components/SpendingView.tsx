@@ -314,7 +314,7 @@ export function SpendingView({
           ]}
         />
         {subview === 'analysis' ? (
-          <div className="fin-inline-group">
+          <div className="fin-date-range">
             <DatePicker
               controlSize="sm"
               value={filterStart}

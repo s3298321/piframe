@@ -406,7 +406,21 @@
 
 .fin-inline-group > .pf-date-trigger {
   width: auto;
-  min-width: 132px;
+  min-width: 124px;
+  flex: 0 0 auto;
+}
+
+.fin-date-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.fin-date-range > .pf-date-trigger {
+  width: auto;
+  min-width: 124px;
   flex: 0 0 auto;
 }
 

@@ -48,7 +48,7 @@ export function OverviewView({
   return (
     <>
       <div className="fin-toolbar-row">
-        <div className="fin-inline-group">
+        <div className="fin-date-range">
           <span className="fin-subtitle">Report window</span>
           <DatePicker
             controlSize="sm"
