@@ -597,12 +597,16 @@ describe('SideChatPanel', () => {
           thinking={false}
           turn={{
             id: 'vt-1',
+            userItemId: 'u-item-1',
             userText: 'check files',
-            userFinal: true,
+            userTranscriptFinal: true,
+            assistantItemId: 'a-item-1',
             preambleText: '',
             assistantText: '',
             assistantFinal: false,
             delegating: true,
+            committed: false,
+            timestamp: 1000,
             tools: [
               {
                 toolCallId: 'tc-done',
