@@ -1,0 +1,295 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "date": "2026-12-09",
+      "bodyWeight": 73.6,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 8,
+        "energy": 5,
+        "soreness": 3,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-09T07:15:00.000Z",
+      "measurements": {
+        "unit": "cm",
+        "shoulders": 118,
+        "chest": 99,
+        "waist": 80,
+        "leftArm": 36.4,
+        "rightArm": 36.6,
+        "leftThigh": 57.5,
+        "rightThigh": 57.8,
+        "leftCalf": 37.2,
+        "rightCalf": 37.3
+      },
+      "notes": "Start of Upper/Lower lean bulk block."
+    },
+    {
+      "date": "2026-12-10",
+      "bodyWeight": 73.5,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.5,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-10T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-11",
+      "bodyWeight": 73.7,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.8,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-11T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-12",
+      "bodyWeight": 73.65,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 8,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-12T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-13",
+      "bodyWeight": 73.8,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.5,
+        "energy": 5,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-13T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-14",
+      "bodyWeight": 73.75,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.8,
+        "energy": 4,
+        "soreness": 3,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-14T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-15",
+      "bodyWeight": 73.9,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 8,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-15T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-16",
+      "bodyWeight": 73.85,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.5,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-16T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-17",
+      "bodyWeight": 73.95,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.8,
+        "energy": 5,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-17T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-18",
+      "bodyWeight": 74,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 8,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-18T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-19",
+      "bodyWeight": 73.9,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.5,
+        "energy": 4,
+        "soreness": 3,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-19T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-20",
+      "bodyWeight": 74.05,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.8,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-20T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-21",
+      "bodyWeight": 74.1,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 8,
+        "energy": 5,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-21T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-22",
+      "bodyWeight": 74.05,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.5,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-22T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-23",
+      "bodyWeight": 74.15,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.8,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-23T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-24",
+      "bodyWeight": 74.2,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 8,
+        "energy": 4,
+        "soreness": 3,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-24T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-25",
+      "bodyWeight": 74.15,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.5,
+        "energy": 5,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-25T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-26",
+      "bodyWeight": 74.25,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.8,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-26T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-27",
+      "bodyWeight": 74.3,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 8,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-27T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-28",
+      "bodyWeight": 74.35,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.5,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-28T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-29",
+      "bodyWeight": 74.4,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 7.8,
+        "energy": 5,
+        "soreness": 3,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-29T07:15:00.000Z"
+    },
+    {
+      "date": "2026-12-30",
+      "bodyWeight": 74.45,
+      "weightUnit": "kg",
+      "readiness": {
+        "sleepHours": 8,
+        "energy": 4,
+        "soreness": 2,
+        "motivation": 4
+      },
+      "updatedAt": "2026-12-30T07:15:00.000Z",
+      "measurements": {
+        "unit": "cm",
+        "shoulders": 119,
+        "chest": 100.4,
+        "waist": 80.3,
+        "leftArm": 37,
+        "rightArm": 37.2,
+        "leftThigh": 58.3,
+        "rightThigh": 58.6,
+        "leftCalf": 37.5,
+        "rightCalf": 37.6
+      },
+      "notes": "Week 4 check-in: strength & chest/arm measurements climbing cleanly."
+    }
+  ]
+}

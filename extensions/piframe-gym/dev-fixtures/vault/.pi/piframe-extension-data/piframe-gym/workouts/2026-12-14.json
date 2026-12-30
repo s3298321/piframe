@@ -1,0 +1,268 @@
+{
+  "version": 1,
+  "date": "2026-12-14",
+  "sessions": [
+    {
+      "id": "wk-ua-w2",
+      "date": "2026-12-14",
+      "title": "Upper A — Chest & Back",
+      "status": "completed",
+      "weightUnit": "kg",
+      "programId": "prog-ul-mass",
+      "programDayId": "day-upper-a",
+      "mesocycleWeek": 2,
+      "isDeload": false,
+      "startedAt": "2026-12-14T17:30:00.000Z",
+      "completedAt": "2026-12-14T18:35:00.000Z",
+      "durationMin": 65,
+      "sessionRpe": 8,
+      "exercises": [
+        {
+          "id": "wex-ua2-1",
+          "exerciseId": "barbell-bench-press",
+          "exerciseNameSnapshot": "Barbell Bench Press",
+          "targetSets": 3,
+          "repRangeMin": 8,
+          "repRangeMax": 10,
+          "targetRir": 2,
+          "restSec": 150,
+          "sets": [
+            {
+              "id": "ua2-b-w",
+              "type": "warmup",
+              "weight": 42.5,
+              "reps": 8,
+              "durationSec": null,
+              "rir": null,
+              "completed": true
+            },
+            {
+              "id": "ua2-b-1",
+              "type": "working",
+              "weight": 75,
+              "reps": 10,
+              "durationSec": null,
+              "rir": 2,
+              "completed": true
+            },
+            {
+              "id": "ua2-b-2",
+              "type": "working",
+              "weight": 75,
+              "reps": 10,
+              "durationSec": null,
+              "rir": 2,
+              "completed": true
+            },
+            {
+              "id": "ua2-b-3",
+              "type": "working",
+              "weight": 75,
+              "reps": 10,
+              "durationSec": null,
+              "rir": 2,
+              "completed": true
+            }
+          ]
+        },
+        {
+          "id": "wex-ua2-2",
+          "exerciseId": "pull-up",
+          "exerciseNameSnapshot": "Pull-Up",
+          "targetSets": 3,
+          "repRangeMin": 6,
+          "repRangeMax": 10,
+          "targetRir": 2,
+          "restSec": 150,
+          "sets": [
+            {
+              "id": "ua2-p-1",
+              "type": "working",
+              "weight": 5,
+              "reps": 8,
+              "durationSec": null,
+              "rir": 2,
+              "completed": true
+            },
+            {
+              "id": "ua2-p-2",
+              "type": "working",
+              "weight": 5,
+              "reps": 8,
+              "durationSec": null,
+              "rir": 2,
+              "completed": true
+            },
+            {
+              "id": "ua2-p-3",
+              "type": "working",
+              "weight": 5,
+              "reps": 8,
+              "durationSec": null,
+              "rir": 2,
+              "completed": true
+            }
+          ]
+        },
+        {
+          "id": "wex-ua2-3",
+          "exerciseId": "incline-dumbbell-press",
+          "exerciseNameSnapshot": "Incline Dumbbell Press",
+          "targetSets": 3,
+          "repRangeMin": 8,
+          "repRangeMax": 12,
+          "targetRir": 1.5,
+          "restSec": 120,
+          "sets": [
+            {
+              "id": "ua2-i-1",
+              "type": "working",
+              "weight": 24,
+              "reps": 11,
+              "durationSec": null,
+              "rir": 1.5,
+              "completed": true
+            },
+            {
+              "id": "ua2-i-2",
+              "type": "working",
+              "weight": 24,
+              "reps": 10,
+              "durationSec": null,
+              "rir": 1.5,
+              "completed": true
+            },
+            {
+              "id": "ua2-i-3",
+              "type": "working",
+              "weight": 24,
+              "reps": 10,
+              "durationSec": null,
+              "rir": 1.5,
+              "completed": true
+            }
+          ]
+        },
+        {
+          "id": "wex-ua2-4",
+          "exerciseId": "chest-supported-row",
+          "exerciseNameSnapshot": "Chest-Supported Machine Row",
+          "targetSets": 3,
+          "repRangeMin": 10,
+          "repRangeMax": 12,
+          "targetRir": 1.5,
+          "restSec": 120,
+          "sets": [
+            {
+              "id": "ua2-r-1",
+              "type": "working",
+              "weight": 60,
+              "reps": 12,
+              "durationSec": null,
+              "rir": 1.5,
+              "completed": true
+            },
+            {
+              "id": "ua2-r-2",
+              "type": "working",
+              "weight": 60,
+              "reps": 12,
+              "durationSec": null,
+              "rir": 1.5,
+              "completed": true
+            },
+            {
+              "id": "ua2-r-3",
+              "type": "working",
+              "weight": 60,
+              "reps": 12,
+              "durationSec": null,
+              "rir": 1.5,
+              "completed": true
+            }
+          ]
+        },
+        {
+          "id": "wex-ua2-5",
+          "exerciseId": "dumbbell-lateral-raise",
+          "exerciseNameSnapshot": "Dumbbell Lateral Raise",
+          "targetSets": 3,
+          "repRangeMin": 12,
+          "repRangeMax": 15,
+          "targetRir": 1,
+          "restSec": 75,
+          "sets": [
+            {
+              "id": "ua2-l-1",
+              "type": "working",
+              "weight": 10,
+              "reps": 15,
+              "durationSec": null,
+              "rir": 1,
+              "completed": true
+            },
+            {
+              "id": "ua2-l-2",
+              "type": "working",
+              "weight": 10,
+              "reps": 15,
+              "durationSec": null,
+              "rir": 1,
+              "completed": true
+            },
+            {
+              "id": "ua2-l-3",
+              "type": "working",
+              "weight": 10,
+              "reps": 14,
+              "durationSec": null,
+              "rir": 1,
+              "completed": true
+            }
+          ]
+        },
+        {
+          "id": "wex-ua2-6",
+          "exerciseId": "cable-triceps-pushdown",
+          "exerciseNameSnapshot": "Cable Triceps Pushdown",
+          "targetSets": 3,
+          "repRangeMin": 10,
+          "repRangeMax": 14,
+          "targetRir": 1,
+          "restSec": 75,
+          "sets": [
+            {
+              "id": "ua2-t-1",
+              "type": "working",
+              "weight": 25,
+              "reps": 14,
+              "durationSec": null,
+              "rir": 1,
+              "completed": true
+            },
+            {
+              "id": "ua2-t-2",
+              "type": "working",
+              "weight": 25,
+              "reps": 14,
+              "durationSec": null,
+              "rir": 1,
+              "completed": true
+            },
+            {
+              "id": "ua2-t-3",
+              "type": "working",
+              "weight": 25,
+              "reps": 14,
+              "durationSec": null,
+              "rir": 1,
+              "completed": true
+            }
+          ]
+        }
+      ],
+      "createdAt": "2026-12-14T17:30:00.000Z",
+      "updatedAt": "2026-12-14T18:35:00.000Z"
+    }
+  ]
+}

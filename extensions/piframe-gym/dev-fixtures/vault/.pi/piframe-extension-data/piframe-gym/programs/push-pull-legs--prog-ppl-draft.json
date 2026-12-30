@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "id": "prog-ppl-draft",
+  "slug": "push-pull-legs",
+  "name": "Push / Pull / Legs",
+  "description": "Next-block 6-day high-volume hypertrophy option.",
+  "objective": "hypertrophy",
+  "status": "draft",
+  "weeksCount": 6,
+  "deloadWeek": 6,
+  "startDate": null,
+  "progressionModel": "double_progression",
+  "days": [
+    {
+      "id": "day-push",
+      "name": "Push",
+      "weekday": 1,
+      "exercises": [
+        {
+          "id": "slot-p-1",
+          "exerciseId": "barbell-bench-press",
+          "targetSets": 4,
+          "repRangeMin": 6,
+          "repRangeMax": 10,
+          "targetRir": 2,
+          "restSec": 150
+        },
+        {
+          "id": "slot-p-2",
+          "exerciseId": "seated-dumbbell-shoulder-press",
+          "targetSets": 3,
+          "repRangeMin": 8,
+          "repRangeMax": 12,
+          "targetRir": 2,
+          "restSec": 120
+        },
+        {
+          "id": "slot-p-3",
+          "exerciseId": "cable-lateral-raise",
+          "targetSets": 4,
+          "repRangeMin": 12,
+          "repRangeMax": 15,
+          "targetRir": 1,
+          "restSec": 60
+        },
+        {
+          "id": "slot-p-4",
+          "exerciseId": "cable-triceps-pushdown",
+          "targetSets": 3,
+          "repRangeMin": 10,
+          "repRangeMax": 14,
+          "targetRir": 1,
+          "restSec": 75
+        }
+      ]
+    },
+    {
+      "id": "day-pull",
+      "name": "Pull",
+      "weekday": 2,
+      "exercises": [
+        {
+          "id": "slot-pl-1",
+          "exerciseId": "pull-up",
+          "targetSets": 4,
+          "repRangeMin": 6,
+          "repRangeMax": 10,
+          "targetRir": 2,
+          "restSec": 150
+        },
+        {
+          "id": "slot-pl-2",
+          "exerciseId": "chest-supported-row",
+          "targetSets": 4,
+          "repRangeMin": 8,
+          "repRangeMax": 12,
+          "targetRir": 1.5,
+          "restSec": 120
+        },
+        {
+          "id": "slot-pl-3",
+          "exerciseId": "reverse-pec-deck",
+          "targetSets": 3,
+          "repRangeMin": 12,
+          "repRangeMax": 15,
+          "targetRir": 1,
+          "restSec": 75
+        },
+        {
+          "id": "slot-pl-4",
+          "exerciseId": "ez-bar-curl",
+          "targetSets": 3,
+          "repRangeMin": 10,
+          "repRangeMax": 14,
+          "targetRir": 1,
+          "restSec": 75
+        }
+      ]
+    },
+    {
+      "id": "day-legs",
+      "name": "Legs",
+      "weekday": 3,
+      "exercises": [
+        {
+          "id": "slot-lg-1",
+          "exerciseId": "barbell-back-squat",
+          "targetSets": 4,
+          "repRangeMin": 6,
+          "repRangeMax": 10,
+          "targetRir": 2,
+          "restSec": 180
+        },
+        {
+          "id": "slot-lg-2",
+          "exerciseId": "romanian-deadlift",
+          "targetSets": 3,
+          "repRangeMin": 8,
+          "repRangeMax": 10,
+          "targetRir": 2,
+          "restSec": 150
+        },
+        {
+          "id": "slot-lg-3",
+          "exerciseId": "seated-leg-curl",
+          "targetSets": 3,
+          "repRangeMin": 10,
+          "repRangeMax": 14,
+          "targetRir": 1,
+          "restSec": 90
+        },
+        {
+          "id": "slot-lg-4",
+          "exerciseId": "standing-calf-raise",
+          "targetSets": 4,
+          "repRangeMin": 10,
+          "repRangeMax": 15,
+          "targetRir": 1,
+          "restSec": 75
+        }
+      ]
+    }
+  ],
+  "createdAt": "2026-12-08T08:00:00.000Z",
+  "updatedAt": "2026-12-08T08:00:00.000Z"
+}
