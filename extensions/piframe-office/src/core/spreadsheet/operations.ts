@@ -10,6 +10,10 @@ import type {
   SpreadsheetCellData,
   SpreadsheetCellStyle,
   SpreadsheetCellValue,
+  SpreadsheetCfColorScaleStop,
+  SpreadsheetCfValueObject,
+  SpreadsheetConditionalFormatRule,
+  SpreadsheetDifferentialStyle,
   SpreadsheetFreezePane,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
@@ -18,8 +22,12 @@ import type {
 import { formatCellDisplay, recalculateWorkbook } from './formulas'
 import {
   type CellRange,
+  EXCEL_MAX_COL,
+  EXCEL_MAX_ROW,
   type ShiftAxis,
   formatCellRef,
+  isFullColRange,
+  isFullRowRange,
   parseCellRef,
   renameSheetInFormula,
   shiftFormulaRefs,
@@ -29,7 +37,8 @@ import {
 import {
   cloneDataValidations,
   renameSheetInDataValidations,
-  shiftDataValidationsForAxis
+  shiftDataValidationsForAxis,
+  subtractRangeFromRanges
 } from './validation'
 
 export type SortDirection = 'asc' | 'desc'
@@ -778,6 +787,11 @@ export function renameSheet(
       oldName,
       trimmed
     )
+    const updatedConditionalFormats = renameSheetInConditionalFormats(
+      sheet.conditionalFormats,
+      oldName,
+      trimmed
+    )
     const nextSheet: SpreadsheetSheetData = {
       ...sheet,
       name: idx === sheetIndex ? trimmed : sheet.name,
@@ -787,6 +801,11 @@ export function renameSheet(
       nextSheet.dataValidations = updatedValidations
     } else {
       delete nextSheet.dataValidations
+    }
+    if (updatedConditionalFormats) {
+      nextSheet.conditionalFormats = updatedConditionalFormats
+    } else {
+      delete nextSheet.conditionalFormats
     }
     return nextSheet
   })
@@ -868,6 +887,9 @@ export function duplicateSheet(
       : {}),
     ...(source.dataValidations && source.dataValidations.length > 0
       ? { dataValidations: cloneDataValidations(source.dataValidations) }
+      : {}),
+    ...(source.conditionalFormats && source.conditionalFormats.length > 0
+      ? { conditionalFormats: cloneConditionalFormats(source.conditionalFormats) }
       : {})
   }
 
@@ -1317,11 +1339,24 @@ function shiftSheetAxis(
         false,
         targetName
       )
+      const shiftedOtherCfs = shiftConditionalFormatsForAxis(
+        sheet.conditionalFormats,
+        axis,
+        atIndex,
+        delta,
+        false,
+        targetName
+      )
       const nextOtherSheet: SpreadsheetSheetData = { ...sheet, cells: updatedCells }
       if (shiftedOtherValidations) {
         nextOtherSheet.dataValidations = shiftedOtherValidations
       } else {
         delete nextOtherSheet.dataValidations
+      }
+      if (shiftedOtherCfs) {
+        nextOtherSheet.conditionalFormats = shiftedOtherCfs
+      } else {
+        delete nextOtherSheet.conditionalFormats
       }
       return nextOtherSheet
     }
@@ -1390,6 +1425,14 @@ function shiftSheetAxis(
       true,
       targetName
     )
+    const shiftedCfs = shiftConditionalFormatsForAxis(
+      sheet.conditionalFormats,
+      axis,
+      atIndex,
+      delta,
+      true,
+      targetName
+    )
 
     const nextSheet: SpreadsheetSheetData = {
       ...sheet,
@@ -1424,6 +1467,11 @@ function shiftSheetAxis(
       nextSheet.dataValidations = shiftedValidations
     } else {
       delete nextSheet.dataValidations
+    }
+    if (shiftedCfs) {
+      nextSheet.conditionalFormats = shiftedCfs
+    } else {
+      delete nextSheet.conditionalFormats
     }
     return nextSheet
   })
@@ -1981,4 +2029,524 @@ function parseTsvGrid(input: string): string[][] {
   row.push(field)
   rows.push(row)
   return rows
+}
+
+/* ============================================================================
+   Conditional Formatting CRUD & Row/Col/Sheet Shifting
+   ============================================================================ */
+
+function normalizeDifferentialStyle(
+  style: SpreadsheetDifferentialStyle | undefined
+): SpreadsheetDifferentialStyle | undefined {
+  if (!style) return undefined
+  const out: SpreadsheetDifferentialStyle = {}
+  if (typeof style.bold === 'boolean') out.bold = style.bold
+  if (typeof style.italic === 'boolean') out.italic = style.italic
+  if (typeof style.underline === 'boolean') out.underline = style.underline
+  if (typeof style.strike === 'boolean') out.strike = style.strike
+  const color = normalizeStyleHexColor(style.color)
+  if (color) out.color = color
+  const fill = normalizeStyleHexColor(style.fill)
+  if (fill) out.fill = fill
+  if (style.borders) {
+    const b: SpreadsheetCellBorders = {}
+    const top = normalizeBorderSide(style.borders.top)
+    const right = normalizeBorderSide(style.borders.right)
+    const bottom = normalizeBorderSide(style.borders.bottom)
+    const left = normalizeBorderSide(style.borders.left)
+    if (top) b.top = top
+    if (right) b.right = right
+    if (bottom) b.bottom = bottom
+    if (left) b.left = left
+    if (Object.keys(b).length > 0) out.borders = b
+  }
+  if (typeof style.numFmt === 'string' && style.numFmt.trim()) {
+    out.numFmt = style.numFmt.trim()
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function cloneCfvo(cfvo: SpreadsheetCfValueObject): SpreadsheetCfValueObject {
+  return {
+    type: cfvo.type,
+    ...(cfvo.value !== undefined ? { value: cfvo.value } : {}),
+    ...(cfvo.gte !== undefined ? { gte: cfvo.gte } : {})
+  }
+}
+
+function cloneConditionalFormatRule(
+  rule: SpreadsheetConditionalFormatRule
+): SpreadsheetConditionalFormatRule {
+  const cloned: SpreadsheetConditionalFormatRule = {
+    id: rule.id,
+    ranges: rule.ranges.map((r) => normalizeCellRange(r)),
+    priority: rule.priority,
+    type: rule.type
+  }
+  if (rule.stopIfTrue) cloned.stopIfTrue = true
+  const normStyle = normalizeDifferentialStyle(rule.style)
+  if (normStyle) cloned.style = normStyle
+  if (rule.operator !== undefined) cloned.operator = rule.operator
+  if (rule.formula1 !== undefined) cloned.formula1 = rule.formula1
+  if (rule.formula2 !== undefined) cloned.formula2 = rule.formula2
+  if (rule.text !== undefined) cloned.text = rule.text
+  if (rule.rank !== undefined) cloned.rank = Math.min(1000, Math.max(1, Math.floor(rule.rank)))
+  if (rule.percent) cloned.percent = true
+  if (rule.bottom) cloned.bottom = true
+  if (rule.above !== undefined) cloned.above = rule.above
+  if (rule.equalAverage) cloned.equalAverage = true
+  if (rule.stdDev !== undefined) cloned.stdDev = rule.stdDev
+  if (rule.colorScale && rule.colorScale.length >= 2) {
+    cloned.colorScale = rule.colorScale.map((stop): SpreadsheetCfColorScaleStop => ({
+      type: stop.type,
+      ...(stop.value !== undefined ? { value: stop.value } : {}),
+      color: normalizeStyleHexColor(stop.color) ?? '#FFFFFF'
+    }))
+  }
+  if (rule.dataBar) {
+    cloned.dataBar = {
+      ...(rule.dataBar.min ? { min: cloneCfvo(rule.dataBar.min) } : {}),
+      ...(rule.dataBar.max ? { max: cloneCfvo(rule.dataBar.max) } : {}),
+      color: normalizeStyleHexColor(rule.dataBar.color) ?? '#2563EB',
+      ...(rule.dataBar.showValue === false ? { showValue: false } : {})
+    }
+  }
+  if (rule.iconSet) {
+    cloned.iconSet = {
+      name: rule.iconSet.name,
+      thresholds: rule.iconSet.thresholds.map(cloneCfvo),
+      ...(rule.iconSet.reverse ? { reverse: true } : {}),
+      ...(rule.iconSet.showValue === false ? { showValue: false } : {})
+    }
+  }
+  return cloned
+}
+
+function cloneConditionalFormats(
+  rules: readonly SpreadsheetConditionalFormatRule[]
+): SpreadsheetConditionalFormatRule[] {
+  return rules.map(cloneConditionalFormatRule)
+}
+
+function renumberCfPriorities(
+  rules: readonly SpreadsheetConditionalFormatRule[]
+): SpreadsheetConditionalFormatRule[] {
+  return rules.map((r, idx) => ({ ...r, priority: idx + 1 }))
+}
+
+function nextUniqueCfId(existing: readonly SpreadsheetConditionalFormatRule[], preferred?: string): string {
+  const used = new Set(existing.map((r) => r.id))
+  if (preferred && preferred.trim() && !used.has(preferred.trim())) {
+    return preferred.trim()
+  }
+  let n = existing.length + 1
+  while (used.has(`cf-${n}`)) n++
+  return `cf-${n}`
+}
+
+/** Add a conditional formatting rule to `sheetIndex` (defaults to priority 1) and renumber densely `1..N`. */
+export function addConditionalFormat(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  ruleInput: Omit<SpreadsheetConditionalFormatRule, 'id' | 'priority'> & {
+    id?: string
+    priority?: number
+  }
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || !ruleInput.ranges || ruleInput.ranges.length === 0) return wb
+  const existing = (sheet.conditionalFormats ?? [])
+    .slice()
+    .sort((a, b) => a.priority - b.priority)
+    .map(cloneConditionalFormatRule)
+  const id = nextUniqueCfId(existing, ruleInput.id)
+  const targetPriority =
+    typeof ruleInput.priority === 'number' && Number.isFinite(ruleInput.priority)
+      ? Math.min(existing.length + 1, Math.max(1, Math.floor(ruleInput.priority)))
+      : 1
+  const created = cloneConditionalFormatRule({
+    ...ruleInput,
+    id,
+    priority: targetPriority
+  })
+  const inserted = [
+    ...existing.slice(0, targetPriority - 1),
+    created,
+    ...existing.slice(targetPriority - 1)
+  ]
+  const nextRules = renumberCfPriorities(inserted)
+  return replaceSheet(wb, sheetIndex, { ...sheet, conditionalFormats: nextRules })
+}
+
+/** Update an existing conditional formatting rule by `ruleId` and renumber priorities densely `1..N`. */
+export function updateConditionalFormat(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  ruleId: string,
+  patch: Partial<Omit<SpreadsheetConditionalFormatRule, 'id'>>
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  const existing = sheet?.conditionalFormats
+  if (!sheet || !existing || existing.length === 0) return wb
+
+  const sorted = existing
+    .slice()
+    .sort((a, b) => a.priority - b.priority)
+    .map(cloneConditionalFormatRule)
+  const idx = sorted.findIndex((r) => r.id === ruleId)
+  if (idx < 0) return wb
+
+  const prev = sorted[idx]!
+  const merged = cloneConditionalFormatRule({
+    ...prev,
+    ...patch,
+    id: prev.id,
+    ranges: patch.ranges && patch.ranges.length > 0 ? patch.ranges : prev.ranges,
+    priority: patch.priority ?? prev.priority
+  })
+
+  sorted.splice(idx, 1)
+  const insertAt =
+    typeof patch.priority === 'number' && Number.isFinite(patch.priority)
+      ? Math.min(sorted.length, Math.max(0, Math.floor(patch.priority) - 1))
+      : idx
+  sorted.splice(insertAt, 0, merged)
+
+  return replaceSheet(wb, sheetIndex, {
+    ...sheet,
+    conditionalFormats: renumberCfPriorities(sorted)
+  })
+}
+
+/** Delete a conditional formatting rule by `ruleId` and renumber remaining rules densely `1..N`. */
+export function deleteConditionalFormat(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  ruleId: string
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  const existing = sheet?.conditionalFormats
+  if (!sheet || !existing || existing.length === 0) return wb
+  const remaining = existing
+    .filter((r) => r.id !== ruleId)
+    .sort((a, b) => a.priority - b.priority)
+    .map(cloneConditionalFormatRule)
+  if (remaining.length === existing.length) return wb
+
+  const nextSheet: SpreadsheetSheetData = { ...sheet }
+  if (remaining.length > 0) {
+    nextSheet.conditionalFormats = renumberCfPriorities(remaining)
+  } else {
+    delete nextSheet.conditionalFormats
+  }
+  return replaceSheet(wb, sheetIndex, nextSheet)
+}
+
+/** Move a conditional formatting rule to `targetPriority` (`1..N`) and renumber densely. */
+export function reorderConditionalFormat(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  ruleId: string,
+  targetPriority: number
+): SpreadsheetWorkbookData {
+  return updateConditionalFormat(wb, sheetIndex, ruleId, { priority: targetPriority })
+}
+
+/** Clear all conditional formatting rules on `sheetIndex` (or subtract `range` from each rule's ranges). */
+export function clearConditionalFormats(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  range?: CellRange
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  const existing = sheet?.conditionalFormats
+  if (!sheet || !existing || existing.length === 0) return wb
+
+  if (!range) {
+    const nextSheet: SpreadsheetSheetData = { ...sheet }
+    delete nextSheet.conditionalFormats
+    return replaceSheet(wb, sheetIndex, nextSheet)
+  }
+
+  const cut = normalizeCellRange(range)
+  const nextRules: SpreadsheetConditionalFormatRule[] = []
+  let changed = false
+  for (const rule of existing.slice().sort((a, b) => a.priority - b.priority)) {
+    const remaining = subtractRangeFromRanges(rule.ranges, cut)
+    if (remaining.length !== rule.ranges.length || remaining.some((r, i) => {
+      const orig = rule.ranges[i]
+      return !orig || r.startRow !== orig.startRow || r.endRow !== orig.endRow || r.startCol !== orig.startCol || r.endCol !== orig.endCol
+    })) {
+      changed = true
+    }
+    if (remaining.length > 0) {
+      nextRules.push(cloneConditionalFormatRule({ ...rule, ranges: remaining }))
+    }
+  }
+  if (!changed) return wb
+
+  const nextSheet: SpreadsheetSheetData = { ...sheet }
+  if (nextRules.length > 0) {
+    nextSheet.conditionalFormats = renumberCfPriorities(nextRules)
+  } else {
+    delete nextSheet.conditionalFormats
+  }
+  return replaceSheet(wb, sheetIndex, nextSheet)
+}
+
+function shiftCfFormulaString(
+  formula: string | undefined,
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number,
+  isTargetSheet: boolean,
+  targetSheetName: string
+): string | undefined {
+  if (!formula) return formula
+  const trimmed = formula.trim()
+  if (!trimmed) return formula
+  const hadEquals = trimmed.startsWith('=')
+  let next = hadEquals ? trimmed : `=${trimmed}`
+  if (isTargetSheet) {
+    next = shiftFormulaRefs(next, axis, atIndex, delta)
+  }
+  next = shiftSheetFormulaRefs(next, targetSheetName, axis, atIndex, delta)
+  return hadEquals ? next : next.slice(1)
+}
+
+function shiftCfRangeForAxis(
+  range: SpreadsheetMergeRange,
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number
+): SpreadsheetMergeRange | null {
+  if (axis === 'row' && isFullColRange(range)) return { ...range }
+  if (axis === 'col' && isFullRowRange(range)) return { ...range }
+
+  const start = axis === 'row' ? range.startRow : range.startCol
+  const end = axis === 'row' ? range.endRow : range.endCol
+  const maxBound = axis === 'row' ? EXCEL_MAX_ROW : EXCEL_MAX_COL
+  const delEnd = delta < 0 ? atIndex - delta - 1 : -1
+
+  let nextStart = start
+  let nextEnd = end
+  if (delta > 0) {
+    if (start >= atIndex) {
+      nextStart = Math.min(maxBound, start + delta)
+      nextEnd = Math.min(maxBound, end + delta)
+    } else if (end >= atIndex) {
+      nextEnd = Math.min(maxBound, end + delta)
+    }
+  } else {
+    if (end < atIndex) {
+      // untouched
+    } else if (start > delEnd) {
+      nextStart = start + delta
+      nextEnd = end + delta
+    } else if (start >= atIndex && end <= delEnd) {
+      return null
+    } else if (start < atIndex && end > delEnd) {
+      nextEnd = end + delta
+    } else if (start < atIndex) {
+      nextEnd = atIndex - 1
+    } else {
+      nextStart = atIndex
+      nextEnd = end + delta
+    }
+  }
+
+  if (nextEnd < nextStart) return null
+  return axis === 'row'
+    ? { startRow: nextStart, endRow: nextEnd, startCol: range.startCol, endCol: range.endCol }
+    : { startRow: range.startRow, endRow: range.endRow, startCol: nextStart, endCol: nextEnd }
+}
+
+function shiftCfvoFormula(
+  cfvo: SpreadsheetCfValueObject | undefined,
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number,
+  isTargetSheet: boolean,
+  targetSheetName: string
+): SpreadsheetCfValueObject | undefined {
+  if (!cfvo) return undefined
+  if (cfvo.type !== 'formula' || !cfvo.value) return cloneCfvo(cfvo)
+  return {
+    ...cloneCfvo(cfvo),
+    value: shiftCfFormulaString(cfvo.value, axis, atIndex, delta, isTargetSheet, targetSheetName)
+  }
+}
+
+function shiftConditionalFormatsForAxis(
+  rules: readonly SpreadsheetConditionalFormatRule[] | undefined,
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number,
+  isTargetSheet: boolean,
+  targetSheetName: string
+): SpreadsheetConditionalFormatRule[] | undefined {
+  if (!rules || rules.length === 0) return undefined
+  const nextRules: SpreadsheetConditionalFormatRule[] = []
+
+  for (const rule of rules) {
+    let nextRanges = rule.ranges.map((r) => ({ ...r }))
+    if (isTargetSheet) {
+      const shifted: SpreadsheetMergeRange[] = []
+      for (const r of rule.ranges) {
+        const s = shiftCfRangeForAxis(r, axis, atIndex, delta)
+        if (s) shifted.push(s)
+      }
+      if (shifted.length === 0) continue
+      nextRanges = shifted
+    }
+
+    const cloned = cloneConditionalFormatRule(rule)
+    cloned.ranges = nextRanges
+    if (cloned.formula1 !== undefined) {
+      cloned.formula1 = shiftCfFormulaString(
+        cloned.formula1,
+        axis,
+        atIndex,
+        delta,
+        isTargetSheet,
+        targetSheetName
+      )
+    }
+    if (cloned.formula2 !== undefined) {
+      cloned.formula2 = shiftCfFormulaString(
+        cloned.formula2,
+        axis,
+        atIndex,
+        delta,
+        isTargetSheet,
+        targetSheetName
+      )
+    }
+    if (cloned.colorScale) {
+      cloned.colorScale = cloned.colorScale.map((stop) =>
+        stop.type === 'formula' && stop.value
+          ? {
+              ...stop,
+              value: shiftCfFormulaString(
+                stop.value,
+                axis,
+                atIndex,
+                delta,
+                isTargetSheet,
+                targetSheetName
+              )
+            }
+          : stop
+      )
+    }
+    if (cloned.dataBar) {
+      cloned.dataBar = {
+        ...cloned.dataBar,
+        ...(cloned.dataBar.min
+          ? {
+              min: shiftCfvoFormula(
+                cloned.dataBar.min,
+                axis,
+                atIndex,
+                delta,
+                isTargetSheet,
+                targetSheetName
+              )
+            }
+          : {}),
+        ...(cloned.dataBar.max
+          ? {
+              max: shiftCfvoFormula(
+                cloned.dataBar.max,
+                axis,
+                atIndex,
+                delta,
+                isTargetSheet,
+                targetSheetName
+              )
+            }
+          : {})
+      }
+    }
+    if (cloned.iconSet) {
+      cloned.iconSet = {
+        ...cloned.iconSet,
+        thresholds: cloned.iconSet.thresholds.map(
+          (t) => shiftCfvoFormula(t, axis, atIndex, delta, isTargetSheet, targetSheetName)!
+        )
+      }
+    }
+    nextRules.push(cloned)
+  }
+
+  return nextRules.length > 0 ? renumberCfPriorities(nextRules) : undefined
+}
+
+function renameSheetInCfFormula(
+  formula: string | undefined,
+  oldName: string,
+  newName: string
+): string | undefined {
+  if (!formula) return formula
+  const trimmed = formula.trim()
+  if (!trimmed) return formula
+  const hadEquals = trimmed.startsWith('=')
+  const renamed = renameSheetInFormula(hadEquals ? trimmed : `=${trimmed}`, oldName, newName)
+  return hadEquals ? renamed : renamed.slice(1)
+}
+
+function renameSheetInConditionalFormats(
+  rules: readonly SpreadsheetConditionalFormatRule[] | undefined,
+  oldName: string,
+  newName: string
+): SpreadsheetConditionalFormatRule[] | undefined {
+  if (!rules || rules.length === 0) return undefined
+  return rules.map((rule) => {
+    const cloned = cloneConditionalFormatRule(rule)
+    if (cloned.formula1 !== undefined) {
+      cloned.formula1 = renameSheetInCfFormula(cloned.formula1, oldName, newName)
+    }
+    if (cloned.formula2 !== undefined) {
+      cloned.formula2 = renameSheetInCfFormula(cloned.formula2, oldName, newName)
+    }
+    if (cloned.colorScale) {
+      cloned.colorScale = cloned.colorScale.map((stop) =>
+        stop.type === 'formula' && stop.value
+          ? { ...stop, value: renameSheetInCfFormula(stop.value, oldName, newName) }
+          : stop
+      )
+    }
+    if (cloned.dataBar) {
+      cloned.dataBar = {
+        ...cloned.dataBar,
+        ...(cloned.dataBar.min?.type === 'formula' && cloned.dataBar.min.value
+          ? {
+              min: {
+                ...cloned.dataBar.min,
+                value: renameSheetInCfFormula(cloned.dataBar.min.value, oldName, newName)
+              }
+            }
+          : {}),
+        ...(cloned.dataBar.max?.type === 'formula' && cloned.dataBar.max.value
+          ? {
+              max: {
+                ...cloned.dataBar.max,
+                value: renameSheetInCfFormula(cloned.dataBar.max.value, oldName, newName)
+              }
+            }
+          : {})
+      }
+    }
+    if (cloned.iconSet) {
+      cloned.iconSet = {
+        ...cloned.iconSet,
+        thresholds: cloned.iconSet.thresholds.map((t) =>
+          t.type === 'formula' && t.value
+            ? { ...t, value: renameSheetInCfFormula(t.value, oldName, newName) }
+            : t
+        )
+      }
+    }
+    return cloned
+  })
 }
