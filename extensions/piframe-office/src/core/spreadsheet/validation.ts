@@ -9,6 +9,8 @@ import type {
   SpreadsheetDataValidationErrorStyle,
   SpreadsheetDataValidationOperator,
   SpreadsheetDataValidationRule,
+  SpreadsheetDataValidationType,
+  SpreadsheetMergeRange,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
 } from '@shared/types'
@@ -16,11 +18,18 @@ import { ERROR_CODE_RE, isArrayValue, isFormulaError, isRefValue } from './formu
 import { evaluateWorkbookExpression, formatCellDisplay } from './formulas'
 import { datePartsToExcelSerial } from './numfmt'
 import {
+  type CellRange,
   EXCEL_MAX_COL,
   EXCEL_MAX_ROW,
+  type ShiftAxis,
   formatCellRef,
+  isFullColRange,
+  isFullRowRange,
   parseCellRef,
-  shiftRelativeCellRefs
+  renameSheetInFormula,
+  shiftFormulaRefs,
+  shiftRelativeCellRefs,
+  shiftSheetFormulaRefs
 } from './refs'
 
 export interface ValidationListOption {
@@ -686,4 +695,452 @@ export function findInvalidCells(
 
   invalid.sort((a, b) => (a.row !== b.row ? a.row - b.row : a.col - b.col))
   return invalid
+}
+
+function normalizeValidationRange(range: CellRange): SpreadsheetMergeRange {
+  return {
+    startRow: Math.max(0, Math.min(range.startRow, range.endRow)),
+    startCol: Math.max(0, Math.min(range.startCol, range.endCol)),
+    endRow: Math.max(0, Math.max(range.startRow, range.endRow)),
+    endCol: Math.max(0, Math.max(range.startCol, range.endCol))
+  }
+}
+
+/**
+ * Exact 2D rectangle subtraction: returns non-overlapping rectangles covering
+ * every cell in `ranges` that is NOT in `cut`.
+ */
+export function subtractRangeFromRanges(
+  ranges: readonly CellRange[],
+  cut: CellRange
+): CellRange[] {
+  const c = normalizeValidationRange(cut)
+  const result: CellRange[] = []
+
+  for (const raw of ranges) {
+    const r = normalizeValidationRange(raw)
+    if (
+      r.endRow < c.startRow ||
+      r.startRow > c.endRow ||
+      r.endCol < c.startCol ||
+      r.startCol > c.endCol
+    ) {
+      result.push(r)
+      continue
+    }
+
+    // Top strip
+    if (r.startRow < c.startRow) {
+      result.push({
+        startRow: r.startRow,
+        endRow: c.startRow - 1,
+        startCol: r.startCol,
+        endCol: r.endCol
+      })
+    }
+    // Bottom strip
+    if (r.endRow > c.endRow) {
+      result.push({
+        startRow: c.endRow + 1,
+        endRow: r.endRow,
+        startCol: r.startCol,
+        endCol: r.endCol
+      })
+    }
+    // Middle row band clamped to overlap
+    const midStartRow = Math.max(r.startRow, c.startRow)
+    const midEndRow = Math.min(r.endRow, c.endRow)
+    // Left-middle strip
+    if (r.startCol < c.startCol) {
+      result.push({
+        startRow: midStartRow,
+        endRow: midEndRow,
+        startCol: r.startCol,
+        endCol: c.startCol - 1
+      })
+    }
+    // Right-middle strip
+    if (r.endCol > c.endCol) {
+      result.push({
+        startRow: midStartRow,
+        endRow: midEndRow,
+        startCol: c.endCol + 1,
+        endCol: r.endCol
+      })
+    }
+  }
+
+  return result
+}
+
+function subtractMultipleRanges(
+  existing: readonly CellRange[],
+  cuts: readonly CellRange[]
+): CellRange[] {
+  let current: CellRange[] = existing.map((r) => normalizeValidationRange(r))
+  for (const cut of cuts) {
+    current = subtractRangeFromRanges(current, cut)
+    if (current.length === 0) break
+  }
+  return current
+}
+
+/** Deep-clone an array of data validation rules. */
+export function cloneDataValidations(
+  rules: readonly SpreadsheetDataValidationRule[] | undefined
+): SpreadsheetDataValidationRule[] | undefined {
+  if (!rules || rules.length === 0) return undefined
+  return rules.map((rule) => ({
+    ...rule,
+    ranges: rule.ranges.map((r) => ({ ...r }))
+  }))
+}
+
+/**
+ * Set a Data Validation rule on `ranges` of `sheetIndex`, punching out any overlapping
+ * cells from existing rules so each cell belongs to at most one rule.
+ */
+export function setDataValidation(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  ranges: readonly CellRange[],
+  rule: Omit<SpreadsheetDataValidationRule, 'ranges'>
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || ranges.length === 0) return wb
+
+  const normalizedTargets = ranges.map((r) => normalizeValidationRange(r))
+  const existing = sheet.dataValidations ?? []
+  const nextRules: SpreadsheetDataValidationRule[] = []
+
+  for (const prev of existing) {
+    const remaining = subtractMultipleRanges(prev.ranges, normalizedTargets)
+    if (remaining.length > 0) {
+      nextRules.push({
+        ...prev,
+        ranges: remaining
+      })
+    }
+  }
+
+  // Only append if the rule actually restricts values or displays an input message.
+  const hasPrompt = Boolean(rule.showInputMessage && (rule.promptTitle?.trim() || rule.prompt?.trim()))
+  if (rule.type !== 'any' || hasPrompt) {
+    nextRules.push({
+      ...rule,
+      ranges: normalizedTargets
+    })
+  }
+
+  const nextSheet: SpreadsheetSheetData = { ...sheet }
+  if (nextRules.length > 0) {
+    nextSheet.dataValidations = nextRules
+  } else {
+    delete nextSheet.dataValidations
+  }
+
+  return {
+    ...wb,
+    sheets: wb.sheets.map((s, idx) => (idx === sheetIndex ? nextSheet : s))
+  }
+}
+
+/**
+ * Clear Data Validation rules on `sheetIndex` (all rules when `ranges` is omitted,
+ * or subtracting `ranges` from any intersecting rules).
+ */
+export function clearDataValidation(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  ranges?: readonly CellRange[]
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || !sheet.dataValidations || sheet.dataValidations.length === 0) return wb
+
+  const nextSheet: SpreadsheetSheetData = { ...sheet }
+  if (!ranges || ranges.length === 0) {
+    delete nextSheet.dataValidations
+  } else {
+    const nextRules: SpreadsheetDataValidationRule[] = []
+    for (const prev of sheet.dataValidations) {
+      const remaining = subtractMultipleRanges(prev.ranges, ranges)
+      if (remaining.length > 0) {
+        nextRules.push({ ...prev, ranges: remaining })
+      }
+    }
+    if (nextRules.length > 0) {
+      nextSheet.dataValidations = nextRules
+    } else {
+      delete nextSheet.dataValidations
+    }
+  }
+
+  return {
+    ...wb,
+    sheets: wb.sheets.map((s, idx) => (idx === sheetIndex ? nextSheet : s))
+  }
+}
+
+function expressionContainsCrossSheetBang(expr: string | undefined): boolean {
+  if (!expr) return false
+  const trimmed = expr.trim()
+  if (!trimmed || isLiteralListFormula(trimmed)) return false
+  let inDoubleQuotes = false
+  let inSingleQuotes = false
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]!
+    if (inDoubleQuotes) {
+      if (ch === '"') {
+        if (trimmed[i + 1] === '"') {
+          i++
+        } else {
+          inDoubleQuotes = false
+        }
+      }
+      continue
+    }
+    if (inSingleQuotes) {
+      if (ch === "'") {
+        if (trimmed[i + 1] === "'") {
+          i++
+        } else {
+          inSingleQuotes = false
+        }
+      }
+      continue
+    }
+    if (ch === '"') {
+      inDoubleQuotes = true
+    } else if (ch === "'") {
+      inSingleQuotes = true
+    } else if (ch === '!') {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Whether `rule` references another worksheet in `formula1` or `formula2`
+ * (and therefore must be written via `<extLst>` `x14:dataValidations` in `.xlsx`).
+ */
+export function isCrossSheetValidationRule(rule: SpreadsheetDataValidationRule): boolean {
+  return (
+    expressionContainsCrossSheetBang(rule.formula1) ||
+    expressionContainsCrossSheetBang(rule.formula2)
+  )
+}
+
+function shiftValidationRangeForAxis(
+  range: SpreadsheetMergeRange,
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number
+): SpreadsheetMergeRange | null {
+  // Preserve full-column ranges across row shifts and full-row ranges across column shifts.
+  if (axis === 'row' && isFullColRange(range)) {
+    return { ...range }
+  }
+  if (axis === 'col' && isFullRowRange(range)) {
+    return { ...range }
+  }
+
+  const delEnd = delta < 0 ? atIndex - delta - 1 : -1
+  const start = axis === 'row' ? range.startRow : range.startCol
+  const end = axis === 'row' ? range.endRow : range.endCol
+  const maxBound = axis === 'row' ? EXCEL_MAX_ROW : EXCEL_MAX_COL
+  let nextStart = start
+  let nextEnd = end
+
+  if (delta > 0) {
+    if (start >= atIndex) {
+      nextStart = Math.min(maxBound, start + delta)
+      nextEnd = Math.min(maxBound, end + delta)
+    } else if (end >= atIndex) {
+      nextEnd = Math.min(maxBound, end + delta)
+    }
+  } else {
+    if (start > delEnd) nextStart = start + delta
+    else if (start >= atIndex) nextStart = atIndex
+    if (end > delEnd) nextEnd = end + delta
+    else if (end >= atIndex) nextEnd = atIndex - 1
+    if (nextEnd < nextStart) return null
+  }
+
+  return axis === 'row'
+    ? { ...range, startRow: nextStart, endRow: nextEnd }
+    : { ...range, startCol: nextStart, endCol: nextEnd }
+}
+
+function shiftValidationFormulaString(
+  formula: string | undefined,
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number,
+  isTargetSheet: boolean,
+  targetSheetName: string
+): string | undefined {
+  if (!formula || isLiteralListFormula(formula)) return formula
+  let next = `=${formula}`
+  if (isTargetSheet) {
+    next = shiftFormulaRefs(next, axis, atIndex, delta)
+  }
+  next = shiftSheetFormulaRefs(next, targetSheetName, axis, atIndex, delta)
+  return next.slice(1)
+}
+
+/** Shift rule ranges (on target sheet) and formula refs (across all sheets) on row/col insert/delete. */
+export function shiftDataValidationsForAxis(
+  rules: readonly SpreadsheetDataValidationRule[] | undefined,
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number,
+  isTargetSheet: boolean,
+  targetSheetName: string
+): SpreadsheetDataValidationRule[] | undefined {
+  if (!rules || rules.length === 0) return undefined
+  const nextRules: SpreadsheetDataValidationRule[] = []
+
+  for (const rule of rules) {
+    let nextRanges = rule.ranges.map((r) => ({ ...r }))
+    if (isTargetSheet) {
+      const shifted: SpreadsheetMergeRange[] = []
+      for (const r of rule.ranges) {
+        const s = shiftValidationRangeForAxis(r, axis, atIndex, delta)
+        if (s) shifted.push(s)
+      }
+      if (shifted.length === 0) continue
+      nextRanges = shifted
+    }
+
+    const nextF1 = shiftValidationFormulaString(
+      rule.formula1,
+      axis,
+      atIndex,
+      delta,
+      isTargetSheet,
+      targetSheetName
+    )
+    const nextF2 = shiftValidationFormulaString(
+      rule.formula2,
+      axis,
+      atIndex,
+      delta,
+      isTargetSheet,
+      targetSheetName
+    )
+
+    nextRules.push({
+      ...rule,
+      ranges: nextRanges,
+      ...(nextF1 !== undefined ? { formula1: nextF1 } : {}),
+      ...(nextF2 !== undefined ? { formula2: nextF2 } : {})
+    })
+  }
+
+  return nextRules.length > 0 ? nextRules : undefined
+}
+
+/** Rewrite cross-sheet references inside validation formulas when a sheet is renamed. */
+export function renameSheetInDataValidations(
+  rules: readonly SpreadsheetDataValidationRule[] | undefined,
+  oldName: string,
+  newName: string
+): SpreadsheetDataValidationRule[] | undefined {
+  if (!rules || rules.length === 0) return undefined
+  return rules.map((rule) => {
+    const nextF1 =
+      rule.formula1 && !isLiteralListFormula(rule.formula1)
+        ? renameSheetInFormula(`=${rule.formula1}`, oldName, newName).slice(1)
+        : rule.formula1
+    const nextF2 =
+      rule.formula2 && !isLiteralListFormula(rule.formula2)
+        ? renameSheetInFormula(`=${rule.formula2}`, oldName, newName).slice(1)
+        : rule.formula2
+    return {
+      ...rule,
+      ranges: rule.ranges.map((r) => ({ ...r })),
+      ...(nextF1 !== undefined ? { formula1: nextF1 } : {}),
+      ...(nextF2 !== undefined ? { formula2: nextF2 } : {})
+    }
+  })
+}
+
+/**
+ * Format an OOXML-canonical validation formula for display inside the Data Validation dialog.
+ * - `list` literal CSV `"Open,In Progress,Done"` -> `Open, In Progress, Done`
+ * - `list` range/formula `Lists!$A$1:$A$5` -> `=Lists!$A$1:$A$5`
+ * - `custom` formula `A2>0` -> `=A2>0` (with optional relative offset shifting)
+ * - numeric/date/time/textLength: shifts relative refs if formula, returns literal or `=formula`.
+ */
+export function formatValidationFormulaForEditor(
+  type: SpreadsheetDataValidationType,
+  formula: string | undefined,
+  shiftOffset?: { rowDelta: number; colDelta: number }
+): string {
+  if (!formula) return ''
+  const trimmed = formula.trim()
+  if (!trimmed) return ''
+
+  if (type === 'list') {
+    if (isLiteralListFormula(trimmed)) {
+      return parseLiteralListFormula(trimmed).join(', ')
+    }
+    const shifted =
+      shiftOffset && (shiftOffset.rowDelta !== 0 || shiftOffset.colDelta !== 0)
+        ? shiftRelativeCellRefs(`=${trimmed}`, shiftOffset.rowDelta, shiftOffset.colDelta).slice(1)
+        : trimmed
+    return shifted.startsWith('=') ? shifted : `=${shifted}`
+  }
+
+  if (type === 'custom') {
+    const shifted =
+      shiftOffset && (shiftOffset.rowDelta !== 0 || shiftOffset.colDelta !== 0)
+        ? shiftRelativeCellRefs(`=${trimmed}`, shiftOffset.rowDelta, shiftOffset.colDelta).slice(1)
+        : trimmed
+    return shifted.startsWith('=') ? shifted : `=${shifted}`
+  }
+
+  // Numeric, date, time, textLength
+  if (NUMERIC_INPUT_RE.test(trimmed) || ISO_DATE_ONLY_RE.test(trimmed) || TIME_24_RE.test(trimmed)) {
+    return trimmed
+  }
+  const shifted =
+    shiftOffset && (shiftOffset.rowDelta !== 0 || shiftOffset.colDelta !== 0)
+      ? shiftRelativeCellRefs(`=${trimmed}`, shiftOffset.rowDelta, shiftOffset.colDelta).slice(1)
+      : trimmed
+  return shifted.startsWith('=') ? shifted : `=${shifted}`
+}
+
+/**
+ * Parse a user-entered string from the Data Validation dialog into OOXML-canonical form (no leading `=`).
+ */
+export function parseValidationFormulaFromEditor(
+  type: SpreadsheetDataValidationType,
+  rawInput: string
+): string | undefined {
+  const trimmed = rawInput.trim()
+  if (!trimmed) return undefined
+
+  if (type === 'list') {
+    if (trimmed.startsWith('=')) {
+      const expr = trimmed.slice(1).trim()
+      return expr || undefined
+    }
+    if (isLiteralListFormula(trimmed)) {
+      return trimmed
+    }
+    const items = trimmed
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+    if (items.length === 0) return undefined
+    return encodeLiteralListFormula(items)
+  }
+
+  if (trimmed.startsWith('=')) {
+    const expr = trimmed.slice(1).trim()
+    return expr || undefined
+  }
+  return trimmed
 }

@@ -1,6 +1,8 @@
 /** Barrel exports for the pure spreadsheet engine. */
 
 export {
+  EXCEL_MAX_ROW,
+  EXCEL_MAX_COL,
   colIndexToLetters,
   colLettersToIndex,
   parseCellRef,
@@ -8,6 +10,12 @@ export {
   normalizeRange,
   formatRangeRef,
   parseRangeRef,
+  isFullColRange,
+  isFullRowRange,
+  parseSqrefRange,
+  formatSqrefRange,
+  parseSqref,
+  formatSqref,
   formatSheetPrefix,
   shiftFormulaRefs,
   shiftRelativeCellRefs,
@@ -47,9 +55,37 @@ export {
 
 export {
   CYCLE_ERROR_CODE,
+  evaluateWorkbookExpression,
   formatCellDisplay,
-  recalculateWorkbook
+  recalculateWorkbook,
+  type FormulaCellOverride,
+  type EvaluatedExpressionResult
 } from './formulas'
+
+export {
+  isLiteralListFormula,
+  parseLiteralListFormula,
+  encodeLiteralListFormula,
+  getCellDataValidation,
+  resolveValidationListOptions,
+  validateCellInput,
+  validateCellValue,
+  findInvalidCells,
+  formatValidationDefaultMessage,
+  subtractRangeFromRanges,
+  setDataValidation,
+  clearDataValidation,
+  shiftDataValidationsForAxis,
+  renameSheetInDataValidations,
+  cloneDataValidations,
+  isCrossSheetValidationRule,
+  formatValidationFormulaForEditor,
+  parseValidationFormulaFromEditor,
+  type ValidationListOption,
+  type ResolvedValidationList,
+  type DataValidationResult,
+  type InvalidCellEntry
+} from './validation'
 
 export {
   createHistory,

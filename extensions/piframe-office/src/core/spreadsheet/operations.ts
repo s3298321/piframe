@@ -21,6 +21,11 @@ import {
   shiftRelativeCellRefs,
   shiftSheetFormulaRefs
 } from './refs'
+import {
+  cloneDataValidations,
+  renameSheetInDataValidations,
+  shiftDataValidationsForAxis
+} from './validation'
 
 export type SortDirection = 'asc' | 'desc'
 
@@ -514,11 +519,22 @@ export function renameSheet(
         updatedCells[address] = { ...cell }
       }
     }
-    return {
+    const updatedValidations = renameSheetInDataValidations(
+      sheet.dataValidations,
+      oldName,
+      trimmed
+    )
+    const nextSheet: SpreadsheetSheetData = {
       ...sheet,
       name: idx === sheetIndex ? trimmed : sheet.name,
       cells: updatedCells
     }
+    if (updatedValidations) {
+      nextSheet.dataValidations = updatedValidations
+    } else {
+      delete nextSheet.dataValidations
+    }
+    return nextSheet
   })
 
   const updated = {
@@ -589,6 +605,9 @@ export function duplicateSheet(
       : {}),
     ...(source.hiddenRows && source.hiddenRows.length > 0
       ? { hiddenRows: [...source.hiddenRows] }
+      : {}),
+    ...(source.dataValidations && source.dataValidations.length > 0
+      ? { dataValidations: cloneDataValidations(source.dataValidations) }
       : {})
   }
 
@@ -915,7 +934,21 @@ function shiftSheetAxis(
           updatedCells[address] = { ...cell }
         }
       }
-      return { ...sheet, cells: updatedCells }
+      const shiftedOtherValidations = shiftDataValidationsForAxis(
+        sheet.dataValidations,
+        axis,
+        atIndex,
+        delta,
+        false,
+        targetName
+      )
+      const nextOtherSheet: SpreadsheetSheetData = { ...sheet, cells: updatedCells }
+      if (shiftedOtherValidations) {
+        nextOtherSheet.dataValidations = shiftedOtherValidations
+      } else {
+        delete nextOtherSheet.dataValidations
+      }
+      return nextOtherSheet
     }
 
     const shiftedCells: Record<string, SpreadsheetCellData> = {}
@@ -969,6 +1002,14 @@ function shiftSheetAxis(
       axis === 'row' && sheet.hiddenRows
         ? shiftRowIndexList(sheet.hiddenRows, atIndex, delta)
         : sheet.hiddenRows
+    const shiftedValidations = shiftDataValidationsForAxis(
+      sheet.dataValidations,
+      axis,
+      atIndex,
+      delta,
+      true,
+      targetName
+    )
 
     const nextSheet: SpreadsheetSheetData = {
       ...sheet,
@@ -988,6 +1029,11 @@ function shiftSheetAxis(
       nextSheet.hiddenRows = shiftedHiddenRows
     } else {
       delete nextSheet.hiddenRows
+    }
+    if (shiftedValidations) {
+      nextSheet.dataValidations = shiftedValidations
+    } else {
+      delete nextSheet.dataValidations
     }
     return nextSheet
   })

@@ -11,16 +11,31 @@ import {
 } from '../../src/core/spreadsheet/refs'
 import { evaluateWorkbookExpression } from '../../src/core/spreadsheet/formulas'
 import {
+  clearDataValidation,
+  cloneDataValidations,
   encodeLiteralListFormula,
   findInvalidCells,
   formatValidationDefaultMessage,
+  formatValidationFormulaForEditor,
   getCellDataValidation,
+  isCrossSheetValidationRule,
   isLiteralListFormula,
   parseLiteralListFormula,
+  parseValidationFormulaFromEditor,
   resolveValidationListOptions,
+  setDataValidation,
+  subtractRangeFromRanges,
   validateCellInput,
   validateCellValue
 } from '../../src/core/spreadsheet/validation'
+import {
+  deleteCols,
+  deleteRows,
+  duplicateSheet,
+  insertCols,
+  insertRows,
+  renameSheet
+} from '../../src/core/spreadsheet/operations'
 
 describe('sqref parsing and formatting', () => {
   it('parses and formats single cells, ranges, multi-area sqref, full columns, and full rows', () => {
@@ -400,5 +415,197 @@ describe('core validation engine', () => {
 
     const invalid = findInvalidCells(wb, 0)
     expect(invalid.map((e) => e.address)).toEqual(['B2'])
+  })
+})
+
+describe('validation mutations and structural shifting', () => {
+  it('subtracts overlapping rectangles cleanly on setDataValidation and clearDataValidation', () => {
+    const baseWb = makeWbWithRules([])
+    // Set rule on A1:C5 (rows 0..4, cols 0..2)
+    let wb = setDataValidation(baseWb, 0, [{ startRow: 0, startCol: 0, endRow: 4, endCol: 2 }], {
+      type: 'list',
+      formula1: '"A,B"',
+      allowBlank: true,
+      showDropDown: true
+    })
+    expect(wb.sheets[0]!.dataValidations).toHaveLength(1)
+
+    // Punch out B2:B4 (rows 1..3, col 1) with a new rule
+    wb = setDataValidation(wb, 0, [{ startRow: 1, startCol: 1, endRow: 3, endCol: 1 }], {
+      type: 'whole',
+      operator: 'greaterThan',
+      formula1: '0',
+      allowBlank: true
+    })
+    expect(wb.sheets[0]!.dataValidations).toHaveLength(2)
+    // Original rule should be split into 4 strips around B2:B4 (top, bottom, left, right)
+    expect(wb.sheets[0]!.dataValidations![0]!.ranges).toHaveLength(4)
+    expect(getCellDataValidation(wb.sheets[0]!, 2, 1)?.type).toBe('whole')
+    expect(getCellDataValidation(wb.sheets[0]!, 0, 1)?.type).toBe('list')
+    expect(getCellDataValidation(wb.sheets[0]!, 2, 0)?.type).toBe('list')
+    expect(getCellDataValidation(wb.sheets[0]!, 2, 2)?.type).toBe('list')
+    expect(getCellDataValidation(wb.sheets[0]!, 4, 1)?.type).toBe('list')
+
+    // Partial clear of B2:B4 removes whole rule
+    wb = clearDataValidation(wb, 0, [{ startRow: 1, startCol: 1, endRow: 3, endCol: 1 }])
+    expect(getCellDataValidation(wb.sheets[0]!, 2, 1)).toBeUndefined()
+    expect(wb.sheets[0]!.dataValidations).toHaveLength(1)
+
+    // Clear all removes dataValidations property
+    wb = clearDataValidation(wb, 0)
+    expect(wb.sheets[0]!.dataValidations).toBeUndefined()
+
+    expect(
+      subtractRangeFromRanges(
+        [{ startRow: 0, startCol: 0, endRow: 2, endCol: 2 }],
+        { startRow: 1, startCol: 1, endRow: 1, endCol: 1 }
+      )
+    ).toHaveLength(4)
+  })
+
+  it('shifts ranges and formulas on insertRows/deleteRows/insertCols/deleteCols and preserves full-col/row & quoted literals', () => {
+    const listsSheet: SpreadsheetWorkbookData['sheets'][0] = {
+      name: 'Lists',
+      cells: {
+        A1: { value: 'One', display: 'One' },
+        A2: { value: 'Two', display: 'Two' }
+      },
+      merges: [],
+      colWidths: {},
+      rowHeights: {},
+      rowCount: 10,
+      colCount: 5
+    }
+    let wb = makeWbWithRules(
+      [
+        {
+          ranges: [{ startRow: 2, startCol: 1, endRow: 5, endCol: 1 }], // B3:B6
+          type: 'list',
+          formula1: 'E2:E5',
+          allowBlank: true
+        },
+        {
+          ranges: [{ startRow: 0, startCol: 2, endRow: EXCEL_MAX_ROW, endCol: 2 }], // C:C
+          type: 'list',
+          formula1: '"Urgent!,A1:A5"',
+          allowBlank: true
+        },
+        {
+          ranges: [{ startRow: 1, startCol: 0, endRow: 1, endCol: EXCEL_MAX_COL }], // 2:2
+          type: 'list',
+          formula1: 'Lists!A1:A2',
+          allowBlank: true
+        }
+      ],
+      {},
+      [listsSheet]
+    )
+
+    // Insert 2 rows at row 1 (index 1) on Sheet1
+    wb = insertRows(wb, 0, 1, 2)
+    const rulesAfterRowIns = wb.sheets[0]!.dataValidations!
+    // B3:B6 -> B5:B8, formula E2:E5 -> E4:E7
+    expect(rulesAfterRowIns[0]!.ranges).toEqual([{ startRow: 4, startCol: 1, endRow: 7, endCol: 1 }])
+    expect(rulesAfterRowIns[0]!.formula1).toBe('E4:E7')
+    // Full-column C:C stays 0..EXCEL_MAX_ROW (Review Focus #3), quoted literal untouched (Review Focus #2)
+    expect(rulesAfterRowIns[1]!.ranges).toEqual([
+      { startRow: 0, startCol: 2, endRow: EXCEL_MAX_ROW, endCol: 2 }
+    ])
+    expect(rulesAfterRowIns[1]!.formula1).toBe('"Urgent!,A1:A5"')
+    // Full-row 2:2 shifts to 4:4 (index 3), stays 0..EXCEL_MAX_COL
+    expect(rulesAfterRowIns[2]!.ranges).toEqual([
+      { startRow: 3, startCol: 0, endRow: 3, endCol: EXCEL_MAX_COL }
+    ])
+
+    // Insert 1 row at top of Lists sheet -> Sheet1 cross-sheet ref Lists!A1:A2 becomes Lists!A2:A3
+    wb = insertRows(wb, 1, 0, 1)
+    expect(wb.sheets[0]!.dataValidations![2]!.formula1).toBe('Lists!A2:A3')
+
+    // Insert 1 col at col 0 on Sheet1 -> B shifts to C, C:C shifts to D:D, 4:4 stays 0..EXCEL_MAX_COL
+    wb = insertCols(wb, 0, 0, 1)
+    expect(wb.sheets[0]!.dataValidations![0]!.ranges).toEqual([
+      { startRow: 4, startCol: 2, endRow: 7, endCol: 2 }
+    ])
+    expect(wb.sheets[0]!.dataValidations![1]!.ranges).toEqual([
+      { startRow: 0, startCol: 3, endRow: EXCEL_MAX_ROW, endCol: 3 }
+    ])
+    expect(wb.sheets[0]!.dataValidations![2]!.ranges).toEqual([
+      { startRow: 3, startCol: 0, endRow: 3, endCol: EXCEL_MAX_COL }
+    ])
+
+    // Delete cols covering C (index 2) collapses rule 0
+    wb = deleteCols(wb, 0, 2, 1)
+    expect(wb.sheets[0]!.dataValidations).toHaveLength(2)
+
+    // Delete rows on Sheet1 preserves full-column C:C
+    wb = deleteRows(wb, 0, 0, 2)
+    expect(wb.sheets[0]!.dataValidations![0]!.ranges).toEqual([
+      { startRow: 0, startCol: 2, endRow: EXCEL_MAX_ROW, endCol: 2 }
+    ])
+  })
+
+  it('rewrites sheet names on renameSheet, deep-clones on duplicateSheet, and detects cross-sheet rules accurately', () => {
+    const listsSheet: SpreadsheetWorkbookData['sheets'][0] = {
+      name: 'Lists',
+      cells: {},
+      merges: [],
+      colWidths: {},
+      rowHeights: {},
+      rowCount: 10,
+      colCount: 5
+    }
+    const wb = makeWbWithRules(
+      [
+        {
+          ranges: [{ startRow: 1, startCol: 0, endRow: 5, endCol: 0 }],
+          type: 'list',
+          formula1: 'Lists!$A$1:$A$5',
+          allowBlank: true
+        },
+        {
+          ranges: [{ startRow: 1, startCol: 1, endRow: 5, endCol: 1 }],
+          type: 'list',
+          formula1: '"Lists!A1,Urgent!,Done"',
+          allowBlank: true
+        }
+      ],
+      {},
+      [listsSheet]
+    )
+
+    // Cross-sheet detection (Review Focus #2)
+    expect(isCrossSheetValidationRule(wb.sheets[0]!.dataValidations![0]!)).toBe(true)
+    expect(isCrossSheetValidationRule(wb.sheets[0]!.dataValidations![1]!)).toBe(false)
+    expect(
+      isCrossSheetValidationRule({
+        ranges: [{ startRow: 0, startCol: 0, endRow: 0, endCol: 0 }],
+        type: 'list',
+        formula1: '$A$1:$A$5',
+        allowBlank: true
+      })
+    ).toBe(false)
+
+    const renamed = renameSheet(wb, 1, 'Status Lists')
+    expect(renamed.sheets[0]!.dataValidations![0]!.formula1).toBe("'Status Lists'!$A$1:$A$5")
+    expect(renamed.sheets[0]!.dataValidations![1]!.formula1).toBe('"Lists!A1,Urgent!,Done"')
+
+    const duped = duplicateSheet(renamed, 0)
+    expect(duped.sheets[1]!.dataValidations).toEqual(duped.sheets[0]!.dataValidations)
+    expect(duped.sheets[1]!.dataValidations).not.toBe(duped.sheets[0]!.dataValidations)
+    expect(cloneDataValidations(undefined)).toBeUndefined()
+
+    // Editor formatting/parsing helpers
+    expect(formatValidationFormulaForEditor('list', '"Open,In Progress,Done"')).toBe(
+      'Open, In Progress, Done'
+    )
+    expect(formatValidationFormulaForEditor('list', 'Lists!$A$1:$A$5')).toBe('=Lists!$A$1:$A$5')
+    expect(formatValidationFormulaForEditor('custom', 'A2>0', { rowDelta: 3, colDelta: 0 })).toBe(
+      '=A5>0'
+    )
+    expect(parseValidationFormulaFromEditor('list', 'Open, In Progress, Done')).toBe(
+      '"Open,In Progress,Done"'
+    )
+    expect(parseValidationFormulaFromEditor('list', '=Lists!$A$1:$A$5')).toBe('Lists!$A$1:$A$5')
+    expect(parseValidationFormulaFromEditor('custom', '=A5>0')).toBe('A5>0')
   })
 })
