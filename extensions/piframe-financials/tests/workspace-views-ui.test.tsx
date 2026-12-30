@@ -372,11 +372,11 @@ describe('Net Worth, Projection, Portfolio, Ledger & Import/Rules sheets UI', ()
     await clickButton('Save Projection')
     expect(rpcCall).toHaveBeenCalledWith('financials.updateProjection', expect.any(Object))
 
-    // 2. Portfolio tab -> sees Airbus holding, CFD reconciliation, triggers Refresh Close, and opens + Add popups above cards
+    // 2. Portfolio tab -> sees Airbus holding, no Refresh Close/Latest buttons, and opens + Add popups above cards
     await clickButton('Portfolio')
     expect(container.textContent).toContain('Airbus')
-    await clickButton('Refresh Close')
-    expect(rpcCall).toHaveBeenCalledWith('financials.refreshPrices', { mode: 'close' })
+    expect(container.textContent).not.toContain('Refresh Close')
+    expect(container.textContent).not.toContain('Refresh Latest')
 
     const addHoldingBtn = container.querySelector('button[aria-label="Add holding"]') as HTMLButtonElement
     expect(addHoldingBtn).not.toBeNull()

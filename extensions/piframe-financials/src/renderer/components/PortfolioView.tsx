@@ -15,8 +15,6 @@ export type PortfolioSubview = 'valuation' | 'positions' | 'pnl-cfd' | 'events'
 
 export interface PortfolioViewProps {
   snapshot: FinancialsSnapshot
-  refreshing: boolean
-  onRefreshPrices: (mode: 'close' | 'latest') => Promise<void>
   onUpsertHoldingSnapshot: (snap: HoldingSnapshot) => Promise<void>
   onUpsertCashSnapshot: (snap: CashSnapshot) => Promise<void>
 }
@@ -262,8 +260,6 @@ function PortfolioSnapshotPopup({
 
 export function PortfolioView({
   snapshot,
-  refreshing,
-  onRefreshPrices,
   onUpsertHoldingSnapshot,
   onUpsertCashSnapshot
 }: PortfolioViewProps): JSX.Element {
@@ -299,24 +295,6 @@ export function PortfolioView({
             { value: 'events', label: `Events (${investmentEvents.length})` }
           ]}
         />
-        <div className="fin-inline-group">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={refreshing}
-            onClick={() => void onRefreshPrices('close')}
-          >
-            Refresh Close
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={refreshing}
-            onClick={() => void onRefreshPrices('latest')}
-          >
-            Refresh Latest
-          </Button>
-        </div>
       </div>
 
       {valuation.warnings.length > 0 ? (

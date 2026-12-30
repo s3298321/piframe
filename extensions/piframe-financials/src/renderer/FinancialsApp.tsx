@@ -56,7 +56,6 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
   const [snapshot, setSnapshot] = useState<FinancialsSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [refreshingPrices, setRefreshingPrices] = useState(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -171,19 +170,6 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
   const openSheetFromEl = (kind: FinancialsSheetKind, el: HTMLElement | null): void => {
     setSheetOrigin(captureElementOrigin(el))
     setOpenSheet(kind)
-  }
-
-  const handleRefreshPrices = async (mode: 'close' | 'latest' = 'close'): Promise<void> => {
-    setRefreshingPrices(true)
-    try {
-      const res = await rpcClient.refreshPrices({ mode })
-      applySnapshot(res.snapshot)
-    } catch (err) {
-      if (!mountedRef.current) return
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      if (mountedRef.current) setRefreshingPrices(false)
-    }
   }
 
   const handleUpdateSettings = async (patch: Partial<FinancialsSettings>): Promise<void> => {
@@ -366,8 +352,6 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
             >
               <PortfolioView
                 snapshot={snapshot}
-                refreshing={refreshingPrices}
-                onRefreshPrices={handleRefreshPrices}
                 onUpsertHoldingSnapshot={handleUpsertHolding}
                 onUpsertCashSnapshot={handleUpsertCash}
               />
