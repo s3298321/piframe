@@ -280,7 +280,6 @@
   box-shadow: inset 0 1px 0 var(--glass-card-highlight);
   backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
   -webkit-backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
-  scrollbar-width: thin;
 }
 
 .cal-mini {
@@ -544,7 +543,12 @@
   min-height: 0;
   grid-auto-rows: minmax(96px, 1fr);
   overflow-y: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+
+.cal-month-grid::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .cal-month-weeknum {
@@ -805,7 +809,12 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+
+.cal-timegrid-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .cal-timegrid-canvas {
@@ -982,7 +991,6 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
-  scrollbar-width: thin;
 }
 
 .cal-agenda-toolbar {
