@@ -336,8 +336,8 @@ describe('Settings tab, top-row quote error, Import-only top-right & Review drop
     await act(async () => {
       ledgerBtn.click()
     })
-    const addManualBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('+ Add Manual')
+    const addManualBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Add'
     )!
     await act(async () => {
       addManualBtn.click()

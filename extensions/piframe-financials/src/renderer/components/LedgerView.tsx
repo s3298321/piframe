@@ -131,14 +131,14 @@ export function LedgerView({
         />
         {subview === 'transactions' ? (
           <Button variant="ghost" size="sm" onClick={() => setShowAddManual((v) => !v)}>
-            {showAddManual ? 'Cancel Manual' : '+ Add Manual'}
+            {showAddManual ? 'Cancel' : 'Add'}
           </Button>
         ) : null}
       </div>
 
       {showAddManual && subview === 'transactions' ? (
         <div className="fin-card">
-          <h3 className="fin-section-title">New Manual Transaction</h3>
+          <h3 className="fin-section-title">New Transaction</h3>
           <div className="fin-form-grid">
             <div className="fin-field">
               <label>Date</label>
