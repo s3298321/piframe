@@ -360,7 +360,7 @@ export function TopBar({
 
             <IconButton
               icon="undo"
-              size="sm"
+              size="md"
               aria-label="Undo"
               tooltip="Undo (Cmd/Ctrl+Z)"
               disabled={isReadOnly || !canUndo}
@@ -368,7 +368,7 @@ export function TopBar({
             />
             <IconButton
               icon="redo"
-              size="sm"
+              size="md"
               aria-label="Redo"
               tooltip="Redo (Cmd/Ctrl+Shift+Z)"
               disabled={isReadOnly || !canRedo}
@@ -436,7 +436,7 @@ export function TopBar({
 
             <IconButton
               icon="info"
-              size="sm"
+              size="md"
               aria-label="Toggle inspector"
               aria-pressed={inspectorOpen}
               active={inspectorOpen}
