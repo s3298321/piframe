@@ -175,7 +175,7 @@ export class CalendarSyncEngine {
 
   private status: CalendarSyncStatusSnapshot
   private activeRun: Promise<CalendarSyncStatusSnapshot> | null = null
-  private rerunRequested = false
+  private pendingRerunEventIds = new Set<string>()
   private pollingEnabled = false
   private disposed = false
 
@@ -185,6 +185,7 @@ export class CalendarSyncEngine {
   private consecutiveFailures = 0
   private nextRetryAtMs: number | null = null
   private mutationSeq = new Map<string, number>()
+  private selfPushedRemoteMarkers = new Map<string, CalendarEventRemoteMeta>()
 
   constructor(options: CalendarSyncEngineOptions) {
     this.store = options.store
@@ -285,7 +286,7 @@ export class CalendarSyncEngine {
     })
 
     if (this.activeRun) {
-      this.rerunRequested = true
+      this.pendingRerunEventIds.add(mutation.localEventId)
       return
     }
 
@@ -357,7 +358,8 @@ export class CalendarSyncEngine {
 
   dispose(): void {
     this.disposed = true
-    this.rerunRequested = false
+    this.pendingRerunEventIds.clear()
+    this.selfPushedRemoteMarkers.clear()
     this.stopPolling()
     this.clearDebounceTimer()
   }
@@ -395,7 +397,7 @@ export class CalendarSyncEngine {
         return
       }
       if (this.activeRun) {
-        this.rerunRequested = true
+        this.pendingRerunEventIds.add('__debounce__')
         return
       }
       void this.startRun('debounce')
@@ -438,14 +440,14 @@ export class CalendarSyncEngine {
     const runPromise = (async () => {
       let lastSnapshot = await this.executeSyncCycle()
       while (
-        this.rerunRequested &&
+        this.pendingRerunEventIds.size > 0 &&
         !this.disposed &&
         lastSnapshot.state === 'idle'
       ) {
-        this.rerunRequested = false
+        this.pendingRerunEventIds.clear()
         lastSnapshot = await this.executeSyncCycle()
       }
-      this.rerunRequested = false
+      this.pendingRerunEventIds.clear()
       return lastSnapshot
     })()
 
@@ -824,15 +826,43 @@ export class CalendarSyncEngine {
         }
       }
 
+      const pendingDeleteByRemoteId = new Map<string, OutboxOperation>()
+      for (const outboxOp of this.syncStateStore.read().outbox) {
+        if (
+          outboxOp.kind === 'delete' &&
+          outboxOp.calendarId === link.localCalendarId &&
+          outboxOp.remoteEventId
+        ) {
+          pendingDeleteByRemoteId.set(outboxOp.remoteEventId, outboxOp)
+        }
+      }
+
       for (const remote of orderedEvents) {
         const isRemoteDeleted = Boolean(remote.deleted || remote.status === 'cancelled')
         const localEvent = localByRemoteId.get(remote.remoteId)
         const tombstone = tombstonesByRemoteId.get(remote.remoteId)
+        const pendingDelete = pendingDeleteByRemoteId.get(remote.remoteId)
+        const markerKey = `${link.localCalendarId}\0${remote.remoteId}`
+
+        if (!localEvent && !tombstone && pendingDelete) {
+          if (isRemoteDeleted) {
+            this.selfPushedRemoteMarkers.delete(markerKey)
+            pendingDeleteByRemoteId.delete(remote.remoteId)
+            this.syncStateStore.mutate((state) => {
+              state.outbox = state.outbox.filter((op) => op.eventId !== pendingDelete.eventId)
+              if (state.syncedEventHashes) delete state.syncedEventHashes[pendingDelete.eventId]
+            })
+          }
+          // Do not resurrect an event while a remote delete is still pending in outbox.
+          continue
+        }
 
         if (!localEvent && tombstone) {
           if (isRemoteDeleted) {
+            this.selfPushedRemoteMarkers.delete(markerKey)
             this.store.removeTombstones([tombstone.id])
             tombstonesByRemoteId.delete(remote.remoteId)
+            pendingDeleteByRemoteId.delete(remote.remoteId)
             this.syncStateStore.mutate((state) => {
               state.outbox = state.outbox.filter((op) => op.eventId !== tombstone.id)
               if (state.syncedEventHashes) delete state.syncedEventHashes[tombstone.id]
@@ -852,6 +882,13 @@ export class CalendarSyncEngine {
           }
 
           if (hasUnchangedRemoteMarker(tombstone.remote, remote)) {
+            continue
+          }
+
+          if (
+            pendingDelete &&
+            hasUnchangedRemoteMarker(this.selfPushedRemoteMarkers.get(markerKey), remote)
+          ) {
             continue
           }
 
@@ -1044,23 +1081,14 @@ export class CalendarSyncEngine {
       setFailingOpId(op.id)
 
       if (op.kind === 'delete') {
-        if (op.remoteEventId) {
-          await adapter.deleteEvent(remoteCalendarId, op.remoteEventId)
-          summary.deleted += 1
-          this.syncStateStore.appendLog({
-            level: 'info',
-            action: 'push_delete',
-            message: `Deleted remote event "${op.remoteEventId}".`,
-            calendarId: op.calendarId,
-            eventId: op.eventId
-          })
-        }
-        this.store.removeTombstones([op.eventId])
-        this.syncStateStore.mutate((state) => {
-          state.outbox = state.outbox.filter((entry) => entry.id !== op.id)
-          if (state.syncedEventHashes) delete state.syncedEventHashes[op.eventId]
-        })
-        setFailingOpId(null)
+        await this.executeRemoteDelete(
+          op,
+          remoteCalendarId,
+          op.remoteEventId,
+          adapter,
+          summary,
+          setFailingOpId
+        )
         continue
       }
 
@@ -1082,44 +1110,6 @@ export class CalendarSyncEngine {
         ? await adapter.createEvent(remoteCalendarId, localEvent)
         : await adapter.updateEvent(remoteCalendarId, remoteEventId!, localEvent)
 
-      const currentLocalEvent = this.store.getEvent(localEvent.id)
-      if (!currentLocalEvent) {
-        if (isCreate) {
-          // Local event was deleted while createEvent was in flight; queue remote delete so it isn't orphaned.
-          this.syncStateStore.mutate((state) => {
-            state.outbox = state.outbox.filter((entry) => entry.eventId !== op.eventId)
-            if (state.syncedEventHashes) delete state.syncedEventHashes[op.eventId]
-          })
-          this.syncStateStore.enqueueOutbox({
-            kind: 'delete',
-            eventId: op.eventId,
-            calendarId: op.calendarId,
-            remoteCalendarId,
-            remoteEventId: remoteResult.remoteId
-          })
-          this.rerunRequested = true
-        } else {
-          // Local event was deleted while updateEvent was in flight; leave any coalesced delete to run cleanly.
-          const hasQueuedDelete = this.syncStateStore
-            .read()
-            .outbox.some((entry) => entry.eventId === op.eventId && entry.kind === 'delete')
-          if (hasQueuedDelete) {
-            this.rerunRequested = true
-          } else {
-            this.syncStateStore.mutate((state) => {
-              state.outbox = state.outbox.filter((entry) => entry.id !== op.id)
-              if (state.syncedEventHashes) delete state.syncedEventHashes[op.eventId]
-            })
-          }
-        }
-        setFailingOpId(null)
-        continue
-      }
-
-      const currentDiskHash = this.store.getEventContentHash(localEvent.id)
-      const externalEditDuringPush =
-        prePushHash !== null && currentDiskHash !== null && currentDiskHash !== prePushHash
-
       const syncedAt = new Date(this.now()).toISOString()
       const remoteMeta = buildRemoteMeta(
         config.serverName!,
@@ -1127,6 +1117,73 @@ export class CalendarSyncEngine {
         remoteResult,
         syncedAt
       )
+
+      const currentLocalEvent = this.store.getEvent(localEvent.id)
+      if (!currentLocalEvent) {
+        const markerKey = `${op.calendarId}\0${remoteResult.remoteId}`
+        if (isCreate) {
+          // Local event was deleted while createEvent was in flight; persist & execute remote delete
+          // immediately in pushPhase (without re-entering pullPhase beforehand).
+          this.selfPushedRemoteMarkers.set(markerKey, remoteMeta)
+          this.syncStateStore.mutate((state) => {
+            state.outbox = state.outbox.filter((entry) => entry.eventId !== op.eventId)
+            if (state.syncedEventHashes) delete state.syncedEventHashes[op.eventId]
+          })
+          const deleteOp = this.syncStateStore.enqueueOutbox({
+            kind: 'delete',
+            eventId: op.eventId,
+            calendarId: op.calendarId,
+            remoteCalendarId,
+            remoteEventId: remoteResult.remoteId
+          })
+          if (deleteOp) {
+            await this.executeRemoteDelete(
+              deleteOp,
+              remoteCalendarId,
+              remoteResult.remoteId,
+              adapter,
+              summary,
+              setFailingOpId
+            )
+          }
+          this.pendingRerunEventIds.delete(op.eventId)
+        } else {
+          // Local event was deleted while updateEvent was in flight; execute any coalesced delete
+          // immediately in pushPhase and cache our own bumped etag/updatedAt in case delete fails transiently.
+          const queuedDelete = this.syncStateStore
+            .read()
+            .outbox.find((entry) => entry.eventId === op.eventId && entry.kind === 'delete')
+          if (queuedDelete) {
+            const targetRemoteId = queuedDelete.remoteEventId ?? remoteResult.remoteId
+            const targetRemoteCalId = queuedDelete.remoteCalendarId ?? remoteCalendarId
+            this.selfPushedRemoteMarkers.set(
+              `${op.calendarId}\0${targetRemoteId}`,
+              remoteMeta
+            )
+            await this.executeRemoteDelete(
+              queuedDelete,
+              targetRemoteCalId,
+              targetRemoteId,
+              adapter,
+              summary,
+              setFailingOpId
+            )
+          } else {
+            this.syncStateStore.mutate((state) => {
+              state.outbox = state.outbox.filter((entry) => entry.id !== op.id)
+              if (state.syncedEventHashes) delete state.syncedEventHashes[op.eventId]
+            })
+            setFailingOpId(null)
+          }
+          this.pendingRerunEventIds.delete(op.eventId)
+        }
+        continue
+      }
+
+      const currentDiskHash = this.store.getEventContentHash(localEvent.id)
+      const externalEditDuringPush =
+        prePushHash !== null && currentDiskHash !== null && currentDiskHash !== prePushHash
+
       this.store.saveSyncedRemoteMeta(localEvent.id, remoteMeta, remoteResult.htmlLink)
       const postSaveHash = this.store.getEventContentHash(localEvent.id)
 
@@ -1139,7 +1196,7 @@ export class CalendarSyncEngine {
         externalEditDuringPush
       )
       if (keptForFollowUp) {
-        this.rerunRequested = true
+        this.pendingRerunEventIds.add(op.eventId)
       }
       summary.pushed += 1
       dataChanged = true
@@ -1154,6 +1211,35 @@ export class CalendarSyncEngine {
     }
 
     return dataChanged
+  }
+
+  private async executeRemoteDelete(
+    op: OutboxOperation,
+    remoteCalendarId: string,
+    remoteEventId: string | undefined,
+    adapter: CalendarSyncAdapter,
+    summary: CalendarSyncSummary,
+    setFailingOpId: (opId: string | null) => void
+  ): Promise<void> {
+    setFailingOpId(op.id)
+    if (remoteEventId) {
+      await adapter.deleteEvent(remoteCalendarId, remoteEventId)
+      this.selfPushedRemoteMarkers.delete(`${op.calendarId}\0${remoteEventId}`)
+      summary.deleted += 1
+      this.syncStateStore.appendLog({
+        level: 'info',
+        action: 'push_delete',
+        message: `Deleted remote event "${remoteEventId}".`,
+        calendarId: op.calendarId,
+        eventId: op.eventId
+      })
+    }
+    this.store.removeTombstones([op.eventId])
+    this.syncStateStore.mutate((state) => {
+      state.outbox = state.outbox.filter((entry) => entry.id !== op.id)
+      if (state.syncedEventHashes) delete state.syncedEventHashes[op.eventId]
+    })
+    setFailingOpId(null)
   }
 
   private completePushOutboxOp(

@@ -1156,9 +1156,14 @@ describe('CalendarSyncEngine', () => {
     expect(h.syncStateStore.read().outbox).toEqual([])
   })
 
-  it('deletes the remote event cleanly when deleted locally while createEvent is in flight', async () => {
+  it('deletes the remote event directly without re-entering pullPhase when deleted locally while createEvent is in flight, even if pull echoes it back on retry', async () => {
     let resolveCreate!: (value: RemoteEventRecord) => void
+    let createdRemote: RemoteEventRecord | null = null
     const adapter = makeMockAdapter({
+      pullChanges: vi.fn(async () => ({
+        events: createdRemote ? [createdRemote] : [],
+        nextSyncToken: 'tok_after_create'
+      })),
       createEvent: vi.fn(
         async () =>
           await new Promise<RemoteEventRecord>((resolve) => {
@@ -1166,7 +1171,10 @@ describe('CalendarSyncEngine', () => {
           })
       )
     })
-    const h = setupHarness({ adapter })
+    const h = setupHarness({
+      adapter,
+      config: makeConfig({ conflictPolicy: 'prefer-remote' })
+    })
     h.store.createCalendar({ id: 'work', name: 'Work' })
     const created = h.store.createEvent({
       id: 'evt_del_during_create',
@@ -1188,25 +1196,91 @@ describe('CalendarSyncEngine', () => {
       action: 'delete'
     })
 
-    resolveCreate(
-      makeRemoteEvent({
-        remoteId: 'gcal_orphaned_guard',
-        title: 'Deleted Mid-Create'
-      })
-    )
+    createdRemote = makeRemoteEvent({
+      remoteId: 'gcal_orphaned_guard',
+      title: 'Deleted Mid-Create',
+      etag: '"c1"',
+      updatedAt: '2026-12-30T12:00:00.000Z'
+    })
+    resolveCreate(createdRemote)
     const status = await syncPromise
 
     expect(status.state).toBe('idle')
     expect(status.lastError).toBeNull()
+    expect(adapter.pullChanges).toHaveBeenCalledTimes(1)
     expect(adapter.deleteEvent).toHaveBeenCalledTimes(1)
     expect(adapter.deleteEvent).toHaveBeenCalledWith('primary', 'gcal_orphaned_guard')
-    expect(h.store.getEvent(created.id)).toBeNull()
+    expect(h.store.listRawEvents('work')).toEqual([])
     expect(h.syncStateStore.read().outbox).toEqual([])
+
+    // Also verify transient delete failure + retry where pullChanges echoes the newly created event.
+    let resolveCreate2!: (value: RemoteEventRecord) => void
+    let createdRemote2: RemoteEventRecord | null = null
+    const adapter2 = makeMockAdapter({
+      pullChanges: vi.fn(async () => ({
+        events: createdRemote2 ? [createdRemote2] : [],
+        nextSyncToken: 'tok_retry_create'
+      })),
+      createEvent: vi.fn(
+        async () =>
+          await new Promise<RemoteEventRecord>((resolve) => {
+            resolveCreate2 = resolve
+          })
+      ),
+      deleteEvent: vi
+        .fn<CalendarSyncAdapter['deleteEvent']>()
+        .mockRejectedValueOnce(new Error('503 temporary'))
+        .mockResolvedValueOnce(undefined)
+    })
+    const h2 = setupHarness({
+      adapter: adapter2,
+      config: makeConfig({ conflictPolicy: 'prefer-remote' })
+    })
+    h2.store.createCalendar({ id: 'work', name: 'Work' })
+    const created2 = h2.store.createEvent({
+      id: 'evt_del_during_create_retry',
+      calendarId: 'work',
+      title: 'Deleted Mid-Create Retry',
+      start: '2026-12-30T10:00:00Z',
+      end: '2026-12-30T11:00:00Z'
+    })
+
+    const sync2 = h2.engine.syncNow()
+    await vi.waitFor(() => {
+      expect(adapter2.createEvent).toHaveBeenCalledTimes(1)
+    })
+    h2.store.deleteEvent(created2.id, { recordTombstone: true })
+    h2.engine.handleLocalMutation({
+      localCalendarId: 'work',
+      localEventId: created2.id,
+      action: 'delete'
+    })
+    createdRemote2 = makeRemoteEvent({
+      remoteId: 'gcal_create_retry_del',
+      title: 'Deleted Mid-Create Retry',
+      etag: '"c1"',
+      updatedAt: '2026-12-30T12:00:00.000Z'
+    })
+    resolveCreate2(createdRemote2)
+    const errStatus = await sync2
+    expect(errStatus.state).toBe('error')
+    expect(h2.syncStateStore.read().outbox).toHaveLength(1)
+
+    const retryStatus = await h2.engine.syncNow()
+    expect(retryStatus.state).toBe('idle')
+    expect(h2.store.listRawEvents('work')).toEqual([])
+    expect(adapter2.deleteEvent).toHaveBeenCalledTimes(2)
+    expect(h2.syncStateStore.read().outbox).toEqual([])
   })
 
-  it('runs coalesced delete without error or backoff when deleted locally while updateEvent is in flight', async () => {
+  it('runs coalesced delete directly without re-entering pullPhase when deleted locally while updateEvent is in flight, even under prefer-remote with echoed bumped etag', async () => {
     let resolveUpdate!: (value: RemoteEventRecord) => void
+    let updatedRemote: RemoteEventRecord | null = null
     const adapter = makeMockAdapter({
+      pullChanges: vi.fn(async () => ({
+        events: updatedRemote ? [updatedRemote] : [],
+        nextSyncToken: 'tok_after_update'
+      })),
       updateEvent: vi.fn(
         async () =>
           await new Promise<RemoteEventRecord>((resolve) => {
@@ -1214,7 +1288,10 @@ describe('CalendarSyncEngine', () => {
           })
       )
     })
-    const h = setupHarness({ adapter })
+    const h = setupHarness({
+      adapter,
+      config: makeConfig({ conflictPolicy: 'prefer-remote' })
+    })
     h.store.createCalendar({ id: 'work', name: 'Work' })
     const ev = h.store.createEvent({
       id: 'evt_del_during_update',
@@ -1244,23 +1321,95 @@ describe('CalendarSyncEngine', () => {
       action: 'delete'
     })
 
-    resolveUpdate(
-      makeRemoteEvent({
-        remoteId: 'gcal_del_during_update',
-        title: 'Updated Before Delete',
-        etag: '"v2"',
-        updatedAt: '2026-12-30T12:00:00.000Z'
-      })
-    )
+    updatedRemote = makeRemoteEvent({
+      remoteId: 'gcal_del_during_update',
+      title: 'Updated Before Delete',
+      etag: '"v2"',
+      updatedAt: '2026-12-30T12:00:00.000Z'
+    })
+    resolveUpdate(updatedRemote)
     const status = await syncPromise
 
     expect(status.state).toBe('idle')
     expect(status.lastError).toBeNull()
     expect(status.nextRetryAt).toBeNull()
+    expect(adapter.pullChanges).toHaveBeenCalledTimes(1)
     expect(adapter.deleteEvent).toHaveBeenCalledTimes(1)
     expect(adapter.deleteEvent).toHaveBeenCalledWith('primary', 'gcal_del_during_update')
+    expect(h.store.listRawEvents('work')).toEqual([])
     expect(h.store.listTombstones()).toEqual([])
     expect(h.syncStateStore.read().outbox).toEqual([])
+    expect(h.syncStateStore.read().log.filter((l) => l.level === 'conflict')).toHaveLength(0)
+
+    // Also verify transient delete failure + retry where pullChanges echoes the bumped v2 update.
+    let resolveUpdate2!: (value: RemoteEventRecord) => void
+    let updatedRemote2: RemoteEventRecord | null = null
+    const adapter2 = makeMockAdapter({
+      pullChanges: vi.fn(async () => ({
+        events: updatedRemote2 ? [updatedRemote2] : [],
+        nextSyncToken: 'tok_retry_update'
+      })),
+      updateEvent: vi.fn(
+        async () =>
+          await new Promise<RemoteEventRecord>((resolve) => {
+            resolveUpdate2 = resolve
+          })
+      ),
+      deleteEvent: vi
+        .fn<CalendarSyncAdapter['deleteEvent']>()
+        .mockRejectedValueOnce(new Error('503 temporary'))
+        .mockResolvedValueOnce(undefined)
+    })
+    const h2 = setupHarness({
+      adapter: adapter2,
+      config: makeConfig({ conflictPolicy: 'prefer-remote' })
+    })
+    h2.store.createCalendar({ id: 'work', name: 'Work' })
+    const ev2 = h2.store.createEvent({
+      id: 'evt_del_during_update_retry',
+      calendarId: 'work',
+      title: 'Initial 2',
+      start: '2026-12-30T10:00:00Z',
+      end: '2026-12-30T11:00:00Z',
+      remote: {
+        serverName: 'composio',
+        calendarId: 'primary',
+        eventId: 'gcal_update_retry_del',
+        etag: '"v1"',
+        updatedAt: '2026-12-30T09:00:00.000Z'
+      }
+    })
+    h2.store.updateEvent(ev2.id, { title: 'Updated Before Delete 2' })
+
+    const sync2 = h2.engine.syncNow()
+    await vi.waitFor(() => {
+      expect(adapter2.updateEvent).toHaveBeenCalledTimes(1)
+    })
+    h2.store.deleteEvent(ev2.id, { recordTombstone: true })
+    h2.engine.handleLocalMutation({
+      localCalendarId: 'work',
+      localEventId: ev2.id,
+      action: 'delete'
+    })
+    updatedRemote2 = makeRemoteEvent({
+      remoteId: 'gcal_update_retry_del',
+      title: 'Updated Before Delete 2',
+      etag: '"v2"',
+      updatedAt: '2026-12-30T12:00:00.000Z'
+    })
+    resolveUpdate2(updatedRemote2)
+    const errStatus2 = await sync2
+    expect(errStatus2.state).toBe('error')
+    expect(h2.store.listTombstones()).toHaveLength(1)
+    expect(h2.syncStateStore.read().outbox).toHaveLength(1)
+
+    const retryStatus2 = await h2.engine.syncNow()
+    expect(retryStatus2.state).toBe('idle')
+    expect(h2.store.listRawEvents('work')).toEqual([])
+    expect(h2.store.listTombstones()).toEqual([])
+    expect(h2.syncStateStore.read().outbox).toEqual([])
+    expect(h2.syncStateStore.read().log.filter((l) => l.level === 'conflict')).toHaveLength(0)
+    expect(adapter2.deleteEvent).toHaveBeenCalledTimes(2)
   })
 
   it('pushes external markdown edits made while createEvent or updateEvent is in flight instead of swallowing them', async () => {
