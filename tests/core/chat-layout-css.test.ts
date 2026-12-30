@@ -105,4 +105,18 @@ describe('Chat layout CSS constraints', () => {
     expect(stylesCss).toMatch(/\.sidechat-sub-limit-fill\.warning\s*\{[^}]*background:\s*var\(--warn\);/)
     expect(stylesCss).toMatch(/\.sidechat-sub-limit-fill\.exceeded\s*\{[^}]*background:\s*var\(--err\);/)
   })
+
+  it('styles chat prose links with blue theme color and subtle resting underline', () => {
+    const chatCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/chat-presentation.css'),
+      'utf8'
+    )
+
+    expect(chatCss).toMatch(
+      /\.chat-turn\s+\.prose\s+a\s*\{[^}]*color:\s*var\(--status-unread,\s*#5ea8ff\);[^}]*text-decoration:\s*underline;/
+    )
+    expect(chatCss).toMatch(
+      /\.chat-turn\s+\.prose\s+a:hover\s*\{[^}]*text-decoration-color:\s*currentColor;/
+    )
+  })
 })

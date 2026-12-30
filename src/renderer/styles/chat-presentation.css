@@ -9,6 +9,16 @@
   vertical-align: middle;
 }
 
+.chat-turn .prose a {
+  color: var(--status-unread, #5ea8ff);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 2px;
+}
+.chat-turn .prose a:hover {
+  text-decoration-color: currentColor;
+}
+
 .chat-menu > .menu-item + .menu-item { margin-block-start: 2px; }
 
 /* Inline Layer-2 extension dialog card in SideChat */
