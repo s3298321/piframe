@@ -4,12 +4,17 @@
  */
 
 import { formatCellDisplay } from '../../../../core/spreadsheet/formulas'
+import { parseSqref } from '../../../../core/spreadsheet/refs'
 import type {
   OfficeFormatWarning,
   SpreadsheetAutoFilter,
   SpreadsheetCellData,
   SpreadsheetCellValue,
   SpreadsheetColumnFilter,
+  SpreadsheetDataValidationErrorStyle,
+  SpreadsheetDataValidationOperator,
+  SpreadsheetDataValidationRule,
+  SpreadsheetDataValidationType,
   SpreadsheetFilterCriterion,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
@@ -28,6 +33,7 @@ import {
   DEFAULT_MIN_COLS,
   DEFAULT_MIN_ROWS,
   type OoxmlRelationship,
+  X14_DATA_VALIDATIONS_EXT_URI,
   createEmptySheetData,
   decodeXstring,
   excelColWidthToPx,
@@ -465,6 +471,8 @@ function parseWorksheet(
     maxCol = Math.max(maxCol, autoFilter.range.endCol + 1)
   }
 
+  const dataValidations = parseWorksheetDataValidations(wsRoot)
+
   const sheetData: SpreadsheetSheetData = {
     name: sheetName,
     cells,
@@ -480,7 +488,160 @@ function parseWorksheet(
   if (hiddenRows.length > 0) {
     sheetData.hiddenRows = [...new Set(hiddenRows)].sort((a, b) => a - b)
   }
+  if (dataValidations !== undefined && dataValidations.length > 0) {
+    sheetData.dataValidations = dataValidations
+  }
   return sheetData
+}
+
+const VALID_DV_TYPES = new Set<SpreadsheetDataValidationType>([
+  'any',
+  'whole',
+  'decimal',
+  'list',
+  'date',
+  'time',
+  'textLength',
+  'custom'
+])
+
+const VALID_DV_OPERATORS = new Set<SpreadsheetDataValidationOperator>([
+  'between',
+  'notBetween',
+  'equal',
+  'notEqual',
+  'greaterThan',
+  'lessThan',
+  'greaterThanOrEqual',
+  'lessThanOrEqual'
+])
+
+const VALID_DV_ERROR_STYLES = new Set<SpreadsheetDataValidationErrorStyle>([
+  'stop',
+  'warning',
+  'information'
+])
+
+function normalizeDvFormulaText(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined
+  const decoded = decodeXstring(raw).trim()
+  if (!decoded) return undefined
+  // Strip accidental single leading '=' on non-literal formulas (OOXML stores without '=').
+  if (decoded.startsWith('=') && !decoded.startsWith('="')) {
+    const stripped = decoded.slice(1).trim()
+    return stripped || undefined
+  }
+  return decoded
+}
+
+function parseSingleDataValidationElement(
+  dvEl: XmlElement,
+  isX14: boolean
+): SpreadsheetDataValidationRule | null {
+  const sqrefText = isX14
+    ? getText(findChildLocal(dvEl, 'sqref') ?? dvEl)
+    : (getAttrLocal(dvEl, 'sqref') ?? '')
+  const ranges = parseSqref(sqrefText)
+  if (ranges.length === 0) return null
+
+  const rawType = getAttrLocal(dvEl, 'type')
+  const mappedType = rawType === undefined || rawType === 'none' ? 'any' : rawType
+  const type: SpreadsheetDataValidationType = VALID_DV_TYPES.has(
+    mappedType as SpreadsheetDataValidationType
+  )
+    ? (mappedType as SpreadsheetDataValidationType)
+    : 'any'
+
+  const rawOp = getAttrLocal(dvEl, 'operator')
+  const needsOperator =
+    type === 'whole' ||
+    type === 'decimal' ||
+    type === 'date' ||
+    type === 'time' ||
+    type === 'textLength'
+  const operator: SpreadsheetDataValidationOperator | undefined = needsOperator
+    ? rawOp && VALID_DV_OPERATORS.has(rawOp as SpreadsheetDataValidationOperator)
+      ? (rawOp as SpreadsheetDataValidationOperator)
+      : 'between'
+    : undefined
+
+  const allowBlank = parseOoxmlBool(getAttrLocal(dvEl, 'allowBlank'), false)
+  // OOXML showDropDown is inverted: "1" hides dropdown, omitted/"0" shows dropdown.
+  const hideDropDown = parseOoxmlBool(getAttrLocal(dvEl, 'showDropDown'), false)
+  const showDropDown = type === 'list' ? !hideDropDown : undefined
+
+  const showInputMessage = parseOoxmlBool(getAttrLocal(dvEl, 'showInputMessage'), false)
+  const showErrorMessage = parseOoxmlBool(getAttrLocal(dvEl, 'showErrorMessage'), false)
+
+  const rawErrStyle = getAttrLocal(dvEl, 'errorStyle')
+  const errorStyle: SpreadsheetDataValidationErrorStyle =
+    rawErrStyle && VALID_DV_ERROR_STYLES.has(rawErrStyle as SpreadsheetDataValidationErrorStyle)
+      ? (rawErrStyle as SpreadsheetDataValidationErrorStyle)
+      : 'stop'
+
+  const promptTitleRaw = getAttrLocal(dvEl, 'promptTitle')
+  const promptRaw = getAttrLocal(dvEl, 'prompt')
+  const errorTitleRaw = getAttrLocal(dvEl, 'errorTitle')
+  const errorRaw = getAttrLocal(dvEl, 'error')
+
+  const f1El = findChildLocal(dvEl, 'formula1')
+  const f2El = findChildLocal(dvEl, 'formula2')
+  const formula1 = normalizeDvFormulaText(
+    f1El ? getText(isX14 ? (findChildLocal(f1El, 'f') ?? f1El) : f1El) : undefined
+  )
+  const formula2 = normalizeDvFormulaText(
+    f2El ? getText(isX14 ? (findChildLocal(f2El, 'f') ?? f2El) : f2El) : undefined
+  )
+
+  const rule: SpreadsheetDataValidationRule = {
+    ranges,
+    type,
+    allowBlank
+  }
+  if (operator !== undefined) rule.operator = operator
+  if (formula1 !== undefined) rule.formula1 = formula1
+  if (formula2 !== undefined) rule.formula2 = formula2
+  if (showDropDown !== undefined) rule.showDropDown = showDropDown
+  if (showInputMessage) rule.showInputMessage = true
+  if (promptTitleRaw !== undefined) rule.promptTitle = decodeXstring(promptTitleRaw)
+  if (promptRaw !== undefined) rule.prompt = decodeXstring(promptRaw)
+  if (showErrorMessage) rule.showErrorMessage = true
+  if (showErrorMessage || rawErrStyle !== undefined) rule.errorStyle = errorStyle
+  if (errorTitleRaw !== undefined) rule.errorTitle = decodeXstring(errorTitleRaw)
+  if (errorRaw !== undefined) rule.error = decodeXstring(errorRaw)
+
+  return rule
+}
+
+function parseWorksheetDataValidations(
+  wsRoot: XmlElement
+): SpreadsheetDataValidationRule[] | undefined {
+  const rules: SpreadsheetDataValidationRule[] = []
+
+  const dvsEl = findChildLocal(wsRoot, 'dataValidations')
+  if (dvsEl !== undefined) {
+    for (const dvEl of findChildrenLocal(dvsEl, 'dataValidation')) {
+      const parsed = parseSingleDataValidationElement(dvEl, false)
+      if (parsed) rules.push(parsed)
+    }
+  }
+
+  const extLstEl = findChildLocal(wsRoot, 'extLst')
+  if (extLstEl !== undefined) {
+    const targetUriUpper = X14_DATA_VALIDATIONS_EXT_URI.toUpperCase()
+    for (const extEl of findChildrenLocal(extLstEl, 'ext')) {
+      const uri = getAttrLocal(extEl, 'uri')?.toUpperCase()
+      const x14Dvs = findChildLocal(extEl, 'dataValidations')
+      if (x14Dvs === undefined && uri !== targetUriUpper) continue
+      if (x14Dvs === undefined) continue
+      for (const dvEl of findChildrenLocal(x14Dvs, 'dataValidation')) {
+        const parsed = parseSingleDataValidationElement(dvEl, true)
+        if (parsed) rules.push(parsed)
+      }
+    }
+  }
+
+  return rules.length > 0 ? rules : undefined
 }
 
 function parseOoxmlCustomCriterion(customEl: XmlElement): SpreadsheetFilterCriterion | null {

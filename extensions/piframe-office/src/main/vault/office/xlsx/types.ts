@@ -17,6 +17,9 @@ export const NS_SPREADSHEETML = 'http://schemas.openxmlformats.org/spreadsheetml
 export const NS_OFFICE_RELS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 export const NS_PACKAGE_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships'
 export const NS_CONTENT_TYPES = 'http://schemas.openxmlformats.org/package/2006/content-types'
+export const NS_X14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main'
+export const NS_XM = 'http://schemas.microsoft.com/office/excel/2006/main'
+export const X14_DATA_VALIDATIONS_EXT_URI = '{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}'
 
 export const REL_TYPE_OFFICE_DOCUMENT =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument'

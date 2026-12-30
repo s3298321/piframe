@@ -5,10 +5,13 @@
  * unmodeled styles/borders/fonts, frozen panes, rich text, and workbook metadata.
  */
 
+import { formatSqref } from '../../../../core/spreadsheet/refs'
+import { isCrossSheetValidationRule } from '../../../../core/spreadsheet/validation'
 import type {
   SpreadsheetAutoFilter,
   SpreadsheetCellData,
   SpreadsheetColumnFilter,
+  SpreadsheetDataValidationRule,
   SpreadsheetFilterCriterion,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
@@ -36,11 +39,14 @@ import {
   NS_OFFICE_RELS,
   NS_PACKAGE_RELS,
   NS_SPREADSHEETML,
+  NS_X14,
+  NS_XM,
   type OoxmlRelationship,
   REL_TYPE_OFFICE_DOCUMENT,
   REL_TYPE_SHARED_STRINGS,
   REL_TYPE_STYLES,
   REL_TYPE_WORKSHEET,
+  X14_DATA_VALIDATIONS_EXT_URI,
   createEmptySheetData,
   excelSerialToDate,
   findChildLocal,
@@ -733,6 +739,22 @@ function patchWorksheetXml(
       : undefined
   wsChildren = upsertWorksheetChild(wsChildren, 'mergeCells', mergeCellsEl)
 
+  // 7b. Patch <dataValidations> (standard) and <extLst> x14:dataValidations (cross-sheet).
+  const allValidations = (sheet.dataValidations ?? []).filter((r) => r.ranges.length > 0)
+  const standardValidations: SpreadsheetDataValidationRule[] = []
+  const x14Validations: SpreadsheetDataValidationRule[] = []
+  for (const rule of allValidations) {
+    if (isCrossSheetValidationRule(rule)) {
+      x14Validations.push(rule)
+    } else {
+      standardValidations.push(rule)
+    }
+  }
+  const dataValidationsEl =
+    standardValidations.length > 0 ? buildDataValidationsElement(standardValidations) : undefined
+  wsChildren = upsertWorksheetChild(wsChildren, 'dataValidations', dataValidationsEl)
+  wsChildren = patchWorksheetX14DataValidations(wsChildren, x14Validations)
+
   // 8. Update <dimension ref="..."/>.
   const dimRef =
     maxRow0 >= 0 && maxCol0 >= 0
@@ -747,6 +769,116 @@ function patchWorksheetXml(
     wsRoot.attrs.xmlns = NS_SPREADSHEETML
   }
   return wsRoot
+}
+
+function buildDataValidationAttrs(
+  rule: SpreadsheetDataValidationRule,
+  includeSqref: boolean
+): Record<string, string | number | undefined> {
+  const attrs: Record<string, string | number | undefined> = {}
+  if (rule.type !== 'any') {
+    attrs.type = rule.type
+  }
+  const needsOperator =
+    rule.type === 'whole' ||
+    rule.type === 'decimal' ||
+    rule.type === 'date' ||
+    rule.type === 'time' ||
+    rule.type === 'textLength'
+  if (needsOperator && rule.operator && rule.operator !== 'between') {
+    attrs.operator = rule.operator
+  }
+  if (rule.allowBlank) {
+    attrs.allowBlank = 1
+  }
+  // OOXML showDropDown is inverted: omit when showing dropdown, emit "1" ONLY when hidden.
+  if (rule.type === 'list' && rule.showDropDown === false) {
+    attrs.showDropDown = 1
+  }
+  if (rule.showInputMessage) {
+    attrs.showInputMessage = 1
+  }
+  if (rule.showErrorMessage) {
+    attrs.showErrorMessage = 1
+  }
+  if (rule.errorStyle && rule.errorStyle !== 'stop') {
+    attrs.errorStyle = rule.errorStyle
+  }
+  if (rule.promptTitle !== undefined && rule.promptTitle.length > 0) {
+    attrs.promptTitle = rule.promptTitle
+  }
+  if (rule.prompt !== undefined && rule.prompt.length > 0) {
+    attrs.prompt = rule.prompt
+  }
+  if (rule.errorTitle !== undefined && rule.errorTitle.length > 0) {
+    attrs.errorTitle = rule.errorTitle
+  }
+  if (rule.error !== undefined && rule.error.length > 0) {
+    attrs.error = rule.error
+  }
+  if (includeSqref) {
+    attrs.sqref = formatSqref(rule.ranges)
+  }
+  return attrs
+}
+
+function buildDataValidationsElement(rules: readonly SpreadsheetDataValidationRule[]): XmlElement {
+  const children: XmlElement[] = rules.map((rule) => {
+    const dvChildren: XmlElement[] = []
+    if (rule.formula1 !== undefined && rule.formula1.length > 0) {
+      dvChildren.push(el('formula1', null, rule.formula1))
+    }
+    if (rule.formula2 !== undefined && rule.formula2.length > 0) {
+      dvChildren.push(el('formula2', null, rule.formula2))
+    }
+    return el('dataValidation', buildDataValidationAttrs(rule, true), dvChildren)
+  })
+  return el('dataValidations', { count: children.length }, children)
+}
+
+function patchWorksheetX14DataValidations(
+  wsChildren: XmlElement[],
+  x14Rules: readonly SpreadsheetDataValidationRule[]
+): XmlElement[] {
+  const existingExtLst = wsChildren.find((child) => getLocalName(child.name) === 'extLst')
+  const targetUriUpper = X14_DATA_VALIDATIONS_EXT_URI.toUpperCase()
+  const preservedExts: XmlElement[] = []
+
+  if (existingExtLst !== undefined) {
+    for (const extEl of findChildrenLocal(existingExtLst, 'ext')) {
+      const uri = getAttrLocal(extEl, 'uri')?.toUpperCase()
+      const hasX14Dv = findChildLocal(extEl, 'dataValidations') !== undefined
+      if (uri === targetUriUpper || hasX14Dv) {
+        continue
+      }
+      preservedExts.push(cloneElement(extEl))
+    }
+  }
+
+  if (x14Rules.length > 0) {
+    const dvEls = x14Rules.map((rule) => {
+      const dvChildren: XmlElement[] = []
+      if (rule.formula1 !== undefined && rule.formula1.length > 0) {
+        dvChildren.push(el('x14:formula1', null, [el('xm:f', null, rule.formula1)]))
+      }
+      if (rule.formula2 !== undefined && rule.formula2.length > 0) {
+        dvChildren.push(el('x14:formula2', null, [el('xm:f', null, rule.formula2)]))
+      }
+      dvChildren.push(el('xm:sqref', null, formatSqref(rule.ranges)))
+      return el('x14:dataValidation', buildDataValidationAttrs(rule, false), dvChildren)
+    })
+
+    preservedExts.push(
+      el(
+        'ext',
+        { uri: X14_DATA_VALIDATIONS_EXT_URI, 'xmlns:x14': NS_X14 },
+        [el('x14:dataValidations', { count: dvEls.length, 'xmlns:xm': NS_XM }, dvEls)]
+      )
+    )
+  }
+
+  const nextExtLst = preservedExts.length > 0 ? el('extLst', null, preservedExts) : undefined
+  return upsertWorksheetChild(wsChildren, 'extLst', nextExtLst)
 }
 
 function buildCustomFilterElements(criterion: SpreadsheetFilterCriterion): XmlElement[] {

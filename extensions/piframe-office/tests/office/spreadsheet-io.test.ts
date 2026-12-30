@@ -1080,3 +1080,238 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
     expect(sheet.cells.D1?.style).toEqual({ color: '#000000', fill: '#FEF3C7' })
   })
 })
+
+
+describe('xlsx dataValidations round-trip and patching', () => {
+  it('round-trips standard dataValidations with all fields and verifies inverted showDropDown XML semantics', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Tasks',
+          cells: {
+            A1: { value: 'Status', display: 'Status' },
+            A2: { value: 'Open', display: 'Open' }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5,
+          dataValidations: [
+            {
+              ranges: [
+                { startRow: 1, startCol: 0, endRow: 20, endCol: 0 },
+                { startRow: 1, startCol: 2, endRow: 20, endCol: 2 }
+              ],
+              type: 'list',
+              formula1: '"Urgent!,Normal,Low"',
+              allowBlank: true,
+              showDropDown: true,
+              showInputMessage: true,
+              promptTitle: 'Choose status',
+              prompt: 'Pick one option',
+              showErrorMessage: true,
+              errorStyle: 'stop',
+              errorTitle: 'Bad Status',
+              error: 'Must be Urgent!, Normal, or Low'
+            },
+            {
+              ranges: [{ startRow: 1, startCol: 1, endRow: 20, endCol: 1 }],
+              type: 'list',
+              formula1: '"Yes,No"',
+              allowBlank: false,
+              showDropDown: false,
+              showErrorMessage: true,
+              errorStyle: 'warning',
+              errorTitle: 'Check',
+              error: 'Expected Yes or No'
+            },
+            {
+              ranges: [{ startRow: 1, startCol: 3, endRow: 20, endCol: 3 }],
+              type: 'whole',
+              operator: 'between',
+              formula1: '1',
+              formula2: '100',
+              allowBlank: true,
+              showErrorMessage: true,
+              errorStyle: 'information'
+            },
+            {
+              ranges: [{ startRow: 1, startCol: 4, endRow: 20, endCol: 4 }],
+              type: 'custom',
+              formula1: 'E2>0',
+              allowBlank: false,
+              showErrorMessage: true,
+              errorStyle: 'stop'
+            }
+          ]
+        }
+      ]
+    }
+
+    const buf = await writeXlsxBuffer(wb)
+    const zip = await ZipArchive.fromBuffer(buf)
+    const wsXml = zip.readText('xl/worksheets/sheet1.xml')!
+    const wsRoot = parseXml(wsXml)
+    const dvs = findChild(wsRoot, 'dataValidations')
+    expect(dvs).toBeDefined()
+    const dvEls = findChildren(dvs!, 'dataValidation')
+    expect(dvEls).toHaveLength(4)
+
+    // Review Focus #1 & #2: showDropDown: true omits showDropDown="1", quoted "Urgent!" stays in standard <dataValidations>
+    expect(getAttr(dvEls[0]!, 'showDropDown')).toBeUndefined()
+    expect(getAttr(dvEls[0]!, 'sqref')).toBe('A2:A21 C2:C21')
+    expect(findChild(wsRoot, 'extLst')).toBeUndefined()
+
+    // Review Focus #1: showDropDown: false emits showDropDown="1"
+    expect(getAttr(dvEls[1]!, 'showDropDown')).toBe('1')
+    expect(getAttr(dvEls[1]!, 'errorStyle')).toBe('warning')
+
+    const { workbook: roundTripped } = await readXlsxBuffer(buf)
+    const rules = roundTripped.sheets[0]!.dataValidations!
+    expect(rules).toHaveLength(4)
+    expect(rules[0]).toMatchObject({
+      ranges: [
+        { startRow: 1, startCol: 0, endRow: 20, endCol: 0 },
+        { startRow: 1, startCol: 2, endRow: 20, endCol: 2 }
+      ],
+      type: 'list',
+      formula1: '"Urgent!,Normal,Low"',
+      allowBlank: true,
+      showDropDown: true,
+      showInputMessage: true,
+      promptTitle: 'Choose status',
+      prompt: 'Pick one option',
+      showErrorMessage: true,
+      errorStyle: 'stop',
+      errorTitle: 'Bad Status',
+      error: 'Must be Urgent!, Normal, or Low'
+    })
+    expect(rules[1]).toMatchObject({
+      type: 'list',
+      formula1: '"Yes,No"',
+      allowBlank: false,
+      showDropDown: false,
+      errorStyle: 'warning'
+    })
+    expect(rules[2]).toMatchObject({
+      type: 'whole',
+      operator: 'between',
+      formula1: '1',
+      formula2: '100',
+      errorStyle: 'information'
+    })
+    expect(rules[3]).toMatchObject({
+      type: 'custom',
+      formula1: 'E2>0',
+      allowBlank: false
+    })
+  })
+
+  it('round-trips cross-sheet x14:dataValidations and preserves sibling <ext> entries on in-place patch', async () => {
+    const sparklineExtUri = '{05C60535-1F16-4fd2-B633-F4F36F0B64E0}'
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '1')])])]),
+      el('extLst', null, [
+        el('ext', { uri: sparklineExtUri }, [el('x14:sparklineGroups')])
+      ])
+    ])
+    const listsXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [
+        el('row', { r: 1 }, [el('c', { r: 'A1', t: 'inlineStr' }, [el('is', null, [el('t', null, 'Alpha')])])])
+      ])
+    ])
+    const baseBuf = buildRawXlsxArchive({
+      sheets: [
+        { name: 'Main', xml: sheetXml },
+        { name: 'Lists', xml: listsXml }
+      ]
+    })
+
+    const { workbook } = await readXlsxBuffer(baseBuf)
+    workbook.sheets[0]!.dataValidations = [
+      {
+        ranges: [{ startRow: 1, startCol: 1, endRow: 20, endCol: 1 }],
+        type: 'list',
+        formula1: 'Lists!$A$1:$A$5',
+        allowBlank: true,
+        showDropDown: true,
+        showErrorMessage: true,
+        errorStyle: 'stop'
+      },
+      {
+        ranges: [{ startRow: 1, startCol: 2, endRow: 20, endCol: 2 }],
+        type: 'list',
+        formula1: 'Lists!$B$1:$B$5',
+        allowBlank: true,
+        showDropDown: false,
+        showErrorMessage: true
+      }
+    ]
+
+    const patchedBuf = await writeXlsxBuffer(workbook, baseBuf)
+    const zip = await ZipArchive.fromBuffer(patchedBuf)
+    const wsRoot = parseXml(zip.readText('xl/worksheets/sheet1.xml')!)
+
+    // Cross-sheet rules must NOT be emitted in standard <dataValidations>
+    expect(findChild(wsRoot, 'dataValidations')).toBeUndefined()
+
+    // Sibling sparklines <ext> preserved alongside x14:dataValidations <ext>
+    const extLst = findChild(wsRoot, 'extLst')
+    expect(extLst).toBeDefined()
+    const exts = findChildren(extLst!, 'ext')
+    expect(exts).toHaveLength(2)
+    expect(exts.some((e) => getAttr(e, 'uri') === sparklineExtUri)).toBe(true)
+    const x14Ext = exts.find(
+      (e) => getAttr(e, 'uri')?.toUpperCase() === '{CCE6A557-97BC-4B89-ADB6-D9C93CAAB3DF}'
+    )
+    expect(x14Ext).toBeDefined()
+
+    const { workbook: reread } = await readXlsxBuffer(patchedBuf)
+    expect(reread.sheets[0]!.dataValidations).toHaveLength(2)
+    expect(reread.sheets[0]!.dataValidations![0]).toMatchObject({
+      type: 'list',
+      formula1: 'Lists!$A$1:$A$5',
+      showDropDown: true,
+      allowBlank: true
+    })
+    expect(reread.sheets[0]!.dataValidations![1]).toMatchObject({
+      type: 'list',
+      formula1: 'Lists!$B$1:$B$5',
+      showDropDown: false
+    })
+
+    // Removing cross-sheet validations leaves sibling <ext> intact
+    reread.sheets[0]!.dataValidations = undefined
+    const clearedBuf = await writeXlsxBuffer(reread, patchedBuf)
+    const clearedZip = await ZipArchive.fromBuffer(clearedBuf)
+    const clearedRoot = parseXml(clearedZip.readText('xl/worksheets/sheet1.xml')!)
+    const remainingExts = findChildren(findChild(clearedRoot, 'extLst')!, 'ext')
+    expect(remainingExts).toHaveLength(1)
+    expect(getAttr(remainingExts[0]!, 'uri')).toBe(sparklineExtUri)
+  })
+
+  it('round-trips full-column and full-row sqref without inflating sheet rowCount or colCount', async () => {
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '1')])])]),
+      el('dataValidations', { count: 1 }, [
+        el('dataValidation', { type: 'list', allowBlank: '1', sqref: 'B:B 2:2' }, [
+          el('formula1', null, '"Yes,No"')
+        ])
+      ])
+    ])
+    const rawBuf = buildRawXlsxArchive({ sheets: [{ name: 'Sheet1', xml: sheetXml }] })
+    const { workbook } = await readXlsxBuffer(rawBuf)
+    const sheet = workbook.sheets[0]!
+    // Review Focus #3: must not inflate rowCount/colCount
+    expect(sheet.rowCount).toBeLessThan(100)
+    expect(sheet.colCount).toBeLessThan(100)
+    expect(sheet.dataValidations).toHaveLength(1)
+
+    const outBuf = await writeXlsxBuffer(workbook, rawBuf)
+    const outZip = await ZipArchive.fromBuffer(outBuf)
+    const outRoot = parseXml(outZip.readText('xl/worksheets/sheet1.xml')!)
+    const dvEl = findChildren(findChild(outRoot, 'dataValidations')!, 'dataValidation')[0]!
+    expect(getAttr(dvEl, 'sqref')).toBe('B:B 2:2')
+  })
+})
