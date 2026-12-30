@@ -258,6 +258,7 @@ describe('piframe-diet styles.css design tokens', () => {
     expect(css).toContain('var(--sheet-surface)')
     expect(css).toContain('border-bottom: 1px solid var(--pane-divider)')
     expect(css).toContain(':where(')
+    expect(css).toContain('.pf-btn:where(:not(.pf-btn--sm):not(.pf-btn--lg))')
     expect(css).toContain('background-clip: padding-box')
     expect(css).not.toContain('.pf-btn--md')
     expect(css).not.toMatch(/background:\s*var\(--card\)/)
@@ -343,16 +344,23 @@ describe('DietApp shell and InventoryView', () => {
     await openSheet(host, 'Batches')
     expect(host.querySelector('.diet-sheet-title')?.textContent).toBe('Batches (0)')
 
-    // Open Inventory sheet and verify zero Ask Pi buttons anywhere
+    // Open Inventory sheet via PillBar -> header and main canvas become inert, focus enters sheet, and focus restores on close
+    const invTrigger = getPillButton(host, 'Inventory')
+    invTrigger.focus()
     await openSheet(host, 'Inventory')
     expect(host.querySelector('.diet-sheet-title')?.textContent).toBe('Inventory (1)')
+    expect(host.querySelector('.diet-header')?.hasAttribute('inert')).toBe(true)
+    expect(host.querySelector('.diet-header')?.getAttribute('aria-hidden')).toBe('true')
+    expect(host.querySelector('.diet-main')?.hasAttribute('inert')).toBe(true)
+    expect(host.querySelector('.diet-main')?.getAttribute('aria-hidden')).toBe('true')
+    expect(host.querySelector('.diet-sheet-dialog')?.contains(document.activeElement)).toBe(true)
     expect(
       Array.from(host.querySelectorAll('button')).find((b) =>
         b.textContent?.includes('Ask Pi')
       )
     ).toBeUndefined()
 
-    // Close sheet via Close IconButton returns to Regime canvas
+    // Close sheet via Close IconButton returns to Regime canvas, un-inerts background, and restores focus to trigger
     await act(async () => {
       click(host.querySelector('.diet-sheet-header button[aria-label="Close"]')!)
     })
@@ -360,6 +368,11 @@ describe('DietApp shell and InventoryView', () => {
     expect(
       host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
     ).toBe(true)
+    expect(host.querySelector('.diet-header')?.hasAttribute('inert')).toBe(false)
+    expect(host.querySelector('.diet-header')?.getAttribute('aria-hidden')).toBeNull()
+    expect(host.querySelector('.diet-main')?.hasAttribute('inert')).toBe(false)
+    expect(host.querySelector('.diet-main')?.getAttribute('aria-hidden')).toBeNull()
+    expect(document.activeElement).toBe(invTrigger)
     expect(mock.activeContexts.at(-1)?.tab).toBe('regime')
   })
 

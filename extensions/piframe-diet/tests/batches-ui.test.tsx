@@ -1833,4 +1833,93 @@ describe('BatchesView and BatchRestockDialog', () => {
       ]
     })
   })
+
+  it('does not resurrect NewBatchDialog, AddRecipeDialog, or BatchRestockDialog when closing and reopening Batches sheet', async () => {
+    const chicken = makeChickenRecipe()
+    const oats = makeOatsRecipe()
+    const active = wrapWithLiveRequirements(
+      {
+        id: 'bat-resurrect',
+        title: 'Sunday Prep',
+        status: 'in_progress',
+        dishes: [{ dishId: 'dsh-1', recipeId: chicken.id, portions: 2, ingredientChoices: {} }],
+        createdAt: '2026-12-28T09:00:00.000Z',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        preparedAt: null,
+        cancelledAt: null
+      },
+      [chicken, oats],
+      []
+    )
+    const { ctx } = makeMockCtx({
+      snapshot: {
+        inventory: [],
+        recipes: [chicken, oats],
+        batches: [active],
+        batchPortionUsage: {},
+        regimeDates: []
+      }
+    })
+
+    await act(async () => {
+      root.render(<DietApp ctx={ctx} />)
+    })
+    await flushPromises()
+
+    const closeSheetBtn = () =>
+      host.querySelector('.diet-sheet-header button[aria-label="Close"]') as HTMLButtonElement
+
+    // 1. Open NewBatchDialog -> close sheet -> reopen Batches -> must stay closed
+    await act(async () => {
+      findPillButton(host, 'Batches').click()
+    })
+    await flushPromises()
+    await act(async () => {
+      findButtonByText('New Batch', host.querySelector('.diet-sheet-header')!)!.click()
+    })
+    expect(queryNestedDialog()).not.toBeNull()
+    await act(async () => {
+      closeSheetBtn().click()
+    })
+    await flushPromises()
+    expect(queryNestedDialog()).toBeNull()
+    await act(async () => {
+      findPillButton(host, 'Batches').click()
+    })
+    await flushPromises()
+    expect(queryNestedDialog()).toBeNull()
+
+    // 2. Open AddRecipeDialog -> switch to Inventory -> return to Batches -> must stay closed
+    const batchesPane = host.querySelector('[data-diet-pane="batches"]')!
+    await act(async () => {
+      findButtonByText('Add Recipe', batchesPane)!.click()
+    })
+    expect(queryNestedDialog()).not.toBeNull()
+    await act(async () => {
+      findPillButton(host, 'Inventory').click()
+    })
+    await flushPromises()
+    expect(queryNestedDialog()).toBeNull()
+    await act(async () => {
+      findPillButton(host, 'Batches').click()
+    })
+    await flushPromises()
+    expect(queryNestedDialog()).toBeNull()
+
+    // 3. Open BatchRestockDialog -> close sheet -> reopen Batches -> must stay closed
+    await act(async () => {
+      ;(batchesPane.querySelector('button[aria-label="Restock Chicken Breast"]') as HTMLButtonElement).click()
+    })
+    expect(queryNestedDialog()).not.toBeNull()
+    await act(async () => {
+      closeSheetBtn().click()
+    })
+    await flushPromises()
+    expect(queryNestedDialog()).toBeNull()
+    await act(async () => {
+      findPillButton(host, 'Batches').click()
+    })
+    await flushPromises()
+    expect(queryNestedDialog()).toBeNull()
+  })
 })

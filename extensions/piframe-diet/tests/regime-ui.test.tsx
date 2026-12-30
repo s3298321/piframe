@@ -648,13 +648,23 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       await flush()
       expect(mock.activeContexts.at(-1)?.regimeDate).toBe(fixture.yesterday)
 
-      // Header Today button jumps back to today and scrolls today into view
+      // Clicking Today returns to today and stays enabled even while today is already selected so users who scrolled away can re-center
+      const todayBtn = findButtonByText('Today', host.querySelector('.diet-header')!)!
       scrollSpy.mockClear()
       await act(async () => {
-        click(findButtonByText('Today', host.querySelector('.diet-header')!)!)
+        click(todayBtn)
       })
       await flush()
       expect(mock.activeContexts.at(-1)?.regimeDate).toBe(today)
+      expect(scrollSpy).toHaveBeenCalled()
+
+      // Even while already on today, Today button remains enabled and re-centers today on click
+      expect(todayBtn.disabled).toBe(false)
+      scrollSpy.mockClear()
+      await act(async () => {
+        click(todayBtn)
+      })
+      await flush()
       expect(scrollSpy).toHaveBeenCalled()
 
       // Load earlier and Load more expand the rail by 30 days each
@@ -667,17 +677,18 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       })
       expect(rail.querySelectorAll('.diet-day-row')).toHaveLength(121)
 
-      // Far diet_navigate({ tab: 'regime', date }) auto-expands the rail to render that far date
-      const farDate = shiftCalendarDate(today, -120)
-      expect(rail.querySelector(`.diet-day-row[data-date="${farDate}"]`)).toBeNull()
+      // Far diet_navigate({ tab: 'regime', date }) (>1500 days in the future) re-centers the rail cleanly without silent truncation
+      const farFutureDate = shiftCalendarDate(today, 2000)
+      expect(rail.querySelector(`.diet-day-row[data-date="${farFutureDate}"]`)).toBeNull()
       scrollSpy.mockClear()
       await act(async () => {
-        await mock.navigate('navigate', { tab: 'regime', date: farDate })
+        await mock.navigate('navigate', { tab: 'regime', date: farFutureDate })
       })
       await flush()
-      const farRow = rail.querySelector(`.diet-day-row[data-date="${farDate}"]`)
+      const farRow = rail.querySelector(`.diet-day-row[data-date="${farFutureDate}"]`)
       expect(farRow).not.toBeNull()
       expect(farRow?.getAttribute('aria-pressed')).toBe('true')
+      expect(rail.querySelectorAll('.diet-day-row').length).toBeLessThanOrEqual(90)
       expect(scrollSpy).toHaveBeenCalled()
     } finally {
       HTMLElement.prototype.scrollIntoView = originalScrollIntoView

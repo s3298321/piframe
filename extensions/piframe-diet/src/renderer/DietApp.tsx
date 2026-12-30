@@ -53,6 +53,7 @@ export interface DietAppProps {
 
 export function DietApp({ ctx }: DietAppProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const headerRef = useRef<HTMLElement | null>(null)
   const regimePaneRef = useRef<HTMLDivElement | null>(null)
   const inventoryPaneRef = useRef<HTMLDivElement | null>(null)
   const cookbookPaneRef = useRef<HTMLDivElement | null>(null)
@@ -201,6 +202,22 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
   }, [rpcClient, activeTab, openSheet, selectedRecipeId, selectedBatchId, selectedRegimeDate])
 
   useLayoutEffect(() => {
+    const backgroundRegions: Array<HTMLElement | null> = [
+      headerRef.current,
+      regimePaneRef.current
+    ]
+    const sheetOpen = openSheet !== null
+    for (const el of backgroundRegions) {
+      if (!el) continue
+      const htmlEl = el as HTMLElement & { inert?: boolean }
+      htmlEl.inert = sheetOpen
+      if (sheetOpen) {
+        el.setAttribute('inert', '')
+      } else {
+        el.removeAttribute('inert')
+      }
+    }
+
     const panes: Array<[HTMLDivElement | null, DietSheetKind]> = [
       [inventoryPaneRef.current, 'inventory'],
       [cookbookPaneRef.current, 'cookbook'],
@@ -260,12 +277,15 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
 
   return (
     <div ref={containerRef} className="diet-root" data-diet-tab={activeTab}>
-      <header className="diet-header">
+      <header
+        ref={headerRef}
+        className="diet-header"
+        aria-hidden={openSheet !== null ? true : undefined}
+      >
         <div className="diet-header-left">
           <PillBar className="diet-header-nav-pill" ariaLabel="Date navigation">
             <Button
               variant="ghost"
-              disabled={selectedRegimeDate === todayIso}
               onClick={() => handleJumpToDate(todayIso)}
             >
               Today
@@ -335,7 +355,12 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
         </div>
       )}
 
-      <main ref={regimePaneRef} className="diet-main" data-diet-pane="regime">
+      <main
+        ref={regimePaneRef}
+        className="diet-main"
+        data-diet-pane="regime"
+        aria-hidden={openSheet !== null ? true : undefined}
+      >
         <RegimeView
           isActive={openSheet === null}
           selectedDate={selectedRegimeDate}

@@ -84,11 +84,11 @@
 
 /* Keep @piframe/ui .pf-pill-bar button sizing intact while unifying inline controls */
 :where(.diet-root, .diet-dialog, .diet-popover)
-  .pf-btn:not(.pf-btn--sm):not(.pf-btn--lg),
+  .pf-btn:where(:not(.pf-btn--sm):not(.pf-btn--lg)),
 :where(.diet-root, .diet-dialog, .diet-popover)
-  .pf-input:not(.pf-input--sm):not(.pf-input--lg),
+  .pf-input:where(:not(.pf-input--sm):not(.pf-input--lg)),
 :where(.diet-root, .diet-dialog, .diet-popover)
-  .pf-select:not(.pf-select--sm) {
+  .pf-select:where(:not(.pf-select--sm)) {
   height: var(--pf-control-h-md, 28px);
   font-size: 0.78rem;
   font-weight: 500;
@@ -599,6 +599,7 @@
   background: var(--sheet-bg);
   color: var(--fg);
   box-shadow: var(--pf-shadow-xl);
+  outline: none;
   --chip-bg: var(--sheet-surface);
 }
 

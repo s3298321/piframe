@@ -50,6 +50,8 @@ export function DietSheetModal({
 }: DietSheetModalProps): JSX.Element {
   const backdropRef = useRef<HTMLDivElement | null>(null)
   const dialogRef = useRef<HTMLDivElement | null>(null)
+  const prevOpenSheetRef = useRef<DietSheetKind | null>(null)
+  const returnFocusElRef = useRef<HTMLElement | null>(null)
 
   const { isClosing, animateClose } = usePopupOriginMotion({
     hostRef,
@@ -78,6 +80,37 @@ export function DietSheetModal({
     if (openSheet === null || isClosing) return
     animateClose(onClose)
   }, [openSheet, isClosing, animateClose, onClose])
+
+  useEffect(() => {
+    const prev = prevOpenSheetRef.current
+    prevOpenSheetRef.current = openSheet
+
+    if (openSheet !== null) {
+      if (origin?.element) {
+        returnFocusElRef.current = origin.element
+      } else if (
+        prev === null &&
+        typeof document !== 'undefined' &&
+        document.activeElement instanceof HTMLElement
+      ) {
+        returnFocusElRef.current = document.activeElement
+      }
+      const dialog = dialogRef.current
+      if (
+        dialog &&
+        !isWorkspaceInert(hostRef.current) &&
+        (!document.activeElement || !dialog.contains(document.activeElement))
+      ) {
+        dialog.focus({ preventScroll: true })
+      }
+    } else if (prev !== null) {
+      const target = returnFocusElRef.current
+      returnFocusElRef.current = null
+      if (target && target.isConnected && !isWorkspaceInert(target)) {
+        target.focus({ preventScroll: true })
+      }
+    }
+  }, [openSheet, openSeq, origin, hostRef])
 
   useEffect(() => {
     if (openSheet === null || isClosing) return
@@ -120,6 +153,7 @@ export function DietSheetModal({
         aria-modal={isParked ? undefined : 'true'}
         aria-label={title || 'Diet sheet'}
         data-sheet-kind={openSheet ?? ''}
+        tabIndex={isParked ? undefined : -1}
       >
         <div className="diet-sheet-header">
           <h2 className="diet-sheet-title">{title}</h2>

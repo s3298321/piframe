@@ -657,6 +657,9 @@ export function BatchesView({
   useEffect(() => {
     if (!isActive) {
       setConfirmKind(null)
+      setNewBatchOpen(false)
+      setAddRecipeOpen(false)
+      setRestockTarget(null)
     }
   }, [isActive])
 

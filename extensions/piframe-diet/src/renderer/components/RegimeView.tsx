@@ -55,6 +55,16 @@ const SOURCE_BADGE: Record<RegimeEntrySource, { label: string; tone: BadgeTone }
 const INITIAL_RAIL_RADIUS_DAYS = 30
 const EXPAND_RAIL_STEP_DAYS = 30
 const AUTO_EXPAND_PADDING_DAYS = 14
+const RECENTER_JUMP_THRESHOLD_DAYS = 180
+const MAX_RAIL_SPAN_DAYS = 365
+
+function daysBetween(startIso: string, endIso: string): number {
+  const [sy, sm, sd] = startIso.split('-').map(Number)
+  const [ey, em, ed] = endIso.split('-').map(Number)
+  const startUtc = Date.UTC(sy, sm - 1, sd)
+  const endUtc = Date.UTC(ey, em - 1, ed)
+  return Math.round((endUtc - startUtc) / 86_400_000)
+}
 
 function formatMacroTotals(totals: RegimeMacroTotals): string {
   return `${roundMacro(totals.macros.protein)}g P · ${roundMacro(totals.macros.carbs)}g C · ${roundMacro(totals.macros.fat)}g F · ${totals.kcal} kcal`
@@ -195,12 +205,32 @@ export function RegimeView({
     }
   }, [isActive])
 
-  // Auto-expand the vertical date rail whenever selectedDate jumps outside [rangeStart, rangeEnd]
+  // Auto-expand or re-center the vertical date rail whenever selectedDate jumps outside [rangeStart, rangeEnd]
   useEffect(() => {
     if (selectedDate < rangeStart) {
-      setRangeStart(shiftCalendarDate(selectedDate, -AUTO_EXPAND_PADDING_DAYS))
+      const jumpDist = daysBetween(selectedDate, rangeStart)
+      const nextStart = shiftCalendarDate(selectedDate, -AUTO_EXPAND_PADDING_DAYS)
+      if (
+        jumpDist > RECENTER_JUMP_THRESHOLD_DAYS ||
+        daysBetween(nextStart, rangeEnd) > MAX_RAIL_SPAN_DAYS
+      ) {
+        setRangeStart(shiftCalendarDate(selectedDate, -INITIAL_RAIL_RADIUS_DAYS))
+        setRangeEnd(shiftCalendarDate(selectedDate, INITIAL_RAIL_RADIUS_DAYS))
+      } else {
+        setRangeStart(nextStart)
+      }
     } else if (selectedDate > rangeEnd) {
-      setRangeEnd(shiftCalendarDate(selectedDate, AUTO_EXPAND_PADDING_DAYS))
+      const jumpDist = daysBetween(rangeEnd, selectedDate)
+      const nextEnd = shiftCalendarDate(selectedDate, AUTO_EXPAND_PADDING_DAYS)
+      if (
+        jumpDist > RECENTER_JUMP_THRESHOLD_DAYS ||
+        daysBetween(rangeStart, nextEnd) > MAX_RAIL_SPAN_DAYS
+      ) {
+        setRangeStart(shiftCalendarDate(selectedDate, -INITIAL_RAIL_RADIUS_DAYS))
+        setRangeEnd(shiftCalendarDate(selectedDate, INITIAL_RAIL_RADIUS_DAYS))
+      } else {
+        setRangeEnd(nextEnd)
+      }
     }
   }, [selectedDate, rangeStart, rangeEnd])
 
@@ -405,6 +435,22 @@ export function RegimeView({
     }
   }
 
+  const handleLoadEarlier = (): void => {
+    const nextStart = shiftCalendarDate(rangeStart, -EXPAND_RAIL_STEP_DAYS)
+    setRangeStart(nextStart)
+    if (daysBetween(nextStart, rangeEnd) > MAX_RAIL_SPAN_DAYS) {
+      setRangeEnd(shiftCalendarDate(nextStart, MAX_RAIL_SPAN_DAYS))
+    }
+  }
+
+  const handleLoadMore = (): void => {
+    const nextEnd = shiftCalendarDate(rangeEnd, EXPAND_RAIL_STEP_DAYS)
+    setRangeEnd(nextEnd)
+    if (daysBetween(rangeStart, nextEnd) > MAX_RAIL_SPAN_DAYS) {
+      setRangeStart(shiftCalendarDate(nextEnd, -MAX_RAIL_SPAN_DAYS))
+    }
+  }
+
   return (
     <div className="diet-stage">
       <aside ref={railRef} className="diet-date-rail" aria-label="Date timeline">
@@ -412,9 +458,7 @@ export function RegimeView({
           variant="ghost"
           size="sm"
           className="diet-rail-edge-btn"
-          onClick={() =>
-            setRangeStart((prev) => shiftCalendarDate(prev, -EXPAND_RAIL_STEP_DAYS))
-          }
+          onClick={handleLoadEarlier}
         >
           Load earlier
         </Button>
@@ -458,9 +502,7 @@ export function RegimeView({
           variant="ghost"
           size="sm"
           className="diet-rail-edge-btn"
-          onClick={() =>
-            setRangeEnd((prev) => shiftCalendarDate(prev, EXPAND_RAIL_STEP_DAYS))
-          }
+          onClick={handleLoadMore}
         >
           Load more
         </Button>
