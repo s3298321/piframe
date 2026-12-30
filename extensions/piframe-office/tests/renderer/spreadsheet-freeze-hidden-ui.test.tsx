@@ -258,4 +258,180 @@ describe('SpreadsheetEditor Freeze Panes & Hidden Columns/Rows UI', () => {
     expect(typeof readFileSync).toBe('function')
     expect(typeof path.resolve).toBe('function')
   })
+
+  it('freezes top row, first col, active selection, unfreezes via toolbar Freeze menu, and renders 4 quadrants with zero duplicates', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Sales',
+          cells: {
+            A1: { value: 'Region', display: 'Region' },
+            B1: { value: 'Owner', display: 'Owner' },
+            C1: { value: 'Q1', display: 'Q1' },
+            A2: { value: 'North', display: 'North' },
+            B2: { value: 'Alice', display: 'Alice' },
+            C2: { value: 100, display: '100' },
+            A3: { value: 'South', display: 'South' },
+            B3: { value: 'Bob', display: 'Bob' },
+            C3: { value: 200, display: '200' }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 30,
+          colCount: 10
+        }
+      ]
+    }
+    const onChange = vi.fn<(wb: SpreadsheetWorkbookData) => void>()
+    renderEditor(wb, { onChange })
+    await flushUi()
+
+    const freezeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Freeze panes"]')!
+    expect(freezeBtn).toBeTruthy()
+
+    // Open Freeze menu: Unfreeze Panes starts disabled
+    act(() => {
+      freezeBtn.click()
+    })
+    await flushUi()
+    const menu = host.querySelector('.sheet-freeze-menu')!
+    expect(menu).toBeTruthy()
+    const unfreezeInit = [...menu.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Unfreeze Panes')
+    )!
+    expect(unfreezeInit.disabled).toBe(true)
+
+    // Click Freeze Top Row
+    const freezeTopRow = [...menu.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Freeze Top Row')
+    )!
+    act(() => {
+      freezeTopRow.click()
+    })
+    await flushUi()
+    expect(onChange.mock.calls.at(-1)![0].sheets[0]!.freezePane).toEqual({ rows: 1, cols: 0 })
+    const topPane = host.querySelector('.sheet-frozen-rows-pane')!
+    expect(topPane).toBeTruthy()
+    expect(topPane.querySelector('.sheet-cell[data-row="0"][data-col="0"]')).toBeTruthy()
+    expect(host.querySelector('.sheet-cells-layer .sheet-cell[data-row="0"][data-col="0"]')).toBeNull()
+
+    // Select C3 (row 2, col 2) and click Freeze Panes -> 2 rows x 2 cols
+    clickCell(host, 2, 2)
+    await flushUi()
+    act(() => {
+      freezeBtn.click()
+    })
+    await flushUi()
+    const freezeAtSel = [...host.querySelectorAll<HTMLButtonElement>('.sheet-freeze-menu button')].find(
+      (b) => b.textContent?.includes('Freeze Panes') && !b.textContent?.includes('Unfreeze')
+    )!
+    act(() => {
+      freezeAtSel.click()
+    })
+    await flushUi()
+    expect(onChange.mock.calls.at(-1)![0].sheets[0]!.freezePane).toEqual({ rows: 2, cols: 2 })
+
+    // Verify all 4 quadrants hold their disjoint cells with zero duplicates
+    const corner = host.querySelector('.sheet-frozen-corner-sticky')!
+    const topRows = host.querySelector('.sheet-frozen-rows-pane')!
+    const leftCols = host.querySelector('.sheet-frozen-cols-pane')!
+    const body = host.querySelector('.sheet-cells-layer')!
+    expect(corner.querySelector('.sheet-cell[data-row="0"][data-col="0"]')).toBeTruthy()
+    expect(corner.querySelector('.sheet-cell[data-row="1"][data-col="1"]')).toBeTruthy()
+    expect(topRows.querySelector('.sheet-cell[data-row="0"][data-col="2"]')).toBeTruthy()
+    expect(leftCols.querySelector('.sheet-cell[data-row="2"][data-col="0"]')).toBeTruthy()
+    expect(body.querySelector('.sheet-cell[data-row="2"][data-col="2"]')).toBeTruthy()
+
+    const renderedAddresses = [...host.querySelectorAll<HTMLElement>('.sheet-cell')].map(
+      (el) => el.dataset.cell
+    )
+    expect(new Set(renderedAddresses).size).toBe(renderedAddresses.length)
+
+    // Unfreeze Panes removes frozen layers; Undo restores them
+    act(() => {
+      freezeBtn.click()
+    })
+    await flushUi()
+    const unfreezeBtn = [...host.querySelectorAll<HTMLButtonElement>('.sheet-freeze-menu button')].find(
+      (b) => b.textContent?.includes('Unfreeze Panes')
+    )!
+    expect(unfreezeBtn.disabled).toBe(false)
+    act(() => {
+      unfreezeBtn.click()
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-frozen-rows-pane')).toBeNull()
+    expect(host.querySelector('.sheet-frozen-corner-sticky')).toBeNull()
+
+    act(() => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!.click()
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-frozen-corner-sticky')).toBeTruthy()
+  })
+
+  it('renders active cell rect, inline editor, AutoFilter trigger, and Data Validation trigger inside the frozen pane quadrant and uses valid CSS tokens', async () => {
+    const css = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/components/spreadsheet-editor.css'),
+      'utf8'
+    )
+    expect(css).not.toContain('--bg-elevated')
+    expect(css).not.toContain('--surface')
+    expect(css).not.toContain('var(--text)')
+
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Tasks',
+          cells: {
+            A1: { value: 'Status', display: 'Status' },
+            B1: { value: 'Owner', display: 'Owner' },
+            A2: { value: 'Open', display: 'Open' }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 30,
+          colCount: 10,
+          freezePane: { rows: 1, cols: 0 },
+          autoFilter: {
+            range: { startRow: 0, startCol: 0, endRow: 10, endCol: 1 },
+            columns: {}
+          },
+          dataValidations: [
+            {
+              ranges: [{ startRow: 0, startCol: 0, endRow: 10, endCol: 0 }],
+              type: 'list',
+              formula1: '"Open,Closed"',
+              allowBlank: true,
+              showDropDown: true
+            }
+          ]
+        }
+      ]
+    }
+    renderEditor(wb)
+    await flushUi()
+
+    // Review Focus #5: click A1 inside frozen row 1 -> active ring, AutoFilter, DV chevron, and inline editor all live in .sheet-frozen-rows-pane
+    const topPane = host.querySelector('.sheet-frozen-rows-pane')!
+    expect(topPane).toBeTruthy()
+    clickCell(host, 0, 0)
+    await flushUi()
+
+    expect(topPane.querySelector('.sheet-active-cell-rect')).toBeTruthy()
+    expect(host.querySelector('.sheet-cells-layer .sheet-active-cell-rect')).toBeNull()
+    expect(topPane.querySelector('.sheet-filter-trigger')).toBeTruthy()
+    expect(topPane.querySelector('button[aria-label="Open dropdown list"]')).toBeTruthy()
+
+    // Double-click A1 -> inline editor renders inside .sheet-frozen-rows-pane
+    const a1Cell = topPane.querySelector<HTMLElement>('.sheet-cell[data-row="0"][data-col="0"]')!
+    act(() => {
+      a1Cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+    await flushUi()
+    expect(topPane.querySelector('.sheet-cell-editor')).toBeTruthy()
+    expect(host.querySelector('.sheet-cells-layer .sheet-cell-editor')).toBeNull()
+  })
 })

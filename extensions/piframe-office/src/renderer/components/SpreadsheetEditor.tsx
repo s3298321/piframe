@@ -65,6 +65,7 @@ import {
   setCellInput,
   setColWidth,
   setDataValidation,
+  setFreezePane,
   sortAutoFilterByColor,
   sortAutoFilterByColumn,
   sortSheetByColumn,
@@ -460,6 +461,7 @@ export function SpreadsheetEditor({
   const [pendingValidationAlert, setPendingValidationAlert] =
     useState<PendingValidationAlert | null>(null)
   const [dvDialogOpen, setDvDialogOpen] = useState(false)
+  const [freezeMenuOpen, setFreezeMenuOpen] = useState(false)
   const [showInvalidHighlight, setShowInvalidHighlight] = useState(false)
 
   const [resizingCol, setResizingCol] = useState<{ col: number; width: number } | null>(null)
@@ -547,6 +549,25 @@ export function SpreadsheetEditor({
 
   const totalGridWidth = colOffsets[totalCols] ?? 0
   const totalGridHeight = rowOffsets[totalRows] ?? 0
+
+  const frozenRows = Math.min(
+    Math.max(0, Math.floor(activeSheet.freezePane?.rows ?? 0)),
+    Math.max(0, totalRows - 1)
+  )
+  const frozenCols = Math.min(
+    Math.max(0, Math.floor(activeSheet.freezePane?.cols ?? 0)),
+    Math.max(0, totalCols - 1)
+  )
+  const frozenHeight = rowOffsets[frozenRows] ?? 0
+  const frozenWidth = colOffsets[frozenCols] ?? 0
+  const frozenRowsRef = useRef(frozenRows)
+  frozenRowsRef.current = frozenRows
+  const frozenColsRef = useRef(frozenCols)
+  frozenColsRef.current = frozenCols
+  const frozenHeightRef = useRef(frozenHeight)
+  frozenHeightRef.current = frozenHeight
+  const frozenWidthRef = useRef(frozenWidth)
+  frozenWidthRef.current = frozenWidth
 
   const mergeLookup = useMemo(() => {
     const anchorMap = new Map<string, SpreadsheetMergeRange>()
@@ -642,6 +663,7 @@ export function SpreadsheetEditor({
     setDvDropdown(null)
     setPendingValidationAlert(null)
     setDvDialogOpen(false)
+    setFreezeMenuOpen(false)
     setRenamingSheetIdx(null)
     setBannerDismissed(false)
   }, [vaultPath, file.path, file.workbook, reloadVersion])
@@ -765,22 +787,31 @@ export function SpreadsheetEditor({
     const cellTop = offsetsY[row] ?? 0
     const cellBottom = offsetsY[row + 1] ?? cellTop + DEFAULT_ROW_HEIGHT
 
-    const visibleWidth = Math.max(0, el.clientWidth - ROW_HEADER_WIDTH)
-    const visibleHeight = Math.max(0, el.clientHeight - COL_HEADER_HEIGHT)
+    const fRows = frozenRowsRef.current
+    const fCols = frozenColsRef.current
+    const fHeight = frozenHeightRef.current
+    const fWidth = frozenWidthRef.current
+
+    const visibleWidth = Math.max(0, el.clientWidth - ROW_HEADER_WIDTH - fWidth)
+    const visibleHeight = Math.max(0, el.clientHeight - COL_HEADER_HEIGHT - fHeight)
 
     let nextScrollLeft = el.scrollLeft
     let nextScrollTop = el.scrollTop
 
-    if (cellLeft < nextScrollLeft) {
-      nextScrollLeft = cellLeft
-    } else if (cellRight > nextScrollLeft + visibleWidth) {
-      nextScrollLeft = Math.max(0, cellRight - visibleWidth)
+    if (col >= fCols) {
+      if (cellLeft < nextScrollLeft + fWidth) {
+        nextScrollLeft = Math.max(0, cellLeft - fWidth)
+      } else if (cellRight > nextScrollLeft + fWidth + visibleWidth) {
+        nextScrollLeft = Math.max(0, cellRight - fWidth - visibleWidth)
+      }
     }
 
-    if (cellTop < nextScrollTop) {
-      nextScrollTop = cellTop
-    } else if (cellBottom > nextScrollTop + visibleHeight) {
-      nextScrollTop = Math.max(0, cellBottom - visibleHeight)
+    if (row >= fRows) {
+      if (cellTop < nextScrollTop + fHeight) {
+        nextScrollTop = Math.max(0, cellTop - fHeight)
+      } else if (cellBottom > nextScrollTop + fHeight + visibleHeight) {
+        nextScrollTop = Math.max(0, cellBottom - fHeight - visibleHeight)
+      }
     }
 
     if (nextScrollLeft !== el.scrollLeft) el.scrollLeft = nextScrollLeft
@@ -939,19 +970,23 @@ export function SpreadsheetEditor({
 
   // Close popovers and context menus on outside click or Escape.
   useEffect(() => {
-    if (!colorMenu && !contextMenu) return
+    if (!colorMenu && !contextMenu && !freezeMenuOpen) return
     const onPointerDown = (event: PointerEvent): void => {
+      if (editorRootRef.current?.closest('[inert]')) return
       const target = event.target as Node | null
-      if (colorMenu && toolbarRef.current && target && !toolbarRef.current.contains(target)) {
+      if ((colorMenu || freezeMenuOpen) && toolbarRef.current && target && !toolbarRef.current.contains(target)) {
         setColorMenu(null)
+        setFreezeMenuOpen(false)
       }
       if (contextMenu && contextMenuRef.current && target && !contextMenuRef.current.contains(target)) {
         setContextMenu(null)
       }
     }
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (editorRootRef.current?.closest('[inert]')) return
       if (event.key === 'Escape') {
         setColorMenu(null)
+        setFreezeMenuOpen(false)
         setContextMenu(null)
       }
     }
@@ -961,7 +996,7 @@ export function SpreadsheetEditor({
       document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [colorMenu, contextMenu])
+  }, [colorMenu, contextMenu, freezeMenuOpen])
 
   // Finalize drag selection on window mouseup.
   useEffect(() => {
@@ -1111,6 +1146,16 @@ export function SpreadsheetEditor({
     (rowsToUnhide?: readonly number[]): void => {
       const next = unhideRows(workbook, safeSheetIndex, rowsToUnhide)
       if (next === workbook) return
+      commitWorkbook(next)
+      viewportRef.current?.focus()
+    },
+    [workbook, safeSheetIndex, commitWorkbook]
+  )
+
+  const handleSetFreezePane = useCallback(
+    (rows: number, cols: number): void => {
+      setFreezeMenuOpen(false)
+      const next = setFreezePane(workbook, safeSheetIndex, rows > 0 || cols > 0 ? { rows, cols } : null)
       commitWorkbook(next)
       viewportRef.current?.focus()
     },
@@ -1537,6 +1582,7 @@ export function SpreadsheetEditor({
     setDvDropdown(null)
     setPendingValidationAlert(null)
     setDvDialogOpen(false)
+    setFreezeMenuOpen(false)
     setRenamingSheetIdx(null)
     if (viewportRef.current) {
       viewportRef.current.scrollLeft = 0
@@ -1723,30 +1769,49 @@ export function SpreadsheetEditor({
       })
     }
 
-    // Ensure merged cells whose body overlaps the viewport are rendered even if their anchor is scrolled past.
+    // Ensure merged cells whose body overlaps the viewport or frozen bands are rendered even if scrolled past.
     for (const merge of activeSheet.merges) {
-      if (
-        merge.endRow >= visibleWindow.startRow &&
-        merge.startRow <= visibleWindow.endRow &&
-        merge.endCol >= visibleWindow.startCol &&
-        merge.startCol <= visibleWindow.endCol
-      ) {
+      const inScrollRow = merge.endRow >= visibleWindow.startRow && merge.startRow <= visibleWindow.endRow
+      const inScrollCol = merge.endCol >= visibleWindow.startCol && merge.startCol <= visibleWindow.endCol
+      const inFrozenRow = frozenRows > 0 && merge.startRow < frozenRows
+      const inFrozenCol = frozenCols > 0 && merge.startCol < frozenCols
+      if ((inScrollRow || inFrozenRow) && (inScrollCol || inFrozenCol)) {
         const key = `${merge.startRow}:${merge.startCol}`
         addedAnchors.add(key)
         pushCell(merge.startRow, merge.startCol, merge)
       }
     }
 
-    for (let r = visibleWindow.startRow; r <= visibleWindow.endRow; r++) {
-      if (hiddenRowSet.has(r)) continue
-      for (let c = visibleWindow.startCol; c <= visibleWindow.endCol; c++) {
-        if (hiddenColSet.has(c)) continue
-        const key = `${r}:${c}`
-        if (addedAnchors.has(key) || mergeLookup.coveredSet.has(key)) continue
-        const merge = mergeLookup.anchorMap.get(key)
-        pushCell(r, c, merge)
+    const pushRowColBand = (rStart: number, rEnd: number, cStart: number, cEnd: number): void => {
+      for (let r = rStart; r <= rEnd; r++) {
+        if (hiddenRowSet.has(r)) continue
+        for (let c = cStart; c <= cEnd; c++) {
+          if (hiddenColSet.has(c)) continue
+          const key = `${r}:${c}`
+          if (addedAnchors.has(key) || mergeLookup.coveredSet.has(key)) continue
+          addedAnchors.add(key)
+          const merge = mergeLookup.anchorMap.get(key)
+          pushCell(r, c, merge)
+        }
       }
     }
+
+    // Frozen corner, frozen top rows, frozen left cols, and scrolled body
+    if (frozenRows > 0 && frozenCols > 0) {
+      pushRowColBand(0, frozenRows - 1, 0, frozenCols - 1)
+    }
+    if (frozenRows > 0) {
+      pushRowColBand(0, frozenRows - 1, Math.max(frozenCols, visibleWindow.startCol), visibleWindow.endCol)
+    }
+    if (frozenCols > 0) {
+      pushRowColBand(Math.max(frozenRows, visibleWindow.startRow), visibleWindow.endRow, 0, frozenCols - 1)
+    }
+    pushRowColBand(
+      Math.max(frozenRows, visibleWindow.startRow),
+      visibleWindow.endRow,
+      Math.max(frozenCols, visibleWindow.startCol),
+      visibleWindow.endCol
+    )
 
     return items
   }, [
@@ -1758,38 +1823,40 @@ export function SpreadsheetEditor({
     totalRows,
     totalCols,
     hiddenRowSet,
-    hiddenColSet
+    hiddenColSet,
+    frozenRows,
+    frozenCols
   ])
 
   const visibleCols = useMemo(() => {
     const cols: number[] = []
+    const added = new Set<number>()
+    for (let c = 0; c < frozenCols; c++) {
+      if (!hiddenColSet.has(c)) {
+        cols.push(c)
+        added.add(c)
+      }
+    }
     for (let c = visibleWindow.startCol; c <= visibleWindow.endCol; c++) {
-      if (!hiddenColSet.has(c)) cols.push(c)
+      if (!hiddenColSet.has(c) && !added.has(c)) cols.push(c)
     }
     return cols
-  }, [visibleWindow.startCol, visibleWindow.endCol, hiddenColSet])
+  }, [visibleWindow.startCol, visibleWindow.endCol, hiddenColSet, frozenCols])
 
   const visibleRows = useMemo(() => {
     const rows: number[] = []
+    const added = new Set<number>()
+    for (let r = 0; r < frozenRows; r++) {
+      if (!hiddenRowSet.has(r)) {
+        rows.push(r)
+        added.add(r)
+      }
+    }
     for (let r = visibleWindow.startRow; r <= visibleWindow.endRow; r++) {
-      if (!hiddenRowSet.has(r)) rows.push(r)
+      if (!hiddenRowSet.has(r) && !added.has(r)) rows.push(r)
     }
     return rows
-  }, [visibleWindow.startRow, visibleWindow.endRow, hiddenRowSet])
-
-  // Selection and active cell geometry inside cells layer.
-  const selectionBox = useMemo(() => {
-    const left = colOffsets[selection.startCol] ?? 0
-    const right = colOffsets[Math.min(selection.endCol + 1, totalCols)] ?? left + DEFAULT_COL_WIDTH
-    const top = rowOffsets[selection.startRow] ?? 0
-    const bottom = rowOffsets[Math.min(selection.endRow + 1, totalRows)] ?? top + DEFAULT_ROW_HEIGHT
-    return {
-      left,
-      top,
-      width: Math.max(1, right - left),
-      height: Math.max(1, bottom - top)
-    }
-  }, [selection, colOffsets, rowOffsets, totalCols, totalRows])
+  }, [visibleWindow.startRow, visibleWindow.endRow, hiddenRowSet, frozenRows])
 
   const activeCellBox = useMemo(() => {
     const merge = findContainingMerge(activeSheet.merges, anchor.row, anchor.col)
@@ -1813,6 +1880,483 @@ export function SpreadsheetEditor({
     selection.startRow !== selection.endRow || selection.startCol !== selection.endCol
   const isMergedSelected = hasOverlappingMerge(activeSheet.merges, selection)
   const modSymbol = isMacPlatform() ? '⌘' : 'Ctrl+'
+
+  const frozenVisibleCols = visibleCols.filter((c) => c < frozenCols)
+  const scrollVisibleCols = visibleCols.filter((c) => c >= frozenCols)
+  const frozenVisibleRows = visibleRows.filter((r) => r < frozenRows)
+  const scrollVisibleRows = visibleRows.filter((r) => r >= frozenRows)
+
+  const cornerCells: typeof visibleCells = []
+  const topRowCells: typeof visibleCells = []
+  const leftColCells: typeof visibleCells = []
+  const bodyCells: typeof visibleCells = []
+  for (const item of visibleCells) {
+    if (item.row < frozenRows && item.col < frozenCols) {
+      cornerCells.push(item)
+    } else if (item.row < frozenRows) {
+      topRowCells.push(item)
+    } else if (item.col < frozenCols) {
+      leftColCells.push(item)
+    } else {
+      bodyCells.push(item)
+    }
+  }
+
+  type GridQuadrant = 'corner' | 'topRows' | 'leftCols' | 'body'
+  const activeCellQuadrant: GridQuadrant =
+    activeCellAnchor.row < frozenRows && activeCellAnchor.col < frozenCols
+      ? 'corner'
+      : activeCellAnchor.row < frozenRows
+        ? 'topRows'
+        : activeCellAnchor.col < frozenCols
+          ? 'leftCols'
+          : 'body'
+
+  const renderColHeader = (c: number, inFrozenStrip: boolean) => {
+    const left = (inFrozenStrip ? 0 : ROW_HEADER_WIDTH) + (colOffsets[c] ?? 0)
+    const width = (colOffsets[c + 1] ?? (colOffsets[c] ?? 0) + DEFAULT_COL_WIDTH) - (colOffsets[c] ?? 0)
+    const isSelected = c >= selection.startCol && c <= selection.endCol
+    const hasHiddenRight = hiddenColSet.has(c + 1)
+    const hasHiddenLeft = c > 0 && hiddenColSet.has(c - 1)
+    return (
+      <div
+        key={c}
+        className={`sheet-col-header${isSelected ? ' selected' : ''}${
+          hasHiddenRight ? ' hidden-gap-right' : ''
+        }${hasHiddenLeft ? ' hidden-gap-left' : ''}`}
+        style={{ left, width, height: COL_HEADER_HEIGHT }}
+        role="columnheader"
+        data-col-header={c}
+        onClick={(event) => {
+          if (editingRef.current) commitInlineEdit()
+          if (event.shiftKey) {
+            selectRange({ row: 0, col: anchor.col }, { row: totalRows - 1, col: c }, false)
+          } else {
+            selectRange({ row: 0, col: c }, { row: totalRows - 1, col: c }, false)
+          }
+          viewportRef.current?.focus()
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          if (editingRef.current) commitInlineEdit()
+          selectRange({ row: 0, col: c }, { row: totalRows - 1, col: c }, false)
+          const pos = clampMenuCoords(event.clientX, event.clientY)
+          setContextMenu({ kind: 'col', x: pos.x, y: pos.y, col: c })
+        }}
+      >
+        <span>{colIndexToLetters(c)}</span>
+        <div
+          className="sheet-col-resize-handle"
+          onMouseDown={(event) => startColResize(c, event)}
+          onClick={(event) => event.stopPropagation()}
+        />
+      </div>
+    )
+  }
+
+  const renderRowHeader = (r: number) => {
+    const top = rowOffsets[r] ?? 0
+    const height = (rowOffsets[r + 1] ?? top + DEFAULT_ROW_HEIGHT) - top
+    const isSelected = r >= selection.startRow && r <= selection.endRow
+    const isFilteredRow =
+      hasFiltersActive &&
+      autoFilter !== undefined &&
+      r > autoFilter.range.startRow &&
+      r <= autoFilter.range.endRow
+    const hasHiddenBelow = hiddenRowSet.has(r + 1)
+    const hasHiddenAbove = r > 0 && hiddenRowSet.has(r - 1)
+    return (
+      <div
+        key={r}
+        className={`sheet-row-header${isSelected ? ' selected' : ''}${
+          isFilteredRow ? ' filtered' : ''
+        }${hasHiddenBelow ? ' hidden-gap-below' : ''}${
+          hasHiddenAbove ? ' hidden-gap-above' : ''
+        }`}
+        style={{ top, width: ROW_HEADER_WIDTH, height }}
+        role="rowheader"
+        data-row-header={r}
+        onClick={(event) => {
+          if (editingRef.current) commitInlineEdit()
+          if (event.shiftKey) {
+            selectRange({ row: anchor.row, col: 0 }, { row: r, col: totalCols - 1 }, false)
+          } else {
+            selectRange({ row: r, col: 0 }, { row: r, col: totalCols - 1 }, false)
+          }
+          viewportRef.current?.focus()
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          if (editingRef.current) commitInlineEdit()
+          selectRange({ row: r, col: 0 }, { row: r, col: totalCols - 1 }, false)
+          const pos = clampMenuCoords(event.clientX, event.clientY)
+          setContextMenu({ kind: 'row', x: pos.x, y: pos.y, row: r })
+        }}
+      >
+        {r + 1}
+      </div>
+    )
+  }
+
+  const renderCellItem = (item: (typeof visibleCells)[number]) => {
+    const cell = activeSheet.cells[item.address]
+    const style = cell?.style
+    const display = getCellDisplayText(cell)
+    const isNumeric = typeof cell?.value === 'number'
+    const align = style?.align ?? (isNumeric ? 'right' : 'left')
+    const isSelected =
+      item.endRow >= selection.startRow &&
+      item.row <= selection.endRow &&
+      item.endCol >= selection.startCol &&
+      item.col <= selection.endCol
+    const isMatch = findMatchSet.has(item.address)
+    const isCurrentMatch = currentMatchAddress === item.address
+
+    const inlineStyle: CSSProperties = {
+      left: item.left,
+      top: item.top,
+      width: item.width,
+      height: item.height,
+      fontWeight: style?.bold ? 700 : undefined,
+      fontStyle: style?.italic ? 'italic' : undefined,
+      textDecoration: style?.underline ? 'underline' : undefined,
+      color: style?.color || undefined,
+      backgroundColor: style?.fill || undefined
+    }
+
+    const isFilterHeader =
+      autoFilter !== undefined &&
+      item.row === autoFilter.range.startRow &&
+      item.col >= autoFilter.range.startCol &&
+      item.col <= autoFilter.range.endCol
+    const colHasFilter = isFilterHeader && Boolean(autoFilter.columns[item.col])
+    const colSort =
+      isFilterHeader && autoFilter.sort?.col === item.col ? autoFilter.sort : undefined
+    const colFilterMenuOpen = isFilterHeader && autoFilterMenu?.col === item.col
+    const invalidReason = showInvalidHighlight ? invalidCellsMap.get(item.address) : undefined
+    const isDvDropdownCell =
+      item.row === activeCellAnchor.row &&
+      item.col === activeCellAnchor.col &&
+      activeCellValidation?.type === 'list' &&
+      activeCellValidation.showDropDown !== false &&
+      !editing
+
+    const classNames = [
+      'sheet-cell',
+      `align-${align}`,
+      style?.wrap ? 'wrap' : '',
+      isFilterHeader ? 'has-filter-btn' : '',
+      isDvDropdownCell ? 'has-dv-btn' : '',
+      invalidReason ? 'sheet-cell-invalid' : '',
+      isCurrentMatch ? 'match-current' : isMatch ? 'match' : ''
+    ]
+      .filter(Boolean)
+      .join(' ')
+
+    return (
+      <div
+        key={item.address}
+        role="gridcell"
+        className={classNames}
+        style={inlineStyle}
+        data-cell={item.address}
+        data-row={item.row}
+        data-col={item.col}
+        title={invalidReason}
+        aria-selected={isSelected}
+        onMouseDown={(event) => {
+          if (event.button !== 0) return
+          event.preventDefault()
+          setContextMenu(null)
+          setColorMenu(null)
+          setAutoFilterMenu(null)
+          setDvDropdown(null)
+          if (editingRef.current) {
+            if (editingRef.current.row === item.row && editingRef.current.col === item.col) {
+              return
+            }
+            commitInlineEdit()
+          }
+          didMouseDownRef.current = true
+          isDraggingRef.current = true
+          if (event.shiftKey) {
+            setFocusCell({ row: item.endRow, col: item.endCol })
+          } else {
+            setAnchor({ row: item.row, col: item.col })
+            setFocusCell({ row: item.endRow, col: item.endCol })
+          }
+          viewportRef.current?.focus()
+        }}
+        onMouseEnter={() => {
+          if (!isDraggingRef.current) return
+          setFocusCell({ row: item.endRow, col: item.endCol })
+        }}
+        onClick={(event) => {
+          if (didMouseDownRef.current) {
+            didMouseDownRef.current = false
+            return
+          }
+          // Handles synthetic click events (e.g. React Testing Library fireEvent.click).
+          setContextMenu(null)
+          if (editingRef.current) commitInlineEdit()
+          if (event.shiftKey) {
+            selectRange(anchor, { row: item.endRow, col: item.endCol }, false)
+          } else {
+            selectRange(
+              { row: item.row, col: item.col },
+              { row: item.endRow, col: item.endCol },
+              false
+            )
+          }
+          viewportRef.current?.focus()
+        }}
+        onDoubleClick={() => {
+          startInlineEdit(item.row, item.col)
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          if (editingRef.current) commitInlineEdit()
+          const inside =
+            item.row >= selection.startRow &&
+            item.row <= selection.endRow &&
+            item.col >= selection.startCol &&
+            item.col <= selection.endCol
+          if (!inside) {
+            selectRange(
+              { row: item.row, col: item.col },
+              { row: item.endRow, col: item.endCol },
+              false
+            )
+          }
+          const pos = clampMenuCoords(event.clientX, event.clientY)
+          setContextMenu({ kind: 'cell', x: pos.x, y: pos.y, row: item.row, col: item.col })
+        }}
+      >
+        <span className="sheet-cell-text">{display}</span>
+        {isDvDropdownCell && (
+          <button
+            type="button"
+            className={`sheet-dv-dropdown-btn${isFilterHeader ? ' with-filter' : ''}${
+              dvDropdown?.row === item.row && dvDropdown?.col === item.col ? ' open' : ''
+            }`}
+            aria-label="Open dropdown list"
+            aria-expanded={dvDropdown?.row === item.row && dvDropdown?.col === item.col}
+            aria-haspopup="listbox"
+            title="Select from list (Alt+Down)"
+            onMouseDown={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+            }}
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              if (editingRef.current) commitInlineEdit()
+              setContextMenu(null)
+              setColorMenu(null)
+              setAutoFilterMenu(null)
+              if (dvDropdown?.row === item.row && dvDropdown?.col === item.col) {
+                setDvDropdown(null)
+                return
+              }
+              const cellEl = (event.currentTarget as HTMLButtonElement).parentElement
+              const rect = cellEl?.getBoundingClientRect()
+              setDvDropdown({
+                row: item.row,
+                col: item.col,
+                x: rect ? rect.left : event.clientX,
+                y: rect ? rect.bottom + 2 : event.clientY + 4,
+                minWidth: rect ? Math.max(rect.width, 160) : 180
+              })
+            }}
+          >
+            <Icon name="chevronDown" size={11} />
+          </button>
+        )}
+        {isFilterHeader && (
+          <button
+            type="button"
+            className={`sheet-filter-trigger${colHasFilter ? ' filtered' : ''}${
+              colSort ? ' sorted' : ''
+            }${colFilterMenuOpen ? ' open' : ''}`}
+            aria-label={`Filter column ${display || colIndexToLetters(item.col)}`}
+            aria-expanded={colFilterMenuOpen}
+            aria-haspopup="dialog"
+            title={
+              colHasFilter
+                ? 'Filter active — click to edit filter or sort'
+                : 'Click to filter or sort column'
+            }
+            onMouseDown={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+            }}
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              if (editingRef.current) commitInlineEdit()
+              setContextMenu(null)
+              setColorMenu(null)
+              if (autoFilterMenu?.col === item.col) {
+                setAutoFilterMenu(null)
+                return
+              }
+              const rect = (event.currentTarget as HTMLButtonElement).getBoundingClientRect()
+              const pos = clampMenuCoords(rect.right - 268, rect.bottom + 4, 276, 440)
+              setAutoFilterMenu({ col: item.col, x: pos.x, y: pos.y })
+            }}
+          >
+            {colHasFilter ? (
+              <Icon name="filter" size={11} />
+            ) : colSort?.kind === 'value' && colSort.direction === 'asc' ? (
+              <Icon name="sortAsc" size={11} />
+            ) : colSort?.kind === 'value' && colSort.direction === 'desc' ? (
+              <Icon name="sortDesc" size={11} />
+            ) : (
+              <Icon name="chevronDown" size={11} />
+            )}
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  const renderQuadrantOverlays = (quadrant: GridQuadrant) => {
+    const qStartRow = quadrant === 'corner' || quadrant === 'topRows' ? 0 : frozenRows
+    const qEndRow = quadrant === 'corner' || quadrant === 'topRows' ? frozenRows - 1 : totalRows - 1
+    const qStartCol = quadrant === 'corner' || quadrant === 'leftCols' ? 0 : frozenCols
+    const qEndCol = quadrant === 'corner' || quadrant === 'leftCols' ? frozenCols - 1 : totalCols - 1
+
+    let clippedSelection: { left: number; top: number; width: number; height: number } | null = null
+    if (isMultiCellSelection && qStartRow <= qEndRow && qStartCol <= qEndCol) {
+      const r0 = Math.max(selection.startRow, qStartRow)
+      const r1 = Math.min(selection.endRow, qEndRow)
+      const c0 = Math.max(selection.startCol, qStartCol)
+      const c1 = Math.min(selection.endCol, qEndCol)
+      if (r0 <= r1 && c0 <= c1) {
+        const left = colOffsets[c0] ?? 0
+        const right = colOffsets[Math.min(c1 + 1, totalCols)] ?? left + DEFAULT_COL_WIDTH
+        const top = rowOffsets[r0] ?? 0
+        const bottom = rowOffsets[Math.min(r1 + 1, totalRows)] ?? top + DEFAULT_ROW_HEIGHT
+        if (right > left && bottom > top) {
+          clippedSelection = { left, top, width: right - left, height: bottom - top }
+        }
+      }
+    }
+
+    const ownsActive = quadrant === activeCellQuadrant
+    const inFrozenRows = quadrant === 'corner' || quadrant === 'topRows'
+    const inFrozenCols = quadrant === 'corner' || quadrant === 'leftCols'
+
+    return (
+      <>
+        {clippedSelection && (
+          <div
+            className="sheet-selection-rect"
+            style={{
+              left: clippedSelection.left,
+              top: clippedSelection.top,
+              width: clippedSelection.width,
+              height: clippedSelection.height
+            }}
+          />
+        )}
+
+        {ownsActive && (
+          <div
+            className="sheet-active-cell-rect"
+            style={{
+              left: activeCellBox.left,
+              top: activeCellBox.top,
+              width: activeCellBox.width,
+              height: activeCellBox.height
+            }}
+          />
+        )}
+
+        {ownsActive &&
+          activeCellValidation?.showInputMessage &&
+          (activeCellValidation.promptTitle || activeCellValidation.prompt) &&
+          !editing &&
+          !dvDropdown &&
+          !contextMenu &&
+          !pendingValidationAlert &&
+          (() => {
+            const visibleBottom = viewport.scrollTop + viewport.height - COL_HEADER_HEIGHT
+            const flipAbove =
+              !inFrozenRows &&
+              activeCellBox.top + activeCellBox.height + 84 > visibleBottom &&
+              activeCellBox.top > viewport.scrollTop + frozenHeight + 64
+            const minLeft = inFrozenCols ? 4 : viewport.scrollLeft + 4
+            const maxLeft = Math.max(
+              minLeft,
+              (inFrozenCols ? 0 : viewport.scrollLeft) + viewport.width - ROW_HEADER_WIDTH - 284
+            )
+            const clampedLeft = Math.max(minLeft, Math.min(activeCellBox.left, maxLeft))
+            return (
+              <div
+                className={`sheet-dv-prompt${flipAbove ? ' sheet-dv-prompt--above' : ''}`}
+                role="status"
+                style={{
+                  left: clampedLeft,
+                  top: flipAbove
+                    ? activeCellBox.top - 4
+                    : activeCellBox.top + activeCellBox.height + 4
+                }}
+              >
+                {activeCellValidation.promptTitle && (
+                  <div className="sheet-dv-prompt-title">{activeCellValidation.promptTitle}</div>
+                )}
+                {activeCellValidation.prompt && (
+                  <div className="sheet-dv-prompt-body">{activeCellValidation.prompt}</div>
+                )}
+              </div>
+            )
+          })()}
+
+        {ownsActive && editing && !editing.fromFormulaBar && (
+          <input
+            ref={cellEditorRef}
+            className="sheet-cell-editor"
+            type="text"
+            aria-label="Cell editor"
+            style={{
+              left: activeCellBox.left,
+              top: activeCellBox.top,
+              width: Math.max(activeCellBox.width, 120),
+              height: activeCellBox.height
+            }}
+            value={editing.value}
+            onChange={(event) => {
+              const val = event.target.value
+              setEditing((prev) => (prev ? { ...prev, value: val } : null))
+            }}
+            onBlur={(event) => {
+              if (event.relatedTarget === formulaInputRef.current) return
+              commitInlineEdit()
+            }}
+            onKeyDown={(event) => {
+              const mod = event.metaKey || event.ctrlKey
+              const lowerKey = event.key.toLowerCase()
+              if (mod && (lowerKey === 's' || lowerKey === 'f')) {
+                return
+              }
+              event.stopPropagation()
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                commitInlineEdit({ dRow: event.shiftKey ? -1 : 1, dCol: 0 })
+              } else if (event.key === 'Tab') {
+                event.preventDefault()
+                commitInlineEdit({ dRow: 0, dCol: event.shiftKey ? -1 : 1 })
+              } else if (event.key === 'Escape') {
+                event.preventDefault()
+                cancelInlineEdit()
+              }
+            }}
+          />
+        )}
+      </>
+    )
+  }
 
   const showBanner = !bannerDismissed && (file.format === 'xls' || file.warnings.length > 0)
   const nonLegacyWarnings = file.warnings.filter((w) => w.code !== 'legacy-xls')
@@ -2196,11 +2740,84 @@ export function SpreadsheetEditor({
                 setColorMenu(null)
                 setAutoFilterMenu(null)
                 setDvDropdown(null)
+                setFreezeMenuOpen(false)
                 setDvDialogOpen(true)
               }}
             >
               Validation
             </Button>
+            <div className="sheet-toolbar-popover-wrap">
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="table"
+                active={frozenRows > 0 || frozenCols > 0 || freezeMenuOpen}
+                aria-label="Freeze panes"
+                aria-expanded={freezeMenuOpen}
+                aria-haspopup="menu"
+                tooltip="Freeze top rows or left columns while scrolling"
+                onClick={() => {
+                  if (editingRef.current) commitInlineEdit()
+                  setContextMenu(null)
+                  setColorMenu(null)
+                  setAutoFilterMenu(null)
+                  setDvDropdown(null)
+                  setFreezeMenuOpen((prev) => !prev)
+                }}
+              >
+                Freeze
+              </Button>
+              {freezeMenuOpen && (
+                <div className="sheet-freeze-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item sheet-freeze-menu-item"
+                    disabled={activeCellAnchor.row === 0 && activeCellAnchor.col === 0}
+                    onClick={() => handleSetFreezePane(activeCellAnchor.row, activeCellAnchor.col)}
+                  >
+                    <span className="sheet-freeze-menu-label">Freeze Panes</span>
+                    <span className="sheet-freeze-menu-sub">
+                      {activeCellAnchor.row === 0 && activeCellAnchor.col === 0
+                        ? 'Select a cell below or right of A1'
+                        : `Keep rows above & cols left of ${activeAddress}`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => handleSetFreezePane(1, 0)}
+                  >
+                    <span>
+                      {frozenRows === 1 && frozenCols === 0 ? '✓ Freeze Top Row' : 'Freeze Top Row'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => handleSetFreezePane(0, 1)}
+                  >
+                    <span>
+                      {frozenRows === 0 && frozenCols === 1
+                        ? '✓ Freeze First Column'
+                        : 'Freeze First Column'}
+                    </span>
+                  </button>
+                  <div className="sheet-context-sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    disabled={frozenRows === 0 && frozenCols === 0}
+                    onClick={() => handleSetFreezePane(0, 0)}
+                  >
+                    Unfreeze Panes
+                  </button>
+                </div>
+              )}
+            </div>
           </ToolbarGroup>
 
           <ToolbarGroup className="sheet-toolbar-right">
@@ -2371,52 +2988,77 @@ export function SpreadsheetEditor({
                 viewportRef.current?.focus()
               }}
             />
-            {visibleCols.map((c) => {
-              const left = ROW_HEADER_WIDTH + (colOffsets[c] ?? 0)
-              const width = (colOffsets[c + 1] ?? left + DEFAULT_COL_WIDTH) - (colOffsets[c] ?? 0)
-              const isSelected = c >= selection.startCol && c <= selection.endCol
-              const hasHiddenRight = hiddenColSet.has(c + 1)
-              const hasHiddenLeft = c > 0 && hiddenColSet.has(c - 1)
-              return (
-                <div
-                  key={c}
-                  className={`sheet-col-header${isSelected ? ' selected' : ''}${
-                    hasHiddenRight ? ' hidden-gap-right' : ''
-                  }${hasHiddenLeft ? ' hidden-gap-left' : ''}`}
-                  style={{ left, width, height: COL_HEADER_HEIGHT }}
-                  role="columnheader"
-                  data-col-header={c}
-                  onClick={(event) => {
-                    if (editingRef.current) commitInlineEdit()
-                    if (event.shiftKey) {
-                      selectRange(
-                        { row: 0, col: anchor.col },
-                        { row: totalRows - 1, col: c },
-                        false
-                      )
-                    } else {
-                      selectRange({ row: 0, col: c }, { row: totalRows - 1, col: c }, false)
-                    }
-                    viewportRef.current?.focus()
-                  }}
-                  onContextMenu={(event) => {
-                    event.preventDefault()
-                    if (editingRef.current) commitInlineEdit()
-                    selectRange({ row: 0, col: c }, { row: totalRows - 1, col: c }, false)
-                    const pos = clampMenuCoords(event.clientX, event.clientY)
-                    setContextMenu({ kind: 'col', x: pos.x, y: pos.y, col: c })
-                  }}
-                >
-                  <span>{colIndexToLetters(c)}</span>
-                  <div
-                    className="sheet-col-resize-handle"
-                    onMouseDown={(event) => startColResize(c, event)}
-                    onClick={(event) => event.stopPropagation()}
-                  />
-                </div>
-              )
-            })}
+            {frozenCols > 0 && frozenWidth > 0 && (
+              <div
+                className="sheet-col-headers-frozen"
+                style={{ width: frozenWidth, height: COL_HEADER_HEIGHT }}
+              >
+                {frozenVisibleCols.map((c) => renderColHeader(c, true))}
+              </div>
+            )}
+            {scrollVisibleCols.map((c) => renderColHeader(c, false))}
           </div>
+
+          {frozenRows > 0 && frozenHeight > 0 && (
+            <div
+              className="sheet-frozen-rows-sticky"
+              style={{
+                width: ROW_HEADER_WIDTH + totalGridWidth,
+                height: frozenHeight,
+                marginBottom: -frozenHeight
+              }}
+            >
+              <div
+                className="sheet-frozen-rows-pane"
+                style={{
+                  left: ROW_HEADER_WIDTH,
+                  width: totalGridWidth,
+                  height: frozenHeight
+                }}
+              >
+                {topRowCells.map(renderCellItem)}
+                {renderQuadrantOverlays('topRows')}
+              </div>
+            </div>
+          )}
+
+          {frozenCols > 0 && frozenWidth > 0 && (
+            <div
+              className="sheet-frozen-cols-sticky"
+              style={{
+                width: frozenWidth,
+                height: totalGridHeight,
+                marginLeft: ROW_HEADER_WIDTH,
+                marginBottom: -totalGridHeight
+              }}
+            >
+              <div
+                className="sheet-frozen-cols-pane"
+                style={{
+                  width: frozenWidth,
+                  height: totalGridHeight
+                }}
+              >
+                {leftColCells.map(renderCellItem)}
+                {renderQuadrantOverlays('leftCols')}
+              </div>
+            </div>
+          )}
+
+          {frozenRows > 0 && frozenCols > 0 && frozenHeight > 0 && frozenWidth > 0 && (
+            <div
+              className="sheet-frozen-corner-sticky"
+              style={{
+                width: frozenWidth,
+                height: frozenHeight,
+                marginLeft: ROW_HEADER_WIDTH,
+                marginBottom: -frozenHeight
+              }}
+            >
+              {cornerCells.map(renderCellItem)}
+              {renderQuadrantOverlays('corner')}
+            </div>
+          )}
 
           <div
             className="sheet-row-headers"
@@ -2425,53 +3067,15 @@ export function SpreadsheetEditor({
               height: totalGridHeight
             }}
           >
-            {visibleRows.map((r) => {
-              const top = rowOffsets[r] ?? 0
-              const height = (rowOffsets[r + 1] ?? top + DEFAULT_ROW_HEIGHT) - top
-              const isSelected = r >= selection.startRow && r <= selection.endRow
-              const isFilteredRow =
-                hasFiltersActive &&
-                autoFilter !== undefined &&
-                r > autoFilter.range.startRow &&
-                r <= autoFilter.range.endRow
-              const hasHiddenBelow = hiddenRowSet.has(r + 1)
-              const hasHiddenAbove = r > 0 && hiddenRowSet.has(r - 1)
-              return (
-                <div
-                  key={r}
-                  className={`sheet-row-header${isSelected ? ' selected' : ''}${
-                    isFilteredRow ? ' filtered' : ''
-                  }${hasHiddenBelow ? ' hidden-gap-below' : ''}${
-                    hasHiddenAbove ? ' hidden-gap-above' : ''
-                  }`}
-                  style={{ top, width: ROW_HEADER_WIDTH, height }}
-                  role="rowheader"
-                  data-row-header={r}
-                  onClick={(event) => {
-                    if (editingRef.current) commitInlineEdit()
-                    if (event.shiftKey) {
-                      selectRange(
-                        { row: anchor.row, col: 0 },
-                        { row: r, col: totalCols - 1 },
-                        false
-                      )
-                    } else {
-                      selectRange({ row: r, col: 0 }, { row: r, col: totalCols - 1 }, false)
-                    }
-                    viewportRef.current?.focus()
-                  }}
-                  onContextMenu={(event) => {
-                    event.preventDefault()
-                    if (editingRef.current) commitInlineEdit()
-                    selectRange({ row: r, col: 0 }, { row: r, col: totalCols - 1 }, false)
-                    const pos = clampMenuCoords(event.clientX, event.clientY)
-                    setContextMenu({ kind: 'row', x: pos.x, y: pos.y, row: r })
-                  }}
-                >
-                  {r + 1}
-                </div>
-              )
-            })}
+            {frozenRows > 0 && frozenHeight > 0 && (
+              <div
+                className="sheet-row-headers-frozen"
+                style={{ width: ROW_HEADER_WIDTH, height: frozenHeight }}
+              >
+                {frozenVisibleRows.map(renderRowHeader)}
+              </div>
+            )}
+            {scrollVisibleRows.map(renderRowHeader)}
           </div>
 
           <div
@@ -2483,333 +3087,8 @@ export function SpreadsheetEditor({
               height: totalGridHeight
             }}
           >
-            {visibleCells.map((item) => {
-              const cell = activeSheet.cells[item.address]
-              const style = cell?.style
-              const display = getCellDisplayText(cell)
-              const isNumeric = typeof cell?.value === 'number'
-              const align = style?.align ?? (isNumeric ? 'right' : 'left')
-              const isSelected =
-                item.endRow >= selection.startRow &&
-                item.row <= selection.endRow &&
-                item.endCol >= selection.startCol &&
-                item.col <= selection.endCol
-              const isMatch = findMatchSet.has(item.address)
-              const isCurrentMatch = currentMatchAddress === item.address
-
-              const inlineStyle: CSSProperties = {
-                left: item.left,
-                top: item.top,
-                width: item.width,
-                height: item.height,
-                fontWeight: style?.bold ? 700 : undefined,
-                fontStyle: style?.italic ? 'italic' : undefined,
-                textDecoration: style?.underline ? 'underline' : undefined,
-                color: style?.color || undefined,
-                backgroundColor: style?.fill || undefined
-              }
-
-              const isFilterHeader =
-                autoFilter !== undefined &&
-                item.row === autoFilter.range.startRow &&
-                item.col >= autoFilter.range.startCol &&
-                item.col <= autoFilter.range.endCol
-              const colHasFilter = isFilterHeader && Boolean(autoFilter.columns[item.col])
-              const colSort =
-                isFilterHeader && autoFilter.sort?.col === item.col ? autoFilter.sort : undefined
-              const colFilterMenuOpen = isFilterHeader && autoFilterMenu?.col === item.col
-              const invalidReason = showInvalidHighlight ? invalidCellsMap.get(item.address) : undefined
-              const isDvDropdownCell =
-                item.row === activeCellAnchor.row &&
-                item.col === activeCellAnchor.col &&
-                activeCellValidation?.type === 'list' &&
-                activeCellValidation.showDropDown !== false &&
-                !editing
-
-              const classNames = [
-                'sheet-cell',
-                `align-${align}`,
-                style?.wrap ? 'wrap' : '',
-                isFilterHeader ? 'has-filter-btn' : '',
-                isDvDropdownCell ? 'has-dv-btn' : '',
-                invalidReason ? 'sheet-cell-invalid' : '',
-                isCurrentMatch ? 'match-current' : isMatch ? 'match' : ''
-              ]
-                .filter(Boolean)
-                .join(' ')
-
-              return (
-                <div
-                  key={item.address}
-                  role="gridcell"
-                  className={classNames}
-                  style={inlineStyle}
-                  data-cell={item.address}
-                  data-row={item.row}
-                  data-col={item.col}
-                  title={invalidReason}
-                  aria-selected={isSelected}
-                  onMouseDown={(event) => {
-                    if (event.button !== 0) return
-                    event.preventDefault()
-                    setContextMenu(null)
-                    setColorMenu(null)
-                    setAutoFilterMenu(null)
-                    setDvDropdown(null)
-                    if (editingRef.current) {
-                      if (editingRef.current.row === item.row && editingRef.current.col === item.col) {
-                        return
-                      }
-                      commitInlineEdit()
-                    }
-                    didMouseDownRef.current = true
-                    isDraggingRef.current = true
-                    if (event.shiftKey) {
-                      setFocusCell({ row: item.endRow, col: item.endCol })
-                    } else {
-                      setAnchor({ row: item.row, col: item.col })
-                      setFocusCell({ row: item.endRow, col: item.endCol })
-                    }
-                    viewportRef.current?.focus()
-                  }}
-                  onMouseEnter={() => {
-                    if (!isDraggingRef.current) return
-                    setFocusCell({ row: item.endRow, col: item.endCol })
-                  }}
-                  onClick={(event) => {
-                    if (didMouseDownRef.current) {
-                      didMouseDownRef.current = false
-                      return
-                    }
-                    // Handles synthetic click events (e.g. React Testing Library fireEvent.click).
-                    setContextMenu(null)
-                    if (editingRef.current) commitInlineEdit()
-                    if (event.shiftKey) {
-                      selectRange(anchor, { row: item.endRow, col: item.endCol }, false)
-                    } else {
-                      selectRange(
-                        { row: item.row, col: item.col },
-                        { row: item.endRow, col: item.endCol },
-                        false
-                      )
-                    }
-                    viewportRef.current?.focus()
-                  }}
-                  onDoubleClick={() => {
-                    startInlineEdit(item.row, item.col)
-                  }}
-                  onContextMenu={(event) => {
-                    event.preventDefault()
-                    if (editingRef.current) commitInlineEdit()
-                    const inside =
-                      item.row >= selection.startRow &&
-                      item.row <= selection.endRow &&
-                      item.col >= selection.startCol &&
-                      item.col <= selection.endCol
-                    if (!inside) {
-                      selectRange(
-                        { row: item.row, col: item.col },
-                        { row: item.endRow, col: item.endCol },
-                        false
-                      )
-                    }
-                    const pos = clampMenuCoords(event.clientX, event.clientY)
-                    setContextMenu({ kind: 'cell', x: pos.x, y: pos.y, row: item.row, col: item.col })
-                  }}
-                >
-                    <span className="sheet-cell-text">{display}</span>
-                  {isDvDropdownCell && (
-                    <button
-                      type="button"
-                      className={`sheet-dv-dropdown-btn${isFilterHeader ? ' with-filter' : ''}${
-                        dvDropdown?.row === item.row && dvDropdown?.col === item.col ? ' open' : ''
-                      }`}
-                      aria-label="Open dropdown list"
-                      aria-expanded={dvDropdown?.row === item.row && dvDropdown?.col === item.col}
-                      aria-haspopup="listbox"
-                      title="Select from list (Alt+Down)"
-                      onMouseDown={(event) => {
-                        event.preventDefault()
-                        event.stopPropagation()
-                      }}
-                      onClick={(event) => {
-                        event.preventDefault()
-                        event.stopPropagation()
-                        if (editingRef.current) commitInlineEdit()
-                        setContextMenu(null)
-                        setColorMenu(null)
-                        setAutoFilterMenu(null)
-                        if (dvDropdown?.row === item.row && dvDropdown?.col === item.col) {
-                          setDvDropdown(null)
-                          return
-                        }
-                        const cellEl = (event.currentTarget as HTMLButtonElement).parentElement
-                        const rect = cellEl?.getBoundingClientRect()
-                        setDvDropdown({
-                          row: item.row,
-                          col: item.col,
-                          x: rect ? rect.left : event.clientX,
-                          y: rect ? rect.bottom + 2 : event.clientY + 4,
-                          minWidth: rect ? Math.max(rect.width, 160) : 180
-                        })
-                      }}
-                    >
-                      <Icon name="chevronDown" size={11} />
-                    </button>
-                  )}
-                  {isFilterHeader && (
-                    <button
-                      type="button"
-                      className={`sheet-filter-trigger${colHasFilter ? ' filtered' : ''}${
-                        colSort ? ' sorted' : ''
-                      }${colFilterMenuOpen ? ' open' : ''}`}
-                      aria-label={`Filter column ${display || colIndexToLetters(item.col)}`}
-                      aria-expanded={colFilterMenuOpen}
-                      aria-haspopup="dialog"
-                      title={
-                        colHasFilter
-                          ? 'Filter active — click to edit filter or sort'
-                          : 'Click to filter or sort column'
-                      }
-                      onMouseDown={(event) => {
-                        event.preventDefault()
-                        event.stopPropagation()
-                      }}
-                      onClick={(event) => {
-                        event.preventDefault()
-                        event.stopPropagation()
-                        if (editingRef.current) commitInlineEdit()
-                        setContextMenu(null)
-                        setColorMenu(null)
-                        if (autoFilterMenu?.col === item.col) {
-                          setAutoFilterMenu(null)
-                          return
-                        }
-                        const rect = (
-                          event.currentTarget as HTMLButtonElement
-                        ).getBoundingClientRect()
-                        const pos = clampMenuCoords(rect.right - 268, rect.bottom + 4, 276, 440)
-                        setAutoFilterMenu({ col: item.col, x: pos.x, y: pos.y })
-                      }}
-                    >
-                      {colHasFilter ? (
-                        <Icon name="filter" size={11} />
-                      ) : colSort?.kind === 'value' && colSort.direction === 'asc' ? (
-                        <Icon name="sortAsc" size={11} />
-                      ) : colSort?.kind === 'value' && colSort.direction === 'desc' ? (
-                        <Icon name="sortDesc" size={11} />
-                      ) : (
-                        <Icon name="chevronDown" size={11} />
-                      )}
-                    </button>
-                  )}
-                </div>
-              )
-            })}
-
-            {isMultiCellSelection && (
-              <div
-                className="sheet-selection-rect"
-                style={{
-                  left: selectionBox.left,
-                  top: selectionBox.top,
-                  width: selectionBox.width,
-                  height: selectionBox.height
-                }}
-              />
-            )}
-
-            <div
-              className="sheet-active-cell-rect"
-              style={{
-                left: activeCellBox.left,
-                top: activeCellBox.top,
-                width: activeCellBox.width,
-                height: activeCellBox.height
-              }}
-            />
-
-            {activeCellValidation?.showInputMessage &&
-              (activeCellValidation.promptTitle || activeCellValidation.prompt) &&
-              !editing &&
-              !dvDropdown &&
-              !contextMenu &&
-              !pendingValidationAlert &&
-              (() => {
-                const visibleBottom = viewport.scrollTop + viewport.height - COL_HEADER_HEIGHT
-                const flipAbove =
-                  activeCellBox.top + activeCellBox.height + 84 > visibleBottom &&
-                  activeCellBox.top > viewport.scrollTop + 64
-                const maxLeft = Math.max(
-                  viewport.scrollLeft + 4,
-                  viewport.scrollLeft + viewport.width - ROW_HEADER_WIDTH - 284
-                )
-                const clampedLeft = Math.max(
-                  viewport.scrollLeft + 4,
-                  Math.min(activeCellBox.left, maxLeft)
-                )
-                return (
-                  <div
-                    className={`sheet-dv-prompt${flipAbove ? ' sheet-dv-prompt--above' : ''}`}
-                    role="status"
-                    style={{
-                      left: clampedLeft,
-                      top: flipAbove
-                        ? activeCellBox.top - 4
-                        : activeCellBox.top + activeCellBox.height + 4
-                    }}
-                  >
-                    {activeCellValidation.promptTitle && (
-                      <div className="sheet-dv-prompt-title">{activeCellValidation.promptTitle}</div>
-                    )}
-                    {activeCellValidation.prompt && (
-                      <div className="sheet-dv-prompt-body">{activeCellValidation.prompt}</div>
-                    )}
-                  </div>
-                )
-              })()}
-
-            {editing && !editing.fromFormulaBar && (
-              <input
-                ref={cellEditorRef}
-                className="sheet-cell-editor"
-                type="text"
-                aria-label="Cell editor"
-                style={{
-                  left: activeCellBox.left,
-                  top: activeCellBox.top,
-                  width: Math.max(activeCellBox.width, 120),
-                  height: activeCellBox.height
-                }}
-                value={editing.value}
-                onChange={(event) => {
-                  const val = event.target.value
-                  setEditing((prev) => (prev ? { ...prev, value: val } : null))
-                }}
-                onBlur={(event) => {
-                  if (event.relatedTarget === formulaInputRef.current) return
-                  commitInlineEdit()
-                }}
-                onKeyDown={(event) => {
-                  const mod = event.metaKey || event.ctrlKey
-                  const lowerKey = event.key.toLowerCase()
-                  if (mod && (lowerKey === 's' || lowerKey === 'f')) {
-                    return
-                  }
-                  event.stopPropagation()
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    commitInlineEdit({ dRow: event.shiftKey ? -1 : 1, dCol: 0 })
-                  } else if (event.key === 'Tab') {
-                    event.preventDefault()
-                    commitInlineEdit({ dRow: 0, dCol: event.shiftKey ? -1 : 1 })
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault()
-                    cancelInlineEdit()
-                  }
-                }}
-              />
-            )}
+            {bodyCells.map(renderCellItem)}
+            {renderQuadrantOverlays('body')}
           </div>
         </div>
       </div>

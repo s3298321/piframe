@@ -1196,3 +1196,139 @@
 .sheet-row-header.hidden-gap-above {
   box-shadow: inset 0 3px 0 0 var(--accent);
 }
+
+/* ============================================================================
+   Freeze Panes (Single-Scroll CSS Sticky 4-Quadrant Layers + Toolbar Menu)
+   ============================================================================ */
+
+.sheet-toolbar-popover-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sheet-freeze-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 2100;
+  min-width: 224px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sheet-freeze-menu-item {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.sheet-freeze-menu-label {
+  font-weight: 500;
+}
+
+.sheet-freeze-menu-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.sheet-col-headers {
+  display: flex;
+  z-index: 10;
+}
+
+.sheet-corner-cell {
+  flex: none;
+  z-index: 14;
+}
+
+.sheet-col-headers-frozen {
+  position: sticky;
+  flex: none;
+  left: 46px;
+  top: 0;
+  z-index: 12;
+  background: var(--card);
+  border-right: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  pointer-events: auto;
+}
+
+.sheet-row-headers {
+  z-index: 9;
+}
+
+.sheet-row-headers-frozen {
+  position: sticky;
+  top: 26px;
+  left: 0;
+  z-index: 11;
+  background: var(--card);
+  border-bottom: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.sheet-frozen-cols-sticky {
+  position: sticky;
+  left: 46px;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.sheet-frozen-cols-pane {
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: var(--bg);
+  border-right: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  pointer-events: auto;
+  overflow: visible;
+}
+
+.sheet-frozen-rows-sticky {
+  position: sticky;
+  top: 26px;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.sheet-frozen-rows-pane {
+  position: absolute;
+  top: 0;
+  background: var(--bg);
+  border-bottom: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  pointer-events: auto;
+  overflow: visible;
+}
+
+.sheet-frozen-corner-sticky {
+  position: sticky;
+  top: 26px;
+  left: 46px;
+  z-index: 6;
+  background: var(--bg);
+  border-right: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-bottom: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  overflow: visible;
+}
+
+.sheet-frozen-rows-pane input.sheet-cell-editor,
+.sheet-frozen-cols-pane input.sheet-cell-editor,
+.sheet-frozen-corner-sticky input.sheet-cell-editor {
+  position: absolute;
+  z-index: 5;
+  padding: 0 6px;
+  border: 2px solid var(--accent);
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--sheet-default-fg);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  outline: none;
+  box-sizing: border-box;
+}
