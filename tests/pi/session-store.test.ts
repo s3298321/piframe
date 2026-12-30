@@ -7,8 +7,12 @@ import { SessionSearchIndex } from '../../src/main/pi/session-search'
 import { ensureSessionsDir, getPiDefaultSessionDir } from '../../src/main/pi/session-dir'
 import {
   buildMessagesFromBranch,
+  convertRawAgentMessage,
+  deriveFallbackTitleFromText,
+  extractInlineAttachmentsFromPrompt,
   extractInlineQuoteFromPrompt,
   findToolResultOutputInBranch,
+  formatAttachmentsPrefix,
   parseSessionJsonl,
   readSessionMessagesFromDisk,
   readToolResultOutputFromDisk,
@@ -391,5 +395,112 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
     expect(
       readToolResultOutputFromDisk(sessionFile, 'tc-long', { id: 'wrong-id', vault: vaultDir })
     ).toBeNull()
+  })
+
+  it('formats and round-trips [Attached files] headers with special/Unicode names, quotes, images, and bounded disk existence checks', () => {
+    const piframeHome = path.join(tmpDir, 'piframe-home')
+    const stagedPath = path.join(
+      piframeHome,
+      'chat-attachments',
+      'sess-att',
+      'att1',
+      'Q4 Report (final): v2.pdf'
+    )
+    mkdirSync(path.dirname(stagedPath), { recursive: true })
+    writeFileSync(stagedPath, Buffer.from('%PDF-1.4-hello'))
+
+    const vaultDoc = path.join(vaultDir, 'docs', '日本語 file.csv')
+    mkdirSync(path.dirname(vaultDoc), { recursive: true })
+    writeFileSync(vaultDoc, 'a,b\n1,2\n')
+
+    const prefix = formatAttachmentsPrefix([
+      { source: 'staged', path: stagedPath },
+      { source: 'vault', path: 'docs/日本語 file.csv' }
+    ])
+    expect(prefix).toBe(
+      `[Attached files]\n- [attached] ${stagedPath}\n- [vault] docs/日本語 file.csv`
+    )
+
+    // Compose with quote and user text
+    const quotePrefix = formatQuotePrefix({
+      source: 'editor',
+      filePath: 'docs/日本語 file.csv',
+      lineStart: 1,
+      lineEnd: 2,
+      text: 'a,b'
+    })
+    const composed = `${prefix}\n\n${quotePrefix}Summarize both.`
+
+    const parsed = extractInlineAttachmentsFromPrompt(composed, 'u1', {
+      vaultPath: vaultDir,
+      piframeHomeDir: piframeHome,
+      checkDisk: true
+    })
+    expect(parsed.attachments).toHaveLength(2)
+    expect(parsed.attachments[0]).toMatchObject({
+      kind: 'file',
+      source: 'staged',
+      name: 'Q4 Report (final): v2.pdf',
+      filePath: stagedPath,
+      size: 14,
+      missing: false
+    })
+    expect(parsed.attachments[1]).toMatchObject({
+      kind: 'file',
+      source: 'vault',
+      name: '日本語 file.csv',
+      filePath: 'docs/日本語 file.csv',
+      size: 8,
+      missing: false
+    })
+
+    // Quotes compose cleanly after stripping [Attached files]
+    const quoteParsed = extractInlineQuoteFromPrompt(parsed.text)
+    expect(quoteParsed.text).toBe('Summarize both.')
+    expect(quoteParsed.quote?.filePath).toBe('docs/日本語 file.csv')
+
+    // Mixed image + file user message via convertRawAgentMessage
+    const mixed = convertRawAgentMessage(
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: composed },
+          { type: 'image', data: Buffer.from('png').toString('base64'), mimeType: 'image/png' }
+        ],
+        timestamp: 2000
+      },
+      'u-mixed',
+      2000,
+      { vaultPath: vaultDir, piframeHomeDir: piframeHome, checkDisk: true }
+    )
+    expect(mixed?.text).toBe('Summarize both.')
+    expect(mixed?.quote?.filePath).toBe('docs/日本語 file.csv')
+    expect(mixed?.attachments?.map((a) => a.kind)).toEqual(['file', 'file', 'image'])
+
+    // After deleting staged file, checkDisk marks it missing; out-of-root paths are never probed and marked missing
+    rmSync(stagedPath)
+    const outsideFile = path.join(tmpDir, 'outside.txt')
+    writeFileSync(outsideFile, 'secret')
+    const afterCleanup = extractInlineAttachmentsFromPrompt(
+      `[Attached files]\n- [attached] ${stagedPath}\n- [attached] ${outsideFile}`,
+      'u2',
+      { vaultPath: vaultDir, piframeHomeDir: piframeHome, checkDisk: true }
+    )
+    expect(afterCleanup.text).toBe('')
+    expect(afterCleanup.attachments[0]).toMatchObject({ missing: true, size: 0 })
+    expect(afterCleanup.attachments[1]).toMatchObject({ missing: true, size: 0 })
+
+    // Fallback titles skip [Attached files] boilerplate
+    expect(
+      deriveFallbackTitleFromText(`[Attached files]\n- [attached] ${stagedPath}`)
+    ).toBe('Q4 Report (final): v2.pdf')
+    expect(
+      deriveFallbackTitleFromText(
+        `[Attached files]\n- [attached] ${stagedPath}\n- [vault] docs/日本語 file.csv`
+      )
+    ).toBe('[Attached 2 files]')
+    expect(deriveFallbackTitleFromText(`${prefix}\n\nAnalyze this report`)).toBe(
+      'Analyze this report'
+    )
   })
 })
