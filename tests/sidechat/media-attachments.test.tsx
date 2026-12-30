@@ -381,9 +381,11 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
           id: 'openai',
           name: 'OpenAI',
           available: true,
-          transport: 'realtime',
+          transport: 'webrtc-sdp',
           defaultModel: 'gpt-4o-transcribe',
-          models: [{ id: 'gpt-4o-transcribe', name: 'GPT-4o Transcribe' }]
+          models: [
+            { id: 'gpt-4o-transcribe', name: 'GPT-4o Transcribe', transport: 'webrtc-sdp' }
+          ]
         }
       ]
     })
@@ -731,5 +733,98 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
 
     expect(latestChat!.messages[0]?.attachments?.[0]?.missing).toBe(true)
     expect(latestChat!.messages[0]?.attachments?.[1]?.missing).toBe(false)
+  })
+
+  it('shows per-session attached file stats and cleans them up from the three-dot session popover', async () => {
+    const getSessionAttachmentStatsMock = vi
+      .fn()
+      .mockResolvedValueOnce({ fileCount: 2, totalBytes: 2048, sessionCount: 1 })
+      .mockResolvedValueOnce({ fileCount: 0, totalBytes: 0, sessionCount: 0 })
+    const cleanupSessionAttachmentsMock = vi.fn(async () => ({
+      removedFiles: 2,
+      freedBytes: 2048,
+      removedSessions: 1
+    }))
+
+    ;(window as unknown as { piframe: Record<string, unknown> }).piframe = {
+      pi: {
+        stageMedia: stageMediaMock,
+        stageVaultMedia: stageVaultMediaMock,
+        discardMedia: discardMediaMock,
+        pickAttachments: pickAttachmentsMock,
+        revealAttachment: revealAttachmentMock,
+        getLiveState: vi.fn(async () => null),
+        getSessionAttachmentStats: getSessionAttachmentStatsMock,
+        cleanupSessionAttachments: cleanupSessionAttachmentsMock,
+        onEvent: vi.fn(() => () => {})
+      }
+    }
+
+    const chat = makeChatState()
+    await act(async () => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={vi.fn()}
+          onAskAbout={vi.fn()}
+          onWidthChange={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+
+    const moreBtn = container.querySelector<HTMLButtonElement>('button.sidechat-more')!
+    await act(async () => {
+      moreBtn.click()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const popover = document.body.querySelector('.sidechat-session-popover')!
+    expect(popover).not.toBeNull()
+    expect(getSessionAttachmentStatsMock).toHaveBeenCalledWith(chat.activeId)
+    expect(popover.textContent).toContain('Attached files')
+    expect(popover.textContent).toContain('2 files')
+
+    const cleanBtn = Array.from(popover.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === 'Clean up'
+    )!
+    expect(cleanBtn).toBeDefined()
+    expect(cleanBtn.disabled).toBe(false)
+
+    await act(async () => {
+      cleanBtn.click()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(cleanupSessionAttachmentsMock).toHaveBeenCalledWith(chat.activeId)
+    expect(popover.textContent).toContain('None')
+    expect(popover.textContent).toContain('Cleaned up 2 attached files')
+    expect(cleanBtn.disabled).toBe(true)
+
+    // Reopen when 0 files exist: shows None and disables Clean up
+    await act(async () => {
+      moreBtn.click()
+    })
+    await act(async () => {
+      moreBtn.click()
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    const popover2 = document.body.querySelector('.sidechat-session-popover')!
+    const cleanBtn2 = Array.from(popover2.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === 'Clean up'
+    )!
+    expect(popover2.textContent).toContain('None')
+    expect(cleanBtn2.disabled).toBe(true)
   })
 })

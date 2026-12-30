@@ -9,6 +9,7 @@ import type {
 } from 'react'
 import type {
   ChatAttachment,
+  ChatAttachmentStorageStats,
   ChatQuote,
   PiChatMessage,
   PiLiveState,
@@ -1080,6 +1081,8 @@ export default function SideChatPanel({
     right: 12
   })
   const [sessionLiveState, setSessionLiveState] = useState<PiLiveState | null>(null)
+  const [sessionAttachmentStats, setSessionAttachmentStats] =
+    useState<ChatAttachmentStorageStats | null>(null)
   const [sessionActionBusy, setSessionActionBusy] = useState(false)
   const [sessionActionNote, setSessionActionNote] = useState<string | null>(null)
 
@@ -1148,6 +1151,33 @@ export default function SideChatPanel({
         .catch(() => undefined)
     }
 
+    let cancelled = false
+    const refreshAttachmentStats = (): void => {
+      if (!targetSessionId || typeof window.piframe?.pi?.getSessionAttachmentStats !== 'function') {
+        setSessionAttachmentStats(null)
+        return
+      }
+      void window.piframe.pi
+        .getSessionAttachmentStats(targetSessionId)
+        .then((stats) => {
+          if (!cancelled) setSessionAttachmentStats(stats)
+        })
+        .catch(() => undefined)
+    }
+    refreshAttachmentStats()
+
+    const unsubCleaned =
+      typeof window.piframe?.pi?.onEvent === 'function'
+        ? window.piframe.pi.onEvent((event) => {
+            if (
+              event.type === 'attachments_cleaned' &&
+              (event.scope === 'all' || event.sessionId === targetSessionId)
+            ) {
+              refreshAttachmentStats()
+            }
+          })
+        : null
+
     const onPointerDown = (event: PointerEvent): void => {
       const target = event.target as Node
       if (
@@ -1165,6 +1195,8 @@ export default function SideChatPanel({
     document.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
     return () => {
+      cancelled = true
+      unsubCleaned?.()
       window.removeEventListener('resize', updatePos)
       document.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
@@ -1215,6 +1247,27 @@ export default function SideChatPanel({
       const next = await window.piframe.pi.getLiveState(targetSessionId).catch(() => null)
       if (next) setSessionLiveState(next)
       setSessionActionNote('Session compacted.')
+    } catch (err) {
+      setSessionActionNote((err as Error).message)
+    } finally {
+      setSessionActionBusy(false)
+    }
+  }, [targetSessionId])
+
+  const handleCleanupSessionAttachments = useCallback(async (): Promise<void> => {
+    if (!targetSessionId || typeof window.piframe?.pi?.cleanupSessionAttachments !== 'function') {
+      return
+    }
+    setSessionActionBusy(true)
+    setSessionActionNote(null)
+    try {
+      const result = await window.piframe.pi.cleanupSessionAttachments(targetSessionId)
+      setSessionAttachmentStats({ fileCount: 0, totalBytes: 0, sessionCount: 0 })
+      setSessionActionNote(
+        result.removedFiles > 0
+          ? `Cleaned up ${result.removedFiles} attached ${result.removedFiles === 1 ? 'file' : 'files'} (${formatAttachmentSize(result.freedBytes)}).`
+          : 'No attached files to clean up.'
+      )
     } catch (err) {
       setSessionActionNote((err as Error).message)
     } finally {
@@ -2096,6 +2149,31 @@ export default function SideChatPanel({
                       Compact
                     </ActionButton>
                   </div>
+
+                  {targetSessionId && (
+                    <div className="sidechat-session-attachments-row">
+                      <div className="sidechat-session-attachments-meta">
+                        <span>Attached files</span>
+                        <span className="meta">
+                          {sessionAttachmentStats && sessionAttachmentStats.fileCount > 0
+                            ? `${sessionAttachmentStats.fileCount} ${sessionAttachmentStats.fileCount === 1 ? 'file' : 'files'} · ${formatAttachmentSize(sessionAttachmentStats.totalBytes)}`
+                            : 'None'}
+                        </span>
+                      </div>
+                      <ActionButton
+                        icon="trash"
+                        className="secondary"
+                        disabled={
+                          sessionActionBusy ||
+                          !sessionAttachmentStats ||
+                          sessionAttachmentStats.fileCount === 0
+                        }
+                        onClick={() => void handleCleanupSessionAttachments()}
+                      >
+                        Clean up
+                      </ActionButton>
+                    </div>
+                  )}
                   {sessionActionNote && (
                     <p className="meta" style={{ margin: '0.25rem 0 0', fontSize: '0.76rem' }}>
                       {sessionActionNote}
