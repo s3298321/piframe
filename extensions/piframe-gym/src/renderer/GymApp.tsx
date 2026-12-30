@@ -22,6 +22,7 @@ import type {
   WorkspaceExtensionContext
 } from '../shared/types'
 import { DayWorkoutView } from './components/DayWorkoutView'
+import { ExercisesView } from './components/ExercisesView'
 import { GymSheetModal, type GymSheetKind } from './components/GymSheetModal'
 import { ProfileDialog } from './components/ProfileDialog'
 import { ProgramsView } from './components/ProgramsView'
@@ -390,9 +391,19 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
           className={`gym-sheet-pane${openSheet === 'exercises' ? '' : ' is-parked'}`}
           aria-hidden={openSheet !== 'exercises' ? 'true' : undefined}
           data-sheet-pane="exercises"
-          data-create-seq={createExerciseSeq}
         >
-          <div className="gym-muted-empty">Exercises view loading...</div>
+          <ExercisesView
+            isActive={openSheet === 'exercises'}
+            exercises={snapshot.exercises}
+            profile={snapshot.profile}
+            selectedExerciseId={selectedExerciseId}
+            createSeq={createExerciseSeq}
+            externalChangeTick={externalChangeTick}
+            rpcClient={rpcClient}
+            onSelectExercise={setSelectedExerciseId}
+            onJumpToDate={handleJumpToDate}
+            onChanged={() => void reloadSnapshot()}
+          />
         </div>
         <div
           ref={progressPaneRef}

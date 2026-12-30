@@ -1223,3 +1223,22 @@
   gap: 8px;
 }
 
+.gym-chart-container {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gym-chart-readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.78rem;
+}
+
+.gym-chart-readout-val {
+  font-variant-numeric: tabular-nums;
+}
+
+
