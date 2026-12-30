@@ -281,14 +281,6 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
             onClick={(e) => openSheetFrom('programs', e.currentTarget)}
           >
             Programs
-            {activeProgram && (
-              <span
-                className="gym-header-badge-dot"
-                role="img"
-                title={`Active: ${activeProgram.name}`}
-                aria-label={`Active: ${activeProgram.name}`}
-              />
-            )}
           </Button>
           <Button
             ref={exercisesBtnRef}

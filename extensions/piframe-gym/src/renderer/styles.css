@@ -179,15 +179,6 @@
   background: color-mix(in srgb, var(--fg) 12%, transparent);
 }
 
-.gym-header-badge-dot {
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--accent);
-  flex: none;
-}
-
 /* ---------- Banners & Main Stage ---------- */
 
 .gym-banner-wrap {
