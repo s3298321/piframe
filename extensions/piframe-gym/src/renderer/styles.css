@@ -1173,3 +1173,53 @@
   text-align: right;
   color: var(--muted);
 }
+
+/* ---------- Programs & Detail Headers ---------- */
+
+.gym-sidebar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gym-sidebar-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gym-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gym-detail-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.gym-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.gym-program-editor,
+.gym-program-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gym-program-day-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+

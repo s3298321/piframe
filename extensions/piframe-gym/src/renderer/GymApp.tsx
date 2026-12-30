@@ -24,6 +24,7 @@ import type {
 import { DayWorkoutView } from './components/DayWorkoutView'
 import { GymSheetModal, type GymSheetKind } from './components/GymSheetModal'
 import { ProfileDialog } from './components/ProfileDialog'
+import { ProgramsView } from './components/ProgramsView'
 import { captureElementOrigin, type PopupOrigin } from './popup-motion'
 import { createGymRpcClient } from './rpc-client'
 
@@ -369,9 +370,20 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
           className={`gym-sheet-pane${openSheet === 'programs' ? '' : ' is-parked'}`}
           aria-hidden={openSheet !== 'programs' ? 'true' : undefined}
           data-sheet-pane="programs"
-          data-create-seq={createProgramSeq}
         >
-          <div className="gym-muted-empty">Programs view loading...</div>
+          <ProgramsView
+            isActive={openSheet === 'programs'}
+            programs={snapshot.programs}
+            exercises={snapshot.exercises}
+            profile={snapshot.profile}
+            selectedProgramId={selectedProgramId}
+            selectedDate={selectedDate}
+            createSeq={createProgramSeq}
+            rpcClient={rpcClient}
+            onSelectProgram={setSelectedProgramId}
+            onStartDayOnDate={handleJumpToDate}
+            onChanged={() => void reloadSnapshot()}
+          />
         </div>
         <div
           ref={exercisesPaneRef}
