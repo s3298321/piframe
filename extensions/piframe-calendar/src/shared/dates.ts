@@ -35,22 +35,71 @@ export function isValidDateOnly(s: string): boolean {
   )
 }
 
-export function isValidIsoDateTime(s: string): boolean {
-  if (typeof s !== 'string') return false
+function parseIsoDateTimeParts(s: string): {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+  second: number
+  millisecond: number
+  offsetMs: number
+} | null {
+  if (typeof s !== 'string') return null
   const match = ISO_DATE_TIME_RE.exec(s)
-  if (!match) return false
+  if (!match) return null
   const datePart = `${match[1]}-${match[2]}-${match[3]}`
-  if (!isValidDateOnly(datePart)) return false
+  if (!isValidDateOnly(datePart)) return null
   const hour = Number(match[4])
   const minute = Number(match[5])
   const second = match[6] ? Number(match[6]) : 0
-  if (hour > 23 || minute > 59 || second > 59) return false
+  if (hour > 23 || minute > 59 || second > 59) return null
+  let offsetMs = 0
   if (match[9] && match[10] && match[11]) {
     const offHour = Number(match[10])
     const offMin = Number(match[11])
-    if (offHour > 23 || offMin > 59) return false
+    if (offHour > 23 || offMin > 59) return null
+    const sign = match[9] === '-' ? -1 : 1
+    offsetMs = sign * (offHour * 60 + offMin) * 60_000
   }
-  return Number.isFinite(Date.parse(s))
+  const millisecond = match[7] ? Math.round(Number(`0.${match[7]}`) * 1000) : 0
+  return {
+    year: Number(match[1]),
+    month: Number(match[2]),
+    day: Number(match[3]),
+    hour,
+    minute,
+    second,
+    millisecond,
+    offsetMs
+  }
+}
+
+export function isValidIsoDateTime(s: string): boolean {
+  return parseIsoDateTimeParts(s) !== null
+}
+
+/**
+ * Parses an ISO 8601 date-time string to epoch ms without host-local timezone drift.
+ * Timezone-less (floating) ISO strings are interpreted consistently using explicit
+ * `Date.UTC(...)` wall-clock components (`offsetMs = 0`).
+ */
+export function parseIsoDateTimeToMs(s: string): number {
+  const parts = parseIsoDateTimeParts(s)
+  if (!parts) {
+    throw new Error(`Invalid ISO date-time string: "${s}"`)
+  }
+  return (
+    Date.UTC(
+      parts.year,
+      parts.month - 1,
+      parts.day,
+      parts.hour,
+      parts.minute,
+      parts.second,
+      parts.millisecond
+    ) - parts.offsetMs
+  )
 }
 
 export function parseDateOnlyToUtcMs(yyyyMmDd: string): number {
@@ -81,10 +130,7 @@ export function parseEventBoundMs(value: string, allDay: boolean): number {
   if (allDay) {
     return parseDateOnlyToUtcMs(value)
   }
-  if (!isValidIsoDateTime(value)) {
-    throw new Error(`Invalid ISO date-time string: "${value}"`)
-  }
-  return Date.parse(value)
+  return parseIsoDateTimeToMs(value)
 }
 
 export function getEventMonthBucket(start: string, allDay: boolean): string {

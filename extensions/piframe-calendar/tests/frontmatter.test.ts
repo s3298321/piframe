@@ -115,6 +115,66 @@ describe('frontmatter codec', () => {
     expect(reparsed.extraFrontmatter).toEqual(parsed.extraFrontmatter)
   })
 
+  it('strips runtime filePath when serializing', () => {
+    const event: CalendarEvent = {
+      id: 'evt-with-path',
+      calendarId: 'work',
+      title: 'Local Draft',
+      start: '2026-12-30T10:00:00Z',
+      end: '2026-12-30T11:00:00Z',
+      allDay: false,
+      description: 'Draft notes.',
+      filePath: 'calendar/2026-12/local-draft.md'
+    }
+
+    const serialized = serializeEventMarkdown(event)
+    expect(serialized).not.toContain('filePath')
+
+    const parsed = parseEventMarkdown(serialized)
+    expect(parsed.event.filePath).toBeUndefined()
+    expect(parsed.event).toEqual({
+      id: 'evt-with-path',
+      calendarId: 'work',
+      title: 'Local Draft',
+      start: '2026-12-30T10:00:00Z',
+      end: '2026-12-30T11:00:00Z',
+      allDay: false,
+      description: 'Draft notes.'
+    })
+  })
+
+  it('round-trips empty description cleanly', () => {
+    const event: CalendarEvent = {
+      id: 'evt-empty-body',
+      calendarId: 'personal',
+      title: 'Quick Reminder',
+      start: '2026-12-30',
+      end: '2026-12-31',
+      allDay: true,
+      description: ''
+    }
+
+    const serialized = serializeEventMarkdown(event)
+    const parsed = parseEventMarkdown(serialized)
+    expect(parsed.event).toEqual(event)
+  })
+
+  it('round-trips --- as the very first line of the body', () => {
+    const event: CalendarEvent = {
+      id: 'evt-leading-hr',
+      calendarId: 'personal',
+      title: 'Leading Rule',
+      start: '2026-12-30T09:00:00Z',
+      end: '2026-12-30T10:00:00Z',
+      allDay: false,
+      description: '---\nFirst section after horizontal rule'
+    }
+
+    const serialized = serializeEventMarkdown(event)
+    const parsed = parseEventMarkdown(serialized)
+    expect(parsed.event).toEqual(event)
+  })
+
   it('round-trips detached exception fields', () => {
     const exception: CalendarEvent = {
       id: 'evt-weekly-sync-ex-20270104',

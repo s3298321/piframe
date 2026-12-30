@@ -16,7 +16,8 @@ import {
   isValidDateOnly,
   isValidIsoDateTime,
   parseDateOnlyToUtcMs,
-  parseEventBoundMs
+  parseEventBoundMs,
+  parseIsoDateTimeToMs
 } from './dates'
 import type { CalendarEvent, CalendarOccurrence } from './types'
 
@@ -91,13 +92,13 @@ function parseUntilMs(raw: string): number {
     if (!isValidIsoDateTime(iso)) {
       throw new Error(`Invalid RRULE UNTIL date-time: "${raw}"`)
     }
-    return Date.parse(iso)
+    return parseIsoDateTimeToMs(iso)
   }
   if (isValidDateOnly(raw)) {
     return parseDateOnlyToUtcMs(raw) + MS_PER_DAY - 1
   }
   if (isValidIsoDateTime(raw)) {
-    return Date.parse(raw)
+    return parseIsoDateTimeToMs(raw)
   }
   throw new Error(`Invalid RRULE UNTIL value: "${raw}"`)
 }
@@ -472,7 +473,7 @@ function buildExdateMatchers(exdates: string[] | undefined, allDay: boolean): {
         ms.add(parseDateOnlyToUtcMs(raw))
       }
     } else if (isValidIsoDateTime(raw)) {
-      ms.add(Date.parse(raw))
+      ms.add(parseIsoDateTimeToMs(raw))
     } else if (isValidDateOnly(raw)) {
       exact.add(raw)
     }
@@ -673,9 +674,7 @@ export function expandEventOccurrences(
       generatedCount += 1
       const occStartStr = formatStart(ymd, occStartMs)
       const isExcluded =
-        exdates.exact.has(occStartStr) ||
-        exdates.ms.has(occStartMs) ||
-        (event.allDay && exdates.exact.has(occStartStr))
+        exdates.exact.has(occStartStr) || exdates.ms.has(occStartMs)
 
       const matchedException = findException(
         exceptionsByOriginalStart,
@@ -750,17 +749,19 @@ export function expandEventOccurrences(
     }
   }
 
-  // Include detached exceptions moved into this range from occurrences outside the loop bounds.
-  if (exceptionsByOriginalStart && occurrences.length < maxOccurrences) {
+  // Collect detached exceptions moved into this range before applying maxOccurrences
+  // so an earlier moved occurrence is not dropped when the rule loop hits the cap.
+  if (exceptionsByOriginalStart) {
     for (const [origKey, exEvent] of exceptionsByOriginalStart.entries()) {
       if (usedExceptionKeys.has(origKey)) continue
       if (eventOverlapsRange(exEvent.start, exEvent.end, exEvent.allDay, rangeStartMs, rangeEndMs)) {
         occurrences.push(makeOccurrence(event, exEvent, origKey, true, true))
-        if (occurrences.length >= maxOccurrences) break
       }
     }
   }
 
   occurrences.sort((a, b) => a.startMs - b.startMs)
-  return occurrences
+  return occurrences.length > maxOccurrences
+    ? occurrences.slice(0, maxOccurrences)
+    : occurrences
 }

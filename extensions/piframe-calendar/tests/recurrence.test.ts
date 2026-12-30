@@ -5,6 +5,7 @@ import {
   getEventMonthBucket,
   isValidDateOnly,
   isValidIsoDateTime,
+  parseEventBoundMs,
   slugifyTitle
 } from '../src/shared/dates'
 import { expandEventOccurrences, validateRrule } from '../src/shared/recurrence'
@@ -284,6 +285,138 @@ describe('recurrence engine', () => {
         eventId: 'evt-standup',
         isException: false
       }
+    ])
+  })
+
+  it('expands floating ISO date-times without host-local timezone drift', () => {
+    const event = makeBaseEvent({
+      start: '2026-12-01T20:00:00',
+      end: '2026-12-01T21:00:00',
+      recurrence: {
+        rrule: 'FREQ=DAILY;COUNT=4',
+        exdates: ['2026-12-02T20:00:00.000']
+      }
+    })
+
+    const occurrences = expandEventOccurrences(
+      event,
+      Date.UTC(2026, 11, 1, 0, 0, 0),
+      Date.UTC(2026, 11, 5, 0, 0, 0)
+    )
+
+    expect(occurrences.map((o) => o.start)).toEqual([
+      '2026-12-01T20:00:00',
+      '2026-12-03T20:00:00',
+      '2026-12-04T20:00:00'
+    ])
+    expect(occurrences[0].startMs).toBe(Date.UTC(2026, 11, 1, 20, 0, 0))
+    expect(occurrences[0].endMs).toBe(Date.UTC(2026, 11, 1, 21, 0, 0))
+    expect(occurrences[0].startMs).toBe(parseEventBoundMs('2026-12-01T20:00:00', false))
+
+    const bounded = expandEventOccurrences(
+      makeBaseEvent({
+        start: '2026-12-01T20:00:00',
+        end: '2026-12-01T21:00:00',
+        recurrence: {
+          rrule: 'FREQ=DAILY;UNTIL=2026-12-02T20:00:00'
+        }
+      }),
+      Date.UTC(2026, 11, 1, 0, 0, 0),
+      Date.UTC(2026, 11, 5, 0, 0, 0)
+    )
+    expect(bounded.map((o) => o.start)).toEqual([
+      '2026-12-01T20:00:00',
+      '2026-12-02T20:00:00'
+    ])
+  })
+
+  it('expands offset-bearing timed recurrences preserving wall-clock time and exact UTC bounds', () => {
+    const laEvent = makeBaseEvent({
+      start: '2026-12-01T20:00:00-08:00',
+      end: '2026-12-01T21:00:00-08:00',
+      recurrence: { rrule: 'FREQ=DAILY;COUNT=2' }
+    })
+
+    const laOccurrences = expandEventOccurrences(
+      laEvent,
+      Date.UTC(2026, 11, 2, 0, 0, 0),
+      Date.UTC(2026, 11, 3, 12, 0, 0)
+    )
+    expect(laOccurrences.map((o) => ({ start: o.start, end: o.end }))).toEqual([
+      { start: '2026-12-01T20:00:00-08:00', end: '2026-12-01T21:00:00-08:00' },
+      { start: '2026-12-02T20:00:00-08:00', end: '2026-12-02T21:00:00-08:00' }
+    ])
+    expect(laOccurrences[0].startMs).toBe(Date.UTC(2026, 11, 2, 4, 0, 0))
+    expect(laOccurrences[0].endMs).toBe(Date.UTC(2026, 11, 2, 5, 0, 0))
+
+    const istEvent = makeBaseEvent({
+      start: '2026-12-01T01:30:00+05:30',
+      end: '2026-12-01T02:15:00+05:30',
+      recurrence: { rrule: 'FREQ=DAILY;COUNT=2' }
+    })
+
+    const istOccurrences = expandEventOccurrences(
+      istEvent,
+      Date.UTC(2026, 10, 30, 19, 0, 0),
+      Date.UTC(2026, 11, 2, 0, 0, 0)
+    )
+    expect(istOccurrences.map((o) => ({ start: o.start, end: o.end }))).toEqual([
+      { start: '2026-12-01T01:30:00+05:30', end: '2026-12-01T02:15:00+05:30' },
+      { start: '2026-12-02T01:30:00+05:30', end: '2026-12-02T02:15:00+05:30' }
+    ])
+    expect(istOccurrences[0].startMs).toBe(Date.UTC(2026, 10, 30, 20, 0, 0))
+    expect(istOccurrences[0].endMs).toBe(Date.UTC(2026, 10, 30, 20, 45, 0))
+  })
+
+  it('includes moved detached exceptions from outside loop bounds even when maxOccurrences is reached', () => {
+    const master = makeBaseEvent({
+      id: 'evt-daily-cap',
+      title: 'Daily Check',
+      start: '2026-12-01T09:00:00Z',
+      end: '2026-12-01T09:30:00Z',
+      recurrence: { rrule: 'FREQ=DAILY' }
+    })
+
+    const movedEarlier = makeBaseEvent({
+      id: 'evt-daily-cap-ex-dec10',
+      title: 'Moved Dec 10 Check',
+      start: '2026-12-01T15:00:00Z',
+      end: '2026-12-01T15:30:00Z',
+      recurringEventId: 'evt-daily-cap',
+      originalStartTime: '2026-12-10T09:00:00Z'
+    })
+
+    const exceptions = new Map<string, CalendarEvent>([
+      [movedEarlier.originalStartTime!, movedEarlier]
+    ])
+
+    const cappedOccurrences = expandEventOccurrences(
+      master,
+      Date.UTC(2026, 11, 1, 0, 0, 0),
+      Date.UTC(2026, 11, 31, 0, 0, 0),
+      exceptions,
+      3
+    )
+
+    expect(cappedOccurrences.map((o) => ({
+      start: o.start,
+      eventId: o.eventId,
+      isException: o.isException
+    }))).toEqual([
+      { start: '2026-12-01T09:00:00Z', eventId: 'evt-daily-cap', isException: false },
+      { start: '2026-12-01T15:00:00Z', eventId: 'evt-daily-cap-ex-dec10', isException: true },
+      { start: '2026-12-02T09:00:00Z', eventId: 'evt-daily-cap', isException: false }
+    ])
+
+    const narrowWindow = expandEventOccurrences(
+      master,
+      Date.UTC(2026, 11, 1, 0, 0, 0),
+      Date.UTC(2026, 11, 2, 0, 0, 0),
+      exceptions
+    )
+    expect(narrowWindow.map((o) => o.eventId)).toEqual([
+      'evt-daily-cap',
+      'evt-daily-cap-ex-dec10'
     ])
   })
 
