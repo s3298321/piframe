@@ -34,6 +34,13 @@ import {
   type MuscleGroup
 } from '../../shared/types'
 import type { GymRpcClient } from '../rpc-client'
+import {
+  ExerciseImage,
+  MAX_EXERCISE_IMAGE_BYTES,
+  primeExerciseImageCache,
+  readFileAsDataUrl,
+  resolveUploadFilename
+} from './ExerciseImage'
 import { TrendLineChart, type ChartPoint } from './SvgCharts'
 
 type ChartMetric = 'weight' | 'e1rm' | 'volume'
@@ -49,6 +56,9 @@ interface ExerciseFormState {
   perHand: boolean
   instructions: string
   notes: string
+  existingImagePath?: string
+  stagedImage: { filename: string; dataUrl: string } | null
+  removeImage: boolean
 }
 
 function emptyExerciseForm(): ExerciseFormState {
@@ -62,7 +72,10 @@ function emptyExerciseForm(): ExerciseFormState {
     loadMode: 'external',
     perHand: false,
     instructions: '',
-    notes: ''
+    notes: '',
+    existingImagePath: undefined,
+    stagedImage: null,
+    removeImage: false
   }
 }
 
@@ -77,7 +90,10 @@ function formFromExercise(ex: Exercise): ExerciseFormState {
     loadMode: ex.loadMode,
     perHand: Boolean(ex.perHand),
     instructions: ex.instructions ?? '',
-    notes: ex.notes ?? ''
+    notes: ex.notes ?? '',
+    existingImagePath: ex.imagePath,
+    stagedImage: null,
+    removeImage: false
   }
 }
 
@@ -108,6 +124,7 @@ export function ExercisesView({
 }: ExercisesViewProps): JSX.Element {
   const prevCreateSeqRef = useRef(createSeq)
   const historySeqRef = useRef(0)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const [query, setQuery] = useState('')
   const [muscleFilter, setMuscleFilter] = useState<string>('all')
@@ -222,6 +239,30 @@ export function ExercisesView({
     }))
   }, [history, chartMetric, activeExercise?.loadMode])
 
+  const handlePickImageFile = async (file: File | null | undefined): Promise<void> => {
+    if (!file) return
+    const filename = resolveUploadFilename(file)
+    if (!filename) {
+      setDialogError('Unsupported image format. Allowed: PNG, JPEG, WebP, GIF.')
+      return
+    }
+    if (file.size > MAX_EXERCISE_IMAGE_BYTES) {
+      setDialogError('Image exceeds the 10 MB size limit.')
+      return
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file)
+      setDialogError(null)
+      setForm((prev) => ({
+        ...prev,
+        stagedImage: { filename, dataUrl },
+        removeImage: false
+      }))
+    } catch (err) {
+      setDialogError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   const handleSaveExercise = async (): Promise<void> => {
     const name = form.name.trim()
     if (!name) {
@@ -245,6 +286,17 @@ export function ExercisesView({
       const saved = form.editingId
         ? await rpcClient.updateExercise(form.editingId, payload)
         : await rpcClient.createExercise(payload)
+
+      if (form.stagedImage) {
+        const res = await rpcClient.setExerciseImage(saved.id, {
+          filename: form.stagedImage.filename,
+          base64: form.stagedImage.dataUrl
+        })
+        primeExerciseImageCache(res.exercise, form.stagedImage.dataUrl)
+      } else if (form.removeImage && form.existingImagePath) {
+        await rpcClient.deleteExerciseImage(saved.id)
+      }
+
       setFormOpen(false)
       onSelectExercise(saved.id)
       onChanged()
@@ -388,6 +440,16 @@ export function ExercisesView({
 
             {activeExercise.instructions && (
               <p className="gym-session-notes">{activeExercise.instructions}</p>
+            )}
+
+            {activeExercise.imagePath && (
+              <div className="gym-exercise-detail-media">
+                <ExerciseImage
+                  exercise={activeExercise}
+                  rpcClient={rpcClient}
+                  className="gym-exercise-thumb"
+                />
+              </div>
             )}
 
             {loadingHistory && !history ? (
@@ -675,6 +737,79 @@ export function ExercisesView({
               checked={form.perHand}
               onChange={(e) => setForm({ ...form, perHand: e.target.checked })}
             />
+          </div>
+
+          <div className="gym-form-section">
+            <span className="gym-section-label">Exercise Image (optional)</span>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              aria-label="Upload exercise image"
+              className="gym-sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                void handlePickImageFile(file)
+                e.target.value = ''
+              }}
+            />
+            <div
+              className="gym-image-upload-box"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault()
+                const file = Array.from(e.dataTransfer.files).find((f) =>
+                  f.type.startsWith('image/')
+                )
+                void handlePickImageFile(file)
+              }}
+            >
+              {form.stagedImage ? (
+                <img
+                  src={form.stagedImage.dataUrl}
+                  alt="Exercise preview"
+                  className="gym-exercise-thumb gym-exercise-thumb--dialog"
+                />
+              ) : !form.removeImage && form.editingId && form.existingImagePath && activeExercise ? (
+                <ExerciseImage
+                  exercise={activeExercise}
+                  rpcClient={rpcClient}
+                  clickable={false}
+                  className="gym-exercise-thumb gym-exercise-thumb--dialog"
+                />
+              ) : (
+                <span className="gym-muted">
+                  Optional reference photo (PNG, JPEG, WebP, GIF). Shown beside sets during
+                  workouts.
+                </span>
+              )}
+              <div className="gym-detail-actions">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {form.stagedImage || (!form.removeImage && form.existingImagePath)
+                    ? 'Change Image'
+                    : 'Upload Image'}
+                </Button>
+                {(form.stagedImage || (!form.removeImage && form.existingImagePath)) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        stagedImage: null,
+                        removeImage: true
+                      }))
+                    }
+                  >
+                    Remove Image
+                  </Button>
+                )}
+              </div>
+            </div>
           </div>
 
           <Field label="Form Cues / Instructions">

@@ -9,6 +9,7 @@ import {
   type CreateProgramInput,
   type CreateSnapshotInput,
   type CreateWorkoutInput,
+  type DeleteExerciseImageResult,
   type EnrichedWorkoutSession,
   type Exercise,
   type ExerciseHistoryView,
@@ -20,7 +21,10 @@ import {
   type ListWorkoutRangeInput,
   type ProgramStatus,
   type ProgressSnapshot,
+  type ReadExerciseImageResult,
   type ScheduleProgramWeekInput,
+  type SetExerciseImageInput,
+  type SetExerciseImageResult,
   type StartProgramWorkoutInput,
   type TrainingProgram,
   type UpdateExerciseInput,
@@ -46,6 +50,12 @@ export interface GymRpcClient {
     exerciseId: string,
     opts?: { limit?: number }
   ) => Promise<ExerciseHistoryView>
+  setExerciseImage: (
+    exerciseId: string,
+    input: SetExerciseImageInput
+  ) => Promise<SetExerciseImageResult>
+  readExerciseImage: (exerciseId: string) => Promise<ReadExerciseImageResult | null>
+  deleteExerciseImage: (exerciseId: string) => Promise<DeleteExerciseImageResult>
   listPrograms: (filter?: { status?: ProgramStatus }) => Promise<TrainingProgram[]>
   getProgram: (id: string) => Promise<TrainingProgram>
   createProgram: (input: CreateProgramInput) => Promise<TrainingProgram>
@@ -93,6 +103,12 @@ export function createGymRpcClient(rpc: ExtensionRpcApi): GymRpcClient {
       }),
     getExerciseHistory: (exerciseId, opts) =>
       rpc.call<ExerciseHistoryView>('gym.getExerciseHistory', { exerciseId, ...(opts ?? {}) }),
+    setExerciseImage: (exerciseId, input) =>
+      rpc.call<SetExerciseImageResult>('gym.setExerciseImage', { exerciseId, ...input }),
+    readExerciseImage: (exerciseId) =>
+      rpc.call<ReadExerciseImageResult | null>('gym.readExerciseImage', { exerciseId }),
+    deleteExerciseImage: (exerciseId) =>
+      rpc.call<DeleteExerciseImageResult>('gym.deleteExerciseImage', { exerciseId }),
     listPrograms: (filter) => rpc.call<TrainingProgram[]>('gym.listPrograms', filter ?? {}),
     getProgram: (id) => rpc.call<TrainingProgram>('gym.getProgram', { id }),
     createProgram: (input) => rpc.call<TrainingProgram>('gym.createProgram', input),

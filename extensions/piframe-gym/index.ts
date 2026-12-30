@@ -44,6 +44,7 @@ import {
   type ListWorkoutRangeInput,
   type ProgramStatus,
   type ScheduleProgramWeekInput,
+  type SetExerciseImageInput,
   type StartProgramWorkoutInput,
   type UpdateExerciseInput,
   type UpdateProgramInput,
@@ -459,6 +460,74 @@ export function createGymTools(): PiToolDefinition[] {
             res.archived
               ? `Archived exercise \`${params.id}\` (preserved historical references).`
               : `Deleted custom exercise \`${params.id}\`.`,
+            res
+          )
+        } catch (err) {
+          return errorResult(err)
+        }
+      }
+    },
+    {
+      name: 'gym_set_exercise_image',
+      label: 'Set Gym Exercise Image',
+      description:
+        'Attach or replace an optional reference image (PNG, JPEG, WebP, or GIF, <= 10 MB) for an exercise from a vault sourcePath or base64 payload. Displays beside the sets table in workout sessions.',
+      parameters: {
+        type: 'object',
+        properties: {
+          exerciseId: { type: 'string' },
+          sourcePath: {
+            type: 'string',
+            description: 'Vault-relative (or in-vault absolute) path to an image file.'
+          },
+          filename: {
+            type: 'string',
+            description: 'Filename with extension (e.g. "press.png") when passing raw base64.'
+          },
+          base64: {
+            type: 'string',
+            description: 'Base64-encoded image bytes or image data URL.'
+          }
+        },
+        required: ['exerciseId'],
+        additionalProperties: false
+      },
+      async execute(_id, params: SetExerciseImageInput & { exerciseId: string }, _sig, _upd, ctx) {
+        try {
+          const { store, notify } = resolveStore(ctx)
+          const { exerciseId, ...rest } = params
+          const res = store.setExerciseImage(exerciseId, rest)
+          notify({ scope: 'exercises', id: exerciseId })
+          return okResult(
+            `Saved image for "${res.exercise.name}" (\`${res.imagePath}\`).`,
+            res
+          )
+        } catch (err) {
+          return errorResult(err)
+        }
+      }
+    },
+    {
+      name: 'gym_delete_exercise_image',
+      label: 'Delete Gym Exercise Image',
+      description: 'Remove the optional reference image from an exercise.',
+      parameters: {
+        type: 'object',
+        properties: {
+          exerciseId: { type: 'string' }
+        },
+        required: ['exerciseId'],
+        additionalProperties: false
+      },
+      async execute(_id, params: { exerciseId: string }, _sig, _upd, ctx) {
+        try {
+          const { store, notify } = resolveStore(ctx)
+          const res = store.deleteExerciseImage(params.exerciseId)
+          notify({ scope: 'exercises', id: params.exerciseId })
+          return okResult(
+            res.deleted
+              ? `Removed image from "${res.exercise.name}".`
+              : `"${res.exercise.name}" had no image attached.`,
             res
           )
         } catch (err) {

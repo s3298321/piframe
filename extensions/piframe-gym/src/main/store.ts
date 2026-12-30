@@ -46,6 +46,7 @@ import {
   type CreateSnapshotInput,
   type CreateWorkoutInput,
   type CustomMetricValue,
+  type DeleteExerciseImageResult,
   type EnrichedWorkoutExercise,
   type EnrichedWorkoutSession,
   type EquipmentKind,
@@ -67,7 +68,10 @@ import {
   type ProgramStatus,
   type ProgressSnapshot,
   type ProgressSnapshotsFile,
+  type ReadExerciseImageResult,
   type ScheduleProgramWeekInput,
+  type SetExerciseImageInput,
+  type SetExerciseImageResult,
   type StartProgramWorkoutInput,
   type TrainingProgram,
   type UncheckedCompleteMode,
@@ -99,6 +103,109 @@ const VALID_UNCHECKED_MODES = new Set<string>([
   'complete_all',
   'keep_unchecked'
 ])
+
+const MAX_EXERCISE_IMAGE_BYTES = 10 * 1024 * 1024
+const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif'
+}
+const IMAGE_EXT_BY_MIME: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif'
+}
+
+function writeBufferAtomic(filePath: string, data: Buffer): void {
+  const dir = path.dirname(filePath)
+  fs.mkdirSync(dir, { recursive: true })
+  const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`
+  fs.writeFileSync(tmpPath, data)
+  fs.renameSync(tmpPath, filePath)
+}
+
+function parseExerciseImageRelPath(imagePath: string): { filename: string; ext: string } {
+  if (typeof imagePath !== 'string' || imagePath.length === 0) {
+    throw new GymValidationError('Image path must be a non-empty string')
+  }
+  if (imagePath.includes('\0') || imagePath.includes('\\') || path.isAbsolute(imagePath)) {
+    throw new GymValidationError(`Invalid image path: ${imagePath}`)
+  }
+  const parts = imagePath.split('/')
+  if (parts.length !== 2 || parts[0] !== 'exercise-images') {
+    throw new GymValidationError(
+      `Image path must have the form "exercise-images/<filename>": ${imagePath}`
+    )
+  }
+  const filename = parts[1]
+  validateSafeSegment(filename, 'image filename')
+  const ext = path.extname(filename).toLowerCase()
+  if (!IMAGE_MIME_BY_EXT[ext]) {
+    throw new GymValidationError(`Unsupported image extension "${ext || '(none)'}"`)
+  }
+  return { filename, ext }
+}
+
+function decodeBase64Image(
+  raw: string,
+  filename?: string
+): { buffer: Buffer; ext: string; mimeType: string } {
+  let payload = raw.trim()
+  let mimeFromDataUrl: string | null = null
+  const dataUrlMatch = /^data:([^;,]+);base64,/i.exec(payload)
+  if (dataUrlMatch) {
+    const mime = dataUrlMatch[1].toLowerCase()
+    if (!IMAGE_EXT_BY_MIME[mime]) {
+      throw new GymValidationError(
+        `Unsupported image MIME type "${mime}". Allowed: PNG, JPEG, WebP, GIF.`
+      )
+    }
+    mimeFromDataUrl = mime
+    payload = payload.slice(dataUrlMatch[0].length)
+  }
+
+  let ext = ''
+  if (filename && filename.trim().length > 0) {
+    const trimmedName = filename.trim()
+    if (trimmedName.includes('\0') || trimmedName.includes('/') || trimmedName.includes('\\')) {
+      throw new GymValidationError(`Invalid image filename: ${filename}`)
+    }
+    ext = path.extname(trimmedName).toLowerCase()
+    if (!IMAGE_MIME_BY_EXT[ext]) {
+      throw new GymValidationError(
+        `Unsupported image extension "${ext || '(none)'}". Allowed: .png, .jpg, .jpeg, .webp, .gif`
+      )
+    }
+  } else if (mimeFromDataUrl) {
+    ext = IMAGE_EXT_BY_MIME[mimeFromDataUrl]
+  } else {
+    throw new GymValidationError('Image filename or data URL MIME type is required')
+  }
+
+  const cleaned = payload.replace(/\s+/g, '')
+  if (cleaned.length === 0 || cleaned.length % 4 !== 0 || !BASE64_RE.test(cleaned)) {
+    throw new GymValidationError('Invalid base64 image payload')
+  }
+
+  const buffer = Buffer.from(cleaned, 'base64')
+  if (buffer.length === 0) {
+    throw new GymValidationError('Image payload must not be empty')
+  }
+  if (buffer.length > MAX_EXERCISE_IMAGE_BYTES) {
+    throw new GymValidationError('Image exceeds the 10 MB size limit')
+  }
+
+  return {
+    buffer,
+    ext,
+    mimeType: IMAGE_MIME_BY_EXT[ext]
+  }
+}
 
 export class GymValidationError extends Error {
   readonly code = 'EVALIDATION'
@@ -264,6 +371,11 @@ export class GymStore {
 
   private exercisesPath(): string {
     return this.resolveContained('exercises.json')
+  }
+
+  private exerciseImagePath(filename: string): string {
+    validateSafeSegment(filename, 'image filename')
+    return this.resolveContained('exercise-images', filename)
   }
 
   private snapshotsPath(): string {
@@ -506,6 +618,7 @@ export class GymStore {
         perHand: next.perHand,
         instructions: next.instructions,
         notes: next.notes,
+        imagePath: next.imagePath,
         archived: next.archived,
         updatedAt: next.updatedAt
       }
@@ -517,6 +630,147 @@ export class GymStore {
 
     writeJsonAtomic(this.exercisesPath(), file)
     return next
+  }
+
+  private removeExerciseImageFileIfPresent(imagePath: string | undefined): boolean {
+    if (!imagePath) return false
+    try {
+      const { filename } = parseExerciseImageRelPath(imagePath)
+      const fullPath = this.exerciseImagePath(filename)
+      if (fs.existsSync(fullPath)) {
+        if (fs.lstatSync(fullPath).isSymbolicLink()) {
+          throw new GymValidationError(`Refusing to delete symlinked image: ${imagePath}`)
+        }
+        fs.unlinkSync(fullPath)
+        return true
+      }
+    } catch (err) {
+      if (err instanceof GymValidationError) throw err
+    }
+    return false
+  }
+
+  private persistExerciseImagePath(exercise: Exercise, imagePath: string | undefined): Exercise {
+    const updated: Exercise = {
+      ...exercise,
+      imagePath,
+      updatedAt: nowIso()
+    }
+    const file = this.readExercisesFile()
+    if (exercise.isBuiltIn) {
+      const prevOverride = file.overrides[exercise.id] ?? {}
+      const nextOverride: Partial<Exercise> = {
+        ...prevOverride,
+        imagePath,
+        updatedAt: updated.updatedAt
+      }
+      if (imagePath === undefined) {
+        delete nextOverride.imagePath
+      }
+      file.overrides[exercise.id] = nextOverride
+    } else {
+      const idx = file.custom.findIndex((e) => e.id === exercise.id)
+      if (idx === -1) throw new GymNotFoundError(`Custom exercise "${exercise.id}" not found`)
+      file.custom[idx] = updated
+    }
+    writeJsonAtomic(this.exercisesPath(), file)
+    return updated
+  }
+
+  setExerciseImage(exerciseId: string, input: SetExerciseImageInput): SetExerciseImageResult {
+    const existing = this.getExercise(exerciseId)
+    validateSafeSegment(exerciseId, 'exerciseId')
+
+    let buffer: Buffer
+    let ext: string
+    let mimeType: string
+
+    if (typeof input.base64 === 'string' && input.base64.trim().length > 0) {
+      const decoded = decodeBase64Image(input.base64, input.filename)
+      buffer = decoded.buffer
+      ext = decoded.ext
+      mimeType = decoded.mimeType
+    } else if (typeof input.sourcePath === 'string' && input.sourcePath.trim().length > 0) {
+      const rawSrc = input.sourcePath.trim()
+      if (rawSrc.includes('\0')) {
+        throw new GymValidationError('Invalid sourcePath')
+      }
+      const resolvedSrc = path.isAbsolute(rawSrc)
+        ? path.resolve(rawSrc)
+        : path.resolve(this.vaultPath, rawSrc)
+      const vaultReal = resolveRealAncestor(this.vaultPath)
+      const srcReal = resolveRealAncestor(resolvedSrc)
+      if (!isWithinRoot(vaultReal, srcReal)) {
+        throw new GymValidationError('sourcePath must reside inside the open vault')
+      }
+      const relFromVault = path.relative(vaultReal, srcReal).split(path.sep)
+      if (relFromVault[0] === '.pi' || relFromVault[0] === '.piframe') {
+        throw new GymValidationError('sourcePath cannot read from .pi or .piframe directories')
+      }
+      if (!fs.existsSync(srcReal) || !fs.statSync(srcReal).isFile()) {
+        throw new GymNotFoundError(`Image file not found: ${rawSrc}`)
+      }
+      ext = path.extname(srcReal).toLowerCase()
+      if (!IMAGE_MIME_BY_EXT[ext]) {
+        throw new GymValidationError(
+          `Unsupported image extension "${ext || '(none)'}". Allowed: .png, .jpg, .jpeg, .webp, .gif`
+        )
+      }
+      const stat = fs.statSync(srcReal)
+      if (stat.size <= 0 || stat.size > MAX_EXERCISE_IMAGE_BYTES) {
+        throw new GymValidationError('Image must be between 1 byte and 10 MB')
+      }
+      buffer = fs.readFileSync(srcReal)
+      mimeType = IMAGE_MIME_BY_EXT[ext]
+    } else {
+      throw new GymValidationError('Provide either "base64" or "sourcePath" to set exercise image')
+    }
+
+    const targetFilename = `${exerciseId}${ext}`
+    const relPath = `exercise-images/${targetFilename}`
+    const targetFullPath = this.exerciseImagePath(targetFilename)
+
+    writeBufferAtomic(targetFullPath, buffer)
+
+    if (existing.imagePath && existing.imagePath !== relPath) {
+      this.removeExerciseImageFileIfPresent(existing.imagePath)
+    }
+
+    const updated = this.persistExerciseImagePath(existing, relPath)
+    return {
+      exercise: updated,
+      imagePath: relPath,
+      mimeType,
+      sizeBytes: buffer.length
+    }
+  }
+
+  readExerciseImage(exerciseId: string): ReadExerciseImageResult | null {
+    const existing = this.getExercise(exerciseId)
+    if (!existing.imagePath) return null
+    const { filename, ext } = parseExerciseImageRelPath(existing.imagePath)
+    const fullPath = this.exerciseImagePath(filename)
+    if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+      return null
+    }
+    const buffer = fs.readFileSync(fullPath)
+    const mimeType = IMAGE_MIME_BY_EXT[ext]
+    return {
+      imagePath: existing.imagePath,
+      mimeType,
+      dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`,
+      sizeBytes: buffer.length
+    }
+  }
+
+  deleteExerciseImage(exerciseId: string): DeleteExerciseImageResult {
+    const existing = this.getExercise(exerciseId)
+    if (!existing.imagePath) {
+      return { deleted: false, exercise: existing }
+    }
+    this.removeExerciseImageFileIfPresent(existing.imagePath)
+    const updated = this.persistExerciseImagePath(existing, undefined)
+    return { deleted: true, exercise: updated }
   }
 
   private isExerciseReferenced(id: string): boolean {
@@ -536,6 +790,9 @@ export class GymStore {
     if (existing.isBuiltIn || this.isExerciseReferenced(id)) {
       const archived = this.updateExercise(id, { archived: true })
       return { deleted: false, archived: true, exercise: archived }
+    }
+    if (existing.imagePath) {
+      this.removeExerciseImageFileIfPresent(existing.imagePath)
     }
     const file = this.readExercisesFile()
     file.custom = file.custom.filter((e) => e.id !== id)

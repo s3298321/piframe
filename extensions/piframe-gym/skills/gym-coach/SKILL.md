@@ -30,6 +30,7 @@ Use this skill whenever helping the user manage **Programs**, log **Workouts**, 
 - At most **one program** is `active` at a time (`gym_create_program` / `gym_update_program` with `status: "active"` demotes any previously active program to `draft`).
 - Programs define **workouts (days)** and their **ordered exercises** only — sets, weights, and repetitions are logged per session.
 - Because exercises live in the shared catalog, exercise weight & repetition history (`gym_get_exercise_history`) carries seamlessly across programs.
+- Use `gym_set_exercise_image` / `gym_delete_exercise_image` to attach or remove an optional reference image on any exercise (shown next to the sets table during workouts).
 
 ---
 

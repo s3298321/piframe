@@ -70,6 +70,9 @@ const EXPECTED_METHODS = [
   'gym.updateExercise',
   'gym.deleteExercise',
   'gym.getExerciseHistory',
+  'gym.setExerciseImage',
+  'gym.readExerciseImage',
+  'gym.deleteExerciseImage',
   'gym.listPrograms',
   'gym.getProgram',
   'gym.createProgram',
@@ -91,11 +94,11 @@ const EXPECTED_METHODS = [
 ]
 
 describe('piframe-gym Main backend RPCs & global bridge', () => {
-  it('registers all 28 gym.* RPC handlers and cleans up globalThis.__PIFRAME_GYM__ on dispose', () => {
+  it('registers all 31 gym.* RPC handlers and cleans up globalThis.__PIFRAME_GYM__ on dispose', () => {
     const vault = makeTempVault()
     const h = createHarness(vault)
 
-    expect(h.handlers.size).toBe(28)
+    expect(h.handlers.size).toBe(31)
     for (const m of EXPECTED_METHODS) {
       expect(h.handlers.has(m), `Expected handler ${m}`).toBe(true)
     }
@@ -147,6 +150,19 @@ describe('piframe-gym Main backend RPCs & global bridge', () => {
       })
     )) as { id: string }
     await expectEmit(() => h.call('gym.updateExercise', { id: ex.id, notes: 'Deep' }))
+    await expectEmit(() =>
+      h.call('gym.setExerciseImage', {
+        exerciseId: ex.id,
+        filename: 'ssb.png',
+        base64:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+      })
+    )
+    const imgRead = (await h.call('gym.readExerciseImage', { exerciseId: ex.id })) as {
+      dataUrl: string
+    } | null
+    expect(imgRead?.dataUrl).toMatch(/^data:image\/png;base64,/)
+    await expectEmit(() => h.call('gym.deleteExerciseImage', { exerciseId: ex.id }))
     await expectEmit(() => h.call('gym.deleteExercise', { id: ex.id }))
 
     const prog = (await expectEmit(() =>

@@ -23,6 +23,7 @@ import {
   type PiframeMainContext,
   type ProgramStatus,
   type ScheduleProgramWeekInput,
+  type SetExerciseImageInput,
   type StartProgramWorkoutInput,
   type UpdateExerciseInput,
   type UpdateProgramInput,
@@ -206,6 +207,26 @@ export default function activate(ctx: PiframeMainContext): () => void {
     const exerciseId = requireString(obj, 'exerciseId')
     const limit = typeof obj.limit === 'number' ? obj.limit : undefined
     return requireStore().getExerciseHistory(exerciseId, { limit })
+  })
+  ctx.registerRpc('gym.setExerciseImage', (params) => {
+    const obj = requireObject(params, 'gym.setExerciseImage')
+    const exerciseId = requireString(obj, 'exerciseId')
+    const { exerciseId: _ignored, ...rest } = obj
+    const res = requireStore().setExerciseImage(exerciseId, rest as unknown as SetExerciseImageInput)
+    notifyChanged({ scope: 'exercises', id: exerciseId })
+    return res
+  })
+  ctx.registerRpc('gym.readExerciseImage', (params) => {
+    const obj = requireObject(params, 'gym.readExerciseImage')
+    const exerciseId = requireString(obj, 'exerciseId')
+    return store ? store.readExerciseImage(exerciseId) : null
+  })
+  ctx.registerRpc('gym.deleteExerciseImage', (params) => {
+    const obj = requireObject(params, 'gym.deleteExerciseImage')
+    const exerciseId = requireString(obj, 'exerciseId')
+    const res = requireStore().deleteExerciseImage(exerciseId)
+    notifyChanged({ scope: 'exercises', id: exerciseId })
+    return res
   })
 
   // Programs

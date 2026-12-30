@@ -248,5 +248,6 @@ describe('piframe-gym Exercises sheet & SVG charts UI', () => {
 
     const openDialog = document.body.querySelector('.gym-dialog[role="dialog"]')
     expect(openDialog?.textContent).toMatch(/name is required/i)
+    expect(openDialog?.textContent).toContain('Upload Image')
   })
 })

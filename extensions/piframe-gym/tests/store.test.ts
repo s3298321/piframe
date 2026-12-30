@@ -135,6 +135,57 @@ describe('GymStore: exercise CRUD & archive-on-referenced-delete', () => {
     expect(delBuiltIn.archived).toBe(true)
     expect(store.getExercise('barbell-bench-press').archived).toBe(true)
   })
+
+  it('attaches, reads, preserves across edits, replaces, rejects unsafe paths/SVG, and deletes exercise images', () => {
+    const vault = makeTempVault()
+    const store = new GymStore(vault)
+    const pngBase64 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+    // Attach to built-in exercise via base64
+    const attached = store.setExerciseImage('barbell-bench-press', {
+      filename: 'bench.png',
+      base64: pngBase64
+    })
+    expect(attached.imagePath).toBe('exercise-images/barbell-bench-press.png')
+    expect(attached.mimeType).toBe('image/png')
+
+    // Preserved across updateExercise on built-in
+    const edited = store.updateExercise('barbell-bench-press', { notes: 'Pause on chest' })
+    expect(edited.imagePath).toBe('exercise-images/barbell-bench-press.png')
+
+    // Read returns safe data URL
+    const read = store.readExerciseImage('barbell-bench-press')
+    expect(read?.dataUrl).toMatch(/^data:image\/png;base64,/)
+
+    // Replace with .jpg removes old .png
+    const jpgPath = path.join(vault, 'bench.jpg')
+    fs.writeFileSync(jpgPath, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]))
+    const replaced = store.setExerciseImage('barbell-bench-press', { sourcePath: 'bench.jpg' })
+    expect(replaced.imagePath).toBe('exercise-images/barbell-bench-press.jpg')
+    expect(
+      fs.existsSync(path.join(vault, GYM_REL_ROOT, 'exercise-images', 'barbell-bench-press.png'))
+    ).toBe(false)
+
+    // Reject SVG and .pi/ sourcePath
+    expect(() =>
+      store.setExerciseImage('barbell-bench-press', {
+        filename: 'bad.svg',
+        base64: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='
+      })
+    ).toThrow(GymValidationError)
+    expect(() =>
+      store.setExerciseImage('barbell-bench-press', {
+        sourcePath: '.pi/piframe-extension-data/piframe-gym/exercise-images/barbell-bench-press.jpg'
+      })
+    ).toThrow(GymValidationError)
+
+    // Delete image removes file and clears imagePath
+    const delImg = store.deleteExerciseImage('barbell-bench-press')
+    expect(delImg.deleted).toBe(true)
+    expect(delImg.exercise.imagePath).toBeUndefined()
+    expect(store.readExerciseImage('barbell-bench-press')).toBeNull()
+  })
 })
 
 describe('GymStore: simplified programs, single-active invariant, start & schedule week', () => {

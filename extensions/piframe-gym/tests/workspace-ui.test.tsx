@@ -534,5 +534,24 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
 
     expect(host.textContent).toContain('Felt strong on bench')
     expect(host.textContent).not.toContain('Cancelled edit')
+
+    // Initially no exercise image is rendered beside the table
+    expect(host.querySelector('.gym-exercise-media img.gym-exercise-thumb')).toBeNull()
+
+    // Attaching an image to the exercise displays it live on the right of the sets table
+    await act(async () => {
+      await h.ctx.rpc.call('gym.setExerciseImage', {
+        exerciseId: 'barbell-bench-press',
+        filename: 'bench.png',
+        base64:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+      })
+    })
+    await flushUi()
+    await flushUi()
+
+    const thumb = host.querySelector<HTMLImageElement>('.gym-exercise-media img.gym-exercise-thumb')
+    expect(thumb).not.toBeNull()
+    expect(thumb?.getAttribute('src')).toMatch(/^data:image\/png;base64,/)
   })
 })

@@ -210,10 +210,36 @@ export interface Exercise {
   perHand?: boolean
   instructions?: string
   notes?: string
+  imagePath?: string
   isBuiltIn: boolean
   archived?: boolean
   createdAt: string
   updatedAt: string
+}
+
+export interface SetExerciseImageInput {
+  filename?: string
+  base64?: string
+  sourcePath?: string
+}
+
+export interface SetExerciseImageResult {
+  exercise: Exercise
+  imagePath: string
+  mimeType: string
+  sizeBytes: number
+}
+
+export interface ReadExerciseImageResult {
+  imagePath: string
+  mimeType: string
+  dataUrl: string
+  sizeBytes: number
+}
+
+export interface DeleteExerciseImageResult {
+  deleted: boolean
+  exercise: Exercise
 }
 
 export interface ExercisesFile {

@@ -33,9 +33,9 @@ describe('piframe-gym Pi extension tools', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  it('registers all 26 simplified gym_* tools', () => {
+  it('registers all 28 simplified gym_* tools', () => {
     const tools = createGymTools()
-    expect(tools.length).toBe(26)
+    expect(tools.length).toBe(28)
     const names = new Set(tools.map((t) => t.name))
     for (const expected of [
       'gym_get_active_context',
@@ -46,6 +46,8 @@ describe('piframe-gym Pi extension tools', () => {
       'gym_create_exercise',
       'gym_update_exercise',
       'gym_delete_exercise',
+      'gym_set_exercise_image',
+      'gym_delete_exercise_image',
       'gym_get_exercise_history',
       'gym_list_programs',
       'gym_get_program',
@@ -160,6 +162,25 @@ describe('piframe-gym Pi extension tools', () => {
     expect(
       (hist.details as { prs: { bestE1RM: { value: number } } }).prs.bestE1RM.value
     ).toBeCloseTo(106.7, 1)
+
+    const imgSet = await tools.get('gym_set_exercise_image')!.execute(
+      'c9',
+      {
+        exerciseId: 'barbell-bench-press',
+        filename: 'bench.png',
+        base64:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(imgSet.isError).toBeUndefined()
+
+    const imgDel = await tools
+      .get('gym_delete_exercise_image')!
+      .execute('c10', { exerciseId: 'barbell-bench-press' }, undefined, undefined, ctx)
+    expect(imgDel.isError).toBeUndefined()
   })
 
   it('uses desktop bridge when available, notifies UI on mutations, and formats validation errors cleanly', async () => {
