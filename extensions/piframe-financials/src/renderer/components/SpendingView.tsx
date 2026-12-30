@@ -14,7 +14,7 @@ import {
   type JSX,
   type KeyboardEvent
 } from 'react'
-import { Badge, Button, DatePicker, Input, SegmentedControl } from '@piframe/ui/react'
+import { Badge, Button, DatePicker, SegmentedControl } from '@piframe/ui/react'
 import { formatMinor } from '../../shared/money'
 import type { FinancialsSnapshot, SpendingAnalysisSummary } from '../../shared/types'
 import type { FinancialsRpcClient } from '../rpc-client'
@@ -36,6 +36,7 @@ interface AutoGrowTextareaProps {
   value: string
   ariaLabel: string
   placeholder?: string
+  className?: string
   disabled?: boolean
   autoFocus?: boolean
   onChange: (next: string) => void
@@ -47,6 +48,7 @@ function AutoGrowTextarea({
   value,
   ariaLabel,
   placeholder,
+  className = '',
   disabled = false,
   autoFocus = false,
   onChange,
@@ -106,7 +108,7 @@ function AutoGrowTextarea({
         aria-label={ariaLabel}
         placeholder={placeholder}
         disabled={disabled}
-        className={`fin-autogrow-input${animated ? ' is-animated' : ''}`}
+        className={`fin-autogrow-input${animated ? ' is-animated' : ''}${className ? ` ${className}` : ''}`}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onBlur={onBlur}
@@ -115,7 +117,7 @@ function AutoGrowTextarea({
       <textarea
         ref={twinRef}
         rows={1}
-        className="fin-autogrow-input fin-autogrow-twin"
+        className={`fin-autogrow-input fin-autogrow-twin${className ? ` ${className}` : ''}`}
         value={value || ' '}
         readOnly
         tabIndex={-1}
@@ -125,21 +127,23 @@ function AutoGrowTextarea({
   )
 }
 
-interface InlineRecommendationProps {
+interface InlineEditableTextProps {
   value: string
   placeholder: string
   ariaLabel: string
+  mono?: boolean
   disabled?: boolean
   onSave: (next: string) => Promise<void>
 }
 
-function InlineRecommendation({
+function InlineEditableText({
   value,
   placeholder,
   ariaLabel,
+  mono = false,
   disabled = false,
   onSave
-}: InlineRecommendationProps): JSX.Element {
+}: InlineEditableTextProps): JSX.Element {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
   const cancelledRef = useRef(false)
@@ -181,6 +185,7 @@ function InlineRecommendation({
         autoFocus
         ariaLabel={ariaLabel}
         placeholder={placeholder}
+        className={mono ? 'fin-mono' : ''}
         value={draft}
         disabled={disabled}
         onChange={(next) => setDraft(next.replace(/[\r\n]+/g, ' '))}
@@ -207,7 +212,7 @@ function InlineRecommendation({
       role="button"
       tabIndex={0}
       aria-label={ariaLabel}
-      className={`fin-inline-text${isEmpty ? ' is-empty' : ''}`}
+      className={`fin-inline-text${isEmpty ? ' is-empty' : ''}${mono ? ' fin-mono' : ''}`}
       onClick={startEditing}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -245,7 +250,6 @@ export function SpendingView({
   const [remoteAnalysis, setRemoteAnalysis] = useState<SpendingAnalysisSummary | null>(null)
   const querySeqRef = useRef(0)
   const [savingMonth, setSavingMonth] = useState<string | null>(null)
-  const [linkDrafts, setLinkDrafts] = useState<Record<string, string>>({})
 
   useEffect(() => {
     if (!customRange) {
@@ -507,7 +511,7 @@ export function SpendingView({
                         </Badge>
                       </td>
                       <td style={{ minWidth: 280 }}>
-                        <InlineRecommendation
+                        <InlineEditableText
                           value={row.recommendation}
                           placeholder={placeholder}
                           ariaLabel={`Recommendation for ${row.month}`}
@@ -589,40 +593,27 @@ export function SpendingView({
                 </tr>
               </thead>
               <tbody>
-                {spendingAnalysis.refunds.map((ref) => {
-                  const draft = linkDrafts[ref.creditId] ?? ref.purchaseId
-                  return (
-                    <tr key={ref.creditId}>
-                      <td className="fin-mono">{ref.refundDate}</td>
-                      <td>{ref.payer}</td>
-                      <td className="fin-num">{formatMinor(ref.creditMinor, baseCurrency)}</td>
-                      <td className="fin-mono">{ref.purchaseDate || '—'}</td>
-                      <td>
-                        <Badge tone={ref.appliedMinor > 0 ? 'ok' : 'warn'}>{ref.basis}</Badge>
-                      </td>
-                      <td className="fin-num">{formatMinor(ref.appliedMinor, baseCurrency)}</td>
-                      <td>
-                        <div className="fin-inline-group">
-                          <Input
-                            controlSize="sm"
-                            placeholder="Expense transaction ID"
-                            value={draft}
-                            onChange={(e) =>
-                              setLinkDrafts((prev) => ({ ...prev, [ref.creditId]: e.target.value }))
-                            }
-                          />
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => void onLinkRefundManual(ref.creditId, draft.trim())}
-                          >
-                            Link
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
+                {spendingAnalysis.refunds.map((ref) => (
+                  <tr key={ref.creditId}>
+                    <td className="fin-mono">{ref.refundDate}</td>
+                    <td>{ref.payer}</td>
+                    <td className="fin-num">{formatMinor(ref.creditMinor, baseCurrency)}</td>
+                    <td className="fin-mono">{ref.purchaseDate || '—'}</td>
+                    <td>
+                      <Badge tone={ref.appliedMinor > 0 ? 'ok' : 'warn'}>{ref.basis}</Badge>
+                    </td>
+                    <td className="fin-num">{formatMinor(ref.appliedMinor, baseCurrency)}</td>
+                    <td style={{ minWidth: 220 }}>
+                      <InlineEditableText
+                        mono
+                        value={ref.purchaseId}
+                        placeholder="Link expense ID…"
+                        ariaLabel={`Manual link for ${ref.creditId}`}
+                        onSave={(next) => onLinkRefundManual(ref.creditId, next)}
+                      />
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
