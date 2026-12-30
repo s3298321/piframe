@@ -776,7 +776,7 @@ describe('PlanCanvas2D', () => {
           floor={floor}
           displayUnit="mm"
           activeTool="select"
-          layers={ALL_LAYERS}
+          layers={{ ...ALL_LAYERS, grid: false }}
           selection={{ kind: 'wall', id: 'w-top' }}
           hoveredWallFace={null}
           diff={null}
@@ -805,32 +805,34 @@ describe('PlanCanvas2D', () => {
     const startScreen = toScreen(0, 0)
     const handle = container.querySelector('[data-wall-handle="w-top-start"]')!
 
+    // +8 px (~58 mm) steps stay inside endpointRadius (~86 mm) and wallRadius (~72 mm)
+    // with snapping actively engaged (altKey: false, grid disabled)
     act(() => {
       dispatchPointer(handle, 'pointerdown', { clientX: startScreen.x, clientY: startScreen.y })
       dispatchPointer(window, 'pointermove', {
-        clientX: startScreen.x + 20,
+        clientX: startScreen.x + 8,
         clientY: startScreen.y,
-        altKey: true
+        altKey: false
       })
     })
     const frame1X = Number(container.querySelector('[data-wall-handle="w-top-start"]')!.getAttribute('cx'))
-    expect(frame1X).toBeGreaterThan(50)
+    expect(frame1X).toBeGreaterThan(40)
 
     act(() => {
       dispatchPointer(window, 'pointermove', {
-        clientX: startScreen.x + 40,
+        clientX: startScreen.x + 16,
         clientY: startScreen.y,
-        altKey: true
+        altKey: false
       })
     })
     const frame2X = Number(container.querySelector('[data-wall-handle="w-top-start"]')!.getAttribute('cx'))
-    expect(frame2X).toBeGreaterThan(frame1X + 50)
+    expect(frame2X).toBeGreaterThan(frame1X + 40)
 
     act(() => {
       dispatchPointer(window, 'pointerup', {
-        clientX: startScreen.x + 40,
+        clientX: startScreen.x + 16,
         clientY: startScreen.y,
-        altKey: true
+        altKey: false
       })
     })
 
