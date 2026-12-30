@@ -406,6 +406,8 @@ export interface PiChatMessage {
   customData?: unknown
   text: string
   thinking?: string
+  /** Elapsed thinking duration in milliseconds (populated for turns recorded in this session). */
+  thinkingDurationMs?: number
   quote?: ChatQuote
   attachments?: ChatAttachment[]
   toolCalls?: PiToolActivity[]

@@ -625,8 +625,18 @@ function MessageToolCalls({
   )
 }
 
+function formatThinkingDuration(ms?: number): string | null {
+  if (ms === undefined || !Number.isFinite(ms) || ms <= 0) return null
+  const totalSeconds = Math.max(1, Math.round(ms / 1000))
+  if (totalSeconds < 60) return `${totalSeconds}s`
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
+}
+
 function ThinkingBlock({
   thinking,
+  durationMs,
   streaming = false,
   expandedOverride,
   onToggleExpanded,
@@ -634,6 +644,7 @@ function ThinkingBlock({
   onOpenVaultFile
 }: {
   thinking: string
+  durationMs?: number
   streaming?: boolean
   expandedOverride?: boolean
   onToggleExpanded?: (nextExpanded: boolean) => void
@@ -644,12 +655,22 @@ function ThinkingBlock({
   const [localExpanded, setLocalExpanded] = useState(
     expandedOverride !== undefined ? expandedOverride : Boolean(streaming)
   )
+  const [measuredDurationMs, setMeasuredDurationMs] = useState<number | undefined>(undefined)
+  const streamStartRef = useRef<number | null>(streaming ? Date.now() : null)
   const userToggledRef = useRef(false)
   const pinnedRef = useRef(true)
   const bodyRef = useRef<HTMLDivElement>(null)
   const expanded = expandedOverride !== undefined ? expandedOverride : localExpanded
 
   useEffect(() => {
+    if (streaming) {
+      if (streamStartRef.current === null) {
+        streamStartRef.current = Date.now()
+      }
+    } else if (streamStartRef.current !== null) {
+      setMeasuredDurationMs(Math.max(1, Date.now() - streamStartRef.current))
+      streamStartRef.current = null
+    }
     if (expandedOverride === undefined && !userToggledRef.current) {
       setLocalExpanded(Boolean(streaming))
     }
@@ -664,7 +685,8 @@ function ThinkingBlock({
 
   if (!trimmed) return null
 
-  const label = streaming ? 'Thinking…' : 'Thought'
+  const durationText = formatThinkingDuration(durationMs ?? measuredDurationMs)
+  const label = streaming ? 'Thinking…' : durationText ? `Thought for ${durationText}` : 'Thought'
 
   return (
     <div
@@ -711,6 +733,7 @@ interface DisplayTurn {
   messageIndex: number
   tools: PiToolActivity[]
   thinking?: string
+  thinkingDurationMs?: number
 }
 
 function joinThinking(parts: readonly string[]): string | undefined {
@@ -727,6 +750,7 @@ function buildDisplayTurns(
   const turns: DisplayTurn[] = []
   let pendingTools: PiToolActivity[] = []
   let pendingThinking: string[] = []
+  let pendingThinkingDurationMs = 0
   let pendingAnchor: { message: PiChatMessage; index: number } | null = null
 
   const flushPending = (): void => {
@@ -737,11 +761,15 @@ function buildDisplayTurns(
         message: pendingAnchor.message,
         messageIndex: pendingAnchor.index,
         tools: getTopLevelTools(pendingTools),
-        ...(thinking ? { thinking } : {})
+        ...(thinking ? { thinking } : {}),
+        ...(thinking && pendingThinkingDurationMs > 0
+          ? { thinkingDurationMs: pendingThinkingDurationMs }
+          : {})
       })
     }
     pendingTools = []
     pendingThinking = []
+    pendingThinkingDurationMs = 0
     pendingAnchor = null
   }
 
@@ -779,6 +807,12 @@ function buildDisplayTurns(
     }
 
     const messageThinking = message.thinking?.trim()
+    const messageThinkingDuration =
+      typeof message.thinkingDurationMs === 'number' &&
+      Number.isFinite(message.thinkingDurationMs) &&
+      message.thinkingDurationMs > 0
+        ? message.thinkingDurationMs
+        : 0
     const hasVisibleContent =
       message.text.trim().length > 0 ||
       Boolean(message.errorMessage) ||
@@ -788,7 +822,10 @@ function buildDisplayTurns(
     if (!hasVisibleContent) {
       if (regularTools.length > 0 || messageThinking) {
         if (regularTools.length > 0) pendingTools.push(...regularTools)
-        if (messageThinking) pendingThinking.push(messageThinking)
+        if (messageThinking) {
+          pendingThinking.push(messageThinking)
+          pendingThinkingDurationMs += messageThinkingDuration
+        }
         pendingAnchor = { message, index: i }
       }
       continue
@@ -799,15 +836,21 @@ function buildDisplayTurns(
       ...pendingThinking,
       ...(messageThinking ? [messageThinking] : [])
     ])
+    const combinedThinkingDurationMs =
+      pendingThinkingDurationMs + (messageThinking ? messageThinkingDuration : 0)
     pendingTools = []
     pendingThinking = []
+    pendingThinkingDurationMs = 0
     pendingAnchor = null
     turns.push({
       key: message.id,
       message,
       messageIndex: i,
       tools: combinedTools,
-      ...(combinedThinking ? { thinking: combinedThinking } : {})
+      ...(combinedThinking ? { thinking: combinedThinking } : {}),
+      ...(combinedThinking && combinedThinkingDurationMs > 0
+        ? { thinkingDurationMs: combinedThinkingDurationMs }
+        : {})
     })
   }
 
@@ -861,6 +904,7 @@ const ChatTurn = memo(function ChatTurn({
   message,
   tools,
   thinking,
+  thinkingDurationMs,
   thinkingExpanded,
   onToggleThinking,
   sessionId,
@@ -877,6 +921,7 @@ const ChatTurn = memo(function ChatTurn({
   message: PiChatMessage
   tools?: PiToolActivity[]
   thinking?: string
+  thinkingDurationMs?: number
   thinkingExpanded?: boolean
   onToggleThinking?: (nextExpanded: boolean) => void
   sessionId: string | null
@@ -991,6 +1036,7 @@ const ChatTurn = memo(function ChatTurn({
       {hasThinking && (
         <ThinkingBlock
           thinking={effectiveThinking}
+          durationMs={thinkingDurationMs ?? message.thinkingDurationMs}
           expandedOverride={thinkingExpanded}
           onToggleExpanded={onToggleThinking}
           vaultPath={vaultPath}
@@ -2442,6 +2488,7 @@ export default function SideChatPanel({
                   message={turn.message}
                   tools={turn.tools}
                   thinking={turn.thinking}
+                  thinkingDurationMs={turn.thinkingDurationMs}
                   thinkingExpanded={thinkingExpandedBySlot[slotKey]}
                   onToggleThinking={(next) => setThinkingSlotExpanded(slotKey, next)}
                   sessionId={chat.activeId}

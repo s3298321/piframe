@@ -898,6 +898,69 @@ describe('SideChatPanel', () => {
     expect(assistantTurns[1]!.querySelector('.chat-thinking')).toBeNull()
   })
 
+  it('shows thinking duration on ThinkingBlock (summing folded multi-step durations and falling back to Thought when unknown)', () => {
+    const messages: PiChatMessage[] = [
+      { id: 'u1', role: 'user', text: 'first', timestamp: 1000 },
+      {
+        id: 'a1-step',
+        role: 'assistant',
+        text: '',
+        thinking: 'Checking files',
+        thinkingDurationMs: 2400,
+        toolCalls: [{ toolCallId: 'tc-1', toolName: 'read', status: 'done', startedAt: 1001, endedAt: 1002 }],
+        timestamp: 1001
+      },
+      {
+        id: 'a1-final',
+        role: 'assistant',
+        text: 'Done.',
+        thinking: 'Writing answer',
+        thinkingDurationMs: 3600,
+        timestamp: 1005
+      },
+      { id: 'u2', role: 'user', text: 'second', timestamp: 1010 },
+      {
+        id: 'a2',
+        role: 'assistant',
+        text: 'Long think.',
+        thinking: 'Deep analysis',
+        thinkingDurationMs: 72_000,
+        timestamp: 1015
+      },
+      { id: 'u3', role: 'user', text: 'third', timestamp: 1020 },
+      {
+        id: 'a3',
+        role: 'assistant',
+        text: 'Legacy session.',
+        thinking: 'Old trace without duration',
+        timestamp: 1025
+      }
+    ]
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({ messages })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const toggles = Array.from(container.querySelectorAll<HTMLButtonElement>('.chat-thinking-toggle'))
+    expect(toggles).toHaveLength(3)
+    expect(toggles[0]!.textContent).toBe('Thought for 6s')
+    expect(toggles[1]!.textContent).toBe('Thought for 1m 12s')
+    expect(toggles[2]!.textContent).toBe('Thought')
+  })
+
   it('preserves a manually expanded ThinkingBlock when streaming finishes and transitions into a finalized ChatTurn', () => {
     const u1: PiChatMessage = { id: 'u1', role: 'user', text: 'explain this', timestamp: 1000 }
     const renderWith = (overrides: Partial<PiChatState>): void => {

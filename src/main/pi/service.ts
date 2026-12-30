@@ -228,6 +228,8 @@ interface ManagedSession {
   busy: boolean
   isCompacting: boolean
   isRetrying: boolean
+  thinkingStartedAt: number | null
+  thinkingDurationMs: number
   activeTools: Map<string, PiToolActivity>
   toolOutputs: Map<string, string>
   pendingDialog: PendingDialogHandle | null
@@ -522,6 +524,7 @@ export class PiSdkService {
   private readonly sessions = this.registry.live
   private readonly sessionLastWindow = new Map<string, number>()
   private readonly activeVoiceDelegations = new Map<string, ActiveVoiceDelegation>()
+  private readonly thinkingDurations = new Map<string, number>()
   private readonly searchIndex = new SessionSearchIndex()
   private readonly listeners = new Set<(event: PiStreamEvent) => void>()
   private readonly pkgProgressListeners = new Set<(event: PiPackageProgressEvent) => void>()
@@ -1281,9 +1284,19 @@ export class PiSdkService {
     const file = this.resolveSessionFile(sessionId)
     if (!file) return []
     const manager = this.sessions.get(sessionId)?.sessionManager ?? this.registry.opened.get(sessionId)
-    return manager
+    const messages = manager
       ? buildMessagesFromBranch(manager.getBranch() as unknown as RawSessionEntry[])
       : readSessionMessagesFromDisk(file, { id: sessionId, vault: this.requireVaultPath() })
+    if (this.thinkingDurations.size === 0) return messages
+    return messages.map((msg) => {
+      if (msg.role !== 'assistant' || !msg.thinking || msg.thinkingDurationMs !== undefined) {
+        return msg
+      }
+      const durationMs = this.thinkingDurations.get(
+        `${sessionId}:${msg.timestamp}:${msg.thinking}`
+      )
+      return durationMs !== undefined ? { ...msg, thinkingDurationMs: durationMs } : msg
+    })
   }
 
   async getToolResultOutput(
@@ -2440,6 +2453,7 @@ export class PiSdkService {
     this.media.dispose()
     this.registry.clear()
     this.sessionLastWindow.clear()
+    this.thinkingDurations.clear()
     for (const delegation of [...this.activeVoiceDelegations.values()]) {
       delegation.aborted = true
       await delegation.abort().catch(() => undefined)
@@ -2553,6 +2567,8 @@ export class PiSdkService {
       busy: false,
       isCompacting: false,
       isRetrying: false,
+      thinkingStartedAt: null,
+      thinkingDurationMs: 0,
       activeTools: new Map(),
       toolOutputs: new Map(),
       pendingDialog: null,
@@ -2854,6 +2870,10 @@ export class PiSdkService {
 
       case 'message_start': {
         const mapped = this.mapAgentMessage(event.message, managed.activeTools)
+        if (mapped?.role === 'assistant') {
+          managed.thinkingStartedAt = null
+          managed.thinkingDurationMs = 0
+        }
         if (mapped) {
           this.emit({ sessionId, type: 'message_start', message: mapped })
         }
@@ -2862,10 +2882,27 @@ export class PiSdkService {
 
       case 'message_update': {
         const sub = event.assistantMessageEvent
-        if (sub.type === 'text_delta') {
-          this.emit({ sessionId, type: 'text_delta', delta: sub.delta })
+        if (sub.type === 'thinking_start') {
+          managed.thinkingStartedAt ??= Date.now()
         } else if (sub.type === 'thinking_delta') {
+          managed.thinkingStartedAt ??= Date.now()
           this.emit({ sessionId, type: 'thinking_delta', delta: sub.delta })
+        } else if (sub.type === 'thinking_end') {
+          if (managed.thinkingStartedAt !== null) {
+            managed.thinkingDurationMs += Math.max(0, Date.now() - managed.thinkingStartedAt)
+            managed.thinkingStartedAt = null
+          }
+        } else if (sub.type === 'text_delta') {
+          if (managed.thinkingStartedAt !== null) {
+            managed.thinkingDurationMs += Math.max(0, Date.now() - managed.thinkingStartedAt)
+            managed.thinkingStartedAt = null
+          }
+          this.emit({ sessionId, type: 'text_delta', delta: sub.delta })
+        } else if (sub.type === 'toolcall_start' || sub.type === 'toolcall_delta') {
+          if (managed.thinkingStartedAt !== null) {
+            managed.thinkingDurationMs += Math.max(0, Date.now() - managed.thinkingStartedAt)
+            managed.thinkingStartedAt = null
+          }
         }
         break
       }
@@ -2911,6 +2948,24 @@ export class PiSdkService {
         }
         const mapped = this.mapAgentMessage(event.message, managed.activeTools)
         if (mapped) {
+          if (mapped.role === 'assistant') {
+            if (managed.thinkingStartedAt !== null) {
+              managed.thinkingDurationMs += Math.max(0, Date.now() - managed.thinkingStartedAt)
+              managed.thinkingStartedAt = null
+            }
+            if (mapped.thinking && managed.thinkingDurationMs > 0) {
+              mapped.thinkingDurationMs = managed.thinkingDurationMs
+              if (this.thinkingDurations.size > 2000) {
+                const oldest = this.thinkingDurations.keys().next().value
+                if (oldest !== undefined) this.thinkingDurations.delete(oldest)
+              }
+              this.thinkingDurations.set(
+                `${sessionId}:${mapped.timestamp}:${mapped.thinking}`,
+                managed.thinkingDurationMs
+              )
+            }
+            managed.thinkingDurationMs = 0
+          }
           if (managed.pendingAutoTitle && mapped.role === 'assistant') {
             if (mapped.text.trim().length > 0) {
               managed.pendingAutoTitle.assistantResponseParts.push(mapped.text)
