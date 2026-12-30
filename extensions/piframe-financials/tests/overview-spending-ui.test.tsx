@@ -292,18 +292,26 @@ describe('FinancialsApp core, Overview, Spending & out-of-order refresh', () => 
     })
     expect(container.textContent).toContain('6.8')
 
-    const textarea = container.querySelector('textarea') as HTMLTextAreaElement
+    // Inline click-to-edit UX (matches Organizer action titles): borderless text at rest -> click to edit -> Enter commits
+    const recDisplay = container.querySelector(
+      '[role="button"][aria-label="Recommendation for 2026-10"]'
+    ) as HTMLElement
+    expect(recDisplay).not.toBeNull()
+    expect(container.querySelector('textarea[aria-label="Recommendation for 2026-10"]')).toBeNull()
+    await act(async () => {
+      recDisplay.click()
+    })
+    const textarea = container.querySelector(
+      'textarea[aria-label="Recommendation for 2026-10"]'
+    ) as HTMLTextAreaElement
     expect(textarea).not.toBeNull()
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
       setter.call(textarea, 'Cap delivery at €250')
       textarea.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    const saveBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Save')
-    )!
     await act(async () => {
-      saveBtn.click()
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
     expect(rpcCall).toHaveBeenCalledWith('financials.setSpendingScoreNote', {
       month: '2026-10',
