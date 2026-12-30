@@ -1630,6 +1630,7 @@ export default function SideChatPanel({
       JSON.stringify([
         chat.activeId,
         chat.messages.length,
+        chat.messages.at(-1)?.id ?? null,
         chat.messages.at(-1)?.text.length ?? 0,
         chat.messages.at(-1)?.attachments?.length ?? 0,
         chat.messages.at(-1)?.toolCalls?.length ?? 0,
@@ -1637,6 +1638,7 @@ export default function SideChatPanel({
         chat.streamingThinking?.length ?? 0,
         visibleLiveTools.length,
         runningLiveTools.length,
+        answering,
         chat.pendingChatBlockRequest?.requestId ?? null,
         chat.pendingExtensionDialog?.requestId ?? null,
         chat.error
@@ -1648,6 +1650,7 @@ export default function SideChatPanel({
       chat.streamingThinking,
       visibleLiveTools.length,
       runningLiveTools.length,
+      answering,
       chat.pendingChatBlockRequest?.requestId,
       chat.pendingExtensionDialog?.requestId,
       chat.error
@@ -1988,6 +1991,7 @@ export default function SideChatPanel({
     const attachedQuote = quote ?? undefined
     const streamingBehavior = answering ? 'steer' : undefined
     submittingRef.current = true
+    jumpToLatest()
     setDraft('')
     setMediaNotice(null)
     if (attachedMedia.length > 0) {
@@ -2024,6 +2028,7 @@ export default function SideChatPanel({
     unsupportedMediaMessage,
     answering,
     quote,
+    jumpToLatest,
     setDraft,
     chat,
     onQuoteClear

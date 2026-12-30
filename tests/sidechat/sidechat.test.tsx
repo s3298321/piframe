@@ -961,6 +961,132 @@ describe('SideChatPanel', () => {
     expect(toggles[2]!.textContent).toBe('Thought')
   })
 
+  it('auto-scrolls to bottom on send even when scrolled up, survives composer/thinking layout clamps, and pauses only on user scroll-up', async () => {
+    let scrollHeight = 3000
+    let clientHeight = 500
+    let scrollTop = 2500
+
+    const attachScrollMetrics = (el: HTMLElement): void => {
+      Object.defineProperty(el, 'scrollHeight', {
+        configurable: true,
+        get: () => scrollHeight
+      })
+      Object.defineProperty(el, 'clientHeight', {
+        configurable: true,
+        get: () => clientHeight
+      })
+      Object.defineProperty(el, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTop,
+        set: (value: number) => {
+          const maxTop = Math.max(0, scrollHeight - clientHeight)
+          scrollTop = Math.max(0, Math.min(maxTop, value))
+        }
+      })
+    }
+
+    const send = vi.fn(async () => true)
+    const initialMessages: PiChatMessage[] = [
+      { id: 'u1', role: 'user', text: 'earlier question', timestamp: 1000 },
+      { id: 'a1', role: 'assistant', text: 'earlier long answer', timestamp: 1005 }
+    ]
+
+    const renderWith = (overrides: Partial<PiChatState> = {}): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState({ messages: initialMessages, send, ...overrides })}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    renderWith()
+    const scrollEl = container.querySelector<HTMLDivElement>('.sidechat-scroll')!
+    attachScrollMetrics(scrollEl)
+
+    // Initialize at bottom of a long thread.
+    act(() => {
+      scrollEl.dispatchEvent(new Event('scroll'))
+    })
+    expect(container.querySelector('.sidechat-latest')).toBeNull()
+
+    // Case 1: Composer shrinks when sending (clientHeight 500 -> 580 -> browser clamps scrollTop 2500 -> 2420)
+    // while new message grows scrollHeight (3000 -> 3300). Must stay following and scroll to new bottom (2720).
+    clientHeight = 580
+    scrollTop = 2420
+    scrollHeight = 3300
+    renderWith({
+      messages: [
+        ...initialMessages,
+        { id: 'u2', role: 'user', text: 'follow-up with image', timestamp: 1010 }
+      ]
+    })
+    expect(container.querySelector('.sidechat-latest')).toBeNull()
+    expect(scrollTop).toBe(2720)
+
+    // Case 2: ThinkingBlock streams then collapses while text arrives -> stays pinned at bottom.
+    scrollHeight = 3520
+    renderWith({
+      messages: [
+        ...initialMessages,
+        { id: 'u2', role: 'user', text: 'follow-up with image', timestamp: 1010 }
+      ],
+      streaming: true,
+      streamingThinking: 'Reasoning about the sheet…',
+      streamingText: ''
+    })
+    expect(scrollTop).toBe(2940)
+
+    // User genuinely scrolls up while streaming -> must pause following and show jump-to-latest button.
+    scrollTop = 2400
+    act(() => {
+      scrollEl.dispatchEvent(new Event('scroll'))
+    })
+    expect(container.querySelector('.sidechat-latest')).not.toBeNull()
+
+    // New streaming text arrives while user is scrolled up -> must NOT yank user back down.
+    scrollHeight = 3650
+    renderWith({
+      messages: [
+        ...initialMessages,
+        { id: 'u2', role: 'user', text: 'follow-up with image', timestamp: 1010 }
+      ],
+      streaming: true,
+      streamingThinking: 'Reasoning about the sheet…',
+      streamingText: 'Here is why the Net Worth sheet looks like that.'
+    })
+    expect(scrollTop).toBe(2400)
+    expect(container.querySelector('.sidechat-latest')).not.toBeNull()
+
+    // Case 3: While STILL scrolled up (scrollTop = 2400), user types and sends another message ->
+    // MUST immediately jump to bottom and resume following.
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, 'steering question')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const sendBtn = container.querySelector<HTMLButtonElement>('button.sidechat-send')!
+    await act(async () => {
+      sendBtn.click()
+      await Promise.resolve()
+    })
+
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.sidechat-latest')).toBeNull()
+    expect(scrollTop).toBe(scrollHeight - clientHeight)
+  })
+
   it('preserves a manually expanded ThinkingBlock when streaming finishes and transitions into a finalized ChatTurn', () => {
     const u1: PiChatMessage = { id: 'u1', role: 'user', text: 'explain this', timestamp: 1000 }
     const renderWith = (overrides: Partial<PiChatState>): void => {
