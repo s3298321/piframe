@@ -29,6 +29,8 @@ import {
   formatSqref,
   getAutoFilterStatusSummary,
   getCellDataValidation,
+  hideCols,
+  hideRows,
   insertCols,
   insertRows,
   isLiteralListFormula,
@@ -44,11 +46,14 @@ import {
   setCellsBatch,
   setColWidth,
   setDataValidation,
+  setFreezePane,
   setRowHeight,
   sortAutoFilterByColor,
   sortAutoFilterByColumn,
   sortSheetByColumn,
   toggleMergeRange,
+  unhideCols,
+  unhideRows,
   validateCellValue,
   type CellBatchInput,
   type CellRange
@@ -266,6 +271,16 @@ function formatSheetOverviewLine(
   } else if (sheet.hiddenRows && sheet.hiddenRows.length > 0) {
     parts.push(`${sheet.hiddenRows.length} hidden row${sheet.hiddenRows.length === 1 ? '' : 's'}`)
   }
+  if (sheet.hiddenCols && sheet.hiddenCols.length > 0) {
+    parts.push(`${sheet.hiddenCols.length} hidden col${sheet.hiddenCols.length === 1 ? '' : 's'}`)
+  }
+  if (sheet.freezePane && (sheet.freezePane.rows > 0 || sheet.freezePane.cols > 0)) {
+    const r = sheet.freezePane.rows
+    const c = sheet.freezePane.cols
+    const rLabel = r > 0 ? `${r} row${r === 1 ? '' : 's'}` : ''
+    const cLabel = c > 0 ? `${c} col${c === 1 ? '' : 's'}` : ''
+    parts.push(`frozen ${[rLabel, cLabel].filter(Boolean).join(' × ')}`)
+  }
   const dvCount = sheet.dataValidations?.length ?? 0
   if (dvCount > 0) {
     parts.push(`${dvCount} validation${dvCount === 1 ? '' : 's'}`)
@@ -360,24 +375,52 @@ function buildSheetTableView(
   options: {
     includeFormulas: boolean
     includeHiddenRows: boolean
+    includeHiddenCols: boolean
     maxRows: number
     maxCols: number
     rowOffset: number
     colOffset: number
   }
-): { markdown: string; rowsReturned: number; hiddenSkipped: number; hasMoreRows: boolean; hasMoreCols: boolean } {
-  const hiddenSet = new Set(sheet.hiddenRows ?? [])
-  const totalWindowCols = windowRange.endCol - windowRange.startCol + 1
-  const colStart = windowRange.startCol + Math.min(options.colOffset, Math.max(0, totalWindowCols))
-  const colEnd = Math.min(windowRange.endCol, colStart + options.maxCols - 1)
-  const hasMoreCols = colEnd < windowRange.endCol
+): {
+  markdown: string
+  rowsReturned: number
+  hiddenSkipped: number
+  hiddenColsSkipped: number
+  hasMoreRows: boolean
+  hasMoreCols: boolean
+} {
+  const hiddenRowSet = new Set(sheet.hiddenRows ?? [])
+  const hiddenColSet = new Set(sheet.hiddenCols ?? [])
 
-  const colLetters: string[] = []
-  for (let c = colStart; c <= colEnd; c++) colLetters.push(colIndexToLetters(c))
+  const visibleColIndices: number[] = []
+  let hiddenColsSkipped = 0
+  let skippedColOffset = 0
+  let hasMoreCols = false
+  for (let c = windowRange.startCol; c <= windowRange.endCol; c++) {
+    const isHiddenCol = hiddenColSet.has(c)
+    if (isHiddenCol && !options.includeHiddenCols) {
+      hiddenColsSkipped++
+      continue
+    }
+    if (skippedColOffset < options.colOffset) {
+      skippedColOffset++
+      continue
+    }
+    if (visibleColIndices.length >= options.maxCols) {
+      hasMoreCols = true
+      break
+    }
+    visibleColIndices.push(c)
+  }
+
+  const colHeaders = visibleColIndices.map((c) => {
+    const letter = colIndexToLetters(c)
+    return hiddenColSet.has(c) ? `${letter} [hidden]` : letter
+  })
 
   const lines: string[] = []
-  lines.push(`| Row | ${colLetters.join(' | ')} |`)
-  lines.push(`| --- | ${colLetters.map(() => '---').join(' | ')} |`)
+  lines.push(`| Row | ${colHeaders.join(' | ')} |`)
+  lines.push(`| --- | ${colHeaders.map(() => '---').join(' | ')} |`)
 
   const formulasInWindow: string[] = []
   let skippedByOffset = 0
@@ -386,7 +429,7 @@ function buildSheetTableView(
   let hasMoreRows = false
 
   for (let r = windowRange.startRow; r <= windowRange.endRow; r++) {
-    const isHidden = hiddenSet.has(r)
+    const isHidden = hiddenRowSet.has(r)
     if (isHidden && !options.includeHiddenRows) {
       hiddenSkipped++
       continue
@@ -401,7 +444,7 @@ function buildSheetTableView(
     }
 
     const rowCells: string[] = []
-    for (let c = colStart; c <= colEnd; c++) {
+    for (const c of visibleColIndices) {
       const addr = formatCellRef(r, c)
       const cell = sheet.cells[addr]
       const text = getDisplayText(cell)
@@ -422,10 +465,15 @@ function buildSheetTableView(
       `_(${hiddenSkipped} hidden/filtered row${hiddenSkipped === 1 ? '' : 's'} omitted; pass includeHiddenRows: true to view them)_`
     )
   }
+  if (hiddenColsSkipped > 0) {
+    sections.push(
+      `_(${hiddenColsSkipped} hidden column${hiddenColsSkipped === 1 ? '' : 's'} omitted; pass includeHiddenCols: true to view them)_`
+    )
+  }
   if (hasMoreRows || hasMoreCols) {
     const hints: string[] = []
     if (hasMoreRows) hints.push(`rowOffset: ${options.rowOffset + rowsReturned}`)
-    if (hasMoreCols) hints.push(`colOffset: ${options.colOffset + colLetters.length}`)
+    if (hasMoreCols) hints.push(`colOffset: ${options.colOffset + visibleColIndices.length}`)
     sections.push(`_(More cells available in range — continue with ${hints.join(', ')})_`)
   }
   if (options.includeFormulas && formulasInWindow.length > 0) {
@@ -441,6 +489,7 @@ function buildSheetTableView(
     markdown: sections.join('\n\n'),
     rowsReturned,
     hiddenSkipped,
+    hiddenColsSkipped,
     hasMoreRows,
     hasMoreCols
   }
@@ -458,6 +507,7 @@ export interface ExcelReadParams {
   includeFormulas?: boolean
   includeStyles?: boolean
   includeHiddenRows?: boolean
+  includeHiddenCols?: boolean
   includeValidations?: boolean
   search?: string
   matchCase?: boolean
@@ -518,7 +568,11 @@ export const EXCEL_READ_PARAMETERS: Record<string, unknown> = {
     },
     includeHiddenRows: {
       type: 'boolean',
-      description: 'Include rows currently hidden by AutoFilter (default: false).'
+      description: 'Include rows currently hidden by AutoFilter or manual hide (default: false).'
+    },
+    includeHiddenCols: {
+      type: 'boolean',
+      description: 'Include hidden columns in table, cells, and search results (default: false).'
     },
     includeValidations: {
       type: 'boolean',
@@ -590,6 +644,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
         const includeFormulas = params.includeFormulas ?? true
         const includeStyles = params.includeStyles ?? false
         const includeHiddenRows = params.includeHiddenRows ?? false
+        const includeHiddenCols = params.includeHiddenCols ?? false
         const includeValidations = params.includeValidations ?? true
         const rowOffset = Math.max(0, Math.floor(params.rowOffset ?? 0))
         const maxRows = Math.min(500, Math.max(1, Math.floor(params.maxRows ?? 100)))
@@ -633,7 +688,8 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
 
           for (const sIdx of targetSheetIndices) {
             const sheet = wb.sheets[sIdx]!
-            const hiddenSet = new Set(sheet.hiddenRows ?? [])
+            const hiddenRowSet = new Set(sheet.hiddenRows ?? [])
+            const hiddenColSet = new Set(sheet.hiddenCols ?? [])
             const entries = Object.entries(sheet.cells)
               .map(([addr, cell]) => ({ addr, coord: parseCellRef(addr), cell }))
               .filter((e): e is { addr: string; coord: { row: number; col: number }; cell: SpreadsheetCellData } => e.coord !== null)
@@ -642,8 +698,11 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
               )
 
             for (const { addr, coord, cell } of entries) {
-              const hidden = hiddenSet.has(coord.row)
-              if (hidden && !includeHiddenRows) continue
+              const hiddenRow = hiddenRowSet.has(coord.row)
+              const hiddenCol = hiddenColSet.has(coord.col)
+              if (hiddenRow && !includeHiddenRows) continue
+              if (hiddenCol && !includeHiddenCols) continue
+              const hidden = hiddenRow || hiddenCol
               const display = getDisplayText(cell)
               const hayDisplay = params.matchCase ? display : display.toLowerCase()
               const hayFormula =
@@ -792,17 +851,27 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
         const mergeLine = mergesInRange.length > 0 ? `\n**Merges in range:** ${mergesInRange.join(', ')}` : ''
 
         if (mode === 'cells') {
-          const hiddenSet = new Set(sheet.hiddenRows ?? [])
+          const hiddenRowSet = new Set(sheet.hiddenRows ?? [])
+          const hiddenColSet = new Set(sheet.hiddenCols ?? [])
           const cellsOut: Record<string, Record<string, unknown>> = {}
           let skippedByOffset = 0
           let rowsReturned = 0
           let hasMoreRows = false
-          const colStart = requestedRange.startCol + colOffset
-          const colEnd = Math.min(requestedRange.endCol, colStart + maxCols - 1)
+          const visibleCols: number[] = []
+          let skippedColOff = 0
+          for (let c = requestedRange.startCol; c <= requestedRange.endCol; c++) {
+            if (hiddenColSet.has(c) && !includeHiddenCols) continue
+            if (skippedColOff < colOffset) {
+              skippedColOff++
+              continue
+            }
+            if (visibleCols.length >= maxCols) break
+            visibleCols.push(c)
+          }
 
           for (let r = requestedRange.startRow; r <= requestedRange.endRow; r++) {
-            const isHidden = hiddenSet.has(r)
-            if (isHidden && !includeHiddenRows) continue
+            const isHiddenRow = hiddenRowSet.has(r)
+            if (isHiddenRow && !includeHiddenRows) continue
             if (skippedByOffset < rowOffset) {
               skippedByOffset++
               continue
@@ -812,7 +881,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
               break
             }
             rowsReturned++
-            for (let c = colStart; c <= colEnd; c++) {
+            for (const c of visibleCols) {
               const addr = formatCellRef(r, c)
               const cell = sheet.cells[addr]
               if (!cell) continue
@@ -824,7 +893,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
               if (includeStyles && cell.style && Object.keys(cell.style).length > 0) {
                 entry.style = cell.style
               }
-              if (isHidden) entry.hidden = true
+              if (isHiddenRow || hiddenColSet.has(c)) entry.hidden = true
               if (Object.keys(entry).length > 0) {
                 cellsOut[addr] = entry
               }
@@ -863,6 +932,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
         const view = buildSheetTableView(sheet, requestedRange, {
           includeFormulas,
           includeHiddenRows,
+          includeHiddenCols,
           maxRows,
           maxCols,
           rowOffset,
@@ -1052,7 +1122,12 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
               'sort',
               'setAutoFilter',
               'setDataValidation',
-              'clearDataValidation'
+              'clearDataValidation',
+              'setFreezePane',
+              'hideCols',
+              'unhideCols',
+              'hideRows',
+              'unhideRows'
             ],
             description: 'Operation kind.'
           },
@@ -1247,6 +1322,14 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
           error: {
             type: 'string',
             description: 'For setDataValidation: custom error alert body.'
+          },
+          cols: {
+            anyOf: [
+              { type: 'integer', minimum: 0 },
+              { type: 'array', items: { anyOf: [{ type: 'string' }, { type: 'integer', minimum: 1 }] } }
+            ],
+            description:
+              'For setFreezePane: number of frozen left columns (0 = none). For hideCols / unhideCols: array of column letters, 1-based numbers, or ranges like "C:E".'
           }
         }
       }
@@ -2088,6 +2171,107 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   }
                   wb = clearDataValidation(wb, sIdx, parsedRanges)
                   opSummaries.push(`clearDataValidation(${formatSqref(parsedRanges)})`)
+                }
+                touchedSheetIndices.add(sIdx)
+                break
+              }
+
+              case 'setFreezePane': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const rows =
+                  rawOp.rows !== undefined ? Math.max(0, Math.floor(Number(rawOp.rows))) : 0
+                const cols =
+                  rawOp.cols !== undefined ? Math.max(0, Math.floor(Number(rawOp.cols))) : 0
+                if (!Number.isFinite(rows) || !Number.isFinite(cols)) {
+                  throw new Error(`${tag} (setFreezePane): "rows" and "cols" must be non-negative integers.`)
+                }
+                wb = setFreezePane(wb, sIdx, rows > 0 || cols > 0 ? { rows, cols } : null)
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(
+                  rows > 0 || cols > 0 ? `setFreezePane(${rows}x${cols})` : 'setFreezePane(unfreeze)'
+                )
+                break
+              }
+
+              case 'hideCols':
+              case 'unhideCols': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const parseColList = (rawList: unknown): number[] => {
+                  if (!Array.isArray(rawList) || rawList.length === 0) {
+                    throw new Error(`${tag} (${op}): "cols" must be a non-empty array of column letters/numbers/ranges.`)
+                  }
+                  const out: number[] = []
+                  for (const item of rawList) {
+                    if (typeof item === 'string' && item.includes(':')) {
+                      const [a, b] = item.split(':')
+                      const c1 = parseColumnSelector(a, `${tag}.cols`)
+                      const c2 = parseColumnSelector(b, `${tag}.cols`)
+                      const lo = Math.min(c1, c2)
+                      const hi = Math.max(c1, c2)
+                      if (hi - lo > 1024) {
+                        throw new Error(`${tag} (${op}): column range "${item}" exceeds 1024 columns.`)
+                      }
+                      for (let c = lo; c <= hi; c++) out.push(c)
+                    } else {
+                      out.push(parseColumnSelector(item, `${tag}.cols`))
+                    }
+                  }
+                  return out
+                }
+
+                if (op === 'hideCols') {
+                  const colIndices = parseColList(rawOp.cols)
+                  wb = hideCols(wb, sIdx, colIndices)
+                  opSummaries.push(`hideCols(${colIndices.length})`)
+                } else if (rawOp.cols === undefined) {
+                  wb = unhideCols(wb, sIdx)
+                  opSummaries.push('unhideCols(all)')
+                } else {
+                  const colIndices = parseColList(rawOp.cols)
+                  wb = unhideCols(wb, sIdx, colIndices)
+                  opSummaries.push(`unhideCols(${colIndices.length})`)
+                }
+                touchedSheetIndices.add(sIdx)
+                break
+              }
+
+              case 'hideRows':
+              case 'unhideRows': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const parseRowList = (rawList: unknown): number[] => {
+                  if (!Array.isArray(rawList) || rawList.length === 0) {
+                    throw new Error(`${tag} (${op}): "rows" must be a non-empty array of 1-based row numbers or ranges.`)
+                  }
+                  const out: number[] = []
+                  for (const item of rawList) {
+                    if (typeof item === 'string' && item.includes(':')) {
+                      const [a, b] = item.split(':')
+                      const r1 = parseOneBasedRow(a, `${tag}.rows`)
+                      const r2 = parseOneBasedRow(b, `${tag}.rows`)
+                      const lo = Math.min(r1, r2)
+                      const hi = Math.max(r1, r2)
+                      if (hi - lo > 10_000) {
+                        throw new Error(`${tag} (${op}): row range "${item}" exceeds 10,000 rows.`)
+                      }
+                      for (let r = lo; r <= hi; r++) out.push(r)
+                    } else {
+                      out.push(parseOneBasedRow(item, `${tag}.rows`))
+                    }
+                  }
+                  return out
+                }
+
+                if (op === 'hideRows') {
+                  const rowIndices = parseRowList(rawOp.rows)
+                  wb = hideRows(wb, sIdx, rowIndices)
+                  opSummaries.push(`hideRows(${rowIndices.length})`)
+                } else if (rawOp.rows === undefined) {
+                  wb = unhideRows(wb, sIdx)
+                  opSummaries.push('unhideRows(all)')
+                } else {
+                  const rowIndices = parseRowList(rawOp.rows)
+                  wb = unhideRows(wb, sIdx, rowIndices)
+                  opSummaries.push(`unhideRows(${rowIndices.length})`)
                 }
                 touchedSheetIndices.add(sIdx)
                 break

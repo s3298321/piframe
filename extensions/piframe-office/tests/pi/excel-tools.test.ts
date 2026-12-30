@@ -855,4 +855,139 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     expect(clearAll.isError).toBeUndefined()
     expect(clearAll.content[0]!.text).not.toContain('validation')
   })
+
+  it('supports setFreezePane, hideCols/unhideCols, hideRows/unhideRows, and excel_read includeHiddenCols', async () => {
+    const ctx = { cwd: tempDir }
+
+    const createRes = await editTool.execute(
+      'fh-1',
+      {
+        path: 'reports/freeze.xlsx',
+        createIfMissing: true,
+        operations: [
+          {
+            op: 'setRange',
+            startCell: 'A1',
+            values: [
+              ['Name', 'Secret', 'Dept', 'Helper1', 'Helper2', 'Total'],
+              ['Alice', 'S1', 'Eng', 'H1', 'H2', 100],
+              ['HiddenRow', 'S2', 'Ops', 'H3', 'H4', 200]
+            ]
+          },
+          { op: 'setFreezePane', rows: 1, cols: 2 },
+          { op: 'hideCols', cols: ['B', 'D:E'] },
+          { op: 'hideRows', rows: [3] }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(createRes.isError).toBeUndefined()
+
+    const overview = await readTool.execute(
+      'fh-ov',
+      { path: 'reports/freeze.xlsx', mode: 'overview' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(overview.content[0]!.text).toContain('frozen 1 row × 2 cols')
+    expect(overview.content[0]!.text).toContain('3 hidden cols')
+    expect(overview.content[0]!.text).toContain('1 hidden row')
+
+    // Default table omits hidden cols B, D, E and hidden row 3
+    const tableDefault = await readTool.execute(
+      'fh-tbl-default',
+      { path: 'reports/freeze.xlsx', mode: 'table' },
+      undefined,
+      undefined,
+      ctx
+    )
+    const tblText = tableDefault.content[0]!.text
+    expect(tblText).toContain('| Row | A | C | F |')
+    expect(tblText).not.toContain('Secret')
+    expect(tblText).not.toContain('Helper1')
+    expect(tblText).toContain('3 hidden columns omitted')
+
+    // includeHiddenCols: true reveals hidden cols with [hidden] header marker
+    const tableAllCols = await readTool.execute(
+      'fh-tbl-all',
+      { path: 'reports/freeze.xlsx', mode: 'table', includeHiddenCols: true },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(tableAllCols.content[0]!.text).toContain('B [hidden]')
+    expect(tableAllCols.content[0]!.text).toContain('Secret')
+
+    // cells & search respect includeHiddenCols
+    const cellsDefault = await readTool.execute(
+      'fh-cells-def',
+      { path: 'reports/freeze.xlsx', mode: 'cells' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(cellsDefault.content[0]!.text).not.toContain('"B2"')
+
+    const cellsInc = await readTool.execute(
+      'fh-cells-inc',
+      { path: 'reports/freeze.xlsx', mode: 'cells', includeHiddenCols: true },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(cellsInc.content[0]!.text).toContain('"B2"')
+
+    const searchDefault = await readTool.execute(
+      'fh-search-def',
+      { path: 'reports/freeze.xlsx', search: 'Secret' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(searchDefault.content[0]!.text).toContain('No matching cells found')
+
+    const searchInc = await readTool.execute(
+      'fh-search-inc',
+      { path: 'reports/freeze.xlsx', search: 'Secret', includeHiddenCols: true },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(searchInc.content[0]!.text).toContain('B1')
+
+    // Partial unhideCols, then full unhideCols + unhideRows + unfreeze
+    const partialUnhide = await editTool.execute(
+      'fh-unhide-1',
+      {
+        path: 'reports/freeze.xlsx',
+        operations: [{ op: 'unhideCols', cols: ['B'] }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(partialUnhide.content[0]!.text).toContain('2 hidden cols')
+
+    const clearAllRes = await editTool.execute(
+      'fh-unhide-2',
+      {
+        path: 'reports/freeze.xlsx',
+        operations: [
+          { op: 'unhideCols' },
+          { op: 'unhideRows' },
+          { op: 'setFreezePane', rows: 0, cols: 0 }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(clearAllRes.isError).toBeUndefined()
+    expect(clearAllRes.content[0]!.text).not.toContain('frozen')
+    expect(clearAllRes.content[0]!.text).not.toContain('hidden col')
+    expect(clearAllRes.content[0]!.text).not.toContain('hidden row')
+  })
 })
