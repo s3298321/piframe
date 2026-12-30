@@ -18,7 +18,6 @@
           "sets": [
             {
               "id": "ub4-1-1",
-              "type": "working",
               "weight": 0,
               "reps": 0,
               "durationSec": null,
@@ -33,7 +32,6 @@
           "sets": [
             {
               "id": "ub4-2-1",
-              "type": "working",
               "weight": 0,
               "reps": 0,
               "durationSec": null,
@@ -48,7 +46,6 @@
           "sets": [
             {
               "id": "ub4-3-1",
-              "type": "working",
               "weight": 0,
               "reps": 0,
               "durationSec": null,

@@ -166,9 +166,6 @@ export type MovementPattern = (typeof MOVEMENT_PATTERNS)[number]
 export const LOAD_MODES = ['external', 'bodyweight', 'assisted', 'timed'] as const
 export type LoadMode = (typeof LOAD_MODES)[number]
 
-export const SET_TYPES = ['warmup', 'working', 'drop', 'failure'] as const
-export type SetType = (typeof SET_TYPES)[number]
-
 export type WeightUnit = 'kg' | 'lb'
 export type LengthUnit = 'cm' | 'in'
 
@@ -335,7 +332,6 @@ export interface ScheduleProgramWeekInput {
 
 export interface WorkoutSet {
   id: string
-  type: SetType
   weight: number
   reps: number
   durationSec?: number | null
@@ -376,7 +372,6 @@ export interface WorkoutDayFile {
 
 export interface WorkoutSetInput {
   id?: string
-  type?: SetType
   weight?: number
   reps?: number
   durationSec?: number | null
@@ -532,19 +527,11 @@ export interface SnapshotMetricOption {
 // Enrichment, PRs & Views
 // =============================================================================
 
-export interface PreviousExerciseReference {
-  date: string
-  sessionId: string
-  weightUnit: WeightUnit
-  sets: WorkoutSet[]
-}
-
 export type PRBadgeKind = 'e1rm' | 'weight' | 'duration'
 
 export interface EnrichedWorkoutExercise {
   entry: WorkoutExerciseEntry
   exercise: Exercise | null
-  previousSession: PreviousExerciseReference | null
   workingSetsCount: number
   tonnage: number
   topE1RM: number | null

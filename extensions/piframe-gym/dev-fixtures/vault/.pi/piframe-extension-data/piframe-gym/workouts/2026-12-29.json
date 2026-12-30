@@ -18,16 +18,7 @@
           "exerciseNameSnapshot": "Barbell Back Squat",
           "sets": [
             {
-              "id": "la4-sq-w",
-              "type": "warmup",
-              "weight": 52.5,
-              "reps": 8,
-              "durationSec": null,
-              "completed": true
-            },
-            {
               "id": "la4-sq-1",
-              "type": "working",
               "weight": 97.5,
               "reps": 9,
               "durationSec": null,
@@ -35,7 +26,6 @@
             },
             {
               "id": "la4-sq-2",
-              "type": "working",
               "weight": 97.5,
               "reps": 9,
               "durationSec": null,
@@ -43,7 +33,6 @@
             },
             {
               "id": "la4-sq-3",
-              "type": "working",
               "weight": 97.5,
               "reps": 9,
               "durationSec": null,
@@ -58,7 +47,6 @@
           "sets": [
             {
               "id": "la4-rdl-1",
-              "type": "working",
               "weight": 92.5,
               "reps": 9,
               "durationSec": null,
@@ -66,7 +54,6 @@
             },
             {
               "id": "la4-rdl-2",
-              "type": "working",
               "weight": 92.5,
               "reps": 9,
               "durationSec": null,
@@ -74,7 +61,6 @@
             },
             {
               "id": "la4-rdl-3",
-              "type": "working",
               "weight": 92.5,
               "reps": 9,
               "durationSec": null,

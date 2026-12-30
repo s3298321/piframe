@@ -35,7 +35,6 @@ function exerciseMap(): Map<string, Exercise> {
 function makeSet(overrides: Partial<WorkoutSet> = {}): WorkoutSet {
   return {
     id: overrides.id ?? 'set-1',
-    type: overrides.type ?? 'working',
     weight: overrides.weight ?? 80,
     reps: overrides.reps ?? 10,
     durationSec: overrides.durationSec ?? null,

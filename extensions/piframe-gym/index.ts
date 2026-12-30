@@ -31,7 +31,6 @@ import {
   MOVEMENT_PATTERNS,
   MUSCLE_GROUPS,
   PROGRAM_STATUSES,
-  SET_TYPES,
   WORKOUT_STATUSES,
   type CompleteWorkoutInput,
   type CreateExerciseInput,
@@ -120,7 +119,6 @@ const WORKOUT_SET_SCHEMA = {
   type: 'object',
   properties: {
     id: { type: 'string' },
-    type: { type: 'string', enum: [...SET_TYPES] },
     weight: { type: 'number', minimum: 0 },
     reps: { type: 'integer', minimum: 0 },
     durationSec: { type: ['integer', 'null'], minimum: 0 },

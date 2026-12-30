@@ -658,20 +658,63 @@
   font-variant-numeric: tabular-nums;
 }
 
+.gym-sets-table--compact {
+  width: auto;
+}
+
 .gym-sets-table th {
   text-align: left;
-  padding: 4px 6px;
+  padding: 4px 8px;
   font-size: 0.68rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted);
   border-bottom: 1px solid var(--pane-divider);
+  white-space: nowrap;
 }
 
 .gym-sets-table td {
-  padding: 5px 6px;
+  padding: 5px 8px;
   vertical-align: middle;
+}
+
+.gym-sets-table--compact th:first-child,
+.gym-sets-table--compact td:first-child {
+  padding-left: 4px;
+}
+
+.gym-col-idx {
+  width: 32px;
+}
+
+.gym-col-weight {
+  width: 104px;
+}
+
+.gym-col-reps {
+  width: 84px;
+}
+
+.gym-col-done {
+  width: 52px;
+  text-align: center;
+}
+
+.gym-sets-table th.gym-col-done {
+  text-align: center;
+}
+
+.gym-col-remove {
+  width: 36px;
+}
+
+.gym-set-input--weight {
+  width: 88px;
+}
+
+.gym-set-input--reps {
+  width: 68px;
 }
 
 .gym-set-row.is-done {
@@ -683,11 +726,6 @@
   align-items: center;
   gap: 6px;
   font-weight: 600;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.gym-prev-cell {
   color: var(--muted);
   white-space: nowrap;
 }

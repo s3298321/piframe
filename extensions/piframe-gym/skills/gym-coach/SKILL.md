@@ -19,10 +19,9 @@ Use this skill whenever helping the user manage **Programs**, log **Workouts**, 
 ## 2. Logging Workouts (Weights & Repetitions)
 
 1. Call `gym_list_exercises` to resolve exercise names to canonical IDs (avoid duplicates if a built-in exercise already exists; use `gym_create_exercise` only for new custom movements).
-2. Separate `warmup` sets (`type: "warmup"`, excluded from PRs and tonnage) from `working`, `drop`, and `failure` sets.
-3. Log sessions with `gym_create_workout` (`status: "completed"` defaults omitted `set.completed` to `true`), or start from the active program with `gym_start_program_workout` and fill sets via `gym_update_workout` + `gym_complete_workout`.
-4. For paired dumbbell (`perHand`) exercises, log the single-dumbbell weight (tonnage and e1RM double it automatically). For `bodyweight` exercises, `weight` is added load (`0` for bodyweight only). For `assisted` exercises, `weight` is counterweight assistance.
-5. Call out any new PRs returned in `setPrBadges` and navigate to the logged date via `gym_navigate({ view: "day", date })`.
+2. Log sessions with `gym_create_workout` (`status: "completed"` defaults omitted `set.completed` to `true`), or start from the active program with `gym_start_program_workout` and fill sets via `gym_update_workout` + `gym_complete_workout`.
+3. For paired dumbbell (`perHand`) exercises, log the single-dumbbell weight (tonnage and e1RM double it automatically). For `bodyweight` exercises, `weight` is added load (`0` for bodyweight only). For `assisted` exercises, `weight` is counterweight assistance.
+4. Call out any new PRs returned in `setPrBadges` and navigate to the logged date via `gym_navigate({ view: "day", date })`.
 
 ---
 

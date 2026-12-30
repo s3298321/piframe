@@ -536,7 +536,7 @@ export function ExercisesView({
                             <td>{pt.sessionTitle}</td>
                             <td>
                               {pt.sets
-                                .filter((s) => s.completed && s.type !== 'warmup')
+                                .filter((s) => s.completed)
                                 .map((s) =>
                                   activeExercise.loadMode === 'timed'
                                     ? `${s.durationSec ?? 0}s`

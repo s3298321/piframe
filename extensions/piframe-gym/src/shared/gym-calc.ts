@@ -174,13 +174,13 @@ export function computeE1RM(effectiveLoad: number, reps: number): number | null 
 }
 
 export function computeSetTonnage(
-  set: Pick<WorkoutSet, 'weight' | 'reps' | 'type' | 'completed'>,
+  set: Pick<WorkoutSet, 'weight' | 'reps' | 'completed'>,
   exercise: Pick<Exercise, 'loadMode' | 'perHand'> | null | undefined,
   sessionUnit: WeightUnit,
   targetUnit: WeightUnit,
   nearestBodyWeightInTargetUnit: number | null
 ): number {
-  if (!set.completed || set.type === 'warmup') return 0
+  if (!set.completed) return 0
   if ((exercise?.loadMode ?? 'external') === 'timed') return 0
   if (!Number.isFinite(set.reps) || set.reps <= 0) return 0
   const load = computeEffectiveLoad(
@@ -209,8 +209,8 @@ export function computeSessionStats(
     const ex = exerciseMap.get(entry.exerciseId)
     for (const set of entry.sets) {
       totalSets += 1
-      if (set.completed) completedSets += 1
-      if (set.completed && set.type !== 'warmup') {
+      if (set.completed) {
+        completedSets += 1
         workingSets += 1
         tonnage += computeSetTonnage(set, ex, session.weightUnit, targetUnit, nearestBw)
       }
@@ -260,7 +260,6 @@ export function computeExercisePRs(
       }
       for (const set of entry.sets) {
         if (!set.completed) continue
-        if (set.type !== 'working' && set.type !== 'failure') continue
         sessionHadCompletedSet = true
 
         const loadMode = ex?.loadMode ?? 'external'

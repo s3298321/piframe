@@ -234,6 +234,10 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     expect(host.textContent).toContain('Barbell Bench Press')
     expect(host.textContent).not.toContain('RIR')
     expect(host.textContent).not.toContain('Fill Suggested')
+    const headerCells = Array.from(host.querySelectorAll('.gym-sets-table--compact thead th')).map(
+      (th) => th.textContent?.trim()
+    )
+    expect(headerCells).toEqual(['#', 'Weight (kg)', 'Reps', 'Done', ''])
 
     // Add a second set and fill both sets
     clickButtonByText(host, /Add Set/i)
@@ -415,7 +419,7 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     expect(stripped).toMatch(/\.gym-day-node\s*\{[\s\S]*?left:\s*11px/)
   })
 
-  it('serializes concurrent inline set edits without stale-closure overwrites and aligns Prev across warmups and mixed units', async () => {
+  it('serializes concurrent inline set edits without stale-closure overwrites', async () => {
     const today = formatLocalDate()
     const firstUpdateDeferred = createDeferred<unknown>()
     let updateCount = 0
@@ -434,21 +438,6 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     cleanups.push(h.cleanup)
 
     await h.ctx.rpc.call('gym.createWorkout', {
-      date: '2026-12-20',
-      title: 'Prior LB Push',
-      status: 'completed',
-      weightUnit: 'lb',
-      exercises: [
-        {
-          exerciseId: 'barbell-bench-press',
-          sets: [
-            { type: 'warmup', weight: 95, reps: 10, completed: true },
-            { type: 'working', weight: 185, reps: 8, completed: true }
-          ]
-        }
-      ]
-    })
-    await h.ctx.rpc.call('gym.createWorkout', {
       date: today,
       title: 'Today KG Push',
       status: 'planned',
@@ -457,8 +446,8 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
         {
           exerciseId: 'barbell-bench-press',
           sets: [
-            { type: 'warmup', weight: 40, reps: 10, completed: true },
-            { type: 'working', weight: 0, reps: 0, completed: false }
+            { weight: 60, reps: 10, completed: true },
+            { weight: 0, reps: 0, completed: false }
           ]
         }
       ]
@@ -470,15 +459,13 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     })
     await flushUi()
 
-    // 1. Prev column aligns working set (row 2) with prior working set AND includes lb unit indicator
-    const prevCells = Array.from(host.querySelectorAll('.gym-prev-cell')).map((td) =>
-      td.textContent?.trim()
-    )
-    expect(prevCells[0]).toBe('—')
-    expect(prevCells[1]).toContain('185')
-    expect(prevCells[1]).toContain('lb')
+    // Compact sets table has no Type or Prev columns
+    const table = host.querySelector('table.gym-sets-table--compact')
+    expect(table).not.toBeNull()
+    expect(table?.textContent).not.toMatch(/\bType\b/i)
+    expect(table?.textContent).not.toMatch(/\bPrev\b/i)
 
-    // 2. Stale-closure race: edit weight (onBlur -> update #1 held) then immediately check Done (update #2)
+    // Stale-closure race: edit weight (onBlur -> update #1 held) then immediately check Done (update #2)
     const weightInputs = Array.from(
       host.querySelectorAll<HTMLInputElement>('input[aria-label*="weight"]')
     )

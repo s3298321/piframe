@@ -18,16 +18,7 @@
           "exerciseNameSnapshot": "Barbell Bench Press",
           "sets": [
             {
-              "id": "ua4-b-w",
-              "type": "warmup",
-              "weight": 42.5,
-              "reps": 8,
-              "durationSec": null,
-              "completed": true
-            },
-            {
               "id": "ua4-b-1",
-              "type": "working",
               "weight": 77.5,
               "reps": 10,
               "durationSec": null,
@@ -35,7 +26,6 @@
             },
             {
               "id": "ua4-b-2",
-              "type": "working",
               "weight": 77.5,
               "reps": 9,
               "durationSec": null,
@@ -43,7 +33,6 @@
             },
             {
               "id": "ua4-b-3",
-              "type": "working",
               "weight": 77.5,
               "reps": 9,
               "durationSec": null,
@@ -58,7 +47,6 @@
           "sets": [
             {
               "id": "ua4-p-1",
-              "type": "working",
               "weight": 7.5,
               "reps": 8,
               "durationSec": null,
@@ -66,7 +54,6 @@
             },
             {
               "id": "ua4-p-2",
-              "type": "working",
               "weight": 7.5,
               "reps": 7,
               "durationSec": null,
@@ -74,7 +61,6 @@
             },
             {
               "id": "ua4-p-3",
-              "type": "working",
               "weight": 7.5,
               "reps": 7,
               "durationSec": null,
@@ -89,7 +75,6 @@
           "sets": [
             {
               "id": "ua4-i-1",
-              "type": "working",
               "weight": 26,
               "reps": 9,
               "durationSec": null,
@@ -97,7 +82,6 @@
             },
             {
               "id": "ua4-i-2",
-              "type": "working",
               "weight": 26,
               "reps": 9,
               "durationSec": null,
@@ -105,7 +89,6 @@
             },
             {
               "id": "ua4-i-3",
-              "type": "working",
               "weight": 26,
               "reps": 8,
               "durationSec": null,
@@ -120,7 +103,6 @@
           "sets": [
             {
               "id": "ua4-r-1",
-              "type": "working",
               "weight": 62.5,
               "reps": 11,
               "durationSec": null,
@@ -128,7 +110,6 @@
             },
             {
               "id": "ua4-r-2",
-              "type": "working",
               "weight": 62.5,
               "reps": 11,
               "durationSec": null,
@@ -136,7 +117,6 @@
             },
             {
               "id": "ua4-r-3",
-              "type": "working",
               "weight": 62.5,
               "reps": 11,
               "durationSec": null,

@@ -38,7 +38,6 @@ import {
   MOVEMENT_PATTERNS,
   MUSCLE_GROUPS,
   PROGRAM_STATUSES,
-  SET_TYPES,
   WORKOUT_STATUSES,
   type BodyMeasurements,
   type CompleteWorkoutInput,
@@ -62,7 +61,6 @@ import {
   type MovementPattern,
   type MuscleGroup,
   type PRBadgeKind,
-  type PreviousExerciseReference,
   type ProgramDay,
   type ProgramDayInput,
   type ProgramExerciseSlot,
@@ -70,7 +68,6 @@ import {
   type ProgressSnapshot,
   type ProgressSnapshotsFile,
   type ScheduleProgramWeekInput,
-  type SetType,
   type StartProgramWorkoutInput,
   type TrainingProgram,
   type UncheckedCompleteMode,
@@ -94,7 +91,6 @@ const VALID_MUSCLES = new Set<string>(MUSCLE_GROUPS)
 const VALID_EQUIPMENT = new Set<string>(EQUIPMENT_KINDS)
 const VALID_MOVEMENTS = new Set<string>(MOVEMENT_PATTERNS)
 const VALID_LOAD_MODES = new Set<string>(LOAD_MODES)
-const VALID_SET_TYPES = new Set<string>(SET_TYPES)
 const VALID_PROGRAM_STATUSES = new Set<string>(PROGRAM_STATUSES)
 const VALID_WORKOUT_STATUSES = new Set<string>(WORKOUT_STATUSES)
 const VALID_UNCHECKED_MODES = new Set<string>([
@@ -581,7 +577,7 @@ export class GymStore {
       for (const entry of matching) {
         for (const set of entry.sets) {
           combinedSets.push(set)
-          if (!set.completed || set.type === 'warmup') continue
+          if (!set.completed) continue
           workingSets += 1
           const displayW = round2(convertWeight(set.weight, session.weightUnit, settings.weightUnit))
           if (displayW > topWeight) topWeight = displayW
@@ -597,7 +593,7 @@ export class GymStore {
             if (dur > 0 && (bestDurationSec === null || dur > bestDurationSec)) {
               bestDurationSec = dur
             }
-          } else if (set.type === 'working' || set.type === 'failure') {
+          } else {
             const eff = computeEffectiveLoad(
               set,
               exercise,
@@ -847,7 +843,6 @@ export class GymStore {
         notes: slot.notes,
         sets: [
           {
-            type: 'working' as SetType,
             weight: 0,
             reps: 0,
             durationSec: null,
@@ -967,10 +962,6 @@ export class GymStore {
       const catalogEx = exerciseMap.get(exInput.exerciseId)
       const isTimed = catalogEx?.loadMode === 'timed'
       const sets: WorkoutSet[] = (exInput.sets ?? []).map((setIn) => {
-        const type: SetType = setIn.type ?? 'working'
-        if (!VALID_SET_TYPES.has(type)) {
-          throw new GymValidationError(`Invalid set type "${String(type)}"`)
-        }
         const weight = setIn.weight ?? 0
         if (!Number.isFinite(weight) || weight < 0) {
           throw new GymValidationError('Set weight must be >= 0')
@@ -987,7 +978,6 @@ export class GymStore {
           setIn.completed !== undefined ? Boolean(setIn.completed) : sessionStatus === 'completed'
         return {
           id: setIn.id?.trim() || shortId('set'),
-          type,
           weight: round2(weight),
           reps,
           durationSec,
@@ -1024,20 +1014,6 @@ export class GymStore {
     const enrichedExercises: EnrichedWorkoutExercise[] = session.exercises.map((entry) => {
       const ex = exerciseMap.get(entry.exerciseId) ?? null
 
-      let previousSession: PreviousExerciseReference | null = null
-      for (const prior of priorCompleted) {
-        const match = prior.exercises.find((e) => e.exerciseId === entry.exerciseId)
-        if (match && match.sets.some((s) => s.completed && s.type !== 'warmup')) {
-          previousSession = {
-            date: prior.date,
-            sessionId: prior.id,
-            weightUnit: prior.weightUnit,
-            sets: match.sets
-          }
-          break
-        }
-      }
-
       const priorPrs =
         session.status === 'completed'
           ? computeExercisePRs(
@@ -1060,7 +1036,7 @@ export class GymStore {
       const setPrBadges: Record<string, PRBadgeKind[]> = {}
 
       for (const set of entry.sets) {
-        if (!set.completed || set.type === 'warmup') continue
+        if (!set.completed) continue
         workingSetsCount += 1
         tonnage += computeSetTonnage(set, ex, session.weightUnit, session.weightUnit, nearestBw)
 
@@ -1070,7 +1046,7 @@ export class GymStore {
           topE1RM = e1rm
         }
 
-        if (session.status === 'completed' && (set.type === 'working' || set.type === 'failure')) {
+        if (session.status === 'completed') {
           const badges: PRBadgeKind[] = []
           if (ex?.loadMode === 'timed') {
             const dur = set.durationSec ?? 0
@@ -1104,7 +1080,6 @@ export class GymStore {
       return {
         entry,
         exercise: ex,
-        previousSession,
         workingSetsCount,
         tonnage: round1(tonnage),
         topE1RM,
