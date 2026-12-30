@@ -980,6 +980,55 @@ export interface PiMcpAuthFlowEvent {
   url?: string
 }
 
+export interface ExtensionMcpServerSummary {
+  name: string
+  scope: 'global' | 'project'
+  enabled: boolean
+  transport: 'stdio' | 'http'
+  usesOAuth: boolean
+  hasStoredOAuthCredentials: boolean
+  description?: string
+  authProvider?: string
+}
+
+export interface ExtensionMcpToolDescriptor {
+  name: string
+  title?: string
+  description?: string
+  inputSchema: Record<string, unknown>
+}
+
+export type ExtensionMcpContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string }
+  | { type: 'audio'; data: string; mimeType: string }
+  | {
+      type: 'resource_link'
+      uri: string
+      name: string
+      title?: string
+      description?: string
+      mimeType?: string
+      size?: number
+    }
+  | {
+      type: 'resource'
+      resource:
+        | { uri: string; mimeType?: string; text: string }
+        | { uri: string; mimeType?: string; blob: string }
+    }
+
+export interface ExtensionMcpToolCallResult {
+  content: ExtensionMcpContentBlock[]
+  structuredContent?: unknown
+  isError?: boolean
+}
+
+export interface ExtensionMcpCallOptions {
+  timeoutMs?: number
+  signal?: AbortSignal
+}
+
 export interface PiframeExtensionEvent {
   extensionId: string
   event: string
