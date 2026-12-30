@@ -61,6 +61,7 @@ export const DEFAULT_SYNC_STATUS: CalendarSyncStatusSnapshot = {
   connectUrl: null,
   nextRetryAt: null,
   pendingOutboxCount: 0,
+  linkedCalendarCount: 0,
   lastSummary: null
 }
 
