@@ -941,4 +941,325 @@ describe('SpacesApp workspace UI & lifecycle', () => {
     // Asset remains readable for Undo and branched scenarios
     expect(harness.store.readAsset(seeded.spaceId, asset.assetPath).bytes).toBeGreaterThan(0)
   })
+
+  it('Final Fix #1: deleting a wall detaches hosted UtilityPoints at their coordinates', async () => {
+    const seeded = seedWallInSpace(harness.store)
+    const { utilityPoints } = harness.store.upsertUtilities(
+      seeded.spaceId,
+      seeded.scenarioId,
+      seeded.floorId,
+      {
+        points: [
+          {
+            id: 'up-outlet',
+            system: 'electrical',
+            kind: 'outlet',
+            label: 'Wall Outlet',
+            elevationMm: 300,
+            wallId: 'wall-north',
+            wallSide: 'left',
+            wallOffsetMm: 1000
+          }
+        ]
+      }
+    )
+    const placed = utilityPoints[0]
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    await act(async () => {
+      clickButtonByText(container, /^Ask Pi about this$/i)
+    })
+    await flush()
+    expect(harness.askAboutSpy).toHaveBeenCalledTimes(1)
+    const quote = harness.askAboutSpy.mock.calls[0][0] as ChatQuote
+    expect(quote.meta?.context).toContain('spaces_get_floor')
+    expect(quote.meta?.context).not.toContain('spaces_get_space')
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+    })
+    await flush()
+
+    const floorAfter = harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0]
+    expect(floorAfter.walls).toHaveLength(0)
+    expect(floorAfter.utilityPoints).toHaveLength(1)
+    const detached = floorAfter.utilityPoints[0]
+    expect(detached.x).toBe(placed.x)
+    expect(detached.y).toBe(placed.y)
+    expect(detached.elevationMm).toBe(placed.elevationMm)
+    expect(detached.wallId).toBeUndefined()
+    expect(detached.wallSide).toBeUndefined()
+    expect(detached.wallOffsetMm).toBeUndefined()
+    expect('wallId' in detached).toBe(false)
+    expect('wallSide' in detached).toBe(false)
+    expect('wallOffsetMm' in detached).toBe(false)
+  })
+
+  it('Final Fix #2: Delete keypress fires exactly 1 replaceFloor & 1 undo entry, and dialogs block PlanCanvas2D hotkeys', async () => {
+    const seeded = seedWallInSpace(harness.store)
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    // Select Wall tool too, then simulate an open dialog backdrop
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', bubbles: true }))
+    })
+    await flush()
+    const wallToolBtn = container.querySelector('button[aria-label="Wall (W)"]') as HTMLButtonElement
+    expect(wallToolBtn.getAttribute('aria-pressed')).toBe('true')
+
+    const backdrop = document.createElement('div')
+    backdrop.className = 'pf-dialog-backdrop'
+    document.body.appendChild(backdrop)
+
+    const callsBeforeModal = harness.rpcCallSpy.mock.calls.filter(
+      ([m]) => m === 'spaces.replaceFloor'
+    ).length
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+    })
+    await flush()
+
+    expect(
+      harness.rpcCallSpy.mock.calls.filter(([m]) => m === 'spaces.replaceFloor').length
+    ).toBe(callsBeforeModal)
+    expect(wallToolBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(
+      (container.querySelector('[data-testid="stub-viewer-3d"]') as HTMLElement).dataset.selection
+    ).toBe('wall:wall-north')
+
+    backdrop.remove()
+
+    const callsBeforeDelete = harness.rpcCallSpy.mock.calls.filter(
+      ([m]) => m === 'spaces.replaceFloor'
+    ).length
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+    })
+    await flush()
+
+    const callsAfterDelete = harness.rpcCallSpy.mock.calls.filter(
+      ([m]) => m === 'spaces.replaceFloor'
+    ).length
+    expect(callsAfterDelete - callsBeforeDelete).toBe(1)
+    expect(harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls).toHaveLength(0)
+
+    const undoBtn = container.querySelector('button[aria-label="Undo"]') as HTMLButtonElement
+    expect(undoBtn.disabled).toBe(false)
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }))
+    })
+    await flush()
+
+    expect(harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls).toHaveLength(1)
+    expect((container.querySelector('button[aria-label="Undo"]') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('Final Fix #3: switching space or scenario while a floor write is in flight loads the target cleanly', async () => {
+    const spaceA = seedWallInSpace(harness.store)
+    const optionB = harness.store.createScenario(spaceA.spaceId, { name: 'Option B' })
+    const spaceB = harness.store.createSpace({ name: 'Studio B', kind: 'office' })
+
+    const releases: Array<() => void> = []
+    let holdReplace = false
+    harness.setRpcInterceptor(async (method, _params, next) => {
+      if (method === 'spaces.replaceFloor' && holdReplace) {
+        const res = await next()
+        return await new Promise((resolve) => {
+          releases.push(() => resolve(res))
+        })
+      }
+      return await next()
+    })
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    // Start in-flight write on Space A / As-Built, then switch scenario to Option B
+    holdReplace = true
+    const thicknessInput = container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement
+    await act(async () => {
+      thicknessInput.focus()
+      setInputValue(thicknessInput, '28 cm')
+      thicknessInput.blur()
+    })
+    await flush()
+    expect(releases).toHaveLength(1)
+
+    const scenarioSelect = container.querySelector('select[aria-label="Active scenario"]') as HTMLSelectElement
+    await act(async () => {
+      setInputValue(scenarioSelect, optionB.scenario.id)
+    })
+    await flush()
+    expect((container.querySelector('select[aria-label="Active scenario"]') as HTMLSelectElement).value).toBe(
+      optionB.scenario.id
+    )
+
+    // Release first write, start another in-flight write on Option B, then switch to Space B
+    await act(async () => {
+      releases.shift()?.()
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    const optThickness = container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement
+    await act(async () => {
+      optThickness.focus()
+      setInputValue(optThickness, '32 cm')
+      optThickness.blur()
+    })
+    await flush()
+    expect(releases).toHaveLength(1)
+
+    const spaceSelect = container.querySelector('select[aria-label="Active space"]') as HTMLSelectElement
+    await act(async () => {
+      setInputValue(spaceSelect, spaceB.space.id)
+    })
+    await flush()
+    expect((container.querySelector('select[aria-label="Active space"]') as HTMLSelectElement).value).toBe(
+      spaceB.space.id
+    )
+
+    await act(async () => {
+      releases.shift()?.()
+    })
+    await flush()
+    expect((container.querySelector('select[aria-label="Active space"]') as HTMLSelectElement).value).toBe(
+      spaceB.space.id
+    )
+  })
+
+  it('Final Fix #4: rejected spaces.replaceFloor rolls back UI and removes failed entry from undoStackRef', async () => {
+    const seeded = seedWallInSpace(harness.store)
+    let failNextReplace = false
+
+    harness.setRpcInterceptor(async (method, _params, next) => {
+      if (method === 'spaces.replaceFloor' && failNextReplace) {
+        failNextReplace = false
+        throw new Error('Disk write rejected')
+      }
+      return await next()
+    })
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    failNextReplace = true
+    const thicknessInput = container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement
+    await act(async () => {
+      thicknessInput.focus()
+      setInputValue(thicknessInput, '45 cm')
+      thicknessInput.blur()
+    })
+    await flush()
+
+    expect(container.textContent).toContain('Disk write rejected')
+    expect((container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement).value).toBe('20 cm')
+    expect(harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls[0].thicknessMm).toBe(200)
+    expect((container.querySelector('button[aria-label="Undo"]') as HTMLButtonElement).disabled).toBe(true)
+
+    const replaceCallsBeforeUndo = harness.rpcCallSpy.mock.calls.filter(
+      ([m]) => m === 'spaces.replaceFloor'
+    ).length
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }))
+    })
+    await flush()
+    expect(
+      harness.rpcCallSpy.mock.calls.filter(([m]) => m === 'spaces.replaceFloor').length
+    ).toBe(replaceCallsBeforeUndo)
+  })
+
+  it('Final Fix #5: FloorFormDialog accepts negative basement elevation and rejects non-positive slab thickness', async () => {
+    const seeded = seedWallInSpace(harness.store)
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('button[aria-label="Spaces actions"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    await act(async () => {
+      clickButtonByText(document.body, /Add Floor/i)
+    })
+    await flush()
+
+    const nameInput = document.querySelector('input[aria-label="Floor name"]') as HTMLInputElement
+    const levelInput = document.querySelector('input[aria-label="Level index"]') as HTMLInputElement
+    const elevInput = document.querySelector('input[aria-label="Floor elevation"]') as HTMLInputElement
+    const ceilingInput = document.querySelector('input[aria-label="Floor ceiling height"]') as HTMLInputElement
+    const slabInput = document.querySelector('input[aria-label="Slab thickness"]') as HTMLInputElement
+
+    await act(async () => {
+      setInputValue(nameInput, 'Basement')
+      setInputValue(levelInput, '-1')
+      setInputValue(elevInput, '-280cm')
+      setInputValue(ceilingInput, '250cm')
+      setInputValue(slabInput, '0cm')
+      clickButtonByText(document.body, /^Add Floor$/i)
+    })
+    await flush()
+    expect(document.body.textContent).toContain('Slab thickness must be positive.')
+
+    await act(async () => {
+      setInputValue(slabInput, '-20cm')
+      clickButtonByText(document.body, /^Add Floor$/i)
+    })
+    await flush()
+    expect(document.body.textContent).toContain('Slab thickness must be positive.')
+
+    await act(async () => {
+      setInputValue(slabInput, '20cm')
+      clickButtonByText(document.body, /^Add Floor$/i)
+    })
+    await flush()
+
+    const floors = harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors
+    const basement = floors.find((f) => f.name === 'Basement')
+    expect(basement).toBeDefined()
+    expect(basement?.levelIndex).toBe(-1)
+    expect(basement?.elevationMm).toBe(-2800)
+    expect(basement?.ceilingHeightMm).toBe(2500)
+    expect(basement?.slabThicknessMm).toBe(200)
+  })
 })

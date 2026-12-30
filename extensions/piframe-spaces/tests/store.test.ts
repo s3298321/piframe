@@ -349,6 +349,79 @@ describe('SpacesStore path containment and asset validation', () => {
     })
     expect(store.readAsset(space.id, archAsset.assetPath).base64).toBe(archPayload)
   })
+
+  it('protects referenced assets case-insensitively on deleteAsset', () => {
+    const { space, scenario } = store.createSpace({ id: 'space-case', name: 'Case Space' })
+    const floorId = scenario.floors[0].id
+    const tracePayload = Buffer.from('trace-case-bytes').toString('base64')
+    const traceAsset = store.addAsset(space.id, {
+      kind: 'trace',
+      filename: 'floor.png',
+      base64: tracePayload
+    })
+    store.upsertFloor(space.id, scenario.id, {
+      id: floorId,
+      traceUnderlay: {
+        assetPath: traceAsset.assetPath,
+        filename: 'floor.png',
+        naturalWidthPx: 800,
+        naturalHeightPx: 600,
+        originXMm: 0,
+        originYMm: 0,
+        scaleMmPerPx: 10,
+        rotationDeg: 0,
+        opacity: 0.5,
+        visible: true,
+        locked: false
+      }
+    })
+
+    const upperTracePath = traceAsset.assetPath.replace('assets/trace-', 'assets/TRACE-')
+    expect(store.deleteAsset(space.id, upperTracePath)).toEqual({
+      deleted: false,
+      keptBecauseReferenced: true
+    })
+    expect(store.readAsset(space.id, traceAsset.assetPath).base64).toBe(tracePayload)
+
+    const glbPayload = Buffer.from('model-case-bytes').toString('base64')
+    const glbAsset = store.addAsset(space.id, {
+      kind: 'model',
+      filename: 'desk.glb',
+      base64: glbPayload
+    })
+    store.upsertFurniture(space.id, scenario.id, floorId, [
+      {
+        id: 'furn-case',
+        name: 'Desk',
+        preset: 'desk',
+        x: 500,
+        y: 500,
+        customModelAsset: glbAsset.assetPath
+      }
+    ])
+
+    const upperGlbPath = glbAsset.assetPath.replace('assets/model-', 'assets/MODEL-')
+    expect(store.deleteAsset(space.id, upperGlbPath)).toEqual({
+      deleted: false,
+      keptBecauseReferenced: true
+    })
+    expect(store.readAsset(space.id, glbAsset.assetPath).base64).toBe(glbPayload)
+  })
+
+  it('throws SpacesValidationError when upsertFurniture receives an unknown preset', () => {
+    const { space, scenario } = store.createSpace({ id: 'space-bad-preset', name: 'Bad Preset' })
+    const floorId = scenario.floors[0].id
+    expect(() =>
+      store.upsertFurniture(space.id, scenario.id, floorId, [
+        {
+          id: 'furn-unknown',
+          preset: 'nonexistent-preset' as unknown as 'sofa',
+          x: 100,
+          y: 200
+        }
+      ])
+    ).toThrow(SpacesValidationError)
+  })
 })
 
 describe('SpacesStore wall split, opening bounds, and cascade invariants', () => {

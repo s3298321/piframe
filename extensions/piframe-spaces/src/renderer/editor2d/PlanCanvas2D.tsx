@@ -290,29 +290,6 @@ function isEditableInput(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
 }
 
-function removeEntityFromFloor(floor: Floor, target: NonNullable<SelectionTarget>): Floor {
-  switch (target.kind) {
-    case 'wall':
-      return {
-        ...floor,
-        walls: floor.walls.filter((w) => w.id !== target.id),
-        openings: floor.openings.filter((o) => o.wallId !== target.id)
-      }
-    case 'opening':
-      return { ...floor, openings: floor.openings.filter((o) => o.id !== target.id) }
-    case 'room':
-      return { ...floor, rooms: floor.rooms.filter((r) => r.id !== target.id) }
-    case 'utility-point':
-      return { ...floor, utilityPoints: floor.utilityPoints.filter((u) => u.id !== target.id) }
-    case 'utility-run':
-      return { ...floor, utilityRuns: floor.utilityRuns.filter((u) => u.id !== target.id) }
-    case 'furniture':
-      return { ...floor, furniture: floor.furniture.filter((f) => f.id !== target.id) }
-    case 'annotation':
-      return { ...floor, annotations: floor.annotations.filter((a) => a.id !== target.id) }
-  }
-}
-
 function renderUtilityPointGlyph(point: UtilityPoint, scale: number, selected: boolean): React.ReactElement {
   const color = UTILITY_SYSTEM_COLORS[point.system]
   const r = Math.max(45, Math.min(140, 8 / Math.max(0.04, scale)))
@@ -1069,6 +1046,7 @@ export function PlanCanvas2D({
     const onKeyDown = (e: KeyboardEvent) => {
       if (isInactive()) return
       if (isEditableInput(e.target) || isEditableInput(document.activeElement)) return
+      if (document.querySelector('.pf-dialog-backdrop')) return
       if (e.key === 'Shift') setShiftHeld(true)
       if (e.code === 'Space' && !e.repeat) {
         spaceHeldRef.current = true
@@ -1106,11 +1084,6 @@ export function PlanCanvas2D({
         }
         return
       }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && !isReadOnly && selection) {
-        e.preventDefault()
-        onCommitFloor(removeEntityFromFloor(activeFloor, selection), `Delete ${selection.kind}`)
-        onSelect(null)
-      }
     }
 
     const onKeyUp = (e: KeyboardEvent) => {
@@ -1128,20 +1101,16 @@ export function PlanCanvas2D({
       window.removeEventListener('keyup', onKeyUp)
     }
   }, [
-    activeFloor,
     activeTool,
     calibrationMode,
     commitRoomPolygon,
     commitUtilityRun,
     isInactive,
-    isReadOnly,
     measurePts,
     onClearTool,
-    onCommitFloor,
     onSelect,
     roomChain,
     runChain,
-    selection,
     wallChainStart
   ])
 

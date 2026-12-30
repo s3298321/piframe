@@ -183,7 +183,15 @@ function removeSelectionFromFloor(floor: Floor, target: NonNullable<SelectionTar
       return {
         ...floor,
         walls: floor.walls.filter((w) => w.id !== target.id),
-        openings: floor.openings.filter((o) => o.wallId !== target.id)
+        openings: floor.openings.filter((o) => o.wallId !== target.id),
+        utilityPoints: floor.utilityPoints.map((up) => {
+          if (up.wallId !== target.id) return up
+          const next = { ...up }
+          delete next.wallId
+          delete next.wallSide
+          delete next.wallOffsetMm
+          return next
+        })
       }
     case 'opening':
       return { ...floor, openings: floor.openings.filter((o) => o.id !== target.id) }
@@ -275,7 +283,7 @@ function buildAskQuote(
         `loadBearing: ${w.core.loadBearing}`,
         `leftFinish: ${w.leftFinish.material} (${w.leftFinish.color})`,
         `rightFinish: ${w.rightFinish.material} (${w.rightFinish.color})`,
-        `hint: Use spaces_get_space or spaces_upsert_walls to inspect or update this wall.`
+        `hint: Use spaces_get_floor or spaces_upsert_walls to inspect or update this wall.`
       )
     }
   } else if (selection?.kind === 'room') {
@@ -391,6 +399,7 @@ export function SpacesApp({
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve())
   const pendingWritesRef = useRef(0)
   const pendingExternalRefreshRef = useRef(false)
+  const preserveErrorOnRefreshRef = useRef(false)
 
   // Undo/redo stacks
   const undoStackRef = useRef<UndoEntry[]>([])
@@ -577,22 +586,24 @@ export function SpacesApp({
     async (
       spaceId: string,
       preferredScenarioId?: string | null,
-      options?: { preserveHistory?: boolean; preferredFloorId?: string | null }
+      options?: {
+        preserveHistory?: boolean
+        preferredFloorId?: string | null
+        preserveError?: boolean
+      }
     ): Promise<boolean> => {
       const seq = ++fetchSeqRef.current
       const startWriteEpoch = writeEpochRef.current
-      activeSpaceIdRef.current = spaceId
-      if (preferredScenarioId) {
-        activeScenarioIdRef.current = preferredScenarioId
-      }
+      const prevSpaceId = activeSpaceIdRef.current
+      const prevScenarioId = activeScenarioIdRef.current
 
       const isStale = (): boolean =>
         !mountedRef.current ||
         seq !== fetchSeqRef.current ||
         writeEpochRef.current !== startWriteEpoch ||
         (pendingWritesRef.current > 0 &&
-          spaceId === activeSpaceIdRef.current &&
-          (!preferredScenarioId || preferredScenarioId === activeScenarioIdRef.current))
+          spaceId === prevSpaceId &&
+          (!preferredScenarioId || preferredScenarioId === prevScenarioId))
 
       try {
         const res = await ctx.rpc.call<{ space: SpaceRecord; scenario: ScenarioDocument }>(
@@ -628,7 +639,9 @@ export function SpacesApp({
         setActiveSpace(space)
         setScenarioDoc(scenario)
         setAsBuiltDoc(baseline)
-        setErrorBanner(null)
+        if (!options?.preserveError) {
+          setErrorBanner(null)
+        }
         setLoading(false)
 
         setActiveFloorId((prevFloorId) => {
@@ -662,7 +675,11 @@ export function SpacesApp({
   )
 
   const refreshIndexAndSpace = useCallback(
-    async (opts?: { isInitial?: boolean; changedPayload?: SpacesChangedEventPayload }) => {
+    async (opts?: {
+      isInitial?: boolean
+      changedPayload?: SpacesChangedEventPayload
+      preserveError?: boolean
+    }) => {
       const idxSeq = ++indexSeqRef.current
       try {
         const list = await ctx.rpc.call<SpaceSummary[]>('spaces.getIndex', {})
@@ -697,7 +714,8 @@ export function SpacesApp({
         await loadSpace(targetSpaceId, preferredScenarioId, {
           preserveHistory: !opts?.isInitial && targetSpaceId === activeSpaceRef.current?.id &&
             (!preferredScenarioId || preferredScenarioId === latestScenarioRef.current?.id),
-          preferredFloorId
+          preferredFloorId,
+          preserveError: opts?.preserveError
         })
       } catch (err) {
         if (!mountedRef.current || idxSeq !== indexSeqRef.current) return
@@ -743,8 +761,10 @@ export function SpacesApp({
         pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1)
         if (pendingWritesRef.current === 0 && pendingExternalRefreshRef.current) {
           pendingExternalRefreshRef.current = false
+          const preserveError = preserveErrorOnRefreshRef.current
+          preserveErrorOnRefreshRef.current = false
           if (mountedRef.current) {
-            void refreshIndexAndSpace()
+            void refreshIndexAndSpace({ preserveError })
           }
         }
       })
@@ -819,13 +839,15 @@ export function SpacesApp({
 
       const beforeSnap = structuredClone(prevFloor)
       const afterSnap = structuredClone(nextFloor)
-
-      undoStackRef.current.push({
+      const entry: UndoEntry = {
         floorId: nextFloor.id,
         before: beforeSnap,
         after: afterSnap,
         description
-      })
+      }
+      const prevRedoStack = redoStackRef.current
+
+      undoStackRef.current.push(entry)
       if (undoStackRef.current.length > MAX_UNDO_STACK) {
         undoStackRef.current.shift()
       }
@@ -846,8 +868,28 @@ export function SpacesApp({
             floor: afterSnap
           })
         } catch (err) {
+          const undoIdx = undoStackRef.current.indexOf(entry)
+          const wasTip = undoIdx >= 0 && undoIdx === undoStackRef.current.length - 1
+          if (undoIdx >= 0) {
+            undoStackRef.current.splice(undoIdx, 1)
+          }
+          const redoIdx = redoStackRef.current.indexOf(entry)
+          if (redoIdx >= 0) {
+            redoStackRef.current.splice(redoIdx, 1)
+          }
+          if (
+            wasTip &&
+            redoIdx < 0 &&
+            redoStackRef.current.length === 0 &&
+            activeSpaceIdRef.current === spaceId &&
+            activeScenarioIdRef.current === scenarioId
+          ) {
+            redoStackRef.current = prevRedoStack
+          }
           if (mountedRef.current) {
+            syncUndoCounts()
             setErrorBanner(err instanceof Error ? err.message : String(err))
+            preserveErrorOnRefreshRef.current = true
             pendingExternalRefreshRef.current = true
           }
         }

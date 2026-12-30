@@ -87,3 +87,15 @@ export function parseLengthToMm(input: string, defaultUnit: DisplayUnit): number
 
   return Number.isFinite(mm) && mm >= 0 ? roundMm(mm) : null
 }
+
+export function parseSignedLengthToMm(input: string, defaultUnit: DisplayUnit): number | null {
+  const trimmed = input.trim()
+  if (!trimmed) return null
+  const isNegative = trimmed.startsWith('-')
+  const unsigned =
+    isNegative || trimmed.startsWith('+') ? trimmed.slice(1).trim() : trimmed
+  const mm = parseLengthToMm(unsigned, defaultUnit)
+  if (mm === null) return null
+  if (mm === 0) return 0
+  return isNegative ? -mm : mm
+}

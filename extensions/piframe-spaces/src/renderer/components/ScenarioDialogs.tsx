@@ -19,7 +19,7 @@ import type {
   SpaceKind,
   SpaceRecord
 } from '../../shared/types'
-import { formatArea, formatLength, parseLengthToMm } from '../../shared/units'
+import { formatArea, formatLength, parseLengthToMm, parseSignedLengthToMm } from '../../shared/units'
 
 export type SpacesDialogState =
   | { kind: 'create-space' }
@@ -763,7 +763,7 @@ function FloorFormDialog({
       return
     }
     const levelIndex = Number(levelStr)
-    const elevationMm = parseLengthToMm(elevStr, displayUnit)
+    const elevationMm = parseSignedLengthToMm(elevStr, displayUnit)
     const ceilingHeightMm = parseLengthToMm(ceilingStr, displayUnit)
     const slabThicknessMm = parseLengthToMm(slabStr, displayUnit)
     if (!Number.isFinite(levelIndex)) {
@@ -778,8 +778,8 @@ function FloorFormDialog({
       setError('Ceiling height must be positive.')
       return
     }
-    if (slabThicknessMm === null) {
-      setError('Slab thickness must be a valid length.')
+    if (!slabThicknessMm || slabThicknessMm <= 0) {
+      setError('Slab thickness must be positive.')
       return
     }
     setError(null)

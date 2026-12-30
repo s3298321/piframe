@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatArea, formatLength, parseLengthToMm, roundMm } from '../src/shared/units'
+import { formatArea, formatLength, parseLengthToMm, parseSignedLengthToMm, roundMm } from '../src/shared/units'
 import { FURNITURE_CATALOG, UTILITY_SYSTEM_COLORS } from '../src/shared/catalog'
 
 describe('units', () => {
@@ -21,6 +21,16 @@ describe('units', () => {
     expect(parseLengthToMm('420', 'cm')).toBe(4200)
     expect(parseLengthToMm('-10', 'cm')).toBeNull()
     expect(parseLengthToMm('abc', 'cm')).toBeNull()
+
+    expect(parseSignedLengthToMm('-280cm', 'cm')).toBe(-2800)
+    expect(parseSignedLengthToMm('-2.8m', 'cm')).toBe(-2800)
+    expect(parseSignedLengthToMm('-2800mm', 'cm')).toBe(-2800)
+    expect(parseSignedLengthToMm(`-9' 2"`, 'cm')).toBe(-2794)
+    expect(parseSignedLengthToMm('+150cm', 'cm')).toBe(1500)
+    expect(Object.is(parseSignedLengthToMm('-0', 'cm'), 0)).toBe(true)
+    expect(parseSignedLengthToMm('--10', 'cm')).toBeNull()
+    expect(parseSignedLengthToMm('', 'cm')).toBeNull()
+    expect(parseSignedLengthToMm('abc', 'cm')).toBeNull()
   })
 
   it('formats metric and imperial areas from sqMm', () => {

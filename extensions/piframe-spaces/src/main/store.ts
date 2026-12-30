@@ -2287,6 +2287,9 @@ export class SpacesStore {
       const existing = itemMap.get(id)
       const preset: FurniturePreset = input.preset ?? existing?.preset ?? 'box'
       const spec = FURNITURE_CATALOG[preset]
+      if (!spec) {
+        throw new SpacesValidationError(`Unknown furniture preset "${preset}".`)
+      }
 
       const x =
         input.x !== undefined
@@ -2613,16 +2616,21 @@ export class SpacesStore {
   ): { deleted: boolean; keptBecauseReferenced?: boolean } {
     const space = this.loadSpaceRecord(spaceId)
     const { normalized, fullPath } = this.resolveAssetPath(space.id, assetPath)
+    const normalizedLower = normalized.toLowerCase()
 
     for (const summary of space.scenarios) {
       const scenarioPath = this.resolveScenarioPath(space.id, summary.id)
       if (!lstatIfExists(scenarioPath)) continue
       const doc = readJsonFile<ScenarioDocument>(scenarioPath, `scenario "${summary.id}"`)
       for (const floor of doc.floors) {
-        if (floor.traceUnderlay?.assetPath === normalized) {
+        if (floor.traceUnderlay?.assetPath?.toLowerCase() === normalizedLower) {
           return { deleted: false, keptBecauseReferenced: true }
         }
-        if (floor.furniture.some((item) => item.customModelAsset === normalized)) {
+        if (
+          floor.furniture.some(
+            (item) => item.customModelAsset?.toLowerCase() === normalizedLower
+          )
+        ) {
           return { deleted: false, keptBecauseReferenced: true }
         }
       }
