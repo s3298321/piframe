@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -57,6 +58,7 @@ const EXPAND_RAIL_STEP_DAYS = 30
 const AUTO_EXPAND_PADDING_DAYS = 14
 const RECENTER_JUMP_THRESHOLD_DAYS = 180
 const MAX_RAIL_SPAN_DAYS = 365
+const SCROLL_EDGE_THRESHOLD_PX = 160
 
 function daysBetween(startIso: string, endIso: string): number {
   const [sy, sm, sd] = startIso.split('-').map(Number)
@@ -189,6 +191,8 @@ export function RegimeView({
   const busyIdsRef = useRef<Set<string>>(new Set())
   const pendingScrollDateRef = useRef<string | null>(selectedDate)
   const lastScrollSeqRef = useRef<number>(scrollToDateSeq)
+  const scrollAnchorRef = useRef<{ prevHeight: number; prevTop: number } | null>(null)
+  const expandingRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -241,6 +245,20 @@ export function RegimeView({
       pendingScrollDateRef.current = selectedDate
     }
   }, [scrollToDateSeq, selectedDate])
+
+  // Preserve scroll position seamlessly after prepending earlier days or trimming top days
+  useLayoutEffect(() => {
+    expandingRef.current = false
+    const anchor = scrollAnchorRef.current
+    if (!anchor) return
+    scrollAnchorRef.current = null
+    const rail = railRef.current
+    if (!rail) return
+    const delta = rail.scrollHeight - anchor.prevHeight
+    if (delta !== 0) {
+      rail.scrollTop = Math.max(0, anchor.prevTop + delta)
+    }
+  }, [rangeStart, rangeEnd])
 
   // Scroll the target date row into view once rendered inside the rail
   useEffect(() => {
@@ -328,6 +346,7 @@ export function RegimeView({
       monthLabel: string
       days: Array<{
         iso: string
+        fullLabel: string
         weekday: string
         dayNum: string
         isToday: boolean
@@ -349,6 +368,7 @@ export function RegimeView({
       }
       currentGroup.days.push({
         iso,
+        fullLabel: formatFullDayHeading(iso),
         weekday: info.weekday,
         dayNum: info.dayNum,
         isToday: iso === todayIso,
@@ -435,77 +455,87 @@ export function RegimeView({
     }
   }
 
-  const handleLoadEarlier = (): void => {
-    const nextStart = shiftCalendarDate(rangeStart, -EXPAND_RAIL_STEP_DAYS)
-    setRangeStart(nextStart)
-    if (daysBetween(nextStart, rangeEnd) > MAX_RAIL_SPAN_DAYS) {
-      setRangeEnd(shiftCalendarDate(nextStart, MAX_RAIL_SPAN_DAYS))
-    }
-  }
+  const handleRailScroll = useCallback((): void => {
+    const rail = railRef.current
+    if (!rail || expandingRef.current) return
+    if (rail.scrollHeight <= rail.clientHeight) return
 
-  const handleLoadMore = (): void => {
-    const nextEnd = shiftCalendarDate(rangeEnd, EXPAND_RAIL_STEP_DAYS)
-    setRangeEnd(nextEnd)
-    if (daysBetween(rangeStart, nextEnd) > MAX_RAIL_SPAN_DAYS) {
-      setRangeStart(shiftCalendarDate(nextEnd, -MAX_RAIL_SPAN_DAYS))
+    if (rail.scrollTop < SCROLL_EDGE_THRESHOLD_PX) {
+      expandingRef.current = true
+      scrollAnchorRef.current = {
+        prevHeight: rail.scrollHeight,
+        prevTop: rail.scrollTop
+      }
+      const nextStart = shiftCalendarDate(rangeStart, -EXPAND_RAIL_STEP_DAYS)
+      setRangeStart(nextStart)
+      if (daysBetween(nextStart, rangeEnd) > MAX_RAIL_SPAN_DAYS) {
+        setRangeEnd(shiftCalendarDate(nextStart, MAX_RAIL_SPAN_DAYS))
+      }
+    } else if (rail.scrollHeight - rail.scrollTop - rail.clientHeight < SCROLL_EDGE_THRESHOLD_PX) {
+      expandingRef.current = true
+      const nextEnd = shiftCalendarDate(rangeEnd, EXPAND_RAIL_STEP_DAYS)
+      setRangeEnd(nextEnd)
+      if (daysBetween(rangeStart, nextEnd) > MAX_RAIL_SPAN_DAYS) {
+        scrollAnchorRef.current = {
+          prevHeight: rail.scrollHeight,
+          prevTop: rail.scrollTop
+        }
+        setRangeStart(shiftCalendarDate(nextEnd, -MAX_RAIL_SPAN_DAYS))
+      }
     }
-  }
+  }, [rangeStart, rangeEnd])
 
   return (
     <div className="diet-stage">
-      <aside ref={railRef} className="diet-date-rail" aria-label="Date timeline">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="diet-rail-edge-btn"
-          onClick={handleLoadEarlier}
-        >
-          Load earlier
-        </Button>
-
-        {railGroups.map((group) => (
-          <div key={group.monthKey} role="group" aria-label={group.monthLabel}>
-            <div className="diet-rail-month">{group.monthLabel}</div>
-            {group.days.map((day) => {
-              const classes = [
-                'diet-day-row',
-                day.isToday ? 'is-today' : '',
-                day.isSelected ? 'is-selected' : ''
-              ]
-                .filter(Boolean)
-                .join(' ')
-              return (
-                <button
-                  key={day.iso}
-                  type="button"
-                  data-date={day.iso}
-                  aria-label={day.iso}
-                  aria-pressed={day.isSelected}
-                  className={classes}
-                  onClick={() => onSelectDate(day.iso)}
-                >
-                  <span className="diet-day-row-left">
-                    <span className="diet-day-row-weekday">{day.weekday}</span>
-                    <span className="diet-day-row-num">{day.dayNum}</span>
-                  </span>
-                  <span className="diet-day-row-right">
+      <aside
+        ref={railRef}
+        className="diet-date-rail"
+        aria-label="Date timeline"
+        onScroll={handleRailScroll}
+      >
+        <div className="diet-timeline-track">
+          {railGroups.map((group) => (
+            <div
+              key={group.monthKey}
+              className="diet-rail-group"
+              role="group"
+              aria-label={group.monthLabel}
+            >
+              <div className="diet-rail-month">{group.monthLabel}</div>
+              {group.days.map((day) => {
+                const classes = [
+                  'diet-day-row',
+                  day.isToday ? 'is-today' : '',
+                  day.isSelected ? 'is-selected' : '',
+                  day.hasEntries ? 'has-entries' : ''
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+                return (
+                  <button
+                    key={day.iso}
+                    type="button"
+                    data-date={day.iso}
+                    aria-label={day.fullLabel}
+                    aria-pressed={day.isSelected}
+                    className={classes}
+                    onClick={() => onSelectDate(day.iso)}
+                  >
+                    <span
+                      className={`diet-day-node${day.hasEntries ? ' diet-day-dot' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span className="diet-day-row-left">
+                      <span className="diet-day-row-num">{day.dayNum}</span>
+                      <span className="diet-day-row-weekday">{day.weekday}</span>
+                    </span>
                     {day.isToday && <span className="diet-day-today-tag">Today</span>}
-                    {day.hasEntries && <span className="diet-day-dot" aria-hidden="true" />}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        ))}
-
-        <Button
-          variant="ghost"
-          size="sm"
-          className="diet-rail-edge-btn"
-          onClick={handleLoadMore}
-        >
-          Load more
-        </Button>
+                  </button>
+                )
+              })}
+            </div>
+          ))}
+        </div>
       </aside>
 
       <section className="diet-day-pane" aria-label="Selected day meals">

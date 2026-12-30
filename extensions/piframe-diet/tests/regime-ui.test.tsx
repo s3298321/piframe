@@ -614,16 +614,23 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       expect(regimePane.textContent).toContain('Dinner')
       expect(regimePane.textContent).toContain('Other')
 
-      // Vertical date rail renders month headers, 61 initial days (-30..+30), and entry dot markers
-      const rail = regimePane.querySelector('.diet-date-rail')!
+      // Vertical timeline renders hairline track, sticky month pills, 61 initial days (-30..+30), node dots, and no manual Load buttons
+      const rail = regimePane.querySelector('.diet-date-rail') as HTMLElement
+      expect(rail.querySelector('.diet-timeline-track')).not.toBeNull()
+      expect(rail.querySelectorAll('.diet-rail-group').length).toBeGreaterThanOrEqual(2)
       expect(rail.querySelectorAll('.diet-rail-month').length).toBeGreaterThanOrEqual(2)
+      expect(findButtonByText('Load earlier', rail)).toBeUndefined()
+      expect(findButtonByText('Load more', rail)).toBeUndefined()
       const railRows = Array.from(rail.querySelectorAll('.diet-day-row')) as HTMLButtonElement[]
       expect(railRows).toHaveLength(61)
       const todayRow = rail.querySelector(`.diet-day-row[data-date="${today}"]`)!
       expect(todayRow.getAttribute('aria-pressed')).toBe('true')
-      expect(todayRow.querySelector('.diet-day-dot')).not.toBeNull()
+      expect(todayRow.querySelector('.diet-day-node.diet-day-dot')).not.toBeNull()
       expect(
         rail.querySelector(`.diet-day-row[data-date="${fixture.yesterday}"] .diet-day-dot`)
+      ).not.toBeNull()
+      expect(
+        rail.querySelector(`.diet-day-row[data-date="${fixture.tomorrow}"] .diet-day-node`)
       ).not.toBeNull()
       expect(
         rail.querySelector(`.diet-day-row[data-date="${fixture.tomorrow}"] .diet-day-dot`)
@@ -667,15 +674,30 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       await flush()
       expect(scrollSpy).toHaveBeenCalled()
 
-      // Load earlier and Load more expand the rail by 30 days each
+      // Seamless infinite scroll: scrolling near top prepends 30 days; near bottom appends 30 days
+      Object.defineProperty(rail, 'scrollHeight', { value: 2000, configurable: true })
+      Object.defineProperty(rail, 'clientHeight', { value: 500, configurable: true })
+      rail.scrollTop = 40
       await act(async () => {
-        click(findButtonByText('Load earlier', rail)!)
+        rail.dispatchEvent(new Event('scroll'))
       })
       expect(rail.querySelectorAll('.diet-day-row')).toHaveLength(91)
+
+      rail.scrollTop = 1450
       await act(async () => {
-        click(findButtonByText('Load more', rail)!)
+        rail.dispatchEvent(new Event('scroll'))
       })
       expect(rail.querySelectorAll('.diet-day-row')).toHaveLength(121)
+
+      // Stylesheet enforces minimal borderless rows, spine hairline, sticky month pills, and fade mask
+      const css = fs.readFileSync(
+        path.resolve(import.meta.dirname, '../src/renderer/styles.css'),
+        'utf8'
+      )
+      expect(css).toContain('.diet-timeline-track::before')
+      expect(css).toMatch(/\.diet-day-row\s*\{[^}]*background:\s*transparent/)
+      expect(css).toMatch(/\.diet-rail-month\s*\{[^}]*position:\s*sticky/)
+      expect(css).toMatch(/\.diet-date-rail\s*\{[^}]*mask-image:/)
 
       // Far diet_navigate({ tab: 'regime', date }) (>1500 days in the future) re-centers the rail cleanly without silent truncation
       const farFutureDate = shiftCalendarDate(today, 2000)

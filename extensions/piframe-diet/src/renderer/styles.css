@@ -216,13 +216,13 @@
   padding: 24px;
 }
 
-/* ---------- Primary Single View: Vertical Date Rail + Glass Day Pane ---------- */
+/* ---------- Primary Single View: Minimal Vertical Timeline + Glass Day Pane ---------- */
 
 .diet-stage {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
-  gap: 1rem;
+  grid-template-columns: 148px minmax(0, 1fr);
+  gap: 1.5rem;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -231,65 +231,106 @@
 }
 
 .diet-date-rail {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  position: relative;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 2px 6px 16px 2px;
-  scrollbar-width: thin;
+  overflow-x: hidden;
+  padding: 12px 4px 24px 0;
+  scrollbar-width: none;
   background: transparent;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--fg) 18px,
+    var(--fg) calc(100% - 22px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--fg) 18px,
+    var(--fg) calc(100% - 22px),
+    transparent 100%
+  );
 }
 
-.diet-rail-edge-btn {
-  width: 100%;
-  justify-content: center;
-  color: var(--muted);
-  flex: none;
+.diet-date-rail::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.diet-timeline-track {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.diet-timeline-track::before {
+  content: '';
+  position: absolute;
+  left: 11px;
+  top: 8px;
+  bottom: 8px;
+  width: 1px;
+  background: var(--pane-divider);
+  pointer-events: none;
+}
+
+.diet-rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .diet-rail-month {
-  padding: 10px 8px 4px;
-  font-size: 0.68rem;
+  position: sticky;
+  top: 4px;
+  z-index: 2;
+  align-self: flex-start;
+  margin: 2px 0 4px 22px;
+  padding: 2px 8px;
+  border-radius: var(--pf-radius-pill, 999px);
+  border: 1px solid var(--pill-border);
+  background: var(--pill-bg);
+  box-shadow: inset 0 1px 0 var(--pill-highlight);
+  backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
+  -webkit-backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
+  font-size: 0.65rem;
   font-weight: 600;
+  line-height: 1.35;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   color: var(--muted);
-  flex: none;
-}
-
-.diet-rail-month:first-of-type {
-  padding-top: 4px;
 }
 
 .diet-day-row {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   flex: none;
-  padding: 0.5rem 0.72rem;
-  border: 1px solid var(--glass-card-border);
-  border-radius: var(--pf-radius-xl, 12px);
-  background: var(--glass-card-bg);
-  box-shadow: inset 0 1px 0 var(--glass-card-highlight);
-  color: var(--fg);
+  padding: 5px 8px 5px 24px;
+  border: 1px solid transparent;
+  border-radius: var(--pf-radius-md, 8px);
+  background: transparent;
+  color: var(--muted);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
-  -webkit-backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
   transition:
     background-color 140ms ease,
     border-color 140ms ease,
+    color 140ms ease,
     box-shadow 140ms ease;
 }
 
 .diet-day-row:hover {
-  background: var(--glass-card-bg-hover);
-  border-color: var(--glass-card-border-hover);
+  background: var(--hover-bg);
+  color: var(--fg);
 }
 
 .diet-day-row:focus-visible {
@@ -298,61 +339,106 @@
   box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
+.diet-day-row.has-entries,
 .diet-day-row.is-today {
-  border-color: color-mix(in srgb, var(--accent) 52%, var(--glass-card-border));
+  color: var(--fg);
 }
 
 .diet-day-row.is-selected {
   background: var(--glass-card-bg-active);
-  border-color: var(--accent);
+  border-color: var(--glass-card-border-hover);
   box-shadow:
     inset 0 1px 0 var(--pill-highlight),
     inset 0 0 0 1px var(--selected-edge);
+  color: var(--fg);
+  backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
+  -webkit-backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
+}
+
+.diet-day-node {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  opacity: 0.65;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition:
+    width 140ms ease,
+    height 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease;
+}
+
+.diet-day-row:hover .diet-day-node {
+  opacity: 1;
+  background: var(--muted);
+}
+
+.diet-day-node.diet-day-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--muted);
+  opacity: 1;
+}
+
+.diet-day-row.is-today .diet-day-node {
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+  opacity: 1;
+}
+
+.diet-day-row.is-selected .diet-day-node {
+  width: 8px;
+  height: 8px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+  opacity: 1;
 }
 
 .diet-day-row-left {
   display: inline-flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
 }
 
-.diet-day-row-weekday {
-  font-size: 0.72rem;
-  font-weight: 500;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  min-width: 28px;
-}
-
 .diet-day-row-num {
-  font-size: 0.9rem;
-  font-weight: 600;
+  min-width: 20px;
+  font-size: 0.84rem;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: var(--fg);
+  color: inherit;
 }
 
-.diet-day-row-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
+.diet-day-row.has-entries .diet-day-row-num,
+.diet-day-row.is-today .diet-day-row-num,
+.diet-day-row.is-selected .diet-day-row-num {
+  font-weight: 600;
+}
+
+.diet-day-row-weekday {
+  font-size: 0.74rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.diet-day-row.is-selected .diet-day-row-weekday {
+  color: color-mix(in srgb, var(--fg) 78%, var(--muted));
 }
 
 .diet-day-today-tag {
-  font-size: 0.66rem;
+  font-size: 0.62rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   color: var(--accent);
-}
-
-.diet-day-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--accent);
   flex: none;
 }
 
@@ -1827,7 +1913,8 @@
 
 /* ---------- Reduced Transparency Parity ---------- */
 
-:root[data-reduced-transparency='true'] .diet-day-row,
+:root[data-reduced-transparency='true'] .diet-rail-month,
+:root[data-reduced-transparency='true'] .diet-day-row.is-selected,
 :root[data-reduced-transparency='true'] .diet-regime-summary-card,
 :root[data-reduced-transparency='true'] .diet-regime-card {
   backdrop-filter: none;
@@ -1835,7 +1922,8 @@
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .diet-day-row,
+  .diet-rail-month,
+  .diet-day-row.is-selected,
   .diet-regime-summary-card,
   .diet-regime-card {
     backdrop-filter: none;
