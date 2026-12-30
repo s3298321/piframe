@@ -116,10 +116,17 @@ function computeUncoveredSpans(parentLen: number, intervals: WallSpan[]): WallSp
   return gaps
 }
 
-function sameWallCore(parent: Wall, child: Wall): boolean {
+function sameWallCore(
+  parent: Wall,
+  child: Wall,
+  baseCeilingHeightMm: number,
+  nextCeilingHeightMm: number
+): boolean {
+  const parentHeight = parent.heightMm ?? baseCeilingHeightMm
+  const childHeight = child.heightMm ?? nextCeilingHeightMm
   return (
     Math.abs(child.thicknessMm - parent.thicknessMm) <= TOLERANCE_MM &&
-    (child.heightMm ?? null) === (parent.heightMm ?? null) &&
+    childHeight === parentHeight &&
     (child.baseElevationMm ?? 0) === (parent.baseElevationMm ?? 0) &&
     child.core.material === parent.core.material &&
     child.core.loadBearing === parent.core.loadBearing &&
@@ -127,12 +134,18 @@ function sameWallCore(parent: Wall, child: Wall): boolean {
   )
 }
 
-function describeWallChanges(parent: Wall, child: Wall, reversed: boolean): string[] {
+function describeWallChanges(
+  parent: Wall,
+  child: Wall,
+  reversed: boolean,
+  baseCeilingHeightMm: number,
+  nextCeilingHeightMm: number
+): string[] {
   const changes: string[] = []
   if (Math.abs(child.thicknessMm - parent.thicknessMm) > TOLERANCE_MM) {
     changes.push(`Thickness ${parent.thicknessMm} mm -> ${child.thicknessMm} mm`)
   }
-  if ((child.heightMm ?? null) !== (parent.heightMm ?? null)) {
+  if ((child.heightMm ?? nextCeilingHeightMm) !== (parent.heightMm ?? baseCeilingHeightMm)) {
     changes.push('Wall height changed')
   }
   if ((child.baseElevationMm ?? 0) !== (parent.baseElevationMm ?? 0)) {
@@ -168,7 +181,9 @@ function describeWallChanges(parent: Wall, child: Wall, reversed: boolean): stri
 function diffWalls(
   floorId: string,
   asBuiltWalls: Wall[],
-  scenarioWalls: Wall[]
+  scenarioWalls: Wall[],
+  baseCeilingHeightMm: number,
+  nextCeilingHeightMm: number
 ): { items: DiffItem[]; alerts: DiffItem[] } {
   const items: DiffItem[] = []
   const alerts: DiffItem[] = []
@@ -225,11 +240,17 @@ function diffWalls(
         changeSet.add(`Non-colinear segment ${child.id}`)
         continue
       }
-      const coreIntact = sameWallCore(parent, child)
+      const coreIntact = sameWallCore(parent, child, baseCeilingHeightMm, nextCeilingHeightMm)
       if (coreIntact) {
         intactIntervals.push({ startMm: proj.startMm, endMm: proj.endMm })
       }
-      for (const ch of describeWallChanges(parent, child, proj.reversed)) {
+      for (const ch of describeWallChanges(
+        parent,
+        child,
+        proj.reversed,
+        baseCeilingHeightMm,
+        nextCeilingHeightMm
+      )) {
         changeSet.add(ch)
       }
     }
@@ -455,7 +476,7 @@ function diffFloorPair(asBuiltFloor: Floor | undefined, scenarioFloor: Floor | u
   const base = asBuiltFloor!
   const next = scenarioFloor!
   const floorId = next.id
-  const wallDiff = diffWalls(floorId, base.walls, next.walls)
+  const wallDiff = diffWalls(floorId, base.walls, next.walls, base.ceilingHeightMm, next.ceilingHeightMm)
 
   const items: DiffItem[] = [
     ...wallDiff.items,

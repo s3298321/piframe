@@ -680,6 +680,72 @@ describe('lineage-aware diff (Review Focus #2)', () => {
     expect(shortDiff.loadBearingAlerts[0].removedSpans).toEqual([{ startMm: 4000, endMm: 6000 }])
   })
 
+  it('does not raise loadBearingAlert when omitted wall heightMm matches explicit floor ceilingHeightMm', () => {
+    const asBuilt = makeScenario('as-built', [
+      makeFloor({
+        ceilingHeightMm: 2700,
+        walls: [
+          makeWall({
+            id: 'wall-lb',
+            start: { x: 0, y: 0 },
+            end: { x: 6000, y: 0 },
+            core: { material: 'reinforced-concrete', loadBearing: true }
+          })
+        ]
+      })
+    ])
+
+    const explicitSameHeight = makeScenario('explicit-height', [
+      makeFloor({
+        ceilingHeightMm: 2700,
+        walls: [
+          makeWall({
+            id: 'wall-lb',
+            start: { x: 0, y: 0 },
+            end: { x: 6000, y: 0 },
+            heightMm: 2700,
+            core: { material: 'reinforced-concrete', loadBearing: true }
+          })
+        ]
+      })
+    ])
+
+    const diff = computeScenarioDiff(asBuilt, explicitSameHeight)
+    expect(diff.loadBearingAlert).toBe(false)
+    expect(diff.loadBearingAlerts).toEqual([])
+    expect(diff.floors[0].loadBearingAlert).toBe(false)
+    expect(diff.floors[0].items[0].status).toBe('unchanged')
+
+    const explicitSplit = makeScenario('explicit-height-split', [
+      makeFloor({
+        ceilingHeightMm: 2700,
+        walls: [
+          makeWall({
+            id: 'wall-lb-a',
+            splitFromWallId: 'wall-lb',
+            start: { x: 0, y: 0 },
+            end: { x: 3000, y: 0 },
+            heightMm: 2700,
+            core: { material: 'reinforced-concrete', loadBearing: true }
+          }),
+          makeWall({
+            id: 'wall-lb-b',
+            splitFromWallId: 'wall-lb',
+            start: { x: 3000, y: 0 },
+            end: { x: 6000, y: 0 },
+            core: { material: 'reinforced-concrete', loadBearing: true }
+          })
+        ]
+      })
+    ])
+
+    const splitDiff = computeScenarioDiff(asBuilt, explicitSplit)
+    expect(splitDiff.loadBearingAlert).toBe(false)
+    expect(splitDiff.floors[0].items[0].status).toBe('modified')
+    expect(splitDiff.floors[0].items[0].removedSpans).toEqual([])
+    expect(splitDiff.floors[0].items[0].changes).toEqual(['Split into 2 segments'])
+  })
+
   it('handles added/removed floors and non-wall element diffs', () => {
     const f1 = makeFloor({
       id: 'f1',
