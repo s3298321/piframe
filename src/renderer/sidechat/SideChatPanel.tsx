@@ -1072,6 +1072,7 @@ export default function SideChatPanel({
   const [answerOffer, setAnswerOffer] = useState<AnswerOffer | null>(null)
   const [attachmentsBySession, setAttachmentsBySession] = useState<Record<string, ChatAttachment[]>>({})
   const [stagingMedia, setStagingMedia] = useState(false)
+  const [pickingAttachments, setPickingAttachments] = useState(false)
   const [mediaNotice, setMediaNotice] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
   const [lightboxImage, setLightboxImage] = useState<ChatAttachment | null>(null)
@@ -1715,6 +1716,7 @@ export default function SideChatPanel({
     if (!sessionKey) return
     const picker = window.piframe?.pi?.pickAttachments
     if (typeof picker !== 'function') return
+    setPickingAttachments(true)
     setStagingMedia(true)
     setMediaNotice(null)
     try {
@@ -1723,6 +1725,7 @@ export default function SideChatPanel({
     } catch (err) {
       setMediaNotice((err as Error).message)
     } finally {
+      setPickingAttachments(false)
       setStagingMedia(false)
     }
   }, [chat.activeId, appendStagedMedia])
@@ -2742,18 +2745,25 @@ export default function SideChatPanel({
               <button
                 type="button"
                 className="sidechat-attach"
-                aria-label="Attach files"
-                title="Attach files"
+                data-loading={pickingAttachments ? 'true' : undefined}
+                aria-busy={pickingAttachments || undefined}
+                aria-label={pickingAttachments ? 'Selecting files…' : 'Attach files'}
+                title={pickingAttachments ? 'Selecting files…' : 'Attach files'}
                 disabled={
                   !piReady ||
                   !chat.activeId ||
                   stagingMedia ||
+                  pickingAttachments ||
                   voice.mode !== 'idle' ||
                   dictation.phase !== 'idle'
                 }
                 onClick={() => void pickAttachments()}
               >
-                <Icon name="paperclip" size={16} />
+                {pickingAttachments ? (
+                  <DictationSpinnerIcon size={16} />
+                ) : (
+                  <Icon name="paperclip" size={16} />
+                )}
               </button>
             )}
 

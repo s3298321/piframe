@@ -412,13 +412,36 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
     expect(attachBtn).not.toBeNull()
     expect(dictateBtn).not.toBeNull()
     expect(attachBtn.getAttribute('aria-label')).toBe('Attach files')
+    expect(attachBtn.querySelector('.dictation-spinner')).toBeNull()
     // Paperclip button sits directly to the left of the dictation icon
     expect(attachBtn.nextElementSibling).toBe(dictateBtn)
+
+    // Turns into a loader immediately on click until files are selected
+    let resolvePicker!: (res: { attachments: ChatAttachment[]; rejected: Array<{ name: string; reason: string }> }) => void
+    pickAttachmentsMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePicker = resolve
+        })
+    )
 
     await act(async () => {
       attachBtn.click()
     })
     expect(pickAttachmentsMock).toHaveBeenCalledTimes(1)
+    expect(attachBtn.disabled).toBe(true)
+    expect(attachBtn.getAttribute('data-loading')).toBe('true')
+    expect(attachBtn.getAttribute('aria-busy')).toBe('true')
+    expect(attachBtn.querySelector('.dictation-spinner')).not.toBeNull()
+
+    await act(async () => {
+      resolvePicker({ attachments: [fileAttachment], rejected: [] })
+      await Promise.resolve()
+    })
+    expect(attachBtn.disabled).toBe(false)
+    expect(attachBtn.getAttribute('data-loading')).toBeNull()
+    expect(attachBtn.getAttribute('aria-busy')).toBeNull()
+    expect(attachBtn.querySelector('.dictation-spinner')).toBeNull()
     expect(container.textContent).toContain('report.pdf')
 
     // Still renders when no dictation provider is configured

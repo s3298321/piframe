@@ -513,6 +513,11 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
+.sidechat-attach[data-loading='true'] {
+  opacity: 1;
+  color: var(--fg);
+  cursor: progress;
+}
 .chat-attachment-video {
   margin: 0;
   display: flex;
