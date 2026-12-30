@@ -50,6 +50,9 @@ function cloneSyncState(state: CalendarSyncStateFile): CalendarSyncStateFile {
     version: 1,
     syncTokens: { ...(state.syncTokens ?? {}) },
     lastSyncedAtByCalendar: { ...(state.lastSyncedAtByCalendar ?? {}) },
+    ...(state.syncedEventHashes !== undefined
+      ? { syncedEventHashes: { ...state.syncedEventHashes } }
+      : {}),
     outbox: Array.isArray(state.outbox)
       ? state.outbox.map((op) => ({
           ...op,

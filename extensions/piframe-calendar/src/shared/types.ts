@@ -279,7 +279,7 @@ export interface OutboxOperation {
   updatedAt: string
 }
 
-export type SyncLogLevel = 'info' | 'warning' | 'error'
+export type SyncLogLevel = 'info' | 'warning' | 'error' | 'conflict'
 
 export interface SyncLogEntry {
   id: string
@@ -296,6 +296,7 @@ export interface CalendarSyncStateFile {
   version: 1
   syncTokens: Record<string, string>
   lastSyncedAtByCalendar: Record<string, string>
+  syncedEventHashes?: Record<string, string>
   outbox: OutboxOperation[]
   tombstones: CalendarTombstone[]
   log: SyncLogEntry[]
@@ -321,6 +322,9 @@ export interface CalendarSyncStatusSnapshot {
   resolvedPreset: McpCalendarPresetId | null
   lastSyncedAt: string | null
   lastError: string | null
+  authLayer?: 'mcp' | 'toolkit' | null
+  connectUrl?: string | null
+  nextRetryAt?: string | null
   pendingOutboxCount: number
   lastSummary: CalendarSyncSummary | null
 }
