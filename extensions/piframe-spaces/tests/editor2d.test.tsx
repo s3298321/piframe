@@ -1013,4 +1013,70 @@ describe('PlanCanvas2D', () => {
     const roomFloor = onCommitFloor.mock.calls[0][0] as Floor
     expect(roomFloor.rooms[0].polygon).toHaveLength(3)
   })
+
+  it('shows grab hand cursor while holding Space and grabbing hand while panning', () => {
+    const floor = makeRoomFloor()
+    act(() => {
+      root.render(
+        <PlanCanvas2D
+          floor={floor}
+          displayUnit="cm"
+          activeTool="select"
+          layers={ALL_LAYERS}
+          selection={null}
+          hoveredWallFace={null}
+          diff={null}
+          isReadOnly={false}
+          traceAssetUrl={null}
+          calibrationMode={false}
+          onSelect={vi.fn()}
+          onCommitFloor={vi.fn()}
+          onRequestSplitWall={vi.fn()}
+          onCompleteCalibration={vi.fn()}
+          onClearTool={vi.fn()}
+        />
+      )
+    })
+
+    const svg = container.querySelector('svg[data-plan-canvas]') as SVGSVGElement
+    const worldGroup = svg.querySelector('g[transform]') as SVGGElement
+    expect(svg.style.cursor).toBe('default')
+    expect(worldGroup.getAttribute('pointer-events')).toBeNull()
+
+    // Holding Space switches cursor to open grab hand and disables child pointer interception
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true, cancelable: true }))
+    })
+    expect(svg.style.cursor).toBe('grab')
+    expect(worldGroup.getAttribute('pointer-events')).toBe('none')
+
+    // Dragging while Space is held switches to closed grabbing hand
+    act(() => {
+      dispatchPointer(svg, 'pointerdown', { clientX: 200, clientY: 200, button: 0 })
+    })
+    expect(svg.style.cursor).toBe('grabbing')
+
+    // Releasing pointer returns to grab while Space is still held
+    act(() => {
+      dispatchPointer(window, 'pointerup', { clientX: 260, clientY: 240, button: 0 })
+    })
+    expect(svg.style.cursor).toBe('grab')
+
+    // Releasing Space restores default tool cursor
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ', bubbles: true }))
+    })
+    expect(svg.style.cursor).toBe('default')
+    expect(worldGroup.getAttribute('pointer-events')).toBeNull()
+
+    // Window blur clears stuck Space/pan state
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true, cancelable: true }))
+    })
+    expect(svg.style.cursor).toBe('grab')
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
+    })
+    expect(svg.style.cursor).toBe('default')
+  })
 })

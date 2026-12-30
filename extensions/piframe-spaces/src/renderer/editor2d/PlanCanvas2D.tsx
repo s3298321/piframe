@@ -416,6 +416,8 @@ export function PlanCanvas2D({
   const [calibrationP1, setCalibrationP1] = useState<{ screen: Point2D; world: Point2D } | null>(null)
   const calibrationP1Ref = useRef<{ screen: Point2D; world: Point2D } | null>(null)
   const [shiftHeld, setShiftHeld] = useState(false)
+  const [spaceHeld, setSpaceHeld] = useState(false)
+  const [isPanning, setIsPanning] = useState(false)
 
   const activeFloor = draftFloor ?? floor
 
@@ -1000,11 +1002,18 @@ export function PlanCanvas2D({
     }
 
     const onPointerUp = () => {
-      if (isInactive()) return
       const drag = dragRef.current
       if (!drag) return
       dragRef.current = null
-      if (drag.kind !== 'pan' && drag.changed && !isReadOnly) {
+      if (drag.kind === 'pan') {
+        setIsPanning(false)
+        return
+      }
+      if (isInactive()) {
+        setDraftFloor(null)
+        return
+      }
+      if (drag.changed && !isReadOnly) {
         const desc =
           drag.kind === 'wall-endpoint'
             ? 'Move wall endpoint'
@@ -1022,9 +1031,11 @@ export function PlanCanvas2D({
 
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerUp)
     return () => {
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerUp)
     }
   }, [
     activeTool,
@@ -1048,8 +1059,13 @@ export function PlanCanvas2D({
       if (isEditableInput(e.target) || isEditableInput(document.activeElement)) return
       if (document.querySelector('.pf-dialog-backdrop')) return
       if (e.key === 'Shift') setShiftHeld(true)
-      if (e.code === 'Space' && !e.repeat) {
-        spaceHeldRef.current = true
+      if (e.code === 'Space') {
+        e.preventDefault()
+        if (!e.repeat) {
+          spaceHeldRef.current = true
+          setSpaceHeld(true)
+        }
+        return
       }
       if (e.key === 'Escape') {
         if (calibrationMode) {
@@ -1087,18 +1103,30 @@ export function PlanCanvas2D({
     }
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (isInactive()) return
       if (e.key === 'Shift') setShiftHeld(false)
       if (e.code === 'Space') {
         spaceHeldRef.current = false
+        setSpaceHeld(false)
+      }
+    }
+
+    const onBlur = () => {
+      spaceHeldRef.current = false
+      setSpaceHeld(false)
+      setShiftHeld(false)
+      if (dragRef.current?.kind === 'pan') {
+        dragRef.current = null
+        setIsPanning(false)
       }
     }
 
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
     }
   }, [
     activeTool,
@@ -1141,6 +1169,7 @@ export function PlanCanvas2D({
         startTx: view.tx,
         startTy: view.ty
       }
+      setIsPanning(true)
     },
     [view.tx, view.ty]
   )
@@ -1638,15 +1667,19 @@ export function PlanCanvas2D({
 
   const invScale = 1 / view.scale
   const fontSizeWorld = (px: number) => px * invScale
-  const cursorLabel = calibrationMode
-    ? 'crosshair'
-    : activeTool === 'select'
-      ? 'default'
-      : activeTool === 'measure'
+  const cursorLabel = isPanning
+    ? 'grabbing'
+    : spaceHeld
+      ? 'grab'
+      : calibrationMode
         ? 'crosshair'
-        : isReadOnly
+        : activeTool === 'select'
           ? 'default'
-          : 'crosshair'
+          : activeTool === 'measure'
+            ? 'crosshair'
+            : isReadOnly
+              ? 'default'
+              : 'crosshair'
 
   const wallPreview =
     activeTool === 'wall' && wallChainStart && cursorWorld && !isReadOnly
@@ -1748,7 +1781,10 @@ export function PlanCanvas2D({
           </pattern>
         </defs>
 
-        <g transform={`translate(${view.tx} ${view.ty}) scale(${view.scale})`}>
+        <g
+          transform={`translate(${view.tx} ${view.ty}) scale(${view.scale})`}
+          pointerEvents={spaceHeld || isPanning ? 'none' : undefined}
+        >
           {/* Adaptive Grid */}
           {layers.grid && (
             <g data-layer="grid" pointerEvents="none">
