@@ -262,7 +262,7 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
     <div ref={containerRef} className="diet-root" data-diet-tab={activeTab}>
       <header className="diet-header">
         <div className="diet-header-left">
-          <PillBar className="diet-header-nav-pill" aria-label="Date navigation">
+          <PillBar className="diet-header-nav-pill" ariaLabel="Date navigation">
             <Button
               variant="ghost"
               disabled={selectedRegimeDate === todayIso}
@@ -282,7 +282,7 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
           </PillBar>
         </div>
 
-        <PillBar aria-label="Diet sections">
+        <PillBar ariaLabel="Diet sections">
           <Button
             ref={inventoryBtnRef}
             variant="ghost"

@@ -116,7 +116,7 @@ export function DietSheetModal({
       <div
         ref={dialogRef}
         className="diet-sheet-dialog pf-sheet-controls"
-        role="dialog"
+        role={isParked ? undefined : 'dialog'}
         aria-modal={isParked ? undefined : 'true'}
         aria-label={title || 'Diet sheet'}
         data-sheet-kind={openSheet ?? ''}

@@ -10,9 +10,28 @@ import {
   type DietSnapshot,
   type InventoryItem,
   type Recipe,
+  type RegimeDayView,
   type WorkspaceExtensionContext
 } from '../src/shared/types'
+import { formatLocalDate } from '../src/shared/regime-calc'
 import { DietApp } from '../src/renderer/DietApp'
+
+function makeEmptyRegimeDay(date: string): RegimeDayView {
+  const zero = { macros: { protein: 0, carbs: 0, fat: 0 }, kcal: 0, entryCount: 0 }
+  return {
+    date,
+    entries: [],
+    consumedTotals: zero,
+    plannedTotals: zero,
+    fullDayTotals: zero,
+    slotTotals: {
+      breakfast: { consumed: zero, fullDay: zero },
+      lunch: { consumed: zero, fullDay: zero },
+      dinner: { consumed: zero, fullDay: zero },
+      other: { consumed: zero, fullDay: zero }
+    }
+  }
+}
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -87,6 +106,10 @@ function makeMockCtx(options: {
   }
 
   const call = vi.fn(async (method: string, params?: unknown) => {
+    if (method === 'diet.getRegimeDay') {
+      const date = (params as { date?: string } | undefined)?.date ?? formatLocalDate()
+      return makeEmptyRegimeDay(date)
+    }
     if (method === 'diet.setActiveContext') {
       activeContexts.push(params as DietActiveContext)
     }
@@ -212,14 +235,27 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
   el.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
-async function openCookbookTab(host: HTMLElement): Promise<void> {
-  const radios = Array.from(
-    host.querySelectorAll('[role="radiogroup"][aria-label="Diet sections"] [role="radio"]')
+async function openSheetButton(
+  host: HTMLElement,
+  label: 'Inventory' | 'Cookbook' | 'Batches'
+): Promise<void> {
+  const pillBar = host.querySelector('.pf-pill-bar[aria-label="Diet sections"]')
+  const btn = Array.from(pillBar?.querySelectorAll('button') ?? []).find((b) =>
+    b.textContent?.trim().startsWith(label)
   )
+  if (!btn) throw new Error(`Header PillBar button "${label}" not found`)
   await act(async () => {
-    click(radios[1])
+    click(btn)
   })
   await flush()
+}
+
+async function openCookbookTab(host: HTMLElement): Promise<void> {
+  await openSheetButton(host, 'Cookbook')
+}
+
+function queryNestedDialog(): Element | null {
+  return document.body.querySelector('[role="dialog"]:not(.diet-sheet-dialog)')
 }
 
 describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
@@ -418,21 +454,34 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     expect(platedImg).not.toBeNull()
     expect(platedImg.getAttribute('src')).toBe(ONE_PIXEL_PNG_DATA_URL)
 
-    // Click image opens lightbox Dialog, Escape respects [inert], closes when active
+    // Click image opens lightbox Dialog; Escape respects [inert], first Escape closes lightbox ONLY (sheet stays open!), second closes sheet
     await act(async () => {
       click(platedImg)
     })
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(queryNestedDialog()).not.toBeNull()
     host.setAttribute('inert', '')
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(queryNestedDialog()).not.toBeNull()
+    expect(
+      host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+    ).toBe(false)
     host.removeAttribute('inert')
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(queryNestedDialog()).toBeNull()
+    expect(
+      host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+    ).toBe(false)
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(
+      host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+    ).toBe(true)
   })
 
   it('renders only borderless Edit and Delete icon buttons in Cookbook recipe header (no Ask Pi or Add to Batch)', async () => {
@@ -768,8 +817,8 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
       })
     )
 
-    // Create Mode via header "+ New Recipe" CTA
-    const newBtn = Array.from(host.querySelectorAll('.diet-header button')).find((b) =>
+    // Create Mode via sheet header "+ New Recipe" CTA
+    const newBtn = Array.from(host.querySelectorAll('.diet-sheet-header button')).find((b) =>
       b.textContent?.includes('New Recipe')
     )!
     await act(async () => {
@@ -801,17 +850,8 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     )
 
     // Switching away and back to Cookbook must NOT re-trigger stale createSignal
-    const tabRadios = Array.from(
-      host.querySelectorAll('[role="radiogroup"][aria-label="Diet sections"] [role="radio"]')
-    )
-    await act(async () => {
-      click(tabRadios[0])
-    })
-    await flush()
-    await act(async () => {
-      click(tabRadios[1])
-    })
-    await flush()
+    await openSheetButton(host, 'Inventory')
+    await openCookbookTab(host)
     expect(host.querySelector('form.diet-recipe-editor')).toBeNull()
   })
 
@@ -1211,7 +1251,7 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
     expect(cookbookPane.getAttribute('aria-hidden')).toBeNull()
     expect(inventoryPane.hasAttribute('inert')).toBe(true)
     expect(inventoryPane.getAttribute('aria-hidden')).toBe('true')
-    expect(inventoryPane.classList.contains('diet-tab-pane--parked')).toBe(true)
+    expect(inventoryPane.classList.contains('diet-sheet-pane--parked')).toBe(true)
     expect(batchesPane.hasAttribute('inert')).toBe(true)
 
     // Enter Edit mode and type unsaved draft changes
@@ -1231,18 +1271,29 @@ describe('CookbookView, MarkdownBody, and RecipeEditor', () => {
       )
     })
 
-    // Switch to Inventory tab -> Cookbook pane stays mounted & parked with inert + aria-hidden
-    const tabRadios = Array.from(
-      host.querySelectorAll('[role="radiogroup"][aria-label="Diet sections"] [role="radio"]')
-    )
+    // Close the Cookbook sheet -> Cookbook pane stays mounted & parked, Cmd/Ctrl+S blocked
     await act(async () => {
-      click(tabRadios[0])
+      click(host.querySelector('.diet-sheet-header button[aria-label="Close"]')!)
     })
     await flush()
+    expect(
+      host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+    ).toBe(true)
+    expect(cookbookPane.hasAttribute('inert')).toBe(true)
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true })
+      )
+    })
+    await flush()
+    expect(mock.call).not.toHaveBeenCalledWith('diet.updateRecipe', expect.anything())
+
+    // Switch to Inventory sheet -> Cookbook pane stays parked with inert + aria-hidden
+    await openSheetButton(host, 'Inventory')
 
     expect(cookbookPane.hasAttribute('inert')).toBe(true)
     expect(cookbookPane.getAttribute('aria-hidden')).toBe('true')
-    expect(cookbookPane.classList.contains('diet-tab-pane--parked')).toBe(true)
+    expect(cookbookPane.classList.contains('diet-sheet-pane--parked')).toBe(true)
     expect(inventoryPane.hasAttribute('inert')).toBe(false)
 
     // Cmd/Ctrl+S while Cookbook is parked MUST NOT submit the recipe

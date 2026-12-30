@@ -668,7 +668,13 @@ export function RecipeEditor({
     const onKeyDown = (event: KeyboardEvent): void => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return
       if (isWorkspaceInert(containerRef.current)) return
-      if (document.body.querySelector('[role="dialog"], [role="alertdialog"]')) return
+      const modals = document.body.querySelectorAll('[role="dialog"], [role="alertdialog"]')
+      for (let i = 0; i < modals.length; i += 1) {
+        const modal = modals[i]
+        if (!modal || modal.closest('[inert]')) continue
+        if (containerRef.current && modal.contains(containerRef.current)) continue
+        return
+      }
       event.preventDefault()
       void submitRef.current()
     }

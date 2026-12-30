@@ -11,13 +11,44 @@ import {
   type DietSnapshot,
   type InventoryItem,
   type Recipe,
+  type RegimeDayView,
   type WorkspaceExtensionContext
 } from '../src/shared/types'
 import { calculateBatchRequirements } from '../src/shared/batch-calc'
-import { batchDishUsageKey } from '../src/shared/regime-calc'
+import { batchDishUsageKey, formatLocalDate } from '../src/shared/regime-calc'
 import { DietApp } from '../src/renderer/DietApp'
 import { BatchesView } from '../src/renderer/components/BatchesView'
 import { createDietRpcClient } from '../src/renderer/rpc-client'
+
+function makeEmptyRegimeDay(date: string): RegimeDayView {
+  const zero = { macros: { protein: 0, carbs: 0, fat: 0 }, kcal: 0, entryCount: 0 }
+  return {
+    date,
+    entries: [],
+    consumedTotals: zero,
+    plannedTotals: zero,
+    fullDayTotals: zero,
+    slotTotals: {
+      breakfast: { consumed: zero, fullDay: zero },
+      lunch: { consumed: zero, fullDay: zero },
+      dinner: { consumed: zero, fullDay: zero },
+      other: { consumed: zero, fullDay: zero }
+    }
+  }
+}
+
+function findPillButton(host: HTMLElement, label: 'Inventory' | 'Cookbook' | 'Batches'): HTMLButtonElement {
+  const pillBar = host.querySelector('.pf-pill-bar[aria-label="Diet sections"]')
+  const btn = Array.from(pillBar?.querySelectorAll('button') ?? []).find((b) =>
+    b.textContent?.trim().startsWith(label)
+  ) as HTMLButtonElement | undefined
+  if (!btn) throw new Error(`Header PillBar button "${label}" not found`)
+  return btn
+}
+
+function queryNestedDialog(): Element | null {
+  return document.body.querySelector('[role="dialog"]:not(.diet-sheet-dialog)')
+}
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -218,6 +249,10 @@ function makeMockCtx(options: {
   >()
   const askAbout = vi.fn()
   const call = vi.fn(async (method: string, params?: unknown) => {
+    if (method === 'diet.getRegimeDay') {
+      const date = (params as { date?: string } | undefined)?.date ?? formatLocalDate()
+      return makeEmptyRegimeDay(date)
+    }
     if (options.call) {
       return options.call(method, params)
     }
@@ -928,7 +963,7 @@ describe('BatchesView and BatchRestockDialog', () => {
     expect(onSelectBatch).toHaveBeenCalledWith('bat-copy01')
   })
 
-  it('serializes concurrent dish mutations and supports Ask Pi, Add Recipe, and DietApp navigation', async () => {
+  it('serializes concurrent dish mutations, omits Ask Pi, and supports Cookbook sheet navigation from DietApp', async () => {
     const chicken = makeChickenRecipe()
     const oats = makeOatsRecipe()
     const inventory = [
@@ -954,7 +989,7 @@ describe('BatchesView and BatchRestockDialog', () => {
 
     const updateResolvers: Array<() => void> = []
     const updateCalls: unknown[] = []
-    const { ctx, askAbout } = makeMockCtx({
+    const { ctx } = makeMockCtx({
       snapshot: {
         inventory,
         recipes: [chicken, oats],
@@ -989,28 +1024,16 @@ describe('BatchesView and BatchRestockDialog', () => {
     })
     await flushPromises()
 
-    // Switch to Batches tab — must NOT open a stale New Batch dialog
+    // Open Batches sheet — must NOT open a stale New Batch dialog
     await act(async () => {
-      findButtonByText('Batches (1)', host)!.click()
+      findPillButton(host, 'Batches').click()
     })
     await flushPromises()
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(queryNestedDialog()).toBeNull()
 
-    // Click Ask Pi and verify meta label + context with batchId and tool hints
+    // Verify zero Ask Pi buttons inside Batches sheet
     const batchesPane = host.querySelector('[data-diet-pane="batches"]') as HTMLElement
-    await act(async () => {
-      findExactButton('Ask Pi', batchesPane)!.click()
-    })
-    expect(askAbout).toHaveBeenCalledWith(
-      expect.objectContaining({
-        meta: expect.objectContaining({
-          label: 'Dual Dish Prep',
-          context: expect.stringContaining('bat-active01')
-        })
-      })
-    )
-    expect(askAbout.mock.calls[0][0].meta.context).toContain('diet_get_batch')
-    expect(askAbout.mock.calls[0][0].meta.context).toContain('diet_complete_batch')
+    expect(findExactButton('Ask Pi', batchesPane)).toBeUndefined()
 
     // Click + on BOTH dishes rapidly — second call waits for first to complete (serialized queue)
     const incChicken = host.querySelector(
@@ -1044,7 +1067,7 @@ describe('BatchesView and BatchRestockDialog', () => {
     })
     await flushPromises()
 
-    // Clicking recipe title in DietApp navigates to Cookbook selecting that recipe
+    // Clicking recipe title in DietApp switches sheet to Cookbook selecting that recipe
     await act(async () => {
       findButtonByText('Greek Yogurt Berry Oats', batchesPane)!.click()
     })
@@ -1686,7 +1709,7 @@ describe('BatchesView and BatchRestockDialog', () => {
     await flushPromises()
 
     await act(async () => {
-      findButtonByText('Batches (2)', host)!.click()
+      findPillButton(host, 'Batches').click()
     })
     await flushPromises()
 
@@ -1752,34 +1775,53 @@ describe('BatchesView and BatchRestockDialog', () => {
     await flushPromises()
 
     await act(async () => {
-      findButtonByText('Batches (0)', host)!.click()
+      findPillButton(host, 'Batches').click()
     })
     await flushPromises()
+
+    // Empty state has zero Ask Pi buttons
+    expect(findExactButton('Ask Pi', host)).toBeUndefined()
 
     await act(async () => {
-      findButtonByText('New Batch', host)!.click()
+      findButtonByText('New Batch', host.querySelector('.diet-sheet-header')!)!.click()
     })
     await flushPromises()
 
-    const dialog = document.body.querySelector('[role="dialog"]')!
+    const dialog = queryNestedDialog()!
     expect(dialog).not.toBeNull()
 
+    // Nested Escape closes NewBatchDialog first while keeping Batches sheet open
     await act(async () => {
-      setNativeValue(dialog.querySelector('input[name="title"]') as HTMLInputElement, 'Weekly Prep')
-      setNativeValue(dialog.querySelector('input[name="batchDishPortions-0"]') as HTMLInputElement, '3')
-      setNativeValue(dialog.querySelector('input[name="batchDishMultiplier-0"]') as HTMLInputElement, '1.1')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(queryNestedDialog()).toBeNull()
+    expect(
+      host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+    ).toBe(false)
+
+    // Re-open NewBatchDialog and submit dishes with portions & multiplier
+    await act(async () => {
+      findButtonByText('New Batch', host.querySelector('.diet-sheet-header')!)!.click()
+    })
+    await flushPromises()
+    const createDialog = queryNestedDialog()!
+
+    await act(async () => {
+      setNativeValue(createDialog.querySelector('input[name="title"]') as HTMLInputElement, 'Weekly Prep')
+      setNativeValue(createDialog.querySelector('input[name="batchDishPortions-0"]') as HTMLInputElement, '3')
+      setNativeValue(createDialog.querySelector('input[name="batchDishMultiplier-0"]') as HTMLInputElement, '1.1')
     })
 
     // Add a second dish row -> picks the unused second recipe automatically
     await act(async () => {
-      findButtonByText('Add Recipe', dialog)!.click()
+      findButtonByText('Add Recipe', createDialog)!.click()
     })
     await act(async () => {
-      setNativeValue(dialog.querySelector('input[name="batchDishPortions-1"]') as HTMLInputElement, '2')
+      setNativeValue(createDialog.querySelector('input[name="batchDishPortions-1"]') as HTMLInputElement, '2')
     })
 
     await act(async () => {
-      ;(dialog.querySelector('button[type="submit"]') as HTMLButtonElement).click()
+      ;(createDialog.querySelector('button[type="submit"]') as HTMLButtonElement).click()
     })
     await flushPromises()
 

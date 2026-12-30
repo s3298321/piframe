@@ -9,11 +9,30 @@ import {
   type DietActiveContext,
   type DietSnapshot,
   type InventoryItem,
+  type RegimeDayView,
   type RestockResult,
   type WorkspaceExtensionContext
 } from '../src/shared/types'
+import { formatLocalDate } from '../src/shared/regime-calc'
 import { DietApp } from '../src/renderer/DietApp'
 import mount from '../src/renderer/workspace'
+
+function makeEmptyRegimeDay(date: string): RegimeDayView {
+  const zero = { macros: { protein: 0, carbs: 0, fat: 0 }, kcal: 0, entryCount: 0 }
+  return {
+    date,
+    entries: [],
+    consumedTotals: zero,
+    plannedTotals: zero,
+    fullDayTotals: zero,
+    slotTotals: {
+      breakfast: { consumed: zero, fullDay: zero },
+      lunch: { consumed: zero, fullDay: zero },
+      dinner: { consumed: zero, fullDay: zero },
+      other: { consumed: zero, fullDay: zero }
+    }
+  }
+}
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -68,6 +87,10 @@ function makeMockCtx(options: {
   let currentSnapshot = options.snapshot ?? makeSnapshot([])
 
   const call = vi.fn(async (method: string, params?: unknown) => {
+    if (method === 'diet.getRegimeDay') {
+      const date = (params as { date?: string } | undefined)?.date ?? formatLocalDate()
+      return makeEmptyRegimeDay(date)
+    }
     if (options.call) {
       return options.call(method, params)
     }
@@ -198,19 +221,46 @@ function click(el: Element): void {
   el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
 }
 
+function getPillButton(host: HTMLElement, label: 'Inventory' | 'Cookbook' | 'Batches'): HTMLButtonElement {
+  const pillBar = host.querySelector('.pf-pill-bar[aria-label="Diet sections"]')
+  const btn = Array.from(pillBar?.querySelectorAll('button') ?? []).find((b) =>
+    b.textContent?.trim().startsWith(label)
+  ) as HTMLButtonElement | undefined
+  if (!btn) throw new Error(`Header PillBar button "${label}" not found`)
+  return btn
+}
+
+async function openSheet(
+  host: HTMLElement,
+  label: 'Inventory' | 'Cookbook' | 'Batches'
+): Promise<void> {
+  await act(async () => {
+    click(getPillButton(host, label))
+  })
+  await flush()
+}
+
+function queryNestedDialog(): Element | null {
+  return document.body.querySelector('[role="dialog"]:not(.diet-sheet-dialog)')
+}
+
 describe('piframe-diet styles.css design tokens', () => {
-  it('uses unified pane header tokens, :where resets, button border rules, and no hardcoded colors', () => {
+  it('uses unified glass-shell & Organizer sheet tokens, :where resets, ghost buttons, zero var(--card) fills, and no hardcoded colors', () => {
     const cssPath = path.resolve(import.meta.dirname, '../src/renderer/styles.css')
     const css = fs.readFileSync(cssPath, 'utf8')
 
-    expect(css).toContain('var(--pane-heading-height, 40px)')
+    expect(css).toContain('background: transparent;')
+    expect(css).toContain('var(--pill-header-height, 40px)')
+    expect(css).toContain('var(--glass-card-bg)')
+    expect(css).toContain('var(--glass-card-border)')
+    expect(css).toContain('var(--sheet-bg)')
+    expect(css).toContain('var(--sheet-editor-bg)')
+    expect(css).toContain('var(--sheet-surface)')
     expect(css).toContain('border-bottom: 1px solid var(--pane-divider)')
     expect(css).toContain(':where(')
     expect(css).toContain('background-clip: padding-box')
     expect(css).not.toContain('.pf-btn--md')
-    expect(css).toContain('.diet-root .pf-btn:not(.pf-btn--sm):not(.pf-btn--lg)')
-    expect(css).toContain('.diet-dialog .pf-btn:not(.pf-btn--sm):not(.pf-btn--lg)')
-    expect(css).toContain('.diet-popover .pf-btn:not(.pf-btn--sm):not(.pf-btn--lg)')
+    expect(css).not.toMatch(/background:\s*var\(--card\)/)
     expect(css).not.toMatch(/font-weight:\s*550\b/)
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     expect(css).not.toMatch(/\brgba?\s*\(/)
@@ -236,7 +286,7 @@ describe('DietApp shell and InventoryView', () => {
     document.body.innerHTML = ''
   })
 
-  it('renders 40px header with Diet title, SegmentedControl tabs, loads snapshot, and switches tabs', async () => {
+  it('renders transparent 40px header with PillBar buttons, defaults to Regime, opens Organizer-style sheets, and has zero Ask Pi buttons', async () => {
     const item = makeItem({ id: 'inv-1', label: 'Chicken Breast', brand: 'Kirkland', quantity: 800 })
     const mock = makeMockCtx({
       snapshot: makeSnapshot([item])
@@ -249,49 +299,68 @@ describe('DietApp shell and InventoryView', () => {
 
     const header = host.querySelector('.diet-header')
     expect(header).not.toBeNull()
-    expect(header?.querySelector('.diet-title')?.textContent).toBe('Diet')
+    expect(host.querySelector('[role="radiogroup"][aria-label="Diet sections"]')).toBeNull()
 
-    const tabGroup = host.querySelector('[role="radiogroup"][aria-label="Diet sections"]')
-    expect(tabGroup).not.toBeNull()
-    const radios = Array.from(tabGroup?.querySelectorAll('[role="radio"]') ?? [])
-    expect(radios.map((r) => r.textContent?.trim())).toEqual([
-      'Inventory (1)',
-      'Cookbook (0)',
-      'Batches (0)',
-      'Regime'
+    const pillBar = host.querySelector('.pf-pill-bar[aria-label="Diet sections"]')
+    expect(pillBar).not.toBeNull()
+    const pillButtons = Array.from(pillBar?.querySelectorAll('button') ?? [])
+    expect(pillButtons.map((b) => b.textContent?.trim())).toEqual([
+      'Inventory',
+      'Cookbook',
+      'Batches'
     ])
-    expect(radios[0].getAttribute('aria-checked')).toBe('true')
     expect(mock.call).toHaveBeenCalledWith('diet.getSnapshot')
     expect(mock.activeContexts.at(-1)).toEqual({
-      tab: 'inventory',
+      tab: 'regime',
       recipeId: null,
       batchId: null,
-      regimeDate: null
+      regimeDate: formatLocalDate()
     })
+    // Sheet backdrop starts parked
+    expect(
+      host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+    ).toBe(true)
 
-    // Switch to Cookbook placeholder via navigation command
+    // Open Cookbook sheet via navigation command
     await act(async () => {
       const navRes = await mock.navigate('navigate', { tab: 'cookbook', recipeId: 'rcp-abc' })
       expect(navRes).toEqual({ ok: true })
     })
     await flush()
 
-    expect(radios[1].getAttribute('aria-checked')).toBe('true')
-    expect(host.textContent).toContain('Cookbook')
+    expect(
+      host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+    ).toBe(false)
+    expect(host.querySelector('.diet-sheet-title')?.textContent).toBe('Cookbook (0)')
     expect(mock.activeContexts.at(-1)).toEqual({
       tab: 'cookbook',
       recipeId: 'rcp-abc',
       batchId: null,
-      regimeDate: null
+      regimeDate: formatLocalDate()
     })
 
-    // Switch to Batches placeholder via tab click
+    // Switch to Batches sheet via PillBar click
+    await openSheet(host, 'Batches')
+    expect(host.querySelector('.diet-sheet-title')?.textContent).toBe('Batches (0)')
+
+    // Open Inventory sheet and verify zero Ask Pi buttons anywhere
+    await openSheet(host, 'Inventory')
+    expect(host.querySelector('.diet-sheet-title')?.textContent).toBe('Inventory (1)')
+    expect(
+      Array.from(host.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Ask Pi')
+      )
+    ).toBeUndefined()
+
+    // Close sheet via Close IconButton returns to Regime canvas
     await act(async () => {
-      click(radios[2])
+      click(host.querySelector('.diet-sheet-header button[aria-label="Close"]')!)
     })
     await flush()
-    expect(radios[2].getAttribute('aria-checked')).toBe('true')
-    expect(host.textContent).toContain('Batches')
+    expect(
+      host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+    ).toBe(true)
+    expect(mock.activeContexts.at(-1)?.tab).toBe('regime')
   })
 
   it('filters by search and stock filter, keeps 0-stock items visible, and shows derived kcal', async () => {
@@ -322,6 +391,7 @@ describe('DietApp shell and InventoryView', () => {
       root.render(<DietApp ctx={mock.ctx} />)
     })
     await flush()
+    await openSheet(host, 'Inventory')
 
     // Both items visible under All, with derived kcal (31*4 + 0*4 + 3.6*9 = 156; 100*9 = 900)
     expect(host.textContent).toContain('Chicken Breast')
@@ -428,16 +498,17 @@ describe('DietApp shell and InventoryView', () => {
       root.render(<DietApp ctx={mock.ctx} />)
     })
     await flush()
+    await openSheet(host, 'Inventory')
 
-    // 1. Add item via header CTA -> InventoryItemDialog
-    const addBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+    // 1. Add item via sheet header CTA -> InventoryItemDialog
+    const addBtn = Array.from(host.querySelectorAll('.diet-sheet-header button')).find((b) =>
       b.textContent?.includes('Add Item')
     )!
     await act(async () => {
       click(addBtn)
     })
 
-    const dialog = document.body.querySelector('[role="dialog"]')!
+    const dialog = queryNestedDialog()!
     expect(dialog).not.toBeNull()
     await act(async () => {
       setInputValue(dialog.querySelector('input[name="label"]') as HTMLInputElement, 'Rolled Oats')
@@ -481,7 +552,7 @@ describe('DietApp shell and InventoryView', () => {
     await act(async () => {
       click(editBtn)
     })
-    const editDialog = document.body.querySelector('[role="dialog"]')!
+    const editDialog = queryNestedDialog()!
     await act(async () => {
       setInputValue(editDialog.querySelector('input[name="brand"]') as HTMLInputElement, 'Chobani')
     })
@@ -598,27 +669,44 @@ describe('DietApp shell and InventoryView', () => {
     })
     await flush()
 
-    // Open Add Item dialog
-    const addBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+    // Open Inventory sheet and verify nested Escape closes dialog first, then sheet, while honoring [inert]
+    await openSheet(host, 'Inventory')
+
+    const addBtn = Array.from(host.querySelectorAll('.diet-sheet-header button')).find((b) =>
       b.textContent?.includes('Add Item')
     )!
     await act(async () => {
       click(addBtn)
     })
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(queryNestedDialog()).not.toBeNull()
 
-    // Pressing Escape while parked ([inert]) must NOT dismiss the dialog.
+    // Pressing Escape while parked ([inert]) must NOT dismiss the nested dialog OR the sheet.
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(queryNestedDialog()).not.toBeNull()
+    expect(
+      host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+    ).toBe(false)
 
-    // Once active (un-parked), Escape dismisses the dialog normally.
+    // Once active (un-parked), first Escape closes ONLY the nested Add Item dialog (sheet stays open!).
     wrapper.removeAttribute('inert')
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(queryNestedDialog()).toBeNull()
+    expect(
+      host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+    ).toBe(false)
+
+    // Second Escape closes the Inventory sheet itself.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(
+      host.querySelector('.diet-sheet-backdrop')?.classList.contains('diet-sheet-backdrop--parked')
+    ).toBe(true)
 
     wrapper.remove()
   })
@@ -659,15 +747,16 @@ describe('DietApp shell and InventoryView', () => {
       root.render(<DietApp ctx={mock.ctx} />)
     })
     await flush()
+    await openSheet(host, 'Inventory')
 
-    const addBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+    const addBtn = Array.from(host.querySelectorAll('.diet-sheet-header button')).find((b) =>
       b.textContent?.includes('Add Item')
     )!
     await act(async () => {
       click(addBtn)
     })
 
-    const dialog = document.body.querySelector('[role="dialog"]')!
+    const dialog = queryNestedDialog()!
     await act(async () => {
       setInputValue(dialog.querySelector('input[name="label"]') as HTMLInputElement, 'Salmon')
       setInputValue(dialog.querySelector('input[name="quantity"]') as HTMLInputElement, '400')
@@ -686,7 +775,7 @@ describe('DietApp shell and InventoryView', () => {
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(queryNestedDialog()).not.toBeNull()
 
     // Once save resolves, dialog closes normally.
     await act(async () => {
@@ -702,7 +791,7 @@ describe('DietApp shell and InventoryView', () => {
       )
     })
     await flush()
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(queryNestedDialog()).toBeNull()
   })
 
   it('tracks busy state independently per row during concurrent mutations', async () => {
@@ -729,6 +818,7 @@ describe('DietApp shell and InventoryView', () => {
       root.render(<DietApp ctx={mock.ctx} />)
     })
     await flush()
+    await openSheet(host, 'Inventory')
 
     const restockA = host.querySelector('button[aria-label="Restock Alpha Oats"]') as HTMLButtonElement
     const restockB = host.querySelector('button[aria-label="Restock Beta Rice"]') as HTMLButtonElement
@@ -819,6 +909,7 @@ describe('DietApp shell and InventoryView', () => {
       root.render(<DietApp ctx={mock.ctx} />)
     })
     await flush()
+    await openSheet(host, 'Inventory')
 
     const sortSelect = host.querySelector('select[aria-label="Sort inventory"]') as HTMLSelectElement
     await act(async () => {
@@ -842,6 +933,7 @@ describe('DietApp shell and InventoryView', () => {
       root.render(<DietApp ctx={mock.ctx} />)
     })
     await flush()
+    await openSheet(host, 'Inventory')
 
     // Open Restock on item A (g), edit qty/unit, and trigger validation error
     const restockA = host.querySelector('button[aria-label="Restock Chicken Breast"]')!
@@ -870,7 +962,7 @@ describe('DietApp shell and InventoryView', () => {
     expect((popoverB.querySelector('input[name="restockUnit"]') as HTMLInputElement).value).toBe('pcs')
   })
 
-  it('does not strand portaled overlays over the new tab on programmatic tab switch', async () => {
+  it('does not strand portaled overlays when closing or switching sheets', async () => {
     const items = [makeItem({ id: 'inv-a', label: 'Chicken Breast', quantity: 500, unit: 'g' })]
     const mock = makeMockCtx({ snapshot: makeSnapshot(items) })
 
@@ -878,13 +970,14 @@ describe('DietApp shell and InventoryView', () => {
       root.render(<DietApp ctx={mock.ctx} />)
     })
     await flush()
+    await openSheet(host, 'Inventory')
 
-    // Open Edit dialog (portaled into document.body) on Inventory tab
+    // Open Edit dialog (portaled into document.body) inside Inventory sheet
     const editBtn = host.querySelector('button[aria-label="Edit Chicken Breast"]')!
     await act(async () => {
       click(editBtn)
     })
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(queryNestedDialog()).not.toBeNull()
 
     // Programmatically navigate to Cookbook while Edit dialog is open
     await act(async () => {
@@ -892,30 +985,37 @@ describe('DietApp shell and InventoryView', () => {
     })
     await flush()
 
-    // Portaled dialog must not linger over Cookbook
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
-
-    // Switching back to Inventory should re-show the dialog and keep it dismissible
+    // Portaled dialog must not linger over Cookbook, and switching back does not resurrect it
+    expect(queryNestedDialog()).toBeNull()
     await act(async () => {
       await mock.navigate('navigate', { tab: 'inventory' })
     })
     await flush()
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    })
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(queryNestedDialog()).toBeNull()
 
-    // Transient ConfirmDialog is cleared when switching away programmatically
+    // Open Restock popover and close the Inventory sheet -> popover is torn down cleanly
+    const restockBtn = host.querySelector('button[aria-label="Restock Chicken Breast"]')!
+    await act(async () => {
+      click(restockBtn)
+    })
+    expect(document.body.querySelector('[role="dialog"][aria-label="Restock item"]')).not.toBeNull()
+    await act(async () => {
+      await mock.navigate('navigate', { tab: 'regime' })
+    })
+    await flush()
+    expect(document.body.querySelector('[role="dialog"][aria-label="Restock item"]')).toBeNull()
+
+    // Open Inventory again and open ConfirmDialog -> switching to Batches clears ConfirmDialog
+    await openSheet(host, 'Inventory')
     const deleteBtn = host.querySelector('button[aria-label="Delete Chicken Breast"]')!
     await act(async () => {
       click(deleteBtn)
     })
-    expect(document.body.querySelector('[role="alertdialog"], [role="dialog"]')).not.toBeNull()
+    expect(document.body.querySelector('[role="alertdialog"]')).not.toBeNull()
     await act(async () => {
       await mock.navigate('navigate', { tab: 'batches' })
     })
     await flush()
-    expect(document.body.querySelector('[role="alertdialog"], [role="dialog"]')).toBeNull()
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
   })
 })

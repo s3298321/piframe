@@ -291,13 +291,13 @@ function setSelectValue(el: HTMLSelectElement, value: string): void {
   el.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
-function findRegimeTab(host: HTMLElement): HTMLButtonElement {
-  const radios = Array.from(
-    host.querySelectorAll('[role="radiogroup"][aria-label="Diet sections"] [role="radio"]')
-  ) as HTMLButtonElement[]
-  const regimeBtn = radios.find((el) => el.textContent?.trim() === 'Regime')
-  if (!regimeBtn) throw new Error('Regime tab button not found')
-  return regimeBtn
+function closeSheet(host: HTMLElement): void {
+  const closeBtn = host.querySelector('.diet-sheet-header button[aria-label="Close"]') as HTMLButtonElement | null
+  if (closeBtn) click(closeBtn)
+}
+
+function queryNestedDialog(): Element | null {
+  return document.body.querySelector('[role="dialog"]:not(.diet-sheet-dialog)')
 }
 
 function findButtonByText(text: string, root: ParentNode = document): HTMLButtonElement | undefined {
@@ -548,122 +548,140 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     document.body.innerHTML = ''
   })
 
-  it('renders 4th Regime tab, defaults to local date, navigates days via Prev/Today/Next/7-day strip with dots, and shows Consumed vs Full-Day totals and 4 slots', async () => {
+  it('lands on single-view Regime canvas with vertical scrollable date rail, month headers, entry dots, Today jump, Load earlier/more, auto-expand, and 4 meal slots', async () => {
     const today = formatLocalDate()
     const fixture = makeFixtureData(today)
     const snapshot = makeSnapshot(fixture)
+    const scrollSpy = vi.fn()
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
 
-    const mock = makeMockCtx({
-      call: async (method, params) => {
-        if (method === 'diet.getSnapshot') return snapshot
-        if (method === 'diet.setActiveContext') {
-          mock.activeContexts.push(params as DietActiveContext)
-          return params
+    try {
+      const mock = makeMockCtx({
+        call: async (method, params) => {
+          if (method === 'diet.getSnapshot') return snapshot
+          if (method === 'diet.setActiveContext') {
+            mock.activeContexts.push(params as DietActiveContext)
+            return params
+          }
+          if (method === 'diet.getRegimeDay') {
+            const { date } = params as { date: string }
+            return makeDayView(
+              date,
+              fixture.regimeEntries,
+              fixture.recipes,
+              fixture.inventory,
+              fixture.batches
+            )
+          }
+          throw new Error(`Unexpected RPC: ${method}`)
         }
-        if (method === 'diet.getRegimeDay') {
-          const { date } = params as { date: string }
-          return makeDayView(
-            date,
-            fixture.regimeEntries,
-            fixture.recipes,
-            fixture.inventory,
-            fixture.batches
-          )
-        }
-        throw new Error(`Unexpected RPC: ${method}`)
-      }
-    })
+      })
 
-    await act(async () => {
-      root.render(<DietApp ctx={mock.ctx} />)
-    })
-    await flush()
+      await act(async () => {
+        root.render(<DietApp ctx={mock.ctx} />)
+      })
+      await flush()
 
-    const radios = Array.from(
-      host.querySelectorAll('[role="radiogroup"][aria-label="Diet sections"] [role="radio"]')
-    )
-    expect(radios.map((el) => el.textContent?.trim())).toEqual([
-      'Inventory (4)',
-      'Cookbook (1)',
-      'Batches (2)',
-      'Regime'
-    ])
+      // No 4-tab SegmentedControl; top-right PillBar exposes Inventory, Cookbook, Batches (with active dot)
+      expect(host.querySelector('[role="radiogroup"][aria-label="Diet sections"]')).toBeNull()
+      const pillBar = host.querySelector('.pf-pill-bar[aria-label="Diet sections"]')!
+      expect(
+        Array.from(pillBar.querySelectorAll('button')).map((b) => b.textContent?.trim())
+      ).toEqual(['Inventory', 'Cookbook', 'Batches'])
+      expect(pillBar.querySelector('.diet-header-badge-dot')).not.toBeNull()
 
-    await act(async () => {
-      click(findRegimeTab(host))
-    })
-    await flush()
+      // Defaults straight to Regime on today's local date and scrolled today into view
+      expect(mock.activeContexts.at(-1)).toEqual({
+        tab: 'regime',
+        recipeId: null,
+        batchId: null,
+        regimeDate: today
+      })
+      expect(scrollSpy).toHaveBeenCalled()
 
-    // Header CTA switches to Add Entry
-    expect(host.querySelector('.diet-header-actions')?.textContent?.trim()).toBe('Add Entry')
-    expect(mock.activeContexts.at(-1)).toEqual({
-      tab: 'regime',
-      recipeId: null,
-      batchId: null,
-      regimeDate: today
-    })
+      // Daily totals strip shows Consumed AND Full Day (incl. Planned)
+      const summary = host.querySelector('.diet-regime-summary')
+      expect(summary).not.toBeNull()
+      expect(summary?.textContent).toContain('Consumed')
+      expect(summary?.textContent).toContain('109 kcal')
+      expect(summary?.textContent).toContain('Full Day')
 
-    // Daily totals strip shows Consumed AND Full Day (incl. Planned)
-    const summary = host.querySelector('.diet-regime-summary')
-    expect(summary).not.toBeNull()
-    expect(summary?.textContent).toContain('Consumed')
-    expect(summary?.textContent).toContain('109 kcal')
-    expect(summary?.textContent).toContain('Full Day')
+      // All 4 meal slots rendered
+      const regimePane = host.querySelector('[data-diet-pane="regime"]')!
+      expect(regimePane.textContent).toContain('Breakfast')
+      expect(regimePane.textContent).toContain('Lunch')
+      expect(regimePane.textContent).toContain('Dinner')
+      expect(regimePane.textContent).toContain('Other')
 
-    // All 4 meal slots rendered
-    const regimePane = host.querySelector('[data-diet-pane="regime"]')!
-    expect(regimePane.textContent).toContain('Breakfast')
-    expect(regimePane.textContent).toContain('Lunch')
-    expect(regimePane.textContent).toContain('Dinner')
-    expect(regimePane.textContent).toContain('Other')
+      // Vertical date rail renders month headers, 61 initial days (-30..+30), and entry dot markers
+      const rail = regimePane.querySelector('.diet-date-rail')!
+      expect(rail.querySelectorAll('.diet-rail-month').length).toBeGreaterThanOrEqual(2)
+      const railRows = Array.from(rail.querySelectorAll('.diet-day-row')) as HTMLButtonElement[]
+      expect(railRows).toHaveLength(61)
+      const todayRow = rail.querySelector(`.diet-day-row[data-date="${today}"]`)!
+      expect(todayRow.getAttribute('aria-pressed')).toBe('true')
+      expect(todayRow.querySelector('.diet-day-dot')).not.toBeNull()
+      expect(
+        rail.querySelector(`.diet-day-row[data-date="${fixture.yesterday}"] .diet-day-dot`)
+      ).not.toBeNull()
+      expect(
+        rail.querySelector(`.diet-day-row[data-date="${fixture.tomorrow}"] .diet-day-dot`)
+      ).toBeNull()
 
-    // 7-day strip centered on today shows dot markers for dates in regimeDates
-    const stripBtns = Array.from(
-      regimePane.querySelectorAll('.diet-day-strip-btn')
-    ) as HTMLButtonElement[]
-    expect(stripBtns).toHaveLength(7)
-    expect(stripBtns[3].getAttribute('data-date')).toBe(today)
-    expect(stripBtns[3].getAttribute('aria-pressed')).toBe('true')
-    expect(stripBtns[3].querySelector('.diet-day-dot')).not.toBeNull()
-    expect(stripBtns[2].getAttribute('data-date')).toBe(fixture.yesterday)
-    expect(stripBtns[2].querySelector('.diet-day-dot')).not.toBeNull()
-    expect(stripBtns[4].querySelector('.diet-day-dot')).toBeNull()
+      // Clicking yesterday on vertical date rail selects yesterday and preserves it across sheet open/close
+      await act(async () => {
+        click(rail.querySelector(`.diet-day-row[data-date="${fixture.yesterday}"]`)!)
+      })
+      await flush()
+      expect(mock.activeContexts.at(-1)?.regimeDate).toBe(fixture.yesterday)
+      expect(mock.call).toHaveBeenCalledWith('diet.getRegimeDay', { date: fixture.yesterday })
 
-    // Prev button navigates to yesterday
-    await act(async () => {
-      click(regimePane.querySelector('button[aria-label="Previous day"]')!)
-    })
-    await flush()
-    expect(mock.activeContexts.at(-1)?.regimeDate).toBe(fixture.yesterday)
-    expect(mock.call).toHaveBeenCalledWith('diet.getRegimeDay', { date: fixture.yesterday })
+      // Open Inventory sheet and close -> selected yesterday date is preserved
+      await act(async () => {
+        click(findButtonByText('Inventory', pillBar)!)
+      })
+      await flush()
+      await act(async () => {
+        closeSheet(host)
+      })
+      await flush()
+      expect(mock.activeContexts.at(-1)?.regimeDate).toBe(fixture.yesterday)
 
-    // Next button returns to today, Next again goes to tomorrow
-    await act(async () => {
-      click(regimePane.querySelector('button[aria-label="Next day"]')!)
-    })
-    await flush()
-    await act(async () => {
-      click(regimePane.querySelector('button[aria-label="Next day"]')!)
-    })
-    await flush()
-    expect(mock.activeContexts.at(-1)?.regimeDate).toBe(fixture.tomorrow)
+      // Header Today button jumps back to today and scrolls today into view
+      scrollSpy.mockClear()
+      await act(async () => {
+        click(findButtonByText('Today', host.querySelector('.diet-header')!)!)
+      })
+      await flush()
+      expect(mock.activeContexts.at(-1)?.regimeDate).toBe(today)
+      expect(scrollSpy).toHaveBeenCalled()
 
-    // Today button jumps back to today
-    await act(async () => {
-      click(findButtonByText('Today', regimePane)!)
-    })
-    await flush()
-    expect(mock.activeContexts.at(-1)?.regimeDate).toBe(today)
+      // Load earlier and Load more expand the rail by 30 days each
+      await act(async () => {
+        click(findButtonByText('Load earlier', rail)!)
+      })
+      expect(rail.querySelectorAll('.diet-day-row')).toHaveLength(91)
+      await act(async () => {
+        click(findButtonByText('Load more', rail)!)
+      })
+      expect(rail.querySelectorAll('.diet-day-row')).toHaveLength(121)
 
-    // Clicking yesterday on 7-day strip selects yesterday
-    const yesterdayBtn = regimePane.querySelector(
-      `.diet-day-strip-btn[data-date="${fixture.yesterday}"]`
-    )!
-    await act(async () => {
-      click(yesterdayBtn)
-    })
-    await flush()
-    expect(mock.activeContexts.at(-1)?.regimeDate).toBe(fixture.yesterday)
+      // Far diet_navigate({ tab: 'regime', date }) auto-expands the rail to render that far date
+      const farDate = shiftCalendarDate(today, -120)
+      expect(rail.querySelector(`.diet-day-row[data-date="${farDate}"]`)).toBeNull()
+      scrollSpy.mockClear()
+      await act(async () => {
+        await mock.navigate('navigate', { tab: 'regime', date: farDate })
+      })
+      await flush()
+      const farRow = rail.querySelector(`.diet-day-row[data-date="${farDate}"]`)
+      expect(farRow).not.toBeNull()
+      expect(farRow?.getAttribute('aria-pressed')).toBe('true')
+      expect(scrollSpy).toHaveBeenCalled()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+    }
   })
 
   it('opens RegimeEntryDialog across From Batch, From Cookbook (multiplier + alt toggle + live stock), and From Inventory with Save as Planned / Log Consumed gating', async () => {
@@ -704,10 +722,6 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
 
     await act(async () => {
       root.render(<DietApp ctx={mock.ctx} />)
-    })
-    await flush()
-    await act(async () => {
-      click(findRegimeTab(host))
     })
     await flush()
 
@@ -797,9 +811,9 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       consumeNow: false
     })
 
-    // Re-open via header "+ Add Entry" and test From Inventory
+    // Re-open via day heading "+ Add Entry" and test From Inventory
     await act(async () => {
-      click(findButtonByText('Add Entry', host.querySelector('.diet-header')!)!)
+      click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
     })
     const dialog2 = document.body.querySelector('[role="dialog"]')!
     const sourceRadios2 = Array.from(
@@ -897,10 +911,6 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
 
     await act(async () => {
       root.render(<DietApp ctx={mock.ctx} />)
-    })
-    await flush()
-    await act(async () => {
-      click(findRegimeTab(host))
     })
     await flush()
 
@@ -1084,19 +1094,19 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     expect(host.textContent).toContain('Fresh Yogurt Entry')
     expect(host.textContent).not.toContain('Stale Yogurt Entry')
 
-    // Regime topbar keeps date controls on a single left-aligned row with no Ask Pi button
+    // Glass shell has zero Ask Pi buttons and equal-width dialog SegmentedControl
     const regimePane = host.querySelector('[data-diet-pane="regime"]')!
-    expect(findButtonByText('Ask Pi', regimePane)).toBeUndefined()
+    expect(findButtonByText('Ask Pi', host)).toBeUndefined()
     const css = fs.readFileSync(path.resolve(import.meta.dirname, '../src/renderer/styles.css'), 'utf8')
-    expect(css).toMatch(/\.diet-regime-date-controls\s*\{[^}]*flex-wrap:\s*nowrap/)
-    expect(css).toMatch(/\.diet-regime-date-controls\s+\.pf-date-trigger\s*\{[^}]*width:\s*auto/)
+    expect(css).not.toMatch(/background:\s*var\(--card\)/)
+    expect(css).toContain('var(--glass-card-bg)')
     expect(css).toMatch(/\.diet-dialog\s+\.pf-segmented\s+\.pf-segmented-option\s*\{[^}]*flex:\s*1\s+1\s+0/)
 
     // Open RegimeEntryDialog, type notes, emit EVENT_DIET_CHANGED -> draft preserved
     await act(async () => {
-      click(findButtonByText('Add Entry', host.querySelector('.diet-header')!)!)
+      click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
     })
-    const dialog = document.body.querySelector('[role="dialog"]')!
+    const dialog = queryNestedDialog()!
     const notesInput = dialog.querySelector('textarea[name="notes"]') as HTMLTextAreaElement
     await act(async () => {
       setInputValue(notesInput, 'Keep this note')
@@ -1109,22 +1119,22 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       'Keep this note'
     )
 
-    // Switch tab away -> portaled dialog dismissed, selectedDate preserved and dialog stays closed on return
+    // Open Inventory sheet -> portaled Regime dialog dismissed, selectedDate preserved and dialog stays closed on return
     await act(async () => {
       await mock.navigate('navigate', { tab: 'inventory' })
     })
     await flush()
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(queryNestedDialog()).toBeNull()
 
     await act(async () => {
       await mock.navigate('navigate', { tab: 'regime' })
     })
     await flush()
     expect(mock.activeContexts.at(-1)?.regimeDate).toBe('2026-12-30')
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(queryNestedDialog()).toBeNull()
 
-    // Open top-bar DatePicker popover, switch tab away -> popover is dismissed and stays closed on return
-    const dateTrigger = regimePane.querySelector('button[aria-label="Regime date"]')!
+    // Open header DatePicker popover, open Inventory sheet -> popover is dismissed and stays closed on return
+    const dateTrigger = host.querySelector('.diet-header button[aria-label="Regime date"]')!
     await act(async () => {
       click(dateTrigger)
     })
@@ -1134,16 +1144,16 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       await mock.navigate('navigate', { tab: 'inventory' })
     })
     await flush()
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.body.querySelector('[role="dialog"][aria-label="Regime date"]')).toBeNull()
 
     await act(async () => {
       await mock.navigate('navigate', { tab: 'regime' })
     })
     await flush()
     expect(mock.activeContexts.at(-1)?.regimeDate).toBe('2026-12-30')
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.body.querySelector('[role="dialog"][aria-label="Regime date"]')).toBeNull()
 
-    // Open Undo ConfirmDialog, switch away -> ConfirmDialog cleared
+    // Open Undo ConfirmDialog, open Batches sheet -> ConfirmDialog cleared
     const freshCard = host.querySelector('[data-entry-id="reg-fresh"]')!
     await act(async () => {
       click(findButtonByText('Undo', freshCard)!)
@@ -1155,6 +1165,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     })
     await flush()
     expect(document.body.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(findButtonByText('Ask Pi', host)).toBeUndefined()
   })
 
   it('guards Escape while saving and while [inert], rejects invalid navigation dates, renders macrosUnavailable, and links batch/recipe entries', async () => {
@@ -1230,16 +1241,12 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       expect(res.ok).toBe(false)
     })
 
-    await act(async () => {
-      click(findRegimeTab(host))
-    })
-    await flush()
-
+    // Already on Regime view on initial mount
     // macrosUnavailable rendered cleanly
     const unavailCard = host.querySelector('[data-entry-id="reg-unavail"]')!
     expect(unavailCard.textContent).toContain('Macros unavailable for unit')
 
-    // Clicking cookbook entry title navigates to Cookbook with that recipe
+    // Clicking cookbook entry title opens Cookbook sheet with that recipe
     const cookCard = host.querySelector('[data-entry-id="reg-cook"]')!
     await act(async () => {
       click(cookCard.querySelector('.diet-dish-link')!)
@@ -1249,10 +1256,10 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       tab: 'cookbook',
       recipeId: 'rcp-bowl',
       batchId: null,
-      regimeDate: null
+      regimeDate: today
     })
 
-    // Return via date-only navigation (infers tab: 'regime')
+    // Return via date-only navigation (infers tab: 'regime', closes sheet)
     await act(async () => {
       const res = await mock.navigate('navigate', { date: today })
       expect(res).toEqual({ ok: true })
@@ -1260,7 +1267,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     await flush()
     expect(mock.activeContexts.at(-1)?.tab).toBe('regime')
 
-    // Clicking batch entry title navigates to Batches with that batch
+    // Clicking batch entry title opens Batches sheet with that batch
     const batchCard = host.querySelector('[data-entry-id="reg-planned-ready"]')!
     await act(async () => {
       click(batchCard.querySelector('.diet-dish-link')!)
@@ -1268,29 +1275,29 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     await flush()
     expect(mock.activeContexts.at(-1)).toEqual({
       tab: 'batches',
-      recipeId: 'rcp-bowl',
+      recipeId: null,
       batchId: 'bat-done',
-      regimeDate: null
+      regimeDate: today
     })
 
-    // Back to Regime, open dialog, guard Escape while [inert]
+    // Close sheet back to Regime, open dialog, guard Escape while [inert]
     await act(async () => {
-      click(findRegimeTab(host))
+      closeSheet(host)
     })
     await flush()
     await act(async () => {
-      click(findButtonByText('Add Entry', host.querySelector('.diet-header')!)!)
+      click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
     })
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(queryNestedDialog()).not.toBeNull()
 
     wrapper.setAttribute('inert', '')
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(queryNestedDialog()).not.toBeNull()
 
     wrapper.removeAttribute('inert')
-    const dialog = document.body.querySelector('[role="dialog"]')!
+    const dialog = queryNestedDialog()!
     await act(async () => {
       click(findButtonByText('Save as Planned', dialog)!)
     })
@@ -1300,7 +1307,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(queryNestedDialog()).not.toBeNull()
 
     await act(async () => {
       saveDeferred.resolve(
@@ -1316,7 +1323,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       )
     })
     await flush()
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(queryNestedDialog()).toBeNull()
 
     wrapper.remove()
   })
@@ -1458,14 +1465,10 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       root.render(<DietApp ctx={mock.ctx} />)
     })
     await flush()
-    await act(async () => {
-      click(findRegimeTab(host))
-    })
-    await flush()
 
     // Create mode: total=2, consumed=0, planned=1 -> remainingUnallocated=1
     await act(async () => {
-      click(findButtonByText('Add Entry', host.querySelector('.diet-header')!)!)
+      click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
     })
     const createDialog = document.body.querySelector('[role="dialog"]')!
     const createSelect = createDialog.querySelector('select[name="batchDishKey"]') as HTMLSelectElement
