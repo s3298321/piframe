@@ -433,11 +433,13 @@ export function createSegmentedControl<T extends string = string>(options: {
     const rootRect = root.getBoundingClientRect()
     const btnRect = btn.getBoundingClientRect()
     const useRect = btnRect.width > 0 && rootRect.width > 0
+    const rawScaleX = useRect && root.offsetWidth > 0 ? rootRect.width / root.offsetWidth : 1
+    const scaleX = Number.isFinite(rawScaleX) && rawScaleX > 0 ? rawScaleX : 1
     const x = Math.max(
       0,
-      useRect ? btnRect.left - rootRect.left - root.clientLeft - 2 : btn.offsetLeft - 2
+      useRect ? (btnRect.left - rootRect.left) / scaleX - root.clientLeft - 2 : btn.offsetLeft - 2
     )
-    const width = Math.max(0, useRect ? btnRect.width : btn.offsetWidth)
+    const width = Math.max(0, useRect ? btnRect.width / scaleX : btn.offsetWidth)
     root.style.setProperty('--pf-seg-x', `${x}px`)
     root.style.setProperty('--pf-seg-width', `${width}px`)
   }
