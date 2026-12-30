@@ -21,11 +21,13 @@ import type {
   GymView,
   WorkspaceExtensionContext
 } from '../shared/types'
+import { BodyCheckinDialog } from './components/BodyCheckinDialog'
 import { DayWorkoutView } from './components/DayWorkoutView'
 import { ExercisesView } from './components/ExercisesView'
 import { GymSheetModal, type GymSheetKind } from './components/GymSheetModal'
 import { ProfileDialog } from './components/ProfileDialog'
 import { ProgramsView } from './components/ProgramsView'
+import { ProgressView } from './components/ProgressView'
 import { captureElementOrigin, type PopupOrigin } from './popup-motion'
 import { createGymRpcClient } from './rpc-client'
 
@@ -72,6 +74,7 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
   const [selectedProgramId, setSelectedProgramId] = useState<string | null>(null)
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null)
   const [profileOpen, setProfileOpen] = useState(false)
+  const [quickCheckinOpen, setQuickCheckinOpen] = useState(false)
   const [snapshot, setSnapshot] = useState<GymSnapshot>(EMPTY_SNAPSHOT)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [externalChangeTick, setExternalChangeTick] = useState(0)
@@ -411,9 +414,42 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
           aria-hidden={openSheet !== 'progress' ? 'true' : undefined}
           data-sheet-pane="progress"
         >
-          <div className="gym-muted-empty">Progress view loading...</div>
+          <ProgressView
+            isActive={openSheet === 'progress'}
+            profile={snapshot.profile}
+            exercises={snapshot.exercises}
+            selectedDate={selectedDate}
+            externalChangeTick={externalChangeTick}
+            rpcClient={rpcClient}
+            onOpenExercise={(exerciseId) => {
+              setSelectedExerciseId(exerciseId)
+              openSheetFrom('exercises')
+            }}
+            onOpenCheckin={() => setQuickCheckinOpen(true)}
+            onOpenProfile={() => setProfileOpen(true)}
+          />
         </div>
       </GymSheetModal>
+
+      <BodyCheckinDialog
+        open={quickCheckinOpen}
+        date={selectedDate}
+        profile={snapshot.profile}
+        existing={
+          snapshot.latestMetrics?.date === selectedDate ? snapshot.latestMetrics : null
+        }
+        onSave={async (input) => {
+          await rpcClient.upsertBodyMetrics(input)
+          setExternalChangeTick((t) => t + 1)
+          await reloadSnapshot()
+        }}
+        onDelete={async (date) => {
+          await rpcClient.deleteBodyMetrics(date)
+          setExternalChangeTick((t) => t + 1)
+          await reloadSnapshot()
+        }}
+        onClose={() => setQuickCheckinOpen(false)}
+      />
 
       <ProfileDialog
         open={profileOpen}
