@@ -1208,6 +1208,7 @@ export function BatchesView({
                     </Button>
                     <Button
                       variant="ghost"
+                      className="diet-btn-danger-ghost"
                       icon="trash"
                       onClick={() => setConfirmKind('delete')}
                     >
@@ -1239,6 +1240,7 @@ export function BatchesView({
                     </Button>
                     <Button
                       variant="ghost"
+                      className="diet-btn-danger-ghost"
                       icon="trash"
                       onClick={() => setConfirmKind('delete')}
                     >

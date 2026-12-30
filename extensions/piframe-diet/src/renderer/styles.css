@@ -47,6 +47,18 @@
   border-color: transparent;
 }
 
+.diet-root .pf-btn--ghost.diet-btn-danger-ghost,
+.diet-dialog .pf-btn--ghost.diet-btn-danger-ghost {
+  color: var(--err);
+}
+
+.diet-root .pf-btn--ghost.diet-btn-danger-ghost:not(:disabled):hover,
+.diet-dialog .pf-btn--ghost.diet-btn-danger-ghost:not(:disabled):hover {
+  background: var(--err-bg);
+  border-color: transparent;
+  color: var(--err);
+}
+
 .diet-root .pf-btn--danger,
 .diet-root .pf-btn--danger-subtle,
 .diet-dialog .pf-btn--danger,
