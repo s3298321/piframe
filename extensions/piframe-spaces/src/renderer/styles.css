@@ -170,15 +170,6 @@
   flex: 1 1 auto;
 }
 
-.spaces-topbar-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: var(--fg);
-  white-space: nowrap;
-}
-
 .spaces-topbar-select {
   width: auto;
   min-width: 92px;

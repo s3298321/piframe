@@ -248,10 +248,8 @@ export function TopBar({
   return (
     <header className="spaces-topbar" aria-label="Spaces toolbar">
       <div className="spaces-topbar-left">
-        <h1 className="spaces-topbar-title">Spaces</h1>
         {spaces.length > 0 && activeSpace && (
           <>
-            <span className="spaces-topbar-sep" aria-hidden="true" />
             <Select
               controlSize="sm"
               aria-label="Active space"
