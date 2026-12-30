@@ -237,9 +237,8 @@ export function CalendarSidebar({
                   <span
                     className={`cal-list-swatch${visible ? '' : ' is-hidden'}`}
                     style={{ backgroundColor: visible ? cal.color : 'transparent', borderColor: cal.color }}
-                  >
-                    {visible && <Icon name="check" size={10} />}
-                  </span>
+                    aria-hidden="true"
+                  />
                   <span className="cal-list-name">{cal.name}</span>
                 </button>
                 {cal.remote && (
@@ -272,7 +271,7 @@ export function CalendarSidebar({
 
       {formState && (
         <Dialog
-          className="cal-dialog"
+          className="cal-dialog pf-sheet-controls"
           dismissible={!confirmDelete}
           ariaLabel={formState.mode === 'create' ? 'New calendar' : 'Edit calendar'}
           onClose={() => setFormState(null)}
@@ -321,7 +320,7 @@ export function CalendarSidebar({
             <div className="cal-dialog-footer">
               <span />
               <div className="cal-dialog-footer-group">
-                <Button variant="secondary" onClick={() => setFormState(null)}>
+                <Button variant="ghost" onClick={() => setFormState(null)}>
                   Cancel
                 </Button>
                 <Button type="submit" variant="primary" disabled={saving}>

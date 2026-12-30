@@ -1,4 +1,4 @@
-import { useMemo, type JSX } from 'react'
+import { useMemo, type CSSProperties, type JSX } from 'react'
 import type { CalendarOccurrence, CalendarRecord } from '../../shared/types'
 import {
   WEEKDAY_SHORT,
@@ -152,7 +152,7 @@ function MonthWeekRow({
               </button>
             </div>
             {visibleOccs.map((occ) => {
-              const color = calendarsById.get(occ.calendarId)?.color ?? '#5ea8ff'
+              const color = calendarsById.get(occ.calendarId)?.color ?? 'var(--status-unread)'
               const cancelled = occ.event.status === 'cancelled'
               return (
                 <button
@@ -160,7 +160,7 @@ function MonthWeekRow({
                   type="button"
                   data-event-id={occ.eventId}
                   className={`cal-month-chip${occ.allDay ? ' is-all-day' : ''}${cancelled ? ' is-cancelled' : ''}`}
-                  style={{ borderLeftColor: color }}
+                  style={{ '--cal-color': color } as CSSProperties}
                   onClick={(e) => {
                     e.stopPropagation()
                     onOpenEvent(occ)

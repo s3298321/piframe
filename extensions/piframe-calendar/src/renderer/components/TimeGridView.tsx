@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type JSX } from 'react'
+import { useEffect, useMemo, useRef, type CSSProperties, type JSX } from 'react'
 import type { CalendarOccurrence, CalendarRecord } from '../../shared/types'
 import {
   WEEKDAY_SHORT,
@@ -110,7 +110,7 @@ export function TimeGridView({
           {days.map((date, idx) => (
             <div key={date} className="cal-allday-cell">
               {allDayByDay[idx].map((occ) => {
-                const color = calendarsById.get(occ.calendarId)?.color ?? '#5ea8ff'
+                const color = calendarsById.get(occ.calendarId)?.color ?? 'var(--status-unread)'
                 const cancelled = occ.event.status === 'cancelled'
                 return (
                   <button
@@ -118,7 +118,7 @@ export function TimeGridView({
                     type="button"
                     data-event-id={occ.eventId}
                     className={`cal-month-chip is-all-day${cancelled ? ' is-cancelled' : ''}`}
-                    style={{ borderLeftColor: color }}
+                    style={{ '--cal-color': color } as CSSProperties}
                     onClick={() => onOpenEvent(occ)}
                   >
                     <span className="cal-month-chip-title">{occ.event.title}</span>
@@ -154,7 +154,7 @@ export function TimeGridView({
             const isToday = date === today
             const positioned = positionedByDay[dayIdx]
             return (
-              <div key={date} className="cal-timegrid-col" data-date={date}>
+              <div key={date} className={`cal-timegrid-col${isToday ? ' is-today' : ''}`} data-date={date}>
                 {HOURS.map((hour) => {
                   const isWorking = hour >= workingHoursStart && hour < workingHoursEnd
                   return (
@@ -178,9 +178,9 @@ export function TimeGridView({
                 )}
 
                 {positioned.map((item) => {
-                  const color = calendarsById.get(item.occurrence.calendarId)?.color ?? '#5ea8ff'
+                  const color = calendarsById.get(item.occurrence.calendarId)?.color ?? 'var(--status-unread)'
                   const top = (item.startMin / 60) * HOUR_HEIGHT
-                  const height = Math.max(20, ((item.endMin - item.startMin) / 60) * HOUR_HEIGHT)
+                  const height = Math.max(22, ((item.endMin - item.startMin) / 60) * HOUR_HEIGHT)
                   const widthPct = 100 / item.colCount
                   const leftPct = item.col * widthPct
                   const cancelled = item.occurrence.event.status === 'cancelled'
@@ -190,13 +190,15 @@ export function TimeGridView({
                       type="button"
                       data-event-id={item.occurrence.eventId}
                       className={`cal-event-block${cancelled ? ' is-cancelled' : ''}`}
-                      style={{
-                        top: `${top}px`,
-                        height: `${height}px`,
-                        left: `calc(${leftPct}% + 2px)`,
-                        width: `calc(${widthPct}% - 4px)`,
-                        borderLeftColor: color
-                      }}
+                      style={
+                        {
+                          top: `${top}px`,
+                          height: `${height}px`,
+                          left: `calc(${leftPct}% + 3px)`,
+                          width: `calc(${widthPct}% - 6px)`,
+                          '--cal-color': color
+                        } as CSSProperties
+                      }
                       onClick={(e) => {
                         e.stopPropagation()
                         onOpenEvent(item.occurrence)

@@ -285,7 +285,6 @@ export function CalendarApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.El
         view={view}
         anchorDate={anchorDate}
         weekStartsOn={data.uiSettings.weekStartsOn}
-        searchQuery={searchQuery}
         sidebarOpen={sidebarOpen}
         syncStatus={data.syncStatus}
         syncingNow={data.syncingNow}
@@ -297,7 +296,6 @@ export function CalendarApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.El
         onPrev={() => setAnchorDate((prev) => shiftAnchorDate(prev, view, -1))}
         onNext={() => setAnchorDate((prev) => shiftAnchorDate(prev, view, 1))}
         onToday={() => setAnchorDate(getTodayDateOnly())}
-        onSearchChange={setSearchQuery}
         onNewEvent={() => openNewEventDialog()}
         onSyncNow={() => {
           void data.syncNow()
@@ -360,6 +358,7 @@ export function CalendarApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.El
               occurrences={visibleOccurrences}
               calendarsById={calendarsById}
               searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
               onOpenEvent={handleOpenOccurrence}
               onNewEvent={() => openNewEventDialog()}
             />
@@ -403,7 +402,6 @@ export function CalendarApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.El
           onSaveCreate={data.createEvent}
           onSaveUpdate={data.updateEvent}
           onDelete={data.deleteEvent}
-          onAskPi={(quote) => ctx.chat.askAbout(quote)}
           onOpenExternal={ctx.onOpenExternal}
           onClose={() => setDialogState(null)}
         />

@@ -2,7 +2,7 @@ import type { JSX } from 'react'
 import {
   Button,
   IconButton,
-  SearchInput,
+  PillBar,
   SegmentedControl,
   type SegmentedOption
 } from '@piframe/ui/react'
@@ -21,7 +21,6 @@ export interface CalendarHeaderProps {
   view: CalendarViewMode
   anchorDate: string
   weekStartsOn: number
-  searchQuery: string
   sidebarOpen: boolean
   syncStatus: CalendarSyncStatusSnapshot
   syncingNow: boolean
@@ -30,7 +29,6 @@ export interface CalendarHeaderProps {
   onPrev: () => void
   onNext: () => void
   onToday: () => void
-  onSearchChange: (value: string) => void
   onNewEvent: () => void
   onSyncNow: () => void
   onOpenExternal: (url: string) => Promise<void>
@@ -41,7 +39,6 @@ export function CalendarHeader({
   view,
   anchorDate,
   weekStartsOn,
-  searchQuery,
   sidebarOpen,
   syncStatus,
   syncingNow,
@@ -50,7 +47,6 @@ export function CalendarHeader({
   onPrev,
   onNext,
   onToday,
-  onSearchChange,
   onNewEvent,
   onSyncNow,
   onOpenExternal,
@@ -59,19 +55,19 @@ export function CalendarHeader({
   const periodLabel = formatPeriodLabel(view, anchorDate, weekStartsOn)
 
   return (
-    <header className="cal-header">
+    <header className="cal-header" aria-label="Calendar toolbar">
       <div className="cal-header-left">
-        <IconButton
-          icon="calendar"
-          size="md"
-          active={sidebarOpen}
-          aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
-          aria-pressed={sidebarOpen}
-          tooltip={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
-          onClick={onToggleSidebar}
-        />
-        <h1 className="cal-header-title">Calendar</h1>
-        <div className="cal-nav-group">
+        <PillBar className="cal-header-pill cal-header-pill--nav">
+          <IconButton
+            icon="calendar"
+            size="sm"
+            active={sidebarOpen}
+            aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+            aria-pressed={sidebarOpen}
+            tooltip={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+            onClick={onToggleSidebar}
+          />
+          <span className="cal-pill-sep" aria-hidden="true" />
           <IconButton
             icon="chevronLeft"
             size="sm"
@@ -79,7 +75,7 @@ export function CalendarHeader({
             tooltip="Previous (←)"
             onClick={onPrev}
           />
-          <Button variant="secondary" size="sm" onClick={onToday}>
+          <Button variant="ghost" size="sm" onClick={onToday}>
             Today
           </Button>
           <IconButton
@@ -89,14 +85,16 @@ export function CalendarHeader({
             tooltip="Next (→)"
             onClick={onNext}
           />
-        </div>
-        <span className="cal-period-label" title={periodLabel}>
-          {periodLabel}
-        </span>
+          <span className="cal-pill-sep" aria-hidden="true" />
+          <span className="cal-period-label" title={periodLabel}>
+            {periodLabel}
+          </span>
+        </PillBar>
       </div>
 
       <div className="cal-header-center">
         <SegmentedControl
+          variant="glass"
           value={view}
           options={VIEW_OPTIONS}
           ariaLabel="Calendar view"
@@ -105,23 +103,18 @@ export function CalendarHeader({
       </div>
 
       <div className="cal-header-right">
-        <SearchInput
-          wrapperClassName="cal-search-wrap"
-          value={searchQuery}
-          onValueChange={onSearchChange}
-          placeholder="Search events…"
-          aria-label="Search calendar events"
-        />
-        <SyncStatusPopover
-          status={syncStatus}
-          syncingNow={syncingNow}
-          onSyncNow={onSyncNow}
-          onOpenExternal={onOpenExternal}
-          onOpenSettings={onOpenSettings}
-        />
-        <Button variant="primary" size="sm" icon="plus" onClick={onNewEvent}>
-          New Event
-        </Button>
+        <PillBar className="cal-header-pill">
+          <SyncStatusPopover
+            status={syncStatus}
+            syncingNow={syncingNow}
+            onSyncNow={onSyncNow}
+            onOpenExternal={onOpenExternal}
+            onOpenSettings={onOpenSettings}
+          />
+          <Button variant="ghost" size="sm" icon="plus" onClick={onNewEvent}>
+            New Event
+          </Button>
+        </PillBar>
       </div>
     </header>
   )

@@ -24,19 +24,20 @@ function resolveStatusMeta(status: CalendarSyncStatusSnapshot): {
   tone: StatusDotTone
   badgeTone: 'neutral' | 'ok' | 'warn' | 'err' | 'accent'
   pulse: boolean
+  showTriggerDot: boolean
 } {
   switch (status.state) {
     case 'syncing':
-      return { label: 'Syncing…', tone: 'context', badgeTone: 'accent', pulse: true }
+      return { label: 'Syncing…', tone: 'context', badgeTone: 'accent', pulse: true, showTriggerDot: true }
     case 'idle':
-      return { label: 'Synced', tone: 'ok', badgeTone: 'ok', pulse: false }
+      return { label: 'Synced', tone: 'ok', badgeTone: 'ok', pulse: false, showTriggerDot: false }
     case 'auth_required':
-      return { label: 'Auth required', tone: 'warn', badgeTone: 'warn', pulse: false }
+      return { label: 'Auth required', tone: 'warn', badgeTone: 'warn', pulse: false, showTriggerDot: true }
     case 'error':
-      return { label: 'Sync error', tone: 'err', badgeTone: 'err', pulse: false }
+      return { label: 'Sync error', tone: 'err', badgeTone: 'err', pulse: false, showTriggerDot: true }
     case 'disabled':
     default:
-      return { label: 'Local only', tone: 'muted', badgeTone: 'neutral', pulse: false }
+      return { label: 'Local only', tone: 'muted', badgeTone: 'neutral', pulse: false, showTriggerDot: false }
   }
 }
 
@@ -50,19 +51,26 @@ export function SyncStatusPopover({
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const meta = resolveStatusMeta(status)
+  const showDot = meta.showTriggerDot || syncingNow || status.pendingOutboxCount > 0
 
   return (
     <>
       <Button
         ref={triggerRef}
-        variant="secondary"
+        variant="ghost"
         size="sm"
+        className="cal-sync-trigger"
         aria-expanded={open}
         aria-label={`Sync status: ${meta.label}`}
         onClick={() => setOpen((prev) => !prev)}
       >
-        <StatusDot tone={meta.tone} pulse={meta.pulse || syncingNow} />
         <span>{syncingNow ? 'Syncing…' : 'Sync'}</span>
+        {showDot && (
+          <StatusDot
+            tone={syncingNow ? 'context' : status.pendingOutboxCount > 0 && !meta.showTriggerDot ? 'warn' : meta.tone}
+            pulse={meta.pulse || syncingNow}
+          />
+        )}
       </Button>
 
       <Popover
@@ -70,7 +78,7 @@ export function SyncStatusPopover({
         anchorRef={triggerRef}
         align="right"
         ariaLabel="Calendar sync status"
-        className="cal-popover"
+        className="cal-popover pf-sheet-controls"
         onClose={() => setOpen(false)}
       >
         <div className="cal-popover-head">
@@ -98,11 +106,11 @@ export function SyncStatusPopover({
 
         {isSafeHttpUrl(status.connectUrl) && (
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
             icon="externalLink"
             onClick={() => {
-              void onOpenExternal(status.connectUrl!)
+              void onOpenExternal(status.connectUrl!.trim())
             }}
           >
             Authorize Account
@@ -130,7 +138,7 @@ export function SyncStatusPopover({
               onOpenSettings('ext:piframe-calendar:calendar')
             }}
           >
-            Sync Settings
+            Settings
           </Button>
         </div>
 

@@ -346,7 +346,7 @@ afterEach(() => {
 })
 
 describe('piframe-calendar workspace UI', () => {
-  it('renders header, view switcher, sidebar, events across Week/Day/Month/Agenda, and opens EventDialog with Ask Pi quote', async () => {
+  it('renders glass header pills, view switcher, sidebar, events across Week/Day/Month/Agenda, and EventDialog with DatePicker/TimePicker and no Ask Pi', async () => {
     const { default: mountWorkspace } = await import('../src/renderer/index')
     const event = makeEvent({ id: 'evt_alpha', title: 'Architecture Review' })
     const snapshot = makeSnapshot({ events: [event] })
@@ -365,10 +365,12 @@ describe('piframe-calendar workspace UI', () => {
       await flushMicrotasks()
     })
 
-    // Header & title
+    // Transparent floating glass header (no extension title, uses PillBar + glass SegmentedControl)
     const header = container.querySelector('.cal-header')
     expect(header).not.toBeNull()
-    expect(header?.textContent).toContain('Calendar')
+    expect(header?.querySelector('h1')).toBeNull()
+    expect(header?.querySelectorAll('.pf-pill-bar').length).toBeGreaterThanOrEqual(2)
+    expect(header?.querySelector('.pf-segmented--glass')).not.toBeNull()
 
     // Sidebar with mini calendar & Calendars list
     expect(container.querySelector('.cal-sidebar')).not.toBeNull()
@@ -421,19 +423,18 @@ describe('piframe-calendar workspace UI', () => {
     expect(dialog).not.toBeNull()
     expect(dialog?.textContent).toContain('Architecture Review')
 
-    // Click Ask Pi
-    const askPiBtn = findButtonByText(dialog!, 'Ask Pi')
-    expect(askPiBtn).toBeDefined()
-    await act(async () => {
-      askPiBtn!.click()
-    })
+    // No Ask Pi buttons anywhere in EventDialog
+    expect(findButtonByText(dialog!, 'Ask Pi')).toBeUndefined()
 
-    expect(harness.askAbout).toHaveBeenCalledTimes(1)
-    const quote = harness.askAbout.mock.calls[0][0]
-    expect(quote.meta?.label).toContain('Architecture Review')
-    const hiddenContext = String(quote.meta?.context ?? '')
-    expect(hiddenContext).toContain('evt_alpha')
-    expect(hiddenContext).toMatch(/calendar_[a-z_]+/)
+    // Switch to Edit mode and verify @piframe/ui DatePicker & TimePicker (no native datetime-local)
+    const editBtn = findButtonByText(dialog!, 'Edit')
+    expect(editBtn).toBeDefined()
+    await act(async () => {
+      editBtn!.click()
+    })
+    expect(dialog!.querySelector('input[type="datetime-local"]')).toBeNull()
+    expect(dialog!.querySelectorAll('.pf-date-trigger').length).toBe(2)
+    expect(dialog!.querySelectorAll('.pf-time-trigger').length).toBe(2)
   })
 
   it('keeps snapshot refresh intact when syncStatus arrives mid-flight and updates open EventDialog on calendar.changed', async () => {
@@ -1251,10 +1252,16 @@ describe('piframe-calendar settings tab', () => {
 })
 
 describe('piframe-calendar stylesheet rules', () => {
-  it('enforces pane heading height, bordered filled buttons, padding-box clip, and :where() resets', () => {
+  it('enforces unified glass-shell tokens, zero opaque var(--card) slabs, bordered filled buttons, padding-box clip, and :where() resets', () => {
     const cssPath = path.resolve(import.meta.dirname, '../src/renderer/styles.css')
     const css = fs.readFileSync(cssPath, 'utf8')
     expect(css).toContain('--pane-heading-height')
+    expect(css).toContain('--glass-card-bg')
+    expect(css).toContain('--glass-card-border')
+    expect(css).toContain('--sheet-bg')
+    expect(css).toContain('--sheet-surface')
+    expect(css).not.toMatch(/background:\s*var\(--card\)/)
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     expect(css).toMatch(/border:\s*1px solid var\(--border\)/)
     expect(css).toContain('background-clip: padding-box')
     expect(css).toMatch(/:where\(/)

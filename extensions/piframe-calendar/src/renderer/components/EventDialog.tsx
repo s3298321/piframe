@@ -6,6 +6,7 @@ import {
   Banner,
   Button,
   ConfirmDialog,
+  DatePicker,
   Dialog,
   Field,
   Icon,
@@ -13,7 +14,8 @@ import {
   Input,
   Select,
   Switch,
-  Textarea
+  Textarea,
+  TimePicker
 } from '@piframe/ui/react'
 import { addDaysDateOnly } from '../../shared/dates'
 import type {
@@ -21,7 +23,6 @@ import type {
   CalendarEvent,
   CalendarEventStatus,
   CalendarRecord,
-  ChatQuote,
   CreateEventInput,
   UpdateEventInput
 } from '../../shared/types'
@@ -59,8 +60,10 @@ interface EventDraft {
   title: string
   calendarId: string
   allDay: boolean
-  start: string
-  end: string
+  startDate: string
+  startTime: string
+  endDate: string
+  endTime: string
   startOffset: string
   endOffset: string
   timezone: string
@@ -72,15 +75,32 @@ interface EventDraft {
   description: string
 }
 
+function splitDateTime(raw: string, fallbackTime: string): { date: string; time: string } {
+  const normalized = toDateTimeInputValue(raw)
+  const [d, t] = normalized.split('T')
+  return {
+    date: d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : extractDateOnly(raw),
+    time: t && /^\d{2}:\d{2}/.test(t) ? t.slice(0, 5) : fallbackTime
+  }
+}
+
 function eventToDraft(event: CalendarEvent): EventDraft {
   const rrule = event.recurrence?.rrule ?? ''
   const presetMatch = RRULE_PRESETS.some((p) => p.value === rrule && p.value !== 'custom')
+  const startParts = event.allDay
+    ? { date: extractDateOnly(event.start), time: '09:00' }
+    : splitDateTime(event.start, '09:00')
+  const endParts = event.allDay
+    ? { date: extractDateOnly(event.end), time: '10:00' }
+    : splitDateTime(event.end, '10:00')
   return {
     title: event.title,
     calendarId: event.calendarId,
     allDay: event.allDay,
-    start: event.allDay ? extractDateOnly(event.start) : toDateTimeInputValue(event.start),
-    end: event.allDay ? extractDateOnly(event.end) : toDateTimeInputValue(event.end),
+    startDate: startParts.date,
+    startTime: startParts.time,
+    endDate: endParts.date,
+    endTime: endParts.time,
     startOffset: event.allDay ? '' : extractIsoOffsetSuffix(event.start),
     endOffset: event.allDay ? '' : extractIsoOffsetSuffix(event.end),
     timezone: event.timezone ?? '',
@@ -105,14 +125,22 @@ function prefillToDraft(
   const endRaw =
     prefill.end ??
     (allDay ? addDaysDateOnly(extractDateOnly(startRaw), 1) : toDateTimeInputValue(startRaw))
+  const startParts = allDay
+    ? { date: extractDateOnly(startRaw), time: '09:00' }
+    : splitDateTime(startRaw, '09:00')
+  const endParts = allDay
+    ? { date: extractDateOnly(endRaw), time: '10:00' }
+    : splitDateTime(endRaw, '10:00')
   const rrule = prefill.recurrence?.rrule ?? ''
   const presetMatch = RRULE_PRESETS.some((p) => p.value === rrule && p.value !== 'custom')
   return {
     title: prefill.title ?? '',
     calendarId: defaultCalId,
     allDay,
-    start: allDay ? extractDateOnly(startRaw) : toDateTimeInputValue(startRaw),
-    end: allDay ? extractDateOnly(endRaw) : toDateTimeInputValue(endRaw),
+    startDate: startParts.date,
+    startTime: startParts.time,
+    endDate: endParts.date,
+    endTime: endParts.time,
     startOffset: allDay ? '' : extractIsoOffsetSuffix(startRaw),
     endOffset: allDay ? '' : extractIsoOffsetSuffix(endRaw),
     timezone: prefill.timezone ?? defaultTz,
@@ -138,6 +166,8 @@ function eventVersionKey(event: CalendarEvent | null): string {
     event.status ?? '',
     event.timezone ?? '',
     event.recurrence?.rrule ?? '',
+    event.attendees ?? [],
+    event.remote?.htmlLink ?? '',
     event.description ?? ''
   ])
 }
@@ -153,7 +183,6 @@ export interface EventDialogProps {
   onSaveCreate: (input: CreateEventInput) => Promise<CalendarEvent>
   onSaveUpdate: (id: string, patch: UpdateEventInput) => Promise<CalendarEvent>
   onDelete: (id: string) => Promise<void>
-  onAskPi: (quote: ChatQuote) => void
   onOpenExternal: (url: string) => Promise<void>
   onClose: () => void
 }
@@ -169,7 +198,6 @@ export function EventDialog({
   onSaveCreate,
   onSaveUpdate,
   onDelete,
-  onAskPi,
   onOpenExternal,
   onClose
 }: EventDialogProps): JSX.Element {
@@ -222,14 +250,19 @@ export function EventDialog({
   const handleToggleAllDay = (nextAllDay: boolean): void => {
     setDraft((prev) => {
       if (nextAllDay) {
-        const s = extractDateOnly(prev.start)
-        const rawEnd = extractDateOnly(prev.end)
-        const e = rawEnd <= s ? addDaysDateOnly(s, 1) : rawEnd
-        return { ...prev, allDay: true, start: s, end: e, startOffset: '', endOffset: '' }
+        const s = prev.startDate
+        const e = prev.endDate <= s ? addDaysDateOnly(s, 1) : prev.endDate
+        return { ...prev, allDay: true, startDate: s, endDate: e, startOffset: '', endOffset: '' }
       }
-      const s = `${extractDateOnly(prev.start)}T09:00`
-      const e = `${extractDateOnly(prev.start)}T10:00`
-      return { ...prev, allDay: false, start: s, end: e, startOffset: '', endOffset: '' }
+      return {
+        ...prev,
+        allDay: false,
+        startTime: prev.startTime || '09:00',
+        endDate: prev.startDate,
+        endTime: prev.endTime || '10:00',
+        startOffset: '',
+        endOffset: ''
+      }
     })
     setDirty(true)
   }
@@ -248,13 +281,16 @@ export function EventDialog({
 
   const handleSave = async (e: FormEvent): Promise<void> => {
     e.preventDefault()
+    if (deletedExternally) return
     const title = draft.title.trim()
     if (!title) {
       setErrorMsg('Event title is required.')
       return
     }
-    const start = formatIsoForSave(draft.start, draft.allDay, draft.startOffset)
-    const end = formatIsoForSave(draft.end, draft.allDay, draft.endOffset)
+    const rawStart = draft.allDay ? draft.startDate : `${draft.startDate}T${draft.startTime || '09:00'}`
+    const rawEnd = draft.allDay ? draft.endDate : `${draft.endDate}T${draft.endTime || '10:00'}`
+    const start = formatIsoForSave(rawStart, draft.allDay, draft.startOffset)
+    const end = formatIsoForSave(rawEnd, draft.allDay, draft.endOffset)
     if (!start || !end) {
       setErrorMsg('Start and end times are required.')
       return
@@ -313,40 +349,6 @@ export function EventDialog({
     }
   }
 
-  const handleAskPi = (): void => {
-    if (!event) return
-    const timeSummary = event.allDay
-      ? `${extractDateOnly(event.start)} (All day)`
-      : `${formatDateHeading(event.start)} ${formatTimeFromIso(event.start, timeFormat)} – ${formatTimeFromIso(event.end, timeFormat)}`
-    const lines = [
-      `Event: ${event.title}`,
-      `When: ${timeSummary}`,
-      currentCalendar ? `Calendar: ${currentCalendar.name}` : null,
-      event.location ? `Location: ${event.location}` : null,
-      event.description ? `\n${event.description}` : null
-    ].filter(Boolean)
-    onAskPi({
-      text: lines.join('\n'),
-      source: 'extension',
-      meta: {
-        label: `Calendar Event: ${event.title}`,
-        context: [
-          `eventId: ${event.id}`,
-          `calendarId: ${event.calendarId}`,
-          `title: ${event.title}`,
-          `start: ${event.start}`,
-          `end: ${event.end}`,
-          `allDay: ${event.allDay}`,
-          event.location ? `location: ${event.location}` : null,
-          event.recurrence?.rrule ? `rrule: ${event.recurrence.rrule}` : null,
-          'Tools: use calendar_get_event, calendar_update_event, calendar_delete_event, or calendar_navigate with this eventId.'
-        ]
-          .filter(Boolean)
-          .join('\n')
-      }
-    })
-  }
-
   const handleReloadLatest = (): void => {
     if (!event) return
     setDraft(eventToDraft(event))
@@ -365,6 +367,11 @@ export function EventDialog({
         ? `${formatDateHeading(startDay)} · All day`
         : `${formatDateHeading(startDay)} – ${formatDateHeading(lastInclusive)} · All day`
     }
+    const startDay = extractDateOnly(target.start)
+    const endDay = extractDateOnly(target.end)
+    if (startDay !== endDay) {
+      return `${formatDateHeading(target.start)} ${formatTimeFromIso(target.start, timeFormat)} – ${formatDateHeading(target.end)} ${formatTimeFromIso(target.end, timeFormat)}`
+    }
     return `${formatDateHeading(target.start)} · ${formatTimeFromIso(target.start, timeFormat)} – ${formatTimeFromIso(target.end, timeFormat)}`
   }
 
@@ -372,7 +379,7 @@ export function EventDialog({
     <>
       <Dialog
         size="md"
-        className="cal-dialog"
+        className="cal-dialog pf-sheet-controls"
         dismissible={!confirmDelete}
         ariaLabel={mode === 'create' ? 'New calendar event' : (event?.title ?? 'Calendar event')}
         onClose={onClose}
@@ -384,9 +391,7 @@ export function EventDialog({
             </h2>
             {event && !editing && (
               <div className="cal-dialog-badges">
-                {currentCalendar && (
-                  <Badge tone="neutral">{currentCalendar.name}</Badge>
-                )}
+                {currentCalendar && <Badge tone="neutral">{currentCalendar.name}</Badge>}
                 {event.status === 'tentative' && <Badge tone="warn">Tentative</Badge>}
                 {event.status === 'cancelled' && <Badge tone="err">Cancelled</Badge>}
                 {event.recurrence?.rrule && <Badge tone="accent">Recurring</Badge>}
@@ -398,16 +403,14 @@ export function EventDialog({
         </div>
 
         {deletedExternally && (
-          <Banner tone="err">
-            This event was deleted outside this dialog.
-          </Banner>
+          <Banner tone="err">This event was deleted outside this dialog.</Banner>
         )}
 
         {externalConflict && !deletedExternally && (
           <Banner
             tone="warn"
             actions={
-              <Button variant="secondary" size="sm" onClick={handleReloadLatest}>
+              <Button variant="ghost" size="sm" onClick={handleReloadLatest}>
                 Reload
               </Button>
             }
@@ -465,7 +468,7 @@ export function EventDialog({
                     size="sm"
                     icon="externalLink"
                     onClick={() => {
-                      void onOpenExternal(event.remote!.htmlLink!)
+                      void onOpenExternal(event.remote!.htmlLink!.trim())
                     }}
                   >
                     Open remote event
@@ -484,17 +487,10 @@ export function EventDialog({
             <div className="cal-dialog-footer">
               <div className="cal-dialog-footer-group">
                 <Button
-                  variant="secondary"
-                  size="sm"
-                  icon="sparkles"
-                  onClick={handleAskPi}
-                >
-                  Ask Pi
-                </Button>
-                <Button
-                  variant="danger-subtle"
+                  variant="ghost"
                   size="sm"
                   icon="trash"
+                  className="cal-btn-danger-ghost"
                   disabled={deletedExternally}
                   onClick={() => setConfirmDelete(true)}
                 >
@@ -503,7 +499,7 @@ export function EventDialog({
               </div>
               <div className="cal-dialog-footer-group">
                 <Button
-                  variant="primary"
+                  variant="ghost"
                   size="sm"
                   icon="edit"
                   disabled={deletedExternally}
@@ -555,31 +551,68 @@ export function EventDialog({
               </Field>
             </div>
 
-            <div className="cal-detail-row">
+            <div className="cal-switch-row">
+              <span className="cal-switch-label">All day</span>
               <Switch
                 checked={draft.allDay}
                 aria-label="All day event"
                 onCheckedChange={handleToggleAllDay}
               />
-              <span>All day</span>
             </div>
 
-            <div className="cal-dialog-row">
-              <Field label="Start">
-                <Input
-                  type={draft.allDay ? 'date' : 'datetime-local'}
-                  value={draft.start}
-                  onChange={(e) => updateDraft({ start: e.target.value })}
-                />
-              </Field>
-              <Field label={draft.allDay ? 'End (exclusive)' : 'End'}>
-                <Input
-                  type={draft.allDay ? 'date' : 'datetime-local'}
-                  value={draft.end}
-                  onChange={(e) => updateDraft({ end: e.target.value })}
-                />
-              </Field>
-            </div>
+            {draft.allDay ? (
+              <div className="cal-dialog-row">
+                <Field label="Start">
+                  <DatePicker
+                    value={draft.startDate}
+                    aria-label="Start date"
+                    onChange={(nextDate) => updateDraft({ startDate: nextDate })}
+                  />
+                </Field>
+                <Field label="End (exclusive)">
+                  <DatePicker
+                    value={draft.endDate}
+                    aria-label="End date"
+                    onChange={(nextDate) => updateDraft({ endDate: nextDate })}
+                  />
+                </Field>
+              </div>
+            ) : (
+              <div className="cal-datetime-stack">
+                <div className="cal-datetime-row">
+                  <Field label="Start date">
+                    <DatePicker
+                      value={draft.startDate}
+                      aria-label="Start date"
+                      onChange={(nextDate) => updateDraft({ startDate: nextDate })}
+                    />
+                  </Field>
+                  <Field label="Start time">
+                    <TimePicker
+                      value={draft.startTime}
+                      aria-label="Start time"
+                      onChange={(nextTime) => updateDraft({ startTime: nextTime })}
+                    />
+                  </Field>
+                </div>
+                <div className="cal-datetime-row">
+                  <Field label="End date">
+                    <DatePicker
+                      value={draft.endDate}
+                      aria-label="End date"
+                      onChange={(nextDate) => updateDraft({ endDate: nextDate })}
+                    />
+                  </Field>
+                  <Field label="End time">
+                    <TimePicker
+                      value={draft.endTime}
+                      aria-label="End time"
+                      onChange={(nextTime) => updateDraft({ endTime: nextTime })}
+                    />
+                  </Field>
+                </div>
+              </div>
+            )}
 
             <div className="cal-dialog-row">
               <Field label="Location">
@@ -637,7 +670,7 @@ export function EventDialog({
             </Field>
 
             <div className="cal-notes-header">
-              <span className="pf-field-label">Notes (Markdown)</span>
+              <span className="pf-field-label">Notes</span>
               <Button
                 variant="ghost"
                 size="sm"
@@ -663,21 +696,10 @@ export function EventDialog({
             )}
 
             <div className="cal-dialog-footer">
-              <div className="cal-dialog-footer-group">
-                {mode === 'view' && event && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon="sparkles"
-                    onClick={handleAskPi}
-                  >
-                    Ask Pi
-                  </Button>
-                )}
-              </div>
+              <span />
               <div className="cal-dialog-footer-group">
                 <Button
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   onClick={() => {
                     if (mode === 'view' && event) {
@@ -699,7 +721,7 @@ export function EventDialog({
                   icon="check"
                   disabled={saving || deletedExternally}
                 >
-                  {saving ? 'Saving…' : mode === 'create' ? 'Create Event' : 'Save'}
+                  {saving ? 'Saving…' : mode === 'create' ? 'Create' : 'Save'}
                 </Button>
               </div>
             </div>
