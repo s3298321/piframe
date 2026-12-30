@@ -950,6 +950,14 @@
 
 /* ---------- Nested Modal Dialogs ---------- */
 
+.pf-dialog.diet-dialog,
+.pf-dialog.diet-lightbox-dialog {
+  background: var(--sheet-bg);
+  border: 1px solid var(--pane-divider);
+  box-shadow: var(--pf-shadow-xl);
+  --chip-bg: var(--sheet-surface);
+}
+
 .diet-dialog {
   width: min(520px, calc(100vw - 32px));
 }
@@ -994,8 +1002,8 @@
   gap: 8px;
   padding: 8px 10px;
   border: 1px solid var(--pane-divider);
-  border-radius: var(--pf-radius-control, 6px);
-  background: var(--sheet-surface);
+  border-radius: var(--pf-radius-md, 8px);
+  background: var(--sheet-editor-bg);
   font-size: 0.78rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;

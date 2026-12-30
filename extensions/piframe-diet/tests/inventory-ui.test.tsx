@@ -256,6 +256,7 @@ describe('piframe-diet styles.css design tokens', () => {
     expect(css).toContain('var(--sheet-bg)')
     expect(css).toContain('var(--sheet-editor-bg)')
     expect(css).toContain('var(--sheet-surface)')
+    expect(css).toMatch(/\.pf-dialog\.diet-dialog[^{]*\{[^}]*background:\s*var\(--sheet-bg\)/)
     expect(css).toContain('border-bottom: 1px solid var(--pane-divider)')
     expect(css).toContain(':where(')
     expect(css).toContain('.pf-btn:where(:not(.pf-btn--sm):not(.pf-btn--lg))')
