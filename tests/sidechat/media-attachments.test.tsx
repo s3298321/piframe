@@ -2,9 +2,15 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatAttachment, PiChatMessage, PiModelInfo, PiSessionSummary } from '../../src/shared/types'
+import type {
+  ChatAttachment,
+  PiChatMessage,
+  PiModelInfo,
+  PiSessionSummary,
+  PiStreamEvent
+} from '../../src/shared/types'
 import SideChatPanel from '../../src/renderer/sidechat/SideChatPanel'
-import type { PiChatState } from '../../src/renderer/sidechat/usePiChat'
+import { usePiChat, type PiChatState } from '../../src/renderer/sidechat/usePiChat'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -125,11 +131,15 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
   const stageMediaMock = vi.fn()
   const stageVaultMediaMock = vi.fn()
   const discardMediaMock = vi.fn()
+  const pickAttachmentsMock = vi.fn()
+  const revealAttachmentMock = vi.fn()
 
   beforeEach(() => {
     stageMediaMock.mockReset()
     stageVaultMediaMock.mockReset()
     discardMediaMock.mockReset().mockResolvedValue(undefined)
+    pickAttachmentsMock.mockReset().mockResolvedValue({ attachments: [], rejected: [] })
+    revealAttachmentMock.mockReset().mockResolvedValue(true)
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -142,7 +152,9 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
       pi: {
         stageMedia: stageMediaMock,
         stageVaultMedia: stageVaultMediaMock,
-        discardMedia: discardMediaMock
+        discardMedia: discardMediaMock,
+        pickAttachments: pickAttachmentsMock,
+        revealAttachment: revealAttachmentMock
       }
     }
     container = document.createElement('div')
@@ -348,5 +360,376 @@ describe('SideChatPanel drag-and-drop image attachments', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     })
     expect(container.querySelector('.sidechat-lightbox')).toBeNull()
+  })
+
+  it('places the paperclip attach button immediately left of dictation (and keeps it when dictation is unavailable) and picks files', async () => {
+    const fileAttachment: ChatAttachment = {
+      id: 'att-file-1',
+      kind: 'file',
+      source: 'staged',
+      name: 'report.pdf',
+      mimeType: 'application/pdf',
+      size: 5120,
+      storageName: 'att-file-1/report.pdf',
+      url: ''
+    }
+    pickAttachmentsMock.mockResolvedValue({ attachments: [fileAttachment], rejected: [] })
+
+    const chatWithDictation = makeChatState({
+      dictationProviders: [
+        {
+          id: 'openai',
+          name: 'OpenAI',
+          available: true,
+          transport: 'realtime',
+          defaultModel: 'gpt-4o-transcribe',
+          models: [{ id: 'gpt-4o-transcribe', name: 'GPT-4o Transcribe' }]
+        }
+      ]
+    })
+
+    await act(async () => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={chatWithDictation}
+          quote={null}
+          onQuoteClear={vi.fn()}
+          onAskAbout={vi.fn()}
+          onWidthChange={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+
+    const attachBtn = container.querySelector<HTMLButtonElement>('button.sidechat-attach')!
+    const dictateBtn = container.querySelector<HTMLButtonElement>('button.sidechat-dictate')!
+    expect(attachBtn).not.toBeNull()
+    expect(dictateBtn).not.toBeNull()
+    expect(attachBtn.getAttribute('aria-label')).toBe('Attach files')
+    // Paperclip button sits directly to the left of the dictation icon
+    expect(attachBtn.nextElementSibling).toBe(dictateBtn)
+
+    await act(async () => {
+      attachBtn.click()
+    })
+    expect(pickAttachmentsMock).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toContain('report.pdf')
+
+    // Still renders when no dictation provider is configured
+    const chatWithoutDictation = makeChatState({ dictationProviders: [] })
+    await act(async () => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={chatWithoutDictation}
+          quote={null}
+          onQuoteClear={vi.fn()}
+          onAskAbout={vi.fn()}
+          onWidthChange={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+    expect(container.querySelector('button.sidechat-attach')).not.toBeNull()
+    expect(container.querySelector('button.sidechat-dictate')).toBeNull()
+  })
+
+  it('allows non-image files on text-only models, flags only images when mixed, pastes non-image files without breaking text paste, and shows Drop files overlay', async () => {
+    const fileAtt: ChatAttachment = {
+      id: 'att-csv',
+      kind: 'file',
+      source: 'vault',
+      name: 'data.csv',
+      mimeType: 'text/csv',
+      size: 1024,
+      filePath: 'data/data.csv',
+      storageName: '',
+      url: ''
+    }
+    const imgAtt: ChatAttachment = {
+      id: 'att-png',
+      kind: 'image',
+      name: 'pic.png',
+      mimeType: 'image/png',
+      size: 2048,
+      storageName: 'att-png.png',
+      url: 'piframe-asset://chat-media/att-png.png'
+    }
+    stageMediaMock.mockResolvedValueOnce({ attachments: [fileAtt], rejected: [] })
+    stageMediaMock.mockResolvedValueOnce({ attachments: [imgAtt], rejected: [] })
+
+    const textOnlySession = makeSession({ provider: 'local', modelId: 'text-only-model' })
+    const textOnlyChat = makeChatState({ activeSession: textOnlySession, sessions: [textOnlySession] })
+
+    await act(async () => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={textOnlyChat}
+          quote={null}
+          onQuoteClear={vi.fn()}
+          onAskAbout={vi.fn()}
+          onWidthChange={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />
+      )
+    })
+
+    // Drag overlay says "Drop files to attach"
+    const pane = container.querySelector('aside.sidechat')!
+    await act(async () => {
+      pane.dispatchEvent(makeDropEvent('dragenter', { types: ['Files'] }))
+    })
+    expect(container.querySelector('.sidechat-drop-overlay')?.textContent).toContain(
+      'Drop files to attach'
+    )
+    await act(async () => {
+      pane.dispatchEvent(makeDropEvent('dragleave' as 'dragenter', { types: ['Files'] }))
+    })
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
+
+    // Plain text paste does NOT trigger stageMedia
+    const textPaste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(textPaste, 'clipboardData', {
+      value: { files: [], items: [{ kind: 'string', type: 'text/plain', getAsFile: () => null }] }
+    })
+    await act(async () => {
+      textarea.dispatchEvent(textPaste)
+    })
+    expect(stageMediaMock).not.toHaveBeenCalled()
+
+    // Non-image file paste triggers stageMedia
+    const pdfFile = new File(['%PDF'], 'data.csv', { type: 'text/csv' })
+    const filePaste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(filePaste, 'clipboardData', {
+      value: { files: [pdfFile], items: [] }
+    })
+    await act(async () => {
+      textarea.dispatchEvent(filePaste)
+    })
+    expect(stageMediaMock).toHaveBeenCalledWith([pdfFile])
+    expect(container.querySelector('.sidechat-attachment-chip.file')).not.toBeNull()
+    expect(container.querySelector('.sidechat-media-notice')).toBeNull()
+    expect(container.querySelector<HTMLButtonElement>('button.sidechat-send')!.disabled).toBe(false)
+
+    // Adding an image on the same text-only model flags ONLY the image chip as unsupported
+    const pngFile = new File([new Uint8Array([1, 2])], 'pic.png', { type: 'image/png' })
+    await act(async () => {
+      pane.dispatchEvent(makeDropEvent('drop', { types: ['Files'], files: [pngFile] }))
+    })
+    expect(container.querySelectorAll('.sidechat-attachment-chip.unsupported')).toHaveLength(1)
+    expect(container.querySelector('.sidechat-attachment-chip.file.unsupported')).toBeNull()
+    expect(container.querySelector<HTMLButtonElement>('button.sidechat-send')!.disabled).toBe(true)
+
+    // Removing the vault file chip does NOT call discardMedia (storageName is empty)
+    const vaultRemoveBtn = container.querySelector<HTMLButtonElement>(
+      '.sidechat-attachment-chip.file .sidechat-attachment-remove'
+    )!
+    await act(async () => {
+      vaultRemoveBtn.click()
+    })
+    expect(discardMediaMock).not.toHaveBeenCalled()
+  })
+
+  it('opens vault file chips, reveals staged file chips, and disables cleaned-up file chips in sent messages', async () => {
+    const onOpenVaultFile = vi.fn()
+    const message: PiChatMessage = {
+      id: 'msg-files-1',
+      role: 'user',
+      text: 'Inspect these',
+      attachments: [
+        {
+          id: 'f-vault',
+          kind: 'file',
+          source: 'vault',
+          name: 'spec.md',
+          mimeType: 'text/markdown',
+          size: 512,
+          filePath: 'docs/spec.md',
+          storageName: '',
+          url: ''
+        },
+        {
+          id: 'f-staged',
+          kind: 'file',
+          source: 'staged',
+          name: 'report.pdf',
+          mimeType: 'application/pdf',
+          size: 2048,
+          filePath: '/home/.piframe/chat-attachments/s1/a1/report.pdf',
+          storageName: '',
+          url: '',
+          missing: false
+        },
+        {
+          id: 'f-cleaned',
+          kind: 'file',
+          source: 'staged',
+          name: 'old.csv',
+          mimeType: 'text/csv',
+          size: 0,
+          filePath: '/home/.piframe/chat-attachments/s1/a2/old.csv',
+          storageName: '',
+          url: '',
+          missing: true
+        }
+      ],
+      timestamp: 3000
+    }
+    const chat = makeChatState({ messages: [message] })
+
+    await act(async () => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={chat}
+          quote={null}
+          onQuoteClear={vi.fn()}
+          onAskAbout={vi.fn()}
+          onWidthChange={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onOpenVaultFile={onOpenVaultFile}
+        />
+      )
+    })
+
+    const fileBtns = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.chat-attachment-file-btn')
+    )
+    expect(fileBtns).toHaveLength(3)
+
+    // Vault chip opens in workspace
+    await act(async () => {
+      fileBtns[0]!.click()
+    })
+    expect(onOpenVaultFile).toHaveBeenCalledWith('docs/spec.md')
+
+    // Existing staged chip reveals in file manager
+    await act(async () => {
+      fileBtns[1]!.click()
+    })
+    expect(revealAttachmentMock).toHaveBeenCalledWith(
+      '/home/.piframe/chat-attachments/s1/a1/report.pdf'
+    )
+
+    // Cleaned-up chip shows "Cleaned up", is disabled, and does not reveal
+    expect(fileBtns[2]!.disabled).toBe(true)
+    expect(fileBtns[2]!.textContent).toContain('Cleaned up')
+    revealAttachmentMock.mockClear()
+    await act(async () => {
+      fileBtns[2]!.click()
+    })
+    expect(revealAttachmentMock).not.toHaveBeenCalled()
+  })
+
+  it('marks committed staged file attachments missing live in usePiChat when attachments_cleaned fires', async () => {
+    let streamListener: ((event: PiStreamEvent) => void) | null = null
+    const session = makeSession({ id: 'sess-live-1' })
+    const initialMessages: PiChatMessage[] = [
+      {
+        id: 'm1',
+        role: 'user',
+        text: 'Check files',
+        attachments: [
+          {
+            id: 'f1',
+            kind: 'file',
+            source: 'staged',
+            name: 'report.pdf',
+            mimeType: '',
+            size: 1000,
+            filePath: '/home/.piframe/chat-attachments/sess-live-1/a1/report.pdf',
+            storageName: '',
+            url: '',
+            missing: false
+          },
+          {
+            id: 'f2',
+            kind: 'file',
+            source: 'vault',
+            name: 'notes.md',
+            mimeType: '',
+            size: 200,
+            filePath: 'notes.md',
+            storageName: '',
+            url: '',
+            missing: false
+          }
+        ],
+        timestamp: 1000
+      }
+    ]
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => ({
+          agentDir: '/tmp/.pi/agent',
+          sdkVersion: '1.10.0',
+          trust: { state: 'not_needed', detectedPaths: [] },
+          loadedExtensionCount: 0,
+          loadedSkillCount: 0,
+          loadedPromptCount: 0,
+          diagnostics: []
+        })),
+        listSessions: vi.fn(async () => [session]),
+        getSessionMessages: vi.fn(async () => initialMessages),
+        listModels: vi.fn(async () => []),
+        listCommands: vi.fn(async () => []),
+        getLiveState: vi.fn(async () => null),
+        claimSession: vi.fn(async () => ({ claimed: true, ownerWindowId: 1 })),
+        setViewedSession: vi.fn(async () => undefined),
+        getPendingExtensionDialog: vi.fn(async () => null),
+        getPendingChatBlockRequest: vi.fn(async () => null),
+        onEvent: (cb: (event: PiStreamEvent) => void) => {
+          streamListener = cb
+          return () => {
+            streamListener = null
+          }
+        }
+      },
+      voice: { listProviders: vi.fn(async () => []) },
+      dictation: { listProviders: vi.fn(async () => []) }
+    }
+
+    let latestChat: PiChatState | null = null
+    function Harness() {
+      latestChat = usePiChat('/vault', true)
+      return null
+    }
+
+    await act(async () => {
+      root.render(<Harness />)
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(latestChat!.messages[0]?.attachments?.[0]?.missing).toBe(false)
+    expect(latestChat!.messages[0]?.attachments?.[1]?.missing).toBe(false)
+
+    await act(async () => {
+      streamListener?.({
+        sessionId: 'sess-live-1',
+        type: 'attachments_cleaned',
+        scope: 'session'
+      })
+    })
+
+    expect(latestChat!.messages[0]?.attachments?.[0]?.missing).toBe(true)
+    expect(latestChat!.messages[0]?.attachments?.[1]?.missing).toBe(false)
   })
 })

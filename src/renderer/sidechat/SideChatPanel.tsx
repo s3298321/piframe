@@ -262,6 +262,22 @@ function hasMediaDragPayload(event: ReactDragEvent): boolean {
   return types.includes('Files') || types.includes('text/x-piframe-entry')
 }
 
+function getFileAttachmentIconName(name: string): 'fileCode' | 'fileText' | 'file' {
+  const dot = name.lastIndexOf('.')
+  const ext = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase() : ''
+  if (
+    /^(ts|tsx|js|jsx|mjs|cjs|py|json|yaml|yml|toml|sh|bash|zsh|css|scss|html|sql|go|rs|java|c|cpp|h|hpp|rb|php|swift|kt)$/.test(
+      ext
+    )
+  ) {
+    return 'fileCode'
+  }
+  if (/^(md|markdown|txt|csv|tsv|log|pdf|doc|docx|rtf|xml)$/.test(ext)) {
+    return 'fileText'
+  }
+  return 'file'
+}
+
 function ComposerAttachments({
   attachments,
   supportsImages,
@@ -273,21 +289,35 @@ function ComposerAttachments({
 }): JSX.Element | null {
   if (attachments.length === 0) return null
   return (
-    <div className="sidechat-attachments" aria-label="Attached images">
+    <div className="sidechat-attachments" aria-label="Attached files">
       {attachments.map((att) => {
-        const unsupported = !supportsImages
+        const isImage = att.kind === 'image'
+        const unsupported = isImage && !supportsImages
+        const subText = unsupported
+          ? 'Unsupported by model'
+          : att.kind === 'file' && att.source === 'vault'
+            ? `${formatAttachmentSize(att.size)} · Vault`
+            : formatAttachmentSize(att.size)
+        const tooltip =
+          att.kind === 'file' && att.filePath
+            ? `${att.filePath} (${formatAttachmentSize(att.size)})`
+            : `${att.name} (${formatAttachmentSize(att.size)})`
         return (
           <div
             key={att.id}
-            className={`sidechat-attachment-chip image${unsupported ? ' unsupported' : ''}`}
-            title={`${att.name} (${formatAttachmentSize(att.size)})`}
+            className={`sidechat-attachment-chip ${isImage ? 'image' : 'file'}${unsupported ? ' unsupported' : ''}`}
+            title={tooltip}
           >
-            <img className="sidechat-attachment-thumb" src={att.url} alt={att.name} />
+            {isImage ? (
+              <img className="sidechat-attachment-thumb" src={att.url} alt={att.name} />
+            ) : (
+              <span className="sidechat-attachment-file-icon" aria-hidden="true">
+                <Icon name={getFileAttachmentIconName(att.name)} size={16} />
+              </span>
+            )}
             <div className="sidechat-attachment-meta">
               <span className="sidechat-attachment-name">{att.name}</span>
-              <span className="sidechat-attachment-sub">
-                {unsupported ? 'Unsupported by model' : formatAttachmentSize(att.size)}
-              </span>
+              <span className="sidechat-attachment-sub">{subText}</span>
             </div>
             <button
               type="button"
@@ -307,26 +337,73 @@ function ComposerAttachments({
 
 function MessageAttachments({
   attachments,
-  onOpenImage
+  onOpenImage,
+  onOpenVaultFile
 }: {
   attachments: ChatAttachment[]
   onOpenImage: (attachment: ChatAttachment) => void
+  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
 }): JSX.Element | null {
   if (attachments.length === 0) return null
   return (
     <div className="chat-message-attachments">
-      {attachments.map((att) => (
-        <button
-          key={att.id}
-          type="button"
-          className="chat-attachment-image-btn"
-          title={att.name}
-          aria-label={`View image ${att.name}`}
-          onClick={() => onOpenImage(att)}
-        >
-          <img src={att.url} alt={att.name} loading="lazy" />
-        </button>
-      ))}
+      {attachments.map((att) => {
+        if (att.kind === 'image') {
+          return (
+            <button
+              key={att.id}
+              type="button"
+              className="chat-attachment-image-btn"
+              title={att.name}
+              aria-label={`View image ${att.name}`}
+              onClick={() => onOpenImage(att)}
+            >
+              <img src={att.url} alt={att.name} loading="lazy" />
+            </button>
+          )
+        }
+        const isMissing = Boolean(att.missing)
+        const isVault = att.source === 'vault'
+        const metaParts: string[] = []
+        if (isMissing) {
+          metaParts.push('Cleaned up')
+        } else {
+          if (att.size > 0) metaParts.push(formatAttachmentSize(att.size))
+          if (isVault) metaParts.push('Vault')
+        }
+        const subText = metaParts.join(' · ')
+        const tooltip = isMissing
+          ? `${att.name} (Cleaned up from disk)`
+          : isVault
+            ? `Open ${att.filePath ?? att.name}`
+            : `Reveal ${att.name}`
+        return (
+          <button
+            key={att.id}
+            type="button"
+            className={`chat-attachment-file-btn${isMissing ? ' missing' : ''}`}
+            disabled={isMissing}
+            title={tooltip}
+            aria-label={isMissing ? `${att.name} (Cleaned up)` : tooltip}
+            onClick={() => {
+              if (isMissing || !att.filePath) return
+              if (isVault) {
+                void onOpenVaultFile?.(att.filePath)
+              } else {
+                void window.piframe?.pi?.revealAttachment?.(att.filePath).catch(() => undefined)
+              }
+            }}
+          >
+            <span className="chat-attachment-file-icon" aria-hidden="true">
+              <Icon name={getFileAttachmentIconName(att.name)} size={15} />
+            </span>
+            <span className="chat-attachment-file-info">
+              <span className="chat-attachment-file-name">{att.name}</span>
+              {subText && <span className="chat-attachment-file-sub">{subText}</span>}
+            </span>
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -750,7 +827,11 @@ const ChatTurn = memo(function ChatTurn({
         <div className="chat-bubble">
           {message.quote && <QuoteCard quote={message.quote} />}
           {hasAttachments && (
-            <MessageAttachments attachments={message.attachments!} onOpenImage={onOpenImage} />
+            <MessageAttachments
+              attachments={message.attachments!}
+              onOpenImage={onOpenImage}
+              onOpenVaultFile={onOpenVaultFile}
+            />
           )}
           {hasText && <div className="chat-body">{message.text}</div>}
         </div>
@@ -1503,11 +1584,16 @@ export default function SideChatPanel({
 
   const modelSupportsImages = currentModelInfo ? currentModelInfo.input.includes('image') : true
 
+  const hasPendingImages = useMemo(
+    () => pendingAttachments.some((att) => att.kind === 'image'),
+    [pendingAttachments]
+  )
+
   const unsupportedMediaMessage = useMemo(() => {
-    if (pendingAttachments.length === 0 || !currentModelInfo || modelSupportsImages) return null
+    if (!hasPendingImages || !currentModelInfo || modelSupportsImages) return null
     const modelLabel = currentModelInfo.name || currentModelInfo.id
     return `${modelLabel} does not support image inputs. Switch to a vision-capable model or remove the image.`
-  }, [pendingAttachments, currentModelInfo, modelSupportsImages])
+  }, [hasPendingImages, currentModelInfo, modelSupportsImages])
 
   const appendStagedMedia = useCallback(
     (sessionKey: string, staged: ChatAttachment[], rejected: Array<{ name: string; reason: string }>) => {
@@ -1571,6 +1657,23 @@ export default function SideChatPanel({
     [chat.activeId, appendStagedMedia]
   )
 
+  const pickAttachments = useCallback(async (): Promise<void> => {
+    const sessionKey = chat.activeId
+    if (!sessionKey) return
+    const picker = window.piframe?.pi?.pickAttachments
+    if (typeof picker !== 'function') return
+    setStagingMedia(true)
+    setMediaNotice(null)
+    try {
+      const result = await picker()
+      appendStagedMedia(sessionKey, result.attachments, result.rejected)
+    } catch (err) {
+      setMediaNotice((err as Error).message)
+    } finally {
+      setStagingMedia(false)
+    }
+  }, [chat.activeId, appendStagedMedia])
+
   const removeAttachment = useCallback(
     (attachment: ChatAttachment): void => {
       const sessionKey = chat.activeId
@@ -1581,7 +1684,9 @@ export default function SideChatPanel({
         if (next.length === existing.length) return current
         return { ...current, [sessionKey]: next }
       })
-      void window.piframe?.pi?.discardMedia?.(attachment.storageName).catch(() => undefined)
+      if (attachment.storageName) {
+        void window.piframe?.pi?.discardMedia?.(attachment.storageName).catch(() => undefined)
+      }
     },
     [chat.activeId]
   )
@@ -1650,10 +1755,9 @@ export default function SideChatPanel({
         .map((item) => item.getAsFile())
         .filter((file): file is File => file !== null)
       const candidates = directFiles.length > 0 ? directFiles : itemFiles
-      const mediaFiles = candidates.filter((file) => file.type.startsWith('image/'))
-      if (mediaFiles.length === 0) return
+      if (candidates.length === 0) return
       event.preventDefault()
-      void stageFiles(mediaFiles)
+      void stageFiles(candidates)
     },
     [piReady, stageFiles]
   )
@@ -1840,9 +1944,7 @@ export default function SideChatPanel({
         : ''
   }${dragActive ? ' sidechat-drag-active' : ''}`
 
-  const dropOverlayHint = modelSupportsImages
-    ? 'Drop images to attach'
-    : 'Drop images (switch to a vision-capable model to send)'
+  const dropOverlayHint = 'Drop files to attach'
 
   const showingNarrowSessions = !expanded && view === 'sessions'
 
@@ -2421,7 +2523,13 @@ export default function SideChatPanel({
                 quote
                   ? 'Ask about the highlighted passage…'
                   : pendingAttachments.length > 0
-                    ? 'Ask about the attached image…'
+                    ? pendingAttachments.every((att) => att.kind === 'image')
+                      ? pendingAttachments.length === 1
+                        ? 'Ask about the attached image…'
+                        : 'Ask about the attached images…'
+                      : pendingAttachments.length === 1
+                        ? 'Ask about the attached file…'
+                        : 'Ask about the attached files…'
                     : answering
                       ? 'Send a steering message…'
                       : 'Ask anything, / for commands…'
@@ -2551,6 +2659,25 @@ export default function SideChatPanel({
             )}
 
             <span className="sidechat-actions-spacer" />
+
+            {piReady && (
+              <button
+                type="button"
+                className="sidechat-attach"
+                aria-label="Attach files"
+                title="Attach files"
+                disabled={
+                  !piReady ||
+                  !chat.activeId ||
+                  stagingMedia ||
+                  voice.mode !== 'idle' ||
+                  dictation.phase !== 'idle'
+                }
+                onClick={() => void pickAttachments()}
+              >
+                <Icon name="paperclip" size={16} />
+              </button>
+            )}
 
             {dictationAvailable && (
               <button

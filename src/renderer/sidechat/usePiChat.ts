@@ -765,6 +765,40 @@ export function usePiChat(
           break
         }
 
+        case 'attachments_cleaned': {
+          setMessagesBySession((current) => {
+            let changed = false
+            const next = new Map(current)
+            const targetIds =
+              event.scope === 'all' ? Array.from(current.keys()) : sid ? [sid] : []
+            for (const targetSessionId of targetIds) {
+              const list = current.get(targetSessionId)
+              if (!list || list.length === 0) continue
+              let sessionChanged = false
+              const updatedList = list.map((msg) => {
+                if (!msg.attachments || msg.attachments.length === 0) return msg
+                let msgChanged = false
+                const nextAttachments = msg.attachments.map((att) => {
+                  if (att.kind === 'file' && att.source === 'staged' && !att.missing) {
+                    msgChanged = true
+                    return { ...att, missing: true }
+                  }
+                  return att
+                })
+                if (!msgChanged) return msg
+                sessionChanged = true
+                return { ...msg, attachments: nextAttachments }
+              })
+              if (sessionChanged) {
+                next.set(targetSessionId, updatedList)
+                changed = true
+              }
+            }
+            return changed ? next : current
+          })
+          break
+        }
+
         case 'error':
           if (!sid || activeRef.current === sid) {
             setError(event.message)
