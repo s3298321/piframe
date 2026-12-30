@@ -30,6 +30,7 @@ import {
   canRedo,
   canUndo,
   clearAllAutoFilters,
+  clearDataValidation,
   clearRange,
   colIndexToLetters,
   createHistory,
@@ -61,6 +62,7 @@ import {
   setAutoFilterColumnFilter,
   setCellInput,
   setColWidth,
+  setDataValidation,
   sortAutoFilterByColor,
   sortAutoFilterByColumn,
   sortSheetByColumn,
@@ -88,6 +90,7 @@ import {
 } from '@piframe/ui/react'
 import { AutoFilterMenu } from './AutoFilterMenu'
 import { DataValidationDropdown } from './DataValidationDropdown'
+import { DataValidationDialog } from './DataValidationDialog'
 import {
   DataValidationAlertDialog,
   type PendingValidationAlert
@@ -420,6 +423,7 @@ export function SpreadsheetEditor({
   } | null>(null)
   const [pendingValidationAlert, setPendingValidationAlert] =
     useState<PendingValidationAlert | null>(null)
+  const [dvDialogOpen, setDvDialogOpen] = useState(false)
   const [showInvalidHighlight, setShowInvalidHighlight] = useState(false)
 
   const [resizingCol, setResizingCol] = useState<{ col: number; width: number } | null>(null)
@@ -544,6 +548,26 @@ export function SpreadsheetEditor({
     return map
   }, [showInvalidHighlight, workbook, safeSheetIndex])
 
+  const hasMixedValidationRules = useMemo(() => {
+    const rules = activeSheet.dataValidations
+    if (!rules || rules.length <= 1) return false
+    let intersecting = 0
+    for (const rule of rules) {
+      const overlaps = rule.ranges.some(
+        (r) =>
+          r.startRow <= selection.endRow &&
+          r.endRow >= selection.startRow &&
+          r.startCol <= selection.endCol &&
+          r.endCol >= selection.startCol
+      )
+      if (overlaps) {
+        intersecting++
+        if (intersecting > 1) return true
+      }
+    }
+    return false
+  }, [activeSheet.dataValidations, selection])
+
   const activeSheetRef = useRef(activeSheet)
   activeSheetRef.current = activeSheet
   const colOffsetsRef = useRef(colOffsets)
@@ -573,6 +597,7 @@ export function SpreadsheetEditor({
     setAutoFilterMenu(null)
     setDvDropdown(null)
     setPendingValidationAlert(null)
+    setDvDialogOpen(false)
     setRenamingSheetIdx(null)
     setBannerDismissed(false)
   }, [vaultPath, file.path, file.workbook, reloadVersion])
@@ -1397,6 +1422,7 @@ export function SpreadsheetEditor({
     setAutoFilterMenu(null)
     setDvDropdown(null)
     setPendingValidationAlert(null)
+    setDvDialogOpen(false)
     setRenamingSheetIdx(null)
     if (viewportRef.current) {
       viewportRef.current.scrollLeft = 0
@@ -2039,6 +2065,24 @@ export function SpreadsheetEditor({
                 </Button>
               </>
             )}
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="selectAll"
+              active={Boolean(activeCellValidation)}
+              aria-label="Data validation"
+              tooltip="Configure Data Validation rules & dropdowns for selected cells"
+              onClick={() => {
+                if (editingRef.current) commitInlineEdit()
+                setContextMenu(null)
+                setColorMenu(null)
+                setAutoFilterMenu(null)
+                setDvDropdown(null)
+                setDvDialogOpen(true)
+              }}
+            >
+              Validation
+            </Button>
           </ToolbarGroup>
 
           <ToolbarGroup className="sheet-toolbar-right">
@@ -2762,6 +2806,31 @@ export function SpreadsheetEditor({
         onCancel={handleValidationAlertCancel}
       />
 
+      <DataValidationDialog
+        open={dvDialogOpen}
+        selection={selection}
+        existingRule={activeCellValidation}
+        hasMixedRules={hasMixedValidationRules}
+        showInvalidHighlight={showInvalidHighlight}
+        onToggleInvalidHighlight={() => setShowInvalidHighlight((prev) => !prev)}
+        onSave={(targetRanges, nextRule) => {
+          const nextWb = setDataValidation(workbook, safeSheetIndex, targetRanges, nextRule)
+          commitWorkbook(nextWb)
+          setDvDialogOpen(false)
+          requestAnimationFrame(() => viewportRef.current?.focus())
+        }}
+        onClear={(targetRanges) => {
+          const nextWb = clearDataValidation(workbook, safeSheetIndex, targetRanges)
+          commitWorkbook(nextWb)
+          setDvDialogOpen(false)
+          requestAnimationFrame(() => viewportRef.current?.focus())
+        }}
+        onClose={() => {
+          setDvDialogOpen(false)
+          requestAnimationFrame(() => viewportRef.current?.focus())
+        }}
+      />
+
       {contextMenu && (
         <div
           ref={contextMenuRef}
@@ -2946,6 +3015,17 @@ export function SpreadsheetEditor({
                 className="sheet-context-item"
                 onClick={() => {
                   setContextMenu(null)
+                  setDvDialogOpen(true)
+                }}
+              >
+                <span>Data Validation…</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                onClick={() => {
+                  setContextMenu(null)
                   setShowInvalidHighlight((prev) => !prev)
                 }}
               >
@@ -3102,6 +3182,17 @@ export function SpreadsheetEditor({
               >
                 <span>{autoFilterActive ? 'Turn Off Filter' : 'Filter'}</span>
                 <span className="workspace-menu-hint">{modSymbol}⇧L</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                onClick={() => {
+                  setContextMenu(null)
+                  setDvDialogOpen(true)
+                }}
+              >
+                <span>Data Validation…</span>
               </button>
               <button
                 type="button"

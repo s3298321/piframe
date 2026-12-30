@@ -483,4 +483,227 @@ describe('SpreadsheetEditor Data Validation UI', () => {
       host.querySelector('.sheet-cell[data-row="1"][data-col="0"]')?.classList.contains('sheet-cell-invalid')
     ).toBe(false)
   })
+
+  it('creates a new list rule via toolbar Validation dialog with Input Message and Error Alert', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Tasks',
+          cells: { A1: { value: 'Status', display: 'Status' } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 20,
+          colCount: 10
+        }
+      ]
+    }
+    const { onChange } = renderEditor(wb)
+    await flushUi()
+
+    clickCell(host, 1, 0) // A2
+    await flushUi()
+
+    const valBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Data validation"]')
+    expect(valBtn).toBeTruthy()
+    act(() => {
+      valBtn!.click()
+    })
+    await flushUi()
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')
+    expect(dialog).toBeTruthy()
+
+    // Select Allow = list
+    const allowSelect = dialog!.querySelector<HTMLSelectElement>('select[aria-label="Allow"]')!
+    act(() => {
+      allowSelect.value = 'list'
+      allowSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushUi()
+
+    // Inline form validation prevents saving empty source
+    const saveBtn = [...dialog!.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Save'
+    )!
+    act(() => {
+      saveBtn.click()
+    })
+    await flushUi()
+    expect(dialog!.querySelector('[role="alert"]')).toBeTruthy()
+    expect(onChange).not.toHaveBeenCalled()
+
+    // Fill list source
+    const sourceInput = dialog!.querySelector<HTMLInputElement>('input[aria-label="Source"]')!
+    act(() => {
+      setNativeInputValue(sourceInput, 'Open, In Progress, Done')
+    })
+    await flushUi()
+
+    // Switch to Input Message tab
+    const inputMsgTab = [...dialog!.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (b) => b.textContent?.trim() === 'Input Message'
+    )!
+    act(() => {
+      inputMsgTab.click()
+    })
+    await flushUi()
+    const showPromptCb = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Show input message when cell is selected"]'
+    )!
+    act(() => {
+      showPromptCb.click()
+    })
+    await flushUi()
+    const promptTitleInput = dialog!.querySelector<HTMLInputElement>(
+      'input[aria-label="Prompt title"]'
+    )!
+    act(() => {
+      setNativeInputValue(promptTitleInput, 'Pick Status')
+    })
+    await flushUi()
+
+    // Save
+    act(() => {
+      saveBtn.click()
+    })
+    await flushUi()
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(onChange).toHaveBeenCalled()
+    const updatedWb = onChange.mock.calls.at(-1)![0] as SpreadsheetWorkbookData
+    expect(updatedWb.sheets[0]!.dataValidations).toHaveLength(1)
+    expect(updatedWb.sheets[0]!.dataValidations![0]).toMatchObject({
+      type: 'list',
+      formula1: '"Open,In Progress,Done"',
+      showDropDown: true,
+      showInputMessage: true,
+      promptTitle: 'Pick Status'
+    })
+    // Dropdown chevron appears immediately on A2
+    expect(host.querySelector('button[aria-label="Open dropdown list"]')).toBeTruthy()
+  })
+
+  it('supports Apply to all other cells with the same settings, relative-formula anchor shifting, and Clear All', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Sheet1',
+          cells: {},
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 60,
+          colCount: 10,
+          dataValidations: [
+            {
+              ranges: [{ startRow: 1, startCol: 0, endRow: 49, endCol: 0 }], // A2:A50
+              type: 'custom',
+              formula1: 'A2>0',
+              allowBlank: true,
+              showErrorMessage: true,
+              errorStyle: 'stop'
+            }
+          ]
+        }
+      ]
+    }
+    const { onChange } = renderEditor(wb)
+    await flushUi()
+
+    // Click A5 (row 4, col 0) inside A2:A50 (Review Focus #4)
+    clickCell(host, 4, 0)
+    await flushUi()
+    act(() => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Data validation"]')!.click()
+    })
+    await flushUi()
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialog).toBeTruthy()
+    const applyAllCb = dialog.querySelector<HTMLInputElement>(
+      'input[aria-label="Apply these changes to all other cells with the same settings"]'
+    )!
+    expect(applyAllCb).toBeTruthy()
+    expect(applyAllCb.checked).toBe(false)
+
+    // Unchecked -> formula shifted from anchor A2 to A5 (=A5>0) and badge shows A5
+    const formulaInput = dialog.querySelector<HTMLInputElement>('input[aria-label="Formula"]')!
+    expect(formulaInput.value).toBe('=A5>0')
+    expect(dialog.textContent).toContain('A5')
+
+    // Checked -> badge shows A2:A50 and formula switches back to =A2>0
+    act(() => {
+      applyAllCb.click()
+    })
+    await flushUi()
+    expect(applyAllCb.checked).toBe(true)
+    expect(formulaInput.value).toBe('=A2>0')
+    expect(dialog.textContent).toContain('A2:A50')
+
+    // Save with applyAll checked -> updates full A2:A50 rule in place without fragmenting
+    act(() => {
+      setNativeInputValue(formulaInput, '=A2>=10')
+    })
+    await flushUi()
+    const saveBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Save'
+    )!
+    act(() => {
+      saveBtn.click()
+    })
+    await flushUi()
+
+    const afterApplyAll = onChange.mock.calls.at(-1)![0] as SpreadsheetWorkbookData
+    expect(afterApplyAll.sheets[0]!.dataValidations).toHaveLength(1)
+    expect(afterApplyAll.sheets[0]!.dataValidations![0]!.ranges).toEqual([
+      { startRow: 1, startCol: 0, endRow: 49, endCol: 0 }
+    ])
+    expect(afterApplyAll.sheets[0]!.dataValidations![0]!.formula1).toBe('A2>=10')
+
+    // Re-open on A5 with applyAll unchecked -> save only A5 with shifted formula A5>=10
+    act(() => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Data validation"]')!.click()
+    })
+    await flushUi()
+    const dialog2 = document.querySelector<HTMLElement>('[role="dialog"]')!
+    const formulaInput2 = dialog2.querySelector<HTMLInputElement>('input[aria-label="Formula"]')!
+    expect(formulaInput2.value).toBe('=A5>=10')
+    const saveBtn2 = [...dialog2.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Save'
+    )!
+    act(() => {
+      saveBtn2.click()
+    })
+    await flushUi()
+    const afterSubSave = onChange.mock.calls.at(-1)![0] as SpreadsheetWorkbookData
+    expect(afterSubSave.sheets[0]!.dataValidations).toHaveLength(2)
+    expect(afterSubSave.sheets[0]!.dataValidations![1]).toMatchObject({
+      ranges: [{ startRow: 4, startCol: 0, endRow: 4, endCol: 0 }],
+      formula1: 'A5>=10'
+    })
+
+    // Re-open on A5 and Clear All removes rule on A5, Undo restores it
+    act(() => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Data validation"]')!.click()
+    })
+    await flushUi()
+    const dialog3 = document.querySelector<HTMLElement>('[role="dialog"]')!
+    const clearBtn = [...dialog3.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Clear All'
+    )!
+    act(() => {
+      clearBtn.click()
+    })
+    await flushUi()
+    const afterClear = onChange.mock.calls.at(-1)![0] as SpreadsheetWorkbookData
+    expect(afterClear.sheets[0]!.dataValidations).toHaveLength(1)
+
+    act(() => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!.click()
+    })
+    await flushUi()
+    const afterUndo = onChange.mock.calls.at(-1)![0] as SpreadsheetWorkbookData
+    expect(afterUndo.sheets[0]!.dataValidations).toHaveLength(2)
+  })
 })
