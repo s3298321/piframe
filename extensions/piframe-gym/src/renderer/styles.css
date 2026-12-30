@@ -134,8 +134,9 @@
   gap: 0.75rem;
   flex: 0 0 var(--pill-header-height, 40px);
   height: var(--pill-header-height, 40px);
-  margin-bottom: 14px;
+  margin-bottom: 18px;
   padding: 0 1rem;
+  box-sizing: border-box;
   border-bottom: 0;
   background: transparent;
   min-width: 0;
@@ -231,7 +232,7 @@
 .gym-stage {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: 152px minmax(0, 1fr);
+  grid-template-columns: 148px minmax(0, 1fr);
   gap: 1.5rem;
   min-width: 0;
   min-height: 0;
@@ -240,7 +241,7 @@
   background: transparent;
 }
 
-/* ---------- Vertical Date Rail ---------- */
+/* ---------- Vertical Date Rail (Exact piframe-diet Timeline Parity) ---------- */
 
 .gym-date-rail {
   position: relative;
@@ -248,20 +249,28 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 10px 4px 20px 0;
+  padding: 12px 4px 24px 0;
   scrollbar-width: none;
   background: transparent;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--fg) 18px,
+    var(--fg) calc(100% - 22px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--fg) 18px,
+    var(--fg) calc(100% - 22px),
+    transparent 100%
+  );
 }
 
 .gym-date-rail::-webkit-scrollbar {
   width: 0;
   height: 0;
-}
-
-.gym-rail-expand-wrap {
-  display: flex;
-  justify-content: center;
-  padding: 4px 0;
 }
 
 .gym-timeline-track {
@@ -303,6 +312,7 @@
   -webkit-backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
   font-size: 0.65rem;
   font-weight: 600;
+  line-height: 1.35;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
@@ -315,79 +325,134 @@
   justify-content: space-between;
   gap: 6px;
   width: 100%;
+  flex: none;
   padding: 5px 8px 5px 24px;
   border: 1px solid transparent;
   border-radius: var(--pf-radius-md, 8px);
   background: transparent;
   color: var(--muted);
-  cursor: pointer;
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
+  font-family: inherit;
   text-align: left;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .gym-day-row:hover {
-  background: var(--glass-card-bg-hover);
-  border-color: var(--glass-card-border-hover);
+  background: var(--hover-bg);
+  color: var(--fg);
+}
+
+.gym-day-row:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.gym-day-row.has-entries,
+.gym-day-row.is-today {
   color: var(--fg);
 }
 
 .gym-day-row.is-selected {
   background: var(--glass-card-bg-active);
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--selected-edge);
+  border-color: var(--glass-card-border-hover);
+  box-shadow:
+    inset 0 1px 0 var(--pill-highlight),
+    inset 0 0 0 1px var(--selected-edge);
   color: var(--fg);
+  backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
+  -webkit-backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
+}
+
+.gym-day-node {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  opacity: 0.65;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition:
+    width 140ms ease,
+    height 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease;
+}
+
+.gym-day-row:hover .gym-day-node {
+  opacity: 1;
+  background: var(--muted);
+}
+
+.gym-day-node.gym-day-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--muted);
+  opacity: 1;
+}
+
+.gym-day-row.is-today .gym-day-node {
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+  opacity: 1;
+}
+
+.gym-day-row.is-selected .gym-day-node {
+  width: 8px;
+  height: 8px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+  opacity: 1;
 }
 
 .gym-day-row-left {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
 }
 
-.gym-day-weekday {
-  font-size: 0.72rem;
-  opacity: 0.75;
-  width: 28px;
+.gym-day-row-num {
+  min-width: 20px;
+  font-size: 0.84rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
 }
 
-.gym-day-num {
+.gym-day-row.has-entries .gym-day-row-num,
+.gym-day-row.is-today .gym-day-row-num,
+.gym-day-row.is-selected .gym-day-row-num {
   font-weight: 600;
-  color: var(--fg);
+}
+
+.gym-day-row-weekday {
+  font-size: 0.74rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.gym-day-row.is-selected .gym-day-row-weekday {
+  color: color-mix(in srgb, var(--fg) 78%, var(--muted));
 }
 
 .gym-day-today-tag {
   font-size: 0.62rem;
   font-weight: 600;
-  color: var(--accent);
   text-transform: uppercase;
-}
-
-.gym-day-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.gym-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-}
-
-.gym-dot--completed {
-  background: var(--accent);
-}
-
-.gym-dot--planned {
-  border: 1.5px solid var(--accent);
-  background: transparent;
-}
-
-.gym-dot--metric {
-  background: var(--ok);
-  opacity: 0.75;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  flex: none;
 }
 
 /* ---------- Main Day Canvas & Glass Cards ---------- */
@@ -398,8 +463,9 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 2px 4px 28px 0;
+  gap: 16px;
+  padding: 2px 4px 28px;
+  background: transparent;
 }
 
 .gym-day-heading-row {
@@ -407,21 +473,24 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex: none;
+}
+
+.gym-day-heading-group {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
 }
 
 .gym-day-title {
   margin: 0;
   font-size: 1.15rem;
   font-weight: 600;
+  letter-spacing: -0.015em;
   color: var(--fg);
-}
-
-.gym-day-subtitle {
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--accent);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  line-height: 1.25;
 }
 
 .gym-glass-card {

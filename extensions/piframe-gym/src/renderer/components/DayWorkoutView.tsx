@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -49,6 +50,9 @@ import { ExercisePickerDialog } from './ExercisePickerDialog'
 const INITIAL_RAIL_RADIUS_DAYS = 30
 const EXPAND_RAIL_STEP_DAYS = 30
 const AUTO_EXPAND_PADDING_DAYS = 14
+const RECENTER_JUMP_THRESHOLD_DAYS = 180
+const MAX_RAIL_SPAN_DAYS = 365
+const SCROLL_EDGE_THRESHOLD_PX = 160
 
 const SET_TYPE_LABELS: Record<SetType, string> = {
   warmup: 'W',
@@ -170,6 +174,10 @@ export function DayWorkoutView({
   const railRef = useRef<HTMLDivElement | null>(null)
   const dayReloadSeqRef = useRef(0)
   const mountedRef = useRef(true)
+  const pendingScrollDateRef = useRef<string | null>(selectedDate)
+  const lastScrollSeqRef = useRef<number>(scrollToDateSeq)
+  const scrollAnchorRef = useRef<{ prevHeight: number; prevTop: number } | null>(null)
+  const expandingRef = useRef(false)
   const sessionExercisesRef = useRef<Map<string, WorkoutExerciseInput[]>>(new Map())
   const sessionQueueRef = useRef<Map<string, Promise<void>>>(new Map())
   const sessionInFlightRef = useRef<Map<string, number>>(new Map())
@@ -201,24 +209,102 @@ export function DayWorkoutView({
     }
   }, [])
 
-  // Auto-expand date rail if selectedDate falls outside visible window
+  // Auto-expand or re-center the vertical date rail whenever selectedDate jumps outside [rangeStart, rangeEnd]
   useEffect(() => {
     if (selectedDate < rangeStart) {
-      setRangeStart(shiftCalendarDate(selectedDate, -AUTO_EXPAND_PADDING_DAYS))
+      const jumpDist = daysBetween(selectedDate, rangeStart)
+      const nextStart = shiftCalendarDate(selectedDate, -AUTO_EXPAND_PADDING_DAYS)
+      if (
+        jumpDist > RECENTER_JUMP_THRESHOLD_DAYS ||
+        daysBetween(nextStart, rangeEnd) > MAX_RAIL_SPAN_DAYS
+      ) {
+        setRangeStart(shiftCalendarDate(selectedDate, -INITIAL_RAIL_RADIUS_DAYS))
+        setRangeEnd(shiftCalendarDate(selectedDate, INITIAL_RAIL_RADIUS_DAYS))
+      } else {
+        setRangeStart(nextStart)
+      }
     } else if (selectedDate > rangeEnd) {
-      setRangeEnd(shiftCalendarDate(selectedDate, AUTO_EXPAND_PADDING_DAYS))
+      const jumpDist = daysBetween(rangeEnd, selectedDate)
+      const nextEnd = shiftCalendarDate(selectedDate, AUTO_EXPAND_PADDING_DAYS)
+      if (
+        jumpDist > RECENTER_JUMP_THRESHOLD_DAYS ||
+        daysBetween(rangeStart, nextEnd) > MAX_RAIL_SPAN_DAYS
+      ) {
+        setRangeStart(shiftCalendarDate(selectedDate, -INITIAL_RAIL_RADIUS_DAYS))
+        setRangeEnd(shiftCalendarDate(selectedDate, INITIAL_RAIL_RADIUS_DAYS))
+      } else {
+        setRangeEnd(nextEnd)
+      }
     }
   }, [selectedDate, rangeStart, rangeEnd])
 
-  // Scroll selected date into view on mount or explicit jump
+  // Track explicit jump requests (Today click, DatePicker, gym_navigate)
   useEffect(() => {
-    const rail = railRef.current
-    if (!rail) return
-    const target = rail.querySelector<HTMLElement>(`[data-date="${selectedDate}"]`)
-    if (target && typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ block: 'center' })
+    if (scrollToDateSeq !== lastScrollSeqRef.current) {
+      lastScrollSeqRef.current = scrollToDateSeq
+      pendingScrollDateRef.current = selectedDate
     }
   }, [scrollToDateSeq, selectedDate])
+
+  // Preserve scroll position seamlessly after prepending earlier days or trimming top days
+  useLayoutEffect(() => {
+    expandingRef.current = false
+    const anchor = scrollAnchorRef.current
+    if (!anchor) return
+    scrollAnchorRef.current = null
+    const rail = railRef.current
+    if (!rail) return
+    const delta = rail.scrollHeight - anchor.prevHeight
+    if (delta !== 0) {
+      rail.scrollTop = Math.max(0, anchor.prevTop + delta)
+    }
+  }, [rangeStart, rangeEnd])
+
+  // Scroll the target date row into view once rendered inside the rail
+  useEffect(() => {
+    const targetDate = pendingScrollDateRef.current
+    if (!targetDate) return
+    if (targetDate < rangeStart || targetDate > rangeEnd) return
+    const rail = railRef.current
+    if (!rail) return
+    const el = rail.querySelector<HTMLElement>(`[data-date="${targetDate}"]`)
+    if (el) {
+      pendingScrollDateRef.current = null
+      if (typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ block: 'center' })
+      }
+    }
+  }, [rangeStart, rangeEnd, scrollToDateSeq, selectedDate])
+
+  const handleRailScroll = useCallback((): void => {
+    const rail = railRef.current
+    if (!rail || expandingRef.current) return
+    if (rail.scrollHeight <= rail.clientHeight) return
+
+    if (rail.scrollTop < SCROLL_EDGE_THRESHOLD_PX) {
+      expandingRef.current = true
+      scrollAnchorRef.current = {
+        prevHeight: rail.scrollHeight,
+        prevTop: rail.scrollTop
+      }
+      const nextStart = shiftCalendarDate(rangeStart, -EXPAND_RAIL_STEP_DAYS)
+      setRangeStart(nextStart)
+      if (daysBetween(nextStart, rangeEnd) > MAX_RAIL_SPAN_DAYS) {
+        setRangeEnd(shiftCalendarDate(nextStart, MAX_RAIL_SPAN_DAYS))
+      }
+    } else if (rail.scrollHeight - rail.scrollTop - rail.clientHeight < SCROLL_EDGE_THRESHOLD_PX) {
+      expandingRef.current = true
+      const nextEnd = shiftCalendarDate(rangeEnd, EXPAND_RAIL_STEP_DAYS)
+      setRangeEnd(nextEnd)
+      if (daysBetween(rangeStart, nextEnd) > MAX_RAIL_SPAN_DAYS) {
+        scrollAnchorRef.current = {
+          prevHeight: rail.scrollHeight,
+          prevTop: rail.scrollTop
+        }
+        setRangeStart(shiftCalendarDate(nextEnd, -MAX_RAIL_SPAN_DAYS))
+      }
+    }
+  }, [rangeStart, rangeEnd])
 
   const loadDay = useCallback(async (): Promise<void> => {
     const seq = ++dayReloadSeqRef.current
@@ -442,77 +528,68 @@ export function DayWorkoutView({
 
   return (
     <div className="gym-stage">
-      <aside className="gym-date-rail" ref={railRef} aria-label="Training timeline">
-        <div className="gym-rail-expand-wrap">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setRangeStart((prev) => shiftCalendarDate(prev, -EXPAND_RAIL_STEP_DAYS))}
-          >
-            Load earlier
-          </Button>
-        </div>
-
+      <aside
+        className="gym-date-rail"
+        ref={railRef}
+        aria-label="Date timeline"
+        onScroll={handleRailScroll}
+      >
         <div className="gym-timeline-track">
           {groupedDates.map((group) => (
-            <div key={group.monthKey} className="gym-rail-group">
+            <div
+              key={group.monthKey}
+              className="gym-rail-group"
+              role="group"
+              aria-label={group.monthLabel}
+            >
               <div className="gym-rail-month">{group.monthLabel}</div>
               {group.days.map((day) => {
                 const isSelected = day.iso === selectedDate
                 const isToday = day.iso === todayIso
-                const hasCompleted = completedDateSet.has(day.iso)
-                const hasPlanned = !hasCompleted && workoutDateSet.has(day.iso)
-                const hasMetric = metricDateSet.has(day.iso)
+                const hasEntries =
+                  completedDateSet.has(day.iso) ||
+                  workoutDateSet.has(day.iso) ||
+                  metricDateSet.has(day.iso)
+                const classes = [
+                  'gym-day-row',
+                  isToday ? 'is-today' : '',
+                  isSelected ? 'is-selected' : '',
+                  hasEntries ? 'has-entries' : ''
+                ]
+                  .filter(Boolean)
+                  .join(' ')
                 return (
                   <button
                     key={day.iso}
                     type="button"
                     data-date={day.iso}
-                    className={`gym-day-row${isSelected ? ' is-selected' : ''}${isToday ? ' is-today' : ''}`}
-                    aria-current={isSelected ? 'date' : undefined}
+                    aria-label={formatFullDayHeading(day.iso)}
+                    aria-pressed={isSelected}
+                    className={classes}
                     onClick={() => onSelectDate(day.iso)}
                   >
+                    <span
+                      className={`gym-day-node${hasEntries ? ' gym-day-dot' : ''}`}
+                      aria-hidden="true"
+                    />
                     <span className="gym-day-row-left">
-                      <span className="gym-day-weekday">{day.weekday}</span>
-                      <span className="gym-day-num">{day.dayNum}</span>
-                      {isToday && <span className="gym-day-today-tag">Today</span>}
+                      <span className="gym-day-row-num">{day.dayNum}</span>
+                      <span className="gym-day-row-weekday">{day.weekday}</span>
                     </span>
-                    <span className="gym-day-dots">
-                      {hasCompleted && (
-                        <span className="gym-dot gym-dot--completed" title="Completed workout" />
-                      )}
-                      {hasPlanned && (
-                        <span className="gym-dot gym-dot--planned" title="Planned workout" />
-                      )}
-                      {hasMetric && (
-                        <span className="gym-dot gym-dot--metric" title="Body check-in logged" />
-                      )}
-                    </span>
+                    {isToday && <span className="gym-day-today-tag">Today</span>}
                   </button>
                 )
               })}
             </div>
           ))}
         </div>
-
-        <div className="gym-rail-expand-wrap">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setRangeEnd((prev) => shiftCalendarDate(prev, EXPAND_RAIL_STEP_DAYS))}
-          >
-            Load more
-          </Button>
-        </div>
       </aside>
 
       <section className="gym-day-pane" aria-label="Selected day workouts">
         <div className="gym-day-heading-row">
-          <div>
-            <h1 className="gym-day-title">{formatFullDayHeading(selectedDate)}</h1>
-            {daysBetween(todayIso, selectedDate) === 0 && (
-              <span className="gym-day-subtitle">Today</span>
-            )}
+          <div className="gym-day-heading-group">
+            <h2 className="gym-day-title">{formatFullDayHeading(selectedDate)}</h2>
+            {selectedDate === todayIso && <Badge tone="accent">Today</Badge>}
           </div>
           <div className="gym-day-heading-actions">
             <Button variant="ghost" size="sm" icon="plus" onClick={() => void handleStartBlankWorkout()}>

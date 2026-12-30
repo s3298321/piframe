@@ -262,25 +262,26 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
 
   return (
     <div ref={containerRef} className="gym-root">
-      <header ref={headerRef} className="gym-header">
+      <header
+        ref={headerRef}
+        className="gym-header"
+        aria-hidden={openSheet !== null ? true : undefined}
+      >
         <div className="gym-header-left">
-          <PillBar className="gym-header-nav-pill">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={selectedDate === todayIso}
-              onClick={() => handleJumpToDate(todayIso)}
-            >
+          <PillBar className="gym-header-nav-pill" ariaLabel="Date navigation">
+            <Button variant="ghost" onClick={() => handleJumpToDate(todayIso)}>
               Today
             </Button>
             <DatePicker
+              key={openSheet === null ? 'active' : 'parked'}
+              controlSize="sm"
+              ariaLabel="Gym date"
               value={selectedDate}
               onChange={(nextDate) => {
                 if (nextDate && isValidCalendarDate(nextDate)) {
                   handleJumpToDate(nextDate)
                 }
               }}
-              aria-label="Jump to date"
             />
           </PillBar>
           <button
@@ -293,22 +294,29 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
           </button>
         </div>
 
-        <PillBar>
+        <PillBar ariaLabel="Gym sections">
           <Button
             ref={programsBtnRef}
             variant="ghost"
-            size="sm"
             className={`gym-header-pill-btn${openSheet === 'programs' ? ' is-active' : ''}`}
+            aria-pressed={openSheet === 'programs'}
             onClick={(e) => openSheetFrom('programs', e.currentTarget)}
           >
-            <span>Programs</span>
-            {activeProgram && <span className="gym-header-badge-dot" aria-hidden="true" />}
+            Programs
+            {activeProgram && (
+              <span
+                className="gym-header-badge-dot"
+                role="img"
+                title={`Active: ${activeProgram.program.name}`}
+                aria-label={`Active: ${activeProgram.program.name}`}
+              />
+            )}
           </Button>
           <Button
             ref={exercisesBtnRef}
             variant="ghost"
-            size="sm"
             className={`gym-header-pill-btn${openSheet === 'exercises' ? ' is-active' : ''}`}
+            aria-pressed={openSheet === 'exercises'}
             onClick={(e) => openSheetFrom('exercises', e.currentTarget)}
           >
             Exercises
@@ -316,15 +324,14 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
           <Button
             ref={progressBtnRef}
             variant="ghost"
-            size="sm"
             className={`gym-header-pill-btn${openSheet === 'progress' ? ' is-active' : ''}`}
+            aria-pressed={openSheet === 'progress'}
             onClick={(e) => openSheetFrom('progress', e.currentTarget)}
           >
             Progress
           </Button>
           <Button
             variant="ghost"
-            size="sm"
             className="gym-header-pill-btn"
             onClick={() => setProfileOpen(true)}
           >
