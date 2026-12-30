@@ -7,6 +7,15 @@ import activate from '../../src/main/index'
 import { createEmptyDocxBuffer, writeDocxBuffer } from '../../src/main/vault/office/docx-writer'
 import { buildPrintableSpreadsheetHtml } from '../../src/main/vault/office/pdf-export'
 import { createEmptyXlsBuffer, writeXlsxBuffer } from '../../src/main/vault/office/spreadsheet-io'
+import {
+  clearLiveSpreadsheetViewForTests,
+  isSpreadsheetDirty,
+  requestSpreadsheetSave,
+  setSpreadsheetDirty,
+  trackSpreadsheetWrite,
+  waitForInFlightSpreadsheetWrite
+} from '../../src/shared/spreadsheet-view-state'
+import { SPREADSHEET_REQUEST_SAVE_EVENT } from '../../src/shared/types'
 import type {
   BackendRpcHandler,
   DocumentFileContentResult,
@@ -53,6 +62,7 @@ function createHarness(vaultPath: string | null) {
 }
 
 afterEach(() => {
+  clearLiveSpreadsheetViewForTests()
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
@@ -310,5 +320,115 @@ describe('piframe-office backend RPC & path security', () => {
       sheetName: 'Q1',
       source: 'user'
     })
+  })
+
+  it('tracks spreadsheet dirty revisions, awaits in-flight writes, and resolves/rejects save requests', async () => {
+    const vault = makeTempDir('piframe-office-dirty-')
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Sheet1',
+          cells: { A1: { value: 1 } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5
+        }
+      ],
+      activeSheetIndex: 0
+    }
+    writeFileSync(path.join(vault, 'plan.xlsx'), await writeXlsxBuffer(wb))
+    const harness = createHarness(vault)
+
+    // Dirty state toggles and ignores stale lower revisions (Review Focus #1)
+    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(false)
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'plan.xlsx',
+      dirty: true,
+      revision: 2
+    })
+    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(true)
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'plan.xlsx',
+      dirty: false,
+      revision: 1
+    })
+    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(true)
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'plan.xlsx',
+      dirty: false,
+      revision: 2
+    })
+    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(false)
+
+    // In-flight write tracking makes concurrent readers wait until write finishes (Review Focus #2)
+    let releaseWrite!: () => void
+    const writeGate = new Promise<string>((resolve) => {
+      releaseWrite = () => resolve('done')
+    })
+    let waited = false
+    const tracked = trackSpreadsheetWrite(vault, 'plan.xlsx', writeGate)
+    const waiter = waitForInFlightSpreadsheetWrite(vault, 'plan.xlsx').then(() => {
+      waited = true
+    })
+    await Promise.resolve()
+    expect(waited).toBe(false)
+    releaseWrite()
+    await Promise.all([tracked, waiter])
+    expect(waited).toBe(true)
+
+    // office.writeSpreadsheet clears dirty on ok only if revision did not advance mid-write
+    setSpreadsheetDirty(vault, 'plan.xlsx', true, 5)
+    const loaded = await harness.call<SpreadsheetFileContentResult>('office.readSpreadsheet', {
+      relPath: 'plan.xlsx'
+    })
+    const writeRes = await harness.call<OfficeWriteResult>('office.writeSpreadsheet', {
+      relPath: 'plan.xlsx',
+      workbook: loaded.workbook,
+      expectedHash: loaded.hash
+    })
+    expect(writeRes.status).toBe('ok')
+    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(false)
+
+    // requestSpreadsheetSave <-> office.reportSpreadsheetSaveResult handshake (ok, error, timeout)
+    const emitted: Array<{ event: string; payload: { vaultPath: string; relPath: string; requestId: string } }> = []
+    const okPromise = requestSpreadsheetSave(
+      vault,
+      'plan.xlsx',
+      (event, payload) => {
+        emitted.push({ event, payload })
+        void harness.call('office.reportSpreadsheetSaveResult', {
+          relPath: payload.relPath,
+          requestId: payload.requestId,
+          ok: true
+        })
+      },
+      1000
+    )
+    expect(await okPromise).toEqual({ ok: true })
+    expect(emitted[0]!.event).toBe(SPREADSHEET_REQUEST_SAVE_EVENT)
+    expect(emitted[0]!.payload.relPath).toBe('plan.xlsx')
+
+    const errPromise = requestSpreadsheetSave(
+      vault,
+      'plan.xlsx',
+      (_event, payload) => {
+        void harness.call('office.reportSpreadsheetSaveResult', {
+          relPath: payload.relPath,
+          requestId: payload.requestId,
+          ok: false,
+          error: 'External conflict'
+        })
+      },
+      1000
+    )
+    expect(await errPromise).toEqual({ ok: false, error: 'External conflict' })
+
+    const timeoutRes = await requestSpreadsheetSave(vault, 'plan.xlsx', () => {}, 30)
+    expect(timeoutRes.ok).toBe(false)
+    expect(timeoutRes.error).toMatch(/timed out/i)
+
+    harness.dispose()
   })
 })

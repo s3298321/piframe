@@ -13,7 +13,11 @@ import { statSync } from 'node:fs'
 import path from 'node:path'
 import {
   getLiveSpreadsheetView,
-  setLiveSpreadsheetView
+  getSpreadsheetDirtyRevision,
+  resolveSpreadsheetSaveRequest,
+  setLiveSpreadsheetView,
+  setSpreadsheetDirty,
+  trackSpreadsheetWrite
 } from '../shared/spreadsheet-view-state'
 import type {
   DocumentWritePayload,
@@ -213,9 +217,22 @@ export function activate(ctx: PiframeMainContext): () => void {
     const vaultPath = requireVaultPath(ctx)
     const obj = requireParamsObject(params, 'office.writeSpreadsheet')
     const relPath = requireStringParam(obj, 'relPath', 'office.writeSpreadsheet')
+    const normalized = normalizeRelPath(relPath)
     const workbook = validateWorkbookPayload(obj.workbook, 'office.writeSpreadsheet')
     const expectedHash = parseExpectedHash(obj, 'office.writeSpreadsheet')
-    return await writeOfficeSpreadsheet(vaultPath, relPath, workbook, expectedHash, ctx.files)
+    const preWriteRevision = getSpreadsheetDirtyRevision(vaultPath, normalized)
+    return await trackSpreadsheetWrite(
+      vaultPath,
+      normalized,
+      writeOfficeSpreadsheet(vaultPath, normalized, workbook, expectedHash, ctx.files).then(
+        (result) => {
+          if (result.status === 'ok') {
+            setSpreadsheetDirty(vaultPath, normalized, false, preWriteRevision)
+          }
+          return result
+        }
+      )
+    )
   })
 
   ctx.registerRpc('office.convertToModern', async (params) => {
@@ -355,6 +372,36 @@ export function activate(ctx: PiframeMainContext): () => void {
     const relPath = requireStringParam(obj, 'relPath', 'office.getSpreadsheetView')
     const normalized = normalizeRelPath(relPath)
     return getLiveSpreadsheetView(vaultPath, normalized)
+  })
+
+  ctx.registerRpc('office.setSpreadsheetDirty', (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.setSpreadsheetDirty')
+    const relPath = requireStringParam(obj, 'relPath', 'office.setSpreadsheetDirty')
+    const normalized = normalizeRelPath(relPath)
+    const dirty = Boolean(obj.dirty)
+    const revision = typeof obj.revision === 'number' ? obj.revision : undefined
+    const recordedRevision = setSpreadsheetDirty(vaultPath, normalized, dirty, revision)
+    return { relPath: normalized, dirty, revision: recordedRevision }
+  })
+
+  ctx.registerRpc('office.reportSpreadsheetSaveResult', (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.reportSpreadsheetSaveResult')
+    const relPath = requireStringParam(obj, 'relPath', 'office.reportSpreadsheetSaveResult')
+    const normalized = normalizeRelPath(relPath)
+    const requestId = requireStringParam(obj, 'requestId', 'office.reportSpreadsheetSaveResult')
+    const ok = Boolean(obj.ok)
+    const error = typeof obj.error === 'string' && obj.error.trim().length > 0 ? obj.error : undefined
+    if (ok) {
+      const rev =
+        typeof obj.revision === 'number'
+          ? obj.revision
+          : getSpreadsheetDirtyRevision(vaultPath, normalized)
+      setSpreadsheetDirty(vaultPath, normalized, false, rev)
+    }
+    const resolved = resolveSpreadsheetSaveRequest(requestId, ok ? { ok: true } : { ok: false, error })
+    return { relPath: normalized, requestId, resolved }
   })
 
   return () => {

@@ -312,11 +312,25 @@ export interface PiframeExtensionEvent {
 }
 
 export const SPREADSHEET_SELECT_SHEET_EVENT = 'spreadsheet:selectSheet'
+export const SPREADSHEET_REQUEST_SAVE_EVENT = 'spreadsheet:requestSave'
 
 export interface SpreadsheetSelectSheetPayload {
   relPath: string
   sheetIndex: number
   sheetName: string
+}
+
+export interface SpreadsheetSaveRequestPayload {
+  vaultPath: string
+  relPath: string
+  requestId: string
+}
+
+export interface SpreadsheetSaveResultPayload {
+  relPath: string
+  requestId: string
+  ok: boolean
+  error?: string
 }
 
 export interface LiveSpreadsheetViewInfo {
