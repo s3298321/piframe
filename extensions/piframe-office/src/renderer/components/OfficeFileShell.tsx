@@ -110,6 +110,25 @@ function normalizePosixRelPath(relPath: string): string {
   return relPath.replaceAll('\\', '/').replace(/^\/+/, '').replace(/\/+$/, '')
 }
 
+function normalizeVaultPathForMatch(vaultPath: string): string {
+  return vaultPath
+    .replaceAll('\\', '/')
+    .replace(/\/+$/, '')
+    .replace(/^\/private(?=\/(?:var|tmp|etc)(?:\/|$))/, '')
+}
+
+let mountInstanceSeq = 0
+function nextMountId(): string {
+  mountInstanceSeq += 1
+  return `office-mount-${Date.now()}-${mountInstanceSeq}`
+}
+
+interface FlushOutcome {
+  ok: boolean
+  conflict?: boolean
+  error?: string
+}
+
 function isMacPlatform(): boolean {
   return (
     typeof navigator !== 'undefined' &&
@@ -199,22 +218,30 @@ export function OfficeFileShell({
   const disposedRef = useRef(false)
   const draftRef = useRef<OfficeDraft | null>(null)
   const conflictRef = useRef(false)
-  const lastFlushErrorRef = useRef('')
-  const dirtyRevisionRef = useRef(0)
+  const mountIdRef = useRef<string>(nextMountId())
+  const dirtySeqRef = useRef(0)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const savingPromiseRef = useRef<Promise<void> | null>(null)
+  const savingPromiseRef = useRef<Promise<FlushOutcome> | null>(null)
+  const inFlightSnapshotWorkbookRef = useRef<SpreadsheetWorkbookData | null>(null)
   const recentWrittenHashesRef = useRef<Set<string>>(new Set())
 
   const reportSpreadsheetDirty = useCallback(
-    (dirty: boolean): void => {
+    (
+      dirty: boolean,
+      options?: { claimMount?: boolean; unmounted?: boolean; error?: string }
+    ): void => {
       if (mode !== 'spreadsheet') return
-      dirtyRevisionRef.current += 1
-      const revision = dirtyRevisionRef.current
+      dirtySeqRef.current += 1
+      const seq = dirtySeqRef.current
       void ctx.rpc
         .call('office.setSpreadsheetDirty', {
           relPath: filePath,
           dirty,
-          revision
+          mountId: mountIdRef.current,
+          seq,
+          ...(options?.claimMount ? { claimMount: true } : {}),
+          ...(options?.unmounted ? { unmounted: true } : {}),
+          ...(options?.error ? { error: options.error } : {})
         })
         .catch(() => undefined)
     },
@@ -230,28 +257,38 @@ export function OfficeFileShell({
   }, [])
 
   const flush = useCallback(
-    async (forceOverwrite = false): Promise<void> => {
+    async (forceOverwrite = false): Promise<FlushOutcome> => {
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current)
         saveTimerRef.current = null
       }
       if (savingPromiseRef.current) {
-        await savingPromiseRef.current
+        const prevOutcome = await savingPromiseRef.current
+        if (!prevOutcome.ok && !forceOverwrite) {
+          return prevOutcome
+        }
         const afterWait = draftRef.current
-        if (!forceOverwrite && (!afterWait || !isDraftDirty(afterWait))) return
+        if (!forceOverwrite && (!afterWait || !isDraftDirty(afterWait))) {
+          return { ok: true }
+        }
       }
 
       const activeDraft = draftRef.current
-      if (!activeDraft) return
-      if (activeDraft.kind === 'document' && activeDraft.readOnly) return
-      if (conflictRef.current && !forceOverwrite) return
-      if (!forceOverwrite && !isDraftDirty(activeDraft)) return
+      if (!activeDraft) return { ok: true }
+      if (activeDraft.kind === 'document' && activeDraft.readOnly) return { ok: true }
+      if (conflictRef.current && !forceOverwrite) {
+        return {
+          ok: false,
+          conflict: true,
+          error: 'Spreadsheet has an unresolved external conflict. Please resolve it in the editor first.'
+        }
+      }
+      if (!forceOverwrite && !isDraftDirty(activeDraft)) return { ok: true }
 
       const expectedHash = forceOverwrite ? null : activeDraft.hash
 
-      const task = (async () => {
+      const task = (async (): Promise<FlushOutcome> => {
         try {
-          lastFlushErrorRef.current = ''
           if (!disposedRef.current) setStatus('Saving…')
 
           if (activeDraft.kind === 'document') {
@@ -274,7 +311,11 @@ export function OfficeFileShell({
                 setStatus('Not saved')
                 setError('This file changed on disk while you were editing it.')
               }
-              return
+              return {
+                ok: false,
+                conflict: true,
+                error: 'This file changed on disk while you were editing it.'
+              }
             }
             rememberWrittenHash(result.hash)
             if (draftRef.current === activeDraft && activeDraft.kind === 'document') {
@@ -291,18 +332,19 @@ export function OfficeFileShell({
                   : 'Saving…'
               )
             }
-            return
+            return { ok: true }
           }
 
           const snapshotWorkbook = activeDraft.workbook
+          inFlightSnapshotWorkbookRef.current = snapshotWorkbook
           const result = await ctx.rpc.call<OfficeWriteResult>('office.writeSpreadsheet', {
             relPath: activeDraft.path,
             workbook: snapshotWorkbook,
             expectedHash
           })
           if (result.status === 'conflict') {
-            reportSpreadsheetDirty(true)
             if (!disposedRef.current) {
+              reportSpreadsheetDirty(true)
               conflictRef.current = true
               setConflict({
                 diskHash: result.diskHash,
@@ -311,7 +353,11 @@ export function OfficeFileShell({
               setStatus('Not saved')
               setError('This file changed on disk while you were editing it.')
             }
-            return
+            return {
+              ok: false,
+              conflict: true,
+              error: 'This file changed on disk while you were editing it.'
+            }
           }
           rememberWrittenHash(result.hash)
           if (draftRef.current === activeDraft && activeDraft.kind === 'spreadsheet') {
@@ -321,31 +367,36 @@ export function OfficeFileShell({
           const stillDirty =
             draftRef.current?.kind === 'spreadsheet' &&
             draftRef.current.workbook !== snapshotWorkbook
-          reportSpreadsheetDirty(stillDirty)
           if (!disposedRef.current) {
+            reportSpreadsheetDirty(stillDirty)
             conflictRef.current = false
             setConflict(null)
             setError('')
             setStatus(stillDirty ? 'Unsaved' : 'Saved')
           }
+          return { ok: true }
         } catch (cause: unknown) {
           const message = cause instanceof Error ? cause.message : String(cause)
-          lastFlushErrorRef.current = message
-          if (activeDraft.kind === 'spreadsheet') {
+          if (activeDraft.kind === 'spreadsheet' && !disposedRef.current) {
             reportSpreadsheetDirty(true)
           }
           if (!disposedRef.current) {
             setStatus('Not saved')
             setError(message)
           }
+          return { ok: false, error: message }
+        } finally {
+          inFlightSnapshotWorkbookRef.current = null
         }
       })()
 
       savingPromiseRef.current = task
       try {
-        await task
+        return await task
       } finally {
-        savingPromiseRef.current = null
+        if (savingPromiseRef.current === task) {
+          savingPromiseRef.current = null
+        }
       }
     },
     [ctx.rpc, rememberWrittenHash, reportSpreadsheetDirty]
@@ -353,7 +404,9 @@ export function OfficeFileShell({
 
   useEffect(() => {
     if (flushRef) {
-      flushRef.current = () => flush(false)
+      flushRef.current = async () => {
+        await flush(false)
+      }
     }
     return () => {
       if (flushRef) {
@@ -394,7 +447,7 @@ export function OfficeFileShell({
         if (nextDraft) {
           setStatus(nextDraft.kind === 'document' && nextDraft.readOnly ? '' : 'Saved')
           if (nextDraft.kind === 'spreadsheet') {
-            reportSpreadsheetDirty(false)
+            reportSpreadsheetDirty(false, { claimMount: true })
           }
         } else {
           setStatus('')
@@ -418,7 +471,7 @@ export function OfficeFileShell({
         clearTimeout(saveTimerRef.current)
         saveTimerRef.current = null
       }
-      // Best-effort flush on unmount when dirty & not conflicted.
+      // Best-effort flush on unmount when dirty & not conflicted (skip if identical snapshot is already in flight).
       const finalDraft = draftRef.current
       if (finalDraft && !conflictRef.current && isDraftDirty(finalDraft)) {
         if (finalDraft.kind === 'document') {
@@ -429,17 +482,25 @@ export function OfficeFileShell({
               expectedHash: finalDraft.hash
             })
             .catch(() => undefined)
-        } else {
+        } else if (finalDraft.workbook !== inFlightSnapshotWorkbookRef.current) {
           void ctx.rpc
             .call('office.writeSpreadsheet', {
               relPath: finalDraft.path,
               workbook: finalDraft.workbook,
-              expectedHash: finalDraft.hash
+              expectedHash: finalDraft.hash,
+              unmountMountId: mountIdRef.current
             })
             .catch(() => undefined)
         }
-      } else if (finalDraft?.kind === 'spreadsheet' && !conflictRef.current) {
-        reportSpreadsheetDirty(false)
+      } else if (finalDraft?.kind === 'spreadsheet') {
+        if (conflictRef.current) {
+          reportSpreadsheetDirty(true, {
+            unmounted: true,
+            error: 'Spreadsheet was closed with an unresolved external conflict.'
+          })
+        } else {
+          reportSpreadsheetDirty(false, { unmounted: true })
+        }
       }
     }
   }, [ctx.rpc, filePath, readRpcMethod, reportSpreadsheetDirty])
@@ -609,6 +670,7 @@ export function OfficeFileShell({
   useEffect(() => {
     if (mode !== 'spreadsheet' || !ctx.rpc.onEvent) return
     const expectedRel = normalizePosixRelPath(filePath)
+    const expectedVault = ctx.vaultPath ? normalizeVaultPathForMatch(ctx.vaultPath) : ''
     const off = ctx.rpc.onEvent((evt) => {
       if (evt.event !== SPREADSHEET_REQUEST_SAVE_EVENT) return
       const payload = evt.payload as SpreadsheetSaveRequestPayload | undefined
@@ -616,6 +678,14 @@ export function OfficeFileShell({
         return
       }
       if (normalizePosixRelPath(payload.relPath) !== expectedRel) return
+      if (
+        expectedVault &&
+        typeof payload.vaultPath === 'string' &&
+        payload.vaultPath.trim().length > 0 &&
+        normalizeVaultPathForMatch(payload.vaultPath) !== expectedVault
+      ) {
+        return
+      }
 
       void (async () => {
         const report = async (ok: boolean, errorMsg?: string): Promise<void> => {
@@ -624,7 +694,8 @@ export function OfficeFileShell({
               relPath: filePath,
               requestId: payload.requestId,
               ok,
-              revision: dirtyRevisionRef.current,
+              mountId: mountIdRef.current,
+              seq: dirtySeqRef.current,
               ...(errorMsg ? { error: errorMsg } : {})
             })
           } catch {
@@ -640,30 +711,23 @@ export function OfficeFileShell({
           return
         }
 
+        let lastOutcome: FlushOutcome = { ok: true }
         for (let attempt = 0; attempt < 3; attempt++) {
           if (disposedRef.current) break
           const cur = draftRef.current
           if (!cur || !isDraftDirty(cur)) {
             if (savingPromiseRef.current) {
-              await savingPromiseRef.current
+              lastOutcome = await savingPromiseRef.current
             }
             break
           }
-          await flush(false)
-          if (conflictRef.current) {
-            await report(
-              false,
-              'Spreadsheet has an unresolved external conflict. Please resolve it in the editor first.'
-            )
-            return
-          }
-          if (lastFlushErrorRef.current) {
-            await report(false, lastFlushErrorRef.current)
+          lastOutcome = await flush(false)
+          if (!lastOutcome.ok) {
+            await report(false, lastOutcome.error || 'Failed to save spreadsheet.')
             return
           }
         }
 
-        const finalDraft = draftRef.current
         if (conflictRef.current) {
           await report(
             false,
@@ -671,11 +735,13 @@ export function OfficeFileShell({
           )
           return
         }
+        const finalDraft = draftRef.current
+        if (!lastOutcome.ok) {
+          await report(false, lastOutcome.error || 'Failed to save spreadsheet.')
+          return
+        }
         if (finalDraft && isDraftDirty(finalDraft)) {
-          await report(
-            false,
-            lastFlushErrorRef.current || 'Spreadsheet still has unsaved changes after save attempt.'
-          )
+          await report(false, 'Spreadsheet still has unsaved changes after save attempt.')
           return
         }
         await report(true)
@@ -684,7 +750,7 @@ export function OfficeFileShell({
     return () => {
       off()
     }
-  }, [ctx.rpc, filePath, flush, mode])
+  }, [ctx.rpc, ctx.vaultPath, filePath, flush, mode])
 
   // Global Cmd/Ctrl+S shortcut
   useEffect(() => {

@@ -25,11 +25,31 @@ export interface LiveSpreadsheetViewRecord extends LiveSpreadsheetViewInfo {
 
 interface SpreadsheetDirtyRecord {
   dirty: boolean
-  revision: number
+  mountId: string | null
+  seq: number
+  version: number
+  unmountedError?: string
   updatedAt: number
 }
 
+export interface SpreadsheetDirtyOptions {
+  mountId?: string
+  seq?: number
+  claimMount?: boolean
+  unmounted?: boolean
+  error?: string
+}
+
+export interface SpreadsheetDirtyInfo {
+  dirty: boolean
+  hasActiveEditor: boolean
+  version: number
+  unmountedError?: string
+}
+
 interface SpreadsheetSaveWaiter {
+  vaultPath: string
+  relPath: string
   resolve: (result: { ok: boolean; error?: string }) => void
   timer: ReturnType<typeof setTimeout>
 }
@@ -150,42 +170,157 @@ export function resolveLiveSheetIndex(
   return null
 }
 
+export function getSpreadsheetDirtyInfo(
+  vaultPath: string,
+  relPath: string
+): SpreadsheetDirtyInfo {
+  if (!vaultPath || !relPath) {
+    return { dirty: false, hasActiveEditor: false, version: 0 }
+  }
+  const rec = getViewStore().dirtyStates.get(viewKey(vaultPath, relPath))
+  if (!rec) {
+    return { dirty: false, hasActiveEditor: false, version: 0 }
+  }
+  return {
+    dirty: rec.dirty,
+    hasActiveEditor: rec.mountId !== null,
+    version: rec.version,
+    unmountedError: rec.unmountedError
+  }
+}
+
 export function getSpreadsheetDirtyRevision(vaultPath: string, relPath: string): number {
   if (!vaultPath || !relPath) return 0
-  return getViewStore().dirtyStates.get(viewKey(vaultPath, relPath))?.revision ?? 0
+  return getViewStore().dirtyStates.get(viewKey(vaultPath, relPath))?.version ?? 0
 }
 
 export function setSpreadsheetDirty(
   vaultPath: string,
   relPath: string,
   dirty: boolean,
-  revision?: number
+  revisionOrOpts?: number | SpreadsheetDirtyOptions
 ): number {
   if (!vaultPath || !relPath) return 0
   const store = getViewStore()
   const key = viewKey(vaultPath, relPath)
   const existing = store.dirtyStates.get(key)
-  const nextRevision =
-    typeof revision === 'number' && Number.isFinite(revision)
-      ? Math.max(0, Math.floor(revision))
-      : (existing?.revision ?? 0) + 1
 
-  if (existing && nextRevision < existing.revision) {
-    return existing.revision
+  // Support legacy numeric revision (backward compat for simple callers/tests) or mount-scoped options
+  if (typeof revisionOrOpts === 'number' || revisionOrOpts === undefined) {
+    const rev =
+      typeof revisionOrOpts === 'number' && Number.isFinite(revisionOrOpts)
+        ? Math.max(0, Math.floor(revisionOrOpts))
+        : (existing?.version ?? 0) + 1
+    if (existing && rev < existing.version) {
+      return existing.version
+    }
+    store.dirtyStates.set(key, {
+      dirty,
+      mountId: existing?.mountId ?? 'legacy',
+      seq: rev,
+      version: rev,
+      unmountedError: dirty ? existing?.unmountedError : undefined,
+      updatedAt: Date.now()
+    })
+    return rev
   }
 
+  const opts = revisionOrOpts
+  const nextSeq =
+    typeof opts.seq === 'number' && Number.isFinite(opts.seq)
+      ? Math.max(0, Math.floor(opts.seq))
+      : (existing?.seq ?? 0) + 1
+
+  if (opts.mountId) {
+    if (opts.claimMount) {
+      // A newly mounted editor claims ownership of this file, resetting per-mount seq cleanly
+      // while bumping Main's monotonic version so any in-flight prior write cannot clobber it.
+      const nextVersion = (existing?.version ?? 0) + 1
+      store.dirtyStates.set(key, {
+        dirty,
+        mountId: opts.mountId,
+        seq: nextSeq,
+        version: nextVersion,
+        unmountedError: undefined,
+        updatedAt: Date.now()
+      })
+      return nextVersion
+    }
+
+    // If another mount currently owns this file, ignore stale RPCs from older mounts.
+    if (existing && existing.mountId !== null && existing.mountId !== opts.mountId) {
+      return existing.version
+    }
+
+    // Ignore out-of-order lower seq from the same mount.
+    if (existing && existing.mountId === opts.mountId && nextSeq < existing.seq) {
+      return existing.version
+    }
+
+    const nextVersion = (existing?.version ?? 0) + 1
+    if (opts.unmounted) {
+      store.dirtyStates.set(key, {
+        dirty,
+        mountId: null,
+        seq: nextSeq,
+        version: nextVersion,
+        unmountedError: dirty
+          ? opts.error || 'Spreadsheet had unsaved changes that could not be saved when closing the editor.'
+          : undefined,
+        updatedAt: Date.now()
+      })
+      return nextVersion
+    }
+
+    store.dirtyStates.set(key, {
+      dirty,
+      mountId: opts.mountId,
+      seq: nextSeq,
+      version: nextVersion,
+      unmountedError: undefined,
+      updatedAt: Date.now()
+    })
+    return nextVersion
+  }
+
+  const nextVersion = (existing?.version ?? 0) + 1
   store.dirtyStates.set(key, {
     dirty,
-    revision: nextRevision,
+    mountId: opts.unmounted ? null : (existing?.mountId ?? null),
+    seq: nextSeq,
+    version: nextVersion,
+    unmountedError: opts.unmounted && dirty ? opts.error : undefined,
     updatedAt: Date.now()
   })
+
   if (store.dirtyStates.size > MAX_TRACKED_VIEWS) {
     const oldest = [...store.dirtyStates.entries()].sort((a, b) => a[1].updatedAt - b[1].updatedAt)
     for (let i = 0; i < oldest.length - MAX_TRACKED_VIEWS; i++) {
       store.dirtyStates.delete(oldest[i]![0])
     }
   }
-  return nextRevision
+  return nextVersion
+}
+
+export function clearSpreadsheetDirtyIfVersionMatches(
+  vaultPath: string,
+  relPath: string,
+  expectedVersion: number
+): boolean {
+  if (!vaultPath || !relPath) return false
+  const store = getViewStore()
+  const key = viewKey(vaultPath, relPath)
+  const existing = store.dirtyStates.get(key)
+  if (!existing) return true
+  if (existing.version !== expectedVersion) return false
+  store.dirtyStates.set(key, {
+    ...existing,
+    dirty: false,
+    version: existing.version + 1,
+    unmountedError: undefined,
+    updatedAt: Date.now()
+  })
+  return true
 }
 
 export function isSpreadsheetDirty(vaultPath: string, relPath: string): boolean {
@@ -196,13 +331,13 @@ export function isSpreadsheetDirty(vaultPath: string, relPath: string): boolean 
 export function trackSpreadsheetWrite<T>(
   vaultPath: string,
   relPath: string,
-  writePromise: Promise<T>
+  writeFn: () => Promise<T>
 ): Promise<T> {
-  if (!vaultPath || !relPath) return writePromise
+  if (!vaultPath || !relPath) return writeFn()
   const store = getViewStore()
   const key = viewKey(vaultPath, relPath)
   const prev = store.inFlightWrites.get(key)
-  const settled = (prev ? prev.catch(() => undefined).then(() => writePromise) : writePromise).then(
+  const settled = (prev ? prev.catch(() => undefined).then(() => writeFn()) : Promise.resolve().then(() => writeFn())).then(
     (value) => value,
     (err) => {
       throw err
@@ -256,7 +391,12 @@ export function requestSpreadsheetSave(
       })
     }, Math.max(10, timeoutMs))
 
-    store.saveWaiters.set(requestId, { resolve, timer })
+    store.saveWaiters.set(requestId, {
+      vaultPath: canonicalVault,
+      relPath: normalizedRel,
+      resolve,
+      timer
+    })
     try {
       emit(SPREADSHEET_REQUEST_SAVE_EVENT, {
         vaultPath: canonicalVault,
@@ -279,12 +419,19 @@ export function requestSpreadsheetSave(
 
 export function resolveSpreadsheetSaveRequest(
   requestId: string,
-  result: { ok: boolean; error?: string }
+  result: { ok: boolean; error?: string },
+  scope?: { vaultPath?: string; relPath?: string }
 ): boolean {
   if (!requestId) return false
   const store = getViewStore()
   const waiter = store.saveWaiters.get(requestId)
   if (!waiter) return false
+  if (scope?.vaultPath && canonicalizeVaultPath(scope.vaultPath) !== waiter.vaultPath) {
+    return false
+  }
+  if (scope?.relPath && normalizePosixRelPath(scope.relPath) !== waiter.relPath) {
+    return false
+  }
   clearTimeout(waiter.timer)
   store.saveWaiters.delete(requestId)
   waiter.resolve(result)

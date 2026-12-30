@@ -368,7 +368,7 @@ describe('piframe-office backend RPC & path security', () => {
       releaseWrite = () => resolve('done')
     })
     let waited = false
-    const tracked = trackSpreadsheetWrite(vault, 'plan.xlsx', writeGate)
+    const tracked = trackSpreadsheetWrite(vault, 'plan.xlsx', () => writeGate)
     const waiter = waitForInFlightSpreadsheetWrite(vault, 'plan.xlsx').then(() => {
       waited = true
     })
@@ -430,5 +430,136 @@ describe('piframe-office backend RPC & path security', () => {
     expect(timeoutRes.error).toMatch(/timed out/i)
 
     harness.dispose()
+  })
+
+  it('handles remount mountId transitions, serializes concurrent writes lazily, preserves dirty on mid-write edit/conflict, and scopes save resolution by vaultPath/relPath', async () => {
+    const vault = makeTempDir('piframe-office-remount-')
+    const otherVault = makeTempDir('piframe-office-other-')
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Sheet1',
+          cells: { A1: { value: 1 } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5
+        }
+      ],
+      activeSheetIndex: 0
+    }
+    writeFileSync(path.join(vault, 'book.xlsx'), await writeXlsxBuffer(wb))
+    const harness = createHarness(vault)
+    const otherHarness = createHarness(otherVault)
+
+    // Critical #1: mount m1 reaches seq 5 (dirty: false), then remount m2 starts at seq 1 & edits at seq 2 -> MUST mark dirty: true, while stale m1 RPCs are ignored
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'book.xlsx',
+      dirty: true,
+      mountId: 'm1',
+      seq: 4,
+      claimMount: true
+    })
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'book.xlsx',
+      dirty: false,
+      mountId: 'm1',
+      seq: 5
+    })
+    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(false)
+
+    // Remount as m2 starting seq back at 1
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'book.xlsx',
+      dirty: false,
+      mountId: 'm2',
+      seq: 1,
+      claimMount: true
+    })
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'book.xlsx',
+      dirty: true,
+      mountId: 'm2',
+      seq: 2
+    })
+    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(true)
+
+    // Stale RPC from old mount m1 (even with higher seq 6) MUST NOT clobber active mount m2
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'book.xlsx',
+      dirty: false,
+      mountId: 'm1',
+      seq: 6
+    })
+    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(true)
+
+    // Critical #2: trackSpreadsheetWrite accepts lazy thunk and serializes overlapping writes (second does NOT start until first completes)
+    const order: string[] = []
+    let releaseFirst!: () => void
+    const first = trackSpreadsheetWrite(vault, 'book.xlsx', () => {
+      order.push('start-1')
+      return new Promise<string>((resolve) => {
+        releaseFirst = () => {
+          order.push('end-1')
+          resolve('one')
+        }
+      })
+    })
+    const second = trackSpreadsheetWrite(vault, 'book.xlsx', async () => {
+      order.push('start-2')
+      order.push('end-2')
+      return 'two'
+    })
+    await Promise.resolve()
+    expect(order).toEqual(['start-1'])
+    releaseFirst()
+    expect(await Promise.all([first, second])).toEqual(['one', 'two'])
+    expect(order).toEqual(['start-1', 'end-1', 'start-2', 'end-2'])
+
+    // Important #9: conflict write preserves dirty: true
+    const loaded = await harness.call<SpreadsheetFileContentResult>('office.readSpreadsheet', {
+      relPath: 'book.xlsx'
+    })
+    const conflictRes = await harness.call<OfficeWriteResult>('office.writeSpreadsheet', {
+      relPath: 'book.xlsx',
+      workbook: loaded.workbook,
+      expectedHash: 'wrong-hash'
+    })
+    expect(conflictRes.status).toBe('conflict')
+    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(true)
+
+    // Important #4: reportSpreadsheetSaveResult from a DIFFERENT vault cannot resolve vault's pending waiter
+    let capturedReqId = ''
+    const savePromise = requestSpreadsheetSave(
+      vault,
+      'book.xlsx',
+      (_event, payload) => {
+        capturedReqId = payload.requestId
+      },
+      500
+    )
+    const wrongVaultReport = await otherHarness.call<{ resolved: boolean }>(
+      'office.reportSpreadsheetSaveResult',
+      {
+        relPath: 'book.xlsx',
+        requestId: capturedReqId,
+        ok: true
+      }
+    )
+    expect(wrongVaultReport.resolved).toBe(false)
+    const rightVaultReport = await harness.call<{ resolved: boolean }>(
+      'office.reportSpreadsheetSaveResult',
+      {
+        relPath: 'book.xlsx',
+        requestId: capturedReqId,
+        ok: true
+      }
+    )
+    expect(rightVaultReport.resolved).toBe(true)
+    expect(await savePromise).toEqual({ ok: true })
+
+    harness.dispose()
+    otherHarness.dispose()
   })
 })

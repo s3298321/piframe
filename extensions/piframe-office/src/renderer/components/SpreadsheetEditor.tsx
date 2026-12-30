@@ -1364,6 +1364,7 @@ export function SpreadsheetEditor({
   // Window-level Cmd/Ctrl+S (save) and Cmd/Ctrl+F (find) so shortcuts work regardless of focus.
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent): void => {
+      if (editorRootRef.current?.closest('[inert]')) return
       if (!(event.metaKey || event.ctrlKey)) return
       const lowerKey = event.key.toLowerCase()
       if (lowerKey === 's') {
@@ -1621,12 +1622,14 @@ export function SpreadsheetEditor({
     const current = historyRef.current
     const clamped = clampSheetIndex(current.present, index)
     if (current.present.activeSheetIndex !== clamped) {
+      const nextPresent = { ...current.present, activeSheetIndex: clamped }
       const nextHistory: WorkbookHistory = {
         ...current,
-        present: { ...current.present, activeSheetIndex: clamped }
+        present: nextPresent
       }
       historyRef.current = nextHistory
       setHistory(nextHistory)
+      onBaselineReadyRef.current?.(nextPresent)
     }
     persistActiveSheet(current.present, clamped)
     setActiveSheetIndex(clamped)

@@ -1222,4 +1222,200 @@ describe('piframe-office renderer mount bundles', () => {
     expect(saveResults.at(-1)?.ok).toBe(false)
     expect(saveResults.at(-1)?.error).toMatch(/conflict/i)
   })
+
+  it('flushes on unmount without duplicating in-flight saves, ignores wrong-vault requestSave & parked Cmd+S/F, keeps Undo clean after sheet switch, and leaves Word autosave/menu untouched', async () => {
+    const multiDoc = makeSpreadsheetDoc({
+      path: 'sheets/multi-save.xlsx',
+      hash: 'ms-v1',
+      workbook: {
+        activeSheetIndex: 0,
+        sheets: [
+          {
+            name: 'Sheet1',
+            cells: { A1: { value: 'S1', display: 'S1' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 10,
+            colCount: 5
+          },
+          {
+            name: 'Sheet2',
+            cells: { A1: { value: 'S2', display: 'S2' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 10,
+            colCount: 5
+          }
+        ]
+      }
+    })
+    let writeCount = 0
+    let failWrites = false
+    const saveResults: Array<{ requestId: string; ok: boolean; error?: string }> = []
+    const dirtyPayloads: Array<{ mountId?: string; dirty: boolean; claimMount?: boolean }> = []
+
+    const mock = createMockContext(multiDoc.path, async (method, params) => {
+      if (method === 'office.readSpreadsheet') return multiDoc
+      if (method === 'office.setSpreadsheetDirty') {
+        const p = params as { mountId?: string; dirty: boolean; claimMount?: boolean }
+        dirtyPayloads.push(p)
+        return { relPath: multiDoc.path, dirty: p.dirty, revision: 1 }
+      }
+      if (method === 'office.reportSpreadsheetSaveResult') {
+        const p = params as { requestId: string; ok: boolean; error?: string }
+        saveResults.push(p)
+        return { resolved: true }
+      }
+      if (method === 'office.writeSpreadsheet') {
+        writeCount += 1
+        if (failWrites) throw new Error('Disk full')
+        return { status: 'ok', hash: `ms-v${writeCount + 1}`, mtimeMs: Date.now() }
+      }
+      return null
+    })
+
+    const wsHost = document.createElement('div')
+    const mountHost = document.createElement('div')
+    wsHost.appendChild(mountHost)
+    container.appendChild(wsHost)
+
+    await act(async () => {
+      activeCleanup = mountSpreadsheetEditor(mountHost, mock.ctx)
+    })
+    await flushUi()
+
+    // Critical #1: initial load claims mount with a non-empty mountId
+    expect(dirtyPayloads.some((p) => p.claimMount === true && typeof p.mountId === 'string')).toBe(true)
+
+    // Important #6: switch to Sheet2 while clean, edit A1, then Undo -> returns cleanly to Saved
+    const sheet2Tab = [...mountHost.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) =>
+      b.textContent?.includes('Sheet2')
+    )!
+    await act(async () => {
+      sheet2Tab.click()
+    })
+    await flushUi()
+    const a1 = mountHost.querySelector<HTMLElement>('.sheet-cell[data-row="0"][data-col="0"]')!
+    await act(async () => {
+      a1.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushUi()
+    const formulaInput = mountHost.querySelector<HTMLInputElement>('input.sheet-formula-input')!
+    await act(async () => {
+      formulaInput.focus()
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(formulaInput, 'EditedS2')
+      formulaInput.dispatchEvent(new Event('input', { bubbles: true }))
+      formulaInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushUi()
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Unsaved', 'dirty')
+
+    await act(async () => {
+      mountHost.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!.click()
+    })
+    await flushUi()
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saved', 'muted')
+
+    // Important #4: SPREADSHEET_REQUEST_SAVE_EVENT for a different vaultPath is ignored
+    await act(async () => {
+      mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
+        vaultPath: '/some/other/vault',
+        relPath: multiDoc.path,
+        requestId: 'req-other-vault'
+      })
+    })
+    await flushUi()
+    expect(saveResults.some((r) => r.requestId === 'req-other-vault')).toBe(false)
+
+    // Important #8: two parallel requestSave events on a persistent write failure both report error without retrying 3x
+    await act(async () => {
+      a1.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushUi()
+    await act(async () => {
+      formulaInput.focus()
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(formulaInput, 'FailEdit')
+      formulaInput.dispatchEvent(new Event('input', { bubbles: true }))
+      formulaInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushUi()
+    failWrites = true
+    const writesBeforeFail = writeCount
+    await act(async () => {
+      mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
+        vaultPath: mock.ctx.vaultPath,
+        relPath: multiDoc.path,
+        requestId: 'req-fail-1'
+      })
+      mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
+        vaultPath: mock.ctx.vaultPath,
+        relPath: multiDoc.path,
+        requestId: 'req-fail-2'
+      })
+    })
+    await flushUi(50)
+    expect(writeCount - writesBeforeFail).toBe(1)
+    expect(saveResults.find((r) => r.requestId === 'req-fail-1')?.ok).toBe(false)
+    expect(saveResults.find((r) => r.requestId === 'req-fail-2')?.ok).toBe(false)
+    failWrites = false
+
+    // Important #5: parked [inert] ignores window Cmd+S and Cmd+F in SpreadsheetEditor
+    wsHost.setAttribute('inert', '')
+    await flushUi()
+    const writesAfterPark = writeCount
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }))
+    })
+    await flushUi()
+    expect(mountHost.querySelector('.sheet-find-bar')).toBeNull()
+    expect(writeCount).toBe(writesAfterPark)
+    wsHost.removeAttribute('inert')
+
+    // Important #3 & #9: unmount while dirty flushes once
+    await act(async () => {
+      a1.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await flushUi()
+    await act(async () => {
+      formulaInput.focus()
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(formulaInput, 'UnmountFlush')
+      formulaInput.dispatchEvent(new Event('input', { bubbles: true }))
+      formulaInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushUi()
+    const writesBeforeUnmount = writeCount
+    const cleanup = activeCleanup!
+    activeCleanup = null
+    await act(async () => {
+      cleanup()
+    })
+    await flushUi()
+    expect(writeCount).toBe(writesBeforeUnmount + 1)
+
+    // Important #9 (Review Focus #5): Word documents do NOT get a manual Save item and still autosave
+    const wordDoc = makeWordDoc({ path: 'docs/regression.docx', name: 'regression.docx' })
+    const wordMock = createMockContext(wordDoc.path, async (method) => {
+      if (method === 'office.readDocument') return wordDoc
+      if (method === 'office.writeDocument') {
+        return { status: 'ok', hash: 'word-v2', mtimeMs: Date.now() }
+      }
+      return null
+    })
+    const wordHost = document.createElement('div')
+    container.appendChild(wordHost)
+    await act(async () => {
+      activeCleanup = mountWordEditor(wordHost, wordMock.ctx)
+    })
+    await flushUi()
+    expect(wordMock.header.getMenuItems().map((i) => i.label)).toEqual([
+      'Wide text',
+      'Export as PDF'
+    ])
+  })
 })

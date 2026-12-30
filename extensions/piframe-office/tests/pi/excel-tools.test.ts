@@ -1252,7 +1252,7 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
       })
       writeFileSync(path.join(tempDir, relPath), buf)
     })
-    trackSpreadsheetWrite(tempDir, relPath, unmountPromise)
+    trackSpreadsheetWrite(tempDir, relPath, () => unmountPromise)
 
     const readPending = readTool.execute(
       'sync-read-inflight',
@@ -1266,5 +1266,55 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     expect(inflightResult.isError).toBeUndefined()
     expect(inflightResult.content[0]!.text).toContain('FromUnmountFlush')
     expect(emitted).toHaveLength(0)
+
+    // 5. Important #7: excel_edit with dryRun: true while dirty blocks WITHOUT emitting requestSave or touching disk
+    setSpreadsheetDirty(tempDir, relPath, true, { mountId: 'm-dry', seq: 1, claimMount: true })
+    emitted.length = 0
+    const dryRunBlocked = await editTool.execute(
+      'sync-dryrun-dirty',
+      {
+        path: relPath,
+        dryRun: true,
+        operations: [{ op: 'setRange', startCell: 'A1', values: [['DryRunVal']] }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(dryRunBlocked.isError).toBe(true)
+    expect(dryRunBlocked.content[0]!.text).toMatch(/unsaved changes/i)
+    expect(emitted).toHaveLength(0)
+
+    // 6. Important #3: unmounted editor with failed/conflicted save fails fast (<200ms, NOT 5s timeout)
+    setSpreadsheetDirty(tempDir, relPath, true, {
+      mountId: 'm-dry',
+      seq: 2,
+      unmounted: true,
+      error: 'Conflict prevented saving when editor closed'
+    })
+    const startFastFail = performance.now()
+    const fastFailRead = await readTool.execute(
+      'sync-fast-fail',
+      { path: relPath, mode: 'table' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(performance.now() - startFastFail).toBeLessThan(200)
+    expect(fastFailRead.isError).toBe(true)
+    expect(fastFailRead.content[0]!.text).toContain('Conflict prevented saving')
+
+    // 7. Important #9: no host bridge while dirty returns isError: true
+    delete (globalThis as { __PIFRAME__?: unknown }).__PIFRAME__
+    setSpreadsheetDirty(tempDir, relPath, true, { mountId: 'm-nobridge', seq: 1, claimMount: true })
+    const noBridgeRead = await readTool.execute(
+      'sync-no-bridge',
+      { path: relPath, mode: 'table' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(noBridgeRead.isError).toBe(true)
+    expect(noBridgeRead.content[0]!.text).toMatch(/cannot be saved automatically/i)
   })
 })

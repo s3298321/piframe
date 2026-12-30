@@ -12,8 +12,9 @@
 import { statSync } from 'node:fs'
 import path from 'node:path'
 import {
+  clearSpreadsheetDirtyIfVersionMatches,
   getLiveSpreadsheetView,
-  getSpreadsheetDirtyRevision,
+  getSpreadsheetDirtyInfo,
   resolveSpreadsheetSaveRequest,
   setLiveSpreadsheetView,
   setSpreadsheetDirty,
@@ -220,19 +221,45 @@ export function activate(ctx: PiframeMainContext): () => void {
     const normalized = normalizeRelPath(relPath)
     const workbook = validateWorkbookPayload(obj.workbook, 'office.writeSpreadsheet')
     const expectedHash = parseExpectedHash(obj, 'office.writeSpreadsheet')
-    const preWriteRevision = getSpreadsheetDirtyRevision(vaultPath, normalized)
-    return await trackSpreadsheetWrite(
-      vaultPath,
-      normalized,
-      writeOfficeSpreadsheet(vaultPath, normalized, workbook, expectedHash, ctx.files).then(
-        (result) => {
-          if (result.status === 'ok') {
-            setSpreadsheetDirty(vaultPath, normalized, false, preWriteRevision)
+    const unmountMountId = typeof obj.unmountMountId === 'string' ? obj.unmountMountId : undefined
+    return await trackSpreadsheetWrite(vaultPath, normalized, async () => {
+      const preWriteVersion = getSpreadsheetDirtyInfo(vaultPath, normalized).version
+      try {
+        const result = await writeOfficeSpreadsheet(
+          vaultPath,
+          normalized,
+          workbook,
+          expectedHash,
+          ctx.files
+        )
+        if (result.status === 'ok') {
+          if (unmountMountId) {
+            setSpreadsheetDirty(vaultPath, normalized, false, {
+              mountId: unmountMountId,
+              unmounted: true
+            })
+          } else {
+            clearSpreadsheetDirtyIfVersionMatches(vaultPath, normalized, preWriteVersion)
           }
-          return result
+        } else if (unmountMountId) {
+          setSpreadsheetDirty(vaultPath, normalized, true, {
+            mountId: unmountMountId,
+            unmounted: true,
+            error: 'Spreadsheet changed on disk before unsaved edits could be flushed on close.'
+          })
         }
-      )
-    )
+        return result
+      } catch (cause: unknown) {
+        if (unmountMountId) {
+          setSpreadsheetDirty(vaultPath, normalized, true, {
+            mountId: unmountMountId,
+            unmounted: true,
+            error: cause instanceof Error ? cause.message : String(cause)
+          })
+        }
+        throw cause
+      }
+    })
   })
 
   ctx.registerRpc('office.convertToModern', async (params) => {
@@ -380,8 +407,23 @@ export function activate(ctx: PiframeMainContext): () => void {
     const relPath = requireStringParam(obj, 'relPath', 'office.setSpreadsheetDirty')
     const normalized = normalizeRelPath(relPath)
     const dirty = Boolean(obj.dirty)
-    const revision = typeof obj.revision === 'number' ? obj.revision : undefined
-    const recordedRevision = setSpreadsheetDirty(vaultPath, normalized, dirty, revision)
+    const mountId = typeof obj.mountId === 'string' && obj.mountId.length > 0 ? obj.mountId : undefined
+    const seq = typeof obj.seq === 'number' ? obj.seq : undefined
+    const claimMount = Boolean(obj.claimMount)
+    const unmounted = Boolean(obj.unmounted)
+    const error = typeof obj.error === 'string' && obj.error.trim().length > 0 ? obj.error : undefined
+    const legacyRevision = typeof obj.revision === 'number' ? obj.revision : undefined
+
+    const recordedRevision =
+      mountId || claimMount || unmounted
+        ? setSpreadsheetDirty(vaultPath, normalized, dirty, {
+            mountId,
+            seq,
+            claimMount,
+            unmounted,
+            error
+          })
+        : setSpreadsheetDirty(vaultPath, normalized, dirty, legacyRevision)
     return { relPath: normalized, dirty, revision: recordedRevision }
   })
 
@@ -393,14 +435,24 @@ export function activate(ctx: PiframeMainContext): () => void {
     const requestId = requireStringParam(obj, 'requestId', 'office.reportSpreadsheetSaveResult')
     const ok = Boolean(obj.ok)
     const error = typeof obj.error === 'string' && obj.error.trim().length > 0 ? obj.error : undefined
-    if (ok) {
-      const rev =
-        typeof obj.revision === 'number'
-          ? obj.revision
-          : getSpreadsheetDirtyRevision(vaultPath, normalized)
-      setSpreadsheetDirty(vaultPath, normalized, false, rev)
+    const mountId = typeof obj.mountId === 'string' && obj.mountId.length > 0 ? obj.mountId : undefined
+    const seq = typeof obj.seq === 'number' ? obj.seq : undefined
+    const resolved = resolveSpreadsheetSaveRequest(
+      requestId,
+      ok ? { ok: true } : { ok: false, error },
+      { vaultPath, relPath: normalized }
+    )
+    if (resolved && ok) {
+      if (mountId) {
+        setSpreadsheetDirty(vaultPath, normalized, false, { mountId, seq })
+      } else {
+        const rev =
+          typeof obj.revision === 'number'
+            ? obj.revision
+            : getSpreadsheetDirtyInfo(vaultPath, normalized).version
+        setSpreadsheetDirty(vaultPath, normalized, false, rev)
+      }
     }
-    const resolved = resolveSpreadsheetSaveRequest(requestId, ok ? { ok: true } : { ok: false, error })
     return { relPath: normalized, requestId, resolved }
   })
 

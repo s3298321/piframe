@@ -61,6 +61,7 @@ import {
 import { readOfficeFile, writeOfficeSpreadsheet } from '../main/vault/office/index'
 import {
   getLiveSpreadsheetView,
+  getSpreadsheetDirtyInfo,
   isSpreadsheetDirty,
   requestSpreadsheetSave,
   resolveLiveSheetIndex,
@@ -237,9 +238,29 @@ function getMatchingHostBridge(vaultPath: string): PiframeHostBridge | null {
   return bridge
 }
 
-async function ensureSpreadsheetSaved(vaultPath: string, relPath: string): Promise<void> {
+async function ensureSpreadsheetSaved(
+  vaultPath: string,
+  relPath: string,
+  options?: { allowAutoSave?: boolean }
+): Promise<void> {
   await waitForInFlightSpreadsheetWrite(vaultPath, relPath)
-  if (!isSpreadsheetDirty(vaultPath, relPath)) return
+  const dirtyInfo = getSpreadsheetDirtyInfo(vaultPath, relPath)
+  if (!dirtyInfo.dirty) return
+
+  if (options?.allowAutoSave === false) {
+    throw new Error(
+      `Cannot dry-run "${relPath}" while it has unsaved changes in the editor. Please save the file first.`
+    )
+  }
+
+  if (!dirtyInfo.hasActiveEditor) {
+    throw new Error(
+      `Cannot access "${relPath}" while it has unsaved changes: ${
+        dirtyInfo.unmountedError ??
+        'the editor closed before changes were saved. Please reopen and save or resolve conflicts first.'
+      }`
+    )
+  }
 
   const bridge = getMatchingHostBridge(vaultPath)
   if (!bridge || typeof bridge.emit !== 'function') {
@@ -1413,7 +1434,9 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
           let format: 'xlsx' | 'xls' = resolved.ext === 'xls' ? 'xls' : 'xlsx'
 
           if (existed) {
-            await ensureSpreadsheetSaved(resolved.vaultPath, resolved.relPath)
+            await ensureSpreadsheetSaved(resolved.vaultPath, resolved.relPath, {
+              allowAutoSave: !dryRun
+            })
             const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
             if (loaded.kind !== 'spreadsheet') {
               return errorResult(`Cannot edit "${resolved.relPath}": file is not a readable spreadsheet.`)
