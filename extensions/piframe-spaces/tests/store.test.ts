@@ -174,14 +174,17 @@ describe('SpacesStore path containment and asset validation', () => {
     const outsideRootSecret = path.join(tempVault, '.pi', 'piframe-extension-data', 'secret.png')
     fs.writeFileSync(outsideRootSecret, Buffer.from('outside-root-secret'))
     const spaceSymDir = path.join(rootDir, 'spaces', 'space-sym-ancestor')
-    fs.symlinkSync('../..', path.join(spaceSymDir, 'assets'))
+    fs.symlinkSync('..', path.join(spaceSymDir, 'assets'))
+    expect(fs.realpathSync(path.join(spaceSymDir, 'assets'))).toBe(
+      path.join(fs.realpathSync(rootDir), 'spaces')
+    )
     fs.symlinkSync('../../secret.png', path.join(rootDir, 'spaces', 'trace-rel-escape.png'))
 
     expect(() => store.readAsset('space-sym-ancestor', 'assets/trace-rel-escape.png')).toThrow(
-      SpacesValidationError
+      /trace-rel-escape\.png.*escapes allowed root directory/
     )
     expect(() => store.deleteAsset('space-sym-ancestor', 'assets/trace-rel-escape.png')).toThrow(
-      SpacesValidationError
+      /trace-rel-escape\.png.*escapes allowed root directory/
     )
     expect(fs.existsSync(outsideRootSecret)).toBe(true)
   })
