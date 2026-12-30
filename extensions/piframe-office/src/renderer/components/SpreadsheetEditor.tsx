@@ -38,11 +38,13 @@ import {
   deleteSheet,
   duplicateSheet,
   filterByCellValue,
+  findInvalidCells,
   formatCellDisplay,
   formatCellRef,
   formatRangeRef,
   getAutoFilterColumnStats,
   getAutoFilterStatusSummary,
+  getCellDataValidation,
   hasActiveColumnFilters,
   insertCol,
   insertRow,
@@ -54,6 +56,7 @@ import {
   recalculateWorkbook,
   redoHistory,
   renameSheet,
+  resolveValidationListOptions,
   serializeRangeToTsv,
   setAutoFilterColumnFilter,
   setCellInput,
@@ -64,6 +67,7 @@ import {
   toggleAutoFilter,
   toggleMergeRange,
   undoHistory,
+  validateCellInput,
   type CellCoord,
   type CellRange,
   type SortDirection,
@@ -83,6 +87,11 @@ import {
   ToolbarSeparator
 } from '@piframe/ui/react'
 import { AutoFilterMenu } from './AutoFilterMenu'
+import { DataValidationDropdown } from './DataValidationDropdown'
+import {
+  DataValidationAlertDialog,
+  type PendingValidationAlert
+} from './DataValidationAlertDialog'
 import { resolveSpreadsheetSheetIndex, saveSpreadsheetSheetState } from '../view-state'
 
 const MIN_ROWS = 100
@@ -402,6 +411,16 @@ export function SpreadsheetEditor({
     x: number
     y: number
   } | null>(null)
+  const [dvDropdown, setDvDropdown] = useState<{
+    row: number
+    col: number
+    x: number
+    y: number
+    minWidth: number
+  } | null>(null)
+  const [pendingValidationAlert, setPendingValidationAlert] =
+    useState<PendingValidationAlert | null>(null)
+  const [showInvalidHighlight, setShowInvalidHighlight] = useState(false)
 
   const [resizingCol, setResizingCol] = useState<{ col: number; width: number } | null>(null)
   const [viewport, setViewport] = useState({
@@ -500,12 +519,30 @@ export function SpreadsheetEditor({
     () => findContainingMerge(activeSheet.merges, anchor.row, anchor.col),
     [activeSheet.merges, anchor.row, anchor.col]
   )
-  const activeAddress = formatCellRef(
-    activeMerge ? activeMerge.startRow : anchor.row,
-    activeMerge ? activeMerge.startCol : anchor.col
+  const activeCellAnchor = useMemo<CellCoord>(
+    () => ({
+      row: activeMerge ? activeMerge.startRow : anchor.row,
+      col: activeMerge ? activeMerge.startCol : anchor.col
+    }),
+    [activeMerge, anchor.row, anchor.col]
   )
+  const activeAddress = formatCellRef(activeCellAnchor.row, activeCellAnchor.col)
   const activeCell = activeSheet.cells[activeAddress]
   const activeStyle = activeCell?.style
+
+  const activeCellValidation = useMemo(
+    () => getCellDataValidation(activeSheet, activeCellAnchor.row, activeCellAnchor.col),
+    [activeSheet, activeCellAnchor.row, activeCellAnchor.col]
+  )
+
+  const invalidCellsMap = useMemo(() => {
+    const map = new Map<string, string>()
+    if (!showInvalidHighlight) return map
+    for (const entry of findInvalidCells(workbook, safeSheetIndex)) {
+      map.set(entry.address, entry.message)
+    }
+    return map
+  }, [showInvalidHighlight, workbook, safeSheetIndex])
 
   const activeSheetRef = useRef(activeSheet)
   activeSheetRef.current = activeSheet
@@ -534,6 +571,8 @@ export function SpreadsheetEditor({
     setColorMenu(null)
     setContextMenu(null)
     setAutoFilterMenu(null)
+    setDvDropdown(null)
+    setPendingValidationAlert(null)
     setRenamingSheetIdx(null)
     setBannerDismissed(false)
   }, [vaultPath, file.path, file.workbook, reloadVersion])
@@ -735,6 +774,24 @@ export function SpreadsheetEditor({
       const prevRaw = getRawCellText(existing)
 
       if (current.value !== prevRaw) {
+        const validation = validateCellInput(
+          workbook,
+          safeSheetIndex,
+          current.row,
+          current.col,
+          current.value
+        )
+        if (!validation.valid && validation.rule?.showErrorMessage !== false) {
+          setEditing(null)
+          setPendingValidationAlert({
+            row: current.row,
+            col: current.col,
+            rawInput: current.value,
+            move,
+            result: validation
+          })
+          return
+        }
         const nextWb = setCellInput(workbook, safeSheetIndex, current.row, current.col, current.value)
         commitWorkbook(nextWb)
       }
@@ -755,6 +812,48 @@ export function SpreadsheetEditor({
     },
     [workbook, safeSheetIndex, commitWorkbook, totalRows, totalCols, scrollCellIntoView]
   )
+
+  const handleValidationAlertRetry = useCallback((): void => {
+    const pending = pendingValidationAlert
+    if (!pending) return
+    setPendingValidationAlert(null)
+    startInlineEdit(pending.row, pending.col, pending.rawInput)
+    requestAnimationFrame(() => {
+      const input = cellEditorRef.current
+      if (input) {
+        input.focus()
+        input.select()
+      }
+    })
+  }, [pendingValidationAlert, startInlineEdit])
+
+  const handleValidationAlertContinue = useCallback((): void => {
+    const pending = pendingValidationAlert
+    if (!pending) return
+    setPendingValidationAlert(null)
+    const nextWb = setCellInput(workbook, safeSheetIndex, pending.row, pending.col, pending.rawInput)
+    commitWorkbook(nextWb)
+    if (pending.move) {
+      const nextRow =
+        pending.move.dRow !== 0
+          ? stepVisibleRow(pending.row, pending.move.dRow, totalRows, hiddenRowSetRef.current)
+          : Math.min(Math.max(0, pending.row), totalRows - 1)
+      const nextCol = Math.min(Math.max(0, pending.col + pending.move.dCol), totalCols - 1)
+      setAnchor({ row: nextRow, col: nextCol })
+      setFocusCell({ row: nextRow, col: nextCol })
+      scrollCellIntoView(nextRow, nextCol)
+    }
+    requestAnimationFrame(() => viewportRef.current?.focus())
+  }, [pendingValidationAlert, workbook, safeSheetIndex, commitWorkbook, totalRows, totalCols, scrollCellIntoView])
+
+  const handleValidationAlertCancel = useCallback((): void => {
+    const pending = pendingValidationAlert
+    if (!pending) return
+    setPendingValidationAlert(null)
+    const existing = activeSheetRef.current.cells[formatCellRef(pending.row, pending.col)]
+    setFormulaDraft(getRawCellText(existing))
+    requestAnimationFrame(() => viewportRef.current?.focus())
+  }, [pendingValidationAlert])
 
   const cancelInlineEdit = useCallback((): void => {
     if (!editingRef.current) return
@@ -1149,8 +1248,31 @@ export function SpreadsheetEditor({
         setContextMenu(null)
         setColorMenu(null)
         setAutoFilterMenu(null)
+        setDvDropdown(null)
         setFindOpen(false)
         return
+      }
+
+      if (event.altKey && key === 'ArrowDown') {
+        const merge = findContainingMerge(activeSheetRef.current.merges, anchor.row, anchor.col)
+        const targetRow = merge ? merge.startRow : anchor.row
+        const targetCol = merge ? merge.startCol : anchor.col
+        const rule = getCellDataValidation(activeSheetRef.current, targetRow, targetCol)
+        if (rule && rule.type === 'list' && rule.showDropDown !== false) {
+          event.preventDefault()
+          const cellEl = viewportRef.current?.querySelector<HTMLElement>(
+            `.sheet-cell[data-row="${targetRow}"][data-col="${targetCol}"]`
+          )
+          const rect = cellEl?.getBoundingClientRect()
+          setDvDropdown({
+            row: targetRow,
+            col: targetCol,
+            x: rect ? rect.left : 48,
+            y: rect ? rect.bottom + 2 : 120,
+            minWidth: rect ? Math.max(rect.width, 160) : 180
+          })
+          return
+        }
       }
 
       if (key === 'F2') {
@@ -1273,6 +1395,8 @@ export function SpreadsheetEditor({
     setFocusCell({ row: 0, col: 0 })
     setContextMenu(null)
     setAutoFilterMenu(null)
+    setDvDropdown(null)
+    setPendingValidationAlert(null)
     setRenamingSheetIdx(null)
     if (viewportRef.current) {
       viewportRef.current.scrollLeft = 0
@@ -2030,6 +2154,22 @@ export function SpreadsheetEditor({
             }
           }}
         />
+        {showInvalidHighlight && (
+          <div className="sheet-dv-invalid-pill" role="status">
+            <span>
+              {invalidCellsMap.size === 0
+                ? '0 invalid cells'
+                : `${invalidCellsMap.size} invalid cell${invalidCellsMap.size === 1 ? '' : 's'}`}
+            </span>
+            <button
+              type="button"
+              className="sheet-dv-invalid-pill-hide"
+              onClick={() => setShowInvalidHighlight(false)}
+            >
+              Hide
+            </button>
+          </div>
+        )}
       </div>
 
       <div
@@ -2206,12 +2346,21 @@ export function SpreadsheetEditor({
               const colSort =
                 isFilterHeader && autoFilter.sort?.col === item.col ? autoFilter.sort : undefined
               const colFilterMenuOpen = isFilterHeader && autoFilterMenu?.col === item.col
+              const invalidReason = showInvalidHighlight ? invalidCellsMap.get(item.address) : undefined
+              const isDvDropdownCell =
+                item.row === activeCellAnchor.row &&
+                item.col === activeCellAnchor.col &&
+                activeCellValidation?.type === 'list' &&
+                activeCellValidation.showDropDown !== false &&
+                !editing
 
               const classNames = [
                 'sheet-cell',
                 `align-${align}`,
                 style?.wrap ? 'wrap' : '',
                 isFilterHeader ? 'has-filter-btn' : '',
+                isDvDropdownCell ? 'has-dv-btn' : '',
+                invalidReason ? 'sheet-cell-invalid' : '',
                 isCurrentMatch ? 'match-current' : isMatch ? 'match' : ''
               ]
                 .filter(Boolean)
@@ -2226,6 +2375,7 @@ export function SpreadsheetEditor({
                   data-cell={item.address}
                   data-row={item.row}
                   data-col={item.col}
+                  title={invalidReason}
                   aria-selected={isSelected}
                   onMouseDown={(event) => {
                     if (event.button !== 0) return
@@ -2233,6 +2383,7 @@ export function SpreadsheetEditor({
                     setContextMenu(null)
                     setColorMenu(null)
                     setAutoFilterMenu(null)
+                    setDvDropdown(null)
                     if (editingRef.current) {
                       if (editingRef.current.row === item.row && editingRef.current.col === item.col) {
                         return
@@ -2294,7 +2445,46 @@ export function SpreadsheetEditor({
                     setContextMenu({ kind: 'cell', x: pos.x, y: pos.y, row: item.row, col: item.col })
                   }}
                 >
-                  <span className="sheet-cell-text">{display}</span>
+                    <span className="sheet-cell-text">{display}</span>
+                  {isDvDropdownCell && (
+                    <button
+                      type="button"
+                      className={`sheet-dv-dropdown-btn${isFilterHeader ? ' with-filter' : ''}${
+                        dvDropdown?.row === item.row && dvDropdown?.col === item.col ? ' open' : ''
+                      }`}
+                      aria-label="Open dropdown list"
+                      aria-expanded={dvDropdown?.row === item.row && dvDropdown?.col === item.col}
+                      aria-haspopup="listbox"
+                      title="Select from list (Alt+Down)"
+                      onMouseDown={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                      }}
+                      onClick={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        if (editingRef.current) commitInlineEdit()
+                        setContextMenu(null)
+                        setColorMenu(null)
+                        setAutoFilterMenu(null)
+                        if (dvDropdown?.row === item.row && dvDropdown?.col === item.col) {
+                          setDvDropdown(null)
+                          return
+                        }
+                        const cellEl = (event.currentTarget as HTMLButtonElement).parentElement
+                        const rect = cellEl?.getBoundingClientRect()
+                        setDvDropdown({
+                          row: item.row,
+                          col: item.col,
+                          x: rect ? rect.left : event.clientX,
+                          y: rect ? rect.bottom + 2 : event.clientY + 4,
+                          minWidth: rect ? Math.max(rect.width, 160) : 180
+                        })
+                      }}
+                    >
+                      <Icon name="chevronDown" size={11} />
+                    </button>
+                  )}
                   {isFilterHeader && (
                     <button
                       type="button"
@@ -2366,6 +2556,29 @@ export function SpreadsheetEditor({
                 height: activeCellBox.height
               }}
             />
+
+            {activeCellValidation?.showInputMessage &&
+              (activeCellValidation.promptTitle || activeCellValidation.prompt) &&
+              !editing &&
+              !dvDropdown &&
+              !contextMenu &&
+              !pendingValidationAlert && (
+                <div
+                  className="sheet-dv-prompt"
+                  role="status"
+                  style={{
+                    left: activeCellBox.left,
+                    top: activeCellBox.top + activeCellBox.height + 4
+                  }}
+                >
+                  {activeCellValidation.promptTitle && (
+                    <div className="sheet-dv-prompt-title">{activeCellValidation.promptTitle}</div>
+                  )}
+                  {activeCellValidation.prompt && (
+                    <div className="sheet-dv-prompt-body">{activeCellValidation.prompt}</div>
+                  )}
+                </div>
+              )}
 
             {editing && !editing.fromFormulaBar && (
               <input
@@ -2499,6 +2712,55 @@ export function SpreadsheetEditor({
             />
           )
         })()}
+
+      {dvDropdown &&
+        (() => {
+          const rule = getCellDataValidation(activeSheet, dvDropdown.row, dvDropdown.col)
+          if (!rule || rule.type !== 'list' || rule.showDropDown === false) return null
+          const resolved = resolveValidationListOptions(
+            workbook,
+            safeSheetIndex,
+            dvDropdown.row,
+            dvDropdown.col,
+            rule
+          )
+          const cell = activeSheet.cells[formatCellRef(dvDropdown.row, dvDropdown.col)]
+          const currentDisplay = getCellDisplayText(cell)
+          return (
+            <DataValidationDropdown
+              key={`${safeSheetIndex}:${dvDropdown.row}:${dvDropdown.col}`}
+              resolved={resolved}
+              currentDisplay={currentDisplay}
+              x={dvDropdown.x}
+              y={dvDropdown.y}
+              minWidth={dvDropdown.minWidth}
+              ownerRoot={editorRootRef.current}
+              onSelect={(val) => {
+                const nextWb = setCellInput(
+                  workbook,
+                  safeSheetIndex,
+                  dvDropdown.row,
+                  dvDropdown.col,
+                  val
+                )
+                commitWorkbook(nextWb)
+                setDvDropdown(null)
+                requestAnimationFrame(() => viewportRef.current?.focus())
+              }}
+              onClose={() => {
+                setDvDropdown(null)
+                viewportRef.current?.focus()
+              }}
+            />
+          )
+        })()}
+
+      <DataValidationAlertDialog
+        pending={pendingValidationAlert}
+        onRetry={handleValidationAlertRetry}
+        onContinue={handleValidationAlertContinue}
+        onCancel={handleValidationAlertCancel}
+      />
 
       {contextMenu && (
         <div
@@ -2678,6 +2940,19 @@ export function SpreadsheetEditor({
                 <span>{autoFilterActive ? 'Turn Off Filter' : 'Filter'}</span>
                 <span className="workspace-menu-hint">{modSymbol}⇧L</span>
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                onClick={() => {
+                  setContextMenu(null)
+                  setShowInvalidHighlight((prev) => !prev)
+                }}
+              >
+                <span>
+                  {showInvalidHighlight ? '✓ Highlight invalid cells' : 'Highlight invalid cells'}
+                </span>
+              </button>
               {onAskAbout && (
                 <>
                   <div className="sheet-context-sep" />
@@ -2827,6 +3102,19 @@ export function SpreadsheetEditor({
               >
                 <span>{autoFilterActive ? 'Turn Off Filter' : 'Filter'}</span>
                 <span className="workspace-menu-hint">{modSymbol}⇧L</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                onClick={() => {
+                  setContextMenu(null)
+                  setShowInvalidHighlight((prev) => !prev)
+                }}
+              >
+                <span>
+                  {showInvalidHighlight ? '✓ Highlight invalid cells' : 'Highlight invalid cells'}
+                </span>
               </button>
               <div className="sheet-context-sep" />
               <button
