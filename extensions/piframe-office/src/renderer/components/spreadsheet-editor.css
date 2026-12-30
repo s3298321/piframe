@@ -2,6 +2,7 @@
 
 .sheet-editor {
   --sheet-default-fg: #ffffff;
+  --sheet-border-fg: rgba(255, 255, 255, 0.58);
   position: relative;
   flex: 1;
   min-width: 0;
@@ -17,6 +18,7 @@
 :root[data-appearance='light'] .sheet-editor,
 :root[data-theme='panda'] .sheet-editor {
   --sheet-default-fg: #000000;
+  --sheet-border-fg: rgba(0, 0, 0, 0.75);
 }
 
 .sheet-banner-text {
@@ -313,6 +315,20 @@
   align-items: flex-start;
   padding-block: 3px;
   overflow: hidden;
+}
+
+.sheet-cell.valign-top {
+  align-items: flex-start;
+  padding-top: 3px;
+}
+
+.sheet-cell.valign-middle {
+  align-items: center;
+}
+
+.sheet-cell.valign-bottom {
+  align-items: flex-end;
+  padding-bottom: 3px;
 }
 
 .sheet-cell.align-left {
@@ -1451,4 +1467,179 @@
   font-size: 12.5px;
   outline: none;
   box-sizing: border-box;
+}
+
+/* ============================================================================
+   Borders & Cell Format Popovers
+   ============================================================================ */
+
+.sheet-borders-popover,
+.sheet-format-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 2100;
+  width: 224px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-md, 8px);
+  background: var(--card);
+  color: var(--fg);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sheet-borders-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.sheet-borders-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  background-clip: padding-box;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.sheet-borders-preset-btn:hover {
+  background: var(--chip-bg);
+  border-color: var(--accent);
+}
+
+.sheet-borders-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.sheet-borders-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sheet-borders-swatches {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.sheet-border-color-auto {
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  background-clip: padding-box;
+  color: var(--fg);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sheet-border-color-auto.active,
+.sheet-border-color-auto:hover {
+  border-color: var(--accent);
+  background: var(--chip-bg);
+}
+
+.sheet-border-color-swatch {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sheet-border-color-swatch.active,
+.sheet-border-color-swatch:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.sheet-format-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sheet-format-label {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.sheet-format-select {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.sheet-format-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sheet-format-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  background-clip: padding-box;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sheet-format-icon-btn:hover:not(:disabled),
+.sheet-format-icon-btn.active {
+  background: var(--chip-bg);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sheet-format-icon-btn:disabled {
+  color: color-mix(in srgb, var(--muted) 55%, transparent);
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  cursor: default;
+}
+
+.sheet-format-indent-val {
+  min-width: 18px;
+  text-align: center;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
 }

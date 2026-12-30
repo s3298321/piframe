@@ -14,6 +14,9 @@ import type {
   ChatQuote,
   ExtensionRpcApi,
   LiveSpreadsheetViewInfo,
+  SpreadsheetBorderPreset,
+  SpreadsheetBorderSide,
+  SpreadsheetBorderStyle,
   SpreadsheetCellData,
   SpreadsheetCellStyle,
   SpreadsheetColumnFilter,
@@ -21,17 +24,20 @@ import type {
   SpreadsheetMergeRange,
   SpreadsheetSelectSheetPayload,
   SpreadsheetSheetData,
+  SpreadsheetVerticalAlign,
   SpreadsheetWorkbookData
 } from '@shared/types'
 import { SPREADSHEET_SELECT_SHEET_EVENT } from '@shared/types'
 import {
   addSheet,
+  applyRangeBorders,
   applyRangeStyle,
   canRedo,
   canUndo,
   clearAllAutoFilters,
   clearDataValidation,
   clearRange,
+  clearRangeFormatting,
   colIndexToLetters,
   createHistory,
   deleteCol,
@@ -145,6 +151,71 @@ const FILL_COLOR_SWATCHES = [
   '#2e1f47',
   '#ede9fe'
 ]
+
+const BORDER_COLOR_SWATCHES = [
+  '#111827',
+  '#64748B',
+  '#DC2626',
+  '#D97706',
+  '#16A34A',
+  '#2563EB',
+  '#7C3AED'
+]
+
+const BORDER_STYLE_OPTIONS: ReadonlyArray<{ label: string; value: SpreadsheetBorderStyle }> = [
+  { label: 'Thin', value: 'thin' },
+  { label: 'Medium', value: 'medium' },
+  { label: 'Thick', value: 'thick' },
+  { label: 'Dashed', value: 'dashed' },
+  { label: 'Dotted', value: 'dotted' },
+  { label: 'Double', value: 'double' }
+]
+
+const BORDER_PRESETS: ReadonlyArray<{ preset: SpreadsheetBorderPreset; label: string }> = [
+  { preset: 'all', label: 'All borders' },
+  { preset: 'outer', label: 'Outer box borders' },
+  { preset: 'inner', label: 'Inner grid borders' },
+  { preset: 'top', label: 'Top border' },
+  { preset: 'bottom', label: 'Bottom border' },
+  { preset: 'left', label: 'Left border' },
+  { preset: 'right', label: 'Right border' },
+  { preset: 'topAndBottom', label: 'Top and bottom borders' },
+  { preset: 'topAndDoubleBottom', label: 'Top and double bottom borders' },
+  { preset: 'none', label: 'Clear borders' }
+]
+
+const FONT_FAMILY_OPTIONS: ReadonlyArray<string> = [
+  'Arial',
+  'Calibri',
+  'Helvetica',
+  'Inter',
+  'Georgia',
+  'Times New Roman',
+  'Courier New',
+  'Menlo'
+]
+
+const FONT_SIZE_OPTIONS: ReadonlyArray<number> = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36]
+
+function borderSideToCss(side: SpreadsheetBorderSide | undefined): string | undefined {
+  if (!side) return undefined
+  const color = side.color || 'var(--sheet-border-fg)'
+  switch (side.style) {
+    case 'medium':
+      return `2px solid ${color}`
+    case 'thick':
+      return `3px solid ${color}`
+    case 'dashed':
+      return `1px dashed ${color}`
+    case 'dotted':
+      return `1px dotted ${color}`
+    case 'double':
+      return `3px double ${color}`
+    case 'thin':
+    default:
+      return `1px solid ${color}`
+  }
+}
 
 const NUMBER_FORMAT_OPTIONS: ReadonlyArray<{ label: string; value: string }> = [
   { label: 'General', value: '' },
@@ -449,6 +520,90 @@ function AlignIcon({ kind }: { kind: 'left' | 'center' | 'right' }): JSX.Element
   )
 }
 
+function VerticalAlignIcon({ kind }: { kind: SpreadsheetVerticalAlign }): JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width={14}
+      height={14}
+      aria-hidden="true"
+      focusable="false"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+    >
+      {kind === 'top' && (
+        <>
+          <path d="M3 3.5h10" />
+          <path d="M4.5 6.5h7" />
+        </>
+      )}
+      {kind === 'middle' && (
+        <>
+          <path d="M3 6.5h10" />
+          <path d="M4.5 9.5h7" />
+        </>
+      )}
+      {kind === 'bottom' && (
+        <>
+          <path d="M4.5 9.5h7" />
+          <path d="M3 12.5h10" />
+        </>
+      )}
+    </svg>
+  )
+}
+
+function BorderPresetIcon({ preset }: { preset: SpreadsheetBorderPreset }): JSX.Element {
+  const showOuterTop =
+    preset === 'all' ||
+    preset === 'outer' ||
+    preset === 'top' ||
+    preset === 'topAndBottom' ||
+    preset === 'topAndDoubleBottom'
+  const showOuterBottom =
+    preset === 'all' || preset === 'outer' || preset === 'bottom' || preset === 'topAndBottom'
+  const showDoubleBottom = preset === 'topAndDoubleBottom'
+  const showOuterLeft = preset === 'all' || preset === 'outer' || preset === 'left'
+  const showOuterRight = preset === 'all' || preset === 'outer' || preset === 'right'
+  const showInner = preset === 'all' || preset === 'inner'
+  return (
+    <svg
+      viewBox="0 0 14 14"
+      width={14}
+      height={14}
+      aria-hidden="true"
+      focusable="false"
+      fill="none"
+      stroke="currentColor"
+    >
+      <rect
+        x="1.5"
+        y="1.5"
+        width="11"
+        height="11"
+        strokeWidth="1"
+        strokeDasharray="1.5 1.5"
+        opacity="0.32"
+      />
+      <path d="M7 2v10M2 7h10" strokeWidth="1" strokeDasharray="1.5 1.5" opacity="0.28" />
+      {showOuterTop && <path d="M1.5 1.5h11" strokeWidth="1.6" strokeLinecap="square" />}
+      {showOuterBottom && <path d="M1.5 12.5h11" strokeWidth="1.6" strokeLinecap="square" />}
+      {showDoubleBottom && (
+        <>
+          <path d="M1.5 10.5h11" strokeWidth="1" strokeLinecap="square" />
+          <path d="M1.5 12.8h11" strokeWidth="1" strokeLinecap="square" />
+        </>
+      )}
+      {showOuterLeft && <path d="M1.5 1.5v11" strokeWidth="1.6" strokeLinecap="square" />}
+      {showOuterRight && <path d="M12.5 1.5v11" strokeWidth="1.6" strokeLinecap="square" />}
+      {showInner && <path d="M7 1.5v11M1.5 7h11" strokeWidth="1.4" />}
+      {preset === 'none' && <path d="M2.5 11.5L11.5 2.5" strokeWidth="1.4" strokeLinecap="round" />}
+    </svg>
+  )
+}
+
 /**
  * Virtualized Spreadsheet Editor for `.xlsx` and `.xls` workbooks with live formula recalculation,
  * formatting toolbar, formula bar, sheet tabs, and full keyboard navigation.
@@ -480,6 +635,10 @@ export function SpreadsheetEditor({
   const [editing, setEditing] = useState<EditingState | null>(null)
   const [formulaDraft, setFormulaDraft] = useState('')
   const [colorMenu, setColorMenu] = useState<'color' | 'fill' | null>(null)
+  const [bordersMenuOpen, setBordersMenuOpen] = useState(false)
+  const [formatMenuOpen, setFormatMenuOpen] = useState(false)
+  const [borderDrawStyle, setBorderDrawStyle] = useState<SpreadsheetBorderStyle>('thin')
+  const [borderDrawColor, setBorderDrawColor] = useState<string>('')
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [renamingSheetIdx, setRenamingSheetIdx] = useState<number | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
@@ -715,6 +874,8 @@ export function SpreadsheetEditor({
     setFocusCell({ row: 0, col: 0 })
     setEditing(null)
     setColorMenu(null)
+    setBordersMenuOpen(false)
+    setFormatMenuOpen(false)
     setContextMenu(null)
     setAutoFilterMenu(null)
     setDvDropdown(null)
@@ -1031,12 +1192,19 @@ export function SpreadsheetEditor({
 
   // Close popovers and context menus on outside click or Escape.
   useEffect(() => {
-    if (!colorMenu && !contextMenu && !freezeMenuOpen) return
+    if (!colorMenu && !bordersMenuOpen && !formatMenuOpen && !contextMenu && !freezeMenuOpen) return
     const onPointerDown = (event: PointerEvent): void => {
       if (editorRootRef.current?.closest('[inert]')) return
       const target = event.target as Node | null
-      if ((colorMenu || freezeMenuOpen) && toolbarRef.current && target && !toolbarRef.current.contains(target)) {
+      if (
+        (colorMenu || bordersMenuOpen || formatMenuOpen || freezeMenuOpen) &&
+        toolbarRef.current &&
+        target &&
+        !toolbarRef.current.contains(target)
+      ) {
         setColorMenu(null)
+        setBordersMenuOpen(false)
+        setFormatMenuOpen(false)
         setFreezeMenuOpen(false)
       }
       if (contextMenu && contextMenuRef.current && target && !contextMenuRef.current.contains(target)) {
@@ -1047,6 +1215,8 @@ export function SpreadsheetEditor({
       if (editorRootRef.current?.closest('[inert]')) return
       if (event.key === 'Escape') {
         setColorMenu(null)
+        setBordersMenuOpen(false)
+        setFormatMenuOpen(false)
         setFreezeMenuOpen(false)
         setContextMenu(null)
       }
@@ -1057,7 +1227,7 @@ export function SpreadsheetEditor({
       document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [colorMenu, contextMenu, freezeMenuOpen])
+  }, [colorMenu, bordersMenuOpen, formatMenuOpen, contextMenu, freezeMenuOpen])
 
   // Finalize drag selection on window mouseup.
   useEffect(() => {
@@ -1118,11 +1288,57 @@ export function SpreadsheetEditor({
   // Styling actions on current selection.
   const applyStyle = useCallback(
     (patch: Partial<SpreadsheetCellStyle>): void => {
-      const next = applyRangeStyle(workbook, safeSheetIndex, selectionRef.current, patch)
+      const currentWb = historyRef.current.present
+      const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+      const next = applyRangeStyle(currentWb, sheetIdx, selectionRef.current, patch)
       commitWorkbook(next)
     },
-    [workbook, safeSheetIndex, commitWorkbook]
+    [commitWorkbook]
   )
+
+  const handleAdjustIndent = useCallback(
+    (delta: 1 | -1): void => {
+      const currentWb = historyRef.current.present
+      const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+      const sheet = currentWb.sheets[sheetIdx]
+      if (!sheet) return
+      const range = selectionRef.current
+      const merge = findContainingMerge(sheet.merges, range.startRow, range.startCol)
+      const r = merge ? merge.startRow : range.startRow
+      const c = merge ? merge.startCol : range.startCol
+      const currentIndent = sheet.cells[formatCellRef(r, c)]?.style?.indent ?? 0
+      const nextIndent = Math.min(15, Math.max(0, currentIndent + delta))
+      if (nextIndent === currentIndent) return
+      const next = applyRangeStyle(currentWb, sheetIdx, range, { indent: nextIndent })
+      commitWorkbook(next)
+    },
+    [commitWorkbook]
+  )
+
+  const handleApplyBorders = useCallback(
+    (preset: SpreadsheetBorderPreset): void => {
+      const currentWb = historyRef.current.present
+      const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+      const side: Partial<SpreadsheetBorderSide> = {
+        style: borderDrawStyle,
+        ...(borderDrawColor ? { color: borderDrawColor } : {})
+      }
+      const next = applyRangeBorders(currentWb, sheetIdx, selectionRef.current, preset, side)
+      commitWorkbook(next)
+      setBordersMenuOpen(false)
+      viewportRef.current?.focus()
+    },
+    [borderDrawStyle, borderDrawColor, commitWorkbook]
+  )
+
+  const handleClearFormatting = useCallback((): void => {
+    const currentWb = historyRef.current.present
+    const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+    const next = clearRangeFormatting(currentWb, sheetIdx, selectionRef.current)
+    commitWorkbook(next)
+    setFormatMenuOpen(false)
+    viewportRef.current?.focus()
+  }, [commitWorkbook])
 
   const handleToggleMerge = useCallback((): void => {
     const next = toggleMergeRange(workbook, safeSheetIndex, selectionRef.current)
@@ -1450,7 +1666,12 @@ export function SpreadsheetEditor({
         void copySelectionToClipboard()
         return
       }
-      if (mod && lowerKey === 'x') {
+      if (mod && event.shiftKey && lowerKey === 'x') {
+        event.preventDefault()
+        applyStyle({ strike: !activeStyle?.strike })
+        return
+      }
+      if (mod && !event.shiftKey && lowerKey === 'x') {
         event.preventDefault()
         void cutSelectionToClipboard()
         return
@@ -1485,6 +1706,9 @@ export function SpreadsheetEditor({
         event.preventDefault()
         setContextMenu(null)
         setColorMenu(null)
+        setBordersMenuOpen(false)
+        setFormatMenuOpen(false)
+        setFreezeMenuOpen(false)
         setAutoFilterMenu(null)
         setDvDropdown(null)
         setFindOpen(false)
@@ -1584,6 +1808,7 @@ export function SpreadsheetEditor({
       activeStyle?.bold,
       activeStyle?.italic,
       activeStyle?.underline,
+      activeStyle?.strike,
       handleRedo,
       handleUndo,
       copySelectionToClipboard,
@@ -1645,6 +1870,9 @@ export function SpreadsheetEditor({
     setAnchor({ row: 0, col: 0 })
     setFocusCell({ row: 0, col: 0 })
     setContextMenu(null)
+    setColorMenu(null)
+    setBordersMenuOpen(false)
+    setFormatMenuOpen(false)
     setAutoFilterMenu(null)
     setDvDropdown(null)
     setPendingValidationAlert(null)
@@ -2124,17 +2352,13 @@ export function SpreadsheetEditor({
     const isMatch = findMatchSet.has(item.address)
     const isCurrentMatch = currentMatchAddress === item.address
 
-    const inlineStyle: CSSProperties = {
-      left: item.left,
-      top: item.top,
-      width: item.width,
-      height: item.height,
-      fontWeight: style?.bold ? 700 : undefined,
-      fontStyle: style?.italic ? 'italic' : undefined,
-      textDecoration: style?.underline ? 'underline' : undefined,
-      color: style?.color || undefined,
-      backgroundColor: style?.fill || undefined
-    }
+    const textDecorationParts: string[] = []
+    if (style?.underline) textDecorationParts.push('underline')
+    if (style?.strike) textDecorationParts.push('line-through')
+    const textDecoration = textDecorationParts.length > 0 ? textDecorationParts.join(' ') : undefined
+    const scaledFontSize = style?.fontSize
+      ? `${Math.round(style.fontSize * (12.5 / 11) * 10) / 10}px`
+      : undefined
 
     const isFilterHeader =
       autoFilter !== undefined &&
@@ -2153,10 +2377,44 @@ export function SpreadsheetEditor({
       activeCellValidation.showDropDown !== false &&
       !editing
 
+    const indentLevel = style?.indent && style.indent > 0 ? style.indent : 0
+    const baseRightPad =
+      isFilterHeader && isDvDropdownCell ? 44 : isDvDropdownCell ? 24 : isFilterHeader ? 22 : 6
+    const paddingLeft = indentLevel > 0 && align !== 'right' ? 6 + indentLevel * 12 : undefined
+    const paddingRight =
+      indentLevel > 0 && align === 'right' ? baseRightPad + indentLevel * 12 : undefined
+
+    const inlineStyle: CSSProperties = {
+      left: item.left,
+      top: item.top,
+      width: item.width,
+      height: item.height,
+      fontWeight: style?.bold ? 700 : undefined,
+      fontStyle: style?.italic ? 'italic' : undefined,
+      textDecoration,
+      fontSize: scaledFontSize,
+      fontFamily: style?.fontFamily || undefined,
+      color: style?.color || undefined,
+      backgroundColor: style?.fill || undefined,
+      paddingLeft,
+      paddingRight,
+      borderTop: borderSideToCss(style?.borders?.top),
+      borderRight: borderSideToCss(style?.borders?.right),
+      borderBottom: borderSideToCss(style?.borders?.bottom),
+      borderLeft: borderSideToCss(style?.borders?.left)
+    }
+
+    const valignClass = style?.valign
+      ? `valign-${style.valign}`
+      : style?.wrap
+        ? ''
+        : 'valign-middle'
+
     const classNames = [
       'sheet-cell',
       `align-${align}`,
       style?.wrap ? 'wrap' : '',
+      valignClass,
       isFilterHeader ? 'has-filter-btn' : '',
       isDvDropdownCell ? 'has-dv-btn' : '',
       invalidReason ? 'sheet-cell-invalid' : '',
@@ -2181,6 +2439,9 @@ export function SpreadsheetEditor({
           event.preventDefault()
           setContextMenu(null)
           setColorMenu(null)
+          setBordersMenuOpen(false)
+          setFormatMenuOpen(false)
+          setFreezeMenuOpen(false)
           setAutoFilterMenu(null)
           setDvDropdown(null)
           if (editingRef.current) {
@@ -2559,6 +2820,16 @@ export function SpreadsheetEditor({
             >
               <span style={{ textDecoration: 'underline' }}>U</span>
             </IconButton>
+            <IconButton
+              size="sm"
+              active={Boolean(activeStyle?.strike)}
+              aria-label="Strikethrough"
+              aria-pressed={Boolean(activeStyle?.strike)}
+              tooltip={`Strikethrough (${modSymbol}⇧X)`}
+              onClick={() => applyStyle({ strike: !activeStyle?.strike })}
+            >
+              <span style={{ textDecoration: 'line-through' }}>S</span>
+            </IconButton>
           </ToolbarGroup>
 
           <ToolbarSeparator />
@@ -2571,7 +2842,12 @@ export function SpreadsheetEditor({
               aria-label="Text color"
               aria-expanded={colorMenu === 'color'}
               tooltip="Text color"
-              onClick={() => setColorMenu((prev) => (prev === 'color' ? null : 'color'))}
+              onClick={() => {
+                setBordersMenuOpen(false)
+                setFormatMenuOpen(false)
+                setFreezeMenuOpen(false)
+                setColorMenu((prev) => (prev === 'color' ? null : 'color'))
+              }}
             >
               <span>A</span>
               <span
@@ -2619,7 +2895,12 @@ export function SpreadsheetEditor({
               aria-label="Fill color"
               aria-expanded={colorMenu === 'fill'}
               tooltip="Fill color"
-              onClick={() => setColorMenu((prev) => (prev === 'fill' ? null : 'fill'))}
+              onClick={() => {
+                setBordersMenuOpen(false)
+                setFormatMenuOpen(false)
+                setFreezeMenuOpen(false)
+                setColorMenu((prev) => (prev === 'fill' ? null : 'fill'))
+              }}
             >
               <span className="sheet-swatch-stack">
                 <span>Fill</span>
@@ -2660,6 +2941,91 @@ export function SpreadsheetEditor({
                 </Button>
               </div>
             )}
+
+            <div className="sheet-toolbar-popover-wrap">
+              <IconButton
+                size="sm"
+                active={bordersMenuOpen || Boolean(activeStyle?.borders)}
+                aria-label="Borders"
+                aria-expanded={bordersMenuOpen}
+                aria-haspopup="dialog"
+                tooltip="Borders"
+                onClick={() => {
+                  setContextMenu(null)
+                  setColorMenu(null)
+                  setFormatMenuOpen(false)
+                  setFreezeMenuOpen(false)
+                  setAutoFilterMenu(null)
+                  setDvDropdown(null)
+                  setBordersMenuOpen((prev) => !prev)
+                }}
+              >
+                <BorderPresetIcon preset="all" />
+              </IconButton>
+              {bordersMenuOpen && (
+                <div className="sheet-borders-popover" role="dialog" aria-label="Cell borders">
+                  <div className="sheet-color-popover-title">Borders</div>
+                  <div className="sheet-borders-preset-grid">
+                    {BORDER_PRESETS.map((item) => (
+                      <button
+                        key={item.preset}
+                        type="button"
+                        className="sheet-borders-preset-btn"
+                        aria-label={item.label}
+                        title={item.label}
+                        onClick={() => handleApplyBorders(item.preset)}
+                      >
+                        <BorderPresetIcon preset={item.preset} />
+                      </button>
+                    ))}
+                  </div>
+                  <div className="sheet-borders-controls">
+                    <label className="sheet-format-row">
+                      <span className="sheet-format-label">Style</span>
+                      <select
+                        className="sheet-format-select"
+                        aria-label="Border style"
+                        value={borderDrawStyle}
+                        onChange={(event) =>
+                          setBorderDrawStyle(event.target.value as SpreadsheetBorderStyle)
+                        }
+                      >
+                        {BORDER_STYLE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="sheet-borders-color-row">
+                      <span className="sheet-format-label">Color</span>
+                      <div className="sheet-borders-swatches">
+                        <button
+                          type="button"
+                          className={`sheet-border-color-auto${borderDrawColor === '' ? ' active' : ''}`}
+                          aria-label="Border color auto"
+                          title="Automatic border color"
+                          onClick={() => setBorderDrawColor('')}
+                        >
+                          Auto
+                        </button>
+                        {BORDER_COLOR_SWATCHES.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            className={`sheet-border-color-swatch${borderDrawColor === hex ? ' active' : ''}`}
+                            style={{ background: hex }}
+                            aria-label={`Border color ${hex}`}
+                            title={hex}
+                            onClick={() => setBorderDrawColor(hex)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </ToolbarGroup>
 
           <ToolbarSeparator />
@@ -2706,6 +3072,174 @@ export function SpreadsheetEditor({
             >
               Wrap
             </Button>
+            <div className="sheet-toolbar-popover-wrap">
+              <Button
+                variant="ghost"
+                size="sm"
+                active={
+                  formatMenuOpen ||
+                  Boolean(
+                    activeStyle?.fontFamily ||
+                      activeStyle?.fontSize ||
+                      activeStyle?.valign ||
+                      activeStyle?.indent
+                  )
+                }
+                aria-label="Cell format"
+                aria-expanded={formatMenuOpen}
+                aria-haspopup="dialog"
+                tooltip="Font, vertical alignment, indent & clear formatting"
+                onClick={() => {
+                  setContextMenu(null)
+                  setColorMenu(null)
+                  setBordersMenuOpen(false)
+                  setFreezeMenuOpen(false)
+                  setAutoFilterMenu(null)
+                  setDvDropdown(null)
+                  setFormatMenuOpen((prev) => !prev)
+                }}
+              >
+                Format
+              </Button>
+              {formatMenuOpen &&
+                (() => {
+                  const currentFamily = activeStyle?.fontFamily ?? ''
+                  const isCustomFamily =
+                    Boolean(currentFamily) && !FONT_FAMILY_OPTIONS.includes(currentFamily)
+                  const currentSize = activeStyle?.fontSize
+                  const currentSizeStr = currentSize !== undefined ? String(currentSize) : ''
+                  const isCustomSize =
+                    currentSize !== undefined && !FONT_SIZE_OPTIONS.includes(currentSize)
+                  const currentIndent = activeStyle?.indent ?? 0
+                  return (
+                    <div
+                      className="sheet-format-popover"
+                      role="dialog"
+                      aria-label="Cell format options"
+                    >
+                      <div className="sheet-color-popover-title">Cell format</div>
+                      <label className="sheet-format-row">
+                        <span className="sheet-format-label">Font</span>
+                        <select
+                          className="sheet-format-select"
+                          aria-label="Font family"
+                          value={currentFamily}
+                          onChange={(event) => {
+                            applyStyle({ fontFamily: event.target.value || undefined })
+                          }}
+                        >
+                          <option value="">Default</option>
+                          {FONT_FAMILY_OPTIONS.map((fam) => (
+                            <option key={fam} value={fam}>
+                              {fam}
+                            </option>
+                          ))}
+                          {isCustomFamily && <option value={currentFamily}>{currentFamily}</option>}
+                        </select>
+                      </label>
+                      <label className="sheet-format-row">
+                        <span className="sheet-format-label">Size</span>
+                        <select
+                          className="sheet-format-select"
+                          aria-label="Font size"
+                          value={currentSizeStr}
+                          onChange={(event) => {
+                            const raw = event.target.value
+                            if (!raw) {
+                              applyStyle({ fontSize: undefined })
+                            } else {
+                              const parsed = Number(raw)
+                              if (Number.isFinite(parsed) && parsed > 0) {
+                                applyStyle({ fontSize: parsed })
+                              }
+                            }
+                          }}
+                        >
+                          <option value="">Default</option>
+                          {FONT_SIZE_OPTIONS.map((sz) => (
+                            <option key={sz} value={String(sz)}>
+                              {sz} pt
+                            </option>
+                          ))}
+                          {isCustomSize && (
+                            <option value={currentSizeStr}>{currentSizeStr} pt</option>
+                          )}
+                        </select>
+                      </label>
+                      <div className="sheet-format-row">
+                        <span className="sheet-format-label">Vertical</span>
+                        <div className="sheet-format-btn-group">
+                          <button
+                            type="button"
+                            className={`sheet-format-icon-btn${activeStyle?.valign === 'top' ? ' active' : ''}`}
+                            aria-label="Align top"
+                            aria-pressed={activeStyle?.valign === 'top'}
+                            title="Align top"
+                            onClick={() => applyStyle({ valign: 'top' })}
+                          >
+                            <VerticalAlignIcon kind="top" />
+                          </button>
+                          <button
+                            type="button"
+                            className={`sheet-format-icon-btn${activeStyle?.valign === 'middle' ? ' active' : ''}`}
+                            aria-label="Align middle"
+                            aria-pressed={activeStyle?.valign === 'middle'}
+                            title="Align middle"
+                            onClick={() => applyStyle({ valign: 'middle' })}
+                          >
+                            <VerticalAlignIcon kind="middle" />
+                          </button>
+                          <button
+                            type="button"
+                            className={`sheet-format-icon-btn${activeStyle?.valign === 'bottom' ? ' active' : ''}`}
+                            aria-label="Align bottom"
+                            aria-pressed={activeStyle?.valign === 'bottom'}
+                            title="Align bottom"
+                            onClick={() => applyStyle({ valign: 'bottom' })}
+                          >
+                            <VerticalAlignIcon kind="bottom" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="sheet-format-row">
+                        <span className="sheet-format-label">Indent</span>
+                        <div className="sheet-format-btn-group">
+                          <button
+                            type="button"
+                            className="sheet-format-icon-btn"
+                            aria-label="Decrease indent"
+                            title="Decrease indent"
+                            disabled={currentIndent <= 0}
+                            onClick={() => handleAdjustIndent(-1)}
+                          >
+                            −
+                          </button>
+                          <span className="sheet-format-indent-val">{currentIndent}</span>
+                          <button
+                            type="button"
+                            className="sheet-format-icon-btn"
+                            aria-label="Increase indent"
+                            title="Increase indent"
+                            disabled={currentIndent >= 15}
+                            onClick={() => handleAdjustIndent(1)}
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                      <div className="sheet-context-sep" />
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        block
+                        onClick={handleClearFormatting}
+                      >
+                        Clear formatting
+                      </Button>
+                    </div>
+                  )
+                })()}
+            </div>
           </ToolbarGroup>
 
           <ToolbarSeparator />
@@ -2846,6 +3380,8 @@ export function SpreadsheetEditor({
                 if (editingRef.current) commitInlineEdit()
                 setContextMenu(null)
                 setColorMenu(null)
+                setBordersMenuOpen(false)
+                setFormatMenuOpen(false)
                 setAutoFilterMenu(null)
                 setDvDropdown(null)
                 setFreezeMenuOpen(false)
@@ -2868,6 +3404,8 @@ export function SpreadsheetEditor({
                   if (editingRef.current) commitInlineEdit()
                   setContextMenu(null)
                   setColorMenu(null)
+                  setBordersMenuOpen(false)
+                  setFormatMenuOpen(false)
                   setAutoFilterMenu(null)
                   setDvDropdown(null)
                   setFreezeMenuOpen((prev) => !prev)
@@ -3580,6 +4118,17 @@ export function SpreadsheetEditor({
                 }}
               >
                 Clear contents
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                onClick={() => {
+                  setContextMenu(null)
+                  handleClearFormatting()
+                }}
+              >
+                Clear formatting
               </button>
               <div className="sheet-context-sep" />
               <button
