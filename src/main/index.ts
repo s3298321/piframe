@@ -1207,9 +1207,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.pi.setApiKey, async (_event, providerId: string, apiKey: string) =>
     requireAuthManager().setApiKey(providerId, apiKey)
   )
-  ipcMain.handle(IPC_CHANNELS.pi.logoutProvider, async (_event, providerId: string) =>
-    requireAuthManager().logoutProvider(providerId)
-  )
+  ipcMain.handle(IPC_CHANNELS.pi.logoutProvider, async (_event, providerId: string) => {
+    piService?.clearSubscriptionLimits(providerId)
+    return requireAuthManager().logoutProvider(providerId)
+  })
   ipcMain.handle(IPC_CHANNELS.pi.startOAuthLogin, async (_event, providerId: string) =>
     requireAuthManager().startOAuthLogin(providerId)
   )
@@ -1438,6 +1439,13 @@ function registerIpcHandlers(): void {
     if (requireVaultManager().getVaultPath() === null) return null
     return ensurePiService().getLiveState(sessionId)
   })
+  ipcMain.handle(
+    IPC_CHANNELS.pi.refreshSubscriptionLimits,
+    async (_event, providerId?: string, force?: boolean) => {
+      if (requireVaultManager().getVaultPath() === null) return null
+      return ensurePiService().refreshSubscriptionLimits(providerId, Boolean(force))
+    }
+  )
   ipcMain.handle(IPC_CHANNELS.pi.listModels, async () => ensurePiService().listModels())
   ipcMain.handle(
     IPC_CHANNELS.pi.setModel,

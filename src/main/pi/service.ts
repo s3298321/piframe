@@ -59,6 +59,7 @@ import type {
   PiThinkingLevel,
   PiToolActivity,
   PiframeExtensionDescriptor,
+  ProviderSubscriptionLimits,
   SessionClaimResult,
   StagedChatMediaResult,
   ThreadTitleGenerationSettings,
@@ -94,6 +95,10 @@ import {
   readSessionMessagesFromDisk,
   readToolResultOutputFromDisk
 } from './session-store'
+import {
+  createSubscriptionLimitsObserverExtension,
+  SubscriptionLimitsTracker
+} from './subscription-limits'
 import { generateThreadTitle } from './title-generator'
 import { evaluateVaultTrust, setVaultTrustDecision } from './trust'
 import type { PiImageNormalizer, VaultAccessPort } from './types'
@@ -134,6 +139,8 @@ export interface PiSdkServiceOptions {
   chatMediaDir?: string
   /** Optional debounce interval (ms) for watching Pi's sessions directory. */
   sessionsWatchDebounceMs?: number
+  /** Optional fetch implementation override (used by subscription limits refresh tests). */
+  fetchImpl?: typeof fetch
 }
 
 export interface PiVoiceContext {
@@ -504,6 +511,7 @@ export class PiSdkService {
   private readonly media: ChatMediaStore
   private readonly repository: SessionRepository
   private readonly mcpService: PiMcpService
+  private readonly subscriptionLimits: SubscriptionLimitsTracker
 
   private packageService: PiPackageService | null = null
   private resourceLoader: DefaultResourceLoader | null = null
@@ -529,6 +537,9 @@ export class PiSdkService {
     this.openExternal = options.openExternal
     this.generateTitleOverride = options.generateTitle
     this.media = new ChatMediaStore(options.chatMediaDir, options.normalizeImage)
+    this.subscriptionLimits = new SubscriptionLimitsTracker({
+      fetchImpl: options.fetchImpl
+    })
     this.repository = new SessionRepository(
       this.agentDir, () => this.ensurePackageService().getSettingsManager(),
       () => this.handleExternalSessionsChange(), options.sessionsWatchDebounceMs
@@ -658,10 +669,15 @@ export class PiSdkService {
       agentDir: this.agentDir,
       settingsManager,
       packageCommandOutput: 'capture',
-      extensionFactories: createPiBuiltInExtensions({
-        agentDir: this.agentDir,
-        openExternal: this.openExternal
-      })
+      extensionFactories: [
+        ...createPiBuiltInExtensions({
+          agentDir: this.agentDir,
+          openExternal: this.openExternal
+        }),
+        createSubscriptionLimitsObserverExtension(this.subscriptionLimits, (limits) => {
+          this.handleSubscriptionLimitsUpdated(limits)
+        })
+      ]
     })
   }
 
@@ -1599,6 +1615,7 @@ export class PiSdkService {
     }
 
     const defModel = this.resolveConfiguredFallbackModel(rt, settings)
+    const providerId = defModel?.provider
 
     return {
       sessionId: sessionId ?? null,
@@ -1623,7 +1640,67 @@ export class PiSdkService {
       steeringMode: settings.getSteeringMode(),
       followUpMode: settings.getFollowUpMode(),
       autoCompactionEnabled: settings.getCompactionEnabled(),
-      pendingMessageCount: 0
+      pendingMessageCount: 0,
+      subscriptionLimits: providerId ? this.subscriptionLimits.get(providerId) : null,
+      canRefreshSubscriptionLimits: providerId
+        ? this.subscriptionLimits.canRefresh(providerId, rt.isUsingOAuth(providerId))
+        : false
+    }
+  }
+
+  async refreshSubscriptionLimits(
+    providerId?: string,
+    force = false
+  ): Promise<ProviderSubscriptionLimits | null> {
+    const rt = await this.authManager.getRuntime()
+    let targetProvider = providerId?.trim() || undefined
+    if (!targetProvider) {
+      const pkgSvc = this.ensurePackageService()
+      const defModel = this.resolveConfiguredFallbackModel(rt, pkgSvc.getSettingsManager())
+      targetProvider = defModel?.provider
+    }
+    if (!targetProvider) return null
+
+    const isUsingOAuth = rt.isUsingOAuth(targetProvider)
+    if (!this.subscriptionLimits.canRefresh(targetProvider, isUsingOAuth)) {
+      return this.subscriptionLimits.get(targetProvider)
+    }
+
+    const resolved = await rt.getAuth(targetProvider).catch(() => undefined)
+    const accessToken = resolved?.auth.apiKey?.trim() || null
+    const updated = await this.subscriptionLimits.refresh(
+      targetProvider,
+      { accessToken, isUsingOAuth },
+      { force }
+    )
+    if (updated) {
+      this.handleSubscriptionLimitsUpdated(updated)
+    }
+    return updated
+  }
+
+  clearSubscriptionLimits(providerId?: string): void {
+    this.subscriptionLimits.clear(providerId)
+    for (const managed of this.sessions.values()) {
+      if (!providerId || managed.session.model?.provider === providerId) {
+        this.emit({
+          sessionId: managed.id,
+          type: 'state_changed',
+          state: this.buildLiveState(managed)
+        })
+      }
+    }
+  }
+
+  private handleSubscriptionLimitsUpdated(limits: ProviderSubscriptionLimits): void {
+    for (const managed of this.sessions.values()) {
+      if (managed.session.model?.provider === limits.providerId) {
+        this.emit({
+          sessionId: managed.id,
+          type: 'state_changed',
+          state: this.buildLiveState(managed)
+        })
+      }
     }
   }
 
@@ -3025,7 +3102,14 @@ export class PiSdkService {
       followUpMode: s.followUpMode,
       autoCompactionEnabled: s.autoCompactionEnabled,
       pendingMessageCount: s.pendingMessageCount,
-      stats
+      stats,
+      subscriptionLimits: m?.provider ? this.subscriptionLimits.get(m.provider) : null,
+      canRefreshSubscriptionLimits: m?.provider
+        ? this.subscriptionLimits.canRefresh(
+            m.provider,
+            s.modelRuntime.isUsingOAuth(m.provider)
+          )
+        : false
     }
   }
 
