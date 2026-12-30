@@ -1530,6 +1530,7 @@ export function SpreadsheetEditor({
       handleClearSelection,
       handleToggleAutoFilter,
       totalRows,
+      totalCols,
       selectRange
     ]
   )
@@ -1903,12 +1904,17 @@ export function SpreadsheetEditor({
   }
 
   type GridQuadrant = 'corner' | 'topRows' | 'leftCols' | 'body'
+  const hasFrozenRows = frozenRows > 0 && frozenHeight > 0
+  const hasFrozenCols = frozenCols > 0 && frozenWidth > 0
   const activeCellQuadrant: GridQuadrant =
-    activeCellAnchor.row < frozenRows && activeCellAnchor.col < frozenCols
+    hasFrozenRows &&
+    hasFrozenCols &&
+    activeCellAnchor.row < frozenRows &&
+    activeCellAnchor.col < frozenCols
       ? 'corner'
-      : activeCellAnchor.row < frozenRows
+      : hasFrozenRows && activeCellAnchor.row < frozenRows
         ? 'topRows'
-        : activeCellAnchor.col < frozenCols
+        : hasFrozenCols && activeCellAnchor.col < frozenCols
           ? 'leftCols'
           : 'body'
 
@@ -1939,7 +1945,14 @@ export function SpreadsheetEditor({
         onContextMenu={(event) => {
           event.preventDefault()
           if (editingRef.current) commitInlineEdit()
-          selectRange({ row: 0, col: c }, { row: totalRows - 1, col: c }, false)
+          const keepMultiSelection =
+            selection.startRow === 0 &&
+            selection.endRow === totalRows - 1 &&
+            c >= selection.startCol &&
+            c <= selection.endCol
+          if (!keepMultiSelection) {
+            selectRange({ row: 0, col: c }, { row: totalRows - 1, col: c }, false)
+          }
           const pos = clampMenuCoords(event.clientX, event.clientY)
           setContextMenu({ kind: 'col', x: pos.x, y: pos.y, col: c })
         }}
@@ -1988,7 +2001,14 @@ export function SpreadsheetEditor({
         onContextMenu={(event) => {
           event.preventDefault()
           if (editingRef.current) commitInlineEdit()
-          selectRange({ row: r, col: 0 }, { row: r, col: totalCols - 1 }, false)
+          const keepMultiSelection =
+            selection.startCol === 0 &&
+            selection.endCol === totalCols - 1 &&
+            r >= selection.startRow &&
+            r <= selection.endRow
+          if (!keepMultiSelection) {
+            selectRange({ row: r, col: 0 }, { row: r, col: totalCols - 1 }, false)
+          }
           const pos = clampMenuCoords(event.clientX, event.clientY)
           setContextMenu({ kind: 'row', x: pos.x, y: pos.y, row: r })
         }}
@@ -2244,8 +2264,6 @@ export function SpreadsheetEditor({
     }
 
     const ownsActive = quadrant === activeCellQuadrant
-    const inFrozenRows = quadrant === 'corner' || quadrant === 'topRows'
-    const inFrozenCols = quadrant === 'corner' || quadrant === 'leftCols'
 
     return (
       <>
@@ -2272,46 +2290,6 @@ export function SpreadsheetEditor({
             }}
           />
         )}
-
-        {ownsActive &&
-          activeCellValidation?.showInputMessage &&
-          (activeCellValidation.promptTitle || activeCellValidation.prompt) &&
-          !editing &&
-          !dvDropdown &&
-          !contextMenu &&
-          !pendingValidationAlert &&
-          (() => {
-            const visibleBottom = viewport.scrollTop + viewport.height - COL_HEADER_HEIGHT
-            const flipAbove =
-              !inFrozenRows &&
-              activeCellBox.top + activeCellBox.height + 84 > visibleBottom &&
-              activeCellBox.top > viewport.scrollTop + frozenHeight + 64
-            const minLeft = inFrozenCols ? 4 : viewport.scrollLeft + 4
-            const maxLeft = Math.max(
-              minLeft,
-              (inFrozenCols ? 0 : viewport.scrollLeft) + viewport.width - ROW_HEADER_WIDTH - 284
-            )
-            const clampedLeft = Math.max(minLeft, Math.min(activeCellBox.left, maxLeft))
-            return (
-              <div
-                className={`sheet-dv-prompt${flipAbove ? ' sheet-dv-prompt--above' : ''}`}
-                role="status"
-                style={{
-                  left: clampedLeft,
-                  top: flipAbove
-                    ? activeCellBox.top - 4
-                    : activeCellBox.top + activeCellBox.height + 4
-                }}
-              >
-                {activeCellValidation.promptTitle && (
-                  <div className="sheet-dv-prompt-title">{activeCellValidation.promptTitle}</div>
-                )}
-                {activeCellValidation.prompt && (
-                  <div className="sheet-dv-prompt-body">{activeCellValidation.prompt}</div>
-                )}
-              </div>
-            )
-          })()}
 
         {ownsActive && editing && !editing.fromFormulaBar && (
           <input
@@ -2988,7 +2966,7 @@ export function SpreadsheetEditor({
                 viewportRef.current?.focus()
               }}
             />
-            {frozenCols > 0 && frozenWidth > 0 && (
+            {hasFrozenCols && (
               <div
                 className="sheet-col-headers-frozen"
                 style={{ width: frozenWidth, height: COL_HEADER_HEIGHT }}
@@ -2999,7 +2977,7 @@ export function SpreadsheetEditor({
             {scrollVisibleCols.map((c) => renderColHeader(c, false))}
           </div>
 
-          {frozenRows > 0 && frozenHeight > 0 && (
+          {hasFrozenRows && (
             <div
               className="sheet-frozen-rows-sticky"
               style={{
@@ -3022,7 +3000,7 @@ export function SpreadsheetEditor({
             </div>
           )}
 
-          {frozenCols > 0 && frozenWidth > 0 && (
+          {hasFrozenCols && (
             <div
               className="sheet-frozen-cols-sticky"
               style={{
@@ -3045,7 +3023,7 @@ export function SpreadsheetEditor({
             </div>
           )}
 
-          {frozenRows > 0 && frozenCols > 0 && frozenHeight > 0 && frozenWidth > 0 && (
+          {hasFrozenRows && hasFrozenCols && (
             <div
               className="sheet-frozen-corner-sticky"
               style={{
@@ -3067,7 +3045,7 @@ export function SpreadsheetEditor({
               height: totalGridHeight
             }}
           >
-            {frozenRows > 0 && frozenHeight > 0 && (
+            {hasFrozenRows && (
               <div
                 className="sheet-row-headers-frozen"
                 style={{ width: ROW_HEADER_WIDTH, height: frozenHeight }}
@@ -3090,6 +3068,60 @@ export function SpreadsheetEditor({
             {bodyCells.map(renderCellItem)}
             {renderQuadrantOverlays('body')}
           </div>
+
+          {activeCellValidation?.showInputMessage &&
+            (activeCellValidation.promptTitle || activeCellValidation.prompt) &&
+            !editing &&
+            !dvDropdown &&
+            !contextMenu &&
+            !pendingValidationAlert &&
+            (() => {
+              const inFrozenRows = activeCellQuadrant === 'corner' || activeCellQuadrant === 'topRows'
+              const inFrozenCols = activeCellQuadrant === 'corner' || activeCellQuadrant === 'leftCols'
+              const cellVisualLeft = inFrozenCols
+                ? viewport.scrollLeft + activeCellBox.left
+                : activeCellBox.left
+              const cellVisualTop = inFrozenRows
+                ? viewport.scrollTop + activeCellBox.top
+                : activeCellBox.top
+              const visibleBottom = viewport.scrollTop + viewport.height - COL_HEADER_HEIGHT
+              const visibleTop = viewport.scrollTop + (inFrozenRows ? 0 : hasFrozenRows ? frozenHeight : 0)
+              const flipAbove =
+                !inFrozenRows &&
+                cellVisualTop + activeCellBox.height + 84 > visibleBottom &&
+                cellVisualTop > visibleTop + 64
+              const minLeft =
+                viewport.scrollLeft + (inFrozenCols ? 4 : (hasFrozenCols ? frozenWidth : 0) + 4)
+              const maxLeft = Math.max(
+                minLeft,
+                viewport.scrollLeft + viewport.width - ROW_HEADER_WIDTH - 284
+              )
+              const clampedLeft = Math.max(minLeft, Math.min(cellVisualLeft, maxLeft))
+              return (
+                <div
+                  className="sheet-dv-prompt-layer"
+                  style={{ top: COL_HEADER_HEIGHT, left: ROW_HEADER_WIDTH }}
+                >
+                  <div
+                    className={`sheet-dv-prompt${flipAbove ? ' sheet-dv-prompt--above' : ''}`}
+                    role="status"
+                    style={{
+                      left: clampedLeft,
+                      top: flipAbove
+                        ? cellVisualTop - 4
+                        : cellVisualTop + activeCellBox.height + 4
+                    }}
+                  >
+                    {activeCellValidation.promptTitle && (
+                      <div className="sheet-dv-prompt-title">{activeCellValidation.promptTitle}</div>
+                    )}
+                    {activeCellValidation.prompt && (
+                      <div className="sheet-dv-prompt-body">{activeCellValidation.prompt}</div>
+                    )}
+                  </div>
+                </div>
+              )
+            })()}
         </div>
       </div>
 

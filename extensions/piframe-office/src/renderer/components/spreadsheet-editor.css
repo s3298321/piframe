@@ -206,6 +206,10 @@
   font-weight: 600;
   cursor: pointer;
   overflow: visible;
+  --hdr-sel-shadow: 0 0 0 0 transparent;
+  --hdr-gap-start-shadow: 0 0 0 0 transparent;
+  --hdr-gap-end-shadow: 0 0 0 0 transparent;
+  box-shadow: var(--hdr-sel-shadow), var(--hdr-gap-start-shadow), var(--hdr-gap-end-shadow);
 }
 
 .sheet-col-header:hover {
@@ -216,7 +220,7 @@
 .sheet-col-header.selected {
   background: var(--chip-bg);
   color: var(--fg);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  --hdr-sel-shadow: inset 0 -2px 0 0 var(--accent);
 }
 
 .sheet-col-resize-handle {
@@ -256,6 +260,10 @@
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   cursor: pointer;
+  --hdr-sel-shadow: 0 0 0 0 transparent;
+  --hdr-gap-start-shadow: 0 0 0 0 transparent;
+  --hdr-gap-end-shadow: 0 0 0 0 transparent;
+  box-shadow: var(--hdr-sel-shadow), var(--hdr-gap-start-shadow), var(--hdr-gap-end-shadow);
 }
 
 .sheet-row-header:hover {
@@ -266,7 +274,7 @@
 .sheet-row-header.selected {
   background: var(--chip-bg);
   color: var(--fg);
-  box-shadow: inset -2px 0 0 var(--accent);
+  --hdr-sel-shadow: inset -2px 0 0 0 var(--accent);
 }
 
 /* Cells layer */
@@ -478,7 +486,7 @@
 }
 
 .sheet-row-header.hidden-gap-below {
-  box-shadow: inset 0 -2px 0 0 var(--status-unread);
+  --hdr-gap-end-shadow: inset 0 -3px 0 0 var(--accent);
 }
 
 .sheet-cell.has-filter-btn {
@@ -1007,6 +1015,12 @@
   text-align: center;
 }
 
+.sheet-dv-prompt-layer {
+  position: absolute;
+  z-index: 15;
+  pointer-events: none;
+}
+
 .sheet-dv-prompt {
   position: absolute;
   z-index: 15;
@@ -1178,23 +1192,19 @@
 }
 
 /* ============================================================================
-   Hidden Columns / Rows Gap Indicators
+   Hidden Columns / Rows Gap Indicators (composable with .selected)
    ============================================================================ */
 
-.sheet-col-header.hidden-gap-right {
-  box-shadow: inset -3px 0 0 0 var(--accent);
-}
-
 .sheet-col-header.hidden-gap-left {
-  box-shadow: inset 3px 0 0 0 var(--accent);
+  --hdr-gap-start-shadow: inset 3px 0 0 0 var(--accent);
 }
 
-.sheet-col-header.hidden-gap-left.hidden-gap-right {
-  box-shadow: inset 3px 0 0 0 var(--accent), inset -3px 0 0 0 var(--accent);
+.sheet-col-header.hidden-gap-right {
+  --hdr-gap-end-shadow: inset -3px 0 0 0 var(--accent);
 }
 
 .sheet-row-header.hidden-gap-above {
-  box-shadow: inset 0 3px 0 0 var(--accent);
+  --hdr-gap-start-shadow: inset 0 3px 0 0 var(--accent);
 }
 
 /* ============================================================================
@@ -1256,8 +1266,19 @@
   top: 0;
   z-index: 12;
   background: var(--card);
-  border-right: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   pointer-events: auto;
+}
+
+.sheet-col-headers-frozen::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 2px;
+  background: color-mix(in srgb, var(--accent) 45%, var(--border));
+  pointer-events: none;
+  z-index: 4;
 }
 
 .sheet-row-headers {
@@ -1270,7 +1291,18 @@
   left: 0;
   z-index: 11;
   background: var(--card);
-  border-bottom: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.sheet-row-headers-frozen::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: color-mix(in srgb, var(--accent) 45%, var(--border));
+  pointer-events: none;
+  z-index: 4;
 }
 
 .sheet-frozen-cols-sticky {
@@ -1285,9 +1317,20 @@
   top: 0;
   left: 0;
   background: var(--bg);
-  border-right: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   pointer-events: auto;
   overflow: visible;
+}
+
+.sheet-frozen-cols-pane::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 2px;
+  background: color-mix(in srgb, var(--accent) 45%, var(--border));
+  pointer-events: none;
+  z-index: 4;
 }
 
 .sheet-frozen-rows-sticky {
@@ -1301,9 +1344,20 @@
   position: absolute;
   top: 0;
   background: var(--bg);
-  border-bottom: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   pointer-events: auto;
   overflow: visible;
+}
+
+.sheet-frozen-rows-pane::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: color-mix(in srgb, var(--accent) 45%, var(--border));
+  pointer-events: none;
+  z-index: 4;
 }
 
 .sheet-frozen-corner-sticky {
@@ -1312,16 +1366,38 @@
   left: 46px;
   z-index: 6;
   background: var(--bg);
-  border-right: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
-  border-bottom: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   overflow: visible;
+}
+
+.sheet-frozen-corner-sticky::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 2px;
+  background: color-mix(in srgb, var(--accent) 45%, var(--border));
+  pointer-events: none;
+  z-index: 4;
+}
+
+.sheet-frozen-corner-sticky::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: color-mix(in srgb, var(--accent) 45%, var(--border));
+  pointer-events: none;
+  z-index: 4;
 }
 
 .sheet-frozen-rows-pane input.sheet-cell-editor,
 .sheet-frozen-cols-pane input.sheet-cell-editor,
 .sheet-frozen-corner-sticky input.sheet-cell-editor {
   position: absolute;
-  z-index: 5;
+  z-index: 6;
   padding: 0 6px;
   border: 2px solid var(--accent);
   border-radius: 0;

@@ -990,4 +990,64 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     expect(clearAllRes.content[0]!.text).not.toContain('hidden col')
     expect(clearAllRes.content[0]!.text).not.toContain('hidden row')
   })
+
+  it('exposes valid rows JSON schema for setFreezePane/hideRows/unhideRows and rejects hiding all cols or rows', async () => {
+    // Finding #1: rows schema must allow integer (setFreezePane), 1-based row/range array (hideRows/unhideRows), and 2D array (appendRows)
+    const opProps = (
+      editTool.parameters as {
+        properties: { operations: { items: { properties: Record<string, Record<string, unknown>> } } }
+      }
+    ).properties.operations.items.properties
+    const rowsSchema = opProps.rows as { anyOf?: Array<Record<string, unknown>> }
+    expect(Array.isArray(rowsSchema.anyOf)).toBe(true)
+    expect(rowsSchema.anyOf?.some((s) => s.type === 'integer')).toBe(true)
+    expect(
+      rowsSchema.anyOf?.some(
+        (s) =>
+          s.type === 'array' &&
+          Array.isArray((s.items as { anyOf?: unknown[] } | undefined)?.anyOf)
+      )
+    ).toBe(true)
+
+    // Finding #8: hiding all columns or all rows returns an explicit error instead of reporting silent success
+    const ctx = { cwd: tempDir }
+    const created = await editTool.execute(
+      'guard-create',
+      {
+        path: 'reports/guard.xlsx',
+        createIfMissing: true,
+        operations: [{ op: 'setRange', startCell: 'A1', values: [['Only']] }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(created.isError).toBeUndefined()
+
+    const hideAllCols = await editTool.execute(
+      'guard-cols',
+      {
+        path: 'reports/guard.xlsx',
+        operations: [{ op: 'hideCols', cols: ['A:Z'] }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(hideAllCols.isError).toBe(true)
+    expect(hideAllCols.content[0]!.text).toContain('cannot hide all columns')
+
+    const hideAllRows = await editTool.execute(
+      'guard-rows',
+      {
+        path: 'reports/guard.xlsx',
+        operations: [{ op: 'hideRows', rows: ['1:100'] }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(hideAllRows.isError).toBe(true)
+    expect(hideAllRows.content[0]!.text).toContain('cannot hide all rows')
+  })
 })

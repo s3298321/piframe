@@ -1154,9 +1154,13 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
             description: 'For appendRows: starting column letter (default: "A").'
           },
           rows: {
-            type: 'array',
-            description: 'For appendRows: 2D array of rows to append after the last populated row.',
-            items: { type: 'array' }
+            anyOf: [
+              { type: 'array', items: { type: 'array' } },
+              { type: 'integer', minimum: 0 },
+              { type: 'array', items: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string' }] } }
+            ],
+            description:
+              'For appendRows: 2D array of rows to append after the last populated row. For setFreezePane: number of frozen top rows (0 = none). For hideRows / unhideRows: array of 1-based row numbers or ranges like "3:5".'
           },
           sourceRange: {
             type: 'string',
@@ -2221,7 +2225,15 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
 
                 if (op === 'hideCols') {
                   const colIndices = parseColList(rawOp.cols)
-                  wb = hideCols(wb, sIdx, colIndices)
+                  const prevHidden = new Set(wb.sheets[sIdx]?.hiddenCols ?? [])
+                  const hasNewVisibleCol = colIndices.some((c) => !prevHidden.has(c))
+                  const nextWb = hideCols(wb, sIdx, colIndices)
+                  if (hasNewVisibleCol && nextWb === wb) {
+                    throw new Error(
+                      `${tag} (hideCols): cannot hide all columns on a sheet (at least one column must remain visible).`
+                    )
+                  }
+                  wb = nextWb
                   opSummaries.push(`hideCols(${colIndices.length})`)
                 } else if (rawOp.cols === undefined) {
                   wb = unhideCols(wb, sIdx)
@@ -2263,7 +2275,15 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
 
                 if (op === 'hideRows') {
                   const rowIndices = parseRowList(rawOp.rows)
-                  wb = hideRows(wb, sIdx, rowIndices)
+                  const prevHidden = new Set(wb.sheets[sIdx]?.hiddenRows ?? [])
+                  const hasNewVisibleRow = rowIndices.some((r) => !prevHidden.has(r))
+                  const nextWb = hideRows(wb, sIdx, rowIndices)
+                  if (hasNewVisibleRow && nextWb === wb) {
+                    throw new Error(
+                      `${tag} (hideRows): cannot hide all rows on a sheet (at least one row must remain visible).`
+                    )
+                  }
+                  wb = nextWb
                   opSummaries.push(`hideRows(${rowIndices.length})`)
                 } else if (rawOp.rows === undefined) {
                   wb = unhideRows(wb, sIdx)
