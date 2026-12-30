@@ -6,6 +6,7 @@ import type {
   SpreadsheetCellData,
   SpreadsheetCellStyle,
   SpreadsheetCellValue,
+  SpreadsheetFreezePane,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
@@ -603,8 +604,14 @@ export function duplicateSheet(
           }
         }
       : {}),
+    ...(source.freezePane && (source.freezePane.rows > 0 || source.freezePane.cols > 0)
+      ? { freezePane: { rows: source.freezePane.rows, cols: source.freezePane.cols } }
+      : {}),
     ...(source.hiddenRows && source.hiddenRows.length > 0
       ? { hiddenRows: [...source.hiddenRows] }
+      : {}),
+    ...(source.hiddenCols && source.hiddenCols.length > 0
+      ? { hiddenCols: [...source.hiddenCols] }
       : {}),
     ...(source.dataValidations && source.dataValidations.length > 0
       ? { dataValidations: cloneDataValidations(source.dataValidations) }
@@ -840,21 +847,136 @@ export function autoFitColumnWidths(
  * Serialize a cell range to TSV interoperable with Excel and Google Sheets.
  * Fields containing tabs, newlines, or double quotes are quoted with doubled internal quotes.
  */
+/** Set or clear frozen top rows / left columns on `sheetIndex`. */
+export function setFreezePane(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  freezePane: SpreadsheetFreezePane | null
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+  const rows = freezePane && Number.isFinite(freezePane.rows) ? Math.max(0, Math.floor(freezePane.rows)) : 0
+  const cols = freezePane && Number.isFinite(freezePane.cols) ? Math.max(0, Math.floor(freezePane.cols)) : 0
+
+  const nextSheet: SpreadsheetSheetData = { ...sheet }
+  if (rows > 0 || cols > 0) {
+    nextSheet.freezePane = { rows, cols }
+  } else {
+    delete nextSheet.freezePane
+  }
+  return replaceSheet(wb, sheetIndex, nextSheet)
+}
+
+/** Hide one or more 0-based columns on `sheetIndex` (refuses to hide every column on the sheet). */
+export function hideCols(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  cols: readonly number[]
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || cols.length === 0) return wb
+  const merged = new Set<number>(sheet.hiddenCols ?? [])
+  for (const c of cols) {
+    if (Number.isInteger(c) && c >= 0) merged.add(c)
+  }
+  const visibleLimit = Math.max(sheet.colCount, DEFAULT_NEW_SHEET_COLS)
+  let anyVisible = false
+  for (let c = 0; c < visibleLimit; c++) {
+    if (!merged.has(c)) {
+      anyVisible = true
+      break
+    }
+  }
+  if (!anyVisible) return wb
+  const sorted = [...merged].sort((a, b) => a - b)
+  return replaceSheet(wb, sheetIndex, { ...sheet, hiddenCols: sorted })
+}
+
+/** Unhide specified 0-based columns (or all hidden columns when `cols` is omitted). */
+export function unhideCols(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  cols?: readonly number[]
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || !sheet.hiddenCols || sheet.hiddenCols.length === 0) return wb
+  const nextSheet: SpreadsheetSheetData = { ...sheet }
+  if (!cols) {
+    delete nextSheet.hiddenCols
+  } else {
+    const toUnhide = new Set(cols)
+    const remaining = sheet.hiddenCols.filter((c) => !toUnhide.has(c))
+    if (remaining.length > 0) nextSheet.hiddenCols = remaining
+    else delete nextSheet.hiddenCols
+  }
+  return replaceSheet(wb, sheetIndex, nextSheet)
+}
+
+/** Hide one or more 0-based rows on `sheetIndex` (refuses to hide every row on the sheet). */
+export function hideRows(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  rows: readonly number[]
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || rows.length === 0) return wb
+  const merged = new Set<number>(sheet.hiddenRows ?? [])
+  for (const r of rows) {
+    if (Number.isInteger(r) && r >= 0) merged.add(r)
+  }
+  const visibleLimit = Math.max(sheet.rowCount, DEFAULT_NEW_SHEET_ROWS)
+  let anyVisible = false
+  for (let r = 0; r < visibleLimit; r++) {
+    if (!merged.has(r)) {
+      anyVisible = true
+      break
+    }
+  }
+  if (!anyVisible) return wb
+  const sorted = [...merged].sort((a, b) => a - b)
+  return replaceSheet(wb, sheetIndex, { ...sheet, hiddenRows: sorted })
+}
+
+/** Unhide specified 0-based rows (or all hidden rows when `rows` is omitted). */
+export function unhideRows(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  rows?: readonly number[]
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet || !sheet.hiddenRows || sheet.hiddenRows.length === 0) return wb
+  const nextSheet: SpreadsheetSheetData = { ...sheet }
+  if (!rows) {
+    delete nextSheet.hiddenRows
+  } else {
+    const toUnhide = new Set(rows)
+    const remaining = sheet.hiddenRows.filter((r) => !toUnhide.has(r))
+    if (remaining.length > 0) nextSheet.hiddenRows = remaining
+    else delete nextSheet.hiddenRows
+  }
+  return replaceSheet(wb, sheetIndex, nextSheet)
+}
+
 export function serializeRangeToTsv(
   sheet: SpreadsheetSheetData,
   range: CellRange,
-  options?: { skipHiddenRows?: boolean }
+  options?: { skipHiddenRows?: boolean; skipHiddenCols?: boolean }
 ): string {
   const norm = normalizeCellRange(range)
-  const hiddenSet =
+  const hiddenRowSet =
     options?.skipHiddenRows && sheet.hiddenRows && sheet.hiddenRows.length > 0
       ? new Set(sheet.hiddenRows)
       : null
+  const hiddenColSet =
+    options?.skipHiddenCols && sheet.hiddenCols && sheet.hiddenCols.length > 0
+      ? new Set(sheet.hiddenCols)
+      : null
   const lines: string[] = []
   for (let r = norm.startRow; r <= norm.endRow; r++) {
-    if (hiddenSet?.has(r)) continue
+    if (hiddenRowSet?.has(r)) continue
     const cols: string[] = []
     for (let c = norm.startCol; c <= norm.endCol; c++) {
+      if (hiddenColSet?.has(c)) continue
       const cell = sheet.cells[formatCellRef(r, c)]
       const text = cell
         ? (cell.display ?? formatCellDisplay(cell.value, cell.style?.numFmt))
@@ -998,10 +1120,15 @@ function shiftSheetAxis(
         : sheet.colCount
 
     const shiftedAutoFilter = shiftAutoFilter(sheet.autoFilter, axis, atIndex, delta)
+    const shiftedFreezePane = shiftFreezePane(sheet.freezePane, axis, atIndex, delta)
     const shiftedHiddenRows =
       axis === 'row' && sheet.hiddenRows
-        ? shiftRowIndexList(sheet.hiddenRows, atIndex, delta)
+        ? shiftIndexList(sheet.hiddenRows, atIndex, delta)
         : sheet.hiddenRows
+    const shiftedHiddenCols =
+      axis === 'col' && sheet.hiddenCols
+        ? shiftIndexList(sheet.hiddenCols, atIndex, delta)
+        : sheet.hiddenCols
     const shiftedValidations = shiftDataValidationsForAxis(
       sheet.dataValidations,
       axis,
@@ -1025,10 +1152,20 @@ function shiftSheetAxis(
     } else {
       delete nextSheet.autoFilter
     }
+    if (shiftedFreezePane) {
+      nextSheet.freezePane = shiftedFreezePane
+    } else {
+      delete nextSheet.freezePane
+    }
     if (shiftedHiddenRows && shiftedHiddenRows.length > 0) {
       nextSheet.hiddenRows = shiftedHiddenRows
     } else {
       delete nextSheet.hiddenRows
+    }
+    if (shiftedHiddenCols && shiftedHiddenCols.length > 0) {
+      nextSheet.hiddenCols = shiftedHiddenCols
+    } else {
+      delete nextSheet.hiddenCols
     }
     if (shiftedValidations) {
       nextSheet.dataValidations = shiftedValidations
@@ -1106,19 +1243,50 @@ function shiftDimensionMap(
   return next
 }
 
-function shiftRowIndexList(rows: number[], atIndex: number, delta: number): number[] {
+function shiftIndexList(indices: number[], atIndex: number, delta: number): number[] {
   const next: number[] = []
   const delEnd = delta < 0 ? atIndex - delta - 1 : -1
-  for (const r of rows) {
-    if (!Number.isInteger(r) || r < 0) continue
+  for (const idx of indices) {
+    if (!Number.isInteger(idx) || idx < 0) continue
     if (delta > 0) {
-      next.push(r >= atIndex ? r + delta : r)
+      next.push(idx >= atIndex ? idx + delta : idx)
     } else {
-      if (r >= atIndex && r <= delEnd) continue
-      next.push(r > delEnd ? r + delta : r)
+      if (idx >= atIndex && idx <= delEnd) continue
+      next.push(idx > delEnd ? idx + delta : idx)
     }
   }
   return next
+}
+
+function shiftFreezePane(
+  freezePane: SpreadsheetFreezePane | undefined,
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number
+): SpreadsheetFreezePane | undefined {
+  if (!freezePane) return undefined
+  let nextRows = freezePane.rows
+  let nextCols = freezePane.cols
+  const count = axis === 'row' ? nextRows : nextCols
+
+  if (count > 0) {
+    let nextCount = count
+    if (delta > 0) {
+      if (atIndex < count) nextCount = count + delta
+    } else {
+      const delStart = atIndex
+      const delEnd = atIndex - delta - 1
+      const overlapStart = Math.max(0, delStart)
+      const overlapEnd = Math.min(count - 1, delEnd)
+      if (overlapEnd >= overlapStart) {
+        nextCount = Math.max(0, count - (overlapEnd - overlapStart + 1))
+      }
+    }
+    if (axis === 'row') nextRows = nextCount
+    else nextCols = nextCount
+  }
+
+  return nextRows > 0 || nextCols > 0 ? { rows: nextRows, cols: nextCols } : undefined
 }
 
 function shiftAutoFilter(

@@ -175,6 +175,13 @@ export interface SpreadsheetDataValidationRule {
   error?: string
 }
 
+export interface SpreadsheetFreezePane {
+  /** Number of frozen top rows (0 = no frozen rows). */
+  rows: number
+  /** Number of frozen left columns (0 = no frozen columns). */
+  cols: number
+}
+
 export interface SpreadsheetSheetData {
   name: string
   /** Cells keyed by A1 address (e.g. "A1"). */
@@ -186,8 +193,12 @@ export interface SpreadsheetSheetData {
   colCount: number
   /** Active Excel-style AutoFilter definition for this sheet. */
   autoFilter?: SpreadsheetAutoFilter
-  /** Sorted 0-based row indices currently hidden (e.g. by AutoFilter). */
+  /** Frozen top rows / left columns on this sheet. */
+  freezePane?: SpreadsheetFreezePane
+  /** Sorted 0-based row indices currently hidden (e.g. by AutoFilter or manual Hide). */
   hiddenRows?: number[]
+  /** Sorted 0-based column indices currently hidden. */
+  hiddenCols?: number[]
   /** Active Excel Data Validation rules on this sheet. */
   dataValidations?: SpreadsheetDataValidationRule[]
 }
