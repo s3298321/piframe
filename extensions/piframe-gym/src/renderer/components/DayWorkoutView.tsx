@@ -35,6 +35,7 @@ import type {
 } from '../../shared/types'
 import type { GymRpcClient } from '../rpc-client'
 import { ExercisePickerDialog } from './ExercisePickerDialog'
+import { InlineAutoGrowText } from './InlineAutoGrowText'
 
 const INITIAL_RAIL_RADIUS_DAYS = 30
 const EXPAND_RAIL_STEP_DAYS = 30
@@ -388,6 +389,34 @@ export function DayWorkoutView({
     await nextChain
   }
 
+  const handleSaveSessionNotes = async (
+    session: EnrichedWorkoutSession['session'],
+    nextNotes: string
+  ): Promise<void> => {
+    const prevCount = sessionInFlightRef.current.get(session.id) ?? 0
+    sessionInFlightRef.current.set(session.id, prevCount + 1)
+
+    const priorChain = sessionQueueRef.current.get(session.id) ?? Promise.resolve()
+    const nextChain = priorChain
+      .catch(() => {})
+      .then(async () => {
+        try {
+          await rpcClient.updateWorkout(session.date, session.id, { notes: nextNotes })
+          onChanged()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          const remaining = Math.max(0, (sessionInFlightRef.current.get(session.id) ?? 1) - 1)
+          sessionInFlightRef.current.set(session.id, remaining)
+          if (remaining === 0) {
+            await loadDay()
+          }
+        }
+      })
+    sessionQueueRef.current.set(session.id, nextChain)
+    await nextChain
+  }
+
   const handleAddExercise = async (
     session: EnrichedWorkoutSession['session'],
     ex: Exercise
@@ -659,7 +688,15 @@ export function DayWorkoutView({
                     </div>
                   </div>
 
-                  {session.notes && <p className="gym-session-notes">{session.notes}</p>}
+                  <div className="gym-session-note-wrap">
+                    <InlineAutoGrowText
+                      value={session.notes ?? ''}
+                      placeholder="Add a note..."
+                      ariaLabel={`${session.title} notes`}
+                      className="gym-session-note-text"
+                      onSave={(next) => handleSaveSessionNotes(session, next)}
+                    />
+                  </div>
 
                   {enriched.exercises.length === 0 ? (
                     <div className="gym-muted-empty">

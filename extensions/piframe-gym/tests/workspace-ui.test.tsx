@@ -493,5 +493,46 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     const set2 = latestDay.sessions[0].session.exercises[0].sets[1]
     expect(set2.weight).toBe(85)
     expect(set2.completed).toBe(true)
+
+    // Inline session note editing (organizer action-title mechanism: click -> autogrow textarea -> Enter saves, Escape cancels)
+    const noteTrigger = host.querySelector<HTMLElement>('[aria-label="Today KG Push notes"]')
+    expect(noteTrigger).not.toBeNull()
+    act(() => {
+      noteTrigger!.click()
+    })
+    await flushUi()
+
+    const textarea = host.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Today KG Push notes"]'
+    )
+    expect(textarea).not.toBeNull()
+    const taSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    await act(async () => {
+      taSetter.call(textarea!, 'Felt strong on bench')
+      textarea!.dispatchEvent(new Event('input', { bubbles: true }))
+      textarea!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flushUi()
+
+    expect(host.textContent).toContain('Felt strong on bench')
+
+    // Re-open, type something, press Escape -> reverts without saving
+    const updatedTrigger = host.querySelector<HTMLElement>('[aria-label="Today KG Push notes"]')!
+    act(() => {
+      updatedTrigger.click()
+    })
+    await flushUi()
+    const textarea2 = host.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Today KG Push notes"]'
+    )!
+    await act(async () => {
+      taSetter.call(textarea2, 'Cancelled edit')
+      textarea2.dispatchEvent(new Event('input', { bubbles: true }))
+      textarea2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await flushUi()
+
+    expect(host.textContent).toContain('Felt strong on bench')
+    expect(host.textContent).not.toContain('Cancelled edit')
   })
 })
