@@ -10,11 +10,12 @@ import type {
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
 } from '@shared/types'
-import { evaluateFormulaAst } from './formula-eval'
+import { evaluateFormulaAst, evaluateFormulaAstValue } from './formula-eval'
 import { parseFormula } from './formula-parser'
 import {
   CycleDetectedError,
   ERROR_CODE_RE,
+  type EvalValue,
   FORMULA_ERRORS,
   type FormulaErrorCode,
   type ScalarValue,
@@ -222,6 +223,186 @@ export function recalculateWorkbook(workbook: SpreadsheetWorkbookData): Spreadsh
   return {
     ...workbook,
     sheets: nextSheets
+  }
+}
+
+export interface FormulaCellOverride {
+  sheetIdx: number
+  row: number
+  col: number
+  value: SpreadsheetCellValue
+}
+
+export interface EvaluatedExpressionResult {
+  evalValue: EvalValue | null
+  scalar: SpreadsheetCellValue
+  errorCode?: FormulaErrorCode
+  sheetBounds: SheetBounds[]
+}
+
+/**
+ * Evaluate a formula expression (without leading "=") against `workbook` at `(sheetIdx, row, col)`,
+ * optionally overriding a single cell's value without mutating `workbook`.
+ * Returns both the raw `EvalValue` (preserving `ref`/`array` results) and normalized scalar.
+ */
+export function evaluateWorkbookExpression(
+  workbook: SpreadsheetWorkbookData,
+  sheetIdx: number,
+  row: number,
+  col: number,
+  expressionWithoutEquals: string,
+  cellOverride?: FormulaCellOverride
+): EvaluatedExpressionResult {
+  const sheetByNameLower = new Map<string, number>()
+  const sheetBounds: SheetBounds[] = []
+
+  for (let i = 0; i < workbook.sheets.length; i++) {
+    const sheet = workbook.sheets[i]!
+    sheetByNameLower.set(sheet.name.toLowerCase(), i)
+    sheetBounds.push(computeSheetBounds(sheet))
+  }
+
+  const expression = expressionWithoutEquals.trim()
+  if (!expression) {
+    return { evalValue: null, scalar: '', sheetBounds }
+  }
+
+  const evaluated = new Map<string, SpreadsheetCellValue>()
+  const visiting = new Set<string>()
+  const areaMatrixCache = new Map<string, ScalarValue[][]>()
+
+  function cellKey(sIdx: number, address: string): string {
+    return `${sIdx}!${address}`
+  }
+
+  function resolveSheetIndex(sheetName: string | undefined, fallbackIdx: number): number {
+    if (sheetName === undefined) return fallbackIdx
+    const found = sheetByNameLower.get(sheetName.toLowerCase())
+    return found !== undefined ? found : -1
+  }
+
+  function resolveCellForFormula(
+    targetSheetIdx: number,
+    r: number,
+    c: number,
+    depth: number
+  ): ScalarValue {
+    if (
+      cellOverride &&
+      targetSheetIdx === cellOverride.sheetIdx &&
+      r === cellOverride.row &&
+      c === cellOverride.col
+    ) {
+      return toScalarValue(cellOverride.value)
+    }
+    const sheet = workbook.sheets[targetSheetIdx]
+    if (!sheet || r < 0 || c < 0) return makeError(FORMULA_ERRORS.REF)
+    const address = formatCellRef(r, c)
+    const cell = sheet.cells[address]
+    if (!cell) return null
+    if (cell.formula && cell.formula.startsWith('=')) {
+      const value = evaluateFormulaCell(targetSheetIdx, r, c, address, cell.formula, depth)
+      return toScalarValue(value)
+    }
+    if (cell.value === undefined || cell.value === null) return null
+    return toScalarValue(cell.value)
+  }
+
+  function evaluateFormulaCell(
+    targetSheetIdx: number,
+    r: number,
+    c: number,
+    address: string,
+    formula: string,
+    depth: number
+  ): SpreadsheetCellValue {
+    const key = cellKey(targetSheetIdx, address)
+    if (evaluated.has(key)) {
+      return evaluated.get(key) ?? null
+    }
+    if (visiting.has(key) || depth >= MAX_EVAL_DEPTH) {
+      throw new CycleDetectedError(key)
+    }
+    const expr = formula.slice(1).trim()
+    if (!expr) {
+      evaluated.set(key, '')
+      return ''
+    }
+    visiting.add(key)
+    try {
+      const ast = parseFormula(expr)
+      const rawResult = evaluateFormulaAst(ast, {
+        sheetIdx: targetSheetIdx,
+        row: r,
+        col: c,
+        depth,
+        maxRangeCells: MAX_RANGE_CELLS,
+        resolveSheetIndex: (sheetName) => resolveSheetIndex(sheetName, targetSheetIdx),
+        getSheetBounds: (idx) => sheetBounds[idx] ?? { maxRow: 0, maxCol: 0 },
+        resolveCell: (sIdx, rr, cc) => resolveCellForFormula(sIdx, rr, cc, depth + 1),
+        areaMatrixCache: cellOverride ? undefined : areaMatrixCache
+      })
+      const normalized = normalizeEvalResult(rawResult)
+      evaluated.set(key, normalized)
+      return normalized
+    } catch (err: unknown) {
+      if (err instanceof CycleDetectedError) {
+        evaluated.set(key, CYCLE_ERROR_CODE)
+        if (err.originKey !== key && visiting.has(err.originKey)) {
+          throw err
+        }
+        return CYCLE_ERROR_CODE
+      }
+      const code = isFormulaError(err) ? err.code : FORMULA_ERRORS.ERROR
+      evaluated.set(key, code)
+      return code
+    } finally {
+      visiting.delete(key)
+    }
+  }
+
+  try {
+    const ast = parseFormula(expression)
+    const { value, scalar } = evaluateFormulaAstValue(ast, {
+      sheetIdx,
+      row,
+      col,
+      depth: 0,
+      maxRangeCells: MAX_RANGE_CELLS,
+      resolveSheetIndex: (sheetName) => resolveSheetIndex(sheetName, sheetIdx),
+      getSheetBounds: (idx) => sheetBounds[idx] ?? { maxRow: 0, maxCol: 0 },
+      resolveCell: (sIdx, r, c) => resolveCellForFormula(sIdx, r, c, 1),
+      areaMatrixCache: cellOverride ? undefined : areaMatrixCache
+    })
+    if (isFormulaError(scalar)) {
+      return {
+        evalValue: value,
+        scalar: scalar.code,
+        errorCode: scalar.code,
+        sheetBounds
+      }
+    }
+    return {
+      evalValue: value,
+      scalar: normalizeEvalResult(scalar),
+      sheetBounds
+    }
+  } catch (err: unknown) {
+    if (err instanceof CycleDetectedError) {
+      return {
+        evalValue: null,
+        scalar: CYCLE_ERROR_CODE,
+        errorCode: CYCLE_ERROR_CODE,
+        sheetBounds
+      }
+    }
+    const code: FormulaErrorCode = isFormulaError(err) ? err.code : FORMULA_ERRORS.ERROR
+    return {
+      evalValue: null,
+      scalar: code,
+      errorCode: code,
+      sheetBounds
+    }
   }
 }
 

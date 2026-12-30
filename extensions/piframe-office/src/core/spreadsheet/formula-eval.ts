@@ -39,6 +39,66 @@ export interface EvaluatorCallbacks {
   areaMatrixCache?: Map<string, ScalarValue[][]>
 }
 
+export interface FormulaAstEvalResult {
+  value: EvalValue
+  scalar: ScalarValue
+  resolveAreaBounds: (
+    area: RangeArea
+  ) => { sheetIdx: number; fromRow: number; fromCol: number; toRow: number; toCol: number } | null
+}
+
+/**
+ * Evaluate a parsed formula AST and return both the raw EvalValue (preserving `ref`/`array`
+ * results for range consumers like Data Validation) and its resolved scalar value.
+ */
+export function evaluateFormulaAstValue(
+  ast: FormulaNode,
+  callbacks: EvaluatorCallbacks
+): FormulaAstEvalResult {
+  const ctx: EvalContext = {
+    sheetIdx: callbacks.sheetIdx,
+    row: callbacks.row,
+    col: callbacks.col,
+    depth: callbacks.depth,
+    maxRangeCells: callbacks.maxRangeCells,
+    resolveSheetIndex: callbacks.resolveSheetIndex,
+    getSheetBounds: callbacks.getSheetBounds,
+    resolveCell: callbacks.resolveCell,
+    evaluateNode: (node) => evalNode(node, ctx),
+    resolveToScalar: (val) => resolveEvalToScalar(val, ctx),
+    resolveAreaToMatrix: (area) => materializeArea(area, ctx, callbacks.areaMatrixCache),
+    resolveAreaBounds: (area) => resolveBounds(area, ctx)
+  }
+
+  const value = evalNode(ast, ctx)
+  let scalar: ScalarValue
+  if (isRefValue(value)) {
+    const first = value.areas[0]
+    if (
+      value.areas.length === 1 &&
+      first !== undefined &&
+      first.fromRow !== null &&
+      first.toRow !== null &&
+      first.fromCol !== null &&
+      first.toCol !== null &&
+      first.fromRow === first.toRow &&
+      first.fromCol === first.toCol
+    ) {
+      scalar = resolveEvalToScalar(value, ctx)
+    } else {
+      scalar = null
+    }
+  } else {
+    scalar = resolveEvalToScalar(value, ctx)
+  }
+
+  return {
+    value,
+    scalar,
+    resolveAreaBounds: (area) => resolveBounds(area, ctx)
+  }
+}
+
 /** Evaluate a parsed formula AST in the given cell/workbook context. */
 export function evaluateFormulaAst(ast: FormulaNode, callbacks: EvaluatorCallbacks): ScalarValue {
   const ctx: EvalContext = {

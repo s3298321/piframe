@@ -17,6 +17,11 @@ export interface CellRange {
 
 export type ShiftAxis = 'row' | 'col'
 
+/** Maximum 0-based Excel row index (row 1,048,576). */
+export const EXCEL_MAX_ROW = 1_048_575
+/** Maximum 0-based Excel column index (column XFD, 16,384th column). */
+export const EXCEL_MAX_COL = 16_383
+
 interface ParsedTokenRef {
   colAbs: boolean
   col: number
@@ -25,6 +30,8 @@ interface ParsedTokenRef {
 }
 
 const CELL_REF_RE = /^\s*\$?([A-Za-z]+)\$?([1-9]\d*)\s*$/
+const FULL_COL_RANGE_RE = /^\s*\$?([A-Za-z]+)\s*:\s*\$?([A-Za-z]+)\s*$/
+const FULL_ROW_RANGE_RE = /^\s*\$?([1-9]\d*)\s*:\s*\$?([1-9]\d*)\s*$/
 const SIMPLE_SHEET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.]*$/
 const CELL_OR_RANGE_TOKEN_RE =
   /(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d*)(?::(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d*))?/y
@@ -109,6 +116,103 @@ export function parseRangeRef(ref: string): CellRange | null {
     return start && end ? normalizeRange(start, end) : null
   }
   return null
+}
+
+/** Whether `range` spans all rows in Excel (`0..EXCEL_MAX_ROW`). */
+export function isFullColRange(range: CellRange): boolean {
+  return (
+    Math.min(range.startRow, range.endRow) === 0 &&
+    Math.max(range.startRow, range.endRow) >= EXCEL_MAX_ROW
+  )
+}
+
+/** Whether `range` spans all columns in Excel (`0..EXCEL_MAX_COL`). */
+export function isFullRowRange(range: CellRange): boolean {
+  return (
+    Math.min(range.startCol, range.endCol) === 0 &&
+    Math.max(range.startCol, range.endCol) >= EXCEL_MAX_COL
+  )
+}
+
+/**
+ * Parse a single OOXML `sqref` token (`A1`, `A1:C10`, `B:D`, `2:5`) into a normalized CellRange.
+ */
+export function parseSqrefRange(token: string): CellRange | null {
+  const trimmed = token.trim()
+  if (!trimmed) return null
+  const standard = parseRangeRef(trimmed)
+  if (standard) return standard
+
+  const colMatch = FULL_COL_RANGE_RE.exec(trimmed)
+  if (colMatch) {
+    const c1 = colLettersToIndex(colMatch[1]!)
+    const c2 = colLettersToIndex(colMatch[2]!)
+    if (c1 >= 0 && c2 >= 0 && c1 <= EXCEL_MAX_COL && c2 <= EXCEL_MAX_COL) {
+      return {
+        startRow: 0,
+        endRow: EXCEL_MAX_ROW,
+        startCol: Math.min(c1, c2),
+        endCol: Math.max(c1, c2)
+      }
+    }
+    return null
+  }
+
+  const rowMatch = FULL_ROW_RANGE_RE.exec(trimmed)
+  if (rowMatch) {
+    const r1 = Number(rowMatch[1]!) - 1
+    const r2 = Number(rowMatch[2]!) - 1
+    if (
+      Number.isSafeInteger(r1) &&
+      Number.isSafeInteger(r2) &&
+      r1 >= 0 &&
+      r2 >= 0 &&
+      r1 <= EXCEL_MAX_ROW &&
+      r2 <= EXCEL_MAX_ROW
+    ) {
+      return {
+        startRow: Math.min(r1, r2),
+        endRow: Math.max(r1, r2),
+        startCol: 0,
+        endCol: EXCEL_MAX_COL
+      }
+    }
+    return null
+  }
+
+  return null
+}
+
+/** Format a CellRange as an OOXML `sqref` token (`A1`, `A1:C10`, `B:B`, `B:D`, `2:2`, `2:5`). */
+export function formatSqrefRange(range: CellRange): string {
+  const startRow = Math.min(range.startRow, range.endRow)
+  const endRow = Math.max(range.startRow, range.endRow)
+  const startCol = Math.min(range.startCol, range.endCol)
+  const endCol = Math.max(range.startCol, range.endCol)
+
+  if (startRow === 0 && endRow >= EXCEL_MAX_ROW && !(startCol === 0 && endCol >= EXCEL_MAX_COL)) {
+    return `${colIndexToLetters(startCol)}:${colIndexToLetters(endCol)}`
+  }
+  if (startCol === 0 && endCol >= EXCEL_MAX_COL && !(startRow === 0 && endRow >= EXCEL_MAX_ROW)) {
+    return `${startRow + 1}:${endRow + 1}`
+  }
+  return formatRangeRef({ startRow, startCol, endRow, endCol })
+}
+
+/** Parse a space-separated OOXML `sqref` string into normalized CellRanges (dropping invalid tokens). */
+export function parseSqref(sqref: string): CellRange[] {
+  const out: CellRange[] = []
+  for (const token of sqref.trim().split(/\s+/)) {
+    if (!token) continue
+    const parsed = parseSqrefRange(token)
+    if (parsed) out.push(parsed)
+  }
+  return out
+}
+
+/** Format an array of CellRanges into a space-separated OOXML `sqref` string. */
+export function formatSqref(ranges: readonly CellRange[]): string {
+  return ranges.map((r) => formatSqrefRange(r)).join(' ')
 }
 
 /** Format a sheet name prefix for formulas, quoting names with spaces or special characters. */

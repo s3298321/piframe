@@ -130,6 +130,51 @@ export interface SpreadsheetAutoFilter {
   sort?: SpreadsheetAutoFilterSort
 }
 
+export type SpreadsheetDataValidationType =
+  | 'any'
+  | 'whole'
+  | 'decimal'
+  | 'list'
+  | 'date'
+  | 'time'
+  | 'textLength'
+  | 'custom'
+
+export type SpreadsheetDataValidationOperator =
+  | 'between'
+  | 'notBetween'
+  | 'equal'
+  | 'notEqual'
+  | 'greaterThan'
+  | 'lessThan'
+  | 'greaterThanOrEqual'
+  | 'lessThanOrEqual'
+
+export type SpreadsheetDataValidationErrorStyle = 'stop' | 'warning' | 'information'
+
+export interface SpreadsheetDataValidationRule {
+  /** One or more normalized 0-based inclusive cell ranges (mirrors OOXML sqref). */
+  ranges: SpreadsheetMergeRange[]
+  type: SpreadsheetDataValidationType
+  /** Comparison operator (used for whole, decimal, date, time, textLength; defaults to 'between'). */
+  operator?: SpreadsheetDataValidationOperator
+  /** OOXML-canonical first formula or value (no leading "="). */
+  formula1?: string
+  /** Second bound for `between` / `notBetween` operators (no leading "="). */
+  formula2?: string
+  /** Whether blank/empty cells pass validation. */
+  allowBlank: boolean
+  /** Non-inverted UI boolean for `list` rules: `true` shows the in-cell dropdown arrow. */
+  showDropDown?: boolean
+  showInputMessage?: boolean
+  promptTitle?: string
+  prompt?: string
+  showErrorMessage?: boolean
+  errorStyle?: SpreadsheetDataValidationErrorStyle
+  errorTitle?: string
+  error?: string
+}
+
 export interface SpreadsheetSheetData {
   name: string
   /** Cells keyed by A1 address (e.g. "A1"). */
@@ -143,6 +188,8 @@ export interface SpreadsheetSheetData {
   autoFilter?: SpreadsheetAutoFilter
   /** Sorted 0-based row indices currently hidden (e.g. by AutoFilter). */
   hiddenRows?: number[]
+  /** Active Excel Data Validation rules on this sheet. */
+  dataValidations?: SpreadsheetDataValidationRule[]
 }
 
 export interface SpreadsheetWorkbookData {
