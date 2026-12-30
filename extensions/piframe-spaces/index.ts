@@ -846,17 +846,8 @@ export function createSpacesTools(): PiToolDefinition[] {
             }))
           }
         })
-        const summary =
-          spaces.length === 0
-            ? 'No spaces found in this vault. Create one with spaces_create_space.'
-            : spaces
-                .map(
-                  (s) =>
-                    `- ${s.name} (${s.id}, ${s.kind}): ${s.scenarios.length} scenario(s), ${s.floors.length} floor(s), asBuilt=${s.asBuiltScenarioId}`
-                )
-                .join('\n')
         return {
-          summary: `${spaces.length} space(s):\n${summary}`,
+          summary: JSON.stringify({ count: spaces.length, spaces }, null, 2),
           details: { count: spaces.length, spaces }
         }
       }
@@ -866,14 +857,18 @@ export function createSpacesTools(): PiToolDefinition[] {
       name: 'spaces_get_floor',
       label: 'Get Floor Geometry',
       description:
-        'Return full floor data (walls, openings, rooms, utilityPoints, utilityRuns, furniture, annotations) for a space/scenario/floor. Defaults scenarioId to As-Built and floorId to the lowest level.',
+        'Return full floor data (walls, openings, rooms, computed roomMeasurements, utilityPoints, utilityRuns, furniture, annotations, and optional floor diff vs As-Built) serialized as JSON for a space/scenario/floor. Defaults scenarioId to As-Built and floorId to the lowest level.',
       promptSnippet: 'Read full walls, openings, rooms, utilities, and furniture for a floor',
       parameters: {
         type: 'object',
         properties: {
           spaceId: { type: 'string', description: 'Space ID.' },
           scenarioId: { type: 'string', description: 'Optional scenario ID (defaults to As-Built).' },
-          floorId: { type: 'string', description: 'Optional floor ID (defaults to lowest floor).' }
+          floorId: { type: 'string', description: 'Optional floor ID (defaults to lowest floor).' },
+          includeDiff: {
+            type: 'boolean',
+            description: 'When true, include this floor diff against As-Built.'
+          }
         },
         required: ['spaceId'],
         additionalProperties: false
@@ -884,6 +879,7 @@ export function createSpacesTools(): PiToolDefinition[] {
         const spaceId = requireStringParam(rec, 'spaceId')
         const scenarioId = optionalStringParam(rec, 'scenarioId')
         const floorId = optionalStringParam(rec, 'floorId')
+        const includeDiff = optionalBooleanParam(rec, 'includeDiff') === true
         const store = createStore(ctx)
         const { space, scenario } = store.getSpace(spaceId, scenarioId)
         const scenarioMeta = space.scenarios.find((s) => s.id === scenario.id)
@@ -895,16 +891,24 @@ export function createSpacesTools(): PiToolDefinition[] {
             `Floor "${floorId ?? '(default)'}" not found in scenario "${scenario.id}".`
           )
         }
+        const measurements = computeFloorMeasurements(floor)
+        const floorDiff = includeDiff
+          ? store.getScenarioDiff(space.id, scenario.id).floors.find((f) => f.floorId === floor.id)
+          : undefined
+        const details = {
+          spaceId: space.id,
+          scenarioId: scenario.id,
+          isAsBuilt: scenarioMeta?.isAsBuilt ?? false,
+          isLocked: Boolean(scenarioMeta?.isLocked),
+          isArchived: Boolean(scenarioMeta?.isArchived),
+          totalNetFloorAreaSqMm: measurements.totalNetFloorAreaSqMm,
+          roomMeasurements: measurements.rooms,
+          floor,
+          ...(floorDiff !== undefined ? { diff: floorDiff } : {})
+        }
         return {
-          summary: `Floor "${floor.name}" (${floor.id}) in "${space.name}" / "${scenarioMeta?.name ?? scenario.id}": ${floor.walls.length} wall(s), ${floor.openings.length} opening(s), ${floor.rooms.length} room(s), ${floor.utilityPoints.length} utility point(s), ${floor.utilityRuns.length} utility run(s), ${floor.furniture.length} furniture item(s), ${floor.annotations.length} annotation(s).`,
-          details: {
-            spaceId: space.id,
-            scenarioId: scenario.id,
-            isAsBuilt: scenarioMeta?.isAsBuilt ?? false,
-            isLocked: Boolean(scenarioMeta?.isLocked),
-            isArchived: Boolean(scenarioMeta?.isArchived),
-            floor
-          }
+          summary: JSON.stringify(details, null, 2),
+          details
         }
       }
     }),
@@ -1234,6 +1238,17 @@ export function createSpacesTools(): PiToolDefinition[] {
         } else {
           lines.push('No load-bearing wall demolition alerts.')
         }
+        for (const floorDiff of diff.floors) {
+          const changed = floorDiff.items.filter((item) => item.status !== 'unchanged')
+          if (floorDiff.status === 'unchanged' && changed.length === 0) continue
+          lines.push(`Floor "${floorDiff.floorName}" (${floorDiff.floorId}) [${floorDiff.status}]:`)
+          for (const item of changed) {
+            const spans = item.removedSpans?.length
+              ? ` [uncovered: ${item.removedSpans.map((s) => `${s.startMm}-${s.endMm} mm`).join(', ')}]`
+              : ''
+            lines.push(`- [${item.status}] ${item.entityKind} ${item.id}: ${item.summary}${spans}`)
+          }
+        }
         return { summary: lines.join('\n'), details: diff }
       }
     }),
@@ -1353,15 +1368,51 @@ export function createSpacesTools(): PiToolDefinition[] {
         const walls = requireArrayParam(rec, 'walls') as WallInput[]
         const clampOpenings = optionalBooleanParam(rec, 'clampOpenings')
         const autoDetectRooms = optionalBooleanParam(rec, 'autoDetectRooms')
+        const store = createStore(ctx)
+        if (walls.length === 0 && !autoDetectRooms) {
+          const { scenario } = store.getSpace(spaceId, scenarioId)
+          const floor = scenario.floors.find((f) => f.id === floorId)
+          if (!floor) {
+            throw new SpacesNotFoundError(
+              `Floor "${floorId}" not found in scenario "${scenario.id}".`
+            )
+          }
+          return {
+            summary: `No walls provided for floor "${floorId}" — nothing changed.`,
+            details: {
+              walls: floor.walls,
+              openings: floor.openings,
+              utilityPoints: floor.utilityPoints,
+              rooms: floor.rooms
+            }
+          }
+        }
+        const beforeFloor = store.getSpace(spaceId, scenarioId).scenario.floors.find((f) => f.id === floorId)
+        const beforeWallIds = new Set((beforeFloor?.walls ?? []).map((w) => w.id))
         const opts =
           clampOpenings !== undefined || autoDetectRooms !== undefined
             ? { clampOpenings, autoDetectRooms }
             : undefined
-        const store = createStore(ctx)
         const result = store.upsertWalls(spaceId, scenarioId, floorId, walls, opts)
+        const touchedWallIds = new Set<string>()
+        for (const w of walls) {
+          if (typeof w.id === 'string' && w.id.length > 0) touchedWallIds.add(w.id)
+        }
+        for (const w of result.walls) {
+          if (!beforeWallIds.has(w.id)) touchedWallIds.add(w.id)
+        }
         notifySpacesChanged({ spaceId, scenarioId, floorId })
+        const lines = [
+          `Upserted ${walls.length} wall(s) on floor "${floorId}". Floor now has ${result.walls.length} wall(s), ${result.openings.length} opening(s), ${result.utilityPoints.length} utility point(s), and ${result.rooms.length} room(s).`
+        ]
+        if (touchedWallIds.size > 0) {
+          lines.push(`Walls: ${Array.from(touchedWallIds).join(', ')}`)
+        }
+        if (autoDetectRooms && result.rooms.length > 0) {
+          lines.push(`Rooms: ${result.rooms.map((r) => `${r.name} (${r.id})`).join(', ')}`)
+        }
         return {
-          summary: `Upserted ${walls.length} wall(s) on floor "${floorId}". Floor now has ${result.walls.length} wall(s), ${result.openings.length} opening(s), ${result.utilityPoints.length} utility point(s), and ${result.rooms.length} room(s).`,
+          summary: lines.join('\n'),
           details: result
         }
       }
@@ -1397,8 +1448,21 @@ export function createSpacesTools(): PiToolDefinition[] {
         const result = store.splitWall(spaceId, scenarioId, floorId, wallId, offsetMm)
         notifySpacesChanged({ spaceId, scenarioId, floorId })
         const [c1, c2] = result.walls
+        const lines = [
+          `Split wall "${wallId}" at ${offsetMm} mm into "${c1.id}" and "${c2.id}" (lineage: "${c1.splitFromWallId ?? wallId}"). Re-hosted ${result.openings.length} opening(s) and ${result.utilityPoints.length} utility point(s).`
+        ]
+        if (result.openings.length > 0) {
+          lines.push(
+            `Re-hosted openings: ${result.openings.map((o) => `${o.id} -> ${o.wallId} (offset ${o.offsetMm} mm)`).join(', ')}`
+          )
+        }
+        if (result.utilityPoints.length > 0) {
+          lines.push(
+            `Re-hosted utilities: ${result.utilityPoints.map((u) => `${u.id} -> ${u.wallId ?? 'detached'} (offset ${u.wallOffsetMm ?? 0} mm)`).join(', ')}`
+          )
+        }
         return {
-          summary: `Split wall "${wallId}" at ${offsetMm} mm into "${c1.id}" and "${c2.id}" (lineage: "${c1.splitFromWallId ?? wallId}"). Re-hosted ${result.openings.length} opening(s) and ${result.utilityPoints.length} utility point(s).`,
+          summary: lines.join('\n'),
           details: result
         }
       }
@@ -1474,11 +1538,17 @@ export function createSpacesTools(): PiToolDefinition[] {
         const scenarioId = requireStringParam(rec, 'scenarioId')
         const floorId = requireStringParam(rec, 'floorId')
         const openings = requireArrayParam(rec, 'openings') as OpeningInput[]
+        if (openings.length === 0) {
+          return {
+            summary: `No openings provided for floor "${floorId}" — nothing changed.`,
+            details: { openings: [] }
+          }
+        }
         const store = createStore(ctx)
         const saved = store.upsertOpenings(spaceId, scenarioId, floorId, openings)
         notifySpacesChanged({ spaceId, scenarioId, floorId })
         return {
-          summary: `Upserted ${saved.length} opening(s) on floor "${floorId}".`,
+          summary: `Upserted ${saved.length} opening(s) on floor "${floorId}": ${saved.map((o) => `${o.id} (${o.kind} on ${o.wallId})`).join(', ')}.`,
           details: { openings: saved }
         }
       }
@@ -1552,6 +1622,12 @@ export function createSpacesTools(): PiToolDefinition[] {
         const scenarioId = requireStringParam(rec, 'scenarioId')
         const floorId = requireStringParam(rec, 'floorId')
         const rooms = requireArrayParam(rec, 'rooms') as RoomInput[]
+        if (rooms.length === 0) {
+          return {
+            summary: `No rooms provided for floor "${floorId}" — nothing changed.`,
+            details: { rooms: [] }
+          }
+        }
         const store = createStore(ctx)
         const saved = store.upsertRooms(spaceId, scenarioId, floorId, rooms)
         notifySpacesChanged({ spaceId, scenarioId, floorId })
@@ -1635,11 +1711,30 @@ export function createSpacesTools(): PiToolDefinition[] {
         const floorId = requireStringParam(rec, 'floorId')
         const points = optionalArrayParam(rec, 'points') as UtilityPointInput[] | undefined
         const runs = optionalArrayParam(rec, 'runs') as UtilityRunInput[] | undefined
+        if ((points?.length ?? 0) === 0 && (runs?.length ?? 0) === 0) {
+          return {
+            summary: `No utility points or runs provided for floor "${floorId}" — nothing changed.`,
+            details: { utilityPoints: [], utilityRuns: [] }
+          }
+        }
         const store = createStore(ctx)
         const result = store.upsertUtilities(spaceId, scenarioId, floorId, { points, runs })
         notifySpacesChanged({ spaceId, scenarioId, floorId })
+        const lines = [
+          `Upserted ${result.utilityPoints.length} utility point(s) and ${result.utilityRuns.length} utility run(s) on floor "${floorId}".`
+        ]
+        if (result.utilityPoints.length > 0) {
+          lines.push(
+            `Points: ${result.utilityPoints.map((p) => `${p.id} (${p.system}/${p.kind})`).join(', ')}`
+          )
+        }
+        if (result.utilityRuns.length > 0) {
+          lines.push(
+            `Runs: ${result.utilityRuns.map((r) => `${r.id} (${r.system}/${r.kind})`).join(', ')}`
+          )
+        }
         return {
-          summary: `Upserted ${result.utilityPoints.length} utility point(s) and ${result.utilityRuns.length} utility run(s) on floor "${floorId}".`,
+          summary: lines.join('\n'),
           details: result
         }
       }
@@ -1718,11 +1813,17 @@ export function createSpacesTools(): PiToolDefinition[] {
         const scenarioId = requireStringParam(rec, 'scenarioId')
         const floorId = requireStringParam(rec, 'floorId')
         const items = requireArrayParam(rec, 'items') as FurnitureInput[]
+        if (items.length === 0) {
+          return {
+            summary: `No furniture items provided for floor "${floorId}" — nothing changed.`,
+            details: { items: [] }
+          }
+        }
         const store = createStore(ctx)
         const saved = store.upsertFurniture(spaceId, scenarioId, floorId, items)
         notifySpacesChanged({ spaceId, scenarioId, floorId })
         return {
-          summary: `Upserted ${saved.length} furniture item(s) on floor "${floorId}".`,
+          summary: `Upserted ${saved.length} furniture item(s) on floor "${floorId}": ${saved.map((f) => `${f.id} ("${f.name}", ${f.preset})`).join(', ')}.`,
           details: { items: saved }
         }
       }

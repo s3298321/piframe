@@ -198,6 +198,12 @@ describe('piframe-spaces Pi CLI extension', () => {
     expect(wallsRes.isError).toBeFalsy()
     expect(wallsRes.details.walls).toHaveLength(5)
     expect(wallsRes.details.rooms).toHaveLength(2)
+    expect(wallsRes.content[0].text).toContain('w-south')
+    expect(wallsRes.content[0].text).toContain('w-div-s')
+    for (const room of wallsRes.details.rooms) {
+      expect(wallsRes.content[0].text).toContain(room.id)
+      expect(wallsRes.content[0].text).toContain(room.name)
+    }
 
     // Add a door on the divider wall (900 x 2100 mm) and a window on the south wall (1200 x 1400 mm)
     const openingsRes = await callTool<{ openings: Opening[] }>(
@@ -232,6 +238,9 @@ describe('piframe-spaces Pi CLI extension', () => {
     )
     expect(openingsRes.isError).toBeFalsy()
     expect(openingsRes.details.openings).toHaveLength(2)
+    expect(openingsRes.content[0].text).toContain('op-door')
+    expect(openingsRes.content[0].text).toContain('op-win')
+    expect(openingsRes.content[0].text).toContain('w-div-s')
 
     // Add utilities: one wall-mounted outlet, one ceiling light, one power-cable run
     const utilRes = await callTool<{ utilityPoints: UtilityPoint[]; utilityRuns: UtilityRun[] }>(
@@ -280,6 +289,9 @@ describe('piframe-spaces Pi CLI extension', () => {
     expect(utilRes.isError).toBeFalsy()
     expect(utilRes.details.utilityPoints).toHaveLength(2)
     expect(utilRes.details.utilityRuns).toHaveLength(1)
+    expect(utilRes.content[0].text).toContain('u-out-1')
+    expect(utilRes.content[0].text).toContain('u-light-1')
+    expect(utilRes.content[0].text).toContain('r-pwr-1')
 
     // Add furniture
     const furnRes = await callTool<{ items: FurnitureItem[] }>(
@@ -298,17 +310,39 @@ describe('piframe-spaces Pi CLI extension', () => {
     )
     expect(furnRes.isError).toBeFalsy()
     expect(furnRes.details.items).toHaveLength(2)
+    expect(furnRes.content[0].text).toContain('f-sofa')
+    expect(furnRes.content[0].text).toContain('f-table')
+    expect(furnRes.content[0].text).toContain('Main Sofa')
 
-    // Check spaces_get_floor and compare spaces_measure_summary against computeScenarioMeasurements
+    // Check spaces_get_floor JSON payload in content[0].text (what the LLM actually reads)
     const floorRes = await callTool<{ floor: Floor }>(
       tools,
       'spaces_get_floor',
-      { spaceId, scenarioId: asBuiltId, floorId },
+      { spaceId, scenarioId: asBuiltId, floorId, includeDiff: true },
       vaultDir
     )
     expect(floorRes.isError).toBeFalsy()
     const floor = floorRes.details.floor
     expect(floor.rooms).toHaveLength(2)
+    const floorTextJson = JSON.parse(floorRes.content[0].text) as {
+      totalNetFloorAreaSqMm: number
+      roomMeasurements: Array<{ roomId: string; areaSqMm: number }>
+      floor: Floor
+      diff?: { floorId: string; status: string }
+    }
+    expect(floorTextJson.totalNetFloorAreaSqMm).toBe(28_880_000)
+    expect(floorTextJson.roomMeasurements.map((r) => r.areaSqMm)).toEqual([
+      14_440_000,
+      14_440_000
+    ])
+    expect(floorTextJson.floor.walls).toHaveLength(5)
+    expect(floorTextJson.floor.openings).toHaveLength(2)
+    expect(floorTextJson.floor.rooms).toHaveLength(2)
+    expect(floorTextJson.floor.utilityPoints).toHaveLength(2)
+    expect(floorTextJson.floor.utilityRuns).toHaveLength(1)
+    expect(floorTextJson.floor.furniture).toHaveLength(2)
+    expect(floorTextJson.floor.annotations).toEqual([])
+    expect(floorTextJson.diff).toMatchObject({ floorId, status: 'unchanged' })
 
     const measureRes = await callTool<ScenarioMeasurements>(
       tools,
@@ -398,6 +432,50 @@ describe('piframe-spaces Pi CLI extension', () => {
       vaultDir
     )
 
+    // Add an opening and utility on w-bearing so we can verify re-hosted IDs appear in split output
+    await callTool(
+      tools,
+      'spaces_upsert_openings',
+      {
+        spaceId,
+        scenarioId: asBuiltId,
+        floorId,
+        openings: [
+          {
+            id: 'op-rehost',
+            wallId: 'w-bearing',
+            kind: 'door',
+            offsetMm: 500,
+            widthMm: 900,
+            heightMm: 2100,
+            sillHeightMm: 0
+          }
+        ]
+      },
+      vaultDir
+    )
+    await callTool(
+      tools,
+      'spaces_upsert_utilities',
+      {
+        spaceId,
+        scenarioId: asBuiltId,
+        floorId,
+        points: [
+          {
+            id: 'u-rehost',
+            system: 'electrical',
+            kind: 'outlet',
+            wallId: 'w-bearing',
+            wallSide: 'left',
+            wallOffsetMm: 4500,
+            elevationMm: 300
+          }
+        ]
+      },
+      vaultDir
+    )
+
     // Lock As-Built
     const lockRes = await callTool<{ isLocked?: boolean }>(
       tools,
@@ -447,6 +525,10 @@ describe('piframe-spaces Pi CLI extension', () => {
     expect(splitRes.details.walls).toHaveLength(2)
     expect(splitRes.details.walls[0].splitFromWallId).toBe('w-bearing')
     expect(splitRes.details.walls[1].splitFromWallId).toBe('w-bearing')
+    expect(splitRes.content[0].text).toContain(splitRes.details.walls[0].id)
+    expect(splitRes.content[0].text).toContain(splitRes.details.walls[1].id)
+    expect(splitRes.content[0].text).toContain('op-rehost')
+    expect(splitRes.content[0].text).toContain('u-rehost')
 
     // Before deleting either segment, diff must NOT raise a load-bearing alert
     const intactDiffRes = await callTool<ScenarioDiff>(
@@ -457,6 +539,8 @@ describe('piframe-spaces Pi CLI extension', () => {
     )
     expect(intactDiffRes.isError).toBeFalsy()
     expect(intactDiffRes.details.loadBearingAlert).toBe(false)
+    expect(intactDiffRes.content[0].text).toContain('floor-1')
+    expect(intactDiffRes.content[0].text).toContain('[modified] wall w-bearing')
 
     // Remove half of the load-bearing wall
     const delRes = await callTool<{ deletedWallIds: string[] }>(
@@ -468,7 +552,7 @@ describe('piframe-spaces Pi CLI extension', () => {
     expect(delRes.isError).toBeFalsy()
     expect(delRes.details.deletedWallIds).toEqual([splitRes.details.walls[1].id])
 
-    // Diff must now raise loadBearingAlert: true
+    // Diff must now raise loadBearingAlert: true and list per-floor changes in content[0].text
     const diffRes = await callTool<ScenarioDiff>(
       tools,
       'spaces_diff_scenario',
@@ -479,6 +563,10 @@ describe('piframe-spaces Pi CLI extension', () => {
     expect(diffRes.details.loadBearingAlert).toBe(true)
     expect(diffRes.details.loadBearingAlerts.length).toBeGreaterThan(0)
     expect(diffRes.content[0].text).toMatch(/load-bearing/i)
+    expect(diffRes.content[0].text).toContain('Floor "Floor 1" (floor-1) [modified]:')
+    expect(diffRes.content[0].text).toContain('[modified] wall w-bearing')
+    expect(diffRes.content[0].text).toContain('[modified] opening op-rehost')
+    expect(diffRes.content[0].text).toContain('[modified] utility-point u-rehost')
 
     // Promote branch -> old As-Built becomes archived and read-only
     const promoteRes = await callTool<SpaceRecord>(
@@ -755,6 +843,83 @@ describe('piframe-spaces Pi CLI extension', () => {
     expect(listRes.isError).toBeFalsy()
     expect(listRes.details.count).toBe(1)
     expect(listRes.details.spaces[0].id).toBe(spaceId)
+    // Verify spaces_list content[0].text exposes all scenarios (with flags) and floor summaries to the LLM
+    const listTextJson = JSON.parse(listRes.content[0].text) as {
+      count: number
+      spaces: Array<{
+        id: string
+        scenarios: Array<{
+          id: string
+          name: string
+          isAsBuilt: boolean
+          isLocked?: boolean
+          isArchived?: boolean
+        }>
+        floors: Array<{ id: string; name: string; levelIndex: number }>
+      }>
+    }
+    expect(listTextJson.count).toBe(1)
+    expect(listTextJson.spaces[0].id).toBe(spaceId)
+    expect(listTextJson.spaces[0].scenarios).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: asBuiltId,
+          isAsBuilt: false,
+          isLocked: true,
+          isArchived: true
+        }),
+        expect.objectContaining({
+          id: promotedId,
+          name: 'Promoted Plan',
+          isAsBuilt: true
+        })
+      ])
+    )
+    expect(listTextJson.spaces[0].floors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: floorId, name: 'Floor 1', levelIndex: 0 })
+      ])
+    )
+
+    // No-op empty upserts must NOT emit spurious notifyChanged notifications
+    const callsBeforeNoOps = notifyChanged.mock.calls.length
+    await callTool(
+      tools,
+      'spaces_upsert_walls',
+      { spaceId, scenarioId: promotedId, floorId, walls: [] },
+      '/ignored-cwd'
+    )
+    await callTool(
+      tools,
+      'spaces_upsert_openings',
+      { spaceId, scenarioId: promotedId, floorId, openings: [] },
+      '/ignored-cwd'
+    )
+    await callTool(
+      tools,
+      'spaces_upsert_rooms',
+      { spaceId, scenarioId: promotedId, floorId, rooms: [] },
+      '/ignored-cwd'
+    )
+    await callTool(
+      tools,
+      'spaces_upsert_utilities',
+      { spaceId, scenarioId: promotedId, floorId },
+      '/ignored-cwd'
+    )
+    await callTool(
+      tools,
+      'spaces_upsert_utilities',
+      { spaceId, scenarioId: promotedId, floorId, points: [], runs: [] },
+      '/ignored-cwd'
+    )
+    await callTool(
+      tools,
+      'spaces_upsert_furniture',
+      { spaceId, scenarioId: promotedId, floorId, items: [] },
+      '/ignored-cwd'
+    )
+    expect(notifyChanged).toHaveBeenCalledTimes(callsBeforeNoOps)
 
     // Test spaces_navigate with mock host navigation bridge (real globalThis.__PIFRAME__ contract)
     const navigateWorkspace = vi.fn().mockResolvedValue({ ok: true, state: { ok: true } })
