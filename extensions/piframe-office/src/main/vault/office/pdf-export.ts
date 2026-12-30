@@ -21,6 +21,11 @@ import {
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import {
+  type ResolvedIcon,
+  evaluateSheetConditionalFormats
+} from '../../../core/spreadsheet/conditional-formatting'
+import { formatCellDisplay } from '../../../core/spreadsheet/formulas'
 import type {
   DocumentPageMargins,
   DocumentWritePayload,
@@ -328,8 +333,86 @@ function borderSideToPrintCss(side: SpreadsheetBorderSide | undefined): string |
   }
 }
 
-function renderSheetSectionHtml(sheet: SpreadsheetSheetData): string {
+function hexToRgba(hex: string, alpha: number): string | null {
+  const m = /^#([0-9a-fA-F]{6})$/.exec(hex.trim())
+  if (!m) return null
+  const n = Number.parseInt(m[1]!, 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
+}
+
+function renderPrintIconSvg(icon: ResolvedIcon): string {
+  // Strictly hardcoded SVG shapes/colors indexed by icon set & rank — zero user input interpolated.
+  const pct = icon.count > 1 ? icon.index / (icon.count - 1) : 1
+  const color =
+    icon.set.includes('Gray')
+      ? '#64748b'
+      : icon.set === '4RedToBlack'
+        ? ['#1e293b', '#64748b', '#f87171', '#dc2626'][icon.index] ?? '#dc2626'
+        : pct >= 0.66
+          ? '#16a34a'
+          : pct >= 0.33
+            ? '#eab308'
+            : '#dc2626'
+
+  let body: string
+  if (icon.set.includes('Arrows')) {
+    const rot =
+      icon.count === 3
+        ? [180, 90, 0][icon.index] ?? 0
+        : icon.count === 4
+          ? [180, 135, 45, 0][icon.index] ?? 0
+          : [180, 135, 90, 45, 0][icon.index] ?? 0
+    body = `<g transform="rotate(${rot} 6 6)"><path d="M6 1.5L10.5 6H7.5V10.5H4.5V6H1.5Z" fill="${color}"/></g>`
+  } else if (icon.set === '3Flags') {
+    body = `<path d="M3 1.5v9M3 2h7l-1.8 2.5L10 7H3" fill="${color}" stroke="${color}" stroke-width="1"/>`
+  } else if (icon.set.includes('Rating')) {
+    const bars = icon.count
+    const filled = icon.index + 1
+    const parts: string[] = []
+    for (let i = 0; i < bars; i++) {
+      const h = 3 + i * 2
+      const x = 1 + i * (10 / bars)
+      const w = Math.max(1.4, 10 / bars - 0.8)
+      const fill = i < filled ? '#2563eb' : '#cbd5e1'
+      parts.push(`<rect x="${x.toFixed(1)}" y="${11 - h}" width="${w.toFixed(1)}" height="${h}" fill="${fill}"/>`)
+    }
+    body = parts.join('')
+  } else if (icon.set === '5Quarters') {
+    const r = 4.5
+    if (icon.index === 0) {
+      body = `<circle cx="6" cy="6" r="${r}" fill="none" stroke="#475569" stroke-width="1.2"/>`
+    } else if (icon.index === 4) {
+      body = `<circle cx="6" cy="6" r="${r}" fill="#475569"/>`
+    } else {
+      const angle = (icon.index / 4) * Math.PI * 2 - Math.PI / 2
+      const x = (6 + r * Math.cos(angle)).toFixed(2)
+      const y = (6 + r * Math.sin(angle)).toFixed(2)
+      const largeArc = icon.index > 2 ? 1 : 0
+      body = `<circle cx="6" cy="6" r="${r}" fill="none" stroke="#475569" stroke-width="1"/><path d="M6 6L6 1.5A4.5 4.5 0 ${largeArc} 1 ${x} ${y}Z" fill="#475569"/>`
+    }
+  } else if (icon.set === '3Symbols' || icon.set === '3Symbols2') {
+    if (icon.index === 2) {
+      body = `<circle cx="6" cy="6" r="5" fill="#16a34a"/><path d="M3.5 6.2L5.3 8L8.8 4.2" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round"/>`
+    } else if (icon.index === 1) {
+      body = `<circle cx="6" cy="6" r="5" fill="#eab308"/><path d="M6 3.2v3.3M6 8.5v.8" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round"/>`
+    } else {
+      body = `<circle cx="6" cy="6" r="5" fill="#dc2626"/><path d="M4 4l4 4M8 4l-4 4" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round"/>`
+    }
+  } else {
+    // Traffic lights / signs / circles
+    body = `<circle cx="6" cy="6" r="4.5" fill="${color}"/>`
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="11" height="11" style="display:inline-block;vertical-align:middle;margin-right:4px" aria-hidden="true">${body}</svg>`
+}
+
+function renderSheetSectionHtml(
+  sheet: SpreadsheetSheetData,
+  workbook: SpreadsheetWorkbookData,
+  sheetIndex: number
+): string {
   const heading = `<h2>${escapeHtmlText(sheet.name)}</h2>`
+  const cfMap = evaluateSheetConditionalFormats(workbook, sheetIndex)
   const coords: Array<{ row: number; col: number }> = []
   for (const addr of Object.keys(sheet.cells)) {
     const parsed = parseA1(addr)
@@ -354,20 +437,34 @@ function renderSheetSectionHtml(sheet: SpreadsheetSheetData): string {
   for (let r = minRow; r <= maxRow; r += 1) {
     const cellsHtml: string[] = []
     for (let c = minCol; c <= maxCol; c += 1) {
-      const cell = sheet.cells[formatA1(r, c)]
-      const text =
-        cell === undefined
-          ? ''
-          : cell.display !== undefined && cell.display.length > 0
-            ? cell.display
-            : cell.value !== undefined && cell.value !== null
-              ? String(cell.value)
-              : cell.formula ?? ''
-      const styles: string[] = []
+      const addr = formatA1(r, c)
+      const cell = sheet.cells[addr]
+      const cf = cfMap.get(addr)
+      const cfStyle = cf?.style
       const st = cell?.style
-      if (st?.bold) styles.push('font-weight: 700')
-      if (st?.italic) styles.push('font-style: italic')
-      const deco = [st?.underline ? 'underline' : '', st?.strike ? 'line-through' : '']
+
+      const hideValue = cf?.dataBar?.showValue === false || cf?.icon?.showValue === false
+      const rawText = hideValue
+        ? ''
+        : cell === undefined
+          ? ''
+          : cfStyle?.numFmt && cell.value !== undefined && cell.value !== null
+            ? formatCellDisplay(cell.value, cfStyle.numFmt)
+            : cell.display !== undefined && cell.display.length > 0
+              ? cell.display
+              : cell.value !== undefined && cell.value !== null
+                ? String(cell.value)
+                : cell.formula ?? ''
+
+      const styles: string[] = []
+      const effBold = cfStyle?.bold !== undefined ? cfStyle.bold : Boolean(st?.bold)
+      const effItalic = cfStyle?.italic !== undefined ? cfStyle.italic : Boolean(st?.italic)
+      const effUnderline = cfStyle?.underline !== undefined ? cfStyle.underline : Boolean(st?.underline)
+      const effStrike = cfStyle?.strike !== undefined ? cfStyle.strike : Boolean(st?.strike)
+
+      if (effBold) styles.push('font-weight: 700')
+      if (effItalic) styles.push('font-style: italic')
+      const deco = [effUnderline ? 'underline' : '', effStrike ? 'line-through' : '']
         .filter(Boolean)
         .join(' ')
       if (deco) styles.push(`text-decoration: ${deco}`)
@@ -386,22 +483,37 @@ function renderSheetSectionHtml(sheet: SpreadsheetSheetData): string {
         const clampedIndent = Math.min(15, Math.floor(st.indent))
         styles.push(`padding-left: ${8 + clampedIndent * 12}px`)
       }
-      const fg = safeCssColor(st?.color)
+      const explicitFg = safeCssColor(cfStyle?.color ?? st?.color)
+      const fg = explicitFg ?? safeCssColor(cf?.autoContrastText)
       if (fg) styles.push(`color: ${fg}`)
-      const bg = safeCssColor(st?.fill)
+      const bg = safeCssColor(cfStyle?.fill ?? st?.fill)
       if (bg) styles.push(`background-color: ${bg}`)
-      if (st?.borders) {
-        const bt = borderSideToPrintCss(st.borders.top)
-        const br = borderSideToPrintCss(st.borders.right)
-        const bb = borderSideToPrintCss(st.borders.bottom)
-        const bl = borderSideToPrintCss(st.borders.left)
-        if (bt) styles.push(`border-top: ${bt}`)
-        if (br) styles.push(`border-right: ${br}`)
-        if (bb) styles.push(`border-bottom: ${bb}`)
-        if (bl) styles.push(`border-left: ${bl}`)
+
+      if (cf?.dataBar) {
+        const barColor = safeCssColor(cf.dataBar.color) ?? '#2563EB'
+        const barTint = hexToRgba(barColor, 0.32) ?? barColor
+        const pct = (Math.round(cf.dataBar.ratio * 1000) / 10).toFixed(1)
+        styles.push(
+          `background-image: linear-gradient(to right, ${barTint} 0%, ${barTint} ${pct}%, transparent ${pct}%, transparent 100%)`
+        )
       }
+
+      const effTop = cfStyle?.borders?.top ?? st?.borders?.top
+      const effRight = cfStyle?.borders?.right ?? st?.borders?.right
+      const effBottom = cfStyle?.borders?.bottom ?? st?.borders?.bottom
+      const effLeft = cfStyle?.borders?.left ?? st?.borders?.left
+      const bt = borderSideToPrintCss(effTop)
+      const br = borderSideToPrintCss(effRight)
+      const bb = borderSideToPrintCss(effBottom)
+      const bl = borderSideToPrintCss(effLeft)
+      if (bt) styles.push(`border-top: ${bt}`)
+      if (br) styles.push(`border-right: ${br}`)
+      if (bb) styles.push(`border-bottom: ${bb}`)
+      if (bl) styles.push(`border-left: ${bl}`)
+
       const styleAttr = styles.length > 0 ? ` style="${styles.join('; ')}"` : ''
-      cellsHtml.push(`<td${styleAttr}>${escapeHtmlText(text)}</td>`)
+      const iconHtml = cf?.icon ? renderPrintIconSvg(cf.icon) : ''
+      cellsHtml.push(`<td${styleAttr}>${iconHtml}${escapeHtmlText(rawText)}</td>`)
     }
     rowsHtml.push(`<tr>${cellsHtml.join('')}</tr>`)
   }
@@ -417,7 +529,9 @@ export function buildPrintableSpreadsheetHtml(
   title: string
 ): string {
   const safeTitle = escapeHtmlText(title.trim().length > 0 ? title.trim() : 'Spreadsheet')
-  const body = workbook.sheets.map(renderSheetSectionHtml).join('\n')
+  const body = workbook.sheets
+    .map((sheet, idx) => renderSheetSectionHtml(sheet, workbook, idx))
+    .join('\n')
   return [
     '<!doctype html>',
     '<html lang="en">',

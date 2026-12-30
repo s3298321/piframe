@@ -618,4 +618,89 @@ describe('piframe-office backend RPC & path security', () => {
     // Spreadsheet gridlines must be thinner than 1px so 1px dashed/dotted borders win border-collapse
     expect(html).toContain('.sheet-section td { border: 0.5pt solid #cbd5e1;')
   })
+
+  it('renders conditional formatting (tri-state font override, colorScale auto contrast, dataBar gradient + showValue:false, iconSet SVG) in printable HTML', () => {
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'KPI',
+          cells: {
+            A1: { value: 90, display: '90', style: { bold: true, underline: true } },
+            A2: { value: 10, display: '10' },
+            B1: { value: 75, display: '75' },
+            C1: { value: 100, display: '100' }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5,
+          conditionalFormats: [
+            {
+              id: 'cf-tristate',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 0, endCol: 0 }],
+              priority: 1,
+              type: 'cellIs',
+              operator: 'greaterThan',
+              formula1: '50',
+              style: { bold: false, underline: false, fill: '#FFC7CE', color: '#9C0006' }
+            },
+            {
+              id: 'cf-scale',
+              ranges: [{ startRow: 1, startCol: 0, endRow: 1, endCol: 0 }],
+              priority: 2,
+              type: 'colorScale',
+              colorScale: [
+                { type: 'num', value: '0', color: '#000000' },
+                { type: 'num', value: '100', color: '#FFFFFF' }
+              ]
+            },
+            {
+              id: 'cf-bar',
+              ranges: [{ startRow: 0, startCol: 1, endRow: 0, endCol: 1 }],
+              priority: 3,
+              type: 'dataBar',
+              dataBar: {
+                min: { type: 'num', value: '0' },
+                max: { type: 'num', value: '100' },
+                color: '#2563EB',
+                showValue: false
+              }
+            },
+            {
+              id: 'cf-icon',
+              ranges: [{ startRow: 0, startCol: 2, endRow: 0, endCol: 2 }],
+              priority: 4,
+              type: 'iconSet',
+              iconSet: {
+                name: '3TrafficLights1',
+                thresholds: [
+                  { type: 'num', value: '30' },
+                  { type: 'num', value: '70' }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+
+    const html = buildPrintableSpreadsheetHtml(wb, 'KPI Report')
+    // A1: tri-state bold:false & underline:false override base bold+underline, while conditional fill/color apply
+    const a1Cell = /<td[^>]*>90<\/td>/.exec(html)?.[0] ?? ''
+    expect(a1Cell).toContain('background-color: #FFC7CE')
+    expect(a1Cell).toContain('color: #9C0006')
+    expect(a1Cell).not.toContain('font-weight: 700')
+    expect(a1Cell).not.toContain('underline')
+    // A2: dark interpolated colorScale gets light autoContrastText
+    const a2Cell = /<td[^>]*>10<\/td>/.exec(html)?.[0] ?? ''
+    expect(a2Cell).toContain('color: #F8FAFC')
+    // B1: dataBar linear-gradient + showValue:false omits "75"
+    expect(html).toContain('linear-gradient(to right')
+    expect(html).not.toContain('>75<')
+    // C1: iconSet renders inline SVG alongside "100"
+    expect(html).toContain('<svg')
+    expect(html).toContain('100')
+  })
 })
