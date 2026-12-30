@@ -649,6 +649,246 @@
   white-space: nowrap;
 }
 
+/* ---------- Inline Meal Slot Composer ---------- */
+
+.diet-inline-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0.72rem 0.85rem;
+  border: 1px solid var(--glass-card-border-hover);
+  border-radius: var(--pf-radius-xl, 12px);
+  background: var(--glass-card-bg-active);
+  box-shadow:
+    inset 0 1px 0 var(--pill-highlight),
+    var(--pf-shadow-sm);
+  backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.08));
+  -webkit-backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.08));
+}
+
+.diet-composer-search-step,
+.diet-composer-config-step {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diet-composer-search-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.diet-composer-search-input {
+  flex: 1 1 200px;
+  min-width: 160px;
+}
+
+.diet-composer-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.diet-composer-filter-btn,
+.diet-composer-preset-btn {
+  color: var(--muted);
+}
+
+.diet-composer-filter-btn.is-active,
+.diet-composer-preset-btn.is-active {
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  color: var(--fg);
+}
+
+.diet-composer-added-hint {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--ok, var(--accent));
+  padding: 0 2px;
+}
+
+.diet-composer-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 224px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.diet-composer-empty {
+  padding: 12px 6px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.diet-composer-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--pf-radius-md, 8px);
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.diet-composer-option:hover,
+.diet-composer-option.is-highlighted {
+  background: var(--hover-bg);
+}
+
+.diet-composer-option-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.diet-composer-option-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.diet-composer-option-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.diet-composer-option-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.diet-composer-option-meta {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.diet-composer-option-meta.is-short {
+  color: var(--warn, var(--muted));
+}
+
+.diet-composer-option-macros {
+  font-size: 0.74rem;
+  color: var(--fg);
+  opacity: 0.86;
+}
+
+.diet-composer-config-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.diet-composer-config-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.diet-composer-selected-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.diet-composer-config-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.diet-composer-live-macros {
+  font-size: 0.78rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+
+.diet-composer-controls-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.diet-composer-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.diet-composer-qty-inputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.diet-composer-num-input {
+  width: 78px;
+  font-variant-numeric: tabular-nums;
+}
+
+.diet-composer-unit-input {
+  width: 68px;
+}
+
+.diet-composer-note-toggle {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.diet-composer-alts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--pane-divider);
+}
+
+.diet-composer-blocker {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--warn, var(--fg));
+}
+
+.diet-composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--pane-divider);
+}
+
+.diet-composer-hint {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
 /* ---------- Organizer-Style In-Root Pop-Up Sheet ---------- */
 
 .diet-sheet-backdrop {
@@ -1932,7 +2172,8 @@
 :root[data-reduced-transparency='true'] .diet-rail-month,
 :root[data-reduced-transparency='true'] .diet-day-row.is-selected,
 :root[data-reduced-transparency='true'] .diet-regime-summary-card,
-:root[data-reduced-transparency='true'] .diet-regime-card {
+:root[data-reduced-transparency='true'] .diet-regime-card,
+:root[data-reduced-transparency='true'] .diet-inline-composer {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -1941,7 +2182,8 @@
   .diet-rail-month,
   .diet-day-row.is-selected,
   .diet-regime-summary-card,
-  .diet-regime-card {
+  .diet-regime-card,
+  .diet-inline-composer {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }

@@ -39,6 +39,7 @@ import { roundMacro } from '../../shared/units'
 import type { DietRpcClient } from '../rpc-client'
 import { isWorkspaceInert } from './InventoryItemDialog'
 import { RegimeEntryDialog } from './RegimeEntryDialog'
+import { RegimeInlineComposer } from './RegimeInlineComposer'
 
 const SLOT_LABELS: Record<RegimeMealSlot, string> = {
   breakfast: 'Breakfast',
@@ -176,6 +177,7 @@ export function RegimeView({
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [composerSlot, setComposerSlot] = useState<RegimeMealSlot | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingEntry, setEditingEntry] = useState<RegimeEntry | null>(null)
   const [dialogSlot, setDialogSlot] = useState<RegimeMealSlot>('lunch')
@@ -204,6 +206,7 @@ export function RegimeView({
   useEffect(() => {
     if (!isActive) {
       setConfirmTarget(null)
+      setComposerSlot(null)
       setDialogOpen(false)
       setEditingEntry(null)
     }
@@ -397,15 +400,16 @@ export function RegimeView({
 
   const currentDay = dayView && dayView.date === selectedDate ? dayView : null
 
-  const openAddDialog = (slot: RegimeMealSlot): void => {
+  const openInlineComposer = (slot: RegimeMealSlot): void => {
     setActionError(null)
+    setDialogOpen(false)
     setEditingEntry(null)
-    setDialogSlot(slot)
-    setDialogOpen(true)
+    setComposerSlot(slot)
   }
 
   const openEditDialog = (entry: RegimeEntry): void => {
     setActionError(null)
+    setComposerSlot(null)
     setEditingEntry(entry)
     setDialogSlot(entry.mealSlot)
     setDialogOpen(true)
@@ -548,7 +552,7 @@ export function RegimeView({
             variant="ghost"
             size="sm"
             icon="plus"
-            onClick={() => openAddDialog('lunch')}
+            onClick={() => openInlineComposer('lunch')}
           >
             Add Entry
           </Button>
@@ -636,17 +640,17 @@ export function RegimeView({
                         size="sm"
                         icon="plus"
                         aria-label={`Add to ${SLOT_LABELS[slot]}`}
-                        onClick={() => openAddDialog(slot)}
+                        onClick={() => openInlineComposer(slot)}
                       >
                         Add
                       </Button>
                     </div>
 
-                    {slotEntries.length === 0 ? (
+                    {slotEntries.length === 0 && composerSlot !== slot ? (
                       <p className="diet-regime-slot-empty">
                         No entries planned for {SLOT_LABELS[slot].toLowerCase()}.
                       </p>
-                    ) : (
+                    ) : slotEntries.length > 0 ? (
                       <div className="diet-regime-entries">
                         {slotEntries.map((view) => {
                           const { entry } = view
@@ -773,6 +777,22 @@ export function RegimeView({
                           )
                         })}
                       </div>
+                    ) : null}
+
+                    {isActive && composerSlot === slot && (
+                      <RegimeInlineComposer
+                        date={selectedDate}
+                        slot={slot}
+                        slotLabel={SLOT_LABELS[slot]}
+                        batches={batches}
+                        recipes={recipes}
+                        inventory={inventory}
+                        batchPortionUsage={batchPortionUsage}
+                        containerRef={containerRef}
+                        rpcClient={rpcClient}
+                        onClose={() => setComposerSlot(null)}
+                        onSaved={handleSaved}
+                      />
                     )}
                   </section>
                 )
@@ -787,7 +807,7 @@ export function RegimeView({
               title="No timeline data available"
               description="Try reloading this date or add your first meal entry."
               actions={
-                <Button variant="ghost" icon="plus" onClick={() => openAddDialog('lunch')}>
+                <Button variant="ghost" icon="plus" onClick={() => openInlineComposer('lunch')}>
                   Add Entry
                 </Button>
               }

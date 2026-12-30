@@ -717,7 +717,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     }
   })
 
-  it('opens RegimeEntryDialog across From Batch, From Cookbook (multiplier + alt toggle + live stock), and From Inventory with Save as Planned / Log Consumed gating', async () => {
+  it('opens inline slot composer across Batch, Cookbook (multiplier + alt toggle + live stock), and Inventory with instant search, presets, multi-item flow, and Save as Planned / Log Consumed gating', async () => {
     const today = formatLocalDate()
     const fixture = makeFixtureData(today)
     const snapshot = makeSnapshot(fixture)
@@ -758,78 +758,74 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     })
     await flush()
 
-    // Open via slot "+ Add" for Breakfast
+    // Open inline composer right inside Breakfast (no modal dialog!)
     const addBreakfastBtn = host.querySelector('button[aria-label="Add to Breakfast"]')!
     await act(async () => {
       click(addBreakfastBtn)
     })
 
-    const dialog = document.body.querySelector('[role="dialog"]')!
-    expect(dialog).not.toBeNull()
-    expect((dialog.querySelector('select[name="mealSlot"]') as HTMLSelectElement).value).toBe(
-      'breakfast'
-    )
+    expect(queryNestedDialog()).toBeNull()
+    const composer = host.querySelector('[data-inline-composer="breakfast"]')!
+    expect(composer).not.toBeNull()
 
-    // 1. From Batch: grouped Ready (Done) and In Progress (Plan Ahead)
-    const batchSelect = dialog.querySelector('select[name="batchDishKey"]') as HTMLSelectElement
-    const optgroups = Array.from(batchSelect.querySelectorAll('optgroup')).map((g) => g.label)
-    expect(optgroups).toEqual(['Ready (Done)', 'In Progress (Plan Ahead)'])
-    expect(batchSelect.textContent).toContain('3 / 4 available')
-    expect(batchSelect.textContent).toContain('×1.1')
+    // 1. Unified list includes done batch dish (with left count & ×1.1), in_progress batch, cookbook recipe, and inventory items
+    expect(composer.textContent).toContain('3 / 4 left')
+    expect(composer.textContent).toContain('×1.1')
+    expect(composer.textContent).toContain('In progress')
 
-    // Select in_progress batch dish -> Log Consumed disabled with inline reason
-    const inProgressKey = batchDishUsageKey('bat-active', 'dsh-act-1')
+    // Click in_progress batch dish -> Log Consumed disabled with inline reason
+    const inProgressKey = `batch:${batchDishUsageKey('bat-active', 'dsh-act-1')}`
     await act(async () => {
-      setSelectValue(batchSelect, inProgressKey)
+      click(composer.querySelector(`[data-candidate-key="${inProgressKey}"]`)!)
     })
-    const logBtnBatch = findButtonByText('Log Consumed', dialog)!
-    expect(logBtnBatch.disabled).toBe(true)
-    expect(dialog.textContent).toContain('still in progress')
+    expect(findButtonByText('Log Consumed', composer)!.disabled).toBe(true)
+    expect(composer.textContent).toContain('still in progress')
 
-    // Switch to Ready (Done) batch dish -> Log Consumed enabled
-    const doneKey = batchDishUsageKey('bat-done', 'dsh-done-1')
+    // Go back to search and pick Ready (Done) batch dish -> Log Consumed enabled
     await act(async () => {
-      setSelectValue(batchSelect, doneKey)
+      click(composer.querySelector('button[aria-label="Back to search"]')!)
     })
-    expect(findButtonByText('Log Consumed', dialog)!.disabled).toBe(false)
-
-    // Switch to From Cookbook via SegmentedControl
-    const sourceRadios = Array.from(
-      dialog.querySelectorAll('[role="radiogroup"][aria-label="Entry source"] [role="radio"]')
-    ) as HTMLButtonElement[]
+    const doneKey = `batch:${batchDishUsageKey('bat-done', 'dsh-done-1')}`
     await act(async () => {
-      click(sourceRadios[1]) // From Cookbook
+      click(composer.querySelector(`[data-candidate-key="${doneKey}"]`)!)
     })
+    expect(findButtonByText('Log Consumed', composer)!.disabled).toBe(false)
 
-    // Enter portions: 2, multiplier: 1.1 -> needs 440 g meat; Chicken has 300 g (short), Turkey has 500 g (smart default or toggle)
-    const portionsInput = dialog.querySelector('input[name="portions"]') as HTMLInputElement
-    const multInput = dialog.querySelector('input[name="multiplier"]') as HTMLInputElement
+    // Go back, filter to Cookbook, and pick Herb Bowl recipe
     await act(async () => {
-      setInputValue(portionsInput, '2')
-      setInputValue(multInput, '1.1')
+      click(composer.querySelector('button[aria-label="Back to search"]')!)
+    })
+    await act(async () => {
+      click(findButtonByText('Cookbook', composer)!)
+    })
+    await act(async () => {
+      click(composer.querySelector('[data-candidate-key="cookbook:rcp-bowl"]')!)
     })
 
-    // Toggle explicitly to Chicken Breast (primary, only 300g available < 440g needed) -> Log Consumed disabled with blocker
-    const chickenToggle = findButtonByText('Chicken Breast (200 g)', dialog)!
+    // Click quick preset "2p" and set multiplier: 1.1 -> needs 440 g meat
     await act(async () => {
-      click(chickenToggle)
+      click(findButtonByText('2p', composer)!)
+      setInputValue(composer.querySelector('input[name="multiplier"]') as HTMLInputElement, '1.1')
     })
-    expect(findButtonByText('Log Consumed', dialog)!.disabled).toBe(true)
-    expect(dialog.textContent).toContain('Chicken Breast')
-    expect(dialog.textContent).toContain('missing')
 
-    // Toggle to Turkey Breast (alternative, 500g available >= 440g needed) -> Log Consumed enabled
-    const turkeyToggle = findButtonByText('Turkey Breast (200 g)', dialog)!
+    // Toggle explicitly to Chicken Breast (primary, 300g < 440g) -> Log Consumed disabled with blocker
     await act(async () => {
-      click(turkeyToggle)
+      click(findButtonByText('Chicken Breast (200 g)', composer)!)
     })
-    expect(findButtonByText('Log Consumed', dialog)!.disabled).toBe(false)
-    // Scaled macros: 2 * 1.1 * 40g P = 88g P
-    expect(dialog.textContent).toContain('88g P')
+    expect(findButtonByText('Log Consumed', composer)!.disabled).toBe(true)
+    expect(composer.textContent).toContain('Chicken Breast')
+    expect(composer.textContent).toContain('missing')
 
-    // Submit with Save as Planned
+    // Toggle to Turkey Breast (alternative, 500g >= 440g) -> Log Consumed enabled + scaled macros (88g P)
     await act(async () => {
-      click(findButtonByText('Save as Planned', dialog)!)
+      click(findButtonByText('Turkey Breast (200 g)', composer)!)
+    })
+    expect(findButtonByText('Log Consumed', composer)!.disabled).toBe(false)
+    expect(composer.textContent).toContain('88g P')
+
+    // Submit with Save as Planned -> stays open in search mode for fast multi-item logging!
+    await act(async () => {
+      click(findButtonByText('Save as Planned', composer)!)
     })
     await flush()
 
@@ -843,41 +839,40 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       ingredientChoices: { 'ing-meat': 'alternative' },
       consumeNow: false
     })
+    expect(composer.textContent).toContain('Added “Chicken Rice Bowl”')
 
-    // Re-open via day heading "+ Add Entry" and test From Inventory
+    // Move inline composer to Lunch via "+ Add Entry", search "yogurt", select via Enter, test Inventory presets & Log Consumed
     await act(async () => {
       click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
     })
-    const dialog2 = document.body.querySelector('[role="dialog"]')!
-    const sourceRadios2 = Array.from(
-      dialog2.querySelectorAll('[role="radiogroup"][aria-label="Entry source"] [role="radio"]')
-    ) as HTMLButtonElement[]
+    const lunchComposer = host.querySelector('[data-inline-composer="lunch"]')!
+    expect(lunchComposer).not.toBeNull()
+    const searchInput = lunchComposer.querySelector('input[type="search"]') as HTMLInputElement
     await act(async () => {
-      click(sourceRadios2[2]) // From Inventory
+      setInputValue(searchInput, 'yogurt')
+    })
+    await act(async () => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
 
-    const invSelect = dialog2.querySelector('select[name="inventoryItemId"]') as HTMLSelectElement
-    await act(async () => {
-      setSelectValue(invSelect, 'inv-yogurt')
-    })
-    const qtyInput = dialog2.querySelector('input[name="quantity"]') as HTMLInputElement
-    const unitInput = dialog2.querySelector('input[name="unit"]') as HTMLInputElement
+    const qtyInput = lunchComposer.querySelector('input[name="quantity"]') as HTMLInputElement
+    const unitInput = lunchComposer.querySelector('input[name="unit"]') as HTMLInputElement
     expect(unitInput.value).toBe('g')
 
     // Request more than available (500 g > 400 g stock) -> Log Consumed disabled
     await act(async () => {
       setInputValue(qtyInput, '500')
     })
-    expect(findButtonByText('Log Consumed', dialog2)!.disabled).toBe(true)
-    expect(dialog2.textContent).toContain('Insufficient stock')
+    expect(findButtonByText('Log Consumed', lunchComposer)!.disabled).toBe(true)
+    expect(lunchComposer.textContent).toContain('Insufficient stock')
 
-    // Reduce to valid amount (150 g) and click Log Consumed
+    // Click quick preset "150 g" and click Log Consumed
     await act(async () => {
-      setInputValue(qtyInput, '150')
+      click(findButtonByText('150 g', lunchComposer)!)
     })
-    expect(findButtonByText('Log Consumed', dialog2)!.disabled).toBe(false)
+    expect(findButtonByText('Log Consumed', lunchComposer)!.disabled).toBe(false)
     await act(async () => {
-      click(findButtonByText('Log Consumed', dialog2)!)
+      click(findButtonByText('Log Consumed', lunchComposer)!)
     })
     await flush()
 
@@ -1135,12 +1130,19 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     expect(css).toContain('var(--glass-card-bg)')
     expect(css).toMatch(/\.diet-dialog\s+\.pf-segmented\s+\.pf-segmented-option\s*\{[^}]*flex:\s*1\s+1\s+0/)
 
-    // Open RegimeEntryDialog, type notes, emit EVENT_DIET_CHANGED -> draft preserved
+    // Open inline composer, pick item, expand + Note, type notes, emit EVENT_DIET_CHANGED -> draft preserved
     await act(async () => {
       click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
     })
-    const dialog = queryNestedDialog()!
-    const notesInput = dialog.querySelector('textarea[name="notes"]') as HTMLTextAreaElement
+    const composer = host.querySelector('[data-inline-composer="lunch"]')!
+    expect(composer).not.toBeNull()
+    await act(async () => {
+      click(composer.querySelector('[data-candidate-key="inventory:inv-yogurt"]')!)
+    })
+    await act(async () => {
+      click(findButtonByText('+ Note', composer)!)
+    })
+    const notesInput = composer.querySelector('input[name="notes"]') as HTMLInputElement
     await act(async () => {
       setInputValue(notesInput, 'Keep this note')
     })
@@ -1148,23 +1150,23 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       mock.emitChanged()
     })
     await flush()
-    expect((dialog.querySelector('textarea[name="notes"]') as HTMLTextAreaElement).value).toBe(
+    expect((composer.querySelector('input[name="notes"]') as HTMLInputElement).value).toBe(
       'Keep this note'
     )
 
-    // Open Inventory sheet -> portaled Regime dialog dismissed, selectedDate preserved and dialog stays closed on return
+    // Open Inventory sheet -> inline composer dismissed, selectedDate preserved and composer stays closed on return
     await act(async () => {
       await mock.navigate('navigate', { tab: 'inventory' })
     })
     await flush()
-    expect(queryNestedDialog()).toBeNull()
+    expect(host.querySelector('[data-inline-composer]')).toBeNull()
 
     await act(async () => {
       await mock.navigate('navigate', { tab: 'regime' })
     })
     await flush()
     expect(mock.activeContexts.at(-1)?.regimeDate).toBe('2026-12-30')
-    expect(queryNestedDialog()).toBeNull()
+    expect(host.querySelector('[data-inline-composer]')).toBeNull()
 
     // Open header DatePicker popover, open Inventory sheet -> popover is dismissed and stays closed on return
     const dateTrigger = host.querySelector('.diet-header button[aria-label="Regime date"]')!
@@ -1313,7 +1315,7 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       regimeDate: today
     })
 
-    // Close sheet back to Regime, open dialog, guard Escape while [inert]
+    // Close sheet back to Regime, open inline composer, pick item, guard Escape while [inert] and while saving
     await act(async () => {
       closeSheet(host)
     })
@@ -1321,26 +1323,29 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     await act(async () => {
       click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
     })
-    expect(queryNestedDialog()).not.toBeNull()
+    const composer = host.querySelector('[data-inline-composer="lunch"]')!
+    expect(composer).not.toBeNull()
+    await act(async () => {
+      click(composer.querySelector('[data-candidate-key="cookbook:rcp-bowl"]')!)
+    })
 
     wrapper.setAttribute('inert', '')
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(queryNestedDialog()).not.toBeNull()
+    expect(host.querySelector('[data-inline-composer="lunch"]')).not.toBeNull()
 
     wrapper.removeAttribute('inert')
-    const dialog = queryNestedDialog()!
     await act(async () => {
-      click(findButtonByText('Save as Planned', dialog)!)
+      click(findButtonByText('Save as Planned', composer)!)
     })
-    expect(dialog.textContent).toContain('Saving…')
+    expect(composer.textContent).toContain('Saving…')
 
     // Escape blocked while save is in flight
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(queryNestedDialog()).not.toBeNull()
+    expect(host.querySelector('[data-inline-composer="lunch"]')).not.toBeNull()
 
     await act(async () => {
       saveDeferred.resolve(
@@ -1356,7 +1361,12 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       )
     })
     await flush()
-    expect(queryNestedDialog()).toBeNull()
+    // Composer stays open in search step after save until user presses Escape
+    expect(host.querySelector('[data-inline-composer="lunch"]')).not.toBeNull()
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(host.querySelector('[data-inline-composer="lunch"]')).toBeNull()
 
     wrapper.remove()
   })
@@ -1499,30 +1509,32 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
     })
     await flush()
 
-    // Create mode: total=2, consumed=0, planned=1 -> remainingUnallocated=1
+    // Inline create mode: total=2, consumed=0, planned=1 -> remainingUnallocated=1
     await act(async () => {
       click(findButtonByText('Add Entry', host.querySelector('.diet-day-heading-bar')!)!)
     })
-    const createDialog = document.body.querySelector('[role="dialog"]')!
-    const createSelect = createDialog.querySelector('select[name="batchDishKey"]') as HTMLSelectElement
-    expect(createSelect.textContent).toContain('Two Portion Prep (1 / 2 available)')
+    const createComposer = host.querySelector('[data-inline-composer="lunch"]')!
+    expect(createComposer.textContent).toContain('1 / 2 left')
+    const twoKey = `batch:${batchDishUsageKey('bat-two', 'dsh-two-1')}`
+    await act(async () => {
+      click(createComposer.querySelector(`[data-candidate-key="${twoKey}"]`)!)
+    })
 
-    const createPortions = createDialog.querySelector('input[name="portions"]') as HTMLInputElement
+    const createPortions = createComposer.querySelector('input[name="portions"]') as HTMLInputElement
     await act(async () => {
       setInputValue(createPortions, '2')
     })
-    expect(createDialog.textContent).toContain('Only 1 unallocated portion(s) remain for this batch dish.')
-    expect(createDialog.textContent).not.toContain('Ready to log as consumed.')
-    expect(findButtonByText('Log Consumed', createDialog)!.disabled).toBe(true)
+    expect(createComposer.textContent).toContain('Only 1 unallocated portion(s) remain for this batch dish.')
+    expect(findButtonByText('Log Consumed', createComposer)!.disabled).toBe(true)
 
     await act(async () => {
       setInputValue(createPortions, '1')
     })
-    expect(createDialog.textContent).toContain('Ready to log as consumed.')
-    expect(findButtonByText('Log Consumed', createDialog)!.disabled).toBe(false)
+    expect(createComposer.textContent).not.toContain('unallocated portion(s)')
+    expect(findButtonByText('Log Consumed', createComposer)!.disabled).toBe(false)
 
     await act(async () => {
-      click(findButtonByText('Cancel', createDialog)!)
+      click(createComposer.querySelector('button[aria-label="Close quick add"]')!)
     })
 
     // Edit mode on plannedOne (1 portion): dropdown adds back self -> 2 / 2 available
