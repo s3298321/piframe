@@ -92,7 +92,7 @@
   flex: 0 0 var(--pill-header-height, 40px);
   height: var(--pill-header-height, 40px);
   min-height: var(--pill-header-height, 40px);
-  padding: 0 14px;
+  padding: 0 16px;
   background: transparent;
   border-bottom: 0;
   flex-shrink: 0;
@@ -221,7 +221,9 @@
   inset: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 16px 20px 28px;
+  scrollbar-gutter: stable;
+  /* 6px right padding + 10px custom scrollbar gutter = 16px, matching .fin-header 16px inset on both sides */
+  padding: 16px 6px 28px 16px;
   display: flex;
   flex-direction: column;
   gap: 16px;

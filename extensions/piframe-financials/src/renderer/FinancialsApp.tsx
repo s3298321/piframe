@@ -274,7 +274,7 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
       </header>
 
       {error ? (
-        <div style={{ padding: '8px 20px 0' }}>
+        <div style={{ padding: '8px 16px 0' }}>
           <Banner tone="err">{error}</Banner>
         </div>
       ) : null}
