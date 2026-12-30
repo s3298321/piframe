@@ -562,4 +562,58 @@ describe('piframe-office backend RPC & path security', () => {
     harness.dispose()
     otherHarness.dispose()
   })
+
+  it('renders borders, strikethrough, font size/family, valign, indent, and sanitizes fontFamily in printable spreadsheet HTML', () => {
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'Summary',
+          cells: {
+            A1: {
+              value: 'Total Revenue',
+              display: 'Total Revenue',
+              style: {
+                bold: true,
+                underline: true,
+                strike: true,
+                fontSize: 16,
+                fontFamily: 'Georgia',
+                valign: 'top',
+                indent: 2,
+                borders: {
+                  top: { style: 'thin' },
+                  bottom: { style: 'double', color: '#1E40AF' }
+                }
+              }
+            },
+            B1: {
+              value: 'Injected',
+              display: 'Injected',
+              style: {
+                fontFamily: 'Arial; background: url(https://evil.test/x.png)'
+              }
+            }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5
+        }
+      ]
+    }
+
+    const html = buildPrintableSpreadsheetHtml(wb, 'Finance')
+    expect(html).toContain('text-decoration: underline line-through')
+    expect(html).toContain('font-size: 16pt')
+    expect(html).toContain('font-family: Georgia')
+    expect(html).toContain('vertical-align: top')
+    expect(html).toContain('padding-left: 32px')
+    expect(html).toContain('border-top: 1px solid #1e293b')
+    expect(html).toContain('border-bottom: 3px double #1E40AF')
+    // Review Focus #5: unsafe fontFamily must NOT inject CSS declarations or url()
+    expect(html).not.toContain('url(https://evil.test')
+    expect(html).not.toContain('background: url')
+  })
 })

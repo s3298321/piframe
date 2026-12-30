@@ -24,6 +24,7 @@ import path from 'node:path'
 import type {
   DocumentPageMargins,
   DocumentWritePayload,
+  SpreadsheetBorderSide,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
 } from '../../../shared/types'
@@ -297,6 +298,35 @@ function safeCssColor(color: string | undefined): string | null {
   return null
 }
 
+function safeCssFontFamily(raw: string | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim().slice(0, 80)
+  // Strict allowlist: font names containing letters, digits, spaces, hyphens, underscores, commas only.
+  if (!/^[a-zA-Z0-9 ,_-]+$/.test(trimmed)) return null
+  return trimmed
+}
+
+function borderSideToPrintCss(side: SpreadsheetBorderSide | undefined): string | null {
+  if (!side) return null
+  const color = safeCssColor(side.color) ?? '#1e293b'
+  switch (side.style) {
+    case 'thin':
+      return `1px solid ${color}`
+    case 'medium':
+      return `2px solid ${color}`
+    case 'thick':
+      return `3px solid ${color}`
+    case 'dashed':
+      return `1px dashed ${color}`
+    case 'dotted':
+      return `1px dotted ${color}`
+    case 'double':
+      return `3px double ${color}`
+    default:
+      return null
+  }
+}
+
 function renderSheetSectionHtml(sheet: SpreadsheetSheetData): string {
   const heading = `<h2>${escapeHtmlText(sheet.name)}</h2>`
   const coords: Array<{ row: number; col: number }> = []
@@ -333,16 +363,42 @@ function renderSheetSectionHtml(sheet: SpreadsheetSheetData): string {
               ? String(cell.value)
               : cell.formula ?? ''
       const styles: string[] = []
-      if (cell?.style?.bold) styles.push('font-weight: 700')
-      if (cell?.style?.italic) styles.push('font-style: italic')
-      if (cell?.style?.underline) styles.push('text-decoration: underline')
-      if (cell?.style?.align === 'center' || cell?.style?.align === 'right' || cell?.style?.align === 'left') {
-        styles.push(`text-align: ${cell.style.align}`)
+      const st = cell?.style
+      if (st?.bold) styles.push('font-weight: 700')
+      if (st?.italic) styles.push('font-style: italic')
+      const deco = [st?.underline ? 'underline' : '', st?.strike ? 'line-through' : '']
+        .filter(Boolean)
+        .join(' ')
+      if (deco) styles.push(`text-decoration: ${deco}`)
+      if (typeof st?.fontSize === 'number' && Number.isFinite(st.fontSize) && st.fontSize >= 6 && st.fontSize <= 72) {
+        styles.push(`font-size: ${st.fontSize}pt`)
       }
-      const fg = safeCssColor(cell?.style?.color)
+      const fontFam = safeCssFontFamily(st?.fontFamily)
+      if (fontFam) styles.push(`font-family: ${fontFam}`)
+      if (st?.align === 'center' || st?.align === 'right' || st?.align === 'left') {
+        styles.push(`text-align: ${st.align}`)
+      }
+      if (st?.valign === 'top' || st?.valign === 'middle' || st?.valign === 'bottom') {
+        styles.push(`vertical-align: ${st.valign}`)
+      }
+      if (typeof st?.indent === 'number' && Number.isFinite(st.indent) && st.indent > 0) {
+        const clampedIndent = Math.min(15, Math.floor(st.indent))
+        styles.push(`padding-left: ${8 + clampedIndent * 12}px`)
+      }
+      const fg = safeCssColor(st?.color)
       if (fg) styles.push(`color: ${fg}`)
-      const bg = safeCssColor(cell?.style?.fill)
+      const bg = safeCssColor(st?.fill)
       if (bg) styles.push(`background-color: ${bg}`)
+      if (st?.borders) {
+        const bt = borderSideToPrintCss(st.borders.top)
+        const br = borderSideToPrintCss(st.borders.right)
+        const bb = borderSideToPrintCss(st.borders.bottom)
+        const bl = borderSideToPrintCss(st.borders.left)
+        if (bt) styles.push(`border-top: ${bt}`)
+        if (br) styles.push(`border-right: ${br}`)
+        if (bb) styles.push(`border-bottom: ${bb}`)
+        if (bl) styles.push(`border-left: ${bl}`)
+      }
       const styleAttr = styles.length > 0 ? ` style="${styles.join('; ')}"` : ''
       cellsHtml.push(`<td${styleAttr}>${escapeHtmlText(text)}</td>`)
     }
