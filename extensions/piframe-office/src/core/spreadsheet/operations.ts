@@ -1671,9 +1671,14 @@ function normalizeStyleHexColor(raw: string | undefined): string | undefined {
   if (typeof raw !== 'string') return undefined
   const trimmed = raw.trim()
   if (!trimmed) return undefined
-  const match = /^#?([0-9a-fA-F]{6})$/.exec(trimmed)
-  if (!match) return trimmed
-  return `#${match[1]!.toUpperCase()}`
+  const match6 = /^#?([0-9a-fA-F]{6})$/.exec(trimmed)
+  if (match6) return `#${match6[1]!.toUpperCase()}`
+  const match3 = /^#?([0-9a-fA-F]{3})$/.exec(trimmed)
+  if (match3) {
+    const [r, g, b] = match3[1]!.toUpperCase().split('')
+    return `#${r}${r}${g}${g}${b}${b}`
+  }
+  return undefined
 }
 
 function normalizeBorderSide(
@@ -1800,9 +1805,9 @@ function mergeStylePatch(
 
 function isCellCompletelyEmpty(cell: SpreadsheetCellData): boolean {
   return (
-    cell.value === undefined &&
+    cell.value == null &&
     cell.formula === undefined &&
-    cell.display === undefined &&
+    (cell.display === undefined || cell.display === '') &&
     (!cell.style || Object.keys(cell.style).length === 0)
   )
 }

@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SpreadsheetWorkbookData } from '../../src/shared/types'
+import { clearRangeFormatting } from '../../src/core/spreadsheet'
 import {
   convertOfficeToModern,
   createEmptyOfficeFile,
@@ -1720,5 +1721,102 @@ describe('xlsx rich styling, borders, and merged-cell perimeter round-trip', () 
     const clearedBuf = await writeXlsxBuffer(reread, buf)
     const { workbook: afterClear } = await readXlsxBuffer(clearedBuf)
     expect(afterClear.sheets[0]!.cells.A1!.style).toBeUndefined()
+  })
+
+  it('drops empty bordered merged cells cleanly on clearRangeFormatting, preserves theme="1" borders on light fills, and preserves unmodeled vertical="justify"', async () => {
+    // 1. Empty bordered merge read -> clearRangeFormatting MUST delete ghost master cell cleanly
+    const emptyMergeWb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'EmptyMerge',
+          cells: {
+            A1: {
+              style: {
+                borders: {
+                  top: { style: 'thin' },
+                  right: { style: 'thin' },
+                  bottom: { style: 'thin' },
+                  left: { style: 'thin' }
+                }
+              }
+            }
+          },
+          merges: [{ startRow: 0, startCol: 0, endRow: 1, endCol: 1 }],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 6
+        }
+      ]
+    }
+    const emptyMergeBuf = await writeXlsxBuffer(emptyMergeWb)
+    const { workbook: readEmptyMerge } = await readXlsxBuffer(emptyMergeBuf)
+    expect(readEmptyMerge.sheets[0]!.cells.A1?.style?.borders?.bottom?.style).toBe('thin')
+    const afterClearEmpty = clearRangeFormatting(readEmptyMerge, 0, {
+      startRow: 0,
+      startCol: 0,
+      endRow: 1,
+      endCol: 1
+    })
+    expect(afterClearEmpty.sheets[0]!.cells.A1).toBeUndefined()
+
+    // 2. theme="1" border on a light-filled cell MUST preserve explicit dark color (not strip to auto ink)
+    // 3. Unmodeled vertical="justify" alignment MUST survive unrelated style edits (e.g., bold: true)
+    const craftedStyles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 1 }, [el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })])]),
+      el('fills', { count: 3 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })]),
+        el('fill', null, [el('patternFill', { patternType: 'solid' }, [el('fgColor', { rgb: 'FFFEF3C7' })])])
+      ]),
+      el('borders', { count: 2 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')]),
+        el('border', null, [
+          el('left'),
+          el('right'),
+          el('top'),
+          el('bottom', { style: 'medium' }, [el('color', { theme: 1 })]),
+          el('diagonal')
+        ])
+      ]),
+      el('cellXfs', { count: 3 }, [
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 }),
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 2, borderId: 1, xfId: 0, applyFill: 1, applyBorder: 1 }),
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0, applyAlignment: 1 }, [
+          el('alignment', { vertical: 'justify' })
+        ])
+      ])
+    ])
+    const craftedSheet = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [
+        el('row', { r: 1 }, [el('c', { r: 'A1', s: 1, t: 'inlineStr' }, [el('is', null, [el('t', null, 'Header')])])]),
+        el('row', { r: 2 }, [el('c', { r: 'A2', s: 2, t: 'inlineStr' }, [el('is', null, [el('t', null, 'Justified')])])])
+      ])
+    ])
+    const craftedBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'ThemeAndJustify', xml: craftedSheet }],
+      styles: craftedStyles
+    })
+
+    const { workbook: loaded } = await readXlsxBuffer(craftedBuf)
+    // theme="1" resolves to #000000; on a light-filled cell (#FEF3C7) it must NOT be stripped to undefined!
+    expect(loaded.sheets[0]!.cells.A1!.style?.fill).toBe('#FEF3C7')
+    expect(loaded.sheets[0]!.cells.A1!.style?.borders?.bottom).toEqual({
+      style: 'medium',
+      color: '#000000'
+    })
+
+    // Toggle bold on A2 -> vertical="justify" must survive in-place patch!
+    loaded.sheets[0]!.cells.A2!.style = { bold: true }
+    const patchedBuf = await writeXlsxBuffer(loaded, craftedBuf)
+    const patchedZip = ZipArchive.fromBuffer(patchedBuf)
+    const patchedWs = getWorksheetRootByName(patchedZip, 'ThemeAndJustify')
+    const a2XfIdx = Number(getAttr(findCellEl(patchedWs, 'A2'), 's'))
+    const stylesRoot = parseXml(patchedZip.readText('xl/styles.xml')!)
+    const xfs = findChildren(findChild(stylesRoot, 'cellXfs')!, 'xf')
+    const alignEl = findChild(xfs[a2XfIdx]!, 'alignment')
+    expect(alignEl).toBeDefined()
+    expect(getAttr(alignEl!, 'vertical')).toBe('justify')
   })
 })

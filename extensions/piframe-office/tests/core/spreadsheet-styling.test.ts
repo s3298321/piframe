@@ -207,4 +207,18 @@ describe('spreadsheet rich cell styling, border presets & clear formatting', () 
     expect(cleared.sheets[0]!.cells.A2).toBeUndefined()
     expect(cleared.sheets[0]!.cells.B2).toBeUndefined()
   })
+
+  it('expands 3-digit hex border colors to #RRGGBB and drops unparseable border colors', () => {
+    const wb = makeWorkbook()
+    const expanded = applyRangeStyle(wb, 0, { startRow: 0, startCol: 0, endRow: 0, endCol: 0 }, {
+      borders: {
+        top: { style: 'thin', color: '#0af' },
+        bottom: { style: 'medium', color: 'navy' }
+      }
+    })
+    expect(expanded.sheets[0]!.cells.A1!.style?.borders).toEqual({
+      top: { style: 'thin', color: '#00AAFF' },
+      bottom: { style: 'medium' }
+    })
+  })
 })

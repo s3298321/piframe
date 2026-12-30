@@ -558,8 +558,6 @@ function parseWorksheet(
         masterCell.style = { ...(masterCell.style ?? {}), borders: reconciled }
       } else {
         cells[masterAddr] = {
-          value: null,
-          display: '',
           style: { borders: reconciled }
         }
       }

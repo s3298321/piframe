@@ -1436,6 +1436,32 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     )
     expect(badPreset.isError).toBe(true)
 
+    const badBorderColor = await editTool.execute(
+      'rich-style-bad-border-color',
+      {
+        path: 'reports/styled.xlsx',
+        operations: [{ op: 'styleRange', range: 'A1', borderPreset: 'outer', borderColor: 'navy' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(badBorderColor.isError).toBe(true)
+
+    const badSideColor = await editTool.execute(
+      'rich-style-bad-side-color',
+      {
+        path: 'reports/styled.xlsx',
+        operations: [
+          { op: 'styleRange', range: 'A1', style: { borders: { top: { style: 'thin', color: '#12345' } } } }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(badSideColor.isError).toBe(true)
+
     // clearFormatting strips styles & borders while keeping values and formulas
     const clearRes = await editTool.execute(
       'rich-style-clear',

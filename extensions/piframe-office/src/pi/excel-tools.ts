@@ -1074,6 +1074,25 @@ const VALID_BORDER_PRESET_ENUM = new Set<SpreadsheetBorderPreset>([
   'none'
 ])
 
+const HEX_BORDER_COLOR_RE = /^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
+
+function parseHexBorderColor(raw: unknown, label: string): string | undefined {
+  if (raw === null || raw === '' || raw === undefined) return undefined
+  if (typeof raw !== 'string') {
+    throw new Error(`${label} must be a hex color string (#RRGGBB or #RGB) or null.`)
+  }
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  if (!HEX_BORDER_COLOR_RE.test(trimmed)) {
+    throw new Error(`${label} must be a valid hex color (#RRGGBB or #RGB), got "${trimmed}".`)
+  }
+  const hex = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed
+  if (hex.length === 3) {
+    return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`.toUpperCase()
+  }
+  return `#${hex.toUpperCase()}`
+}
+
 function normalizeBorderSideInput(
   raw: unknown,
   label: string
@@ -1088,17 +1107,9 @@ function normalizeBorderSideInput(
       `${label}.style must be one of thin, medium, thick, dashed, dotted, double.`
     )
   }
-  let color: string | undefined
-  if (Object.prototype.hasOwnProperty.call(raw, 'color')) {
-    const c = raw.color
-    if (c === null || c === '' || c === undefined) {
-      color = undefined
-    } else if (typeof c === 'string') {
-      color = c.trim()
-    } else {
-      throw new Error(`${label}.color must be a hex color string or null.`)
-    }
-  }
+  const color = Object.prototype.hasOwnProperty.call(raw, 'color')
+    ? parseHexBorderColor(raw.color, `${label}.color`)
+    : undefined
   return color ? { style: styleVal as SpreadsheetBorderStyle, color } : { style: styleVal as SpreadsheetBorderStyle }
 }
 
@@ -1906,13 +1917,10 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                     }
                     bStyle = rawOp.borderStyle as SpreadsheetBorderStyle
                   }
-                  let bColor: string | undefined
-                  if (rawOp.borderColor !== undefined && rawOp.borderColor !== null && rawOp.borderColor !== '') {
-                    if (typeof rawOp.borderColor !== 'string') {
-                      throw new Error(`${tag} (styleRange): borderColor must be a string.`)
-                    }
-                    bColor = rawOp.borderColor.trim()
-                  }
+                  const bColor = parseHexBorderColor(
+                    rawOp.borderColor,
+                    `${tag} (styleRange): borderColor`
+                  )
                   wb = applyRangeBorders(
                     wb,
                     sIdx,

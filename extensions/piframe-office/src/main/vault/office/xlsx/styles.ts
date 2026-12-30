@@ -953,11 +953,9 @@ export class StyleBook {
         const mappedStyle = mapOoxmlBorderStyle(parsed.style)
         if (!mappedStyle) return undefined
         const isAutoInk =
-          parsed.isDefaultThemeColor ||
-          (style.fill === undefined && parsed.color === '#000000')
-        return !isAutoInk && parsed.color !== undefined
-          ? { style: mappedStyle, color: parsed.color }
-          : { style: mappedStyle }
+          parsed.color === undefined ||
+          (style.fill === undefined && (parsed.isDefaultThemeColor || parsed.color === '#000000'))
+        return !isAutoInk ? { style: mappedStyle, color: parsed.color } : { style: mappedStyle }
       }
       const top = extractSide(border.top)
       const right = extractSide(border.right)
@@ -1226,7 +1224,11 @@ export class StyleBook {
 
     if (normalizedTarget?.valign !== undefined) {
       nextAlignAttrs.vertical = normalizedTarget.valign === 'middle' ? 'center' : normalizedTarget.valign
-    } else {
+    } else if (
+      nextAlignAttrs.vertical === 'top' ||
+      nextAlignAttrs.vertical === 'center' ||
+      nextAlignAttrs.vertical === 'bottom'
+    ) {
       delete nextAlignAttrs.vertical
     }
 

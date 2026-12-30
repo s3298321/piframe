@@ -260,6 +260,7 @@ img {
   page-break-after: auto;
   break-after: auto;
 }
+.sheet-section td { border: 0.5pt solid #cbd5e1; }
 .sheet-empty {
   color: #64748b;
   font-style: italic;

@@ -615,5 +615,7 @@ describe('piframe-office backend RPC & path security', () => {
     // Review Focus #5: unsafe fontFamily must NOT inject CSS declarations or url()
     expect(html).not.toContain('url(https://evil.test')
     expect(html).not.toContain('background: url')
+    // Spreadsheet gridlines must be thinner than 1px so 1px dashed/dotted borders win border-collapse
+    expect(html).toContain('.sheet-section td { border: 0.5pt solid #cbd5e1;')
   })
 })
