@@ -3,6 +3,10 @@
  */
 
 import type {
+  SpreadsheetBorderPreset,
+  SpreadsheetBorderSide,
+  SpreadsheetBorderStyle,
+  SpreadsheetCellBorders,
   SpreadsheetCellData,
   SpreadsheetCellStyle,
   SpreadsheetCellValue,
@@ -230,7 +234,7 @@ export function clearRange(
       }
       changed = true
       if (existing.style && Object.keys(existing.style).length > 0) {
-        nextCells[address] = { style: { ...existing.style } }
+        nextCells[address] = { style: cloneCellStyle(existing.style) }
       } else {
         delete nextCells[address]
       }
@@ -280,13 +284,262 @@ export function applyRangeStyle(
     }
   }
 
+  let nextRowHeights = sheet.rowHeights
+  const normalizedFontSize =
+    typeof stylePatch.fontSize === 'number' && Number.isFinite(stylePatch.fontSize) && stylePatch.fontSize > 0
+      ? clampFontSize(stylePatch.fontSize)
+      : undefined
+  if (normalizedFontSize !== undefined) {
+    const minHeightPx = Math.ceil(normalizedFontSize * 1.333 * 1.35 + 8)
+    for (let r = norm.startRow; r <= norm.endRow; r++) {
+      const curHeight = nextRowHeights[r] ?? 26
+      if (minHeightPx > curHeight) {
+        if (nextRowHeights === sheet.rowHeights) {
+          nextRowHeights = { ...sheet.rowHeights }
+        }
+        nextRowHeights[r] = minHeightPx
+      }
+    }
+  }
+
   const nextSheet: SpreadsheetSheetData = {
     ...sheet,
     cells: nextCells,
+    rowHeights: nextRowHeights,
     rowCount: Math.max(sheet.rowCount, norm.endRow + 1),
     colCount: Math.max(sheet.colCount, norm.endCol + 1)
   }
   return replaceSheet(wb, sheetIndex, nextSheet)
+}
+
+/** Expand a cell range until it fully covers any overlapping merged cells. */
+function expandRangeForMerges(
+  range: CellRange,
+  merges: readonly SpreadsheetMergeRange[]
+): CellRange {
+  let { startRow, startCol, endRow, endCol } = normalizeCellRange(range)
+  let expanded = true
+  while (expanded) {
+    expanded = false
+    for (const m of merges) {
+      if (
+        m.startRow <= endRow &&
+        m.endRow >= startRow &&
+        m.startCol <= endCol &&
+        m.endCol >= startCol
+      ) {
+        if (m.startRow < startRow) {
+          startRow = m.startRow
+          expanded = true
+        }
+        if (m.endRow > endRow) {
+          endRow = m.endRow
+          expanded = true
+        }
+        if (m.startCol < startCol) {
+          startCol = m.startCol
+          expanded = true
+        }
+        if (m.endCol > endCol) {
+          endCol = m.endCol
+          expanded = true
+        }
+      }
+    }
+  }
+  return { startRow, startCol, endRow, endCol }
+}
+
+/** Apply a perimeter-aware border preset across `range`, respecting merged cells atomically. */
+export function applyRangeBorders(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  range: CellRange,
+  preset: SpreadsheetBorderPreset,
+  side?: Partial<SpreadsheetBorderSide>
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+
+  const expanded = expandRangeForMerges(range, sheet.merges)
+  const { startRow, startCol, endRow, endCol } = expanded
+
+  const baseSide: SpreadsheetBorderSide = normalizeBorderSide({
+    style: side?.style ?? 'thin',
+    color: side?.color
+  })!
+  const thinColorSide: SpreadsheetBorderSide = normalizeBorderSide({
+    style: 'thin',
+    color: side?.color
+  })!
+  const doubleColorSide: SpreadsheetBorderSide = normalizeBorderSide({
+    style: 'double',
+    color: side?.color
+  })!
+
+  const mergeByAnchor = new Map<string, SpreadsheetMergeRange>()
+  const coveredCells = new Set<string>()
+  for (const m of sheet.merges) {
+    mergeByAnchor.set(`${m.startRow}:${m.startCol}`, m)
+    for (let r = m.startRow; r <= m.endRow; r++) {
+      for (let c = m.startCol; c <= m.endCol; c++) {
+        if (r === m.startRow && c === m.startCol) continue
+        coveredCells.add(`${r}:${c}`)
+      }
+    }
+  }
+
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  let changed = false
+
+  for (let r = startRow; r <= endRow; r++) {
+    for (let c = startCol; c <= endCol; c++) {
+      const key = `${r}:${c}`
+      if (coveredCells.has(key)) continue
+      const merge = mergeByAnchor.get(key)
+      const uStartRow = merge ? merge.startRow : r
+      const uEndRow = merge ? merge.endRow : r
+      const uStartCol = merge ? merge.startCol : c
+      const uEndCol = merge ? merge.endCol : c
+
+      let borderPatch: SpreadsheetCellBorders | undefined
+      let replaceAll = false
+
+      switch (preset) {
+        case 'none':
+          borderPatch = undefined
+          replaceAll = true
+          break
+        case 'all':
+          borderPatch = {
+            top: { ...baseSide },
+            right: { ...baseSide },
+            bottom: { ...baseSide },
+            left: { ...baseSide }
+          }
+          break
+        case 'outer': {
+          const b: SpreadsheetCellBorders = {}
+          if (uStartRow === startRow) b.top = { ...baseSide }
+          if (uEndRow === endRow) b.bottom = { ...baseSide }
+          if (uStartCol === startCol) b.left = { ...baseSide }
+          if (uEndCol === endCol) b.right = { ...baseSide }
+          if (Object.keys(b).length === 0) continue
+          borderPatch = b
+          break
+        }
+        case 'inner': {
+          const b: SpreadsheetCellBorders = {}
+          if (uStartRow > startRow) b.top = { ...baseSide }
+          if (uEndRow < endRow) b.bottom = { ...baseSide }
+          if (uStartCol > startCol) b.left = { ...baseSide }
+          if (uEndCol < endCol) b.right = { ...baseSide }
+          if (Object.keys(b).length === 0) continue
+          borderPatch = b
+          break
+        }
+        case 'top':
+          if (uStartRow !== startRow) continue
+          borderPatch = { top: { ...baseSide } }
+          break
+        case 'bottom':
+          if (uEndRow !== endRow) continue
+          borderPatch = { bottom: { ...baseSide } }
+          break
+        case 'left':
+          if (uStartCol !== startCol) continue
+          borderPatch = { left: { ...baseSide } }
+          break
+        case 'right':
+          if (uEndCol !== endCol) continue
+          borderPatch = { right: { ...baseSide } }
+          break
+        case 'topAndBottom': {
+          const b: SpreadsheetCellBorders = {}
+          if (uStartRow === startRow) b.top = { ...baseSide }
+          if (uEndRow === endRow) b.bottom = { ...baseSide }
+          if (Object.keys(b).length === 0) continue
+          borderPatch = b
+          break
+        }
+        case 'topAndDoubleBottom': {
+          const b: SpreadsheetCellBorders = {}
+          if (uStartRow === startRow) b.top = { ...thinColorSide }
+          if (uEndRow === endRow) b.bottom = { ...doubleColorSide }
+          if (Object.keys(b).length === 0) continue
+          borderPatch = b
+          break
+        }
+      }
+
+      const address = formatCellRef(r, c)
+      const existing = nextCells[address]
+      const patch: Partial<SpreadsheetCellStyle> = replaceAll
+        ? { borders: undefined }
+        : { borders: borderPatch }
+      const mergedStyle = mergeStylePatch(existing?.style, patch)
+      if (!existing && !mergedStyle) continue
+
+      const nextCell: SpreadsheetCellData = existing ? { ...existing } : {}
+      if (mergedStyle) {
+        nextCell.style = mergedStyle
+      } else {
+        delete nextCell.style
+      }
+      if (isCellCompletelyEmpty(nextCell)) {
+        delete nextCells[address]
+      } else {
+        nextCells[address] = nextCell
+      }
+      changed = true
+    }
+  }
+
+  if (!changed) return wb
+  return replaceSheet(wb, sheetIndex, {
+    ...sheet,
+    cells: nextCells,
+    rowCount: Math.max(sheet.rowCount, endRow + 1),
+    colCount: Math.max(sheet.colCount, endCol + 1)
+  })
+}
+
+/** Clear all cell styling across `range` while preserving values and formulas. */
+export function clearRangeFormatting(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  range: CellRange
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+
+  const norm = normalizeCellRange(range)
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  let changed = false
+
+  for (let r = norm.startRow; r <= norm.endRow; r++) {
+    for (let c = norm.startCol; c <= norm.endCol; c++) {
+      const address = formatCellRef(r, c)
+      const existing = nextCells[address]
+      if (!existing || !existing.style) continue
+
+      const hadNumFmt = Boolean(existing.style.numFmt)
+      const nextCell: SpreadsheetCellData = { ...existing }
+      delete nextCell.style
+      if (hadNumFmt && nextCell.value !== undefined) {
+        nextCell.display = formatCellDisplay(nextCell.value, undefined)
+      }
+      if (isCellCompletelyEmpty(nextCell)) {
+        delete nextCells[address]
+      } else {
+        nextCells[address] = nextCell
+      }
+      changed = true
+    }
+  }
+
+  if (!changed) return wb
+  return replaceSheet(wb, sheetIndex, { ...sheet, cells: nextCells })
 }
 
 /** Toggle merging for `range`: unmerges any overlapping merges, or merges a multi-cell range. */
@@ -584,7 +837,7 @@ export function duplicateSheet(
   for (const [address, cell] of Object.entries(source.cells)) {
     copiedCells[address] = {
       ...cell,
-      style: cell.style ? { ...cell.style } : undefined
+      style: cell.style ? cloneCellStyle(cell.style) : undefined
     }
   }
   const copiedSheet: SpreadsheetSheetData = {
@@ -741,7 +994,7 @@ export function copyRangeWithFormulaShift(
 
       if (!srcCell) {
         if (!copyStyles && existingDst?.style && Object.keys(existingDst.style).length > 0) {
-          nextCells[dstAddr] = { style: { ...existingDst.style } }
+          nextCells[dstAddr] = { style: cloneCellStyle(existingDst.style) }
         } else {
           delete nextCells[dstAddr]
         }
@@ -750,10 +1003,10 @@ export function copyRangeWithFormulaShift(
 
       const nextStyle = copyStyles
         ? srcCell.style
-          ? { ...srcCell.style }
+          ? cloneCellStyle(srcCell.style)
           : undefined
         : existingDst?.style
-          ? { ...existingDst.style }
+          ? cloneCellStyle(existingDst.style)
           : undefined
 
       const nextCell: SpreadsheetCellData = {}
@@ -1366,14 +1619,14 @@ function applyRawInputToCellMap(
   const existing = cells[address]
   if (rawInput === '') {
     if (existing?.style && Object.keys(existing.style).length > 0) {
-      cells[address] = { style: { ...existing.style } }
+      cells[address] = { style: cloneCellStyle(existing.style) }
     } else {
       delete cells[address]
     }
     return
   }
 
-  const baseStyle = existing?.style ? { ...existing.style } : undefined
+  const baseStyle = existing?.style ? cloneCellStyle(existing.style) : undefined
   if (rawInput.startsWith('=')) {
     cells[address] = baseStyle
       ? { formula: rawInput, style: baseStyle }
@@ -1400,11 +1653,67 @@ function parseLiteralInput(rawInput: string): SpreadsheetCellValue {
   return rawInput
 }
 
+const VALID_BORDER_STYLES = new Set<SpreadsheetBorderStyle>([
+  'thin',
+  'medium',
+  'thick',
+  'dashed',
+  'dotted',
+  'double'
+])
+
+function clampFontSize(size: number): number {
+  const clamped = Math.min(72, Math.max(6, size))
+  return Math.round(clamped * 2) / 2
+}
+
+function normalizeStyleHexColor(raw: string | undefined): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const match = /^#?([0-9a-fA-F]{6})$/.exec(trimmed)
+  if (!match) return trimmed
+  return `#${match[1]!.toUpperCase()}`
+}
+
+function normalizeBorderSide(
+  raw: Partial<SpreadsheetBorderSide> | undefined
+): SpreadsheetBorderSide | undefined {
+  if (!raw || typeof raw.style !== 'string') return undefined
+  if (!VALID_BORDER_STYLES.has(raw.style as SpreadsheetBorderStyle)) return undefined
+  const color = normalizeStyleHexColor(raw.color)
+  return color
+    ? { style: raw.style as SpreadsheetBorderStyle, color }
+    : { style: raw.style as SpreadsheetBorderStyle }
+}
+
+function cloneCellBorders(
+  borders: SpreadsheetCellBorders | undefined
+): SpreadsheetCellBorders | undefined {
+  if (!borders) return undefined
+  const out: SpreadsheetCellBorders = {}
+  if (borders.top) out.top = { ...borders.top }
+  if (borders.right) out.right = { ...borders.right }
+  if (borders.bottom) out.bottom = { ...borders.bottom }
+  if (borders.left) out.left = { ...borders.left }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function cloneCellStyle(style: SpreadsheetCellStyle): SpreadsheetCellStyle {
+  const copy: SpreadsheetCellStyle = { ...style }
+  if (style.borders) {
+    const clonedBorders = cloneCellBorders(style.borders)
+    if (clonedBorders) copy.borders = clonedBorders
+    else delete copy.borders
+  }
+  return copy
+}
+
 function mergeStylePatch(
   existing: SpreadsheetCellStyle | undefined,
   patch: Partial<SpreadsheetCellStyle>
 ): SpreadsheetCellStyle | undefined {
-  const next: SpreadsheetCellStyle = existing ? { ...existing } : {}
+  const next: SpreadsheetCellStyle = existing ? cloneCellStyle(existing) : {}
   if (Object.prototype.hasOwnProperty.call(patch, 'bold')) {
     if (patch.bold) next.bold = true
     else delete next.bold
@@ -1416,6 +1725,22 @@ function mergeStylePatch(
   if (Object.prototype.hasOwnProperty.call(patch, 'underline')) {
     if (patch.underline) next.underline = true
     else delete next.underline
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'strike')) {
+    if (patch.strike) next.strike = true
+    else delete next.strike
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'fontSize')) {
+    if (typeof patch.fontSize === 'number' && Number.isFinite(patch.fontSize) && patch.fontSize > 0) {
+      next.fontSize = clampFontSize(patch.fontSize)
+    } else {
+      delete next.fontSize
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'fontFamily')) {
+    const trimmed = typeof patch.fontFamily === 'string' ? patch.fontFamily.trim().slice(0, 80) : ''
+    if (trimmed) next.fontFamily = trimmed
+    else delete next.fontFamily
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'wrap')) {
     if (patch.wrap) next.wrap = true
@@ -1433,9 +1758,42 @@ function mergeStylePatch(
     if (patch.align) next.align = patch.align
     else delete next.align
   }
+  if (Object.prototype.hasOwnProperty.call(patch, 'valign')) {
+    if (patch.valign === 'top' || patch.valign === 'middle' || patch.valign === 'bottom') {
+      next.valign = patch.valign
+    } else {
+      delete next.valign
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'indent')) {
+    if (typeof patch.indent === 'number' && Number.isFinite(patch.indent)) {
+      const clamped = Math.min(15, Math.max(0, Math.floor(patch.indent)))
+      if (clamped > 0) next.indent = clamped
+      else delete next.indent
+    } else {
+      delete next.indent
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(patch, 'numFmt')) {
     if (patch.numFmt) next.numFmt = patch.numFmt
     else delete next.numFmt
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'borders')) {
+    if (!patch.borders) {
+      delete next.borders
+    } else {
+      const mergedBorders: SpreadsheetCellBorders = next.borders ? { ...next.borders } : {}
+      const sides = ['top', 'right', 'bottom', 'left'] as const
+      for (const s of sides) {
+        if (Object.prototype.hasOwnProperty.call(patch.borders, s)) {
+          const normalized = normalizeBorderSide(patch.borders[s])
+          if (normalized) mergedBorders[s] = normalized
+          else delete mergedBorders[s]
+        }
+      }
+      if (Object.keys(mergedBorders).length > 0) next.borders = mergedBorders
+      else delete next.borders
+    }
   }
   return Object.keys(next).length > 0 ? next : undefined
 }

@@ -39,15 +39,56 @@ export interface DocumentWritePayload {
   pageMargins?: DocumentPageMargins
 }
 
+export type SpreadsheetBorderStyle =
+  | 'thin'
+  | 'medium'
+  | 'thick'
+  | 'dashed'
+  | 'dotted'
+  | 'double'
+
+export interface SpreadsheetBorderSide {
+  style: SpreadsheetBorderStyle
+  /** Explicit `#RRGGBB` color; omit for theme-automatic border ink. */
+  color?: string
+}
+
+export interface SpreadsheetCellBorders {
+  top?: SpreadsheetBorderSide
+  right?: SpreadsheetBorderSide
+  bottom?: SpreadsheetBorderSide
+  left?: SpreadsheetBorderSide
+}
+
+export type SpreadsheetBorderPreset =
+  | 'all'
+  | 'outer'
+  | 'inner'
+  | 'top'
+  | 'bottom'
+  | 'left'
+  | 'right'
+  | 'topAndBottom'
+  | 'topAndDoubleBottom'
+  | 'none'
+
+export type SpreadsheetVerticalAlign = 'top' | 'middle' | 'bottom'
+
 export interface SpreadsheetCellStyle {
   bold?: boolean
   italic?: boolean
   underline?: boolean
+  strike?: boolean
+  fontSize?: number
+  fontFamily?: string
   color?: string
   fill?: string
   align?: 'left' | 'center' | 'right'
+  valign?: SpreadsheetVerticalAlign
+  indent?: number
   wrap?: boolean
   numFmt?: string
+  borders?: SpreadsheetCellBorders
 }
 
 export type SpreadsheetCellValue = string | number | boolean | null
