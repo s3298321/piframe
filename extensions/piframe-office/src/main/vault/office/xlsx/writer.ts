@@ -5,6 +5,10 @@
  * unmodeled styles/borders/fonts, frozen panes, rich text, and workbook metadata.
  */
 
+import {
+  CF_ICON_SET_COUNTS,
+  MODELED_CF_TYPES
+} from '../../../../core/spreadsheet/conditional-formatting'
 import { formatSqref } from '../../../../core/spreadsheet/refs'
 import { isCrossSheetValidationRule } from '../../../../core/spreadsheet/validation'
 import type {
@@ -12,7 +16,10 @@ import type {
   SpreadsheetCellBorders,
   SpreadsheetCellData,
   SpreadsheetCellStyle,
+  SpreadsheetCfValueObject,
   SpreadsheetColumnFilter,
+  SpreadsheetConditionalFormatRule,
+  SpreadsheetConditionalFormatRuleType,
   SpreadsheetDataValidationRule,
   SpreadsheetFilterCriterion,
   SpreadsheetMergeRange,
@@ -57,6 +64,7 @@ import {
   formatDateValue,
   formatRangeA1,
   getAttrLocal,
+  hexToArgb,
   isDateNumFmt,
   isExcelErrorString,
   isRelType,
@@ -880,6 +888,9 @@ function patchWorksheetXml(
       : undefined
   wsChildren = upsertWorksheetChild(wsChildren, 'mergeCells', mergeCellsEl)
 
+  // 7a. Patch <conditionalFormatting> at the <cfRule> level, preserving unmodeled rules with unique priorities.
+  wsChildren = patchWorksheetConditionalFormattings(wsChildren, sheet.conditionalFormats, styleBook)
+
   // 7b. Patch <dataValidations> (standard) and <extLst> x14:dataValidations (cross-sheet).
   const allValidations = (sheet.dataValidations ?? []).filter((r) => r.ranges.length > 0)
   const standardValidations: SpreadsheetDataValidationRule[] = []
@@ -910,6 +921,256 @@ function patchWorksheetXml(
     wsRoot.attrs.xmlns = NS_SPREADSHEETML
   }
   return wsRoot
+}
+
+function isModeledCfRuleElement(ruleEl: XmlElement): boolean {
+  const rawType = getAttrLocal(ruleEl, 'type') as SpreadsheetConditionalFormatRuleType | undefined
+  if (!rawType || !MODELED_CF_TYPES.has(rawType)) return false
+  if (rawType === 'iconSet') {
+    const isEl = findChildLocal(ruleEl, 'iconSet')
+    if (!isEl) return false
+    const rawName = getAttrLocal(isEl, 'iconSet')
+    const iconName = rawName ?? '3TrafficLights1'
+    if (!(iconName in CF_ICON_SET_COUNTS)) return false
+  }
+  return true
+}
+
+function buildCfvoElement(cfvo: SpreadsheetCfValueObject, emitGte = false): XmlElement {
+  const attrs: Record<string, string | number | undefined> = { type: cfvo.type }
+  if (cfvo.type !== 'min' && cfvo.type !== 'max' && cfvo.value !== undefined) {
+    attrs.val = cfvo.value
+  }
+  if (emitGte && cfvo.gte === false) {
+    attrs.gte = 0
+  }
+  return el('cfvo', attrs)
+}
+
+function escapeExcelStringLiteral(raw: string): string {
+  return raw.replaceAll('"', '""')
+}
+
+function stripLeadingEquals(formula: string | undefined): string {
+  if (!formula) return ''
+  const trimmed = formula.trim()
+  return trimmed.startsWith('=') ? trimmed.slice(1) : trimmed
+}
+
+function buildCfRuleElement(
+  rule: SpreadsheetConditionalFormatRule,
+  priority: number,
+  styleBook: StyleBook
+): XmlElement {
+  const anchorRef = formatA1(rule.ranges[0]?.startRow ?? 0, rule.ranges[0]?.startCol ?? 0)
+  const attrs: Record<string, string | number | undefined> = {
+    type: rule.type,
+    priority
+  }
+  if (rule.stopIfTrue) {
+    attrs.stopIfTrue = 1
+  }
+
+  if (rule.type === 'colorScale') {
+    const stops = rule.colorScale ?? []
+    const cfvoChildren = stops.map((s) => buildCfvoElement(s))
+    const colorChildren = stops.map((s) =>
+      el('color', { rgb: hexToArgb(s.color) ?? 'FFFFFFFF' })
+    )
+    return el('cfRule', attrs, [el('colorScale', null, [...cfvoChildren, ...colorChildren])])
+  }
+
+  if (rule.type === 'dataBar') {
+    const db = rule.dataBar ?? { color: '#2563EB' }
+    const dbAttrs: Record<string, string | number | undefined> = {}
+    if (db.showValue === false) dbAttrs.showValue = 0
+    return el('cfRule', attrs, [
+      el('dataBar', dbAttrs, [
+        buildCfvoElement(db.min ?? { type: 'min' }),
+        buildCfvoElement(db.max ?? { type: 'max' }),
+        el('color', { rgb: hexToArgb(db.color) ?? 'FF2563EB' })
+      ])
+    ])
+  }
+
+  if (rule.type === 'iconSet') {
+    const cfg = rule.iconSet ?? {
+      name: '3TrafficLights1' as const,
+      thresholds: [
+        { type: 'percent' as const, value: '33' },
+        { type: 'percent' as const, value: '67' }
+      ]
+    }
+    const isAttrs: Record<string, string | number | undefined> = {}
+    if (cfg.name !== '3TrafficLights1') isAttrs.iconSet = cfg.name
+    if (cfg.reverse) isAttrs.reverse = 1
+    if (cfg.showValue === false) isAttrs.showValue = 0
+    // ECMA-376 <iconSet> always leads with the implicit floor <cfvo type="percent" val="0"/>.
+    const cfvos = [
+      el('cfvo', { type: 'percent', val: 0 }),
+      ...cfg.thresholds.map((t) => buildCfvoElement(t, true))
+    ]
+    return el('cfRule', attrs, [el('iconSet', isAttrs, cfvos)])
+  }
+
+  // Differential-style rule -> attach dxfId
+  if (rule.style && Object.keys(rule.style).length > 0) {
+    attrs.dxfId = styleBook.ensureDxf(rule.style)
+  }
+
+  const children: XmlElement[] = []
+  switch (rule.type) {
+    case 'cellIs': {
+      attrs.operator = rule.operator ?? 'equal'
+      const f1 = stripLeadingEquals(rule.formula1)
+      if (f1.length > 0) children.push(el('formula', null, f1))
+      if (rule.operator === 'between' || rule.operator === 'notBetween') {
+        const f2 = stripLeadingEquals(rule.formula2)
+        if (f2.length > 0) children.push(el('formula', null, f2))
+      }
+      break
+    }
+    case 'containsText': {
+      const txt = rule.text ?? ''
+      attrs.operator = 'containsText'
+      attrs.text = txt
+      children.push(
+        el('formula', null, `NOT(ISERROR(SEARCH("${escapeExcelStringLiteral(txt)}",${anchorRef})))`)
+      )
+      break
+    }
+    case 'notContainsText': {
+      const txt = rule.text ?? ''
+      attrs.operator = 'notContains'
+      attrs.text = txt
+      children.push(
+        el('formula', null, `ISERROR(SEARCH("${escapeExcelStringLiteral(txt)}",${anchorRef}))`)
+      )
+      break
+    }
+    case 'beginsWith': {
+      const txt = rule.text ?? ''
+      attrs.operator = 'beginsWith'
+      attrs.text = txt
+      children.push(
+        el(
+          'formula',
+          null,
+          `LEFT(${anchorRef},${txt.length})="${escapeExcelStringLiteral(txt)}"`
+        )
+      )
+      break
+    }
+    case 'endsWith': {
+      const txt = rule.text ?? ''
+      attrs.operator = 'endsWith'
+      attrs.text = txt
+      children.push(
+        el(
+          'formula',
+          null,
+          `RIGHT(${anchorRef},${txt.length})="${escapeExcelStringLiteral(txt)}"`
+        )
+      )
+      break
+    }
+    case 'containsBlanks':
+      children.push(el('formula', null, `LEN(TRIM(${anchorRef}))=0`))
+      break
+    case 'notContainsBlanks':
+      children.push(el('formula', null, `LEN(TRIM(${anchorRef}))>0`))
+      break
+    case 'containsErrors':
+      children.push(el('formula', null, `ISERROR(${anchorRef})`))
+      break
+    case 'notContainsErrors':
+      children.push(el('formula', null, `NOT(ISERROR(${anchorRef}))`))
+      break
+    case 'top10':
+      attrs.rank = Math.min(1000, Math.max(1, Math.floor(rule.rank ?? 10)))
+      if (rule.percent) attrs.percent = 1
+      if (rule.bottom) attrs.bottom = 1
+      break
+    case 'aboveAverage':
+      if (rule.above === false) attrs.aboveAverage = 0
+      if (rule.equalAverage) attrs.equalAverage = 1
+      if (rule.stdDev === 1 || rule.stdDev === 2 || rule.stdDev === 3) {
+        attrs.stdDev = rule.stdDev
+      }
+      break
+    case 'expression': {
+      const f1 = stripLeadingEquals(rule.formula1)
+      if (f1.length > 0) children.push(el('formula', null, f1))
+      break
+    }
+    case 'duplicateValues':
+    case 'uniqueValues':
+      break
+  }
+
+  return el('cfRule', attrs, children)
+}
+
+function patchWorksheetConditionalFormattings(
+  wsChildren: XmlElement[],
+  rules: readonly SpreadsheetConditionalFormatRule[] | undefined,
+  styleBook: StyleBook
+): XmlElement[] {
+  // 1. Preserve unmodeled <cfRule> elements at the child level grouped by their original sqref.
+  const preservedBySqref = new Map<string, XmlElement[]>()
+  for (const child of wsChildren) {
+    if (getLocalName(child.name) !== 'conditionalFormatting') continue
+    const sqref = getAttrLocal(child, 'sqref')
+    if (!sqref) continue
+    for (const ruleEl of findChildrenLocal(child, 'cfRule')) {
+      if (!isModeledCfRuleElement(ruleEl)) {
+        const list = preservedBySqref.get(sqref) ?? []
+        list.push(cloneElement(ruleEl))
+        preservedBySqref.set(sqref, list)
+      }
+    }
+  }
+
+  // 2. Build modeled rules grouped by canonical sqref with dense priorities 1..N.
+  const groupedRules = new Map<string, XmlElement[]>()
+  const sortedModeled = (rules ?? [])
+    .filter((r) => r.ranges && r.ranges.length > 0)
+    .slice()
+    .sort((a, b) => a.priority - b.priority)
+
+  let nextPriority = 1
+  for (const rule of sortedModeled) {
+    const sqref = formatSqref(rule.ranges)
+    if (!sqref) continue
+    const ruleEl = buildCfRuleElement(rule, nextPriority++, styleBook)
+    const bucket = groupedRules.get(sqref) ?? []
+    bucket.push(ruleEl)
+    groupedRules.set(sqref, bucket)
+  }
+
+  // 3. Append preserved unmodeled <cfRule> elements with strictly unique remapped priorities N+1..
+  for (const [sqref, unmodeledList] of preservedBySqref.entries()) {
+    const bucket = groupedRules.get(sqref) ?? []
+    for (const unmodeledEl of unmodeledList) {
+      unmodeledEl.attrs.priority = String(nextPriority++)
+      bucket.push(unmodeledEl)
+    }
+    groupedRules.set(sqref, bucket)
+  }
+
+  // 4. Replace <conditionalFormatting> blocks and preserve canonical ECMA-376 worksheet child order.
+  const filtered = wsChildren.filter((c) => getLocalName(c.name) !== 'conditionalFormatting')
+  for (const [sqref, ruleEls] of groupedRules.entries()) {
+    if (ruleEls.length > 0) {
+      filtered.push(el('conditionalFormatting', { sqref }, ruleEls))
+    }
+  }
+  filtered.sort((a, b) => {
+    const aOrd = WORKSHEET_CHILD_ORDER[getLocalName(a.name)] ?? 99
+    const bOrd = WORKSHEET_CHILD_ORDER[getLocalName(b.name)] ?? 99
+    return aOrd - bOrd
+  })
+  return filtered
 }
 
 function buildDataValidationAttrs(

@@ -1820,3 +1820,374 @@ describe('xlsx rich styling, borders, and merged-cell perimeter round-trip', () 
     expect(getAttr(alignEl!, 'vertical')).toBe('justify')
   })
 })
+
+describe('xlsx conditionalFormats and dxfs round-trip and patching', () => {
+  it('round-trips all modeled conditional formatting rule types, dxfs, canonical child order, and implicit iconSet floor cfvo', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'CF',
+          cells: {
+            A1: { value: 10 },
+            A2: { value: 50 },
+            A3: { value: 100 },
+            B1: { value: 'Overdue' },
+            B2: { value: '#DIV/0!' }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 20,
+          colCount: 10,
+          dataValidations: [
+            {
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              type: 'whole',
+              operator: 'greaterThanOrEqual',
+              formula1: '0',
+              allowBlank: true
+            }
+          ],
+          conditionalFormats: [
+            {
+              id: 'cf-1',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 1,
+              stopIfTrue: true,
+              type: 'cellIs',
+              operator: 'greaterThan',
+              formula1: '40',
+              style: { bold: true, fill: '#FFC7CE', color: '#9C0006', borders: { bottom: { style: 'double', color: '#9C0006' } }, numFmt: '$#,##0' }
+            },
+            {
+              id: 'cf-2',
+              ranges: [{ startRow: 0, startCol: 1, endRow: 2, endCol: 1 }],
+              priority: 2,
+              type: 'containsText',
+              text: 'Overdue',
+              style: { italic: true, fill: '#FEF3C7' }
+            },
+            {
+              id: 'cf-3',
+              ranges: [{ startRow: 0, startCol: 1, endRow: 2, endCol: 1 }],
+              priority: 3,
+              type: 'containsBlanks',
+              style: { fill: '#E2E8F0' }
+            },
+            {
+              id: 'cf-4',
+              ranges: [{ startRow: 0, startCol: 1, endRow: 2, endCol: 1 }],
+              priority: 4,
+              type: 'containsErrors',
+              style: { color: '#DC2626' }
+            },
+            {
+              id: 'cf-5',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 5,
+              type: 'duplicateValues',
+              style: { underline: true }
+            },
+            {
+              id: 'cf-6',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 6,
+              type: 'top10',
+              rank: 20,
+              percent: true,
+              bottom: true,
+              style: { strike: true }
+            },
+            {
+              id: 'cf-7',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 7,
+              type: 'aboveAverage',
+              above: false,
+              equalAverage: true,
+              stdDev: 1,
+              style: { color: '#1D4ED8' }
+            },
+            {
+              id: 'cf-8',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 1 }],
+              priority: 8,
+              type: 'expression',
+              formula1: '=$A1>25',
+              style: { fill: '#DCFCE7' }
+            },
+            {
+              id: 'cf-9',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 9,
+              type: 'colorScale',
+              colorScale: [
+                { type: 'min', color: '#F8696B' },
+                { type: 'percentile', value: '50', color: '#FFEB84' },
+                { type: 'max', color: '#63BE7B' }
+              ]
+            },
+            {
+              id: 'cf-10',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 10,
+              type: 'dataBar',
+              dataBar: {
+                min: { type: 'num', value: '0' },
+                max: { type: 'max' },
+                color: '#2563EB',
+                showValue: false
+              }
+            },
+            {
+              id: 'cf-11',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+              priority: 11,
+              type: 'iconSet',
+              iconSet: {
+                name: '3Arrows',
+                thresholds: [
+                  { type: 'percent', value: '33', gte: false },
+                  { type: 'percent', value: '67', gte: true }
+                ],
+                reverse: true,
+                showValue: false
+              }
+            }
+          ]
+        }
+      ]
+    }
+
+    const buf = await writeXlsxBuffer(wb)
+    const zip = ZipArchive.fromBuffer(buf)
+
+    // Verify canonical worksheet child ordering (<conditionalFormatting> before <dataValidations>)
+    const wsRoot = getWorksheetRootByName(zip, 'CF')
+    const childNames = wsRoot.children
+      .filter((c): c is XmlElement => c.type === 'element')
+      .map((c) => c.name)
+    const firstCfIdx = childNames.indexOf('conditionalFormatting')
+    const dvIdx = childNames.indexOf('dataValidations')
+    expect(firstCfIdx).toBeGreaterThan(-1)
+    expect(dvIdx).toBeGreaterThan(firstCfIdx)
+
+    // Verify <dxfs> emitted in xl/styles.xml
+    const stylesRoot = parseXml(zip.readText('xl/styles.xml')!)
+    const dxfsEl = findChild(stylesRoot, 'dxfs')
+    expect(dxfsEl).toBeDefined()
+    expect(Number(getAttr(dxfsEl!, 'count'))).toBeGreaterThanOrEqual(8)
+
+    // Verify canonical Excel <formula> on text/blank/error rules and 3 <cfvo>s on 3Arrows iconSet
+    const cfEls = findChildren(wsRoot, 'conditionalFormatting')
+    const allRules = cfEls.flatMap((cf) => findChildren(cf, 'cfRule'))
+    const containsTextRule = allRules.find((r) => getAttr(r, 'type') === 'containsText')!
+    expect(getText(findChild(containsTextRule, 'formula')!)).toContain('SEARCH("Overdue",B1)')
+    const blanksRule = allRules.find((r) => getAttr(r, 'type') === 'containsBlanks')!
+    expect(getText(findChild(blanksRule, 'formula')!)).toBe('LEN(TRIM(B1))=0')
+    const errorsRule = allRules.find((r) => getAttr(r, 'type') === 'containsErrors')!
+    expect(getText(findChild(errorsRule, 'formula')!)).toBe('ISERROR(B1)')
+    const iconRule = allRules.find((r) => getAttr(r, 'type') === 'iconSet')!
+    const iconSetEl = findChild(iconRule, 'iconSet')!
+    const iconCfvos = findChildren(iconSetEl, 'cfvo')
+    expect(iconCfvos.length).toBe(3)
+    expect(getAttr(iconCfvos[0]!, 'val')).toBe('0')
+    expect(getAttr(iconCfvos[1]!, 'gte')).toBe('0')
+
+    // Read back and verify full fidelity
+    const { workbook: reread } = await readXlsxBuffer(buf)
+    const cfs = reread.sheets[0]!.conditionalFormats!
+    expect(cfs.length).toBe(11)
+    expect(cfs[0]!.stopIfTrue).toBe(true)
+    expect(cfs[0]!.style).toEqual({
+      bold: true,
+      fill: '#FFC7CE',
+      color: '#9C0006',
+      borders: { bottom: { style: 'double', color: '#9C0006' } },
+      numFmt: '$#,##0'
+    })
+    expect(cfs[1]!.text).toBe('Overdue')
+    expect(cfs[5]!.percent).toBe(true)
+    expect(cfs[5]!.bottom).toBe(true)
+    expect(cfs[6]!.above).toBe(false)
+    expect(cfs[6]!.equalAverage).toBe(true)
+    expect(cfs[6]!.stdDev).toBe(1)
+    expect(cfs[7]!.formula1).toBe('$A1>25')
+    expect(cfs[8]!.colorScale).toEqual([
+      { type: 'min', color: '#F8696B' },
+      { type: 'percentile', value: '50', color: '#FFEB84' },
+      { type: 'max', color: '#63BE7B' }
+    ])
+    expect(cfs[9]!.dataBar).toEqual({
+      min: { type: 'num', value: '0' },
+      max: { type: 'max' },
+      color: '#2563EB',
+      showValue: false
+    })
+    expect(cfs[10]!.iconSet).toEqual({
+      name: '3Arrows',
+      thresholds: [
+        { type: 'percent', value: '33', gte: false },
+        { type: 'percent', value: '67' }
+      ],
+      reverse: true,
+      showValue: false
+    })
+  })
+
+  it('reads Excel <dxf> solid-fill <bgColor> and tri-state <b val="0"/> / <u val="none"/> without mutating existing dxfIds (Review Focus #2)', async () => {
+    const styles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 1 }, [el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })])]),
+      el('fills', { count: 2 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })])
+      ]),
+      el('borders', { count: 1 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')])
+      ]),
+      el('cellXfs', { count: 1 }, [el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 })]),
+      el('dxfs', { count: 2 }, [
+        // dxf 0: unreferenced by modeled rules (e.g., table or unmodeled rule) — must stay at index 0
+        el('dxf', null, [el('font', null, [el('i')])]),
+        // dxf 1: Excel-style solid <bgColor> fill + tri-state <b val="0"/> + <u val="none"/>
+        el('dxf', null, [
+          el('font', null, [el('b', { val: 0 }), el('u', { val: 'none' }), el('color', { rgb: 'FF9C0006' })]),
+          el('fill', null, [el('patternFill', null, [el('bgColor', { rgb: 'FFFFC7CE' })])])
+        ])
+      ])
+    ])
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '100')])])]),
+      el('conditionalFormatting', { sqref: 'A1:A5' }, [
+        el('cfRule', { type: 'cellIs', dxfId: 1, priority: 1, operator: 'greaterThan' }, [
+          el('formula', null, '50')
+        ])
+      ])
+    ])
+    const origBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Sheet1', xml: sheetXml }],
+      styles
+    })
+
+    const { workbook } = await readXlsxBuffer(origBuf)
+    expect(workbook.sheets[0]!.conditionalFormats![0]!.style).toEqual({
+      bold: false,
+      underline: false,
+      color: '#9C0006',
+      fill: '#FFC7CE'
+    })
+
+    // Add a second modeled rule and patch -> dxf 0 must remain intact at index 0
+    workbook.sheets[0]!.conditionalFormats!.push({
+      id: 'cf-new',
+      ranges: [{ startRow: 0, startCol: 0, endRow: 4, endCol: 0 }],
+      priority: 2,
+      type: 'cellIs',
+      operator: 'lessThan',
+      formula1: '10',
+      style: { bold: true, fill: '#DCFCE7' }
+    })
+    const patchedBuf = await writeXlsxBuffer(workbook, origBuf)
+    const patchedZip = ZipArchive.fromBuffer(patchedBuf)
+    const patchedStyles = parseXml(patchedZip.readText('xl/styles.xml')!)
+    const dxfs = findChildren(findChild(patchedStyles, 'dxfs')!, 'dxf')
+    expect(dxfs.length).toBeGreaterThanOrEqual(3)
+    expect(findChild(findChild(dxfs[0]!, 'font')!, 'i')).toBeDefined()
+
+    const { workbook: reread } = await readXlsxBuffer(patchedBuf)
+    expect(reread.sheets[0]!.conditionalFormats![0]!.style).toEqual({
+      bold: false,
+      underline: false,
+      color: '#9C0006',
+      fill: '#FFC7CE'
+    })
+  })
+
+  it('preserves unmodeled <cfRule> (timePeriod & unknown iconSet) inside mixed <conditionalFormatting> blocks with unique remapped priorities and preserves x14:conditionalFormattings (Review Focus #1)', async () => {
+    const styles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 1 }, [el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })])]),
+      el('fills', { count: 2 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })])
+      ]),
+      el('borders', { count: 1 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')])
+      ]),
+      el('cellXfs', { count: 1 }, [el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 })]),
+      el('dxfs', { count: 2 }, [
+        el('dxf', null, [el('fill', null, [el('patternFill', null, [el('bgColor', { rgb: 'FFFFC7CE' })])])]),
+        el('dxf', null, [el('fill', null, [el('patternFill', null, [el('bgColor', { rgb: 'FFDCFCE7' })])])])
+      ])
+    ])
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '42')])])]),
+      el('conditionalFormatting', { sqref: 'A1:A10' }, [
+        el('cfRule', { type: 'cellIs', dxfId: 0, priority: 1, operator: 'greaterThan' }, [
+          el('formula', null, '10')
+        ]),
+        el('cfRule', { type: 'timePeriod', dxfId: 1, priority: 2, timePeriod: 'today' }, [
+          el('formula', null, 'FLOOR(A1,1)=TODAY()')
+        ]),
+        el('cfRule', { type: 'iconSet', priority: 3 }, [
+          el('iconSet', { iconSet: '5Boxes' }, [
+            el('cfvo', { type: 'percent', val: 0 }),
+            el('cfvo', { type: 'percent', val: 20 }),
+            el('cfvo', { type: 'percent', val: 40 }),
+            el('cfvo', { type: 'percent', val: 60 }),
+            el('cfvo', { type: 'percent', val: 80 })
+          ])
+        ])
+      ]),
+      el('extLst', null, [
+        el('ext', { uri: '{78C0D931-6437-407D-A8EE-F0AAD7539E65}' }, [
+          el('x14:conditionalFormattings', null, [el('x14:conditionalFormatting')])
+        ])
+      ])
+    ])
+    const origBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Mixed', xml: sheetXml }],
+      styles
+    })
+
+    const { workbook } = await readXlsxBuffer(origBuf)
+    // Only the modeled cellIs rule is exposed in sheet.conditionalFormats (unmodeled timePeriod & 5Boxes skipped cleanly)
+    expect(workbook.sheets[0]!.conditionalFormats!.length).toBe(1)
+    expect(workbook.sheets[0]!.conditionalFormats![0]!.type).toBe('cellIs')
+
+    // Add a second modeled rule on A1:A10 and patch in place
+    workbook.sheets[0]!.conditionalFormats!.push({
+      id: 'cf-added',
+      ranges: [{ startRow: 0, startCol: 0, endRow: 9, endCol: 0 }],
+      priority: 2,
+      type: 'dataBar',
+      dataBar: { color: '#2563EB' }
+    })
+
+    const patchedBuf = await writeXlsxBuffer(workbook, origBuf)
+    const patchedZip = ZipArchive.fromBuffer(patchedBuf)
+    const patchedWs = getWorksheetRootByName(patchedZip, 'Mixed')
+    const cfRules = findChildren(patchedWs, 'conditionalFormatting').flatMap((cf) =>
+      findChildren(cf, 'cfRule')
+    )
+    expect(cfRules.length).toBe(4)
+
+    // All 4 priorities MUST be strictly unique (modeled 1,2; preserved unmodeled remapped to 3,4)
+    const priorities = cfRules.map((r) => Number(getAttr(r, 'priority')))
+    expect(new Set(priorities).size).toBe(4)
+    expect(priorities.sort((a, b) => a - b)).toEqual([1, 2, 3, 4])
+
+    // Both unmodeled rules preserved verbatim
+    const timeRule = cfRules.find((r) => getAttr(r, 'type') === 'timePeriod')
+    expect(timeRule).toBeDefined()
+    expect(getAttr(timeRule!, 'timePeriod')).toBe('today')
+    const boxesRule = cfRules.find(
+      (r) => getAttr(r, 'type') === 'iconSet' && getAttr(findChild(r, 'iconSet'), 'iconSet') === '5Boxes'
+    )
+    expect(boxesRule).toBeDefined()
+    expect(findChildren(findChild(boxesRule!, 'iconSet')!, 'cfvo').length).toBe(5)
+
+    // x14:conditionalFormattings preserved untouched in extLst
+    expect(patchedZip.readText('xl/worksheets/sheet1.xml')!).toContain('x14:conditionalFormattings')
+  })
+})

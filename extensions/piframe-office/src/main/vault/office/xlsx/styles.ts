@@ -8,6 +8,7 @@ import type {
   SpreadsheetBorderStyle,
   SpreadsheetCellBorders,
   SpreadsheetCellStyle,
+  SpreadsheetDifferentialStyle,
   SpreadsheetVerticalAlign
 } from '../../../../shared/types'
 import {
@@ -608,6 +609,10 @@ export class StyleBook {
   private readonly parsedCellXfs: ParsedCellXfInfo[] = []
   private readonly cellXfKeyToIndex = new Map<string, number>()
 
+  private readonly dxfElements: XmlElement[] = []
+  private readonly parsedDxfs: SpreadsheetDifferentialStyle[] = []
+  private readonly dxfKeyToIndex = new Map<string, number>()
+
   private constructor(
     rootAttrs: Record<string, string>,
     extraChildren: XmlElement[],
@@ -693,7 +698,7 @@ export class StyleBook {
       }
     }
 
-    const managedNames = new Set(['numFmts', 'fonts', 'fills', 'borders', 'cellXfs'])
+    const managedNames = new Set(['numFmts', 'fonts', 'fills', 'borders', 'cellXfs', 'dxfs'])
     const extraChildren: XmlElement[] = []
     for (const child of stylesRoot.children) {
       if (child.type === 'element' && !managedNames.has(getLocalName(child.name))) {
@@ -778,6 +783,14 @@ export class StyleBook {
       )
     }
 
+    // Differential formats (<dxfs>) for conditional formatting / tables
+    const dxfsEl = findChildLocal(stylesRoot, 'dxfs')
+    if (dxfsEl !== undefined) {
+      for (const dxfEl of findChildrenLocal(dxfsEl, 'dxf')) {
+        book.registerDxfElement(cloneElement(dxfEl))
+      }
+    }
+
     return book
   }
 
@@ -823,6 +836,52 @@ export class StyleBook {
       this.cellXfKeyToIndex.set(key, idx)
     }
     return idx
+  }
+
+  private registerDxfElement(dxfEl: XmlElement): number {
+    const idx = this.dxfElements.length
+    this.dxfElements.push(dxfEl)
+    this.parsedDxfs.push(parseDxfElement(dxfEl, this.themeColors, this.indexedColors))
+    const key = canonicalXmlKey(dxfEl)
+    if (!this.dxfKeyToIndex.has(key)) {
+      this.dxfKeyToIndex.set(key, idx)
+    }
+    return idx
+  }
+
+  /** Resolves an OOXML `<color>` element (`rgb`, `theme`+`tint`, or `indexed`) to `#RRGGBB`. */
+  resolveColor(colorEl: XmlElement | undefined): string | undefined {
+    return resolveColorElement(colorEl, this.themeColors, this.indexedColors).hex
+  }
+
+  /** Extracts the modeled differential format style for `dxfId`, or `undefined` if empty/invalid. */
+  extractDxfStyle(dxfId: number | undefined): SpreadsheetDifferentialStyle | undefined {
+    if (dxfId === undefined || !Number.isInteger(dxfId) || dxfId < 0 || dxfId >= this.parsedDxfs.length) {
+      return undefined
+    }
+    const parsed = this.parsedDxfs[dxfId]!
+    if (Object.keys(parsed).length === 0) return undefined
+    const copy: SpreadsheetDifferentialStyle = { ...parsed }
+    if (parsed.borders) {
+      const b: SpreadsheetCellBorders = {}
+      if (parsed.borders.top) b.top = { ...parsed.borders.top }
+      if (parsed.borders.right) b.right = { ...parsed.borders.right }
+      if (parsed.borders.bottom) b.bottom = { ...parsed.borders.bottom }
+      if (parsed.borders.left) b.left = { ...parsed.borders.left }
+      copy.borders = b
+    }
+    return copy
+  }
+
+  /** Ensures a `<dxf>` matching `style` exists in `<dxfs>`, preserving all existing `dxfId` indices. */
+  ensureDxf(style: SpreadsheetDifferentialStyle | undefined): number {
+    const dxfEl = buildDxfElement(style)
+    const key = canonicalXmlKey(dxfEl)
+    const existing = this.dxfKeyToIndex.get(key)
+    if (existing !== undefined) {
+      return existing
+    }
+    return this.registerDxfElement(dxfEl)
   }
 
   /** Returns the resolved number format string for `xfIdx` (including built-in Excel formats). */
@@ -1305,6 +1364,9 @@ export class StyleBook {
     sections.push(el('fills', { count: this.fillElements.length }, this.fillElements))
     sections.push(el('borders', { count: this.borderElements.length }, this.borderElements))
     sections.push(el('cellXfs', { count: this.cellXfElements.length }, this.cellXfElements))
+    if (this.dxfElements.length > 0) {
+      sections.push(el('dxfs', { count: this.dxfElements.length }, this.dxfElements))
+    }
 
     for (const extra of this.extraChildren) {
       sections.push(extra)
@@ -1323,4 +1385,150 @@ export class StyleBook {
 
     return el('styleSheet', attrs, sections)
   }
+}
+
+function parseDxfElement(
+  dxfEl: XmlElement,
+  themeColors: readonly string[],
+  indexedColors: readonly string[]
+): SpreadsheetDifferentialStyle {
+  const out: SpreadsheetDifferentialStyle = {}
+
+  const fontEl = findChildLocal(dxfEl, 'font')
+  if (fontEl !== undefined) {
+    const bEl = findChildLocal(fontEl, 'b')
+    if (bEl !== undefined) {
+      out.bold = parseOoxmlBool(getAttrLocal(bEl, 'val'), true)
+    }
+    const iEl = findChildLocal(fontEl, 'i')
+    if (iEl !== undefined) {
+      out.italic = parseOoxmlBool(getAttrLocal(iEl, 'val'), true)
+    }
+    const strikeEl = findChildLocal(fontEl, 'strike')
+    if (strikeEl !== undefined) {
+      out.strike = parseOoxmlBool(getAttrLocal(strikeEl, 'val'), true)
+    }
+    const uEl = findChildLocal(fontEl, 'u')
+    if (uEl !== undefined) {
+      const uVal = getAttrLocal(uEl, 'val')
+      out.underline = uVal === undefined ? true : uVal.toLowerCase() !== 'none'
+    }
+    const colorEl = findChildLocal(fontEl, 'color')
+    const resolvedColor = resolveColorElement(colorEl, themeColors, indexedColors)
+    if (resolvedColor.hex !== undefined) {
+      out.color = resolvedColor.hex
+    }
+  }
+
+  const numFmtEl = findChildLocal(dxfEl, 'numFmt')
+  const formatCode = getAttrLocal(numFmtEl, 'formatCode')
+  if (formatCode !== undefined && formatCode.trim().length > 0) {
+    out.numFmt = formatCode.trim()
+  }
+
+  const fillEl = findChildLocal(dxfEl, 'fill')
+  if (fillEl !== undefined) {
+    const patternFill = findChildLocal(fillEl, 'patternFill')
+    if (patternFill !== undefined) {
+      const patternType = (getAttrLocal(patternFill, 'patternType') ?? '').toLowerCase()
+      if (patternType !== 'none') {
+        const bgHex = resolveColorElement(
+          findChildLocal(patternFill, 'bgColor'),
+          themeColors,
+          indexedColors
+        ).hex
+        const fgHex = resolveColorElement(
+          findChildLocal(patternFill, 'fgColor'),
+          themeColors,
+          indexedColors
+        ).hex
+        // Excel writes solid differential fills in <bgColor> (often omitting patternType).
+        const fillHex =
+          patternType === '' || patternType === 'solid' ? bgHex ?? fgHex : fgHex ?? bgHex
+        if (fillHex !== undefined) {
+          out.fill = fillHex
+        }
+      }
+    }
+  }
+
+  const borderEl = findChildLocal(dxfEl, 'border')
+  if (borderEl !== undefined) {
+    const parsed = parseBorderElement(borderEl, themeColors, indexedColors)
+    const borders: SpreadsheetCellBorders = {}
+    const assignSide = (
+      side: keyof SpreadsheetCellBorders,
+      raw: ParsedBorderSide | undefined
+    ): void => {
+      if (!raw) return
+      const mappedStyle = mapOoxmlBorderStyle(raw.style)
+      if (!mappedStyle) return
+      borders[side] = raw.color ? { style: mappedStyle, color: raw.color } : { style: mappedStyle }
+    }
+    assignSide('top', parsed.top)
+    assignSide('right', parsed.right)
+    assignSide('bottom', parsed.bottom)
+    assignSide('left', parsed.left)
+    if (Object.keys(borders).length > 0) {
+      out.borders = borders
+    }
+  }
+
+  return out
+}
+
+function buildDxfElement(style: SpreadsheetDifferentialStyle | undefined): XmlElement {
+  const children: XmlElement[] = []
+  if (!style) return el('dxf')
+
+  // 1. <font>
+  const fontChildren: XmlElement[] = []
+  if (style.bold === true) fontChildren.push(el('b'))
+  else if (style.bold === false) fontChildren.push(el('b', { val: 0 }))
+  if (style.italic === true) fontChildren.push(el('i'))
+  else if (style.italic === false) fontChildren.push(el('i', { val: 0 }))
+  if (style.strike === true) fontChildren.push(el('strike'))
+  else if (style.strike === false) fontChildren.push(el('strike', { val: 0 }))
+  if (style.underline === true) fontChildren.push(el('u'))
+  else if (style.underline === false) fontChildren.push(el('u', { val: 'none' }))
+  if (style.color) {
+    const argb = hexToArgb(style.color)
+    if (argb) fontChildren.push(el('color', { rgb: argb }))
+  }
+  if (fontChildren.length > 0) {
+    children.push(el('font', null, fontChildren))
+  }
+
+  // 2. <numFmt>
+  if (style.numFmt && style.numFmt.trim().length > 0) {
+    children.push(el('numFmt', { numFmtId: 0, formatCode: style.numFmt.trim() }))
+  }
+
+  // 3. <fill> (Excel <dxf> solid fill convention: <patternFill><bgColor rgb="..."/></patternFill>)
+  if (style.fill) {
+    const argb = hexToArgb(style.fill)
+    if (argb) {
+      children.push(el('fill', null, [el('patternFill', null, [el('bgColor', { rgb: argb })])]))
+    }
+  }
+
+  // 4. <border> (CT_Border child order: left, right, top, bottom)
+  if (style.borders) {
+    const makeSide = (name: 'left' | 'right' | 'top' | 'bottom', side: SpreadsheetBorderSide | undefined): XmlElement | null => {
+      if (!side) return null
+      const argb = side.color ? hexToArgb(side.color) : undefined
+      return el(name, { style: side.style }, argb ? [el('color', { rgb: argb })] : [el('color', { auto: 1 })])
+    }
+    const borderChildren = [
+      makeSide('left', style.borders.left),
+      makeSide('right', style.borders.right),
+      makeSide('top', style.borders.top),
+      makeSide('bottom', style.borders.bottom)
+    ].filter((c): c is XmlElement => c !== null)
+    if (borderChildren.length > 0) {
+      children.push(el('border', null, borderChildren))
+    }
+  }
+
+  return el('dxf', null, children)
 }

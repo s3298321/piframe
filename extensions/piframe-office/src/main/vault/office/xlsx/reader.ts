@@ -3,6 +3,10 @@
  * Parses ZIP + XML parts via `../ooxml` into `SpreadsheetWorkbookData` and `OfficeFormatWarning[]`.
  */
 
+import {
+  CF_ICON_SET_COUNTS,
+  MODELED_CF_TYPES
+} from '../../../../core/spreadsheet/conditional-formatting'
 import { formatCellDisplay } from '../../../../core/spreadsheet/formulas'
 import { parseSqref } from '../../../../core/spreadsheet/refs'
 import type {
@@ -11,7 +15,14 @@ import type {
   SpreadsheetCellBorders,
   SpreadsheetCellData,
   SpreadsheetCellValue,
+  SpreadsheetCfColorScaleStop,
+  SpreadsheetCfIconSetName,
+  SpreadsheetCfOperator,
+  SpreadsheetCfValueObject,
+  SpreadsheetCfValueObjectType,
   SpreadsheetColumnFilter,
+  SpreadsheetConditionalFormatRule,
+  SpreadsheetConditionalFormatRuleType,
   SpreadsheetDataValidationErrorStyle,
   SpreadsheetDataValidationOperator,
   SpreadsheetDataValidationRule,
@@ -571,6 +582,7 @@ function parseWorksheet(
   }
 
   const dataValidations = parseWorksheetDataValidations(wsRoot)
+  const conditionalFormats = parseWorksheetConditionalFormats(wsRoot, styleBook)
 
   const sheetData: SpreadsheetSheetData = {
     name: sheetName,
@@ -596,7 +608,218 @@ function parseWorksheet(
   if (dataValidations !== undefined && dataValidations.length > 0) {
     sheetData.dataValidations = dataValidations
   }
+  if (conditionalFormats !== undefined && conditionalFormats.length > 0) {
+    sheetData.conditionalFormats = conditionalFormats
+  }
   return sheetData
+}
+
+const VALID_CF_OPERATORS = new Set<SpreadsheetCfOperator>([
+  'lessThan',
+  'lessThanOrEqual',
+  'equal',
+  'notEqual',
+  'greaterThanOrEqual',
+  'greaterThan',
+  'between',
+  'notBetween'
+])
+
+const VALID_CFVO_TYPES = new Set<SpreadsheetCfValueObjectType>([
+  'min',
+  'max',
+  'num',
+  'percent',
+  'percentile',
+  'formula'
+])
+
+function parseCfvoElement(cfvoEl: XmlElement): SpreadsheetCfValueObject | null {
+  const rawType = getAttrLocal(cfvoEl, 'type') as SpreadsheetCfValueObjectType | undefined
+  if (!rawType || !VALID_CFVO_TYPES.has(rawType)) return null
+  const valAttr = getAttrLocal(cfvoEl, 'val')
+  const gteAttr = getAttrLocal(cfvoEl, 'gte')
+  const out: SpreadsheetCfValueObject = { type: rawType }
+  if (valAttr !== undefined && rawType !== 'min' && rawType !== 'max') {
+    out.value = valAttr
+  }
+  if (gteAttr !== undefined && !parseOoxmlBool(gteAttr, true)) {
+    out.gte = false
+  }
+  return out
+}
+
+function parseWorksheetConditionalFormats(
+  wsRoot: XmlElement,
+  styleBook: StyleBook
+): SpreadsheetConditionalFormatRule[] | undefined {
+  const cfBlocks = findChildrenLocal(wsRoot, 'conditionalFormatting')
+  if (cfBlocks.length === 0) return undefined
+
+  const rawRules: Array<Omit<SpreadsheetConditionalFormatRule, 'id'>> = []
+
+  for (const cfEl of cfBlocks) {
+    const sqrefRaw = getAttrLocal(cfEl, 'sqref')
+    if (!sqrefRaw) continue
+    const ranges = parseSqref(sqrefRaw)
+    if (ranges.length === 0) continue
+
+    for (const ruleEl of findChildrenLocal(cfEl, 'cfRule')) {
+      const rawType = getAttrLocal(ruleEl, 'type') as SpreadsheetConditionalFormatRuleType | undefined
+      if (!rawType || !MODELED_CF_TYPES.has(rawType)) continue
+
+      const priorityRaw = getAttrLocal(ruleEl, 'priority')
+      const priorityNum = priorityRaw !== undefined ? Number.parseInt(priorityRaw, 10) : rawRules.length + 1
+      const priority = Number.isInteger(priorityNum) && priorityNum > 0 ? priorityNum : rawRules.length + 1
+      const stopIfTrue = parseOoxmlBool(getAttrLocal(ruleEl, 'stopIfTrue'), false)
+
+      if (rawType === 'colorScale') {
+        const csEl = findChildLocal(ruleEl, 'colorScale')
+        if (!csEl) continue
+        const cfvos = findChildrenLocal(csEl, 'cfvo').map(parseCfvoElement)
+        const colors = findChildrenLocal(csEl, 'color')
+        if (cfvos.length < 2 || cfvos.length !== colors.length) continue
+        const stops: SpreadsheetCfColorScaleStop[] = []
+        let valid = true
+        for (let i = 0; i < cfvos.length; i++) {
+          const cfvo = cfvos[i]
+          const hex = styleBook.resolveColor(colors[i])
+          if (!cfvo || !hex) {
+            valid = false
+            break
+          }
+          stops.push({
+            type: cfvo.type,
+            ...(cfvo.value !== undefined ? { value: cfvo.value } : {}),
+            color: hex
+          })
+        }
+        if (!valid || stops.length < 2) continue
+        rawRules.push({
+          ranges,
+          priority,
+          type: 'colorScale',
+          colorScale: stops
+        })
+        continue
+      }
+
+      if (rawType === 'dataBar') {
+        const dbEl = findChildLocal(ruleEl, 'dataBar')
+        if (!dbEl) continue
+        const cfvos = findChildrenLocal(dbEl, 'cfvo')
+        const colorEl = findChildLocal(dbEl, 'color')
+        const colorHex = styleBook.resolveColor(colorEl) ?? '#2563EB'
+        const minObj = cfvos[0] ? parseCfvoElement(cfvos[0]) ?? undefined : undefined
+        const maxObj = cfvos[1] ? parseCfvoElement(cfvos[1]) ?? undefined : undefined
+        const showValue = parseOoxmlBool(getAttrLocal(dbEl, 'showValue'), true)
+        rawRules.push({
+          ranges,
+          priority,
+          type: 'dataBar',
+          dataBar: {
+            ...(minObj ? { min: minObj } : {}),
+            ...(maxObj ? { max: maxObj } : {}),
+            color: colorHex,
+            ...(showValue ? {} : { showValue: false })
+          }
+        })
+        continue
+      }
+
+      if (rawType === 'iconSet') {
+        const isEl = findChildLocal(ruleEl, 'iconSet')
+        if (!isEl) continue
+        const rawIconName = getAttrLocal(isEl, 'iconSet')
+        const iconName = (rawIconName ?? '3TrafficLights1') as SpreadsheetCfIconSetName
+        // Skip unrecognized extension icon sets (e.g., 5Boxes, 3Triangles) so writer preserves them verbatim.
+        if (!(iconName in CF_ICON_SET_COUNTS)) continue
+        const cfvos = findChildrenLocal(isEl, 'cfvo')
+          .map(parseCfvoElement)
+          .filter((x): x is SpreadsheetCfValueObject => x !== null)
+        // OOXML <iconSet> includes an implicit 0th floor <cfvo>; strip it to get N-1 boundary thresholds.
+        const thresholds = cfvos.length >= 2 ? cfvos.slice(1) : cfvos
+        const reverse = parseOoxmlBool(getAttrLocal(isEl, 'reverse'), false)
+        const showValue = parseOoxmlBool(getAttrLocal(isEl, 'showValue'), true)
+        rawRules.push({
+          ranges,
+          priority,
+          type: 'iconSet',
+          iconSet: {
+            name: iconName,
+            thresholds,
+            ...(reverse ? { reverse: true } : {}),
+            ...(showValue ? {} : { showValue: false })
+          }
+        })
+        continue
+      }
+
+      // Differential-style rule
+      const dxfIdRaw = getAttrLocal(ruleEl, 'dxfId')
+      const dxfId = dxfIdRaw !== undefined ? Number.parseInt(dxfIdRaw, 10) : undefined
+      const style = styleBook.extractDxfStyle(dxfId)
+      const formulas = findChildrenLocal(ruleEl, 'formula').map((f) => getText(f))
+
+      const rule: Omit<SpreadsheetConditionalFormatRule, 'id'> = {
+        ranges,
+        priority,
+        ...(stopIfTrue ? { stopIfTrue: true } : {}),
+        type: rawType,
+        ...(style ? { style } : {})
+      }
+
+      if (rawType === 'cellIs') {
+        const opRaw = getAttrLocal(ruleEl, 'operator') as SpreadsheetCfOperator | undefined
+        rule.operator = opRaw && VALID_CF_OPERATORS.has(opRaw) ? opRaw : 'equal'
+        if (formulas[0] !== undefined) rule.formula1 = formulas[0]
+        if (formulas[1] !== undefined) rule.formula2 = formulas[1]
+      } else if (
+        rawType === 'containsText' ||
+        rawType === 'notContainsText' ||
+        rawType === 'beginsWith' ||
+        rawType === 'endsWith'
+      ) {
+        const textAttr = getAttrLocal(ruleEl, 'text')
+        if (textAttr !== undefined) {
+          rule.text = textAttr
+        } else if (formulas[0]) {
+          const m = /"((?:[^"]|"")*)"/.exec(formulas[0])
+          rule.text = m ? m[1]!.replaceAll('""', '"') : ''
+        }
+      } else if (rawType === 'top10') {
+        const rankRaw = getAttrLocal(ruleEl, 'rank')
+        const rankNum = rankRaw !== undefined ? Number.parseInt(rankRaw, 10) : 10
+        rule.rank = Number.isInteger(rankNum) && rankNum >= 1 ? Math.min(1000, rankNum) : 10
+        if (parseOoxmlBool(getAttrLocal(ruleEl, 'percent'), false)) rule.percent = true
+        if (parseOoxmlBool(getAttrLocal(ruleEl, 'bottom'), false)) rule.bottom = true
+      } else if (rawType === 'aboveAverage') {
+        const aboveAttr = getAttrLocal(ruleEl, 'aboveAverage')
+        if (aboveAttr !== undefined && !parseOoxmlBool(aboveAttr, true)) {
+          rule.above = false
+        }
+        if (parseOoxmlBool(getAttrLocal(ruleEl, 'equalAverage'), false)) {
+          rule.equalAverage = true
+        }
+        const stdDevRaw = getAttrLocal(ruleEl, 'stdDev')
+        if (stdDevRaw !== undefined) {
+          const sd = Number.parseInt(stdDevRaw, 10)
+          if (sd === 1 || sd === 2 || sd === 3) rule.stdDev = sd
+        }
+      } else if (rawType === 'expression') {
+        if (formulas[0] !== undefined) rule.formula1 = formulas[0]
+      }
+
+      rawRules.push(rule)
+    }
+  }
+
+  if (rawRules.length === 0) return undefined
+  rawRules.sort((a, b) => a.priority - b.priority)
+  return rawRules.map((r, idx) => ({
+    id: `cf-${idx + 1}`,
+    ...r
+  }))
 }
 
 const VALID_DV_TYPES = new Set<SpreadsheetDataValidationType>([
