@@ -3,7 +3,6 @@ import {
   Badge,
   Banner,
   Button,
-  Icon,
   Popover,
   StatusDot,
   type StatusDotTone
@@ -141,12 +140,6 @@ export function SyncStatusPopover({
             Settings
           </Button>
         </div>
-
-        {!status.enabled && (
-          <p className="cal-inline-hint">
-            <Icon name="info" size={12} /> Enable two-way sync in Settings → Calendar for this vault.
-          </p>
-        )}
       </Popover>
     </>
   )
