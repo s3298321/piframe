@@ -32,9 +32,9 @@ afterEach(() => {
 })
 
 describe('discoverPackages & repo package contracts', () => {
-  it('discovers core packages first followed by all 11 extensions in alphabetical order', () => {
+  it('discovers core packages first followed by all 13 extensions in alphabetical order', () => {
     const packages = discoverPackages(REPO_ROOT)
-    expect(packages.length).toBe(14)
+    expect(packages.length).toBe(16)
     expect(packages[0].name).toBe('@piframe/ui')
     expect(packages[0].kind).toBe('core-ui')
     expect(packages[0].needsInstall).toBe(false)
@@ -46,8 +46,9 @@ describe('discoverPackages & repo package contracts', () => {
     expect(packages[2].needsInstall).toBe(false)
 
     const extensionNames = packages.slice(3).map((p) => p.name)
-    expect(extensionNames).toHaveLength(11)
+    expect(extensionNames).toHaveLength(13)
     expect(extensionNames).toEqual([...extensionNames].sort())
+    expect(extensionNames).toContain('piframe-calendar')
     expect(extensionNames).toContain('piframe-markdown')
     expect(extensionNames).toContain('piframe-organizer')
     expect(extensionNames).not.toContain('piframe-awareness')
@@ -182,7 +183,7 @@ describe('filterPackages', () => {
     const selected = filterPackages(packages, {
       changedFiles: ['.github/workflows/publish-packages.yml']
     })
-    expect(selected.length).toBe(14)
+    expect(selected.length).toBe(16)
   })
 
   it('supports explicit --package filtering and rejects unknown package names', () => {
