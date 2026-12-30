@@ -895,7 +895,7 @@ export function OfficeFileShell({
         id: 'save',
         label: 'Save',
         hint: isMacPlatform() ? '⌘S' : 'Ctrl+S',
-        disabled: !isSpreadsheetDirtyNow || status === 'Saving…',
+        disabled: !isSpreadsheetDirtyNow,
         onSelect: () => {
           void flush()
         }
@@ -953,7 +953,6 @@ export function OfficeFileShell({
     isLegacyXls,
     isSpreadsheet,
     isSpreadsheetDirtyNow,
-    status,
     textLayout
   ])
 

@@ -7,11 +7,18 @@ import {
   createExcelOpenSheetTool,
   createExcelReadTool
 } from '../../src/pi/excel-tools'
+import { writeFileSync } from 'node:fs'
+import { writeXlsxBuffer } from '../../src/main/vault/office/spreadsheet-io'
 import {
   clearLiveSpreadsheetViewForTests,
+  resolveSpreadsheetSaveRequest,
   setLiveSpreadsheetView,
-  SPREADSHEET_SELECT_SHEET_EVENT
+  setSpreadsheetDirty,
+  SPREADSHEET_REQUEST_SAVE_EVENT,
+  SPREADSHEET_SELECT_SHEET_EVENT,
+  trackSpreadsheetWrite
 } from '../../src/shared/spreadsheet-view-state'
+import type { SpreadsheetSaveRequestPayload } from '../../src/shared/types'
 
 describe('Excel Pi tools (excel_read & excel_edit)', () => {
   let tempDir: string
@@ -1049,5 +1056,215 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     )
     expect(hideAllRows.isError).toBe(true)
     expect(hideAllRows.content[0]!.text).toContain('cannot hide all rows')
+  })
+
+  it('auto-saves dirty spreadsheets before excel_read, excel_edit, and excel_open_sheet, waits for in-flight unmount writes, and blocks when save fails', async () => {
+    const ctx = { cwd: tempDir }
+    const relPath = 'reports/live-dirty.xlsx'
+
+    // Seed initial file on disk with A1 = "Original"
+    const seeded = await editTool.execute(
+      'sync-seed',
+      {
+        path: relPath,
+        createIfMissing: true,
+        operations: [
+          {
+            op: 'setRange',
+            startCell: 'A1',
+            values: [
+              ['Original', 'KeepMe'],
+              ['Row2', 10]
+            ]
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(seeded.isError).toBeUndefined()
+
+    const emitted: Array<{ extId: string; event: string; payload: unknown }> = []
+    let onSaveRequest: ((payload: SpreadsheetSaveRequestPayload) => void) | null = null
+
+    ;(globalThis as { __PIFRAME__?: unknown }).__PIFRAME__ = {
+      getVaultPath: () => tempDir,
+      emit: (extId: string, event: string, payload: unknown) => {
+        emitted.push({ extId, event, payload })
+        if (event === SPREADSHEET_REQUEST_SAVE_EVENT && onSaveRequest) {
+          onSaveRequest(payload as SpreadsheetSaveRequestPayload)
+        }
+      },
+      navigation: {
+        openFile: async (p: string) => ({ ok: true, state: { path: p, kind: 'file' as const } })
+      }
+    }
+
+    // 1. excel_read on dirty spreadsheet triggers save first, then reads newly saved value
+    setSpreadsheetDirty(tempDir, relPath, true, 1)
+    onSaveRequest = (payload) => {
+      void (async () => {
+        const buf = await writeXlsxBuffer({
+          sheets: [
+            {
+              name: 'Sheet1',
+              cells: {
+                A1: { value: 'UserEdited' },
+                B1: { value: 'KeepMe' }
+              },
+              merges: [],
+              colWidths: {},
+              rowHeights: {},
+              rowCount: 10,
+              colCount: 5
+            }
+          ],
+          activeSheetIndex: 0
+        })
+        writeFileSync(path.join(tempDir, relPath), buf)
+        setSpreadsheetDirty(tempDir, relPath, false, 1)
+        resolveSpreadsheetSaveRequest(payload.requestId, { ok: true })
+      })()
+    }
+
+    const readAfterAutoSave = await readTool.execute(
+      'sync-read-1',
+      { path: relPath, mode: 'table' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(readAfterAutoSave.isError).toBeUndefined()
+    expect(readAfterAutoSave.content[0]!.text).toContain('UserEdited')
+    expect(emitted.some((e) => e.event === SPREADSHEET_REQUEST_SAVE_EVENT)).toBe(true)
+
+    // 2. excel_edit on dirty spreadsheet saves user's unsaved change first, then applies agent edit on top
+    setSpreadsheetDirty(tempDir, relPath, true, 2)
+    onSaveRequest = (payload) => {
+      void (async () => {
+        const buf = await writeXlsxBuffer({
+          sheets: [
+            {
+              name: 'Sheet1',
+              cells: {
+                A1: { value: 'UserLatest' },
+                B1: { value: 'KeepMe' }
+              },
+              merges: [],
+              colWidths: {},
+              rowHeights: {},
+              rowCount: 10,
+              colCount: 5
+            }
+          ],
+          activeSheetIndex: 0
+        })
+        writeFileSync(path.join(tempDir, relPath), buf)
+        setSpreadsheetDirty(tempDir, relPath, false, 2)
+        resolveSpreadsheetSaveRequest(payload.requestId, { ok: true })
+      })()
+    }
+
+    const editAfterAutoSave = await editTool.execute(
+      'sync-edit-1',
+      {
+        path: relPath,
+        operations: [{ op: 'setRange', startCell: 'C1', values: [['AgentAdded']] }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(editAfterAutoSave.isError).toBeUndefined()
+    const verifyMerged = await readTool.execute(
+      'sync-read-merged',
+      { path: relPath, mode: 'table' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(verifyMerged.content[0]!.text).toContain('UserLatest')
+    expect(verifyMerged.content[0]!.text).toContain('AgentAdded')
+
+    // 3. When save fails (e.g. disk conflict), BOTH excel_read and excel_edit block with isError: true (Review Focus #4)
+    setSpreadsheetDirty(tempDir, relPath, true, 3)
+    onSaveRequest = (payload) => {
+      resolveSpreadsheetSaveRequest(payload.requestId, {
+        ok: false,
+        error: 'External conflict on disk'
+      })
+    }
+
+    const blockedRead = await readTool.execute(
+      'sync-read-blocked',
+      { path: relPath, mode: 'table' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(blockedRead.isError).toBe(true)
+    expect(blockedRead.content[0]!.text).toContain('External conflict on disk')
+
+    const blockedEdit = await editTool.execute(
+      'sync-edit-blocked',
+      {
+        path: relPath,
+        operations: [{ op: 'setRange', startCell: 'A1', values: [['ShouldNotOverwrite']] }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(blockedEdit.isError).toBe(true)
+    expect(blockedEdit.content[0]!.text).toContain('External conflict on disk')
+
+    // Also block excel_open_sheet when dirty save fails
+    const blockedOpen = await openSheetTool.execute(
+      'sync-open-blocked',
+      { path: relPath, sheet: 'Sheet1' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(blockedOpen.isError).toBe(true)
+
+    // 4. In-flight unmount write barrier: excel_read waits for active write without emitting requestSave (Review Focus #2)
+    setSpreadsheetDirty(tempDir, relPath, false, 4)
+    emitted.length = 0
+    let releaseUnmountWrite!: () => void
+    const unmountPromise = new Promise<void>((resolve) => {
+      releaseUnmountWrite = resolve
+    }).then(async () => {
+      const buf = await writeXlsxBuffer({
+        sheets: [
+          {
+            name: 'Sheet1',
+            cells: { A1: { value: 'FromUnmountFlush' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 10,
+            colCount: 5
+          }
+        ],
+        activeSheetIndex: 0
+      })
+      writeFileSync(path.join(tempDir, relPath), buf)
+    })
+    trackSpreadsheetWrite(tempDir, relPath, unmountPromise)
+
+    const readPending = readTool.execute(
+      'sync-read-inflight',
+      { path: relPath, mode: 'table' },
+      undefined,
+      undefined,
+      ctx
+    )
+    releaseUnmountWrite()
+    const inflightResult = await readPending
+    expect(inflightResult.isError).toBeUndefined()
+    expect(inflightResult.content[0]!.text).toContain('FromUnmountFlush')
+    expect(emitted).toHaveLength(0)
   })
 })

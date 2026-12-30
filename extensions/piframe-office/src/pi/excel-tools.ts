@@ -61,9 +61,12 @@ import {
 import { readOfficeFile, writeOfficeSpreadsheet } from '../main/vault/office/index'
 import {
   getLiveSpreadsheetView,
+  isSpreadsheetDirty,
+  requestSpreadsheetSave,
   resolveLiveSheetIndex,
   setLiveSpreadsheetView,
-  SPREADSHEET_SELECT_SHEET_EVENT
+  SPREADSHEET_SELECT_SHEET_EVENT,
+  waitForInFlightSpreadsheetWrite
 } from '../shared/spreadsheet-view-state'
 import type {
   SpreadsheetCellData,
@@ -232,6 +235,35 @@ function getMatchingHostBridge(vaultPath: string): PiframeHostBridge | null {
   if (typeof hostVault !== 'string' || !hostVault.trim()) return null
   if (safeRealpath(hostVault) !== safeRealpath(vaultPath)) return null
   return bridge
+}
+
+async function ensureSpreadsheetSaved(vaultPath: string, relPath: string): Promise<void> {
+  await waitForInFlightSpreadsheetWrite(vaultPath, relPath)
+  if (!isSpreadsheetDirty(vaultPath, relPath)) return
+
+  const bridge = getMatchingHostBridge(vaultPath)
+  if (!bridge || typeof bridge.emit !== 'function') {
+    throw new Error(
+      `Cannot access "${relPath}": it has unsaved changes in the editor and cannot be saved automatically. Please save the file first.`
+    )
+  }
+
+  const res = await requestSpreadsheetSave(
+    vaultPath,
+    relPath,
+    (event, payload) => {
+      bridge.emit!('piframe-office', event, payload)
+    },
+    5000
+  )
+  await waitForInFlightSpreadsheetWrite(vaultPath, relPath)
+  if (!res.ok || isSpreadsheetDirty(vaultPath, relPath)) {
+    throw new Error(
+      `Cannot access "${relPath}" while it has unsaved changes: ${
+        res.error ?? 'save did not complete'
+      }. Please save or resolve conflicts in the editor first.`
+    )
+  }
 }
 
 function formatSheetOverviewLine(
@@ -617,6 +649,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
         const resolved = resolveToolFilePath(ctx, params?.path, EXCEL_EXTENSIONS, {
           mustExist: true
         })
+        await ensureSpreadsheetSaved(resolved.vaultPath, resolved.relPath)
         const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
         if (loaded.kind === 'binary') {
           return errorResult(
@@ -1380,6 +1413,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
           let format: 'xlsx' | 'xls' = resolved.ext === 'xls' ? 'xls' : 'xlsx'
 
           if (existed) {
+            await ensureSpreadsheetSaved(resolved.vaultPath, resolved.relPath)
             const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
             if (loaded.kind !== 'spreadsheet') {
               return errorResult(`Cannot edit "${resolved.relPath}": file is not a readable spreadsheet.`)
@@ -2536,6 +2570,7 @@ export function createExcelOpenSheetTool(): PiToolDefinition<
           return errorResult('"sheet" must be a sheet name or 0-based sheet index.')
         }
 
+        await ensureSpreadsheetSaved(resolved.vaultPath, resolved.relPath)
         const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
         if (loaded.kind !== 'spreadsheet') {
           return errorResult(`Cannot open sheet in "${resolved.relPath}": file is not a readable spreadsheet.`)
