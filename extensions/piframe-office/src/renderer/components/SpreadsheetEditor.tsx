@@ -59,6 +59,7 @@ import {
   recalculateWorkbook,
   redoHistory,
   renameSheet,
+  reorderSheet,
   resolveValidationListOptions,
   serializeRangeToTsv,
   setAutoFilterColumnFilter,
@@ -482,6 +483,10 @@ export function SpreadsheetEditor({
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [renamingSheetIdx, setRenamingSheetIdx] = useState<number | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
+  const [draggingSheetIdx, setDraggingSheetIdx] = useState<number | null>(null)
+  const [dropSheetSlot, setDropSheetSlot] = useState<number | null>(null)
+  const draggingSheetIdxRef = useRef<number | null>(null)
+  const dropSheetSlotRef = useRef<number | null>(null)
   const [bannerDismissed, setBannerDismissed] = useState(false)
 
   const [findOpen, setFindOpen] = useState(false)
@@ -717,6 +722,10 @@ export function SpreadsheetEditor({
     setDvDialogOpen(false)
     setFreezeMenuOpen(false)
     setRenamingSheetIdx(null)
+    draggingSheetIdxRef.current = null
+    dropSheetSlotRef.current = null
+    setDraggingSheetIdx(null)
+    setDropSheetSlot(null)
     setBannerDismissed(false)
   }, [vaultPath, file.path, file.workbook, reloadVersion])
 
@@ -1718,6 +1727,32 @@ export function SpreadsheetEditor({
     setAnchor({ row: 0, col: 0 })
     setFocusCell({ row: 0, col: 0 })
   }, [workbook, commitWorkbook, persistActiveSheet])
+
+  const clearSheetDrag = useCallback((): void => {
+    draggingSheetIdxRef.current = null
+    dropSheetSlotRef.current = null
+    setDraggingSheetIdx(null)
+    setDropSheetSlot(null)
+  }, [])
+
+  const handleReorderSheet = useCallback(
+    (fromIndex: number, dropSlot: number): void => {
+      if (dropSlot === fromIndex || dropSlot === fromIndex + 1) return
+      const toIndex = dropSlot > fromIndex ? dropSlot - 1 : dropSlot
+      if (editingRef.current) {
+        commitInlineEdit()
+      }
+      const baseWb =
+        workbook.activeSheetIndex === safeSheetIndex
+          ? workbook
+          : { ...workbook, activeSheetIndex: safeSheetIndex }
+      const next = reorderSheet(baseWb, fromIndex, toIndex)
+      if (next === baseWb) return
+      commitWorkbook(next)
+      persistActiveSheet(next, next.activeSheetIndex ?? 0)
+    },
+    [workbook, safeSheetIndex, commitInlineEdit, commitWorkbook, persistActiveSheet]
+  )
 
   const beginSheetRename = useCallback(
     (sheetIndex: number): void => {
@@ -3220,7 +3255,34 @@ export function SpreadsheetEditor({
         </div>
       </div>
 
-      <div className="sheet-tab-bar" role="tablist" aria-label="Workbook sheets">
+      <div
+        className="sheet-tab-bar"
+        role="tablist"
+        aria-label="Workbook sheets"
+        onDragOver={(event) => {
+          const from = draggingSheetIdxRef.current
+          if (from === null) return
+          if ((event.target as HTMLElement | null)?.closest('.sheet-tab')) return
+          event.preventDefault()
+          if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+          const endSlot = workbook.sheets.length
+          const nextSlot = endSlot === from || endSlot === from + 1 ? null : endSlot
+          if (dropSheetSlotRef.current !== nextSlot) {
+            dropSheetSlotRef.current = nextSlot
+            setDropSheetSlot(nextSlot)
+          }
+        }}
+        onDrop={(event) => {
+          const from = draggingSheetIdxRef.current
+          const slot = dropSheetSlotRef.current
+          if (from === null) return
+          event.preventDefault()
+          clearSheetDrag()
+          if (slot !== null) {
+            handleReorderSheet(from, slot)
+          }
+        }}
+      >
         <IconButton
           icon="plus"
           size="sm"
@@ -3231,6 +3293,11 @@ export function SpreadsheetEditor({
 
         {workbook.sheets.map((sheet, idx) => {
           const isActive = idx === safeSheetIndex
+          const canDrag = workbook.sheets.length > 1
+          const isDragging = draggingSheetIdx === idx
+          const showDropBefore = dropSheetSlot === idx
+          const showDropAfter =
+            dropSheetSlot === workbook.sheets.length && idx === workbook.sheets.length - 1
           if (renamingSheetIdx === idx) {
             return (
               <input
@@ -3260,8 +3327,12 @@ export function SpreadsheetEditor({
               key={`${sheet.name}-${idx}`}
               type="button"
               role="tab"
+              data-sheet-index={idx}
               aria-selected={isActive}
-              className={`sheet-tab${isActive ? ' active' : ''}`}
+              draggable={canDrag}
+              className={`sheet-tab${isActive ? ' active' : ''}${isDragging ? ' dragging' : ''}${
+                showDropBefore ? ' drop-before' : ''
+              }${showDropAfter ? ' drop-after' : ''}`}
               onClick={() => switchSheet(idx)}
               onDoubleClick={() => beginSheetRename(idx)}
               onContextMenu={(event) => {
@@ -3269,8 +3340,49 @@ export function SpreadsheetEditor({
                 const pos = clampMenuCoords(event.clientX, event.clientY, 170, 120)
                 setContextMenu({ kind: 'sheet', x: pos.x, y: pos.y, sheetIndex: idx })
               }}
+              onDragStart={(event) => {
+                if (!canDrag) {
+                  event.preventDefault()
+                  return
+                }
+                draggingSheetIdxRef.current = idx
+                dropSheetSlotRef.current = null
+                setDraggingSheetIdx(idx)
+                setDropSheetSlot(null)
+                if (event.dataTransfer) {
+                  event.dataTransfer.effectAllowed = 'move'
+                  event.dataTransfer.setData('text/plain', String(idx))
+                }
+              }}
+              onDragOver={(event) => {
+                const from = draggingSheetIdxRef.current
+                if (from === null) return
+                event.preventDefault()
+                event.stopPropagation()
+                if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+                const rect = (event.currentTarget as HTMLButtonElement).getBoundingClientRect()
+                const rawSlot = event.clientX < rect.left + rect.width / 2 ? idx : idx + 1
+                const nextSlot = rawSlot === from || rawSlot === from + 1 ? null : rawSlot
+                if (dropSheetSlotRef.current !== nextSlot) {
+                  dropSheetSlotRef.current = nextSlot
+                  setDropSheetSlot(nextSlot)
+                }
+              }}
+              onDrop={(event) => {
+                const from = draggingSheetIdxRef.current
+                if (from === null) return
+                event.preventDefault()
+                event.stopPropagation()
+                const rect = (event.currentTarget as HTMLButtonElement).getBoundingClientRect()
+                const rawSlot = event.clientX < rect.left + rect.width / 2 ? idx : idx + 1
+                clearSheetDrag()
+                handleReorderSheet(from, rawSlot)
+              }}
+              onDragEnd={() => {
+                clearSheetDrag()
+              }}
             >
-              {sheet.name}
+              <span className="sheet-tab-label">{sheet.name}</span>
             </button>
           )
         })}

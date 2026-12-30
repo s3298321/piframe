@@ -445,6 +445,7 @@
 }
 
 .sheet-tab {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -459,8 +460,44 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  overflow: visible;
+}
+
+.sheet-tab-label {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-tab.dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.sheet-tab.drop-before::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.sheet-tab.drop-after::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
 }
 
 .sheet-tab:hover {

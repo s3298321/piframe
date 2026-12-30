@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { SpreadsheetEditor } from '../../src/renderer/components/SpreadsheetEditor'
@@ -39,7 +39,10 @@ describe('SpreadsheetEditor click selection stability & number format display', 
     host.remove()
   })
 
-  function renderEditor(workbook: SpreadsheetWorkbookData): void {
+  function renderEditor(
+    workbook: SpreadsheetWorkbookData,
+    onChange: (wb: SpreadsheetWorkbookData) => void = () => {}
+  ): void {
     const file: SpreadsheetFileContentResult = {
       kind: 'spreadsheet',
       path: 'finance.xlsx',
@@ -56,7 +59,7 @@ describe('SpreadsheetEditor click selection stability & number format display', 
       root!.render(
         <SpreadsheetEditor
           file={file}
-          onChange={() => {}}
+          onChange={onChange}
           onSaveNow={() => {}}
         />
       )
@@ -185,5 +188,165 @@ describe('SpreadsheetEditor click selection stability & number format display', 
       'utf8'
     )
     expect(css).toContain('.sheet-numfmt-select')
+  })
+
+  it('reorders sheet tabs via drag-and-drop, tracks active sheet index, supports Undo, and ignores no-op drops', async () => {
+    const makeSheet = (name: string) => ({
+      name,
+      cells: { A1: { value: name, display: name } },
+      merges: [],
+      colWidths: {},
+      rowHeights: {},
+      rowCount: 10,
+      colCount: 5
+    })
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 1, // "Monthly" active
+      sheets: [
+        makeSheet('Transactions'),
+        makeSheet('Monthly'),
+        makeSheet('Holdings'),
+        makeSheet('Net Worth')
+      ]
+    }
+    const onChange = vi.fn<(next: SpreadsheetWorkbookData) => void>()
+    renderEditor(wb, onChange)
+    await flushUi()
+
+    const getTabs = () => [...host.querySelectorAll<HTMLButtonElement>('.sheet-tab[role="tab"]')]
+    const mockTabRects = () => {
+      getTabs().forEach((tab, i) => {
+        vi.spyOn(tab, 'getBoundingClientRect').mockReturnValue({
+          x: i * 100,
+          y: 0,
+          left: i * 100,
+          right: (i + 1) * 100,
+          top: 0,
+          bottom: 26,
+          width: 100,
+          height: 26,
+          toJSON: () => ({})
+        } as DOMRect)
+      })
+    }
+    const makeDragEvent = (type: string, clientX: number): Event => {
+      const ev = new Event(type, { bubbles: true, cancelable: true }) as Event & {
+        clientX: number
+        dataTransfer: {
+          effectAllowed: string
+          dropEffect: string
+          setData: ReturnType<typeof vi.fn>
+          getData: ReturnType<typeof vi.fn>
+        }
+      }
+      ev.clientX = clientX
+      ev.dataTransfer = {
+        effectAllowed: 'none',
+        dropEffect: 'none',
+        setData: vi.fn(),
+        getData: vi.fn(() => '')
+      }
+      return ev
+    }
+
+    expect(getTabs().map((t) => t.textContent)).toEqual([
+      'Transactions',
+      'Monthly',
+      'Holdings',
+      'Net Worth'
+    ])
+    expect(getTabs().every((t) => t.draggable)).toBe(true)
+
+    // 1. Drag "Transactions" (0) to right half of "Holdings" (2, rect 200..300 -> clientX 280 -> slot 3, toIndex 2)
+    mockTabRects()
+    act(() => {
+      getTabs()[0]!.dispatchEvent(makeDragEvent('dragstart', 50))
+    })
+    await flushUi()
+    expect(getTabs()[0]!.classList.contains('dragging')).toBe(true)
+
+    act(() => {
+      getTabs()[2]!.dispatchEvent(makeDragEvent('dragover', 280))
+    })
+    await flushUi()
+    expect(getTabs()[3]!.classList.contains('drop-before')).toBe(true)
+
+    act(() => {
+      getTabs()[2]!.dispatchEvent(makeDragEvent('drop', 280))
+      getTabs()[0]!.dispatchEvent(makeDragEvent('dragend', 280))
+    })
+    await flushUi()
+
+    expect(getTabs().map((t) => t.textContent)).toEqual([
+      'Monthly',
+      'Holdings',
+      'Transactions',
+      'Net Worth'
+    ])
+    // Active sheet ("Monthly") shifted from index 1 -> 0 and stayed active!
+    expect(getTabs()[0]!.getAttribute('aria-selected')).toBe('true')
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange.mock.calls[0]![0].sheets.map((s) => s.name)).toEqual([
+      'Monthly',
+      'Holdings',
+      'Transactions',
+      'Net Worth'
+    ])
+
+    // 2. Drag "Net Worth" (3) to left half of "Monthly" (0, clientX 20 -> slot 0, toIndex 0)
+    mockTabRects()
+    act(() => {
+      getTabs()[3]!.dispatchEvent(makeDragEvent('dragstart', 350))
+    })
+    await flushUi()
+    act(() => {
+      getTabs()[0]!.dispatchEvent(makeDragEvent('dragover', 20))
+    })
+    await flushUi()
+    expect(getTabs()[0]!.classList.contains('drop-before')).toBe(true)
+    act(() => {
+      getTabs()[0]!.dispatchEvent(makeDragEvent('drop', 20))
+      getTabs()[3]!.dispatchEvent(makeDragEvent('dragend', 20))
+    })
+    await flushUi()
+    expect(getTabs().map((t) => t.textContent)).toEqual([
+      'Net Worth',
+      'Monthly',
+      'Holdings',
+      'Transactions'
+    ])
+    expect(getTabs()[1]!.getAttribute('aria-selected')).toBe('true')
+
+    // 3. No-op drop onto own slot does not fire onChange
+    const callsBeforeNoop = onChange.mock.calls.length
+    mockTabRects()
+    act(() => {
+      getTabs()[1]!.dispatchEvent(makeDragEvent('dragstart', 150))
+      getTabs()[1]!.dispatchEvent(makeDragEvent('dragover', 120))
+      getTabs()[1]!.dispatchEvent(makeDragEvent('drop', 120))
+      getTabs()[1]!.dispatchEvent(makeDragEvent('dragend', 120))
+    })
+    await flushUi()
+    expect(onChange.mock.calls.length).toBe(callsBeforeNoop)
+
+    // 4. Undo restores previous order
+    act(() => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!.click()
+    })
+    await flushUi()
+    expect(getTabs().map((t) => t.textContent)).toEqual([
+      'Monthly',
+      'Holdings',
+      'Transactions',
+      'Net Worth'
+    ])
+
+    const css = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/components/spreadsheet-editor.css'),
+      'utf8'
+    )
+    expect(css).toContain('.sheet-tab.dragging')
+    expect(css).toContain('.sheet-tab.drop-before')
+    expect(css).toContain('.sheet-tab.drop-after')
   })
 })
