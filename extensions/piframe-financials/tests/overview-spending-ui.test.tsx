@@ -11,6 +11,7 @@ import {
   createDefaultNetWorthState,
   createDefaultPriceSources,
   createDefaultProjectionState,
+  createDefaultQuoteRefreshStatus,
   createDefaultSettings,
   type FinancialsSnapshot,
   type WorkspaceExtensionContext
@@ -167,6 +168,7 @@ function makeSnapshot(overrides: Partial<FinancialsSnapshot> = {}): FinancialsSn
     holdingSnapshots: [],
     cashSnapshots: [],
     priceSources: createDefaultPriceSources(),
+    quoteRefreshStatus: createDefaultQuoteRefreshStatus(),
     investmentControls: [],
     cfdReconciliation: {
       hasDedicatedStatement: false,

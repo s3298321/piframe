@@ -59,7 +59,7 @@ declare global {
 }
 
 const VALID_TABS = new Set<string>(FINANCIALS_TABS)
-const VALID_SHEETS = new Set<string>(['import', 'rules'])
+const VALID_SHEETS = new Set<string>(['import'])
 
 const READ_ANNOTATIONS = { readOnlyHint: true, idempotentHint: true }
 const WRITE_ANNOTATIONS = { readOnlyHint: false, destructiveHint: false }
@@ -151,7 +151,7 @@ function createNavigateTool(): PiToolDefinition {
     name: 'financials_navigate',
     label: 'Navigate Financials Workspace',
     description:
-      'Open the Financials workspace in piframe and switch to a tab (overview, spending, net-worth, portfolio, ledger), optional subview, month, transaction, or sheet (import, rules).',
+      'Open the Financials workspace in piframe and switch to a tab (overview, spending, net-worth, portfolio, ledger), optional subview, month, transaction, or sheet (import).',
     promptSnippet: 'Open the Financials workspace to a specific tab, month, or sheet',
     parameters: {
       type: 'object',
@@ -160,7 +160,7 @@ function createNavigateTool(): PiToolDefinition {
         subview: { type: ['string', 'null'], description: 'Optional subview within the tab.' },
         month: { type: ['string', 'null'], description: 'Optional YYYY-MM month to highlight.' },
         transactionId: { type: ['string', 'null'], description: 'Optional transaction ID to focus.' },
-        sheet: { type: ['string', 'null'], enum: ['import', 'rules', null], description: 'Optional sheet to open.' }
+        sheet: { type: ['string', 'null'], enum: ['import', null], description: 'Optional sheet to open.' }
       },
       additionalProperties: false
     },
@@ -180,7 +180,7 @@ function createNavigateTool(): PiToolDefinition {
         rec.sheet !== null &&
         (typeof rec.sheet !== 'string' || !VALID_SHEETS.has(rec.sheet))
       ) {
-        return { ok: false, error: `Invalid sheet "${String(rec.sheet)}". Expected "import", "rules", or null.` }
+        return { ok: false, error: `Invalid sheet "${String(rec.sheet)}". Expected "import" or null.` }
       }
       const payload: FinancialsNavigationPayload = {
         ...(typeof rec.tab === 'string' ? { tab: rec.tab as FinancialsTab } : {}),
@@ -687,9 +687,12 @@ export function createFinancialsTools(): PiToolDefinition[] {
       async handler(params, ctx) {
         const rec = asRecord(params)
         const mode: 'close' | 'latest' = rec.mode === 'latest' ? 'latest' : 'close'
-        const res = await createStore(ctx).refreshPrices({ mode })
-        notifyChanged()
-        return { valuation: res.valuation }
+        try {
+          const res = await createStore(ctx).refreshPrices({ mode })
+          return { valuation: res.valuation, quoteRefreshStatus: res.snapshot.quoteRefreshStatus }
+        } finally {
+          notifyChanged()
+        }
       }
     }),
 

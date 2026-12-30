@@ -167,6 +167,19 @@ export interface WorkspaceExtensionContext {
   readonly sendQuoteToChat?: (quote: ChatQuote) => void
 }
 
+export interface SettingsTabExtensionContext {
+  readonly kind: 'settingsTab'
+  readonly extensionId: string
+  readonly tabId: string
+  readonly tabKey: `ext:${string}:${string}`
+  readonly vaultPath: string | null
+  readonly projectTrusted?: boolean
+  readonly theme?: ThemeState
+  readonly rpc: ExtensionRpcApi
+  readonly settings?: ExtensionSettingsApi
+  readonly onClose?: () => void
+}
+
 // =============================================================================
 // Financials Canonical Enums & Navigation
 // =============================================================================
@@ -198,7 +211,7 @@ export const FINANCIALS_TABS = [
 ] as const
 export type FinancialsTab = (typeof FINANCIALS_TABS)[number]
 
-export type FinancialsSheetKind = 'import' | 'rules' | null
+export type FinancialsSheetKind = 'import' | null
 
 export type CsvAdapterId =
   | 'caisse-epargne-fr'
@@ -311,11 +324,63 @@ export interface ReviewRulesConfig {
   omitCashWithdrawals: boolean
 }
 
+export interface QuoteRefreshSchedule {
+  enabled: boolean
+  /** 24-hour local time in HH:MM format, e.g. '20:00' */
+  time: string
+  /** IANA timezone identifier, e.g. 'Europe/Paris' (CET/CEST) */
+  timezone: string
+  mode: 'close' | 'latest'
+}
+
+export interface QuoteRefreshStatus {
+  lastAttemptAt: string | null
+  lastSuccessAt: string | null
+  lastScheduledSlot: string | null
+  lastError: string | null
+}
+
+export const DEFAULT_CATEGORIES: readonly string[] = [
+  'Bank fees',
+  'Books and newsagents',
+  'Clothing and equipment',
+  'Digital subscriptions',
+  'Education',
+  'Employer benefits',
+  'Entertainment',
+  'Fitness',
+  'Food delivery',
+  'Groceries',
+  'Health',
+  'Insurance',
+  'Laundry',
+  'Own-account transfer',
+  'Personal care',
+  'Phone and internet',
+  'Postage',
+  'Property purchase deposit',
+  'Rent and housing',
+  'Restaurants and cafes',
+  'Salary',
+  'Shopping and electronics',
+  'Software and cloud',
+  'Taxes and administration',
+  'Tobacco and vaping',
+  'Transport',
+  'Travel and accommodation',
+  'Uncategorized',
+  'Unplanned - optional',
+  'Unplanned - required',
+  'Utilities'
+]
+
 export interface FinancialsSettings {
   baseCurrency: string
   reportStart: string
   reportEnd: string
   transferWindowDays: number
+  categories: string[]
+  quoteRefreshSchedule: QuoteRefreshSchedule
   merchantRules: Array<[string, string]>
   sourceCategoryMap: Record<string, string>
   accountRules: AccountRule[]
@@ -1064,6 +1129,7 @@ export interface FinancialsSnapshot {
   holdingSnapshots: HoldingSnapshot[]
   cashSnapshots: CashSnapshot[]
   priceSources: PriceSourcesConfig
+  quoteRefreshStatus: QuoteRefreshStatus
   investmentControls: InvestmentControlResult[]
   cfdReconciliation: CfdReconciliation
   investmentEvents: InvestmentEvent[]
@@ -1162,12 +1228,32 @@ export interface ImportLegacyResult {
 // Default Factories
 // =============================================================================
 
+export function createDefaultQuoteRefreshSchedule(): QuoteRefreshSchedule {
+  return {
+    enabled: true,
+    time: '20:00',
+    timezone: 'Europe/Paris',
+    mode: 'close'
+  }
+}
+
+export function createDefaultQuoteRefreshStatus(): QuoteRefreshStatus {
+  return {
+    lastAttemptAt: null,
+    lastSuccessAt: null,
+    lastScheduledSlot: null,
+    lastError: null
+  }
+}
+
 export function createDefaultSettings(): FinancialsSettings {
   return {
     baseCurrency: 'EUR',
     reportStart: '',
     reportEnd: '',
     transferWindowDays: 7,
+    categories: [...DEFAULT_CATEGORIES],
+    quoteRefreshSchedule: createDefaultQuoteRefreshSchedule(),
     merchantRules: [
       ['carrefour|auchan|casino|intermarche|intermarché|lidl|vival|monoprix|migros|leclerc|aldi|trader joe|whole foods', 'Groceries'],
       ['uber eats|deliveroo|doordash|just eat|seazon', 'Food delivery'],

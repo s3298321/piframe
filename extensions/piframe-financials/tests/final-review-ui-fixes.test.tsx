@@ -3,14 +3,17 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FinancialsApp } from '../src/renderer/FinancialsApp'
+import { FinancialsSettingsApp } from '../src/renderer/FinancialsSettingsApp'
 import {
   EVENT_FINANCIALS_CHANGED,
   EXTENSION_ID,
   createDefaultNetWorthState,
   createDefaultPriceSources,
   createDefaultProjectionState,
+  createDefaultQuoteRefreshStatus,
   createDefaultSettings,
   type FinancialsSnapshot,
+  type SettingsTabExtensionContext,
   type WorkspaceExtensionContext
 } from '../src/shared/types'
 
@@ -119,6 +122,7 @@ function makeSnap(): FinancialsSnapshot {
     holdingSnapshots: [],
     cashSnapshots: [],
     priceSources: createDefaultPriceSources(),
+    quoteRefreshStatus: createDefaultQuoteRefreshStatus(),
     investmentControls: [],
     cfdReconciliation: {
       hasDedicatedStatement: false,
@@ -219,42 +223,43 @@ describe('Final review UI Important fixes (#7, #8, #9, #12)', () => {
       expect(panel.hasAttribute('inert')).toBe(true)
     }
 
-    // #7: Invalid JSON in RulesSheet Price Sources stays open and shows inline error (does not silently discard)
-    const rulesBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Rules'
-    )!
+    // #7: Invalid JSON in Settings -> Financials Price Sources shows inline error and does not save
+    const settingsContainer = document.createElement('div')
+    document.body.appendChild(settingsContainer)
+    const settingsRoot = createRoot(settingsContainer)
+    const settingsCtx: SettingsTabExtensionContext = {
+      kind: 'settingsTab',
+      extensionId: EXTENSION_ID,
+      tabId: 'financials',
+      tabKey: `ext:${EXTENSION_ID}:financials`,
+      vaultPath: '/tmp/vault',
+      projectTrusted: true,
+      rpc: ctx.rpc
+    }
     await act(async () => {
-      rulesBtn.click()
+      settingsRoot.render(<FinancialsSettingsApp ctx={settingsCtx} />)
     })
-    const pricesTab = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Price Sources'
-    )!
-    await act(async () => {
-      pricesTab.click()
-    })
-    const equitiesArea = container.querySelector('textarea') as HTMLTextAreaElement
+    const equitiesArea = settingsContainer.querySelector(
+      'textarea[aria-label="Equities JSON"]'
+    ) as HTMLTextAreaElement
+    expect(equitiesArea).not.toBeNull()
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
       setter.call(equitiesArea, '{invalid json')
       equitiesArea.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    const saveRulesBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Save Rules')
+    const saveSettingsBtn = Array.from(settingsContainer.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Save Settings')
     )!
     await act(async () => {
-      saveRulesBtn.click()
+      saveSettingsBtn.click()
     })
-    // Dialog stays open with visible error instead of silently closing
-    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
-    expect(container.textContent).toMatch(/invalid.*json/i)
+    expect(settingsContainer.textContent).toMatch(/invalid.*json/i)
+    expect(rpcCall).not.toHaveBeenCalledWith('financials.updatePriceSources', expect.anything())
+    act(() => settingsRoot.unmount())
+    settingsContainer.remove()
 
-    // Close Rules, go to Net Worth -> Projection -> edit Opening Cash -> fire external financials.changed -> unsaved edit MUST survive!
-    const closeBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Close'
-    )!
-    await act(async () => {
-      closeBtn.click()
-    })
+    // Go to Net Worth -> Projection -> edit Opening Cash -> fire external financials.changed -> unsaved edit MUST survive!
     const nwBtn = Array.from(container.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Net Worth'
     )!

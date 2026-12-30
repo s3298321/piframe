@@ -44,6 +44,7 @@ import {
   createDefaultNetWorthState,
   createDefaultPriceSources,
   createDefaultProjectionState,
+  createDefaultQuoteRefreshStatus,
   createDefaultSettings,
   type CashSnapshot,
   type CashTransaction,
@@ -64,6 +65,7 @@ import {
   type NetWorthState,
   type PriceSourcesConfig,
   type ProjectionState,
+  type QuoteRefreshStatus,
   type RecurringMerchantRule,
   type SetOverrideInput,
   type SpendingAnalysisSummary,
@@ -73,6 +75,11 @@ import {
   type TransactionQueryResult,
   type ValuationSnapshot
 } from '../shared/types'
+import {
+  isScheduledQuoteRefreshDue,
+  isValidScheduleTime,
+  isValidTimeZone
+} from '../shared/schedule'
 import { valuePortfolio } from '../shared/valuation'
 import { fetchLiveQuotes, type HttpGetFn } from './price-fetcher'
 
@@ -325,6 +332,20 @@ export class FinancialsStore {
     return {
       ...defaults,
       ...raw,
+      categories:
+        Array.isArray(raw.categories) && raw.categories.length > 0
+          ? Array.from(
+              new Set(
+                raw.categories
+                  .map((c) => (typeof c === 'string' ? c.trim() : ''))
+                  .filter(Boolean)
+              )
+            )
+          : defaults.categories,
+      quoteRefreshSchedule: {
+        ...defaults.quoteRefreshSchedule,
+        ...(raw.quoteRefreshSchedule ?? {})
+      },
       spendingGroups: { ...defaults.spendingGroups, ...(raw.spendingGroups ?? {}) },
       spendingScore: { ...defaults.spendingScore, ...(raw.spendingScore ?? {}) },
       reviewRules: { ...defaults.reviewRules, ...(raw.reviewRules ?? {}) },
@@ -577,6 +598,29 @@ export class FinancialsStore {
     return readJsonIfExists<LatestQuotesFile>(this.derivedPath('latest-quotes.json'))
   }
 
+  readQuoteRefreshStatus(): QuoteRefreshStatus {
+    const defaults = createDefaultQuoteRefreshStatus()
+    const raw = readJsonIfExists<Partial<QuoteRefreshStatus>>(
+      this.derivedPath('quote-refresh-status.json')
+    )
+    if (!raw) return defaults
+    return {
+      lastAttemptAt: typeof raw.lastAttemptAt === 'string' ? raw.lastAttemptAt : null,
+      lastSuccessAt: typeof raw.lastSuccessAt === 'string' ? raw.lastSuccessAt : null,
+      lastScheduledSlot: typeof raw.lastScheduledSlot === 'string' ? raw.lastScheduledSlot : null,
+      lastError: typeof raw.lastError === 'string' ? raw.lastError : null
+    }
+  }
+
+  private writeQuoteRefreshStatus(status: QuoteRefreshStatus): void {
+    writeAtomicJson(
+      this.vaultPath,
+      this.rootDir,
+      this.derivedPath('quote-refresh-status.json'),
+      status
+    )
+  }
+
   private readRawMeta(): Record<string, RawFileMetaRecord> {
     return readJsonIfExists<Record<string, RawFileMetaRecord>>(this.configPath('raw-meta.json')) ?? {}
   }
@@ -631,6 +675,7 @@ export class FinancialsStore {
     const projectionState = this.readProjectionState()
     const scoreNotes = this.readSpendingScoreNotes()
     const latestQuotes = this.readLatestQuotes()
+    const quoteRefreshStatus = this.readQuoteRefreshStatus()
 
     const parsedFiles = initialized ? this.parseAllRawFiles(settings) : []
     const ledger = reconcileLedger({
@@ -745,27 +790,16 @@ export class FinancialsStore {
     for (const c of valuation.cash) accountSet.add(c.account)
 
     const categorySet = new Set<string>([
+      ...settings.categories,
       ...settings.spendingGroups.necessityCategories,
       ...settings.spendingGroups.justifiableCategories,
       settings.spendingGroups.unplannedRequiredCategory,
-      settings.spendingGroups.unplannedOptionalCategory,
-      'Food delivery',
-      'Restaurants and cafes',
-      'Shopping and electronics',
-      'Travel and accommodation',
-      'Transport',
-      'Digital subscriptions',
-      'Entertainment',
-      'Fitness',
-      'Bank fees',
-      'Salary',
-      'Employer benefits',
-      'Own-account transfer',
-      'Uncategorized'
+      settings.spendingGroups.unplannedOptionalCategory
     ])
     for (const tx of ledger.transactions) {
       if (tx.category) categorySet.add(tx.category)
     }
+    categorySet.delete('')
 
     return {
       initialized,
@@ -787,6 +821,7 @@ export class FinancialsStore {
       holdingSnapshots,
       cashSnapshots,
       priceSources,
+      quoteRefreshStatus,
       investmentControls,
       cfdReconciliation,
       investmentEvents: ledger.investmentEvents,
@@ -1797,9 +1832,44 @@ export class FinancialsStore {
 
   updateSettings(patch: Partial<FinancialsSettings>): FinancialsSnapshot {
     const cur = this.readSettings()
+    const mergedSchedule = {
+      ...cur.quoteRefreshSchedule,
+      ...(patch.quoteRefreshSchedule ?? {})
+    }
+    if (!isValidScheduleTime(mergedSchedule.time)) {
+      throw new FinancialsValidationError(
+        `Invalid quote refresh schedule time "${mergedSchedule.time}": expected HH:MM (24-hour)`
+      )
+    }
+    if (!isValidTimeZone(mergedSchedule.timezone)) {
+      throw new FinancialsValidationError(
+        `Invalid quote refresh timezone "${mergedSchedule.timezone}"`
+      )
+    }
+    const mergedCategories =
+      patch.categories !== undefined
+        ? Array.from(
+            new Set(
+              patch.categories
+                .map((c) => (typeof c === 'string' ? c.trim() : ''))
+                .filter(Boolean)
+            )
+          )
+        : cur.categories
+    if (mergedCategories.length === 0) {
+      throw new FinancialsValidationError('At least one category must be defined in settings.')
+    }
+
     const next: FinancialsSettings = {
       ...cur,
       ...patch,
+      categories: mergedCategories,
+      quoteRefreshSchedule: {
+        enabled: Boolean(mergedSchedule.enabled),
+        time: mergedSchedule.time.trim(),
+        timezone: mergedSchedule.timezone.trim(),
+        mode: mergedSchedule.mode === 'latest' ? 'latest' : 'close'
+      },
       spendingGroups: { ...cur.spendingGroups, ...(patch.spendingGroups ?? {}) },
       spendingScore: { ...cur.spendingScore, ...(patch.spendingScore ?? {}) },
       reviewRules: { ...cur.reviewRules, ...(patch.reviewRules ?? {}) }
@@ -1895,10 +1965,25 @@ export class FinancialsStore {
   async refreshPrices(opts: {
     mode: 'close' | 'latest'
     now?: Date
+    scheduledSlot?: string
   }): Promise<{ valuation: ValuationSnapshot; snapshot: FinancialsSnapshot }> {
     const now = opts.now ?? new Date()
+    const prevStatus = this.readQuoteRefreshStatus()
     const priceSources = this.readPriceSources()
-    const quotesFile = await fetchLiveQuotes(priceSources, opts.mode, now, this.httpGet)
+    let quotesFile: LatestQuotesFile
+    try {
+      quotesFile = await fetchLiveQuotes(priceSources, opts.mode, now, this.httpGet)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      this.writeQuoteRefreshStatus({
+        lastAttemptAt: now.toISOString(),
+        lastSuccessAt: prevStatus.lastSuccessAt,
+        lastScheduledSlot: opts.scheduledSlot ?? prevStatus.lastScheduledSlot,
+        lastError: `Quote refresh failed: ${message}`
+      })
+      throw err
+    }
+
     writeAtomicJson(this.vaultPath, this.rootDir, this.derivedPath('latest-quotes.json'), quotesFile)
 
     const safeStamp = quotesFile.retrievedAt.replaceAll(':', '').replaceAll('+', '_')
@@ -1910,8 +1995,56 @@ export class FinancialsStore {
       quotesFile
     )
 
+    const errEntries = Object.entries(quotesFile.errors)
+    if (errEntries.length > 0) {
+      const summary = errEntries
+        .slice(0, 3)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join('; ')
+      const extra = errEntries.length > 3 ? ` (+${errEntries.length - 3} more)` : ''
+      this.writeQuoteRefreshStatus({
+        lastAttemptAt: now.toISOString(),
+        lastSuccessAt: prevStatus.lastSuccessAt,
+        lastScheduledSlot: opts.scheduledSlot ?? prevStatus.lastScheduledSlot,
+        lastError: `Quote refresh failed (${summary}${extra})`
+      })
+    } else {
+      this.writeQuoteRefreshStatus({
+        lastAttemptAt: now.toISOString(),
+        lastSuccessAt: now.toISOString(),
+        lastScheduledSlot: opts.scheduledSlot ?? prevStatus.lastScheduledSlot,
+        lastError: null
+      })
+    }
+
     const snapshot = this.rebuild({ todayIso: now.toISOString().slice(0, 10) })
     return { valuation: snapshot.valuation, snapshot }
+  }
+
+  async runScheduledQuoteRefreshIfDue(
+    now: Date = new Date()
+  ): Promise<{ ran: boolean; ok: boolean; error: string | null }> {
+    if (!this.isInitialized()) {
+      return { ran: false, ok: true, error: null }
+    }
+    const settings = this.readSettings()
+    const status = this.readQuoteRefreshStatus()
+    const check = isScheduledQuoteRefreshDue(settings.quoteRefreshSchedule, status, now)
+    if (!check.due) {
+      return { ran: false, ok: true, error: status.lastError }
+    }
+    try {
+      const res = await this.refreshPrices({
+        mode: settings.quoteRefreshSchedule.mode,
+        now,
+        scheduledSlot: check.slotDate
+      })
+      const nextErr = res.snapshot.quoteRefreshStatus.lastError
+      return { ran: true, ok: nextErr === null, error: nextErr }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      return { ran: true, ok: false, error: message }
+    }
   }
 
   setSpendingScoreNote(month: string, note: SpendingScoreNote): FinancialsSnapshot {

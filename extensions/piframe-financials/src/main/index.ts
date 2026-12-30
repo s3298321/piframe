@@ -31,7 +31,7 @@ import {
 import { FinancialsStore, FinancialsValidationError } from './store'
 
 const VALID_TABS = new Set<string>(FINANCIALS_TABS)
-const VALID_SHEETS = new Set<string>(['import', 'rules'])
+const VALID_SHEETS = new Set<string>(['import'])
 
 declare global {
   // eslint-disable-next-line no-var
@@ -234,9 +234,12 @@ export function activate(ctx: PiframeMainContext): () => void {
   ctx.registerRpc('financials.refreshPrices', async (params) => {
     const rec = (params && typeof params === 'object' ? params : {}) as { mode?: string }
     const mode: 'close' | 'latest' = rec.mode === 'latest' ? 'latest' : 'close'
-    const res = await requireStore().refreshPrices({ mode })
-    notifyChanged()
-    return res
+    try {
+      const res = await requireStore().refreshPrices({ mode })
+      return res
+    } finally {
+      notifyChanged()
+    }
   })
 
   ctx.registerRpc('financials.updateRecurringMerchants', (params) => {
@@ -289,7 +292,37 @@ export function activate(ctx: PiframeMainContext): () => void {
     return { ok: true }
   })
 
+  let schedulerInFlight = false
+  let disposed = false
+  const tickScheduledRefresh = async (): Promise<void> => {
+    if (disposed || !store || schedulerInFlight) return
+    schedulerInFlight = true
+    try {
+      const res = await store.runScheduledQuoteRefreshIfDue(new Date())
+      if (res.ran && !disposed) {
+        notifyChanged()
+      }
+    } catch {
+      // Errors are persisted inside store.refreshPrices; never throw from background timer
+    } finally {
+      schedulerInFlight = false
+    }
+  }
+
+  const startupTimer = setTimeout(() => {
+    void tickScheduledRefresh()
+  }, 2_000)
+  startupTimer.unref?.()
+
+  const intervalTimer = setInterval(() => {
+    void tickScheduledRefresh()
+  }, 60_000)
+  intervalTimer.unref?.()
+
   return () => {
+    disposed = true
+    clearTimeout(startupTimer)
+    clearInterval(intervalTimer)
     if (globalThis.__PIFRAME_FINANCIALS__ === bridge) {
       delete globalThis.__PIFRAME_FINANCIALS__
     }

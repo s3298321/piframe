@@ -21,6 +21,11 @@ import type { FinancialsRpcClient } from '../rpc-client'
 
 export type LedgerSubview = 'transactions' | 'review' | 'transfers'
 
+function categoryOptionsFor(current: string, allCategories: string[]): string[] {
+  if (!current || allCategories.includes(current)) return allCategories
+  return [current, ...allCategories]
+}
+
 export interface LedgerViewProps {
   snapshot: FinancialsSnapshot
   rpcClient: FinancialsRpcClient
@@ -186,11 +191,18 @@ export function LedgerView({
             </div>
             <div className="fin-field">
               <label>Category</label>
-              <Input
+              <Select
                 controlSize="sm"
+                aria-label="Manual transaction category"
                 value={manualDraft.category}
                 onChange={(e) => setManualDraft({ ...manualDraft, category: e.target.value })}
-              />
+              >
+                {categoryOptionsFor(manualDraft.category, allCategories).map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </Select>
             </div>
           </div>
           <div className="fin-inline-group">
@@ -342,7 +354,7 @@ export function LedgerView({
                           })
                         }
                       >
-                        {allCategories.map((c) => (
+                        {categoryOptionsFor(tx.category, allCategories).map((c) => (
                           <option key={c} value={c}>
                             {c}
                           </option>
@@ -433,8 +445,9 @@ export function LedgerView({
                           </Select>
                         </td>
                         <td>
-                          <Input
+                          <Select
                             controlSize="sm"
+                            aria-label={`Review category for ${item.transactionId}`}
                             value={draft.category}
                             onChange={(e) =>
                               setReviewEdits((prev) => ({
@@ -442,7 +455,13 @@ export function LedgerView({
                                 [item.transactionId]: { ...draft, category: e.target.value }
                               }))
                             }
-                          />
+                          >
+                            {categoryOptionsFor(draft.category, allCategories).map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </Select>
                         </td>
                         <td>
                           <Button

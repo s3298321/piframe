@@ -48,10 +48,18 @@
         "entry": "./dist/piframe/workspace.mjs",
         "order": 30
       }
+    ],
+    "settingsTabs": [
+      {
+        "id": "financials",
+        "label": "Financials",
+        "icon": "./resources/financials-icon.svg",
+        "entry": "./dist/piframe/settings.mjs"
+      }
     ]
   },
   "scripts": {
-    "build": "vite build && vite build --config vite.main.config.ts && vite build --config vite.pi.config.ts",
+    "build": "vite build && vite build --config vite.settings.config.ts && vite build --config vite.main.config.ts && vite build --config vite.pi.config.ts",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

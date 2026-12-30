@@ -338,7 +338,7 @@ export function SpendingView({
         <div className="fin-card">
           <div className="fin-card-header">
             <h3 className="fin-section-title">Recurring Merchants</h3>
-            <span className="fin-subtitle">Configure merchant aliases in Rules</span>
+            <span className="fin-subtitle">Configure merchant aliases in Settings → Financials</span>
           </div>
           {recurringMerchants.length === 0 ? (
             <p className="fin-subtitle">No recurring merchant rules configured yet.</p>

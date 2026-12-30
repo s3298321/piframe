@@ -1,7 +1,7 @@
 /**
  * Root Financials glass-shell workspace component wiring all 5 views
  * (Overview, Spending, Net Worth/Projection, Portfolio, Ledger) and
- * origin-animated Import & Rules sheets.
+ * origin-animated Import sheet.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
@@ -18,7 +18,6 @@ import {
   type HoldingSnapshot,
   type ManualTransactionInput,
   type NetWorthState,
-  type PriceSourcesConfig,
   type ProjectionState,
   type SetOverrideInput,
   type WorkspaceExtensionContext
@@ -30,7 +29,6 @@ import { LedgerView, type LedgerSubview } from './components/LedgerView'
 import { NetWorthView, type NetWorthSubview } from './components/NetWorthView'
 import { OverviewView } from './components/OverviewView'
 import { PortfolioView } from './components/PortfolioView'
-import { RulesSheet } from './components/RulesSheet'
 import { SpendingView, type SpendingSubview } from './components/SpendingView'
 
 const VALID_TABS = new Set<string>(FINANCIALS_TABS)
@@ -192,10 +190,6 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
     applySnapshot(await rpcClient.updateSettings(patch))
   }
 
-  const handleSavePriceSources = async (next: PriceSourcesConfig): Promise<void> => {
-    applySnapshot(await rpcClient.updatePriceSources(next))
-  }
-
   const handleSaveScoreNote = async (month: string, recommendation: string): Promise<void> => {
     applySnapshot(await rpcClient.setSpendingScoreNote(month, recommendation))
   }
@@ -238,6 +232,7 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
   }
 
   const reviewCount = snapshot?.reviewQueue.length ?? 0
+  const quoteError = snapshot?.quoteRefreshStatus?.lastError ?? null
 
   return (
     <div ref={rootRef} className="financials-root">
@@ -274,22 +269,13 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
         </div>
 
         <div className="fin-header-right">
+          {quoteError ? (
+            <div className="fin-quote-error" role="status" title={quoteError}>
+              <span className="fin-quote-error-dot" aria-hidden="true" />
+              <span className="fin-quote-error-text">{quoteError}</span>
+            </div>
+          ) : null}
           <PillBar>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={refreshingPrices || !snapshot?.initialized}
-              onClick={() => void handleRefreshPrices('close')}
-            >
-              {refreshingPrices ? 'Refreshing…' : 'Refresh Quotes'}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={(e) => openSheetFromEl('rules', e.currentTarget)}
-            >
-              Rules
-            </Button>
             <Button
               variant="ghost"
               size="sm"
@@ -324,12 +310,6 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
                     onClick={(e) => openSheetFromEl('import', e.currentTarget)}
                   >
                     Import Bank CSV / Migrate Folder
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    onClick={(e) => openSheetFromEl('rules', e.currentTarget)}
-                  >
-                    Configure Rules
                   </Button>
                 </div>
               }
@@ -418,16 +398,6 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
           rpcClient={rpcClient}
           origin={sheetOrigin}
           onImported={applySnapshot}
-          onClose={() => setOpenSheet(null)}
-        />
-      ) : null}
-
-      {openSheet === 'rules' && snapshot ? (
-        <RulesSheet
-          snapshot={snapshot}
-          origin={sheetOrigin}
-          onSaveSettings={handleUpdateSettings}
-          onSavePriceSources={handleSavePriceSources}
           onClose={() => setOpenSheet(null)}
         />
       ) : null}

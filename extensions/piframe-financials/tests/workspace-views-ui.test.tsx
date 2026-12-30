@@ -8,6 +8,7 @@ import {
   createDefaultNetWorthState,
   createDefaultPriceSources,
   createDefaultProjectionState,
+  createDefaultQuoteRefreshStatus,
   createDefaultSettings,
   type CashTransaction,
   type FinancialsSnapshot,
@@ -221,6 +222,7 @@ function makeRichSnapshot(overrides: Partial<FinancialsSnapshot> = {}): Financia
     holdingSnapshots: [],
     cashSnapshots: [],
     priceSources: createDefaultPriceSources(),
+    quoteRefreshStatus: createDefaultQuoteRefreshStatus(),
     investmentControls: [],
     cfdReconciliation: {
       hasDedicatedStatement: true,
@@ -390,14 +392,19 @@ describe('Net Worth, Projection, Portfolio, Ledger & Import/Rules sheets UI', ()
 
     await clickButton('Review Queue')
     expect(container.textContent).toContain('UNKNOWN SHOP')
+    // Review Queue category MUST be a dropdown (<select>), not free-text input
+    const reviewCatSelect = container.querySelector(
+      'select[aria-label="Review category for tx-rev-1"]'
+    ) as HTMLSelectElement
+    expect(reviewCatSelect).not.toBeNull()
     await clickButton('Transfers')
     expect(container.textContent).toContain('CE-current-EUR')
 
-    // 4. Rules sheet -> opens, saves settings (closes cleanly)
-    await clickButton('Rules')
-    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
-    await clickButton('Save Rules')
-    expect(rpcCall).toHaveBeenCalledWith('financials.updateSettings', expect.any(Object))
+    // 4. Top-right corner leaves only + Import (Rules & Refresh Quotes live in Settings)
+    const headerRightBtns = Array.from(
+      container.querySelectorAll('.fin-header-right button')
+    ).map((b) => b.textContent?.trim())
+    expect(headerRightBtns).toEqual(['+ Import'])
 
     // 5. Import sheet -> when container is parked inside [inert], Escape must NOT close the sheet
     await clickButton('+ Import')

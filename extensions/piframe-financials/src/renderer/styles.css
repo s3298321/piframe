@@ -129,6 +129,83 @@
   flex-shrink: 0;
 }
 
+.fin-quote-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 360px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--pf-radius-pill, 999px);
+  background: var(--err-bg);
+  border: 1px solid var(--err-border);
+  color: var(--err);
+  font-size: 0.74rem;
+  font-weight: 500;
+  min-width: 0;
+}
+
+.fin-quote-error-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--err);
+  flex-shrink: 0;
+}
+
+.fin-quote-error-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Settings Tab Helpers ---------- */
+
+.fin-settings-root {
+  width: 100%;
+}
+
+.fin-category-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.fin-category-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--pf-radius-pill, 999px);
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
+  color: var(--fg);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.fin-category-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+.fin-category-chip-remove:hover {
+  color: var(--err);
+  background: var(--err-bg);
+}
+
 /* ---------- Stage & Parked Tab Panels ---------- */
 
 .fin-stage {
