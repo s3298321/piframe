@@ -18,6 +18,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   utimesSync,
@@ -174,34 +175,97 @@ export interface PiMcpServiceOptions {
   runtimePoolIdleMs?: number
 }
 
-function tryAcquireDirLock(lockPath: string, staleMs: number): boolean {
+interface DirLockIdentity {
+  dev: bigint
+  ino: bigint
+}
+
+function readLockStat(
+  lockPath: string
+): (DirLockIdentity & { mtimeMs: number }) | undefined {
   try {
-    mkdirSync(lockPath)
-    return true
+    const stat = statSync(lockPath, { bigint: true })
+    return { dev: stat.dev, ino: stat.ino, mtimeMs: Number(stat.mtimeMs) }
+  } catch (err) {
+    const code = err instanceof Error && 'code' in err ? err.code : undefined
+    if (code === 'ENOENT') return undefined
+    throw err
+  }
+}
+
+function sameLockIdentity(a: DirLockIdentity, b: DirLockIdentity): boolean {
+  return a.dev === b.dev && a.ino === b.ino
+}
+
+function mkdirAndCaptureIdentity(lockPath: string): DirLockIdentity | undefined {
+  mkdirSync(lockPath)
+  const stat = readLockStat(lockPath)
+  return stat ? { dev: stat.dev, ino: stat.ino } : undefined
+}
+
+function releaseDirLockIfOwned(lockPath: string, owner: DirLockIdentity): void {
+  const current = readLockStat(lockPath)
+  if (!current || !sameLockIdentity(current, owner)) {
+    return
+  }
+  try {
+    rmdirSync(lockPath)
+  } catch (err) {
+    const code = err instanceof Error && 'code' in err ? err.code : undefined
+    if (code === 'ENOENT' || code === 'ENOTEMPTY' || code === 'EEXIST') return
+  }
+}
+
+function tryAcquireDirLock(lockPath: string, staleMs: number): DirLockIdentity | undefined {
+  try {
+    return mkdirAndCaptureIdentity(lockPath)
   } catch (err) {
     const code = err instanceof Error && 'code' in err ? err.code : undefined
     if (code !== 'EEXIST') {
       throw err
     }
-    try {
-      const stat = statSync(lockPath)
-      if (Date.now() - stat.mtimeMs > staleMs) {
-        rmSync(lockPath, { recursive: true, force: true })
-        try {
-          mkdirSync(lockPath)
-          return true
-        } catch (retryErr) {
-          const retryCode = retryErr instanceof Error && 'code' in retryErr ? retryErr.code : undefined
-          if (retryCode === 'EEXIST') return false
-          throw retryErr
-        }
-      }
-    } catch (statErr) {
-      const statCode = statErr instanceof Error && 'code' in statErr ? statErr.code : undefined
-      if (statCode === 'ENOENT') return false
-      throw statErr
+  }
+
+  const observed = readLockStat(lockPath)
+  if (!observed || Date.now() - observed.mtimeMs <= staleMs) {
+    return undefined
+  }
+
+  // Serialize stale takeover via a sibling guard directory so two contenders
+  // observing the same stale mtime cannot delete each other's newly created lock.
+  const reclaimPath = `${lockPath}.reclaim`
+  let reclaimOwner: DirLockIdentity | undefined
+  try {
+    reclaimOwner = mkdirAndCaptureIdentity(reclaimPath)
+  } catch (err) {
+    const code = err instanceof Error && 'code' in err ? err.code : undefined
+    if (code !== 'EEXIST') throw err
+    const reclaimStat = readLockStat(reclaimPath)
+    if (reclaimStat && Date.now() - reclaimStat.mtimeMs > staleMs) {
+      releaseDirLockIfOwned(reclaimPath, reclaimStat)
     }
-    return false
+    return undefined
+  }
+  if (!reclaimOwner) return undefined
+
+  try {
+    const current = readLockStat(lockPath)
+    if (
+      current &&
+      sameLockIdentity(current, observed) &&
+      Date.now() - current.mtimeMs > staleMs
+    ) {
+      releaseDirLockIfOwned(lockPath, current)
+    }
+    try {
+      return mkdirAndCaptureIdentity(lockPath)
+    } catch (retryErr) {
+      const retryCode = retryErr instanceof Error && 'code' in retryErr ? retryErr.code : undefined
+      if (retryCode === 'EEXIST') return undefined
+      throw retryErr
+    }
+  } finally {
+    releaseDirLockIfOwned(reclaimPath, reclaimOwner)
   }
 }
 
@@ -215,7 +279,8 @@ async function acquireDirLock(lockPath: string, options: DirLockOptions): Promis
   const { staleMs, waitMs, retryMs } = options
   mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 })
   const deadline = Date.now() + waitMs
-  while (!tryAcquireDirLock(lockPath, staleMs)) {
+  let owner: DirLockIdentity | undefined
+  while (!(owner = tryAcquireDirLock(lockPath, staleMs))) {
     const remaining = deadline - Date.now()
     if (remaining <= 0) {
       throw makeLockBusyError(lockPath)
@@ -223,11 +288,17 @@ async function acquireDirLock(lockPath: string, options: DirLockOptions): Promis
     await new Promise((resolve) => setTimeout(resolve, Math.min(retryMs, remaining)))
   }
 
+  const acquiredOwner = owner
   let released = false
   const heartbeatIntervalMs = Math.max(100, Math.floor(staleMs / 2))
   const heartbeat = setInterval(() => {
     if (released) return
     try {
+      const current = readLockStat(lockPath)
+      if (!current || !sameLockIdentity(current, acquiredOwner)) {
+        clearInterval(heartbeat)
+        return
+      }
       const now = new Date()
       utimesSync(lockPath, now, now)
     } catch {
@@ -240,7 +311,7 @@ async function acquireDirLock(lockPath: string, options: DirLockOptions): Promis
     if (released) return
     released = true
     clearInterval(heartbeat)
-    rmSync(lockPath, { recursive: true, force: true })
+    releaseDirLockIfOwned(lockPath, acquiredOwner)
   }
 }
 
@@ -248,7 +319,8 @@ function withDirLockSync<T>(lockPath: string, options: DirLockOptions, fn: () =>
   const { staleMs, waitMs, retryMs } = options
   mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 })
   const deadline = Date.now() + waitMs
-  while (!tryAcquireDirLock(lockPath, staleMs)) {
+  let owner: DirLockIdentity | undefined
+  while (!(owner = tryAcquireDirLock(lockPath, staleMs))) {
     const remaining = deadline - Date.now()
     if (remaining <= 0) {
       throw makeLockBusyError(lockPath)
@@ -258,7 +330,7 @@ function withDirLockSync<T>(lockPath: string, options: DirLockOptions, fn: () =>
   try {
     return fn()
   } finally {
-    rmSync(lockPath, { recursive: true, force: true })
+    releaseDirLockIfOwned(lockPath, owner)
   }
 }
 

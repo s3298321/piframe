@@ -6,6 +6,8 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   utimesSync,
@@ -489,5 +491,57 @@ describe('PiMcpService & mcp.json configuration parity', () => {
     expect(statSync(authFile).mode & 0o777).toBe(0o600)
     expect(readdirSync(agentDir).filter((name) => name.endsWith('.tmp'))).toEqual([])
     expect(existsSync(`${authFile}.lock`)).toBe(false)
+  })
+
+  it('does not delete a replaced lock directory on stale-owner release and keeps concurrent stale takeover exclusive', async () => {
+    const store = new PiMcpAuthStore(agentDir)
+    const serverName = 'calendar'
+    const serverUrl = 'https://mcp.calendar.example.com/mcp'
+    const key = `mcp__${serverName}|${serverUrl}`
+    const hash = createHash('sha256').update(key).digest('hex').slice(0, 16)
+    const expectedLockPath = path.join(agentDir, `mcp-auth-refresh-${hash}.lock`)
+    const heldOldLockPath = path.join(tempDir, 'old-lock-holder')
+    const serverStore = store.forServer(serverName, serverUrl)
+
+    // Simulate another process replacing a stalled holder's lock directory with a distinct inode.
+    let replacementIno = 0n
+    await serverStore.withRefreshLock(async () => {
+      const originalIno = statSync(expectedLockPath, { bigint: true }).ino
+      renameSync(expectedLockPath, heldOldLockPath)
+      mkdirSync(expectedLockPath)
+      replacementIno = statSync(expectedLockPath, { bigint: true }).ino
+      expect(replacementIno).not.toBe(originalIno)
+    })
+
+    // Original owner's release() must leave the new owner's lock intact.
+    expect(existsSync(expectedLockPath)).toBe(true)
+    expect(statSync(expectedLockPath, { bigint: true }).ino).toBe(replacementIno)
+    rmdirSync(expectedLockPath)
+    rmdirSync(heldOldLockPath)
+
+    // Concurrent stale-lock takeover: 4 contenders observe the same stale lock simultaneously.
+    mkdirSync(expectedLockPath)
+    const staleDate = new Date(Date.now() - 25_000)
+    utimesSync(expectedLockPath, staleDate, staleDate)
+
+    let active = 0
+    let maxActive = 0
+    await Promise.all(
+      [1, 2, 3, 4].map(() =>
+        serverStore.withRefreshLock(async () => {
+          const myIno = statSync(expectedLockPath, { bigint: true }).ino
+          active += 1
+          maxActive = Math.max(maxActive, active)
+          await new Promise((resolve) => setTimeout(resolve, 25))
+          expect(existsSync(expectedLockPath)).toBe(true)
+          expect(statSync(expectedLockPath, { bigint: true }).ino).toBe(myIno)
+          active -= 1
+        })
+      )
+    )
+
+    expect(maxActive).toBe(1)
+    expect(existsSync(expectedLockPath)).toBe(false)
+    expect(existsSync(`${expectedLockPath}.reclaim`)).toBe(false)
   })
 })
