@@ -633,6 +633,11 @@ describe('SpacesApp workspace UI & lifecycle', () => {
     expect(css).toContain('background-clip: padding-box')
     expect(css).toContain(':where(')
     expect(css).toContain('var(--pane-divider)')
+    expect(css).toContain('var(--glass-card-bg')
+    expect(css).toContain('var(--sheet-bg)')
+    expect(css).toContain('.spaces-btn-danger-ghost')
+    expect(css).toContain('align-items: end')
+    expect(css).not.toContain('background: var(--card)')
   })
 
   it('Fix #1: in-flight loadSpace does not overwrite a newer optimistic local edit', async () => {
@@ -1236,5 +1241,37 @@ describe('SpacesApp workspace UI & lifecycle', () => {
     expect(basement?.elevationMm).toBe(-2800)
     expect(basement?.ceilingHeightMm).toBe(2500)
     expect(basement?.slabThicknessMm).toBe(200)
+  })
+
+  it('auto-switches from 3D mode to Split mode and shows a placement hint when selecting a catalog item or drafting tool', async () => {
+    seedWallInSpace(harness.store)
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    // Switch to 3D-only view
+    await act(async () => {
+      clickButtonByText(container, /^3D$/i)
+    })
+    await flush()
+    expect(container.querySelector('.spaces-pane-2d')).toBeNull()
+    expect(container.querySelector('.spaces-pane-3d')).not.toBeNull()
+
+    // Open Catalog drawer and pick Sofa -> auto-switches to Split view and shows placement hint
+    await act(async () => {
+      ;(container.querySelector('button[aria-label="Catalog"]') as HTMLButtonElement).click()
+    })
+    await flush()
+    await act(async () => {
+      clickButtonByText(container, /^Sofa/i)
+    })
+    await flush()
+
+    expect(container.querySelector('.spaces-pane-2d')).not.toBeNull()
+    expect(container.querySelector('.spaces-pane-3d')).not.toBeNull()
+    const hint = container.querySelector('.spaces-tool-hint')
+    expect(hint?.textContent).toMatch(/Click on the 2D plan to place Sofa/i)
   })
 })

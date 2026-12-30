@@ -6,6 +6,7 @@ import {
   Icon,
   IconButton,
   Menu,
+  PillBar,
   Popover,
   SegmentedControl,
   Select,
@@ -249,7 +250,7 @@ export function TopBar({
     <header className="spaces-topbar" aria-label="Spaces toolbar">
       <div className="spaces-topbar-left">
         {spaces.length > 0 && activeSpace && (
-          <>
+          <PillBar className="spaces-header-pill spaces-header-pill--nav">
             <Select
               controlSize="sm"
               aria-label="Active space"
@@ -264,34 +265,40 @@ export function TopBar({
               ))}
             </Select>
             {activeScenario && (
-              <Select
-                controlSize="sm"
-                aria-label="Active scenario"
-                className="spaces-topbar-select"
-                value={activeScenario.id}
-                onChange={(e) => onSelectScenario(e.target.value)}
-              >
-                {activeSpace.scenarios.map((sc) => (
-                  <option key={sc.id} value={sc.id}>
-                    {sc.name}
-                  </option>
-                ))}
-              </Select>
+              <>
+                <span className="spaces-topbar-sep" aria-hidden="true" />
+                <Select
+                  controlSize="sm"
+                  aria-label="Active scenario"
+                  className="spaces-topbar-select"
+                  value={activeScenario.id}
+                  onChange={(e) => onSelectScenario(e.target.value)}
+                >
+                  {activeSpace.scenarios.map((sc) => (
+                    <option key={sc.id} value={sc.id}>
+                      {sc.name}
+                    </option>
+                  ))}
+                </Select>
+              </>
             )}
             {floors.length > 0 && activeFloorId && (
-              <Select
-                controlSize="sm"
-                aria-label="Active floor"
-                className="spaces-topbar-select"
-                value={activeFloorId}
-                onChange={(e) => onSelectFloor(e.target.value)}
-              >
-                {floors.map((fl) => (
-                  <option key={fl.id} value={fl.id}>
-                    {fl.name}
-                  </option>
-                ))}
-              </Select>
+              <>
+                <span className="spaces-topbar-sep" aria-hidden="true" />
+                <Select
+                  controlSize="sm"
+                  aria-label="Active floor"
+                  className="spaces-topbar-select"
+                  value={activeFloorId}
+                  onChange={(e) => onSelectFloor(e.target.value)}
+                >
+                  {floors.map((fl) => (
+                    <option key={fl.id} value={fl.id}>
+                      {fl.name}
+                    </option>
+                  ))}
+                </Select>
+              </>
             )}
             {isArchived ? (
               <Badge tone="neutral">Archived</Badge>
@@ -300,7 +307,7 @@ export function TopBar({
             ) : isAsBuilt ? (
               <Badge tone="accent">As-Built</Badge>
             ) : null}
-          </>
+          </PillBar>
         )}
       </div>
 
@@ -320,140 +327,148 @@ export function TopBar({
       )}
 
       <div className="spaces-topbar-right">
-        {activeSpace && activeScenario && (
-          <>
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={isLocked ? 'unlock' : 'lock'}
-              disabled={isArchived}
-              aria-pressed={isLocked}
-              tooltip={lockTooltip}
-              className={`spaces-btn-lock${isLocked ? ' is-locked' : ''}`}
-              onClick={onToggleLock}
-            >
-              {lockLabel}
-            </Button>
-
-            {canDiff && (
+        <PillBar className="spaces-header-pill spaces-header-pill--actions">
+          {activeSpace && activeScenario && (
+            <>
               <Button
                 size="sm"
-                variant="secondary"
-                icon={diff?.loadBearingAlert ? 'warning' : 'review'}
-                active={layers.diff}
-                aria-pressed={layers.diff}
-                tooltip="Overlay As-Built changes"
-                className={[
-                  'spaces-btn-diff',
-                  layers.diff ? 'is-active' : '',
-                  layers.diff && diff?.loadBearingAlert ? 'is-alert' : ''
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                onClick={onToggleDiff}
+                variant="ghost"
+                icon={isLocked ? 'unlock' : 'lock'}
+                disabled={isArchived}
+                aria-pressed={isLocked}
+                tooltip={lockTooltip}
+                className={`spaces-btn-lock${isLocked ? ' is-locked' : ''}`}
+                onClick={onToggleLock}
               >
-                {diffTotal > 0 ? `Diff (${diffTotal})` : 'Diff'}
+                {lockLabel}
               </Button>
-            )}
 
-            <span className="spaces-topbar-sep" aria-hidden="true" />
-
-            <IconButton
-              icon="undo"
-              size="md"
-              aria-label="Undo"
-              tooltip="Undo (Cmd/Ctrl+Z)"
-              disabled={isReadOnly || !canUndo}
-              onClick={onUndo}
-            />
-            <IconButton
-              icon="redo"
-              size="md"
-              aria-label="Redo"
-              tooltip="Redo (Cmd/Ctrl+Shift+Z)"
-              disabled={isReadOnly || !canRedo}
-              onClick={onRedo}
-            />
-
-            <Button
-              ref={layersBtnRef}
-              size="sm"
-              variant="ghost"
-              icon="checkerboard"
-              aria-expanded={layersOpen}
-              tooltip="Toggle layers"
-              onClick={() => setLayersOpen((o) => !o)}
-            >
-              Layers
-            </Button>
-            <Popover
-              open={layersOpen}
-              anchorRef={layersBtnRef}
-              align="right"
-              ariaLabel="Layers"
-              className="spaces-popover"
-              onClose={() => setLayersOpen(false)}
-            >
-              <div className="spaces-layers-popover">
-                {LAYER_GROUPS.map((group) => (
-                  <div key={group.heading} className="spaces-layers-group">
-                    <span className="spaces-layers-heading">{group.heading}</span>
-                    {group.items.map((item) => (
-                      <Checkbox
-                        key={item.key}
-                        label={item.label}
-                        checked={layers[item.key]}
-                        onChange={(e) => onToggleLayer(item.key, e.target.checked)}
-                      />
-                    ))}
-                  </div>
-                ))}
-                {canDiff && (
-                  <div className="spaces-layers-group">
-                    <span className="spaces-layers-heading">Comparison</span>
-                    <Checkbox
-                      label="As-Built Diff"
-                      checked={layers.diff}
-                      onChange={(e) => onToggleLayer('diff', e.target.checked)}
+              {canDiff && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={diff?.loadBearingAlert ? 'warning' : 'review'}
+                  active={layers.diff}
+                  aria-pressed={layers.diff}
+                  tooltip="Overlay As-Built changes"
+                  className={[
+                    'spaces-btn-diff',
+                    layers.diff ? 'is-active' : '',
+                    layers.diff && diff?.loadBearingAlert ? 'is-alert' : ''
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  onClick={onToggleDiff}
+                >
+                  <span>{diffTotal > 0 ? `Diff (${diffTotal})` : 'Diff'}</span>
+                  {diffTotal > 0 && (
+                    <span
+                      className={`spaces-diff-dot${diff?.loadBearingAlert ? ' is-alert' : ''}`}
+                      aria-hidden="true"
                     />
-                  </div>
-                )}
-              </div>
-            </Popover>
+                  )}
+                </Button>
+              )}
 
-            <Select
-              controlSize="sm"
-              aria-label="Display unit"
-              className="spaces-topbar-select--unit"
-              value={displayUnit}
-              onChange={(e) => onChangeUnit(e.target.value as DisplayUnit)}
-            >
-              <option value="cm">cm</option>
-              <option value="mm">mm</option>
-              <option value="m">m</option>
-              <option value="ft-in">ft-in</option>
-            </Select>
+              <span className="spaces-topbar-sep" aria-hidden="true" />
 
-            <IconButton
-              icon="info"
-              size="md"
-              aria-label="Toggle inspector"
-              aria-pressed={inspectorOpen}
-              active={inspectorOpen}
-              tooltip="Toggle inspector panel"
-              onClick={onToggleInspector}
-            />
-          </>
-        )}
+              <IconButton
+                icon="undo"
+                size="md"
+                aria-label="Undo"
+                tooltip="Undo (Cmd/Ctrl+Z)"
+                disabled={isReadOnly || !canUndo}
+                onClick={onUndo}
+              />
+              <IconButton
+                icon="redo"
+                size="md"
+                aria-label="Redo"
+                tooltip="Redo (Cmd/Ctrl+Shift+Z)"
+                disabled={isReadOnly || !canRedo}
+                onClick={onRedo}
+              />
 
-        <Menu
-          label={<Icon name="moreHorizontal" size={16} />}
-          ariaLabel="Spaces actions"
-          showCaret={false}
-          className="pf-icon-btn"
-          panelClassName="spaces-menu"
-          items={menuItems}
-        />
+              <Button
+                ref={layersBtnRef}
+                size="sm"
+                variant="ghost"
+                icon="checkerboard"
+                aria-expanded={layersOpen}
+                tooltip="Toggle layers"
+                onClick={() => setLayersOpen((o) => !o)}
+              >
+                Layers
+              </Button>
+              <Popover
+                open={layersOpen}
+                anchorRef={layersBtnRef}
+                align="right"
+                ariaLabel="Layers"
+                className="spaces-popover"
+                onClose={() => setLayersOpen(false)}
+              >
+                <div className="spaces-layers-popover">
+                  {LAYER_GROUPS.map((group) => (
+                    <div key={group.heading} className="spaces-layers-group">
+                      <span className="spaces-layers-heading">{group.heading}</span>
+                      {group.items.map((item) => (
+                        <Checkbox
+                          key={item.key}
+                          label={item.label}
+                          checked={layers[item.key]}
+                          onChange={(e) => onToggleLayer(item.key, e.target.checked)}
+                        />
+                      ))}
+                    </div>
+                  ))}
+                  {canDiff && (
+                    <div className="spaces-layers-group">
+                      <span className="spaces-layers-heading">Comparison</span>
+                      <Checkbox
+                        label="As-Built Diff"
+                        checked={layers.diff}
+                        onChange={(e) => onToggleLayer('diff', e.target.checked)}
+                      />
+                    </div>
+                  )}
+                </div>
+              </Popover>
+
+              <Select
+                controlSize="sm"
+                aria-label="Display unit"
+                className="spaces-topbar-select--unit"
+                value={displayUnit}
+                onChange={(e) => onChangeUnit(e.target.value as DisplayUnit)}
+              >
+                <option value="cm">cm</option>
+                <option value="mm">mm</option>
+                <option value="m">m</option>
+                <option value="ft-in">ft-in</option>
+              </Select>
+
+              <IconButton
+                icon="info"
+                size="md"
+                aria-label="Toggle inspector"
+                aria-pressed={inspectorOpen}
+                active={inspectorOpen}
+                tooltip="Toggle inspector panel"
+                onClick={onToggleInspector}
+              />
+            </>
+          )}
+
+          <Menu
+            label={<Icon name="moreHorizontal" size={16} />}
+            ariaLabel="Spaces actions"
+            showCaret={false}
+            className="pf-icon-btn"
+            panelClassName="spaces-menu"
+            items={menuItems}
+          />
+        </PillBar>
       </div>
     </header>
   )

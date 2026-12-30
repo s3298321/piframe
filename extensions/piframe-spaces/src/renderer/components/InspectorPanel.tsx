@@ -611,7 +611,7 @@ export function InspectorPanel({
               <div className="spaces-inspector-actions">
                 <Button
                   size="sm"
-                  variant="secondary"
+                  variant="ghost"
                   disabled={isReadOnly}
                   onClick={() => onSplitWallAtMidpoint(selectedWall)}
                 >
@@ -619,7 +619,8 @@ export function InspectorPanel({
                 </Button>
                 <Button
                   size="sm"
-                  variant="danger-subtle"
+                  variant="ghost"
+                  className="spaces-btn-danger-ghost"
                   icon="trash"
                   disabled={isReadOnly}
                   onClick={onDeleteSelection}
@@ -762,7 +763,8 @@ export function InspectorPanel({
             </Field>
             <Button
               size="sm"
-              variant="danger-subtle"
+              variant="ghost"
+              className="spaces-btn-danger-ghost"
               icon="trash"
               disabled={isReadOnly}
               onClick={onDeleteSelection}
@@ -930,7 +932,8 @@ export function InspectorPanel({
               />
               <Button
                 size="sm"
-                variant="danger-subtle"
+                variant="ghost"
+                className="spaces-btn-danger-ghost"
                 icon="trash"
                 disabled={isReadOnly}
                 onClick={onDeleteSelection}
@@ -1125,7 +1128,7 @@ export function InspectorPanel({
                   />
                   <Button
                     size="sm"
-                    variant="secondary"
+                    variant="ghost"
                     icon="upload"
                     disabled={isReadOnly}
                     onClick={() => glbInputRef.current?.click()}
@@ -1147,7 +1150,8 @@ export function InspectorPanel({
               </Field>
               <Button
                 size="sm"
-                variant="danger-subtle"
+                variant="ghost"
+                className="spaces-btn-danger-ghost"
                 icon="trash"
                 disabled={isReadOnly}
                 onClick={onDeleteSelection}
@@ -1232,7 +1236,8 @@ export function InspectorPanel({
             </Field>
             <Button
               size="sm"
-              variant="danger-subtle"
+              variant="ghost"
+              className="spaces-btn-danger-ghost"
               icon="trash"
               disabled={isReadOnly}
               onClick={onDeleteSelection}
@@ -1339,7 +1344,8 @@ export function InspectorPanel({
             </Field>
             <Button
               size="sm"
-              variant="danger-subtle"
+              variant="ghost"
+              className="spaces-btn-danger-ghost"
               icon="trash"
               disabled={isReadOnly}
               onClick={onDeleteSelection}
@@ -1369,7 +1375,8 @@ export function InspectorPanel({
             </Field>
             <Button
               size="sm"
-              variant="danger-subtle"
+              variant="ghost"
+              className="spaces-btn-danger-ghost"
               icon="trash"
               disabled={isReadOnly}
               onClick={onDeleteSelection}

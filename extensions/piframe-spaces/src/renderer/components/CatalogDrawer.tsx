@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react'
-import { Button, IconButton, SearchInput, Tabs } from '@piframe/ui/react'
+import { Icon, IconButton, SearchInput, Tabs } from '@piframe/ui/react'
 import {
   FURNITURE_CATALOG,
   UTILITY_POINT_SPECS,
@@ -39,14 +39,14 @@ export interface CatalogDrawerProps {
   onClose: () => void
 }
 
-const OPENING_OPTIONS: Array<{ kind: OpeningKind; label: string; sizeLabel: string }> = [
-  { kind: 'door', label: 'Door', sizeLabel: '90 × 210 cm' },
-  { kind: 'double-door', label: 'Double Door', sizeLabel: '150 × 210 cm' },
-  { kind: 'sliding-door', label: 'Sliding Door', sizeLabel: '160 × 210 cm' },
-  { kind: 'pocket-door', label: 'Pocket Door', sizeLabel: '90 × 210 cm' },
-  { kind: 'window', label: 'Window', sizeLabel: '120 × 140 cm' },
-  { kind: 'floor-window', label: 'Floor Window', sizeLabel: '120 × 220 cm' },
-  { kind: 'archway', label: 'Archway', sizeLabel: '120 × 220 cm' }
+const OPENING_OPTIONS: Array<{ kind: OpeningKind; label: string; widthMm: number; heightMm: number }> = [
+  { kind: 'door', label: 'Door', widthMm: 900, heightMm: 2100 },
+  { kind: 'double-door', label: 'Double Door', widthMm: 1500, heightMm: 2100 },
+  { kind: 'sliding-door', label: 'Sliding Door', widthMm: 1600, heightMm: 2100 },
+  { kind: 'pocket-door', label: 'Pocket Door', widthMm: 900, heightMm: 2100 },
+  { kind: 'window', label: 'Window', widthMm: 1200, heightMm: 1400 },
+  { kind: 'floor-window', label: 'Floor Window', widthMm: 1200, heightMm: 2200 },
+  { kind: 'archway', label: 'Archway', widthMm: 1200, heightMm: 2200 }
 ]
 
 const CATEGORY_LABELS: Record<FurnitureCategory, string> = {
@@ -82,6 +82,7 @@ export function CatalogDrawer({
 }: CatalogDrawerProps): React.ReactElement | null {
   const [query, setQuery] = useState('')
   const [glbError, setGlbError] = useState<string | null>(null)
+  const [dragOverGlb, setDragOverGlb] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const q = query.trim().toLowerCase()
@@ -133,10 +134,8 @@ export function CatalogDrawer({
 
   if (!open) return null
 
-  const handleGlbChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
+  const processGlbFile = (file: File | undefined) => {
+    if (!file || isReadOnly) return
     if (!file.name.toLowerCase().endsWith('.glb')) {
       setGlbError('Only .glb models are supported.')
       return
@@ -147,6 +146,12 @@ export function CatalogDrawer({
     }
     setGlbError(null)
     onImportGlb(file)
+  }
+
+  const handleGlbChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    processGlbFile(file)
   }
 
   return (
@@ -220,7 +225,9 @@ export function CatalogDrawer({
                 onClick={() => onSelectOpeningKind(opt.kind)}
               >
                 <span className="spaces-catalog-item-label">{opt.label}</span>
-                <span className="spaces-catalog-item-meta">{opt.sizeLabel}</span>
+                <span className="spaces-catalog-item-meta">
+                  {`${formatLength(opt.widthMm, displayUnit)}×${formatLength(opt.heightMm, displayUnit)}`}
+                </span>
               </button>
             )
           })}
@@ -297,16 +304,26 @@ export function CatalogDrawer({
             hidden
             onChange={handleGlbChange}
           />
-          <Button
-            size="sm"
-            variant="secondary"
-            icon="upload"
-            block
+          <button
+            type="button"
             disabled={isReadOnly}
+            className={`spaces-dropzone${dragOverGlb ? ' is-drag-over' : ''}`}
             onClick={() => fileInputRef.current?.click()}
+            onDragOver={(e) => {
+              if (isReadOnly) return
+              e.preventDefault()
+              setDragOverGlb(true)
+            }}
+            onDragLeave={() => setDragOverGlb(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDragOverGlb(false)
+              processGlbFile(e.dataTransfer.files?.[0])
+            }}
           >
-            Import .glb Model
-          </Button>
+            <Icon name="upload" size={14} />
+            <span>Drop or click to import .glb</span>
+          </button>
           {glbError && (
             <div className="pf-field-error" role="alert" style={{ marginTop: 4 }}>
               {glbError}

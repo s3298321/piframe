@@ -394,7 +394,7 @@ export function ScenarioDialogs({
           )}
         </div>
         <div className="spaces-dialog-footer">
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             Close
           </Button>
         </div>
@@ -546,7 +546,7 @@ function SpaceFormDialog({
           </Field>
         </div>
         <div className="spaces-dialog-footer">
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
+          <Button variant="ghost" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={submitting}>
@@ -638,7 +638,7 @@ function CreateScenarioDialog({
           </Field>
         </div>
         <div className="spaces-dialog-footer">
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
+          <Button variant="ghost" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={submitting}>
@@ -705,7 +705,7 @@ function RenameScenarioDialog({
           </Field>
         </div>
         <div className="spaces-dialog-footer">
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
+          <Button variant="ghost" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={submitting}>
@@ -846,7 +846,7 @@ function FloorFormDialog({
           </FormGrid>
         </div>
         <div className="spaces-dialog-footer">
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
+          <Button variant="ghost" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={submitting}>

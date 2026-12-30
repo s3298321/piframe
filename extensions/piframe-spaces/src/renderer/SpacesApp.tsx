@@ -14,7 +14,7 @@ import {
   LoadingState,
   StateCard
 } from '@piframe/ui/react'
-import { FURNITURE_CATALOG } from '../shared/catalog'
+import { FURNITURE_CATALOG, UTILITY_POINT_SPECS, UTILITY_RUN_SPECS } from '../shared/catalog'
 import { computeScenarioDiff } from '../shared/diff'
 import { wallTangentAndNormals } from '../shared/geometry'
 import {
@@ -1218,6 +1218,51 @@ export function SpacesApp({
     [activeFloor, activeSpace, ctx.rpc, handleCommitFloor, isReadOnly]
   )
 
+  const ensure2DVisible = useCallback(() => {
+    setViewMode((prev) => (prev === '3d' ? 'split' : prev))
+  }, [])
+
+  const activeToolHint = useMemo(() => {
+    if (isReadOnly && activeTool !== 'measure' && activeTool !== 'select') return null
+    if (calibrationMode) {
+      return 'Click two points of known length on the floor plan image · Esc to cancel'
+    }
+    switch (activeTool) {
+      case 'wall':
+        return 'Click on the 2D plan to draw walls · Shift for free angle · Esc to finish'
+      case 'opening':
+        return `Click on a wall in 2D to place ${activeOpeningKind.replace(/-/g, ' ')} · Esc to finish`
+      case 'room':
+        return 'Click inside enclosed walls to auto-detect a room, or click corners & double-click · Esc to finish'
+      case 'furniture': {
+        const spec = FURNITURE_CATALOG[activeFurniturePreset]
+        return `Click on the 2D plan to place ${spec?.label ?? activeFurniturePreset} · Esc to finish`
+      }
+      case 'utility-point': {
+        const spec = UTILITY_POINT_SPECS[activeUtilityPointKind]
+        return `Click on a wall or floor in 2D to place ${spec?.label ?? activeUtilityPointKind} · Esc to finish`
+      }
+      case 'utility-run': {
+        const spec = UTILITY_RUN_SPECS[activeUtilityRunKind]
+        return `Click points in 2D to route ${spec?.label ?? activeUtilityRunKind} · Double-click or Enter to finish`
+      }
+      case 'measure':
+        return 'Click two points on the 2D plan to measure distance · Esc to clear'
+      case 'trace':
+        return 'Import and calibrate a floor plan image below to trace walls to scale'
+      default:
+        return null
+    }
+  }, [
+    activeFurniturePreset,
+    activeOpeningKind,
+    activeTool,
+    activeUtilityPointKind,
+    activeUtilityRunKind,
+    calibrationMode,
+    isReadOnly
+  ])
+
   const diffTotal = diff
     ? diff.counts.added + diff.counts.removed + diff.counts.modified
     : 0
@@ -1346,6 +1391,9 @@ export function SpacesApp({
             catalogOpen={catalogOpen}
             onSelectTool={(tool) => {
               setActiveTool(tool)
+              if (tool !== 'select') {
+                ensure2DVisible()
+              }
               if (tool === 'furniture') {
                 setCatalogTab('furniture')
                 setCatalogOpen(true)
@@ -1374,19 +1422,31 @@ export function SpacesApp({
             onChangeTab={setCatalogTab}
             onSelectFurniturePreset={(preset) => {
               setActiveFurniturePreset(preset)
-              if (!isReadOnly) setActiveTool('furniture')
+              if (!isReadOnly) {
+                setActiveTool('furniture')
+                ensure2DVisible()
+              }
             }}
             onSelectOpeningKind={(kind) => {
               setActiveOpeningKind(kind)
-              if (!isReadOnly) setActiveTool('opening')
+              if (!isReadOnly) {
+                setActiveTool('opening')
+                ensure2DVisible()
+              }
             }}
             onSelectUtilityPointKind={(kind) => {
               setActiveUtilityPointKind(kind)
-              if (!isReadOnly) setActiveTool('utility-point')
+              if (!isReadOnly) {
+                setActiveTool('utility-point')
+                ensure2DVisible()
+              }
             }}
             onSelectUtilityRunKind={(kind) => {
               setActiveUtilityRunKind(kind)
-              if (!isReadOnly) setActiveTool('utility-run')
+              if (!isReadOnly) {
+                setActiveTool('utility-run')
+                ensure2DVisible()
+              }
             }}
             onImportGlb={(file) => void handleImportGlb(file)}
             onClose={() => setCatalogOpen(false)}
@@ -1428,6 +1488,11 @@ export function SpacesApp({
                     }}
                     onClearTool={() => setActiveTool('select')}
                   />
+                  {activeToolHint && (
+                    <div className="spaces-tool-hint" role="status">
+                      {activeToolHint}
+                    </div>
+                  )}
                 </div>
               )}
 

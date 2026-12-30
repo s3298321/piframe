@@ -86,7 +86,7 @@ export function TraceCalibrateBar({
 
       <Button
         size="sm"
-        variant="secondary"
+        variant="ghost"
         icon="upload"
         disabled={isReadOnly}
         onClick={() => fileInputRef.current?.click()}
@@ -145,7 +145,7 @@ export function TraceCalibrateBar({
 
           <Button
             size="sm"
-            variant={calibrationMode ? 'primary' : 'secondary'}
+            variant={calibrationMode ? 'primary' : 'ghost'}
             disabled={isReadOnly}
             onClick={onToggleCalibration}
           >
@@ -180,7 +180,8 @@ export function TraceCalibrateBar({
 
           <Button
             size="sm"
-            variant="danger-subtle"
+            variant="ghost"
+            className="spaces-btn-danger-ghost"
             icon="trash"
             disabled={isReadOnly}
             onClick={onRemoveTrace}
