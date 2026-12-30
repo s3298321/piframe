@@ -47,6 +47,8 @@ import {
   getAutoFilterStatusSummary,
   getCellDataValidation,
   hasActiveColumnFilters,
+  hideCols,
+  hideRows,
   insertCol,
   insertRow,
   normalizeRange,
@@ -69,6 +71,8 @@ import {
   toggleAutoFilter,
   toggleMergeRange,
   undoHistory,
+  unhideCols,
+  unhideRows,
   validateCellInput,
   type CellCoord,
   type CellRange,
@@ -274,23 +278,55 @@ function findOffsetIndex(offsets: number[], position: number): number {
   return lo
 }
 
+function stepVisibleIndex(
+  fromIndex: number,
+  delta: number,
+  total: number,
+  hidden: ReadonlySet<number>
+): number {
+  const clampedStart = Math.min(Math.max(0, fromIndex), Math.max(0, total - 1))
+  if (delta === 0) return clampedStart
+  const step = delta > 0 ? 1 : -1
+  let idx = clampedStart + step
+  while (idx >= 0 && idx < total && hidden.has(idx)) {
+    idx += step
+  }
+  if (idx < 0 || idx >= total) {
+    return clampedStart
+  }
+  return idx
+}
+
 function stepVisibleRow(
   fromRow: number,
   delta: number,
   totalRows: number,
   hiddenRows: ReadonlySet<number>
 ): number {
-  const clampedStart = Math.min(Math.max(0, fromRow), Math.max(0, totalRows - 1))
-  if (delta === 0) return clampedStart
-  const step = delta > 0 ? 1 : -1
-  let r = clampedStart + step
-  while (r >= 0 && r < totalRows && hiddenRows.has(r)) {
-    r += step
+  return stepVisibleIndex(fromRow, delta, totalRows, hiddenRows)
+}
+
+function stepVisibleCol(
+  fromCol: number,
+  delta: number,
+  totalCols: number,
+  hiddenCols: ReadonlySet<number>
+): number {
+  return stepVisibleIndex(fromCol, delta, totalCols, hiddenCols)
+}
+
+function findNearestVisibleIndex(
+  fromIndex: number,
+  total: number,
+  hidden: ReadonlySet<number>
+): number {
+  const clamped = Math.min(Math.max(0, fromIndex), Math.max(0, total - 1))
+  if (!hidden.has(clamped)) return clamped
+  for (let offset = 1; offset < total; offset++) {
+    if (clamped + offset < total && !hidden.has(clamped + offset)) return clamped + offset
+    if (clamped - offset >= 0 && !hidden.has(clamped - offset)) return clamped - offset
   }
-  if (r < 0 || r >= totalRows) {
-    return clampedStart
-  }
-  return r
+  return 0
 }
 
 function clampMenuCoords(x: number, y: number, width = 196, height = 260): { x: number; y: number } {
@@ -467,16 +503,24 @@ export function SpreadsheetEditor({
   const totalRows = Math.max(activeSheet.rowCount, MIN_ROWS)
   const totalCols = Math.max(activeSheet.colCount, MIN_COLS)
 
+  const hiddenColSet = useMemo(() => new Set(activeSheet.hiddenCols ?? []), [activeSheet.hiddenCols])
+  const hiddenColSetRef = useRef(hiddenColSet)
+  hiddenColSetRef.current = hiddenColSet
+
   const colOffsets = useMemo(() => {
     const offsets = new Array<number>(totalCols + 1)
     offsets[0] = 0
     for (let c = 0; c < totalCols; c++) {
-      const overrideWidth = resizingCol && resizingCol.col === c ? resizingCol.width : undefined
-      const width = overrideWidth ?? activeSheet.colWidths[c] ?? DEFAULT_COL_WIDTH
-      offsets[c + 1] = offsets[c]! + Math.max(MIN_COL_WIDTH, width)
+      if (hiddenColSet.has(c)) {
+        offsets[c + 1] = offsets[c]!
+      } else {
+        const overrideWidth = resizingCol && resizingCol.col === c ? resizingCol.width : undefined
+        const width = overrideWidth ?? activeSheet.colWidths[c] ?? DEFAULT_COL_WIDTH
+        offsets[c + 1] = offsets[c]! + Math.max(MIN_COL_WIDTH, width)
+      }
     }
     return offsets
-  }, [totalCols, activeSheet.colWidths, resizingCol])
+  }, [totalCols, activeSheet.colWidths, resizingCol, hiddenColSet])
 
   const hiddenRowSet = useMemo(() => new Set(activeSheet.hiddenRows ?? []), [activeSheet.hiddenRows])
   const hiddenRowSetRef = useRef(hiddenRowSet)
@@ -828,7 +872,10 @@ export function SpreadsheetEditor({
           move.dRow !== 0
             ? stepVisibleRow(current.row, move.dRow, totalRows, hiddenRowSetRef.current)
             : Math.min(Math.max(0, current.row), totalRows - 1)
-        const nextCol = Math.min(Math.max(0, current.col + move.dCol), totalCols - 1)
+        const nextCol =
+          move.dCol !== 0
+            ? stepVisibleCol(current.col, move.dCol, totalCols, hiddenColSetRef.current)
+            : Math.min(Math.max(0, current.col), totalCols - 1)
         setAnchor({ row: nextRow, col: nextCol })
         setFocusCell({ row: nextRow, col: nextCol })
         scrollCellIntoView(nextRow, nextCol)
@@ -863,7 +910,10 @@ export function SpreadsheetEditor({
         pending.move.dRow !== 0
           ? stepVisibleRow(pending.row, pending.move.dRow, totalRows, hiddenRowSetRef.current)
           : Math.min(Math.max(0, pending.row), totalRows - 1)
-      const nextCol = Math.min(Math.max(0, pending.col + pending.move.dCol), totalCols - 1)
+      const nextCol =
+        pending.move.dCol !== 0
+          ? stepVisibleCol(pending.col, pending.move.dCol, totalCols, hiddenColSetRef.current)
+          : Math.min(Math.max(0, pending.col), totalCols - 1)
       setAnchor({ row: nextRow, col: nextCol })
       setFocusCell({ row: nextRow, col: nextCol })
       scrollCellIntoView(nextRow, nextCol)
@@ -1009,6 +1059,60 @@ export function SpreadsheetEditor({
     (colIdx: number): void => {
       const next = deleteCol(workbook, safeSheetIndex, colIdx)
       commitWorkbook(next)
+    },
+    [workbook, safeSheetIndex, commitWorkbook]
+  )
+
+  const handleHideCols = useCallback(
+    (colsToHide: readonly number[]): void => {
+      if (colsToHide.length === 0) return
+      const next = hideCols(workbook, safeSheetIndex, colsToHide)
+      if (next === workbook) return
+      commitWorkbook(next)
+      const nextHidden = new Set(next.sheets[safeSheetIndex]?.hiddenCols ?? [])
+      if (nextHidden.has(anchor.col) || nextHidden.has(focusCell.col)) {
+        const nextCol = findNearestVisibleIndex(anchor.col, totalCols, nextHidden)
+        setAnchor({ row: anchor.row, col: nextCol })
+        setFocusCell({ row: anchor.row, col: nextCol })
+      }
+      viewportRef.current?.focus()
+    },
+    [workbook, safeSheetIndex, commitWorkbook, anchor.row, anchor.col, focusCell.col, totalCols]
+  )
+
+  const handleUnhideCols = useCallback(
+    (colsToUnhide?: readonly number[]): void => {
+      const next = unhideCols(workbook, safeSheetIndex, colsToUnhide)
+      if (next === workbook) return
+      commitWorkbook(next)
+      viewportRef.current?.focus()
+    },
+    [workbook, safeSheetIndex, commitWorkbook]
+  )
+
+  const handleHideRows = useCallback(
+    (rowsToHide: readonly number[]): void => {
+      if (rowsToHide.length === 0) return
+      const next = hideRows(workbook, safeSheetIndex, rowsToHide)
+      if (next === workbook) return
+      commitWorkbook(next)
+      const nextHidden = new Set(next.sheets[safeSheetIndex]?.hiddenRows ?? [])
+      if (nextHidden.has(anchor.row) || nextHidden.has(focusCell.row)) {
+        const nextRow = findNearestVisibleIndex(anchor.row, totalRows, nextHidden)
+        setAnchor({ row: nextRow, col: anchor.col })
+        setFocusCell({ row: nextRow, col: anchor.col })
+      }
+      viewportRef.current?.focus()
+    },
+    [workbook, safeSheetIndex, commitWorkbook, anchor.row, anchor.col, focusCell.row, totalRows]
+  )
+
+  const handleUnhideRows = useCallback(
+    (rowsToUnhide?: readonly number[]): void => {
+      const next = unhideRows(workbook, safeSheetIndex, rowsToUnhide)
+      if (next === workbook) return
+      commitWorkbook(next)
+      viewportRef.current?.focus()
     },
     [workbook, safeSheetIndex, commitWorkbook]
   )
@@ -1321,13 +1425,21 @@ export function SpreadsheetEditor({
             dRow !== 0
               ? stepVisibleRow(focusCell.row, dRow, totalRows, hiddenRowSetRef.current)
               : focusCell.row
-          selectRange(anchor, { row: nextRow, col: focusCell.col + dCol })
+          const nextCol =
+            dCol !== 0
+              ? stepVisibleCol(focusCell.col, dCol, totalCols, hiddenColSetRef.current)
+              : focusCell.col
+          selectRange(anchor, { row: nextRow, col: nextCol })
         } else {
           const nextRow =
             dRow !== 0
               ? stepVisibleRow(anchor.row, dRow, totalRows, hiddenRowSetRef.current)
               : anchor.row
-          const next = { row: nextRow, col: anchor.col + dCol }
+          const nextCol =
+            dCol !== 0
+              ? stepVisibleCol(anchor.col, dCol, totalCols, hiddenColSetRef.current)
+              : anchor.col
+          const next = { row: nextRow, col: nextCol }
           selectRange(next, next)
         }
         return
@@ -1336,7 +1448,8 @@ export function SpreadsheetEditor({
       if (key === 'Tab') {
         event.preventDefault()
         const dCol = event.shiftKey ? -1 : 1
-        const next = { row: anchor.row, col: anchor.col + dCol }
+        const nextCol = stepVisibleCol(anchor.col, dCol, totalCols, hiddenColSetRef.current)
+        const next = { row: anchor.row, col: nextCol }
         selectRange(next, next)
         return
       }
@@ -1596,7 +1709,7 @@ export function SpreadsheetEditor({
       const top = rowOffsets[row] ?? 0
       const width = (colOffsets[endCol + 1] ?? left + DEFAULT_COL_WIDTH) - left
       const height = (rowOffsets[endRow + 1] ?? top + DEFAULT_ROW_HEIGHT) - top
-      if (height <= 0) return
+      if (height <= 0 || width <= 0) return
       items.push({
         row,
         col,
@@ -1627,6 +1740,7 @@ export function SpreadsheetEditor({
     for (let r = visibleWindow.startRow; r <= visibleWindow.endRow; r++) {
       if (hiddenRowSet.has(r)) continue
       for (let c = visibleWindow.startCol; c <= visibleWindow.endCol; c++) {
+        if (hiddenColSet.has(c)) continue
         const key = `${r}:${c}`
         if (addedAnchors.has(key) || mergeLookup.coveredSet.has(key)) continue
         const merge = mergeLookup.anchorMap.get(key)
@@ -1643,14 +1757,17 @@ export function SpreadsheetEditor({
     rowOffsets,
     totalRows,
     totalCols,
-    hiddenRowSet
+    hiddenRowSet,
+    hiddenColSet
   ])
 
   const visibleCols = useMemo(() => {
     const cols: number[] = []
-    for (let c = visibleWindow.startCol; c <= visibleWindow.endCol; c++) cols.push(c)
+    for (let c = visibleWindow.startCol; c <= visibleWindow.endCol; c++) {
+      if (!hiddenColSet.has(c)) cols.push(c)
+    }
     return cols
-  }, [visibleWindow.startCol, visibleWindow.endCol])
+  }, [visibleWindow.startCol, visibleWindow.endCol, hiddenColSet])
 
   const visibleRows = useMemo(() => {
     const rows: number[] = []
@@ -2096,7 +2213,10 @@ export function SpreadsheetEditor({
                 tooltip="Ask about selected cells in chat"
                 onClick={() => {
                   const rangeRef = formatRangeRef(selection)
-                  const tsv = serializeRangeToTsv(activeSheet, selection, { skipHiddenRows: true })
+                  const tsv = serializeRangeToTsv(activeSheet, selection, {
+                    skipHiddenRows: true,
+                    skipHiddenCols: true
+                  })
                   const body = tsv.trim().length > 0 ? tsv : '(empty selection)'
                   onAskAbout({
                     text: `Sheet "${activeSheet.name}" (${rangeRef}):\n${body}`,
@@ -2255,10 +2375,14 @@ export function SpreadsheetEditor({
               const left = ROW_HEADER_WIDTH + (colOffsets[c] ?? 0)
               const width = (colOffsets[c + 1] ?? left + DEFAULT_COL_WIDTH) - (colOffsets[c] ?? 0)
               const isSelected = c >= selection.startCol && c <= selection.endCol
+              const hasHiddenRight = hiddenColSet.has(c + 1)
+              const hasHiddenLeft = c > 0 && hiddenColSet.has(c - 1)
               return (
                 <div
                   key={c}
-                  className={`sheet-col-header${isSelected ? ' selected' : ''}`}
+                  className={`sheet-col-header${isSelected ? ' selected' : ''}${
+                    hasHiddenRight ? ' hidden-gap-right' : ''
+                  }${hasHiddenLeft ? ' hidden-gap-left' : ''}`}
                   style={{ left, width, height: COL_HEADER_HEIGHT }}
                   role="columnheader"
                   data-col-header={c}
@@ -2311,12 +2435,15 @@ export function SpreadsheetEditor({
                 r > autoFilter.range.startRow &&
                 r <= autoFilter.range.endRow
               const hasHiddenBelow = hiddenRowSet.has(r + 1)
+              const hasHiddenAbove = r > 0 && hiddenRowSet.has(r - 1)
               return (
                 <div
                   key={r}
                   className={`sheet-row-header${isSelected ? ' selected' : ''}${
                     isFilteredRow ? ' filtered' : ''
-                  }${hasHiddenBelow ? ' hidden-gap-below' : ''}`}
+                  }${hasHiddenBelow ? ' hidden-gap-below' : ''}${
+                    hasHiddenAbove ? ' hidden-gap-above' : ''
+                  }`}
                   style={{ top, width: ROW_HEADER_WIDTH, height }}
                   role="rowheader"
                   data-row-header={r}
@@ -3061,7 +3188,10 @@ export function SpreadsheetEditor({
                     onClick={() => {
                       setContextMenu(null)
                       const rangeRef = formatRangeRef(selection)
-                      const tsv = serializeRangeToTsv(activeSheet, selection, { skipHiddenRows: true })
+                      const tsv = serializeRangeToTsv(activeSheet, selection, {
+                        skipHiddenRows: true,
+                        skipHiddenCols: true
+                      })
                       const body = tsv.trim().length > 0 ? tsv : '(empty selection)'
                       onAskAbout({
                         text: `Sheet "${activeSheet.name}" (${rangeRef}):\n${body}`,
@@ -3081,186 +3211,318 @@ export function SpreadsheetEditor({
             </>
           )}
 
-          {contextMenu.kind === 'row' && (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  handleInsertRowAt(contextMenu.row)
-                }}
-              >
-                Insert row above
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item danger"
-                onClick={() => {
-                  setContextMenu(null)
-                  handleDeleteRowAt(contextMenu.row)
-                }}
-              >
-                Delete row
-              </button>
-              <div className="sheet-context-sep" />
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  handleClearSelection()
-                }}
-              >
-                Clear row contents
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  void copySelectionToClipboard()
-                }}
-              >
-                Copy
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  void pasteFromClipboard()
-                }}
-              >
-                Paste
-              </button>
-            </>
-          )}
+          {contextMenu.kind === 'row' &&
+            (() => {
+              const targetRows: number[] = []
+              if (contextMenu.row >= selection.startRow && contextMenu.row <= selection.endRow) {
+                for (let r = selection.startRow; r <= selection.endRow; r++) {
+                  if (!hiddenRowSet.has(r)) targetRows.push(r)
+                }
+              } else {
+                targetRows.push(contextMenu.row)
+              }
+              const adjacentHiddenRows: number[] = []
+              const scanStart = Math.max(0, Math.min(selection.startRow, contextMenu.row) - 1)
+              const scanEnd = Math.min(totalRows - 1, Math.max(selection.endRow, contextMenu.row) + 1)
+              for (let r = scanStart; r <= scanEnd; r++) {
+                if (hiddenRowSet.has(r)) adjacentHiddenRows.push(r)
+              }
+              let lo = scanStart
+              while (lo > 0 && hiddenRowSet.has(lo - 1) && adjacentHiddenRows.includes(lo)) {
+                lo--
+                adjacentHiddenRows.push(lo)
+              }
+              let hi = scanEnd
+              while (hi < totalRows - 1 && hiddenRowSet.has(hi + 1) && adjacentHiddenRows.includes(hi)) {
+                hi++
+                adjacentHiddenRows.push(hi)
+              }
 
-          {contextMenu.kind === 'col' && (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  handleInsertColAt(contextMenu.col)
-                }}
-              >
-                Insert column left
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item danger"
-                onClick={() => {
-                  setContextMenu(null)
-                  handleDeleteColAt(contextMenu.col)
-                }}
-              >
-                Delete column
-              </button>
-              <div className="sheet-context-sep" />
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  handleSort('asc', contextMenu.col)
-                }}
-              >
-                Sort A to Z
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  handleSort('desc', contextMenu.col)
-                }}
-              >
-                Sort Z to A
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  handleToggleAutoFilter()
-                }}
-              >
-                <span>{autoFilterActive ? 'Turn Off Filter' : 'Filter'}</span>
-                <span className="workspace-menu-hint">{modSymbol}⇧L</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  setDvDialogOpen(true)
-                }}
-              >
-                <span>Data Validation…</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  setShowInvalidHighlight((prev) => !prev)
-                }}
-              >
-                <span>
-                  {showInvalidHighlight ? '✓ Highlight invalid cells' : 'Highlight invalid cells'}
-                </span>
-              </button>
-              <div className="sheet-context-sep" />
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  handleClearSelection()
-                }}
-              >
-                Clear column contents
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  void copySelectionToClipboard()
-                }}
-              >
-                Copy
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="sheet-context-item"
-                onClick={() => {
-                  setContextMenu(null)
-                  void pasteFromClipboard()
-                }}
-              >
-                Paste
-              </button>
-            </>
-          )}
+              return (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      handleInsertRowAt(contextMenu.row)
+                    }}
+                  >
+                    Insert row above
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item danger"
+                    onClick={() => {
+                      setContextMenu(null)
+                      handleDeleteRowAt(contextMenu.row)
+                    }}
+                  >
+                    Delete row
+                  </button>
+                  <div className="sheet-context-sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      handleHideRows(targetRows)
+                    }}
+                  >
+                    {targetRows.length > 1 ? 'Hide rows' : 'Hide row'}
+                  </button>
+                  {adjacentHiddenRows.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="sheet-context-item"
+                      onClick={() => {
+                        setContextMenu(null)
+                        handleUnhideRows(adjacentHiddenRows)
+                      }}
+                    >
+                      Unhide rows
+                    </button>
+                  )}
+                  {hiddenRowSet.size > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="sheet-context-item"
+                      onClick={() => {
+                        setContextMenu(null)
+                        handleUnhideRows()
+                      }}
+                    >
+                      Unhide all rows
+                    </button>
+                  )}
+                  <div className="sheet-context-sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      handleClearSelection()
+                    }}
+                  >
+                    Clear row contents
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      void copySelectionToClipboard()
+                    }}
+                  >
+                    Copy
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      void pasteFromClipboard()
+                    }}
+                  >
+                    Paste
+                  </button>
+                </>
+              )
+            })()}
+
+          {contextMenu.kind === 'col' &&
+            (() => {
+              const targetCols: number[] = []
+              if (contextMenu.col >= selection.startCol && contextMenu.col <= selection.endCol) {
+                for (let c = selection.startCol; c <= selection.endCol; c++) {
+                  if (!hiddenColSet.has(c)) targetCols.push(c)
+                }
+              } else {
+                targetCols.push(contextMenu.col)
+              }
+              const adjacentHiddenCols: number[] = []
+              const scanStart = Math.max(0, Math.min(selection.startCol, contextMenu.col) - 1)
+              const scanEnd = Math.min(totalCols - 1, Math.max(selection.endCol, contextMenu.col) + 1)
+              for (let c = scanStart; c <= scanEnd; c++) {
+                if (hiddenColSet.has(c)) adjacentHiddenCols.push(c)
+              }
+              let lo = scanStart
+              while (lo > 0 && hiddenColSet.has(lo - 1) && adjacentHiddenCols.includes(lo)) {
+                lo--
+                adjacentHiddenCols.push(lo)
+              }
+              let hi = scanEnd
+              while (hi < totalCols - 1 && hiddenColSet.has(hi + 1) && adjacentHiddenCols.includes(hi)) {
+                hi++
+                adjacentHiddenCols.push(hi)
+              }
+
+              return (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      handleInsertColAt(contextMenu.col)
+                    }}
+                  >
+                    Insert column left
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item danger"
+                    onClick={() => {
+                      setContextMenu(null)
+                      handleDeleteColAt(contextMenu.col)
+                    }}
+                  >
+                    Delete column
+                  </button>
+                  <div className="sheet-context-sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      handleHideCols(targetCols)
+                    }}
+                  >
+                    {targetCols.length > 1 ? 'Hide columns' : 'Hide column'}
+                  </button>
+                  {adjacentHiddenCols.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="sheet-context-item"
+                      onClick={() => {
+                        setContextMenu(null)
+                        handleUnhideCols(adjacentHiddenCols)
+                      }}
+                    >
+                      Unhide columns
+                    </button>
+                  )}
+                  {hiddenColSet.size > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="sheet-context-item"
+                      onClick={() => {
+                        setContextMenu(null)
+                        handleUnhideCols()
+                      }}
+                    >
+                      Unhide all columns
+                    </button>
+                  )}
+                  <div className="sheet-context-sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      handleSort('asc', contextMenu.col)
+                    }}
+                  >
+                    Sort A to Z
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      handleSort('desc', contextMenu.col)
+                    }}
+                  >
+                    Sort Z to A
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      handleToggleAutoFilter()
+                    }}
+                  >
+                    <span>{autoFilterActive ? 'Turn Off Filter' : 'Filter'}</span>
+                    <span className="workspace-menu-hint">{modSymbol}⇧L</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      setDvDialogOpen(true)
+                    }}
+                  >
+                    <span>Data Validation…</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      setShowInvalidHighlight((prev) => !prev)
+                    }}
+                  >
+                    <span>
+                      {showInvalidHighlight ? '✓ Highlight invalid cells' : 'Highlight invalid cells'}
+                    </span>
+                  </button>
+                  <div className="sheet-context-sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      handleClearSelection()
+                    }}
+                  >
+                    Clear column contents
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      void copySelectionToClipboard()
+                    }}
+                  >
+                    Copy
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sheet-context-item"
+                    onClick={() => {
+                      setContextMenu(null)
+                      void pasteFromClipboard()
+                    }}
+                  >
+                    Paste
+                  </button>
+                </>
+              )
+            })()}
         </div>
       )}
     </div>

@@ -1176,3 +1176,23 @@
   align-items: center;
   gap: 8px;
 }
+
+/* ============================================================================
+   Hidden Columns / Rows Gap Indicators
+   ============================================================================ */
+
+.sheet-col-header.hidden-gap-right {
+  box-shadow: inset -3px 0 0 0 var(--accent);
+}
+
+.sheet-col-header.hidden-gap-left {
+  box-shadow: inset 3px 0 0 0 var(--accent);
+}
+
+.sheet-col-header.hidden-gap-left.hidden-gap-right {
+  box-shadow: inset 3px 0 0 0 var(--accent), inset -3px 0 0 0 var(--accent);
+}
+
+.sheet-row-header.hidden-gap-above {
+  box-shadow: inset 0 3px 0 0 var(--accent);
+}
