@@ -84,6 +84,10 @@ describe('Chat layout CSS constraints', () => {
     expect(chatCss).toMatch(
       /\.chat-thinking-body\s*\{[^}]*color:\s*var\(--muted\);[^}]*max-height:\s*220px;[^}]*overflow-y:\s*auto;/
     )
+    // Must outrank .chat-turn.assistant .prose (0,3,0) imported later in styles.css so 0.78rem applies.
+    expect(chatCss).toMatch(
+      /\.chat-turn\.assistant\s+\.chat-thinking-body\s+\.chat-body\.prose\s*\{[^}]*font-size:\s*inherit;/
+    )
     expect(chatCss).toMatch(
       /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.chat-thinking-toggle[\s\S]*?\.chat-thinking\.streaming\s+\.chat-thinking-label[\s\S]*?animation:\s*none;[\s\S]*?transition:\s*none;/
     )

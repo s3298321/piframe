@@ -898,6 +898,92 @@ describe('SideChatPanel', () => {
     expect(assistantTurns[1]!.querySelector('.chat-thinking')).toBeNull()
   })
 
+  it('preserves a manually expanded ThinkingBlock when streaming finishes and transitions into a finalized ChatTurn', () => {
+    const u1: PiChatMessage = { id: 'u1', role: 'user', text: 'explain this', timestamp: 1000 }
+    const renderWith = (overrides: Partial<PiChatState>): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState(overrides)}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    // Answer is streaming; ThinkingBlock auto-collapsed to "Thought".
+    renderWith({
+      streaming: true,
+      messages: [u1],
+      streamingThinking: 'Careful reasoning trace',
+      streamingText: 'Draft answer…'
+    })
+
+    const streamingToggle = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(streamingToggle.getAttribute('aria-expanded')).toBe('false')
+
+    // User manually opens Thought to read while answer is still streaming.
+    act(() => {
+      streamingToggle.click()
+    })
+    expect(streamingToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.chat-thinking-body')?.textContent).toContain(
+      'Careful reasoning trace'
+    )
+
+    // message_end swaps partial turn into finalized ChatTurn: must remain open (not snap shut).
+    renderWith({
+      streaming: false,
+      messages: [
+        u1,
+        {
+          id: 'a1-live',
+          role: 'assistant',
+          text: 'Final answer.',
+          thinking: 'Careful reasoning trace',
+          timestamp: 1005
+        }
+      ],
+      streamingThinking: null,
+      streamingText: null
+    })
+
+    const finalizedToggle = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(finalizedToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.chat-thinking-body')?.textContent).toContain(
+      'Careful reasoning trace'
+    )
+
+    // agent_end reloads persisted message with new UUID: still stays open.
+    renderWith({
+      streaming: false,
+      messages: [
+        u1,
+        {
+          id: 'a1-persisted-uuid',
+          role: 'assistant',
+          text: 'Final answer.',
+          thinking: 'Careful reasoning trace',
+          timestamp: 1005
+        }
+      ],
+      streamingThinking: null,
+      streamingText: null
+    })
+
+    expect(
+      container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!.getAttribute('aria-expanded')
+    ).toBe('true')
+  })
+
   it('fetches full tool output on demand when expanding a truncated tool card and caches the result', async () => {
     const fullOutput = 'START full untruncated payload END'
     const getToolResultOutput = vi.fn(async () => fullOutput)

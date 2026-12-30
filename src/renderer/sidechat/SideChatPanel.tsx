@@ -603,25 +603,32 @@ function MessageToolCalls({
 function ThinkingBlock({
   thinking,
   streaming = false,
+  expandedOverride,
+  onToggleExpanded,
   vaultPath,
   onOpenVaultFile
 }: {
   thinking: string
   streaming?: boolean
+  expandedOverride?: boolean
+  onToggleExpanded?: (nextExpanded: boolean) => void
   vaultPath?: string
   onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
 }): JSX.Element | null {
   const trimmed = thinking.trim()
-  const [expanded, setExpanded] = useState(Boolean(streaming))
+  const [localExpanded, setLocalExpanded] = useState(
+    expandedOverride !== undefined ? expandedOverride : Boolean(streaming)
+  )
   const userToggledRef = useRef(false)
   const pinnedRef = useRef(true)
   const bodyRef = useRef<HTMLDivElement>(null)
+  const expanded = expandedOverride !== undefined ? expandedOverride : localExpanded
 
   useEffect(() => {
-    if (!userToggledRef.current) {
-      setExpanded(Boolean(streaming))
+    if (expandedOverride === undefined && !userToggledRef.current) {
+      setLocalExpanded(Boolean(streaming))
     }
-  }, [streaming])
+  }, [streaming, expandedOverride])
 
   useEffect(() => {
     if (!streaming || !expanded) return
@@ -644,8 +651,10 @@ function ThinkingBlock({
         className="chat-thinking-toggle"
         aria-expanded={expanded}
         onClick={() => {
+          const next = !expanded
           userToggledRef.current = true
-          setExpanded((open) => !open)
+          setLocalExpanded(next)
+          onToggleExpanded?.(next)
         }}
       >
         <span className="chat-thinking-label">{label}</span>
@@ -827,6 +836,8 @@ const ChatTurn = memo(function ChatTurn({
   message,
   tools,
   thinking,
+  thinkingExpanded,
+  onToggleThinking,
   sessionId,
   vaultPath,
   providerLabel,
@@ -841,6 +852,8 @@ const ChatTurn = memo(function ChatTurn({
   message: PiChatMessage
   tools?: PiToolActivity[]
   thinking?: string
+  thinkingExpanded?: boolean
+  onToggleThinking?: (nextExpanded: boolean) => void
   sessionId: string | null
   vaultPath: string
   providerLabel?: string
@@ -953,6 +966,8 @@ const ChatTurn = memo(function ChatTurn({
       {hasThinking && (
         <ThinkingBlock
           thinking={effectiveThinking}
+          expandedOverride={thinkingExpanded}
+          onToggleExpanded={onToggleThinking}
           vaultPath={vaultPath}
           onOpenVaultFile={onOpenVaultFile}
         />
@@ -1112,6 +1127,12 @@ export default function SideChatPanel({
   const [confirmDelete, setConfirmDelete] = useState<PiSessionSummary | null>(null)
   const [answerOffer, setAnswerOffer] = useState<AnswerOffer | null>(null)
   const [attachmentsBySession, setAttachmentsBySession] = useState<Record<string, ChatAttachment[]>>({})
+  const [thinkingExpandedBySlot, setThinkingExpandedBySlot] = useState<Record<string, boolean>>({})
+  const setThinkingSlotExpanded = useCallback((slotKey: string, nextExpanded: boolean) => {
+    setThinkingExpandedBySlot((current) =>
+      current[slotKey] === nextExpanded ? current : { ...current, [slotKey]: nextExpanded }
+    )
+  }, [])
   const [stagingMedia, setStagingMedia] = useState(false)
   const [mediaNotice, setMediaNotice] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
@@ -1142,6 +1163,7 @@ export default function SideChatPanel({
 
   useEffect(() => {
     setAttachmentsBySession({})
+    setThinkingExpandedBySlot({})
     setMediaNotice(null)
     setDragActive(false)
     dragDepthRef.current = 0
@@ -1290,6 +1312,20 @@ export default function SideChatPanel({
       const existing = next[migration.to] ?? []
       next[migration.to] = [...source, ...existing]
       return next
+    })
+    setThinkingExpandedBySlot((current) => {
+      const prefix = `${migration.from}:`
+      let changed = false
+      const next: Record<string, boolean> = {}
+      for (const [k, v] of Object.entries(current)) {
+        if (k.startsWith(prefix)) {
+          changed = true
+          next[`${migration.to}:${k.slice(prefix.length)}`] = v
+        } else {
+          next[k] = v
+        }
+      }
+      return changed ? next : current
     })
   }, [chat.activeId, chat.lastMaterialized])
 
@@ -2218,24 +2254,29 @@ export default function SideChatPanel({
               </div>
             )}
 
-            {displayTurns.map((turn) => (
-              <ChatTurn
-                key={turn.key}
-                message={turn.message}
-                tools={turn.tools}
-                thinking={turn.thinking}
-                sessionId={chat.activeId}
-                vaultPath={vaultPath}
-                providerLabel={turn.message.provider}
-                fresh={settled?.id === chat.activeId && turn.messageIndex >= settled.count}
-                pendingToolCallId={pendingChatBlockToolCallId}
-                extensions={extensions}
-                themeState={themeState}
-                moduleLoader={moduleLoader}
-                onOpenImage={setLightboxImage}
-                onOpenVaultFile={onOpenVaultFile}
-              />
-            ))}
+            {displayTurns.map((turn, turnIndex) => {
+              const slotKey = `${chat.activeId ?? 'draft'}:${turnIndex}`
+              return (
+                <ChatTurn
+                  key={turn.key}
+                  message={turn.message}
+                  tools={turn.tools}
+                  thinking={turn.thinking}
+                  thinkingExpanded={thinkingExpandedBySlot[slotKey]}
+                  onToggleThinking={(next) => setThinkingSlotExpanded(slotKey, next)}
+                  sessionId={chat.activeId}
+                  vaultPath={vaultPath}
+                  providerLabel={turn.message.provider}
+                  fresh={settled?.id === chat.activeId && turn.messageIndex >= settled.count}
+                  pendingToolCallId={pendingChatBlockToolCallId}
+                  extensions={extensions}
+                  themeState={themeState}
+                  moduleLoader={moduleLoader}
+                  onOpenImage={setLightboxImage}
+                  onOpenVaultFile={onOpenVaultFile}
+                />
+              )
+            })}
 
             {chat.pendingExtensionDialog && (
               <ExtensionDialog
@@ -2320,9 +2361,18 @@ export default function SideChatPanel({
                 >
                   {hasStreamingThinking && (
                     <ThinkingBlock
-                      key={`${chat.activeId ?? 'draft'}:${chat.messages.length}`}
+                      key={`${chat.activeId ?? 'draft'}:${displayTurns.length}`}
                       thinking={chat.streamingThinking!}
                       streaming={isActivelyThinking}
+                      expandedOverride={
+                        thinkingExpandedBySlot[`${chat.activeId ?? 'draft'}:${displayTurns.length}`]
+                      }
+                      onToggleExpanded={(next) =>
+                        setThinkingSlotExpanded(
+                          `${chat.activeId ?? 'draft'}:${displayTurns.length}`,
+                          next
+                        )
+                      }
                       vaultPath={vaultPath}
                       onOpenVaultFile={onOpenVaultFile}
                     />

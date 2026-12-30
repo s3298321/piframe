@@ -220,18 +220,18 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.chat-thinking-body .chat-body.prose {
+.chat-turn.assistant .chat-thinking-body .chat-body.prose {
   color: inherit;
   font-size: inherit;
   line-height: inherit;
 }
-.chat-thinking-body .chat-body.prose :is(p, ul, ol, pre, blockquote) {
+.chat-turn.assistant .chat-thinking-body .chat-body.prose :is(p, ul, ol, pre, blockquote) {
   margin: 0.3rem 0;
 }
-.chat-thinking-body .chat-body.prose > :first-child {
+.chat-turn.assistant .chat-thinking-body .chat-body.prose > :first-child {
   margin-top: 0;
 }
-.chat-thinking-body .chat-body.prose > :last-child {
+.chat-turn.assistant .chat-thinking-body .chat-body.prose > :last-child {
   margin-bottom: 0;
 }
 
