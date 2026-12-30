@@ -7,11 +7,13 @@ import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import {
   addSheet,
+  applyRangeBorders,
   applyRangeStyle,
   autoFitColumnWidths,
   clearAllAutoFilters,
   clearDataValidation,
   clearRange,
+  clearRangeFormatting,
   colIndexToLetters,
   colLettersToIndex,
   copyRangeWithFormulaShift,
@@ -70,6 +72,10 @@ import {
   waitForInFlightSpreadsheetWrite
 } from '../shared/spreadsheet-view-state'
 import type {
+  SpreadsheetBorderPreset,
+  SpreadsheetBorderSide,
+  SpreadsheetBorderStyle,
+  SpreadsheetCellBorders,
   SpreadsheetCellData,
   SpreadsheetCellStyle,
   SpreadsheetColumnFilter,
@@ -1046,18 +1052,88 @@ interface ExcelEditParams {
   operations: Array<Record<string, unknown>>
 }
 
+const VALID_BORDER_STYLE_ENUM = new Set<SpreadsheetBorderStyle>([
+  'thin',
+  'medium',
+  'thick',
+  'dashed',
+  'dotted',
+  'double'
+])
+
+const VALID_BORDER_PRESET_ENUM = new Set<SpreadsheetBorderPreset>([
+  'all',
+  'outer',
+  'inner',
+  'top',
+  'bottom',
+  'left',
+  'right',
+  'topAndBottom',
+  'topAndDoubleBottom',
+  'none'
+])
+
+function normalizeBorderSideInput(
+  raw: unknown,
+  label: string
+): SpreadsheetBorderSide | undefined {
+  if (raw === null || raw === undefined) return undefined
+  if (!isRecord(raw)) {
+    throw new Error(`${label} must be an object { style, color? } or null.`)
+  }
+  const styleVal = raw.style
+  if (typeof styleVal !== 'string' || !VALID_BORDER_STYLE_ENUM.has(styleVal as SpreadsheetBorderStyle)) {
+    throw new Error(
+      `${label}.style must be one of thin, medium, thick, dashed, dotted, double.`
+    )
+  }
+  let color: string | undefined
+  if (Object.prototype.hasOwnProperty.call(raw, 'color')) {
+    const c = raw.color
+    if (c === null || c === '' || c === undefined) {
+      color = undefined
+    } else if (typeof c === 'string') {
+      color = c.trim()
+    } else {
+      throw new Error(`${label}.color must be a hex color string or null.`)
+    }
+  }
+  return color ? { style: styleVal as SpreadsheetBorderStyle, color } : { style: styleVal as SpreadsheetBorderStyle }
+}
+
 function normalizeStylePatch(raw: unknown, label: string): Partial<SpreadsheetCellStyle> {
   if (!isRecord(raw)) {
     throw new Error(`${label}: style must be an object.`)
   }
   const patch: Partial<SpreadsheetCellStyle> = {}
-  const boolKeys = ['bold', 'italic', 'underline', 'wrap'] as const
+  const boolKeys = ['bold', 'italic', 'underline', 'strike', 'wrap'] as const
   for (const key of boolKeys) {
     if (Object.prototype.hasOwnProperty.call(raw, key)) {
       const val = raw[key]
       if (val === null || val === undefined || val === false) patch[key] = false
       else if (val === true) patch[key] = true
       else throw new Error(`${label}: style.${key} must be a boolean or null.`)
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'fontSize')) {
+    const v = raw.fontSize
+    if (v === null || v === undefined) {
+      patch.fontSize = undefined
+    } else if (typeof v === 'number' && Number.isFinite(v) && v >= 6 && v <= 72) {
+      patch.fontSize = Math.round(v * 2) / 2
+    } else {
+      throw new Error(`${label}: style.fontSize must be a number between 6 and 72, or null.`)
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'fontFamily')) {
+    const v = raw.fontFamily
+    if (v === null || v === '' || v === undefined) {
+      patch.fontFamily = undefined
+    } else if (typeof v === 'string') {
+      patch.fontFamily = v.trim().slice(0, 80)
+    } else {
+      throw new Error(`${label}: style.fontFamily must be a string or null.`)
     }
   }
   if (Object.prototype.hasOwnProperty.call(raw, 'color')) {
@@ -1078,11 +1154,44 @@ function normalizeStylePatch(raw: unknown, label: string): Partial<SpreadsheetCe
     else if (v === 'left' || v === 'center' || v === 'right') patch.align = v
     else throw new Error(`${label}: style.align must be "left", "center", "right", or null.`)
   }
+  if (Object.prototype.hasOwnProperty.call(raw, 'valign')) {
+    const v = raw.valign
+    if (v === null || v === '' || v === undefined) patch.valign = undefined
+    else if (v === 'top' || v === 'middle' || v === 'bottom') patch.valign = v
+    else throw new Error(`${label}: style.valign must be "top", "middle", "bottom", or null.`)
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'indent')) {
+    const v = raw.indent
+    if (v === null || v === undefined) {
+      patch.indent = undefined
+    } else if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 15) {
+      patch.indent = v
+    } else {
+      throw new Error(`${label}: style.indent must be an integer between 0 and 15, or null.`)
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(raw, 'numFmt')) {
     const v = raw.numFmt
     if (v === null || v === '' || v === undefined) patch.numFmt = undefined
     else if (typeof v === 'string') patch.numFmt = v
     else throw new Error(`${label}: style.numFmt must be a format string (e.g. "$#,##0.00") or null.`)
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'borders')) {
+    const v = raw.borders
+    if (v === null || v === undefined) {
+      patch.borders = undefined
+    } else if (isRecord(v)) {
+      const b: SpreadsheetCellBorders = {}
+      const sides = ['top', 'right', 'bottom', 'left'] as const
+      for (const s of sides) {
+        if (Object.prototype.hasOwnProperty.call(v, s)) {
+          b[s] = normalizeBorderSideInput(v[s], `${label}: style.borders.${s}`)
+        }
+      }
+      patch.borders = b
+    } else {
+      throw new Error(`${label}: style.borders must be an object { top?, right?, bottom?, left? } or null.`)
+    }
   }
   return patch
 }
@@ -1158,6 +1267,7 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
               'appendRows',
               'fillRange',
               'clearRange',
+              'clearFormatting',
               'styleRange',
               'mergeCells',
               'unmergeCells',
@@ -1239,7 +1349,33 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
           style: {
             type: 'object',
             description:
-              'Formatting patch: { bold?, italic?, underline?, wrap?, color?, fill?, align?: "left"|"center"|"right", numFmt? }. Pass null for a field to clear it.'
+              'Formatting patch: { bold?, italic?, underline?, strike?, fontSize? (6-72), fontFamily?, wrap?, color?, fill?, align?: "left"|"center"|"right", valign?: "top"|"middle"|"bottom", indent? (0-15), numFmt?, borders?: { top?, right?, bottom?, left? } }. Pass null for a field to clear it.'
+          },
+          borderPreset: {
+            type: 'string',
+            enum: [
+              'all',
+              'outer',
+              'inner',
+              'top',
+              'bottom',
+              'left',
+              'right',
+              'topAndBottom',
+              'topAndDoubleBottom',
+              'none'
+            ],
+            description:
+              'For styleRange: apply a perimeter-aware border preset across the range (e.g. "outer", "all", "topAndDoubleBottom", "none").'
+          },
+          borderStyle: {
+            type: 'string',
+            enum: ['thin', 'medium', 'thick', 'dashed', 'dotted', 'double'],
+            description: 'For styleRange with borderPreset: line style (default: "thin").'
+          },
+          borderColor: {
+            type: 'string',
+            description: 'For styleRange with borderPreset: optional hex border color (omit for automatic ink).'
           },
           atRow: {
             type: 'integer',
@@ -1727,11 +1863,64 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 break
               }
 
+              case 'clearFormatting': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const range = parseRequiredRange(rawOp.range, `${tag}.range`)
+                wb = clearRangeFormatting(wb, sIdx, range)
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`clearFormatting(${formatRangeRef(range)})`)
+                break
+              }
+
               case 'styleRange': {
                 const sIdx = getTargetSheetIdx(rawOp.sheet)
                 const range = parseRequiredRange(rawOp.range, `${tag}.range`)
-                const patch = normalizeStylePatch(rawOp.style, `${tag} (styleRange)`)
-                wb = applyRangeStyle(wb, sIdx, range, patch)
+                const hasStyle = rawOp.style !== undefined
+                const hasPreset = rawOp.borderPreset !== undefined
+                if (!hasStyle && !hasPreset) {
+                  throw new Error(`${tag} (styleRange): provide "style" and/or "borderPreset".`)
+                }
+                if (hasStyle) {
+                  const patch = normalizeStylePatch(rawOp.style, `${tag} (styleRange)`)
+                  wb = applyRangeStyle(wb, sIdx, range, patch)
+                }
+                if (hasPreset) {
+                  const preset = rawOp.borderPreset
+                  if (
+                    typeof preset !== 'string' ||
+                    !VALID_BORDER_PRESET_ENUM.has(preset as SpreadsheetBorderPreset)
+                  ) {
+                    throw new Error(
+                      `${tag} (styleRange): invalid borderPreset "${String(preset)}".`
+                    )
+                  }
+                  let bStyle: SpreadsheetBorderStyle | undefined
+                  if (rawOp.borderStyle !== undefined) {
+                    if (
+                      typeof rawOp.borderStyle !== 'string' ||
+                      !VALID_BORDER_STYLE_ENUM.has(rawOp.borderStyle as SpreadsheetBorderStyle)
+                    ) {
+                      throw new Error(
+                        `${tag} (styleRange): invalid borderStyle "${String(rawOp.borderStyle)}".`
+                      )
+                    }
+                    bStyle = rawOp.borderStyle as SpreadsheetBorderStyle
+                  }
+                  let bColor: string | undefined
+                  if (rawOp.borderColor !== undefined && rawOp.borderColor !== null && rawOp.borderColor !== '') {
+                    if (typeof rawOp.borderColor !== 'string') {
+                      throw new Error(`${tag} (styleRange): borderColor must be a string.`)
+                    }
+                    bColor = rawOp.borderColor.trim()
+                  }
+                  wb = applyRangeBorders(
+                    wb,
+                    sIdx,
+                    range,
+                    preset as SpreadsheetBorderPreset,
+                    { style: bStyle, color: bColor }
+                  )
+                }
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`styleRange(${formatRangeRef(range)})`)
                 break

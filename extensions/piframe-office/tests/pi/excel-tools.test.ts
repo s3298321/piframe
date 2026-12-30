@@ -1317,4 +1317,148 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     expect(noBridgeRead.isError).toBe(true)
     expect(noBridgeRead.content[0]!.text).toMatch(/cannot be saved automatically/i)
   })
+
+  it('supports rich styling, borderPreset, clearFormatting, schema validation, and includeStyles readback in Pi Excel tools', async () => {
+    const opProps = (
+      editTool.parameters as {
+        properties: {
+          operations: {
+            items: {
+              properties: Record<string, { enum?: string[]; type?: string }>
+            }
+          }
+        }
+      }
+    ).properties.operations.items.properties
+
+    expect(opProps.op?.enum).toContain('clearFormatting')
+    expect(opProps.borderPreset?.enum).toContain('topAndDoubleBottom')
+    expect(opProps.borderStyle?.enum).toContain('double')
+    expect(opProps.borderColor?.type).toBe('string')
+
+    const ctx = { cwd: tempDir }
+    const res = await editTool.execute(
+      'rich-style-1',
+      {
+        path: 'reports/styled.xlsx',
+        createIfMissing: true,
+        operations: [
+          {
+            op: 'setRange',
+            startCell: 'A1',
+            values: [
+              ['Item', 'Amount'],
+              ['Revenue', 1200],
+              ['Total', '=B2']
+            ]
+          },
+          {
+            op: 'styleRange',
+            range: 'A1:B1',
+            style: {
+              bold: true,
+              strike: true,
+              fontSize: 16,
+              fontFamily: 'Georgia',
+              valign: 'top',
+              indent: 2,
+              borders: {
+                bottom: { style: 'medium', color: '#2563EB' }
+              }
+            }
+          },
+          {
+            op: 'styleRange',
+            range: 'A3:B3',
+            borderPreset: 'topAndDoubleBottom',
+            borderColor: '#1E40AF'
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(res.isError).toBeUndefined()
+
+    // Read back with includeStyles: true
+    const readRes = await readTool.execute(
+      'rich-style-read',
+      { path: 'reports/styled.xlsx', mode: 'cells', includeStyles: true },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(readRes.isError).toBeUndefined()
+    const readText = readRes.content[0]!.text
+    expect(readText).toContain('"strike": true')
+    expect(readText).toContain('"fontSize": 16')
+    expect(readText).toContain('"fontFamily": "Georgia"')
+    expect(readText).toContain('"valign": "top"')
+    expect(readText).toContain('"indent": 2')
+    expect(readText).toContain('"style": "double"')
+    expect(readText).toContain('#1E40AF')
+
+    // Invalid styling parameters fail transactionally
+    const badFont = await editTool.execute(
+      'rich-style-bad-font',
+      {
+        path: 'reports/styled.xlsx',
+        operations: [{ op: 'styleRange', range: 'A1', style: { fontSize: 200 } }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(badFont.isError).toBe(true)
+
+    const badValign = await editTool.execute(
+      'rich-style-bad-valign',
+      {
+        path: 'reports/styled.xlsx',
+        operations: [{ op: 'styleRange', range: 'A1', style: { valign: 'diagonal' } }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(badValign.isError).toBe(true)
+
+    const badPreset = await editTool.execute(
+      'rich-style-bad-preset',
+      {
+        path: 'reports/styled.xlsx',
+        operations: [{ op: 'styleRange', range: 'A1', borderPreset: 'zigzag' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(badPreset.isError).toBe(true)
+
+    // clearFormatting strips styles & borders while keeping values and formulas
+    const clearRes = await editTool.execute(
+      'rich-style-clear',
+      {
+        path: 'reports/styled.xlsx',
+        operations: [{ op: 'clearFormatting', range: 'A1:B3' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(clearRes.isError).toBeUndefined()
+
+    const afterClear = await readTool.execute(
+      'rich-style-after-clear',
+      { path: 'reports/styled.xlsx', mode: 'cells', includeStyles: true },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(afterClear.content[0]!.text).toContain('Total')
+    expect(afterClear.content[0]!.text).toContain('=B2')
+    expect(afterClear.content[0]!.text).not.toContain('"strike"')
+    expect(afterClear.content[0]!.text).not.toContain('"borders"')
+  })
 })
