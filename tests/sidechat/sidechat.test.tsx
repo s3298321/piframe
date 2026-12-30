@@ -1181,6 +1181,122 @@ describe('SideChatPanel', () => {
     expect(popover.textContent).not.toContain('Subscription Limits')
   })
 
+  it('reconciles fetchedLimits with newer live updates, logout clears, and session switches', async () => {
+    const now = Date.now()
+    const refreshSubscriptionLimits = vi.fn(async () => ({
+      providerId: 'openai-codex',
+      planLabel: 'Plus',
+      windows: [
+        {
+          id: 'primary',
+          label: '5h limit',
+          usedPercent: 30,
+          resetAt: now + 7_200_000,
+          windowSeconds: 18000,
+          status: 'ok' as const
+        }
+      ],
+      source: 'api' as const,
+      updatedAt: now + 100
+    }))
+
+    ;(window as unknown as { piframe?: unknown }).piframe = {
+      pi: {
+        refreshSubscriptionLimits
+      }
+    }
+
+    const codexLive = (overrides: Record<string, unknown> = {}) => ({
+      sessionId: 'session-1',
+      sessionFile: '/tmp/session-1.jsonl',
+      model: {
+        provider: 'openai-codex',
+        id: 'gpt-5.1-codex',
+        name: 'GPT-5.1 Codex',
+        reasoning: true,
+        input: ['text' as const],
+        contextWindow: 200000,
+        maxTokens: 16384,
+        available: true
+      },
+      thinkingLevel: 'medium' as const,
+      availableThinkingLevels: ['off' as const, 'medium' as const, 'high' as const],
+      isStreaming: false,
+      isCompacting: false,
+      steeringMode: 'one-at-a-time' as const,
+      followUpMode: 'one-at-a-time' as const,
+      autoCompactionEnabled: true,
+      pendingMessageCount: 0,
+      canRefreshSubscriptionLimits: true,
+      subscriptionLimits: null,
+      ...overrides
+    })
+
+    const renderWith = (chatOverrides: Partial<PiChatState>): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState(chatOverrides)}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    renderWith({ liveState: codexLive() })
+
+    // Open popover -> auto-fetches 30% snapshot (updatedAt = now + 100).
+    const moreBtn = container.querySelector<HTMLButtonElement>('button.sidechat-more')!
+    await act(async () => {
+      moreBtn.click()
+      await Promise.resolve()
+    })
+    const popover = document.body.querySelector('.sidechat-session-popover')!
+    expect(popover.textContent).toContain('30%')
+
+    // Newer passive header update arrives via state_changed (updatedAt = now + 500, 61%) -> must NOT be shadowed by fetchedLimits.
+    renderWith({
+      liveState: codexLive({
+        subscriptionLimits: {
+          providerId: 'openai-codex',
+          planLabel: 'Plus',
+          windows: [
+            {
+              id: 'primary',
+              label: '5h limit',
+              usedPercent: 61,
+              resetAt: now + 7_200_000,
+              windowSeconds: 18000,
+              status: 'ok' as const
+            }
+          ],
+          source: 'headers' as const,
+          updatedAt: now + 500
+        }
+      })
+    })
+    expect(popover.textContent).toContain('61%')
+    expect(popover.textContent).not.toContain('30%')
+
+    // Logout clears limits and sets canRefreshSubscriptionLimits: false -> must clear stale fetchedLimits too.
+    renderWith({
+      liveState: codexLive({
+        canRefreshSubscriptionLimits: false,
+        subscriptionLimits: null
+      })
+    })
+    expect(popover.textContent).not.toContain('Subscription Limits')
+    expect(popover.textContent).not.toContain('30%')
+  })
+
   it('fetches full tool output on demand when expanding a truncated tool card and caches the result', async () => {
     const fullOutput = 'START full untruncated payload END'
     const getToolResultOutput = vi.fn(async () => fullOutput)

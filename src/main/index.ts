@@ -1208,8 +1208,9 @@ function registerIpcHandlers(): void {
     requireAuthManager().setApiKey(providerId, apiKey)
   )
   ipcMain.handle(IPC_CHANNELS.pi.logoutProvider, async (_event, providerId: string) => {
+    const info = await requireAuthManager().logoutProvider(providerId)
     piService?.clearSubscriptionLimits(providerId)
-    return requireAuthManager().logoutProvider(providerId)
+    return info
   })
   ipcMain.handle(IPC_CHANNELS.pi.startOAuthLogin, async (_event, providerId: string) =>
     requireAuthManager().startOAuthLogin(providerId)

@@ -1212,7 +1212,13 @@ export default function SideChatPanel({
   useEffect(() => {
     setSessionMenuOpen(false)
     setSessionActionNote(null)
+    setSessionLiveState(null)
   }, [chat.activeId, view])
+
+  useEffect(() => {
+    // Clear one-shot popover snapshot whenever live state updates via state_changed.
+    setSessionLiveState(null)
+  }, [chat.liveState])
 
   useEffect(() => {
     if (expanded) {
@@ -1263,20 +1269,36 @@ export default function SideChatPanel({
     }
   }, [sessionMenuOpen, targetSessionId])
 
-  const effectiveLiveState = sessionLiveState ?? chat.liveState
+  const effectiveLiveState =
+    sessionLiveState && (!targetSessionId || sessionLiveState.sessionId === targetSessionId)
+      ? sessionLiveState
+      : chat.liveState
   const liveProviderId = effectiveLiveState?.model?.provider ?? null
-  const activeSubscriptionLimits =
-    fetchedLimits && liveProviderId && fetchedLimits.providerId === liveProviderId
-      ? fetchedLimits
-      : effectiveLiveState?.subscriptionLimits &&
-          (!liveProviderId || effectiveLiveState.subscriptionLimits.providerId === liveProviderId)
-        ? effectiveLiveState.subscriptionLimits
-        : null
   const canRefreshLimits = Boolean(effectiveLiveState?.canRefreshSubscriptionLimits && liveProviderId)
+  const liveSubscriptionLimits =
+    liveProviderId && effectiveLiveState?.subscriptionLimits?.providerId === liveProviderId
+      ? effectiveLiveState.subscriptionLimits
+      : null
+  const matchingFetchedLimits =
+    liveProviderId && fetchedLimits?.providerId === liveProviderId ? fetchedLimits : null
+  const activeSubscriptionLimits =
+    !canRefreshLimits && !liveSubscriptionLimits
+      ? null
+      : liveSubscriptionLimits && matchingFetchedLimits
+        ? liveSubscriptionLimits.updatedAt >= matchingFetchedLimits.updatedAt
+          ? liveSubscriptionLimits
+          : matchingFetchedLimits
+        : liveSubscriptionLimits ?? matchingFetchedLimits
 
   useEffect(() => {
     setFetchedLimits(null)
   }, [liveProviderId])
+
+  useEffect(() => {
+    if (!canRefreshLimits && !liveSubscriptionLimits) {
+      setFetchedLimits(null)
+    }
+  }, [canRefreshLimits, liveSubscriptionLimits])
 
   const triggerSubscriptionLimitsRefresh = useCallback(
     async (providerId: string, force: boolean): Promise<void> => {

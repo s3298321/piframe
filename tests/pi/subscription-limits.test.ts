@@ -84,10 +84,12 @@ describe('subscription limits — OpenAI adapter & extensible tracker', () => {
       balance: '$12.50'
     })
 
-    // Clamps negative values and ignores malformed headers.
+    // Clamps negative values, ignores malformed headers, and does not let "0" fall through to Date.parse.
     const clamped = openAiSubscriptionAdapter.parseHeaders!(
       {
         'x-codex-primary-used-percent': '-10',
+        'x-codex-primary-reset-at': '0',
+        'x-codex-primary-reset-after-seconds': '900',
         'x-codex-secondary-used-percent': 'not-a-number'
       },
       'openai-codex',
@@ -98,6 +100,7 @@ describe('subscription limits — OpenAI adapter & extensible tracker', () => {
         id: 'primary',
         label: '5h limit',
         usedPercent: 0,
+        resetAt: now + 900_000,
         status: 'ok'
       }
     ])
@@ -249,6 +252,82 @@ describe('subscription limits — OpenAI adapter & extensible tracker', () => {
     // clear(providerId) removes only that provider's cache.
     tracker.clear('openai-codex')
     expect(tracker.get('openai-codex')).toBeNull()
+  })
+
+  it('invalidates in-flight refreshes on clear() and only resolves access tokens lazily on cache misses', async () => {
+    let now = 1_750_000_000_000
+    const token = makeFakeJwt({
+      'https://api.openai.com/auth': { chatgpt_account_id: 'acct_race_1' }
+    })
+
+    let resolveFirstFetch: ((res: Response) => void) | null = null
+    const fetchImpl = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFirstFetch = resolve
+          })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            plan_type: 'pro',
+            rate_limit: {
+              primary_window: {
+                used_percent: 9,
+                limit_window_seconds: 18000,
+                reset_at: Math.floor((now + 3_600_000) / 1000)
+              }
+            }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      ) as unknown as typeof fetch
+
+    const getAccessToken = vi.fn(async () => token)
+    const tracker = new SubscriptionLimitsTracker({
+      fetchImpl,
+      now: () => now
+    })
+
+    // Start refresh #1 and wait until fetch is in flight; before it settles, user logs out (clear).
+    const inflight1 = tracker.refresh('openai-codex', { isUsingOAuth: true, getAccessToken })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(resolveFirstFetch).not.toBeNull()
+    tracker.clear('openai-codex')
+
+    // Even when refresh #1 resolves with stale data, it must NOT repopulate cache.
+    resolveFirstFetch!(
+      new Response(
+        JSON.stringify({
+          plan_type: 'plus',
+          rate_limit: {
+            primary_window: {
+              used_percent: 99,
+              limit_window_seconds: 18000,
+              reset_at: Math.floor((now + 3_600_000) / 1000)
+            }
+          }
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    const staleResult = await inflight1
+    expect(staleResult).toBeNull()
+    expect(tracker.get('openai-codex')).toBeNull()
+
+    // New login refresh #2 fetches fresh Pro data.
+    const fresh = await tracker.refresh('openai-codex', { isUsingOAuth: true, getAccessToken })
+    expect(fresh?.planLabel).toBe('Pro')
+    expect(fresh?.windows[0]?.usedPercent).toBe(9)
+    expect(getAccessToken).toHaveBeenCalledTimes(2)
+
+    // Subsequent non-forced refresh within TTL must NOT invoke getAccessToken at all.
+    now += 10_000
+    const cached = await tracker.refresh('openai-codex', { isUsingOAuth: true, getAccessToken })
+    expect(cached).toEqual(fresh)
+    expect(getAccessToken).toHaveBeenCalledTimes(2)
   })
 
   it('supports registering additional provider adapters without modifying tracker internals', () => {

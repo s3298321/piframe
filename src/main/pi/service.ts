@@ -1666,17 +1666,20 @@ export class PiSdkService {
       return this.subscriptionLimits.get(targetProvider)
     }
 
-    const resolved = await rt.getAuth(targetProvider).catch(() => undefined)
-    const accessToken = resolved?.auth.apiKey?.trim() || null
-    const updated = await this.subscriptionLimits.refresh(
+    return this.subscriptionLimits.refresh(
       targetProvider,
-      { accessToken, isUsingOAuth },
-      { force }
+      {
+        isUsingOAuth,
+        getAccessToken: async () => {
+          const resolved = await rt.getAuth(targetProvider).catch(() => undefined)
+          return resolved?.auth.apiKey?.trim() || null
+        }
+      },
+      {
+        force,
+        onFresh: (limits) => this.handleSubscriptionLimitsUpdated(limits)
+      }
     )
-    if (updated) {
-      this.handleSubscriptionLimitsUpdated(updated)
-    }
-    return updated
   }
 
   clearSubscriptionLimits(providerId?: string): void {

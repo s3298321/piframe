@@ -83,7 +83,8 @@ function clampPercent(raw: number): number {
 
 function normalizeResetAt(raw: unknown): number | undefined {
   const num = parseFiniteNumber(raw)
-  if (num !== undefined && num > 0) {
+  if (num !== undefined) {
+    if (num <= 0) return undefined
     // Unix seconds (< 1e12) -> epoch milliseconds.
     return num < 1e12 ? Math.round(num * 1000) : Math.round(num)
   }
@@ -392,6 +393,8 @@ export class SubscriptionLimitsTracker {
   private readonly adaptersByProvider = new Map<string, SubscriptionLimitAdapter>()
   private readonly cache = new Map<string, ProviderSubscriptionLimits>()
   private readonly inFlight = new Map<string, Promise<ProviderSubscriptionLimits | null>>()
+  private readonly epochs = new Map<string, number>()
+  private globalEpoch = 0
   private readonly fetchImpl: typeof fetch
   private readonly cacheTtlMs: number
   private readonly now: () => number
@@ -458,10 +461,21 @@ export class SubscriptionLimitsTracker {
     return true
   }
 
+  private getEpoch(providerId: string): number {
+    return this.globalEpoch + (this.epochs.get(providerId) ?? 0)
+  }
+
   async refresh(
     providerId: string,
-    auth: { accessToken: string | null; isUsingOAuth: boolean },
-    options?: { force?: boolean }
+    auth: {
+      accessToken?: string | null
+      getAccessToken?: () => Promise<string | null>
+      isUsingOAuth: boolean
+    },
+    options?: {
+      force?: boolean
+      onFresh?: (limits: ProviderSubscriptionLimits) => void
+    }
   ): Promise<ProviderSubscriptionLimits | null> {
     const adapter = this.adaptersByProvider.get(providerId)
     const cached = this.cache.get(providerId) ?? null
@@ -477,24 +491,36 @@ export class SubscriptionLimitsTracker {
     const pending = this.inFlight.get(providerId)
     if (pending) return pending
 
-    const request = adapter
-      .fetchLive({
+    const startEpoch = this.getEpoch(providerId)
+    const run = async (): Promise<ProviderSubscriptionLimits | null> => {
+      const accessToken = auth.getAccessToken
+        ? await auth.getAccessToken().catch(() => null)
+        : (auth.accessToken ?? null)
+      if (this.getEpoch(providerId) !== startEpoch) return null
+
+      const fresh = await adapter.fetchLive!({
         providerId,
-        accessToken: auth.accessToken,
+        accessToken,
         isUsingOAuth: auth.isUsingOAuth,
         fetchImpl: this.fetchImpl,
         now
       })
-      .then((fresh) => {
-        if (fresh) {
-          this.cache.set(providerId, fresh)
-          return fresh
-        }
-        return this.cache.get(providerId) ?? null
-      })
-      .catch(() => this.cache.get(providerId) ?? null)
+      if (this.getEpoch(providerId) !== startEpoch) return null
+
+      if (fresh) {
+        this.cache.set(providerId, fresh)
+        options?.onFresh?.(fresh)
+        return fresh
+      }
+      return this.cache.get(providerId) ?? null
+    }
+
+    const request = run()
+      .catch(() => (this.getEpoch(providerId) === startEpoch ? (this.cache.get(providerId) ?? null) : null))
       .finally(() => {
-        this.inFlight.delete(providerId)
+        if (this.inFlight.get(providerId) === request) {
+          this.inFlight.delete(providerId)
+        }
       })
 
     this.inFlight.set(providerId, request)
@@ -503,9 +529,13 @@ export class SubscriptionLimitsTracker {
 
   clear(providerId?: string): void {
     if (providerId) {
+      this.epochs.set(providerId, (this.epochs.get(providerId) ?? 0) + 1)
       this.cache.delete(providerId)
+      this.inFlight.delete(providerId)
     } else {
+      this.globalEpoch += 1
       this.cache.clear()
+      this.inFlight.clear()
     }
   }
 }
