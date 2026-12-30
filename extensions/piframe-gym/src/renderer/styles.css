@@ -698,11 +698,7 @@
 
 .gym-col-done {
   width: 52px;
-  text-align: center;
-}
-
-.gym-sets-table th.gym-col-done {
-  text-align: center;
+  text-align: left;
 }
 
 .gym-col-remove {
@@ -731,10 +727,12 @@
 }
 
 .gym-check-cell {
-  text-align: center;
+  text-align: left;
 }
 
 .gym-set-check {
+  display: block;
+  margin: 0;
   width: 16px;
   height: 16px;
   accent-color: var(--accent);
