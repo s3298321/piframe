@@ -118,6 +118,7 @@ export function SceneViewer3D({
   const isVisibleRef = useRef(true)
   const rafIdRef = useRef<number | null>(null)
   const lastFrameTimeRef = useRef(0)
+  const mountedRef = useRef(false)
 
   const resetCamera = useCallback((mode: CameraMode3D = cameraModeRef.current) => {
     const camera = cameraRef.current
@@ -162,6 +163,7 @@ export function SceneViewer3D({
     const container = containerRef.current
     const host = canvasHostRef.current
     if (!container || !host) return
+    mountedRef.current = true
 
     let renderer: THREE.WebGLRenderer
     try {
@@ -338,12 +340,14 @@ export function SceneViewer3D({
     let downX = 0
     let downY = 0
     let isLooking = false
+    let pointerDownOnCanvas = false
 
     const handlePointerDown = (e: PointerEvent) => {
       syncVisibility()
       if (!isVisibleRef.current) return
       downX = e.clientX
       downY = e.clientY
+      pointerDownOnCanvas = e.button === 0
       if (cameraModeRef.current === 'walk' && e.button === 0) {
         isLooking = true
       }
@@ -363,9 +367,11 @@ export function SceneViewer3D({
       needsRenderRef.current = true
     }
 
-    const handlePointerUp = (e: PointerEvent) => {
+    const handleCanvasPointerUp = (e: PointerEvent) => {
+      const wasDownOnCanvas = pointerDownOnCanvas
+      pointerDownOnCanvas = false
       isLooking = false
-      if (!isVisibleRef.current) return
+      if (!isVisibleRef.current || !wasDownOnCanvas) return
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return
       if (e.button !== 0) return
 
@@ -388,6 +394,11 @@ export function SceneViewer3D({
         }
       }
       onSelectRef.current(null)
+    }
+
+    const handleWindowPointerEnd = () => {
+      isLooking = false
+      pointerDownOnCanvas = false
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -415,17 +426,21 @@ export function SceneViewer3D({
     const handleWindowBlur = () => {
       keysPressedRef.current.clear()
       isLooking = false
+      pointerDownOnCanvas = false
     }
 
     renderer.domElement.addEventListener('pointerdown', handlePointerDown)
     window.addEventListener('pointermove', handlePointerMove)
-    renderer.domElement.addEventListener('pointerup', handlePointerUp)
+    renderer.domElement.addEventListener('pointerup', handleCanvasPointerUp)
+    window.addEventListener('pointerup', handleWindowPointerEnd)
+    window.addEventListener('pointercancel', handleWindowPointerEnd)
     window.addEventListener('keydown', handleKeyDown)
     window.addEventListener('keyup', handleKeyUp)
     window.addEventListener('blur', handleWindowBlur)
     container.addEventListener('focus', syncVisibility, true)
 
     return () => {
+      mountedRef.current = false
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current)
         rafIdRef.current = null
@@ -435,7 +450,9 @@ export function SceneViewer3D({
       mutationObserver?.disconnect()
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown)
       window.removeEventListener('pointermove', handlePointerMove)
-      renderer.domElement.removeEventListener('pointerup', handlePointerUp)
+      renderer.domElement.removeEventListener('pointerup', handleCanvasPointerUp)
+      window.removeEventListener('pointerup', handleWindowPointerEnd)
+      window.removeEventListener('pointercancel', handleWindowPointerEnd)
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('keyup', handleKeyUp)
       window.removeEventListener('blur', handleWindowBlur)
@@ -451,9 +468,14 @@ export function SceneViewer3D({
         disposeObject3D(glbGroup, true)
       }
       glbCacheRef.current.clear()
-      grid.geometry.dispose()
-      if (Array.isArray(grid.material)) grid.material.forEach((m) => m.dispose())
-      else grid.material.dispose()
+      const currentGrid = gridRef.current
+      if (currentGrid) {
+        scene.remove(currentGrid)
+        currentGrid.geometry.dispose()
+        if (Array.isArray(currentGrid.material)) currentGrid.material.forEach((m) => m.dispose())
+        else currentGrid.material.dispose()
+        gridRef.current = null
+      }
       materials.dispose()
       materialsRef.current = null
       renderer.dispose()
@@ -461,7 +483,6 @@ export function SceneViewer3D({
       sceneRef.current = null
       cameraRef.current = null
       controlsRef.current = null
-      gridRef.current = null
       if (renderer.domElement.parentElement === host) {
         host.removeChild(renderer.domElement)
       }
@@ -494,10 +515,10 @@ export function SceneViewer3D({
     needsRenderRef.current = true
   }, [themeAppearance, activeFloorElevM, layers.grid])
 
-  // Asynchronously load any missing custom GLB assets when readAsset is provided
+  // Asynchronously load any missing custom GLB assets when readAsset is provided.
+  // Guarded by component-lifetime `mountedRef` so prop updates do not drop in-flight loads.
   useEffect(() => {
     if (!readAsset) return
-    let cancelled = false
     const visibleFloors = showAllFloors
       ? floors
       : floors.filter((f) => f.id === activeFloorId)
@@ -512,7 +533,7 @@ export function SceneViewer3D({
           .then((buf) => loadCustomGlbNormalized(buf, item))
           .then((group) => {
             glbLoadingRef.current.delete(assetPath)
-            if (cancelled) {
+            if (!mountedRef.current || glbCacheRef.current.has(assetPath)) {
               disposeObject3D(group, true)
               return
             }
@@ -523,10 +544,6 @@ export function SceneViewer3D({
             glbLoadingRef.current.delete(assetPath)
           })
       }
-    }
-
-    return () => {
-      cancelled = true
     }
   }, [floors, activeFloorId, showAllFloors, readAsset])
 

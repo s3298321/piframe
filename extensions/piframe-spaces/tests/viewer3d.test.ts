@@ -694,15 +694,22 @@ describe('buildFloorSceneGroup', () => {
     materials.dispose()
   })
 
-  it('disposeObject3D disposes geometries without throwing and preserves ownedByCache unless includeCached is true', () => {
+  it('disposeObject3D disposes geometries without throwing and preserves ownedByCache materials and textures unless includeCached is true', () => {
     const group = new THREE.Group()
     const geom = new THREE.BoxGeometry(1, 1, 1)
     const mat = new THREE.MeshStandardMaterial({ color: '#8899aa' })
     const mesh = new THREE.Mesh(geom, mat)
 
+    const mapTex = new THREE.Texture()
+    const normalTex = new THREE.Texture()
     const cachedGeom = new THREE.BoxGeometry(1, 1, 1)
     cachedGeom.userData = { ownedByCache: true }
-    const cachedMat = new THREE.MeshStandardMaterial({ color: '#112233' })
+    const cachedMat = new THREE.MeshStandardMaterial({
+      color: '#112233',
+      map: mapTex,
+      normalMap: normalTex,
+      roughnessMap: mapTex
+    })
     cachedMat.userData = { ownedByCache: true }
     const cachedMesh = new THREE.Mesh(cachedGeom, cachedMat)
     group.add(mesh, cachedMesh)
@@ -710,14 +717,20 @@ describe('buildFloorSceneGroup', () => {
     const geomSpy = vi.spyOn(geom, 'dispose')
     const cachedGeomSpy = vi.spyOn(cachedGeom, 'dispose')
     const cachedMatSpy = vi.spyOn(cachedMat, 'dispose')
+    const mapTexSpy = vi.spyOn(mapTex, 'dispose')
+    const normalTexSpy = vi.spyOn(normalTex, 'dispose')
 
     expect(() => disposeObject3D(group)).not.toThrow()
     expect(geomSpy).toHaveBeenCalledTimes(1)
     expect(cachedGeomSpy).not.toHaveBeenCalled()
     expect(cachedMatSpy).not.toHaveBeenCalled()
+    expect(mapTexSpy).not.toHaveBeenCalled()
+    expect(normalTexSpy).not.toHaveBeenCalled()
 
     disposeObject3D(group, true)
     expect(cachedGeomSpy).toHaveBeenCalledTimes(1)
     expect(cachedMatSpy).toHaveBeenCalledTimes(1)
+    expect(mapTexSpy).toHaveBeenCalledTimes(1)
+    expect(normalTexSpy).toHaveBeenCalledTimes(1)
   })
 })

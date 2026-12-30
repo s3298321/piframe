@@ -888,14 +888,29 @@ export function buildFloorSceneGroup(params: BuildFloorSceneParams): THREE.Group
   return root
 }
 
+const DISPOSABLE_TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'emissiveMap',
+  'aoMap',
+  'alphaMap',
+  'bumpMap',
+  'envMap',
+  'lightMap'
+] as const
+
 /**
  * Disposes geometries and scene-owned ephemeral materials (wireframes, diff ghosts,
  * hover planes) without disturbing shared MaterialCache entries or cached GLB assets
- * unless `includeCached` is true (used on viewer unmount).
+ * unless `includeCached` is true (used on viewer unmount). When `includeCached` is
+ * true, unique textures attached to disposed materials are also disposed.
  */
 export function disposeObject3D(obj: THREE.Object3D, includeCached = false): void {
   const geometries = new Set<THREE.BufferGeometry>()
   const ownedMaterials = new Set<THREE.Material>()
+  const ownedTextures = new Set<THREE.Texture>()
 
   obj.traverse((child) => {
     const asAny = child as {
@@ -918,6 +933,19 @@ export function disposeObject3D(obj: THREE.Object3D, includeCached = false): voi
     }
   })
 
+  if (includeCached) {
+    for (const m of ownedMaterials) {
+      const rec = m as unknown as Record<string, unknown>
+      for (const slot of DISPOSABLE_TEXTURE_SLOTS) {
+        const tex = rec[slot]
+        if (tex && typeof (tex as THREE.Texture).dispose === 'function') {
+          ownedTextures.add(tex as THREE.Texture)
+        }
+      }
+    }
+  }
+
   for (const g of geometries) g.dispose()
   for (const m of ownedMaterials) m.dispose()
+  for (const t of ownedTextures) t.dispose()
 }
