@@ -110,10 +110,9 @@ function resolveConflictWinner(
 }
 
 function hasUnchangedRemoteMarker(
-  localEvent: CalendarEvent,
+  localRemote: CalendarEventRemoteMeta | undefined,
   remote: RemoteEventRecord
 ): boolean {
-  const localRemote = localEvent.remote
   if (!localRemote) return false
   if (localRemote.etag && remote.etag) {
     return localRemote.etag === remote.etag
@@ -128,7 +127,7 @@ function isIdenticalRemoteContent(
   localEvent: CalendarEvent,
   remote: RemoteEventRecord
 ): boolean {
-  if (!hasUnchangedRemoteMarker(localEvent, remote)) return false
+  if (!hasUnchangedRemoteMarker(localEvent.remote, remote)) return false
   const remoteTitle = remote.title && remote.title.trim().length > 0 ? remote.title : '(No title)'
   if (localEvent.title !== remoteTitle) return false
   if (localEvent.start !== remote.start || localEvent.end !== remote.end) return false
@@ -852,6 +851,10 @@ export class CalendarSyncEngine {
             continue
           }
 
+          if (hasUnchangedRemoteMarker(tombstone.remote, remote)) {
+            continue
+          }
+
           const winner = resolveConflictWinner(
             config.conflictPolicy,
             tombstone.deletedAt,
@@ -897,7 +900,7 @@ export class CalendarSyncEngine {
               outboxOp?.kind === 'delete' ||
               (currentHash !== null && syncedHash !== currentHash))
 
-          if (locallyDirty && !isRemoteDeleted && hasUnchangedRemoteMarker(localEvent, remote)) {
+          if (locallyDirty && !isRemoteDeleted && hasUnchangedRemoteMarker(localEvent.remote, remote)) {
             continue
           }
 
@@ -1071,12 +1074,51 @@ export class CalendarSyncEngine {
         continue
       }
 
+      const prePushHash = this.store.getEventContentHash(localEvent.id)
       const seqBefore = this.mutationSeq.get(op.eventId) ?? 0
       const remoteEventId = op.remoteEventId ?? localEvent.remote?.eventId
       const isCreate = op.kind === 'create' && !remoteEventId
       const remoteResult = isCreate
         ? await adapter.createEvent(remoteCalendarId, localEvent)
         : await adapter.updateEvent(remoteCalendarId, remoteEventId!, localEvent)
+
+      const currentLocalEvent = this.store.getEvent(localEvent.id)
+      if (!currentLocalEvent) {
+        if (isCreate) {
+          // Local event was deleted while createEvent was in flight; queue remote delete so it isn't orphaned.
+          this.syncStateStore.mutate((state) => {
+            state.outbox = state.outbox.filter((entry) => entry.eventId !== op.eventId)
+            if (state.syncedEventHashes) delete state.syncedEventHashes[op.eventId]
+          })
+          this.syncStateStore.enqueueOutbox({
+            kind: 'delete',
+            eventId: op.eventId,
+            calendarId: op.calendarId,
+            remoteCalendarId,
+            remoteEventId: remoteResult.remoteId
+          })
+          this.rerunRequested = true
+        } else {
+          // Local event was deleted while updateEvent was in flight; leave any coalesced delete to run cleanly.
+          const hasQueuedDelete = this.syncStateStore
+            .read()
+            .outbox.some((entry) => entry.eventId === op.eventId && entry.kind === 'delete')
+          if (hasQueuedDelete) {
+            this.rerunRequested = true
+          } else {
+            this.syncStateStore.mutate((state) => {
+              state.outbox = state.outbox.filter((entry) => entry.id !== op.id)
+              if (state.syncedEventHashes) delete state.syncedEventHashes[op.eventId]
+            })
+          }
+        }
+        setFailingOpId(null)
+        continue
+      }
+
+      const currentDiskHash = this.store.getEventContentHash(localEvent.id)
+      const externalEditDuringPush =
+        prePushHash !== null && currentDiskHash !== null && currentDiskHash !== prePushHash
 
       const syncedAt = new Date(this.now()).toISOString()
       const remoteMeta = buildRemoteMeta(
@@ -1088,7 +1130,17 @@ export class CalendarSyncEngine {
       this.store.saveSyncedRemoteMeta(localEvent.id, remoteMeta, remoteResult.htmlLink)
       const postSaveHash = this.store.getEventContentHash(localEvent.id)
 
-      this.completePushOutboxOp(op, remoteCalendarId, remoteResult.remoteId, postSaveHash, seqBefore)
+      const keptForFollowUp = this.completePushOutboxOp(
+        op,
+        remoteCalendarId,
+        remoteResult.remoteId,
+        postSaveHash,
+        seqBefore,
+        externalEditDuringPush
+      )
+      if (keptForFollowUp) {
+        this.rerunRequested = true
+      }
       summary.pushed += 1
       dataChanged = true
       this.syncStateStore.appendLog({
@@ -1109,14 +1161,16 @@ export class CalendarSyncEngine {
     remoteCalendarId: string,
     remoteEventId: string,
     postSaveHash: string | null,
-    seqBefore: number
-  ): void {
-    this.syncStateStore.mutate((state) => {
+    seqBefore: number,
+    externalEditDuringPush: boolean
+  ): boolean {
+    return this.syncStateStore.mutate((state) => {
       const idx = state.outbox.findIndex((entry) => entry.id === op.id)
-      if (idx === -1) return
+      if (idx === -1) return false
 
       const current = state.outbox[idx]
       const modifiedDuringPush =
+        externalEditDuringPush ||
         current.updatedAt !== op.updatedAt ||
         (this.mutationSeq.get(op.eventId) ?? 0) !== seqBefore
 
@@ -1128,7 +1182,7 @@ export class CalendarSyncEngine {
           remoteCalendarId,
           remoteEventId
         }
-        return
+        return true
       }
 
       state.outbox.splice(idx, 1)
@@ -1136,6 +1190,7 @@ export class CalendarSyncEngine {
         if (!state.syncedEventHashes) state.syncedEventHashes = {}
         state.syncedEventHashes[op.eventId] = postSaveHash
       }
+      return false
     })
   }
 

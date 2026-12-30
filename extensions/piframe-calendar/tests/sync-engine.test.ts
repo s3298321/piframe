@@ -1105,4 +1105,303 @@ describe('CalendarSyncEngine', () => {
     expect(h.store.getEvent(ev.id)?.title).toBe('Remote Same-Second Change')
     expect(adapter.updateEvent).not.toHaveBeenCalled()
   })
+
+  it('ignores unchanged deleted events re-returned by updatedMin fallback under prefer-remote without conflict or resurrection', async () => {
+    const adapter = makeMockAdapter()
+    const h = setupHarness({
+      adapter,
+      config: makeConfig({ conflictPolicy: 'prefer-remote' })
+    })
+    h.store.createCalendar({ id: 'work', name: 'Work' })
+
+    const ev = h.store.createEvent({
+      id: 'evt_tomb_overlap',
+      calendarId: 'work',
+      title: 'Deleted Locally',
+      start: '2026-12-30T10:00:00Z',
+      end: '2026-12-30T11:00:00Z',
+      remote: {
+        serverName: 'composio',
+        calendarId: 'primary',
+        eventId: 'gcal_tomb_overlap',
+        etag: '"v1"',
+        updatedAt: '2026-12-30T11:59:30.000Z'
+      }
+    })
+    h.syncStateStore.mutate((state) => {
+      state.lastSyncedAtByCalendar['work'] = '2026-12-30T12:00:00.000Z'
+    })
+    h.store.deleteEvent(ev.id, { recordTombstone: true })
+
+    adapter.pullChanges.mockResolvedValueOnce({
+      events: [
+        makeRemoteEvent({
+          remoteId: 'gcal_tomb_overlap',
+          title: 'Deleted Locally',
+          etag: '"v1"',
+          updatedAt: '2026-12-30T11:59:30.000Z'
+        })
+      ]
+    })
+
+    const status = await h.engine.syncNow()
+
+    expect(status.state).toBe('idle')
+    expect(status.lastSummary?.conflicts).toBe(0)
+    expect(h.store.listRawEvents('work')).toEqual([])
+    expect(h.syncStateStore.read().log.filter((l) => l.level === 'conflict')).toHaveLength(0)
+    expect(adapter.deleteEvent).toHaveBeenCalledTimes(1)
+    expect(adapter.deleteEvent).toHaveBeenCalledWith('primary', 'gcal_tomb_overlap')
+    expect(h.store.listTombstones()).toEqual([])
+    expect(h.syncStateStore.read().outbox).toEqual([])
+  })
+
+  it('deletes the remote event cleanly when deleted locally while createEvent is in flight', async () => {
+    let resolveCreate!: (value: RemoteEventRecord) => void
+    const adapter = makeMockAdapter({
+      createEvent: vi.fn(
+        async () =>
+          await new Promise<RemoteEventRecord>((resolve) => {
+            resolveCreate = resolve
+          })
+      )
+    })
+    const h = setupHarness({ adapter })
+    h.store.createCalendar({ id: 'work', name: 'Work' })
+    const created = h.store.createEvent({
+      id: 'evt_del_during_create',
+      calendarId: 'work',
+      title: 'Deleted Mid-Create',
+      start: '2026-12-30T10:00:00Z',
+      end: '2026-12-30T11:00:00Z'
+    })
+
+    const syncPromise = h.engine.syncNow()
+    await vi.waitFor(() => {
+      expect(adapter.createEvent).toHaveBeenCalledTimes(1)
+    })
+
+    h.store.deleteEvent(created.id, { recordTombstone: true })
+    h.engine.handleLocalMutation({
+      localCalendarId: 'work',
+      localEventId: created.id,
+      action: 'delete'
+    })
+
+    resolveCreate(
+      makeRemoteEvent({
+        remoteId: 'gcal_orphaned_guard',
+        title: 'Deleted Mid-Create'
+      })
+    )
+    const status = await syncPromise
+
+    expect(status.state).toBe('idle')
+    expect(status.lastError).toBeNull()
+    expect(adapter.deleteEvent).toHaveBeenCalledTimes(1)
+    expect(adapter.deleteEvent).toHaveBeenCalledWith('primary', 'gcal_orphaned_guard')
+    expect(h.store.getEvent(created.id)).toBeNull()
+    expect(h.syncStateStore.read().outbox).toEqual([])
+  })
+
+  it('runs coalesced delete without error or backoff when deleted locally while updateEvent is in flight', async () => {
+    let resolveUpdate!: (value: RemoteEventRecord) => void
+    const adapter = makeMockAdapter({
+      updateEvent: vi.fn(
+        async () =>
+          await new Promise<RemoteEventRecord>((resolve) => {
+            resolveUpdate = resolve
+          })
+      )
+    })
+    const h = setupHarness({ adapter })
+    h.store.createCalendar({ id: 'work', name: 'Work' })
+    const ev = h.store.createEvent({
+      id: 'evt_del_during_update',
+      calendarId: 'work',
+      title: 'Initial',
+      start: '2026-12-30T10:00:00Z',
+      end: '2026-12-30T11:00:00Z',
+      remote: {
+        serverName: 'composio',
+        calendarId: 'primary',
+        eventId: 'gcal_del_during_update',
+        etag: '"v1"',
+        updatedAt: '2026-12-30T09:00:00.000Z'
+      }
+    })
+    h.store.updateEvent(ev.id, { title: 'Updated Before Delete' })
+
+    const syncPromise = h.engine.syncNow()
+    await vi.waitFor(() => {
+      expect(adapter.updateEvent).toHaveBeenCalledTimes(1)
+    })
+
+    h.store.deleteEvent(ev.id, { recordTombstone: true })
+    h.engine.handleLocalMutation({
+      localCalendarId: 'work',
+      localEventId: ev.id,
+      action: 'delete'
+    })
+
+    resolveUpdate(
+      makeRemoteEvent({
+        remoteId: 'gcal_del_during_update',
+        title: 'Updated Before Delete',
+        etag: '"v2"',
+        updatedAt: '2026-12-30T12:00:00.000Z'
+      })
+    )
+    const status = await syncPromise
+
+    expect(status.state).toBe('idle')
+    expect(status.lastError).toBeNull()
+    expect(status.nextRetryAt).toBeNull()
+    expect(adapter.deleteEvent).toHaveBeenCalledTimes(1)
+    expect(adapter.deleteEvent).toHaveBeenCalledWith('primary', 'gcal_del_during_update')
+    expect(h.store.listTombstones()).toEqual([])
+    expect(h.syncStateStore.read().outbox).toEqual([])
+  })
+
+  it('pushes external markdown edits made while createEvent or updateEvent is in flight instead of swallowing them', async () => {
+    // Subcase 1: external edit during createEvent
+    let resolveCreate!: (value: RemoteEventRecord) => void
+    const adapter1 = makeMockAdapter({
+      createEvent: vi.fn(
+        async () =>
+          await new Promise<RemoteEventRecord>((resolve) => {
+            resolveCreate = resolve
+          })
+      )
+    })
+    const h1 = setupHarness({ adapter: adapter1 })
+    h1.store.createCalendar({ id: 'work', name: 'Work' })
+    const created = h1.store.createEvent({
+      id: 'evt_ext_mid_create',
+      calendarId: 'work',
+      title: 'Draft Body',
+      start: '2026-12-30T10:00:00Z',
+      end: '2026-12-30T11:00:00Z',
+      description: 'Original body'
+    })
+
+    const sync1 = h1.engine.syncNow()
+    await vi.waitFor(() => {
+      expect(adapter1.createEvent).toHaveBeenCalledTimes(1)
+    })
+
+    const absPath1 = path.join(h1.vault, created.filePath!)
+    fs.writeFileSync(
+      absPath1,
+      fs.readFileSync(absPath1, 'utf8').replace('Original body', 'External edit during create'),
+      'utf8'
+    )
+
+    resolveCreate(
+      makeRemoteEvent({
+        remoteId: 'gcal_ext_mid_create',
+        title: 'Draft Body',
+        description: 'Original body',
+        etag: '"c1"',
+        updatedAt: '2026-12-30T12:00:00.000Z'
+      })
+    )
+    const status1 = await sync1
+
+    expect(status1.state).toBe('idle')
+    expect(adapter1.createEvent).toHaveBeenCalledTimes(1)
+    expect(adapter1.updateEvent).toHaveBeenCalledTimes(1)
+    expect(adapter1.updateEvent).toHaveBeenCalledWith(
+      'primary',
+      'gcal_ext_mid_create',
+      expect.objectContaining({ description: 'External edit during create' })
+    )
+    expect(h1.syncStateStore.read().outbox).toEqual([])
+    expect(h1.syncStateStore.read().syncedEventHashes?.[created.id]).toBe(
+      h1.store.getEventContentHash(created.id)
+    )
+
+    // Subcase 2: external edit during updateEvent
+    let resolveUpdate!: (value: RemoteEventRecord) => void
+    let updateCall = 0
+    const adapter2 = makeMockAdapter({
+      updateEvent: vi.fn(async (remoteCalendarId: string, remoteEventId: string, event: CalendarEvent) => {
+        updateCall += 1
+        if (updateCall === 1) {
+          return await new Promise<RemoteEventRecord>((resolve) => {
+            resolveUpdate = resolve
+          })
+        }
+        return makeRemoteEvent({
+          remoteId: remoteEventId,
+          calendarId: remoteCalendarId,
+          title: event.title,
+          description: event.description,
+          etag: '"u3"',
+          updatedAt: '2026-12-30T12:02:00.000Z'
+        })
+      })
+    })
+    const h2 = setupHarness({ adapter: adapter2 })
+    h2.store.createCalendar({ id: 'work', name: 'Work' })
+    const existing = h2.store.createEvent({
+      id: 'evt_ext_mid_update',
+      calendarId: 'work',
+      title: 'Existing',
+      start: '2026-12-30T10:00:00Z',
+      end: '2026-12-30T11:00:00Z',
+      description: 'Version 1',
+      remote: {
+        serverName: 'composio',
+        calendarId: 'primary',
+        eventId: 'gcal_ext_mid_update',
+        etag: '"u1"',
+        updatedAt: '2026-12-30T09:00:00.000Z'
+      }
+    })
+    h2.syncStateStore.mutate((state) => {
+      state.syncedEventHashes = { [existing.id]: h2.store.getEventContentHash(existing.id)! }
+    })
+    const absPath2 = path.join(h2.vault, existing.filePath!)
+    fs.writeFileSync(
+      absPath2,
+      fs.readFileSync(absPath2, 'utf8').replace('Version 1', 'Version 2'),
+      'utf8'
+    )
+
+    const sync2 = h2.engine.syncNow()
+    await vi.waitFor(() => {
+      expect(adapter2.updateEvent).toHaveBeenCalledTimes(1)
+    })
+
+    fs.writeFileSync(
+      absPath2,
+      fs.readFileSync(absPath2, 'utf8').replace('Version 2', 'Version 3 external mid-update'),
+      'utf8'
+    )
+
+    resolveUpdate(
+      makeRemoteEvent({
+        remoteId: 'gcal_ext_mid_update',
+        title: 'Existing',
+        description: 'Version 2',
+        etag: '"u2"',
+        updatedAt: '2026-12-30T12:01:00.000Z'
+      })
+    )
+    const status2 = await sync2
+
+    expect(status2.state).toBe('idle')
+    expect(adapter2.updateEvent).toHaveBeenCalledTimes(2)
+    expect(adapter2.updateEvent).toHaveBeenNthCalledWith(
+      2,
+      'primary',
+      'gcal_ext_mid_update',
+      expect.objectContaining({ description: 'Version 3 external mid-update' })
+    )
+    expect(h2.syncStateStore.read().outbox).toEqual([])
+    expect(h2.syncStateStore.read().syncedEventHashes?.[existing.id]).toBe(
+      h2.store.getEventContentHash(existing.id)
+    )
+  })
 })
