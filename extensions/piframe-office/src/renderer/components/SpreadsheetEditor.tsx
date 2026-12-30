@@ -153,6 +153,45 @@ const NUMBER_FORMAT_OPTIONS: ReadonlyArray<{ label: string; value: string }> = [
   { label: 'Date (yyyy-mm-dd)', value: 'yyyy-mm-dd' }
 ]
 
+const DRAG_SELECT_THRESHOLD_PX = 4
+
+function normalizeNumFmtValue(numFmt: string | undefined): string {
+  const trimmed = numFmt?.trim() ?? ''
+  if (!trimmed || trimmed.toLowerCase() === 'general') return ''
+  return trimmed
+}
+
+function describeNumberFormat(numFmt: string): string {
+  const trimmed = numFmt.trim()
+  if (!trimmed || trimmed.toLowerCase() === 'general') return 'General'
+  const exact = NUMBER_FORMAT_OPTIONS.find((opt) => opt.value === trimmed)
+  if (exact) return exact.label
+  if (trimmed === '@') return 'Text'
+
+  const firstSection = trimmed.split(';')[0] ?? trimmed
+  const hasCurrencyBracket = /\[\$[^\]-]*[^\]]*\]/.test(firstSection)
+  const stripped = firstSection
+    .replace(/"[^"]*"/g, '')
+    .replace(/\\./g, '')
+    .replace(/\[[^\]]*\]/g, '')
+  const hasPercent = stripped.includes('%')
+  const hasCurrencySymbol =
+    hasCurrencyBracket || /[$€£¥₹₩₽]|CHF/.test(firstSection.replace(/\[[^\]]*\]/g, ''))
+  const hasAccountingPad = firstSection.includes('* ') || firstSection.includes('_(')
+  const hasNumericPlaceholder = /[0#?]/.test(stripped)
+  const hasDateToken = /[yd]/i.test(stripped) || (/m/i.test(stripped) && !hasNumericPlaceholder)
+  const hasTimeToken = /[hs]/i.test(stripped) || /am\/pm/i.test(stripped)
+
+  if (hasPercent) return 'Percent (Custom)'
+  if (hasAccountingPad && hasCurrencySymbol) return 'Accounting'
+  if (hasCurrencySymbol) return 'Currency (Custom)'
+  if (hasDateToken && hasTimeToken && !hasNumericPlaceholder) return 'Date & Time'
+  if (hasDateToken && !hasNumericPlaceholder) return 'Date (Custom)'
+  if (hasTimeToken && !hasNumericPlaceholder) return 'Time (Custom)'
+  if (hasNumericPlaceholder) return 'Number (Custom)'
+  return 'Custom'
+}
+
 export interface SpreadsheetEditorProps {
   file: SpreadsheetFileContentResult
   vaultPath?: string
@@ -480,6 +519,8 @@ export function SpreadsheetEditor({
   const contextMenuRef = useRef<HTMLDivElement | null>(null)
 
   const isDraggingRef = useRef(false)
+  const hasDraggedRef = useRef(false)
+  const dragStartPointRef = useRef<{ x: number; y: number } | null>(null)
   const didMouseDownRef = useRef(false)
   const editSettledRef = useRef(false)
   const internalClipboardRef = useRef<string>('')
@@ -1003,6 +1044,8 @@ export function SpreadsheetEditor({
     const onWindowMouseUp = (): void => {
       if (!isDraggingRef.current) return
       isDraggingRef.current = false
+      hasDraggedRef.current = false
+      dragStartPointRef.current = null
     }
     window.addEventListener('mouseup', onWindowMouseUp)
     return () => window.removeEventListener('mouseup', onWindowMouseUp)
@@ -2099,6 +2142,8 @@ export function SpreadsheetEditor({
           }
           didMouseDownRef.current = true
           isDraggingRef.current = true
+          hasDraggedRef.current = false
+          dragStartPointRef.current = { x: event.clientX, y: event.clientY }
           if (event.shiftKey) {
             setFocusCell({ row: item.endRow, col: item.endCol })
           } else {
@@ -2107,9 +2152,35 @@ export function SpreadsheetEditor({
           }
           viewportRef.current?.focus()
         }}
-        onMouseEnter={() => {
+        onMouseEnter={(event) => {
           if (!isDraggingRef.current) return
+          if ((event.buttons & 1) === 0) {
+            isDraggingRef.current = false
+            hasDraggedRef.current = false
+            dragStartPointRef.current = null
+            return
+          }
+          const start = dragStartPointRef.current
+          if (!hasDraggedRef.current && start) {
+            if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_SELECT_THRESHOLD_PX) {
+              return
+            }
+            hasDraggedRef.current = true
+          }
           setFocusCell({ row: item.endRow, col: item.endCol })
+        }}
+        onMouseMove={(event) => {
+          if (!isDraggingRef.current || hasDraggedRef.current) return
+          if ((event.buttons & 1) === 0) {
+            isDraggingRef.current = false
+            dragStartPointRef.current = null
+            return
+          }
+          const start = dragStartPointRef.current
+          if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) >= DRAG_SELECT_THRESHOLD_PX) {
+            hasDraggedRef.current = true
+            setFocusCell({ row: item.endRow, col: item.endCol })
+          }
         }}
         onClick={(event) => {
           if (didMouseDownRef.current) {
@@ -2591,27 +2662,37 @@ export function SpreadsheetEditor({
           <ToolbarSeparator />
 
           <ToolbarGroup>
-            <Select
-              controlSize="sm"
-              autoWidth
-              aria-label="Number format"
-              value={activeStyle?.numFmt ?? ''}
-              onChange={(event) => {
-                const nextFmt = event.target.value
-                applyStyle({ numFmt: nextFmt || undefined })
-                viewportRef.current?.focus()
-              }}
-            >
-              {NUMBER_FORMAT_OPTIONS.map((opt) => (
-                <option key={opt.label} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-              {activeStyle?.numFmt &&
-                !NUMBER_FORMAT_OPTIONS.some((opt) => opt.value === activeStyle.numFmt) && (
-                  <option value={activeStyle.numFmt}>{activeStyle.numFmt}</option>
-                )}
-            </Select>
+            {(() => {
+              const normalizedNumFmt = normalizeNumFmtValue(activeStyle?.numFmt)
+              const isCustomNumFmt =
+                Boolean(normalizedNumFmt) &&
+                !NUMBER_FORMAT_OPTIONS.some((opt) => opt.value === normalizedNumFmt)
+              return (
+                <Select
+                  className="sheet-numfmt-select"
+                  controlSize="sm"
+                  aria-label="Number format"
+                  title={normalizedNumFmt ? `Number format: ${normalizedNumFmt}` : 'Number format'}
+                  value={normalizedNumFmt}
+                  onChange={(event) => {
+                    const nextFmt = event.target.value
+                    applyStyle({ numFmt: nextFmt || undefined })
+                    viewportRef.current?.focus()
+                  }}
+                >
+                  {NUMBER_FORMAT_OPTIONS.map((opt) => (
+                    <option key={opt.label} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                  {isCustomNumFmt && (
+                    <option value={normalizedNumFmt}>
+                      {describeNumberFormat(normalizedNumFmt)}
+                    </option>
+                  )}
+                </Select>
+              )
+            })()}
 
             <Button
               variant="ghost"

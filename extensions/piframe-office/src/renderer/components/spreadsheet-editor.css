@@ -36,6 +36,13 @@
   margin-left: auto;
 }
 
+.sheet-numfmt-select {
+  width: 132px;
+  min-width: 132px;
+  max-width: 132px;
+  flex: none;
+}
+
 .sheet-tool-swatch-btn {
   display: inline-flex;
   flex-direction: column;
