@@ -22,6 +22,8 @@ export interface VaultAccessPort {
   getVaultPath(): string | null
   getSettings(): VaultSettings
   setProjectTrusted?(vaultPath: string, trusted: boolean): void
+  isProtectedPath?(relPath: string): boolean
+  isProtectedDiskPath?(diskRelPath: string): boolean
   getUnreadSessionIds(): string[]
   isSessionUnread(sessionId: string): boolean
   setSessionUnread(sessionId: string, unread: boolean): void

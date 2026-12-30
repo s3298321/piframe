@@ -350,4 +350,27 @@ describe('VaultManager + VaultFileLayer + piframe-asset:// integration', () => {
       rmSync(agentDir, { recursive: true, force: true })
     }
   })
+
+  it('detects protected backing disk paths and metadata paths via isProtectedDiskPath', () => {
+    expect(vm.isProtectedDiskPath('plain.md')).toBe(false)
+
+    vm.setFileLayer({
+      id: 'test-layer',
+      extensionId: 'test-ext',
+      label: 'Test Layer',
+      transformTree: (_v, nodes) => nodes,
+      isMetadataPath: (diskRelPath) => diskRelPath === '.test-layer-meta.json',
+      toLogicalPath: (diskRelPath) =>
+        diskRelPath.endsWith('.enc') ? diskRelPath.slice(0, -4) : diskRelPath,
+      isProtectedPath: (_v, logical) => logical === 'secret.pdf' || logical.startsWith('private/'),
+      getStatus: () => ({ initialized: true, locked: false, protectedFileCount: 2 })
+    })
+
+    expect(vm.isProtectedDiskPath('.test-layer-meta.json')).toBe(true)
+    expect(vm.isProtectedDiskPath('secret.pdf.enc')).toBe(true)
+    expect(vm.isProtectedDiskPath('secret.pdf')).toBe(true)
+    expect(vm.isProtectedDiskPath('private/note.md.enc')).toBe(true)
+    expect(vm.isProtectedDiskPath('public/readme.md')).toBe(false)
+    expect(vm.isProtectedDiskPath('../outside.md')).toBe(false)
+  })
 })

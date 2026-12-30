@@ -6,6 +6,8 @@ import type {
   AppRuntimeInfo,
   AppUpdateInfo,
   ChatAttachment,
+  ChatAttachmentCleanupResult,
+  ChatAttachmentStorageStats,
   ChatBlockResponse,
   ChatQuote,
   CustomProviderApi,
@@ -193,6 +195,12 @@ export const IPC_CHANNELS = {
     stageMedia: 'pi:stageMedia',
     stageVaultMedia: 'pi:stageVaultMedia',
     discardMedia: 'pi:discardMedia',
+    pickAttachments: 'pi:pickAttachments',
+    getSessionAttachmentStats: 'pi:getSessionAttachmentStats',
+    cleanupSessionAttachments: 'pi:cleanupSessionAttachments',
+    getAllAttachmentStats: 'pi:getAllAttachmentStats',
+    cleanupAllAttachments: 'pi:cleanupAllAttachments',
+    revealAttachment: 'pi:revealAttachment',
     sendMessage: 'pi:sendMessage',
     abort: 'pi:abort',
     clearQueue: 'pi:clearQueue',
@@ -423,6 +431,12 @@ export interface PiframeApi {
     stageMedia: (files: File[]) => Promise<StagedChatMediaResult>
     stageVaultMedia: (relPath: string) => Promise<StagedChatMediaResult>
     discardMedia: (storageName: string) => Promise<void>
+    pickAttachments: () => Promise<StagedChatMediaResult>
+    getSessionAttachmentStats: (sessionId: string) => Promise<ChatAttachmentStorageStats>
+    cleanupSessionAttachments: (sessionId: string) => Promise<ChatAttachmentCleanupResult>
+    getAllAttachmentStats: () => Promise<ChatAttachmentStorageStats>
+    cleanupAllAttachments: () => Promise<ChatAttachmentCleanupResult>
+    revealAttachment: (filePath: string) => Promise<boolean>
     sendMessage: (
       sessionId: string,
       text: string,
