@@ -467,9 +467,15 @@ describe('SpacesApp workspace UI & lifecycle', () => {
     ).toBe(callsBeforeLockedDelete)
     expect(harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls).toHaveLength(1)
 
-    // Branch a new scenario from the locked banner / action
+    expect(container.textContent).not.toMatch(/locked read-only/i)
+
+    // Branch a new scenario from the Spaces actions menu
     await act(async () => {
-      clickButtonByText(container, /New Scenario/i)
+      ;(container.querySelector('button[aria-label="Spaces actions"]') as HTMLButtonElement).click()
+    })
+    await flush()
+    await act(async () => {
+      clickButtonByText(document.body, /New Scenario/i)
     })
     await flush()
 

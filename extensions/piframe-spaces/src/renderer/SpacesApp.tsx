@@ -1315,43 +1315,11 @@ export function SpacesApp({
         }}
       />
 
-      {(errorBanner || isReadOnly || (layers.diff && diff?.loadBearingAlert)) && (
+      {(errorBanner || (layers.diff && diff?.loadBearingAlert)) && (
         <div className="spaces-banner-strip">
           {errorBanner && (
             <Banner tone="err" onDismiss={() => setErrorBanner(null)}>
               {errorBanner}
-            </Banner>
-          )}
-          {isReadOnly && activeScenarioSummary && (
-            <Banner
-              tone="warn"
-              icon="lock"
-              actions={
-                <>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon="copy"
-                    onClick={() => setDialog({ kind: 'create-scenario' })}
-                  >
-                    New Scenario
-                  </Button>
-                  {!activeScenarioSummary.isArchived && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon="unlock"
-                      onClick={() => void handleToggleLock()}
-                    >
-                      Unlock
-                    </Button>
-                  )}
-                </>
-              }
-            >
-              {activeScenarioSummary.isArchived
-                ? `"${activeScenarioSummary.name}" is an archived read-only baseline.`
-                : `"${activeScenarioSummary.name}" is locked read-only. Branch a new scenario to explore edits.`}
             </Banner>
           )}
           {layers.diff && diff?.loadBearingAlert && (
