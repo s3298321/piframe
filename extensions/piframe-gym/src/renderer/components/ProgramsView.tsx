@@ -128,8 +128,11 @@ export function ProgramsView({
 }: ProgramsViewProps): JSX.Element {
   const prevCreateSeqRef = useRef(createSeq)
   const [draft, setDraft] = useState<ProgramDraft | null>(null)
+  const [draftDirty, setDraftDirty] = useState(false)
+  const [pendingSwitchProgramId, setPendingSwitchProgramId] = useState<string | null>(null)
   const [pickerDayIndex, setPickerDayIndex] = useState<number | null>(null)
   const [scheduleOpen, setScheduleOpen] = useState(false)
+  const [scheduleError, setScheduleError] = useState<string | null>(null)
   const [scheduleWeekStart, setScheduleWeekStart] = useState<string>(
     () => getWeekBounds(selectedDate, profile.weekStartsOn).start
   )
@@ -137,6 +140,11 @@ export function ProgramsView({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [infoMsg, setInfoMsg] = useState<string | null>(null)
+
+  const updateDraft = (next: ProgramDraft): void => {
+    setDraft(next)
+    setDraftDirty(true)
+  }
 
   const exerciseMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises])
 
@@ -152,6 +160,7 @@ export function ProgramsView({
     if (createSeq !== prevCreateSeqRef.current) {
       prevCreateSeqRef.current = createSeq
       setDraft(makeNewDraft(profile))
+      setDraftDirty(false)
       setError(null)
       setInfoMsg(null)
     }
@@ -163,6 +172,7 @@ export function ProgramsView({
       setPickerDayIndex(null)
       setScheduleOpen(false)
       setDeleteTarget(null)
+      setPendingSwitchProgramId(null)
     }
   }, [isActive])
 
@@ -247,6 +257,7 @@ export function ProgramsView({
         ? await rpcClient.updateProgram(draft.editingId, payload)
         : await rpcClient.createProgram(payload)
       setDraft(null)
+      setDraftDirty(false)
       onSelectProgram(saved.program.id)
       onChanged()
     } catch (err) {
@@ -348,7 +359,12 @@ export function ProgramsView({
                     type="button"
                     className={`gym-sidebar-item${selected ? ' is-selected' : ''}`}
                     onClick={() => {
+                      if (draft && draftDirty) {
+                        setPendingSwitchProgramId(program.id)
+                        return
+                      }
                       setDraft(null)
+                      setDraftDirty(false)
                       onSelectProgram(program.id)
                       setInfoMsg(null)
                       setError(null)
@@ -401,7 +417,7 @@ export function ProgramsView({
                   <Input
                     name="programName"
                     value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                    onChange={(e) => updateDraft({ ...draft, name: e.target.value })}
                     placeholder="Upper / Lower Hypertrophy"
                   />
                 </Field>
@@ -410,7 +426,7 @@ export function ProgramsView({
                     aria-label="Program objective"
                     value={draft.objective}
                     onChange={(e) =>
-                      setDraft({ ...draft, objective: e.target.value as TrainingObjective })
+                      updateDraft({ ...draft, objective: e.target.value as TrainingObjective })
                     }
                   >
                     {TRAINING_OBJECTIVES.map((o) => (
@@ -425,7 +441,7 @@ export function ProgramsView({
                     aria-label="Progression model"
                     value={draft.progressionModel}
                     onChange={(e) =>
-                      setDraft({ ...draft, progressionModel: e.target.value as ProgressionModel })
+                      updateDraft({ ...draft, progressionModel: e.target.value as ProgressionModel })
                     }
                   >
                     {PROGRESSION_MODELS.map((m) => (
@@ -440,7 +456,7 @@ export function ProgramsView({
                     aria-label="Program status"
                     value={draft.status}
                     onChange={(e) =>
-                      setDraft({ ...draft, status: e.target.value as ProgramStatus })
+                      updateDraft({ ...draft, status: e.target.value as ProgramStatus })
                     }
                   >
                     {PROGRAM_STATUSES.map((s) => (
@@ -452,20 +468,28 @@ export function ProgramsView({
                 </Field>
                 <Field label="Weeks Count">
                   <Input
+                    name="programWeeksCount"
                     type="number"
                     min="1"
                     max="52"
                     value={String(draft.weeksCount)}
-                    onChange={(e) =>
-                      setDraft({
+                    onChange={(e) => {
+                      const nextWeeks = Math.max(1, Math.min(52, Number(e.target.value) || 1))
+                      const nextDeload =
+                        draft.deloadWeek != null && draft.deloadWeek > nextWeeks
+                          ? nextWeeks
+                          : draft.deloadWeek
+                      updateDraft({
                         ...draft,
-                        weeksCount: Math.max(1, Math.min(52, Number(e.target.value) || 1))
+                        weeksCount: nextWeeks,
+                        deloadWeek: nextDeload
                       })
-                    }
+                    }}
                   />
                 </Field>
                 <Field label="Deload Week (optional)">
                   <Input
+                    name="programDeloadWeek"
                     type="number"
                     min="1"
                     max={String(draft.weeksCount)}
@@ -473,11 +497,22 @@ export function ProgramsView({
                     placeholder="None"
                     onChange={(e) => {
                       const raw = e.target.value.trim()
-                      setDraft({
+                      updateDraft({
                         ...draft,
-                        deloadWeek: raw ? Math.max(1, Number(raw) || 1) : null
+                        deloadWeek: raw
+                          ? Math.max(1, Math.min(draft.weeksCount, Number(raw) || 1))
+                          : null
                       })
                     }}
+                  />
+                </Field>
+                <Field label="Mesocycle Start Date (YYYY-MM-DD, optional)">
+                  <Input
+                    name="programStartDate"
+                    type="text"
+                    value={draft.startDate}
+                    placeholder="2026-12-07"
+                    onChange={(e) => updateDraft({ ...draft, startDate: e.target.value })}
                   />
                 </Field>
               </FormGrid>
@@ -755,6 +790,7 @@ export function ProgramsView({
                   disabled={busy}
                   onClick={() => {
                     setScheduleWeekStart(getWeekBounds(selectedDate, profile.weekStartsOn).start)
+                    setScheduleError(null)
                     setScheduleOpen(true)
                   }}
                 >
@@ -763,7 +799,10 @@ export function ProgramsView({
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => setDraft(makeDraftFromProgram(selectedItem.program))}
+                  onClick={() => {
+                    setDraft(makeDraftFromProgram(selectedItem.program))
+                    setDraftDirty(false)
+                  }}
                 >
                   Edit
                 </Button>
@@ -913,6 +952,7 @@ export function ProgramsView({
         className="gym-dialog pf-sheet-controls"
       >
         <h2 className="pf-dialog-title">Schedule Week</h2>
+        {scheduleError && <Banner tone="err">{scheduleError}</Banner>}
         <p className="gym-dialog-copy">
           Create planned workouts for all weekday-assigned days of{' '}
           <strong>{selectedItem?.program.name}</strong> starting on:
@@ -936,6 +976,7 @@ export function ProgramsView({
             onClick={async () => {
               if (!selectedItem) return
               setBusy(true)
+              setScheduleError(null)
               try {
                 const res = await rpcClient.scheduleProgramWeek({
                   programId: selectedItem.program.id,
@@ -947,7 +988,7 @@ export function ProgramsView({
                 )
                 onChanged()
               } catch (err) {
-                setError(err instanceof Error ? err.message : String(err))
+                setScheduleError(err instanceof Error ? err.message : String(err))
               } finally {
                 setBusy(false)
               }
@@ -957,6 +998,28 @@ export function ProgramsView({
           </Button>
         </div>
       </Dialog>
+
+      {pendingSwitchProgramId && (
+        <ConfirmDialog
+          request={{
+            title: 'Discard Unsaved Program Changes?',
+            detail: 'You have unsaved edits in the current program draft. Switch anyway and discard them?',
+            confirmLabel: 'Discard Changes',
+            cancelLabel: 'Keep Editing',
+            danger: true
+          }}
+          onResult={(confirmed) => {
+            const targetId = pendingSwitchProgramId
+            setPendingSwitchProgramId(null)
+            if (!confirmed) return
+            setDraft(null)
+            setDraftDirty(false)
+            onSelectProgram(targetId)
+            setInfoMsg(null)
+            setError(null)
+          }}
+        />
+      )}
 
       {deleteTarget && (
         <ConfirmDialog
@@ -971,9 +1034,13 @@ export function ProgramsView({
             const target = deleteTarget
             setDeleteTarget(null)
             if (!confirmed) return
-            await rpcClient.deleteProgram(target.id)
-            onSelectProgram(null)
-            onChanged()
+            try {
+              await rpcClient.deleteProgram(target.id)
+              onSelectProgram(null)
+              onChanged()
+            } catch (err) {
+              setError(err instanceof Error ? err.message : String(err))
+            }
           }}
         />
       )}

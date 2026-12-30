@@ -16,6 +16,7 @@ import {
 } from '../shared/exercise-catalog'
 import { computeBodyWeightTrend, formatLocalDate, isValidCalendarDate } from '../shared/gym-calc'
 import type {
+  BodyMetricEntry,
   GymNavigationPayload,
   GymSnapshot,
   GymView,
@@ -75,6 +76,7 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null)
   const [profileOpen, setProfileOpen] = useState(false)
   const [quickCheckinOpen, setQuickCheckinOpen] = useState(false)
+  const [quickCheckinExisting, setQuickCheckinExisting] = useState<BodyMetricEntry | null>(null)
   const [snapshot, setSnapshot] = useState<GymSnapshot>(EMPTY_SNAPSHOT)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [externalChangeTick, setExternalChangeTick] = useState(0)
@@ -425,7 +427,20 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
               setSelectedExerciseId(exerciseId)
               openSheetFrom('exercises')
             }}
-            onOpenCheckin={() => setQuickCheckinOpen(true)}
+            onOpenCheckin={async () => {
+              try {
+                const list = await rpcClient.listBodyMetrics({
+                  startDate: selectedDate,
+                  endDate: selectedDate
+                })
+                setQuickCheckinExisting(list[0] ?? null)
+              } catch {
+                setQuickCheckinExisting(
+                  snapshot.latestMetrics?.date === selectedDate ? snapshot.latestMetrics : null
+                )
+              }
+              setQuickCheckinOpen(true)
+            }}
             onOpenProfile={() => setProfileOpen(true)}
           />
         </div>
@@ -435,9 +450,7 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
         open={quickCheckinOpen}
         date={selectedDate}
         profile={snapshot.profile}
-        existing={
-          snapshot.latestMetrics?.date === selectedDate ? snapshot.latestMetrics : null
-        }
+        existing={quickCheckinExisting}
         onSave={async (input) => {
           await rpcClient.upsertBodyMetrics(input)
           setExternalChangeTick((t) => t + 1)

@@ -223,4 +223,52 @@ describe('piframe-gym Exercises sheet & SVG charts UI', () => {
     expect(host.querySelector('.gym-sheet-backdrop')?.hasAttribute('inert')).toBe(true)
     expect(host.textContent).toContain('Push 2')
   })
+
+  it('shows validation errors inside the Exercise dialog and preserves incrementUnit across unit switches', async () => {
+    const h = createHarness()
+    cleanups.push(h.cleanup)
+
+    // Create custom exercise with 2.5 kg increment, then switch profile to lb
+    const created = (await h.ctx.rpc.call('gym.createExercise', {
+      name: 'Cambered Press',
+      primaryMuscles: ['chest'],
+      equipment: 'barbell',
+      movementPattern: 'horizontal_push',
+      defaultIncrement: 2.5,
+      incrementUnit: 'kg'
+    })) as { id: string }
+    await h.ctx.rpc.call('gym.updateProfile', { weightUnit: 'lb' })
+
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(<GymApp ctx={h.ctx} />)
+    })
+    await flushUi()
+
+    clickButton(host, /^Exercises$/i)
+    await flushUi()
+
+    // Submit empty New Exercise -> error banner appears INSIDE the dialog
+    clickButton(host, /New Exercise/i)
+    await flushUi()
+    clickButton(document.body, /Save Exercise/i)
+    await flushUi()
+    const openDialog = document.body.querySelector('.gym-dialog[role="dialog"]')
+    expect(openDialog?.textContent).toMatch(/name is required/i)
+    clickButton(document.body, /^Cancel$/i)
+    await flushUi()
+
+    // Open Cambered Press edit modal -> increment should convert 2.5 kg -> ~5.5 lb (not stay 2.5 lb!)
+    const searchInput = host.querySelector<HTMLInputElement>('input[aria-label="Search exercise library"]')!
+    setInput(searchInput, 'Cambered Press')
+    await flushUi()
+    clickButton(host, /Cambered Press/i)
+    await flushUi()
+    clickButton(host, /^Edit$/i)
+    await flushUi()
+
+    const incInput = document.body.querySelector<HTMLInputElement>('input[name="defaultIncrement"]')!
+    expect(Number(incInput.value)).toBeCloseTo(5.5, 0)
+    expect(created.id).toBeTruthy()
+  })
 })

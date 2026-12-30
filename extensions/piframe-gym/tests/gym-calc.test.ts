@@ -421,10 +421,13 @@ describe('gym-calc: progression suggestions across all 4 models, deload, assiste
     })
     expect(baseline.action).toBe('baseline')
 
-    // Assisted exercise reduces counterweight on progression (clamped >= 0)
+    // Assisted exercise picks hardest (lowest assistance) set and reduces counterweight
     const assistedUp = computeProgressionSuggestion({
       exercise: assistedPullUp,
-      previousSets: [makeSet({ weight: 15, reps: 12, rir: 2 })],
+      previousSets: [
+        makeSet({ weight: 15, reps: 12, rir: 2 }),
+        makeSet({ weight: 25, reps: 12, rir: 2 })
+      ],
       previousUnit: 'kg',
       targetUnit: 'kg',
       repRangeMin: 8,
@@ -435,6 +438,25 @@ describe('gym-calc: progression suggestions across all 4 models, deload, assiste
     })
     expect(assistedUp.action).toBe('increase_load')
     expect(assistedUp.suggestedWeight).toBe(12.5)
+
+    // Assisted deload increases assistance meaningfully from the hardest set
+    const assistedDeload = computeProgressionSuggestion({
+      exercise: assistedPullUp,
+      previousSets: [
+        makeSet({ weight: 15, reps: 10, rir: 2 }),
+        makeSet({ weight: 25, reps: 10, rir: 2 })
+      ],
+      previousUnit: 'kg',
+      targetUnit: 'kg',
+      repRangeMin: 8,
+      repRangeMax: 12,
+      targetRir: 2,
+      progressionModel: 'double_progression',
+      isDeload: true,
+      profile
+    })
+    expect(assistedDeload.action).toBe('deload')
+    expect(assistedDeload.suggestedWeight).toBeGreaterThanOrEqual(20)
 
     // Mixed units: previous session in lb (176.37 lb ≈ 80 kg), target in kg
     const mixed = computeProgressionSuggestion({

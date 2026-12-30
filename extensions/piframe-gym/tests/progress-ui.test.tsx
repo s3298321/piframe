@@ -147,6 +147,7 @@ describe('piframe-gym Progress analytics sheet UI', () => {
     expect(host.textContent).toContain('Hypertrophy / Mass Gain')
     expect(host.textContent).toContain('74.45')
     expect(host.textContent).toContain('Upper / Lower Hypertrophy')
+    expect(host.textContent).toContain('Recent PRs')
 
     // Body weight SVG chart + target line + timeframe buttons
     const svg = host.querySelector('[data-sheet-pane="progress"] svg.gym-svg-chart')
@@ -182,5 +183,43 @@ describe('piframe-gym Progress analytics sheet UI', () => {
     clickButton(host, /Barbell Bench Press/i)
     await flushUi()
     expect(host.querySelector('[data-sheet-pane="exercises"]')?.hasAttribute('inert')).toBe(false)
+  })
+
+  it('preserves existing readiness and notes when logging measurements from Progress on a non-latest date', async () => {
+    const h = createFixtureHarness()
+    cleanups.push(h.cleanup)
+
+    // Pick an earlier date (2026-12-09) which has readiness + notes while 2026-12-30 is the latest date
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(<GymApp ctx={h.ctx} />)
+    })
+    await flushUi()
+
+    // Navigate date rail to 2026-12-09
+    const dec9Btn = host.querySelector<HTMLButtonElement>('[data-date="2026-12-09"]')
+    expect(dec9Btn).not.toBeNull()
+    act(() => dec9Btn!.click())
+    await flushUi()
+
+    // Open Progress sheet -> click Log Measurements -> save without touching readiness/notes
+    clickButton(host, /^Progress$/i)
+    await flushUi()
+
+    clickButton(host, /Log Measurements/i)
+    await flushUi()
+
+    const bwInput = document.body.querySelector<HTMLInputElement>('input[name="bodyWeight"]')
+    expect(bwInput?.value).toBe('73.6')
+
+    clickButton(document.body, /Save Check-in/i)
+    await flushUi()
+
+    const metrics = (await h.ctx.rpc.call('gym.listBodyMetrics', {
+      startDate: '2026-12-09',
+      endDate: '2026-12-09'
+    })) as Array<{ date: string; readiness?: { sleepHours?: number }; notes?: string }>
+    expect(metrics[0].readiness?.sleepHours).toBe(8)
+    expect(metrics[0].notes).toContain('Start of Upper/Lower')
   })
 })

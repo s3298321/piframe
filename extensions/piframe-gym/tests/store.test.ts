@@ -248,7 +248,7 @@ describe('GymStore: programs, single-active invariant, start & schedule week', (
     expect(normalWk.session.isDeload).toBe(false)
     expect(normalWk.session.exercises[0].sets.length).toBe(4)
     expect(normalWk.session.exercises[0].sets[0].weight).toBe(0)
-    expect(normalWk.session.exercises[0].sets[0].reps).toBe(8)
+    expect(normalWk.session.exercises[0].sets[0].reps).toBe(0)
     expect(normalWk.session.exercises[0].sets[0].completed).toBe(false)
 
     // Deload week (week 6 starts 2026-12-07 + 35d = 2027-01-11): ~60% of 4 sets = 2 sets
@@ -416,5 +416,85 @@ describe('GymStore: body metrics sorting, partial merge & delete', () => {
     const del = store.deleteBodyMetrics('2026-12-18')
     expect(del).toEqual({ deleted: true, date: '2026-12-18' })
     expect(store.listBodyMetrics().length).toBe(1)
+  })
+})
+
+describe('GymStore: review regression tests (template bodyweight/timed sets, validation, perHand PR detail)', () => {
+  it('does not auto-complete untouched bodyweight/assisted/timed template sets on completeWorkout', () => {
+    const vault = makeTempVault()
+    const store = new GymStore(vault)
+
+    const prog = store.createProgram({
+      name: 'Mixed Load Modes',
+      status: 'active',
+      days: [
+        {
+          name: 'Full',
+          exercises: [
+            { exerciseId: 'barbell-bench-press', targetSets: 2, repRangeMin: 8, repRangeMax: 12 },
+            { exerciseId: 'pull-up', targetSets: 2, repRangeMin: 6, repRangeMax: 10 },
+            { exerciseId: 'plank', targetSets: 2, repRangeMin: 45, repRangeMax: 60 }
+          ]
+        }
+      ]
+    })
+
+    const started = store.startProgramWorkout({
+      programId: prog.program.id,
+      programDayId: prog.program.days[0].id,
+      date: '2026-12-30'
+    })
+
+    // User fills only Bench Press sets and leaves Pull-Up + Plank untouched
+    const updatedEx = started.session.exercises.map((e, idx) =>
+      idx === 0
+        ? {
+            ...e,
+            sets: e.sets.map((s) => ({ ...s, weight: 80, reps: 10 }))
+          }
+        : e
+    )
+    store.updateWorkout('2026-12-30', started.session.id, { exercises: updatedEx })
+
+    const completed = store.completeWorkout('2026-12-30', started.session.id, {
+      uncheckedMode: 'auto'
+    })
+    expect(completed.session.exercises[0].sets.every((s) => s.completed)).toBe(true)
+    expect(completed.session.exercises[1].sets.every((s) => !s.completed)).toBe(true)
+    expect(completed.session.exercises[2].sets.every((s) => !s.completed)).toBe(true)
+  })
+
+  it('validates durationMin, sessionRpe, and notes in createWorkout/updateWorkout and labels perHand PR details with 2x', () => {
+    const vault = makeTempVault()
+    const store = new GymStore(vault)
+
+    expect(() =>
+      store.createWorkout({ date: '2026-12-30', title: 'Bad Dur', durationMin: -5 })
+    ).toThrow(GymValidationError)
+    expect(() =>
+      store.createWorkout({ date: '2026-12-30', title: 'Bad RPE', sessionRpe: 12 })
+    ).toThrow(GymValidationError)
+    expect(() =>
+      store.createWorkout({
+        date: '2026-12-30',
+        title: 'Bad Notes',
+        notes: 123 as unknown as string
+      })
+    ).toThrow(GymValidationError)
+
+    store.createWorkout({
+      date: '2026-12-30',
+      title: 'DB Press',
+      status: 'completed',
+      exercises: [
+        {
+          exerciseId: 'incline-dumbbell-press',
+          sets: [{ weight: 30, reps: 10 }]
+        }
+      ]
+    })
+    const summary = store.getProgressSummary('2026-12-30')
+    const dbPr = summary.recentPRs.find((r) => r.exerciseId === 'incline-dumbbell-press')
+    expect(dbPr?.detail).toContain('2 × 30')
   })
 })

@@ -20,6 +20,7 @@ import {
   MOVEMENT_LABELS,
   MUSCLE_LABELS
 } from '../../shared/exercise-catalog'
+import { convertWeight, roundToStep } from '../../shared/gym-calc'
 import {
   EQUIPMENT_KINDS,
   LOAD_MODES,
@@ -68,7 +69,14 @@ function emptyExerciseForm(): ExerciseFormState {
   }
 }
 
-function formFromExercise(ex: Exercise): ExerciseFormState {
+function formFromExercise(ex: Exercise, targetUnit: GymProfile['weightUnit']): ExerciseFormState {
+  const convertedInc =
+    ex.defaultIncrement != null
+      ? roundToStep(
+          convertWeight(ex.defaultIncrement, ex.incrementUnit ?? targetUnit, targetUnit),
+          0.5
+        )
+      : null
   return {
     editingId: ex.id,
     name: ex.name,
@@ -78,7 +86,7 @@ function formFromExercise(ex: Exercise): ExerciseFormState {
     movementPattern: ex.movementPattern,
     loadMode: ex.loadMode,
     perHand: Boolean(ex.perHand),
-    defaultIncrement: ex.defaultIncrement != null ? String(ex.defaultIncrement) : '',
+    defaultIncrement: convertedInc != null ? String(convertedInc) : '',
     instructions: ex.instructions ?? '',
     notes: ex.notes ?? ''
   }
@@ -121,6 +129,7 @@ export function ExercisesView({
   const [loadingHistory, setLoadingHistory] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
   const [form, setForm] = useState<ExerciseFormState>(emptyExerciseForm)
+  const [dialogError, setDialogError] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Exercise | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -161,7 +170,7 @@ export function ExercisesView({
     if (createSeq !== prevCreateSeqRef.current) {
       prevCreateSeqRef.current = createSeq
       setForm(emptyExerciseForm())
-      setError(null)
+      setDialogError(null)
       setFormOpen(true)
     }
   }, [createSeq])
@@ -176,12 +185,14 @@ export function ExercisesView({
   useEffect(() => {
     if (!activeExercise || !isActive) return
     const seq = ++historySeqRef.current
+    setHistory(null)
     setLoadingHistory(true)
     void rpcClient
       .getExerciseHistory(activeExercise.id)
       .then((res) => {
         if (seq !== historySeqRef.current) return
         setHistory(res)
+        setError(null)
         setLoadingHistory(false)
       })
       .catch((err) => {
@@ -228,16 +239,16 @@ export function ExercisesView({
   const handleSaveExercise = async (): Promise<void> => {
     const name = form.name.trim()
     if (!name) {
-      setError('Exercise name is required.')
+      setDialogError('Exercise name is required.')
       return
     }
     const incVal = form.defaultIncrement.trim() ? Number(form.defaultIncrement) : undefined
     if (incVal !== undefined && (!Number.isFinite(incVal) || incVal <= 0)) {
-      setError('Default increment must be > 0.')
+      setDialogError('Default increment must be > 0.')
       return
     }
     setBusy(true)
-    setError(null)
+    setDialogError(null)
     try {
       const payload = {
         name,
@@ -259,7 +270,7 @@ export function ExercisesView({
       onSelectExercise(saved.id)
       onChanged()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setDialogError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -362,8 +373,8 @@ export function ExercisesView({
                   variant="ghost"
                   size="sm"
                   onClick={() => {
-                    setForm(formFromExercise(activeExercise))
-                    setError(null)
+                    setForm(formFromExercise(activeExercise, profile.weightUnit))
+                    setDialogError(null)
                     setFormOpen(true)
                   }}
                 >
@@ -374,8 +385,12 @@ export function ExercisesView({
                     variant="ghost"
                     size="sm"
                     onClick={async () => {
-                      await rpcClient.updateExercise(activeExercise.id, { archived: false })
-                      onChanged()
+                      try {
+                        await rpcClient.updateExercise(activeExercise.id, { archived: false })
+                        onChanged()
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : String(err))
+                      }
                     }}
                   >
                     Restore
@@ -419,12 +434,21 @@ export function ExercisesView({
                         </span>
                         {history.prs.bestE1RM && (
                           <span className="gym-muted">
-                            {history.prs.bestE1RM.weight}×{history.prs.bestE1RM.reps} ({history.prs.bestE1RM.date})
+                            {activeExercise.perHand
+                              ? `2 × ${history.prs.bestE1RM.weight}`
+                              : history.prs.bestE1RM.weight}
+                            ×{history.prs.bestE1RM.reps} ({history.prs.bestE1RM.date})
                           </span>
                         )}
                       </div>
                       <div className="gym-surface-card">
-                        <span className="gym-stat-label">Best Weight</span>
+                        <span className="gym-stat-label">
+                          {activeExercise.loadMode === 'assisted'
+                            ? 'Best Effective Load'
+                            : activeExercise.perHand
+                              ? 'Best Weight (Per Hand)'
+                              : 'Best Weight'}
+                        </span>
                         <span className="gym-kpi-value">
                           {history.prs.bestWeight
                             ? `${history.prs.bestWeight.value} ${history.prs.bestWeight.unit}`
@@ -560,6 +584,7 @@ export function ExercisesView({
         className="gym-dialog pf-sheet-controls"
       >
         <h2 className="pf-dialog-title">{form.editingId ? 'Edit Exercise' : 'New Exercise'}</h2>
+        {dialogError && <Banner tone="err">{dialogError}</Banner>}
         <div className="gym-dialog-scroll-body">
           <FormGrid className="gym-grid-2">
             <Field label="Exercise Name">
@@ -630,6 +655,7 @@ export function ExercisesView({
             </Field>
             <Field label={`Custom Increment (${profile.weightUnit})`}>
               <Input
+                name="defaultIncrement"
                 type="number"
                 step="0.5"
                 value={form.defaultIncrement}
@@ -638,6 +664,32 @@ export function ExercisesView({
               />
             </Field>
           </FormGrid>
+
+          <div className="gym-form-section">
+            <span className="gym-section-label">Secondary Muscles (0.5× fractional volume)</span>
+            <div className="gym-picker-row-muscles">
+              {MUSCLE_GROUPS.filter((m) => m !== form.primaryMuscle).map((m) => {
+                const active = form.secondaryMuscles.includes(m)
+                return (
+                  <Button
+                    key={m}
+                    variant={active ? 'secondary' : 'ghost'}
+                    size="sm"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        secondaryMuscles: active
+                          ? prev.secondaryMuscles.filter((x) => x !== m)
+                          : [...prev.secondaryMuscles, m]
+                      }))
+                    }
+                  >
+                    {MUSCLE_LABELS[m]}
+                  </Button>
+                )
+              })}
+            </div>
+          </div>
 
           <div className="gym-form-section">
             <Checkbox
@@ -680,8 +732,12 @@ export function ExercisesView({
             const target = deleteTarget
             setDeleteTarget(null)
             if (!confirmed) return
-            await rpcClient.deleteExercise(target.id)
-            onChanged()
+            try {
+              await rpcClient.deleteExercise(target.id)
+              onChanged()
+            } catch (err) {
+              setError(err instanceof Error ? err.message : String(err))
+            }
           }}
         />
       )}

@@ -133,17 +133,20 @@ export function BodyCheckinDialog({
     setSaving(true)
     setError(null)
     try {
+      const hasReadiness = sleep !== null || en !== null || sor !== null || mot !== null
+      const trimmedNotes = notes.trim()
       await onSave({
         date,
         bodyWeight: bw,
         weightUnit: profile.weightUnit,
         bodyFatPct: bf,
-        readiness:
-          sleep !== null || en !== null || sor !== null || mot !== null
-            ? { sleepHours: sleep, energy: en, soreness: sor, motivation: mot }
-            : null,
+        readiness: hasReadiness
+          ? { sleepHours: sleep, energy: en, soreness: sor, motivation: mot }
+          : existing?.readiness
+            ? null
+            : undefined,
         measurements: hasAnyMeas ? measObj : existing?.measurements ? null : undefined,
-        notes: notes.trim() || null
+        notes: trimmedNotes ? trimmedNotes : existing?.notes ? null : undefined
       })
       onClose()
     } catch (err) {
@@ -278,9 +281,12 @@ export function BodyCheckinDialog({
               disabled={saving}
               onClick={async () => {
                 setSaving(true)
+                setError(null)
                 try {
                   await onDelete(date)
                   onClose()
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err))
                 } finally {
                   setSaving(false)
                 }

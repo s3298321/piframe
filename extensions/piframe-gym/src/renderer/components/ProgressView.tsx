@@ -50,6 +50,7 @@ export interface ProgressViewProps {
 export function ProgressView({
   isActive,
   profile,
+  exercises,
   selectedDate,
   externalChangeTick,
   rpcClient,
@@ -60,9 +61,12 @@ export function ProgressView({
   const loadSeqRef = useRef(0)
   const [referenceDate, setReferenceDate] = useState<string>(selectedDate)
   const [timeframe, setTimeframe] = useState<Timeframe>('30d')
+  const [showAllPRs, setShowAllPRs] = useState(false)
   const [summary, setSummary] = useState<ProgressSummary | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const exerciseMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises])
 
   useEffect(() => {
     setReferenceDate(selectedDate)
@@ -311,8 +315,49 @@ export function ProgressView({
             )}
           </div>
 
+          {summary.recentPRs.length > 0 && (
+            <div className="gym-surface-card">
+              <span className="gym-section-label">Recent PRs (Last 30 Days)</span>
+              <table className="gym-sets-table">
+                <thead>
+                  <tr>
+                    <th>Exercise</th>
+                    <th>PR</th>
+                    <th>Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.recentPRs.slice(0, 6).map((r) => (
+                    <tr key={`${r.exerciseId}-${r.kind}-${r.date}`}>
+                      <td>
+                        <button
+                          type="button"
+                          className="gym-exercise-link"
+                          onClick={() => onOpenExercise(r.exerciseId)}
+                        >
+                          {r.exerciseName}
+                        </button>
+                      </td>
+                      <td>
+                        {r.value} {r.unit} ({r.detail})
+                      </td>
+                      <td className="gym-muted">{r.date}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           <div className="gym-surface-card">
-            <span className="gym-section-label">Personal Records &amp; Top Lifts</span>
+            <div className="gym-section-row">
+              <span className="gym-section-label">Personal Records &amp; Top Lifts</span>
+              {summary.allPRs.length > 12 && (
+                <Button variant="ghost" size="sm" onClick={() => setShowAllPRs((v) => !v)}>
+                  {showAllPRs ? 'Show Top 12' : `Show All (${summary.allPRs.length})`}
+                </Button>
+              )}
+            </div>
             {summary.allPRs.length === 0 ? (
               <span className="gym-muted">Complete workouts to populate your PR leaderboard.</span>
             ) : (
@@ -325,29 +370,41 @@ export function ProgressView({
                   </tr>
                 </thead>
                 <tbody>
-                  {summary.allPRs.slice(0, 12).map((pr) => (
-                    <tr key={pr.exerciseId}>
-                      <td>
-                        <button
-                          type="button"
-                          className="gym-exercise-link"
-                          onClick={() => onOpenExercise(pr.exerciseId)}
-                        >
-                          {pr.exerciseName}
-                        </button>
-                      </td>
-                      <td>
-                        {pr.bestE1RM
-                          ? `${pr.bestE1RM.value} ${pr.bestE1RM.unit} (${pr.bestE1RM.weight}×${pr.bestE1RM.reps})`
-                          : pr.bestDurationSec
-                            ? `${pr.bestDurationSec.value}s`
-                            : '—'}
-                      </td>
-                      <td className="gym-muted">
-                        {pr.bestE1RM?.date ?? pr.bestDurationSec?.date ?? pr.lastPerformedDate ?? '—'}
-                      </td>
-                    </tr>
-                  ))}
+                  {[...summary.allPRs]
+                    .sort((a, b) =>
+                      (b.lastPerformedDate ?? '').localeCompare(a.lastPerformedDate ?? '') ||
+                      a.exerciseName.localeCompare(b.exerciseName)
+                    )
+                    .slice(0, showAllPRs ? undefined : 12)
+                    .map((pr) => {
+                      const exMeta = exerciseMap.get(pr.exerciseId)
+                      return (
+                        <tr key={pr.exerciseId}>
+                          <td>
+                            <button
+                              type="button"
+                              className="gym-exercise-link"
+                              onClick={() => onOpenExercise(pr.exerciseId)}
+                            >
+                              {pr.exerciseName}
+                            </button>
+                          </td>
+                          <td>
+                            {pr.bestE1RM
+                              ? `${pr.bestE1RM.value} ${pr.bestE1RM.unit} (${exMeta?.perHand ? `2 × ${pr.bestE1RM.weight}` : pr.bestE1RM.weight}×${pr.bestE1RM.reps})`
+                              : pr.bestDurationSec
+                                ? `${pr.bestDurationSec.value}s`
+                                : '—'}
+                          </td>
+                          <td className="gym-muted">
+                            {pr.bestE1RM?.date ??
+                              pr.bestDurationSec?.date ??
+                              pr.lastPerformedDate ??
+                              '—'}
+                          </td>
+                        </tr>
+                      )
+                    })}
                 </tbody>
               </table>
             )}

@@ -43,6 +43,7 @@ export function ProfileDialog({
   const [targetWeeklyChange, setTargetWeeklyChange] = useState('')
   const [weeklySessionsTarget, setWeeklySessionsTarget] = useState('4')
   const [increments, setIncrements] = useState<LoadIncrements>(profile.defaultLoadIncrements)
+  const [incrementsTouched, setIncrementsTouched] = useState(false)
   const [landmarks, setLandmarks] = useState<Record<MuscleGroup, VolumeLandmarkRange>>(
     profile.volumeLandmarks
   )
@@ -63,6 +64,7 @@ export function ProfileDialog({
     )
     setWeeklySessionsTarget(String(profile.weeklySessionsTarget))
     setIncrements({ ...profile.defaultLoadIncrements })
+    setIncrementsTouched(false)
     const nextLm = {} as Record<MuscleGroup, VolumeLandmarkRange>
     for (const m of MUSCLE_GROUPS) {
       nextLm[m] = { ...profile.volumeLandmarks[m] }
@@ -114,7 +116,7 @@ export function ProfileDialog({
             ? undefined
             : twc,
         weeklySessionsTarget: sessions,
-        defaultLoadIncrements: unitChanged ? undefined : increments,
+        defaultLoadIncrements: unitChanged && !incrementsTouched ? undefined : increments,
         volumeLandmarks: landmarks,
         notes
       })
@@ -200,6 +202,7 @@ export function ProfileDialog({
                   const next = e.target.value as WeightUnit
                   setWeightUnit(next)
                   setIncrements(getDefaultLoadIncrements(next))
+                  setIncrementsTouched(false)
                 }}
               >
                 <option value="kg">Kilograms (kg)</option>
@@ -247,11 +250,13 @@ export function ProfileDialog({
                 <Input
                   type="number"
                   step="0.5"
+                  aria-label={`${k[0].toUpperCase() + k.slice(1)} increment`}
                   value={String(increments[k])}
                   onChange={(e) => {
                     const v = Number(e.target.value)
                     if (Number.isFinite(v) && v >= 0) {
                       setIncrements((prev) => ({ ...prev, [k]: v }))
+                      setIncrementsTouched(true)
                     }
                   }}
                 />

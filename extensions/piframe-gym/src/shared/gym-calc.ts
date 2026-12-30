@@ -572,9 +572,12 @@ export function computeProgressionSuggestion(
 
   const fromUnit = previousUnit ?? targetUnit
   const convertedWeights = workingPrev.map((s) => convertWeight(s.weight, fromUnit, targetUnit))
-  const topWeight = round2(Math.max(...convertedWeights))
-  const lastWeight = round2(convertedWeights[convertedWeights.length - 1])
   const loadMode = exercise?.loadMode ?? 'external'
+  const topWeight =
+    loadMode === 'assisted'
+      ? round2(Math.min(...convertedWeights))
+      : round2(Math.max(...convertedWeights))
+  const lastWeight = round2(convertedWeights[convertedWeights.length - 1])
 
   // Resolve load increment in targetUnit
   let rawIncrement: number
@@ -603,15 +606,19 @@ export function computeProgressionSuggestion(
         summary: `Deload: ~60% sets, ${deloadDur}s holds at 3–4 RIR`
       }
     }
-    const deloadWeight = loadMode === 'assisted'
-      ? roundToStep(lastWeight + increment, 0.5)
-      : roundToStep(topWeight * 0.85, increment > 0 ? Math.min(increment, 2.5) : 0.5)
+    const deloadWeight =
+      loadMode === 'assisted'
+        ? roundToStep(topWeight + Math.max(increment * 2, topWeight * 0.25), 0.5)
+        : roundToStep(topWeight * 0.85, increment > 0 ? Math.min(increment, 2.5) : 0.5)
     return {
       action: 'deload',
       suggestedWeight: deloadWeight,
       suggestedReps: repRangeMin,
       unit: targetUnit,
-      summary: `Deload: ~85% load (${deloadWeight} ${targetUnit}) for ~60% sets at 3–4 RIR`
+      summary:
+        loadMode === 'assisted'
+          ? `Deload: increase assistance to ${deloadWeight} ${targetUnit} for ~60% sets at 3–4 RIR`
+          : `Deload: ~85% load (${deloadWeight} ${targetUnit}) for ~60% sets at 3–4 RIR`
     }
   }
 

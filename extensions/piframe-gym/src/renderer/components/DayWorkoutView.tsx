@@ -19,6 +19,7 @@ import {
 } from '@piframe/ui/react'
 import { MUSCLE_LABELS } from '../../shared/exercise-catalog'
 import {
+  convertWeight,
   daysBetween,
   formatLocalDate,
   getWeekdayUtc,
@@ -169,6 +170,9 @@ export function DayWorkoutView({
   const railRef = useRef<HTMLDivElement | null>(null)
   const dayReloadSeqRef = useRef(0)
   const mountedRef = useRef(true)
+  const sessionExercisesRef = useRef<Map<string, WorkoutExerciseInput[]>>(new Map())
+  const sessionQueueRef = useRef<Map<string, Promise<void>>>(new Map())
+  const sessionInFlightRef = useRef<Map<string, number>>(new Map())
 
   const [rangeStart, setRangeStart] = useState<string>(() =>
     shiftCalendarDate(todayIso, -INITIAL_RAIL_RADIUS_DAYS)
@@ -221,6 +225,11 @@ export function DayWorkoutView({
     try {
       const next = await rpcClient.getWorkoutDay(selectedDate)
       if (!mountedRef.current || seq !== dayReloadSeqRef.current) return
+      for (const item of next.sessions) {
+        if ((sessionInFlightRef.current.get(item.session.id) ?? 0) === 0) {
+          sessionExercisesRef.current.set(item.session.id, toExerciseInputs(item.session))
+        }
+      }
       setDayView(next)
       setError(null)
       setLoading(false)
@@ -297,14 +306,32 @@ export function DayWorkoutView({
     session: EnrichedWorkoutSession['session'],
     updater: (exercises: WorkoutExerciseInput[]) => WorkoutExerciseInput[]
   ): Promise<void> => {
-    try {
-      const nextExercises = updater(toExerciseInputs(session))
-      await rpcClient.updateWorkout(session.date, session.id, { exercises: nextExercises })
-      onChanged()
-      await loadDay()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    }
+    const current = sessionExercisesRef.current.get(session.id) ?? toExerciseInputs(session)
+    const nextExercises = updater(current)
+    sessionExercisesRef.current.set(session.id, nextExercises)
+
+    const prevCount = sessionInFlightRef.current.get(session.id) ?? 0
+    sessionInFlightRef.current.set(session.id, prevCount + 1)
+
+    const priorChain = sessionQueueRef.current.get(session.id) ?? Promise.resolve()
+    const nextChain = priorChain
+      .catch(() => {})
+      .then(async () => {
+        try {
+          await rpcClient.updateWorkout(session.date, session.id, { exercises: nextExercises })
+          onChanged()
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          const remaining = Math.max(0, (sessionInFlightRef.current.get(session.id) ?? 1) - 1)
+          sessionInFlightRef.current.set(session.id, remaining)
+          if (remaining === 0) {
+            await loadDay()
+          }
+        }
+      })
+    sessionQueueRef.current.set(session.id, nextChain)
+    await nextChain
   }
 
   const handleAddExercise = async (session: EnrichedWorkoutSession['session'], ex: Exercise): Promise<void> => {
@@ -345,16 +372,17 @@ export function DayWorkoutView({
         if (exIn.id !== item.entry.id) return exIn
         return {
           ...exIn,
-          sets: exIn.sets.map((s) =>
-            s.type === 'warmup'
-              ? s
-              : {
-                  ...s,
-                  weight: (s.weight ?? 0) > 0 ? s.weight : weight,
-                  reps: isTimed ? 0 : repsOrSec,
-                  durationSec: isTimed ? repsOrSec : null
-                }
-          )
+          sets: exIn.sets.map((s) => {
+            if (s.type === 'warmup' || s.completed) return s
+            const existingReps = s.reps ?? 0
+            const existingDur = s.durationSec ?? 0
+            return {
+              ...s,
+              weight: (s.weight ?? 0) > 0 ? s.weight : weight,
+              reps: isTimed ? 0 : existingReps > 0 ? existingReps : repsOrSec,
+              durationSec: isTimed ? (existingDur > 0 ? existingDur : repsOrSec) : null
+            }
+          })
         }
       })
     )
@@ -398,7 +426,13 @@ export function DayWorkoutView({
   const dayMetrics = dayView?.metrics ?? null
   const bwDeltaVsAvg =
     dayMetrics?.bodyWeight != null && bodyWeightTrend.latest7dAvg != null
-      ? round1(dayMetrics.bodyWeight - bodyWeightTrend.latest7dAvg)
+      ? round1(
+          convertWeight(
+            dayMetrics.bodyWeight,
+            dayMetrics.weightUnit ?? profile.weightUnit,
+            profile.weightUnit
+          ) - bodyWeightTrend.latest7dAvg
+        )
       : null
 
   const pickerSession = useMemo(
@@ -640,9 +674,13 @@ export function DayWorkoutView({
                           variant="ghost"
                           size="sm"
                           onClick={async () => {
-                            await rpcClient.reopenWorkout(session.date, session.id)
-                            onChanged()
-                            await loadDay()
+                            try {
+                              await rpcClient.reopenWorkout(session.date, session.id)
+                              onChanged()
+                              await loadDay()
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : String(err))
+                            }
                           }}
                         >
                           Reopen
@@ -771,177 +809,193 @@ export function DayWorkoutView({
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {entry.sets.map((set, idx) => {
+                                  {(() => {
                                     const prevWorking = previousSession?.sets.filter(
                                       (s) => s.type !== 'warmup'
                                     )
-                                    const prevMatch = prevWorking?.[idx]
-                                    const prBadges = setPrBadges[set.id] ?? []
-                                    const effortValue =
-                                      set.rir === null
-                                        ? ''
-                                        : profile.effortMetric === 'rpe'
-                                          ? String(rirToRpe(set.rir))
-                                          : String(set.rir)
+                                    let workingCursor = 0
+                                    return entry.sets.map((set, idx) => {
+                                      const prevMatch =
+                                        set.type === 'warmup'
+                                          ? undefined
+                                          : prevWorking?.[workingCursor++]
+                                      const prevUnitDiffers =
+                                        previousSession != null &&
+                                        previousSession.weightUnit !== session.weightUnit
+                                      const prBadges = setPrBadges[set.id] ?? []
+                                      const effortValue =
+                                        set.rir === null
+                                          ? ''
+                                          : profile.effortMetric === 'rpe'
+                                            ? String(rirToRpe(set.rir))
+                                            : String(set.rir)
 
-                                    const patchSet = (patch: Partial<WorkoutSet>) =>
-                                      void mutateSessionExercises(session, (list) =>
-                                        list.map((exIn) =>
-                                          exIn.id !== entry.id
-                                            ? exIn
-                                            : {
-                                                ...exIn,
-                                                sets: exIn.sets.map((s) =>
-                                                  s.id === set.id ? { ...s, ...patch } : s
-                                                )
-                                              }
-                                        )
-                                      )
-
-                                    return (
-                                      <tr
-                                        key={set.id}
-                                        className={set.completed ? 'gym-set-row is-done' : 'gym-set-row'}
-                                      >
-                                        <td className="gym-set-idx">
-                                          {idx + 1}
-                                          {prBadges.length > 0 && (
-                                            <Badge tone="accent">PR</Badge>
-                                          )}
-                                        </td>
-                                        <td>
-                                          <Select
-                                            controlSize="sm"
-                                            aria-label={`Set ${idx + 1} type`}
-                                            value={set.type}
-                                            onChange={(e) =>
-                                              patchSet({ type: e.target.value as SetType })
-                                            }
-                                          >
-                                            {SET_TYPES.map((st) => (
-                                              <option key={st} value={st}>
-                                                {SET_TYPE_LABELS[st]}
-                                              </option>
-                                            ))}
-                                          </Select>
-                                        </td>
-                                        <td className="gym-prev-cell">
-                                          {prevMatch
-                                            ? isTimed
-                                              ? `${prevMatch.durationSec ?? 0}s`
-                                              : `${prevMatch.weight}×${prevMatch.reps}`
-                                            : '—'}
-                                        </td>
-                                        <td>
-                                          <Input
-                                            controlSize="sm"
-                                            type="number"
-                                            step="0.5"
-                                            aria-label={`Set ${idx + 1} weight`}
-                                            defaultValue={String(set.weight)}
-                                            key={`${set.id}-w-${set.weight}`}
-                                            placeholder={
-                                              progressionSuggestion.suggestedWeight != null
-                                                ? String(progressionSuggestion.suggestedWeight)
-                                                : '0'
-                                            }
-                                            onBlur={(e) => {
-                                              const nextW = Math.max(0, Number(e.target.value) || 0)
-                                              if (nextW !== set.weight) {
-                                                patchSet({ weight: nextW })
-                                              }
-                                            }}
-                                          />
-                                        </td>
-                                        <td>
-                                          <Input
-                                            controlSize="sm"
-                                            type="number"
-                                            min="0"
-                                            aria-label={
-                                              isTimed
-                                                ? `Set ${idx + 1} duration`
-                                                : `Set ${idx + 1} reps`
-                                            }
-                                            defaultValue={String(
-                                              isTimed ? (set.durationSec ?? 0) : set.reps
-                                            )}
-                                            key={`${set.id}-r-${isTimed ? set.durationSec : set.reps}`}
-                                            onBlur={(e) => {
-                                              const val = Math.max(
-                                                0,
-                                                Math.round(Number(e.target.value) || 0)
-                                              )
-                                              if (isTimed) {
-                                                if (val !== (set.durationSec ?? 0)) {
-                                                  patchSet({ durationSec: val })
+                                      const patchSet = (patch: Partial<WorkoutSet>) =>
+                                        void mutateSessionExercises(session, (list) =>
+                                          list.map((exIn) =>
+                                            exIn.id !== entry.id
+                                              ? exIn
+                                              : {
+                                                  ...exIn,
+                                                  sets: exIn.sets.map((s) =>
+                                                    s.id === set.id ? { ...s, ...patch } : s
+                                                  )
                                                 }
-                                              } else if (val !== set.reps) {
-                                                patchSet({ reps: val })
+                                          )
+                                        )
+
+                                      return (
+                                        <tr
+                                          key={set.id}
+                                          className={set.completed ? 'gym-set-row is-done' : 'gym-set-row'}
+                                        >
+                                          <td className="gym-set-idx">
+                                            {idx + 1}
+                                            {prBadges.length > 0 && (
+                                              <Badge tone="accent">PR</Badge>
+                                            )}
+                                          </td>
+                                          <td>
+                                            <Select
+                                              controlSize="sm"
+                                              aria-label={`Set ${idx + 1} type`}
+                                              value={set.type}
+                                              onChange={(e) =>
+                                                patchSet({ type: e.target.value as SetType })
                                               }
-                                            }}
-                                          />
-                                        </td>
-                                        <td>
-                                          <Input
-                                            controlSize="sm"
-                                            type="number"
-                                            step="0.5"
-                                            aria-label={`Set ${idx + 1} ${effortLabel}`}
-                                            defaultValue={effortValue}
-                                            key={`${set.id}-rir-${set.rir}-${profile.effortMetric}`}
-                                            placeholder={profile.effortMetric === 'rpe' ? '8' : '2'}
-                                            onBlur={(e) => {
-                                              const raw = e.target.value.trim()
-                                              if (!raw) {
-                                                if (set.rir !== null) patchSet({ rir: null })
-                                                return
+                                            >
+                                              {SET_TYPES.map((st) => (
+                                                <option key={st} value={st}>
+                                                  {SET_TYPE_LABELS[st]}
+                                                </option>
+                                              ))}
+                                            </Select>
+                                          </td>
+                                          <td className="gym-prev-cell">
+                                            {prevMatch
+                                              ? isTimed
+                                                ? `${prevMatch.durationSec ?? 0}s`
+                                                : prevUnitDiffers
+                                                  ? `${prevMatch.weight} ${previousSession!.weightUnit}×${prevMatch.reps}`
+                                                  : `${prevMatch.weight}×${prevMatch.reps}`
+                                              : '—'}
+                                          </td>
+                                          <td>
+                                            <Input
+                                              controlSize="sm"
+                                              type="number"
+                                              step="0.5"
+                                              aria-label={`Set ${idx + 1} weight`}
+                                              defaultValue={String(set.weight)}
+                                              key={`${set.id}-w-${set.weight}`}
+                                              placeholder={
+                                                progressionSuggestion.suggestedWeight != null
+                                                  ? String(progressionSuggestion.suggestedWeight)
+                                                  : '0'
                                               }
-                                              const num = Number(raw)
-                                              if (!Number.isFinite(num)) return
-                                              const nextRir =
-                                                profile.effortMetric === 'rpe'
-                                                  ? rpeToRir(num)
-                                                  : Math.max(0, Math.min(5, num))
-                                              if (nextRir !== set.rir) patchSet({ rir: nextRir })
-                                            }}
-                                          />
-                                        </td>
-                                        <td className="gym-check-cell">
-                                          <input
-                                            type="checkbox"
-                                            className="gym-set-check"
-                                            aria-label={`Complete set ${idx + 1}`}
-                                            checked={set.completed}
-                                            onChange={(e) =>
-                                              patchSet({ completed: e.target.checked })
-                                            }
-                                          />
-                                        </td>
-                                        <td>
-                                          <IconButton
-                                            icon="close"
-                                            size="sm"
-                                            aria-label={`Remove set ${idx + 1}`}
-                                            onClick={() =>
-                                              void mutateSessionExercises(session, (list) =>
-                                                list.map((exIn) =>
-                                                  exIn.id !== entry.id
-                                                    ? exIn
-                                                    : {
-                                                        ...exIn,
-                                                        sets: exIn.sets.filter(
-                                                          (s) => s.id !== set.id
-                                                        )
-                                                      }
+                                              onBlur={(e) => {
+                                                const nextW = Math.max(0, Number(e.target.value) || 0)
+                                                if (nextW !== set.weight) {
+                                                  patchSet({ weight: nextW })
+                                                }
+                                              }}
+                                            />
+                                          </td>
+                                          <td>
+                                            <Input
+                                              controlSize="sm"
+                                              type="number"
+                                              min="0"
+                                              aria-label={
+                                                isTimed
+                                                  ? `Set ${idx + 1} duration`
+                                                  : `Set ${idx + 1} reps`
+                                              }
+                                              defaultValue={String(
+                                                isTimed ? (set.durationSec ?? 0) : set.reps
+                                              )}
+                                              key={`${set.id}-r-${isTimed ? set.durationSec : set.reps}`}
+                                              placeholder={
+                                                entry.repRangeMin != null
+                                                  ? String(entry.repRangeMin)
+                                                  : undefined
+                                              }
+                                              onBlur={(e) => {
+                                                const val = Math.max(
+                                                  0,
+                                                  Math.round(Number(e.target.value) || 0)
                                                 )
-                                              )
-                                            }
-                                          />
-                                        </td>
-                                      </tr>
-                                    )
-                                  })}
+                                                if (isTimed) {
+                                                  if (val !== (set.durationSec ?? 0)) {
+                                                    patchSet({ durationSec: val })
+                                                  }
+                                                } else if (val !== set.reps) {
+                                                  patchSet({ reps: val })
+                                                }
+                                              }}
+                                            />
+                                          </td>
+                                          <td>
+                                            <Input
+                                              controlSize="sm"
+                                              type="number"
+                                              step="0.5"
+                                              aria-label={`Set ${idx + 1} ${effortLabel}`}
+                                              defaultValue={effortValue}
+                                              key={`${set.id}-rir-${set.rir}-${profile.effortMetric}`}
+                                              placeholder={profile.effortMetric === 'rpe' ? '8' : '2'}
+                                              onBlur={(e) => {
+                                                const raw = e.target.value.trim()
+                                                if (!raw) {
+                                                  if (set.rir !== null) patchSet({ rir: null })
+                                                  return
+                                                }
+                                                const num = Number(raw)
+                                                if (!Number.isFinite(num)) return
+                                                const nextRir =
+                                                  profile.effortMetric === 'rpe'
+                                                    ? rpeToRir(num)
+                                                    : Math.max(0, Math.min(5, num))
+                                                if (nextRir !== set.rir) patchSet({ rir: nextRir })
+                                              }}
+                                            />
+                                          </td>
+                                          <td className="gym-check-cell">
+                                            <input
+                                              type="checkbox"
+                                              className="gym-set-check"
+                                              aria-label={`Complete set ${idx + 1}`}
+                                              checked={set.completed}
+                                              onChange={(e) =>
+                                                patchSet({ completed: e.target.checked })
+                                              }
+                                            />
+                                          </td>
+                                          <td>
+                                            <IconButton
+                                              icon="close"
+                                              size="sm"
+                                              aria-label={`Remove set ${idx + 1}`}
+                                              onClick={() =>
+                                                void mutateSessionExercises(session, (list) =>
+                                                  list.map((exIn) =>
+                                                    exIn.id !== entry.id
+                                                      ? exIn
+                                                      : {
+                                                          ...exIn,
+                                                          sets: exIn.sets.filter(
+                                                            (s) => s.id !== set.id
+                                                          )
+                                                        }
+                                                  )
+                                                )
+                                              }
+                                            />
+                                          </td>
+                                        </tr>
+                                      )
+                                    })
+                                  })()}
                                 </tbody>
                               </table>
                             </div>
@@ -1033,9 +1087,13 @@ export function DayWorkoutView({
             const target = deleteTarget
             setDeleteTarget(null)
             if (!confirmed) return
-            await rpcClient.deleteWorkout(target.date, target.id)
-            onChanged()
-            await loadDay()
+            try {
+              await rpcClient.deleteWorkout(target.date, target.id)
+              onChanged()
+              await loadDay()
+            } catch (err) {
+              setError(err instanceof Error ? err.message : String(err))
+            }
           }}
         />
       )}

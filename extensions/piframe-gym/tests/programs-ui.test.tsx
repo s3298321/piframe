@@ -215,4 +215,49 @@ describe('piframe-gym Programs sheet UI', () => {
     await flushUi()
     expect(h.rpcCalls.some((c) => c.method === 'gym.createProgram')).toBe(true)
   })
+
+  it('supports startDate input, clamps deloadWeek when weeksCount shrinks, and confirms before discarding dirty draft', async () => {
+    const h = createHarness()
+    cleanups.push(h.cleanup)
+
+    await h.ctx.rpc.call('gym.createProgram', {
+      name: 'Alpha Block',
+      status: 'active',
+      days: [{ name: 'Day 1', exercises: [] }]
+    })
+
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(<GymApp ctx={h.ctx} />)
+    })
+    await flushUi()
+
+    clickButton(host, /^Programs$/i)
+    await flushUi()
+    clickButton(host, /New Program/i)
+    await flushUi()
+
+    // Start date input exists
+    const startDateInput = host.querySelector<HTMLInputElement>('input[name="programStartDate"]')
+    expect(startDateInput).not.toBeNull()
+
+    // Lower weeksCount from 6 -> 4 clamps deloadWeek from 6 -> 4
+    const weeksInput = host.querySelector<HTMLInputElement>('input[name="programWeeksCount"]')!
+    const deloadInput = host.querySelector<HTMLInputElement>('input[name="programDeloadWeek"]')!
+    setInputValue(weeksInput, '4')
+    await flushUi()
+    expect(Number(deloadInput.value)).toBeLessThanOrEqual(4)
+
+    // Typing unsaved name and clicking another program asks confirmation
+    const nameInput = host.querySelector<HTMLInputElement>('input[name="programName"]')!
+    setInputValue(nameInput, 'Dirty Unsaved Draft')
+    await flushUi()
+    clickButton(host, /Alpha Block/i)
+    await flushUi()
+
+    const confirmDialogs = Array.from(
+      document.body.querySelectorAll('[role="alertdialog"], [role="dialog"]')
+    ).filter((el) => !el.closest('[inert]'))
+    expect(confirmDialogs.some((d) => /discard/i.test(d.textContent ?? ''))).toBe(true)
+  })
 })

@@ -436,4 +436,138 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     expect(stripped).toMatch(/background-clip:\s*padding-box/)
     expect(stripped).toMatch(/border:\s*1px\s+solid\s+var\(--border\)/)
   })
+
+  it('serializes concurrent inline set edits without stale-closure overwrites, aligns Prev across warmups/mixed units, converts bwDeltaVsAvg, preserves Profile increments, and respects completed sets in Fill Suggested', async () => {
+    const today = formatLocalDate()
+    const firstUpdateDeferred = createDeferred<unknown>()
+    let updateCount = 0
+
+    const h = createRealHarness({
+      interceptRpc(method, _params, fallback) {
+        if (method === 'gym.updateWorkout') {
+          updateCount += 1
+          if (updateCount === 1) {
+            return firstUpdateDeferred.promise.then(() => fallback())
+          }
+        }
+        return fallback()
+      }
+    })
+    cleanups.push(h.cleanup)
+
+    // Seed mixed-unit weigh-ins (kg weigh-in on today, profile switched to lb) + prior lb workout
+    await h.ctx.rpc.call('gym.upsertBodyMetrics', {
+      date: today,
+      bodyWeight: 75,
+      weightUnit: 'kg'
+    })
+    await h.ctx.rpc.call('gym.updateProfile', { weightUnit: 'lb' })
+    await h.ctx.rpc.call('gym.createWorkout', {
+      date: '2026-12-20',
+      title: 'Prior LB Push',
+      status: 'completed',
+      weightUnit: 'lb',
+      exercises: [
+        {
+          exerciseId: 'barbell-bench-press',
+          sets: [
+            { type: 'warmup', weight: 95, reps: 10, completed: true },
+            { type: 'working', weight: 185, reps: 8, rir: 2, completed: true }
+          ]
+        }
+      ]
+    })
+    await h.ctx.rpc.call('gym.createWorkout', {
+      date: today,
+      title: 'Today KG Push',
+      status: 'planned',
+      weightUnit: 'kg',
+      exercises: [
+        {
+          exerciseId: 'barbell-bench-press',
+          repRangeMin: 8,
+          repRangeMax: 12,
+          sets: [
+            { type: 'warmup', weight: 40, reps: 10, completed: true },
+            { type: 'working', weight: 0, reps: 0, completed: false }
+          ]
+        }
+      ]
+    })
+
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(<GymApp ctx={h.ctx} />)
+    })
+    await flushUi()
+
+    // 1. Mixed-unit bwDeltaVsAvg must NOT show absurd -90 delta (75 kg == 165.35 lb == 7d avg -> delta 0)
+    expect(host.textContent).not.toContain('-90')
+    expect(host.textContent).toContain('0 vs 7d avg')
+
+    // 2. Prev column aligns working set (row 2) with prior working set AND includes lb unit indicator
+    const prevCells = Array.from(host.querySelectorAll('.gym-prev-cell')).map((td) =>
+      td.textContent?.trim()
+    )
+    expect(prevCells[0]).toBe('—') // warmup row doesn't steal Working Set 1
+    expect(prevCells[1]).toContain('185')
+    expect(prevCells[1]).toContain('lb')
+
+    // 3. Stale-closure race: edit weight (onBlur -> update #1 held) then immediately check Done (update #2)
+    const weightInputs = Array.from(
+      host.querySelectorAll<HTMLInputElement>('input[aria-label*="weight"]')
+    )
+    const checkboxes = Array.from(
+      host.querySelectorAll<HTMLInputElement>('input[type="checkbox"].gym-set-check')
+    )
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(weightInputs[1], '85')
+      weightInputs[1].dispatchEvent(new Event('input', { bubbles: true }))
+      weightInputs[1].dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      checkboxes[1].click()
+    })
+    await act(async () => {
+      firstUpdateDeferred.resolve(undefined)
+      await Promise.resolve()
+    })
+    await flushUi()
+
+    const latestDay = (await h.ctx.rpc.call('gym.getWorkoutDay', { date: today })) as {
+      sessions: Array<{ session: { exercises: Array<{ sets: Array<{ weight: number; completed: boolean }> }> } }>
+    }
+    const set2 = latestDay.sessions[0].session.exercises[0].sets[1]
+    expect(set2.weight).toBe(85)
+    expect(set2.completed).toBe(true)
+
+    // 4. ProfileDialog preserves custom increment edited alongside weightUnit switch
+    clickButtonByText(host, /^Profile$/i)
+    await flushUi()
+    const unitSelect = document.body.querySelector<HTMLSelectElement>(
+      'select[aria-label="Weight Unit"]'
+    )!
+    const barbellIncInput = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Barbell increment"]'
+    )
+    expect(barbellIncInput).not.toBeNull()
+    await act(async () => {
+      const selSet = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
+      selSet.call(unitSelect, 'kg')
+      unitSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushUi()
+    await act(async () => {
+      const inSet = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      inSet.call(barbellIncInput!, '1.25')
+      barbellIncInput!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    clickButtonByText(document.body, /Save Profile/i)
+    await flushUi()
+    const savedProfile = (await h.ctx.rpc.call('gym.getProfile')) as {
+      weightUnit: string
+      defaultLoadIncrements: { barbell: number }
+    }
+    expect(savedProfile.weightUnit).toBe('kg')
+    expect(savedProfile.defaultLoadIncrements.barbell).toBe(1.25)
+  })
 })

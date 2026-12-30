@@ -1256,8 +1256,8 @@ export class GymStore {
       const sets: WorkoutSetInput[] = Array.from({ length: setCount }, () => ({
         type: 'working' as SetType,
         weight: 0,
-        reps: isTimed ? 0 : slot.repRangeMin,
-        durationSec: isTimed ? slot.repRangeMin : null,
+        reps: status === 'completed' ? (isTimed ? 0 : slot.repRangeMin) : 0,
+        durationSec: status === 'completed' && isTimed ? slot.repRangeMin : null,
         rir: isDeload ? 3.5 : slot.targetRir,
         completed: status === 'completed'
       }))
@@ -1685,6 +1685,24 @@ export class GymStore {
       throw new GymValidationError(`Invalid weightUnit "${String(weightUnit)}"`)
     }
 
+    if (
+      input.durationMin !== undefined &&
+      input.durationMin !== null &&
+      (!Number.isFinite(input.durationMin) || input.durationMin < 0)
+    ) {
+      throw new GymValidationError('durationMin must be >= 0 or null')
+    }
+    if (
+      input.sessionRpe !== undefined &&
+      input.sessionRpe !== null &&
+      (!Number.isFinite(input.sessionRpe) || input.sessionRpe < 1 || input.sessionRpe > 10)
+    ) {
+      throw new GymValidationError('sessionRpe must be between 1 and 10, or null')
+    }
+    if (input.notes !== undefined && typeof input.notes !== 'string') {
+      throw new GymValidationError('notes must be a string')
+    }
+
     const now = nowIso()
     const session: WorkoutSession = {
       id: shortId('wk'),
@@ -1754,9 +1772,27 @@ export class GymStore {
     if (input.isDeload !== undefined) next.isDeload = Boolean(input.isDeload)
     if (input.startedAt !== undefined) next.startedAt = input.startedAt
     if (input.completedAt !== undefined) next.completedAt = input.completedAt
-    if (input.durationMin !== undefined) next.durationMin = input.durationMin
-    if (input.sessionRpe !== undefined) next.sessionRpe = input.sessionRpe
-    if (input.notes !== undefined) next.notes = input.notes.trim() || undefined
+    if (input.durationMin !== undefined) {
+      if (input.durationMin !== null && (!Number.isFinite(input.durationMin) || input.durationMin < 0)) {
+        throw new GymValidationError('durationMin must be >= 0 or null')
+      }
+      next.durationMin = input.durationMin
+    }
+    if (input.sessionRpe !== undefined) {
+      if (
+        input.sessionRpe !== null &&
+        (!Number.isFinite(input.sessionRpe) || input.sessionRpe < 1 || input.sessionRpe > 10)
+      ) {
+        throw new GymValidationError('sessionRpe must be between 1 and 10, or null')
+      }
+      next.sessionRpe = input.sessionRpe
+    }
+    if (input.notes !== undefined) {
+      if (typeof input.notes !== 'string') {
+        throw new GymValidationError('notes must be a string')
+      }
+      next.notes = input.notes.trim() || undefined
+    }
     if (input.exercises !== undefined) {
       next.exercises = this.normalizeWorkoutExercises(input.exercises, nextStatus, exerciseMap)
     }
@@ -2034,7 +2070,13 @@ export class GymStore {
     const recentCutoff = shiftCalendarDate(refDate, -30)
     const recentPRs: RecentPRItem[] = []
     for (const pr of allPRs) {
+      const exMeta = exerciseMap.get(pr.exerciseId)
       if (pr.bestE1RM && pr.bestE1RM.date >= recentCutoff && pr.bestE1RM.date <= refDate) {
+        const loadStr = exMeta?.perHand
+          ? `2 × ${pr.bestE1RM.weight} ${pr.bestE1RM.unit}`
+          : exMeta?.loadMode === 'assisted'
+            ? `${pr.bestE1RM.weight} ${pr.bestE1RM.unit} assist`
+            : `${pr.bestE1RM.weight} ${pr.bestE1RM.unit}`
         recentPRs.push({
           exerciseId: pr.exerciseId,
           exerciseName: pr.exerciseName,
@@ -2042,7 +2084,7 @@ export class GymStore {
           value: pr.bestE1RM.value,
           unit: pr.bestE1RM.unit,
           date: pr.bestE1RM.date,
-          detail: `${pr.bestE1RM.weight} ${pr.bestE1RM.unit} × ${pr.bestE1RM.reps}`
+          detail: `${loadStr} × ${pr.bestE1RM.reps}`
         })
       } else if (
         pr.bestDurationSec &&
