@@ -16,7 +16,9 @@ import {
   parseExtensionUrl,
   PiframeExtensionManager
 } from '../../src/main/extensions'
+import { parsePiframeManifestObject } from '../../src/main/extensions/manifest'
 import { VaultManager } from '../../src/main/vault'
+import { PiAuthManager, PiSdkService } from '../../src/main/pi'
 import { createAwarenessExtension } from '../../src/main/pi/workspace-extensions'
 import {
   createFileHandlerResolver,
@@ -1171,6 +1173,392 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
       expect(await switchPromise).toEqual([])
       expect(switchRunCalls).toEqual([])
     } finally {
+      vm.close()
+    }
+  })
+
+  it('parses and validates piframe.titleBarItems manifest entries', () => {
+    const extDir = path.join(tempDir, 'titlebar-manifest-ext')
+    mkdirSync(extDir, { recursive: true })
+    writeFileSync(path.join(extDir, 'clock.mjs'), 'export default function mount() {}\n', 'utf8')
+    writeFileSync(path.join(extDir, 'badge.mjs'), 'export default function mount() {}\n', 'utf8')
+
+    const parsed = parsePiframeManifestObject(extDir, {
+      apiVersion: 1,
+      titleBarItems: [
+        { id: 'clock', label: 'Pomodoro', entry: './clock.mjs', windows: 'all', order: 10 },
+        { id: 'badge', entry: './badge.mjs' }
+      ]
+    })
+
+    expect(parsed.titleBarItems).toEqual([
+      { id: 'clock', label: 'Pomodoro', entry: 'clock.mjs', windows: 'all', order: 10 },
+      { id: 'badge', label: 'badge', entry: 'badge.mjs', windows: 'main' }
+    ])
+
+    expect(() =>
+      parsePiframeManifestObject(extDir, {
+        apiVersion: 1,
+        titleBarItems: [{ id: 'bad-scope', entry: './clock.mjs', windows: 'focused' }]
+      })
+    ).toThrow(/windows/i)
+
+    expect(() =>
+      parsePiframeManifestObject(extDir, {
+        apiVersion: 1,
+        titleBarItems: [
+          { id: 'dup', entry: './clock.mjs' },
+          { id: 'dup', entry: './badge.mjs' }
+        ]
+      })
+    ).toThrow(/duplicate/i)
+
+    expect(() =>
+      parsePiframeManifestObject(extDir, {
+        apiVersion: 1,
+        titleBarItems: [{ id: 'escape', entry: '../escape.mjs' }]
+      })
+    ).toThrow(/escapes extension root/i)
+  })
+
+  it('resolves titleBarItems URLs and disposes onSystemResume handlers on reload and dispose', async () => {
+    const extDir = path.join(agentDir, 'extensions', 'resume-tb-ext')
+    mkdirSync(extDir, { recursive: true })
+    writeFileSync(path.join(extDir, 'tb.mjs'), 'export default function mount() {}\n', 'utf8')
+    writeFileSync(
+      path.join(extDir, 'main.mjs'),
+      `export default function activate(ctx) {
+        let count = 0
+        ctx.onSystemResume(() => {
+          count += 1
+          ctx.emit('resumed', { count })
+        })
+        ctx.registerRpc('getCount', () => count)
+      }\n`,
+      'utf8'
+    )
+    writeFileSync(
+      path.join(extDir, 'package.json'),
+      JSON.stringify({
+        name: 'resume-tb-ext',
+        piframe: {
+          apiVersion: 1,
+          main: './main.mjs',
+          titleBarItems: [
+            { id: 'clock', label: 'Clock', entry: './tb.mjs', windows: 'all', order: 15 }
+          ]
+        }
+      }),
+      'utf8'
+    )
+
+    const resumeListeners = new Set<() => void>()
+    const triggerResume = (): void => {
+      for (const listener of [...resumeListeners]) {
+        listener()
+      }
+    }
+
+    const manager = new PiframeExtensionManager({
+      system: {
+        onResume: (handler) => {
+          resumeListeners.add(handler)
+          return () => {
+            resumeListeners.delete(handler)
+          }
+        }
+      }
+    })
+
+    const events: Array<{ event: string; payload?: unknown }> = []
+    const offEvent = manager.onEvent((evt) => {
+      if (evt.extensionId === 'resume-tb-ext') {
+        events.push({ event: evt.event, payload: evt.payload })
+      }
+    })
+
+    try {
+      const exts = await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: false
+      })
+
+      const ext = exts.find((e) => e.id === 'resume-tb-ext')
+      expect(ext?.titleBarItems).toEqual([
+        {
+          extensionId: 'resume-tb-ext',
+          id: 'clock',
+          itemKey: 'resume-tb-ext:clock',
+          label: 'Clock',
+          entryUrl: `piframe-ext://resume-tb-ext/tb.mjs?v=${manager.getReloadVersion()}`,
+          windows: 'all',
+          order: 15
+        }
+      ])
+
+      expect(resumeListeners.size).toBe(1)
+      triggerResume()
+      expect(await manager.callBackend('resume-tb-ext', 'getCount')).toBe(1)
+      expect(events).toEqual([{ event: 'resumed', payload: { count: 1 } }])
+
+      // Reload must dispose previous listener before registering the new one
+      await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: false
+      })
+      expect(resumeListeners.size).toBe(1)
+      events.length = 0
+      triggerResume()
+      expect(events).toEqual([{ event: 'resumed', payload: { count: 1 } }])
+
+      // Dispose clears all resume listeners so further resumes fire nothing
+      await manager.dispose()
+      expect(resumeListeners.size).toBe(0)
+      events.length = 0
+      triggerResume()
+      expect(events).toEqual([])
+    } finally {
+      offEvent()
+      await manager.dispose()
+    }
+  })
+
+  it('exposes ctx.mcp to piframe.main backends, forwards to PiframeMcpPort, and handles unwired state', async () => {
+    const extDir = path.join(agentDir, 'extensions', 'mcp-client-ext')
+    mkdirSync(extDir, { recursive: true })
+    writeFileSync(
+      path.join(extDir, 'main.mjs'),
+      `export default function activate(ctx) {
+        ctx.registerRpc('listServers', () => ctx.mcp.listServers())
+        ctx.registerRpc('listTools', ({ server, timeoutMs }) =>
+          ctx.mcp.listTools(server, timeoutMs ? { timeoutMs } : undefined)
+        )
+        ctx.registerRpc('callTool', ({ server, tool, args, timeoutMs }) =>
+          ctx.mcp.callTool(server, tool, args, timeoutMs ? { timeoutMs } : undefined)
+        )
+      }\n`,
+      'utf8'
+    )
+    writeFileSync(
+      path.join(extDir, 'package.json'),
+      JSON.stringify({
+        name: 'mcp-client-ext',
+        piframe: { apiVersion: 1, main: './main.mjs' }
+      }),
+      'utf8'
+    )
+
+    const manager = new PiframeExtensionManager()
+    try {
+      await manager.reload({
+        agentDir,
+        vaultPath: vaultDir,
+        projectTrusted: false
+      })
+
+      // 1. Unwired state: listServers returns [], listTools/callTool reject with MCP_UNAVAILABLE
+      expect(await manager.callBackend('mcp-client-ext', 'listServers')).toEqual([])
+      await expect(
+        manager.callBackend('mcp-client-ext', 'listTools', { server: 'gcal' })
+      ).rejects.toMatchObject({ code: 'MCP_UNAVAILABLE' })
+      await expect(
+        manager.callBackend('mcp-client-ext', 'callTool', {
+          server: 'gcal',
+          tool: 'list_events',
+          args: { limit: 5 }
+        })
+      ).rejects.toMatchObject({ code: 'MCP_UNAVAILABLE' })
+      expect((globalThis.__PIFRAME__ as Record<string, unknown> | undefined)?.mcp).toBeUndefined()
+
+      // 2. Wired state: forwards calls to PiframeMcpPort
+      const recordedCalls: unknown[] = []
+      manager.setMcpPort({
+        listServers: () => [
+          {
+            name: 'gcal',
+            scope: 'global',
+            enabled: true,
+            transport: 'http',
+            usesOAuth: true,
+            hasStoredOAuthCredentials: true,
+            description: 'Google Calendar'
+          }
+        ],
+        listTools: async (serverName, options) => {
+          recordedCalls.push({ kind: 'listTools', serverName, options })
+          return [
+            {
+              name: 'list_events',
+              description: 'List events',
+              inputSchema: { type: 'object', properties: {} }
+            }
+          ]
+        },
+        callTool: async (serverName, toolName, args, options) => {
+          recordedCalls.push({ kind: 'callTool', serverName, toolName, args, options })
+          return {
+            content: [{ type: 'text', text: JSON.stringify({ events: [] }) }]
+          }
+        }
+      })
+
+      expect(await manager.callBackend('mcp-client-ext', 'listServers')).toEqual([
+        {
+          name: 'gcal',
+          scope: 'global',
+          enabled: true,
+          transport: 'http',
+          usesOAuth: true,
+          hasStoredOAuthCredentials: true,
+          description: 'Google Calendar'
+        }
+      ])
+      expect(
+        await manager.callBackend('mcp-client-ext', 'listTools', {
+          server: 'gcal',
+          timeoutMs: 2500
+        })
+      ).toEqual([
+        {
+          name: 'list_events',
+          description: 'List events',
+          inputSchema: { type: 'object', properties: {} }
+        }
+      ])
+      expect(
+        await manager.callBackend('mcp-client-ext', 'callTool', {
+          server: 'gcal',
+          tool: 'list_events',
+          args: { limit: 10 },
+          timeoutMs: 3000
+        })
+      ).toEqual({
+        content: [{ type: 'text', text: JSON.stringify({ events: [] }) }]
+      })
+      expect(recordedCalls).toEqual([
+        { kind: 'listTools', serverName: 'gcal', options: { timeoutMs: 2500 } },
+        {
+          kind: 'callTool',
+          serverName: 'gcal',
+          toolName: 'list_events',
+          args: { limit: 10 },
+          options: { timeoutMs: 3000 }
+        }
+      ])
+    } finally {
+      await manager.dispose()
+    }
+  })
+
+  it('wires ctx.mcp through PiSdkService respecting vault trust and detaches on dispose()', async () => {
+    const extDir = path.join(agentDir, 'extensions', 'mcp-integration-ext')
+    mkdirSync(extDir, { recursive: true })
+    writeFileSync(
+      path.join(extDir, 'main.mjs'),
+      `export default function activate(ctx) {
+        ctx.registerRpc('listServers', () => ctx.mcp.listServers())
+        ctx.registerRpc('callMissing', () => ctx.mcp.callTool('missing', 'ping'))
+      }\n`,
+      'utf8'
+    )
+    writeFileSync(
+      path.join(extDir, 'package.json'),
+      JSON.stringify({
+        name: 'mcp-integration-ext',
+        piframe: { apiVersion: 1, main: './main.mjs' }
+      }),
+      'utf8'
+    )
+
+    writeFileSync(
+      path.join(agentDir, 'mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          'global-srv': {
+            url: 'https://global.example.com/mcp'
+          }
+        }
+      }),
+      'utf8'
+    )
+    writeFileSync(
+      path.join(vaultDir, '.pi', 'mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          'project-srv': {
+            url: 'https://project.example.com/mcp'
+          }
+        }
+      }),
+      'utf8'
+    )
+
+    const piframeHomeDir = path.join(tempDir, 'piframe-home')
+    const vm = new VaultManager({ piframeHomeDir })
+    vm.open(vaultDir)
+    const authManager = new PiAuthManager({ agentDir })
+    const manager = new PiframeExtensionManager({ piframeHomeDir })
+    const service = new PiSdkService(vm, {
+      authManager,
+      extensionManager: manager,
+      agentDir
+    })
+
+    try {
+      await manager.reload({
+        agentDir,
+        piframeHomeDir,
+        vaultPath: vaultDir,
+        projectTrusted: false
+      })
+
+      // Untrusted vault: global server appears, project server does not
+      const untrustedServers = await manager.callBackend('mcp-integration-ext', 'listServers')
+      expect(untrustedServers).toEqual([
+        {
+          name: 'global-srv',
+          scope: 'global',
+          enabled: true,
+          transport: 'http',
+          usesOAuth: true,
+          hasStoredOAuthCredentials: false
+        }
+      ])
+
+      // Trust vault: project server now appears
+      await service.setVaultTrust('approved')
+      const trustedServers = await manager.callBackend('mcp-integration-ext', 'listServers')
+      expect(trustedServers).toEqual([
+        {
+          name: 'global-srv',
+          scope: 'global',
+          enabled: true,
+          transport: 'http',
+          usesOAuth: true,
+          hasStoredOAuthCredentials: false
+        },
+        {
+          name: 'project-srv',
+          scope: 'project',
+          enabled: true,
+          transport: 'http',
+          usesOAuth: true,
+          hasStoredOAuthCredentials: false
+        }
+      ])
+
+      // Dispose detaches the port cleanly
+      await service.dispose()
+      expect(await manager.callBackend('mcp-integration-ext', 'listServers')).toEqual([])
+      await expect(
+        manager.callBackend('mcp-integration-ext', 'callMissing')
+      ).rejects.toMatchObject({ code: 'MCP_UNAVAILABLE' })
+    } finally {
+      await service.dispose()
+      await manager.dispose()
+      await authManager.dispose()
       vm.close()
     }
   })

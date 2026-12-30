@@ -56,10 +56,13 @@ type OrganizerEntityStatus = 'active' | 'archived'
 type StrategicGoalStatus = OrganizerEntityStatus
 type TacticalState =
   | 'requires_action'
+  | 'action_planned'
   | 'requires_routine'
   | 'waiting'
   | 'benched'
   | 'done'
+
+type TacticalActionStatus = 'planned' | 'done' | 'cancelled'
 
 type OrganizerLogActor = ActivityLogActor
 type OrganizerLogAction =
@@ -78,6 +81,9 @@ type OrganizerLogAction =
   | 'journal_deleted'
   | 'association_added'
   | 'association_removed'
+  | 'action_added'
+  | 'action_updated'
+  | 'action_deleted'
 
 type OrganizerLogFieldChange = ActivityLogFieldChange
 type OrganizerLogEntry = ActivityLogEntry<OrganizerLogAction, OrganizerEntityKind>
@@ -86,11 +92,15 @@ const VALID_ENTITY_KINDS = new Set<OrganizerEntityKind>(['purpose', 'goal', 'tac
 const VALID_ENTITY_STATUSES = new Set<OrganizerEntityStatus>(['active', 'archived'])
 const VALID_TACTICAL_STATES = new Set<TacticalState>([
   'requires_action',
+  'action_planned',
   'requires_routine',
   'waiting',
   'benched',
   'done'
 ])
+const VALID_ACTION_STATUSES = new Set<TacticalActionStatus>(['planned', 'done', 'cancelled'])
+const ACTION_DUE_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+const ACTION_DUE_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/
 const LOG_ACTIONS_LIST: readonly OrganizerLogAction[] = [
   'created',
   'updated',
@@ -106,7 +116,10 @@ const LOG_ACTIONS_LIST: readonly OrganizerLogAction[] = [
   'journal_updated',
   'journal_deleted',
   'association_added',
-  'association_removed'
+  'association_removed',
+  'action_added',
+  'action_updated',
+  'action_deleted'
 ]
 
 interface PiToolTextContent {
@@ -174,6 +187,15 @@ interface TacticalAssociation {
   addedAt: string
 }
 
+interface TacticalAction {
+  id: string
+  label: string
+  dueAt: string | null
+  status: TacticalActionStatus
+  createdAt: string
+  updatedAt: string
+}
+
 interface OrganizerPurpose {
   id: string
   title: string
@@ -209,6 +231,7 @@ interface OrganizerTactical {
   state: TacticalState
   status: OrganizerEntityStatus
   associations: TacticalAssociation[]
+  actions: TacticalAction[]
   journal: JournalEntry[]
   private: boolean
   createdAt: string
@@ -697,6 +720,9 @@ function readPublicEntityWithMeta<T extends AnyOrganizerEntity>(
   if (entity.status !== 'active' && entity.status !== 'archived') {
     entity.status = 'active'
   }
+  if ('state' in entity && !Array.isArray((entity as OrganizerTactical).actions)) {
+    ;(entity as OrganizerTactical).actions = []
+  }
   return { entity, diskHash }
 }
 
@@ -995,10 +1021,74 @@ function optionalTacticalState(
   if (value === undefined) return undefined
   if (!VALID_TACTICAL_STATES.has(value as TacticalState)) {
     throw new Error(
-      `Invalid '${field}' parameter: expected one of requires_action, requires_routine, waiting, benched, done.`
+      `Invalid '${field}' parameter: expected one of requires_action, action_planned, requires_routine, waiting, benched, done.`
     )
   }
   return value as TacticalState
+}
+
+function optionalActionStatus(
+  obj: Record<string, unknown>,
+  field: string
+): TacticalActionStatus | undefined {
+  const value = optionalNonEmptyString(obj, field)
+  if (value === undefined) return undefined
+  if (!VALID_ACTION_STATUSES.has(value as TacticalActionStatus)) {
+    throw new Error(
+      `Invalid '${field}' parameter: expected 'planned', 'done', or 'cancelled'.`
+    )
+  }
+  return value as TacticalActionStatus
+}
+
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false
+  const check = new Date(year, month - 1, day)
+  return (
+    check.getFullYear() === year &&
+    check.getMonth() === month - 1 &&
+    check.getDate() === day
+  )
+}
+
+function normalizeOptionalDueAt(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+
+  const dateMatch = ACTION_DUE_DATE_RE.exec(trimmed)
+  if (dateMatch) {
+    const year = Number(dateMatch[1])
+    const month = Number(dateMatch[2])
+    const day = Number(dateMatch[3])
+    if (!isValidCalendarDate(year, month, day)) {
+      throw new Error(`Invalid action due date: '${trimmed}'.`)
+    }
+    return trimmed
+  }
+
+  const dtMatch = ACTION_DUE_DATETIME_RE.exec(trimmed)
+  if (dtMatch) {
+    const year = Number(dtMatch[1])
+    const month = Number(dtMatch[2])
+    const day = Number(dtMatch[3])
+    const hour = Number(dtMatch[4])
+    const minute = Number(dtMatch[5])
+    if (
+      !isValidCalendarDate(year, month, day) ||
+      hour < 0 ||
+      hour > 23 ||
+      minute < 0 ||
+      minute > 59
+    ) {
+      throw new Error(`Invalid action due datetime: '${trimmed}'.`)
+    }
+    return trimmed
+  }
+
+  throw new Error(
+    `Invalid action dueAt '${trimmed}': expected 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:mm'.`
+  )
 }
 
 function okJson(payload: unknown): PiToolResult {
@@ -1299,7 +1389,7 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
           },
           state: {
             type: 'string',
-            enum: ['requires_action', 'requires_routine', 'waiting', 'benched', 'done'],
+            enum: ['requires_action', 'action_planned', 'requires_routine', 'waiting', 'benched', 'done'],
             description: 'Optional Tactical Kanban state filter.'
           },
           includeArchived: {
@@ -1383,7 +1473,7 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
       name: 'organizer_get',
       label: 'Get Organizer Item',
       description:
-        'Fetch full details (including journal and associations) of one non-private Purpose, Strategic Goal, or Tactical by entityType and id.',
+        'Fetch full details (including journal, associations, and actions) of one non-private Purpose, Strategic Goal, or Tactical by entityType and id.',
       parameters: {
         type: 'object',
         properties: {
@@ -1754,7 +1844,7 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
           targetDate: { type: ['string', 'null'], description: 'Target date as YYYY-MM-DD, or null.' },
           state: {
             type: 'string',
-            enum: ['requires_action', 'requires_routine', 'waiting', 'benched', 'done']
+            enum: ['requires_action', 'action_planned', 'requires_routine', 'waiting', 'benched', 'done']
           },
           status: { type: 'string', enum: ['active', 'archived'] }
         },
@@ -1788,6 +1878,7 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
               state: optionalTacticalState(rec, 'state') ?? 'requires_action',
               status: optionalEntityStatus(rec, 'status') ?? 'active',
               associations: [],
+              actions: [],
               journal: [],
               private: false,
               createdAt: now,
@@ -1838,7 +1929,7 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
           targetDate: { type: ['string', 'null'], description: 'Target date as YYYY-MM-DD, or null.' },
           state: {
             type: 'string',
-            enum: ['requires_action', 'requires_routine', 'waiting', 'benched', 'done']
+            enum: ['requires_action', 'action_planned', 'requires_routine', 'waiting', 'benched', 'done']
           },
           status: { type: 'string', enum: ['active', 'archived'] },
           expectedUpdatedAt: {
@@ -2221,6 +2312,196 @@ export function createOrganizerTools(): PiToolDefinition<any, any>[] {
               removed,
               tacticalId,
               associations: tactical.associations
+            })
+          } catch (err) {
+            return errResult(err instanceof Error ? err.message : String(err))
+          }
+        })
+      }
+    },
+
+    {
+      name: 'organizer_manage_actions',
+      label: 'Manage Tactical Actions',
+      description:
+        'Add, update, or delete planned/done/cancelled actions ({ label, dueAt, status }) on a non-private Tactical. Managing actions never automatically changes the tactical Kanban state.',
+      parameters: {
+        type: 'object',
+        properties: {
+          tacticalId: { type: 'string' },
+          action: { type: 'string', enum: ['add', 'update', 'delete'] },
+          actionId: { type: 'string', description: 'Required when updating or deleting an action.' },
+          label: { type: 'string', description: 'Action label (required when adding).' },
+          dueAt: {
+            type: ['string', 'null'],
+            description: "Optional date ('YYYY-MM-DD'), local datetime ('YYYY-MM-DDTHH:mm'), or null to clear."
+          },
+          status: {
+            type: 'string',
+            enum: ['planned', 'done', 'cancelled'],
+            description: "Action status (defaults to 'planned' when adding)."
+          }
+        },
+        required: ['tacticalId', 'action'],
+        additionalProperties: false
+      },
+      annotations: { readOnlyHint: false, idempotentHint: false, destructiveHint: false },
+      executionMode: 'sequential',
+      async execute(_id, params, _sig, _onUpdate, ctx) {
+        const vaultPath = resolveVaultPath(ctx)
+        if (!vaultPath) return errResult('No active vault found.')
+        return runVaultMutation(vaultPath, () => {
+          try {
+            const rec = asRecord(params)
+            const tacticalId = requireNonEmptyString(rec, 'tacticalId')
+            const op = requireNonEmptyString(rec, 'action')
+            if (op !== 'add' && op !== 'update' && op !== 'delete') {
+              return errResult("Invalid 'action' parameter: expected 'add', 'update', or 'delete'.")
+            }
+
+            const entry = requirePublicEntry(vaultPath, 'tacticals', tacticalId, 'Tactical')
+            const { entity: tactical, diskHash } =
+              readPublicEntityWithMeta<OrganizerTactical>(entry)
+
+            if (op === 'add') {
+              const label = requireNonEmptyString(rec, 'label')
+              const dueAt = normalizeOptionalDueAt(optionalNullableString(rec, 'dueAt'))
+              const status = optionalActionStatus(rec, 'status') ?? 'planned'
+              const now = new Date().toISOString()
+              const created: TacticalAction = {
+                id: randomUUID(),
+                label,
+                dueAt,
+                status,
+                createdAt: now,
+                updatedAt: now
+              }
+              tactical.actions.push(created)
+              tactical.updatedAt = now
+              savePublicEntity(vaultPath, 'tacticals', tactical, entry, diskHash)
+              appendActivityLog(vaultPath, [
+                makeLogEntry({
+                  timestamp: now,
+                  actor: 'agent',
+                  action: 'action_added',
+                  entityType: 'tactical',
+                  entityId: tactical.id,
+                  entityTitle: tactical.title,
+                  summary: `Added action "${label}"${dueAt ? ` (${dueAt})` : ''} to Tactical Goal "${tactical.title}"`,
+                  details: {
+                    actionId: created.id,
+                    label,
+                    dueAt,
+                    status
+                  }
+                })
+              ])
+              notifyHostChanged(vaultPath)
+              return okJson({
+                action: 'add',
+                tacticalId,
+                item: created,
+                actions: tactical.actions
+              })
+            }
+
+            const actionId = requireNonEmptyString(rec, 'actionId')
+            if (op === 'update') {
+              const target = tactical.actions.find((item) => item.id === actionId)
+              if (!target) {
+                return errResult(`Action not found: ${actionId}`)
+              }
+              const nextLabel =
+                rec.label !== undefined ? requireNonEmptyString(rec, 'label') : target.label
+              const nextDueAt =
+                rec.dueAt !== undefined
+                  ? normalizeOptionalDueAt(optionalNullableString(rec, 'dueAt'))
+                  : target.dueAt
+              const nextStatus =
+                rec.status !== undefined
+                  ? (optionalActionStatus(rec, 'status') ?? target.status)
+                  : target.status
+
+              const changes: OrganizerLogFieldChange[] = []
+              if (nextLabel !== target.label) {
+                changes.push({ field: 'label', from: target.label, to: nextLabel })
+              }
+              if (nextDueAt !== target.dueAt) {
+                changes.push({ field: 'dueAt', from: target.dueAt, to: nextDueAt })
+              }
+              if (nextStatus !== target.status) {
+                changes.push({ field: 'status', from: target.status, to: nextStatus })
+              }
+
+              if (changes.length > 0) {
+                const now = new Date().toISOString()
+                target.label = nextLabel
+                target.dueAt = nextDueAt
+                target.status = nextStatus
+                target.updatedAt = now
+                tactical.updatedAt = now
+                savePublicEntity(vaultPath, 'tacticals', tactical, entry, diskHash)
+                appendActivityLog(vaultPath, [
+                  makeLogEntry({
+                    timestamp: now,
+                    actor: 'agent',
+                    action: 'action_updated',
+                    entityType: 'tactical',
+                    entityId: tactical.id,
+                    entityTitle: tactical.title,
+                    summary: `Updated action "${nextLabel}" on Tactical Goal "${tactical.title}"`,
+                    changes,
+                    details: {
+                      actionId: target.id,
+                      label: nextLabel,
+                      dueAt: nextDueAt,
+                      status: nextStatus
+                    }
+                  })
+                ])
+                notifyHostChanged(vaultPath)
+              }
+              return okJson({
+                action: 'update',
+                tacticalId,
+                item: target,
+                actions: tactical.actions
+              })
+            }
+
+            const idx = tactical.actions.findIndex((item) => item.id === actionId)
+            const deleted = idx !== -1
+            if (deleted) {
+              const [removed] = tactical.actions.splice(idx, 1)
+              const now = new Date().toISOString()
+              tactical.updatedAt = now
+              savePublicEntity(vaultPath, 'tacticals', tactical, entry, diskHash)
+              if (removed) {
+                appendActivityLog(vaultPath, [
+                  makeLogEntry({
+                    timestamp: now,
+                    actor: 'agent',
+                    action: 'action_deleted',
+                    entityType: 'tactical',
+                    entityId: tactical.id,
+                    entityTitle: tactical.title,
+                    summary: `Deleted action "${removed.label}" from Tactical Goal "${tactical.title}"`,
+                    details: {
+                      actionId: removed.id,
+                      label: removed.label,
+                      dueAt: removed.dueAt,
+                      status: removed.status
+                    }
+                  })
+                ])
+              }
+              notifyHostChanged(vaultPath)
+            }
+            return okJson({
+              action: 'delete',
+              deleted,
+              tacticalId,
+              actions: tactical.actions
             })
           } catch (err) {
             return errResult(err instanceof Error ? err.message : String(err))

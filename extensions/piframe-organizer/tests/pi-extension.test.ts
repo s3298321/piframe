@@ -28,6 +28,7 @@ const EXPECTED_TOOLS = [
   'organizer_add_journal_entry',
   'organizer_update_journal_entry',
   'organizer_manage_associations',
+  'organizer_manage_actions',
   'organizer_delete',
   'organizer_log_search',
   'organizer_log_summary',
@@ -1261,5 +1262,190 @@ describe('piframe-organizer Pi tools', () => {
       await callTool('organizer_log_search', { until: '2026-12-21' })
     )
     expect(olderOnly.totalMatched).toBe(1)
+  })
+
+  it('supports action_planned state and organizer_manage_actions with validation, legacy normalization, host notifications, and privacy refusal', async () => {
+    const notifyChanged = vi.fn()
+    ;(globalThis as { __PIFRAME_ORGANIZER__?: unknown }).__PIFRAME_ORGANIZER__ = {
+      vaultPath: tmpDir,
+      getActiveItem: () => null,
+      notifyChanged
+    }
+
+    // 1. Create and filter tactical with state 'action_planned'
+    const created = parseResult<{ id: string; state: string; actions: unknown[] }>(
+      await callTool('organizer_create_tactical', {
+        title: 'File quarterly taxes',
+        state: 'action_planned'
+      })
+    )
+    expect(created.state).toBe('action_planned')
+    expect(created.actions).toEqual([])
+
+    const listed = parseResult<{ tacticals: Array<{ id: string; state: string }> }>(
+      await callTool('organizer_list', { entityType: 'tactical', state: 'action_planned' })
+    )
+    expect(listed.tacticals.map((t) => t.id)).toEqual([created.id])
+
+    // 2. Add undated, date-only, and datetime actions via organizer_manage_actions
+    const addedUndated = parseResult<{
+      action: string
+      item: { id: string; label: string; dueAt: string | null; status: string }
+    }>(
+      await callTool('organizer_manage_actions', {
+        tacticalId: created.id,
+        action: 'add',
+        label: 'Gather receipts'
+      })
+    )
+    expect(addedUndated.item).toMatchObject({
+      label: 'Gather receipts',
+      dueAt: null,
+      status: 'planned'
+    })
+
+    const addedDated = parseResult<{
+      item: { id: string; label: string; dueAt: string | null; status: string }
+    }>(
+      await callTool('organizer_manage_actions', {
+        tacticalId: created.id,
+        action: 'add',
+        label: 'Meet accountant',
+        dueAt: '2027-04-10T11:00',
+        status: 'planned'
+      })
+    )
+    expect(addedDated.item.dueAt).toBe('2027-04-10T11:00')
+
+    // 3. Update action label, dueAt (including clearing to null), and status
+    const updated = parseResult<{
+      item: { id: string; label: string; dueAt: string | null; status: string }
+    }>(
+      await callTool('organizer_manage_actions', {
+        tacticalId: created.id,
+        action: 'update',
+        actionId: addedDated.item.id,
+        label: 'Zoom with accountant',
+        dueAt: '2027-04-12',
+        status: 'done'
+      })
+    )
+    expect(updated.item).toMatchObject({
+      id: addedDated.item.id,
+      label: 'Zoom with accountant',
+      dueAt: '2027-04-12',
+      status: 'done'
+    })
+
+    const cleared = parseResult<{ item: { dueAt: string | null } }>(
+      await callTool('organizer_manage_actions', {
+        tacticalId: created.id,
+        action: 'update',
+        actionId: addedDated.item.id,
+        dueAt: null
+      })
+    )
+    expect(cleared.item.dueAt).toBeNull()
+
+    // 4. Delete action
+    const deleted = parseResult<{ deleted: boolean }>(
+      await callTool('organizer_manage_actions', {
+        tacticalId: created.id,
+        action: 'delete',
+        actionId: addedUndated.item.id
+      })
+    )
+    expect(deleted.deleted).toBe(true)
+    expect(notifyChanged.mock.calls.length).toBeGreaterThanOrEqual(5)
+
+    // Verify tactical.state was never auto-changed and organizer_get includes actions
+    const fetched = parseResult<{ state: string; actions: Array<{ id: string }> }>(
+      await callTool('organizer_get', { entityType: 'tactical', id: created.id })
+    )
+    expect(fetched.state).toBe('action_planned')
+    expect(fetched.actions.map((a) => a.id)).toEqual([addedDated.item.id])
+
+    // 5. Validation rejects impossible dates, bare time, and invalid status
+    expect(
+      (
+        await callTool('organizer_manage_actions', {
+          tacticalId: created.id,
+          action: 'add',
+          label: 'Impossible',
+          dueAt: '2026-02-30'
+        })
+      ).isError
+    ).toBe(true)
+    expect(
+      (
+        await callTool('organizer_manage_actions', {
+          tacticalId: created.id,
+          action: 'add',
+          label: 'Bare time',
+          dueAt: '14:30'
+        })
+      ).isError
+    ).toBe(true)
+
+    // 6. Activity log records action_added, action_updated, action_deleted with actor='agent'
+    const logSearch = parseResult<{ entries: Array<{ actor: string; action: string }> }>(
+      await callTool('organizer_log_search', {
+        actions: ['action_added', 'action_updated', 'action_deleted'],
+        order: 'asc'
+      })
+    )
+    expect(logSearch.entries.map((e) => e.action)).toEqual([
+      'action_added',
+      'action_added',
+      'action_updated',
+      'action_updated',
+      'action_deleted'
+    ])
+    expect(logSearch.entries.every((e) => e.actor === 'agent')).toBe(true)
+
+    // 7. Legacy tactical JSON on disk without `actions` loads cleanly and accepts organizer_manage_actions
+    const tacticalsDir = path.join(tmpDir, ORGANIZER_REL_ROOT, 'tacticals')
+    const now = new Date().toISOString()
+    writeFileSync(
+      path.join(tacticalsDir, 'Old Task--t-legacy-pi.json'),
+      JSON.stringify({
+        id: 't-legacy-pi',
+        strategicGoalId: null,
+        title: 'Old Task',
+        objective: '',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        status: 'active',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: now,
+        updatedAt: now
+      }),
+      'utf8'
+    )
+    const legacyLoaded = parseResult<{ actions: unknown[] }>(
+      await callTool('organizer_get', { entityType: 'tactical', id: 't-legacy-pi' })
+    )
+    expect(legacyLoaded.actions).toEqual([])
+    expect(
+      (
+        await callTool('organizer_manage_actions', {
+          tacticalId: 't-legacy-pi',
+          action: 'add',
+          label: 'Follow up'
+        })
+      ).isError
+    ).toBeUndefined()
+
+    // 8. Private .pifenc tactical is strictly refused
+    writeEncryptedFixture(tmpDir, 'tacticals', 'Private Card--t-priv-act.json.pifenc')
+    const privRes = await callTool('organizer_manage_actions', {
+      tacticalId: 't-priv-act',
+      action: 'add',
+      label: 'Should be blocked'
+    })
+    expect(privRes.isError).toBe(true)
   })
 })

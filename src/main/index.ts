@@ -9,6 +9,7 @@ import {
   ipcMain,
   nativeImage,
   nativeTheme,
+  powerMonitor,
   protocol,
   screen,
   session,
@@ -86,6 +87,7 @@ import {
   resolveWindowSurfaceOptions,
   type WindowMode
 } from './window-transition'
+import { promotePrimaryWorkspaceWindow } from './window-primary'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -437,6 +439,14 @@ function requireExtensionManager(): PiframeExtensionManager {
         },
         registerContextActionProvider: (extensionId, provider) =>
           requireVaultManager().registerContextActionProvider(extensionId, provider)
+      },
+      system: {
+        onResume: (handler) => {
+          powerMonitor.on('resume', handler)
+          return () => {
+            powerMonitor.off('resume', handler)
+          }
+        }
       }
     })
     unsubExtEvents = extensionManager.onEvent((event) => {
@@ -684,11 +694,13 @@ async function openVaultWithLifecycleInner(
     }
     if (targetWin && !targetWin.isDestroyed()) {
       const targetWcId = targetWin.webContents.id
-      windowContexts.set(targetWcId, {
+      const nextContext: WindowContextInfo = {
         windowId: targetWcId,
         initialWorkspaceId: null,
         isSecondaryWindow: false
-      })
+      }
+      windowContexts.set(targetWcId, nextContext)
+      sendToWindow(targetWcId, IPC_CHANNELS.app.onWindowContextChanged, nextContext)
     }
     navigationCoordinator?.handleVaultChanged()
   }
@@ -1826,11 +1838,25 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
   }
 
   win.on('closed', () => {
+    const closedContext = windowContexts.get(wcId)
     pendingWindowReadyCallbacks.delete(wcId)
     windowContexts.delete(wcId)
     releaseWindowState()
     revealGate.dispose()
     windows.delete(win)
+    const promoted = promotePrimaryWorkspaceWindow(
+      wcId,
+      closedContext,
+      [...windows].map((candidate) => ({
+        windowId: candidate.isDestroyed() ? -1 : candidate.webContents.id,
+        isWorkspace: isWorkspaceWindow(candidate),
+        context: candidate.isDestroyed() ? undefined : windowContexts.get(candidate.webContents.id)
+      }))
+    )
+    if (promoted) {
+      windowContexts.set(promoted.windowId, promoted)
+      sendToWindow(promoted.windowId, IPC_CHANNELS.app.onWindowContextChanged, promoted)
+    }
     syncMenuForWindow(BrowserWindow.getFocusedWindow())
   })
 

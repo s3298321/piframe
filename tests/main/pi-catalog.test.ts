@@ -168,7 +168,8 @@ describe('fetchOfficialExtensionCatalog', () => {
             topics: ['Science', 'Coding', 'Research'],
             fileHandlers: [{ id: 'nb', label: 'Notebook', extensions: ['.ipynb'], entry: './dist/nb.mjs' }],
             workspaces: [{ id: 'ws', label: 'WS', entry: './dist/ws.mjs' }],
-            chatBlocks: [{ id: 'cb', entry: './dist/cb.mjs' }]
+            chatBlocks: [{ id: 'cb', entry: './dist/cb.mjs' }],
+            titleBarItems: [{ id: 'tb', label: 'Clock', entry: './dist/tb.mjs', windows: 'all' }]
           }
         })
       }
@@ -203,7 +204,8 @@ describe('fetchOfficialExtensionCatalog', () => {
     expect(result.entries.find((e) => e.name === 'piframe-notebook')?.surfaces).toEqual([
       'File handler',
       'Workspace',
-      'Chat block'
+      'Chat block',
+      'Title bar'
     ])
   })
 

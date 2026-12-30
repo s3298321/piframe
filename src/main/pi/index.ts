@@ -37,7 +37,13 @@ export {
   setPiMcpAutoEnableCodemode,
   validatePiMcpServerEntry
 } from './mcp-config'
-export { PiMcpAuthStore, PiMcpService, type PiMcpServiceOptions } from './mcp-service'
+export {
+  McpExtensionError,
+  type McpExtensionErrorCode,
+  PiMcpAuthStore,
+  PiMcpService,
+  type PiMcpServiceOptions
+} from './mcp-service'
 export {
   deleteCustomProvider,
   discoverEndpointModels,

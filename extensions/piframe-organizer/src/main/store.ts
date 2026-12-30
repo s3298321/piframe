@@ -30,6 +30,7 @@ import path from 'node:path'
 import {
   ORGANIZER_REL_ROOT,
   type AddAssociationInput,
+  type AddTacticalActionInput,
   type CreateGoalInput,
   type CreatePurposeInput,
   type CreateTacticalInput,
@@ -45,9 +46,12 @@ import {
   type OrganizerTactical,
   type RemoveAssociationSelector,
   type SourceAssociationMatch,
+  type TacticalAction,
+  type TacticalActionStatus,
   type TacticalAssociation,
   type UpdateGoalInput,
   type UpdatePurposeInput,
+  type UpdateTacticalActionInput,
   type UpdateTacticalInput
 } from '../shared/types'
 import {
@@ -450,6 +454,71 @@ function requireNonEmpty(value: string, label: string): string {
   return trimmed
 }
 
+const VALID_ACTION_STATUSES = new Set<TacticalActionStatus>(['planned', 'done', 'cancelled'])
+const ACTION_DUE_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+const ACTION_DUE_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/
+
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false
+  const check = new Date(year, month - 1, day)
+  return (
+    check.getFullYear() === year &&
+    check.getMonth() === month - 1 &&
+    check.getDate() === day
+  )
+}
+
+function normalizeOptionalDueAt(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+
+  const dateMatch = ACTION_DUE_DATE_RE.exec(trimmed)
+  if (dateMatch) {
+    const year = Number(dateMatch[1])
+    const month = Number(dateMatch[2])
+    const day = Number(dateMatch[3])
+    if (!isValidCalendarDate(year, month, day)) {
+      throw new Error(`Invalid action due date: '${trimmed}'.`)
+    }
+    return trimmed
+  }
+
+  const dtMatch = ACTION_DUE_DATETIME_RE.exec(trimmed)
+  if (dtMatch) {
+    const year = Number(dtMatch[1])
+    const month = Number(dtMatch[2])
+    const day = Number(dtMatch[3])
+    const hour = Number(dtMatch[4])
+    const minute = Number(dtMatch[5])
+    if (
+      !isValidCalendarDate(year, month, day) ||
+      hour < 0 ||
+      hour > 23 ||
+      minute < 0 ||
+      minute > 59
+    ) {
+      throw new Error(`Invalid action due datetime: '${trimmed}'.`)
+    }
+    return trimmed
+  }
+
+  throw new Error(
+    `Invalid action dueAt '${trimmed}': expected 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:mm'.`
+  )
+}
+
+function normalizeActionStatus(
+  value: TacticalActionStatus | undefined,
+  fallback: TacticalActionStatus
+): TacticalActionStatus {
+  if (value === undefined) return fallback
+  if (!VALID_ACTION_STATUSES.has(value)) {
+    throw new Error(`Invalid action status '${String(value)}': expected 'planned', 'done', or 'cancelled'.`)
+  }
+  return value
+}
+
 function normalizeOptionalDate(value: string | null | undefined): string | null {
   if (value === null || value === undefined) return null
   const trimmed = value.trim()
@@ -598,6 +667,12 @@ export class OrganizerStore {
       const goalEntity = entity as OrganizerStrategicGoal
       if (goalEntity.purposeId === undefined || goalEntity.purposeId === '') {
         goalEntity.purposeId = null
+      }
+    }
+    if (collection === 'tacticals') {
+      const tacticalEntity = entity as OrganizerTactical
+      if (!Array.isArray(tacticalEntity.actions)) {
+        tacticalEntity.actions = []
       }
     }
     return { entity, diskHash }
@@ -1313,6 +1388,7 @@ export class OrganizerStore {
         state: input.state ?? 'requires_action',
         status: input.status ?? 'active',
         associations: [],
+        actions: [],
         journal: [],
         private: isPrivate,
         createdAt: now,
@@ -1712,6 +1788,165 @@ export class OrganizerStore {
             })
           )
         )
+      }
+      return true
+    })
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tactical Actions
+  // ---------------------------------------------------------------------------
+
+  async addAction(tacticalId: string, input: AddTacticalActionInput): Promise<TacticalAction> {
+    return this.runSerialized(async () => {
+      const label = requireNonEmpty(input.label, 'Action label')
+      const dueAt = normalizeOptionalDueAt(input.dueAt)
+      const status = normalizeActionStatus(input.status, 'planned')
+
+      const entry = this.requireEntry('tacticals', tacticalId, 'Tactical')
+      const { entity: tactical, diskHash } = await this.readEntityWithMeta<OrganizerTactical>(
+        'tacticals',
+        entry
+      )
+
+      const now = new Date().toISOString()
+      const created: TacticalAction = {
+        id: randomUUID(),
+        label,
+        dueAt,
+        status,
+        createdAt: now,
+        updatedAt: now
+      }
+      tactical.actions.push(created)
+      tactical.updatedAt = now
+      await this.saveEntity('tacticals', tactical, entry, diskHash)
+      if (!tactical.private) {
+        this.recordLog([
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'action_added',
+            entityType: 'tactical',
+            entityId: tactical.id,
+            entityTitle: tactical.title,
+            summary: `Added action "${label}"${dueAt ? ` (${dueAt})` : ''} to Tactical Goal "${tactical.title}"`,
+            details: {
+              actionId: created.id,
+              label,
+              dueAt,
+              status
+            }
+          })
+        ])
+      }
+      return { ...created }
+    })
+  }
+
+  async updateAction(
+    tacticalId: string,
+    actionId: string,
+    patch: UpdateTacticalActionInput
+  ): Promise<TacticalAction> {
+    return this.runSerialized(async () => {
+      const entry = this.requireEntry('tacticals', tacticalId, 'Tactical')
+      const { entity: tactical, diskHash } = await this.readEntityWithMeta<OrganizerTactical>(
+        'tacticals',
+        entry
+      )
+
+      const target = tactical.actions.find((item) => item.id === actionId)
+      if (!target) {
+        throw new Error(`Action not found: ${actionId}`)
+      }
+
+      const nextLabel =
+        patch.label !== undefined ? requireNonEmpty(patch.label, 'Action label') : target.label
+      const nextDueAt =
+        patch.dueAt !== undefined ? normalizeOptionalDueAt(patch.dueAt) : target.dueAt
+      const nextStatus =
+        patch.status !== undefined ? normalizeActionStatus(patch.status, target.status) : target.status
+
+      const changes: { field: string; from: unknown; to: unknown }[] = []
+      if (nextLabel !== target.label) {
+        changes.push({ field: 'label', from: target.label, to: nextLabel })
+      }
+      if (nextDueAt !== target.dueAt) {
+        changes.push({ field: 'dueAt', from: target.dueAt, to: nextDueAt })
+      }
+      if (nextStatus !== target.status) {
+        changes.push({ field: 'status', from: target.status, to: nextStatus })
+      }
+      if (changes.length === 0) {
+        return { ...target }
+      }
+
+      const now = new Date().toISOString()
+      target.label = nextLabel
+      target.dueAt = nextDueAt
+      target.status = nextStatus
+      target.updatedAt = now
+      tactical.updatedAt = now
+      await this.saveEntity('tacticals', tactical, entry, diskHash)
+      if (!tactical.private) {
+        this.recordLog([
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'action_updated',
+            entityType: 'tactical',
+            entityId: tactical.id,
+            entityTitle: tactical.title,
+            summary: `Updated action "${nextLabel}" on Tactical Goal "${tactical.title}"`,
+            changes,
+            details: {
+              actionId: target.id,
+              label: nextLabel,
+              dueAt: nextDueAt,
+              status: nextStatus
+            }
+          })
+        ])
+      }
+      return { ...target }
+    })
+  }
+
+  async deleteAction(tacticalId: string, actionId: string): Promise<boolean> {
+    return this.runSerialized(async () => {
+      const entry = this.requireEntry('tacticals', tacticalId, 'Tactical')
+      const { entity: tactical, diskHash } = await this.readEntityWithMeta<OrganizerTactical>(
+        'tacticals',
+        entry
+      )
+
+      const idx = tactical.actions.findIndex((item) => item.id === actionId)
+      if (idx === -1) {
+        return false
+      }
+      const [removed] = tactical.actions.splice(idx, 1)
+      const now = new Date().toISOString()
+      tactical.updatedAt = now
+      await this.saveEntity('tacticals', tactical, entry, diskHash)
+      if (!tactical.private && removed) {
+        this.recordLog([
+          makeLogEntry({
+            timestamp: now,
+            actor: this.actor,
+            action: 'action_deleted',
+            entityType: 'tactical',
+            entityId: tactical.id,
+            entityTitle: tactical.title,
+            summary: `Deleted action "${removed.label}" from Tactical Goal "${tactical.title}"`,
+            details: {
+              actionId: removed.id,
+              label: removed.label,
+              dueAt: removed.dueAt,
+              status: removed.status
+            }
+          })
+        ])
       }
       return true
     })

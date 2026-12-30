@@ -12,6 +12,7 @@ import {
 } from '@piframe/ui/react'
 import type {
   AddAssociationInput,
+  AddTacticalActionInput,
   AssociationRepertoireItem,
   AssociationSourceDescriptor,
   JournalEntry,
@@ -26,8 +27,10 @@ import type {
   TacticalState,
   UpdateGoalInput,
   UpdatePurposeInput,
+  UpdateTacticalActionInput,
   UpdateTacticalInput
 } from '../../shared/types'
+import { ActionsSection } from './ActionsSection'
 import { AssociationPicker } from './AssociationPicker'
 import { InlinePlainText } from './InlinePlainText'
 import { JournalEditor, JournalHistory } from './JournalTimeline'
@@ -63,6 +66,13 @@ export interface ItemDetailModalProps {
   onDeleteJournalEntry: (item: OrganizerActiveItem, entryId: string) => Promise<boolean | void>
   onAddAssociation: (tacticalId: string, input: AddAssociationInput) => Promise<boolean | void>
   onRemoveAssociation: (tacticalId: string, associationId: string) => Promise<boolean | void>
+  onAddAction: (tacticalId: string, input: AddTacticalActionInput) => Promise<boolean | void>
+  onUpdateAction: (
+    tacticalId: string,
+    actionId: string,
+    patch: UpdateTacticalActionInput
+  ) => Promise<boolean | void>
+  onDeleteAction: (tacticalId: string, actionId: string) => Promise<boolean | void>
   listAssociationSources: () => Promise<AssociationSourceDescriptor[]>
   listAssociationRepertoire: (source: string) => Promise<AssociationRepertoireItem[]>
   onAssociationSourcesChanged?: (handler: () => void) => () => void
@@ -94,6 +104,9 @@ export function ItemDetailModal({
   onDeleteJournalEntry,
   onAddAssociation,
   onRemoveAssociation,
+  onAddAction,
+  onUpdateAction,
+  onDeleteAction,
   listAssociationSources,
   listAssociationRepertoire,
   onAssociationSourcesChanged,
@@ -221,6 +234,7 @@ export function ItemDetailModal({
       if (confirmState !== null) return
       if (hostRef.current?.closest('[inert], [aria-hidden="true"]')) return
       if (hostRef.current?.querySelector('.org-create-dialog')) return
+      if (document.querySelector('.pf-popover, .pf-menu-panel')) return
       event.preventDefault()
       requestClose()
     }
@@ -680,6 +694,16 @@ export function ItemDetailModal({
                   onAttach={(input) => onAddAssociation(tactical.id, input)}
                   onRemove={(associationId) => onRemoveAssociation(tactical.id, associationId)}
                   onOpenAssociation={onOpenAssociation}
+                />
+
+                <div className="org-left-divider" role="separator" />
+
+                <ActionsSection
+                  key={`actions-section:${tactical.id}`}
+                  actions={tactical.actions ?? []}
+                  onAdd={(input) => onAddAction(tactical.id, input)}
+                  onUpdate={(actionId, patch) => onUpdateAction(tactical.id, actionId, patch)}
+                  onDelete={(actionId) => onDeleteAction(tactical.id, actionId)}
                 />
               </>
             )}

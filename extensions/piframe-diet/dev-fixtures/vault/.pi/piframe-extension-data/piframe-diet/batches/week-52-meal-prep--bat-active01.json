@@ -1,0 +1,34 @@
+{
+  "id": "bat-active01",
+  "title": "Week 52 Meal Prep",
+  "status": "in_progress",
+  "notes": "Need rice top-up and fresh lemons before cooking.",
+  "dishes": [
+    {
+      "dishId": "dsh-active-1",
+      "recipeId": "rcp-chicken01",
+      "portions": 2,
+      "multiplier": 1.1,
+      "ingredientChoices": {
+        "ing-chicken": "primary",
+        "ing-rice": "primary",
+        "ing-lemon": "primary",
+        "ing-oil": "primary"
+      }
+    },
+    {
+      "dishId": "dsh-active-2",
+      "recipeId": "rcp-oats01",
+      "portions": 2,
+      "ingredientChoices": {
+        "ing-oats": "primary",
+        "ing-yogurt": "primary",
+        "ing-berries": "primary"
+      }
+    }
+  ],
+  "createdAt": "2026-12-28T09:00:00.000Z",
+  "updatedAt": "2026-12-28T11:15:00.000Z",
+  "preparedAt": null,
+  "cancelledAt": null
+}

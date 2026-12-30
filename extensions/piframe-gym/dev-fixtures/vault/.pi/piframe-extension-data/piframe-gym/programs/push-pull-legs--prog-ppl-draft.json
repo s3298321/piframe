@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "id": "prog-ppl-draft",
+  "slug": "push-pull-legs",
+  "name": "Push / Pull / Legs",
+  "description": "3-day Push / Pull / Legs template.",
+  "status": "draft",
+  "days": [
+    {
+      "id": "day-push",
+      "name": "Push",
+      "weekday": 1,
+      "exercises": [
+        {
+          "id": "slot-p-1",
+          "exerciseId": "barbell-bench-press"
+        },
+        {
+          "id": "slot-p-2",
+          "exerciseId": "seated-dumbbell-shoulder-press"
+        },
+        {
+          "id": "slot-p-3",
+          "exerciseId": "cable-lateral-raise"
+        },
+        {
+          "id": "slot-p-4",
+          "exerciseId": "cable-triceps-pushdown"
+        }
+      ]
+    },
+    {
+      "id": "day-pull",
+      "name": "Pull",
+      "weekday": 2,
+      "exercises": [
+        {
+          "id": "slot-pl-1",
+          "exerciseId": "pull-up"
+        },
+        {
+          "id": "slot-pl-2",
+          "exerciseId": "chest-supported-row"
+        },
+        {
+          "id": "slot-pl-3",
+          "exerciseId": "reverse-pec-deck"
+        },
+        {
+          "id": "slot-pl-4",
+          "exerciseId": "ez-bar-curl"
+        }
+      ]
+    },
+    {
+      "id": "day-legs",
+      "name": "Legs",
+      "weekday": 3,
+      "exercises": [
+        {
+          "id": "slot-lg-1",
+          "exerciseId": "barbell-back-squat"
+        },
+        {
+          "id": "slot-lg-2",
+          "exerciseId": "romanian-deadlift"
+        },
+        {
+          "id": "slot-lg-3",
+          "exerciseId": "seated-leg-curl"
+        },
+        {
+          "id": "slot-lg-4",
+          "exerciseId": "standing-calf-raise"
+        }
+      ]
+    }
+  ],
+  "createdAt": "2026-12-08T08:00:00.000Z",
+  "updatedAt": "2026-12-08T08:00:00.000Z"
+}

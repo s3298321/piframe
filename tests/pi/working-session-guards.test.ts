@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PiframeExtensionManager } from '../../src/main/extensions'
 import { PiAuthManager, PiSdkService } from '../../src/main/pi'
 import { VaultManager } from '../../src/main/vault'
+import type { PiStreamEvent } from '../../src/shared/types'
 
 describe('PiSdkService working-session model/thinking guards', () => {
   let vaultDir: string
@@ -59,5 +60,104 @@ describe('PiSdkService working-session model/thinking guards', () => {
     managed!.busy = false
     const updated = await piService.setThinkingLevel(session.id, 'low')
     expect(updated.thinkingLevel).toBe('low')
+  })
+
+  it('emits agent_end and idle/unread session_updated when reloadResources disposes a busy session', async () => {
+    const events: PiStreamEvent[] = []
+    const unsub = piService.onEvent((event) => {
+      events.push(event)
+    })
+
+    try {
+      const session = await piService.createSession('Busy Reload Session', 101)
+      await piService.setViewedSession(session.id, 101)
+
+      const managed = (
+        piService as unknown as {
+          sessions: Map<
+            string,
+            {
+              busy: boolean
+              persisted: boolean
+              sessionManager: {
+                appendMessage: (msg: { role: 'user'; content: string; timestamp: number }) => void
+              }
+            }
+          >
+        }
+      ).sessions.get(session.id)
+      expect(managed).toBeDefined()
+      managed!.sessionManager.appendMessage({
+        role: 'user',
+        content: 'Create gym demo data',
+        timestamp: Date.now()
+      })
+      managed!.persisted = true
+      managed!.busy = true
+
+      events.length = 0
+      await piService.reloadResources()
+
+      const agentEnd = events.find(
+        (event) => event.type === 'agent_end' && event.sessionId === session.id
+      )
+      expect(agentEnd).toBeDefined()
+
+      const updated = events.find(
+        (event) => event.type === 'session_updated' && event.sessionId === session.id
+      )
+      expect(updated?.type === 'session_updated' && updated.session.status).toBe('idle')
+
+      const stateChanged = events.find(
+        (event) => event.type === 'state_changed' && event.sessionId === session.id
+      )
+      expect(stateChanged?.type === 'state_changed' && stateChanged.state.isStreaming).toBe(false)
+    } finally {
+      unsub()
+    }
+  })
+
+  it('preserves working status on session_updated when renaming a busy session', async () => {
+    const events: PiStreamEvent[] = []
+    const unsub = piService.onEvent((event) => {
+      events.push(event)
+    })
+
+    try {
+      const session = await piService.createSession('Busy Rename Session', 101)
+      const managed = (
+        piService as unknown as {
+          sessions: Map<
+            string,
+            {
+              busy: boolean
+              persisted: boolean
+              sessionManager: {
+                appendMessage: (msg: { role: 'user'; content: string; timestamp: number }) => void
+              }
+            }
+          >
+        }
+      ).sessions.get(session.id)
+      expect(managed).toBeDefined()
+      managed!.sessionManager.appendMessage({
+        role: 'user',
+        content: 'Create gym demo data',
+        timestamp: Date.now()
+      })
+      managed!.persisted = true
+      managed!.busy = true
+
+      events.length = 0
+      const renamed = await piService.renameSession(session.id, 'Still Working', 101)
+      expect(renamed.status).toBe('working')
+
+      const updated = events.find(
+        (event) => event.type === 'session_updated' && event.sessionId === session.id
+      )
+      expect(updated?.type === 'session_updated' && updated.session.status).toBe('working')
+    } finally {
+      unsub()
+    }
   })
 })

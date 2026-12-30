@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "date": "2026-12-17",
+  "sessions": [
+    {
+      "id": "wk-ub-2",
+      "date": "2026-12-17",
+      "title": "Upper B — Shoulders & Arms",
+      "status": "completed",
+      "weightUnit": "kg",
+      "programId": "prog-ul-mass",
+      "programDayId": "day-upper-b",
+      "durationMin": 60,
+      "exercises": [
+        {
+          "id": "wex-ub2-1",
+          "exerciseId": "seated-dumbbell-shoulder-press",
+          "exerciseNameSnapshot": "Seated Dumbbell Shoulder Press",
+          "sets": [
+            {
+              "id": "ub2-ohp-1",
+              "weight": 20,
+              "reps": 12,
+              "durationSec": null,
+              "completed": true
+            },
+            {
+              "id": "ub2-ohp-2",
+              "weight": 20,
+              "reps": 12,
+              "durationSec": null,
+              "completed": true
+            },
+            {
+              "id": "ub2-ohp-3",
+              "weight": 20,
+              "reps": 12,
+              "durationSec": null,
+              "completed": true
+            }
+          ]
+        },
+        {
+          "id": "wex-ub2-2",
+          "exerciseId": "lat-pulldown",
+          "exerciseNameSnapshot": "Lat Pulldown",
+          "sets": [
+            {
+              "id": "ub2-pd-1",
+              "weight": 60,
+              "reps": 12,
+              "durationSec": null,
+              "completed": true
+            },
+            {
+              "id": "ub2-pd-2",
+              "weight": 60,
+              "reps": 12,
+              "durationSec": null,
+              "completed": true
+            },
+            {
+              "id": "ub2-pd-3",
+              "weight": 60,
+              "reps": 12,
+              "durationSec": null,
+              "completed": true
+            }
+          ]
+        },
+        {
+          "id": "wex-ub2-3",
+          "exerciseId": "incline-dumbbell-curl",
+          "exerciseNameSnapshot": "Incline Dumbbell Curl",
+          "sets": [
+            {
+              "id": "ub2-c-1",
+              "weight": 12,
+              "reps": 13,
+              "durationSec": null,
+              "completed": true
+            },
+            {
+              "id": "ub2-c-2",
+              "weight": 12,
+              "reps": 13,
+              "durationSec": null,
+              "completed": true
+            },
+            {
+              "id": "ub2-c-3",
+              "weight": 12,
+              "reps": 12,
+              "durationSec": null,
+              "completed": true
+            }
+          ]
+        }
+      ],
+      "createdAt": "2026-12-17T17:30:00.000Z",
+      "updatedAt": "2026-12-17T18:30:00.000Z"
+    }
+  ]
+}

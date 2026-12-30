@@ -110,6 +110,10 @@ export const ICON_REGISTRY = {
     r('3', '4', '18', '18', { rx: '2' }),
     p('M16 2v4M8 2v4M3 10h18')
   ],
+  clock: [
+    c('12', '12', '9'),
+    p('M12 7v5l3 2')
+  ],
   archive: [r('2', '3', '20', '5', { rx: '1' }), p('M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4')],
   table: [r('3', '3', '18', '18', { rx: '2' }), p('M3 9h18M3 15h18M12 3v18')],
   settings: [p('m9 3-1 3-3 1-2 5 2 5 3 1 1 3h6l1-3 3-1 2-5-2-5-3-1-1-3H9Z'), c('12', '12', '3')],
@@ -184,7 +188,8 @@ export const ICON_REGISTRY = {
   ],
   moon: [p('M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z')],
   selectAll: [r('3', '3', '18', '18', { rx: '2' }), p('m7 12 3 3 7-7')],
-  unselectAll: [r('3', '3', '18', '18', { rx: '2' })]
+  unselectAll: [r('3', '3', '18', '18', { rx: '2' })],
+  panelLeft: [r('3', '3', '18', '18', { rx: '2' }), p('M9 3v18')]
 } as const satisfies Record<string, readonly IconShape[]>
 
 export type IconName = keyof typeof ICON_REGISTRY

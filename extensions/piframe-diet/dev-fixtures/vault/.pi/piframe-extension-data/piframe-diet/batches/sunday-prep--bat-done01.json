@@ -1,0 +1,100 @@
+{
+  "id": "bat-done01",
+  "title": "Sunday Prep",
+  "status": "done",
+  "notes": "Prepped two overnight oat jars for Mon–Tue breakfast.",
+  "dishes": [
+    {
+      "dishId": "dsh-done-1",
+      "recipeId": "rcp-oats01",
+      "portions": 2,
+      "ingredientChoices": {
+        "ing-oats": "primary",
+        "ing-yogurt": "primary",
+        "ing-berries": "primary"
+      }
+    }
+  ],
+  "createdAt": "2026-12-21T15:00:00.000Z",
+  "updatedAt": "2026-12-21T16:30:00.000Z",
+  "preparedAt": "2026-12-21T16:30:00.000Z",
+  "cancelledAt": null,
+  "completedSnapshot": {
+    "dishes": [
+      {
+        "dishId": "dsh-done-1",
+        "recipeId": "rcp-oats01",
+        "recipeTitle": "Greek Yogurt Berry Oats",
+        "portions": 2,
+        "macrosPerPortion": {
+          "protein": 25.3,
+          "carbs": 54.7,
+          "fat": 5.1
+        },
+        "totalMacros": {
+          "protein": 50.6,
+          "carbs": 109.4,
+          "fat": 10.2
+        },
+        "resolvedIngredients": [
+          {
+            "ingredientId": "ing-oats",
+            "choice": "primary",
+            "label": "Rolled Oats",
+            "quantityPerPortion": 60,
+            "totalQuantity": 120,
+            "unit": "g"
+          },
+          {
+            "ingredientId": "ing-yogurt",
+            "choice": "primary",
+            "label": "Greek Yogurt",
+            "quantityPerPortion": 170,
+            "totalQuantity": 340,
+            "unit": "g"
+          },
+          {
+            "ingredientId": "ing-berries",
+            "choice": "primary",
+            "label": "Mixed Berries",
+            "quantityPerPortion": 70,
+            "totalQuantity": 140,
+            "unit": "g"
+          }
+        ]
+      }
+    ],
+    "totalPortions": 2,
+    "totalMacros": {
+      "protein": 50.6,
+      "carbs": 109.4,
+      "fat": 10.2
+    },
+    "deductions": [
+      {
+        "inventoryItemId": "inv-oats",
+        "label": "Rolled Oats",
+        "brand": "Quaker",
+        "deductedQuantity": 120,
+        "unit": "g",
+        "remainingQuantity": 800
+      },
+      {
+        "inventoryItemId": "inv-yogurt",
+        "label": "Greek Yogurt",
+        "brand": "Fage",
+        "deductedQuantity": 340,
+        "unit": "g",
+        "remainingQuantity": 500
+      },
+      {
+        "inventoryItemId": "inv-berries",
+        "label": "Mixed Berries",
+        "brand": "Wyman's",
+        "deductedQuantity": 140,
+        "unit": "g",
+        "remainingQuantity": 150
+      }
+    ]
+  }
+}

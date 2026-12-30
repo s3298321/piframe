@@ -1,0 +1,56 @@
+{
+  "id": "t-release-checklist",
+  "strategicGoalId": "g-dev-sandbox",
+  "title": "Publish v0.2 release checklist",
+  "objective": "Ship the v0.2 desktop release once the final changelog and notarization checks are ready.",
+  "result": "Signed GitHub release published with updated extension catalog.",
+  "targetDate": "2027-01-20",
+  "state": "action_planned",
+  "status": "active",
+  "associations": [
+    {
+      "id": "assoc-rel-1",
+      "source": "filesystem",
+      "kind": "file",
+      "name": "Welcome.md",
+      "reference": "Welcome.md",
+      "addedAt": "2026-12-28T10:00:00.000Z"
+    }
+  ],
+  "actions": [
+    {
+      "id": "act-rel-1",
+      "label": "Tag v0.2.0 and draft release notes",
+      "dueAt": "2027-01-04",
+      "status": "planned",
+      "createdAt": "2026-12-28T10:00:00.000Z",
+      "updatedAt": "2026-12-28T10:00:00.000Z"
+    },
+    {
+      "id": "act-rel-2",
+      "label": "Double-check Apple notarization credentials",
+      "dueAt": null,
+      "status": "planned",
+      "createdAt": "2026-12-28T10:05:00.000Z",
+      "updatedAt": "2026-12-28T10:05:00.000Z"
+    },
+    {
+      "id": "act-rel-3",
+      "label": "Verify extension package allowlists",
+      "dueAt": "2026-12-26",
+      "status": "done",
+      "createdAt": "2026-12-25T10:00:00.000Z",
+      "updatedAt": "2026-12-26T12:00:00.000Z"
+    }
+  ],
+  "journal": [
+    {
+      "id": "j-rel-1",
+      "timestamp": "2026-12-28T10:10:00.000Z",
+      "text": "Everything is green until the scheduled release window opens next week."
+    }
+  ],
+  "private": false,
+  "createdAt": "2026-12-28T10:00:00.000Z",
+  "updatedAt": "2026-12-28T10:10:00.000Z"
+}

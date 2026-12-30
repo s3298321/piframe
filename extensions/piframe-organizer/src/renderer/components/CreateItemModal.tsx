@@ -157,9 +157,9 @@ export function CreateItemModal({
           </Field>
 
           {kind === 'goal' && purposesEnabled && (
-            <Field label="Purpose">
+            <Field label="Purpose (optional)">
               <Select value={parentId} onChange={(event) => onParentIdChange(event.target.value)}>
-                <option value="">None (optional)</option>
+                <option value="">None</option>
                 {purposes
                   .filter((purpose) => purpose.status === 'active' || showArchived)
                   .map((purpose) => (

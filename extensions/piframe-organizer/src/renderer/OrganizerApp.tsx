@@ -18,6 +18,7 @@ import {
   SETTING_PURPOSES_ENABLED,
   SETTING_STRATEGIC_GOALS_ENABLED,
   type AddAssociationInput,
+  type AddTacticalActionInput,
   type AssociationRepertoireItem,
   type AssociationSourceDescriptor,
   type OrganizerActiveItem,
@@ -30,6 +31,7 @@ import {
   type TacticalState,
   type UpdateGoalInput,
   type UpdatePurposeInput,
+  type UpdateTacticalActionInput,
   type UpdateTacticalInput,
   type VaultTreeNode,
   type WorkspaceExtensionContext
@@ -1136,6 +1138,15 @@ export function OrganizerApp({ ctx }: OrganizerAppProps): JSX.Element {
           }
           onRemoveAssociation={(tacticalId, associationId) =>
             runMutation(() => rpc.removeAssociation(tacticalId, { associationId }))
+          }
+          onAddAction={(tacticalId, input: AddTacticalActionInput) =>
+            runMutation(() => rpc.addAction(tacticalId, input))
+          }
+          onUpdateAction={(tacticalId, actionId, patch: UpdateTacticalActionInput) =>
+            runMutation(() => rpc.updateAction(tacticalId, actionId, patch))
+          }
+          onDeleteAction={(tacticalId, actionId) =>
+            runMutation(() => rpc.deleteAction(tacticalId, actionId))
           }
           listAssociationSources={handleListAssociationSources}
           listAssociationRepertoire={handleListAssociationRepertoire}

@@ -17,6 +17,10 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ResolvedPaths } from '@earendil-works/pi-coding-agent'
 import type {
+  ExtensionMcpCallOptions,
+  ExtensionMcpServerSummary,
+  ExtensionMcpToolCallResult,
+  ExtensionMcpToolDescriptor,
   ExtensionSecretStatus,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
@@ -39,6 +43,7 @@ import type {
   PiframeNavigationOptions,
   PiframeNavigationResult,
   PiframeSettingsTabContribution,
+  PiframeTitleBarItemContribution,
   PiframeWorkspaceContribution,
   PiframeWorkspaceNavigationRequest,
   PiframeWorkspaceSummary,
@@ -46,11 +51,19 @@ import type {
   VaultFileLayerStatus
 } from '../../shared/types'
 import { ensurePiAgentPaths } from '../pi/agent-dir'
+import { McpExtensionError } from '../pi/mcp-service'
 import { UNREGISTERED_FILE_LAYER_STATUS, type VaultFileLayer } from '../vault/file-layer'
 import type { FileTreeContextActionProvider } from '../vault/manager'
 import { inspectExtensionDirectory, type ParsedPiframeManifest } from './manifest'
 import { toExtensionModuleUrl } from './protocol'
 import { ExtensionSettingsStore } from './settings-store'
+
+export type {
+  ExtensionMcpCallOptions,
+  ExtensionMcpServerSummary,
+  ExtensionMcpToolCallResult,
+  ExtensionMcpToolDescriptor
+}
 
 export type BackendRpcHandler = (params: unknown) => Promise<unknown> | unknown
 
@@ -139,6 +152,38 @@ export interface PiframeVaultPort {
   ) => () => void
 }
 
+export interface PiframeSystemPort {
+  onResume: (handler: () => void) => () => void
+}
+
+export interface ExtensionBackendMcpApi {
+  listServers: () => ExtensionMcpServerSummary[]
+  listTools: (
+    serverName: string,
+    options?: ExtensionMcpCallOptions
+  ) => Promise<ExtensionMcpToolDescriptor[]>
+  callTool: (
+    serverName: string,
+    toolName: string,
+    args?: Record<string, unknown>,
+    options?: ExtensionMcpCallOptions
+  ) => Promise<ExtensionMcpToolCallResult>
+}
+
+export interface PiframeMcpPort {
+  listServers: () => ExtensionMcpServerSummary[]
+  listTools: (
+    serverName: string,
+    options?: ExtensionMcpCallOptions
+  ) => Promise<ExtensionMcpToolDescriptor[]>
+  callTool: (
+    serverName: string,
+    toolName: string,
+    args?: Record<string, unknown>,
+    options?: ExtensionMcpCallOptions
+  ) => Promise<ExtensionMcpToolCallResult>
+}
+
 export interface PiframeMainContext {
   extensionId: string
   extensionDir: string
@@ -149,8 +194,10 @@ export interface PiframeMainContext {
   files: ExtensionBackendFilesApi
   services: ExtensionBackendServicesApi
   fileLayer: ExtensionBackendFileLayerApi
+  mcp: ExtensionBackendMcpApi
   registerFileLayer: (layer: VaultFileLayerRegistration) => () => void
   registerFileTreeContextActions: (provider: FileTreeContextActionProvider) => () => void
+  onSystemResume: (handler: () => void) => () => void
 }
 
 export interface PiframeHostNavigationBridgeApi {
@@ -196,6 +243,8 @@ export interface PiframeNavigationPort {
 export interface PiframeExtensionManagerOptions {
   navigation?: PiframeNavigationPort
   vault?: PiframeVaultPort
+  system?: PiframeSystemPort
+  mcp?: PiframeMcpPort
   piframeHomeDir?: string
 }
 
@@ -324,6 +373,7 @@ export class PiframeExtensionManager {
   private readonly fileLayerDisposers: Array<() => void> = []
   private readonly contextActionDisposers: Array<() => void> = []
   private readonly fileLayerStatusDisposers: Array<() => void> = []
+  private readonly systemResumeDisposers: Array<() => void> = []
   private readonly services = new Map<
     string,
     { extensionId: string; handlers: Record<string, BackendRpcHandler> }
@@ -337,11 +387,15 @@ export class PiframeExtensionManager {
   private readonly settingsStore: ExtensionSettingsStore
   private navigationPort: PiframeNavigationPort | null = null
   private vaultPort: PiframeVaultPort | null = null
+  private systemPort: PiframeSystemPort | null = null
+  private mcpPort: PiframeMcpPort | null = null
   private lifecycleQueue: Promise<void> = Promise.resolve()
 
   constructor(options?: PiframeExtensionManagerOptions) {
     this.navigationPort = options?.navigation ?? null
     this.vaultPort = options?.vault ?? null
+    this.systemPort = options?.system ?? null
+    this.mcpPort = options?.mcp ?? null
     this.settingsStore = new ExtensionSettingsStore({ piframeHomeDir: options?.piframeHomeDir })
     this.installGlobalHostBridge()
   }
@@ -352,6 +406,10 @@ export class PiframeExtensionManager {
 
   setVaultPort(port: PiframeVaultPort | null): void {
     this.vaultPort = port
+  }
+
+  setMcpPort(port: PiframeMcpPort | null): void {
+    this.mcpPort = port
   }
 
   private installGlobalHostBridge(): void {
@@ -670,7 +728,8 @@ export class PiframeExtensionManager {
           fileHandlers: [],
           workspaces: [],
           chatBlocks: [],
-          settingsTabs: []
+          settingsTabs: [],
+          titleBarItems: []
         }
         // Project overrides user if same ID.
         if (!byId.has(id) || candidate.scope === 'project') {
@@ -735,6 +794,18 @@ export class PiframeExtensionManager {
         entryUrl: toExtensionModuleUrl(meta.id, st.entry, this.reloadVersion)
       }))
 
+      const titleBarItems: PiframeTitleBarItemContribution[] = (
+        meta.piframe?.titleBarItems ?? []
+      ).map((tb) => ({
+        extensionId: meta.id,
+        id: tb.id,
+        itemKey: `${meta.id}:${tb.id}`,
+        label: tb.label,
+        entryUrl: toExtensionModuleUrl(meta.id, tb.entry, this.reloadVersion),
+        windows: tb.windows,
+        ...(tb.order !== undefined ? { order: tb.order } : {})
+      }))
+
       const fileLayer: PiframeFileLayerContribution | undefined = meta.piframe?.fileLayer
         ? {
             extensionId: meta.id,
@@ -770,6 +841,7 @@ export class PiframeExtensionManager {
         workspaces,
         chatBlocks,
         settingsTabs,
+        titleBarItems,
         ...(fileLayer ? { fileLayer } : {}),
         ...(meta.error ? { error: meta.error } : {})
       }
@@ -851,6 +923,24 @@ export class PiframeExtensionManager {
     }
   }
 
+  private createBackendMcpApi(): ExtensionBackendMcpApi {
+    const requirePort = (): PiframeMcpPort => {
+      if (!this.mcpPort) {
+        throw new McpExtensionError(
+          'MCP_UNAVAILABLE',
+          'MCP service is unavailable in this host runtime.'
+        )
+      }
+      return this.mcpPort
+    }
+    return {
+      listServers: () => this.mcpPort?.listServers() ?? [],
+      listTools: async (serverName, options) => requirePort().listTools(serverName, options),
+      callTool: async (serverName, toolName, args, options) =>
+        requirePort().callTool(serverName, toolName, args, options)
+    }
+  }
+
   private async loadMainBackend(
     extensionId: string,
     rootDir: string,
@@ -921,6 +1011,7 @@ export class PiframeExtensionManager {
           this.vaultPort?.lockFileLayer?.()
         }
       },
+      mcp: this.createBackendMcpApi(),
       registerFileLayer: (layerInput) => {
         const resolvedPromptUrl = layerInput.promptEntryUrl ?? promptEntryUrl
         const resolvedLayer = new Proxy(layerInput as VaultFileLayer, {
@@ -957,6 +1048,20 @@ export class PiframeExtensionManager {
           unregister()
         }
         this.contextActionDisposers.push(cleanup)
+        return cleanup
+      },
+      onSystemResume: (handler) => {
+        if (!this.systemPort?.onResume) {
+          return () => {}
+        }
+        const unsub = this.systemPort.onResume(handler)
+        let disposed = false
+        const cleanup = (): void => {
+          if (disposed) return
+          disposed = true
+          unsub()
+        }
+        this.systemResumeDisposers.push(cleanup)
         return cleanup
       }
     }
@@ -1033,6 +1138,17 @@ export class PiframeExtensionManager {
       this.fileLayerStatusDisposers.length
     )
     for (const unregister of statusDisposers) {
+      try {
+        unregister()
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+    const resumeDisposers = this.systemResumeDisposers.splice(
+      0,
+      this.systemResumeDisposers.length
+    )
+    for (const unregister of resumeDisposers) {
       try {
         unregister()
       } catch {

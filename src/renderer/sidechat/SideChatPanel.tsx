@@ -2084,7 +2084,7 @@ export default function SideChatPanel({
               <div className="sidechat-empty">
                 <p>Work in this Vault with the Pi agent harness.</p>
                 <p className="meta">
-                  Sessions, logins, models, and extensions share <code>~/.pi/agent/</code> with pi CLI.
+                  Sessions, logins, models, and extensions share <code>~/.pi/agent/</code> directory with the pi CLI.
                 </p>
               </div>
             )}

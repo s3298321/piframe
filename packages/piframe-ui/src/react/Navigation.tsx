@@ -39,15 +39,17 @@ export function SegmentedControl<T extends string = string>({
       const rootRect = root.getBoundingClientRect()
       const activeRect = active.getBoundingClientRect()
       const useRect = activeRect.width > 0 && rootRect.width > 0
+      const rawScaleX = useRect && root.offsetWidth > 0 ? rootRect.width / root.offsetWidth : 1
+      const scaleX = Number.isFinite(rawScaleX) && rawScaleX > 0 ? rawScaleX : 1
       const parsedPad =
         typeof getComputedStyle === 'function'
           ? Number.parseFloat(getComputedStyle(root).paddingLeft)
           : Number.NaN
       const padLeft = Number.isFinite(parsedPad) && parsedPad > 0 ? parsedPad : variant === 'glass' ? 4 : 2
       const x = useRect
-        ? activeRect.left - rootRect.left - root.clientLeft - padLeft
+        ? (activeRect.left - rootRect.left) / scaleX - root.clientLeft - padLeft
         : active.offsetLeft - padLeft
-      const width = useRect ? activeRect.width : active.offsetWidth
+      const width = useRect ? activeRect.width / scaleX : active.offsetWidth
       setThumb((prev) => (prev.x === x && prev.width === width ? prev : { x, width }))
     }
     measure()

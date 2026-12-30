@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_VAULT_SETTINGS,
   type PiEnvironmentInfo,
-  type PiProviderInfo
+  type PiProviderInfo,
+  type PiframeExtensionDescriptor
 } from '../../src/shared/types'
 import SettingsModal from '../../src/renderer/settings/SettingsModal'
 
@@ -2493,5 +2494,106 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     await flushReact()
     expect(cancelOAuthFlow).toHaveBeenCalledWith('flow-codex-1')
     expect(document.body.querySelector('.settings-oauth-flow')).toBeNull()
+  })
+
+  it('keeps initialTab on an extension settings tab while extensions load asynchronously', async () => {
+    const extListPromise = new Promise<PiframeExtensionDescriptor[]>((resolve) => {
+      setTimeout(() => {
+        resolve([
+          {
+            id: 'demo-ext',
+            name: 'Demo Extension',
+            scope: 'user',
+            source: '/tmp/demo-ext',
+            rootDir: '/tmp/demo-ext',
+            hasPiExtension: false,
+            hasPiframeManifest: true,
+            hasBackend: false,
+            enabled: true,
+            fileHandlers: [],
+            workspaces: [],
+            chatBlocks: [],
+            titleBarItems: [],
+            settingsTabs: [
+              {
+                extensionId: 'demo-ext',
+                id: 'demo-tab',
+                tabKey: 'ext:demo-ext:demo-tab',
+                label: 'Demo Tab',
+                entryUrl: 'piframe-ext://demo-ext/settings.mjs'
+              }
+            ]
+          }
+        ])
+      }, 20)
+    })
+
+    ;(window as unknown as { piframe: Record<string, unknown> }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => ({
+          agentDir: '/tmp/pi',
+          vaultPath: '/tmp/vault',
+          trust: { state: 'approved', projectDir: '/tmp/vault/.pi', reason: 'trusted' }
+        })),
+        listProviders: vi.fn(async () => []),
+        listModels: vi.fn(async () => []),
+        listVoiceProviders: vi.fn(async () => []),
+        listDictationProviders: vi.fn(async () => []),
+        listCustomProviders: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        listBuiltinExtensions: vi.fn(async () => []),
+        listSkills: vi.fn(async () => []),
+        listCommands: vi.fn(async () => []),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        onPackageProgress: vi.fn(() => () => {})
+      },
+      extensions: {
+        list: vi.fn(() => extListPromise),
+        settingsGetAll: vi.fn(async () => ({})),
+        settingsGet: vi.fn(async () => undefined),
+        settingsSet: vi.fn(async () => undefined),
+        settingsDelete: vi.fn(async () => undefined),
+        settingsReset: vi.fn(async () => undefined),
+        onSettingsChanged: vi.fn(() => () => {})
+      },
+      app: {
+        openExternal: vi.fn(async () => undefined)
+      }
+    }
+
+    const mockModuleLoader = vi.fn(async () => ({
+      default: (container: HTMLElement) => {
+        const el = document.createElement('div')
+        el.textContent = 'Demo Extension Settings Loaded'
+        container.appendChild(el)
+        return () => el.remove()
+      }
+    }))
+
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          initialTab="ext:demo-ext:demo-tab"
+          vaultPath="/tmp/vault"
+          theme="bond"
+          settings={DEFAULT_VAULT_SETTINGS}
+          onThemeChange={vi.fn(async () => undefined)}
+          onUpdateSettings={vi.fn(async () => undefined)}
+          onClose={vi.fn()}
+          moduleLoader={mockModuleLoader}
+        />
+      )
+    })
+
+    // Wait for async extensions.list() to resolve
+    await act(async () => {
+      await extListPromise
+      await flushReact()
+    })
+    await flushReact()
+
+    const activeTabBtn = document.body.querySelector('button.settings-modal-tab[aria-selected="true"]')
+    expect(activeTabBtn?.textContent?.trim()).toBe('Demo Tab')
+    expect(document.body.textContent).toContain('Demo Extension Settings Loaded')
   })
 })

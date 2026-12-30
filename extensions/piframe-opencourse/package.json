@@ -1,6 +1,6 @@
 {
   "name": "piframe-opencourse",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Local-only, file-backed OpenCourse workspace for Pi and piframe. Courses, PDFs, FSRS flashcards, Python notebooks, exercises, and projects",
   "type": "module",
   "license": "MIT",
@@ -64,10 +64,19 @@
         "icon": "./resources/opencourse-icon.svg",
         "entry": "./dist/piframe/settings.mjs"
       }
+    ],
+    "titleBarItems": [
+      {
+        "id": "pomodoro",
+        "label": "Pomodoro",
+        "entry": "./dist/piframe/titlebar-pomodoro.mjs",
+        "windows": "all",
+        "order": 10
+      }
     ]
   },
   "scripts": {
-    "build": "vite build && vite build --config vite.chatblock.config.ts && vite build --config vite.settings.config.ts && vite build --config vite.main.config.ts && vite build --config vite.worker.config.ts && vite build --config vite.pi.config.ts",
+    "build": "vite build && vite build --config vite.chatblock.config.ts && vite build --config vite.settings.config.ts && vite build --config vite.titlebar.config.ts && vite build --config vite.main.config.ts && vite build --config vite.worker.config.ts && vite build --config vite.pi.config.ts",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

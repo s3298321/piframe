@@ -184,6 +184,8 @@ export function usePiChat(
   const thinkingBuffers = useRef(new Map<string, string>())
   const toolsBySession = useRef(new Map<string, PiToolActivity[]>())
   const activeTextRuns = useRef(new Set<string>())
+  const streamStartSeqRef = useRef(new Map<string, number>())
+  const streamStartCounterRef = useRef(0)
   const pendingDialogsBySession = useRef(new Map<string, PendingExtensionDialog>())
   const pendingChatBlocksBySession = useRef(new Map<string, PendingChatBlockRequest>())
   const notificationsBySession = useRef(new Map<string, ExtensionNotification[]>())
@@ -260,22 +262,66 @@ export function usePiChat(
     }
   }, [])
 
+  const clearStreamBuffers = useCallback((sid: string): void => {
+    activeTextRuns.current.delete(sid)
+    textBuffers.current.delete(sid)
+    thinkingBuffers.current.delete(sid)
+    toolsBySession.current.delete(sid)
+    if (activeRef.current === sid) {
+      setStreamingText((current) => (current === null ? current : null))
+      setStreamingThinking((current) => (current === null ? current : null))
+      setLiveTools((current) => (current.length === 0 ? current : []))
+    }
+  }, [])
+
+  const clearSessionStreamState = useCallback(
+    (sid: string): void => {
+      clearStreamBuffers(sid)
+      setBusy((current) => {
+        if (!current.has(sid)) return current
+        const next = new Set(current)
+        next.delete(sid)
+        return next
+      })
+    },
+    [clearStreamBuffers]
+  )
+
   const refreshSessions = useCallback(async (): Promise<PiSessionSummary[]> => {
+    const snapshotSeq = streamStartCounterRef.current
     const list = sortSessions(await window.piframe.pi.listSessions())
     const listIds = new Set(list.map((s) => s.id))
+    const activeFromBackend = new Set<string>()
+    for (const s of list) {
+      if (isSessionActiveStatus(s.status)) {
+        activeFromBackend.add(s.id)
+      } else if ((streamStartSeqRef.current.get(s.id) ?? 0) <= snapshotSeq) {
+        clearStreamBuffers(s.id)
+      }
+    }
+    const trackedStreamIds = new Set([
+      ...activeTextRuns.current,
+      ...toolsBySession.current.keys(),
+      ...textBuffers.current.keys(),
+      ...thinkingBuffers.current.keys()
+    ])
+    for (const sid of trackedStreamIds) {
+      if (!listIds.has(sid) && (streamStartSeqRef.current.get(sid) ?? 0) <= snapshotSeq) {
+        clearStreamBuffers(sid)
+      }
+    }
     setSessions(list)
     setBusy((current) => {
-      const next = new Set<string>()
-      for (const s of list) {
-        if (isSessionActiveStatus(s.status)) next.add(s.id)
-      }
+      const next = new Set<string>(activeFromBackend)
       for (const id of current) {
-        if (listIds.has(id)) next.add(id)
+        if (listIds.has(id) && (streamStartSeqRef.current.get(id) ?? 0) > snapshotSeq) {
+          next.add(id)
+        }
       }
       return next
     })
     return list
-  }, [])
+  }, [clearStreamBuffers])
 
   const refreshLiveCatalog = useCallback(
     async (envOverride?: PiEnvironmentInfo, sessionId?: string): Promise<void> => {
@@ -461,6 +507,7 @@ export function usePiChat(
 
         case 'agent_start':
           messageRequests.current.delete(sid)
+          streamStartSeqRef.current.set(sid, ++streamStartCounterRef.current)
           activeTextRuns.current.add(sid)
           textBuffers.current.set(sid, '')
           thinkingBuffers.current.set(sid, '')
@@ -588,21 +635,7 @@ export function usePiChat(
         }
 
         case 'agent_end': {
-          activeTextRuns.current.delete(sid)
-          textBuffers.current.delete(sid)
-          thinkingBuffers.current.delete(sid)
-          toolsBySession.current.delete(sid)
-          setBusy((current) => {
-            if (!current.has(sid)) return current
-            const next = new Set(current)
-            next.delete(sid)
-            return next
-          })
-          if (activeRef.current === sid) {
-            setStreamingText(null)
-            setStreamingThinking(null)
-            setLiveTools([])
-          }
+          clearSessionStreamState(sid)
           void loadMessages(sid)
           break
         }
@@ -682,14 +715,16 @@ export function usePiChat(
               : [updated, ...current]
             return sortSessions(next)
           })
-          setBusy((current) => {
-            const active = isSessionActiveStatus(updated.status)
-            if (active === current.has(updated.id)) return current
-            const next = new Set(current)
-            if (active) next.add(updated.id)
-            else next.delete(updated.id)
-            return next
-          })
+          if (isSessionActiveStatus(updated.status)) {
+            setBusy((current) => {
+              if (current.has(updated.id)) return current
+              const next = new Set(current)
+              next.add(updated.id)
+              return next
+            })
+          } else {
+            clearSessionStreamState(updated.id)
+          }
           break
         }
 
@@ -749,7 +784,7 @@ export function usePiChat(
       }
       notificationTimers.current.clear()
     }
-  }, [loadMessages, makeDraft, setCurrentDraft, syncVisibleStream])
+  }, [clearSessionStreamState, loadMessages, makeDraft, setCurrentDraft, syncVisibleStream])
 
   const startNew = useCallback((): void => {
     setError(null)
@@ -797,9 +832,13 @@ export function usePiChat(
       void loadMessages(id)
       void loadPendingExtensionDialog(id)
       if (typeof window.piframe.pi.getLiveState === 'function') {
+        const openSeq = streamStartCounterRef.current
         void window.piframe.pi
           .getLiveState(id)
           .then((live) => {
+            if (live && !live.isStreaming && (streamStartSeqRef.current.get(id) ?? 0) <= openSeq) {
+              clearSessionStreamState(id)
+            }
             if (live && activeRef.current === id) {
               setLiveState(live)
             }
@@ -814,7 +853,8 @@ export function usePiChat(
       startNew,
       refreshSessions,
       loadMessages,
-      loadPendingExtensionDialog
+      loadPendingExtensionDialog,
+      clearSessionStreamState
     ]
   )
 

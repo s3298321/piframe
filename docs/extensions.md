@@ -17,7 +17,7 @@ After installing or updating UI extensions, click **Reload** in **Settings → E
 
 ## First-party extensions
 
-The `piframe` repository ships eleven modular extensions under `extensions/`, published to npm as standalone packages so you install only what you need. Workspace awareness (`get_active_file`, `get_navigation_history`, `get_active_workspace`, `/awareness`) and UI navigation (`list_workspaces`, `open_file`, `open_workspace`) are built into piframe core as replaceable Pi extensions.
+The `piframe` repository ships sixteen modular extensions under `extensions/`, published to npm as standalone packages so you install only what you need. Workspace awareness (`get_active_file`, `get_navigation_history`, `get_active_workspace`, `/awareness`) and UI navigation (`list_workspaces`, `open_file`, `open_workspace`) are built into piframe core as replaceable Pi extensions.
 
 ### File handlers
 
@@ -37,6 +37,11 @@ The `piframe` repository ships eleven modular extensions under `extensions/`, pu
 | `piframe-organizer` | **Organizer** | Local-only, file-backed Purposes, Strategic Goals, and Tacticals Kanban workspace with on-demand Pi skills. |
 | `piframe-opencourse` | **OpenCourse** | Local-only, file-backed learning workspace for courses, PDFs, FSRS flashcards, Python notebooks (using existing local Python 3), exercises, and projects, plus inline flashcard proposal chat blocks. |
 | `piframe-opencourse-creator` | **Course Creator** | Local OpenCourse authoring studio with manual and AI-assisted editing, live preview, versioning, ZIP export, and authoring skills. |
+| `piframe-calendar` | **Calendar** | Local-first, Markdown-backed calendar workspace (Month, Week, Day, and Agenda views, recurring events, and a **Calendar** settings tab) with optional vault-scoped two-way MCP sync reusing Pi's MCP logins, plus Pi CLI tools and an on-demand calendar skill. |
+| `piframe-diet` | **Diet** | Local-only, file-backed kitchen inventory, cookbook, batch cooking, and daily regime tracking workspace with Pi CLI tools and an on-demand diet coach skill. |
+| `piframe-gym` | **Gym** | Local-only, file-backed strength and gym training workspace for programs, workout logs, and progress snapshots with Pi CLI tools and an on-demand training skill. |
+| `piframe-financials` | **Financials** | Local-only, plain-file personal finance, spending discipline, portfolio valuation, net worth, and projection workspace with a **Financials** settings tab, Pi CLI tools, and on-demand skills. |
+| `piframe-spaces` | **Spaces** | Local-only, file-backed architectural floor plan, utility, and 3D interior design workspace with Pi CLI tools and an on-demand design skill. |
 
 ### Chat blocks and agent tools
 

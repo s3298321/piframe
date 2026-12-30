@@ -18,6 +18,14 @@ export const EVENT_NOTEBOOK = 'opencourse:notebookEvent'
 export const EVENT_RUN_DATA = 'opencourse:runData'
 export const EVENT_ENV_CHANGED = 'opencourse:envChanged'
 export const EVENT_NAVIGATE = 'opencourse.navigate'
+export const EVENT_POMODORO_CHANGED = 'opencourse:pomodoroChanged'
+
+export type {
+  PomodoroCommand,
+  PomodoroCycle,
+  PomodoroSettings,
+  PomodoroState
+} from '../core/pomodoro'
 
 export type OpenCourseNavigationTarget =
   | { kind: 'course'; courseId: string }
@@ -123,6 +131,23 @@ export interface SettingsTabExtensionContext {
   readonly onClose: () => void
 }
 
+export interface TitleBarItemExtensionContext {
+  readonly kind: 'titleBarItem'
+  readonly extensionId: string
+  readonly itemId: string
+  readonly windowId: number
+  readonly isMainWindow: boolean
+  readonly vaultPath: string
+  readonly theme: ThemeState
+  readonly rpc: ExtensionRpcApi
+  readonly settings: ExtensionSettingsApi
+  readonly services: ExtensionServicesApi
+  readonly onThemeChange: (handler: (theme: ThemeState) => void) => () => void
+  readonly onOpenWorkspace: (extensionId: string, workspaceId: string) => void
+  readonly onOpenSettings: (tab?: string) => void
+  readonly onOpenExternal: (url: string) => Promise<void>
+}
+
 export interface ChatBlockContext {
   readonly kind: 'chatBlock'
   readonly extensionId: string
@@ -148,11 +173,23 @@ export interface ChatBlockContext {
 }
 
 export interface ExtensionBackendSettingsApi {
-  getAll: (scope?: 'user' | 'project' | 'effective') => Record<string, unknown>
-  get: (key: string, scope?: 'user' | 'project' | 'effective') => unknown
-  set: (key: string, value: unknown, scope?: 'user' | 'project') => void
-  delete: (key: string, scope?: 'user' | 'project') => void
-  reset: (scope?: 'user' | 'project') => void
+  getAll: (
+    scope?: 'user' | 'project' | 'effective',
+    target?: 'piframe' | 'pi'
+  ) => Record<string, unknown>
+  get: (
+    key: string,
+    scope?: 'user' | 'project' | 'effective',
+    target?: 'piframe' | 'pi'
+  ) => unknown
+  set: (
+    key: string,
+    value: unknown,
+    scope?: 'user' | 'project',
+    target?: 'piframe' | 'pi'
+  ) => void
+  delete: (key: string, scope?: 'user' | 'project', target?: 'piframe' | 'pi') => void
+  reset: (scope?: 'user' | 'project', target?: 'piframe' | 'pi') => void
 }
 
 export type BackendRpcHandler = (params: unknown) => Promise<unknown> | unknown
@@ -173,6 +210,7 @@ export interface PiframeMainContext {
   emit: (event: string, payload?: unknown) => void
   settings?: ExtensionBackendSettingsApi
   services?: ExtensionBackendServicesApi
+  onSystemResume?: (handler: () => void) => () => void
 }
 
 // =============================================================================

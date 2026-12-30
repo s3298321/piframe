@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "date": "2026-12-22",
+  "sessions": [
+    {
+      "id": "wk-la-3",
+      "date": "2026-12-22",
+      "title": "Lower A — Quads & Calves",
+      "status": "completed",
+      "weightUnit": "kg",
+      "programId": "prog-ul-mass",
+      "programDayId": "day-lower-a",
+      "durationMin": 65,
+      "exercises": [
+        {
+          "id": "wex-la3-1",
+          "exerciseId": "barbell-back-squat",
+          "exerciseNameSnapshot": "Barbell Back Squat",
+          "sets": [
+            {
+              "id": "la3-sq-1",
+              "weight": 97.5,
+              "reps": 8,
+              "durationSec": null,
+              "completed": true
+            },
+            {
+              "id": "la3-sq-2",
+              "weight": 97.5,
+              "reps": 8,
+              "durationSec": null,
+              "completed": true
+            },
+            {
+              "id": "la3-sq-3",
+              "weight": 97.5,
+              "reps": 8,
+              "durationSec": null,
+              "completed": true
+            }
+          ]
+        },
+        {
+          "id": "wex-la3-2",
+          "exerciseId": "romanian-deadlift",
+          "exerciseNameSnapshot": "Barbell Romanian Deadlift",
+          "sets": [
+            {
+              "id": "la3-rdl-1",
+              "weight": 92.5,
+              "reps": 8,
+              "durationSec": null,
+              "completed": true
+            },
+            {
+              "id": "la3-rdl-2",
+              "weight": 92.5,
+              "reps": 8,
+              "durationSec": null,
+              "completed": true
+            },
+            {
+              "id": "la3-rdl-3",
+              "weight": 92.5,
+              "reps": 8,
+              "durationSec": null,
+              "completed": true
+            }
+          ]
+        }
+      ],
+      "createdAt": "2026-12-22T17:45:00.000Z",
+      "updatedAt": "2026-12-22T18:50:00.000Z"
+    }
+  ]
+}

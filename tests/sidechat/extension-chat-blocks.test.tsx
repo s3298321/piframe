@@ -156,6 +156,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
       loading: false,
       workspaces: [],
       settingsTabs: [],
+      titleBarItems: [],
       findFileHandler: () => null,
       findFileHandlers: () => ({
         active: null,
@@ -276,6 +277,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
       loading: false,
       workspaces: [],
       settingsTabs: [],
+      titleBarItems: [],
       findFileHandler: () => null,
       findFileHandlers: () => ({
         active: null,
@@ -585,6 +587,7 @@ describe('SideChatPanel custom extension chat blocks', () => {
       loading: false,
       workspaces: [],
       settingsTabs: [],
+      titleBarItems: [],
       findFileHandler: () => null,
       findFileHandlers: () => ({
         active: null,

@@ -20,6 +20,9 @@ import type {
   NotebookStatus,
   OpenCourseNavigationTarget,
   PersonalCard,
+  PomodoroCommand,
+  PomodoroSettings,
+  PomodoroState,
   ProjectTarget,
   ProjectWorkspace,
   PythonEnvironment,
@@ -41,6 +44,7 @@ import {
   EVENT_ENV_CHANGED,
   EVENT_NAVIGATE,
   EVENT_NOTEBOOK,
+  EVENT_POMODORO_CHANGED,
   EVENT_REVIEW_CHANGED,
   EVENT_RUN_DATA
 } from '../shared/types'
@@ -185,6 +189,14 @@ export function createOpenCourseClient(rpc: ExtensionRpcApi) {
     deletePersonalCard: (target: ReviewTarget, cardId: string) =>
       rpc.call<{ ok: true }>('personalCards.delete', { target, cardId }),
 
+    // Pomodoro
+    getPomodoroState: () => rpc.call<PomodoroState>('pomodoro.getState'),
+    commandPomodoro: (command: PomodoroCommand) =>
+      rpc.call<PomodoroState>('pomodoro.command', command),
+    getPomodoroSettings: () => rpc.call<PomodoroSettings>('pomodoro.getSettings'),
+    setPomodoroSettings: (settings: PomodoroSettings) =>
+      rpc.call<PomodoroSettings>('pomodoro.setSettings', settings),
+
     // Events
     onCoursesChanged: (fn: () => void) =>
       rpc.onEvent((evt) => {
@@ -220,6 +232,12 @@ export function createOpenCourseClient(rpc: ExtensionRpcApi) {
       rpc.onEvent((evt) => {
         if (evt.event === EVENT_NAVIGATE && evt.payload) {
           fn(evt.payload as OpenCourseNavigationTarget)
+        }
+      }),
+    onPomodoroChanged: (fn: (state: PomodoroState) => void) =>
+      rpc.onEvent((evt) => {
+        if (evt.event === EVENT_POMODORO_CHANGED && evt.payload) {
+          fn(evt.payload as PomodoroState)
         }
       })
   }

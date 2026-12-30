@@ -752,6 +752,20 @@ export interface PiframeSettingsTabContribution {
   entryUrl: string
 }
 
+export type PiframeTitleBarWindowScope = 'main' | 'all'
+
+export interface PiframeTitleBarItemContribution {
+  extensionId: string
+  id: string
+  /** Unique namespaced item key: `<extensionId>:<id>`. */
+  itemKey: string
+  label: string
+  /** Resolved `piframe-ext://<extensionId>/<entry>?v=<rev>` URL. */
+  entryUrl: string
+  windows: PiframeTitleBarWindowScope
+  order?: number
+}
+
 export interface PiframeFileLayerContribution {
   extensionId: string
   id: string
@@ -803,6 +817,7 @@ export interface PiframeExtensionDescriptor {
   workspaces: PiframeWorkspaceContribution[]
   chatBlocks: PiframeChatBlockContribution[]
   settingsTabs: PiframeSettingsTabContribution[]
+  titleBarItems?: PiframeTitleBarItemContribution[]
   fileLayer?: PiframeFileLayerContribution
   error?: string
 }
@@ -963,6 +978,55 @@ export interface PiMcpAuthFlowEvent {
   type: 'status' | 'auth_url' | 'done' | 'error' | 'cancelled'
   message?: string
   url?: string
+}
+
+export interface ExtensionMcpServerSummary {
+  name: string
+  scope: 'global' | 'project'
+  enabled: boolean
+  transport: 'stdio' | 'http'
+  usesOAuth: boolean
+  hasStoredOAuthCredentials: boolean
+  description?: string
+  authProvider?: string
+}
+
+export interface ExtensionMcpToolDescriptor {
+  name: string
+  title?: string
+  description?: string
+  inputSchema: Record<string, unknown>
+}
+
+export type ExtensionMcpContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string }
+  | { type: 'audio'; data: string; mimeType: string }
+  | {
+      type: 'resource_link'
+      uri: string
+      name: string
+      title?: string
+      description?: string
+      mimeType?: string
+      size?: number
+    }
+  | {
+      type: 'resource'
+      resource:
+        | { uri: string; mimeType?: string; text: string }
+        | { uri: string; mimeType?: string; blob: string }
+    }
+
+export interface ExtensionMcpToolCallResult {
+  content: ExtensionMcpContentBlock[]
+  structuredContent?: unknown
+  isError?: boolean
+}
+
+export interface ExtensionMcpCallOptions {
+  timeoutMs?: number
+  signal?: AbortSignal
 }
 
 export interface PiframeExtensionEvent {

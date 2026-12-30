@@ -258,6 +258,7 @@ export default function SettingsModal({
   // Extensions, Packages & Skills state
   const [packages, setPackages] = useState<PiPackageInfo[]>([])
   const [extensions, setExtensions] = useState<PiframeExtensionDescriptor[]>([])
+  const [extensionsLoaded, setExtensionsLoaded] = useState(false)
   const [builtinExtensions, setBuiltinExtensions] = useState<PiBuiltinExtensionStatus[]>([])
   const [skills, setSkills] = useState<PiSkillDescriptor[]>([])
   const [installSource, setInstallSource] = useState('')
@@ -516,6 +517,7 @@ export default function SettingsModal({
     } catch (err) {
       setError((err as Error).message)
     } finally {
+      setExtensionsLoaded(true)
       setLoading(false)
     }
   }, [vaultPath])
@@ -1135,10 +1137,10 @@ export default function SettingsModal({
   }, [tab, extensionSettingsTabs])
 
   useEffect(() => {
-    if (!loading && !BUILTIN_TAB_SET.has(tab) && !activeExtensionTab) {
+    if (extensionsLoaded && !loading && !BUILTIN_TAB_SET.has(tab) && !activeExtensionTab) {
       setTab('extensions')
     }
-  }, [loading, tab, activeExtensionTab])
+  }, [extensionsLoaded, loading, tab, activeExtensionTab])
 
   const selectSettingsTab = useCallback(
     (nextTab: SettingsTab) => {
@@ -2045,7 +2047,8 @@ export default function SettingsModal({
                           ext.fileHandlers.length > 0 ||
                           ext.workspaces.length > 0 ||
                           ext.chatBlocks.length > 0 ||
-                          (ext.settingsTabs ?? []).length > 0
+                          (ext.settingsTabs ?? []).length > 0 ||
+                          (ext.titleBarItems ?? []).length > 0
                         return (
                           <div
                             key={`${ext.scope}:${ext.id}`}
@@ -2117,6 +2120,11 @@ export default function SettingsModal({
                                         </span>
                                       )
                                     )}
+                                    {(ext.titleBarItems ?? []).map((tb) => (
+                                      <span key={tb.itemKey} className="plugin-chip">
+                                        Title Bar: {tb.label}
+                                      </span>
+                                    ))}
                                   </div>
                                 )}
                                 {ext.error && <p className="settings-ext-error">{ext.error}</p>}

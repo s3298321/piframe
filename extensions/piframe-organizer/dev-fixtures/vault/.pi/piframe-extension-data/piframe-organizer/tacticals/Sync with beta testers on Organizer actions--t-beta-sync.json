@@ -1,0 +1,33 @@
+{
+  "id": "t-beta-sync",
+  "strategicGoalId": "g-dev-sandbox",
+  "title": "Sync with beta testers on Organizer actions",
+  "objective": "Walk through the new Action planned column and card urgency indicators with early testers.",
+  "result": "Actionable notes captured for any follow-up polish.",
+  "targetDate": "2027-01-04",
+  "state": "action_planned",
+  "status": "active",
+  "associations": [],
+  "actions": [
+    {
+      "id": "act-beta-1",
+      "label": "Send calendar invite and test build",
+      "dueAt": "2026-12-29T08:00",
+      "status": "planned",
+      "createdAt": "2026-12-28T14:00:00.000Z",
+      "updatedAt": "2026-12-28T14:00:00.000Z"
+    },
+    {
+      "id": "act-beta-2",
+      "label": "Collect written feedback summary",
+      "dueAt": "2027-01-02",
+      "status": "planned",
+      "createdAt": "2026-12-28T14:05:00.000Z",
+      "updatedAt": "2026-12-28T14:05:00.000Z"
+    }
+  ],
+  "journal": [],
+  "private": false,
+  "createdAt": "2026-12-28T14:00:00.000Z",
+  "updatedAt": "2026-12-28T14:05:00.000Z"
+}

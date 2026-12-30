@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type JSX
+} from 'react'
 import { Badge, ContextMenu, Icon, IconButton, Menu, SearchInput, Switch, type IconName, type MenuItem } from '@piframe/ui/react'
 import type {
   OrganizerEntityStatus,
@@ -9,9 +17,11 @@ import type {
   TacticalState
 } from '../../shared/types'
 import { computeVisibleAssociationCount, getGoalColorIndex } from '../goal-colors'
+import { evaluateTacticalActionUrgency, urgencyLabel } from '../tactical-actions'
 
 export const KANBAN_COLUMNS: readonly { state: TacticalState; label: string }[] = [
   { state: 'requires_action', label: 'Requires action' },
+  { state: 'action_planned', label: 'Action planned' },
   { state: 'requires_routine', label: 'Requires routine' },
   { state: 'waiting', label: 'Waiting' },
   { state: 'benched', label: 'Benched' },
@@ -47,26 +57,51 @@ export function matchesTacticalSearch(tactical: OrganizerTactical, query: string
 }
 
 /**
+ * Comparator ordering tacticals within a column by nearest (lowest) target date ascending.
+ * Items with a target date come before items without one; ties break deterministically.
+ */
+export function compareTacticalsByTargetDate(
+  a: OrganizerTactical,
+  b: OrganizerTactical
+): number {
+  const aDate = a.targetDate?.trim() || null
+  const bDate = b.targetDate?.trim() || null
+  if (aDate && bDate && aDate !== bDate) {
+    return aDate.localeCompare(bDate)
+  }
+  if (aDate && !bDate) return -1
+  if (!aDate && bDate) return 1
+  return (
+    a.createdAt.localeCompare(b.createdAt) ||
+    a.title.localeCompare(b.title) ||
+    a.id.localeCompare(b.id)
+  )
+}
+
+/**
  * Sorts tacticals within a column by nearest (lowest) target date ascending.
  * Items with a target date come before items without one; ties break deterministically.
  */
 export function sortTacticalsByTargetDate(
   tacticals: readonly OrganizerTactical[]
 ): OrganizerTactical[] {
-  return [...tacticals].sort((a, b) => {
-    const aDate = a.targetDate?.trim() || null
-    const bDate = b.targetDate?.trim() || null
-    if (aDate && bDate && aDate !== bDate) {
-      return aDate.localeCompare(bDate)
+  return [...tacticals].sort(compareTacticalsByTargetDate)
+}
+
+/**
+ * Returns the 0-based insertion index where `incoming` will land within an
+ * already-sorted `cards` array according to `compareTacticalsByTargetDate`.
+ */
+export function findTacticalInsertIndex(
+  cards: readonly OrganizerTactical[],
+  incoming: OrganizerTactical
+): number {
+  for (let i = 0; i < cards.length; i += 1) {
+    if (compareTacticalsByTargetDate(incoming, cards[i]!) < 0) {
+      return i
     }
-    if (aDate && !bDate) return -1
-    if (!aDate && bDate) return 1
-    return (
-      a.createdAt.localeCompare(b.createdAt) ||
-      a.title.localeCompare(b.title) ||
-      a.id.localeCompare(b.id)
-    )
-  })
+  }
+  return cards.length
 }
 
 const ASSOC_GAP_PX = 5
@@ -169,9 +204,11 @@ function TacticalAssociationRow({
 interface KanbanColumnProps {
   column: { state: TacticalState; label: string }
   cards: OrganizerTactical[]
+  nowMs: number
   strategicGoalsEnabled: boolean
   isDropTarget: boolean
   draggingId: string | null
+  draggingCard: OrganizerTactical | null
   renderGoalPill: (tactical: OrganizerTactical) => JSX.Element
   onDragOverColumn: (state: TacticalState) => void
   onDragLeaveColumn: (state: TacticalState) => void
@@ -187,9 +224,11 @@ interface KanbanColumnProps {
 function KanbanColumn({
   column,
   cards,
+  nowMs,
   strategicGoalsEnabled,
   isDropTarget,
   draggingId,
+  draggingCard,
   renderGoalPill,
   onDragOverColumn,
   onDragLeaveColumn,
@@ -226,10 +265,14 @@ function KanbanColumn({
   const visibleCards = isFiltering
     ? cards.filter((card) => matchesTacticalSearch(card, trimmedQuery))
     : cards
+  const dropInsertIndex =
+    isDropTarget && draggingCard && draggingCard.state !== column.state
+      ? findTacticalInsertIndex(visibleCards, draggingCard)
+      : null
 
   return (
     <section
-      className={`org-column${isDropTarget ? ' is-drop-target' : ''}`}
+      className="org-column"
       data-state={column.state}
       onDragOver={(event) => {
         event.preventDefault()
@@ -299,71 +342,105 @@ function KanbanColumn({
 
       <div className="org-column-body">
         {visibleCards.length === 0 ? (
-          <div className="org-column-empty">
-            {isFiltering ? 'No matching tactical goals' : 'No tactical goals'}
-          </div>
+          <>
+            {dropInsertIndex === 0 && (
+              <div className="org-drop-indicator" data-drop-index={0} aria-hidden="true" />
+            )}
+            <div className="org-column-empty">
+              {isFiltering ? 'No matching tactical goals' : 'No tactical goals'}
+            </div>
+          </>
         ) : (
-          visibleCards.map((tactical) => (
-            <article
-              key={tactical.id}
-              className={`org-card${draggingId === tactical.id ? ' is-dragging' : ''}${tactical.status === 'archived' ? ' is-archived' : ''}`}
-              draggable
-              data-tactical-id={tactical.id}
-              onDragStart={(event) => {
-                onDragStartCard(tactical.id)
-                event.dataTransfer.effectAllowed = 'move'
-                event.dataTransfer.setData('text/plain', tactical.id)
-              }}
-              onDragEnd={onDragEndCard}
-              onClick={(event) => onOpenTactical(tactical.id, event.currentTarget)}
-              onContextMenu={(event) => {
-                event.preventDefault()
-                onContextMenuTactical(tactical.id, { x: event.clientX, y: event.clientY })
-              }}
-            >
-              <div className="org-card-top">
-                <button
-                  type="button"
-                  className="org-card-title-btn"
-                  title={tactical.title}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onOpenTactical(
-                      tactical.id,
-                      event.currentTarget.closest<HTMLElement>('.org-card')
-                    )
+          <>
+            {visibleCards.map((tactical, index) => {
+              const actionUrgency = evaluateTacticalActionUrgency(tactical.actions, nowMs)
+              return (
+              <Fragment key={tactical.id}>
+                {dropInsertIndex === index && (
+                  <div
+                    className="org-drop-indicator"
+                    data-drop-index={index}
+                    aria-hidden="true"
+                  />
+                )}
+                <article
+                  className={`org-card${draggingId === tactical.id ? ' is-dragging' : ''}${tactical.status === 'archived' ? ' is-archived' : ''}`}
+                  draggable
+                  data-tactical-id={tactical.id}
+                  onDragStart={(event) => {
+                    onDragStartCard(tactical.id)
+                    event.dataTransfer.effectAllowed = 'move'
+                    event.dataTransfer.setData('text/plain', tactical.id)
+                  }}
+                  onDragEnd={onDragEndCard}
+                  onClick={(event) => onOpenTactical(tactical.id, event.currentTarget)}
+                  onContextMenu={(event) => {
+                    event.preventDefault()
+                    onContextMenuTactical(tactical.id, { x: event.clientX, y: event.clientY })
                   }}
                 >
-                  {tactical.title}
-                </button>
-                {tactical.private && (
-                  <span className="org-card-lock" title="Private">
-                    <Icon name="lock" size={12} />
-                  </span>
-                )}
-              </div>
+                  <div className="org-card-top">
+                    <button
+                      type="button"
+                      className="org-card-title-btn"
+                      title={tactical.title}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onOpenTactical(
+                          tactical.id,
+                          event.currentTarget.closest<HTMLElement>('.org-card')
+                        )
+                      }}
+                    >
+                      {tactical.title}
+                    </button>
+                    {tactical.private && (
+                      <span className="org-card-lock" title="Private">
+                        <Icon name="lock" size={12} />
+                      </span>
+                    )}
+                    {actionUrgency !== null && (
+                      <span
+                        className="org-card-action-dot"
+                        data-urgency={actionUrgency}
+                        role="img"
+                        aria-label={urgencyLabel(actionUrgency)}
+                        title={urgencyLabel(actionUrgency)}
+                      />
+                    )}
+                  </div>
 
-              {(tactical.targetDate || tactical.status === 'archived') && (
-                <div className="org-card-date-row">
-                  {tactical.targetDate && (
-                    <span className="org-card-date">{tactical.targetDate}</span>
+                  {(tactical.targetDate || tactical.status === 'archived') && (
+                    <div className="org-card-date-row">
+                      {tactical.targetDate && (
+                        <span className="org-card-date">{tactical.targetDate}</span>
+                      )}
+                      {tactical.status === 'archived' && <Badge variant="tag">Archived</Badge>}
+                    </div>
                   )}
-                  {tactical.status === 'archived' && <Badge variant="tag">Archived</Badge>}
-                </div>
-              )}
 
-              {strategicGoalsEnabled && (
-                <div className="org-card-goal-row">{renderGoalPill(tactical)}</div>
-              )}
+                  {strategicGoalsEnabled && (
+                    <div className="org-card-goal-row">{renderGoalPill(tactical)}</div>
+                  )}
 
-              {tactical.associations.length > 0 && (
-                <TacticalAssociationRow
-                  associations={tactical.associations}
-                  onOpenAssociation={onOpenAssociation}
-                />
-              )}
-            </article>
-          ))
+                  {tactical.associations.length > 0 && (
+                    <TacticalAssociationRow
+                      associations={tactical.associations}
+                      onOpenAssociation={onOpenAssociation}
+                    />
+                  )}
+                </article>
+              </Fragment>
+              )
+            })}
+            {dropInsertIndex === visibleCards.length && (
+              <div
+                className="org-drop-indicator"
+                data-drop-index={visibleCards.length}
+                aria-hidden="true"
+              />
+            )}
+          </>
         )}
       </div>
     </section>
@@ -406,8 +483,20 @@ export function KanbanBoard({
 }: KanbanBoardProps): JSX.Element {
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dropState, setDropState] = useState<TacticalState | null>(null)
+  const [nowMs, setNowMs] = useState<number>(() => Date.now())
   const [showBenched, setShowBenched] = useState(false)
   const [showDone, setShowDone] = useState(false)
+
+  useEffect(() => {
+    setNowMs(Date.now())
+  }, [tacticals])
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowMs(Date.now())
+    }, 60_000)
+    return () => clearInterval(timer)
+  }, [])
   const [contextTarget, setContextTarget] = useState<{
     id: string
     point: { x: number; y: number }
@@ -493,6 +582,10 @@ export function KanbanBoard({
     ]
   })()
 
+  const draggingCard = draggingId
+    ? tacticals.find((t) => t.id === draggingId) ?? null
+    : null
+
   const boardStyle = {
     '--org-col-count': String(visibleColumns.length)
   } as CSSProperties
@@ -533,9 +626,11 @@ export function KanbanBoard({
             key={column.state}
             column={column}
             cards={sortTacticalsByTargetDate(tacticals.filter((t) => t.state === column.state))}
+            nowMs={nowMs}
             strategicGoalsEnabled={strategicGoalsEnabled}
             isDropTarget={dropState === column.state}
             draggingId={draggingId}
+            draggingCard={draggingCard}
             renderGoalPill={renderGoalPill}
             onDragOverColumn={(state) => {
               if (dropState !== state) setDropState(state)

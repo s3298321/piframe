@@ -38,6 +38,7 @@ describe('shared contracts', () => {
     expect(IPC_CHANNELS.extensions.onSettingsChanged).toBe('extensions:settings:changed')
     expect(IPC_CHANNELS.app.windowReady).toBe('app:windowReady')
     expect(IPC_CHANNELS.app.getWindowContext).toBe('app:getWindowContext')
+    expect(IPC_CHANNELS.app.onWindowContextChanged).toBe('app:windowContextChanged')
     expect(IPC_CHANNELS.app.openWorkspaceWindow).toBe('app:openWorkspaceWindow')
     expect(IPC_CHANNELS.app.getUpdate).toBe('app:getUpdate')
     expect(IPC_CHANNELS.app.getRuntimeInfo).toBe('app:getRuntimeInfo')
@@ -265,6 +266,25 @@ describe('shared contracts', () => {
     )
     expect(css).toMatch(
       /:root\[data-appearance='light'\]\s+\.settings-modal,\s*:root\[data-theme='panda'\]\s+\.settings-modal\s*\{[^}]*--bg:\s*#ffffff;[^}]*--card:\s*#f9f9f9;[^}]*--border:\s*#ececec;[^}]*--settings-nav-bg:\s*#f3f3f3;[^}]*--settings-nav-border:\s*#dedede;[^}]*--settings-outer-border:\s*#ebebeb;/
+    )
+  })
+
+  it('keeps titlebar-left clearance draggable while making mounted titleBarItems no-drag and auto-sized', () => {
+    const stylesCss = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    const workspaceCss = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/workspace/workspace.css'),
+      'utf8'
+    )
+
+    expect(stylesCss).toMatch(/\.titlebar-left\s*\{[^}]*padding-left:\s*76px;/)
+    expect(stylesCss).toMatch(/\.titlebar-left\s*\{[^}]*overflow:\s*hidden;/)
+    expect(stylesCss).not.toMatch(/\.titlebar-left\s*\{[^}]*-webkit-app-region:\s*no-drag;/)
+    expect(stylesCss).toMatch(/\.titlebar-left\s*>\s*\*[^}]*-webkit-app-region:\s*no-drag;/)
+    expect(workspaceCss).toMatch(
+      /\.extension-mount-host\.titlebar-item-mount[\s\S]*?width:\s*auto;[\s\S]*?height:\s*auto;/
     )
   })
 })

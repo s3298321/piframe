@@ -1,0 +1,14 @@
+Date de comptabilisation;Libelle simplifie;Libelle operation;Reference;Informations complementaires;Type operation;Categorie;Sous categorie;Debit;Credit;Date operation;Date de valeur;Pointage operation
+01/09/2026;FONCIA RESIDENCE;PRLV FONCIA;R01;;Prelevement;Logement;Logement - autre;-700,00;;01/09/2026;01/09/2026;0
+05/09/2026;Carrefour;CB Carrefour;R02;;Carte bancaire;Alimentation;Hyper/supermarche;-85,40;;04/09/2026;05/09/2026;0
+10/09/2026;Revolut 1234;CB Revolut;R03;;Carte bancaire;Banque;Banque et assurance - autre;-200,00;;10/09/2026;10/09/2026;0
+15/09/2026;COTISATIONS BANCAIRES;Frais pack;R04;;Frais;Banque;Frais bancaires;-10,00;;15/09/2026;15/09/2026;0
+15/09/2026;REMISE COTISATIONS;Remise pack;R05;;Remise;Banque;Frais bancaires;;+5,00;15/09/2026;15/09/2026;0
+28/09/2026;ACME CORP PAYROLL;VIR SEPA ACME;R06;SALAIRE;Virement recu;Revenus;Salaires;;+2850,00;28/09/2026;28/09/2026;0
+01/10/2026;FONCIA RESIDENCE;PRLV FONCIA;R07;;Prelevement;Logement;Logement - autre;-700,00;;01/10/2026;01/10/2026;0
+08/10/2026;Carrefour;CB Carrefour;R08;;Carte bancaire;Alimentation;Hyper/supermarche;-92,10;;07/10/2026;08/10/2026;0
+12/10/2026;Revolut 1234;CB Revolut;R09;;Carte bancaire;Banque;Banque et assurance - autre;-150,00;;12/10/2026;12/10/2026;0
+15/10/2026;COTISATIONS BANCAIRES;Frais pack;R10;;Frais;Banque;Frais bancaires;-10,00;;15/10/2026;15/10/2026;0
+15/10/2026;REMISE COTISATIONS;Remise pack;R11;;Remise;Banque;Frais bancaires;;+5,00;15/10/2026;15/10/2026;0
+29/10/2026;ACME CORP PAYROLL;VIR SEPA ACME;R12;SALAIRE;Virement recu;Revenus;Salaires;;+2850,00;29/10/2026;29/10/2026;0
+31/10/2026;Carrefour;CB Carrefour;R13;;Carte bancaire;Alimentation;Hyper/supermarche;-45,00;;31/10/2026;31/10/2026;0

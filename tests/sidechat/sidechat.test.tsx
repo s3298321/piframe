@@ -582,7 +582,18 @@ describe('SideChatPanel', () => {
         getSessionMessages: vi.fn(async () => []),
         getPendingExtensionDialog: vi.fn(async () => null),
         getPendingChatBlockRequest: vi.fn(async () => null),
-        listModels: vi.fn(async () => []),
+        listModels: vi.fn(async () => [
+          {
+            provider: 'anthropic',
+            id: 'claude-sonnet-4-5',
+            name: 'Claude Sonnet 4.5',
+            reasoning: true,
+            input: ['text', 'image'],
+            contextWindow: 200000,
+            maxTokens: 8192,
+            available: true
+          }
+        ]),
         listCommands: vi.fn(async () => []),
         getLiveState: vi.fn(async () => null),
         setViewedSession: vi.fn(async () => undefined),
@@ -647,6 +658,163 @@ describe('SideChatPanel', () => {
     await act(async () => {
       emitEvent!({ sessionId: session.id, type: 'agent_end' })
     })
+    expect(latestChat!.liveTools).toEqual([])
+
+    delete (window as unknown as { piframe?: unknown }).piframe
+  })
+
+  it('clears stale busy, liveTools, and loader state when refreshSessions or openSession reports idle, without clobbering a newer turn', async () => {
+    const session = makeSession({ id: 'session-stale-1', status: 'idle' })
+    let emitEvent: ((ev: PiStreamEvent) => void) | null = null
+    let listResolver: ((list: PiSessionSummary[]) => void) | null = null
+    let liveStateResponse: { sessionId: string; isStreaming: boolean } | null = null
+
+    const listSessionsMock = vi.fn(
+      () =>
+        new Promise<PiSessionSummary[]>((resolve) => {
+          listResolver = resolve
+        })
+    )
+    const getLiveStateMock = vi.fn(async (id?: string) =>
+      liveStateResponse && (!id || id === liveStateResponse.sessionId)
+        ? {
+            sessionId: liveStateResponse.sessionId,
+            sessionFile: session.sessionFile,
+            model: null,
+            thinkingLevel: 'medium' as const,
+            availableThinkingLevels: ['medium' as const],
+            isStreaming: liveStateResponse.isStreaming,
+            isCompacting: false,
+            steeringMode: 'one-at-a-time' as const,
+            followUpMode: 'one-at-a-time' as const,
+            autoCompactionEnabled: true,
+            pendingMessageCount: 0
+          }
+        : null
+    )
+
+    ;(window as unknown as { piframe: unknown }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => makeReadyEnvironment()),
+        listSessions: vi.fn(async () => [session]),
+        getSessionMessages: vi.fn(async () => []),
+        getPendingExtensionDialog: vi.fn(async () => null),
+        getPendingChatBlockRequest: vi.fn(async () => null),
+        listModels: vi.fn(async () => [
+          {
+            provider: 'anthropic',
+            id: 'claude-sonnet-4-5',
+            name: 'Claude Sonnet 4.5',
+            reasoning: true,
+            input: ['text', 'image'],
+            contextWindow: 200000,
+            maxTokens: 8192,
+            available: true
+          }
+        ]),
+        listCommands: vi.fn(async () => []),
+        getLiveState: getLiveStateMock,
+        claimSession: vi.fn(async () => ({ claimed: true, ownerWindowId: 1 })),
+        setViewedSession: vi.fn(async () => undefined),
+        onEvent: vi.fn((cb: (ev: PiStreamEvent) => void) => {
+          emitEvent = cb
+          return () => {
+            emitEvent = null
+          }
+        })
+      },
+      voice: {
+        listProviders: vi.fn(async () => [])
+      }
+    }
+
+    let latestChat: PiChatState | null = null
+    function Harness(): null {
+      latestChat = usePiChat('/tmp/vault-stale-stream', true)
+      return null
+    }
+
+    await act(async () => {
+      root.render(<Harness />)
+      await Promise.resolve()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+
+    const toolDone: PiToolActivity = {
+      toolCallId: 'tc-stale-1',
+      toolName: 'gym_create_workout',
+      status: 'done',
+      startedAt: 1000,
+      endedAt: 1050
+    }
+
+    // 1. Simulate a turn whose agent_end was dropped: busy + liveTools stay populated.
+    await act(async () => {
+      emitEvent!({ sessionId: session.id, type: 'agent_start' })
+      emitEvent!({ sessionId: session.id, type: 'tool_start', activity: { ...toolDone, status: 'running' } })
+      emitEvent!({ sessionId: session.id, type: 'tool_end', activity: toolDone })
+    })
+    expect(latestChat!.busy.has(session.id)).toBe(true)
+    expect(latestChat!.streaming).toBe(true)
+    expect(latestChat!.liveTools).toHaveLength(1)
+
+    // refreshSessions returns backend status 'idle' -> must clear stale busy, liveTools, and streaming.
+    await act(async () => {
+      await latestChat!.refreshSessions()
+    })
+    expect(latestChat!.busy.has(session.id)).toBe(false)
+    expect(latestChat!.streaming).toBe(false)
+    expect(latestChat!.liveTools).toEqual([])
+    expect(latestChat!.streamingText).toBeNull()
+
+    // 2. Simulate openSession reconciling against getLiveState({ isStreaming: false }).
+    await act(async () => {
+      emitEvent!({ sessionId: session.id, type: 'agent_start' })
+      emitEvent!({ sessionId: session.id, type: 'tool_end', activity: toolDone })
+    })
+    expect(latestChat!.liveTools).toHaveLength(1)
+
+    liveStateResponse = { sessionId: session.id, isStreaming: false }
+    await act(async () => {
+      latestChat!.openSession(session.id)
+      await Promise.resolve()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(latestChat!.busy.has(session.id)).toBe(false)
+    expect(latestChat!.streaming).toBe(false)
+    expect(latestChat!.liveTools).toEqual([])
+
+    // 3. Out-of-order RPC protection: if refreshSessions was in-flight BEFORE a new agent_start,
+    // its stale 'idle' snapshot must NOT wipe the newly started turn.
+    ;(window as unknown as { piframe: { pi: { listSessions: typeof listSessionsMock } } }).piframe.pi.listSessions =
+      listSessionsMock
+    let refreshPromise: Promise<PiSessionSummary[]> | null = null
+    await act(async () => {
+      refreshPromise = latestChat!.refreshSessions()
+      emitEvent!({ sessionId: session.id, type: 'agent_start' })
+      emitEvent!({ sessionId: session.id, type: 'tool_start', activity: { ...toolDone, status: 'running' } })
+    })
+    expect(latestChat!.busy.has(session.id)).toBe(true)
+    expect(latestChat!.liveTools).toHaveLength(1)
+
+    await act(async () => {
+      listResolver!([session])
+      await refreshPromise
+    })
+    expect(latestChat!.busy.has(session.id)).toBe(true)
+    expect(latestChat!.streaming).toBe(true)
+    expect(latestChat!.liveTools).toHaveLength(1)
+
+    // 4. session_updated with idle status also clears stale liveTools.
+    await act(async () => {
+      emitEvent!({
+        sessionId: session.id,
+        type: 'session_updated',
+        session: { ...session, status: 'idle' }
+      })
+    })
+    expect(latestChat!.busy.has(session.id)).toBe(false)
+    expect(latestChat!.streaming).toBe(false)
     expect(latestChat!.liveTools).toEqual([])
 
     delete (window as unknown as { piframe?: unknown }).piframe

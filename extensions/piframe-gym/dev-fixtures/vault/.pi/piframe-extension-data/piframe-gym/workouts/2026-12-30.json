@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "date": "2026-12-30",
+  "sessions": [
+    {
+      "id": "wk-ub-4-planned",
+      "date": "2026-12-30",
+      "title": "Upper B — Shoulders & Arms",
+      "status": "planned",
+      "weightUnit": "kg",
+      "programId": "prog-ul-mass",
+      "programDayId": "day-upper-b",
+      "exercises": [
+        {
+          "id": "wex-ub4-1",
+          "exerciseId": "seated-dumbbell-shoulder-press",
+          "exerciseNameSnapshot": "Seated Dumbbell Shoulder Press",
+          "sets": [
+            {
+              "id": "ub4-1-1",
+              "weight": 0,
+              "reps": 0,
+              "durationSec": null,
+              "completed": false
+            }
+          ]
+        },
+        {
+          "id": "wex-ub4-2",
+          "exerciseId": "lat-pulldown",
+          "exerciseNameSnapshot": "Lat Pulldown",
+          "sets": [
+            {
+              "id": "ub4-2-1",
+              "weight": 0,
+              "reps": 0,
+              "durationSec": null,
+              "completed": false
+            }
+          ]
+        },
+        {
+          "id": "wex-ub4-3",
+          "exerciseId": "incline-dumbbell-curl",
+          "exerciseNameSnapshot": "Incline Dumbbell Curl",
+          "sets": [
+            {
+              "id": "ub4-3-1",
+              "weight": 0,
+              "reps": 0,
+              "durationSec": null,
+              "completed": false
+            }
+          ]
+        }
+      ],
+      "createdAt": "2026-12-30T07:00:00.000Z",
+      "updatedAt": "2026-12-30T07:00:00.000Z"
+    }
+  ]
+}

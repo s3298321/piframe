@@ -421,6 +421,7 @@ describe('ensureRepoExtensionsBuilt', () => {
           workspaces: [{ entry: './dist/w.mjs' }],
           chatBlocks: [{ entry: './dist/c.mjs' }],
           settingsTabs: [{ entry: './dist/s.mjs' }],
+          titleBarItems: [{ entry: './dist/tb.mjs' }],
           fileLayer: { promptEntry: './dist/p.mjs' }
         }
       })
@@ -430,6 +431,7 @@ describe('ensureRepoExtensionsBuilt', () => {
       './dist/w.mjs',
       './dist/c.mjs',
       './dist/s.mjs',
+      './dist/tb.mjs',
       './dist/p.mjs'
     ])
 

@@ -9,11 +9,37 @@
   "associations": [
     {
       "id": "assoc-1",
-      "source": "vault",
+      "source": "filesystem",
       "kind": "file",
       "name": "architecture-notes.md",
       "reference": "notes/architecture-notes.md",
       "addedAt": "2026-12-25T19:00:00.000Z"
+    }
+  ],
+  "actions": [
+    {
+      "id": "act-vh-1",
+      "label": "Capture Bond and Panda header screenshots",
+      "dueAt": "2026-12-28",
+      "status": "planned",
+      "createdAt": "2026-12-25T19:05:00.000Z",
+      "updatedAt": "2026-12-25T19:05:00.000Z"
+    },
+    {
+      "id": "act-vh-2",
+      "label": "Check PDF and SVG dark-mode contrast",
+      "dueAt": "2026-12-29",
+      "status": "planned",
+      "createdAt": "2026-12-25T19:06:00.000Z",
+      "updatedAt": "2026-12-25T19:06:00.000Z"
+    },
+    {
+      "id": "act-vh-3",
+      "label": "Skip legacy Electron 28 smoke test",
+      "dueAt": "2026-12-27",
+      "status": "cancelled",
+      "createdAt": "2026-12-25T19:07:00.000Z",
+      "updatedAt": "2026-12-27T12:00:00.000Z"
     }
   ],
   "journal": [

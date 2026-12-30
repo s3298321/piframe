@@ -1,6 +1,6 @@
 // Gathers build-time resources before Astro runs:
 //  - favicons & brand icons generated from ../resources/icon.png + ../resources/logo.svg;
-//  - the 11 first-party extensions scanned from ../extensions/*/package.json;
+//  - the 16 first-party extensions scanned from ../extensions/*/package.json;
 //  - GitHub repo stars and newest published v* release carrying piframe-mac-arm64.dmg,
 //    cached 1 hour in .cache/github.json outside CI (offline-safe).
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'

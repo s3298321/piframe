@@ -48,6 +48,15 @@ A piframe extension is a standard Pi extension package (`"pi": { "extensions": [
         "icon": "./resources/icon.svg",
         "entry": "./dist/piframe/settings.mjs"
       }
+    ],
+    "titleBarItems": [
+      {
+        "id": "my-widget",
+        "label": "My Widget",
+        "entry": "./dist/piframe/titlebar-widget.mjs",
+        "windows": "all",
+        "order": 10
+      }
     ]
   }
 }
@@ -59,6 +68,7 @@ A piframe extension is a standard Pi extension package (`"pi": { "extensions": [
 - **`workspaces`:** Adds a top-level space icon to the left ribbon (with optional numeric `order`). Inactive workspaces stay parked in memory.
 - **`chatBlocks`:** Renders custom interactive cards inside the Pi side chat for specific `toolNames` or `requestTypes`.
 - **`settingsTabs`:** Adds a tab to Settings alphabetically after **Codemode** and before **Updates** / **About**. Extensions cannot modify built-in tabs.
+- **`titleBarItems`:** Mounts a compact widget in the title bar's left zone (between the window controls and centered title). Supports `windows: "main"` (default; moves automatically if the primary window closes) or `"all"` (projected across every open workspace window, synced via your `main` backend and `ctx.emit`), plus optional numeric `order`.
 - **`fileLayer`:** Transparently intercepts vault file reads/writes in the main process (used by `piframe-private`).
 - **`main`:** Optional pure-ESM Node module loaded in the Electron main process for privileged work (local Python kernels, binary parsers, crypto).
 - **`topics`:** Optional string array of work-type tags (for example `"Science"`, `"Study"`, `"Coding"`, `"Office"`, `"Writing"`, `"Analysis"`, `"Planning"`, `"Privacy"`). Official `piframe-*` packages use these tags to populate the first-run onboarding topic cloud and `/extensions` directory search.
@@ -79,7 +89,7 @@ export default function mount(container: HTMLElement, ctx: FileHandlerContext) {
 }
 ```
 
-Each surface receives its own typed context (`FileHandlerContext`, `WorkspaceExtensionContext`, `ChatBlockContext`, `SettingsTabExtensionContext`, or `FileLayerPromptContext`). Key host primitives:
+Each surface receives its own typed context (`FileHandlerContext`, `WorkspaceExtensionContext`, `ChatBlockContext`, `SettingsTabExtensionContext`, `TitleBarItemExtensionContext`, or `FileLayerPromptContext`). Key host primitives:
 
 - **`ctx.files`:** Format-agnostic vault operations (`stat`, `readText`, `readBytes`, `writeText`, `writeBytes`, `getAssetUrl`). Core enforces path canonicalization and blocks `.pi/` and `.piframe/`.
 - **`ctx.settings`:** Two-tier per-extension settings and secret management (`target: 'piframe'` by default, or `target: 'pi'` for settings shared with vanilla `pi` CLI). Plaintext secrets stay in main memory and are never sent to renderer modules.

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type JSX, type KeyboardEvent } from 'react'
+import { useEffect, useRef, type JSX, type KeyboardEvent, type MouseEvent } from 'react'
 import { Button, IconButton } from '@piframe/ui/react'
 import type { JournalEntry } from '../../shared/types'
 
@@ -74,11 +74,22 @@ export function JournalEditor({
   onSaveNew
 }: JournalEditorProps): JSX.Element {
   const isEditing = editingEntry !== null
+  const editingEntryId = editingEntry?.id ?? null
   const wordCount = countWords(value)
+  const bodyRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
+    if (bodyRef.current) {
+      bodyRef.current.scrollTop = 0
+    }
+  }, [editingEntryId])
+
+  useEffect(() => {
     if (focusSignal > 0 && textareaRef.current) {
+      if (bodyRef.current) {
+        bodyRef.current.scrollTop = 0
+      }
       textareaRef.current.focus()
       try {
         textareaRef.current.setSelectionRange(0, 0)
@@ -87,6 +98,33 @@ export function JournalEditor({
       }
     }
   }, [focusSignal])
+
+  const handleBodyMouseDown = (event: MouseEvent<HTMLDivElement>): void => {
+    const textarea = textareaRef.current
+    if (!textarea || event.target === textarea) return
+    const body = event.currentTarget
+    const rect = body.getBoundingClientRect()
+    const clickX = event.clientX - rect.left
+    const clickY = event.clientY - rect.top
+    if (
+      body.clientWidth > 0 &&
+      body.clientHeight > 0 &&
+      (clickX < body.clientLeft ||
+        clickX >= body.clientLeft + body.clientWidth ||
+        clickY < body.clientTop ||
+        clickY >= body.clientTop + body.clientHeight)
+    ) {
+      return
+    }
+    event.preventDefault()
+    textarea.focus({ preventScroll: true })
+    const end = textarea.value.length
+    try {
+      textarea.setSelectionRange(end, end)
+    } catch {
+      // Ignore selection errors in unsupported environments.
+    }
+  }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (!isEditing && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -108,7 +146,7 @@ export function JournalEditor({
         </div>
       </div>
 
-      <div className="org-journal-editor-body">
+      <div ref={bodyRef} className="org-journal-editor-body" onMouseDown={handleBodyMouseDown}>
         <textarea
           ref={textareaRef}
           className="org-journal-editor-textarea"
@@ -118,6 +156,7 @@ export function JournalEditor({
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={handleKeyDown}
         />
+        <div className="org-journal-editor-spacer" aria-hidden="true" />
       </div>
 
       {!isEditing && (

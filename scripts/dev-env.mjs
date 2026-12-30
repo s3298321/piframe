@@ -129,7 +129,7 @@ export function collectDeclaredPiframeEntries(pkg) {
 
   pushIfString(piframe.main)
 
-  for (const listKey of ['fileHandlers', 'workspaces', 'chatBlocks', 'settingsTabs']) {
+  for (const listKey of ['fileHandlers', 'workspaces', 'chatBlocks', 'settingsTabs', 'titleBarItems']) {
     const list = piframe[listKey]
     if (Array.isArray(list)) {
       for (const item of list) {

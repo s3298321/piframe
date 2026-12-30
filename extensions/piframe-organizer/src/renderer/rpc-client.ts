@@ -1,6 +1,7 @@
 import {
   EVENT_ORGANIZER_CHANGED,
   type AddAssociationInput,
+  type AddTacticalActionInput,
   type AssociationRepertoireItem,
   type AssociationSourceDescriptor,
   type CreateGoalInput,
@@ -16,9 +17,11 @@ import {
   type OrganizerStrategicGoal,
   type OrganizerTactical,
   type RemoveAssociationSelector,
+  type TacticalAction,
   type TacticalAssociation,
   type UpdateGoalInput,
   type UpdatePurposeInput,
+  type UpdateTacticalActionInput,
   type UpdateTacticalInput
 } from '../shared/types'
 
@@ -65,6 +68,13 @@ export interface OrganizerRpcClient {
     tacticalId: string,
     selector: RemoveAssociationSelector
   ) => Promise<{ removed: boolean }>
+  addAction: (tacticalId: string, input: AddTacticalActionInput) => Promise<TacticalAction>
+  updateAction: (
+    tacticalId: string,
+    actionId: string,
+    patch: UpdateTacticalActionInput
+  ) => Promise<TacticalAction>
+  deleteAction: (tacticalId: string, actionId: string) => Promise<{ deleted: boolean }>
   setActiveItem: (item: OrganizerActiveItem | null) => Promise<OrganizerActiveItem | null>
   openAssociation: (association: {
     source: string
@@ -119,6 +129,12 @@ export function createOrganizerRpcClient(rpc: ExtensionRpcApi): OrganizerRpcClie
       rpc.call<TacticalAssociation>('organizer.addAssociation', { tacticalId, ...input }),
     removeAssociation: (tacticalId, selector) =>
       rpc.call<{ removed: boolean }>('organizer.removeAssociation', { tacticalId, ...selector }),
+    addAction: (tacticalId, input) =>
+      rpc.call<TacticalAction>('organizer.addAction', { tacticalId, ...input }),
+    updateAction: (tacticalId, actionId, patch) =>
+      rpc.call<TacticalAction>('organizer.updateAction', { tacticalId, actionId, ...patch }),
+    deleteAction: (tacticalId, actionId) =>
+      rpc.call<{ deleted: boolean }>('organizer.deleteAction', { tacticalId, actionId }),
     setActiveItem: (item) => rpc.call<OrganizerActiveItem | null>('organizer.setActiveItem', item),
     openAssociation: (association) =>
       rpc.call<OpenAssociationResult>('organizer.openAssociation', association),

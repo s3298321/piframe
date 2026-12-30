@@ -64,7 +64,7 @@
 }
 
 /* ---------- app shell & titlebar ---------- */
-.app { display: flex; flex-direction: column; height: 100vh; min-height: 0; overflow: hidden; }
+.app { display: flex; flex-direction: column; height: 100vh; min-height: 0; overflow: clip; }
 .app.writing-window {
   position: relative;
   --pane-heading-padding-top: 6px;
@@ -115,7 +115,12 @@
 .titlebar-left {
   grid-column: 1; justify-self: start;
   padding-left: 76px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   display: flex; align-items: center; gap: 0.35rem;
+}
+.titlebar-left > * {
   -webkit-app-region: no-drag;
 }
 .piframe-logo {
@@ -362,6 +367,7 @@
   margin-right: -10px;
   display: flex;
   flex-direction: column;
+  overflow: clip;
 }
 
 .writing-sidebar nav.writing-tree {

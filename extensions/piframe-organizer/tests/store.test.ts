@@ -1067,4 +1067,144 @@ describe('OrganizerStore', () => {
     expect(rawLog).not.toContain('Secret journal')
     expect(rawLog).not.toContain('secret.md')
   })
+
+  it('supports action_planned state and CRUD for tactical actions with validation, legacy normalization, and privacy isolation', async () => {
+    const privacy = createMockPrivacyClient(vaultDir)
+    const store = new OrganizerStore({ vaultPath: vaultDir, privacy: privacy.client })
+
+    // 1. Create and transition tactical to action_planned
+    const tactical = await store.createTactical({
+      title: 'Renew passport',
+      state: 'action_planned'
+    })
+    expect(tactical.state).toBe('action_planned')
+    expect(tactical.actions).toEqual([])
+
+    // 2. Add undated, date-only, and datetime actions (does NOT auto-change tactical state)
+    const aUndated = await store.addAction(tactical.id, {
+      label: 'Find old passport'
+    })
+    expect(aUndated.label).toBe('Find old passport')
+    expect(aUndated.dueAt).toBeNull()
+    expect(aUndated.status).toBe('planned')
+
+    const aDate = await store.addAction(tactical.id, {
+      label: 'Take photos',
+      dueAt: '2027-02-10',
+      status: 'planned'
+    })
+    expect(aDate.dueAt).toBe('2027-02-10')
+
+    const aDateTime = await store.addAction(tactical.id, {
+      label: 'Consulate appointment',
+      dueAt: '2027-02-15T09:30',
+      status: 'done'
+    })
+    expect(aDateTime.dueAt).toBe('2027-02-15T09:30')
+    expect(aDateTime.status).toBe('done')
+
+    // 3. Update label, dueAt (including clearing to null), and status
+    const updated = await store.updateAction(tactical.id, aDate.id, {
+      label: 'Take passport photos',
+      dueAt: '2027-02-11T14:00',
+      status: 'cancelled'
+    })
+    expect(updated.label).toBe('Take passport photos')
+    expect(updated.dueAt).toBe('2027-02-11T14:00')
+    expect(updated.status).toBe('cancelled')
+
+    const clearedDate = await store.updateAction(tactical.id, aDate.id, {
+      dueAt: null,
+      status: 'planned'
+    })
+    expect(clearedDate.dueAt).toBeNull()
+    expect(clearedDate.status).toBe('planned')
+
+    // 4. Delete an action
+    expect(await store.deleteAction(tactical.id, aUndated.id)).toBe(true)
+    expect(await store.deleteAction(tactical.id, 'nonexistent-action')).toBe(false)
+
+    // Verify tactical state was never auto-changed
+    const snap = await store.getSnapshot()
+    const reloaded = snap.tacticals.find((t) => t.id === tactical.id)!
+    expect(reloaded.state).toBe('action_planned')
+    expect(reloaded.actions.map((a) => a.id)).toEqual([aDate.id, aDateTime.id])
+
+    // Verify activity log recorded action_added, action_updated, action_deleted
+    const logActions = store.getActivityLog().map((e) => e.action)
+    expect(logActions).toEqual([
+      'created',
+      'action_added',
+      'action_added',
+      'action_added',
+      'action_updated',
+      'action_updated',
+      'action_deleted'
+    ])
+
+    // 5. Validation rejects empty labels, invalid status, impossible dates, bad times, and bare times
+    await expect(store.addAction(tactical.id, { label: '   ' })).rejects.toThrow()
+    await expect(
+      store.addAction(tactical.id, { label: 'Bad status', status: 'invalid' as never })
+    ).rejects.toThrow()
+    await expect(
+      store.addAction(tactical.id, { label: 'Impossible date', dueAt: '2026-02-30' })
+    ).rejects.toThrow()
+    await expect(
+      store.addAction(tactical.id, { label: 'Bad hour', dueAt: '2026-12-29T25:00' })
+    ).rejects.toThrow()
+    await expect(
+      store.addAction(tactical.id, { label: 'Bare time', dueAt: '14:30' })
+    ).rejects.toThrow()
+    await expect(
+      store.updateAction(tactical.id, aDate.id, { dueAt: '2026-02-30' })
+    ).rejects.toThrow()
+
+    // 6. Legacy tactical JSON on disk without `actions` normalizes to `[]` and allows adding actions
+    const tacticalsDir = path.join(vaultDir, DATA_ROOT, 'tacticals')
+    const now = new Date().toISOString()
+    writeFileSync(
+      path.join(tacticalsDir, 'Legacy Task--t-legacy-no-actions.json'),
+      JSON.stringify({
+        id: 't-legacy-no-actions',
+        strategicGoalId: null,
+        title: 'Legacy Task',
+        objective: '',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        status: 'active',
+        associations: [],
+        journal: [],
+        private: false,
+        createdAt: now,
+        updatedAt: now
+      }),
+      'utf8'
+    )
+    const legacySnap = await store.getSnapshot()
+    expect(legacySnap.tacticals.find((t) => t.id === 't-legacy-no-actions')?.actions).toEqual([])
+    const addedToLegacy = await store.addAction('t-legacy-no-actions', {
+      label: 'First action on legacy card'
+    })
+    expect(addedToLegacy.label).toBe('First action on legacy card')
+
+    // 7. Private tactical actions stay encrypted and never log to activity.jsonl
+    const countBeforePrivate = store.getActivityLog().length
+    const privT = await store.createTactical({
+      title: 'Private Planned Task',
+      state: 'action_planned',
+      private: true
+    })
+    const privAction = await store.addAction(privT.id, {
+      label: 'Secret appointment',
+      dueAt: '2027-03-01T10:00'
+    })
+    await store.updateAction(privT.id, privAction.id, { status: 'done' })
+    await store.deleteAction(privT.id, privAction.id)
+
+    expect(store.getActivityLog().length).toBe(countBeforePrivate)
+    const logPath = path.join(vaultDir, DATA_ROOT, 'activity.jsonl')
+    expect(readFileSync(logPath, 'utf8')).not.toContain('Secret appointment')
+  })
 })
