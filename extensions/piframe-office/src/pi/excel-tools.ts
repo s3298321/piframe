@@ -10,6 +10,7 @@ import {
   applyRangeStyle,
   autoFitColumnWidths,
   clearAllAutoFilters,
+  clearDataValidation,
   clearRange,
   colIndexToLetters,
   colLettersToIndex,
@@ -20,26 +21,35 @@ import {
   disableAutoFilter,
   duplicateSheet,
   enableAutoFilter,
+  encodeLiteralListFormula,
+  findInvalidCells,
   formatCellDisplay,
   formatCellRef,
   formatRangeRef,
+  formatSqref,
   getAutoFilterStatusSummary,
+  getCellDataValidation,
   insertCols,
   insertRows,
+  isLiteralListFormula,
   parseCellRef,
   parseRangeRef,
+  parseSqref,
   reapplyAutoFilter,
   recalculateWorkbook,
   renameSheet,
   reorderSheet,
+  resolveValidationListOptions,
   setAutoFilterColumnFilter,
   setCellsBatch,
   setColWidth,
+  setDataValidation,
   setRowHeight,
   sortAutoFilterByColor,
   sortAutoFilterByColumn,
   sortSheetByColumn,
   toggleMergeRange,
+  validateCellValue,
   type CellBatchInput,
   type CellRange
 } from '../core/spreadsheet'
@@ -54,6 +64,10 @@ import type {
   SpreadsheetCellData,
   SpreadsheetCellStyle,
   SpreadsheetColumnFilter,
+  SpreadsheetDataValidationErrorStyle,
+  SpreadsheetDataValidationOperator,
+  SpreadsheetDataValidationRule,
+  SpreadsheetDataValidationType,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
 } from '../shared/types'
@@ -252,7 +266,92 @@ function formatSheetOverviewLine(
   } else if (sheet.hiddenRows && sheet.hiddenRows.length > 0) {
     parts.push(`${sheet.hiddenRows.length} hidden row${sheet.hiddenRows.length === 1 ? '' : 's'}`)
   }
+  const dvCount = sheet.dataValidations?.length ?? 0
+  if (dvCount > 0) {
+    parts.push(`${dvCount} validation${dvCount === 1 ? '' : 's'}`)
+  }
   return `- [${index}] **${sheet.name}**${activeTag}: ${parts.join(', ')}`
+}
+
+function ruleIntersectsRange(rule: SpreadsheetDataValidationRule, windowRange: CellRange): boolean {
+  return rule.ranges.some(
+    (r) =>
+      r.startRow <= windowRange.endRow &&
+      r.endRow >= windowRange.startRow &&
+      r.startCol <= windowRange.endCol &&
+      r.endCol >= windowRange.startCol
+  )
+}
+
+function formatValidationRuleSummaryLine(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  rule: SpreadsheetDataValidationRule,
+  optionCap: number
+): string {
+  const sqref = formatSqref(rule.ranges)
+  const parts: string[] = [`type=${rule.type}`]
+  if (rule.operator) parts.push(`op=${rule.operator}`)
+  if (rule.formula1) parts.push(`formula1=${rule.formula1}`)
+  if (rule.formula2) parts.push(`formula2=${rule.formula2}`)
+  parts.push(rule.allowBlank ? 'allowBlank' : 'required')
+  if (rule.type === 'list') {
+    const anchor = rule.ranges[0] ?? { startRow: 0, startCol: 0 }
+    const resolved = resolveValidationListOptions(wb, sheetIndex, anchor.startRow, anchor.startCol, rule)
+    if (resolved.options.length > 0) {
+      const shown = resolved.options.slice(0, optionCap).map((o) => o.value)
+      const suffix =
+        resolved.options.length > optionCap
+          ? `, ... (+${resolved.options.length - optionCap} more)`
+          : ''
+      parts.push(`options=[${shown.join(', ')}${suffix}]`)
+    } else if (resolved.unresolvedName) {
+      parts.push('options=(unresolved name)')
+    } else if (resolved.error) {
+      parts.push(`options=(error: ${resolved.error})`)
+    }
+  }
+  if (rule.showInputMessage && (rule.promptTitle || rule.prompt)) {
+    parts.push(`prompt="${[rule.promptTitle, rule.prompt].filter(Boolean).join(': ')}"`)
+  }
+  if (rule.showErrorMessage !== false) {
+    parts.push(`errorStyle=${rule.errorStyle ?? 'stop'}`)
+  }
+  return `- \`${sqref}\`: ${parts.join(', ')}`
+}
+
+function buildValidationRuleJsonEntry(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  rule: SpreadsheetDataValidationRule,
+  optionCap: number
+): Record<string, unknown> {
+  const entry: Record<string, unknown> = {
+    sqref: formatSqref(rule.ranges),
+    type: rule.type,
+    allowBlank: rule.allowBlank
+  }
+  if (rule.operator) entry.operator = rule.operator
+  if (rule.formula1 !== undefined) entry.formula1 = rule.formula1
+  if (rule.formula2 !== undefined) entry.formula2 = rule.formula2
+  if (rule.type === 'list') {
+    entry.showDropDown = rule.showDropDown !== false
+    const anchor = rule.ranges[0] ?? { startRow: 0, startCol: 0 }
+    const resolved = resolveValidationListOptions(wb, sheetIndex, anchor.startRow, anchor.startCol, rule)
+    entry.options = resolved.options.slice(0, optionCap).map((o) => o.value)
+    if (resolved.options.length > optionCap) entry.totalOptions = resolved.options.length
+    if (resolved.error) entry.optionsError = resolved.error
+  }
+  if (rule.showInputMessage) {
+    entry.showInputMessage = true
+    if (rule.promptTitle) entry.promptTitle = rule.promptTitle
+    if (rule.prompt) entry.prompt = rule.prompt
+  }
+  if (rule.showErrorMessage !== undefined) entry.showErrorMessage = rule.showErrorMessage
+  if (rule.errorStyle) entry.errorStyle = rule.errorStyle
+  if (rule.errorTitle) entry.errorTitle = rule.errorTitle
+  if (rule.error) entry.error = rule.error
+  return entry
 }
 
 function buildSheetTableView(
@@ -349,7 +448,7 @@ function buildSheetTableView(
 
 export interface ExcelReadParams {
   path: string
-  mode?: 'table' | 'overview' | 'cells'
+  mode?: 'table' | 'overview' | 'cells' | 'validations'
   sheet?: string | number
   range?: string
   rowOffset?: number
@@ -359,6 +458,7 @@ export interface ExcelReadParams {
   includeFormulas?: boolean
   includeStyles?: boolean
   includeHiddenRows?: boolean
+  includeValidations?: boolean
   search?: string
   matchCase?: boolean
   searchFormulas?: boolean
@@ -374,9 +474,9 @@ export const EXCEL_READ_PARAMETERS: Record<string, unknown> = {
     },
     mode: {
       type: 'string',
-      enum: ['table', 'overview', 'cells'],
+      enum: ['table', 'overview', 'cells', 'validations'],
       description:
-        'View mode: "table" (default, Markdown grid with explicit Row & A/B/C headers), "overview" (sheet metadata, bounds, merges, AutoFilter only), or "cells" (JSON cell map with values, formulas, and optional styles).'
+        'View mode: "table" (default, Markdown grid with explicit Row & A/B/C headers), "overview" (sheet metadata, bounds, merges, AutoFilter, validation counts), "cells" (JSON cell map with values, formulas, and optional styles), or "validations" (all Data Validation rules, resolved dropdown options, and invalid cell audit).'
     },
     sheet: {
       anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }],
@@ -419,6 +519,10 @@ export const EXCEL_READ_PARAMETERS: Record<string, unknown> = {
     includeHiddenRows: {
       type: 'boolean',
       description: 'Include rows currently hidden by AutoFilter (default: false).'
+    },
+    includeValidations: {
+      type: 'boolean',
+      description: 'Include intersecting Data Validation rules in "table" and "cells" modes (default: true).'
     },
     search: {
       type: 'string',
@@ -486,6 +590,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
         const includeFormulas = params.includeFormulas ?? true
         const includeStyles = params.includeStyles ?? false
         const includeHiddenRows = params.includeHiddenRows ?? false
+        const includeValidations = params.includeValidations ?? true
         const rowOffset = Math.max(0, Math.floor(params.rowOffset ?? 0))
         const maxRows = Math.min(500, Math.max(1, Math.floor(params.maxRows ?? 100)))
         const colOffset = Math.max(0, Math.floor(params.colOffset ?? 0))
@@ -603,6 +708,58 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
           })
         }
 
+        // Validations inspection mode
+        if (mode === 'validations') {
+          const targetSheetIndices =
+            params.sheet !== undefined
+              ? [resolveSheetIndex(wb, params.sheet, defaultSheetIdx)]
+              : wb.sheets.map((_, idx) => idx)
+
+          const sections: string[] = [headerLines.join('\n')]
+          let totalRules = 0
+          let totalInvalid = 0
+
+          for (const sIdx of targetSheetIndices) {
+            const s = wb.sheets[sIdx]!
+            const rules = s.dataValidations ?? []
+            totalRules += rules.length
+            const invalid = findInvalidCells(wb, sIdx)
+            totalInvalid += invalid.length
+
+            const sheetLines: string[] = [`### Data Validations: ${s.name} (${rules.length})`]
+            if (rules.length === 0) {
+              sheetLines.push('_(No data validation rules on this sheet)_')
+            } else {
+              for (const rule of rules) {
+                sheetLines.push(formatValidationRuleSummaryLine(wb, sIdx, rule, 50))
+              }
+            }
+            if (invalid.length > 0) {
+              const shown = invalid.slice(0, 30)
+              sheetLines.push(
+                `**Invalid Cells (${invalid.length}):**\n${shown
+                  .map((e) => `- \`${s.name}!${e.address}\`: ${e.message}`)
+                  .join('\n')}${
+                  invalid.length > shown.length
+                    ? `\n- ... (${invalid.length - shown.length} more invalid cells)`
+                    : ''
+                }`
+              )
+            }
+            sections.push(sheetLines.join('\n'))
+          }
+
+          const bounded = truncateToolText(sections.join('\n\n'))
+          return okResult(bounded.text, {
+            path: loaded.path,
+            hash: loaded.hash,
+            uiActiveSheet,
+            validationCount: totalRules,
+            invalidCellCount: totalInvalid,
+            truncated: bounded.truncated
+          })
+        }
+
         // Table or Cells mode for one sheet
         const targetIdx = resolveSheetIndex(wb, params.sheet, defaultSheetIdx)
         const sheet = wb.sheets[targetIdx]!
@@ -677,7 +834,19 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
           const moreNote = hasMoreRows
             ? `\n_(More rows available — pass rowOffset: ${rowOffset + rowsReturned})_`
             : ''
-          const body = `${headerLines.join('\n')}${mergeLine}\n\n### Sheet: ${sheet.name} (${rangeLabel})\n\`\`\`json\n${JSON.stringify(cellsOut, null, 2)}\n\`\`\`${moreNote}`
+          const intersectingValidations =
+            includeValidations && sheet.dataValidations
+              ? sheet.dataValidations.filter((r) => ruleIntersectsRange(r, requestedRange))
+              : []
+          const dvBlock =
+            intersectingValidations.length > 0
+              ? `\n\n### Data Validations\n\`\`\`json\n${JSON.stringify(
+                  intersectingValidations.map((r) => buildValidationRuleJsonEntry(wb, targetIdx, r, 20)),
+                  null,
+                  2
+                )}\n\`\`\``
+              : ''
+          const body = `${headerLines.join('\n')}${mergeLine}\n\n### Sheet: ${sheet.name} (${rangeLabel})\n\`\`\`json\n${JSON.stringify(cellsOut, null, 2)}\n\`\`\`${moreNote}${dvBlock}`
           const bounded = truncateToolText(body)
           return okResult(bounded.text, {
             path: loaded.path,
@@ -699,7 +868,17 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
           rowOffset,
           colOffset
         })
-        const body = `${headerLines.join('\n')}${mergeLine}\n\n### Sheet: ${sheet.name} (${rangeLabel})\n\n${view.markdown}`
+        const intersectingTableValidations =
+          includeValidations && sheet.dataValidations
+            ? sheet.dataValidations.filter((r) => ruleIntersectsRange(r, requestedRange))
+            : []
+        const tableDvSection =
+          intersectingTableValidations.length > 0
+            ? `\n\n### Data Validations\n${intersectingTableValidations
+                .map((r) => formatValidationRuleSummaryLine(wb, targetIdx, r, 20))
+                .join('\n')}`
+            : ''
+        const body = `${headerLines.join('\n')}${mergeLine}\n\n### Sheet: ${sheet.name} (${rangeLabel})\n\n${view.markdown}${tableDvSection}`
         const bounded = truncateToolText(body)
         return okResult(bounded.text, {
           path: loaded.path,
@@ -738,6 +917,7 @@ interface ExcelEditParams {
   createIfMissing?: boolean
   expectedHash?: string
   dryRun?: boolean
+  strictValidation?: boolean
   defaultSheet?: string | number
   operations: Array<Record<string, unknown>>
 }
@@ -828,6 +1008,11 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
       type: 'boolean',
       description: 'If true, validates operations and evaluates formulas without writing to disk (default: false).'
     },
+    strictValidation: {
+      type: 'boolean',
+      description:
+        'If true, aborts the edit transaction without writing if any modified cell violates a stop Data Validation rule (default: false — reports Validation warnings instead).'
+    },
     defaultSheet: {
       anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }],
       description: 'Optional default sheet (name or 0-based index) for operations that omit "sheet".'
@@ -865,7 +1050,9 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
               'reorderSheet',
               'setActiveSheet',
               'sort',
-              'setAutoFilter'
+              'setAutoFilter',
+              'setDataValidation',
+              'clearDataValidation'
             ],
             description: 'Operation kind.'
           },
@@ -991,6 +1178,75 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
             type: 'object',
             description:
               'For setAutoFilter(action="setColumn"): SpreadsheetColumnFilter object — { kind: "values", values: [...] } | { kind: "condition", logic: "and"|"or", first: { op, value?, value2? }, second? } | { kind: "color", target: "fill"|"font", color }.'
+          },
+          ranges: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'For setDataValidation / clearDataValidation: multi-area A1/sqref ranges (alternative to single "range").'
+          },
+          type: {
+            type: 'string',
+            enum: ['any', 'whole', 'decimal', 'list', 'date', 'time', 'textLength', 'custom'],
+            description: 'For setDataValidation: validation rule type.'
+          },
+          operator: {
+            type: 'string',
+            enum: [
+              'between',
+              'notBetween',
+              'equal',
+              'notEqual',
+              'greaterThan',
+              'lessThan',
+              'greaterThanOrEqual',
+              'lessThanOrEqual'
+            ],
+            description: 'For setDataValidation: comparison operator for whole/decimal/date/time/textLength (default: "between").'
+          },
+          formula1: {
+            type: 'string',
+            description: 'For setDataValidation: first bound, formula (leading "=" optional), or list range source (e.g. "=Lists!$A$1:$A$10").'
+          },
+          formula2: {
+            type: 'string',
+            description: 'For setDataValidation: second bound for between/notBetween.'
+          },
+          allowBlank: {
+            type: 'boolean',
+            description: 'For setDataValidation: allow blank cells (default: true).'
+          },
+          showDropDown: {
+            type: 'boolean',
+            description: 'For setDataValidation (type="list"): show in-cell dropdown arrow (default: true).'
+          },
+          showInputMessage: {
+            type: 'boolean',
+            description: 'For setDataValidation: show floating prompt when cell is selected.'
+          },
+          promptTitle: {
+            type: 'string',
+            description: 'For setDataValidation: input prompt title.'
+          },
+          prompt: {
+            type: 'string',
+            description: 'For setDataValidation: input prompt body text.'
+          },
+          showErrorMessage: {
+            type: 'boolean',
+            description: 'For setDataValidation: show error alert on invalid input (default: true).'
+          },
+          errorStyle: {
+            type: 'string',
+            enum: ['stop', 'warning', 'information'],
+            description: 'For setDataValidation: error alert severity (default: "stop").'
+          },
+          errorTitle: {
+            type: 'string',
+            description: 'For setDataValidation: custom error alert title.'
+          },
+          error: {
+            type: 'string',
+            description: 'For setDataValidation: custom error alert body.'
           }
         }
       }
@@ -1057,9 +1313,60 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
           const touchedSheetIndices = new Set<number>()
           const touchedFormulaCoords = new Set<string>()
           const opSummaries: string[] = []
+          const strictValidation = Boolean(params.strictValidation)
+          const trackedWrittenCells: Array<Set<string>> = wb.sheets.map(() => new Set<string>())
           let formulasDirty = false
           let hasRecalculated = false
           let explicitSetActiveSheet = false
+
+          const trackWrittenCell = (sIdx: number, row: number, col: number): void => {
+            const set = trackedWrittenCells[sIdx]
+            if (set) set.add(`${row}:${col}`)
+          }
+
+          const trackWrittenRange = (sIdx: number, range: CellRange): void => {
+            const set = trackedWrittenCells[sIdx]
+            if (!set) return
+            const cellCount = (range.endRow - range.startRow + 1) * (range.endCol - range.startCol + 1)
+            if (cellCount > 50_000) return
+            for (let r = range.startRow; r <= range.endRow; r++) {
+              for (let c = range.startCol; c <= range.endCol; c++) {
+                set.add(`${r}:${c}`)
+              }
+            }
+          }
+
+          const shiftTrackedCells = (
+            sIdx: number,
+            axis: 'row' | 'col',
+            atIndex: number,
+            delta: number
+          ): void => {
+            const prev = trackedWrittenCells[sIdx]
+            if (!prev || prev.size === 0 || delta === 0) return
+            const delEnd = delta < 0 ? atIndex - delta - 1 : -1
+            const next = new Set<string>()
+            for (const key of prev) {
+              const [rStr, cStr] = key.split(':')
+              let r = Number(rStr)
+              let c = Number(cStr)
+              const val = axis === 'row' ? r : c
+              if (delta > 0) {
+                if (val >= atIndex) {
+                  if (axis === 'row') r += delta
+                  else c += delta
+                }
+              } else {
+                if (val >= atIndex && val <= delEnd) continue
+                if (val > delEnd) {
+                  if (axis === 'row') r += delta
+                  else c += delta
+                }
+              }
+              next.add(`${r}:${c}`)
+            }
+            trackedWrittenCells[sIdx] = next
+          }
 
           const flushRecalc = (): void => {
             if (!formulasDirty) return
@@ -1125,6 +1432,11 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   batch.push(entry)
                 }
                 wb = setCellsBatch(wb, sIdx, batch, { recalculate: false })
+                for (const entry of batch) {
+                  if (entry.rawInput !== undefined) {
+                    trackWrittenCell(sIdx, entry.row, entry.col)
+                  }
+                }
                 formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`setCells(${batch.length} cell${batch.length === 1 ? '' : 's'})`)
@@ -1160,6 +1472,9 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   }
                 }
                 wb = setCellsBatch(wb, sIdx, batch, { recalculate: false })
+                for (const entry of batch) {
+                  trackWrittenCell(sIdx, entry.row, entry.col)
+                }
                 formulasDirty = true
                 if (rawOp.style !== undefined && maxColOffset > 0) {
                   const patch = normalizeStylePatch(rawOp.style, `${tag} (setRange)`)
@@ -1210,6 +1525,9 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   }
                 }
                 wb = setCellsBatch(wb, sIdx, batch, { recalculate: false })
+                for (const entry of batch) {
+                  trackWrittenCell(sIdx, entry.row, entry.col)
+                }
                 formulasDirty = true
                 if (rawOp.style !== undefined && maxColOffset > 0) {
                   const patch = normalizeStylePatch(rawOp.style, `${tag} (appendRows)`)
@@ -1236,6 +1554,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 const dst = parseRequiredRange(rawOp.targetRange, `${tag}.targetRange`)
                 const copyStyles = rawOp.copyStyles !== false
                 wb = copyRangeWithFormulaShift(wb, sIdx, src, dst, { copyStyles, recalculate: false })
+                trackWrittenRange(sIdx, dst)
                 formulasDirty = true
                 for (let r = dst.startRow; r <= dst.endRow; r++) {
                   for (let c = dst.startCol; c <= dst.endCol; c++) {
@@ -1257,6 +1576,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   clearStyles: Boolean(rawOp.clearStyles),
                   recalculate: false
                 })
+                trackWrittenRange(sIdx, range)
                 formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`clearRange(${formatRangeRef(range)})`)
@@ -1320,6 +1640,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 const count =
                   rawOp.count !== undefined ? Math.min(500, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
                 wb = insertRows(wb, sIdx, row0, count, { recalculate: false })
+                shiftTrackedCells(sIdx, 'row', row0, count)
                 formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`insertRows(${count} at row ${row0 + 1})`)
@@ -1332,6 +1653,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 const count =
                   rawOp.count !== undefined ? Math.min(500, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
                 wb = deleteRows(wb, sIdx, row0, count, { recalculate: false })
+                shiftTrackedCells(sIdx, 'row', row0, -count)
                 formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`deleteRows(${count} at row ${row0 + 1})`)
@@ -1344,6 +1666,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 const count =
                   rawOp.count !== undefined ? Math.min(200, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
                 wb = insertCols(wb, sIdx, col0, count, { recalculate: false })
+                shiftTrackedCells(sIdx, 'col', col0, count)
                 formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`insertCols(${count} at col ${colIndexToLetters(col0)})`)
@@ -1356,6 +1679,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 const count =
                   rawOp.count !== undefined ? Math.min(200, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
                 wb = deleteCols(wb, sIdx, col0, count, { recalculate: false })
+                shiftTrackedCells(sIdx, 'col', col0, -count)
                 formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`deleteCols(${count} at col ${colIndexToLetters(col0)})`)
@@ -1407,6 +1731,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 const prevActive = wb.activeSheetIndex ?? 0
                 const name = typeof rawOp.name === 'string' ? rawOp.name : undefined
                 wb = addSheet(wb, name)
+                trackedWrittenCells.push(new Set<string>())
                 const newIdx = wb.sheets.length - 1
                 if (rawOp.activate === false) {
                   wb = { ...wb, activeSheetIndex: prevActive }
@@ -1436,6 +1761,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 }
                 const oldName = wb.sheets[sIdx]!.name
                 wb = deleteSheet(wb, sIdx, { recalculate: false })
+                trackedWrittenCells.splice(sIdx, 1)
                 formulasDirty = true
                 opSummaries.push(`deleteSheet("${oldName}")`)
                 break
@@ -1444,6 +1770,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
               case 'duplicateSheet': {
                 const sIdx = getTargetSheetIdx(rawOp.sheet)
                 wb = duplicateSheet(wb, sIdx, { recalculate: false })
+                trackedWrittenCells.splice(sIdx + 1, 0, new Set<string>())
                 const dupIdx = sIdx + 1
                 if (typeof rawOp.newName === 'string' && rawOp.newName.trim()) {
                   wb = renameSheet(wb, dupIdx, rawOp.newName.trim(), { recalculate: false })
@@ -1460,6 +1787,10 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   throw new Error(`${tag} (reorderSheet): "toIndex" must be a 0-based integer.`)
                 }
                 wb = reorderSheet(wb, sIdx, rawOp.toIndex)
+                if (rawOp.toIndex >= 0 && rawOp.toIndex < trackedWrittenCells.length) {
+                  const [movedTracked] = trackedWrittenCells.splice(sIdx, 1)
+                  trackedWrittenCells.splice(rawOp.toIndex, 0, movedTracked!)
+                }
                 opSummaries.push(`reorderSheet(${sIdx} -> ${rawOp.toIndex})`)
                 break
               }
@@ -1484,6 +1815,9 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                     throw new Error(`${tag} (sort byColor): AutoFilter must be enabled on this sheet first.`)
                   }
                   wb = sortAutoFilterByColor(wb, sIdx, col0, target, color)
+                  if (trackedWrittenCells[sIdx]?.size && sheet.autoFilter) {
+                    trackWrittenRange(sIdx, sheet.autoFilter.range)
+                  }
                   formulasDirty = false
                   hasRecalculated = true
                   touchedSheetIndices.add(sIdx)
@@ -1498,6 +1832,9 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   col0 <= sheet.autoFilter.range.endCol
                 ) {
                   wb = sortAutoFilterByColumn(wb, sIdx, col0, direction)
+                  if (trackedWrittenCells[sIdx]?.size) {
+                    trackWrittenRange(sIdx, sheet.autoFilter.range)
+                  }
                   formulasDirty = false
                   hasRecalculated = true
                 } else {
@@ -1512,6 +1849,9 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                     wb = sortSheetByColumn(wb, sIdx, col0, direction, effectiveRange, {
                       recalculate: false
                     })
+                    if (trackedWrittenCells[sIdx]?.size) {
+                      trackWrittenRange(sIdx, effectiveRange)
+                    }
                     formulasDirty = true
                   }
                 }
@@ -1582,6 +1922,177 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 break
               }
 
+              case 'setDataValidation': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const rawRanges: string[] = []
+                if (typeof rawOp.range === 'string' && rawOp.range.trim()) {
+                  rawRanges.push(rawOp.range.trim())
+                }
+                if (Array.isArray(rawOp.ranges)) {
+                  for (const item of rawOp.ranges) {
+                    if (typeof item === 'string' && item.trim()) rawRanges.push(item.trim())
+                  }
+                }
+                if (rawRanges.length === 0) {
+                  throw new Error(`${tag} (setDataValidation): provide "range" or non-empty "ranges".`)
+                }
+                const parsedRanges: CellRange[] = []
+                for (const token of rawRanges) {
+                  const list = parseSqref(token)
+                  if (list.length === 0) {
+                    throw new Error(`${tag} (setDataValidation): invalid A1/sqref range "${token}".`)
+                  }
+                  parsedRanges.push(...list)
+                }
+
+                const validTypes: ReadonlySet<string> = new Set([
+                  'any',
+                  'whole',
+                  'decimal',
+                  'list',
+                  'date',
+                  'time',
+                  'textLength',
+                  'custom'
+                ])
+                if (typeof rawOp.type !== 'string' || !validTypes.has(rawOp.type)) {
+                  throw new Error(`${tag} (setDataValidation): invalid or missing "type".`)
+                }
+                const dvType = rawOp.type as SpreadsheetDataValidationType
+
+                const validOps: ReadonlySet<string> = new Set([
+                  'between',
+                  'notBetween',
+                  'equal',
+                  'notEqual',
+                  'greaterThan',
+                  'lessThan',
+                  'greaterThanOrEqual',
+                  'lessThanOrEqual'
+                ])
+                let operator: SpreadsheetDataValidationOperator | undefined
+                const needsOperator =
+                  dvType === 'whole' ||
+                  dvType === 'decimal' ||
+                  dvType === 'date' ||
+                  dvType === 'time' ||
+                  dvType === 'textLength'
+                if (needsOperator) {
+                  if (rawOp.operator !== undefined) {
+                    if (typeof rawOp.operator !== 'string' || !validOps.has(rawOp.operator)) {
+                      throw new Error(`${tag} (setDataValidation): invalid operator "${String(rawOp.operator)}".`)
+                    }
+                    operator = rawOp.operator as SpreadsheetDataValidationOperator
+                  } else {
+                    operator = 'between'
+                  }
+                }
+
+                let formula1: string | undefined
+                let formula2: string | undefined
+                if (dvType === 'list' && Array.isArray(rawOp.values)) {
+                  const listItems = rawOp.values.map((v) => String(v))
+                  if (listItems.length === 0) {
+                    throw new Error(`${tag} (setDataValidation): "values" array must not be empty.`)
+                  }
+                  const commaItem = listItems.find((v) => v.includes(','))
+                  if (commaItem !== undefined) {
+                    throw new Error(
+                      `${tag} (setDataValidation): literal list item "${commaItem}" contains a comma; Excel CSV lists split on commas. Put these values in cells and pass formula1 as a range reference (e.g. "=Lists!$A$1:$A$5") instead.`
+                    )
+                  }
+                  formula1 = encodeLiteralListFormula(listItems)
+                } else if (typeof rawOp.formula1 === 'string' && rawOp.formula1.trim()) {
+                  const rawF1 = rawOp.formula1.trim()
+                  if (dvType === 'list') {
+                    if (rawF1.startsWith('=')) {
+                      formula1 = rawF1.slice(1).trim()
+                    } else if (isLiteralListFormula(rawF1)) {
+                      formula1 = rawF1
+                    } else if (/[!:()]/.test(rawF1)) {
+                      formula1 = rawF1
+                    } else {
+                      const items = rawF1
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter((s) => s.length > 0)
+                      formula1 = encodeLiteralListFormula(items)
+                    }
+                  } else {
+                    formula1 = rawF1.startsWith('=') ? rawF1.slice(1).trim() : rawF1
+                  }
+                }
+
+                if (typeof rawOp.formula2 === 'string' && rawOp.formula2.trim()) {
+                  const rawF2 = rawOp.formula2.trim()
+                  formula2 = rawF2.startsWith('=') ? rawF2.slice(1).trim() : rawF2
+                }
+
+                const validErrStyles: ReadonlySet<string> = new Set(['stop', 'warning', 'information'])
+                const errorStyle: SpreadsheetDataValidationErrorStyle =
+                  typeof rawOp.errorStyle === 'string' && validErrStyles.has(rawOp.errorStyle)
+                    ? (rawOp.errorStyle as SpreadsheetDataValidationErrorStyle)
+                    : 'stop'
+
+                const ruleInput: Omit<SpreadsheetDataValidationRule, 'ranges'> = {
+                  type: dvType,
+                  allowBlank: rawOp.allowBlank !== undefined ? Boolean(rawOp.allowBlank) : true,
+                  ...(operator ? { operator } : {}),
+                  ...(formula1 !== undefined ? { formula1 } : {}),
+                  ...(formula2 !== undefined ? { formula2 } : {}),
+                  ...(dvType === 'list'
+                    ? { showDropDown: rawOp.showDropDown !== undefined ? Boolean(rawOp.showDropDown) : true }
+                    : {}),
+                  ...(rawOp.showInputMessage ? { showInputMessage: true } : {}),
+                  ...(typeof rawOp.promptTitle === 'string' && rawOp.promptTitle
+                    ? { promptTitle: rawOp.promptTitle }
+                    : {}),
+                  ...(typeof rawOp.prompt === 'string' && rawOp.prompt ? { prompt: rawOp.prompt } : {}),
+                  showErrorMessage:
+                    rawOp.showErrorMessage !== undefined ? Boolean(rawOp.showErrorMessage) : true,
+                  errorStyle,
+                  ...(typeof rawOp.errorTitle === 'string' && rawOp.errorTitle
+                    ? { errorTitle: rawOp.errorTitle }
+                    : {}),
+                  ...(typeof rawOp.error === 'string' && rawOp.error ? { error: rawOp.error } : {})
+                }
+
+                wb = setDataValidation(wb, sIdx, parsedRanges, ruleInput)
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`setDataValidation(${formatSqref(parsedRanges)}, ${dvType})`)
+                break
+              }
+
+              case 'clearDataValidation': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const rawRanges: string[] = []
+                if (typeof rawOp.range === 'string' && rawOp.range.trim()) {
+                  rawRanges.push(rawOp.range.trim())
+                }
+                if (Array.isArray(rawOp.ranges)) {
+                  for (const item of rawOp.ranges) {
+                    if (typeof item === 'string' && item.trim()) rawRanges.push(item.trim())
+                  }
+                }
+                if (rawRanges.length === 0) {
+                  wb = clearDataValidation(wb, sIdx)
+                  opSummaries.push('clearDataValidation(all)')
+                } else {
+                  const parsedRanges: CellRange[] = []
+                  for (const token of rawRanges) {
+                    const list = parseSqref(token)
+                    if (list.length === 0) {
+                      throw new Error(`${tag} (clearDataValidation): invalid A1/sqref range "${token}".`)
+                    }
+                    parsedRanges.push(...list)
+                  }
+                  wb = clearDataValidation(wb, sIdx, parsedRanges)
+                  opSummaries.push(`clearDataValidation(${formatSqref(parsedRanges)})`)
+                }
+                touchedSheetIndices.add(sIdx)
+                break
+              }
+
               default:
                 throw new Error(`${tag}: unknown operation "${op}".`)
             }
@@ -1589,6 +2100,66 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
 
           if (formulasDirty || !hasRecalculated) {
             wb = recalculateWorkbook(wb)
+          }
+
+          // Data Validation check (strict abort vs non-blocking warnings)
+          const strictViolations: string[] = []
+          const validationWarnings: string[] = []
+          const warnedKeySet = new Set<string>()
+
+          for (let sIdx = 0; sIdx < wb.sheets.length; sIdx++) {
+            const sheet = wb.sheets[sIdx]!
+            const tracked = trackedWrittenCells[sIdx]
+            if (tracked && tracked.size > 0) {
+              for (const coordKey of tracked) {
+                const [rStr, cStr] = coordKey.split(':')
+                const r = Number(rStr)
+                const c = Number(cStr)
+                const rule = getCellDataValidation(sheet, r, c)
+                if (!rule || rule.type === 'any') continue
+                const addr = formatCellRef(r, c)
+                const cell = sheet.cells[addr]
+                const res = validateCellValue(wb, sIdx, r, c, cell?.value, cell?.display)
+                if (!res.valid) {
+                  const msg = `- \`${sheet.name}!${addr}\`: ${res.errorMessage ?? res.defaultMessage ?? 'Invalid value'}`
+                  if (
+                    strictValidation &&
+                    rule.showErrorMessage !== false &&
+                    (rule.errorStyle ?? 'stop') === 'stop'
+                  ) {
+                    strictViolations.push(msg)
+                  }
+                  const dedup = `${sIdx}:${addr}`
+                  if (!warnedKeySet.has(dedup)) {
+                    warnedKeySet.add(dedup)
+                    validationWarnings.push(msg)
+                  }
+                }
+              }
+            }
+          }
+
+          if (strictValidation && strictViolations.length > 0) {
+            return errorResult(
+              `Strict data validation failed (${strictViolations.length} violation${strictViolations.length === 1 ? '' : 's'}); no file was written:\n${strictViolations.slice(0, 20).join('\n')}`,
+              { strictValidationFailed: true, violationCount: strictViolations.length }
+            )
+          }
+
+          const scanSheetsForWarnings =
+            touchedSheetIndices.size > 0
+              ? [...touchedSheetIndices]
+              : wb.sheets.map((_, idx) => idx)
+          for (const sIdx of scanSheetsForWarnings) {
+            const sheet = wb.sheets[sIdx]
+            if (!sheet) continue
+            for (const entry of findInvalidCells(wb, sIdx)) {
+              const dedup = `${sIdx}:${entry.address}`
+              if (!warnedKeySet.has(dedup)) {
+                warnedKeySet.add(dedup)
+                validationWarnings.push(`- \`${sheet.name}!${entry.address}\`: ${entry.message}`)
+              }
+            }
           }
 
           // Collect recalculated results for touched formulas and scan touched sheets for formula errors.
@@ -1681,6 +2252,11 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
               `**Formula Errors Detected (${formulaErrors.length}):**\n${formulaErrors.slice(0, 20).join('\n')}`
             )
           }
+          if (validationWarnings.length > 0) {
+            lines.push(
+              `**Validation warnings (${validationWarnings.length}):**\n${validationWarnings.slice(0, 20).join('\n')}`
+            )
+          }
 
           const bounded = truncateToolText(lines.join('\n\n'))
           return okResult(bounded.text, {
@@ -1689,7 +2265,8 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
             dryRun,
             hash: nextHash,
             operationsApplied: opSummaries.length,
-            formulaErrorCount: formulaErrors.length
+            formulaErrorCount: formulaErrors.length,
+            validationWarningCount: validationWarnings.length
           })
         })
       } catch (cause: unknown) {

@@ -587,4 +587,272 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
       sheetName: 'Transactions'
     })
   })
+
+  it('supports setDataValidation, clearDataValidation, excel_read validation modes, warnings, and strictValidation', async () => {
+    const ctx = { cwd: tempDir }
+
+    // 1. Create workbook with Lists sheet + 4 validation rules
+    const setupRes = await editTool.execute(
+      'dv-1',
+      {
+        path: 'reports/validated.xlsx',
+        createIfMissing: true,
+        operations: [
+          { op: 'renameSheet', sheet: 0, newName: 'Tasks' },
+          { op: 'addSheet', name: 'Lists', activate: false },
+          {
+            op: 'setRange',
+            sheet: 'Lists',
+            startCell: 'A1',
+            values: [['Alice'], ['Bob'], ['Charlie']]
+          },
+          {
+            op: 'setRange',
+            sheet: 'Tasks',
+            startCell: 'A1',
+            values: [
+              ['Priority', 'Owner', 'Score', 'Code', 'Status'],
+              ['High', 'Alice', 50, 'OK', 'Open']
+            ]
+          },
+          {
+            op: 'setDataValidation',
+            sheet: 'Tasks',
+            range: 'A2:A20',
+            type: 'list',
+            values: ['Low', 'Medium', 'High'],
+            allowBlank: false,
+            showDropDown: true,
+            showInputMessage: true,
+            promptTitle: 'Priority',
+            prompt: 'Select Low, Medium, or High'
+          },
+          {
+            op: 'setDataValidation',
+            sheet: 'Tasks',
+            range: 'B2:B20',
+            type: 'list',
+            formula1: '=Lists!$A$1:$A$3'
+          },
+          {
+            op: 'setDataValidation',
+            sheet: 'Tasks',
+            range: 'C2:C20',
+            type: 'whole',
+            operator: 'between',
+            formula1: '1',
+            formula2: '100'
+          },
+          {
+            op: 'setDataValidation',
+            sheet: 'Tasks',
+            range: 'D2:D20',
+            type: 'custom',
+            formula1: '=LEN(D2)<=5'
+          },
+          {
+            op: 'setDataValidation',
+            sheet: 'Tasks',
+            range: 'E2:E20',
+            type: 'list',
+            formula1: '=StatusList'
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(setupRes.isError).toBeUndefined()
+    expect(setupRes.content[0]!.text).toContain('5 validations')
+
+    // 2. Rejects values containing commas with clear guidance
+    const commaRes = await editTool.execute(
+      'dv-comma',
+      {
+        path: 'reports/validated.xlsx',
+        operations: [
+          {
+            op: 'setDataValidation',
+            sheet: 'Tasks',
+            range: 'A2:A5',
+            type: 'list',
+            values: ['One,Two', 'Three']
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(commaRes.isError).toBe(true)
+    expect(commaRes.content[0]!.text.toLowerCase()).toContain('comma')
+
+    // 3. excel_read overview, table, cells, validations modes
+    const overviewRes = await readTool.execute(
+      'dv-read-ov',
+      { path: 'reports/validated.xlsx', mode: 'overview' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(overviewRes.content[0]!.text).toContain('5 validations')
+
+    const tableRes = await readTool.execute(
+      'dv-read-tbl',
+      { path: 'reports/validated.xlsx', mode: 'table', sheet: 'Tasks' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(tableRes.content[0]!.text).toContain('### Data Validations')
+    expect(tableRes.content[0]!.text).toContain('Low, Medium, High')
+    expect(tableRes.content[0]!.text).toContain('Alice, Bob, Charlie')
+
+    const cellsRes = await readTool.execute(
+      'dv-read-cells',
+      { path: 'reports/validated.xlsx', mode: 'cells', sheet: 'Tasks' },
+      undefined,
+      undefined,
+      ctx
+    )
+    const cellsText = cellsRes.content[0]!.text
+    // First JSON block stays a flat A1 cell map
+    const jsonBlocks = [...cellsText.matchAll(/```json\n([\s\S]*?)\n```/g)]
+    expect(jsonBlocks.length).toBe(2)
+    const firstJson = JSON.parse(jsonBlocks[0]![1]!)
+    expect(firstJson.A2).toBeDefined()
+    expect(firstJson.dataValidations).toBeUndefined()
+    expect(cellsText).toContain('### Data Validations')
+    const secondJson = JSON.parse(jsonBlocks[1]![1]!)
+    expect(Array.isArray(secondJson)).toBe(true)
+    expect(secondJson.length).toBe(5)
+
+    // 4. Non-blocking warning on invalid write (default strictValidation: false)
+    const warnRes = await editTool.execute(
+      'dv-warn',
+      {
+        path: 'reports/validated.xlsx',
+        operations: [{ op: 'setCells', sheet: 'Tasks', cells: { C2: 999 } }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(warnRes.isError).toBeUndefined()
+    expect(warnRes.content[0]!.text).toContain('Validation warnings')
+    expect(warnRes.content[0]!.text).toContain('Tasks!C2')
+
+    const valModeRes = await readTool.execute(
+      'dv-read-vals',
+      { path: 'reports/validated.xlsx', mode: 'validations', sheet: 'Tasks' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(valModeRes.isError).toBeUndefined()
+    expect(valModeRes.content[0]!.text).toContain('Alice')
+    expect(valModeRes.content[0]!.text).toContain('C2')
+
+    // 5. strictValidation: true
+    // 5a. Pre-existing invalid C2 does NOT block valid write to B2
+    const strictOk = await editTool.execute(
+      'dv-strict-ok',
+      {
+        path: 'reports/validated.xlsx',
+        strictValidation: true,
+        operations: [{ op: 'setCells', sheet: 'Tasks', cells: { B2: 'Bob' } }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(strictOk.isError).toBeUndefined()
+
+    // 5b. Fail-open on #NAME? rule source (=StatusList in E2) succeeds, while candidate =NO_SUCH_FN() in C3 fails (Review Focus #5)
+    const strictNamedOk = await editTool.execute(
+      'dv-strict-named',
+      {
+        path: 'reports/validated.xlsx',
+        strictValidation: true,
+        operations: [{ op: 'setCells', sheet: 'Tasks', cells: { E2: 'Anything' } }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(strictNamedOk.isError).toBeUndefined()
+
+    const strictBadFn = await editTool.execute(
+      'dv-strict-badfn',
+      {
+        path: 'reports/validated.xlsx',
+        strictValidation: true,
+        operations: [{ op: 'setCells', sheet: 'Tasks', cells: { C3: '=NO_SUCH_FN()' } }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(strictBadFn.isError).toBe(true)
+
+    // 5c. Explicit blank written to allowBlank: false cell (A2) aborts under strictValidation
+    const strictBlank = await editTool.execute(
+      'dv-strict-blank',
+      {
+        path: 'reports/validated.xlsx',
+        strictValidation: true,
+        operations: [{ op: 'setCells', sheet: 'Tasks', cells: { A2: '' } }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(strictBlank.isError).toBe(true)
+
+    // 5d. Interleaved setCells + insertRows tracks shifted coordinates accurately
+    const strictShifted = await editTool.execute(
+      'dv-strict-shift',
+      {
+        path: 'reports/validated.xlsx',
+        strictValidation: true,
+        operations: [
+          { op: 'setCells', sheet: 'Tasks', cells: { C3: 500 } },
+          { op: 'insertRows', sheet: 'Tasks', atRow: 2, count: 1 }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(strictShifted.isError).toBe(true)
+    expect(strictShifted.content[0]!.text).toContain('C4')
+
+    // 6. clearDataValidation (partial and full sheet)
+    const clearPartial = await editTool.execute(
+      'dv-clear-partial',
+      {
+        path: 'reports/validated.xlsx',
+        operations: [{ op: 'clearDataValidation', sheet: 'Tasks', range: 'C2:C20' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(clearPartial.isError).toBeUndefined()
+    expect(clearPartial.content[0]!.text).toContain('4 validations')
+
+    const clearAll = await editTool.execute(
+      'dv-clear-all',
+      {
+        path: 'reports/validated.xlsx',
+        operations: [{ op: 'clearDataValidation', sheet: 'Tasks' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(clearAll.isError).toBeUndefined()
+    expect(clearAll.content[0]!.text).not.toContain('validation')
+  })
 })
