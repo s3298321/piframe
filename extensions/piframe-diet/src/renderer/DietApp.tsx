@@ -332,6 +332,8 @@ export function DietApp({ ctx }: DietAppProps): JSX.Element {
             {activeBatchCount > 0 && (
               <span
                 className="diet-header-badge-dot"
+                role="img"
+                title={`${activeBatchCount} in progress`}
                 aria-label={`${activeBatchCount} in progress`}
               />
             )}

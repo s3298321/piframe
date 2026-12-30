@@ -171,10 +171,10 @@
   background: color-mix(in srgb, var(--fg) 10%, transparent);
 }
 
-.diet-header-pill-btn {
+.diet-header-pill-btn .pf-btn-label {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 6px;
 }
 
 .diet-header-pill-btn.is-active {
@@ -183,10 +183,10 @@
 
 .diet-header-badge-dot {
   display: inline-block;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--warn);
   flex: none;
 }
 
