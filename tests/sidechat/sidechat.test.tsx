@@ -9,7 +9,7 @@ import type {
   PiStreamEvent,
   PiToolActivity
 } from '../../src/shared/types'
-import SideChatPanel from '../../src/renderer/sidechat/SideChatPanel'
+import SideChatPanel, { VoiceTurnView } from '../../src/renderer/sidechat/SideChatPanel'
 import { usePiChat, type PiChatState } from '../../src/renderer/sidechat/usePiChat'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -428,6 +428,222 @@ describe('SideChatPanel', () => {
     // Turn 3: second answer has no leaked tools
     expect(assistantTurns[2]!.textContent).toContain('Plain answer.')
     expect(assistantTurns[2]!.querySelector('.chat-tool-summary-toggle')).toBeNull()
+  })
+
+  it('shows only currently running live tool calls during a turn and keeps all completed calls in the post-turn disclosure', () => {
+    const doneRead1: PiToolActivity = {
+      toolCallId: 'tc-r1',
+      toolName: 'read',
+      status: 'done',
+      startedAt: 1001,
+      endedAt: 1002
+    }
+    const errGrep: PiToolActivity = {
+      toolCallId: 'tc-g1',
+      toolName: 'grep',
+      status: 'error',
+      isError: true,
+      startedAt: 1003,
+      endedAt: 1004
+    }
+    const runningEdit: PiToolActivity = {
+      toolCallId: 'tc-e1',
+      toolName: 'excel_edit',
+      status: 'running',
+      startedAt: 1005
+    }
+
+    // Mid-turn: 2 finished tools + 1 running tool -> only running tool renders live.
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({
+            streaming: true,
+            streamingText: '',
+            messages: [
+              { id: 'u1', role: 'user', text: 'simplify workbook', timestamp: 1000 },
+              {
+                id: 'a-1',
+                role: 'assistant',
+                text: '',
+                toolCalls: [doneRead1, errGrep],
+                timestamp: 1001
+              }
+            ],
+            liveTools: [doneRead1, errGrep, runningEdit]
+          })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const liveCards = Array.from(container.querySelectorAll('.project-tool-card'))
+    expect(liveCards).toHaveLength(1)
+    expect(liveCards[0]!.textContent).toContain('excel_edit')
+    expect(liveCards[0]!.textContent).toContain('Running')
+    expect(container.querySelector('.chat-tool-summary-toggle')).toBeNull()
+
+    // Inter-tool gap: excel_edit finishes while still answering and before next text/thinking arrives.
+    const doneEdit: PiToolActivity = { ...runningEdit, status: 'done', endedAt: 1006 }
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({
+            streaming: true,
+            streamingText: null,
+            messages: [
+              { id: 'u1', role: 'user', text: 'simplify workbook', timestamp: 1000 },
+              {
+                id: 'a-1',
+                role: 'assistant',
+                text: '',
+                toolCalls: [doneRead1, errGrep],
+                timestamp: 1001
+              },
+              {
+                id: 'a-2',
+                role: 'assistant',
+                text: '',
+                toolCalls: [doneEdit],
+                timestamp: 1005
+              }
+            ],
+            liveTools: [doneRead1, errGrep, doneEdit]
+          })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    expect(container.querySelectorAll('.project-tool-card')).toHaveLength(0)
+    expect(container.querySelector('.chat-typing')).not.toBeNull()
+    expect(container.querySelector('.chat-tool-summary-toggle')).toBeNull()
+
+    // Finished turn: all 3 tools appear inside the collapsible post-turn disclosure.
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({
+            streaming: false,
+            streamingText: null,
+            messages: [
+              { id: 'u1', role: 'user', text: 'simplify workbook', timestamp: 1000 },
+              {
+                id: 'a-1',
+                role: 'assistant',
+                text: '',
+                toolCalls: [doneRead1, errGrep],
+                timestamp: 1001
+              },
+              {
+                id: 'a-2',
+                role: 'assistant',
+                text: '',
+                toolCalls: [doneEdit],
+                timestamp: 1005
+              },
+              {
+                id: 'a-final',
+                role: 'assistant',
+                text: 'Workbook simplified.',
+                timestamp: 1010
+              }
+            ],
+            liveTools: []
+          })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const toggle = container.querySelector<HTMLButtonElement>('.chat-tool-summary-toggle')
+    expect(toggle).not.toBeNull()
+    expect(toggle!.textContent).toContain('3 tool calls')
+    expect(container.querySelectorAll('.project-tool-card')).toHaveLength(0)
+    act(() => {
+      toggle!.click()
+    })
+    expect(container.querySelectorAll('.project-tool-card')).toHaveLength(3)
+  })
+
+  it('filters VoiceTurnView live tools and nested childTools to currently running entries only', () => {
+    act(() => {
+      root.render(
+        <VoiceTurnView
+          thinking={false}
+          turn={{
+            id: 'vt-1',
+            userText: 'check files',
+            userFinal: true,
+            preambleText: '',
+            assistantText: '',
+            assistantFinal: false,
+            delegating: true,
+            tools: [
+              {
+                toolCallId: 'tc-done',
+                toolName: 'read',
+                status: 'done',
+                startedAt: 1000,
+                endedAt: 1001
+              },
+              {
+                toolCallId: 'tc-parent',
+                toolName: 'delegate',
+                status: 'running',
+                startedAt: 1002,
+                childTools: [
+                  {
+                    toolCallId: 'tc-child-done',
+                    toolName: 'ls',
+                    status: 'done',
+                    startedAt: 1003,
+                    endedAt: 1004
+                  },
+                  {
+                    toolCallId: 'tc-child-running',
+                    toolName: 'excel_edit',
+                    status: 'running',
+                    startedAt: 1005
+                  }
+                ]
+              }
+            ]
+          }}
+        />
+      )
+    })
+
+    const cards = Array.from(container.querySelectorAll('.project-tool-card'))
+    expect(cards).toHaveLength(2)
+    expect(container.textContent).toContain('delegate')
+    expect(container.textContent).toContain('excel_edit')
+    expect(container.textContent).not.toContain('read')
+    expect(container.textContent).not.toContain('ls')
   })
 
   it('fetches full tool output on demand when expanding a truncated tool card and caches the result', async () => {

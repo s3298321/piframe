@@ -415,6 +415,22 @@ function getTopLevelTools(tools: readonly PiToolActivity[]): PiToolActivity[] {
   return deduped.filter((tool) => !childIds.has(tool.toolCallId))
 }
 
+function filterRunningTools(tools: readonly PiToolActivity[]): PiToolActivity[] {
+  const result: PiToolActivity[] = []
+  for (const tool of tools) {
+    const runningChildren = tool.childTools?.length ? filterRunningTools(tool.childTools) : []
+    if (tool.status === 'running' || runningChildren.length > 0) {
+      if (tool.childTools?.length) {
+        const { childTools: _allChildren, ...rest } = tool
+        result.push(runningChildren.length > 0 ? { ...rest, childTools: runningChildren } : rest)
+      } else {
+        result.push(tool)
+      }
+    }
+  }
+  return result
+}
+
 function ToolActivityCard({
   activity,
   sessionId
@@ -902,7 +918,8 @@ export function VoiceTurnView({
   const userText = turn.userText.trim()
   const preambleText = turn.preambleText.trim()
   const assistantText = turn.assistantText.trim()
-  const showTools = !assistantText && !turn.assistantFinal && turn.tools.length > 0
+  const runningTools = filterRunningTools(turn.tools)
+  const showTools = !assistantText && !turn.assistantFinal && runningTools.length > 0
   const hasAssistant = Boolean(
     preambleText || assistantText || showTools || turn.delegating || thinking
   )
@@ -923,7 +940,7 @@ export function VoiceTurnView({
           {preambleText && (
             <div className="chat-body voice-transcript-stream">{preambleText}</div>
           )}
-          {showTools && <ToolActivityList tools={turn.tools} />}
+          {showTools && <ToolActivityList tools={runningTools} />}
           {assistantText ? (
             turn.assistantFinal ? (
               <div className="chat-answer">
@@ -1208,6 +1225,8 @@ export default function SideChatPanel({
     [chat.liveTools, pendingChatBlockToolCallId, renderedCustomToolCallIds]
   )
 
+  const runningLiveTools = useMemo(() => filterRunningTools(visibleLiveTools), [visibleLiveTools])
+
   const displayTurns = useMemo(
     () =>
       buildDisplayTurns(
@@ -1327,6 +1346,7 @@ export default function SideChatPanel({
         chat.messages.at(-1)?.toolCalls?.length ?? 0,
         chat.streamingText?.length ?? 0,
         visibleLiveTools.length,
+        runningLiveTools.length,
         chat.pendingChatBlockRequest?.requestId ?? null,
         chat.pendingExtensionDialog?.requestId ?? null,
         chat.error
@@ -1336,6 +1356,7 @@ export default function SideChatPanel({
       chat.messages,
       chat.streamingText,
       visibleLiveTools.length,
+      runningLiveTools.length,
       chat.pendingChatBlockRequest?.requestId,
       chat.pendingExtensionDialog?.requestId,
       chat.error
@@ -2169,11 +2190,13 @@ export default function SideChatPanel({
 
             {(() => {
               const hasStreamingText = Boolean(chat.streamingText?.trim())
-              const showLiveTools = !hasStreamingText && visibleLiveTools.length > 0
+              const showLiveTools = !hasStreamingText && runningLiveTools.length > 0
               const showTyping =
                 !hasStreamingText &&
                 !hasPendingInteraction &&
-                (chat.streamingText !== null ||
+                !showLiveTools &&
+                (answering ||
+                  chat.streamingText !== null ||
                   Boolean(chat.streamingThinking) ||
                   visibleLiveTools.length > 0)
               if (!hasStreamingText && !showLiveTools && !showTyping) return null
@@ -2181,7 +2204,9 @@ export default function SideChatPanel({
                 <div
                   className={`chat-turn assistant partial${!hasStreamingText && !showLiveTools ? ' thinking' : ''}`}
                 >
-                  {showLiveTools && <ToolActivityList tools={visibleLiveTools} sessionId={chat.activeId} />}
+                  {showLiveTools && (
+                    <ToolActivityList tools={runningLiveTools} sessionId={chat.activeId} />
+                  )}
                   {hasStreamingText ? (
                     <AssistantMarkdown
                       source={chat.streamingText!}
