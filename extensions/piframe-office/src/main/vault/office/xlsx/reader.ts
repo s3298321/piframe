@@ -605,7 +605,7 @@ function parseSingleDataValidationElement(
   if (showInputMessage) rule.showInputMessage = true
   if (promptTitleRaw !== undefined) rule.promptTitle = decodeXstring(promptTitleRaw)
   if (promptRaw !== undefined) rule.prompt = decodeXstring(promptRaw)
-  if (showErrorMessage) rule.showErrorMessage = true
+  rule.showErrorMessage = showErrorMessage
   if (showErrorMessage || rawErrStyle !== undefined) rule.errorStyle = errorStyle
   if (errorTitleRaw !== undefined) rule.errorTitle = decodeXstring(errorTitleRaw)
   if (errorRaw !== undefined) rule.error = decodeXstring(errorRaw)

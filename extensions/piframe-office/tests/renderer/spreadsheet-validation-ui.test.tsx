@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -705,5 +707,95 @@ describe('SpreadsheetEditor Data Validation UI', () => {
     await flushUi()
     const afterUndo = onChange.mock.calls.at(-1)![0] as SpreadsheetWorkbookData
     expect(afterUndo.sheets[0]!.dataValidations).toHaveLength(2)
+  })
+
+  it('uses valid theme CSS tokens, toggles chevron cleanly, closes dropdown on scroll, flips prompt near bottom, and resets formula on Allow change', async () => {
+    // Critical #1: spreadsheet-editor.css must use --card / --fg (never undefined --bg-elevated / --surface / --text)
+    const css = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/components/spreadsheet-editor.css'),
+      'utf8'
+    )
+    expect(css).not.toContain('--bg-elevated')
+    expect(css).not.toContain('--surface')
+    expect(css).not.toContain('var(--text)')
+
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Tasks',
+          cells: {},
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 40,
+          colCount: 10,
+          dataValidations: [
+            {
+              ranges: [{ startRow: 0, startCol: 0, endRow: 30, endCol: 0 }],
+              type: 'list',
+              formula1: '"Open,Closed"',
+              allowBlank: true,
+              showDropDown: true,
+              showInputMessage: true,
+              promptTitle: 'Status',
+              prompt: 'Pick one'
+            }
+          ]
+        }
+      ]
+    }
+    renderEditor(wb)
+    await flushUi()
+
+    // Important #3: clicking chevron twice toggles dropdown open then closed
+    clickCell(host, 0, 0)
+    await flushUi()
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Open dropdown list"]')!
+    act(() => {
+      trigger.click()
+    })
+    await flushUi()
+    expect(document.querySelector('[role="listbox"]')).toBeTruthy()
+    act(() => {
+      trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+      trigger.click()
+    })
+    await flushUi()
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
+
+    // Important #5: scrolling grid viewport closes open dropdown
+    act(() => {
+      trigger.click()
+    })
+    await flushUi()
+    expect(document.querySelector('[role="listbox"]')).toBeTruthy()
+    const viewport = host.querySelector<HTMLElement>('.sheet-grid-viewport')!
+    act(() => {
+      viewport.dispatchEvent(new Event('scroll', { bubbles: false }))
+    })
+    await flushUi()
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
+
+    // Important #6: prompt flips above when active cell is near bottom of viewport (row 22 * 26px = 572px vs height 600px)
+    clickCell(host, 22, 0)
+    await flushUi()
+    const promptEl = host.querySelector<HTMLElement>('.sheet-dv-prompt')!
+    expect(promptEl).toBeTruthy()
+    expect(promptEl.classList.contains('sheet-dv-prompt--above')).toBe(true)
+
+    // Important #7: switching Allow from list to whole clears incompatible formula1
+    act(() => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Data validation"]')!.click()
+    })
+    await flushUi()
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    const allowSelect = dialog.querySelector<HTMLSelectElement>('select[aria-label="Allow"]')!
+    act(() => {
+      allowSelect.value = 'whole'
+      allowSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushUi()
+    const minInput = dialog.querySelector<HTMLInputElement>('input[aria-label="Minimum"]')!
+    expect(minInput.value).toBe('')
   })
 })

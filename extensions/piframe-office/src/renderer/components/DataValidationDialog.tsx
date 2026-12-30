@@ -308,6 +308,14 @@ export function DataValidationDialog({
                 value={type}
                 onChange={(event) => {
                   const nextType = event.target.value as SpreadsheetDataValidationType
+                  const compatibleNumeric =
+                    (type === 'whole' || type === 'decimal') &&
+                    (nextType === 'whole' || nextType === 'decimal')
+                  if (nextType !== type && !compatibleNumeric) {
+                    setFormula1('')
+                    setFormula2('')
+                    setFormulaDirty(false)
+                  }
                   setType(nextType)
                   setFormError(null)
                 }}

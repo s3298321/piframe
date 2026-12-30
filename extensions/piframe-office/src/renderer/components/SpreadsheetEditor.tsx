@@ -1391,6 +1391,7 @@ export function SpreadsheetEditor({
   const handleViewportScroll = useCallback((): void => {
     const el = viewportRef.current
     if (!el) return
+    setDvDropdown(null)
     setViewport({
       scrollLeft: el.scrollLeft,
       scrollTop: el.scrollTop,
@@ -2606,23 +2607,40 @@ export function SpreadsheetEditor({
               !editing &&
               !dvDropdown &&
               !contextMenu &&
-              !pendingValidationAlert && (
-                <div
-                  className="sheet-dv-prompt"
-                  role="status"
-                  style={{
-                    left: activeCellBox.left,
-                    top: activeCellBox.top + activeCellBox.height + 4
-                  }}
-                >
-                  {activeCellValidation.promptTitle && (
-                    <div className="sheet-dv-prompt-title">{activeCellValidation.promptTitle}</div>
-                  )}
-                  {activeCellValidation.prompt && (
-                    <div className="sheet-dv-prompt-body">{activeCellValidation.prompt}</div>
-                  )}
-                </div>
-              )}
+              !pendingValidationAlert &&
+              (() => {
+                const visibleBottom = viewport.scrollTop + viewport.height - COL_HEADER_HEIGHT
+                const flipAbove =
+                  activeCellBox.top + activeCellBox.height + 84 > visibleBottom &&
+                  activeCellBox.top > viewport.scrollTop + 64
+                const maxLeft = Math.max(
+                  viewport.scrollLeft + 4,
+                  viewport.scrollLeft + viewport.width - ROW_HEADER_WIDTH - 284
+                )
+                const clampedLeft = Math.max(
+                  viewport.scrollLeft + 4,
+                  Math.min(activeCellBox.left, maxLeft)
+                )
+                return (
+                  <div
+                    className={`sheet-dv-prompt${flipAbove ? ' sheet-dv-prompt--above' : ''}`}
+                    role="status"
+                    style={{
+                      left: clampedLeft,
+                      top: flipAbove
+                        ? activeCellBox.top - 4
+                        : activeCellBox.top + activeCellBox.height + 4
+                    }}
+                  >
+                    {activeCellValidation.promptTitle && (
+                      <div className="sheet-dv-prompt-title">{activeCellValidation.promptTitle}</div>
+                    )}
+                    {activeCellValidation.prompt && (
+                      <div className="sheet-dv-prompt-body">{activeCellValidation.prompt}</div>
+                    )}
+                  </div>
+                )
+              })()}
 
             {editing && !editing.fromFormulaBar && (
               <input

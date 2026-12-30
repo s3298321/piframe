@@ -74,6 +74,9 @@ export function DataValidationDropdown({
     const onPointerDown = (event: PointerEvent): void => {
       if (ownerRoot?.closest('[inert]')) return
       const target = event.target as Node | null
+      if (target instanceof Element && target.closest('.sheet-dv-dropdown-btn')) {
+        return
+      }
       if (popoverRef.current && target && !popoverRef.current.contains(target)) {
         onClose()
       }

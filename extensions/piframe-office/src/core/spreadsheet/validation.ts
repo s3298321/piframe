@@ -536,6 +536,18 @@ function validateResolvedCandidate(
       value: candidateValue ?? null
     })
     if (evaluated.errorCode === '#NAME?') {
+      if (candidateValue === '#NAME?') {
+        const probe = evaluateWorkbookExpression(wb, sheetIndex, row, col, shifted, {
+          sheetIdx: sheetIndex,
+          row,
+          col,
+          value: 0
+        })
+        if (probe.errorCode === '#NAME?') {
+          return { valid: true, rule, skippedReason: 'unresolved-name' }
+        }
+        return makeFailure(rule)
+      }
       return { valid: true, rule, skippedReason: 'unresolved-name' }
     }
     if (evaluated.errorCode) {

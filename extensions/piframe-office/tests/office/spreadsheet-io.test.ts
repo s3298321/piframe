@@ -1314,4 +1314,29 @@ describe('xlsx dataValidations round-trip and patching', () => {
     const dvEl = findChildren(findChild(outRoot, 'dataValidations')!, 'dataValidation')[0]!
     expect(getAttr(dvEl, 'sqref')).toBe('B:B 2:2')
   })
+
+  it('preserves showErrorMessage: false when omitted or "0" in OOXML without mutating to "1" on save', async () => {
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, 'Yes')])])]),
+      el('dataValidations', { count: 2 }, [
+        el('dataValidation', { type: 'list', allowBlank: '1', sqref: 'A1' }, [
+          el('formula1', null, '"Yes,No"')
+        ]),
+        el('dataValidation', { type: 'list', showErrorMessage: '0', sqref: 'A2' }, [
+          el('formula1', null, '"Yes,No"')
+        ])
+      ])
+    ])
+    const rawBuf = buildRawXlsxArchive({ sheets: [{ name: 'Sheet1', xml: sheetXml }] })
+    const { workbook } = await readXlsxBuffer(rawBuf)
+    expect(workbook.sheets[0]!.dataValidations![0]!.showErrorMessage).toBe(false)
+    expect(workbook.sheets[0]!.dataValidations![1]!.showErrorMessage).toBe(false)
+
+    const savedBuf = await writeXlsxBuffer(workbook, rawBuf)
+    const savedZip = await ZipArchive.fromBuffer(savedBuf)
+    const savedRoot = parseXml(savedZip.readText('xl/worksheets/sheet1.xml')!)
+    const savedDvs = findChildren(findChild(savedRoot, 'dataValidations')!, 'dataValidation')
+    expect(getAttr(savedDvs[0]!, 'showErrorMessage')).toBeUndefined()
+    expect(getAttr(savedDvs[1]!, 'showErrorMessage')).toBeUndefined()
+  })
 })

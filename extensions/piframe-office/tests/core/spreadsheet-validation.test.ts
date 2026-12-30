@@ -392,6 +392,26 @@ describe('core validation engine', () => {
     // Candidate cell formula returning #NAME? against a valid whole rule still fails (Review Focus #5)
     const rBadCandidate = validateCellInput(wb, 0, 1, 1, '=NO_SUCH_FN()')
     expect(rBadCandidate.valid).toBe(false)
+
+    // Valid custom rule receiving candidate =NO_SUCH_FN() must fail closed, while custom rule with unresolved name fails open
+    const customWb = makeWbWithRules([
+      {
+        ranges: [{ startRow: 1, startCol: 0, endRow: 10, endCol: 0 }],
+        type: 'custom',
+        formula1: 'A2>0',
+        allowBlank: true
+      },
+      {
+        ranges: [{ startRow: 1, startCol: 1, endRow: 10, endCol: 1 }],
+        type: 'custom',
+        formula1: 'UnknownNamedRange>0',
+        allowBlank: true
+      }
+    ])
+    expect(validateCellInput(customWb, 0, 1, 0, '=NO_SUCH_FN()').valid).toBe(false)
+    const customUnresolved = validateCellInput(customWb, 0, 1, 1, '5')
+    expect(customUnresolved.valid).toBe(true)
+    expect(customUnresolved.skippedReason).toBe('unresolved-name')
   })
 
   it('findInvalidCells scans only populated cells and handles full-column rules instantaneously', () => {
