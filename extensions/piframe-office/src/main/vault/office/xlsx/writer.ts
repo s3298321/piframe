@@ -235,9 +235,46 @@ interface ColSegment {
   attrs: Record<string, string>
 }
 
+function attrsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (const k of keysA) {
+    if (a[k] !== b[k]) return false
+  }
+  return true
+}
+
+function splitAndPatchColSegment(
+  segments: ColSegment[],
+  col1: number,
+  updater: (matchedAttrs: Record<string, string> | null) => Record<string, string>
+): ColSegment[] {
+  const nextSegments: ColSegment[] = []
+  let matchedAttrs: Record<string, string> | null = null
+
+  for (const seg of segments) {
+    if (col1 < seg.min || col1 > seg.max) {
+      nextSegments.push(seg)
+      continue
+    }
+    if (seg.min < col1) {
+      nextSegments.push({ min: seg.min, max: col1 - 1, attrs: { ...seg.attrs } })
+    }
+    matchedAttrs = { ...seg.attrs }
+    if (seg.max > col1) {
+      nextSegments.push({ min: col1 + 1, max: seg.max, attrs: { ...seg.attrs } })
+    }
+  }
+
+  nextSegments.push({ min: col1, max: col1, attrs: updater(matchedAttrs) })
+  return nextSegments
+}
+
 function patchColsElement(
   existingColsEl: XmlElement | undefined,
-  colWidths: Record<number, number>
+  colWidths: Record<number, number>,
+  hiddenCols?: readonly number[]
 ): XmlElement | undefined {
   let segments: ColSegment[] = []
 
@@ -251,7 +288,13 @@ function patchColsElement(
         const attrs = { ...colEl.attrs }
         delete attrs.min
         delete attrs.max
-        segments.push({ min, max, attrs })
+        // Authoritatively clear `hidden` on modeled spans (<= 1024); preserve trailing full-sheet spans (> 1024).
+        if (max - min + 1 <= 1024) {
+          delete attrs.hidden
+        }
+        if (Object.keys(attrs).length > 0) {
+          segments.push({ min, max, attrs })
+        }
       }
     }
   }
@@ -273,30 +316,24 @@ function patchColsElement(
 
   for (const { col1, widthPx } of targetCols) {
     const excelWidth = String(pxToExcelColWidth(widthPx))
-    const nextSegments: ColSegment[] = []
-    let matchedAttrs: Record<string, string> | null = null
-
-    for (const seg of segments) {
-      if (col1 < seg.min || col1 > seg.max) {
-        nextSegments.push(seg)
-        continue
-      }
-      if (seg.min < col1) {
-        nextSegments.push({ min: seg.min, max: col1 - 1, attrs: { ...seg.attrs } })
-      }
-      matchedAttrs = { ...seg.attrs }
-      if (seg.max > col1) {
-        nextSegments.push({ min: col1 + 1, max: seg.max, attrs: { ...seg.attrs } })
-      }
-    }
-
-    const updatedAttrs: Record<string, string> = {
-      ...(matchedAttrs ?? {}),
+    segments = splitAndPatchColSegment(segments, col1, (matched) => ({
+      ...(matched ?? {}),
       width: excelWidth,
       customWidth: '1'
-    }
-    nextSegments.push({ min: col1, max: col1, attrs: updatedAttrs })
-    segments = nextSegments
+    }))
+  }
+
+  // Apply each hidden column (supplying default Excel width when absent so Excel opens cleanly).
+  const targetHiddenCols = [...new Set((hiddenCols ?? []).filter((c) => Number.isInteger(c) && c >= 0))]
+    .map((c) => c + 1)
+    .sort((a, b) => a - b)
+
+  for (const col1 of targetHiddenCols) {
+    segments = splitAndPatchColSegment(segments, col1, (matched) => ({
+      ...(matched ?? {}),
+      ...(matched?.width ? {} : { width: '12.5' }),
+      hidden: '1'
+    }))
   }
 
   if (segments.length === 0) {
@@ -305,10 +342,21 @@ function patchColsElement(
 
   segments.sort((a, b) => a.min - b.min || a.max - b.max)
 
+  // Coalesce adjacent segments with identical attributes.
+  const coalesced: ColSegment[] = []
+  for (const seg of segments) {
+    const prev = coalesced[coalesced.length - 1]
+    if (prev && prev.max + 1 === seg.min && attrsEqual(prev.attrs, seg.attrs)) {
+      prev.max = seg.max
+    } else {
+      coalesced.push({ min: seg.min, max: seg.max, attrs: { ...seg.attrs } })
+    }
+  }
+
   return el(
     'cols',
     null,
-    segments.map((seg) =>
+    coalesced.map((seg) =>
       el('col', {
         min: seg.min,
         max: seg.max,
@@ -489,7 +537,7 @@ function patchWorksheetXml(
   const wsRoot = existingWsRoot !== null ? cloneElement(existingWsRoot) : createBlankWorksheetRoot()
   let wsChildren = wsRoot.children.filter((c): c is XmlElement => c.type === 'element')
 
-  // 1. Update <sheetViews> tabSelected while preserving frozen panes and view attributes.
+  // 1. Update <sheetViews> tabSelected and frozen <pane> (preserving non-frozen split panes untouched).
   let sheetViewsEl = findChildLocal(wsChildren, 'sheetViews')
   if (sheetViewsEl === undefined) {
     sheetViewsEl = el('sheetViews', null, [
@@ -505,11 +553,55 @@ function patchWorksheetXml(
       }
     }
   }
+  const firstViewEl = findChildLocal(sheetViewsEl, 'sheetView')
+  if (firstViewEl !== undefined) {
+    const freezeRows = sheet.freezePane ? Math.max(0, Math.floor(sheet.freezePane.rows)) : 0
+    const freezeCols = sheet.freezePane ? Math.max(0, Math.floor(sheet.freezePane.cols)) : 0
+    const viewChildren = firstViewEl.children.filter((c): c is XmlElement => c.type === 'element')
+    const existingPane = viewChildren.find((c) => getLocalName(c.name) === 'pane')
+    const existingPaneState = existingPane ? getAttrLocal(existingPane, 'state') : undefined
+    const existingIsFrozen = existingPaneState === 'frozen' || existingPaneState === 'frozenSplit'
+
+    if (freezeRows > 0 || freezeCols > 0) {
+      const activePane =
+        freezeRows > 0 && freezeCols > 0
+          ? 'bottomRight'
+          : freezeRows > 0
+            ? 'bottomLeft'
+            : 'topRight'
+      const topLeftCell = formatA1(freezeRows, freezeCols)
+      const paneEl = el('pane', {
+        ...(freezeCols > 0 ? { xSplit: freezeCols } : {}),
+        ...(freezeRows > 0 ? { ySplit: freezeRows } : {}),
+        topLeftCell,
+        activePane,
+        state: 'frozen'
+      })
+      const selEl = el('selection', {
+        pane: activePane,
+        activeCell: topLeftCell,
+        sqref: topLeftCell
+      })
+      const remaining = viewChildren.filter((c) => {
+        const local = getLocalName(c.name)
+        return local !== 'pane' && local !== 'selection'
+      })
+      firstViewEl.children = [paneEl, selEl, ...remaining]
+    } else if (existingIsFrozen) {
+      // Unfrozen: remove frozen <pane> and pane-qualified <selection> children.
+      firstViewEl.children = viewChildren.filter((c) => {
+        const local = getLocalName(c.name)
+        if (local === 'pane') return false
+        if (local === 'selection' && getAttrLocal(c, 'pane') !== undefined) return false
+        return true
+      })
+    }
+  }
   wsChildren = upsertWorksheetChild(wsChildren, 'sheetViews', sheetViewsEl)
 
   // 2. Patch <cols>.
   const existingColsEl = findChildLocal(wsChildren, 'cols')
-  const patchedColsEl = patchColsElement(existingColsEl, sheet.colWidths)
+  const patchedColsEl = patchColsElement(existingColsEl, sheet.colWidths, sheet.hiddenCols)
   wsChildren = upsertWorksheetChild(wsChildren, 'cols', patchedColsEl)
 
   // 3. Deduplicate target merges and compute non-master addresses.

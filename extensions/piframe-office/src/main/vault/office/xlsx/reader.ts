@@ -16,6 +16,7 @@ import type {
   SpreadsheetDataValidationRule,
   SpreadsheetDataValidationType,
   SpreadsheetFilterCriterion,
+  SpreadsheetFreezePane,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
@@ -211,8 +212,25 @@ function parseWorksheet(
   let maxRow = 0
   let maxCol = 0
 
-  // Parse frozen/split pane metadata (validates structure even though SpreadsheetSheetData does not expose it).
-  parseSheetPane(wsRoot)
+  // Parse frozen pane metadata (only state="frozen" or "frozenSplit" uses row/column counts).
+  const parsedPane = parseSheetPane(wsRoot)
+  let freezePane: SpreadsheetFreezePane | undefined
+  if (
+    parsedPane !== undefined &&
+    (parsedPane.state === 'frozen' || parsedPane.state === 'frozenSplit')
+  ) {
+    const fRows =
+      parsedPane.ySplit !== undefined && Number.isFinite(parsedPane.ySplit)
+        ? Math.max(0, Math.floor(parsedPane.ySplit))
+        : 0
+    const fCols =
+      parsedPane.xSplit !== undefined && Number.isFinite(parsedPane.xSplit)
+        ? Math.max(0, Math.floor(parsedPane.xSplit))
+        : 0
+    if (fRows > 0 || fCols > 0) {
+      freezePane = { rows: fRows, cols: fCols }
+    }
+  }
 
   // Parse <mergeCells> first so we can skip non-master merged cells.
   const nonMasterMerged = new Set<string>()
@@ -241,31 +259,46 @@ function parseWorksheet(
     }
   }
 
-  // Parse <cols> widths.
+  // Parse <cols> widths and hidden columns.
+  const hiddenCols: number[] = []
   const colsEl = findChildLocal(wsRoot, 'cols')
   if (colsEl !== undefined) {
     for (const colEl of findChildrenLocal(colsEl, 'col')) {
       const minRaw = getAttrLocal(colEl, 'min')
       const maxRaw = getAttrLocal(colEl, 'max')
-      const widthRaw = getAttrLocal(colEl, 'width')
-      if (minRaw === undefined || maxRaw === undefined || widthRaw === undefined) {
+      if (minRaw === undefined || maxRaw === undefined) {
         continue
       }
       const minCol = Number.parseInt(minRaw, 10)
       const maxColAttr = Number.parseInt(maxRaw, 10)
-      const width = Number.parseFloat(widthRaw)
       if (
         !Number.isInteger(minCol) ||
         !Number.isInteger(maxColAttr) ||
         minCol < 1 ||
-        maxColAttr < minCol ||
-        !Number.isFinite(width) ||
-        width <= 0
+        maxColAttr < minCol
       ) {
         continue
       }
-      // Avoid expanding Excel's full-sheet trailing default <col min="N" max="16384"> spans.
       const span = maxColAttr - minCol + 1
+
+      // Hidden columns: model practical spans (<= 1024); skip trailing full-sheet spans (> 1024)
+      // so writer preserves untouched trailing spans cleanly.
+      const isHidden = parseOoxmlBool(getAttrLocal(colEl, 'hidden'), false)
+      if (isHidden && span <= 1024) {
+        for (let c = minCol; c <= maxColAttr; c += 1) {
+          hiddenCols.push(c - 1)
+        }
+      }
+
+      const widthRaw = getAttrLocal(colEl, 'width')
+      if (widthRaw === undefined) {
+        continue
+      }
+      const width = Number.parseFloat(widthRaw)
+      if (!Number.isFinite(width) || width <= 0) {
+        continue
+      }
+      // Avoid expanding Excel's full-sheet trailing default <col min="N" max="16384"> spans.
       const customWidth = parseOoxmlBool(getAttrLocal(colEl, 'customWidth'), false)
       if (span > 1024 && !customWidth) {
         continue
@@ -485,8 +518,14 @@ function parseWorksheet(
   if (autoFilter !== undefined) {
     sheetData.autoFilter = autoFilter
   }
+  if (freezePane !== undefined) {
+    sheetData.freezePane = freezePane
+  }
   if (hiddenRows.length > 0) {
     sheetData.hiddenRows = [...new Set(hiddenRows)].sort((a, b) => a - b)
+  }
+  if (hiddenCols.length > 0) {
+    sheetData.hiddenCols = [...new Set(hiddenCols)].sort((a, b) => a - b)
   }
   if (dataValidations !== undefined && dataValidations.length > 0) {
     sheetData.dataValidations = dataValidations

@@ -1340,3 +1340,163 @@ describe('xlsx dataValidations round-trip and patching', () => {
     expect(getAttr(savedDvs[1]!, 'showErrorMessage')).toBeUndefined()
   })
 })
+
+
+describe('xlsx freezePane and hiddenCols round-trip and patching', () => {
+  it('round-trips frozen top row, frozen first col, frozen both, and unfreezing on in-place patch', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'TopRow',
+          cells: { A1: { value: 'H1', display: 'H1' } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5,
+          freezePane: { rows: 1, cols: 0 }
+        },
+        {
+          name: 'FirstCol',
+          cells: { A1: { value: 'H1', display: 'H1' } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5,
+          freezePane: { rows: 0, cols: 1 }
+        },
+        {
+          name: 'Both',
+          cells: { A1: { value: 'H1', display: 'H1' } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5,
+          freezePane: { rows: 2, cols: 3 }
+        }
+      ]
+    }
+
+    const buf = await writeXlsxBuffer(wb)
+    const zip = await ZipArchive.fromBuffer(buf)
+
+    const ws1 = parseXml(zip.readText('xl/worksheets/sheet1.xml')!)
+    const pane1 = findDescendant(ws1, 'pane')!
+    expect(getAttr(pane1, 'state')).toBe('frozen')
+    expect(getAttr(pane1, 'ySplit')).toBe('1')
+    expect(getAttr(pane1, 'xSplit')).toBeUndefined()
+    expect(getAttr(pane1, 'topLeftCell')).toBe('A2')
+    expect(getAttr(pane1, 'activePane')).toBe('bottomLeft')
+
+    const ws2 = parseXml(zip.readText('xl/worksheets/sheet2.xml')!)
+    const pane2 = findDescendant(ws2, 'pane')!
+    expect(getAttr(pane2, 'state')).toBe('frozen')
+    expect(getAttr(pane2, 'xSplit')).toBe('1')
+    expect(getAttr(pane2, 'ySplit')).toBeUndefined()
+    expect(getAttr(pane2, 'topLeftCell')).toBe('B1')
+    expect(getAttr(pane2, 'activePane')).toBe('topRight')
+
+    const ws3 = parseXml(zip.readText('xl/worksheets/sheet3.xml')!)
+    const pane3 = findDescendant(ws3, 'pane')!
+    expect(getAttr(pane3, 'xSplit')).toBe('3')
+    expect(getAttr(pane3, 'ySplit')).toBe('2')
+    expect(getAttr(pane3, 'topLeftCell')).toBe('D3')
+    expect(getAttr(pane3, 'activePane')).toBe('bottomRight')
+
+    const { workbook: reread } = await readXlsxBuffer(buf)
+    expect(reread.sheets[0]!.freezePane).toEqual({ rows: 1, cols: 0 })
+    expect(reread.sheets[1]!.freezePane).toEqual({ rows: 0, cols: 1 })
+    expect(reread.sheets[2]!.freezePane).toEqual({ rows: 2, cols: 3 })
+
+    // Unfreezing removes <pane> and pane-qualified <selection> on in-place patch
+    delete reread.sheets[2]!.freezePane
+    const unfrozenBuf = await writeXlsxBuffer(reread, buf)
+    const unfrozenZip = await ZipArchive.fromBuffer(unfrozenBuf)
+    const unfrozenWs3 = parseXml(unfrozenZip.readText('xl/worksheets/sheet3.xml')!)
+    expect(findDescendant(unfrozenWs3, 'pane')).toBeUndefined()
+    const selections = findChildren(findDescendant(unfrozenWs3, 'sheetView')!, 'selection')
+    expect(selections.some((s) => getAttr(s, 'pane') !== undefined)).toBe(false)
+  })
+
+  it('does not misread non-frozen split panes (twips) as freezePane and preserves them on patch', async () => {
+    const splitSheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetViews', null, [
+        el('sheetView', { workbookViewId: 0 }, [
+          el('pane', { state: 'split', xSplit: 2400, ySplit: 1200, topLeftCell: 'C5' })
+        ])
+      ]),
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '1')])])])
+    ])
+    const defaultStateSplitXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetViews', null, [
+        el('sheetView', { workbookViewId: 0 }, [el('pane', { xSplit: 2400, ySplit: 1200 })])
+      ]),
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '2')])])])
+    ])
+
+    const rawBuf = buildRawXlsxArchive({
+      sheets: [
+        { name: 'ExplicitSplit', xml: splitSheetXml },
+        { name: 'OmittedStateSplit', xml: defaultStateSplitXml }
+      ]
+    })
+
+    // Review Focus #1: neither should be misread as frozen rows/cols
+    const { workbook } = await readXlsxBuffer(rawBuf)
+    expect(workbook.sheets[0]!.freezePane).toBeUndefined()
+    expect(workbook.sheets[1]!.freezePane).toBeUndefined()
+
+    const patchedBuf = await writeXlsxBuffer(workbook, rawBuf)
+    const patchedZip = await ZipArchive.fromBuffer(patchedBuf)
+    const patchedPane1 = findDescendant(parseXml(patchedZip.readText('xl/worksheets/sheet1.xml')!), 'pane')
+    const patchedPane2 = findDescendant(parseXml(patchedZip.readText('xl/worksheets/sheet2.xml')!), 'pane')
+    expect(getAttr(patchedPane1!, 'state')).toBe('split')
+    expect(getAttr(patchedPane1!, 'ySplit')).toBe('1200')
+    expect(getAttr(patchedPane2!, 'xSplit')).toBe('2400')
+  })
+
+  it('round-trips hiddenCols without width, splits multi-col spans on unhide, coalesces, and preserves trailing spans > 1024', async () => {
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('cols', null, [
+        el('col', { min: 3, max: 3, hidden: 1 }),
+        el('col', { min: 5, max: 7, width: 14, customWidth: 1, hidden: 1 }),
+        el('col', { min: 11, max: 16384, hidden: 1 })
+      ]),
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '1')])])])
+    ])
+    const rawBuf = buildRawXlsxArchive({ sheets: [{ name: 'Sheet1', xml: sheetXml }] })
+
+    // Review Focus #2 + trailing span rule
+    const { workbook } = await readXlsxBuffer(rawBuf)
+    expect(workbook.sheets[0]!.hiddenCols).toEqual([2, 4, 5, 6])
+
+    // Unhide col F (index 5, 1-based col 6) inside 5..7 span, and hide newly adjacent cols [1, 2, 3]
+    workbook.sheets[0]!.hiddenCols = [1, 2, 3, 4, 6]
+    const patchedBuf = await writeXlsxBuffer(workbook, rawBuf)
+    const patchedZip = await ZipArchive.fromBuffer(patchedBuf)
+    const colsEl = findChild(parseXml(patchedZip.readText('xl/worksheets/sheet1.xml')!), 'cols')!
+    const colEls = findChildren(colsEl, 'col')
+
+    // Trailing span 11..16384 preserved untouched
+    const trailing = colEls.find((c) => getAttr(c, 'min') === '11' && getAttr(c, 'max') === '16384')
+    expect(trailing).toBeDefined()
+    expect(getAttr(trailing!, 'hidden')).toBe('1')
+
+    // Split col 6 (index 5) keeps width="14" without hidden="1"
+    const col6 = colEls.find((c) => getAttr(c, 'min') === '6' && getAttr(c, 'max') === '6')
+    expect(col6).toBeDefined()
+    expect(getAttr(col6!, 'hidden')).toBeUndefined()
+    expect(getAttr(col6!, 'width')).toBe('14')
+
+    // Newly hidden cols 2..4 (indices 1,2,3) coalesced with valid width and hidden="1"
+    const coalesced = colEls.find((c) => getAttr(c, 'min') === '2' && getAttr(c, 'max') === '4')
+    expect(coalesced).toBeDefined()
+    expect(getAttr(coalesced!, 'hidden')).toBe('1')
+    expect(Number(getAttr(coalesced!, 'width'))).toBeGreaterThan(0)
+
+    const { workbook: reread } = await readXlsxBuffer(patchedBuf)
+    expect(reread.sheets[0]!.hiddenCols).toEqual([1, 2, 3, 4, 6])
+  })
+})
