@@ -7,7 +7,7 @@
   margin-block: 8px 14px;
   padding: 16px;
   color: var(--fg);
-  background: var(--card);
+  background: var(--sheet-bg, var(--card));
   border: 1px solid var(--border);
   border-radius: var(--pf-radius-xl, 12px);
   box-shadow: 0 4px 16px rgb(var(--shadow-rgb, 0 0 0) / 0.14);

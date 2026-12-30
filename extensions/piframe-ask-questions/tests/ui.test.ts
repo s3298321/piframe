@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAskQuestionsToolDefinition } from '../index'
 import mount from '../src/questions'
@@ -452,5 +454,10 @@ describe('piframe-ask-questions UI — status & style lifecycle', () => {
     expect(document.getElementById('piframe-ask-questions-styles')).not.toBeNull()
     cleanup2()
     expect(document.getElementById('piframe-ask-questions-styles')).toBeNull()
+  })
+
+  it('uses the darker --sheet-bg surface token for the question card background', () => {
+    const css = readFileSync(path.resolve(__dirname, '../src/styles.css'), 'utf8')
+    expect(css).toMatch(/\.ask-questions\s*\{[^}]*background:\s*var\(--sheet-bg,\s*var\(--card\)\);/)
   })
 })
