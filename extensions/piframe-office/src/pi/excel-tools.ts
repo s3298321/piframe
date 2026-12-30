@@ -3,7 +3,8 @@
  * native zero-dependency OOXML/BIFF8 engine, formula evaluator, and AutoFilter engine.
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
+import path from 'node:path'
 import {
   addSheet,
   applyRangeStyle,
@@ -43,6 +44,12 @@ import {
   type CellRange
 } from '../core/spreadsheet'
 import { readOfficeFile, writeOfficeSpreadsheet } from '../main/vault/office/index'
+import {
+  getLiveSpreadsheetView,
+  resolveLiveSheetIndex,
+  setLiveSpreadsheetView,
+  SPREADSHEET_SELECT_SHEET_EVENT
+} from '../shared/spreadsheet-view-state'
 import type {
   SpreadsheetCellData,
   SpreadsheetCellStyle,
@@ -179,13 +186,52 @@ function parseRequiredRange(raw: unknown, label: string): CellRange {
   return parsed
 }
 
+interface PiframeHostBridge {
+  getVaultPath?: () => string | null
+  emit?: (extensionId: string, event: string, payload?: unknown) => void
+  navigation?: {
+    openFile?: (
+      relPath: string,
+      options?: { sessionId?: string }
+    ) => Promise<{ ok: boolean; error?: string; state?: { path: string; kind: 'file' | 'folder' } }>
+  }
+}
+
+function safeRealpath(target: string): string {
+  const resolved = path.resolve(target)
+  try {
+    return existsSync(resolved) ? realpathSync(resolved) : resolved
+  } catch {
+    return resolved
+  }
+}
+
+function getMatchingHostBridge(vaultPath: string): PiframeHostBridge | null {
+  const bridge = (globalThis as { __PIFRAME__?: PiframeHostBridge }).__PIFRAME__
+  if (!bridge || typeof bridge.getVaultPath !== 'function') return null
+  const hostVault = bridge.getVaultPath()
+  if (typeof hostVault !== 'string' || !hostVault.trim()) return null
+  if (safeRealpath(hostVault) !== safeRealpath(vaultPath)) return null
+  return bridge
+}
+
 function formatSheetOverviewLine(
   sheet: SpreadsheetSheetData,
   index: number,
-  activeIndex: number
+  activeIndex: number,
+  uiActiveIndex: number | null = null
 ): string {
   const { bounds, cellCount, formulaCount } = computePopulatedBounds(sheet)
-  const activeTag = index === activeIndex ? ' (active)' : ''
+  const activeTag =
+    uiActiveIndex !== null
+      ? index === uiActiveIndex
+        ? ' (currently open in UI)'
+        : index === activeIndex
+          ? ' (saved default)'
+          : ''
+      : index === activeIndex
+        ? ' (active)'
+        : ''
   const boundsStr = bounds ? formatRangeRef(bounds) : 'empty'
   const parts = [
     `${boundsStr}`,
@@ -394,11 +440,11 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
     name: 'excel_read',
     label: 'Read Excel',
     description:
-      'Inspect an Excel (.xlsx or .xls) workbook: sheet overview, A1-indexed table view with computed values & formulas, detailed JSON cell map, AutoFilter/merge metadata, or cross-sheet search.',
+      'Inspect an Excel (.xlsx or .xls) workbook: sheet overview, A1-indexed table view with computed values & formulas, detailed JSON cell map, AutoFilter/merge metadata, or cross-sheet search. When the workbook is open in piframe, automatically reports and defaults to the sheet currently open in the UI unless "sheet" is explicitly specified.',
     promptSnippet:
-      'Inspect Excel (.xlsx, .xls) workbooks: sheets, A1-indexed ranges, values, formulas, styles, AutoFilters, and search.',
+      'Inspect Excel (.xlsx, .xls) workbooks: sheets, currently open UI sheet, A1-indexed ranges, values, formulas, styles, AutoFilters, and search.',
     promptGuidelines: [
-      'Use excel_read instead of read or bash scripts when inspecting .xlsx or .xls files.',
+      'Use excel_read instead of read or bash scripts when inspecting .xlsx or .xls files. When a workbook is open in piframe, excel_read automatically identifies and defaults to the sheet currently open in the UI.',
       'For large workbooks, start with mode="overview" or search, then read specific ranges.'
     ],
     parameters: EXCEL_READ_PARAMETERS,
@@ -424,10 +470,18 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
         }
 
         const wb = recalculateWorkbook(loaded.workbook)
-        const activeIdx = Math.min(
+        const diskActiveIdx = Math.min(
           Math.max(0, wb.activeSheetIndex ?? 0),
           Math.max(0, wb.sheets.length - 1)
         )
+        const liveView = getLiveSpreadsheetView(resolved.vaultPath, resolved.relPath)
+        const uiActiveIdx = resolveLiveSheetIndex(wb, liveView)
+        const defaultSheetIdx = uiActiveIdx ?? diskActiveIdx
+        const uiActiveSheet =
+          uiActiveIdx !== null
+            ? { index: uiActiveIdx, name: wb.sheets[uiActiveIdx]!.name }
+            : null
+
         const mode = params.mode ?? 'table'
         const includeFormulas = params.includeFormulas ?? true
         const includeStyles = params.includeStyles ?? false
@@ -439,8 +493,15 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
 
         const headerLines: string[] = [
           `**Workbook:** \`${loaded.path}\` (${loaded.format.toUpperCase()}, hash: \`${loaded.hash}\`)`,
+          ...(uiActiveSheet
+            ? [
+                `**Currently open sheet in UI:** [${uiActiveSheet.index}] **${uiActiveSheet.name}**`
+              ]
+            : []),
           `**Sheets (${wb.sheets.length}):**`,
-          ...wb.sheets.map((s, idx) => formatSheetOverviewLine(s, idx, activeIdx))
+          ...wb.sheets.map((s, idx) =>
+            formatSheetOverviewLine(s, idx, diskActiveIdx, uiActiveIdx)
+          )
         ]
         if (loaded.warnings.length > 0) {
           headerLines.push(
@@ -454,7 +515,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
           const searchFormulas = params.searchFormulas ?? true
           const targetSheetIndices =
             params.sheet !== undefined
-              ? [resolveSheetIndex(wb, params.sheet, activeIdx)]
+              ? [resolveSheetIndex(wb, params.sheet, defaultSheetIdx)]
               : wb.sheets.map((_, idx) => idx)
 
           const hits: Array<{
@@ -516,6 +577,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
           return okResult(bounded.text, {
             path: loaded.path,
             hash: loaded.hash,
+            uiActiveSheet,
             matchCount: hits.length,
             truncated: bounded.truncated
           })
@@ -535,13 +597,14 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
           return okResult(`${headerLines.join('\n')}${extra}`, {
             path: loaded.path,
             hash: loaded.hash,
+            uiActiveSheet,
             sheetCount: wb.sheets.length,
             sheets: wb.sheets.map((s) => s.name)
           })
         }
 
         // Table or Cells mode for one sheet
-        const targetIdx = resolveSheetIndex(wb, params.sheet, activeIdx)
+        const targetIdx = resolveSheetIndex(wb, params.sheet, defaultSheetIdx)
         const sheet = wb.sheets[targetIdx]!
         const { bounds } = computePopulatedBounds(sheet)
         const requestedRange = params.range ? parseRequiredRange(params.range, 'range') : bounds
@@ -552,6 +615,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
             {
               path: loaded.path,
               hash: loaded.hash,
+              uiActiveSheet,
               sheet: sheet.name,
               rowsReturned: 0
             }
@@ -618,6 +682,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
           return okResult(bounded.text, {
             path: loaded.path,
             hash: loaded.hash,
+            uiActiveSheet,
             sheet: sheet.name,
             range: rangeLabel,
             cellCount: Object.keys(cellsOut).length,
@@ -639,6 +704,7 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
         return okResult(bounded.text, {
           path: loaded.path,
           hash: loaded.hash,
+          uiActiveSheet,
           sheet: sheet.name,
           range: rangeLabel,
           rowsReturned: view.rowsReturned,
@@ -993,6 +1059,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
           const opSummaries: string[] = []
           let formulasDirty = false
           let hasRecalculated = false
+          let explicitSetActiveSheet = false
 
           const flushRecalc = (): void => {
             if (!formulasDirty) return
@@ -1400,6 +1467,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
               case 'setActiveSheet': {
                 const sIdx = getTargetSheetIdx(rawOp.sheet)
                 wb = { ...wb, activeSheetIndex: sIdx }
+                explicitSetActiveSheet = true
                 opSummaries.push(`setActiveSheet("${wb.sheets[sIdx]!.name}")`)
                 break
               }
@@ -1575,6 +1643,23 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
             Math.max(0, wb.activeSheetIndex ?? 0),
             Math.max(0, wb.sheets.length - 1)
           )
+          if (!dryRun && explicitSetActiveSheet && wb.sheets[activeIdx]) {
+            const targetSheetName = wb.sheets[activeIdx]!.name
+            setLiveSpreadsheetView(resolved.vaultPath, resolved.relPath, {
+              sheetIndex: activeIdx,
+              sheetName: targetSheetName,
+              source: 'agent'
+            })
+            getMatchingHostBridge(resolved.vaultPath)?.emit?.(
+              'piframe-office',
+              SPREADSHEET_SELECT_SHEET_EVENT,
+              {
+                relPath: resolved.relPath,
+                sheetIndex: activeIdx,
+                sheetName: targetSheetName
+              }
+            )
+          }
           const lines: string[] = [
             dryRun
               ? `**Dry run succeeded** for \`${resolved.relPath}\` (${format.toUpperCase()}, no file written)`
@@ -1607,6 +1692,113 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
             formulaErrorCount: formulaErrors.length
           })
         })
+      } catch (cause: unknown) {
+        return errorResult(formatErrorMessage(cause))
+      }
+    }
+  }
+}
+
+// =============================================================================
+// excel_open_sheet
+// =============================================================================
+
+interface ExcelOpenSheetParams {
+  path: string
+  sheet: string | number
+}
+
+export const EXCEL_OPEN_SHEET_PARAMETERS: Record<string, unknown> = {
+  type: 'object',
+  required: ['path', 'sheet'],
+  properties: {
+    path: {
+      type: 'string',
+      description: 'Path to the .xlsx or .xls workbook relative to the workspace root.'
+    },
+    sheet: {
+      anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }],
+      description: 'Sheet name or 0-based sheet index to open and focus in the Spreadsheet Editor.'
+    }
+  },
+  additionalProperties: false
+}
+
+export function createExcelOpenSheetTool(): PiToolDefinition<
+  ExcelOpenSheetParams,
+  Record<string, unknown>
+> {
+  return {
+    name: 'excel_open_sheet',
+    label: 'Open Excel Sheet',
+    description:
+      'Open an Excel (.xlsx or .xls) workbook in the piframe Spreadsheet Editor and switch directly to a specific sheet tab without modifying the workbook file on disk.',
+    promptSnippet:
+      'Open an Excel workbook in piframe and switch directly to a specific sheet tab without editing the file.',
+    promptGuidelines: [
+      'Use excel_open_sheet when the user asks to view, jump to, or open a specific sheet tab in an Excel workbook.'
+    ],
+    parameters: EXCEL_OPEN_SHEET_PARAMETERS,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false
+    },
+    executionMode: 'sequential',
+    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+      try {
+        const resolved = resolveToolFilePath(ctx, params?.path, EXCEL_EXTENSIONS, {
+          mustExist: true
+        })
+        if (params?.sheet === undefined || params?.sheet === null || params?.sheet === '') {
+          return errorResult('"sheet" must be a sheet name or 0-based sheet index.')
+        }
+
+        const loaded = await readOfficeFile(resolved.vaultPath, resolved.relPath)
+        if (loaded.kind !== 'spreadsheet') {
+          return errorResult(`Cannot open sheet in "${resolved.relPath}": file is not a readable spreadsheet.`)
+        }
+
+        const sheetIndex = resolveSheetIndex(loaded.workbook, params.sheet)
+        const sheetName = loaded.workbook.sheets[sheetIndex]!.name
+
+        const host = getMatchingHostBridge(resolved.vaultPath)
+        if (!host?.navigation?.openFile) {
+          return errorResult(
+            'Opening a specific spreadsheet tab requires the piframe desktop app with this vault open.'
+          )
+        }
+
+        setLiveSpreadsheetView(resolved.vaultPath, resolved.relPath, {
+          sheetIndex,
+          sheetName,
+          source: 'agent'
+        })
+
+        const sessionId = ctx?.ui?.piframe?.sessionId
+        const navResult = await host.navigation.openFile(
+          resolved.relPath,
+          sessionId ? { sessionId } : undefined
+        )
+        if (!navResult.ok) {
+          return errorResult(navResult.error || `Failed to open "${resolved.relPath}" in piframe.`)
+        }
+
+        host.emit?.('piframe-office', SPREADSHEET_SELECT_SHEET_EVENT, {
+          relPath: resolved.relPath,
+          sheetIndex,
+          sheetName
+        })
+
+        return okResult(
+          `Opened sheet **${sheetName}** (index ${sheetIndex}) in \`${resolved.relPath}\`.`,
+          {
+            path: resolved.relPath,
+            sheetIndex,
+            sheetName
+          }
+        )
       } catch (cause: unknown) {
         return errorResult(formatErrorMessage(cause))
       }

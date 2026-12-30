@@ -50,6 +50,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
           <SpreadsheetEditor
             file={file}
             vaultPath={ctx.vaultPath}
+            rpc={ctx.rpc}
             reloadVersion={reloadVersion}
             onChange={onSpreadsheetChange}
             onSaveNow={onSaveNow}

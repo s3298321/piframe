@@ -10,10 +10,12 @@ import type {
   DocumentFileContentResult,
   ExtensionSettingsApi,
   FileHandlerContext,
+  PiframeExtensionEvent,
   SpreadsheetFileContentResult,
   SpreadsheetWorkbookData,
   ThemeState
 } from '../../src/shared/types'
+import { SPREADSHEET_SELECT_SHEET_EVENT } from '../../src/shared/types'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -117,6 +119,7 @@ function createMockContext(
   const themeListeners = new Set<(theme: ThemeState) => void>()
   const scaleListeners = new Set<(scale: number) => void>()
   const externalListeners = new Set<() => void>()
+  const extensionEventListeners = new Set<(event: PiframeExtensionEvent) => void>()
   const quotes: ChatQuote[] = []
   const scaleUpdates: number[] = []
   let revealed = false
@@ -148,7 +151,11 @@ function createMockContext(
     textScale: 1,
     rpc: {
       call: <T = unknown>(method: string, params?: unknown) =>
-        rpcHandler(method, params) as Promise<T>
+        rpcHandler(method, params) as Promise<T>,
+      onEvent: (cb) => {
+        extensionEventListeners.add(cb)
+        return () => extensionEventListeners.delete(cb)
+      }
     },
     ...(options?.settings ? { settings: options.settings } : {}),
     header,
@@ -191,6 +198,11 @@ function createMockContext(
     },
     emitExternalChange: () => {
       for (const cb of externalListeners) cb()
+    },
+    emitExtensionEvent: (event: string, payload?: unknown) => {
+      for (const cb of extensionEventListeners) {
+        cb({ extensionId: 'piframe-office', event, payload })
+      }
     }
   }
 }
@@ -809,6 +821,122 @@ describe('piframe-office renderer mount bundles', () => {
     })
     await flushUi()
     expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('SummaryCell')
+  })
+
+  it('reports active sheet to Main RPC, honors pending agent sheet selection on mount, and switches sheets live on spreadsheet:selectSheet events', async () => {
+    const multiDoc: SpreadsheetFileContentResult = {
+      kind: 'spreadsheet',
+      format: 'xlsx',
+      path: 'sheets/live-sync.xlsx',
+      name: 'live-sync.xlsx',
+      workbook: {
+        activeSheetIndex: 0,
+        sheets: [
+          {
+            name: 'Transactions',
+            cells: { A1: { value: 'TxCell', display: 'TxCell' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 20,
+            colCount: 10
+          },
+          {
+            name: 'Monthly',
+            cells: { A1: { value: 'MonthlyCell', display: 'MonthlyCell' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 20,
+            colCount: 10
+          },
+          {
+            name: 'Forecast',
+            cells: { A1: { value: 'ForecastCell', display: 'ForecastCell' } },
+            merges: [],
+            colWidths: {},
+            rowHeights: {},
+            rowCount: 20,
+            colCount: 10
+          }
+        ]
+      },
+      hash: 'hash-sync-1',
+      size: 1024,
+      mtimeMs: Date.now(),
+      warnings: []
+    }
+
+    const reportedViews: Array<{ relPath: string; sheetIndex: number; sheetName: string }> = []
+    let pendingAgentView: {
+      relPath: string
+      sheetIndex: number
+      sheetName: string
+      source: 'user' | 'agent'
+      updatedAt: number
+    } | null = {
+      relPath: multiDoc.path,
+      sheetIndex: 2,
+      sheetName: 'Forecast',
+      source: 'agent',
+      updatedAt: Date.now()
+    }
+
+    const rpc = async (method: string, params?: unknown) => {
+      if (method === 'office.readSpreadsheet') return multiDoc
+      if (method === 'office.getSpreadsheetView') return pendingAgentView
+      if (method === 'office.setSpreadsheetView') {
+        const rec = params as { relPath: string; sheetIndex: number; sheetName: string }
+        reportedViews.push(rec)
+        pendingAgentView = { ...rec, source: 'user', updatedAt: Date.now() }
+        return pendingAgentView
+      }
+      return { status: 'ok', hash: 'hash-sync-2', mtimeMs: Date.now() }
+    }
+
+    // 1. Mount when Main has a pending agent sheet selection (Forecast) -> opens directly on Forecast
+    const mock = createMockContext(multiDoc.path, rpc)
+    await act(async () => {
+      activeCleanup = mountSpreadsheetEditor(container, mock.ctx)
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('ForecastCell')
+    expect(reportedViews.at(-1)).toMatchObject({
+      relPath: multiDoc.path,
+      sheetIndex: 2,
+      sheetName: 'Forecast'
+    })
+
+    // 2. Clicking Monthly tab reports Monthly to Main RPC
+    const monthlyTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      (btn) => btn.textContent?.trim() === 'Monthly'
+    )!
+    await act(async () => {
+      monthlyTab.click()
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('MonthlyCell')
+    expect(reportedViews.at(-1)).toMatchObject({
+      relPath: multiDoc.path,
+      sheetIndex: 1,
+      sheetName: 'Monthly'
+    })
+
+    // 3. Receiving spreadsheet:selectSheet event switches live to Transactions
+    await act(async () => {
+      mock.emitExtensionEvent(SPREADSHEET_SELECT_SHEET_EVENT, {
+        relPath: multiDoc.path,
+        sheetIndex: 0,
+        sheetName: 'Transactions'
+      })
+    })
+    await flushUi()
+    expect(container.querySelector('[data-cell="A1"] .sheet-cell-text')?.textContent).toBe('TxCell')
+    expect(reportedViews.at(-1)).toMatchObject({
+      relPath: multiDoc.path,
+      sheetIndex: 0,
+      sheetName: 'Transactions'
+    })
   })
 
   it('keeps Word inline padding inside .tiptap, defers Ask-about-this during drag, and clamps fast leftward drags to line start', async () => {

@@ -104,6 +104,7 @@ export function recalculateWorkbook(workbook: SpreadsheetWorkbookData): Spreadsh
 
   const evaluated = new Map<string, SpreadsheetCellValue>()
   const visiting = new Set<string>()
+  const areaMatrixCache = new Map<string, ScalarValue[][]>()
 
   function cellKey(sheetIdx: number, address: string): string {
     return `${sheetIdx}!${address}`
@@ -168,7 +169,8 @@ export function recalculateWorkbook(workbook: SpreadsheetWorkbookData): Spreadsh
         resolveSheetIndex: (sheetName) => resolveSheetIndex(sheetName, sheetIdx),
         getSheetBounds: (idx) => sheetBounds[idx] ?? { maxRow: 0, maxCol: 0 },
         resolveCell: (targetSheetIdx, r, c) =>
-          resolveCellForFormula(targetSheetIdx, r, c, depth + 1)
+          resolveCellForFormula(targetSheetIdx, r, c, depth + 1),
+        areaMatrixCache
       })
       const normalized = normalizeEvalResult(rawResult)
       evaluated.set(key, normalized)

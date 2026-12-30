@@ -36,6 +36,7 @@ export interface EvaluatorCallbacks {
   resolveSheetIndex: (sheetName: string | undefined) => number
   getSheetBounds: (sheetIdx: number) => SheetBounds
   resolveCell: (sheetIdx: number, row: number, col: number) => ScalarValue
+  areaMatrixCache?: Map<string, ScalarValue[][]>
 }
 
 /** Evaluate a parsed formula AST in the given cell/workbook context. */
@@ -51,7 +52,7 @@ export function evaluateFormulaAst(ast: FormulaNode, callbacks: EvaluatorCallbac
     resolveCell: callbacks.resolveCell,
     evaluateNode: (node) => evalNode(node, ctx),
     resolveToScalar: (val) => resolveEvalToScalar(val, ctx),
-    resolveAreaToMatrix: (area) => materializeArea(area, ctx),
+    resolveAreaToMatrix: (area) => materializeArea(area, ctx, callbacks.areaMatrixCache),
     resolveAreaBounds: (area) => resolveBounds(area, ctx)
   }
 
@@ -290,9 +291,21 @@ function resolveBounds(
   return { sheetIdx: area.sheetIdx, fromRow, fromCol, toRow, toCol }
 }
 
-function materializeArea(area: RangeArea, ctx: EvalContext): ScalarValue[][] {
+function materializeArea(
+  area: RangeArea,
+  ctx: EvalContext,
+  areaMatrixCache?: Map<string, ScalarValue[][]>
+): ScalarValue[][] {
   const bounds = resolveBounds(area, ctx)
   if (!bounds) return [[makeError(FORMULA_ERRORS.REF)]]
+  const canCache = areaMatrixCache !== undefined && ctx.depth === 0
+  const cacheKey = canCache
+    ? `${bounds.sheetIdx}:${bounds.fromRow}:${bounds.fromCol}:${bounds.toRow}:${bounds.toCol}`
+    : ''
+  if (canCache) {
+    const cached = areaMatrixCache.get(cacheKey)
+    if (cached) return cached
+  }
   const matrix: ScalarValue[][] = []
   for (let r = bounds.fromRow; r <= bounds.toRow; r++) {
     const rowValues: ScalarValue[] = []
@@ -300,6 +313,9 @@ function materializeArea(area: RangeArea, ctx: EvalContext): ScalarValue[][] {
       rowValues.push(ctx.resolveCell(bounds.sheetIdx, r, c))
     }
     matrix.push(rowValues)
+  }
+  if (canCache) {
+    areaMatrixCache.set(cacheKey, matrix)
   }
   return matrix
 }

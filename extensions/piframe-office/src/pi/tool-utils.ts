@@ -26,6 +26,9 @@ export interface PiToolExecutionContext {
   mode?: string
   ui?: {
     notify?: (message: string, type?: 'info' | 'warning' | 'error') => void
+    piframe?: {
+      sessionId?: string
+    }
   }
 }
 

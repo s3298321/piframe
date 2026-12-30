@@ -1,19 +1,33 @@
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createExcelEditTool, createExcelReadTool } from '../../src/pi/excel-tools'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  createExcelEditTool,
+  createExcelOpenSheetTool,
+  createExcelReadTool
+} from '../../src/pi/excel-tools'
+import {
+  clearLiveSpreadsheetViewForTests,
+  setLiveSpreadsheetView,
+  SPREADSHEET_SELECT_SHEET_EVENT
+} from '../../src/shared/spreadsheet-view-state'
 
 describe('Excel Pi tools (excel_read & excel_edit)', () => {
   let tempDir: string
   const readTool = createExcelReadTool()
   const editTool = createExcelEditTool()
+  const openSheetTool = createExcelOpenSheetTool()
 
   beforeEach(() => {
     tempDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'piframe-excel-tools-')))
+    clearLiveSpreadsheetViewForTests()
+    delete (globalThis as { __PIFRAME__?: unknown }).__PIFRAME__
   })
 
   afterEach(() => {
+    clearLiveSpreadsheetViewForTests()
+    delete (globalThis as { __PIFRAME__?: unknown }).__PIFRAME__
     rmSync(tempDir, { recursive: true, force: true })
   })
 
@@ -440,5 +454,137 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     expect(summaryText).toContain(`| 2 | Green Spend | ${expectedGreen} |`)
     expect(summaryText).toContain(`| 3 | Yellow Spend | ${expectedYellow} |`)
     expect(summaryText).toContain(`| 4 | Expense Count | ${expectedCount} |`)
+  })
+
+  it('reports and defaults to the live UI-open sheet in excel_read, and switches sheets via excel_open_sheet and setActiveSheet', async () => {
+    const ctx = { cwd: tempDir, ui: { piframe: { sessionId: 'sess-1' } } }
+
+    await editTool.execute(
+      'seed-sheets',
+      {
+        path: 'reports/tracker.xlsx',
+        createIfMissing: true,
+        operations: [
+          { op: 'renameSheet', sheet: 0, newName: 'Transactions' },
+          { op: 'setCells', sheet: 'Transactions', cells: { A1: 'TxHeader' } },
+          { op: 'addSheet', name: 'Monthly', activate: false },
+          { op: 'setCells', sheet: 'Monthly', cells: { A1: 'MonthlyHeader' } },
+          { op: 'addSheet', name: 'Forecast', activate: false },
+          { op: 'setCells', sheet: 'Forecast', cells: { A1: 'ForecastHeader' } }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+
+    // Disk activeSheetIndex is 0 (Transactions), while the user is viewing Forecast in UI.
+    setLiveSpreadsheetView(tempDir, 'reports/tracker.xlsx', {
+      sheetIndex: 2,
+      sheetName: 'Forecast',
+      source: 'user'
+    })
+
+    const readRes = await readTool.execute(
+      'read-ui-active',
+      { path: 'reports/tracker.xlsx' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(readRes.isError).toBeUndefined()
+    const readText = readRes.content[0]!.text
+    expect(readText).toContain('Currently open sheet in UI:')
+    expect(readText).toContain('Forecast')
+    expect(readText).toContain('(currently open in UI)')
+    expect(readText).toContain('### Sheet: Forecast')
+    expect(readText).toContain('ForecastHeader')
+    expect(readRes.details.uiActiveSheet).toEqual({ index: 2, name: 'Forecast' })
+
+    // Outside piframe host, excel_open_sheet returns a clear unavailability error.
+    const noHostRes = await openSheetTool.execute(
+      'open-no-host',
+      { path: 'reports/tracker.xlsx', sheet: 'Monthly' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(noHostRes.isError).toBe(true)
+    expect(noHostRes.content[0]!.text).toContain('piframe')
+
+    // With piframe host bridge installed, excel_open_sheet opens the file and emits selectSheet.
+    const openFile = vi.fn(async () => ({
+      ok: true,
+      state: { path: 'reports/tracker.xlsx', kind: 'file' as const }
+    }))
+    const emit = vi.fn()
+    ;(globalThis as { __PIFRAME__?: unknown }).__PIFRAME__ = {
+      apiVersion: 1,
+      getVaultPath: () => tempDir,
+      navigation: { openFile },
+      emit
+    }
+
+    const openRes = await openSheetTool.execute(
+      'open-monthly',
+      { path: 'reports/tracker.xlsx', sheet: 'Monthly' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(openRes.isError).toBeUndefined()
+    expect(openFile).toHaveBeenCalledWith('reports/tracker.xlsx', { sessionId: 'sess-1' })
+    expect(emit).toHaveBeenCalledWith('piframe-office', SPREADSHEET_SELECT_SHEET_EVENT, {
+      relPath: 'reports/tracker.xlsx',
+      sheetIndex: 1,
+      sheetName: 'Monthly'
+    })
+    expect(openRes.details).toMatchObject({
+      path: 'reports/tracker.xlsx',
+      sheetIndex: 1,
+      sheetName: 'Monthly'
+    })
+
+    // Subsequent excel_read without sheet now defaults to Monthly.
+    const readAfterOpen = await readTool.execute(
+      'read-after-open',
+      { path: 'reports/tracker.xlsx' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(readAfterOpen.content[0]!.text).toContain('### Sheet: Monthly')
+
+    // Invalid sheet name fails without calling openFile/emit.
+    openFile.mockClear()
+    emit.mockClear()
+    const badSheet = await openSheetTool.execute(
+      'open-bad',
+      { path: 'reports/tracker.xlsx', sheet: 'NonExistent' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(badSheet.isError).toBe(true)
+    expect(openFile).not.toHaveBeenCalled()
+    expect(emit).not.toHaveBeenCalled()
+
+    // excel_edit setActiveSheet also emits selectSheet and updates live view state.
+    const setActiveRes = await editTool.execute(
+      'edit-set-active',
+      {
+        path: 'reports/tracker.xlsx',
+        operations: [{ op: 'setActiveSheet', sheet: 'Transactions' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(setActiveRes.isError).toBeUndefined()
+    expect(emit).toHaveBeenCalledWith('piframe-office', SPREADSHEET_SELECT_SHEET_EVENT, {
+      relPath: 'reports/tracker.xlsx',
+      sheetIndex: 0,
+      sheetName: 'Transactions'
+    })
   })
 })

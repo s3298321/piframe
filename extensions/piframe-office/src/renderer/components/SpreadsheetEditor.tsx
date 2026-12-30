@@ -12,14 +12,18 @@ import {
 } from 'react'
 import type {
   ChatQuote,
+  ExtensionRpcApi,
+  LiveSpreadsheetViewInfo,
   SpreadsheetCellData,
   SpreadsheetCellStyle,
   SpreadsheetColumnFilter,
   SpreadsheetFileContentResult,
   SpreadsheetMergeRange,
+  SpreadsheetSelectSheetPayload,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
 } from '@shared/types'
+import { SPREADSHEET_SELECT_SHEET_EVENT } from '@shared/types'
 import {
   addSheet,
   applyRangeStyle,
@@ -135,6 +139,7 @@ const NUMBER_FORMAT_OPTIONS: ReadonlyArray<{ label: string; value: string }> = [
 export interface SpreadsheetEditorProps {
   file: SpreadsheetFileContentResult
   vaultPath?: string
+  rpc?: ExtensionRpcApi
   reloadVersion?: number
   onChange: (workbook: SpreadsheetWorkbookData) => void
   onSaveNow: () => void
@@ -186,6 +191,34 @@ function ensureNonEmptyWorkbook(workbook: SpreadsheetWorkbookData): SpreadsheetW
 function clampSheetIndex(workbook: SpreadsheetWorkbookData, index: number): number {
   if (workbook.sheets.length === 0) return 0
   return Math.min(Math.max(0, index), workbook.sheets.length - 1)
+}
+
+function resolveSheetTargetIndex(
+  workbook: SpreadsheetWorkbookData,
+  sheetName: string | undefined,
+  sheetIndex: number | undefined
+): number | null {
+  if (workbook.sheets.length === 0) return null
+  if (typeof sheetName === 'string' && sheetName.length > 0) {
+    const exact = workbook.sheets.findIndex((s) => s.name === sheetName)
+    if (exact >= 0) return exact
+    const lower = sheetName.toLowerCase()
+    const ci = workbook.sheets.findIndex((s) => s.name.toLowerCase() === lower)
+    if (ci >= 0) return ci
+  }
+  if (
+    typeof sheetIndex === 'number' &&
+    Number.isInteger(sheetIndex) &&
+    sheetIndex >= 0 &&
+    sheetIndex < workbook.sheets.length
+  ) {
+    return sheetIndex
+  }
+  return null
+}
+
+function normalizePosixRelPath(relPath: string): string {
+  return relPath.replaceAll('\\', '/').replace(/^\/+/, '').replace(/\/+$/, '')
 }
 
 function initializeWorkbookWithSavedSheet(
@@ -333,6 +366,7 @@ function AlignIcon({ kind }: { kind: 'left' | 'center' | 'right' }): JSX.Element
 export function SpreadsheetEditor({
   file,
   vaultPath,
+  rpc,
   reloadVersion = 0,
   onChange,
   onSaveNow,
@@ -547,6 +581,24 @@ export function SpreadsheetEditor({
     onChangeRef.current(next)
   }, [])
 
+  const reportActiveSheetToMain = useCallback(
+    (wb: SpreadsheetWorkbookData, index: number): void => {
+      if (!rpc) return
+      const clamped = clampSheetIndex(wb, index)
+      const sheet = wb.sheets[clamped]
+      if (!sheet) return
+      void rpc
+        .call('office.setSpreadsheetView', {
+          relPath: file.path,
+          sheetIndex: clamped,
+          sheetName: sheet.name,
+          source: 'user'
+        })
+        .catch(() => undefined)
+    },
+    [rpc, file.path]
+  )
+
   const persistActiveSheet = useCallback(
     (wb: SpreadsheetWorkbookData, index: number): void => {
       const clamped = clampSheetIndex(wb, index)
@@ -556,8 +608,9 @@ export function SpreadsheetEditor({
         sheetName: sheet.name,
         sheetIndex: clamped
       })
+      reportActiveSheetToMain(wb, clamped)
     },
-    [vaultPath, file.path]
+    [vaultPath, file.path, reportActiveSheetToMain]
   )
 
   const handleUndo = useCallback((): void => {
@@ -1226,6 +1279,69 @@ export function SpreadsheetEditor({
       viewportRef.current.scrollTop = 0
     }
   }, [commitInlineEdit, persistActiveSheet])
+
+  const switchSheetRef = useRef(switchSheet)
+  switchSheetRef.current = switchSheet
+  const safeSheetIndexRef = useRef(safeSheetIndex)
+  safeSheetIndexRef.current = safeSheetIndex
+
+  // Sync live active sheet with Electron Main on mount / file switch, and honor
+  // pending agent-initiated sheet selections (e.g. excel_open_sheet before mount).
+  useEffect(() => {
+    if (!rpc) return
+    let cancelled = false
+    void rpc
+      .call<LiveSpreadsheetViewInfo | null>('office.getSpreadsheetView', { relPath: file.path })
+      .then((view) => {
+        if (cancelled) return
+        const currentWb = historyRef.current.present
+        if (view && view.source === 'agent') {
+          const targetIdx = resolveSheetTargetIndex(currentWb, view.sheetName, view.sheetIndex)
+          if (targetIdx !== null) {
+            switchSheetRef.current(targetIdx)
+            return
+          }
+        }
+        reportActiveSheetToMain(currentWb, safeSheetIndexRef.current)
+      })
+      .catch(() => {
+        if (!cancelled) {
+          reportActiveSheetToMain(historyRef.current.present, safeSheetIndexRef.current)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [rpc, file.path, reportActiveSheetToMain])
+
+  // Subscribe to live sheet-switch events emitted by Pi tools (excel_open_sheet / setActiveSheet).
+  useEffect(() => {
+    if (!rpc?.onEvent) return
+    const currentRel = normalizePosixRelPath(file.path)
+    return rpc.onEvent((event) => {
+      if (event.event !== SPREADSHEET_SELECT_SHEET_EVENT) return
+      const payload = event.payload as Partial<SpreadsheetSelectSheetPayload> | undefined
+      if (!payload || typeof payload.relPath !== 'string') return
+      if (normalizePosixRelPath(payload.relPath) !== currentRel) return
+
+      const currentWb = historyRef.current.present
+      const targetIdx = resolveSheetTargetIndex(currentWb, payload.sheetName, payload.sheetIndex)
+      if (targetIdx !== null) {
+        switchSheetRef.current(targetIdx)
+        return
+      }
+      // Sheet may not be in currentWb yet if a disk reload is still in flight; persist target so reload lands on it.
+      if (typeof payload.sheetName === 'string' && payload.sheetName.length > 0) {
+        saveSpreadsheetSheetState(vaultPath, file.path, {
+          sheetName: payload.sheetName,
+          sheetIndex:
+            typeof payload.sheetIndex === 'number' && Number.isInteger(payload.sheetIndex) && payload.sheetIndex >= 0
+              ? payload.sheetIndex
+              : 0
+        })
+      }
+    })
+  }, [rpc, vaultPath, file.path])
 
   const handleAddSheet = useCallback((): void => {
     const next = addSheet(workbook)

@@ -253,6 +253,22 @@ export interface PiframeExtensionEvent {
   payload?: unknown
 }
 
+export const SPREADSHEET_SELECT_SHEET_EVENT = 'spreadsheet:selectSheet'
+
+export interface SpreadsheetSelectSheetPayload {
+  relPath: string
+  sheetIndex: number
+  sheetName: string
+}
+
+export interface LiveSpreadsheetViewInfo {
+  relPath: string
+  sheetIndex: number
+  sheetName: string
+  source: 'user' | 'agent'
+  updatedAt: number
+}
+
 export interface ExtensionRpcApi {
   call: <T = unknown>(method: string, params?: unknown) => Promise<T>
   onEvent?: (handler: (event: PiframeExtensionEvent) => void) => () => void

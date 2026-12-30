@@ -30,14 +30,21 @@ const CELL_OR_RANGE_TOKEN_RE =
   /(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d*)(?::(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d*))?/y
 const SHEET_PREFIX_RE = /(?:'((?:[^']|'')+)'|([A-Za-z_][A-Za-z0-9_.]*))!/y
 
+const COL_LETTERS_CACHE: string[] = []
+
 /** Convert a 0-based column index to Excel column letters (0 -> "A", 25 -> "Z", 26 -> "AA"). */
 export function colIndexToLetters(col: number): string {
   if (!Number.isInteger(col) || col < 0) return ''
+  const cached = COL_LETTERS_CACHE[col]
+  if (cached !== undefined) return cached
   let n = col
   let result = ''
   while (n >= 0) {
     result = String.fromCharCode((n % 26) + 65) + result
     n = Math.floor(n / 26) - 1
+  }
+  if (col < 16384) {
+    COL_LETTERS_CACHE[col] = result
   }
   return result
 }

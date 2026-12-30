@@ -292,5 +292,23 @@ describe('piframe-office backend RPC & path security', () => {
     expect(printable).toContain('<title>Q1 &lt;Budget&gt;</title>')
     expect(printable).toContain('Servers')
     expect(printable).toContain('500')
+
+    // Live spreadsheet active-sheet view state RPCs round-trip per vault/file
+    expect(
+      await harness.call('office.getSpreadsheetView', { relPath: 'budget.xlsx' })
+    ).toBeNull()
+    await harness.call('office.setSpreadsheetView', {
+      relPath: 'budget.xlsx',
+      sheetIndex: 0,
+      sheetName: 'Q1'
+    })
+    expect(
+      await harness.call('office.getSpreadsheetView', { relPath: 'budget.xlsx' })
+    ).toMatchObject({
+      relPath: 'budget.xlsx',
+      sheetIndex: 0,
+      sheetName: 'Q1',
+      source: 'user'
+    })
   })
 })

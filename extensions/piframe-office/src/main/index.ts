@@ -11,6 +11,10 @@
 
 import { statSync } from 'node:fs'
 import path from 'node:path'
+import {
+  getLiveSpreadsheetView,
+  setLiveSpreadsheetView
+} from '../shared/spreadsheet-view-state'
 import type {
   DocumentWritePayload,
   OfficeExportPdfResult,
@@ -329,6 +333,28 @@ export function activate(ctx: PiframeMainContext): () => void {
     })
     const writtenPath = writePdfAtomic(targetPath, pdfBytes)
     return { status: 'ok', filePath: writtenPath }
+  })
+
+  ctx.registerRpc('office.setSpreadsheetView', (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.setSpreadsheetView')
+    const relPath = requireStringParam(obj, 'relPath', 'office.setSpreadsheetView')
+    const normalized = normalizeRelPath(relPath)
+    const sheetIndex =
+      typeof obj.sheetIndex === 'number' && Number.isInteger(obj.sheetIndex) && obj.sheetIndex >= 0
+        ? obj.sheetIndex
+        : 0
+    const sheetName = requireStringParam(obj, 'sheetName', 'office.setSpreadsheetView')
+    const source = obj.source === 'agent' ? 'agent' : 'user'
+    return setLiveSpreadsheetView(vaultPath, normalized, { sheetIndex, sheetName, source })
+  })
+
+  ctx.registerRpc('office.getSpreadsheetView', (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.getSpreadsheetView')
+    const relPath = requireStringParam(obj, 'relPath', 'office.getSpreadsheetView')
+    const normalized = normalizeRelPath(relPath)
+    return getLiveSpreadsheetView(vaultPath, normalized)
   })
 
   return () => {
