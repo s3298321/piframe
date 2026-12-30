@@ -228,6 +228,7 @@ export interface CalendarUiSettings {
   workingHoursEnd: number
   showWeekNumbers: boolean
   defaultEventDurationMinutes: number
+  timeFormat?: '12h' | '24h'
 }
 
 export interface RemoteCalendarInfo {
@@ -334,14 +335,18 @@ export interface CalendarProbeResult {
   serverName: string
   detectedPreset: McpCalendarPresetId | null
   toolCount: number
+  toolsFound?: string[]
   matchedTools: Record<string, string | null>
   calendars: RemoteCalendarInfo[]
   needsAuth?: boolean
+  authLayer?: 'mcp' | 'toolkit'
+  connectUrl?: string
   error?: string
 }
 
 export interface CalendarSnapshot {
   calendars: CalendarRecord[]
+  occurrences: CalendarOccurrence[]
   events: CalendarEvent[]
   syncStatus: CalendarSyncStatusSnapshot
   uiSettings: CalendarUiSettings
@@ -688,7 +693,19 @@ export interface CalendarNavigationPayload {
   prefill?: Partial<CreateEventInput>
 }
 
+export interface CalendarMutationEvent {
+  localCalendarId: string
+  localEventId: string
+  action: 'create' | 'update' | 'delete'
+  remoteCalendarId?: string
+  remoteEventId?: string
+}
+
 export interface CalendarGlobalBridge {
+  vaultPath?: string | null
   getActiveContext: () => CalendarActiveContext | null
+  notifyChanged?: () => void
+  notifyMutation?: (mutation: CalendarMutationEvent) => void
+  syncNow?: () => Promise<CalendarSyncStatusSnapshot>
   navigate?: (payload: CalendarNavigationPayload) => Promise<void> | void
 }
