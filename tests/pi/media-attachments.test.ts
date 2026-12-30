@@ -339,4 +339,58 @@ describe('pi/media-attachments (images + general file attachments)', () => {
     expect(sanitizeAttachmentFileName('   ')).toBe('file')
     expect(sanitizeAttachmentFileName('Q4 Report (final): v2.pdf')).toBe('Q4 Report (final): v2.pdf')
   })
+
+  it('commitFiles normalizes vault paths and re-checks protection against realpath-resolved symlinks', () => {
+    mkdirSync(path.join(vaultDir, 'docs'), { recursive: true })
+    const specPath = path.join(vaultDir, 'docs/spec.md')
+    const secretBacking = path.join(vaultDir, 'docs/secret.pdf.enc')
+    const aliasLink = path.join(vaultDir, 'docs/alias.pdf')
+    writeFileSync(specPath, '# Spec\n')
+    writeFileSync(secretBacking, 'ciphertext')
+    symlinkSync(secretBacking, aliasLink)
+
+    const store = new ChatMediaStore(undefined, undefined, piframeHomeDir)
+    const isProtected = (rel: string) => rel === 'docs/secret.pdf.enc'
+
+    // Unnormalized vault path is normalized in committed output
+    const ok = store.commitFiles(
+      'sess-norm',
+      [
+        {
+          id: 'v1',
+          kind: 'file',
+          source: 'vault',
+          name: 'spec.md',
+          mimeType: '',
+          size: 7,
+          filePath: './docs//spec.md',
+          storageName: '',
+          url: ''
+        }
+      ],
+      { vaultPath: vaultDir, isProtectedVaultPath: isProtected }
+    )
+    expect(ok.files[0]?.path).toBe('docs/spec.md')
+
+    // In-vault symlink pointing to a protected backing file is rejected on commit
+    expect(() =>
+      store.commitFiles(
+        'sess-symlink',
+        [
+          {
+            id: 'v2',
+            kind: 'file',
+            source: 'vault',
+            name: 'alias.pdf',
+            mimeType: '',
+            size: 10,
+            filePath: 'docs/alias.pdf',
+            storageName: '',
+            url: ''
+          }
+        ],
+        { vaultPath: vaultDir, isProtectedVaultPath: isProtected }
+      )
+    ).toThrow('Protected files cannot be attached directly to chat.')
+  })
 })

@@ -2647,6 +2647,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       app: { openExternal: vi.fn(async () => undefined) }
     }
 
+    const onClose = vi.fn()
     await act(async () => {
       root.render(
         <SettingsModal
@@ -2656,7 +2657,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
           settings={DEFAULT_VAULT_SETTINGS}
           onThemeChange={vi.fn(async () => undefined)}
           onUpdateSettings={vi.fn(async () => undefined)}
-          onClose={vi.fn()}
+          onClose={onClose}
         />
       )
     })
@@ -2671,6 +2672,19 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     )!
     expect(cleanAllBtn).toBeDefined()
     expect(cleanAllBtn.disabled).toBe(false)
+
+    // Clicking opens ConfirmDialog; Escape closes ONLY ConfirmDialog, NOT SettingsModal
+    await act(async () => {
+      cleanAllBtn.click()
+    })
+    await flushReact()
+    expect(document.body.querySelector('[role="alertdialog"], [role="dialog"]')).not.toBeNull()
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    await flushReact()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(cleanupAllAttachments).not.toHaveBeenCalled()
 
     // Clicking opens ConfirmDialog; Cancel does not delete
     await act(async () => {

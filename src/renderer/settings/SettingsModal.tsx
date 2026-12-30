@@ -643,14 +643,16 @@ export default function SettingsModal({
     return off
   }, [refreshAll, onPiStateChanged])
 
-  // Close on Escape
+  // Close on Escape (ignore when a nested confirmation dialog handled it)
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape' && !event.defaultPrevented && !confirmCleanAllAttachments) {
+        onClose()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, confirmCleanAllAttachments])
 
   // --- Provider Actions ---
 

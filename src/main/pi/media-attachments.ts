@@ -856,7 +856,16 @@ export class ChatMediaStore {
           const absPath = resolveVaultPath(vaultContext.vaultPath, att.filePath, {
             mustExist: true
           })
-          const st = statSync(absPath)
+          const realVaultRoot = getRealVaultRoot(vaultContext.vaultPath)
+          const realSource = realpathSync(absPath)
+          const normalizedRel = toVaultRelPath(realVaultRoot, realSource)
+          if (!normalizedRel) {
+            throw new Error(`Attached vault file "${att.name}" is unavailable.`)
+          }
+          if (vaultContext.isProtectedVaultPath?.(normalizedRel)) {
+            throw new Error(PROTECTED_FILE_REJECT_REASON)
+          }
+          const st = statSync(realSource)
           if (!st.isFile()) {
             throw new Error(`Attached vault file "${att.name}" is not a regular file.`)
           }
@@ -864,7 +873,7 @@ export class ChatMediaStore {
             id: att.id,
             name: att.name,
             source: 'vault',
-            path: att.filePath,
+            path: normalizedRel,
             size: st.size
           })
           continue

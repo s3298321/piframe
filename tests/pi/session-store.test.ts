@@ -503,4 +503,44 @@ describe('pi/session-store & SessionSearchIndex (pure JSONL, zero SDK)', () => {
       'Analyze this report'
     )
   })
+
+  it('strips [Attached files] headers when indexing messages and building search snippets', async () => {
+    const stagedPath = '/Users/alice/.piframe/chat-attachments/sess-search/att1/budget.xlsx'
+    const sessionFile = path.join(sessionsDir, 'sess-search-att.jsonl')
+    const lines = [
+      JSON.stringify({
+        type: 'session',
+        version: 3,
+        id: 'sess-search-att',
+        timestamp: '2026-10-01T10:00:00.000Z',
+        cwd: vaultDir
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'u1',
+        parentId: null,
+        timestamp: '2026-10-01T10:00:01.000Z',
+        message: {
+          role: 'user',
+          content: `[Attached files]\n- [attached] ${stagedPath}\n\nReconcile quarterly revenue totals.`,
+          timestamp: 1001
+        }
+      })
+    ]
+    writeFileSync(sessionFile, lines.join('\n') + '\n', 'utf8')
+
+    const summary = summarizeSessionFile(sessionFile)!
+    const searchIndex = new SessionSearchIndex()
+
+    // Internal header boilerplate & disk path must NOT match search
+    expect(await searchIndex.search('chat-attachments', [summary], vaultDir)).toEqual([])
+    expect(await searchIndex.search('[attached]', [summary], vaultDir)).toEqual([])
+
+    // Real user message matches and snippet excludes [Attached files] boilerplate
+    const hits = await searchIndex.search('quarterly revenue', [summary], vaultDir)
+    expect(hits).toHaveLength(1)
+    expect(hits[0]?.snippet).toContain('Reconcile quarterly revenue totals.')
+    expect(hits[0]?.snippet).not.toContain('chat-attachments')
+    expect(hits[0]?.snippet).not.toContain('[Attached files]')
+  })
 })
