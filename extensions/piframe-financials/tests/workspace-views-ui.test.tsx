@@ -318,7 +318,9 @@ describe('Net Worth, Projection, Portfolio, Ledger & Import/Rules sheets UI', ()
       if (
         method === 'financials.setTransactionOverride' ||
         method === 'financials.updateProjection' ||
-        method === 'financials.updateSettings'
+        method === 'financials.updateSettings' ||
+        method === 'financials.upsertHoldingSnapshot' ||
+        method === 'financials.upsertCashSnapshot'
       ) {
         return snap
       }
@@ -370,11 +372,55 @@ describe('Net Worth, Projection, Portfolio, Ledger & Import/Rules sheets UI', ()
     await clickButton('Save Projection')
     expect(rpcCall).toHaveBeenCalledWith('financials.updateProjection', expect.any(Object))
 
-    // 2. Portfolio tab -> sees Airbus holding, CFD reconciliation, triggers Refresh Close
+    // 2. Portfolio tab -> sees Airbus holding, CFD reconciliation, triggers Refresh Close, and opens + Add popups above cards
     await clickButton('Portfolio')
     expect(container.textContent).toContain('Airbus')
     await clickButton('Refresh Close')
     expect(rpcCall).toHaveBeenCalledWith('financials.refreshPrices', { mode: 'close' })
+
+    const addHoldingBtn = container.querySelector('button[aria-label="Add holding"]') as HTMLButtonElement
+    expect(addHoldingBtn).not.toBeNull()
+    expect(addHoldingBtn.textContent?.trim()).toBe('+ Add')
+    await act(async () => {
+      addHoldingBtn.click()
+    })
+    expect(container.querySelector('[role="dialog"][aria-label="Add Holding Snapshot"]')).not.toBeNull()
+    const accInput = container.querySelector('input[aria-label="Snapshot account"]') as HTMLInputElement
+    const instInput = container.querySelector('input[aria-label="Snapshot instrument"]') as HTMLInputElement
+    const unitsInput = container.querySelector('input[aria-label="Snapshot units"]') as HTMLInputElement
+    const setVal = (el: HTMLInputElement, val: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(el, val)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    await act(async () => {
+      setVal(accInput, 'Boursorama')
+      setVal(instInput, 'NVDA')
+      setVal(unitsInput, '2')
+    })
+    await clickButton('Save Holding')
+    expect(rpcCall).toHaveBeenCalledWith(
+      'financials.upsertHoldingSnapshot',
+      expect.objectContaining({ account: 'Boursorama', instrument: 'NVDA', units: 2 })
+    )
+
+    const addCashBtn = container.querySelector('button[aria-label="Add cash balance"]') as HTMLButtonElement
+    expect(addCashBtn).not.toBeNull()
+    expect(addCashBtn.textContent?.trim()).toBe('+ Add')
+    await act(async () => {
+      addCashBtn.click()
+    })
+    const cashDialog = container.querySelector(
+      '[role="dialog"][aria-label="Add Cash Balance"]'
+    )!
+    expect(cashDialog).not.toBeNull()
+    const closeCashBtn = Array.from(cashDialog.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Close'
+    )!
+    await act(async () => {
+      closeCashBtn.click()
+    })
+    expect(container.querySelector('[role="dialog"][aria-label="Add Cash Balance"]')).toBeNull()
 
     // 3. Ledger tab -> sees Uber Eats transaction, edits Flow inline, resolves review queue item
     await clickButton('Ledger')
