@@ -381,6 +381,7 @@ export function SpacesApp({
   // Monotonic sequence counters prevent stale out-of-order RPC responses from overwriting newer state
   const indexSeqRef = useRef(0)
   const fetchSeqRef = useRef(0)
+  const writeEpochRef = useRef(0)
   const activeSpaceIdRef = useRef<string | null>(null)
   const activeScenarioIdRef = useRef<string | null>(null)
   const latestScenarioRef = useRef<ScenarioDocument | null>(null)
@@ -579,17 +580,26 @@ export function SpacesApp({
       options?: { preserveHistory?: boolean; preferredFloorId?: string | null }
     ): Promise<boolean> => {
       const seq = ++fetchSeqRef.current
+      const startWriteEpoch = writeEpochRef.current
       activeSpaceIdRef.current = spaceId
       if (preferredScenarioId) {
         activeScenarioIdRef.current = preferredScenarioId
       }
+
+      const isStale = (): boolean =>
+        !mountedRef.current ||
+        seq !== fetchSeqRef.current ||
+        writeEpochRef.current !== startWriteEpoch ||
+        (pendingWritesRef.current > 0 &&
+          spaceId === activeSpaceIdRef.current &&
+          (!preferredScenarioId || preferredScenarioId === activeScenarioIdRef.current))
 
       try {
         const res = await ctx.rpc.call<{ space: SpaceRecord; scenario: ScenarioDocument }>(
           'spaces.getSpace',
           preferredScenarioId ? { spaceId, scenarioId: preferredScenarioId } : { spaceId }
         )
-        if (!mountedRef.current || seq !== fetchSeqRef.current) return false
+        if (isStale()) return false
 
         const { space, scenario } = res
         let baseline: ScenarioDocument = scenario
@@ -599,12 +609,14 @@ export function SpacesApp({
               'spaces.getSpace',
               { spaceId: space.id, scenarioId: space.asBuiltScenarioId }
             )
-            if (!mountedRef.current || seq !== fetchSeqRef.current) return false
+            if (isStale()) return false
             baseline = baseRes.scenario
           } catch {
             // Leave baseline null-safe fallback as scenario itself
           }
         }
+
+        if (isStale()) return false
 
         if (!options?.preserveHistory) {
           clearHistory()
@@ -639,7 +651,9 @@ export function SpacesApp({
         })
         return true
       } catch (err) {
-        if (!mountedRef.current || seq !== fetchSeqRef.current) return false
+        if (!mountedRef.current || seq !== fetchSeqRef.current || writeEpochRef.current !== startWriteEpoch) {
+          return false
+        }
         setErrorBanner(err instanceof Error ? err.message : String(err))
         return false
       }
@@ -818,6 +832,8 @@ export function SpacesApp({
       redoStackRef.current = []
       syncUndoCounts()
 
+      writeEpochRef.current += 1
+      fetchSeqRef.current += 1
       applyLocalFloor(afterSnap)
 
       const spaceId = space.id
@@ -832,17 +848,18 @@ export function SpacesApp({
         } catch (err) {
           if (mountedRef.current) {
             setErrorBanner(err instanceof Error ? err.message : String(err))
-            void loadSpace(spaceId, scenarioId, { preserveHistory: false })
+            pendingExternalRefreshRef.current = true
           }
         }
       })
     },
-    [applyLocalFloor, ctx.rpc, enqueueWrite, loadSpace]
+    [applyLocalFloor, ctx.rpc, enqueueWrite]
   )
 
-  // Queued T-junction split executed strictly AFTER replaceFloor completes
+  // Queued wall split executed strictly AFTER any prior replaceFloor completes.
+  // Guards against stale epochs/undo/deletions so UI and disk never diverge.
   const handleRequestSplitWall = useCallback(
-    (wallId: string, splitPoint: Point2D) => {
+    (wallId: string, splitPoint: Point2D, options?: { mergeWithLastUndo?: boolean }) => {
       const space = activeSpaceRef.current
       const current = latestScenarioRef.current
       if (!space || !current) return
@@ -865,8 +882,19 @@ export function SpacesApp({
       const spaceId = space.id
       const scenarioId = current.id
       const floorId = floor.id
+      const mergeWithLastUndo = Boolean(options?.mergeWithLastUndo)
+      const startWriteEpoch = writeEpochRef.current
+      const beforeFloor = structuredClone(floor)
+      const targetTopUndo = mergeWithLastUndo
+        ? undoStackRef.current[undoStackRef.current.length - 1]
+        : null
 
       void enqueueWrite(async () => {
+        if (!mountedRef.current || writeEpochRef.current !== startWriteEpoch) return
+        const preDoc = latestScenarioRef.current
+        const preFloor = preDoc?.id === scenarioId ? preDoc.floors.find((f) => f.id === floorId) : undefined
+        if (!preFloor || !preFloor.walls.some((w) => w.id === wallId)) return
+
         try {
           const splitRes = await ctx.rpc.call<{
             walls: Wall[]
@@ -881,8 +909,9 @@ export function SpacesApp({
           })
           const liveDoc = latestScenarioRef.current
           if (!mountedRef.current || !liveDoc || liveDoc.id !== scenarioId) return
+          if (writeEpochRef.current !== startWriteEpoch) return
           const liveFloor = liveDoc.floors.find((f) => f.id === floorId)
-          if (!liveFloor) return
+          if (!liveFloor || !liveFloor.walls.some((w) => w.id === wallId)) return
 
           const rehostedOpenings = new Map(splitRes.openings.map((o) => [o.id, o]))
           const rehostedPoints = new Map(splitRes.utilityPoints.map((u) => [u.id, u]))
@@ -892,12 +921,31 @@ export function SpacesApp({
             openings: liveFloor.openings.map((o) => rehostedOpenings.get(o.id) ?? o),
             utilityPoints: liveFloor.utilityPoints.map((u) => rehostedPoints.get(u.id) ?? u)
           }
-          applyLocalFloor(mergedFloor)
 
-          // Update top undo entry so a single Undo reverts both wall add + split cleanly
-          const topUndo = undoStackRef.current[undoStackRef.current.length - 1]
-          if (topUndo && topUndo.floorId === floorId) {
-            topUndo.after = structuredClone(mergedFloor)
+          fetchSeqRef.current += 1
+          if (mergeWithLastUndo) {
+            applyLocalFloor(mergedFloor)
+            if (
+              targetTopUndo &&
+              targetTopUndo.floorId === floorId &&
+              undoStackRef.current[undoStackRef.current.length - 1] === targetTopUndo
+            ) {
+              targetTopUndo.after = structuredClone(mergedFloor)
+            }
+          } else {
+            writeEpochRef.current += 1
+            applyLocalFloor(mergedFloor)
+            undoStackRef.current.push({
+              floorId,
+              before: beforeFloor,
+              after: structuredClone(mergedFloor),
+              description: 'Split wall'
+            })
+            if (undoStackRef.current.length > MAX_UNDO_STACK) {
+              undoStackRef.current.shift()
+            }
+            redoStackRef.current = []
+            syncUndoCounts()
           }
         } catch (err) {
           if (mountedRef.current) {
@@ -909,13 +957,19 @@ export function SpacesApp({
     [activeFloorId, applyLocalFloor, ctx.rpc, enqueueWrite]
   )
 
+  const handlePlanRequestSplitWall = useCallback(
+    (wallId: string, splitPoint: Point2D) =>
+      handleRequestSplitWall(wallId, splitPoint, { mergeWithLastUndo: true }),
+    [handleRequestSplitWall]
+  )
+
   const handleSplitWallAtMidpoint = useCallback(
     (wall: Wall) => {
       const mid: Point2D = {
         x: (wall.start.x + wall.end.x) * 0.5,
         y: (wall.start.y + wall.end.y) * 0.5
       }
-      handleRequestSplitWall(wall.id, mid)
+      handleRequestSplitWall(wall.id, mid, { mergeWithLastUndo: false })
     },
     [handleRequestSplitWall]
   )
@@ -933,6 +987,8 @@ export function SpacesApp({
     syncUndoCounts()
 
     const restored = structuredClone(entry.before)
+    writeEpochRef.current += 1
+    fetchSeqRef.current += 1
     applyLocalFloor(restored)
     setSelection((prev) => (prev && selectionExistsOnFloor(restored, prev) ? prev : null))
 
@@ -944,6 +1000,7 @@ export function SpacesApp({
       } catch (err) {
         if (mountedRef.current) {
           setErrorBanner(err instanceof Error ? err.message : String(err))
+          pendingExternalRefreshRef.current = true
         }
       }
     })
@@ -962,6 +1019,8 @@ export function SpacesApp({
     syncUndoCounts()
 
     const restored = structuredClone(entry.after)
+    writeEpochRef.current += 1
+    fetchSeqRef.current += 1
     applyLocalFloor(restored)
     setSelection((prev) => (prev && selectionExistsOnFloor(restored, prev) ? prev : null))
 
@@ -973,6 +1032,7 @@ export function SpacesApp({
       } catch (err) {
         if (mountedRef.current) {
           setErrorBanner(err instanceof Error ? err.message : String(err))
+          pendingExternalRefreshRef.current = true
         }
       }
     })
@@ -1186,18 +1246,14 @@ export function SpacesApp({
     [activeFloor, handleCommitFloor, isReadOnly]
   )
 
-  const handleRemoveTrace = useCallback(async () => {
+  const handleRemoveTrace = useCallback(() => {
     if (!activeSpace || !activeFloor?.traceUnderlay || isReadOnly) return
-    const oldAssetPath = activeFloor.traceUnderlay.assetPath
     const nextFloor: Floor = { ...activeFloor }
     delete nextFloor.traceUnderlay
     handleCommitFloor(nextFloor, 'Remove trace underlay')
     setCalibrationMode(false)
     setPendingCalibrationPx(null)
-    void ctx.rpc
-      .call('spaces.deleteAsset', { spaceId: activeSpace.id, assetPath: oldAssetPath })
-      .catch(() => {})
-  }, [activeFloor, activeSpace, ctx.rpc, handleCommitFloor, isReadOnly])
+  }, [activeFloor, activeSpace, handleCommitFloor, isReadOnly])
 
   const handleApplyCalibrationDistance = useCallback(
     (knownMm: number) => {
@@ -1478,7 +1534,7 @@ export function SpacesApp({
                     activeUtilityRunKind={activeUtilityRunKind}
                     onSelect={setSelection}
                     onCommitFloor={handleCommitFloor}
-                    onRequestSplitWall={handleRequestSplitWall}
+                    onRequestSplitWall={handlePlanRequestSplitWall}
                     onCompleteCalibration={(pixelDistance) => {
                       setPendingCalibrationPx(pixelDistance)
                       setCalibrationMode(false)
@@ -1607,10 +1663,16 @@ export function SpacesApp({
         }}
         onDeleteSpace={async () => {
           if (!activeSpace) return
-          await ctx.rpc.call('spaces.deleteSpace', { spaceId: activeSpace.id })
-          activeSpaceIdRef.current = null
-          activeScenarioIdRef.current = null
-          await refreshIndexAndSpace()
+          try {
+            await ctx.rpc.call('spaces.deleteSpace', { spaceId: activeSpace.id })
+            activeSpaceIdRef.current = null
+            activeScenarioIdRef.current = null
+            await refreshIndexAndSpace()
+          } catch (err) {
+            if (mountedRef.current) {
+              setErrorBanner(err instanceof Error ? err.message : String(err))
+            }
+          }
         }}
         onCreateScenario={async (input) => {
           if (!activeSpace) return
@@ -1633,19 +1695,31 @@ export function SpacesApp({
         }}
         onPromoteScenario={async () => {
           if (!activeSpace || !activeScenarioSummary) return
-          await ctx.rpc.call('spaces.promoteScenario', {
-            spaceId: activeSpace.id,
-            scenarioId: activeScenarioSummary.id
-          })
-          await loadSpace(activeSpace.id, activeScenarioSummary.id, { preserveHistory: true })
+          try {
+            await ctx.rpc.call('spaces.promoteScenario', {
+              spaceId: activeSpace.id,
+              scenarioId: activeScenarioSummary.id
+            })
+            await loadSpace(activeSpace.id, activeScenarioSummary.id, { preserveHistory: true })
+          } catch (err) {
+            if (mountedRef.current) {
+              setErrorBanner(err instanceof Error ? err.message : String(err))
+            }
+          }
         }}
         onDeleteScenario={async () => {
           if (!activeSpace || !activeScenarioSummary) return
-          await ctx.rpc.call('spaces.deleteScenario', {
-            spaceId: activeSpace.id,
-            scenarioId: activeScenarioSummary.id
-          })
-          await loadSpace(activeSpace.id, activeSpace.asBuiltScenarioId)
+          try {
+            await ctx.rpc.call('spaces.deleteScenario', {
+              spaceId: activeSpace.id,
+              scenarioId: activeScenarioSummary.id
+            })
+            await loadSpace(activeSpace.id, activeSpace.asBuiltScenarioId)
+          } catch (err) {
+            if (mountedRef.current) {
+              setErrorBanner(err instanceof Error ? err.message : String(err))
+            }
+          }
         }}
         onUpsertFloor={async (input) => {
           if (!activeSpace || !scenarioDoc) return
@@ -1658,12 +1732,18 @@ export function SpacesApp({
         }}
         onDeleteFloor={async () => {
           if (!activeSpace || !scenarioDoc || !activeFloor) return
-          await ctx.rpc.call('spaces.deleteFloor', {
-            spaceId: activeSpace.id,
-            scenarioId: scenarioDoc.id,
-            floorId: activeFloor.id
-          })
-          await loadSpace(activeSpace.id, scenarioDoc.id)
+          try {
+            await ctx.rpc.call('spaces.deleteFloor', {
+              spaceId: activeSpace.id,
+              scenarioId: scenarioDoc.id,
+              floorId: activeFloor.id
+            })
+            await loadSpace(activeSpace.id, scenarioDoc.id)
+          } catch (err) {
+            if (mountedRef.current) {
+              setErrorBanner(err instanceof Error ? err.message : String(err))
+            }
+          }
         }}
       />
     </div>

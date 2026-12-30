@@ -147,8 +147,13 @@ export function ScenarioDialogs({
           danger: true
         }}
         onResult={(confirmed) => {
-          if (confirmed) void onDeleteSpace().finally(onClose)
-          else onClose()
+          if (!confirmed) {
+            onClose()
+            return
+          }
+          void onDeleteSpace()
+            .catch(() => {})
+            .finally(onClose)
         }}
       />
     )
@@ -195,8 +200,13 @@ export function ScenarioDialogs({
           danger: false
         }}
         onResult={(confirmed) => {
-          if (confirmed) void onPromoteScenario().finally(onClose)
-          else onClose()
+          if (!confirmed) {
+            onClose()
+            return
+          }
+          void onPromoteScenario()
+            .catch(() => {})
+            .finally(onClose)
         }}
       />
     )
@@ -213,8 +223,13 @@ export function ScenarioDialogs({
           danger: true
         }}
         onResult={(confirmed) => {
-          if (confirmed) void onDeleteScenario().finally(onClose)
-          else onClose()
+          if (!confirmed) {
+            onClose()
+            return
+          }
+          void onDeleteScenario()
+            .catch(() => {})
+            .finally(onClose)
         }}
       />
     )
@@ -250,8 +265,13 @@ export function ScenarioDialogs({
           danger: true
         }}
         onResult={(confirmed) => {
-          if (confirmed) void onDeleteFloor().finally(onClose)
-          else onClose()
+          if (!confirmed) {
+            onClose()
+            return
+          }
+          void onDeleteFloor()
+            .catch(() => {})
+            .finally(onClose)
         }}
       />
     )

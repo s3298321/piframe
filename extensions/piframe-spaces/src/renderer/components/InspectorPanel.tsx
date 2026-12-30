@@ -134,6 +134,7 @@ function UnitLengthInput({
   const [draft, setDraft] = useState(formatted)
   const [error, setError] = useState<string | null>(null)
   const focusedRef = useRef(false)
+  const skipNextBlurRef = useRef(false)
 
   useEffect(() => {
     if (!focusedRef.current) {
@@ -177,6 +178,7 @@ function UnitLengthInput({
         invalid={Boolean(error)}
         onFocus={() => {
           focusedRef.current = true
+          skipNextBlurRef.current = false
         }}
         onChange={(e) => {
           setDraft(e.target.value)
@@ -184,14 +186,21 @@ function UnitLengthInput({
         }}
         onBlur={(e) => {
           focusedRef.current = false
+          if (skipNextBlurRef.current) {
+            skipNextBlurRef.current = false
+            return
+          }
           commitRaw(e.currentTarget.value)
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault()
+            skipNextBlurRef.current = true
             commitRaw(e.currentTarget.value)
             e.currentTarget.blur()
           } else if (e.key === 'Escape') {
+            e.preventDefault()
+            skipNextBlurRef.current = true
             setDraft(formatted)
             setError(null)
             e.currentTarget.blur()

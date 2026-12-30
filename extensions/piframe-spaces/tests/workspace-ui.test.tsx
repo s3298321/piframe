@@ -650,4 +650,295 @@ describe('SpacesApp workspace UI & lifecycle', () => {
     expect(css).toContain(':where(')
     expect(css).toContain('var(--pane-divider)')
   })
+
+  it('Fix #1: in-flight loadSpace does not overwrite a newer optimistic local edit', async () => {
+    const seeded = seedWallInSpace(harness.store)
+    let resolveInFlightGetSpace: (() => void) | null = null
+    let holdNextGetSpace = false
+
+    harness.setRpcInterceptor(async (method, _params, next) => {
+      if (method === 'spaces.getSpace' && holdNextGetSpace) {
+        holdNextGetSpace = false
+        const snapshot = await next()
+        return await new Promise((resolve) => {
+          resolveInFlightGetSpace = () => resolve(snapshot)
+        })
+      }
+      return await next()
+    })
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    // Start an external refresh whose spaces.getSpace response still carries 200 mm
+    holdNextGetSpace = true
+    await act(async () => {
+      harness.emitEvent(EVENT_SPACES_CHANGED, { spaceId: seeded.spaceId })
+    })
+    await flush()
+    expect(resolveInFlightGetSpace).toBeTruthy()
+
+    // User edits wall thickness optimistically to 30 cm (300 mm)
+    const thicknessInput = container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement
+    await act(async () => {
+      thicknessInput.focus()
+      setInputValue(thicknessInput, '30 cm')
+      thicknessInput.blur()
+    })
+    await flush()
+
+    expect((container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement).value).toBe('30 cm')
+
+    // Now the stale 200 mm getSpace response resolves
+    await act(async () => {
+      resolveInFlightGetSpace?.()
+    })
+    await flush()
+
+    // Optimistic local edit MUST survive in both UI and persisted store
+    expect((container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement).value).toBe('30 cm')
+    expect(harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls[0].thicknessMm).toBe(300)
+  })
+
+  it('Fix #2: UnitLengthInput commits exactly once on Enter and reverts with zero commit on Escape', async () => {
+    const seeded = seedWallInSpace(harness.store)
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    const beforeReplaceCalls = harness.rpcCallSpy.mock.calls.filter(
+      ([m]) => m === 'spaces.replaceFloor'
+    ).length
+
+    const thicknessInput = container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement
+    await act(async () => {
+      thicknessInput.focus()
+      setInputValue(thicknessInput, '35 cm')
+      thicknessInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await flush()
+
+    const afterEnterCalls = harness.rpcCallSpy.mock.calls.filter(
+      ([m]) => m === 'spaces.replaceFloor'
+    ).length
+    expect(afterEnterCalls - beforeReplaceCalls).toBe(1)
+    expect(harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls[0].thicknessMm).toBe(350)
+
+    await act(async () => {
+      thicknessInput.focus()
+      setInputValue(thicknessInput, '99 cm')
+      thicknessInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await flush()
+
+    const afterEscapeCalls = harness.rpcCallSpy.mock.calls.filter(
+      ([m]) => m === 'spaces.replaceFloor'
+    ).length
+    expect(afterEscapeCalls).toBe(afterEnterCalls)
+    expect(thicknessInput.value).toBe('35 cm')
+    expect(harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls[0].thicknessMm).toBe(350)
+  })
+
+  it('Fix #3: Split at Midpoint pushes an independent Undo entry without reverting prior edits', async () => {
+    const seeded = seedWallInSpace(harness.store)
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    // Edit wall thickness 200 -> 300 (Undo entry #1)
+    const thicknessInput = container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement
+    await act(async () => {
+      thicknessInput.focus()
+      setInputValue(thicknessInput, '30 cm')
+      thicknessInput.blur()
+    })
+    await flush()
+
+    // Split at Midpoint (Undo entry #2)
+    await act(async () => {
+      clickButtonByText(container, /^Split at Midpoint$/i)
+    })
+    await flush()
+
+    expect(harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls).toHaveLength(2)
+
+    // Undo once: restores unsplit single wall while keeping thickness 300 mm
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }))
+    })
+    await flush()
+
+    let walls = harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls
+    expect(walls).toHaveLength(1)
+    expect(walls[0].thicknessMm).toBe(300)
+
+    // Undo second time: reverts thickness back to 200 mm
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }))
+    })
+    await flush()
+
+    walls = harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls
+    expect(walls).toHaveLength(1)
+    expect(walls[0].thicknessMm).toBe(200)
+  })
+
+  it('Fix #4: Undo occurring while splitWall is in flight ignores stale split UI merge and converges cleanly', async () => {
+    const seeded = seedWallInSpace(harness.store)
+    let releaseSplit: (() => void) | null = null
+
+    harness.setRpcInterceptor(async (method, _params, next) => {
+      if (method === 'spaces.splitWall') {
+        const res = await next()
+        return await new Promise((resolve) => {
+          releaseSplit = () => resolve(res)
+        })
+      }
+      return await next()
+    })
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    // Edit thickness 200 -> 300
+    const thicknessInput = container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement
+    await act(async () => {
+      thicknessInput.focus()
+      setInputValue(thicknessInput, '30 cm')
+      thicknessInput.blur()
+    })
+    await flush()
+
+    // Start Split at Midpoint (held in flight)
+    await act(async () => {
+      clickButtonByText(container, /^Split at Midpoint$/i)
+    })
+    await flush()
+    expect(releaseSplit).toBeTruthy()
+
+    // Hit Undo while splitWall is in flight
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }))
+    })
+    await flush()
+
+    // Release stale splitWall
+    await act(async () => {
+      releaseSplit?.()
+    })
+    await flush()
+
+    const walls = harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls
+    expect(walls).toHaveLength(1)
+    expect(walls[0].thicknessMm).toBe(200)
+  })
+
+  it('Fix #5: ConfirmDialog RPC error surfaces in error banner with no unhandled rejection', async () => {
+    seedWallInSpace(harness.store)
+    harness.setRpcInterceptor(async (method, _params, next) => {
+      if (method === 'spaces.deleteSpace') {
+        throw new Error('Disk is read-only')
+      }
+      return await next()
+    })
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('button[aria-label="Spaces actions"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    await act(async () => {
+      clickButtonByText(document.body, /Delete Space/i)
+    })
+    await flush()
+
+    await act(async () => {
+      clickButtonByText(document.body, /^Delete Space$/i)
+    })
+    await flush()
+
+    expect(container.textContent).toContain('Disk is read-only')
+  })
+
+  it('Fix #6: removing trace underlay does not delete the asset file', async () => {
+    const seeded = seedWallInSpace(harness.store)
+    const tinyPng =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII='
+    const asset = harness.store.addAsset(seeded.spaceId, {
+      kind: 'trace',
+      filename: 'plan.png',
+      base64: tinyPng
+    })
+    harness.store.upsertFloor(seeded.spaceId, seeded.scenarioId, {
+      id: seeded.floorId,
+      traceUnderlay: {
+        assetPath: asset.assetPath,
+        filename: 'plan.png',
+        naturalWidthPx: 100,
+        naturalHeightPx: 100,
+        originXMm: 0,
+        originYMm: 0,
+        scaleMmPerPx: 10,
+        rotationDeg: 0,
+        opacity: 0.5,
+        visible: true,
+        locked: false
+      }
+    })
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    await act(async () => {
+      ;(container.querySelector('button[aria-label="Trace (T)"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    await act(async () => {
+      clickButtonByText(container, /^Remove$/i)
+    })
+    await flush()
+
+    expect(harness.rpcCallSpy.mock.calls.some(([m]) => m === 'spaces.deleteAsset')).toBe(false)
+    expect(
+      harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].traceUnderlay
+    ).toBeUndefined()
+    // Asset remains readable for Undo and branched scenarios
+    expect(harness.store.readAsset(seeded.spaceId, asset.assetPath).bytes).toBeGreaterThan(0)
+  })
 })
