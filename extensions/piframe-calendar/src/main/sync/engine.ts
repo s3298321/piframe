@@ -14,6 +14,7 @@ import type {
   CalendarLinkedCalendar,
   CalendarSyncDirection,
   CalendarSyncSettings,
+  CalendarSyncStateFile,
   CalendarSyncStatusSnapshot,
   CalendarSyncSummary,
   CalendarTombstone,
@@ -198,25 +199,92 @@ export class CalendarSyncEngine {
     this.now = options.now ?? (() => Date.now())
 
     const config = this.getConfig()
-    const state = this.syncStateStore.read()
+    let state: CalendarSyncStateFile | null = null
+    try {
+      state = this.syncStateStore.read()
+    } catch {
+      state = null
+    }
     const active = Boolean(config.enabled && config.serverName)
     this.status = {
       state: active ? 'idle' : 'disabled',
       enabled: Boolean(config.enabled),
       serverName: config.serverName ?? null,
       resolvedPreset: resolvePreset(config),
-      lastSyncedAt: getLatestLastSyncedAt(state.lastSyncedAtByCalendar),
+      lastSyncedAt: state ? getLatestLastSyncedAt(state.lastSyncedAtByCalendar) : null,
       lastError: null,
       authLayer: null,
       connectUrl: null,
       nextRetryAt: null,
-      pendingOutboxCount: state.outbox.length,
+      pendingOutboxCount: state ? state.outbox.length : 0,
       lastSummary: null
     }
   }
 
   getStatus(): CalendarSyncStatusSnapshot {
     return cloneStatus(this.status)
+  }
+
+  refreshConfigStatus(): CalendarSyncStatusSnapshot {
+    const config = this.getConfig()
+    const serverName = config.serverName ?? null
+    const serverChanged = serverName !== this.status.serverName
+
+    if (serverChanged) {
+      this.consecutiveFailures = 0
+      this.nextRetryAtMs = null
+      this.clearBackoffTimer()
+    }
+
+    if (!config.enabled || !serverName) {
+      this.stopPolling()
+      this.clearDebounceTimer()
+      return this.updateStatus({
+        state: 'disabled',
+        enabled: Boolean(config.enabled),
+        serverName,
+        resolvedPreset: resolvePreset(config),
+        lastError: null,
+        authLayer: null,
+        connectUrl: null,
+        nextRetryAt: null
+      })
+    }
+
+    const nextState =
+      this.status.state === 'disabled'
+        ? this.activeRun
+          ? 'syncing'
+          : 'idle'
+        : serverChanged && (this.status.state === 'auth_required' || this.status.state === 'error')
+          ? this.activeRun
+            ? 'syncing'
+            : 'idle'
+          : this.status.state
+
+    const clearErrors =
+      serverChanged || (this.status.state === 'disabled' && nextState === 'idle')
+
+    return this.updateStatus({
+      state: nextState,
+      enabled: true,
+      serverName,
+      resolvedPreset: resolvePreset(config),
+      ...(clearErrors
+        ? { lastError: null, authLayer: null, connectUrl: null, nextRetryAt: null }
+        : {})
+    })
+  }
+
+  syncPendingOutboxCount(): void {
+    try {
+      const count = this.syncStateStore.read().outbox.length
+      if (count !== this.status.pendingOutboxCount) {
+        this.updateStatus({ pendingOutboxCount: count })
+      }
+    } catch {
+      // Ignore unreadable sync-state.json during best-effort count refresh.
+    }
   }
 
   handleLocalMutation(mutation: CalendarSyncMutation): void {
@@ -329,6 +397,18 @@ export class CalendarSyncEngine {
       return
     }
     if (this.status.state === 'auth_required') return
+    if (this.status.state === 'disabled') {
+      this.updateStatus({
+        state: 'idle',
+        enabled: true,
+        serverName: config.serverName,
+        resolvedPreset: resolvePreset(config),
+        lastError: null,
+        authLayer: null,
+        connectUrl: null,
+        nextRetryAt: null
+      })
+    }
     if (!Number.isFinite(config.intervalMinutes) || config.intervalMinutes <= 0) return
 
     const intervalMs = Math.max(1_000, config.intervalMinutes * 60_000)
@@ -451,13 +531,55 @@ export class CalendarSyncEngine {
       return lastSnapshot
     })()
 
-    this.activeRun = runPromise
-    runPromise.finally(() => {
+    const clearActiveRun = (): void => {
       if (this.activeRun === runPromise) {
         this.activeRun = null
       }
-    })
+    }
+    this.activeRun = runPromise
+    runPromise.then(clearActiveRun, clearActiveRun)
     return runPromise
+  }
+
+  private deduplicateActiveLinks(
+    rawLinks: CalendarLinkedCalendar[],
+    logWarnings: boolean
+  ): CalendarLinkedCalendar[] {
+    const seenLocalIds = new Set<string>()
+    const deduped: CalendarLinkedCalendar[] = []
+    for (const link of rawLinks) {
+      if (seenLocalIds.has(link.localCalendarId)) {
+        if (logWarnings) {
+          this.syncStateStore.appendLog({
+            level: 'warning',
+            action: 'duplicate_local_calendar_link',
+            message: `Skipping remote calendar "${link.remoteCalendarId}" because local calendar "${link.localCalendarId}" is already linked to another active remote calendar.`,
+            calendarId: link.localCalendarId,
+            details: { remoteCalendarId: link.remoteCalendarId }
+          })
+        }
+        continue
+      }
+      seenLocalIds.add(link.localCalendarId)
+      deduped.push(link)
+    }
+    return deduped
+  }
+
+  private safeReadState(): CalendarSyncStateFile | null {
+    try {
+      return this.syncStateStore.read()
+    } catch {
+      return null
+    }
+  }
+
+  private safeAppendLog(entry: Parameters<SyncStateStore['appendLog']>[0]): void {
+    try {
+      this.syncStateStore.appendLog(entry)
+    } catch {
+      // Never mask sync error handling if sync-state.json is unreadable.
+    }
   }
 
   private async executeSyncCycle(): Promise<CalendarSyncStatusSnapshot> {
@@ -465,25 +587,25 @@ export class CalendarSyncEngine {
     if (!config.enabled || !config.serverName) {
       this.stopPolling()
       this.clearDebounceTimer()
-      const state = this.syncStateStore.read()
+      const state = this.safeReadState()
       return this.updateStatus({
         state: 'disabled',
         enabled: Boolean(config.enabled),
         serverName: config.serverName ?? null,
         resolvedPreset: resolvePreset(config),
-        lastSyncedAt: getLatestLastSyncedAt(state.lastSyncedAtByCalendar),
+        lastSyncedAt: state
+          ? getLatestLastSyncedAt(state.lastSyncedAtByCalendar)
+          : this.status.lastSyncedAt,
         lastError: null,
         authLayer: null,
         connectUrl: null,
         nextRetryAt: null,
-        pendingOutboxCount: state.outbox.length
+        pendingOutboxCount: state ? state.outbox.length : this.status.pendingOutboxCount
       })
     }
 
     const startedAtMs = this.now()
     const startedAtIso = new Date(startedAtMs).toISOString()
-    const links = getActiveLinks(config)
-    const linkByLocalId = new Map(links.map((link) => [link.localCalendarId, link]))
 
     const summary: CalendarSyncSummary = {
       pulled: 0,
@@ -505,13 +627,24 @@ export class CalendarSyncEngine {
       authLayer: null,
       connectUrl: null,
       nextRetryAt: null,
-      pendingOutboxCount: this.syncStateStore.read().outbox.length
+      pendingOutboxCount: this.status.pendingOutboxCount
     })
 
     let dataChanged = false
     let failingOutboxOpId: string | null = null
 
     try {
+      const initialState = this.syncStateStore.read()
+      if (initialState.outbox.length !== this.status.pendingOutboxCount) {
+        this.status = {
+          ...this.status,
+          pendingOutboxCount: initialState.outbox.length
+        }
+      }
+
+      const links = this.deduplicateActiveLinks(getActiveLinks(config), true)
+      const linkByLocalId = new Map(links.map((link) => [link.localCalendarId, link]))
+
       const adapter = this.createAdapter(config)
       if (!adapter) {
         throw new Error('Calendar sync adapter is unavailable.')
@@ -581,8 +714,8 @@ export class CalendarSyncEngine {
         this.consecutiveFailures = 0
         this.nextRetryAtMs = null
 
-        const state = this.syncStateStore.read()
-        this.syncStateStore.appendLog({
+        const state = this.safeReadState()
+        this.safeAppendLog({
           level: 'error',
           action: 'auth_required',
           message: err.message,
@@ -601,7 +734,7 @@ export class CalendarSyncEngine {
           authLayer: err.layer,
           connectUrl: err.connectUrl ?? null,
           nextRetryAt: null,
-          pendingOutboxCount: state.outbox.length,
+          pendingOutboxCount: state ? state.outbox.length : this.status.pendingOutboxCount,
           lastSummary: summary
         })
       }
@@ -609,14 +742,18 @@ export class CalendarSyncEngine {
       const message = formatErrorMessage(err)
       if (failingOutboxOpId !== null) {
         const failedId = failingOutboxOpId
-        this.syncStateStore.mutate((state) => {
-          const op = state.outbox.find((entry) => entry.id === failedId)
-          if (op) {
-            op.attempts += 1
-            op.lastError = message
-            op.updatedAt = new Date(finishedAtMs).toISOString()
-          }
-        })
+        try {
+          this.syncStateStore.mutate((state) => {
+            const op = state.outbox.find((entry) => entry.id === failedId)
+            if (op) {
+              op.attempts += 1
+              op.lastError = message
+              op.updatedAt = new Date(finishedAtMs).toISOString()
+            }
+          })
+        } catch {
+          // Ignore sync-state write failures while handling an error cycle.
+        }
       }
 
       this.consecutiveFailures += 1
@@ -625,7 +762,7 @@ export class CalendarSyncEngine {
       this.nextRetryAtMs = finishedAtMs + delayMs
       const nextRetryAt = new Date(this.nextRetryAtMs).toISOString()
 
-      this.syncStateStore.appendLog({
+      this.safeAppendLog({
         level: 'error',
         action: 'sync_error',
         message,
@@ -639,7 +776,7 @@ export class CalendarSyncEngine {
         this.scheduleBackoffRetry(delayMs)
       }
 
-      const state = this.syncStateStore.read()
+      const state = this.safeReadState()
       return this.updateStatus({
         state: 'error',
         enabled: true,
@@ -649,7 +786,7 @@ export class CalendarSyncEngine {
         authLayer: null,
         connectUrl: null,
         nextRetryAt,
-        pendingOutboxCount: state.outbox.length,
+        pendingOutboxCount: state ? state.outbox.length : this.status.pendingOutboxCount,
         lastSummary: summary
       })
     }
@@ -767,6 +904,20 @@ export class CalendarSyncEngine {
       if (direction === 'push-only') continue
       const canPush = direction !== 'pull-only'
 
+      const hasLocalCalendar = (): boolean =>
+        this.store.listCalendars().some((c) => c.id === link.localCalendarId)
+
+      if (!hasLocalCalendar()) {
+        this.syncStateStore.appendLog({
+          level: 'warning',
+          action: 'missing_local_calendar',
+          message: `Skipping pull for remote calendar "${link.remoteCalendarId}" because local calendar "${link.localCalendarId}" does not exist.`,
+          calendarId: link.localCalendarId,
+          details: { remoteCalendarId: link.remoteCalendarId }
+        })
+        continue
+      }
+
       const stateBeforePull = this.syncStateStore.read()
       const syncToken = stateBeforePull.syncTokens[link.localCalendarId]
       const lastSyncedAt = stateBeforePull.lastSyncedAtByCalendar[link.localCalendarId]
@@ -837,7 +988,19 @@ export class CalendarSyncEngine {
         }
       }
 
+      let localCalendarMissingMidPull = false
       for (const remote of orderedEvents) {
+        if (!hasLocalCalendar()) {
+          localCalendarMissingMidPull = true
+          this.syncStateStore.appendLog({
+            level: 'warning',
+            action: 'missing_local_calendar',
+            message: `Stopping pull for remote calendar "${link.remoteCalendarId}" because local calendar "${link.localCalendarId}" was deleted.`,
+            calendarId: link.localCalendarId,
+            details: { remoteCalendarId: link.remoteCalendarId }
+          })
+          break
+        }
         const isRemoteDeleted = Boolean(remote.deleted || remote.status === 'cancelled')
         const localEvent = localByRemoteId.get(remote.remoteId)
         const tombstone = tombstonesByRemoteId.get(remote.remoteId)
@@ -980,6 +1143,21 @@ export class CalendarSyncEngine {
                 summary.pulled += 1
               }
               dataChanged = true
+            } else if (isRemoteDeleted) {
+              // Local edit wins against remote cancellation: detach stale remote linkage and re-create remotely.
+              this.store.updateEvent(localEvent.id, { remote: null })
+              localByRemoteId.delete(remote.remoteId)
+              this.syncStateStore.mutate((state) => {
+                state.outbox = state.outbox.filter((op) => op.eventId !== localEvent.id)
+                if (state.syncedEventHashes) delete state.syncedEventHashes[localEvent.id]
+              })
+              this.syncStateStore.enqueueOutbox({
+                kind: 'create',
+                eventId: localEvent.id,
+                calendarId: link.localCalendarId,
+                remoteCalendarId: link.remoteCalendarId
+              })
+              dataChanged = true
             } else if (!outboxOp) {
               this.syncStateStore.enqueueOutbox({
                 kind: 'update',
@@ -1047,6 +1225,10 @@ export class CalendarSyncEngine {
           calendarId: link.localCalendarId,
           eventId: event.id
         })
+      }
+
+      if (localCalendarMissingMidPull) {
+        continue
       }
 
       this.syncStateStore.mutate((state) => {

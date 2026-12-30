@@ -738,4 +738,159 @@ describe('piframe-calendar Electron main backend integration', () => {
     await vi.advanceTimersByTimeAsync(11_000)
     expect(mcp.callTool.mock.calls.length).toBeGreaterThan(callsAfterRecover)
   })
+
+  it('provisions remote calendars via calendar.ensureRemoteCalendar and prunes links + outbox on calendar.deleteCalendar', async () => {
+    const vault = makeTempVault()
+    const { settings, projectMap } = createMockSettings({
+      user: {
+        'sync.adapter': 'mcp',
+        'sync.mcp.serverName': 'composio',
+        'sync.mcp.preset': 'composio-google-calendar',
+        'sync.pollIntervalSeconds': 0
+      },
+      project: {
+        'sync.enabled': false,
+        'sync.linkedCalendars': []
+      }
+    })
+    const mcp = createDirectMcpMock()
+    const host = createMockMainContext({ vaultPath: vault, settings, mcp })
+    disposers.push(activate(host.ctx))
+
+    const ensured1 = await host.callRpc<{ id: string; remote?: { remoteCalendarId: string } }>(
+      'calendar.ensureRemoteCalendar',
+      {
+        serverName: 'composio',
+        remoteCalendarId: 'team@group.calendar.google.com',
+        name: 'Team Calendar',
+        color: '#22c55e',
+        timezone: 'America/New_York'
+      }
+    )
+    const ensured2 = await host.callRpc<{ id: string }>('calendar.ensureRemoteCalendar', {
+      serverName: 'composio',
+      remoteCalendarId: 'team@group.calendar.google.com',
+      name: 'Team Calendar Renamed'
+    })
+    expect(ensured2.id).toBe(ensured1.id)
+
+    settings.set(
+      'sync.linkedCalendars',
+      [
+        {
+          localCalendarId: ensured1.id,
+          remoteCalendarId: 'team@group.calendar.google.com',
+          remoteCalendarName: 'Team Calendar',
+          enabled: true
+        },
+        {
+          localCalendarId: 'personal',
+          remoteCalendarId: 'primary',
+          enabled: true
+        }
+      ],
+      'project'
+    )
+
+    const syncStateStore = new SyncStateStore(vault)
+    syncStateStore.enqueueOutbox({
+      kind: 'create',
+      eventId: 'evt_on_deleted_cal',
+      calendarId: ensured1.id,
+      remoteCalendarId: 'team@group.calendar.google.com'
+    })
+    syncStateStore.mutate((state) => {
+      state.syncTokens[ensured1.id] = 'tok_team'
+      state.lastSyncedAtByCalendar[ensured1.id] = '2026-12-30T10:00:00.000Z'
+      state.syncTokens['personal'] = 'tok_personal'
+    })
+
+    const deleted = await host.callRpc<{ deleted: boolean }>('calendar.deleteCalendar', {
+      id: ensured1.id
+    })
+    expect(deleted.deleted).toBe(true)
+
+    expect(projectMap.get('sync.linkedCalendars')).toEqual([
+      {
+        localCalendarId: 'personal',
+        remoteCalendarId: 'primary',
+        enabled: true
+      }
+    ])
+    const stateAfter = syncStateStore.read()
+    expect(stateAfter.outbox).toEqual([])
+    expect(stateAfter.syncTokens[ensured1.id]).toBeUndefined()
+    expect(stateAfter.lastSyncedAtByCalendar[ensured1.id]).toBeUndefined()
+    expect(stateAfter.syncTokens['personal']).toBe('tok_personal')
+  })
+
+  it('transitions manual-only sync.enabled from disabled to idle and clears stale auth_required when serverName changes', async () => {
+    const vault = makeTempVault()
+    const { settings, set } = createMockSettings({
+      user: {
+        'sync.adapter': 'mcp',
+        'sync.mcp.serverName': 'server-a',
+        'sync.mcp.preset': 'composio-google-calendar',
+        'sync.pollIntervalSeconds': 0
+      },
+      project: {
+        'sync.enabled': false,
+        'sync.linkedCalendars': [
+          {
+            localCalendarId: 'personal',
+            remoteCalendarId: 'primary',
+            enabled: true
+          }
+        ]
+      }
+    })
+    const mcp = createDirectMcpMock({
+      callTool: async () => {
+        const err = new Error('OAuth expired on server-a') as Error & { code?: string }
+        err.code = 'MCP_AUTH_REQUIRED'
+        throw err
+      }
+    })
+    const host = createMockMainContext({ vaultPath: vault, settings, mcp })
+    disposers.push(activate(host.ctx))
+
+    expect((await host.callRpc<CalendarSyncStatusSnapshot>('calendar.getSyncStatus')).state).toBe(
+      'disabled'
+    )
+
+    // Enable manual-only sync (pollIntervalSeconds === 0) -> immediately idle & emits calendar.syncStatus
+    set('sync.enabled', true, 'project')
+    const enabledStatus = await host.callRpc<CalendarSyncStatusSnapshot>('calendar.getSyncStatus')
+    expect(enabledStatus.state).toBe('idle')
+    expect(enabledStatus.enabled).toBe(true)
+    expect(
+      host.emitted.some(
+        (evt) =>
+          evt.event === 'calendar.syncStatus' &&
+          (evt.payload as CalendarSyncStatusSnapshot)?.state === 'idle'
+      )
+    ).toBe(true)
+
+    // Manual sync hits auth_required
+    const authStatus = await host.callRpc<CalendarSyncStatusSnapshot>('calendar.syncNow')
+    expect(authStatus.state).toBe('auth_required')
+    expect(authStatus.serverName).toBe('server-a')
+
+    // Changing sync.mcp.serverName clears stale auth_required and emits calendar.syncStatus
+    host.emitted.length = 0
+    set('sync.mcp.serverName', 'server-b', 'user')
+    const switchedStatus = await host.callRpc<CalendarSyncStatusSnapshot>('calendar.getSyncStatus')
+    expect(switchedStatus.state).toBe('idle')
+    expect(switchedStatus.serverName).toBe('server-b')
+    expect(switchedStatus.authLayer).toBeNull()
+    expect(switchedStatus.lastError).toBeNull()
+    expect(
+      host.emitted.some(
+        (evt) =>
+          evt.event === 'calendar.syncStatus' &&
+          (evt.payload as CalendarSyncStatusSnapshot)?.state === 'idle' &&
+          (evt.payload as CalendarSyncStatusSnapshot)?.serverName === 'server-b'
+      )
+    ).toBe(true)
+  })
 })

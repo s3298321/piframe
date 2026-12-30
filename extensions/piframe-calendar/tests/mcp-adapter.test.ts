@@ -423,6 +423,74 @@ describe('createMcpCalendarSyncAdapter', () => {
     const pulled = await adapter.pullChanges({ remoteCalendarId: 'primary' })
     expect(pageCalls).toBe(20)
     expect(pulled.events).toHaveLength(20)
+    expect(pulled.nextSyncToken).toBeUndefined()
+  })
+
+  it('omits nextSyncToken when pullChanges truncates at 20 pages and keeps it when page 20 finishes', async () => {
+    let pageCalls = 0
+    const truncatedMcp = makeMockMcp(DIRECT_TOOLS, async (_server, toolName) => {
+      if (toolName === 'GOOGLECALENDAR_EVENTS_LIST') {
+        pageCalls += 1
+        return jsonTextResult({
+          data: {
+            items: [
+              {
+                id: `evt_t_${pageCalls}`,
+                summary: `Event ${pageCalls}`,
+                start: { dateTime: '2026-12-30T10:00:00Z' },
+                end: { dateTime: '2026-12-30T11:00:00Z' }
+              }
+            ],
+            nextSyncToken: `sync_page_${pageCalls}`,
+            nextPageToken: `token_${pageCalls}`
+          }
+        })
+      }
+      throw new Error(`Unexpected tool: ${toolName}`)
+    })
+
+    const truncatedAdapter = createMcpCalendarSyncAdapter({
+      mcp: truncatedMcp,
+      serverName: 'composio',
+      preset: 'auto'
+    })
+    const truncated = await truncatedAdapter.pullChanges({ remoteCalendarId: 'primary' })
+    expect(pageCalls).toBe(20)
+    expect(truncated.events).toHaveLength(20)
+    expect(truncated.nextSyncToken).toBeUndefined()
+
+    let completeCalls = 0
+    const completeMcp = makeMockMcp(DIRECT_TOOLS, async (_server, toolName) => {
+      if (toolName === 'GOOGLECALENDAR_EVENTS_LIST') {
+        completeCalls += 1
+        return jsonTextResult({
+          data: {
+            items: [
+              {
+                id: `evt_c_${completeCalls}`,
+                summary: `Event ${completeCalls}`,
+                start: { dateTime: '2026-12-30T10:00:00Z' },
+                end: { dateTime: '2026-12-30T11:00:00Z' }
+              }
+            ],
+            ...(completeCalls < 20
+              ? { nextPageToken: `complete_token_${completeCalls}` }
+              : { nextSyncToken: 'sync_final_20' })
+          }
+        })
+      }
+      throw new Error(`Unexpected tool: ${toolName}`)
+    })
+
+    const completeAdapter = createMcpCalendarSyncAdapter({
+      mcp: completeMcp,
+      serverName: 'composio',
+      preset: 'auto'
+    })
+    const complete = await completeAdapter.pullChanges({ remoteCalendarId: 'primary' })
+    expect(completeCalls).toBe(20)
+    expect(complete.events).toHaveLength(20)
+    expect(complete.nextSyncToken).toBe('sync_final_20')
   })
 
   it('computes event_duration_hour and event_duration_minutes when end_datetime is absent, and passes end_datetime when present', async () => {
@@ -1202,5 +1270,94 @@ describe('createMcpCalendarSyncAdapter', () => {
     )
 
     expect(createArgs.attendees).toEqual(['bob@example.com'])
+  })
+
+  it('sends explicit clear values for undefined location, attendees, and recurrence on updateEvent when present in schema', () => {
+    const arrayRecurrenceArgs = buildSchemaMappedArgs(
+      'updateEvent',
+      {
+        type: 'object',
+        properties: {
+          calendar_id: { type: 'string' },
+          event_id: { type: 'string' },
+          summary: { type: 'string' },
+          location: { type: 'string' },
+          start_datetime: { type: 'string' },
+          end_datetime: { type: 'string' },
+          attendees: { type: 'array', items: { type: 'string' } },
+          recurrence: { type: 'array', items: { type: 'string' } }
+        }
+      },
+      {
+        calendarId: 'primary',
+        eventId: 'evt_clear_1',
+        event: makeSampleEvent({
+          location: undefined,
+          attendees: undefined,
+          recurrence: undefined
+        })
+      }
+    )
+
+    expect(arrayRecurrenceArgs.location).toBe('')
+    expect(arrayRecurrenceArgs.attendees).toEqual([])
+    expect(arrayRecurrenceArgs.recurrence).toEqual([])
+
+    const stringRecurrenceArgs = buildSchemaMappedArgs(
+      'updateEvent',
+      {
+        type: 'object',
+        properties: {
+          calendar_id: { type: 'string' },
+          event_id: { type: 'string' },
+          summary: { type: 'string' },
+          location: { type: 'string' },
+          start_datetime: { type: 'string' },
+          end_datetime: { type: 'string' },
+          recurrence: { anyOf: [{ type: 'string' }, { type: 'null' }] }
+        }
+      },
+      {
+        calendarId: 'primary',
+        eventId: 'evt_clear_2',
+        event: makeSampleEvent({
+          location: undefined,
+          attendees: undefined,
+          recurrence: undefined
+        })
+      }
+    )
+
+    expect(stringRecurrenceArgs.location).toBe('')
+    expect(stringRecurrenceArgs.recurrence).toBe('')
+    expect('attendees' in stringRecurrenceArgs).toBe(false)
+
+    // Schema without those fields must still omit them on updateEvent.
+    const minimalArgs = buildSchemaMappedArgs(
+      'updateEvent',
+      {
+        type: 'object',
+        properties: {
+          calendar_id: { type: 'string' },
+          event_id: { type: 'string' },
+          summary: { type: 'string' },
+          start_datetime: { type: 'string' },
+          end_datetime: { type: 'string' }
+        }
+      },
+      {
+        calendarId: 'primary',
+        eventId: 'evt_clear_3',
+        event: makeSampleEvent({
+          location: undefined,
+          attendees: undefined,
+          recurrence: undefined
+        })
+      }
+    )
+
+    expect('location' in minimalArgs).toBe(false)
+    expect('attendees' in minimalArgs).toBe(false)
+    expect('recurrence' in minimalArgs).toBe(false)
   })
 })

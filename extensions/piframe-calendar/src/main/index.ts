@@ -380,6 +380,7 @@ export function activate(ctx: PiframeMainContext): () => void {
     if (!syncEngine || disposed) return
     const cfg = readSyncSettings()
     if (cfg.enabled && cfg.serverName && readSyncAdapter() === 'mcp') {
+      syncEngine.refreshConfigStatus()
       if (cfg.intervalMinutes > 0) {
         syncEngine.startPolling()
       } else {
@@ -388,7 +389,10 @@ export function activate(ctx: PiframeMainContext): () => void {
       return
     }
     syncEngine.stopPolling()
-    void syncEngine.syncNow()
+    syncEngine.refreshConfigStatus()
+    if (syncEngine.getStatus().state !== 'disabled') {
+      void syncEngine.syncNow()
+    }
   }
 
   const notifyMutation = (mutation: CalendarMutationEvent): void => {
@@ -517,11 +521,80 @@ export function activate(ctx: PiframeMainContext): () => void {
     return updated
   })
 
+  ctx.registerRpc('calendar.ensureRemoteCalendar', (params) => {
+    const activeStore = requireStore()
+    const rec = requireObject(params, 'calendar.ensureRemoteCalendar')
+    const remoteCalendarId = requireString(rec, 'remoteCalendarId')
+    const name = requireString(rec, 'name')
+    const serverName = optionalString(rec, 'serverName')
+    const providerKey = optionalString(rec, 'providerKey')
+    const color = optionalString(rec, 'color')
+    const timezone = optionalString(rec, 'timezone')
+    const timeZone = optionalString(rec, 'timeZone')
+    const description = optionalString(rec, 'description')
+    const rawDirection = optionalString(rec, 'syncDirection')
+    const syncDirection =
+      rawDirection !== undefined && VALID_DIRECTIONS.has(rawDirection as CalendarSyncDirection)
+        ? (rawDirection as CalendarSyncDirection)
+        : undefined
+    const accessRole = optionalString(rec, 'accessRole')
+
+    const existingIds = new Set(activeStore.listCalendars().map((c) => c.id))
+    const ensured = activeStore.upsertRemoteCalendar({
+      remoteCalendarId,
+      name,
+      ...(serverName !== undefined ? { serverName } : {}),
+      ...(providerKey !== undefined ? { providerKey } : {}),
+      ...(color !== undefined ? { color } : {}),
+      ...(timezone !== undefined ? { timezone } : {}),
+      ...(timeZone !== undefined ? { timeZone } : {}),
+      ...(description !== undefined ? { description } : {}),
+      ...(syncDirection !== undefined ? { syncDirection } : {}),
+      ...(accessRole !== undefined ? { accessRole } : {})
+    })
+    emitChanged(existingIds.has(ensured.id) ? 'calendar_update' : 'calendar_create')
+    return ensured
+  })
+
   ctx.registerRpc('calendar.deleteCalendar', (params) => {
     const activeStore = requireStore()
     const rec = requireObject(params, 'calendar.deleteCalendar')
     const id = requireString(rec, 'id')
     const result = activeStore.deleteCalendar(id)
+    if (result.deleted) {
+      if (ctx.vaultPath) {
+        const currentLinks = normalizeLinkedCalendars(
+          ctx.settings.get('sync.linkedCalendars', 'project')
+        )
+        const nextLinks = currentLinks.filter((link) => link.localCalendarId !== id)
+        if (nextLinks.length !== currentLinks.length) {
+          ctx.settings.set('sync.linkedCalendars', nextLinks, 'project')
+        }
+      }
+      if (syncStateStore) {
+        try {
+          const currentState = syncStateStore.read()
+          const hasOutbox = currentState.outbox.some((op) => op.calendarId === id)
+          const hasToken = Object.prototype.hasOwnProperty.call(currentState.syncTokens, id)
+          const hasLastSynced = Object.prototype.hasOwnProperty.call(
+            currentState.lastSyncedAtByCalendar,
+            id
+          )
+          if (hasOutbox || hasToken || hasLastSynced) {
+            syncStateStore.mutate((state) => {
+              state.outbox = state.outbox.filter((op) => op.calendarId !== id)
+              delete state.syncTokens[id]
+              delete state.lastSyncedAtByCalendar[id]
+            })
+            if (hasOutbox) {
+              syncEngine?.syncPendingOutboxCount()
+            }
+          }
+        } catch {
+          // Ignore unreadable sync-state.json while deleting a local calendar.
+        }
+      }
+    }
     if (activeContext && activeContext.selectedCalendarIds.includes(id)) {
       activeContext = {
         ...activeContext,

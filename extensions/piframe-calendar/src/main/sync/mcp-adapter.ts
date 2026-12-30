@@ -1172,6 +1172,7 @@ export function createMcpCalendarSyncAdapter(
       const events: RemoteEventRecord[] = []
       let pageToken: string | undefined
       let nextSyncToken: string | undefined
+      let truncated = false
       const seenTokens = new Set<string>()
 
       try {
@@ -1196,6 +1197,10 @@ export function createMcpCalendarSyncAdapter(
 
           const nextToken = extractPaginationToken(payload, ['nextPageToken', 'next_page_token'])
           if (!nextToken || seenTokens.has(nextToken)) break
+          if (page === MAX_PAGINATION_PAGES - 1) {
+            truncated = true
+            break
+          }
           seenTokens.add(nextToken)
           pageToken = nextToken
         }
@@ -1204,6 +1209,10 @@ export function createMcpCalendarSyncAdapter(
           return { events: [], fullSyncRequired: true }
         }
         throw err
+      }
+
+      if (truncated) {
+        nextSyncToken = undefined
       }
 
       return {

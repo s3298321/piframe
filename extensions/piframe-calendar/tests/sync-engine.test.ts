@@ -1553,4 +1553,177 @@ describe('CalendarSyncEngine', () => {
       h2.store.getEventContentHash(existing.id)
     )
   })
+
+  it('skips duplicate active localCalendarId links with a warning log so cursors are never overwritten', async () => {
+    const adapter = makeMockAdapter()
+    const h = setupHarness({
+      adapter,
+      config: makeConfig({
+        linkedCalendars: [
+          {
+            localCalendarId: 'work',
+            remoteCalendarId: 'primary',
+            enabled: true
+          },
+          {
+            localCalendarId: 'work',
+            remoteCalendarId: 'secondary@group.calendar.google.com',
+            enabled: true
+          }
+        ]
+      })
+    })
+    h.store.createCalendar({ id: 'work', name: 'Work' })
+
+    adapter.pullChanges.mockResolvedValueOnce({
+      events: [],
+      nextSyncToken: 'tok_primary_only'
+    })
+
+    const status = await h.engine.syncNow()
+
+    expect(status.state).toBe('idle')
+    expect(adapter.pullChanges).toHaveBeenCalledTimes(1)
+    expect(adapter.pullChanges).toHaveBeenCalledWith(
+      expect.objectContaining({ remoteCalendarId: 'primary' })
+    )
+    expect(h.syncStateStore.read().syncTokens['work']).toBe('tok_primary_only')
+    expect(
+      h.syncStateStore
+        .read()
+        .log.some(
+          (entry) =>
+            entry.level === 'warning' && entry.action === 'duplicate_local_calendar_link'
+        )
+    ).toBe(true)
+  })
+
+  it('skips a missing local calendar in pullPhase with a warning log instead of entering error backoff', async () => {
+    const adapter = makeMockAdapter()
+    const h = setupHarness({
+      adapter,
+      config: makeConfig({
+        linkedCalendars: [
+          {
+            localCalendarId: 'deleted_cal',
+            remoteCalendarId: 'primary',
+            enabled: true
+          }
+        ]
+      })
+    })
+
+    const status = await h.engine.syncNow()
+
+    expect(status.state).toBe('idle')
+    expect(status.lastError).toBeNull()
+    expect(adapter.pullChanges).not.toHaveBeenCalled()
+    expect(
+      h.syncStateStore
+        .read()
+        .log.some(
+          (entry) =>
+            entry.level === 'warning' &&
+            entry.action === 'missing_local_calendar' &&
+            entry.calendarId === 'deleted_cal'
+        )
+    ).toBe(true)
+  })
+
+  it('handles unreadable sync-state.json without unhandled promise rejections', async () => {
+    const adapter = makeMockAdapter()
+    const h = setupHarness({ adapter })
+    h.store.createCalendar({ id: 'work', name: 'Work' })
+
+    const syncDir = path.join(h.vault, '.piframe', 'extension-data', 'piframe-calendar')
+    fs.mkdirSync(syncDir, { recursive: true })
+    fs.writeFileSync(path.join(syncDir, 'sync-state.json'), '{not valid json', 'utf8')
+
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const status = await h.engine.syncNow()
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(status.state).toBe('error')
+      expect(status.lastError).toContain('Corrupted sync-state.json')
+      expect(unhandled).toEqual([])
+      expect(adapter.pullChanges).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  it('re-creates remotely when local edit wins conflict against remote status=cancelled', async () => {
+    const adapter = makeMockAdapter()
+    const h = setupHarness({
+      adapter,
+      config: makeConfig({ conflictPolicy: 'prefer-local' })
+    })
+    h.store.createCalendar({ id: 'work', name: 'Work' })
+
+    const ev = h.store.createEvent({
+      id: 'evt_recreate',
+      calendarId: 'work',
+      title: 'Base Event',
+      start: '2026-12-30T15:00:00Z',
+      end: '2026-12-30T16:00:00Z',
+      remote: {
+        serverName: 'composio',
+        calendarId: 'primary',
+        eventId: 'gcal_deleted_id',
+        etag: '"v1"',
+        updatedAt: '2026-12-30T10:00:00.000Z'
+      }
+    })
+    const baseHash = h.store.getEventContentHash(ev.id)!
+    h.syncStateStore.mutate((state) => {
+      state.syncTokens['work'] = 'tok_base'
+      state.syncedEventHashes = { [ev.id]: baseHash }
+    })
+
+    h.store.updateEvent(ev.id, { title: 'Resurrected Local Edit' })
+
+    adapter.pullChanges.mockResolvedValueOnce({
+      events: [
+        makeRemoteEvent({
+          remoteId: 'gcal_deleted_id',
+          title: 'Base Event',
+          status: 'cancelled',
+          etag: '"v2"',
+          updatedAt: '2026-12-30T12:10:00.000Z'
+        })
+      ],
+      nextSyncToken: 'tok_after_cancel'
+    })
+    adapter.createEvent.mockResolvedValueOnce(
+      makeRemoteEvent({
+        remoteId: 'gcal_recreated_id',
+        title: 'Resurrected Local Edit',
+        etag: '"v_new"',
+        updatedAt: '2026-12-30T12:11:00.000Z'
+      })
+    )
+
+    const status = await h.engine.syncNow()
+
+    expect(status.state).toBe('idle')
+    expect(status.lastSummary?.conflicts).toBe(1)
+    expect(adapter.updateEvent).not.toHaveBeenCalled()
+    expect(adapter.createEvent).toHaveBeenCalledTimes(1)
+    expect(adapter.createEvent).toHaveBeenCalledWith(
+      'primary',
+      expect.objectContaining({
+        id: ev.id,
+        title: 'Resurrected Local Edit'
+      })
+    )
+    expect(adapter.createEvent.mock.calls[0][1].remote).toBeUndefined()
+    expect(h.store.getEvent(ev.id)?.remote?.eventId).toBe('gcal_recreated_id')
+    expect(h.syncStateStore.read().outbox).toEqual([])
+  })
 })

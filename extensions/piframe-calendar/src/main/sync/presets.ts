@@ -467,9 +467,13 @@ export function buildSchemaMappedArgs(
     if (descKey) args[descKey] = event.description
   }
 
-  if (event.location || (isUpdate && event.location !== undefined)) {
-    const locKey = resolveKey('location', ['location', 'place'], 'location', 'location')
-    if (locKey) args[locKey] = event.location
+  if (event.location || isUpdate) {
+    const locKey = hasSchemaProps
+      ? pickProp(props, ['location', 'place'], customArgMap?.location)
+      : event.location !== undefined
+        ? resolveKey('location', ['location', 'place'], 'location', 'location')
+        : null
+    if (locKey) args[locKey] = event.location ?? ''
   }
 
   if (event.timezone) {
@@ -538,13 +542,14 @@ export function buildSchemaMappedArgs(
     }
   }
 
-  if (event.attendees && (event.attendees.length > 0 || isUpdate) && hasSchemaProps) {
+  if (((event.attendees && event.attendees.length > 0) || isUpdate) && hasSchemaProps) {
     const attKey = pickProp(props, ['attendees'], customArgMap?.attendees)
     if (attKey) {
+      const attendees = event.attendees ?? []
       if (isStringArrayItemSchema(props[attKey])) {
-        args[attKey] = event.attendees.map((a) => a.email)
+        args[attKey] = attendees.map((a) => a.email)
       } else {
-        args[attKey] = event.attendees.map((a) => ({
+        args[attKey] = attendees.map((a) => ({
           email: a.email,
           ...(a.name ? { displayName: a.name } : {}),
           ...(a.optional ? { optional: true } : {})
@@ -553,11 +558,15 @@ export function buildSchemaMappedArgs(
     }
   }
 
-  if (event.recurrence?.rrule && hasSchemaProps) {
+  if ((event.recurrence?.rrule || isUpdate) && hasSchemaProps) {
     const recKey = pickProp(props, ['recurrence'], customArgMap?.recurrence)
     if (recKey) {
-      const lines = formatRecurrenceLines(event)
-      args[recKey] = isStringPropertySchema(props[recKey]) ? lines[0] : lines
+      if (event.recurrence?.rrule) {
+        const lines = formatRecurrenceLines(event)
+        args[recKey] = isStringPropertySchema(props[recKey]) ? lines[0] : lines
+      } else {
+        args[recKey] = isStringPropertySchema(props[recKey]) ? '' : []
+      }
     }
   }
 

@@ -14,22 +14,58 @@ import {
   SettingsStack,
   SettingsToggleRow
 } from '@piframe/ui/react'
-import type {
-  CalendarConflictPolicy,
-  CalendarLinkedCalendar,
-  CalendarProbeResult,
-  CalendarRecord,
-  CalendarSnapshot,
-  CalendarSyncDirection,
-  CalendarSyncStatusSnapshot,
-  CalendarViewMode,
-  CustomMcpToolMapping,
-  ExtensionMcpServerSummary,
-  McpCalendarPresetSetting,
-  SettingsTabExtensionContext,
-  SyncLogEntry
+import {
+  EVENT_CALENDAR_SYNC_STATUS,
+  type CalendarConflictPolicy,
+  type CalendarLinkedCalendar,
+  type CalendarProbeResult,
+  type CalendarRecord,
+  type CalendarSnapshot,
+  type CalendarSyncDirection,
+  type CalendarSyncStatusSnapshot,
+  type CalendarViewMode,
+  type CustomMcpToolMapping,
+  type ExtensionMcpServerSummary,
+  type McpCalendarPresetSetting,
+  type RemoteCalendarInfo,
+  type SettingsTabExtensionContext,
+  type SyncLogEntry
 } from '../shared/types'
 import { formatRelativeTimestamp, isSafeHttpUrl } from './dateUtils'
+
+const AUTO_CREATE_LOCAL_VALUE = '__auto_create_local__'
+
+function getUsedLocalIdsByOtherEnabled(
+  list: CalendarLinkedCalendar[],
+  remoteId: string
+): Set<string> {
+  const used = new Set<string>()
+  for (const entry of list) {
+    if (entry.enabled && entry.remoteCalendarId !== remoteId) {
+      used.add(entry.localCalendarId)
+    }
+  }
+  return used
+}
+
+function findAvailableLocalCalendarId(
+  calendars: CalendarRecord[],
+  list: CalendarLinkedCalendar[],
+  remoteId: string
+): string | null {
+  const usedEnabled = getUsedLocalIdsByOtherEnabled(list, remoteId)
+  const usedAny = new Set(
+    list
+      .filter((entry) => entry.remoteCalendarId !== remoteId)
+      .map((entry) => entry.localCalendarId)
+  )
+  const freeDefault = calendars.find((c) => c.isDefault && !usedAny.has(c.id))
+  if (freeDefault) return freeDefault.id
+  const freeAny = calendars.find((c) => !usedAny.has(c.id))
+  if (freeAny) return freeAny.id
+  const unenabled = calendars.find((c) => !usedEnabled.has(c.id))
+  return unenabled?.id ?? null
+}
 
 function normalizeLinkedList(value: unknown): CalendarLinkedCalendar[] {
   if (!Array.isArray(value)) return []
@@ -84,6 +120,8 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   // Vault-only sync settings (`'project'` scope strictly)
   const [syncEnabled, setSyncEnabled] = useState(false)
   const [linkedCalendars, setLinkedCalendars] = useState<CalendarLinkedCalendar[]>([])
+  const linkedCalendarsRef = useRef<CalendarLinkedCalendar[]>([])
+  linkedCalendarsRef.current = linkedCalendars
 
   // Inheritable sync defaults
   const [serverName, setServerName] = useState('')
@@ -242,13 +280,19 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
 
   useEffect(() => {
     void loadStaticRuntimeData()
-    const off = ctx.settings.onChange?.(() => {
+    const offSettings = ctx.settings.onChange?.(() => {
       void loadSettings()
     })
+    const offRpcEvent = ctx.rpc.onEvent?.((evt) => {
+      if (evt.event === EVENT_CALENDAR_SYNC_STATUS && evt.payload && typeof evt.payload === 'object') {
+        setSyncStatus(evt.payload as CalendarSyncStatusSnapshot)
+      }
+    })
     return () => {
-      off?.()
+      offSettings?.()
+      offRpcEvent?.()
     }
-  }, [ctx.settings, loadSettings, loadStaticRuntimeData])
+  }, [ctx.rpc, ctx.settings, loadSettings, loadStaticRuntimeData])
 
   const writeInheritable = async (key: string, value: unknown): Promise<void> => {
     const targetScope: 'project' | 'user' = isVaultScopeActive ? 'project' : 'user'
@@ -321,33 +365,107 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     }
   }
 
-  const upsertLinkedCalendar = (
-    remoteId: string,
-    remoteName: string | undefined,
-    patch: Partial<CalendarLinkedCalendar>
-  ): void => {
+  const ensureDedicatedLocalCalendar = async (
+    remote: Pick<RemoteCalendarInfo, 'id' | 'name' | 'color' | 'timezone' | 'description'>,
+    syncDirection?: CalendarSyncDirection
+  ): Promise<string> => {
+    const effectiveServer = serverName.trim() || probeResult?.serverName || 'mcp'
+    const ensured = await ctx.rpc.call<CalendarRecord>('calendar.ensureRemoteCalendar', {
+      serverName: effectiveServer,
+      remoteCalendarId: remote.id,
+      name: remote.name?.trim() || remote.id,
+      ...(remote.color ? { color: remote.color } : {}),
+      ...(remote.timezone ? { timezone: remote.timezone } : {}),
+      ...(remote.description ? { description: remote.description } : {}),
+      ...(syncDirection ? { syncDirection } : {})
+    })
+    setLocalCalendars((prev) => {
+      const idx = prev.findIndex((c) => c.id === ensured.id)
+      if (idx >= 0) return prev.map((c, i) => (i === idx ? ensured : c))
+      return [...prev, ensured]
+    })
+    return ensured.id
+  }
+
+  const upsertLinkedCalendar = async (
+    remote: Pick<RemoteCalendarInfo, 'id' | 'name' | 'color' | 'timezone' | 'description'>,
+    patch: Partial<CalendarLinkedCalendar> & { autoCreateLocal?: boolean }
+  ): Promise<void> => {
     if (!isVaultScopeActive) return
-    const existingIdx = linkedCalendars.findIndex((item) => item.remoteCalendarId === remoteId)
-    const fallbackLocalId = localCalendars.find((c) => c.isDefault)?.id ?? localCalendars[0]?.id ?? 'personal'
+    const currentList = linkedCalendarsRef.current
+    const existingIdx = currentList.findIndex((item) => item.remoteCalendarId === remote.id)
+    const existing = existingIdx >= 0 ? currentList[existingIdx] : undefined
+    const usedEnabled = getUsedLocalIdsByOtherEnabled(currentList, remote.id)
+    const { autoCreateLocal, ...linkPatch } = patch
+
+    const targetEnabled = linkPatch.enabled ?? existing?.enabled ?? true
+    let resolvedLocalId: string | undefined = linkPatch.localCalendarId ?? existing?.localCalendarId
+
+    if (autoCreateLocal) {
+      setSaving(true)
+      setErrorMsg(null)
+      try {
+        resolvedLocalId = await ensureDedicatedLocalCalendar(
+          remote,
+          linkPatch.direction ?? existing?.direction
+        )
+      } catch (err: unknown) {
+        setErrorMsg(err instanceof Error ? err.message : String(err))
+        setSaving(false)
+        return
+      }
+    } else if (linkPatch.localCalendarId && usedEnabled.has(linkPatch.localCalendarId)) {
+      setErrorMsg('That local calendar is already linked to another enabled remote calendar.')
+      return
+    } else if (!resolvedLocalId || (targetEnabled && usedEnabled.has(resolvedLocalId))) {
+      const availableId = findAvailableLocalCalendarId(localCalendars, currentList, remote.id)
+      if (availableId && !usedEnabled.has(availableId)) {
+        resolvedLocalId = availableId
+      } else {
+        setSaving(true)
+        setErrorMsg(null)
+        try {
+          resolvedLocalId = await ensureDedicatedLocalCalendar(
+            remote,
+            linkPatch.direction ?? existing?.direction
+          )
+        } catch (err: unknown) {
+          setErrorMsg(err instanceof Error ? err.message : String(err))
+          setSaving(false)
+          return
+        }
+      }
+    }
+
+    const latestList = linkedCalendarsRef.current
+    const latestIdx = latestList.findIndex((item) => item.remoteCalendarId === remote.id)
+    const remoteName = remote.name?.trim() || undefined
     let next: CalendarLinkedCalendar[]
-    if (existingIdx >= 0) {
-      next = linkedCalendars.map((item, idx) =>
-        idx === existingIdx ? { ...item, ...patch } : item
+    if (latestIdx >= 0) {
+      next = latestList.map((item, idx) =>
+        idx === latestIdx
+          ? {
+              ...item,
+              ...linkPatch,
+              localCalendarId: resolvedLocalId
+            }
+          : item
       )
     } else {
       next = [
-        ...linkedCalendars,
+        ...latestList,
         {
-          localCalendarId: patch.localCalendarId ?? fallbackLocalId,
-          remoteCalendarId: remoteId,
+          localCalendarId: resolvedLocalId,
+          remoteCalendarId: remote.id,
           ...(remoteName ? { remoteCalendarName: remoteName } : {}),
-          enabled: patch.enabled ?? true,
-          ...(patch.direction ? { direction: patch.direction } : {})
+          enabled: linkPatch.enabled ?? true,
+          ...(linkPatch.direction ? { direction: linkPatch.direction } : {})
         }
       ]
     }
+    linkedCalendarsRef.current = next
     setLinkedCalendars(next)
-    void writeVaultOnly('sync.linkedCalendars', next)
+    await writeVaultOnly('sync.linkedCalendars', next)
   }
 
   if (!loaded) {
@@ -649,6 +767,14 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
               const existing = linkedCalendars.find(
                 (item) => item.remoteCalendarId === remoteCal.id
               )
+              const usedEnabled = getUsedLocalIdsByOtherEnabled(linkedCalendars, remoteCal.id)
+              const defaultLocalId =
+                findAvailableLocalCalendarId(localCalendars, linkedCalendars, remoteCal.id) ??
+                AUTO_CREATE_LOCAL_VALUE
+              const selectValue = existing?.localCalendarId ?? defaultLocalId
+              const hasSelectedLocal =
+                selectValue === AUTO_CREATE_LOCAL_VALUE ||
+                localCalendars.some((cal) => cal.id === selectValue)
               return (
                 <div key={remoteCal.id} className="cal-link-row">
                   <div>
@@ -658,27 +784,43 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                   <Select
                     aria-label={`Local calendar for ${remoteCal.name}`}
                     disabled={!isVaultScopeActive}
-                    value={existing?.localCalendarId ?? localCalendars[0]?.id ?? 'personal'}
-                    onChange={(e) =>
-                      upsertLinkedCalendar(remoteCal.id, remoteCal.name, {
-                        localCalendarId: e.target.value,
-                        enabled: existing?.enabled ?? false
-                      })
-                    }
+                    value={selectValue}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      if (val === AUTO_CREATE_LOCAL_VALUE) {
+                        void upsertLinkedCalendar(remoteCal, {
+                          autoCreateLocal: true,
+                          enabled: existing?.enabled ?? false
+                        })
+                      } else {
+                        void upsertLinkedCalendar(remoteCal, {
+                          localCalendarId: val,
+                          enabled: existing?.enabled ?? false
+                        })
+                      }
+                    }}
                   >
-                    {localCalendars.length === 0 && <option value="personal">personal</option>}
-                    {localCalendars.map((cal) => (
-                      <option key={cal.id} value={cal.id}>
-                        {cal.name}
-                      </option>
-                    ))}
+                    {!hasSelectedLocal && (
+                      <option value={selectValue}>{selectValue}</option>
+                    )}
+                    {localCalendars.map((cal) => {
+                      const taken = usedEnabled.has(cal.id)
+                      return (
+                        <option key={cal.id} value={cal.id} disabled={taken}>
+                          {taken ? `${cal.name} (linked)` : cal.name}
+                        </option>
+                      )
+                    })}
+                    <option value={AUTO_CREATE_LOCAL_VALUE}>
+                      New calendar: {remoteCal.name}
+                    </option>
                   </Select>
                   <Select
                     aria-label={`Sync direction for ${remoteCal.name}`}
                     disabled={!isVaultScopeActive}
                     value={existing?.direction ?? direction}
                     onChange={(e) =>
-                      upsertLinkedCalendar(remoteCal.id, remoteCal.name, {
+                      void upsertLinkedCalendar(remoteCal, {
                         direction: e.target.value as CalendarSyncDirection,
                         enabled: existing?.enabled ?? true
                       })
@@ -691,9 +833,9 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                   <Button
                     variant={existing?.enabled ? 'primary' : 'secondary'}
                     size="sm"
-                    disabled={!isVaultScopeActive}
+                    disabled={!isVaultScopeActive || saving}
                     onClick={() =>
-                      upsertLinkedCalendar(remoteCal.id, remoteCal.name, {
+                      void upsertLinkedCalendar(remoteCal, {
                         enabled: !(existing?.enabled === true)
                       })
                     }
@@ -706,63 +848,86 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
 
             {linkedCalendars
               .filter((item) => !remoteCalendarRows.some((r) => r.id === item.remoteCalendarId))
-              .map((item) => (
-                <div key={item.remoteCalendarId} className="cal-link-row">
-                  <div>
-                    <div className="cal-link-remote-name">
-                      {item.remoteCalendarName ?? item.remoteCalendarId}
+              .map((item) => {
+                const usedEnabled = getUsedLocalIdsByOtherEnabled(
+                  linkedCalendars,
+                  item.remoteCalendarId
+                )
+                const remoteStub = {
+                  id: item.remoteCalendarId,
+                  name: item.remoteCalendarName ?? item.remoteCalendarId
+                }
+                const hasSelectedLocal = localCalendars.some(
+                  (cal) => cal.id === item.localCalendarId
+                )
+                return (
+                  <div key={item.remoteCalendarId} className="cal-link-row">
+                    <div>
+                      <div className="cal-link-remote-name">
+                        {item.remoteCalendarName ?? item.remoteCalendarId}
+                      </div>
+                      <div className="cal-link-remote-id">{item.remoteCalendarId}</div>
                     </div>
-                    <div className="cal-link-remote-id">{item.remoteCalendarId}</div>
-                  </div>
-                  <Select
-                    aria-label={`Local calendar for ${item.remoteCalendarId}`}
-                    disabled={!isVaultScopeActive}
-                    value={item.localCalendarId}
-                    onChange={(e) =>
-                      upsertLinkedCalendar(item.remoteCalendarId, item.remoteCalendarName, {
-                        localCalendarId: e.target.value
-                      })
-                    }
-                  >
-                    {localCalendars.length === 0 && (
-                      <option value={item.localCalendarId}>{item.localCalendarId}</option>
-                    )}
-                    {localCalendars.map((cal) => (
-                      <option key={cal.id} value={cal.id}>
-                        {cal.name}
+                    <Select
+                      aria-label={`Local calendar for ${item.remoteCalendarId}`}
+                      disabled={!isVaultScopeActive}
+                      value={item.localCalendarId}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        if (val === AUTO_CREATE_LOCAL_VALUE) {
+                          void upsertLinkedCalendar(remoteStub, { autoCreateLocal: true })
+                        } else {
+                          void upsertLinkedCalendar(remoteStub, { localCalendarId: val })
+                        }
+                      }}
+                    >
+                      {!hasSelectedLocal && (
+                        <option value={item.localCalendarId}>{item.localCalendarId}</option>
+                      )}
+                      {localCalendars.map((cal) => {
+                        const taken = usedEnabled.has(cal.id)
+                        return (
+                          <option key={cal.id} value={cal.id} disabled={taken}>
+                            {taken ? `${cal.name} (linked)` : cal.name}
+                          </option>
+                        )
+                      })}
+                      <option value={AUTO_CREATE_LOCAL_VALUE}>
+                        New calendar: {remoteStub.name}
                       </option>
-                    ))}
-                  </Select>
-                  <Select
-                    aria-label={`Sync direction for ${item.remoteCalendarId}`}
-                    disabled={!isVaultScopeActive}
-                    value={item.direction ?? direction}
-                    onChange={(e) =>
-                      upsertLinkedCalendar(item.remoteCalendarId, item.remoteCalendarName, {
-                        direction: e.target.value as CalendarSyncDirection
-                      })
-                    }
-                  >
-                    <option value="two-way">Two-way</option>
-                    <option value="pull-only">Pull only</option>
-                    <option value="push-only">Push only</option>
-                  </Select>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={!isVaultScopeActive}
-                    onClick={() => {
-                      const next = linkedCalendars.filter(
-                        (entry) => entry.remoteCalendarId !== item.remoteCalendarId
-                      )
-                      setLinkedCalendars(next)
-                      void writeVaultOnly('sync.linkedCalendars', next)
-                    }}
-                  >
-                    Unlink
-                  </Button>
-                </div>
-              ))}
+                    </Select>
+                    <Select
+                      aria-label={`Sync direction for ${item.remoteCalendarId}`}
+                      disabled={!isVaultScopeActive}
+                      value={item.direction ?? direction}
+                      onChange={(e) =>
+                        void upsertLinkedCalendar(remoteStub, {
+                          direction: e.target.value as CalendarSyncDirection
+                        })
+                      }
+                    >
+                      <option value="two-way">Two-way</option>
+                      <option value="pull-only">Pull only</option>
+                      <option value="push-only">Push only</option>
+                    </Select>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={!isVaultScopeActive}
+                      onClick={() => {
+                        const next = linkedCalendarsRef.current.filter(
+                          (entry) => entry.remoteCalendarId !== item.remoteCalendarId
+                        )
+                        linkedCalendarsRef.current = next
+                        setLinkedCalendars(next)
+                        void writeVaultOnly('sync.linkedCalendars', next)
+                      }}
+                    >
+                      Unlink
+                    </Button>
+                  </div>
+                )
+              })}
           </div>
         </SettingsSection>
 

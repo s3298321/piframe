@@ -1136,6 +1136,118 @@ describe('piframe-calendar settings tab', () => {
     })
     expect(container.querySelector('a.cal-connect-link')).toBeNull()
   })
+
+  it('auto-provisions a dedicated local calendar instead of colliding on personal when linking a second remote calendar', async () => {
+    const { default: mountSettings } = await import('../src/renderer/settings')
+    const calendars: CalendarRecord[] = [makeCalendar({ id: 'personal', name: 'Personal' })]
+    const ensureCalls: unknown[] = []
+
+    const harness = createMockSettingsContext({
+      vaultPath: '/tmp/test-vault',
+      projectTrusted: true,
+      user: { 'sync.mcp.serverName': 'composio-gcal' },
+      project: {
+        'sync.enabled': true,
+        'sync.linkedCalendars': [
+          {
+            localCalendarId: 'personal',
+            remoteCalendarId: 'primary',
+            remoteCalendarName: 'Primary Calendar',
+            enabled: true
+          }
+        ]
+      },
+      rpcImpl: (method, params) => {
+        if (method === 'calendar.listMcpServers') {
+          return [
+            {
+              name: 'composio-gcal',
+              scope: 'global',
+              enabled: true,
+              transport: 'http',
+              usesOAuth: true,
+              hasStoredOAuthCredentials: true
+            }
+          ]
+        }
+        if (method === 'calendar.getSyncStatus') return DEFAULT_SYNC_STATUS
+        if (method === 'calendar.getSyncLogs') return []
+        if (method === 'calendar.getSnapshot') return makeSnapshot({ calendars })
+        if (method === 'calendar.probeSync') {
+          return {
+            ok: true,
+            serverName: 'composio-gcal',
+            detectedPreset: 'composio-google-calendar',
+            toolCount: 5,
+            matchedTools: {},
+            calendars: [
+              { id: 'primary', name: 'Primary Calendar', primary: true },
+              { id: 'team@group.calendar.google.com', name: 'Team Calendar', color: '#22c55e' }
+            ]
+          }
+        }
+        if (method === 'calendar.ensureRemoteCalendar') {
+          ensureCalls.push(params)
+          const created = makeCalendar({
+            id: 'remote_team_calendar',
+            name: 'Team Calendar',
+            isDefault: false,
+            color: '#22c55e'
+          })
+          calendars.push(created)
+          return created
+        }
+        return null
+      }
+    })
+
+    await act(async () => {
+      cleanup = mountSettings(container, harness.ctx)
+      await flushMicrotasks()
+    })
+
+    await act(async () => {
+      findButtonByText(container, 'Test & Discover')!.click()
+      await flushMicrotasks()
+    })
+
+    const teamSelect = container.querySelector<HTMLSelectElement>(
+      'select[aria-label="Local calendar for Team Calendar"]'
+    )
+    expect(teamSelect).not.toBeNull()
+    const personalOption = Array.from(teamSelect!.options).find((o) => o.value === 'personal')
+    expect(personalOption?.disabled).toBe(true)
+
+    const teamRow = teamSelect!.closest('.cal-link-row')!
+    const linkBtn = findButtonByText(teamRow, 'Link')
+    expect(linkBtn).toBeDefined()
+
+    await act(async () => {
+      linkBtn!.click()
+      await flushMicrotasks()
+    })
+
+    expect(ensureCalls).toHaveLength(1)
+    expect(ensureCalls[0]).toMatchObject({
+      serverName: 'composio-gcal',
+      remoteCalendarId: 'team@group.calendar.google.com',
+      name: 'Team Calendar'
+    })
+    expect(harness.projectMap.get('sync.linkedCalendars')).toEqual([
+      {
+        localCalendarId: 'personal',
+        remoteCalendarId: 'primary',
+        remoteCalendarName: 'Primary Calendar',
+        enabled: true
+      },
+      {
+        localCalendarId: 'remote_team_calendar',
+        remoteCalendarId: 'team@group.calendar.google.com',
+        remoteCalendarName: 'Team Calendar',
+        enabled: true
+      }
+    ])
+  })
 })
 
 describe('piframe-calendar stylesheet rules', () => {
