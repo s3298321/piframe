@@ -336,7 +336,7 @@ export function PortfolioView({
           <div className="fin-card-section">
             <div className="fin-card-section-bar">
               <div className="fin-inline-group">
-                <h3 className="fin-section-title">Tracked Holdings</h3>
+                <h3 className="fin-section-title">Holdings</h3>
                 <span className="fin-subtitle">{valuation.statusSummary}</span>
               </div>
               <Button
@@ -393,7 +393,7 @@ export function PortfolioView({
           <div className="fin-card-section">
             <div className="fin-card-section-bar">
               <div className="fin-inline-group">
-                <h3 className="fin-section-title">Known Cash Balances</h3>
+                <h3 className="fin-section-title">Liquidity</h3>
                 <span className="fin-subtitle">Carried forward until a new statement or confirmation</span>
               </div>
               <Button
