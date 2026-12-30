@@ -183,12 +183,18 @@ describe('piframe-gym Pi extension tools', () => {
     expect(imgDel.isError).toBeUndefined()
   })
 
-  it('uses desktop bridge when available, notifies UI on mutations, and formats validation errors cleanly', async () => {
+  it('uses desktop bridge when available, stays immune to stale cross-bundle getStore() shapes, notifies UI on mutations, and formats validation errors cleanly', async () => {
     const store = new GymStore(tmpDir)
+    store.createProgram({
+      name: 'Upper / Lower',
+      status: 'active',
+      days: [{ name: 'Upper A', exercises: [{ exerciseId: 'barbell-bench-press' }] }]
+    })
     const notifyChanged = vi.fn()
     globalThis.__PIFRAME_GYM__ = {
       getVaultPath: () => tmpDir,
-      getStore: () => store,
+      // Simulate a mismatched store from an older/newer main.mjs reload
+      getStore: () => ({ listPrograms: () => [{ program: { name: 'Stale Wrapper' } }] }),
       notifyChanged,
       getActiveContext: () => ({
         view: 'exercises',
@@ -205,6 +211,11 @@ describe('piframe-gym Pi extension tools', () => {
     }
 
     const tools = getToolMap()
+    const listed = await tools
+      .get('gym_list_programs')!
+      .execute('c0', {}, undefined, undefined, { cwd: tmpDir })
+    expect(listed.isError).toBeUndefined()
+    expect(listed.content[0].text).toContain('Upper / Lower')
     const active = await tools
       .get('gym_get_active_context')!
       .execute('c1', {}, undefined, undefined, { cwd: tmpDir })

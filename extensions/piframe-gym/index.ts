@@ -81,18 +81,12 @@ function resolveStore(ctx: PiToolContext): { store: GymStore; notify: (payload?:
   const bridge = getBridge()
   const bridgeVault = bridge?.getVaultPath()
   const targetVault = resolveVaultPath(ctx)
-  if (bridge && bridgeVault && path.resolve(bridgeVault) === targetVault) {
-    const shared = bridge.getStore() as GymStore | null
-    if (shared) {
-      return {
-        store: shared,
-        notify: (payload) => bridge.notifyChanged(payload)
-      }
-    }
-  }
+  const sameVault = Boolean(bridge && bridgeVault && path.resolve(bridgeVault) === targetVault)
+  // Always instantiate this bundle's own stateless GymStore so hot-reloading main.mjs
+  // while an older/newer Pi session is alive can never mismatch return shapes.
   return {
     store: new GymStore(targetVault),
-    notify: () => {}
+    notify: sameVault ? (payload) => bridge!.notifyChanged(payload) : () => {}
   }
 }
 
