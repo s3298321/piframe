@@ -216,6 +216,54 @@ function makeHarness(options: MockHarnessOptions) {
         target.private = rec.private
         return structuredClone(target)
       }
+      case 'organizer.addAction': {
+        const rec = params as {
+          tacticalId: string
+          label: string
+          dueAt?: string | null
+          status?: 'planned' | 'done' | 'cancelled'
+        }
+        const target = snapshot.tacticals.find((t) => t.id === rec.tacticalId)
+        if (!target) throw new Error('Tactical not found')
+        if (!Array.isArray(target.actions)) target.actions = []
+        const now = '2026-12-29T03:00:00.000Z'
+        const created = {
+          id: `act-${target.actions.length + 1}`,
+          label: rec.label.trim(),
+          dueAt: rec.dueAt ?? null,
+          status: rec.status ?? 'planned',
+          createdAt: now,
+          updatedAt: now
+        }
+        target.actions.push(created)
+        return structuredClone(created)
+      }
+      case 'organizer.updateAction': {
+        const rec = params as {
+          tacticalId: string
+          actionId: string
+          label?: string
+          dueAt?: string | null
+          status?: 'planned' | 'done' | 'cancelled'
+        }
+        const target = snapshot.tacticals.find((t) => t.id === rec.tacticalId)
+        if (!target) throw new Error('Tactical not found')
+        const action = (target.actions ?? []).find((a) => a.id === rec.actionId)
+        if (!action) throw new Error('Action not found')
+        if (rec.label !== undefined) action.label = rec.label.trim()
+        if (rec.dueAt !== undefined) action.dueAt = rec.dueAt
+        if (rec.status !== undefined) action.status = rec.status
+        action.updatedAt = '2026-12-29T03:05:00.000Z'
+        return structuredClone(action)
+      }
+      case 'organizer.deleteAction': {
+        const rec = params as { tacticalId: string; actionId: string }
+        const target = snapshot.tacticals.find((t) => t.id === rec.tacticalId)
+        if (!target) throw new Error('Tactical not found')
+        const before = (target.actions ?? []).length
+        target.actions = (target.actions ?? []).filter((a) => a.id !== rec.actionId)
+        return { deleted: target.actions.length !== before }
+      }
       default:
         return null
     }
@@ -401,6 +449,7 @@ function makeBaseSnapshot(): OrganizerSnapshot {
             addedAt: '2026-12-21T00:00:00.000Z'
           }
         ],
+        actions: [],
         journal: [
           { id: 'j1', timestamp: '2026-12-20T09:00:00.000Z', text: 'Entry 1 oldest' },
           { id: 'j2', timestamp: '2026-12-21T09:00:00.000Z', text: 'Entry 2' },
@@ -422,6 +471,7 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         state: 'waiting',
         status: 'active',
         associations: [],
+        actions: [],
         journal: [],
         private: false,
         createdAt: '2026-10-02T00:00:00.000Z',
@@ -437,6 +487,7 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         state: 'waiting',
         status: 'archived',
         associations: [],
+        actions: [],
         journal: [],
         private: false,
         createdAt: '2026-10-03T00:00:00.000Z',
@@ -452,6 +503,7 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         state: 'requires_routine',
         status: 'active',
         associations: [],
+        actions: [],
         journal: [],
         private: true,
         createdAt: '2026-12-20T00:00:00.000Z',
@@ -467,6 +519,7 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         state: 'benched',
         status: 'active',
         associations: [],
+        actions: [],
         journal: [],
         private: false,
         createdAt: '2026-12-19T00:00:00.000Z',
@@ -482,6 +535,7 @@ function makeBaseSnapshot(): OrganizerSnapshot {
         state: 'done',
         status: 'active',
         associations: [],
+        actions: [],
         journal: [],
         private: false,
         createdAt: '2026-12-18T00:00:00.000Z',
@@ -537,7 +591,12 @@ describe('OrganizerApp Workspace UI', () => {
       Array.from(container.querySelectorAll('.org-column-title')).map((el) =>
         el.textContent?.trim()
       )
-    expect(getColumnHeaders()).toEqual(['Requires action', 'Requires routine', 'Waiting'])
+    expect(getColumnHeaders()).toEqual([
+      'Requires action',
+      'Action planned',
+      'Requires routine',
+      'Waiting'
+    ])
     expect(container.textContent).not.toContain('Someday Idea')
     expect(container.textContent).not.toContain('Design RPC schema')
 
@@ -571,6 +630,7 @@ describe('OrganizerApp Workspace UI', () => {
     await flush()
     expect(getColumnHeaders()).toEqual([
       'Requires action',
+      'Action planned',
       'Requires routine',
       'Waiting',
       'Benched'
@@ -583,6 +643,7 @@ describe('OrganizerApp Workspace UI', () => {
     await flush()
     expect(getColumnHeaders()).toEqual([
       'Requires action',
+      'Action planned',
       'Requires routine',
       'Waiting',
       'Benched',
@@ -1642,6 +1703,7 @@ describe('OrganizerApp Workspace UI', () => {
         { id: 'm2', source: 'filesystem', kind: 'file', name: '.DS_Store', reference: '.DS_Store', addedAt: '2026-12-20T00:00:00.000Z' },
         { id: 'm3', source: 'filesystem', kind: 'file', name: 'test.py', reference: 'test.py', addedAt: '2026-12-20T00:00:00.000Z' }
       ],
+      actions: [],
       journal: [],
       private: false,
       createdAt: '2026-12-21T00:00:00.000Z',
@@ -1730,6 +1792,7 @@ describe('OrganizerApp Workspace UI', () => {
       state: 'requires_action',
       status: 'active',
       associations: [],
+      actions: [],
       journal: [
         { id: 'j-db-1', timestamp: '2026-12-24T10:00:00.000Z', text: 'Added composite btree index' }
       ],
@@ -1850,6 +1913,7 @@ describe('OrganizerApp Workspace UI', () => {
         state: 'requires_action',
         status: 'active',
         associations: [],
+        actions: [],
         journal: [],
         private: false,
         createdAt: '2026-12-01T00:00:00.000Z',
@@ -1865,6 +1929,7 @@ describe('OrganizerApp Workspace UI', () => {
         state: 'requires_action',
         status: 'active',
         associations: [],
+        actions: [],
         journal: [],
         private: false,
         createdAt: '2026-12-02T00:00:00.000Z',
@@ -1880,6 +1945,7 @@ describe('OrganizerApp Workspace UI', () => {
         state: 'requires_action',
         status: 'active',
         associations: [],
+        actions: [],
         journal: [],
         private: false,
         createdAt: '2026-12-05T00:00:00.000Z',
@@ -1895,6 +1961,7 @@ describe('OrganizerApp Workspace UI', () => {
         state: 'requires_action',
         status: 'active',
         associations: [],
+        actions: [],
         journal: [],
         private: false,
         createdAt: '2026-12-04T00:00:00.000Z',
@@ -1956,6 +2023,7 @@ describe('OrganizerApp Workspace UI', () => {
       state: 'requires_action',
       status: 'active',
       associations: [],
+      actions: [],
       journal: [],
       private: false,
       createdAt: '2026-12-22T00:00:00.000Z',
@@ -2119,7 +2187,8 @@ describe('OrganizerApp Workspace UI', () => {
               text: 'Verify parked workspace state preservation'
             }
           ],
-          associations: []
+          associations: [],
+          actions: []
         }
       ],
       lockedPrivateCount: 0,
@@ -2269,6 +2338,7 @@ describe('OrganizerApp Workspace UI', () => {
           state: rec.state ?? 'requires_action',
           status: 'active',
           associations: [],
+          actions: [],
           journal: [],
           private: Boolean(rec.private),
           createdAt: '2026-12-26T00:00:00.000Z',
@@ -2425,6 +2495,31 @@ describe('OrganizerApp Workspace UI', () => {
     expect(
       container.querySelector('.org-goals-row button[role="switch"][aria-label="Show archived"]')
     ).toBeNull()
+
+    // Verify New Strategic Goal modal renders "Purpose (optional)" label and "None" default option
+    const addGoalBtnWithPurposes = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.org-header-actions button')
+    ).find((b) => b.textContent?.trim() === 'Strategic Goal')!
+    act(() => {
+      addGoalBtnWithPurposes.click()
+    })
+    await flush()
+    const goalDialogWithPurposes = container.querySelector<HTMLElement>('.org-create-dialog')!
+    const purposeField = Array.from(
+      goalDialogWithPurposes.querySelectorAll<HTMLElement>('.pf-field')
+    ).find((field) => field.querySelector('select'))!
+    expect(purposeField.querySelector('.pf-field-label')?.textContent?.trim()).toBe(
+      'Purpose (optional)'
+    )
+    expect(purposeField.querySelector<HTMLOptionElement>('option[value=""]')?.textContent).toBe(
+      'None'
+    )
+    act(() => {
+      Array.from(goalDialogWithPurposes.querySelectorAll<HTMLButtonElement>('button'))
+        .find((b) => b.textContent?.trim() === 'Cancel')!
+        .click()
+    })
+    await flush()
 
     act(() => {
       container.querySelector<HTMLButtonElement>('button.org-goal-card')!.click()
@@ -3070,5 +3165,910 @@ describe('OrganizerApp Workspace UI', () => {
         waapi.restore()
       }
     })
+  })
+
+  it('allows scrolling past the end of the journal editor with half-height empty overscroll space', async () => {
+    const css = readFileSync(
+      path.resolve(__dirname, '../src/renderer/styles.css'),
+      'utf8'
+    )
+    expect(css).toMatch(/\.org-journal-editor-body\s*\{[^}]*overflow-y:\s*auto;/s)
+    expect(css).toMatch(/\.org-journal-editor-body\s*\{[^}]*container-type:\s*size;/s)
+    expect(css).toMatch(/\.org-journal-editor-textarea\s*\{[^}]*field-sizing:\s*content;/s)
+    expect(css).toMatch(/\.org-journal-editor-textarea\s*\{[^}]*overflow:\s*hidden;/s)
+    expect(css).toMatch(/\.org-journal-editor-spacer\s*\{[^}]*height:\s*50cqh;/s)
+
+    const snapshot = makeBaseSnapshot()
+    snapshot.tacticals[0]!.journal = [
+      { id: 'j1', timestamp: '2026-12-20T10:00:00.000Z', text: 'First long entry' },
+      { id: 'j2', timestamp: '2026-12-21T10:00:00.000Z', text: 'Second long entry' }
+    ]
+    const harness = makeHarness({ snapshot })
+
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    try {
+      act(() => {
+        container.querySelector<HTMLButtonElement>('.org-card-title-btn')!.click()
+      })
+      await flush()
+
+      const body = container.querySelector<HTMLDivElement>('.org-journal-editor-body')!
+      const textarea = body.querySelector<HTMLTextAreaElement>('.org-journal-editor-textarea')!
+      const spacer = body.querySelector<HTMLDivElement>('.org-journal-editor-spacer')!
+      expect(body).toBeTruthy()
+      expect(textarea).toBeTruthy()
+      expect(spacer).toBeTruthy()
+      expect(spacer.getAttribute('aria-hidden')).toBe('true')
+      expect(textarea.nextElementSibling).toBe(spacer)
+
+      // Type text and click in the empty overscroll area below the textarea:
+      // focuses textarea without scrolling and places caret at the end.
+      act(() => {
+        setTextareaValue(textarea, 'Draft note')
+      })
+      textarea.blur()
+      const focusSpy = vi.spyOn(textarea, 'focus')
+      Object.defineProperty(body, 'clientWidth', { value: 500, configurable: true })
+      Object.defineProperty(body, 'clientHeight', { value: 400, configurable: true })
+      vi.spyOn(body, 'getBoundingClientRect').mockReturnValue({
+        left: 100,
+        top: 50,
+        right: 615,
+        bottom: 450,
+        width: 515,
+        height: 400,
+        x: 100,
+        y: 50,
+        toJSON: () => ({})
+      })
+
+      // Clicking on the vertical scrollbar track (x >= left + clientWidth) should not hijack focus
+      const scrollbarDown = new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 608,
+        clientY: 200
+      })
+      act(() => {
+        body.dispatchEvent(scrollbarDown)
+      })
+      expect(scrollbarDown.defaultPrevented).toBe(false)
+      expect(focusSpy).not.toHaveBeenCalled()
+
+      // Clicking inside the empty content area focuses textarea with preventScroll and moves caret to end
+      const contentDown = new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 250,
+        clientY: 360
+      })
+      act(() => {
+        body.dispatchEvent(contentDown)
+      })
+      expect(contentDown.defaultPrevented).toBe(true)
+      expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+      expect(textarea.selectionStart).toBe('Draft note'.length)
+      expect(textarea.selectionEnd).toBe('Draft note'.length)
+
+      // Scroll down, type more text -> scrollTop is preserved; switching entries resets scrollTop to 0
+      body.scrollTop = 240
+      act(() => {
+        setTextareaValue(textarea, 'Draft note with more text')
+      })
+      expect(body.scrollTop).toBe(240)
+
+      const entries = container.querySelectorAll<HTMLElement>('.org-journal-entry')
+      act(() => {
+        entries[0]!.click()
+      })
+      await flush()
+      expect(body.scrollTop).toBe(0)
+    } finally {
+      act(() => unmount())
+    }
+  })
+
+  it('dims the dragged tactical card and shows an insert line marker at the target landing slot without highlighting column borders', async () => {
+    const css = readFileSync(
+      path.resolve(__dirname, '../src/renderer/styles.css'),
+      'utf8'
+    )
+    expect(css).not.toContain('.org-column.is-drop-target')
+    expect(css).toMatch(/\.org-drop-indicator\s*\{[^}]*height:\s*0;[^}]*pointer-events:\s*none;/s)
+    expect(css).toMatch(/\.org-drop-indicator::after\s*\{[^}]*background:\s*var\(--accent\);/s)
+    // Dragging opacity must override archived opacity so archived cards also dim while dragging
+    expect(css.indexOf('.org-card.is-dragging')).toBeGreaterThan(
+      css.indexOf('.org-card.is-archived')
+    )
+
+    const makeDataTransfer = (initial: Record<string, string> = {}) => {
+      const store = new Map<string, string>(Object.entries(initial))
+      return {
+        effectAllowed: 'none',
+        dropEffect: 'none',
+        setData: (type: string, value: string) => {
+          store.set(type, value)
+        },
+        getData: (type: string) => store.get(type) ?? ''
+      }
+    }
+
+    const dispatchDrag = (
+      target: EventTarget,
+      type: 'dragstart' | 'dragover' | 'dragleave' | 'drop' | 'dragend',
+      dataTransfer: ReturnType<typeof makeDataTransfer>,
+      relatedTarget: EventTarget | null = null
+    ) => {
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer, configurable: true })
+      if (type === 'dragleave') {
+        Object.defineProperty(event, 'relatedTarget', { value: relatedTarget, configurable: true })
+      }
+      target.dispatchEvent(event)
+      return event
+    }
+
+    const snap = makeBaseSnapshot()
+    snap.tacticals = [
+      {
+        id: 't-early',
+        strategicGoalId: 'g1',
+        title: 'Early Action',
+        objective: '',
+        result: '',
+        targetDate: '2026-12-20',
+        state: 'requires_action',
+        status: 'active',
+        associations: [],
+        actions: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z'
+      },
+      {
+        id: 't-mid',
+        strategicGoalId: 'g1',
+        title: 'Mid Action',
+        objective: '',
+        result: '',
+        targetDate: '2027-01-15',
+        state: 'requires_action',
+        status: 'active',
+        associations: [],
+        actions: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-12-02T00:00:00.000Z',
+        updatedAt: '2026-12-02T00:00:00.000Z'
+      },
+      {
+        id: 't-undated',
+        strategicGoalId: 'g1',
+        title: 'Undated Action',
+        objective: '',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        status: 'active',
+        associations: [],
+        actions: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-12-03T00:00:00.000Z',
+        updatedAt: '2026-12-03T00:00:00.000Z'
+      },
+      {
+        id: 't-r1',
+        strategicGoalId: 'g1',
+        title: 'Routine Jan 01',
+        objective: '',
+        result: '',
+        targetDate: '2027-01-01',
+        state: 'requires_routine',
+        status: 'active',
+        associations: [],
+        actions: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z'
+      },
+      {
+        id: 't-r2',
+        strategicGoalId: 'g1',
+        title: 'Routine Feb 01',
+        objective: '',
+        result: '',
+        targetDate: '2027-02-01',
+        state: 'requires_routine',
+        status: 'active',
+        associations: [],
+        actions: [],
+        journal: [],
+        private: false,
+        createdAt: '2026-12-02T00:00:00.000Z',
+        updatedAt: '2026-12-02T00:00:00.000Z'
+      }
+    ]
+
+    const harness = makeHarness({ snapshot: snap })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    try {
+      const actionCol = container.querySelector<HTMLElement>(
+        '.org-column[data-state="requires_action"]'
+      )!
+      const routineCol = container.querySelector<HTMLElement>(
+        '.org-column[data-state="requires_routine"]'
+      )!
+      const waitingCol = container.querySelector<HTMLElement>(
+        '.org-column[data-state="waiting"]'
+      )!
+
+      // 1. Drag "Mid Action" (2027-01-15): should dim in original column,
+      // show no column border highlight, and insert between Routine Jan 01 and Routine Feb 01 (index 1).
+      const midCard = actionCol.querySelector<HTMLElement>('[data-tactical-id="t-mid"]')!
+      const dtMid = makeDataTransfer()
+      act(() => {
+        dispatchDrag(midCard, 'dragstart', dtMid)
+      })
+      expect(midCard.classList.contains('is-dragging')).toBe(true)
+
+      // Dragging over its own column shows no indicator and no column border highlight
+      act(() => {
+        dispatchDrag(actionCol, 'dragover', dtMid)
+      })
+      expect(actionCol.classList.contains('is-drop-target')).toBe(false)
+      expect(actionCol.querySelector('.org-drop-indicator')).toBeNull()
+
+      // Dragging over "Requires routine" places indicator at index 1 (between t-r1 and t-r2)
+      act(() => {
+        dispatchDrag(routineCol, 'dragover', dtMid)
+      })
+      expect(routineCol.classList.contains('is-drop-target')).toBe(false)
+      const routineBodyChildren = Array.from(
+        routineCol.querySelector<HTMLElement>('.org-column-body')!.children
+      )
+      expect(
+        routineBodyChildren.map(
+          (el) => el.getAttribute('data-tactical-id') ?? el.className
+        )
+      ).toEqual(['t-r1', 'org-drop-indicator', 't-r2'])
+      expect(
+        routineCol.querySelector('.org-drop-indicator')?.getAttribute('data-drop-index')
+      ).toBe('1')
+
+      // Dragging over empty "Waiting" column places indicator at index 0 before empty notice
+      act(() => {
+        dispatchDrag(routineCol, 'dragleave', dtMid, waitingCol)
+        dispatchDrag(waitingCol, 'dragover', dtMid)
+      })
+      expect(routineCol.querySelector('.org-drop-indicator')).toBeNull()
+      expect(waitingCol.classList.contains('is-drop-target')).toBe(false)
+      const waitingBodyChildren = Array.from(
+        waitingCol.querySelector<HTMLElement>('.org-column-body')!.children
+      )
+      expect(waitingBodyChildren.map((el) => el.className)).toEqual([
+        'org-drop-indicator',
+        'org-column-empty'
+      ])
+
+      // Leaving the target column clears the indicator
+      act(() => {
+        dispatchDrag(waitingCol, 'dragleave', dtMid, null)
+      })
+      expect(waitingCol.querySelector('.org-drop-indicator')).toBeNull()
+
+      // Ending drag clears dimmed state
+      act(() => {
+        dispatchDrag(midCard, 'dragend', dtMid)
+      })
+      expect(midCard.classList.contains('is-dragging')).toBe(false)
+
+      // 2. Drag "Early Action" (2026-12-20): lands at index 0 (before t-r1) in Requires routine
+      const earlyCard = actionCol.querySelector<HTMLElement>('[data-tactical-id="t-early"]')!
+      const dtEarly = makeDataTransfer()
+      act(() => {
+        dispatchDrag(earlyCard, 'dragstart', dtEarly)
+        dispatchDrag(routineCol, 'dragover', dtEarly)
+      })
+      expect(
+        Array.from(routineCol.querySelector<HTMLElement>('.org-column-body')!.children).map(
+          (el) => el.getAttribute('data-tactical-id') ?? el.className
+        )
+      ).toEqual(['org-drop-indicator', 't-r1', 't-r2'])
+
+      act(() => {
+        dispatchDrag(earlyCard, 'dragend', dtEarly)
+      })
+
+      // 3. Drag "Undated Action" (null targetDate): lands at index 2 (after t-r2) and drops cleanly
+      const undatedCard = actionCol.querySelector<HTMLElement>('[data-tactical-id="t-undated"]')!
+      const dtUndated = makeDataTransfer()
+      act(() => {
+        dispatchDrag(undatedCard, 'dragstart', dtUndated)
+        dispatchDrag(routineCol, 'dragover', dtUndated)
+      })
+      expect(
+        Array.from(routineCol.querySelector<HTMLElement>('.org-column-body')!.children).map(
+          (el) => el.getAttribute('data-tactical-id') ?? el.className
+        )
+      ).toEqual(['t-r1', 't-r2', 'org-drop-indicator'])
+
+      act(() => {
+        dispatchDrag(routineCol, 'drop', dtUndated)
+      })
+      await flush()
+
+      expect(routineCol.querySelector('.org-drop-indicator')).toBeNull()
+      expect(undatedCard.classList.contains('is-dragging')).toBe(false)
+      expect(harness.rpcCall).toHaveBeenCalledWith('organizer.updateTactical', {
+        id: 't-undated',
+        state: 'requires_routine'
+      })
+    } finally {
+      act(() => unmount())
+    }
+  })
+
+  it('renders Action planned as the 2nd default column and shows urgency dots on card title rows only for planned actions', async () => {
+    const css = readFileSync(
+      path.resolve(__dirname, '../src/renderer/styles.css'),
+      'utf8'
+    )
+    expect(css).toMatch(/\.org-card-title-btn\s*\{[^}]*flex:\s*1 1 auto;[^}]*text-overflow:\s*ellipsis;/s)
+    expect(css).toMatch(/\.org-card-action-dot\s*\{[^}]*flex:\s*none;/s)
+    expect(css).toMatch(/\.org-card-action-dot\[data-urgency='green'\]\s*\{[^}]*background:\s*var\(--ok\);/s)
+    expect(css).toMatch(/\.org-card-action-dot\[data-urgency='yellow'\]\s*\{[^}]*background:\s*var\(--warn\);/s)
+    expect(css).toMatch(
+      /\.org-card-action-dot\[data-urgency='red'\]\s*\{[^}]*background:\s*var\(--org-action-red/s
+    )
+
+    const now = new Date()
+    const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n))
+    const fmtDate = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+    const fmtDateTime = (d: Date) => `${fmtDate(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+    const inThreeHours = new Date(now.getTime() + 3 * 60 * 60 * 1000)
+    const inThreeDays = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 3)
+    const iso = now.toISOString()
+
+    const snap = makeBaseSnapshot()
+    snap.tacticals = [
+      {
+        id: 't-none',
+        strategicGoalId: null,
+        title: 'No Actions Card',
+        objective: '',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        status: 'active',
+        associations: [],
+        actions: [],
+        journal: [],
+        private: false,
+        createdAt: iso,
+        updatedAt: iso
+      },
+      {
+        id: 't-done-only',
+        strategicGoalId: null,
+        title: 'Done & Cancelled Only',
+        objective: '',
+        result: '',
+        targetDate: null,
+        state: 'requires_action',
+        status: 'active',
+        associations: [],
+        actions: [
+          {
+            id: 'a1',
+            label: 'Past done',
+            dueAt: fmtDate(yesterday),
+            status: 'done',
+            createdAt: iso,
+            updatedAt: iso
+          },
+          {
+            id: 'a2',
+            label: 'Past cancelled',
+            dueAt: fmtDate(yesterday),
+            status: 'cancelled',
+            createdAt: iso,
+            updatedAt: iso
+          }
+        ],
+        journal: [],
+        private: false,
+        createdAt: iso,
+        updatedAt: iso
+      },
+      {
+        id: 't-green',
+        strategicGoalId: null,
+        title: 'Future Planned Card',
+        objective: '',
+        result: '',
+        targetDate: null,
+        state: 'action_planned',
+        status: 'active',
+        associations: [],
+        actions: [
+          {
+            id: 'a3',
+            label: 'Someday check-in',
+            dueAt: fmtDate(inThreeDays),
+            status: 'planned',
+            createdAt: iso,
+            updatedAt: iso
+          }
+        ],
+        journal: [],
+        private: false,
+        createdAt: iso,
+        updatedAt: iso
+      },
+      {
+        id: 't-yellow',
+        strategicGoalId: null,
+        title: 'Soon Planned Card',
+        objective: '',
+        result: '',
+        targetDate: null,
+        state: 'action_planned',
+        status: 'active',
+        associations: [],
+        actions: [
+          {
+            id: 'a4',
+            label: 'Call in 3h',
+            dueAt: fmtDateTime(inThreeHours),
+            status: 'planned',
+            createdAt: iso,
+            updatedAt: iso
+          }
+        ],
+        journal: [],
+        private: false,
+        createdAt: iso,
+        updatedAt: iso
+      },
+      {
+        id: 't-red',
+        strategicGoalId: null,
+        title: 'Overdue Planned Card With Very Long Title That Truncates',
+        objective: '',
+        result: '',
+        targetDate: null,
+        state: 'action_planned',
+        status: 'active',
+        associations: [],
+        actions: [
+          {
+            id: 'a5',
+            label: 'Future item',
+            dueAt: fmtDate(inThreeDays),
+            status: 'planned',
+            createdAt: iso,
+            updatedAt: iso
+          },
+          {
+            id: 'a6',
+            label: 'Missed yesterday',
+            dueAt: fmtDate(yesterday),
+            status: 'planned',
+            createdAt: iso,
+            updatedAt: iso
+          }
+        ],
+        journal: [],
+        private: false,
+        createdAt: iso,
+        updatedAt: iso
+      }
+    ]
+
+    const harness = makeHarness({ snapshot: snap })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    try {
+      const colStates = Array.from(container.querySelectorAll<HTMLElement>('.org-column')).map(
+        (el) => el.getAttribute('data-state')
+      )
+      expect(colStates).toEqual([
+        'requires_action',
+        'action_planned',
+        'requires_routine',
+        'waiting'
+      ])
+
+      const plannedCol = container.querySelector<HTMLElement>(
+        '.org-column[data-state="action_planned"]'
+      )!
+      expect(plannedCol.querySelector('.org-column-title')?.textContent).toBe('Action planned')
+
+      expect(
+        container.querySelector('[data-tactical-id="t-none"] .org-card-action-dot')
+      ).toBeNull()
+      expect(
+        container.querySelector('[data-tactical-id="t-done-only"] .org-card-action-dot')
+      ).toBeNull()
+      expect(
+        container
+          .querySelector('[data-tactical-id="t-green"] .org-card-top .org-card-action-dot')
+          ?.getAttribute('data-urgency')
+      ).toBe('green')
+      expect(
+        container
+          .querySelector('[data-tactical-id="t-yellow"] .org-card-top .org-card-action-dot')
+          ?.getAttribute('data-urgency')
+      ).toBe('yellow')
+      expect(
+        container
+          .querySelector('[data-tactical-id="t-red"] .org-card-top .org-card-action-dot')
+          ?.getAttribute('data-urgency')
+      ).toBe('red')
+    } finally {
+      act(() => unmount())
+    }
+  })
+
+  it('manages tactical actions under Associations in ItemDetailModal, clears time when date is cleared, updates card dot live, and never auto-changes state', async () => {
+    const snap = makeBaseSnapshot()
+    const harness = makeHarness({ snapshot: snap })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    try {
+      // Open "Build Kanban UI" tactical detail modal
+      const cardBtn = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('.org-card-title-btn')
+      ).find((b) => b.textContent?.includes('Build Kanban UI'))!
+      act(() => {
+        cardBtn.click()
+      })
+      await flush()
+
+      // State selector includes "Action planned"
+      const stateSelect = container.querySelector<HTMLSelectElement>('select[aria-label="State"]')!
+      expect(Array.from(stateSelect.options).map((o) => o.value)).toContain('action_planned')
+
+      // Actions section sits directly below Associations in the left column
+      const leftCol = container.querySelector<HTMLElement>('.org-detail-col--left')!
+      const sections = Array.from(leftCol.querySelectorAll<HTMLElement>('[data-field]')).map((el) =>
+        el.getAttribute('data-field')
+      )
+      expect(sections.indexOf('actions')).toBe(sections.indexOf('associations') + 1)
+
+      const actionsSection = leftCol.querySelector<HTMLElement>('[data-field="actions"]')!
+      expect(actionsSection).toBeTruthy()
+      expect(container.querySelector('[data-tactical-id="t1"] .org-card-action-dot')).toBeNull()
+
+      // Open inline add form via + button
+      const addBtn = actionsSection.querySelector<HTMLButtonElement>(
+        'button[aria-label="Add action"]'
+      )!
+      act(() => {
+        addBtn.click()
+      })
+      await flush()
+
+      const labelInput = actionsSection.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Action label"]'
+      )!
+      const timeInput = actionsSection.querySelector<HTMLButtonElement>(
+        'button.pf-time-trigger[aria-label="Action time"]'
+      )!
+      expect(timeInput.disabled).toBe(true)
+
+      // Add undated planned action -> calls organizer.addAction, shows green dot, keeps state unchanged
+      act(() => {
+        setTextareaValue(labelInput, 'Draft follow-up email')
+      })
+      const saveBtn = Array.from(actionsSection.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.trim() === 'Add'
+      )!
+      act(() => {
+        saveBtn.click()
+      })
+      await flush()
+
+      expect(harness.rpcCall).toHaveBeenCalledWith('organizer.addAction', {
+        tacticalId: 't1',
+        label: 'Draft follow-up email',
+        dueAt: null,
+        status: 'planned'
+      })
+      expect(actionsSection.textContent).toContain('Draft follow-up email')
+      expect(
+        container
+          .querySelector('[data-tactical-id="t1"] .org-card-action-dot')
+          ?.getAttribute('data-urgency')
+      ).toBe('green')
+      expect(stateSelect.value).toBe('requires_action')
+
+      // Action card has no dot, no edit button, × in the top-right header, click-to-edit title,
+      // and a DatePicker dropdown right away (with urgency color on the schedule row).
+      const actionRow = actionsSection.querySelector<HTMLElement>('.org-action-row[data-action-id="act-1"]')!
+      expect(actionRow.querySelector('.org-action-dot')).toBeNull()
+      expect(actionRow.querySelector('button[aria-label^="Edit "]')).toBeNull()
+      expect(
+        actionRow.querySelector('.org-action-header button[aria-label="Delete Draft follow-up email"]')
+      ).toBeTruthy()
+      expect(
+        actionRow.querySelector('button.pf-time-trigger[aria-label="Time for Draft follow-up email"]')
+      ).toBeNull()
+
+      // Click title directly to edit inline via auto-growing textarea (with hidden measuring twin) and press Enter to save
+      const titleDisplay = actionRow.querySelector<HTMLElement>(
+        '[role="button"][aria-label="Title for Draft follow-up email"]'
+      )!
+      act(() => {
+        titleDisplay.click()
+      })
+      await flush()
+      const titleInput = actionRow.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Title for Draft follow-up email"]'
+      )!
+      expect(titleInput).toBeTruthy()
+      expect(actionRow.querySelector('textarea.org-autogrow-twin')).toBeTruthy()
+      act(() => {
+        setTextareaValue(titleInput, 'Send follow-up email')
+        titleInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+      await flush()
+      expect(harness.rpcCall).toHaveBeenCalledWith('organizer.updateAction', {
+        tacticalId: 't1',
+        actionId: 'act-1',
+        label: 'Send follow-up email'
+      })
+
+      // Pick Today directly from the card's DatePicker dropdown -> saves immediately, turns card dot & date yellow, reveals optional time input
+      const dateTrigger = actionRow.querySelector<HTMLButtonElement>(
+        'button[aria-label="Date for Send follow-up email"]'
+      )!
+      act(() => {
+        dateTrigger.click()
+      })
+      await flush()
+      const todayBtn = Array.from(
+        document.body.querySelectorAll<HTMLButtonElement>('.pf-date-footer button')
+      ).find((b) => b.textContent?.trim() === 'Today')!
+      act(() => {
+        todayBtn.click()
+      })
+      await flush()
+
+      expect(
+        actionRow.querySelector('.org-action-schedule-row')?.getAttribute('data-urgency')
+      ).toBe('yellow')
+      expect(
+        container
+          .querySelector('[data-tactical-id="t1"] .org-card-action-dot')
+          ?.getAttribute('data-urgency')
+      ).toBe('yellow')
+
+      const rowTimeTrigger = actionRow.querySelector<HTMLButtonElement>(
+        'button.pf-time-trigger[aria-label="Time for Send follow-up email"]'
+      )!
+      expect(rowTimeTrigger).toBeTruthy()
+      act(() => {
+        rowTimeTrigger.click()
+      })
+      await flush()
+      const timePopover = document.body.querySelector<HTMLElement>('.pf-popover.pf-time-popover')!
+      expect(timePopover).toBeTruthy()
+      act(() => {
+        timePopover.querySelector<HTMLButtonElement>('button[data-hour="15"]')!.click()
+      })
+      await flush()
+      act(() => {
+        timePopover.querySelector<HTMLButtonElement>('button[data-minute="30"]')!.click()
+      })
+      await flush()
+      expect(harness.rpcCall).toHaveBeenCalledWith(
+        'organizer.updateAction',
+        expect.objectContaining({
+          tacticalId: 't1',
+          actionId: 'act-1',
+          dueAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T15:30$/)
+        })
+      )
+      // Close time popover
+      act(() => {
+        rowTimeTrigger.click()
+      })
+      await flush()
+
+      // Clearing date directly via DatePicker Clear clears dueAt to null and hides time picker
+      act(() => {
+        dateTrigger.click()
+      })
+      await flush()
+      const clearBtn = Array.from(
+        document.body.querySelectorAll<HTMLButtonElement>('.pf-date-footer button')
+      ).find((b) => b.textContent?.trim() === 'Clear')!
+      act(() => {
+        clearBtn.click()
+      })
+      await flush()
+      expect(harness.rpcCall).toHaveBeenCalledWith('organizer.updateAction', {
+        tacticalId: 't1',
+        actionId: 'act-1',
+        dueAt: null
+      })
+      expect(
+        actionRow.querySelector('button.pf-time-trigger[aria-label="Time for Send follow-up email"]')
+      ).toBeNull()
+
+      // Inline status change planned -> done clears card dot without changing tactical.state
+      const rowStatusSelect = actionsSection.querySelector<HTMLSelectElement>(
+        'select[aria-label="Status for Send follow-up email"]'
+      )!
+      act(() => {
+        rowStatusSelect.value = 'done'
+        rowStatusSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await flush()
+
+      expect(harness.rpcCall).toHaveBeenCalledWith('organizer.updateAction', {
+        tacticalId: 't1',
+        actionId: 'act-1',
+        status: 'done'
+      })
+      expect(container.querySelector('[data-tactical-id="t1"] .org-card-action-dot')).toBeNull()
+      expect(stateSelect.value).toBe('requires_action')
+
+      // External organizer.changed event adds a past-due planned action -> modal date urgency red & card red dot update live
+      const nextSnap = makeBaseSnapshot()
+      nextSnap.tacticals[0]!.actions = [
+        {
+          id: 'act-ext',
+          label: 'External overdue step',
+          dueAt: '2020-01-01',
+          status: 'planned',
+          createdAt: '2026-12-29T03:00:00.000Z',
+          updatedAt: '2026-12-29T03:00:00.000Z'
+        }
+      ]
+      act(() => {
+        harness.setSnapshot(nextSnap)
+      })
+      await flush()
+
+      expect(actionsSection.textContent).toContain('External overdue step')
+      expect(
+        actionsSection
+          .querySelector('.org-action-row[data-action-id="act-ext"] .org-action-schedule-row')
+          ?.getAttribute('data-urgency')
+      ).toBe('red')
+      expect(
+        container
+          .querySelector('[data-tactical-id="t1"] .org-card-action-dot')
+          ?.getAttribute('data-urgency')
+      ).toBe('red')
+
+      // Delete action via top-right × button
+      const deleteBtn = actionsSection.querySelector<HTMLButtonElement>(
+        '.org-action-header button[aria-label="Delete External overdue step"]'
+      )!
+      act(() => {
+        deleteBtn.click()
+      })
+      await flush()
+
+      expect(harness.rpcCall).toHaveBeenCalledWith('organizer.deleteAction', {
+        tacticalId: 't1',
+        actionId: 'act-ext'
+      })
+      expect(actionsSection.textContent).not.toContain('External overdue step')
+      expect(container.querySelector('[data-tactical-id="t1"] .org-card-action-dot')).toBeNull()
+    } finally {
+      act(() => unmount())
+    }
+  })
+
+  it('keeps ActionsSection form draft open when Escape dismisses an open DatePicker popover and stacks row/schedule layouts cleanly for narrow left column', async () => {
+    const css = readFileSync(
+      path.resolve(__dirname, '../src/renderer/styles.css'),
+      'utf8'
+    )
+    expect(css).toMatch(/\.org-action-row\s*\{[^}]*flex-direction:\s*column;/s)
+    expect(css).toMatch(/\.org-action-form-schedule\s*\{[^}]*flex-wrap:\s*wrap;/s)
+    expect(css).toMatch(/\.org-action-time-input\s*\{[^}]*min-width:\s*116px;/s)
+    expect(css).toMatch(/\.org-autogrow-input\s*\{[^}]*resize:\s*none;[^}]*overflow-y:\s*hidden;/s)
+    expect(css).toMatch(/\.org-autogrow-input\.is-animated\s*\{[^}]*transition:\s*height\s+/s)
+    expect(css).toMatch(/\.org-autogrow-twin\s*\{[^}]*height:\s*0;[^}]*visibility:\s*hidden;/s)
+
+    const snap = makeBaseSnapshot()
+    const harness = makeHarness({ snapshot: snap })
+    let unmount!: () => void
+    act(() => {
+      unmount = mountWorkspace(container, harness.ctx)
+    })
+    await flush()
+
+    try {
+      const cardBtn = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('.org-card-title-btn')
+      ).find((b) => b.textContent?.includes('Build Kanban UI'))!
+      act(() => {
+        cardBtn.click()
+      })
+      await flush()
+
+      const actionsSection = container.querySelector<HTMLElement>('[data-field="actions"]')!
+      act(() => {
+        actionsSection.querySelector<HTMLButtonElement>('button[aria-label="Add action"]')!.click()
+      })
+      await flush()
+
+      const labelInput = actionsSection.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Action label"]'
+      )!
+      act(() => {
+        setTextareaValue(labelInput, 'Keep this draft')
+      })
+
+      // Open DatePicker popover inside the action form
+      const dateTrigger = actionsSection.querySelector<HTMLButtonElement>(
+        'button[aria-label="Action date"]'
+      )!
+      act(() => {
+        dateTrigger.click()
+      })
+      await flush()
+      expect(dateTrigger.getAttribute('aria-expanded')).toBe('true')
+      expect(document.body.querySelector('.pf-date-popover')).toBeTruthy()
+
+      // First Escape (dispatched from the trigger inside the form) must close ONLY the DatePicker,
+      // keeping the action form open and preserving the typed draft label.
+      act(() => {
+        dateTrigger.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        )
+      })
+      await flush()
+
+      expect(document.body.querySelector('.pf-date-popover')).toBeNull()
+      expect(dateTrigger.getAttribute('aria-expanded')).toBe('false')
+      const remainingInput = actionsSection.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Action label"]'
+      )
+      expect(remainingInput).toBeTruthy()
+      expect(remainingInput?.value).toBe('Keep this draft')
+
+      // Second Escape (now with DatePicker closed) closes the action form without closing the modal
+      act(() => {
+        remainingInput!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        )
+      })
+      await flush()
+
+      expect(actionsSection.querySelector('textarea[aria-label="Action label"]')).toBeNull()
+      expect(container.querySelector('.org-detail-dialog')).toBeTruthy()
+    } finally {
+      act(() => unmount())
+    }
   })
 })

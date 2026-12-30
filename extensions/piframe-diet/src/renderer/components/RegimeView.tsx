@@ -73,6 +73,11 @@ function formatMacroTotals(totals: RegimeMacroTotals): string {
   return `${roundMacro(totals.macros.protein)}g P · ${roundMacro(totals.macros.carbs)}g C · ${roundMacro(totals.macros.fat)}g F · ${totals.kcal} kcal`
 }
 
+function computeProgressPercent(consumed: number, total: number): number {
+  if (total <= 0) return 0
+  return Math.min(100, Math.max(0, (consumed / total) * 100))
+}
+
 function parseIsoParts(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number)
   return new Date(y, m - 1, d)
@@ -578,36 +583,131 @@ export function RegimeView({
           </div>
         ) : currentDay ? (
           <>
-            <section className="diet-regime-summary" aria-label="Daily macro totals">
-              <div className="diet-regime-summary-card is-consumed">
-                <div className="diet-regime-summary-head">
-                  <span className="diet-regime-summary-label">Consumed</span>
-                  <Badge tone={currentDay.consumedTotals.entryCount > 0 ? 'ok' : 'neutral'}>
-                    {currentDay.consumedTotals.entryCount}{' '}
-                    {currentDay.consumedTotals.entryCount === 1 ? 'meal' : 'meals'}
-                  </Badge>
-                </div>
-                <div className="diet-regime-summary-value">
-                  {formatMacroTotals(currentDay.consumedTotals)}
-                </div>
-              </div>
+            {(() => {
+              const consumedCount = currentDay.consumedTotals.entryCount
+              const totalCount = currentDay.fullDayTotals.entryCount
+              const consumedKcal = currentDay.consumedTotals.kcal
+              const targetKcal = currentDay.fullDayTotals.kcal
+              const kcalPercent =
+                targetKcal > 0
+                  ? computeProgressPercent(consumedKcal, targetKcal)
+                  : totalCount > 0
+                    ? computeProgressPercent(consumedCount, totalCount)
+                    : 0
+              const roundedPercent = Math.round(kcalPercent)
+              const isComplete = totalCount > 0 && consumedCount === totalCount
+              const macroBars = [
+                {
+                  key: 'protein' as const,
+                  label: 'Protein',
+                  consumed: roundMacro(currentDay.consumedTotals.macros.protein),
+                  target: roundMacro(currentDay.fullDayTotals.macros.protein),
+                  pct: computeProgressPercent(
+                    currentDay.consumedTotals.macros.protein,
+                    currentDay.fullDayTotals.macros.protein
+                  )
+                },
+                {
+                  key: 'carbs' as const,
+                  label: 'Carbs',
+                  consumed: roundMacro(currentDay.consumedTotals.macros.carbs),
+                  target: roundMacro(currentDay.fullDayTotals.macros.carbs),
+                  pct: computeProgressPercent(
+                    currentDay.consumedTotals.macros.carbs,
+                    currentDay.fullDayTotals.macros.carbs
+                  )
+                },
+                {
+                  key: 'fat' as const,
+                  label: 'Fat',
+                  consumed: roundMacro(currentDay.consumedTotals.macros.fat),
+                  target: roundMacro(currentDay.fullDayTotals.macros.fat),
+                  pct: computeProgressPercent(
+                    currentDay.consumedTotals.macros.fat,
+                    currentDay.fullDayTotals.macros.fat
+                  )
+                }
+              ]
 
-              {currentDay.plannedTotals.entryCount > 0 && (
-                <div className="diet-regime-summary-card">
-                  <div className="diet-regime-summary-head">
-                    <span className="diet-regime-summary-label">
-                      Full Day (Consumed + Planned)
-                    </span>
-                    <Badge tone="neutral">
-                      {currentDay.plannedTotals.entryCount} planned
-                    </Badge>
+              return (
+                <section
+                  className={`diet-regime-summary${isComplete ? ' is-complete' : ''}`}
+                  aria-label="Daily consumption progress"
+                >
+                  <div className="diet-regime-progress-head">
+                    <div className="diet-regime-progress-headline">
+                      <span className="diet-regime-summary-label">Consumed</span>
+                      <span className="diet-regime-progress-kcal">
+                        <strong className="diet-regime-progress-current">{consumedKcal}</strong>
+                        <span className="diet-regime-progress-target"> / {targetKcal} kcal</span>
+                      </span>
+                    </div>
+                    <div className="diet-regime-progress-meta">
+                      <span
+                        className={`diet-regime-progress-pct${isComplete ? ' is-complete' : ''}`}
+                      >
+                        {roundedPercent}%
+                      </span>
+                      <Badge tone={consumedCount > 0 ? 'ok' : 'neutral'}>
+                        {totalCount === 0
+                          ? '0 meals'
+                          : `${consumedCount} / ${totalCount} ${totalCount === 1 ? 'meal' : 'meals'}`}
+                      </Badge>
+                    </div>
                   </div>
-                  <div className="diet-regime-summary-value">
-                    {formatMacroTotals(currentDay.fullDayTotals)}
+
+                  <div
+                    className="diet-regime-progress-track"
+                    role="progressbar"
+                    aria-label="Daily calories consumed"
+                    aria-valuemin={0}
+                    aria-valuemax={targetKcal > 0 ? targetKcal : 100}
+                    aria-valuenow={targetKcal > 0 ? consumedKcal : roundedPercent}
+                    aria-valuetext={`${consumedKcal} of ${targetKcal} kcal (${roundedPercent}%)`}
+                  >
+                    <div
+                      className="diet-regime-progress-fill"
+                      style={{ width: `${kcalPercent.toFixed(1)}%` }}
+                    />
                   </div>
-                </div>
-              )}
-            </section>
+
+                  <div className="diet-regime-macro-bars">
+                    {macroBars.map((macro) => (
+                      <div
+                        key={macro.key}
+                        className={`diet-regime-macro-item is-${macro.key}`}
+                        data-macro={macro.key}
+                      >
+                        <div className="diet-regime-macro-head">
+                          <span className="diet-regime-macro-label">
+                            <span className="diet-regime-macro-dot" aria-hidden="true" />
+                            {macro.label}
+                          </span>
+                          <span className="diet-regime-macro-value">
+                            <strong>{macro.consumed}</strong>
+                            <span className="diet-regime-macro-target"> / {macro.target}g</span>
+                          </span>
+                        </div>
+                        <div
+                          className="diet-regime-macro-track"
+                          role="progressbar"
+                          aria-label={`${macro.label} consumed`}
+                          aria-valuemin={0}
+                          aria-valuemax={macro.target > 0 ? macro.target : 100}
+                          aria-valuenow={macro.target > 0 ? macro.consumed : 0}
+                          aria-valuetext={`${macro.consumed}g of ${macro.target}g ${macro.label.toLowerCase()}`}
+                        >
+                          <div
+                            className="diet-regime-macro-fill"
+                            style={{ width: `${macro.pct.toFixed(1)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )
+            })()}
 
             <div className="diet-regime-slots">
               {REGIME_MEAL_SLOTS.map((slot) => {

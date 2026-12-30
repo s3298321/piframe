@@ -662,6 +662,10 @@ describe('Pomodoro title bar widget', () => {
     expect(css).toMatch(/\.pomodoro \.pomodoro-icon\s*\{[^}]*background:\s*transparent;[^}]*border:\s*0;/)
     expect(css).toMatch(/\.pomodoro \.pomodoro-yes\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;/)
     expect(css).toMatch(/\.pomodoro \.pomodoro-yes:hover:not\(\[aria-disabled='true'\]\)\s*\{[^}]*background:\s*color-mix\(/)
+    // Keep the clock ring geometrically centered inside the 28x28 hover target (even size, no vertical top offset).
+    const clockRule = css.match(/\.pomodoro-clock\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(clockRule).toContain('font-size: 18px;')
+    expect(clockRule).not.toMatch(/(?:^|[;\s])top\s*:/)
   })
 })
 

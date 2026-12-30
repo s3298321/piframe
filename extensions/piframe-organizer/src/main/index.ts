@@ -31,6 +31,7 @@ import {
   type OrganizerPrivacyStatus,
   type OrganizerSnapshot,
   type PiframeMainContext,
+  type TacticalActionStatus,
   type TacticalState,
   type VaultTreeNode
 } from '../shared/types'
@@ -44,11 +45,13 @@ const VALID_ENTITY_KINDS = new Set<OrganizerEntityKind>(['purpose', 'goal', 'tac
 const VALID_ENTITY_STATUSES = new Set<OrganizerEntityStatus>(['active', 'archived'])
 const VALID_TACTICAL_STATES = new Set<TacticalState>([
   'requires_action',
+  'action_planned',
   'requires_routine',
   'waiting',
   'benched',
   'done'
 ])
+const VALID_ACTION_STATUSES = new Set<TacticalActionStatus>(['planned', 'done', 'cancelled'])
 
 export interface OrganizerGlobalBridge {
   vaultPath: string | null
@@ -165,6 +168,18 @@ function optionalTacticalState(
     throw new Error(`Invalid '${field}' parameter.`)
   }
   return value as TacticalState
+}
+
+function optionalActionStatus(
+  obj: Record<string, unknown>,
+  field: string
+): TacticalActionStatus | undefined {
+  const value = obj[field]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !VALID_ACTION_STATUSES.has(value as TacticalActionStatus)) {
+    throw new Error(`Invalid '${field}' parameter: expected 'planned', 'done', or 'cancelled'.`)
+  }
+  return value as TacticalActionStatus
 }
 
 function normalizeRelPath(relPath: string): string {
@@ -616,6 +631,42 @@ export function activate(ctx: PiframeMainContext): () => void {
     })
     if (removed) emitChanged()
     return { removed }
+  })
+
+  ctx.registerRpc('organizer.addAction', async (params) => {
+    const rec = asRecord(params)
+    const created = await requireStore().addAction(requireString(rec, 'tacticalId'), {
+      label: requireString(rec, 'label'),
+      dueAt: optionalNullableString(rec, 'dueAt'),
+      status: optionalActionStatus(rec, 'status')
+    })
+    emitChanged()
+    return created
+  })
+
+  ctx.registerRpc('organizer.updateAction', async (params) => {
+    const rec = asRecord(params)
+    const updated = await requireStore().updateAction(
+      requireString(rec, 'tacticalId'),
+      requireString(rec, 'actionId'),
+      {
+        label: optionalString(rec, 'label'),
+        dueAt: optionalNullableString(rec, 'dueAt'),
+        status: optionalActionStatus(rec, 'status')
+      }
+    )
+    emitChanged()
+    return updated
+  })
+
+  ctx.registerRpc('organizer.deleteAction', async (params) => {
+    const rec = asRecord(params)
+    const deleted = await requireStore().deleteAction(
+      requireString(rec, 'tacticalId'),
+      requireString(rec, 'actionId')
+    )
+    if (deleted) emitChanged()
+    return { deleted }
   })
 
   ctx.registerRpc('organizer.setActiveItem', async (params): Promise<OrganizerActiveItem | null> => {

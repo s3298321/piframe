@@ -25,7 +25,8 @@ import {
   SettingsScopeSwitch,
   SettingsStack,
   Switch,
-  Textarea
+  Textarea,
+  TimePicker
 } from '../src/react/index'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -631,6 +632,71 @@ describe('DatePicker', () => {
     })
     expect(onChange).toHaveBeenCalledWith('')
     expect(document.body.querySelector('.pf-date-popover')).toBeNull()
+  })
+})
+
+describe('TimePicker', () => {
+  it('opens a themed 24-hour time popover, selects hour and minute, and supports Clear and Now', () => {
+    const onChange = vi.fn()
+    const host = mount(
+      <TimePicker value="09:30" ariaLabel="Action time" onChange={onChange} />
+    )
+
+    const trigger = host.querySelector<HTMLButtonElement>(
+      'button.pf-time-trigger[aria-label="Action time"]'
+    )!
+    expect(trigger).toBeTruthy()
+    expect(trigger.textContent).toContain('09:30')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+
+    act(() => {
+      trigger.click()
+    })
+
+    const popover = document.body.querySelector<HTMLElement>('.pf-popover.pf-time-popover')!
+    expect(popover).toBeTruthy()
+    expect(
+      popover.querySelector('button[data-hour="09"]')?.classList.contains('is-selected')
+    ).toBe(true)
+    expect(
+      popover.querySelector('button[data-minute="30"]')?.classList.contains('is-selected')
+    ).toBe(true)
+
+    // Pick hour 14 -> emits 14:30 while keeping popover open for minute selection
+    act(() => {
+      popover.querySelector<HTMLButtonElement>('button[data-hour="14"]')!.click()
+    })
+    expect(onChange).toHaveBeenCalledWith('14:30')
+    expect(document.body.querySelector('.pf-time-popover')).toBeTruthy()
+
+    // Pick minute 45 -> emits 09:45 (since controlled prop stayed 09:30 in mock)
+    act(() => {
+      popover.querySelector<HTMLButtonElement>('button[data-minute="45"]')!.click()
+    })
+    expect(onChange).toHaveBeenCalledWith('09:45')
+
+    // Click Clear -> emits '' and closes popover
+    const clearBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('.pf-time-footer-btn')
+    ).find((b) => b.textContent?.trim() === 'Clear')!
+    act(() => {
+      clearBtn.click()
+    })
+    expect(onChange).toHaveBeenCalledWith('')
+    expect(document.body.querySelector('.pf-time-popover')).toBeNull()
+
+    // Reopen and click Now -> emits HH:mm and closes popover
+    act(() => {
+      trigger.click()
+    })
+    const nowBtn = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('.pf-time-footer-btn')
+    ).find((b) => b.textContent?.trim() === 'Now')!
+    act(() => {
+      nowBtn.click()
+    })
+    expect(onChange).toHaveBeenLastCalledWith(expect.stringMatching(/^\d{2}:\d{2}$/))
+    expect(document.body.querySelector('.pf-time-popover')).toBeNull()
   })
 })
 

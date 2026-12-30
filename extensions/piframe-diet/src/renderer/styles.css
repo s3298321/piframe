@@ -499,16 +499,10 @@
 }
 
 .diet-regime-summary {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px;
-}
-
-.diet-regime-summary-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 0.78rem 0.95rem;
+  gap: 10px;
+  padding: 0.82rem 1rem 0.9rem;
   border: 1px solid var(--glass-card-border);
   border-radius: var(--pf-radius-xl, 12px);
   background: var(--glass-card-bg);
@@ -517,15 +511,23 @@
   -webkit-backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.08));
 }
 
-.diet-regime-summary-card.is-consumed {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--glass-card-border));
+.diet-regime-summary.is-complete {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--glass-card-border));
 }
 
-.diet-regime-summary-head {
+.diet-regime-progress-head {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 12px;
+}
+
+.diet-regime-progress-headline {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
 }
 
 .diet-regime-summary-label {
@@ -536,11 +538,149 @@
   letter-spacing: 0.04em;
 }
 
-.diet-regime-summary-value {
-  font-size: 0.96rem;
+.diet-regime-progress-kcal {
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.diet-regime-progress-current {
+  font-size: 1.08rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.diet-regime-progress-target {
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.diet-regime-progress-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.diet-regime-progress-pct {
+  font-size: 0.82rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.diet-regime-progress-pct.is-complete {
+  color: var(--ok);
+}
+
+.diet-regime-progress-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: var(--pf-radius-pill, 999px);
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 6%, transparent);
+  overflow: hidden;
+}
+
+.diet-regime-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ok) 80%, var(--accent)),
+    var(--ok)
+  );
+  transition: width 260ms var(--ease, cubic-bezier(0.2, 0.7, 0.2, 1));
+}
+
+.diet-regime-macro-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px 16px;
+  padding-top: 2px;
+}
+
+.diet-regime-macro-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  --macro-fill: var(--accent);
+}
+
+.diet-regime-macro-item.is-protein {
+  --macro-fill: var(--logo-blue, var(--accent));
+}
+
+.diet-regime-macro-item.is-carbs {
+  --macro-fill: var(--logo-yellow, var(--warn, var(--accent)));
+}
+
+.diet-regime-macro-item.is-fat {
+  --macro-fill: var(--logo-coral, var(--err, var(--accent)));
+}
+
+.diet-regime-macro-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.74rem;
+  line-height: 1.25;
+}
+
+.diet-regime-macro-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.diet-regime-macro-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--pf-radius-pill, 999px);
+  background: var(--macro-fill);
+  flex: none;
+}
+
+.diet-regime-macro-value {
+  font-variant-numeric: tabular-nums;
   color: var(--fg);
+  white-space: nowrap;
+}
+
+.diet-regime-macro-value strong {
+  font-weight: 600;
+}
+
+.diet-regime-macro-target {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.diet-regime-macro-track {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--pf-radius-pill, 999px);
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  overflow: hidden;
+}
+
+.diet-regime-macro-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--macro-fill);
+  transition: width 260ms var(--ease, cubic-bezier(0.2, 0.7, 0.2, 1));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diet-regime-progress-fill,
+  .diet-regime-macro-fill {
+    transition: none;
+  }
 }
 
 .diet-regime-slots {
@@ -2198,7 +2338,7 @@
 
 :root[data-reduced-transparency='true'] .diet-rail-month,
 :root[data-reduced-transparency='true'] .diet-day-row.is-selected,
-:root[data-reduced-transparency='true'] .diet-regime-summary-card,
+:root[data-reduced-transparency='true'] .diet-regime-summary,
 :root[data-reduced-transparency='true'] .diet-regime-card,
 :root[data-reduced-transparency='true'] .diet-inline-composer {
   backdrop-filter: none;
@@ -2208,7 +2348,7 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .diet-rail-month,
   .diet-day-row.is-selected,
-  .diet-regime-summary-card,
+  .diet-regime-summary,
   .diet-regime-card,
   .diet-inline-composer {
     backdrop-filter: none;

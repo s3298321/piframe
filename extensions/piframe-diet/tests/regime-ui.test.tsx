@@ -600,12 +600,22 @@ describe('DietApp RegimeView & RegimeEntryDialog', () => {
       })
       expect(scrollSpy).toHaveBeenCalled()
 
-      // Daily totals strip shows Consumed AND Full Day (incl. Planned)
+      // Daily progress bar replaces the old 2 summary cards and shows consumed vs full-day target (kcal + P/C/F)
       const summary = host.querySelector('.diet-regime-summary')
       expect(summary).not.toBeNull()
       expect(summary?.textContent).toContain('Consumed')
-      expect(summary?.textContent).toContain('109 kcal')
-      expect(summary?.textContent).toContain('Full Day')
+      expect(summary?.textContent).toContain('109')
+      expect(summary?.textContent).toContain('/ 1016 kcal')
+      expect(summary?.textContent).toContain('1 / 3 meals')
+      const kcalBar = summary?.querySelector('[role="progressbar"][aria-label="Daily calories consumed"]')
+      expect(kcalBar).not.toBeNull()
+      expect(kcalBar?.getAttribute('aria-valuenow')).toBe('109')
+      expect(kcalBar?.getAttribute('aria-valuemax')).toBe('1016')
+      const macroBars = summary?.querySelectorAll('.diet-regime-macro-item')
+      expect(macroBars).toHaveLength(3)
+      expect(summary?.querySelector('[data-macro="protein"]')?.textContent).toContain('20 / 104g')
+      expect(summary?.querySelector('[data-macro="carbs"]')?.textContent).toContain('7.2 / 112.2g')
+      expect(summary?.querySelector('[data-macro="fat"]')?.textContent).toContain('0 / 16.8g')
 
       // All 4 meal slots rendered
       const regimePane = host.querySelector('[data-diet-pane="regime"]')!

@@ -62,4 +62,13 @@ describe('Chat layout CSS constraints', () => {
       /\.sidechat:is\(\.sidechat-voice-active,\s*\.voice-active\)\s*>\s*\.sidechat-main\s*>\s*:is\(\.sidechat-header,\s*\.sidechat-note,\s*\.sidechat-transcript,\s*\.sidechat-composer\)[^{]*\{[^}]*display:\s*none;/
     )
   })
+
+  it('uses overflow: clip on .app and .writing-sidebar-body so hidden translateY layers cannot scroll .titlebar off-screen', () => {
+    const stylesCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    expect(stylesCss).toMatch(/\.app\s*\{[^}]*overflow:\s*clip;/)
+    expect(stylesCss).toMatch(/\.writing-sidebar-body\s*\{[^}]*overflow:\s*clip;/)
+  })
 })

@@ -973,4 +973,66 @@ describe('piframe-organizer Main backend', () => {
     })
     expect(openSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('registers organizer.addAction, organizer.updateAction, organizer.deleteAction and accepts action_planned state', async () => {
+    const host = createMockHost(vaultDir)
+    dispose = activate(host.ctx)
+
+    const tactical = await host.callRpc<OrganizerTactical>('organizer.createTactical', {
+      title: 'Schedule dentist',
+      state: 'action_planned'
+    })
+    expect(tactical.state).toBe('action_planned')
+    expect(tactical.actions).toEqual([])
+
+    const changedBeforeAdd = host.countChangedEvents()
+    const added = await host.callRpc<{ id: string; label: string; dueAt: string | null; status: string }>(
+      'organizer.addAction',
+      {
+        tacticalId: tactical.id,
+        label: 'Call clinic',
+        dueAt: '2027-01-10T10:30'
+      }
+    )
+    expect(added).toMatchObject({
+      label: 'Call clinic',
+      dueAt: '2027-01-10T10:30',
+      status: 'planned'
+    })
+    expect(host.countChangedEvents()).toBeGreaterThan(changedBeforeAdd)
+
+    const changedBeforeUpdate = host.countChangedEvents()
+    const updated = await host.callRpc<{ id: string; label: string; dueAt: string | null; status: string }>(
+      'organizer.updateAction',
+      {
+        tacticalId: tactical.id,
+        actionId: added.id,
+        dueAt: '2027-01-12',
+        status: 'done'
+      }
+    )
+    expect(updated).toMatchObject({
+      id: added.id,
+      label: 'Call clinic',
+      dueAt: '2027-01-12',
+      status: 'done'
+    })
+    expect(host.countChangedEvents()).toBeGreaterThan(changedBeforeUpdate)
+
+    await expect(
+      host.callRpc('organizer.addAction', {
+        tacticalId: tactical.id,
+        label: 'Invalid status',
+        status: 'bogus'
+      })
+    ).rejects.toThrow()
+
+    const changedBeforeDelete = host.countChangedEvents()
+    const deleted = await host.callRpc<{ deleted: boolean }>('organizer.deleteAction', {
+      tacticalId: tactical.id,
+      actionId: added.id
+    })
+    expect(deleted).toEqual({ deleted: true })
+    expect(host.countChangedEvents()).toBeGreaterThan(changedBeforeDelete)
+  })
 })

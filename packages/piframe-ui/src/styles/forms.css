@@ -635,3 +635,218 @@
   outline: none;
   box-shadow: 0 0 0 2px var(--accent-ring);
 }
+
+/* Time Picker (aligned with DatePicker) */
+.pf-time-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  width: 100%;
+  min-width: 0;
+  height: var(--pf-control-h-md);
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control);
+  background-color: var(--bg);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.82rem;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--pf-dur-fast) ease,
+    border-color var(--pf-dur-fast) ease,
+    box-shadow var(--pf-dur-fast) ease;
+}
+
+.pf-time-trigger--sm {
+  height: var(--pf-control-h-sm);
+  padding: 0 0.45rem;
+  border-radius: var(--pf-radius-sm);
+  font-size: 0.76rem;
+}
+
+.pf-time-trigger--lg {
+  height: var(--pf-control-h-lg);
+  padding: 0 0.75rem;
+  border-radius: var(--pf-radius-md);
+  font-size: 0.88rem;
+}
+
+.pf-time-trigger.is-empty {
+  color: var(--muted);
+}
+
+.pf-time-trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pf-time-trigger.open,
+.pf-time-trigger:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.pf-time-trigger-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-time-trigger-icon {
+  flex: none;
+  color: var(--muted);
+  transition: color var(--pf-dur-fast) ease;
+}
+
+.pf-time-trigger:not(:disabled):hover .pf-time-trigger-icon,
+.pf-time-trigger.open .pf-time-trigger-icon {
+  color: var(--fg);
+}
+
+.pf-time-popover {
+  width: 156px;
+  padding: 0.55rem 0.55rem 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  user-select: none;
+}
+
+.pf-time-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
+  gap: 0.35rem;
+  align-items: stretch;
+}
+
+.pf-time-col-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.pf-time-col-label {
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.pf-time-col-divider {
+  width: 1px;
+  background: var(--pane-divider, var(--border));
+}
+
+.pf-time-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 196px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+.pf-time-col::-webkit-scrollbar {
+  width: 4px;
+}
+
+.pf-time-col::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border-radius: 999px;
+}
+
+.pf-time-col::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover);
+}
+
+.pf-time-cell {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--pf-radius-md);
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--pf-dur-fast) ease,
+    color var(--pf-dur-fast) ease;
+}
+
+.pf-time-cell:hover {
+  background: var(--hover-bg);
+}
+
+.pf-time-cell:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.pf-time-cell.is-selected {
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+.pf-time-cell.is-selected:hover {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.pf-time-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--pane-divider, var(--border));
+}
+
+.pf-time-footer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 0.45rem;
+  border: 0;
+  border-radius: var(--pf-radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--pf-dur-fast) ease, color var(--pf-dur-fast) ease;
+}
+
+.pf-time-footer-btn:not(:disabled):hover {
+  background: var(--hover-bg);
+  color: var(--fg);
+}
+
+.pf-time-footer-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.pf-time-footer-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}

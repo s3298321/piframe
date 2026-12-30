@@ -3097,9 +3097,16 @@ export class PiSdkService {
     const now = Date.now()
 
     const unreadStatus: PiSessionStatus = this.vault.isSessionUnread(sessionId) ? 'unread' : 'idle'
+    const liveStatus: PiSessionStatus = managed
+      ? managed.pendingDialog || managed.pendingChatBlock
+        ? 'awaiting_input'
+        : managed.busy || this.hasActiveVoiceDelegation(sessionId)
+          ? 'working'
+          : unreadStatus
+      : unreadStatus
 
     const base: PiSessionSummary = disk
-      ? { ...disk, status: unreadStatus }
+      ? { ...disk, status: liveStatus }
       : managed
         ? this.buildInMemorySessionSummary(managed)
         : {
@@ -3266,7 +3273,12 @@ export class PiSdkService {
     }
   }
 
-  private async disposeManagedSession(managed: ManagedSession): Promise<void> {
+  private async disposeManagedSession(
+    managed: ManagedSession,
+    options?: { emitEndedIfBusy?: boolean }
+  ): Promise<void> {
+    const wasBusy = managed.busy || managed.session.isStreaming
+    managed.busy = false
     this.sessions.delete(managed.id)
     this.media.releaseSession(managed.id)
     managed.pendingAutoTitle = null
@@ -3275,6 +3287,28 @@ export class PiSdkService {
     this.cancelPendingPrompts(managed)
     managed.unsubscribe()
     await this.shutdownAndDisposeSession(managed.session)
+
+    if (options?.emitEndedIfBusy && wasBusy && !this.disposed) {
+      const sessionFile = this.resolveSessionFile(managed.id)
+      if (
+        sessionFile &&
+        this.registry.owner(managed.id) !== null &&
+        !this.registry.opened.has(managed.id)
+      ) {
+        this.registry.opened.set(managed.id, managed.sessionManager)
+      }
+      this.emit({ sessionId: managed.id, type: 'agent_end' })
+      if (sessionFile) {
+        const unread = !this.isSessionViewed(managed.id) ? 'unread' : 'idle'
+        this.vault.setSessionUnread(managed.id, unread === 'unread')
+        const updated = this.refreshSessionSummary(managed.id, { status: unread })
+        this.emit({ sessionId: managed.id, type: 'session_updated', session: updated })
+        const live = await this.getLiveState(managed.id).catch(() => null)
+        if (live) {
+          this.emit({ sessionId: managed.id, type: 'state_changed', state: live })
+        }
+      }
+    }
   }
 
   private async disposeActiveSessions(): Promise<void> {
@@ -3283,7 +3317,7 @@ export class PiSdkService {
       if (!this.disposed && managed.persisted && this.registry.owner(managed.id) !== null) {
         this.registry.opened.set(managed.id, managed.sessionManager)
       }
-      await this.disposeManagedSession(managed)
+      await this.disposeManagedSession(managed, { emitEndedIfBusy: !this.disposed })
     }
   }
 }

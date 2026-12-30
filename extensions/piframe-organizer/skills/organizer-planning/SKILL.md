@@ -38,16 +38,18 @@ Organizer maps directly onto proven personal planning altitudes (combining GTD's
   - **Result:** Concrete deliverable proof or milestone outcome once completed.
   - **Target Date:** Hard commitment date. Columns sort automatically by **nearest (lowest) target date** at the top. Repeatedly pushing a tactical's date is a signal to split, re-scope, or bench it — not silently reschedule forever.
   - **Associations:** Link vault files/folders (`source: "filesystem"`) or resources from other extensions (e.g., `piframe-opencourse` courses or documents) *to* the Tactical. Keep files organized naturally in the vault; attach paths to Organizer items, never vice versa.
+  - **Actions:** Lightweight per-tactical scheduled or planned steps (`{ label, dueAt, status }`, where `dueAt` is optional `YYYY-MM-DD` or `YYYY-MM-DDTHH:mm` and `status` is `planned`, `done`, or `cancelled`). Actions never auto-change the Tactical's Kanban state; planned actions surface an at-a-glance urgency dot on the card (green = undated/future, yellow = <24h, red = past).
 
 ---
 
 ## 2. Kanban States & Flow Discipline
 
-Every Tactical sits in one of five states (the board shows the three active columns by default and hides `benched` and `done` behind the column options menu to preserve focus):
+Every Tactical sits in one of six states (the board shows the four active columns by default and hides `benched` and `done` behind the column options menu to preserve focus):
 
 | State | Meaning | Best Practices |
 | --- | --- | --- |
 | `requires_action` | Concrete work to execute ASAP. | Enforce a tight personal WIP limit (**2–5 cards max**). Pull new work only as capacity opens. If a card lingers past its date, break it into a smaller deliverable or diagnose the blocker. |
+| `action_planned` | Next action is scheduled for a future date and nothing needs doing until then. | Add the scheduled step(s) in the Tactical's **Actions** with a `dueAt` date/datetime so the card urgency dot flags when it approaches (<24h yellow) or passes (red). Move back to `requires_action` yourself when it's time to act. |
 | `requires_routine` | Repeated action required regularly to reach an objective (e.g., gym, language practice, weekly study). | State the exact cadence, **If-Then** trigger cue (time/place/preceding habit), and review horizon in `objective`. Track check-ins and adjustments in its journal. |
 | `waiting` | Blocked on something strictly external and independent of you (reply, delivery, review, scheduled event). | Note *who/what* you are waiting on and set a follow-up `targetDate` so external blockers never silently expire. |
 | `benched` | Parked because next steps are uncertain or there is nothing to do right now. | Revisit during reviews: clarify and promote to `requires_action`, or delete if no longer relevant. Do not let `benched` become a guilt graveyard. |
@@ -115,6 +117,7 @@ Proactively point these out gently when reviewing the user's Organizer:
 - **Tacticals:** `organizer_create_tactical`, `organizer_update_tactical`
 - **Journals:** `organizer_add_journal_entry`, `organizer_update_journal_entry`
 - **Associations:** `organizer_manage_associations` (`action: "add" | "remove"` with `{ source, kind, name, reference }`)
+- **Actions:** `organizer_manage_actions` (`action: "add" | "update" | "delete"` with `{ tacticalId, actionId?, label?, dueAt?, status? }`)
 - **Deletion:** `organizer_delete` — **always confirm with the user before deleting** a Purpose or Strategic Goal (deleting a Goal unlinks its Tacticals to Standalone; deleting a Purpose deletes its child Goals and unlinks their Tacticals).
 
 ### Navigating Organizer UI (piframe desktop)

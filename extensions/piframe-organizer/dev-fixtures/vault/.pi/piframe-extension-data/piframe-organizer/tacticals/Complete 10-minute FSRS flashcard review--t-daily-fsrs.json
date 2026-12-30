@@ -7,6 +7,16 @@
   "targetDate": null,
   "state": "requires_routine",
   "associations": [],
+  "actions": [
+    {
+      "id": "act-fsrs-1",
+      "label": "Prune suspended cards from Systems deck",
+      "dueAt": null,
+      "status": "planned",
+      "createdAt": "2026-12-25T08:00:00.000Z",
+      "updatedAt": "2026-12-25T08:00:00.000Z"
+    }
+  ],
   "journal": [],
   "private": false,
   "createdAt": "2026-12-15T08:00:00.000Z",

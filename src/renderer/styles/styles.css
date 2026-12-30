@@ -64,7 +64,7 @@
 }
 
 /* ---------- app shell & titlebar ---------- */
-.app { display: flex; flex-direction: column; height: 100vh; min-height: 0; overflow: hidden; }
+.app { display: flex; flex-direction: column; height: 100vh; min-height: 0; overflow: clip; }
 .app.writing-window {
   position: relative;
   --pane-heading-padding-top: 6px;
@@ -367,6 +367,7 @@
   margin-right: -10px;
   display: flex;
   flex-direction: column;
+  overflow: clip;
 }
 
 .writing-sidebar nav.writing-tree {

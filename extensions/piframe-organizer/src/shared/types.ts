@@ -258,10 +258,23 @@ export type OrganizerEntityKind = 'purpose' | 'goal' | 'tactical'
 
 export type TacticalState =
   | 'requires_action'
+  | 'action_planned'
   | 'requires_routine'
   | 'waiting'
   | 'benched'
   | 'done'
+
+export type TacticalActionStatus = 'planned' | 'done' | 'cancelled'
+
+export interface TacticalAction {
+  id: string
+  label: string
+  /** null, date-only 'YYYY-MM-DD', or local datetime 'YYYY-MM-DDTHH:mm' */
+  dueAt: string | null
+  status: TacticalActionStatus
+  createdAt: string
+  updatedAt: string
+}
 
 export type OrganizerEntityStatus = 'active' | 'archived'
 export type StrategicGoalStatus = OrganizerEntityStatus
@@ -329,6 +342,7 @@ export interface OrganizerTactical {
   state: TacticalState
   status: OrganizerEntityStatus
   associations: TacticalAssociation[]
+  actions: TacticalAction[]
   journal: JournalEntry[]
   private: boolean
   createdAt: string
@@ -443,6 +457,18 @@ export interface RemoveAssociationSelector {
   reference?: string
 }
 
+export interface AddTacticalActionInput {
+  label: string
+  dueAt?: string | null
+  status?: TacticalActionStatus
+}
+
+export interface UpdateTacticalActionInput {
+  label?: string
+  dueAt?: string | null
+  status?: TacticalActionStatus
+}
+
 export interface SourceAssociationMatch {
   tacticalId: string
   title: string
@@ -474,6 +500,9 @@ export type OrganizerLogAction =
   | 'journal_deleted'
   | 'association_added'
   | 'association_removed'
+  | 'action_added'
+  | 'action_updated'
+  | 'action_deleted'
 
 export interface OrganizerLogFieldChange {
   field: string
