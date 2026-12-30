@@ -1,0 +1,653 @@
+// @vitest-environment jsdom
+
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { activate } from '../src/main/index'
+import { SpacesStore } from '../src/main/store'
+import {
+  EVENT_SPACES_CHANGED,
+  EXTENSION_ID,
+  type BackendRpcHandler,
+  type ChatQuote,
+  type PiframeMainContext,
+  type WorkspaceExtensionContext
+} from '../src/shared/types'
+import { SpacesApp } from '../src/renderer/SpacesApp'
+import type { SceneViewer3DProps } from '../src/renderer/viewer3d/SceneViewer3D'
+
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+interface MockHarness {
+  vaultDir: string
+  store: SpacesStore
+  ctx: WorkspaceExtensionContext
+  rpcCallSpy: ReturnType<typeof vi.fn>
+  askAboutSpy: ReturnType<typeof vi.fn>
+  emitEvent: (event: string, payload?: unknown) => void
+  triggerNavigate: (command: { action: string; payload?: unknown }) => Promise<unknown>
+  setRpcInterceptor: (
+    fn: ((method: string, params: unknown, next: () => Promise<unknown>) => Promise<unknown>) | null
+  ) => void
+  cleanup: () => void
+}
+
+function createHarness(): MockHarness {
+  const vaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'piframe-spaces-ui-'))
+  const rpcHandlers = new Map<string, BackendRpcHandler>()
+  const eventListeners = new Set<(e: { extensionId: string; event: string; payload?: unknown }) => void>()
+  const navListeners = new Set<(cmd: { action: string; payload?: unknown }) => unknown>()
+  const themeListeners = new Set<(theme: WorkspaceExtensionContext['theme']) => void>()
+  const settingsData = new Map<string, unknown>()
+  let interceptor:
+    | ((method: string, params: unknown, next: () => Promise<unknown>) => Promise<unknown>)
+    | null = null
+
+  const emitEvent = (event: string, payload?: unknown) => {
+    const evt = { extensionId: EXTENSION_ID, event, payload }
+    for (const listener of Array.from(eventListeners)) {
+      listener(evt)
+    }
+  }
+
+  const mainCtx: PiframeMainContext = {
+    extensionId: EXTENSION_ID,
+    extensionDir: vaultDir,
+    vaultPath: vaultDir,
+    registerRpc: (method, handler) => {
+      rpcHandlers.set(method, handler)
+    },
+    emit: emitEvent,
+    settings: {
+      getAll: () => Object.fromEntries(settingsData),
+      get: (key) => settingsData.get(key),
+      set: (key, value) => {
+        settingsData.set(key, value)
+      },
+      delete: (key) => {
+        settingsData.delete(key)
+      },
+      reset: () => settingsData.clear()
+    },
+    services: {
+      register: () => () => {},
+      has: () => false,
+      list: () => [],
+      call: async () => {
+        throw new Error('not implemented')
+      },
+      onChanged: () => () => {}
+    },
+    fileLayer: {
+      getStatus: () => ({
+        registered: false,
+        extensionId: null,
+        label: null,
+        initialized: false,
+        locked: false,
+        promptEntryUrl: null,
+        protectedFileCount: 0
+      }),
+      onStatusChanged: () => () => {},
+      lock: () => {}
+    },
+    registerFileTreeContextActions: () => () => {}
+  }
+
+  const deactivateMain = activate(mainCtx)
+  const store = new SpacesStore(vaultDir)
+
+  const rpcCallSpy = vi.fn(async (method: string, params?: unknown) => {
+    const next = async () => {
+      const handler = rpcHandlers.get(method)
+      if (!handler) throw new Error(`Unknown RPC method: ${method}`)
+      return await handler(params)
+    }
+    if (interceptor) {
+      return await interceptor(method, params, next)
+    }
+    return await next()
+  })
+
+  const askAboutSpy = vi.fn((_quote: ChatQuote) => {})
+
+  const ctx: WorkspaceExtensionContext = {
+    kind: 'workspace',
+    extensionId: EXTENSION_ID,
+    workspaceId: 'spaces',
+    vaultPath: vaultDir,
+    theme: {
+      theme: 'bond',
+      effectiveAppearance: 'dark',
+      reducedTransparency: false
+    },
+    textScale: 1,
+    vault: {
+      getTree: async () => [],
+      watch: () => () => {}
+    },
+    rpc: {
+      call: rpcCallSpy as WorkspaceExtensionContext['rpc']['call'],
+      onEvent: (handler) => {
+        eventListeners.add(handler)
+        return () => eventListeners.delete(handler)
+      }
+    },
+    settings: {
+      getAll: async () => Object.fromEntries(settingsData),
+      get: async <T,>(key: string) => settingsData.get(key) as T | undefined,
+      set: async (key, value) => {
+        settingsData.set(key, value)
+      },
+      delete: async (key) => {
+        settingsData.delete(key)
+      },
+      reset: async () => settingsData.clear()
+    },
+    services: {
+      has: async () => false,
+      list: async () => [],
+      call: async () => {
+        throw new Error('not implemented')
+      },
+      onChanged: () => () => {}
+    },
+    fileLayer: {
+      getStatus: async () => ({
+        registered: false,
+        extensionId: null,
+        label: null,
+        initialized: false,
+        locked: false,
+        promptEntryUrl: null,
+        protectedFileCount: 0
+      }),
+      onStatusChanged: () => () => {},
+      requestAuth: async () => false,
+      lock: async () => {}
+    },
+    navigation: {
+      onNavigate: (handler) => {
+        navListeners.add(handler as (cmd: { action: string; payload?: unknown }) => unknown)
+        return () => navListeners.delete(handler as (cmd: { action: string; payload?: unknown }) => unknown)
+      }
+    } as WorkspaceExtensionContext['navigation'],
+    chat: {
+      askAbout: askAboutSpy,
+      openChat: vi.fn()
+    },
+    onThemeChange: (handler) => {
+      themeListeners.add(handler)
+      return () => themeListeners.delete(handler)
+    },
+    onTextScaleChange: () => () => {},
+    onUpdateTextScale: () => {},
+    onRevealInFinder: () => {},
+    onOpenExternal: async () => {},
+    onSelectFile: () => {},
+    onOpenWorkspace: () => {},
+    onOpenSettings: () => {}
+  }
+
+  return {
+    vaultDir,
+    store,
+    ctx,
+    rpcCallSpy,
+    askAboutSpy,
+    emitEvent,
+    triggerNavigate: async (command) => {
+      const results = []
+      for (const listener of Array.from(navListeners)) {
+        results.push(await listener(command))
+      }
+      return results[0]
+    },
+    setRpcInterceptor: (fn) => {
+      interceptor = fn
+    },
+    cleanup: () => {
+      deactivateMain()
+      fs.rmSync(vaultDir, { recursive: true, force: true })
+    }
+  }
+}
+
+function StubViewer3D({ floors, activeFloorId, selection, diff, onSelect }: SceneViewer3DProps) {
+  return (
+    <div
+      data-testid="stub-viewer-3d"
+      data-floor-count={floors.length}
+      data-active-floor={activeFloorId}
+      data-selection={selection ? `${selection.kind}:${selection.id}` : ''}
+      data-diff-added={diff ? diff.counts.added : ''}
+      data-diff-modified={diff ? diff.counts.modified : ''}
+      data-diff-removed={diff ? diff.counts.removed : ''}
+    >
+      <button
+        type="button"
+        data-testid="stub-3d-select-wall"
+        onClick={() => {
+          const floor = floors.find((f) => f.id === activeFloorId) ?? floors[0]
+          const w = floor?.walls[0]
+          if (w) onSelect({ kind: 'wall', id: w.id })
+        }}
+      >
+        Select First Wall
+      </button>
+    </div>
+  )
+}
+
+function setInputValue(el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: string) {
+  const proto =
+    el instanceof HTMLSelectElement
+      ? HTMLSelectElement.prototype
+      : el instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+  setter?.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+function clickButtonByText(root: ParentNode, text: string | RegExp): HTMLButtonElement {
+  const buttons = Array.from(root.querySelectorAll('button'))
+  const match = buttons.find((btn) => {
+    const label = btn.textContent?.trim() ?? ''
+    return typeof text === 'string' ? label === text : text.test(label)
+  })
+  if (!match) {
+    throw new Error(`Button not found for ${String(text)}. Available: ${buttons.map((b) => b.textContent?.trim()).join(', ')}`)
+  }
+  match.click()
+  return match
+}
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 15))
+  })
+}
+
+function seedWallInSpace(store: SpacesStore) {
+  const created = store.createSpace({ name: 'Main Apartment', kind: 'apartment' })
+  const floorId = created.scenario.floors[0].id
+  store.upsertWalls(created.space.id, created.scenario.id, floorId, [
+    {
+      id: 'wall-north',
+      start: { x: 0, y: 0 },
+      end: { x: 4000, y: 0 },
+      thicknessMm: 200,
+      core: { material: 'concrete', loadBearing: true },
+      leftFinish: { material: 'paint', color: '#eceae4' },
+      rightFinish: { material: 'plaster', color: '#e8e5de' }
+    }
+  ])
+  return { spaceId: created.space.id, scenarioId: created.scenario.id, floorId }
+}
+
+describe('SpacesApp workspace UI & lifecycle', () => {
+  let harness: MockHarness
+  let container: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    localStorage.clear()
+    harness = createHarness()
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => {
+      root.unmount()
+    })
+    container.remove()
+    document.body.innerHTML = ''
+    harness.cleanup()
+  })
+
+  it('shows empty vault StateCard, creates first space, edits wall thickness & Left Finish, persists RPC, and supports Undo/Redo', async () => {
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    // Empty StateCard visible
+    expect(container.textContent).toMatch(/No spaces yet/i)
+
+    // Click Create Space button inside StateCard -> dialog opens in document.body portal
+    await act(async () => {
+      clickButtonByText(container, /Create Space|New Space/i)
+    })
+    await flush()
+
+    const nameInput = document.body.querySelector('input[aria-label="Space name"]') as HTMLInputElement
+    expect(nameInput).toBeTruthy()
+    await act(async () => {
+      setInputValue(nameInput, 'Studio Loft')
+    })
+    await act(async () => {
+      clickButtonByText(document.body, /^Create$/i)
+    })
+    await flush()
+
+    // Space created in store
+    const index = harness.store.getIndex()
+    expect(index).toHaveLength(1)
+    expect(index[0].name).toBe('Studio Loft')
+    const { space, scenario } = harness.store.getSpace(index[0].id)
+    const floorId = scenario.floors[0].id
+
+    // Add a wall via store & emit change event so workspace syncs live
+    harness.store.upsertWalls(space.id, scenario.id, floorId, [
+      {
+        id: 'wall-1',
+        start: { x: 0, y: 0 },
+        end: { x: 4000, y: 0 },
+        thicknessMm: 200,
+        core: { material: 'brick', loadBearing: false },
+        leftFinish: { material: 'paint', color: '#eceae4' },
+        rightFinish: { material: 'plaster', color: '#e8e5de' }
+      }
+    ])
+    await act(async () => {
+      harness.emitEvent(EVENT_SPACES_CHANGED, { spaceId: space.id, scenarioId: scenario.id, floorId })
+    })
+    await flush()
+
+    // Select wall via stub 3D viewer button
+    await act(async () => {
+      const btn = container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement
+      btn.click()
+    })
+    await flush()
+
+    // Edit Thickness (display unit defaults to 'cm': 20 cm -> 30 cm = 300 mm)
+    const thicknessInput = container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement
+    expect(thicknessInput).toBeTruthy()
+    expect(thicknessInput.value).toBe('20 cm')
+    await act(async () => {
+      thicknessInput.focus()
+      setInputValue(thicknessInput, '30 cm')
+      thicknessInput.blur()
+    })
+    await flush()
+
+    // Verify persisted thickness
+    let persistedWall = harness.store.getSpace(space.id, scenario.id).scenario.floors[0].walls[0]
+    expect(persistedWall.thicknessMm).toBe(300)
+
+    // Edit Left Finish material -> ceramic-tile
+    const leftFinishSelect = container.querySelector(
+      'select[aria-label="Left finish material"]'
+    ) as HTMLSelectElement
+    expect(leftFinishSelect).toBeTruthy()
+    await act(async () => {
+      setInputValue(leftFinishSelect, 'ceramic-tile')
+    })
+    await flush()
+
+    persistedWall = harness.store.getSpace(space.id, scenario.id).scenario.floors[0].walls[0]
+    expect(persistedWall.leftFinish.material).toBe('ceramic-tile')
+
+    // Undo (Cmd+Z) restores Left Finish material
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }))
+    })
+    await flush()
+    persistedWall = harness.store.getSpace(space.id, scenario.id).scenario.floors[0].walls[0]
+    expect(persistedWall.leftFinish.material).toBe('paint')
+    expect(persistedWall.thicknessMm).toBe(300)
+
+    // Undo (Cmd+Z) again restores thickness
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }))
+    })
+    await flush()
+    persistedWall = harness.store.getSpace(space.id, scenario.id).scenario.floors[0].walls[0]
+    expect(persistedWall.thicknessMm).toBe(200)
+
+    // Redo (Cmd+Shift+Z) reapplies thickness
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'z', metaKey: true, shiftKey: true, bubbles: true })
+      )
+    })
+    await flush()
+    persistedWall = harness.store.getSpace(space.id, scenario.id).scenario.floors[0].walls[0]
+    expect(persistedWall.thicknessMm).toBe(300)
+  })
+
+  it('toggles Lock As-Built to disable editing controls, then branches a Scenario to unlock editing and show Diff overlay summary', async () => {
+    const seeded = seedWallInSpace(harness.store)
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    // Select wall
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    // Click Lock As-Built
+    await act(async () => {
+      clickButtonByText(container, /Lock As-Built/i)
+    })
+    await flush()
+
+    expect(
+      harness.store.getSpace(seeded.spaceId, seeded.scenarioId).space.scenarios[0].isLocked
+    ).toBe(true)
+
+    const thicknessInput = container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement
+    expect(thicknessInput.disabled).toBe(true)
+
+    // Attempt mutation via Cmd+Z or Delete should do nothing while locked
+    const callsBeforeLockedDelete = harness.rpcCallSpy.mock.calls.filter(
+      ([m]) => m === 'spaces.replaceFloor'
+    ).length
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+    })
+    await flush()
+    expect(
+      harness.rpcCallSpy.mock.calls.filter(([m]) => m === 'spaces.replaceFloor').length
+    ).toBe(callsBeforeLockedDelete)
+    expect(harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls).toHaveLength(1)
+
+    // Branch a new scenario from the locked banner / action
+    await act(async () => {
+      clickButtonByText(container, /New Scenario/i)
+    })
+    await flush()
+
+    const scenNameInput = document.body.querySelector(
+      'input[aria-label="Scenario name"]'
+    ) as HTMLInputElement
+    expect(scenNameInput).toBeTruthy()
+    await act(async () => {
+      setInputValue(scenNameInput, 'Kitchen Renovation')
+    })
+    await act(async () => {
+      clickButtonByText(document.body, /^Create Scenario$/i)
+    })
+    await flush()
+
+    // Now on new scenario: unlocked & editing enabled
+    const unlockedThickness = container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement
+    expect(unlockedThickness).toBeTruthy()
+    expect(unlockedThickness.disabled).toBe(false)
+
+    // Modify thickness in branch
+    await act(async () => {
+      unlockedThickness.focus()
+      setInputValue(unlockedThickness, '25 cm')
+      unlockedThickness.blur()
+    })
+    await flush()
+
+    // Enable Diff overlay
+    await act(async () => {
+      clickButtonByText(container, /Diff/i)
+    })
+    await flush()
+
+    const viewer = container.querySelector('[data-testid="stub-viewer-3d"]') as HTMLElement
+    expect(viewer.dataset.diffModified).toBe('1')
+    expect(container.textContent).toMatch(/1 modified/i)
+  })
+
+  it('invokes ctx.chat.askAbout with non-empty meta.label and structured meta.context when clicking Ask Pi', async () => {
+    const seeded = seedWallInSpace(harness.store)
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    // Select wall
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    // Click AskAboutPill
+    const askBtn = container.querySelector('.pf-ask-about') as HTMLButtonElement
+    expect(askBtn).toBeTruthy()
+    await act(async () => {
+      askBtn.click()
+    })
+
+    expect(harness.askAboutSpy).toHaveBeenCalledTimes(1)
+    const quote = harness.askAboutSpy.mock.calls[0][0] as ChatQuote
+    expect(typeof quote.meta?.label).toBe('string')
+    expect((quote.meta?.label as string).length).toBeGreaterThan(0)
+    const context = String(quote.meta?.context ?? '')
+    expect(context).toContain(seeded.spaceId)
+    expect(context).toContain(seeded.scenarioId)
+    expect(context).toContain(seeded.floorId)
+    expect(context).toContain('wall-north')
+    expect(context).toMatch(/4\.00 m|400 cm|4000 mm/)
+  })
+
+  it('Review Focus #5: discards stale out-of-order spaces.getSpace responses after a newer EVENT_SPACES_CHANGED refresh', async () => {
+    const seeded = seedWallInSpace(harness.store)
+    let resolveStaleGetSpace: ((value: unknown) => void) | null = null
+    let getSpaceCallCount = 0
+
+    harness.setRpcInterceptor(async (method, params, next) => {
+      if (method === 'spaces.getSpace') {
+        getSpaceCallCount += 1
+        const callIndex = getSpaceCallCount
+        if (callIndex === 1) {
+          const snapshot = await next()
+          return await new Promise((resolve) => {
+            resolveStaleGetSpace = () => resolve(snapshot)
+          })
+        }
+      }
+      return await next()
+    })
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+    expect(getSpaceCallCount).toBe(1)
+    expect(resolveStaleGetSpace).toBeTruthy()
+
+    // Newer state arrives on disk (wall thickness updated to 350 mm) and emits EVENT_SPACES_CHANGED
+    harness.store.upsertWalls(seeded.spaceId, seeded.scenarioId, seeded.floorId, [
+      { id: 'wall-north', thicknessMm: 350 }
+    ])
+    await act(async () => {
+      harness.emitEvent(EVENT_SPACES_CHANGED, {
+        spaceId: seeded.spaceId,
+        scenarioId: seeded.scenarioId,
+        floorId: seeded.floorId
+      })
+    })
+    await flush()
+    expect(getSpaceCallCount).toBeGreaterThanOrEqual(2)
+
+    // Select wall and confirm newer 35 cm thickness is shown
+    await act(async () => {
+      ;(container.querySelector('[data-testid="stub-3d-select-wall"]') as HTMLButtonElement).click()
+    })
+    await flush()
+    expect((container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement).value).toBe('35 cm')
+
+    // Now resolve the stale first getSpace response (which still has 200 mm)
+    await act(async () => {
+      resolveStaleGetSpace?.(null)
+    })
+    await flush()
+
+    // Newer state MUST remain intact!
+    expect((container.querySelector('input[aria-label="Thickness"]') as HTMLInputElement).value).toBe('35 cm')
+  })
+
+  it('Review Focus #5: ignores window keydown shortcuts when mounted inside [inert]', async () => {
+    const seeded = seedWallInSpace(harness.store)
+    const inertWrapper = document.createElement('div')
+    inertWrapper.setAttribute('inert', '')
+    document.body.appendChild(inertWrapper)
+    inertWrapper.appendChild(container)
+
+    await act(async () => {
+      root.render(<SpacesApp ctx={harness.ctx} Viewer3DComponent={StubViewer3D} />)
+    })
+    await flush()
+
+    // Select wall directly via navigation API
+    await act(async () => {
+      await harness.triggerNavigate({
+        action: 'navigate',
+        payload: {
+          spaceId: seeded.spaceId,
+          scenarioId: seeded.scenarioId,
+          floorId: seeded.floorId,
+          selection: { kind: 'wall', id: 'wall-north' }
+        }
+      })
+    })
+    await flush()
+
+    const beforeCalls = harness.rpcCallSpy.mock.calls.length
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', bubbles: true }))
+    })
+    await flush()
+
+    expect(harness.rpcCallSpy.mock.calls.length).toBe(beforeCalls)
+    expect(harness.store.getSpace(seeded.spaceId, seeded.scenarioId).scenario.floors[0].walls).toHaveLength(1)
+    const wallToolBtn = container.querySelector('button[aria-label="Wall (W)"]') as HTMLButtonElement
+    expect(wallToolBtn?.getAttribute('aria-pressed')).not.toBe('true')
+    inertWrapper.remove()
+  })
+
+  it('styles.css obeys AGENTS.md design-system tokens, 40px header, filled button padding-box, and :where() resets', () => {
+    const cssPath = path.resolve(import.meta.dirname, '../src/renderer/styles.css')
+    const css = fs.readFileSync(cssPath, 'utf8')
+    expect(css).toContain('--pane-heading-height')
+    expect(css).toContain('40px')
+    expect(css).toContain('background-clip: padding-box')
+    expect(css).toContain(':where(')
+    expect(css).toContain('var(--pane-divider)')
+  })
+})
