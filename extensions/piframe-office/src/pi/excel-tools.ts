@@ -13,8 +13,8 @@ import {
   colIndexToLetters,
   colLettersToIndex,
   copyRangeWithFormulaShift,
-  deleteCol,
-  deleteRow,
+  deleteCols,
+  deleteRows,
   deleteSheet,
   disableAutoFilter,
   duplicateSheet,
@@ -23,8 +23,8 @@ import {
   formatCellRef,
   formatRangeRef,
   getAutoFilterStatusSummary,
-  insertCol,
-  insertRow,
+  insertCols,
+  insertRows,
   parseCellRef,
   parseRangeRef,
   reapplyAutoFilter,
@@ -32,13 +32,14 @@ import {
   renameSheet,
   reorderSheet,
   setAutoFilterColumnFilter,
-  setCellInput,
+  setCellsBatch,
   setColWidth,
   setRowHeight,
   sortAutoFilterByColor,
   sortAutoFilterByColumn,
   sortSheetByColumn,
   toggleMergeRange,
+  type CellBatchInput,
   type CellRange
 } from '../core/spreadsheet'
 import { readOfficeFile, writeOfficeSpreadsheet } from '../main/vault/office/index'
@@ -990,6 +991,15 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
           const touchedSheetIndices = new Set<number>()
           const touchedFormulaCoords = new Set<string>()
           const opSummaries: string[] = []
+          let formulasDirty = false
+          let hasRecalculated = false
+
+          const flushRecalc = (): void => {
+            if (!formulasDirty) return
+            wb = recalculateWorkbook(wb)
+            formulasDirty = false
+            hasRecalculated = true
+          }
 
           const getTargetSheetIdx = (opSheet: unknown): number => {
             const fallback =
@@ -1017,43 +1027,40 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 if (!isRecord(rawOp.cells)) {
                   throw new Error(`${tag} (setCells): "cells" must be an object mapping A1 addresses to values.`)
                 }
-                let count = 0
+                const batch: CellBatchInput[] = []
                 for (const [addr, spec] of Object.entries(rawOp.cells)) {
                   const coord = parseCellRef(addr)
                   if (!coord) throw new Error(`${tag} (setCells): invalid cell address "${addr}".`)
+                  const entry: CellBatchInput = { row: coord.row, col: coord.col }
                   if (isRecord(spec)) {
                     const obj = spec as Extract<CellInputSpec, Record<string, unknown>>
                     if (typeof obj.formula === 'string') {
                       const f = obj.formula.startsWith('=') ? obj.formula : `=${obj.formula}`
-                      wb = setCellInput(wb, sIdx, coord.row, coord.col, f)
+                      entry.rawInput = f
                       touchedFormulaCoords.add(`${sIdx}:${formatCellRef(coord.row, coord.col)}`)
                     } else if (Object.prototype.hasOwnProperty.call(obj, 'value')) {
                       const rawStr = primitiveToRawInput(obj.value)
-                      wb = setCellInput(wb, sIdx, coord.row, coord.col, rawStr)
+                      entry.rawInput = rawStr
                       if (rawStr.startsWith('=')) {
                         touchedFormulaCoords.add(`${sIdx}:${formatCellRef(coord.row, coord.col)}`)
                       }
                     }
                     if (obj.style !== undefined) {
-                      const patch = normalizeStylePatch(obj.style, `${tag} (setCells ${addr})`)
-                      wb = applyRangeStyle(
-                        wb,
-                        sIdx,
-                        { startRow: coord.row, startCol: coord.col, endRow: coord.row, endCol: coord.col },
-                        patch
-                      )
+                      entry.stylePatch = normalizeStylePatch(obj.style, `${tag} (setCells ${addr})`)
                     }
                   } else {
                     const rawStr = primitiveToRawInput(spec)
-                    wb = setCellInput(wb, sIdx, coord.row, coord.col, rawStr)
+                    entry.rawInput = rawStr
                     if (rawStr.startsWith('=')) {
                       touchedFormulaCoords.add(`${sIdx}:${formatCellRef(coord.row, coord.col)}`)
                     }
                   }
-                  count++
+                  batch.push(entry)
                 }
+                wb = setCellsBatch(wb, sIdx, batch, { recalculate: false })
+                formulasDirty = true
                 touchedSheetIndices.add(sIdx)
-                opSummaries.push(`setCells(${count} cell${count === 1 ? '' : 's'})`)
+                opSummaries.push(`setCells(${batch.length} cell${batch.length === 1 ? '' : 's'})`)
                 break
               }
 
@@ -1067,6 +1074,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 if (!Array.isArray(rawOp.values) || rawOp.values.length === 0) {
                   throw new Error(`${tag} (setRange): "values" must be a non-empty 2D array.`)
                 }
+                const batch: CellBatchInput[] = []
                 let maxColOffset = 0
                 for (let rOff = 0; rOff < rawOp.values.length; rOff++) {
                   const rowVals = rawOp.values[rOff]
@@ -1076,14 +1084,16 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   if (rowVals.length > maxColOffset) maxColOffset = rowVals.length
                   for (let cOff = 0; cOff < rowVals.length; cOff++) {
                     const rawStr = primitiveToRawInput(rowVals[cOff])
-                    wb = setCellInput(wb, sIdx, anchor.row + rOff, anchor.col + cOff, rawStr)
+                    const r = anchor.row + rOff
+                    const c = anchor.col + cOff
+                    batch.push({ row: r, col: c, rawInput: rawStr })
                     if (rawStr.startsWith('=')) {
-                      touchedFormulaCoords.add(
-                        `${sIdx}:${formatCellRef(anchor.row + rOff, anchor.col + cOff)}`
-                      )
+                      touchedFormulaCoords.add(`${sIdx}:${formatCellRef(r, c)}`)
                     }
                   }
                 }
+                wb = setCellsBatch(wb, sIdx, batch, { recalculate: false })
+                formulasDirty = true
                 if (rawOp.style !== undefined && maxColOffset > 0) {
                   const patch = normalizeStylePatch(rawOp.style, `${tag} (setRange)`)
                   wb = applyRangeStyle(
@@ -1114,6 +1124,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   rawOp.startCol !== undefined ? parseColumnSelector(rawOp.startCol, `${tag}.startCol`) : 0
                 const { bounds } = computePopulatedBounds(wb.sheets[sIdx]!)
                 const startRow = bounds ? bounds.endRow + 1 : 0
+                const batch: CellBatchInput[] = []
                 let maxColOffset = 0
                 for (let rOff = 0; rOff < rawOp.rows.length; rOff++) {
                   const rowVals = rawOp.rows[rOff]
@@ -1123,14 +1134,16 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   if (rowVals.length > maxColOffset) maxColOffset = rowVals.length
                   for (let cOff = 0; cOff < rowVals.length; cOff++) {
                     const rawStr = primitiveToRawInput(rowVals[cOff])
-                    wb = setCellInput(wb, sIdx, startRow + rOff, startCol + cOff, rawStr)
+                    const r = startRow + rOff
+                    const c = startCol + cOff
+                    batch.push({ row: r, col: c, rawInput: rawStr })
                     if (rawStr.startsWith('=')) {
-                      touchedFormulaCoords.add(
-                        `${sIdx}:${formatCellRef(startRow + rOff, startCol + cOff)}`
-                      )
+                      touchedFormulaCoords.add(`${sIdx}:${formatCellRef(r, c)}`)
                     }
                   }
                 }
+                wb = setCellsBatch(wb, sIdx, batch, { recalculate: false })
+                formulasDirty = true
                 if (rawOp.style !== undefined && maxColOffset > 0) {
                   const patch = normalizeStylePatch(rawOp.style, `${tag} (appendRows)`)
                   wb = applyRangeStyle(
@@ -1155,7 +1168,8 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 const src = parseRequiredRange(rawOp.sourceRange, `${tag}.sourceRange`)
                 const dst = parseRequiredRange(rawOp.targetRange, `${tag}.targetRange`)
                 const copyStyles = rawOp.copyStyles !== false
-                wb = copyRangeWithFormulaShift(wb, sIdx, src, dst, { copyStyles })
+                wb = copyRangeWithFormulaShift(wb, sIdx, src, dst, { copyStyles, recalculate: false })
+                formulasDirty = true
                 for (let r = dst.startRow; r <= dst.endRow; r++) {
                   for (let c = dst.startCol; c <= dst.endCol; c++) {
                     const addr = formatCellRef(r, c)
@@ -1172,7 +1186,11 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
               case 'clearRange': {
                 const sIdx = getTargetSheetIdx(rawOp.sheet)
                 const range = parseRequiredRange(rawOp.range, `${tag}.range`)
-                wb = clearRange(wb, sIdx, range, { clearStyles: Boolean(rawOp.clearStyles) })
+                wb = clearRange(wb, sIdx, range, {
+                  clearStyles: Boolean(rawOp.clearStyles),
+                  recalculate: false
+                })
+                formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`clearRange(${formatRangeRef(range)})`)
                 break
@@ -1234,9 +1252,8 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 const row0 = parseOneBasedRow(rawOp.atRow, `${tag}.atRow`)
                 const count =
                   rawOp.count !== undefined ? Math.min(500, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
-                for (let k = 0; k < count; k++) {
-                  wb = insertRow(wb, sIdx, row0)
-                }
+                wb = insertRows(wb, sIdx, row0, count, { recalculate: false })
+                formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`insertRows(${count} at row ${row0 + 1})`)
                 break
@@ -1247,9 +1264,8 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 const row0 = parseOneBasedRow(rawOp.atRow, `${tag}.atRow`)
                 const count =
                   rawOp.count !== undefined ? Math.min(500, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
-                for (let k = 0; k < count; k++) {
-                  wb = deleteRow(wb, sIdx, row0)
-                }
+                wb = deleteRows(wb, sIdx, row0, count, { recalculate: false })
+                formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`deleteRows(${count} at row ${row0 + 1})`)
                 break
@@ -1260,9 +1276,8 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 const col0 = parseColumnSelector(rawOp.atCol, `${tag}.atCol`)
                 const count =
                   rawOp.count !== undefined ? Math.min(200, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
-                for (let k = 0; k < count; k++) {
-                  wb = insertCol(wb, sIdx, col0)
-                }
+                wb = insertCols(wb, sIdx, col0, count, { recalculate: false })
+                formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`insertCols(${count} at col ${colIndexToLetters(col0)})`)
                 break
@@ -1273,9 +1288,8 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 const col0 = parseColumnSelector(rawOp.atCol, `${tag}.atCol`)
                 const count =
                   rawOp.count !== undefined ? Math.min(200, Math.max(1, Math.floor(Number(rawOp.count)))) : 1
-                for (let k = 0; k < count; k++) {
-                  wb = deleteCol(wb, sIdx, col0)
-                }
+                wb = deleteCols(wb, sIdx, col0, count, { recalculate: false })
+                formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`deleteCols(${count} at col ${colIndexToLetters(col0)})`)
                 break
@@ -1293,8 +1307,10 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   }
                 }
                 if (rawOp.autoFit === true) {
+                  flushRecalc()
                   wb = autoFitColumnWidths(wb, sIdx)
                 } else if (Array.isArray(rawOp.autoFit)) {
+                  flushRecalc()
                   const cols = rawOp.autoFit.map((c) => parseColumnSelector(c, `${tag}.autoFit`))
                   wb = autoFitColumnWidths(wb, sIdx, cols)
                 }
@@ -1339,7 +1355,8 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   throw new Error(`${tag} (renameSheet): "newName" must be a non-empty string.`)
                 }
                 const oldName = wb.sheets[sIdx]!.name
-                wb = renameSheet(wb, sIdx, rawOp.newName.trim())
+                wb = renameSheet(wb, sIdx, rawOp.newName.trim(), { recalculate: false })
+                formulasDirty = true
                 touchedSheetIndices.add(sIdx)
                 opSummaries.push(`renameSheet("${oldName}" -> "${wb.sheets[sIdx]!.name}")`)
                 break
@@ -1351,18 +1368,20 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   throw new Error(`${tag} (deleteSheet): cannot delete the last remaining sheet.`)
                 }
                 const oldName = wb.sheets[sIdx]!.name
-                wb = deleteSheet(wb, sIdx)
+                wb = deleteSheet(wb, sIdx, { recalculate: false })
+                formulasDirty = true
                 opSummaries.push(`deleteSheet("${oldName}")`)
                 break
               }
 
               case 'duplicateSheet': {
                 const sIdx = getTargetSheetIdx(rawOp.sheet)
-                wb = duplicateSheet(wb, sIdx)
+                wb = duplicateSheet(wb, sIdx, { recalculate: false })
                 const dupIdx = sIdx + 1
                 if (typeof rawOp.newName === 'string' && rawOp.newName.trim()) {
-                  wb = renameSheet(wb, dupIdx, rawOp.newName.trim())
+                  wb = renameSheet(wb, dupIdx, rawOp.newName.trim(), { recalculate: false })
                 }
+                formulasDirty = true
                 touchedSheetIndices.add(dupIdx)
                 opSummaries.push(`duplicateSheet("${wb.sheets[dupIdx]!.name}")`)
                 break
@@ -1386,6 +1405,7 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
               }
 
               case 'sort': {
+                flushRecalc()
                 const sIdx = getTargetSheetIdx(rawOp.sheet)
                 const col0 = parseColumnSelector(rawOp.col, `${tag}.col`)
                 const sheet = wb.sheets[sIdx]!
@@ -1396,6 +1416,8 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                     throw new Error(`${tag} (sort byColor): AutoFilter must be enabled on this sheet first.`)
                   }
                   wb = sortAutoFilterByColor(wb, sIdx, col0, target, color)
+                  formulasDirty = false
+                  hasRecalculated = true
                   touchedSheetIndices.add(sIdx)
                   opSummaries.push(`sort(${colIndexToLetters(col0)} by ${target} color)`)
                   break
@@ -1408,6 +1430,8 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   col0 <= sheet.autoFilter.range.endCol
                 ) {
                   wb = sortAutoFilterByColumn(wb, sIdx, col0, direction)
+                  formulasDirty = false
+                  hasRecalculated = true
                 } else {
                   const range = rawOp.range
                     ? parseRequiredRange(rawOp.range, `${tag}.range`)
@@ -1417,7 +1441,10 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                       rawOp.hasHeader && range.endRow > range.startRow
                         ? { ...range, startRow: range.startRow + 1 }
                         : range
-                    wb = sortSheetByColumn(wb, sIdx, col0, direction, effectiveRange)
+                    wb = sortSheetByColumn(wb, sIdx, col0, direction, effectiveRange, {
+                      recalculate: false
+                    })
+                    formulasDirty = true
                   }
                 }
                 touchedSheetIndices.add(sIdx)
@@ -1447,13 +1474,16 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   wb = clearAllAutoFilters(wb, sIdx)
                   opSummaries.push('setAutoFilter(clearAll)')
                 } else if (action === 'reapply') {
+                  flushRecalc()
                   wb = reapplyAutoFilter(wb, sIdx)
                   opSummaries.push('setAutoFilter(reapply)')
                 } else if (action === 'clearColumn') {
+                  flushRecalc()
                   const col0 = parseColumnSelector(rawOp.col, `${tag}.col`)
                   wb = setAutoFilterColumnFilter(wb, sIdx, col0, null)
                   opSummaries.push(`setAutoFilter(clearColumn ${colIndexToLetters(col0)})`)
                 } else if (action === 'setColumn') {
+                  flushRecalc()
                   if (!wb.sheets[sIdx]!.autoFilter) {
                     const sheet = wb.sheets[sIdx]!
                     const range = rawOp.range
@@ -1489,7 +1519,9 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
             }
           }
 
-          wb = recalculateWorkbook(wb)
+          if (formulasDirty || !hasRecalculated) {
+            wb = recalculateWorkbook(wb)
+          }
 
           // Collect recalculated results for touched formulas and scan touched sheets for formula errors.
           const formulaResults: string[] = []

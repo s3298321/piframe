@@ -285,4 +285,160 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     expect(sheet1.content[0]!.text).toContain('| 2 | TopPick | 99 |')
     expect(sheet1.content[0]!.text).toContain('| 3 | Alpha | 30 |')
   })
+
+  it('flushes formula recalculation before sort, setAutoFilter, and autoFit inside a single excel_edit batch', async () => {
+    const ctx = { cwd: tempDir }
+
+    const res = await editTool.execute(
+      'flush-1',
+      {
+        path: 'computed-sort.xlsx',
+        createIfMissing: true,
+        operations: [
+          {
+            op: 'setRange',
+            startCell: 'A1',
+            values: [
+              ['Item', 'Qty', 'Unit', 'Total', 'Tier'],
+              ['Alpha', 2, 10, '=B2*C2', '=IF(D2>=50,"High","Low")'],
+              ['Beta', 5, 20, '=B3*C3', '=IF(D3>=50,"High","Low")'],
+              ['Gamma', 3, 25, '=B4*C4', '=IF(D4>=50,"High","Low")']
+            ]
+          },
+          { op: 'setAutoFilter', action: 'enable', range: 'A1:E4' },
+          { op: 'sort', col: 'D', direction: 'desc' },
+          { op: 'setColWidths', autoFit: true },
+          {
+            op: 'setAutoFilter',
+            action: 'setColumn',
+            col: 'E',
+            filter: { kind: 'values', values: ['High'] }
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+
+    expect(res.isError).toBeUndefined()
+    const read = await readTool.execute(
+      'flush-read',
+      { path: 'computed-sort.xlsx' },
+      undefined,
+      undefined,
+      ctx
+    )
+    const text = read.content[0]!.text
+    // Sorted desc by computed Total: Beta (100), Gamma (75); Alpha (20, "Low") filtered out.
+    expect(text).toContain('| 2 | Beta | 5 | 20 | 100 | High |')
+    expect(text).toContain('| 3 | Gamma | 3 | 25 | 75 | High |')
+    expect(text).not.toContain('Alpha')
+    expect(text).toContain('1 hidden/filtered row omitted')
+  })
+
+  it('batches large multi-sheet setRange, appendRows, and multi-row shifts without O(N^2) recalculation blowup', async () => {
+    const ctx = { cwd: tempDir }
+    const rowCount = 250
+    const header = ['RowId', 'Account', 'Desc', 'Flow', 'Category', 'Amount', 'Bucket', 'Spend', 'Currency', 'Tag']
+    const dataRows = Array.from({ length: rowCount }, (_, i) => {
+      const r = i + 2
+      const isExpense = i % 3 !== 0
+      const cat = i % 2 === 0 ? 'Groceries' : 'Software'
+      const amt = isExpense ? -((i % 50) + 1) : 100
+      return [
+        i + 1,
+        'Main',
+        `Tx ${i + 1}`,
+        isExpense ? 'Expense' : 'Income',
+        cat,
+        amt,
+        `=IF(D${r}<>"Expense","",IF(E${r}="Groceries","Green","Yellow"))`,
+        `=IF(D${r}="Expense",ROUND(MAX(0,-F${r}),2),"")`,
+        'EUR',
+        `tag-${i % 10}`
+      ]
+    })
+
+    const appendCount = 50
+    const extraRows = Array.from({ length: appendCount }, (_, i) => {
+      const r = rowCount + 2 + i
+      return [
+        rowCount + i + 1,
+        'Main',
+        `Extra ${i + 1}`,
+        'Expense',
+        'Groceries',
+        -10,
+        `=IF(D${r}<>"Expense","",IF(E${r}="Groceries","Green","Yellow"))`,
+        `=IF(D${r}="Expense",ROUND(MAX(0,-F${r}),2),"")`,
+        'EUR',
+        'extra'
+      ]
+    })
+
+    const startMs = performance.now()
+    const res = await editTool.execute(
+      'perf-1',
+      {
+        path: 'large-ledger.xlsx',
+        createIfMissing: true,
+        operations: [
+          { op: 'renameSheet', sheet: 0, newName: 'Transactions' },
+          { op: 'setRange', sheet: 'Transactions', startCell: 'A1', values: [header, ...dataRows] },
+          { op: 'appendRows', sheet: 'Transactions', rows: extraRows },
+          { op: 'insertRows', sheet: 'Transactions', atRow: 2, count: 5 },
+          { op: 'deleteRows', sheet: 'Transactions', atRow: 2, count: 5 },
+          { op: 'addSheet', name: 'Summary', activate: false },
+          {
+            op: 'setRange',
+            sheet: 'Summary',
+            startCell: 'A1',
+            values: [
+              ['Metric', 'Value'],
+              ['Green Spend', '=SUMIFS(Transactions!$H$2:$H$301,Transactions!$G$2:$G$301,"Green")'],
+              ['Yellow Spend', '=SUMIFS(Transactions!$H$2:$H$301,Transactions!$G$2:$G$301,"Yellow")'],
+              ['Expense Count', '=COUNTIF(Transactions!$D$2:$D$301,"Expense")']
+            ]
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    const elapsedMs = performance.now() - startMs
+
+    expect(res.isError).toBeUndefined()
+    expect(res.details.formulaErrorCount).toBe(0)
+    // With 3,000+ cells & 600+ formulas, batched execution + write must stay well under 1s (not O(N^2)).
+    expect(elapsedMs).toBeLessThan(1000)
+
+    // Verify expected summary totals match independent computation.
+    let expectedGreen = 0
+    let expectedYellow = 0
+    let expectedCount = 0
+    for (let i = 0; i < rowCount; i++) {
+      if (i % 3 !== 0) {
+        expectedCount++
+        const spend = (i % 50) + 1
+        if (i % 2 === 0) expectedGreen += spend
+        else expectedYellow += spend
+      }
+    }
+    expectedGreen += appendCount * 10
+    expectedCount += appendCount
+
+    const summary = await readTool.execute(
+      'perf-read',
+      { path: 'large-ledger.xlsx', sheet: 'Summary' },
+      undefined,
+      undefined,
+      ctx
+    )
+    const summaryText = summary.content[0]!.text
+    expect(summaryText).toContain(`| 2 | Green Spend | ${expectedGreen} |`)
+    expect(summaryText).toContain(`| 3 | Yellow Spend | ${expectedYellow} |`)
+    expect(summaryText).toContain(`| 4 | Expense Count | ${expectedCount} |`)
+  })
 })
