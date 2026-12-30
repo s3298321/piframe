@@ -746,6 +746,41 @@ describe('lineage-aware diff (Review Focus #2)', () => {
     expect(splitDiff.floors[0].items[0].changes).toEqual(['Split into 2 segments'])
   })
 
+  it('reports zero changes and no alert when As-Built itself contains split load-bearing walls', () => {
+    const splitWalls = [
+      makeWall({
+        id: 'wall-lb-a',
+        splitFromWallId: 'wall-lb',
+        start: { x: 0, y: 0 },
+        end: { x: 3000, y: 0 },
+        core: { material: 'reinforced-concrete', loadBearing: true },
+        leftFinish: { ...TILE_GRAY }
+      }),
+      makeWall({
+        id: 'wall-lb-b',
+        splitFromWallId: 'wall-lb',
+        start: { x: 3000, y: 0 },
+        end: { x: 6000, y: 0 },
+        core: { material: 'reinforced-concrete', loadBearing: true },
+        leftFinish: { ...PAINT_WHITE }
+      })
+    ]
+    const asBuilt = makeScenario('as-built', [makeFloor({ walls: splitWalls })])
+    const branchedCopy = makeScenario('branch', [makeFloor({ walls: splitWalls.map((w) => ({ ...w })) })])
+
+    const selfDiff = computeScenarioDiff(asBuilt, asBuilt)
+    expect(selfDiff.loadBearingAlert).toBe(false)
+    expect(selfDiff.loadBearingAlerts).toEqual([])
+    expect(selfDiff.counts).toEqual({ added: 0, removed: 0, modified: 0, unchanged: 2 })
+    expect(selfDiff.floors[0].status).toBe('unchanged')
+
+    const branchDiff = computeScenarioDiff(asBuilt, branchedCopy)
+    expect(branchDiff.loadBearingAlert).toBe(false)
+    expect(branchDiff.loadBearingAlerts).toEqual([])
+    expect(branchDiff.counts).toEqual({ added: 0, removed: 0, modified: 0, unchanged: 2 })
+    expect(branchDiff.floors[0].status).toBe('unchanged')
+  })
+
   it('handles added/removed floors and non-wall element diffs', () => {
     const f1 = makeFloor({
       id: 'f1',

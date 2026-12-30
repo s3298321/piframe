@@ -193,7 +193,7 @@ function diffWalls(
   const addedWalls: Wall[] = []
 
   for (const wall of scenarioWalls) {
-    const parentId = wall.splitFromWallId ?? wall.id
+    const parentId = asBuiltById.has(wall.id) ? wall.id : (wall.splitFromWallId ?? wall.id)
     if (asBuiltById.has(parentId)) {
       let group = childrenByParent.get(parentId)
       if (!group) {
@@ -228,7 +228,7 @@ function diffWalls(
       continue
     }
 
-    const isDirectMatch = children.length === 1 && children[0].id === parent.id && !children[0].splitFromWallId
+    const isDirectMatch = children.length === 1 && children[0].id === parent.id
     const intactIntervals: WallSpan[] = []
     const changeSet = new Set<string>()
     let hasOffAxisChild = false
