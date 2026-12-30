@@ -646,6 +646,254 @@ describe('SideChatPanel', () => {
     expect(container.textContent).not.toContain('ls')
   })
 
+  it('streams reasoning traces expanded while thinking and auto-collapses when answer text or a live tool starts', () => {
+    const renderWith = (overrides: Partial<PiChatState>): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState(overrides)}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    // 1. Live thinking: expanded by default, label "Thinking…", markdown rendered, no typing dots.
+    renderWith({
+      streaming: true,
+      streamingThinking: '**Checking** files…',
+      streamingText: '',
+      liveTools: []
+    })
+
+    const thinkingEl = container.querySelector('.chat-thinking')
+    expect(thinkingEl).not.toBeNull()
+    expect(thinkingEl!.classList.contains('streaming')).toBe(true)
+    expect(thinkingEl!.classList.contains('expanded')).toBe(true)
+    expect(thinkingEl!.getAttribute('data-ask')).toBe('none')
+    const toggle = thinkingEl!.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.textContent).toContain('Thinking…')
+    expect(thinkingEl!.querySelector('.chat-thinking-body')?.textContent).toContain('Checking files…')
+    expect(thinkingEl!.querySelector('.chat-thinking-body strong')?.textContent).toBe('Checking')
+    expect(container.querySelector('.chat-typing')).toBeNull()
+
+    // 2. Live tool starts while streamingThinking is still present: auto-collapses to "Thought".
+    renderWith({
+      streaming: true,
+      streamingThinking: '**Checking** files…',
+      streamingText: '',
+      liveTools: [
+        {
+          toolCallId: 'tc-run-1',
+          toolName: 'read',
+          status: 'running',
+          startedAt: 1001
+        }
+      ]
+    })
+
+    const collapsedForTool = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(collapsedForTool.getAttribute('aria-expanded')).toBe('false')
+    expect(collapsedForTool.textContent).toContain('Thought')
+    expect(container.querySelector('.chat-thinking-body')).toBeNull()
+    expect(container.querySelectorAll('.project-tool-card')).toHaveLength(1)
+
+    // 3. Answer text starts arriving: stays collapsed with label "Thought", answer renders below.
+    renderWith({
+      streaming: true,
+      streamingThinking: '**Checking** files…',
+      streamingText: 'Here is the summary.',
+      liveTools: []
+    })
+
+    const collapsedForText = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(collapsedForText.getAttribute('aria-expanded')).toBe('false')
+    expect(collapsedForText.textContent).toContain('Thought')
+    expect(container.querySelector('.chat-thinking-body')).toBeNull()
+    expect(container.textContent).toContain('Here is the summary.')
+  })
+
+  it('respects manual user toggle of ThinkingBlock during streaming and falls back to typing dots on whitespace-only thinking', () => {
+    const renderWith = (overrides: Partial<PiChatState>): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState(overrides)}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    // Whitespace-only thinking falls back to 3-dot indicator.
+    renderWith({
+      streaming: true,
+      streamingThinking: '   \n  ',
+      streamingText: ''
+    })
+    expect(container.querySelector('.chat-thinking')).toBeNull()
+    expect(container.querySelector('.chat-typing')).not.toBeNull()
+
+    // Start real thinking -> expanded.
+    renderWith({
+      streaming: true,
+      streamingThinking: 'Step 1',
+      streamingText: ''
+    })
+    const toggle = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+
+    // User manually collapses while still streaming -> stays collapsed on subsequent deltas.
+    act(() => {
+      toggle.click()
+    })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    renderWith({
+      streaming: true,
+      streamingThinking: 'Step 1\nStep 2',
+      streamingText: ''
+    })
+    expect(
+      container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!.getAttribute('aria-expanded')
+    ).toBe('false')
+
+    // Answer starts arriving and user expands Thought -> stays expanded on subsequent text deltas.
+    renderWith({
+      streaming: true,
+      streamingThinking: 'Step 1\nStep 2',
+      streamingText: 'Answer part 1'
+    })
+    const toggleAfterText = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    act(() => {
+      toggleAfterText.click()
+    })
+    expect(toggleAfterText.getAttribute('aria-expanded')).toBe('true')
+
+    renderWith({
+      streaming: true,
+      streamingThinking: 'Step 1\nStep 2',
+      streamingText: 'Answer part 1 and part 2'
+    })
+    expect(
+      container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!.getAttribute('aria-expanded')
+    ).toBe('true')
+    expect(container.querySelector('.chat-thinking-body')?.textContent).toContain('Step 2')
+  })
+
+  it('folds intermediate reasoning traces onto the completed assistant turn without bleeding across user turns', () => {
+    const messages: PiChatMessage[] = [
+      { id: 'u1', role: 'user', text: 'analyze repo', timestamp: 1000 },
+      {
+        id: 'a-step-1',
+        role: 'assistant',
+        text: '',
+        thinking: 'Step 1 thought',
+        toolCalls: [
+          {
+            toolCallId: 'tc-1',
+            toolName: 'read',
+            status: 'done',
+            startedAt: 1001,
+            endedAt: 1002
+          }
+        ],
+        timestamp: 1001
+      },
+      {
+        id: 'a-step-2',
+        role: 'assistant',
+        text: '',
+        thinking: 'Step 2 thought',
+        toolCalls: [
+          {
+            toolCallId: 'tc-2',
+            toolName: 'grep',
+            status: 'done',
+            startedAt: 1003,
+            endedAt: 1004
+          }
+        ],
+        timestamp: 1003
+      },
+      {
+        id: 'a-final',
+        role: 'assistant',
+        text: 'Analysis complete.',
+        thinking: 'Final thought',
+        timestamp: 1010
+      },
+      { id: 'u2', role: 'user', text: 'follow up', timestamp: 1020 },
+      { id: 'a-2', role: 'assistant', text: 'Direct reply.', timestamp: 1025 }
+    ]
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({ messages })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const assistantTurns = Array.from(container.querySelectorAll('.chat-turn.assistant'))
+    expect(assistantTurns).toHaveLength(2)
+
+    // First assistant turn has collapsed Thought disclosure above .chat-answer, outside [data-ask="answer"].
+    const firstTurn = assistantTurns[0]!
+    const thinkingBlock = firstTurn.querySelector('.chat-thinking')
+    expect(thinkingBlock).not.toBeNull()
+    expect(thinkingBlock!.getAttribute('data-ask')).toBe('none')
+    expect(thinkingBlock!.closest('[data-ask="answer"]')).toBeNull()
+    const answerEl = firstTurn.querySelector('.chat-answer')!
+    expect(Boolean(thinkingBlock!.compareDocumentPosition(answerEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+
+    const toggle = thinkingBlock!.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(toggle.textContent).toContain('Thought')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(thinkingBlock!.querySelector('.chat-thinking-body')).toBeNull()
+
+    // Expanding reveals all 3 folded thoughts in order.
+    act(() => {
+      toggle.click()
+    })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const bodyText = thinkingBlock!.querySelector('.chat-thinking-body')?.textContent ?? ''
+    expect(bodyText).toContain('Step 1 thought')
+    expect(bodyText).toContain('Step 2 thought')
+    expect(bodyText).toContain('Final thought')
+    expect(bodyText.indexOf('Step 1 thought')).toBeLessThan(bodyText.indexOf('Step 2 thought'))
+    expect(bodyText.indexOf('Step 2 thought')).toBeLessThan(bodyText.indexOf('Final thought'))
+
+    // Second assistant turn has no thinking block (no bleed across user turn).
+    expect(assistantTurns[1]!.querySelector('.chat-thinking')).toBeNull()
+  })
+
   it('fetches full tool output on demand when expanding a truncated tool card and caches the result', async () => {
     const fullOutput = 'START full untruncated payload END'
     const getToolResultOutput = vi.fn(async () => fullOutput)

@@ -600,11 +600,88 @@ function MessageToolCalls({
   )
 }
 
+function ThinkingBlock({
+  thinking,
+  streaming = false,
+  vaultPath,
+  onOpenVaultFile
+}: {
+  thinking: string
+  streaming?: boolean
+  vaultPath?: string
+  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
+}): JSX.Element | null {
+  const trimmed = thinking.trim()
+  const [expanded, setExpanded] = useState(Boolean(streaming))
+  const userToggledRef = useRef(false)
+  const pinnedRef = useRef(true)
+  const bodyRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!userToggledRef.current) {
+      setExpanded(Boolean(streaming))
+    }
+  }, [streaming])
+
+  useEffect(() => {
+    if (!streaming || !expanded) return
+    const el = bodyRef.current
+    if (!el || !pinnedRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [trimmed, streaming, expanded])
+
+  if (!trimmed) return null
+
+  const label = streaming ? 'Thinking…' : 'Thought'
+
+  return (
+    <div
+      className={`chat-thinking${expanded ? ' expanded' : ''}${streaming ? ' streaming' : ''}`}
+      data-ask="none"
+    >
+      <button
+        type="button"
+        className="chat-thinking-toggle"
+        aria-expanded={expanded}
+        onClick={() => {
+          userToggledRef.current = true
+          setExpanded((open) => !open)
+        }}
+      >
+        <span className="chat-thinking-label">{label}</span>
+        <ToolChevronIcon expanded={expanded} />
+      </button>
+      {expanded && (
+        <div
+          ref={bodyRef}
+          className="chat-thinking-body"
+          onScroll={(event) => {
+            const el = event.currentTarget
+            pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24
+          }}
+        >
+          <AssistantMarkdown
+            source={trimmed}
+            vaultPath={vaultPath}
+            onOpenVaultFile={onOpenVaultFile}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface DisplayTurn {
   key: string
   message: PiChatMessage
   messageIndex: number
   tools: PiToolActivity[]
+  thinking?: string
+}
+
+function joinThinking(parts: readonly string[]): string | undefined {
+  const nonEmpty = parts.map((part) => part.trim()).filter(Boolean)
+  return nonEmpty.length > 0 ? nonEmpty.join('\n\n') : undefined
 }
 
 function buildDisplayTurns(
@@ -615,18 +692,22 @@ function buildDisplayTurns(
 ): DisplayTurn[] {
   const turns: DisplayTurn[] = []
   let pendingTools: PiToolActivity[] = []
+  let pendingThinking: string[] = []
   let pendingAnchor: { message: PiChatMessage; index: number } | null = null
 
   const flushPending = (): void => {
-    if (pendingTools.length > 0 && pendingAnchor) {
+    if ((pendingTools.length > 0 || pendingThinking.length > 0) && pendingAnchor) {
+      const thinking = joinThinking(pendingThinking)
       turns.push({
         key: pendingAnchor.message.id,
         message: pendingAnchor.message,
         messageIndex: pendingAnchor.index,
-        tools: getTopLevelTools(pendingTools)
+        tools: getTopLevelTools(pendingTools),
+        ...(thinking ? { thinking } : {})
       })
     }
     pendingTools = []
+    pendingThinking = []
     pendingAnchor = null
   }
 
@@ -663,6 +744,7 @@ function buildDisplayTurns(
       regularTools.push(tool)
     }
 
+    const messageThinking = message.thinking?.trim()
     const hasVisibleContent =
       message.text.trim().length > 0 ||
       Boolean(message.errorMessage) ||
@@ -670,17 +752,29 @@ function buildDisplayTurns(
       hasCustomToolBlock
 
     if (!hasVisibleContent) {
-      if (regularTools.length > 0) {
-        pendingTools.push(...regularTools)
+      if (regularTools.length > 0 || messageThinking) {
+        if (regularTools.length > 0) pendingTools.push(...regularTools)
+        if (messageThinking) pendingThinking.push(messageThinking)
         pendingAnchor = { message, index: i }
       }
       continue
     }
 
     const combinedTools = getTopLevelTools([...pendingTools, ...regularTools])
+    const combinedThinking = joinThinking([
+      ...pendingThinking,
+      ...(messageThinking ? [messageThinking] : [])
+    ])
     pendingTools = []
+    pendingThinking = []
     pendingAnchor = null
-    turns.push({ key: message.id, message, messageIndex: i, tools: combinedTools })
+    turns.push({
+      key: message.id,
+      message,
+      messageIndex: i,
+      tools: combinedTools,
+      ...(combinedThinking ? { thinking: combinedThinking } : {})
+    })
   }
 
   if (!answering) {
@@ -732,6 +826,7 @@ function MessageMeta({
 const ChatTurn = memo(function ChatTurn({
   message,
   tools,
+  thinking,
   sessionId,
   vaultPath,
   providerLabel,
@@ -745,6 +840,7 @@ const ChatTurn = memo(function ChatTurn({
 }: {
   message: PiChatMessage
   tools?: PiToolActivity[]
+  thinking?: string
   sessionId: string | null
   vaultPath: string
   providerLabel?: string
@@ -839,8 +935,11 @@ const ChatTurn = memo(function ChatTurn({
 
   const hasText = message.text.trim().length > 0
   const hasSummaryTools = Boolean(tools && tools.length > 0)
+  const effectiveThinking = (thinking ?? message.thinking)?.trim() ?? ''
+  const hasThinking = effectiveThinking.length > 0
   if (
     !hasText &&
+    !hasThinking &&
     !message.errorMessage &&
     message.stopReason !== 'aborted' &&
     customToolBlocks.length === 0 &&
@@ -851,6 +950,13 @@ const ChatTurn = memo(function ChatTurn({
 
   return (
     <div className="chat-turn assistant">
+      {hasThinking && (
+        <ThinkingBlock
+          thinking={effectiveThinking}
+          vaultPath={vaultPath}
+          onOpenVaultFile={onOpenVaultFile}
+        />
+      )}
       {customToolBlocks.map(({ tool, block }) => {
         const ctx: ChatBlockContext = {
           kind: 'chatBlock',
@@ -1345,6 +1451,7 @@ export default function SideChatPanel({
         chat.messages.at(-1)?.attachments?.length ?? 0,
         chat.messages.at(-1)?.toolCalls?.length ?? 0,
         chat.streamingText?.length ?? 0,
+        chat.streamingThinking?.length ?? 0,
         visibleLiveTools.length,
         runningLiveTools.length,
         chat.pendingChatBlockRequest?.requestId ?? null,
@@ -1355,6 +1462,7 @@ export default function SideChatPanel({
       chat.activeId,
       chat.messages,
       chat.streamingText,
+      chat.streamingThinking,
       visibleLiveTools.length,
       runningLiveTools.length,
       chat.pendingChatBlockRequest?.requestId,
@@ -2115,6 +2223,7 @@ export default function SideChatPanel({
                 key={turn.key}
                 message={turn.message}
                 tools={turn.tools}
+                thinking={turn.thinking}
                 sessionId={chat.activeId}
                 vaultPath={vaultPath}
                 providerLabel={turn.message.provider}
@@ -2190,20 +2299,34 @@ export default function SideChatPanel({
 
             {(() => {
               const hasStreamingText = Boolean(chat.streamingText?.trim())
+              const hasStreamingThinking = Boolean(chat.streamingThinking?.trim())
               const showLiveTools = !hasStreamingText && runningLiveTools.length > 0
+              const isActivelyThinking =
+                hasStreamingThinking && !hasStreamingText && !showLiveTools
               const showTyping =
                 !hasStreamingText &&
+                !hasStreamingThinking &&
                 !hasPendingInteraction &&
                 !showLiveTools &&
                 (answering ||
                   chat.streamingText !== null ||
-                  Boolean(chat.streamingThinking) ||
                   visibleLiveTools.length > 0)
-              if (!hasStreamingText && !showLiveTools && !showTyping) return null
+              if (!hasStreamingText && !hasStreamingThinking && !showLiveTools && !showTyping) {
+                return null
+              }
               return (
                 <div
-                  className={`chat-turn assistant partial${!hasStreamingText && !showLiveTools ? ' thinking' : ''}`}
+                  className={`chat-turn assistant partial${!hasStreamingText && !hasStreamingThinking && !showLiveTools ? ' thinking' : ''}`}
                 >
+                  {hasStreamingThinking && (
+                    <ThinkingBlock
+                      key={`${chat.activeId ?? 'draft'}:${chat.messages.length}`}
+                      thinking={chat.streamingThinking!}
+                      streaming={isActivelyThinking}
+                      vaultPath={vaultPath}
+                      onOpenVaultFile={onOpenVaultFile}
+                    />
+                  )}
                   {showLiveTools && (
                     <ToolActivityList tools={runningLiveTools} sessionId={chat.activeId} />
                   )}
