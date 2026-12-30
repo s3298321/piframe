@@ -1,10 +1,7 @@
 /**
- * Root Financials glass-shell workspace component:
- * - Transparent 40px header with left PillBar (5 views + review count) & right PillBar (Refresh Quotes, Rules, + Import)
- * - Parked tab panels preserving scroll and filter state across tab switches
- * - Sequence-guarded async snapshot reloads preventing out-of-order overwrites
- * - Escape key sheet close guarded against parked `[inert]` containers
- * - `@piframe/navigation` integration for `financials_navigate`
+ * Root Financials glass-shell workspace component wiring all 5 views
+ * (Overview, Spending, Net Worth/Projection, Portfolio, Ledger) and
+ * origin-animated Import & Rules sheets.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
@@ -12,15 +9,28 @@ import { Banner, Button, LoadingState, PillBar, StateCard } from '@piframe/ui/re
 import { subscribeWorkspaceNavigation } from '@piframe/navigation'
 import {
   FINANCIALS_TABS,
+  type CashSnapshot,
   type FinancialsNavigationPayload,
+  type FinancialsSettings,
   type FinancialsSheetKind,
   type FinancialsSnapshot,
   type FinancialsTab,
+  type HoldingSnapshot,
+  type ManualTransactionInput,
+  type NetWorthState,
+  type PriceSourcesConfig,
+  type ProjectionState,
+  type SetOverrideInput,
   type WorkspaceExtensionContext
 } from '../shared/types'
 import { captureElementOrigin, type PopupOrigin } from './popup-motion'
 import { createFinancialsRpcClient } from './rpc-client'
+import { ImportSheet } from './components/ImportSheet'
+import { LedgerView, type LedgerSubview } from './components/LedgerView'
+import { NetWorthView, type NetWorthSubview } from './components/NetWorthView'
 import { OverviewView } from './components/OverviewView'
+import { PortfolioView } from './components/PortfolioView'
+import { RulesSheet } from './components/RulesSheet'
 import { SpendingView, type SpendingSubview } from './components/SpendingView'
 
 const VALID_TABS = new Set<string>(FINANCIALS_TABS)
@@ -38,6 +48,8 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
 
   const [tab, setTab] = useState<FinancialsTab>('overview')
   const [spendingSubview, setSpendingSubview] = useState<SpendingSubview>('analysis')
+  const [netWorthSubview, setNetWorthSubview] = useState<NetWorthSubview>('balance-sheet')
+  const [ledgerSubview, setLedgerSubview] = useState<LedgerSubview>('transactions')
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null)
   const [selectedTxId, setSelectedTxId] = useState<string | null>(null)
   const [openSheet, setOpenSheet] = useState<FinancialsSheetKind>(null)
@@ -53,6 +65,14 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
     return () => {
       mountedRef.current = false
     }
+  }, [])
+
+  const applySnapshot = useCallback((next: FinancialsSnapshot): void => {
+    if (!mountedRef.current) return
+    reloadSeqRef.current += 1
+    setSnapshot(next)
+    setError(null)
+    setLoading(false)
   }, [])
 
   const reloadSnapshot = useCallback(async (): Promise<void> => {
@@ -81,9 +101,15 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
     })
   }, [rpcClient, reloadSnapshot])
 
-  // Sync live UI context back to Main bridge for financials_get_active_context
   useEffect(() => {
-    const subview = tab === 'spending' ? spendingSubview : null
+    const subview =
+      tab === 'spending'
+        ? spendingSubview
+        : tab === 'net-worth'
+          ? netWorthSubview
+          : tab === 'ledger'
+            ? ledgerSubview
+            : null
     void rpcClient
       .setActiveContext({
         tab,
@@ -93,9 +119,8 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
         openSheet
       })
       .catch(() => {})
-  }, [rpcClient, tab, spendingSubview, selectedMonth, selectedTxId, openSheet])
+  }, [rpcClient, tab, spendingSubview, netWorthSubview, ledgerSubview, selectedMonth, selectedTxId, openSheet])
 
-  // Handle Pi financials_navigate tool calls
   useEffect(() => {
     return subscribeWorkspaceNavigation(ctx.navigation, () => ({
       navigate: (payload?: FinancialsNavigationPayload) => {
@@ -112,6 +137,20 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
         ) {
           setSpendingSubview(payload.subview)
         }
+        if (
+          payload?.tab === 'net-worth' &&
+          (payload.subview === 'balance-sheet' || payload.subview === 'projection')
+        ) {
+          setNetWorthSubview(payload.subview)
+        }
+        if (
+          payload?.tab === 'ledger' &&
+          (payload.subview === 'transactions' ||
+            payload.subview === 'review' ||
+            payload.subview === 'transfers')
+        ) {
+          setLedgerSubview(payload.subview)
+        }
         if (payload?.month !== undefined) setSelectedMonth(payload.month)
         if (payload?.transactionId !== undefined) setSelectedTxId(payload.transactionId)
         if (payload?.sheet !== undefined) setOpenSheet(payload.sheet)
@@ -120,7 +159,6 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
     }))
   }, [ctx.navigation])
 
-  // Global Escape closes active sheet ONLY when workspace is not parked ([inert])
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape' || !openSheet) return
@@ -137,14 +175,11 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
     setOpenSheet(kind)
   }
 
-  const handleRefreshPrices = async (): Promise<void> => {
+  const handleRefreshPrices = async (mode: 'close' | 'latest' = 'close'): Promise<void> => {
     setRefreshingPrices(true)
     try {
-      const res = await rpcClient.refreshPrices({ mode: 'close' })
-      if (!mountedRef.current) return
-      reloadSeqRef.current += 1
-      setSnapshot(res.snapshot)
-      setError(null)
+      const res = await rpcClient.refreshPrices({ mode })
+      applySnapshot(res.snapshot)
     } catch (err) {
       if (!mountedRef.current) return
       setError(err instanceof Error ? err.message : String(err))
@@ -153,18 +188,16 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
     }
   }
 
-  const handleUpdateReportWindow = async (reportStart: string, reportEnd: string): Promise<void> => {
-    const next = await rpcClient.updateSettings({ reportStart, reportEnd })
-    if (!mountedRef.current) return
-    reloadSeqRef.current += 1
-    setSnapshot(next)
+  const handleUpdateSettings = async (patch: Partial<FinancialsSettings>): Promise<void> => {
+    applySnapshot(await rpcClient.updateSettings(patch))
+  }
+
+  const handleSavePriceSources = async (next: PriceSourcesConfig): Promise<void> => {
+    applySnapshot(await rpcClient.updatePriceSources(next))
   }
 
   const handleSaveScoreNote = async (month: string, recommendation: string): Promise<void> => {
-    const next = await rpcClient.setSpendingScoreNote(month, recommendation)
-    if (!mountedRef.current) return
-    reloadSeqRef.current += 1
-    setSnapshot(next)
+    applySnapshot(await rpcClient.setSpendingScoreNote(month, recommendation))
   }
 
   const handleLinkRefundManual = async (creditId: string, purchaseId: string): Promise<void> => {
@@ -172,10 +205,36 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
     const nextLinks = { ...snapshot.settings.manualRefundLinks }
     if (purchaseId) nextLinks[creditId] = purchaseId
     else delete nextLinks[creditId]
-    const next = await rpcClient.updateSettings({ manualRefundLinks: nextLinks })
-    if (!mountedRef.current) return
-    reloadSeqRef.current += 1
-    setSnapshot(next)
+    applySnapshot(await rpcClient.updateSettings({ manualRefundLinks: nextLinks }))
+  }
+
+  const handleSaveNetWorth = async (next: NetWorthState): Promise<void> => {
+    applySnapshot(await rpcClient.updateNetWorth(next))
+  }
+
+  const handleSaveProjection = async (next: ProjectionState): Promise<void> => {
+    applySnapshot(await rpcClient.updateProjection(next))
+  }
+
+  const handleUpsertHolding = async (snap: HoldingSnapshot): Promise<void> => {
+    applySnapshot(await rpcClient.upsertHoldingSnapshot(snap))
+  }
+
+  const handleUpsertCash = async (snap: CashSnapshot): Promise<void> => {
+    applySnapshot(await rpcClient.upsertCashSnapshot(snap))
+  }
+
+  const handleSetOverride = async (input: SetOverrideInput): Promise<void> => {
+    applySnapshot(await rpcClient.setTransactionOverride(input))
+  }
+
+  const handleDeleteOverride = async (transactionId: string): Promise<void> => {
+    applySnapshot(await rpcClient.deleteTransactionOverride(transactionId))
+  }
+
+  const handleAddManual = async (input: ManualTransactionInput): Promise<void> => {
+    const res = await rpcClient.addManualTransaction(input)
+    applySnapshot(res.snapshot)
   }
 
   const reviewCount = snapshot?.reviewQueue.length ?? 0
@@ -216,7 +275,7 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
               variant="ghost"
               size="sm"
               disabled={refreshingPrices || !snapshot?.initialized}
-              onClick={() => void handleRefreshPrices()}
+              onClick={() => void handleRefreshPrices('close')}
             >
               {refreshingPrices ? 'Refreshing…' : 'Refresh Quotes'}
             </Button>
@@ -240,9 +299,7 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
 
       {error ? (
         <div style={{ padding: '8px 20px 0' }}>
-          <Banner tone="err">
-            {error}
-          </Banner>
+          <Banner tone="err">{error}</Banner>
         </div>
       ) : null}
 
@@ -280,7 +337,12 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
               className={`fin-panel ${tab !== 'overview' ? 'fin-panel--parked' : ''}`}
               aria-hidden={tab !== 'overview'}
             >
-              <OverviewView snapshot={snapshot} onUpdateReportWindow={handleUpdateReportWindow} />
+              <OverviewView
+                snapshot={snapshot}
+                onUpdateReportWindow={(reportStart, reportEnd) =>
+                  handleUpdateSettings({ reportStart, reportEnd })
+                }
+              />
             </section>
 
             <section
@@ -300,52 +362,64 @@ export function FinancialsApp({ ctx }: FinancialsAppProps): JSX.Element {
               className={`fin-panel ${tab !== 'net-worth' ? 'fin-panel--parked' : ''}`}
               aria-hidden={tab !== 'net-worth'}
             >
-              <div className="fin-card">
-                <h3 className="fin-section-title">Net Worth</h3>
-              </div>
+              <NetWorthView
+                snapshot={snapshot}
+                subview={netWorthSubview}
+                onSubviewChange={setNetWorthSubview}
+                onSaveNetWorth={handleSaveNetWorth}
+                onSaveProjection={handleSaveProjection}
+              />
             </section>
 
             <section
               className={`fin-panel ${tab !== 'portfolio' ? 'fin-panel--parked' : ''}`}
               aria-hidden={tab !== 'portfolio'}
             >
-              <div className="fin-card">
-                <h3 className="fin-section-title">Portfolio</h3>
-              </div>
+              <PortfolioView
+                snapshot={snapshot}
+                refreshing={refreshingPrices}
+                onRefreshPrices={handleRefreshPrices}
+                onUpsertHoldingSnapshot={handleUpsertHolding}
+                onUpsertCashSnapshot={handleUpsertCash}
+              />
             </section>
 
             <section
               className={`fin-panel ${tab !== 'ledger' ? 'fin-panel--parked' : ''}`}
               aria-hidden={tab !== 'ledger'}
             >
-              <div className="fin-card">
-                <h3 className="fin-section-title">Ledger</h3>
-              </div>
+              <LedgerView
+                snapshot={snapshot}
+                rpcClient={rpcClient}
+                subview={ledgerSubview}
+                onSubviewChange={setLedgerSubview}
+                onSetOverride={handleSetOverride}
+                onDeleteOverride={handleDeleteOverride}
+                onAddManualTransaction={handleAddManual}
+              />
             </section>
           </>
         )}
       </main>
 
-      {openSheet ? (
-        <div
-          className="fin-sheet-backdrop"
-          data-sheet-origin={sheetOrigin ? 'captured' : 'default'}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setOpenSheet(null)
-          }}
-        >
-          <div className="fin-sheet-dialog" role="dialog" aria-label={openSheet === 'import' ? 'Import Data' : 'Rules & Configuration'}>
-            <div className="fin-sheet-header">
-              <h3 className="fin-section-title">
-                {openSheet === 'import' ? 'Import & Migration' : 'Rules & Configuration'}
-              </h3>
-              <Button variant="ghost" size="sm" onClick={() => setOpenSheet(null)}>
-                Close
-              </Button>
-            </div>
-            <div className="fin-sheet-body" />
-          </div>
-        </div>
+      {openSheet === 'import' && snapshot ? (
+        <ImportSheet
+          snapshot={snapshot}
+          rpcClient={rpcClient}
+          origin={sheetOrigin}
+          onImported={applySnapshot}
+          onClose={() => setOpenSheet(null)}
+        />
+      ) : null}
+
+      {openSheet === 'rules' && snapshot ? (
+        <RulesSheet
+          snapshot={snapshot}
+          origin={sheetOrigin}
+          onSaveSettings={handleUpdateSettings}
+          onSavePriceSources={handleSavePriceSources}
+          onClose={() => setOpenSheet(null)}
+        />
       ) : null}
     </div>
   )
