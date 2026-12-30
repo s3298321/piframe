@@ -15,7 +15,10 @@ import type {
   SpreadsheetWorkbookData,
   ThemeState
 } from '../../src/shared/types'
-import { SPREADSHEET_SELECT_SHEET_EVENT } from '../../src/shared/types'
+import {
+  SPREADSHEET_REQUEST_SAVE_EVENT,
+  SPREADSHEET_SELECT_SHEET_EVENT
+} from '../../src/shared/types'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -416,11 +419,12 @@ describe('piframe-office renderer mount bundles', () => {
     expect(container.textContent).toContain('35')
     expect(container.textContent).toContain('Summary')
 
-    // Core owns FilePaneHeader — spreadsheet pushes Export as PDF only (no Reveal in Finder / Save a copy)
+    // Core owns FilePaneHeader — spreadsheet pushes Save and Export as PDF
     expect(container.querySelector('.pf-pane-header')).toBeNull()
     expect(mock.header.setBadge).toHaveBeenCalledWith('XLSX')
-    const sheetMenuLabels = mock.header.getMenuItems().map((item) => item.label)
-    expect(sheetMenuLabels).toEqual(['Export as PDF'])
+    const sheetMenuItems = mock.header.getMenuItems()
+    expect(sheetMenuItems.map((item) => item.label)).toEqual(['Save', 'Export as PDF'])
+    expect(sheetMenuItems[0]!.disabled).toBe(true)
 
     // Theme sync
     const page = container.querySelector('.po-page') as HTMLElement
@@ -1049,5 +1053,173 @@ describe('piframe-office renderer mount bundles', () => {
       ;(document as unknown as { caretRangeFromPoint?: unknown }).caretRangeFromPoint = origCaretRange
       document.elementFromPoint = origElemFromPoint
     }
+  })
+
+  it('keeps Excel edits unsaved until manual Save, Undo-to-clean, workspace switch (inert), file switch (unmount), or agent requestSave', async () => {
+    let diskSheet = makeSpreadsheetDoc({ hash: 'manual-v1' })
+    const writeCalls: Array<{ expectedHash?: string | null; a1: unknown }> = []
+    const dirtyCalls: Array<{ dirty: boolean; revision?: number }> = []
+    const saveResults: Array<{ requestId: string; ok: boolean; error?: string }> = []
+    let releaseSlowWrite: (() => void) | null = null
+
+    const mock = createMockContext(diskSheet.path, async (method, params) => {
+      if (method === 'office.readSpreadsheet') return diskSheet
+      if (method === 'office.setSpreadsheetDirty') {
+        const p = params as { dirty: boolean; revision?: number }
+        dirtyCalls.push({ dirty: p.dirty, revision: p.revision })
+        return { relPath: diskSheet.path, dirty: p.dirty, revision: p.revision ?? 0 }
+      }
+      if (method === 'office.reportSpreadsheetSaveResult') {
+        const p = params as { requestId: string; ok: boolean; error?: string }
+        saveResults.push({ requestId: p.requestId, ok: p.ok, error: p.error })
+        return { resolved: true }
+      }
+      if (method === 'office.writeSpreadsheet') {
+        const p = params as { expectedHash?: string | null; workbook: SpreadsheetWorkbookData }
+        if (releaseSlowWrite) {
+          await new Promise<void>((resolve) => {
+            const done = releaseSlowWrite
+            releaseSlowWrite = () => {
+              done?.()
+              resolve()
+            }
+          })
+        }
+        writeCalls.push({ expectedHash: p.expectedHash, a1: p.workbook.sheets[0]!.cells.A1?.value })
+        if (p.expectedHash && p.expectedHash !== diskSheet.hash) {
+          return { status: 'conflict', diskHash: diskSheet.hash, diskMtimeMs: Date.now() }
+        }
+        diskSheet = { ...diskSheet, workbook: p.workbook, hash: `manual-v${writeCalls.length + 1}` }
+        return { status: 'ok', hash: diskSheet.hash, mtimeMs: Date.now() }
+      }
+      return null
+    })
+
+    const workspaceHost = document.createElement('div')
+    const mountHost = document.createElement('div')
+    workspaceHost.appendChild(mountHost)
+    container.appendChild(workspaceHost)
+
+    await act(async () => {
+      activeCleanup = mountSpreadsheetEditor(mountHost, mock.ctx)
+    })
+    await flushUi()
+
+    const editA1 = async (val: string) => {
+      const a1 = mountHost.querySelector<HTMLElement>('.sheet-cell[data-row="0"][data-col="0"]')!
+      await act(async () => {
+        a1.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      })
+      await flushUi()
+      const formulaInput = mountHost.querySelector<HTMLInputElement>('input.sheet-formula-input')!
+      await act(async () => {
+        formulaInput.focus()
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+        setter.call(formulaInput, val)
+        formulaInput.dispatchEvent(new Event('input', { bubbles: true }))
+        formulaInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+      await flushUi()
+    }
+
+    // 1. Edit A1 -> Unsaved status, Save enabled, dirty reported, NO disk write even after 650ms
+    await editA1('42')
+    await flushUi(650)
+    expect(writeCalls).toHaveLength(0)
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Unsaved', 'dirty')
+    expect(mock.header.getMenuItems()[0]!.label).toBe('Save')
+    expect(mock.header.getMenuItems()[0]!.disabled).toBe(false)
+    expect(dirtyCalls.at(-1)?.dirty).toBe(true)
+
+    // 2. Undo back to saved state -> Saved status, Save disabled, dirty cleared (Review Focus #3)
+    const undoBtn = mountHost.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!
+    await act(async () => {
+      undoBtn.click()
+    })
+    await flushUi()
+    expect(writeCalls).toHaveLength(0)
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saved', 'muted')
+    expect(mock.header.getMenuItems()[0]!.disabled).toBe(true)
+    expect(dirtyCalls.at(-1)?.dirty).toBe(false)
+
+    // 3. Edit again and click Save in three-dot menu -> writes once and clears Unsaved
+    await editA1('55')
+    expect(mock.header.getMenuItems()[0]!.disabled).toBe(false)
+    await act(async () => {
+      mock.header.getMenuItems()[0]!.onSelect()
+    })
+    await flushUi()
+    expect(writeCalls).toHaveLength(1)
+    expect(writeCalls[0]!.a1).toBe(55)
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saved', 'muted')
+    expect(mock.header.getMenuItems()[0]!.disabled).toBe(true)
+    expect(dirtyCalls.at(-1)?.dirty).toBe(false)
+
+    // 4. Edit and switch workspace (set inert on ancestor) -> auto-saves automatically
+    await editA1('77')
+    expect(writeCalls).toHaveLength(1)
+    await act(async () => {
+      workspaceHost.setAttribute('inert', '')
+    })
+    await flushUi()
+    expect(writeCalls).toHaveLength(2)
+    expect(writeCalls[1]!.a1).toBe(77)
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saved', 'muted')
+    await act(async () => {
+      workspaceHost.removeAttribute('inert')
+    })
+    await flushUi()
+
+    // 5. Agent spreadsheet:requestSave flushes dirty edits (and drains an edit arriving mid-write — Review Focus #1)
+    await editA1('88')
+    let finishFirstWrite!: () => void
+    releaseSlowWrite = () => {
+      finishFirstWrite?.()
+    }
+    const slowHook = new Promise<void>((resolve) => {
+      finishFirstWrite = resolve
+    })
+    void slowHook
+    await act(async () => {
+      mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
+        vaultPath: mock.ctx.vaultPath,
+        relPath: diskSheet.path,
+        requestId: 'req-1'
+      })
+    })
+    await flushUi()
+    // Make another edit while the first write is in flight
+    await editA1('99')
+    // Release the first write and allow the second write to run immediately
+    const release = releaseSlowWrite
+    releaseSlowWrite = null
+    await act(async () => {
+      release?.()
+    })
+    await flushUi(50)
+    expect(writeCalls.at(-1)?.a1).toBe(99)
+    expect(saveResults.at(-1)).toEqual({ requestId: 'req-1', ok: true, error: undefined })
+    expect(mock.header.setStatus).toHaveBeenLastCalledWith('Saved', 'muted')
+
+    // 6. Agent spreadsheet:requestSave fails fast on active external conflict (Review Focus #4)
+    await editA1('111')
+    diskSheet = makeSpreadsheetDoc({ hash: 'external-conflict-hash' })
+    await act(async () => {
+      mock.emitExternalChange()
+    })
+    await flushUi()
+    const writesBeforeConflictReq = writeCalls.length
+    await act(async () => {
+      mock.emitExtensionEvent(SPREADSHEET_REQUEST_SAVE_EVENT, {
+        vaultPath: mock.ctx.vaultPath,
+        relPath: diskSheet.path,
+        requestId: 'req-conflict'
+      })
+    })
+    await flushUi()
+    expect(writeCalls).toHaveLength(writesBeforeConflictReq)
+    expect(saveResults.at(-1)?.requestId).toBe('req-conflict')
+    expect(saveResults.at(-1)?.ok).toBe(false)
+    expect(saveResults.at(-1)?.error).toMatch(/conflict/i)
   })
 })

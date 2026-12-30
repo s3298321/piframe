@@ -15,20 +15,22 @@ import {
   LoadingState,
   StateCard
 } from '@piframe/ui/react'
-import type {
-  BinaryWarningResult,
-  ChatQuote,
-  DocumentFileContentResult,
-  DocumentPageMargins,
-  FileHandlerContext,
-  FileHandlerHeaderMenuItem,
-  OfficeExportPdfResult,
-  OfficeSiblingFileResult,
-  OfficeWriteResult,
-  SpreadsheetFileContentResult,
-  SpreadsheetWorkbookData,
-  TextLayout,
-  ThemeState
+import {
+  SPREADSHEET_REQUEST_SAVE_EVENT,
+  type BinaryWarningResult,
+  type ChatQuote,
+  type DocumentFileContentResult,
+  type DocumentPageMargins,
+  type FileHandlerContext,
+  type FileHandlerHeaderMenuItem,
+  type OfficeExportPdfResult,
+  type OfficeSiblingFileResult,
+  type OfficeWriteResult,
+  type SpreadsheetFileContentResult,
+  type SpreadsheetSaveRequestPayload,
+  type SpreadsheetWorkbookData,
+  type TextLayout,
+  type ThemeState
 } from '@shared/types'
 import {
   loadCachedWordTextLayout,
@@ -44,7 +46,7 @@ export interface FloatingAskOffer {
 }
 
 export type OfficeEditorMode = 'word' | 'spreadsheet'
-type SaveStatus = 'Saved' | 'Saving…' | 'Not saved' | ''
+type SaveStatus = 'Saved' | 'Unsaved' | 'Saving…' | 'Not saved' | ''
 
 type OfficeLoadedFile =
   | DocumentFileContentResult
@@ -83,6 +85,7 @@ export interface OfficeShellRenderArgs {
   textLayout: TextLayout
   onDocumentChange: (html: string) => void
   onSpreadsheetChange: (workbook: SpreadsheetWorkbookData) => void
+  onSpreadsheetBaseline: (workbook: SpreadsheetWorkbookData) => void
   onSaveNow: () => void
   onOffer: (offer: FloatingAskOffer | null) => void
   onAskAbout: (quote: ChatQuote) => void
@@ -101,6 +104,17 @@ export interface OfficeFileShellProps {
 function getBasename(relPath: string): string {
   const idx = relPath.lastIndexOf('/')
   return idx >= 0 ? relPath.slice(idx + 1) : relPath
+}
+
+function normalizePosixRelPath(relPath: string): string {
+  return relPath.replaceAll('\\', '/').replace(/^\/+/, '').replace(/\/+$/, '')
+}
+
+function isMacPlatform(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)
+  )
 }
 
 function getExtBadge(relPath: string): string {
@@ -181,12 +195,31 @@ export function OfficeFileShell({
   const [textScale, setTextScale] = useState<number>(() => clampReadingScale(ctx.textScale ?? 1))
   const [offer, setOffer] = useState<FloatingAskOffer | null>(null)
 
+  const pageRef = useRef<HTMLDivElement | null>(null)
   const disposedRef = useRef(false)
   const draftRef = useRef<OfficeDraft | null>(null)
   const conflictRef = useRef(false)
+  const lastFlushErrorRef = useRef('')
+  const dirtyRevisionRef = useRef(0)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const savingPromiseRef = useRef<Promise<void> | null>(null)
   const recentWrittenHashesRef = useRef<Set<string>>(new Set())
+
+  const reportSpreadsheetDirty = useCallback(
+    (dirty: boolean): void => {
+      if (mode !== 'spreadsheet') return
+      dirtyRevisionRef.current += 1
+      const revision = dirtyRevisionRef.current
+      void ctx.rpc
+        .call('office.setSpreadsheetDirty', {
+          relPath: filePath,
+          dirty,
+          revision
+        })
+        .catch(() => undefined)
+    },
+    [ctx.rpc, filePath, mode]
+  )
 
   const rememberWrittenHash = useCallback((hash: string) => {
     recentWrittenHashesRef.current.add(hash)
@@ -218,6 +251,7 @@ export function OfficeFileShell({
 
       const task = (async () => {
         try {
+          lastFlushErrorRef.current = ''
           if (!disposedRef.current) setStatus('Saving…')
 
           if (activeDraft.kind === 'document') {
@@ -267,6 +301,7 @@ export function OfficeFileShell({
             expectedHash
           })
           if (result.status === 'conflict') {
+            reportSpreadsheetDirty(true)
             if (!disposedRef.current) {
               conflictRef.current = true
               setConflict({
@@ -283,21 +318,25 @@ export function OfficeFileShell({
             activeDraft.savedWorkbook = snapshotWorkbook
             activeDraft.hash = result.hash
           }
+          const stillDirty =
+            draftRef.current?.kind === 'spreadsheet' &&
+            draftRef.current.workbook !== snapshotWorkbook
+          reportSpreadsheetDirty(stillDirty)
           if (!disposedRef.current) {
             conflictRef.current = false
             setConflict(null)
             setError('')
-            setStatus(
-              draftRef.current?.kind === 'spreadsheet' &&
-                draftRef.current.workbook === snapshotWorkbook
-                ? 'Saved'
-                : 'Saving…'
-            )
+            setStatus(stillDirty ? 'Unsaved' : 'Saved')
           }
         } catch (cause: unknown) {
+          const message = cause instanceof Error ? cause.message : String(cause)
+          lastFlushErrorRef.current = message
+          if (activeDraft.kind === 'spreadsheet') {
+            reportSpreadsheetDirty(true)
+          }
           if (!disposedRef.current) {
             setStatus('Not saved')
-            setError(cause instanceof Error ? cause.message : String(cause))
+            setError(message)
           }
         }
       })()
@@ -309,7 +348,7 @@ export function OfficeFileShell({
         savingPromiseRef.current = null
       }
     },
-    [ctx.rpc, rememberWrittenHash]
+    [ctx.rpc, rememberWrittenHash, reportSpreadsheetDirty]
   )
 
   useEffect(() => {
@@ -354,6 +393,9 @@ export function OfficeFileShell({
         draftRef.current = nextDraft
         if (nextDraft) {
           setStatus(nextDraft.kind === 'document' && nextDraft.readOnly ? '' : 'Saved')
+          if (nextDraft.kind === 'spreadsheet') {
+            reportSpreadsheetDirty(false)
+          }
         } else {
           setStatus('')
         }
@@ -396,9 +438,11 @@ export function OfficeFileShell({
             })
             .catch(() => undefined)
         }
+      } else if (finalDraft?.kind === 'spreadsheet' && !conflictRef.current) {
+        reportSpreadsheetDirty(false)
       }
     }
-  }, [ctx.rpc, filePath, readRpcMethod])
+  }, [ctx.rpc, filePath, readRpcMethod, reportSpreadsheetDirty])
 
   // Subscribe to host theme changes
   useEffect(() => {
@@ -516,9 +560,136 @@ export function OfficeFileShell({
     }
   }, [ctx, filePath, readRpcMethod])
 
+  // Auto-save dirty spreadsheets when switching to another workspace (ancestor becomes inert).
+  useEffect(() => {
+    if (mode !== 'spreadsheet') return
+    const rootEl = pageRef.current
+    if (!rootEl || typeof MutationObserver === 'undefined') return
+
+    let wasInert = Boolean(rootEl.closest('[inert]'))
+    const observer = new MutationObserver(() => {
+      if (disposedRef.current) return
+      const nowInert = Boolean(rootEl.closest('[inert]'))
+      if (!wasInert && nowInert) {
+        const active = draftRef.current
+        if (active && isDraftDirty(active) && !conflictRef.current) {
+          void flush()
+        }
+      }
+      wasInert = nowInert
+    })
+
+    let parent = rootEl.parentElement
+    while (parent) {
+      observer.observe(parent, { attributes: true, attributeFilter: ['inert'] })
+      parent = parent.parentElement
+    }
+
+    return () => {
+      observer.disconnect()
+    }
+  }, [flush, mode])
+
+  // Best-effort flush on window close/reload for dirty spreadsheets.
+  useEffect(() => {
+    if (mode !== 'spreadsheet') return
+    const onBeforeUnload = (): void => {
+      const active = draftRef.current
+      if (active && isDraftDirty(active) && !conflictRef.current) {
+        void flush()
+      }
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+    }
+  }, [flush, mode])
+
+  // Respond to agent save requests (e.g. before excel_read / excel_edit runs).
+  useEffect(() => {
+    if (mode !== 'spreadsheet' || !ctx.rpc.onEvent) return
+    const expectedRel = normalizePosixRelPath(filePath)
+    const off = ctx.rpc.onEvent((evt) => {
+      if (evt.event !== SPREADSHEET_REQUEST_SAVE_EVENT) return
+      const payload = evt.payload as SpreadsheetSaveRequestPayload | undefined
+      if (!payload || typeof payload.requestId !== 'string' || typeof payload.relPath !== 'string') {
+        return
+      }
+      if (normalizePosixRelPath(payload.relPath) !== expectedRel) return
+
+      void (async () => {
+        const report = async (ok: boolean, errorMsg?: string): Promise<void> => {
+          try {
+            await ctx.rpc.call('office.reportSpreadsheetSaveResult', {
+              relPath: filePath,
+              requestId: payload.requestId,
+              ok,
+              revision: dirtyRevisionRef.current,
+              ...(errorMsg ? { error: errorMsg } : {})
+            })
+          } catch {
+            // Ignore RPC failures if host is shutting down.
+          }
+        }
+
+        if (conflictRef.current) {
+          await report(
+            false,
+            'Spreadsheet has an unresolved external conflict. Please resolve it in the editor first.'
+          )
+          return
+        }
+
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (disposedRef.current) break
+          const cur = draftRef.current
+          if (!cur || !isDraftDirty(cur)) {
+            if (savingPromiseRef.current) {
+              await savingPromiseRef.current
+            }
+            break
+          }
+          await flush(false)
+          if (conflictRef.current) {
+            await report(
+              false,
+              'Spreadsheet has an unresolved external conflict. Please resolve it in the editor first.'
+            )
+            return
+          }
+          if (lastFlushErrorRef.current) {
+            await report(false, lastFlushErrorRef.current)
+            return
+          }
+        }
+
+        const finalDraft = draftRef.current
+        if (conflictRef.current) {
+          await report(
+            false,
+            'Spreadsheet has an unresolved external conflict. Please resolve it in the editor first.'
+          )
+          return
+        }
+        if (finalDraft && isDraftDirty(finalDraft)) {
+          await report(
+            false,
+            lastFlushErrorRef.current || 'Spreadsheet still has unsaved changes after save attempt.'
+          )
+          return
+        }
+        await report(true)
+      })()
+    })
+    return () => {
+      off()
+    }
+  }, [ctx.rpc, filePath, flush, mode])
+
   // Global Cmd/Ctrl+S shortcut
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (pageRef.current?.closest('[inert]')) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
         void flush()
@@ -541,15 +712,25 @@ export function OfficeFileShell({
     [scheduleAutosave]
   )
 
+  const handleSpreadsheetBaseline = useCallback((baseline: SpreadsheetWorkbookData) => {
+    const current = draftRef.current
+    if (!current || current.kind !== 'spreadsheet') return
+    if (isDraftDirty(current)) return
+    current.workbook = baseline
+    current.savedWorkbook = baseline
+  }, [])
+
   const handleSpreadsheetChange = useCallback(
     (nextWorkbook: SpreadsheetWorkbookData) => {
       const current = draftRef.current
       if (!current || current.kind !== 'spreadsheet') return
       if (nextWorkbook === current.workbook) return
       current.workbook = nextWorkbook
-      scheduleAutosave(500)
+      const dirty = isDraftDirty(current)
+      setStatus(dirty ? 'Unsaved' : 'Saved')
+      reportSpreadsheetDirty(dirty)
     },
-    [scheduleAutosave]
+    [reportSpreadsheetDirty]
   )
 
   const handleResolveConflict = useCallback(
@@ -573,6 +754,9 @@ export function OfficeFileShell({
         setConflict(null)
         setError('')
         setStatus(reloaded.kind === 'document' && reloaded.readOnly ? '' : 'Saved')
+        if (reloaded.kind === 'spreadsheet') {
+          reportSpreadsheetDirty(false)
+        }
         setFile(reloaded)
         setReloadVersion((v) => v + 1)
       }
@@ -596,7 +780,7 @@ export function OfficeFileShell({
           }
         })
     },
-    [conflict, ctx.rpc, filePath, flush, readRpcMethod]
+    [conflict, ctx.rpc, filePath, flush, readRpcMethod, reportSpreadsheetDirty]
   )
 
   const handleConvertToModern = useCallback(async () => {
@@ -701,8 +885,22 @@ export function OfficeFileShell({
   const isLegacyXls = isSpreadsheet && file.format === 'xls'
   const isEditable = (isDocument && !file.readOnly) || isSpreadsheet
 
+  const isSpreadsheetDirtyNow =
+    isSpreadsheet && (status === 'Unsaved' || status === 'Not saved')
+
   const menuItems = useMemo<FileHandlerHeaderMenuItem[]>(() => {
     const items: FileHandlerHeaderMenuItem[] = []
+    if (isSpreadsheet) {
+      items.push({
+        id: 'save',
+        label: 'Save',
+        hint: isMacPlatform() ? '⌘S' : 'Ctrl+S',
+        disabled: !isSpreadsheetDirtyNow || status === 'Saving…',
+        onSelect: () => {
+          void flush()
+        }
+      })
+    }
     if (isDocument) {
       items.push({
         id: 'wide-text',
@@ -746,6 +944,7 @@ export function OfficeFileShell({
     return items
   }, [
     exportingPdf,
+    flush,
     handleConvertToModern,
     handleExportPdf,
     handleToggleWideText,
@@ -753,11 +952,17 @@ export function OfficeFileShell({
     isLegacyDoc,
     isLegacyXls,
     isSpreadsheet,
+    isSpreadsheetDirtyNow,
+    status,
     textLayout
   ])
 
   const statusTone =
-    status === 'Not saved' ? 'err' : status === 'Saving…' ? 'dirty' : 'muted'
+    status === 'Not saved'
+      ? 'err'
+      : status === 'Saving…' || status === 'Unsaved'
+        ? 'dirty'
+        : 'muted'
 
   useEffect(() => {
     ctx.header?.setBadge(formatBadge || null)
@@ -780,6 +985,7 @@ export function OfficeFileShell({
 
   return (
     <div
+      ref={pageRef}
       className="po-page pf-pane writing-page"
       data-layout="wide"
       data-office-theme={theme.theme}
@@ -869,6 +1075,7 @@ export function OfficeFileShell({
           textLayout,
           onDocumentChange: handleDocumentChange,
           onSpreadsheetChange: handleSpreadsheetChange,
+          onSpreadsheetBaseline: handleSpreadsheetBaseline,
           onSaveNow: () => {
             void flush()
           },

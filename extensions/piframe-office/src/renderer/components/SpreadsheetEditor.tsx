@@ -198,6 +198,7 @@ export interface SpreadsheetEditorProps {
   rpc?: ExtensionRpcApi
   reloadVersion?: number
   onChange: (workbook: SpreadsheetWorkbookData) => void
+  onBaselineReady?: (workbook: SpreadsheetWorkbookData) => void
   onSaveNow: () => void
   onAskAbout?: (quote: ChatQuote) => void
   onConvertToModern?: () => void
@@ -457,6 +458,7 @@ export function SpreadsheetEditor({
   rpc,
   reloadVersion = 0,
   onChange,
+  onBaselineReady,
   onSaveNow,
   onAskAbout,
   onConvertToModern,
@@ -683,6 +685,14 @@ export function SpreadsheetEditor({
   const editingRef = useRef(editing)
   editingRef.current = editing
 
+  const onBaselineReadyRef = useRef(onBaselineReady)
+  onBaselineReadyRef.current = onBaselineReady
+
+  // Report initial normalized baseline workbook so Undo back to initial state matches savedWorkbook.
+  useEffect(() => {
+    onBaselineReadyRef.current?.(historyRef.current.present)
+  }, [])
+
   // Re-initialize editor state when opening a different file or reloading from disk.
   const prevLoadKeyRef = useRef(`${file.path}:${reloadVersion}`)
   useEffect(() => {
@@ -694,6 +704,7 @@ export function SpreadsheetEditor({
     const nextHistory = createHistory(nextWorkbook)
     historyRef.current = nextHistory
     setHistory(nextHistory)
+    onBaselineReadyRef.current?.(nextWorkbook)
     setActiveSheetIndex(clampSheetIndex(nextWorkbook, nextWorkbook.activeSheetIndex ?? 0))
     setAnchor({ row: 0, col: 0 })
     setFocusCell({ row: 0, col: 0 })

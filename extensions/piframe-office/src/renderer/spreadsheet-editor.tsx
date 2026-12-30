@@ -37,6 +37,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
         file,
         reloadVersion,
         onSpreadsheetChange,
+        onSpreadsheetBaseline,
         onSaveNow,
         onAskAbout,
         onConvertToModern,
@@ -53,6 +54,7 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
             rpc={ctx.rpc}
             reloadVersion={reloadVersion}
             onChange={onSpreadsheetChange}
+            onBaselineReady={onSpreadsheetBaseline}
             onSaveNow={onSaveNow}
             onAskAbout={onAskAbout}
             onConvertToModern={onConvertToModern}
