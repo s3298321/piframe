@@ -46,7 +46,7 @@ function emptySnapshot(): DietSnapshot {
 
 function defaultActiveContext(): DietActiveContext {
   return {
-    tab: 'inventory',
+    tab: 'regime',
     recipeId: null,
     batchId: null,
     regimeDate: null

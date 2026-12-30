@@ -157,7 +157,7 @@ describe('piframe-diet main RPC backend — registration & null vault', () => {
     expect(globalThis.__PIFRAME_DIET__).toBeDefined()
     expect(globalThis.__PIFRAME_DIET__?.vaultPath).toBe(vaultPath)
     expect(globalThis.__PIFRAME_DIET__?.getActiveContext()).toEqual({
-      tab: 'inventory',
+      tab: 'regime',
       recipeId: null,
       batchId: null,
       regimeDate: null
@@ -629,7 +629,7 @@ describe('piframe-diet main RPC backend — global bridge & validation', () => {
     harness.clearEmitted()
     deactivate()
     expect(globalThis.__PIFRAME_DIET__).toBe(bridge2)
-    expect(bridge.getActiveContext()).toEqual({ tab: 'inventory', recipeId: null, batchId: null, regimeDate: null })
+    expect(bridge.getActiveContext()).toEqual({ tab: 'regime', recipeId: null, batchId: null, regimeDate: null })
     // notifyChanged after deactivate is a no-op
     bridge.notifyChanged()
     expect(harness.emitted).toEqual([])
