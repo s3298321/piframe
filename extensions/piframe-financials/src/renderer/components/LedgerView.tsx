@@ -5,7 +5,7 @@
  * - Transfers (matched cross-bank pairs with day gap & provisional tie indicators)
  */
 
-import { useCallback, useEffect, useState, type JSX } from 'react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { Badge, Button, Input, SearchInput, SegmentedControl, Select } from '@piframe/ui/react'
 import { formatMinor } from '../../shared/money'
 import {
@@ -67,16 +67,26 @@ export function LedgerView({
     Record<string, { flow: FinancialsFlow; category: string; note: string }>
   >({})
 
+  const listSeqRef = useRef(0)
+
   const loadTransactions = useCallback(async () => {
-    const res = await rpcClient.listTransactions({
-      search: search || undefined,
-      account: accountFilter,
-      flow: flowFilter,
-      category: categoryFilter,
-      offset,
-      limit: 100
-    })
-    setQueryRes(res)
+    const seq = ++listSeqRef.current
+    try {
+      const res = await rpcClient.listTransactions({
+        search: search || undefined,
+        account: accountFilter,
+        flow: flowFilter,
+        category: categoryFilter,
+        offset,
+        limit: 100
+      })
+      if (seq !== listSeqRef.current) return
+      if (res && Array.isArray(res.items)) {
+        setQueryRes(res)
+      }
+    } catch {
+      // keep previous query result on transient error
+    }
   }, [rpcClient, search, accountFilter, flowFilter, categoryFilter, offset])
 
   useEffect(() => {

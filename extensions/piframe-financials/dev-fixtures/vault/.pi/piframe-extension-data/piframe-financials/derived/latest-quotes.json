@@ -1,0 +1,41 @@
+{
+  "retrievedAt": "2026-10-31T21:30:00.000Z",
+  "mode": "close",
+  "quotes": {
+    "GOOGL": {
+      "price": 280.0,
+      "currency": "USD",
+      "quoteAt": "2026-10-30T20:00:00.000Z",
+      "quoteKind": "Last completed daily close",
+      "marketDate": "2026-10-30",
+      "sourceUrl": "https://query1.finance.yahoo.com/v8/finance/chart/GOOGL",
+      "sourceName": "Yahoo Finance",
+      "splits": []
+    },
+    "Airbus": {
+      "price": 210.0,
+      "currency": "EUR",
+      "quoteAt": "2026-10-30T16:30:00.000Z",
+      "quoteKind": "Last completed daily close",
+      "marketDate": "2026-10-30",
+      "sourceUrl": "https://query1.finance.yahoo.com/v8/finance/chart/AIR.PA",
+      "sourceName": "Yahoo Finance",
+      "splits": []
+    },
+    "SOL": {
+      "price": 80.0,
+      "currency": "EUR",
+      "quoteAt": "2026-10-31T21:29:00.000Z",
+      "quoteKind": "24/7 spot snapshot",
+      "marketDate": "2026-10-31",
+      "sourceUrl": "https://api.coingecko.com/api/v3/simple/price",
+      "sourceName": "CoinGecko",
+      "coinId": "solana",
+      "splits": []
+    }
+  },
+  "errors": {},
+  "fxUnitsPerEur": { "EUR": 1.0, "USD": 1.12 },
+  "fxDate": "2026-10-30",
+  "fxSource": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+}
