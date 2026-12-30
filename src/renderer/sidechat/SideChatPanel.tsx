@@ -17,6 +17,7 @@ import type {
   PiSessionSummary,
   PiThinkingLevel,
   PiToolActivity,
+  ProviderSubscriptionLimits,
   ThemeState
 } from '@shared/types'
 import { Button, IconButton } from '@piframe/ui/react'
@@ -92,6 +93,30 @@ const THINKING_LABELS: Record<PiThinkingLevel, string> = {
   high: 'High',
   xhigh: 'Extra high',
   max: 'Max'
+}
+
+function formatLimitReset(resetAt: number, now = Date.now()): string {
+  const diffMs = resetAt - now
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return 'Resetting'
+  const totalMinutes = Math.ceil(diffMs / 60_000)
+  if (totalMinutes < 60) return `resets in ${totalMinutes}m`
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  if (hours < 24) {
+    return minutes > 0 ? `resets in ${hours}h ${minutes}m` : `resets in ${hours}h`
+  }
+  const date = new Date(resetAt)
+  const weekday = date.toLocaleDateString(undefined, { weekday: 'short' })
+  const time = date.toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  })
+  return `resets ${weekday} ${time}`
+}
+
+function hasExpiredLimitWindow(limits: ProviderSubscriptionLimits, now = Date.now()): boolean {
+  return limits.windows.some((w) => w.resetAt !== undefined && w.resetAt <= now)
 }
 
 const STANDARD_THINKING_LEVELS: PiThinkingLevel[] = ['off', 'low', 'medium', 'high']
@@ -1145,6 +1170,9 @@ export default function SideChatPanel({
   const [sessionLiveState, setSessionLiveState] = useState<PiLiveState | null>(null)
   const [sessionActionBusy, setSessionActionBusy] = useState(false)
   const [sessionActionNote, setSessionActionNote] = useState<string | null>(null)
+  const [limitsRefreshing, setLimitsRefreshing] = useState(false)
+  const [fetchedLimits, setFetchedLimits] = useState<ProviderSubscriptionLimits | null>(null)
+  const autoRefreshedPopoverRef = useRef(false)
 
   const paneRef = useRef<HTMLElement | null>(null)
   const mainPaneRef = useRef<HTMLDivElement | null>(null)
@@ -1236,6 +1264,57 @@ export default function SideChatPanel({
   }, [sessionMenuOpen, targetSessionId])
 
   const effectiveLiveState = sessionLiveState ?? chat.liveState
+  const liveProviderId = effectiveLiveState?.model?.provider ?? null
+  const activeSubscriptionLimits =
+    fetchedLimits && liveProviderId && fetchedLimits.providerId === liveProviderId
+      ? fetchedLimits
+      : effectiveLiveState?.subscriptionLimits &&
+          (!liveProviderId || effectiveLiveState.subscriptionLimits.providerId === liveProviderId)
+        ? effectiveLiveState.subscriptionLimits
+        : null
+  const canRefreshLimits = Boolean(effectiveLiveState?.canRefreshSubscriptionLimits && liveProviderId)
+
+  useEffect(() => {
+    setFetchedLimits(null)
+  }, [liveProviderId])
+
+  const triggerSubscriptionLimitsRefresh = useCallback(
+    async (providerId: string, force: boolean): Promise<void> => {
+      const refresher = window.piframe?.pi?.refreshSubscriptionLimits
+      if (typeof refresher !== 'function') return
+      setLimitsRefreshing(true)
+      try {
+        const next = await refresher(providerId, force)
+        if (next && next.providerId === providerId) {
+          setFetchedLimits(next)
+        }
+      } catch {
+        // Keep previously displayed snapshot on transient fetch failures.
+      } finally {
+        setLimitsRefreshing(false)
+      }
+    },
+    []
+  )
+
+  useEffect(() => {
+    if (!sessionMenuOpen) {
+      autoRefreshedPopoverRef.current = false
+      return
+    }
+    if (autoRefreshedPopoverRef.current || !canRefreshLimits || !liveProviderId) return
+    const needsRefresh =
+      !activeSubscriptionLimits || hasExpiredLimitWindow(activeSubscriptionLimits)
+    if (!needsRefresh) return
+    autoRefreshedPopoverRef.current = true
+    void triggerSubscriptionLimitsRefresh(liveProviderId, false)
+  }, [
+    sessionMenuOpen,
+    canRefreshLimits,
+    liveProviderId,
+    activeSubscriptionLimits,
+    triggerSubscriptionLimitsRefresh
+  ])
 
   const handleSessionQueueMode = useCallback(
     async (kind: 'steering' | 'followUp', mode: PiQueueMode): Promise<void> => {
@@ -2205,6 +2284,85 @@ export default function SideChatPanel({
                     </p>
                   )}
                 </div>
+
+                {(Boolean(activeSubscriptionLimits?.windows.length) || canRefreshLimits) && (
+                  <>
+                    <div className="sidechat-session-divider" />
+                    <div className="sidechat-session-section">
+                      <div className="sidechat-session-section-head">
+                        <div className="sidechat-session-section-title">
+                          Subscription Limits
+                          {activeSubscriptionLimits?.planLabel && (
+                            <span className="sidechat-sub-plan-badge">
+                              {activeSubscriptionLimits.planLabel}
+                            </span>
+                          )}
+                        </div>
+                        {canRefreshLimits && liveProviderId && (
+                          <IconButton
+                            icon="refresh"
+                            size="sm"
+                            aria-label="Refresh subscription limits"
+                            title="Refresh subscription limits"
+                            disabled={limitsRefreshing}
+                            onClick={() =>
+                              void triggerSubscriptionLimitsRefresh(liveProviderId, true)
+                            }
+                          />
+                        )}
+                      </div>
+                      {activeSubscriptionLimits && activeSubscriptionLimits.windows.length > 0 ? (
+                        <div className="sidechat-sub-limits">
+                          {activeSubscriptionLimits.windows.map((win) => (
+                            <div key={win.id} className="sidechat-sub-limit">
+                              <div className="sidechat-sub-limit-row">
+                                <span className="sidechat-sub-limit-label">{win.label}</span>
+                                <span className="sidechat-sub-limit-pct">{win.usedPercent}%</span>
+                              </div>
+                              <div
+                                className="sidechat-sub-limit-bar"
+                                role="progressbar"
+                                aria-label={win.label}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={win.usedPercent}
+                              >
+                                <div
+                                  className={`sidechat-sub-limit-fill${
+                                    win.status && win.status !== 'ok' ? ` ${win.status}` : ''
+                                  }`}
+                                  style={{ width: `${win.usedPercent}%` }}
+                                />
+                              </div>
+                              {win.resetAt !== undefined && (
+                                <div className="sidechat-sub-limit-meta">
+                                  {formatLimitReset(win.resetAt)}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                          {activeSubscriptionLimits.credits &&
+                            (activeSubscriptionLimits.credits.unlimited ||
+                              activeSubscriptionLimits.credits.hasCredits) && (
+                              <div className="sidechat-sub-limit-meta">
+                                {activeSubscriptionLimits.credits.unlimited
+                                  ? 'Extra credits: Unlimited'
+                                  : activeSubscriptionLimits.credits.balance
+                                    ? `Extra credits: ${activeSubscriptionLimits.credits.balance}`
+                                    : 'Extra credits available'}
+                              </div>
+                            )}
+                        </div>
+                      ) : (
+                        <p className="meta" style={{ margin: 0, fontSize: '0.78rem' }}>
+                          {limitsRefreshing
+                            ? 'Loading subscription limits…'
+                            : 'No subscription limits loaded yet.'}
+                        </p>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>,
               document.body
             )}

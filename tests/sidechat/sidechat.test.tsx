@@ -984,6 +984,203 @@ describe('SideChatPanel', () => {
     ).toBe('true')
   })
 
+  it('displays provider subscription limits in the Session Stats popover and refreshes on demand', async () => {
+    const now = Date.now()
+    let resolveAutoRefresh: ((value: unknown) => void) | null = null
+    const refreshSubscriptionLimits = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveAutoRefresh = resolve
+          })
+      )
+      .mockResolvedValueOnce({
+        providerId: 'openai-codex',
+        planLabel: 'Plus',
+        windows: [
+          {
+            id: 'primary',
+            label: '5h limit',
+            usedPercent: 55,
+            resetAt: now + 3_600_000,
+            windowSeconds: 18000,
+            status: 'ok' as const
+          }
+        ],
+        source: 'api' as const,
+        updatedAt: now + 1000
+      })
+
+    ;(window as unknown as { piframe?: unknown }).piframe = {
+      pi: {
+        refreshSubscriptionLimits
+      }
+    }
+
+    const baseLiveState = {
+      sessionId: 'session-1',
+      sessionFile: '/tmp/session-1.jsonl',
+      model: {
+        provider: 'openai-codex',
+        id: 'gpt-5.1-codex',
+        name: 'GPT-5.1 Codex',
+        reasoning: true,
+        input: ['text' as const],
+        contextWindow: 200000,
+        maxTokens: 16384,
+        available: true
+      },
+      thinkingLevel: 'medium' as const,
+      availableThinkingLevels: ['off' as const, 'medium' as const, 'high' as const],
+      isStreaming: false,
+      isCompacting: false,
+      steeringMode: 'one-at-a-time' as const,
+      followUpMode: 'one-at-a-time' as const,
+      autoCompactionEnabled: true,
+      pendingMessageCount: 0,
+      stats: {
+        userMessages: 2,
+        assistantMessages: 2,
+        toolCalls: 4,
+        totalMessages: 4,
+        tokens: { input: 1000, output: 500, cacheRead: 0, cacheWrite: 0, total: 1500 },
+        cost: 0
+      },
+      canRefreshSubscriptionLimits: true,
+      subscriptionLimits: {
+        providerId: 'openai-codex',
+        planLabel: 'Plus',
+        windows: [
+          {
+            id: 'primary',
+            label: '5h limit',
+            usedPercent: 42,
+            resetAt: now + 7_800_000,
+            windowSeconds: 18000,
+            status: 'ok' as const
+          },
+          {
+            id: 'secondary',
+            label: 'Weekly limit',
+            usedPercent: 85,
+            resetAt: now - 60_000, // Past timestamp must render "Resetting", never negative!
+            windowSeconds: 604800,
+            status: 'warning' as const
+          }
+        ],
+        source: 'headers' as const,
+        updatedAt: now
+      }
+    }
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({ liveState: baseLiveState })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    // Open Session Controls & Stats popover: renders cached snapshot immediately and triggers auto-refresh for expired window.
+    const moreBtn = container.querySelector<HTMLButtonElement>('button.sidechat-more')!
+    act(() => {
+      moreBtn.click()
+    })
+
+    const popover = document.body.querySelector('.sidechat-session-popover')!
+    expect(popover).not.toBeNull()
+    expect(popover.textContent).toContain('Subscription Limits')
+    expect(popover.textContent).toContain('Plus')
+    expect(popover.textContent).toContain('5h limit')
+    expect(popover.textContent).toContain('42%')
+    expect(popover.textContent).toContain('Weekly limit')
+    expect(popover.textContent).toContain('85%')
+    expect(popover.textContent).toContain('Resetting')
+    expect(popover.textContent).not.toContain('resets in -')
+    expect(refreshSubscriptionLimits).toHaveBeenCalledWith('openai-codex', false)
+
+    // Complete auto-refresh (returns null -> keeps cached snapshot, re-enables Refresh button).
+    await act(async () => {
+      resolveAutoRefresh!(null)
+      await Promise.resolve()
+    })
+
+    // Clicking Refresh button forces a live fetch and updates displayed percentage.
+    const refreshBtn = popover.querySelector<HTMLButtonElement>(
+      'button[aria-label="Refresh subscription limits"]'
+    )!
+    expect(refreshBtn).not.toBeNull()
+    await act(async () => {
+      refreshBtn.click()
+      await Promise.resolve()
+    })
+    expect(refreshSubscriptionLimits).toHaveBeenCalledWith('openai-codex', true)
+    expect(popover.textContent).toContain('55%')
+  })
+
+  it('hides the Subscription Limits section when the active provider has no limits and cannot refresh', () => {
+    const baseLiveState = {
+      sessionId: 'session-1',
+      sessionFile: '/tmp/session-1.jsonl',
+      model: {
+        provider: 'anthropic',
+        id: 'claude-sonnet-4-5',
+        name: 'Claude Sonnet 4.5',
+        reasoning: true,
+        input: ['text' as const],
+        contextWindow: 200000,
+        maxTokens: 8192,
+        available: true
+      },
+      thinkingLevel: 'medium' as const,
+      availableThinkingLevels: ['off' as const, 'medium' as const, 'high' as const],
+      isStreaming: false,
+      isCompacting: false,
+      steeringMode: 'one-at-a-time' as const,
+      followUpMode: 'one-at-a-time' as const,
+      autoCompactionEnabled: true,
+      pendingMessageCount: 0,
+      canRefreshSubscriptionLimits: false,
+      subscriptionLimits: null
+    }
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({ liveState: baseLiveState })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const moreBtn = container.querySelector<HTMLButtonElement>('button.sidechat-more')!
+    act(() => {
+      moreBtn.click()
+    })
+
+    const popover = document.body.querySelector('.sidechat-session-popover')!
+    expect(popover).not.toBeNull()
+    expect(popover.textContent).not.toContain('Subscription Limits')
+  })
+
   it('fetches full tool output on demand when expanding a truncated tool card and caches the result', async () => {
     const fullOutput = 'START full untruncated payload END'
     const getToolResultOutput = vi.fn(async () => fullOutput)

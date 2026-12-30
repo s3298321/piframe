@@ -92,4 +92,17 @@ describe('Chat layout CSS constraints', () => {
       /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.chat-thinking-toggle[\s\S]*?\.chat-thinking\.streaming\s+\.chat-thinking-label[\s\S]*?animation:\s*none;[\s\S]*?transition:\s*none;/
     )
   })
+
+  it('styles provider subscription limit bars with theme accent, warning, and error variables', () => {
+    const stylesCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/styles.css'),
+      'utf8'
+    )
+
+    expect(stylesCss).toMatch(/\.sidechat-sub-limits\s*\{/)
+    expect(stylesCss).toMatch(/\.sidechat-sub-limit-bar\s*\{/)
+    expect(stylesCss).toMatch(/\.sidechat-sub-limit-fill\s*\{[^}]*background:\s*var\(--accent\);/)
+    expect(stylesCss).toMatch(/\.sidechat-sub-limit-fill\.warning\s*\{[^}]*background:\s*var\(--warn\);/)
+    expect(stylesCss).toMatch(/\.sidechat-sub-limit-fill\.exceeded\s*\{[^}]*background:\s*var\(--err\);/)
+  })
 })
