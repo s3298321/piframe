@@ -733,4 +733,161 @@ describe('buildFloorSceneGroup', () => {
     expect(mapTexSpy).toHaveBeenCalledTimes(1)
     expect(normalTexSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('miters L-corners and trims T-junction walls in 3D to prevent overlapping coplanar wall faces', () => {
+    const materials = new MaterialCache()
+    const makeWallLocal = (
+      id: string,
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      thicknessMm: number
+    ): Wall => ({
+      id,
+      start: { x: x1, y: y1 },
+      end: { x: x2, y: y2 },
+      thicknessMm,
+      core: { material: 'concrete', loadBearing: thicknessMm >= 200 },
+      leftFinish: { material: 'plaster', color: '#f2f0eb' },
+      rightFinish: { material: 'plaster', color: '#f2f0eb' }
+    })
+    const wTop = makeWallLocal('w-top', 0, 0, 4000, 0, 200)
+    const wLeft = makeWallLocal('w-left', 0, 0, 0, 3000, 200)
+    const wPart = makeWallLocal('w-part', 2000, 0, 2000, 3000, 100)
+    const floor: Floor = {
+      id: 'floor-miter',
+      name: 'Miter Test',
+      levelIndex: 0,
+      elevationMm: 0,
+      ceilingHeightMm: 2700,
+      slabThicknessMm: 200,
+      walls: [wTop, wLeft, wPart],
+      openings: [],
+      rooms: [],
+      utilityPoints: [],
+      utilityRuns: [],
+      furniture: [],
+      annotations: []
+    }
+
+    const group = buildFloorSceneGroup({
+      floors: [floor],
+      activeFloorId: floor.id,
+      showAllFloors: false,
+      layers: defaultLayers(),
+      cameraMode: 'orbit',
+      xray: false,
+      materials
+    })
+    group.updateMatrixWorld(true)
+
+    // Inspect w-top local geometry at start corner (0,0): outer left face (z=-0.1) extends to x=-0.1, inner right face (z=+0.1) starts at x=+0.1
+    const topWallGroup = group.getObjectByName('wall:w-top')!
+    const topMesh = topWallGroup.children.find((c) => c instanceof THREE.Mesh) as THREE.Mesh
+    const topPos = topMesh.geometry.getAttribute('position')
+    let minXOnLeftFace = Infinity
+    let minXOnRightFace = Infinity
+    for (let i = 0; i < topPos.count; i++) {
+      const x = topPos.getX(i)
+      const z = topPos.getZ(i)
+      if (Math.abs(z - -0.1) < 1e-3) minXOnLeftFace = Math.min(minXOnLeftFace, x)
+      if (Math.abs(z - 0.1) < 1e-3) minXOnRightFace = Math.min(minXOnRightFace, x)
+    }
+    expect(minXOnLeftFace).toBeCloseTo(-0.1, 3)
+    expect(minXOnRightFace).toBeCloseTo(0.1, 3)
+
+    // Inspect T-junction partition w-part: world min Z must start cleanly at or past w-top's inner face (0.1 m), not 0.0 m
+    const partWallGroup = group.getObjectByName('wall:w-part')!
+    const partBox = new THREE.Box3().setFromObject(partWallGroup)
+    expect(partBox.min.z).toBeGreaterThanOrEqual(0.1)
+
+    disposeObject3D(group)
+    materials.dispose()
+  })
+
+  it('produces zero coplanar overlapping faces across sibling meshes in all 37 parametric furniture presets', () => {
+    const materials = new MaterialCache()
+    const presets = Object.keys(FURNITURE_CATALOG) as FurniturePreset[]
+    const COPLANAR_EPS = 0.0005
+    const OVERLAP_EPS = 0.002
+    const violations: string[] = []
+
+    for (const preset of presets) {
+      const spec = FURNITURE_CATALOG[preset]
+      const item: FurnitureItem = {
+        id: `zfight-${preset}`,
+        name: spec.label,
+        category: spec.category,
+        preset,
+        x: 0,
+        y: 0,
+        elevationMm: 0,
+        rotationDeg: 0,
+        widthMm: spec.defaultWidthMm,
+        depthMm: spec.defaultDepthMm,
+        heightMm: spec.defaultHeightMm,
+        material: spec.defaultMaterial,
+        color: spec.defaultColor,
+        secondaryColor: spec.defaultSecondaryColor
+      }
+
+      const group = buildParametricFurnitureGroup(item, materials)
+      group.updateMatrixWorld(true)
+
+      const boxes: Array<{ idx: number; box: THREE.Box3 }> = []
+      let idx = 0
+      group.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return
+        // Only check axis-aligned meshes (non-rotated) where Box3 equals exact face planes
+        const isAxisAligned =
+          Math.abs(child.rotation.x % (Math.PI / 2)) < 1e-4 &&
+          Math.abs(child.rotation.y % (Math.PI / 2)) < 1e-4 &&
+          Math.abs(child.rotation.z % (Math.PI / 2)) < 1e-4
+        if (!isAxisAligned) return
+        if (child.geometry instanceof THREE.SphereGeometry) return
+        boxes.push({ idx: idx++, box: new THREE.Box3().setFromObject(child) })
+      })
+
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i].box
+          const b = boxes[j].box
+          const ox = Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x)
+          const oy = Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y)
+          const oz = Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z)
+
+          if (ox > OVERLAP_EPS && oz > OVERLAP_EPS) {
+            if (Math.abs(a.max.y - b.max.y) < COPLANAR_EPS) {
+              violations.push(`${preset}[${i},${j}] coplanar max.y=${a.max.y.toFixed(4)}`)
+            }
+            if (a.min.y > 0.002 && Math.abs(a.min.y - b.min.y) < COPLANAR_EPS) {
+              violations.push(`${preset}[${i},${j}] coplanar min.y=${a.min.y.toFixed(4)}`)
+            }
+          }
+          if (oy > OVERLAP_EPS && oz > OVERLAP_EPS) {
+            if (Math.abs(a.max.x - b.max.x) < COPLANAR_EPS) {
+              violations.push(`${preset}[${i},${j}] coplanar max.x=${a.max.x.toFixed(4)}`)
+            }
+            if (Math.abs(a.min.x - b.min.x) < COPLANAR_EPS) {
+              violations.push(`${preset}[${i},${j}] coplanar min.x=${a.min.x.toFixed(4)}`)
+            }
+          }
+          if (ox > OVERLAP_EPS && oy > OVERLAP_EPS) {
+            if (Math.abs(a.max.z - b.max.z) < COPLANAR_EPS) {
+              violations.push(`${preset}[${i},${j}] coplanar max.z=${a.max.z.toFixed(4)}`)
+            }
+            if (Math.abs(a.min.z - b.min.z) < COPLANAR_EPS) {
+              violations.push(`${preset}[${i},${j}] coplanar min.z=${a.min.z.toFixed(4)}`)
+            }
+          }
+        }
+      }
+
+      disposeObject3D(group)
+    }
+
+    expect(violations).toEqual([])
+    materials.dispose()
+  })
 })

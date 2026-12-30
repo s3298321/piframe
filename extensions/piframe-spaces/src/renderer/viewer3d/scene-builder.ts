@@ -16,7 +16,11 @@
 
 import * as THREE from 'three'
 import { UTILITY_RUN_SPECS, UTILITY_SYSTEM_COLORS } from '../../shared/catalog'
-import { wallLengthMm, wallTangentAndNormals } from '../../shared/geometry'
+import { computeWallMiterPolygons, wallLengthMm, wallTangentAndNormals } from '../../shared/geometry'
+
+type WallMiterGeometry = ReturnType<typeof computeWallMiterPolygons> extends Map<string, infer V>
+  ? V
+  : never
 import type {
   CameraMode3D,
   DiffItem,
@@ -202,11 +206,43 @@ function mergeAndPartitionWallGeometries(parts: THREE.BufferGeometry[]): THREE.B
   return out
 }
 
+interface WallMiterBounds {
+  xLeftStart: number
+  xRightStart: number
+  xLeftEnd: number
+  xRightEnd: number
+}
+
+function applyWallMiterToGeometry(
+  raw: THREE.BufferGeometry,
+  wallLenM: number,
+  thicknessM: number,
+  miter: WallMiterBounds
+): THREE.BufferGeometry {
+  const g = raw.index ? raw.toNonIndexed() : raw.clone()
+  const pos = g.getAttribute('position')
+  const END_EPS = 1e-4
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i)
+    const z = pos.getZ(i)
+    const u = Math.max(0, Math.min(1, (z + thicknessM * 0.5) / thicknessM))
+    if (Math.abs(x) < END_EPS) {
+      pos.setX(i, miter.xLeftStart + (miter.xRightStart - miter.xLeftStart) * u)
+    } else if (Math.abs(x - wallLenM) < END_EPS) {
+      pos.setX(i, miter.xLeftEnd + (miter.xRightEnd - miter.xLeftEnd) * u)
+    }
+  }
+  pos.needsUpdate = true
+  g.computeVertexNormals()
+  return g
+}
+
 function buildWallGeometryWithOpenings(
   wallLenM: number,
   renderHeightM: number,
   thicknessM: number,
-  rects: ClampedOpeningRect[]
+  rects: ClampedOpeningRect[],
+  miter?: WallMiterBounds
 ): THREE.BufferGeometry {
   const EDGE_EPS = 0.002
 
@@ -298,7 +334,13 @@ function buildWallGeometryWithOpenings(
       steps: 1
     })
     extruded.translate(0, 0, -thicknessM * 0.5)
-    parts.push(extruded)
+    if (miter) {
+      const mitered = applyWallMiterToGeometry(extruded, wallLenM, thicknessM, miter)
+      extruded.dispose()
+      parts.push(mitered)
+    } else {
+      parts.push(extruded)
+    }
   }
 
   if (parts.length === 0) {
@@ -328,41 +370,47 @@ function buildOpeningFixture(
   const frameMat = materials.getOpeningFrameMaterial(opening.frameColor)
   const frameThick = Math.min(0.055, ow * 0.1)
   const frameDepth = Math.min(thicknessM + 0.012, thicknessM * 1.12)
+  const REVEAL_GAP = 0.001
 
-  // Left & right jambs
-  const jambGeomL = new THREE.BoxGeometry(frameThick, oh, frameDepth)
+  // Left & right jambs (inset 1 mm from wall cutout reveal to avoid coplanar Z-fighting)
+  const jambH = Math.max(0.01, oh - REVEAL_GAP * 2)
+  const jambGeomL = new THREE.BoxGeometry(frameThick, jambH, frameDepth)
   const jambL = new THREE.Mesh(jambGeomL, frameMat)
-  jambL.position.set(x0 + frameThick * 0.5, cy, 0)
+  jambL.position.set(x0 + REVEAL_GAP + frameThick * 0.5, cy, 0)
   group.add(jambL)
 
-  const jambGeomR = new THREE.BoxGeometry(frameThick, oh, frameDepth)
+  const jambGeomR = new THREE.BoxGeometry(frameThick, jambH, frameDepth)
   const jambR = new THREE.Mesh(jambGeomR, frameMat)
-  jambR.position.set(x1 - frameThick * 0.5, cy, 0)
+  jambR.position.set(x1 - REVEAL_GAP - frameThick * 0.5, cy, 0)
   group.add(jambR)
 
-  // Top header (skip if sliced open by cutaway plane)
+  // Top header (spans cleanly between jambs; skip if sliced open by cutaway plane)
+  const headerW = Math.max(0.01, ow - (frameThick + REVEAL_GAP) * 2)
   if (!clippedTop) {
-    const header = new THREE.Mesh(new THREE.BoxGeometry(ow, frameThick, frameDepth), frameMat)
-    header.position.set(cx, y1 - frameThick * 0.5, 0)
+    const header = new THREE.Mesh(new THREE.BoxGeometry(headerW, frameThick, frameDepth), frameMat)
+    header.position.set(cx, y1 - REVEAL_GAP - frameThick * 0.5, 0)
     group.add(header)
   }
 
-  const innerW = Math.max(0.02, ow - frameThick * 2)
-  const innerH = Math.max(0.02, oh - (clippedTop ? 0 : frameThick) - (opening.kind === 'window' || opening.kind === 'floor-window' ? frameThick : 0))
+  const innerW = Math.max(0.02, ow - (frameThick + REVEAL_GAP) * 2)
+  const innerH = Math.max(
+    0.02,
+    oh - REVEAL_GAP * 2 - (clippedTop ? 0 : frameThick) - (opening.kind === 'window' || opening.kind === 'floor-window' ? frameThick : 0)
+  )
 
   if (opening.kind === 'window' || opening.kind === 'floor-window') {
     const sill = new THREE.Mesh(
       new THREE.BoxGeometry(ow + 0.02, frameThick, frameDepth + 0.03),
       frameMat
     )
-    sill.position.set(cx, y0 + frameThick * 0.5, 0)
+    sill.position.set(cx, y0 + REVEAL_GAP + frameThick * 0.5, 0)
     group.add(sill)
 
     const glass = new THREE.Mesh(
       new THREE.BoxGeometry(innerW, innerH, 0.014),
       materials.getGlassMaterial()
     )
-    const glassCenterY = y0 + frameThick + innerH * 0.5
+    const glassCenterY = y0 + REVEAL_GAP + frameThick + innerH * 0.5
     glass.position.set(cx, glassCenterY, 0)
     glass.renderOrder = 3
     group.add(glass)
@@ -406,13 +454,58 @@ function buildOpeningFixture(
   return group
 }
 
+function computeSafeWallMiterBounds(
+  wall: Wall,
+  frame: ReturnType<typeof wallTangentAndNormals>,
+  wallLenM: number,
+  rects: ClampedOpeningRect[],
+  miterGeom?: WallMiterGeometry
+): WallMiterBounds | undefined {
+  if (!miterGeom) return undefined
+  const proj = (pt: { x: number; y: number }) =>
+    ((pt.x - wall.start.x) * frame.tx + (pt.y - wall.start.y) * frame.ty) / 1000
+
+  let xLeftStart = proj(miterGeom.leftStart)
+  let xRightStart = proj(miterGeom.rightStart)
+  let xLeftEnd = proj(miterGeom.leftEnd)
+  let xRightEnd = proj(miterGeom.rightEnd)
+
+  // Pull flat T-junction butt-ends back by 0.8 mm so the butt cap never Z-fights with the host wall finish face
+  const T_PULLBACK = 0.0008
+  if (Math.abs(xLeftStart - xRightStart) < 0.001 && xLeftStart > 0.005) {
+    xLeftStart += T_PULLBACK
+    xRightStart += T_PULLBACK
+  }
+  if (Math.abs(xLeftEnd - xRightEnd) < 0.001 && xLeftEnd < wallLenM - 0.005) {
+    xLeftEnd -= T_PULLBACK
+    xRightEnd -= T_PULLBACK
+  }
+
+  // Clamp against hosted openings so mitered endcaps never cut across an opening
+  if (rects.length > 0) {
+    const minOpenX = Math.min(...rects.map((r) => r.x0)) - 0.005
+    const maxOpenX = Math.max(...rects.map((r) => r.x1)) + 0.005
+    xLeftStart = Math.min(xLeftStart, minOpenX)
+    xRightStart = Math.min(xRightStart, minOpenX)
+    xLeftEnd = Math.max(xLeftEnd, maxOpenX)
+    xRightEnd = Math.max(xRightEnd, maxOpenX)
+  }
+
+  // Ensure wall never inverts along either face
+  if (xLeftStart >= xLeftEnd - 0.01 || xRightStart >= xRightEnd - 0.01) {
+    return undefined
+  }
+  return { xLeftStart, xRightStart, xLeftEnd, xRightEnd }
+}
+
 function buildWallAndOpenings(
   wall: Wall,
   openings: Opening[],
   floor: Floor,
   floorElevM: number,
   params: BuildFloorSceneParams,
-  diffMap: Map<string, DiffItem>
+  diffMap: Map<string, DiffItem>,
+  miterGeom?: WallMiterGeometry
 ): THREE.Group | null {
   const frame = wallTangentAndNormals(wall)
   if (frame.lengthMm < 1) return null
@@ -436,7 +529,8 @@ function buildWallAndOpenings(
   // Align local +X -> (tx, 0, ty), +Z -> (-ty, 0, tx) = rightNormal, -Z -> (ty, 0, -tx) = leftNormal
   wallGroup.rotation.y = -Math.atan2(frame.ty, frame.tx)
 
-  const wallGeom = buildWallGeometryWithOpenings(wallLenM, renderHeightM, thicknessM, clampedRects)
+  const safeMiter = computeSafeWallMiterBounds(wall, frame, wallLenM, clampedRects, miterGeom)
+  const wallGeom = buildWallGeometryWithOpenings(wallLenM, renderHeightM, thicknessM, clampedRects, safeMiter)
   const leftMat = params.layers.wallFinishes
     ? params.materials.getWallFinishMaterial(wall.leftFinish, { xray: params.xray })
     : params.materials.getWallCoreMaterial(wall.core.material, { xray: params.xray })
@@ -617,12 +711,16 @@ function buildUtilityPointMesh(
 
   const mat = materials.getOpaqueUtilityMaterial(UTILITY_SYSTEM_COLORS[point.system])
   let geom: THREE.BufferGeometry
+  let depthAlongNormalM = 0.04
   if (point.kind === 'radiator') {
-    geom = new THREE.BoxGeometry(0.65, 0.5, 0.08)
+    depthAlongNormalM = 0.08
+    geom = new THREE.BoxGeometry(0.65, 0.5, depthAlongNormalM)
   } else if (point.kind === 'ac-unit') {
-    geom = new THREE.BoxGeometry(0.75, 0.24, 0.18)
+    depthAlongNormalM = 0.18
+    geom = new THREE.BoxGeometry(0.75, 0.24, depthAlongNormalM)
   } else if (point.kind === 'breaker-panel' || point.kind === 'boiler' || point.kind === 'manifold') {
-    geom = new THREE.BoxGeometry(0.32, 0.42, 0.12)
+    depthAlongNormalM = 0.12
+    geom = new THREE.BoxGeometry(0.32, 0.42, depthAlongNormalM)
   } else if (
     point.kind === 'ceiling-light' ||
     point.kind === 'recessed-spot' ||
@@ -630,15 +728,22 @@ function buildUtilityPointMesh(
     point.kind === 'vent-supply' ||
     point.kind === 'vent-exhaust'
   ) {
+    depthAlongNormalM = 0
     geom = new THREE.CylinderGeometry(0.09, 0.09, 0.045, 16)
   } else if (point.kind === 'cold-water' || point.kind === 'hot-water' || point.kind === 'drain' || point.kind === 'shutoff-valve') {
-    geom = new THREE.CylinderGeometry(0.032, 0.032, 0.06, 12)
+    depthAlongNormalM = 0.06
+    geom = new THREE.CylinderGeometry(0.032, 0.032, depthAlongNormalM, 12)
     geom.rotateX(Math.PI / 2)
   } else {
-    geom = new THREE.BoxGeometry(0.09, 0.09, 0.04)
+    depthAlongNormalM = 0.04
+    geom = new THREE.BoxGeometry(0.09, 0.09, depthAlongNormalM)
   }
 
   const mesh = new THREE.Mesh(geom, mat)
+  if (point.wallId && depthAlongNormalM > 0) {
+    // Push outward along local +Z (wall normal) so the fixture sits cleanly proud of the wall finish
+    mesh.position.z = depthAlongNormalM * 0.5 + 0.002
+  }
   mesh.userData.entity = { kind: 'utility-point', id: point.id }
   mesh.renderOrder = 9
   group.add(mesh)
@@ -718,7 +823,8 @@ function buildFloorGroup(
     }
   }
 
-  // 2. Walls & hosted openings
+  // 2. Walls & hosted openings (mitered at L-corners and trimmed at T-junctions to avoid 3D Z-fighting)
+  const wallMiters = computeWallMiterPolygons(floor.walls)
   for (const wall of floor.walls) {
     const wg = buildWallAndOpenings(
       wall,
@@ -726,7 +832,8 @@ function buildFloorGroup(
       floor,
       floorElevM,
       params,
-      diffMap
+      diffMap,
+      wallMiters.get(wall.id)
     )
     if (wg) floorGroup.add(wg)
   }

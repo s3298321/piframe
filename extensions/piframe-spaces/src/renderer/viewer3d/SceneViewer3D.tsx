@@ -184,7 +184,7 @@ export function SceneViewer3D({
     const scene = new THREE.Scene()
     sceneRef.current = scene
 
-    const camera = new THREE.PerspectiveCamera(48, 1, 0.05, 250)
+    const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 160)
     camera.position.set(6, 5, 6)
     cameraRef.current = camera
 
@@ -214,7 +214,8 @@ export function SceneViewer3D({
     dirLight.shadow.camera.right = shadowExtent
     dirLight.shadow.camera.top = shadowExtent
     dirLight.shadow.camera.bottom = -shadowExtent
-    dirLight.shadow.bias = -0.0005
+    dirLight.shadow.bias = -0.0004
+    dirLight.shadow.normalBias = 0.025
     scene.add(dirLight)
 
     const fillLight = new THREE.DirectionalLight(0xdce6f5, 0.4)
@@ -222,7 +223,7 @@ export function SceneViewer3D({
     scene.add(fillLight)
 
     const grid = new THREE.GridHelper(32, 32, 0x5f6672, 0x3f444d)
-    grid.position.y = -0.002
+    grid.position.y = -0.205
     scene.add(grid)
     gridRef.current = grid
 
@@ -508,12 +509,13 @@ export function SceneViewer3D({
       isDark ? 0x454954 : 0xb8bec8,
       isDark ? 0x2c2f37 : 0xd5dae2
     )
-    grid.position.y = activeFloorElevM - 0.002
+    const slabDepthM = Math.max(0.02, Math.min(0.25, (activeFloor?.slabThicknessMm || 200) / 1000))
+    grid.position.y = activeFloorElevM - slabDepthM - 0.005
     grid.visible = layers.grid
     scene.add(grid)
     gridRef.current = grid
     needsRenderRef.current = true
-  }, [themeAppearance, activeFloorElevM, layers.grid])
+  }, [themeAppearance, activeFloorElevM, activeFloor?.slabThicknessMm, layers.grid])
 
   // Asynchronously load any missing custom GLB assets when readAsset is provided.
   // Guarded by component-lifetime `mountedRef` so prop updates do not drop in-flight loads.
