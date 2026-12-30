@@ -220,12 +220,23 @@ describe('wall-render', () => {
     // Solid core segments split around opening cutout
     expect(top.coreSegments.length).toBe(2)
 
-    // Door leaf + 90-degree swing arc
+    // Door leaf + 90-degree swing arc + theme-aware default frameColor
     expect(bottom.openings).toHaveLength(1)
     expect(bottom.openings[0].kind).toBe('door')
+    expect(bottom.openings[0].frameColor).toBe('var(--fg)')
     expect(bottom.openings[0].doorLeaves).toHaveLength(1)
     expect(bottom.openings[0].swingArcs).toHaveLength(1)
     expect(bottom.openings[0].swingArcs[0]).toContain('A 900 900')
+  })
+
+  it('preserves explicit opening frameColor overrides while defaulting omitted colors to var(--fg)', () => {
+    const wall = makeWall('w1', 0, 0, 4000, 0, 150, false)
+    const [data] = buildWallRenderData([wall], [
+      { id: 'op-default', wallId: 'w1', kind: 'window', offsetMm: 300, widthMm: 800, heightMm: 1000, sillHeightMm: 900 },
+      { id: 'op-custom', wallId: 'w1', kind: 'door', offsetMm: 2000, widthMm: 900, heightMm: 2100, sillHeightMm: 0, frameColor: '#123456' }
+    ])
+    expect(data.openings.find((o) => o.openingId === 'op-default')?.frameColor).toBe('var(--fg)')
+    expect(data.openings.find((o) => o.openingId === 'op-custom')?.frameColor).toBe('#123456')
   })
 
   it('supports double-door, sliding-door, and pocket-door descriptors', () => {
@@ -753,5 +764,251 @@ describe('PlanCanvas2D', () => {
     expect(topWall.start).not.toEqual({ x: 0, y: 0 })
     expect(leftWall.end).toEqual(topWall.start)
     expect(nextFloor.rooms[0].polygon[0]).toEqual(topWall.start)
+  })
+
+  it('drags a wall endpoint incrementally across multiple frames without snapping back to neighbors or previous frame', () => {
+    const floor = makeRoomFloor()
+    const onCommitFloor = vi.fn()
+
+    act(() => {
+      root.render(
+        <PlanCanvas2D
+          floor={floor}
+          displayUnit="mm"
+          activeTool="select"
+          layers={ALL_LAYERS}
+          selection={{ kind: 'wall', id: 'w-top' }}
+          hoveredWallFace={null}
+          diff={null}
+          isReadOnly={false}
+          traceAssetUrl={null}
+          calibrationMode={false}
+          onSelect={vi.fn()}
+          onCommitFloor={onCommitFloor}
+          onRequestSplitWall={vi.fn()}
+          onCompleteCalibration={vi.fn()}
+          onClearTool={vi.fn()}
+        />
+      )
+    })
+
+    const svg = container.querySelector('svg[data-plan-canvas]')!
+    const rootGroup = svg.querySelector('g[transform]')!
+    const match = /translate\(([-\d.]+)\s+([-\d.]+)\)\s*scale\(([-\d.]+)\)/.exec(
+      rootGroup.getAttribute('transform') ?? ''
+    )!
+    const tx = Number(match[1])
+    const ty = Number(match[2])
+    const scale = Number(match[3])
+    const toScreen = (x: number, y: number) => ({ x: x * scale + tx, y: y * scale + ty })
+
+    const startScreen = toScreen(0, 0)
+    const handle = container.querySelector('[data-wall-handle="w-top-start"]')!
+
+    act(() => {
+      dispatchPointer(handle, 'pointerdown', { clientX: startScreen.x, clientY: startScreen.y })
+      dispatchPointer(window, 'pointermove', {
+        clientX: startScreen.x + 20,
+        clientY: startScreen.y,
+        altKey: true
+      })
+    })
+    const frame1X = Number(container.querySelector('[data-wall-handle="w-top-start"]')!.getAttribute('cx'))
+    expect(frame1X).toBeGreaterThan(50)
+
+    act(() => {
+      dispatchPointer(window, 'pointermove', {
+        clientX: startScreen.x + 40,
+        clientY: startScreen.y,
+        altKey: true
+      })
+    })
+    const frame2X = Number(container.querySelector('[data-wall-handle="w-top-start"]')!.getAttribute('cx'))
+    expect(frame2X).toBeGreaterThan(frame1X + 50)
+
+    act(() => {
+      dispatchPointer(window, 'pointerup', {
+        clientX: startScreen.x + 40,
+        clientY: startScreen.y,
+        altKey: true
+      })
+    })
+
+    expect(onCommitFloor).toHaveBeenCalledTimes(1)
+    const nextFloor = onCommitFloor.mock.calls[0][0] as Floor
+    expect(nextFloor.walls.find((w) => w.id === 'w-top')!.start.x).toBeCloseTo(frame2X, 0)
+    expect(nextFloor.walls.find((w) => w.id === 'w-left')!.end.x).toBeCloseTo(frame2X, 0)
+  })
+
+  it('defers start-point T-junction splits until commit and calls onCommitFloor before onRequestSplitWall', () => {
+    const floor: Floor = {
+      ...makeRoomFloor(),
+      walls: [makeWall('w-main', 0, 0, 4000, 0, 200, true)],
+      openings: [],
+      rooms: [],
+      utilityPoints: [],
+      utilityRuns: [],
+      furniture: [],
+      annotations: []
+    }
+    const callOrder: string[] = []
+    const onCommitFloor = vi.fn(() => callOrder.push('commit'))
+    const onRequestSplitWall = vi.fn(() => callOrder.push('split'))
+
+    act(() => {
+      root.render(
+        <PlanCanvas2D
+          floor={floor}
+          displayUnit="mm"
+          activeTool="wall"
+          layers={ALL_LAYERS}
+          selection={null}
+          hoveredWallFace={null}
+          diff={null}
+          isReadOnly={false}
+          traceAssetUrl={null}
+          calibrationMode={false}
+          onSelect={vi.fn()}
+          onCommitFloor={onCommitFloor}
+          onRequestSplitWall={onRequestSplitWall}
+          onCompleteCalibration={vi.fn()}
+          onClearTool={vi.fn()}
+        />
+      )
+    })
+
+    const svg = container.querySelector('svg[data-plan-canvas]')!
+    const rootGroup = svg.querySelector('g[transform]')!
+    const match = /translate\(([-\d.]+)\s+([-\d.]+)\)\s*scale\(([-\d.]+)\)/.exec(
+      rootGroup.getAttribute('transform') ?? ''
+    )!
+    const tx = Number(match[1])
+    const ty = Number(match[2])
+    const scale = Number(match[3])
+    const toScreen = (x: number, y: number) => ({ x: x * scale + tx, y: y * scale + ty })
+
+    const midWall = toScreen(2000, 0)
+    const outside = toScreen(2000, 1500)
+
+    // Starting on an existing wall and hitting Escape must NOT trigger a split
+    act(() => {
+      dispatchPointer(svg, 'pointerdown', { clientX: midWall.x, clientY: midWall.y })
+    })
+    expect(onRequestSplitWall).not.toHaveBeenCalled()
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(onRequestSplitWall).not.toHaveBeenCalled()
+    expect(onCommitFloor).not.toHaveBeenCalled()
+
+    // Committing a T-junction wall calls onCommitFloor FIRST, then onRequestSplitWall
+    act(() => {
+      dispatchPointer(svg, 'pointerdown', { clientX: midWall.x, clientY: midWall.y })
+    })
+    act(() => {
+      dispatchPointer(svg, 'pointerdown', { clientX: outside.x, clientY: outside.y })
+    })
+    expect(callOrder).toEqual(['commit', 'split'])
+    expect(onRequestSplitWall).toHaveBeenCalledWith('w-main', { x: 2000, y: 0 })
+  })
+
+  it('deduplicates trailing vertices when double-clicking to finish utility-run and manual room chains', () => {
+    const emptyFloor: Floor = {
+      ...makeRoomFloor(),
+      walls: [],
+      openings: [],
+      rooms: [],
+      utilityPoints: [],
+      utilityRuns: [],
+      furniture: [],
+      annotations: []
+    }
+    const onCommitFloor = vi.fn()
+
+    act(() => {
+      root.render(
+        <PlanCanvas2D
+          floor={emptyFloor}
+          displayUnit="mm"
+          activeTool="utility-run"
+          layers={ALL_LAYERS}
+          selection={null}
+          hoveredWallFace={null}
+          diff={null}
+          isReadOnly={false}
+          traceAssetUrl={null}
+          calibrationMode={false}
+          onSelect={vi.fn()}
+          onCommitFloor={onCommitFloor}
+          onRequestSplitWall={vi.fn()}
+          onCompleteCalibration={vi.fn()}
+          onClearTool={vi.fn()}
+        />
+      )
+    })
+
+    const svgRun = container.querySelector('svg[data-plan-canvas]')!
+    act(() => {
+      dispatchPointer(svgRun, 'pointerdown', { clientX: 100, clientY: 100 })
+    })
+    act(() => {
+      dispatchPointer(svgRun, 'pointerdown', { clientX: 250, clientY: 100 })
+    })
+    act(() => {
+      // Simulate double-click's duplicate pointerdown at the last vertex
+      dispatchPointer(svgRun, 'pointerdown', { clientX: 250, clientY: 100 })
+    })
+    act(() => {
+      svgRun.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 250, clientY: 100 }))
+    })
+
+    expect(onCommitFloor).toHaveBeenCalledTimes(1)
+    const runFloor = onCommitFloor.mock.calls[0][0] as Floor
+    expect(runFloor.utilityRuns[0].points).toHaveLength(2)
+
+    // Manual room polygon double-click
+    onCommitFloor.mockClear()
+    act(() => {
+      root.render(
+        <PlanCanvas2D
+          floor={emptyFloor}
+          displayUnit="mm"
+          activeTool="room"
+          layers={ALL_LAYERS}
+          selection={null}
+          hoveredWallFace={null}
+          diff={null}
+          isReadOnly={false}
+          traceAssetUrl={null}
+          calibrationMode={false}
+          onSelect={vi.fn()}
+          onCommitFloor={onCommitFloor}
+          onRequestSplitWall={vi.fn()}
+          onCompleteCalibration={vi.fn()}
+          onClearTool={vi.fn()}
+        />
+      )
+    })
+
+    const svgRoom = container.querySelector('svg[data-plan-canvas]')!
+    act(() => {
+      dispatchPointer(svgRoom, 'pointerdown', { clientX: 100, clientY: 100 })
+    })
+    act(() => {
+      dispatchPointer(svgRoom, 'pointerdown', { clientX: 300, clientY: 100 })
+    })
+    act(() => {
+      dispatchPointer(svgRoom, 'pointerdown', { clientX: 300, clientY: 300 })
+    })
+    act(() => {
+      dispatchPointer(svgRoom, 'pointerdown', { clientX: 300, clientY: 300 })
+    })
+    act(() => {
+      svgRoom.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }))
+    })
+
+    expect(onCommitFloor).toHaveBeenCalledTimes(1)
+    const roomFloor = onCommitFloor.mock.calls[0][0] as Floor
+    expect(roomFloor.rooms[0].polygon).toHaveLength(3)
   })
 })

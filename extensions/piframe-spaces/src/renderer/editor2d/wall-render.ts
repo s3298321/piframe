@@ -303,7 +303,7 @@ function buildOpeningRenderData(
     cutoutPointsAttr: pointsToSvgAttr(cutoutPolygon),
     start,
     end,
-    frameColor: opening.frameColor ?? '#4b5563',
+    frameColor: opening.frameColor ?? 'var(--fg)',
     doorLeaves,
     swingArcs,
     tracks,

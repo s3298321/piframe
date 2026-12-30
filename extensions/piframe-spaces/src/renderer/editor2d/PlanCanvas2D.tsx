@@ -156,6 +156,26 @@ const OPENING_DEFAULTS: Record<OpeningKind, { widthMm: number; heightMm: number;
   archway: { widthMm: 1200, heightMm: 2200, sillHeightMm: 0 }
 }
 
+function dedupeConsecutivePoints(points: Point2D[], closeLoop = false): Point2D[] {
+  const out: Point2D[] = []
+  for (const pt of points) {
+    const rounded = { x: roundMm(pt.x), y: roundMm(pt.y) }
+    const prev = out[out.length - 1]
+    if (!prev || Math.hypot(rounded.x - prev.x, rounded.y - prev.y) > COINCIDENT_EPS_MM) {
+      out.push(rounded)
+    }
+  }
+  if (closeLoop) {
+    while (
+      out.length > 1 &&
+      Math.hypot(out[out.length - 1].x - out[0].x, out[out.length - 1].y - out[0].y) <= COINCIDENT_EPS_MM
+    ) {
+      out.pop()
+    }
+  }
+  return out
+}
+
 function makeEntityId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8)
   return `${prefix}-${Date.now().toString(36)}-${rand}`
@@ -399,6 +419,8 @@ export function PlanCanvas2D({
   const svgRef = useRef<SVGSVGElement | null>(null)
   const spaceHeldRef = useRef(false)
   const dragRef = useRef<DragSession | null>(null)
+  const pendingStartSplitRef = useRef<{ wallId: string; point: Point2D } | null>(null)
+  const lastChainClickLocalRef = useRef<Point2D | null>(null)
 
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
     width: DEFAULT_VIEWPORT_W,
@@ -429,6 +451,8 @@ export function PlanCanvas2D({
 
   // Reset tool-in-progress state when floor or tool changes
   useEffect(() => {
+    pendingStartSplitRef.current = null
+    lastChainClickLocalRef.current = null
     setWallChainStart(null)
     setRoomChain([])
     setRunChain([])
@@ -494,6 +518,7 @@ export function PlanCanvas2D({
     (
       raw: Point2D,
       opts?: {
+        walls?: Wall[]
         anchor?: Point2D | null
         excludeWallId?: string
         excludePoint?: Point2D | null
@@ -501,21 +526,23 @@ export function PlanCanvas2D({
         shiftKey?: boolean
       }
     ): SnapResult => {
+      const walls = opts?.walls ?? activeFloor.walls
       const alt = Boolean(opts?.altKey)
       const shift = Boolean(opts?.shiftKey)
       const endpointRadius = Math.max(40, Math.min(260, 12 / view.scale))
       const wallRadius = Math.max(30, Math.min(200, 10 / view.scale))
+      const isExcludedPoint = (pt: Point2D): boolean =>
+        Boolean(
+          opts?.excludePoint &&
+            Math.hypot(pt.x - opts.excludePoint.x, pt.y - opts.excludePoint.y) <= COINCIDENT_EPS_MM
+        )
 
       if (!alt) {
         let bestEnd: Point2D | null = null
         let bestDist = endpointRadius
-        for (const w of activeFloor.walls) {
+        for (const w of walls) {
           for (const endPt of [w.start, w.end]) {
-            if (
-              opts?.excludeWallId === w.id &&
-              opts?.excludePoint &&
-              Math.hypot(endPt.x - opts.excludePoint.x, endPt.y - opts.excludePoint.y) <= COINCIDENT_EPS_MM
-            ) {
+            if (isExcludedPoint(endPt)) {
               continue
             }
             const d = Math.hypot(raw.x - endPt.x, raw.y - endPt.y)
@@ -531,8 +558,9 @@ export function PlanCanvas2D({
 
         // Wall centerline snap (for T-junction splits & wall-attached utility points)
         let bestWallHit: { wall: Wall; proj: ReturnType<typeof projectPointToSegment> } | null = null
-        for (const w of activeFloor.walls) {
+        for (const w of walls) {
           if (w.id === opts?.excludeWallId) continue
+          if (isExcludedPoint(w.start) || isExcludedPoint(w.end)) continue
           const proj = projectPointToSegment(raw, w.start, w.end)
           if (proj.dist <= wallRadius && (!bestWallHit || proj.dist < bestWallHit.proj.dist)) {
             bestWallHit = { wall: w, proj }
@@ -564,9 +592,13 @@ export function PlanCanvas2D({
           const nearest = Math.round(angle / stepRad) * stepRad
           const diffRad = Math.abs(angle - nearest)
           if (shift || diffRad <= (6 * Math.PI) / 180) {
+            let projLen = len
+            if (layers.grid && Math.abs(Math.sin(nearest * 2)) < 1e-4) {
+              projLen = Math.round(len / gridStep.minor) * gridStep.minor
+            }
             candidate = {
-              x: opts.anchor.x + Math.cos(nearest) * len,
-              y: opts.anchor.y + Math.sin(nearest) * len
+              x: opts.anchor.x + Math.cos(nearest) * projLen,
+              y: opts.anchor.y + Math.sin(nearest) * projLen
             }
             kind = 'ortho'
           }
@@ -733,10 +765,6 @@ export function PlanCanvas2D({
       const len = Math.hypot(endPt.x - startPt.x, endPt.y - startPt.y)
       if (len < 10) return
 
-      if (endSnap.isInteriorWallHit && endSnap.hitWallId) {
-        onRequestSplitWall(endSnap.hitWallId, endPt)
-      }
-
       const newWall: Wall = {
         id: makeEntityId('wall'),
         start: { x: roundMm(startPt.x), y: roundMm(startPt.y) },
@@ -750,24 +778,43 @@ export function PlanCanvas2D({
         rightFinish: { material: 'paint', color: '#eceae4' }
       }
       const nextFloor: Floor = { ...activeFloor, walls: [...activeFloor.walls, newWall] }
+      // Persist the new wall BEFORE requesting T-junction splits so the split is never overwritten
       onCommitFloor(nextFloor, 'Add wall')
       onSelect({ kind: 'wall', id: newWall.id })
+
+      const startSplit = pendingStartSplitRef.current
+      pendingStartSplitRef.current = null
+      if (startSplit) {
+        onRequestSplitWall(startSplit.wallId, startSplit.point)
+      }
+      if (endSnap.isInteriorWallHit && endSnap.hitWallId) {
+        const duplicateOfStart =
+          startSplit &&
+          startSplit.wallId === endSnap.hitWallId &&
+          Math.hypot(endPt.x - startSplit.point.x, endPt.y - startSplit.point.y) <= COINCIDENT_EPS_MM
+        if (!duplicateOfStart) {
+          onRequestSplitWall(endSnap.hitWallId, endSnap.point)
+        }
+      }
     },
     [activeFloor, activeWallLoadBearing, activeWallThicknessMm, isReadOnly, onCommitFloor, onRequestSplitWall, onSelect]
   )
 
   const commitRoomPolygon = useCallback(
     (polygon: Point2D[]) => {
-      if (isReadOnly || polygon.length < 3) return
+      if (isReadOnly) return
+      const clean = dedupeConsecutivePoints(polygon, true)
+      if (clean.length < 3) return
       const newRoom: Room = {
         id: makeEntityId('room'),
         name: `Room ${activeFloor.rooms.length + 1}`,
         category: 'other',
-        polygon: polygon.map((p) => ({ x: roundMm(p.x), y: roundMm(p.y) })),
+        polygon: clean,
         floorFinish: { material: 'hardwood', color: '#b58d63' },
         ceilingFinish: { material: 'paint', color: '#f2f0eb' }
       }
       onCommitFloor({ ...activeFloor, rooms: [...activeFloor.rooms, newRoom] }, 'Add room')
+      lastChainClickLocalRef.current = null
       onSelect({ kind: 'room', id: newRoom.id })
     },
     [activeFloor, isReadOnly, onCommitFloor, onSelect]
@@ -775,7 +822,9 @@ export function PlanCanvas2D({
 
   const commitUtilityRun = useCallback(
     (points: Point2D[]) => {
-      if (isReadOnly || points.length < 2) return
+      if (isReadOnly) return
+      const clean = dedupeConsecutivePoints(points, false)
+      if (clean.length < 2) return
       const spec = UTILITY_RUN_SPECS[activeUtilityRunKind]
       const newRun: UtilityRun = {
         id: makeEntityId('run'),
@@ -783,13 +832,14 @@ export function PlanCanvas2D({
         kind: spec.kind,
         mounting: spec.defaultMounting,
         diameterMm: spec.defaultDiameterMm,
-        points: points.map((p) => ({
-          x: roundMm(p.x),
-          y: roundMm(p.y),
+        points: clean.map((p) => ({
+          x: p.x,
+          y: p.y,
           elevationMm: spec.defaultElevationMm
         }))
       }
       onCommitFloor({ ...activeFloor, utilityRuns: [...activeFloor.utilityRuns, newRun] }, 'Add utility run')
+      lastChainClickLocalRef.current = null
       onSelect({ kind: 'utility-run', id: newRun.id })
     },
     [activeFloor, activeUtilityRunKind, isReadOnly, onCommitFloor, onSelect]
@@ -819,6 +869,7 @@ export function PlanCanvas2D({
           const targetWall = drag.baseFloor.walls.find((w) => w.id === drag.wallId)
           const anchor = targetWall ? (drag.end === 'start' ? targetWall.end : targetWall.start) : null
           const snap = snapWorldPoint(world, {
+            walls: drag.baseFloor.walls,
             anchor,
             excludeWallId: drag.wallId,
             excludePoint: drag.origPoint,
@@ -1030,6 +1081,8 @@ export function PlanCanvas2D({
           return
         }
         if (wallChainStart || roomChain.length > 0 || runChain.length > 0 || measurePts) {
+          pendingStartSplitRef.current = null
+          lastChainClickLocalRef.current = null
           setWallChainStart(null)
           setRoomChain([])
           setRunChain([])
@@ -1042,6 +1095,7 @@ export function PlanCanvas2D({
       }
       if (e.key === 'Enter') {
         if (activeTool === 'wall' && wallChainStart) {
+          pendingStartSplitRef.current = null
           setWallChainStart(null)
         } else if (activeTool === 'room' && roomChain.length >= 3) {
           commitRoomPolygon(roomChain)
@@ -1196,9 +1250,10 @@ export function PlanCanvas2D({
           shiftKey: e.shiftKey
         })
         if (!wallChainStart) {
-          if (snap.isInteriorWallHit && snap.hitWallId) {
-            onRequestSplitWall(snap.hitWallId, snap.point)
-          }
+          pendingStartSplitRef.current =
+            snap.isInteriorWallHit && snap.hitWallId
+              ? { wallId: snap.hitWallId, point: snap.point }
+              : null
           setWallChainStart(snap.point)
           return
         }
@@ -1260,7 +1315,18 @@ export function PlanCanvas2D({
             return
           }
         }
-        setRoomChain((prev) => [...prev, snap.point])
+        const prevClick = lastChainClickLocalRef.current
+        if (prevClick && Math.hypot(local.x - prevClick.x, local.y - prevClick.y) <= 3) {
+          return
+        }
+        lastChainClickLocalRef.current = local
+        setRoomChain((prev) => {
+          const last = prev[prev.length - 1]
+          if (last && Math.hypot(snap.point.x - last.x, snap.point.y - last.y) <= COINCIDENT_EPS_MM) {
+            return prev
+          }
+          return [...prev, snap.point]
+        })
         return
       }
 
@@ -1322,12 +1388,23 @@ export function PlanCanvas2D({
       }
 
       if (activeTool === 'utility-run') {
+        const prevClick = lastChainClickLocalRef.current
+        if (prevClick && Math.hypot(local.x - prevClick.x, local.y - prevClick.y) <= 3) {
+          return
+        }
+        lastChainClickLocalRef.current = local
         const snap = snapWorldPoint(world, {
           anchor: runChain.length > 0 ? runChain[runChain.length - 1] : null,
           altKey: e.altKey,
           shiftKey: e.shiftKey
         })
-        setRunChain((prev) => [...prev, snap.point])
+        setRunChain((prev) => {
+          const last = prev[prev.length - 1]
+          if (last && Math.hypot(snap.point.x - last.x, snap.point.y - last.y) <= COINCIDENT_EPS_MM) {
+            return prev
+          }
+          return [...prev, snap.point]
+        })
       }
     },
     [
@@ -1360,7 +1437,9 @@ export function PlanCanvas2D({
   )
 
   const handleCanvasDoubleClick = useCallback(() => {
+    lastChainClickLocalRef.current = null
     if (activeTool === 'wall' && wallChainStart) {
+      pendingStartSplitRef.current = null
       setWallChainStart(null)
     } else if (activeTool === 'room' && roomChain.length >= 3) {
       commitRoomPolygon(roomChain)
