@@ -1,5 +1,5 @@
 /* piframe-calendar — unified glass-shell & Bond/Panda token-based stylesheet.
-   Aligned with piframe-organizer, piframe-diet, piframe-financials, and piframe-spaces:
+   Aligned with piframe-organizer:
    transparent root, floating 40px <PillBar> & glass SegmentedControl header,
    translucent glass cards (zero opaque var(--card) slabs), dark inset sheets,
    and quiet ghost controls. Zero hardcoded color literals. */
@@ -142,13 +142,13 @@
   color: var(--err);
 }
 
-/* Bottom-align form fields so wrapped labels grow upward (Financials/Spaces parity) */
+/* Bottom-align form fields so wrapped labels grow upward */
 .cal-dialog .pf-field,
 .cal-settings .pf-field {
   justify-content: flex-end;
 }
 
-/* ---------- Floating Transparent 40px Glass Header (Organizer / Diet / Spaces Parity) ---------- */
+/* ---------- Floating Transparent 40px Glass Header (Organizer Parity) ---------- */
 
 .cal-header {
   display: grid;

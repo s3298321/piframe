@@ -1,6 +1,6 @@
 /**
  * Typed access to build-time generated.json (stars, latest signed v* release, and
- * the 16 first-party extensions scanned from ../extensions).
+ * the 12 first-party extensions scanned from ../extensions).
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
