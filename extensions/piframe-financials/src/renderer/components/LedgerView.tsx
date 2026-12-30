@@ -216,7 +216,7 @@ export function LedgerView({
       {subview === 'transactions' ? (
         <div className="fin-card">
           <div className="fin-toolbar-row">
-            <div className="fin-inline-group">
+            <div className="fin-inline-group fin-filter-bar">
               <SearchInput
                 controlSize="sm"
                 placeholder="Search merchant, note, ID…"
@@ -228,6 +228,7 @@ export function LedgerView({
               />
               <Select
                 controlSize="sm"
+                autoWidth
                 aria-label="Filter account"
                 value={accountFilter}
                 onChange={(e) => {
@@ -244,6 +245,7 @@ export function LedgerView({
               </Select>
               <Select
                 controlSize="sm"
+                autoWidth
                 aria-label="Filter flow"
                 value={flowFilter}
                 onChange={(e) => {
@@ -260,6 +262,7 @@ export function LedgerView({
               </Select>
               <Select
                 controlSize="sm"
+                autoWidth
                 aria-label="Filter category"
                 value={categoryFilter}
                 onChange={(e) => {
