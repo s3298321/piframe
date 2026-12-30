@@ -107,6 +107,7 @@ export function SpendingView({
         {subview === 'analysis' ? (
           <div className="fin-inline-group">
             <DatePicker
+              controlSize="sm"
               value={filterStart}
               onChange={(val) => {
                 setFilterStart(val)
@@ -116,6 +117,7 @@ export function SpendingView({
             />
             <span className="fin-subtitle">to</span>
             <DatePicker
+              controlSize="sm"
               value={filterEnd}
               onChange={(val) => {
                 setFilterEnd(val)

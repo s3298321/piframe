@@ -404,6 +404,12 @@
   flex: 0 1 200px;
 }
 
+.fin-inline-group > .pf-date-trigger {
+  width: auto;
+  min-width: 132px;
+  flex: 0 0 auto;
+}
+
 .fin-split-2 {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);

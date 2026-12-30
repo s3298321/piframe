@@ -51,6 +51,7 @@ export function OverviewView({
         <div className="fin-inline-group">
           <span className="fin-subtitle">Report window</span>
           <DatePicker
+            controlSize="sm"
             value={startDate}
             onChange={(val) => {
               setStartDate(val)
@@ -60,6 +61,7 @@ export function OverviewView({
           />
           <span className="fin-subtitle">to</span>
           <DatePicker
+            controlSize="sm"
             value={endDate}
             onChange={(val) => {
               setEndDate(val)
