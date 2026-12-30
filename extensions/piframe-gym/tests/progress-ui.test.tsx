@@ -41,6 +41,25 @@ function clickButton(root: ParentNode, match: string | RegExp): HTMLButtonElemen
   return btn
 }
 
+function setControlValue(
+  el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+  value: string
+): void {
+  const proto =
+    el instanceof HTMLSelectElement
+      ? HTMLSelectElement.prototype
+      : el instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')!.set!
+  act(() => {
+    setter.call(el, value)
+    el.dispatchEvent(
+      new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true })
+    )
+  })
+}
+
 function createFixtureHarness() {
   const vaultPath = fs.mkdtempSync(path.join(os.tmpdir(), 'piframe-gym-progress-ui-'))
   fs.cpSync(FIXTURE_VAULT, vaultPath, { recursive: true })
@@ -110,7 +129,7 @@ function createFixtureHarness() {
   }
 }
 
-describe('piframe-gym Progress analytics sheet UI', () => {
+describe('piframe-gym simplified Progress snapshots UI', () => {
   let host: HTMLDivElement
   let root: Root | null = null
   const cleanups: Array<() => void> = []
@@ -129,7 +148,7 @@ describe('piframe-gym Progress analytics sheet UI', () => {
     while (cleanups.length > 0) cleanups.pop()!()
   })
 
-  it('renders KPI cards, body weight trend SVG with target line, weekly volume switcher, measurements, and PR drill-down', async () => {
+  it('displays individual timestamped snapshots, plots selected metrics over time, and switches units', async () => {
     const h = createFixtureHarness()
     cleanups.push(h.cleanup)
 
@@ -139,87 +158,100 @@ describe('piframe-gym Progress analytics sheet UI', () => {
     })
     await flushUi()
 
-    // Open Progress sheet
     clickButton(host, /^Progress$/i)
     await flushUi()
 
-    // KPIs & Goal
-    expect(host.textContent).toContain('Hypertrophy / Mass Gain')
-    expect(host.textContent).toContain('74.45')
-    expect(host.textContent).toContain('Upper / Lower Hypertrophy')
-    expect(host.textContent).toContain('Recent PRs')
+    const pane = host.querySelector('[data-sheet-pane="progress"]')!
+    expect(pane.textContent).toContain('Progress Over Time')
+    expect(pane.textContent).toContain('Snapshots (5)')
+    expect(pane.textContent).toContain('74.45 kg')
+    expect(pane.textContent).toContain('Chest: 100.4 cm')
 
-    // Body weight SVG chart + target line + timeframe buttons
-    const svg = host.querySelector('[data-sheet-pane="progress"] svg.gym-svg-chart')
+    // SVG chart renders cleanly with no NaN
+    const svg = pane.querySelector('svg.gym-svg-chart')
     expect(svg).not.toBeNull()
-    expect(svg?.querySelector('.gym-chart-ref-line')).not.toBeNull()
     expect(svg?.innerHTML).not.toContain('NaN')
 
-    clickButton(host, /^90d$/i)
+    // Switch plotted metric dropdown to Chest
+    const metricSelect = pane.querySelector<HTMLSelectElement>(
+      'select[aria-label="Select metric to plot"]'
+    )!
+    setControlValue(metricSelect, 'meas:chest')
     await flushUi()
-    clickButton(host, /^All$/i)
-    await flushUi()
+    expect(pane.textContent).toContain('100.4 cm')
 
-    // Weekly volume bars (14 muscles) + Prev week switcher
-    const volRows = host.querySelectorAll('[data-sheet-pane="progress"] .gym-vol-row')
-    expect(volRows.length).toBe(14)
-
-    const beforeProgressCalls = h.rpcCalls.filter((c) => c.method === 'gym.getProgressSummary').length
-    clickButton(host, /Prev Week/i)
+    // Switch weight unit to lb via inline toolbar
+    const unitSelect = pane.querySelector<HTMLSelectElement>('select[aria-label="Weight unit"]')!
+    setControlValue(unitSelect, 'lb')
     await flushUi()
-    const afterProgressCalls = h.rpcCalls.filter((c) => c.method === 'gym.getProgressSummary').length
-    expect(afterProgressCalls).toBeGreaterThan(beforeProgressCalls)
-
-    // Measurements deltas card + Log Measurements trigger
-    expect(host.textContent).toContain('Body Measurements')
-    expect(host.textContent).toContain('Chest')
-    clickButton(host, /Log Measurements/i)
-    await flushUi()
-    expect(document.body.textContent).toContain('Body & Readiness Check-in')
-    clickButton(document.body, /^Cancel$/i)
-    await flushUi()
-
-    // Clicking a PR exercise navigates to the Exercises sheet
-    clickButton(host, /Barbell Bench Press/i)
-    await flushUi()
-    expect(host.querySelector('[data-sheet-pane="exercises"]')?.hasAttribute('inert')).toBe(false)
+    expect(h.rpcCalls.some((c) => c.method === 'gym.updateSettings')).toBe(true)
+    expect(pane.textContent).toContain('lb')
   })
 
-  it('preserves existing readiness and notes when logging measurements from Progress on a non-latest date', async () => {
+  it('records, edits, and deletes a timestamped snapshot with weight, optional measurements, and custom metrics', async () => {
     const h = createFixtureHarness()
     cleanups.push(h.cleanup)
 
-    // Pick an earlier date (2026-12-09) which has readiness + notes while 2026-12-30 is the latest date
     root = createRoot(host)
     await act(async () => {
       root!.render(<GymApp ctx={h.ctx} />)
     })
     await flushUi()
 
-    // Navigate date rail to 2026-12-09
-    const dec9Btn = host.querySelector<HTMLButtonElement>('[data-date="2026-12-09"]')
-    expect(dec9Btn).not.toBeNull()
-    act(() => dec9Btn!.click())
-    await flushUi()
-
-    // Open Progress sheet -> click Log Measurements -> save without touching readiness/notes
     clickButton(host, /^Progress$/i)
     await flushUi()
 
-    clickButton(host, /Log Measurements/i)
+    // Open New Snapshot dialog
+    clickButton(host, /Record Snapshot/i)
     await flushUi()
 
-    const bwInput = document.body.querySelector<HTMLInputElement>('input[name="bodyWeight"]')
-    expect(bwInput?.value).toBe('73.6')
+    const dialog = document.body.querySelector('.gym-dialog[role="dialog"]')!
+    setControlValue(dialog.querySelector('input[name="snapshotDate"]')!, '2026-12-31')
+    setControlValue(dialog.querySelector('input[name="snapshotTime"]')!, '09:15')
+    setControlValue(dialog.querySelector('input[name="snapshotWeight"]')!, '75.1')
+    setControlValue(dialog.querySelector('input[name="meas_chest"]')!, '101.2')
 
-    clickButton(document.body, /Save Check-in/i)
+    clickButton(dialog, /Add Metric/i)
+    await flushUi()
+    setControlValue(dialog.querySelector('input[aria-label="Custom metric 1 label"]')!, 'Resting HR')
+    setControlValue(dialog.querySelector('input[aria-label="Custom metric 1 value"]')!, '56')
+    setControlValue(dialog.querySelector('input[aria-label="Custom metric 1 unit"]')!, 'bpm')
+
+    clickButton(dialog, /Save Snapshot/i)
     await flushUi()
 
-    const metrics = (await h.ctx.rpc.call('gym.listBodyMetrics', {
-      startDate: '2026-12-09',
-      endDate: '2026-12-09'
-    })) as Array<{ date: string; readiness?: { sleepHours?: number }; notes?: string }>
-    expect(metrics[0].readiness?.sleepHours).toBe(8)
-    expect(metrics[0].notes).toContain('Start of Upper/Lower')
+    expect(h.rpcCalls.some((c) => c.method === 'gym.createSnapshot')).toBe(true)
+    const pane = host.querySelector('[data-sheet-pane="progress"]')!
+    expect(pane.textContent).toContain('Snapshots (6)')
+    expect(pane.textContent).toContain('75.1 kg')
+    expect(pane.textContent).toContain('Resting HR: 56 bpm')
+
+    // Edit the newest snapshot
+    const editButtons = Array.from(pane.querySelectorAll('button')).filter(
+      (b) => b.textContent?.trim() === 'Edit'
+    )
+    act(() => editButtons[0].click())
+    await flushUi()
+
+    const editDialog = document.body.querySelector('.gym-dialog[role="dialog"]')!
+    setControlValue(editDialog.querySelector('input[name="snapshotWeight"]')!, '75.3')
+    clickButton(editDialog, /Save Snapshot/i)
+    await flushUi()
+
+    expect(h.rpcCalls.some((c) => c.method === 'gym.updateSnapshot')).toBe(true)
+    expect(pane.textContent).toContain('75.3 kg')
+
+    // Delete the newest snapshot
+    const deleteBtn = pane.querySelector<HTMLButtonElement>(
+      'button[aria-label="Delete snapshot 2026-12-31T09:15"]'
+    )!
+    act(() => deleteBtn.click())
+    await flushUi()
+
+    clickButton(document.body, /^Delete$/i)
+    await flushUi()
+
+    expect(h.rpcCalls.some((c) => c.method === 'gym.deleteSnapshot')).toBe(true)
+    expect(pane.textContent).toContain('Snapshots (5)')
   })
 })

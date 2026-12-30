@@ -33,15 +33,15 @@ describe('piframe-gym Pi extension tools', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  it('registers all 26 gym_* tools', () => {
+  it('registers all 26 simplified gym_* tools', () => {
     const tools = createGymTools()
     expect(tools.length).toBe(26)
     const names = new Set(tools.map((t) => t.name))
     for (const expected of [
       'gym_get_active_context',
       'gym_navigate',
-      'gym_get_profile',
-      'gym_update_profile',
+      'gym_get_settings',
+      'gym_update_settings',
       'gym_list_exercises',
       'gym_create_exercise',
       'gym_update_exercise',
@@ -60,10 +60,10 @@ describe('piframe-gym Pi extension tools', () => {
       'gym_update_workout',
       'gym_complete_workout',
       'gym_delete_workout',
-      'gym_log_body_metrics',
-      'gym_list_body_metrics',
-      'gym_delete_body_metrics',
-      'gym_get_progress_summary'
+      'gym_list_snapshots',
+      'gym_create_snapshot',
+      'gym_update_snapshot',
+      'gym_delete_snapshot'
     ]) {
       expect(names.has(expected), `Missing Pi tool ${expected}`).toBe(true)
     }
@@ -73,14 +73,16 @@ describe('piframe-gym Pi extension tools', () => {
     const tools = getToolMap()
     const ctx = { cwd: tmpDir }
 
-    const active = await tools.get('gym_get_active_context')!.execute('c1', {}, undefined, undefined, ctx)
+    const active = await tools
+      .get('gym_get_active_context')!
+      .execute('c1', {}, undefined, undefined, ctx)
     expect(active.isError).toBeUndefined()
     expect(active.details).toMatchObject({ mode: 'cli' })
 
-    const updProfile = await tools
-      .get('gym_update_profile')!
-      .execute('c2', { objective: 'hypertrophy', targetBodyWeight: 78 }, undefined, undefined, ctx)
-    expect(updProfile.isError).toBeUndefined()
+    const updSettings = await tools
+      .get('gym_update_settings')!
+      .execute('c2', { weightUnit: 'kg', lengthUnit: 'cm' }, undefined, undefined, ctx)
+    expect(updSettings.isError).toBeUndefined()
 
     const exList = await tools
       .get('gym_list_exercises')!
@@ -91,15 +93,13 @@ describe('piframe-gym Pi extension tools', () => {
     const progRes = await tools.get('gym_create_program')!.execute(
       'c4',
       {
-        name: 'Mass UL',
+        name: 'Upper / Lower',
         status: 'active',
         days: [
           {
             name: 'Upper A',
             weekday: 1,
-            exercises: [
-              { exerciseId: 'barbell-bench-press', targetSets: 3, repRangeMin: 8, repRangeMax: 12 }
-            ]
+            exercises: [{ exerciseId: 'barbell-bench-press' }]
           }
         ]
       },
@@ -108,7 +108,7 @@ describe('piframe-gym Pi extension tools', () => {
       ctx
     )
     expect(progRes.isError).toBeUndefined()
-    const progId = (progRes.details as { program: { id: string } }).program.id
+    const progId = (progRes.details as { id: string }).id
 
     const wkRes = await tools.get('gym_create_workout')!.execute(
       'c5',
@@ -121,8 +121,8 @@ describe('piframe-gym Pi extension tools', () => {
           {
             exerciseId: 'barbell-bench-press',
             sets: [
-              { weight: 80, reps: 10, rir: 2 },
-              { weight: 80, reps: 10, rir: 2 }
+              { weight: 80, reps: 10 },
+              { weight: 80, reps: 10 }
             ]
           }
         ]
@@ -133,29 +133,33 @@ describe('piframe-gym Pi extension tools', () => {
     )
     expect(wkRes.isError).toBeUndefined()
 
-    const metricsRes = await tools.get('gym_log_body_metrics')!.execute(
+    const snapRes = await tools.get('gym_create_snapshot')!.execute(
       'c6',
-      { date: '2026-12-28', bodyWeight: 74.2, readiness: { sleepHours: 8, energy: 4 } },
+      {
+        recordedAt: '2026-12-28T08:15',
+        weight: 74.2,
+        measurements: { unit: 'cm', chest: 100.5, waist: 80.2 },
+        customMetrics: [{ label: 'Resting HR', value: 58, unit: 'bpm' }]
+      },
       undefined,
       undefined,
       ctx
     )
-    expect(metricsRes.isError).toBeUndefined()
+    expect(snapRes.isError).toBeUndefined()
 
-    const progSummary = await tools
-      .get('gym_get_progress_summary')!
-      .execute('c7', { referenceDate: '2026-12-28' }, undefined, undefined, ctx)
-    expect(progSummary.isError).toBeUndefined()
-    expect((progSummary.details as { sessionsCompletedThisWeek: number }).sessionsCompletedThisWeek).toBe(1)
+    const snaps = await tools
+      .get('gym_list_snapshots')!
+      .execute('c7', {}, undefined, undefined, ctx)
+    expect(snaps.isError).toBeUndefined()
+    expect((snaps.details as { snapshots: unknown[] }).snapshots.length).toBe(1)
 
     const hist = await tools
       .get('gym_get_exercise_history')!
       .execute('c8', { exerciseId: 'barbell-bench-press' }, undefined, undefined, ctx)
     expect(hist.isError).toBeUndefined()
-    expect((hist.details as { prs: { bestE1RM: { value: number } } }).prs.bestE1RM.value).toBeCloseTo(
-      106.7,
-      1
-    )
+    expect(
+      (hist.details as { prs: { bestE1RM: { value: number } } }).prs.bestE1RM.value
+    ).toBeCloseTo(106.7, 1)
   })
 
   it('uses desktop bridge when available, notifies UI on mutations, and formats validation errors cleanly', async () => {
@@ -190,8 +194,10 @@ describe('piframe-gym Pi extension tools', () => {
     })
 
     await tools
-      .get('gym_log_body_metrics')!
-      .execute('c2', { date: '2026-12-30', bodyWeight: 74.5 }, undefined, undefined, { cwd: tmpDir })
+      .get('gym_create_snapshot')!
+      .execute('c2', { recordedAt: '2026-12-30T08:00', weight: 74.5 }, undefined, undefined, {
+        cwd: tmpDir
+      })
     expect(notifyChanged).toHaveBeenCalledTimes(1)
 
     const bad = await tools

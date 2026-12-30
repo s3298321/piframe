@@ -3,29 +3,19 @@
   "date": "2026-12-08",
   "sessions": [
     {
-      "id": "wk-la-w1",
+      "id": "wk-la-1",
       "date": "2026-12-08",
       "title": "Lower A — Quads & Calves",
       "status": "completed",
       "weightUnit": "kg",
       "programId": "prog-ul-mass",
       "programDayId": "day-lower-a",
-      "mesocycleWeek": 1,
-      "isDeload": false,
-      "startedAt": "2026-12-08T17:45:00.000Z",
-      "completedAt": "2026-12-08T18:55:00.000Z",
-      "durationMin": 70,
-      "sessionRpe": 8.5,
+      "durationMin": 65,
       "exercises": [
         {
           "id": "wex-la1-1",
           "exerciseId": "barbell-back-squat",
           "exerciseNameSnapshot": "Barbell Back Squat",
-          "targetSets": 3,
-          "repRangeMin": 6,
-          "repRangeMax": 10,
-          "targetRir": 2,
-          "restSec": 180,
           "sets": [
             {
               "id": "la1-sq-w",
@@ -33,7 +23,6 @@
               "weight": 52.5,
               "reps": 8,
               "durationSec": null,
-              "rir": null,
               "completed": true
             },
             {
@@ -42,7 +31,6 @@
               "weight": 95,
               "reps": 8,
               "durationSec": null,
-              "rir": 2,
               "completed": true
             },
             {
@@ -51,7 +39,6 @@
               "weight": 95,
               "reps": 8,
               "durationSec": null,
-              "rir": 2,
               "completed": true
             },
             {
@@ -60,7 +47,6 @@
               "weight": 95,
               "reps": 8,
               "durationSec": null,
-              "rir": 2,
               "completed": true
             }
           ]
@@ -69,11 +55,6 @@
           "id": "wex-la1-2",
           "exerciseId": "romanian-deadlift",
           "exerciseNameSnapshot": "Barbell Romanian Deadlift",
-          "targetSets": 3,
-          "repRangeMin": 8,
-          "repRangeMax": 10,
-          "targetRir": 2,
-          "restSec": 150,
           "sets": [
             {
               "id": "la1-rdl-1",
@@ -81,7 +62,6 @@
               "weight": 90,
               "reps": 8,
               "durationSec": null,
-              "rir": 2,
               "completed": true
             },
             {
@@ -90,7 +70,6 @@
               "weight": 90,
               "reps": 8,
               "durationSec": null,
-              "rir": 2,
               "completed": true
             },
             {
@@ -99,179 +78,13 @@
               "weight": 90,
               "reps": 8,
               "durationSec": null,
-              "rir": 2,
-              "completed": true
-            }
-          ]
-        },
-        {
-          "id": "wex-la1-3",
-          "exerciseId": "leg-extension",
-          "exerciseNameSnapshot": "Leg Extension Machine",
-          "targetSets": 3,
-          "repRangeMin": 10,
-          "repRangeMax": 14,
-          "targetRir": 1,
-          "restSec": 90,
-          "sets": [
-            {
-              "id": "la1-ext-1",
-              "type": "working",
-              "weight": 55,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            },
-            {
-              "id": "la1-ext-2",
-              "type": "working",
-              "weight": 55,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            },
-            {
-              "id": "la1-ext-3",
-              "type": "working",
-              "weight": 55,
-              "reps": 11,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            }
-          ]
-        },
-        {
-          "id": "wex-la1-4",
-          "exerciseId": "seated-leg-curl",
-          "exerciseNameSnapshot": "Seated Leg Curl",
-          "targetSets": 3,
-          "repRangeMin": 10,
-          "repRangeMax": 14,
-          "targetRir": 1,
-          "restSec": 90,
-          "sets": [
-            {
-              "id": "la1-curl-1",
-              "type": "working",
-              "weight": 50,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            },
-            {
-              "id": "la1-curl-2",
-              "type": "working",
-              "weight": 50,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            },
-            {
-              "id": "la1-curl-3",
-              "type": "working",
-              "weight": 50,
-              "reps": 11,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            }
-          ]
-        },
-        {
-          "id": "wex-la1-5",
-          "exerciseId": "standing-calf-raise",
-          "exerciseNameSnapshot": "Standing Calf Raise",
-          "targetSets": 4,
-          "repRangeMin": 10,
-          "repRangeMax": 15,
-          "targetRir": 1,
-          "restSec": 75,
-          "sets": [
-            {
-              "id": "la1-calf-1",
-              "type": "working",
-              "weight": 70,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            },
-            {
-              "id": "la1-calf-2",
-              "type": "working",
-              "weight": 70,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            },
-            {
-              "id": "la1-calf-3",
-              "type": "working",
-              "weight": 70,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            },
-            {
-              "id": "la1-calf-4",
-              "type": "working",
-              "weight": 70,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            }
-          ]
-        },
-        {
-          "id": "wex-la1-6",
-          "exerciseId": "cable-crunch",
-          "exerciseNameSnapshot": "Kneeling Cable Crunch",
-          "targetSets": 3,
-          "repRangeMin": 12,
-          "repRangeMax": 15,
-          "targetRir": 1,
-          "restSec": 75,
-          "sets": [
-            {
-              "id": "la1-abs-1",
-              "type": "working",
-              "weight": 30,
-              "reps": 14,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            },
-            {
-              "id": "la1-abs-2",
-              "type": "working",
-              "weight": 30,
-              "reps": 14,
-              "durationSec": null,
-              "rir": 1,
-              "completed": true
-            },
-            {
-              "id": "la1-abs-3",
-              "type": "working",
-              "weight": 30,
-              "reps": 13,
-              "durationSec": null,
-              "rir": 1,
               "completed": true
             }
           ]
         }
       ],
       "createdAt": "2026-12-08T17:45:00.000Z",
-      "updatedAt": "2026-12-08T18:55:00.000Z"
+      "updatedAt": "2026-12-08T18:50:00.000Z"
     }
   ]
 }

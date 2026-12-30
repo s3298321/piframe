@@ -41,7 +41,7 @@ async function flushUi(): Promise<void> {
 }
 
 function clickButtonByText(root: ParentNode, text: string | RegExp): HTMLButtonElement {
-  const buttons = Array.from(root.querySelectorAll('button'))
+  const buttons = Array.from(root.querySelectorAll('button')).filter((b) => !b.closest('[inert]'))
   const match = buttons.find((b) => {
     const t = b.textContent?.trim() ?? ''
     return typeof text === 'string' ? t === text || t.includes(text) : text.test(t)
@@ -175,7 +175,7 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     }
   })
 
-  it('renders transparent glass shell, 40px header, date rail, and zero Ask Pi buttons', async () => {
+  it('renders transparent glass shell, 3 header tabs (no Profile, Body & Readiness, or RIR), diet-aligned timeline, and zero Ask Pi buttons', async () => {
     const h = createRealHarness()
     cleanups.push(h.cleanup)
 
@@ -188,56 +188,35 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     expect(host.querySelector('.gym-root')).not.toBeNull()
     expect(host.querySelector('.gym-header')).not.toBeNull()
     expect(host.querySelector('.gym-date-rail')).not.toBeNull()
-    // Diet timeline parity: inline track nodes, day-num before weekday, infinite scroll (no Load earlier/more buttons)
+    // Diet timeline parity: inline track nodes, day-num before weekday, infinite scroll
     expect(host.querySelector('.gym-day-node')).not.toBeNull()
     expect(host.querySelector('.gym-day-row-num')).not.toBeNull()
     expect(host.querySelector('.gym-day-row-weekday')).not.toBeNull()
     expect(host.textContent).not.toContain('Load earlier')
     expect(host.textContent).not.toContain('Load more')
+    // Simplified tabs & removed concepts
     expect(host.textContent).toContain('Programs')
     expect(host.textContent).toContain('Exercises')
     expect(host.textContent).toContain('Progress')
-    expect(host.textContent).toContain('Profile')
-    expect(host.textContent).toContain('Mass Gain')
+    expect(host.textContent).not.toContain('Profile')
+    expect(host.textContent).not.toContain('Body & Readiness')
+    expect(host.textContent).not.toContain('RIR')
     expect(host.textContent).not.toMatch(/Ask Pi/i)
   })
 
-  it('supports starting from active program, Fill Suggested, inline logging, and selective-checked ConfirmDialog', async () => {
+  it('supports starting from active program, adding/logging sets without RIR, and selective-checked ConfirmDialog', async () => {
     const h = createRealHarness()
     cleanups.push(h.cleanup)
     const today = formatLocalDate()
 
-    // Seed prior completed workout + active program
-    await h.ctx.rpc.call('gym.createWorkout', {
-      date: '2026-12-20',
-      title: 'Upper A',
-      status: 'completed',
-      exercises: [
-        {
-          exerciseId: 'barbell-bench-press',
-          sets: [
-            { weight: 80, reps: 12, rir: 2, completed: true },
-            { weight: 80, reps: 12, rir: 2, completed: true }
-          ]
-        }
-      ]
-    })
     await h.ctx.rpc.call('gym.createProgram', {
-      name: 'Mass UL',
+      name: 'Upper / Lower',
       status: 'active',
       days: [
         {
           name: 'Upper A',
           weekday: 1,
-          exercises: [
-            {
-              exerciseId: 'barbell-bench-press',
-              targetSets: 2,
-              repRangeMin: 8,
-              repRangeMax: 12,
-              targetRir: 2
-            }
-          ]
+          exercises: [{ exerciseId: 'barbell-bench-press' }]
         }
       ]
     })
@@ -248,28 +227,53 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     })
     await flushUi()
 
-    // Start Upper A from active program quick-start button
+    // Start Upper A from active program quick-start button (starts with 1 blank set)
     clickButtonByText(host, /Start Upper A/i)
     await flushUi()
 
     expect(host.textContent).toContain('Barbell Bench Press')
-    expect(host.textContent).toContain('82.5')
+    expect(host.textContent).not.toContain('RIR')
+    expect(host.textContent).not.toContain('Fill Suggested')
 
-    // Click Fill Suggested
-    clickButtonByText(host, /Fill Suggested/i)
+    // Add a second set and fill both sets
+    clickButtonByText(host, /Add Set/i)
+    await flushUi()
+
+    const weightInputs = Array.from(
+      host.querySelectorAll<HTMLInputElement>('input[aria-label*="weight"]')
+    )
+    const repInputs = Array.from(
+      host.querySelectorAll<HTMLInputElement>('input[aria-label*="reps"]')
+    )
+    expect(weightInputs.length).toBe(2)
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(weightInputs[0], '80')
+      weightInputs[0].dispatchEvent(new Event('input', { bubbles: true }))
+      weightInputs[0].dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      setter.call(repInputs[0], '10')
+      repInputs[0].dispatchEvent(new Event('input', { bubbles: true }))
+      repInputs[0].dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      setter.call(weightInputs[1], '80')
+      weightInputs[1].dispatchEvent(new Event('input', { bubbles: true }))
+      weightInputs[1].dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      setter.call(repInputs[1], '9')
+      repInputs[1].dispatchEvent(new Event('input', { bubbles: true }))
+      repInputs[1].dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
     await flushUi()
 
     // Tick only the first set checkbox so 1 is checked and 1 is unchecked-filled
     const checkboxes = Array.from(
       host.querySelectorAll<HTMLInputElement>('input[type="checkbox"].gym-set-check')
     )
-    expect(checkboxes.length).toBe(2)
     await act(async () => {
       checkboxes[0].click()
     })
     await flushUi()
 
-    // Clicking Complete Workout with partially-checked filled sets opens ConfirmDialog
+    // Clicking Complete Workout with partially-checked filled sets opens Dialog
     clickButtonByText(host, /^Complete Workout$/i)
     await flushUi()
 
@@ -288,38 +292,6 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
       date: today,
       uncheckedMode: 'keep_unchecked'
     })
-  })
-
-  it('opens Body Check-in and Profile dialogs and saves via RPC', async () => {
-    const h = createRealHarness()
-    cleanups.push(h.cleanup)
-
-    root = createRoot(host)
-    await act(async () => {
-      root!.render(<GymApp ctx={h.ctx} />)
-    })
-    await flushUi()
-
-    // Body check-in
-    clickButtonByText(host, /Log Check-in/i)
-    await flushUi()
-    const weightInput = document.body.querySelector<HTMLInputElement>('input[name="bodyWeight"]')
-    expect(weightInput).not.toBeNull()
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-      setter.call(weightInput, '74.8')
-      weightInput!.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    clickButtonByText(document.body, /Save Check-in/i)
-    await flushUi()
-    expect(h.rpcCalls.some((c) => c.method === 'gym.upsertBodyMetrics')).toBe(true)
-
-    // Profile dialog
-    clickButtonByText(host, /^Profile$/i)
-    await flushUi()
-    clickButtonByText(document.body, /Save Profile/i)
-    await flushUi()
-    expect(h.rpcCalls.some((c) => c.method === 'gym.updateProfile')).toBe(true)
   })
 
   it('guards against out-of-order async RPC resolution so stale reloads never overwrite newer data', async () => {
@@ -363,7 +335,6 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
       deferredFirst.resolve({
         date: today,
         sessions: [],
-        metrics: null,
         dayStats: {
           completedSessions: 0,
           plannedSessions: 0,
@@ -372,7 +343,6 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
           plannedCheckedSets: 0,
           tonnage: 0,
           tonnageUnit: 'kg',
-          musclesHit: [],
           prCount: 0
         }
       })
@@ -445,7 +415,7 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     expect(stripped).toMatch(/\.gym-day-node\s*\{[\s\S]*?left:\s*11px/)
   })
 
-  it('serializes concurrent inline set edits without stale-closure overwrites, aligns Prev across warmups/mixed units, converts bwDeltaVsAvg, preserves Profile increments, and respects completed sets in Fill Suggested', async () => {
+  it('serializes concurrent inline set edits without stale-closure overwrites and aligns Prev across warmups and mixed units', async () => {
     const today = formatLocalDate()
     const firstUpdateDeferred = createDeferred<unknown>()
     let updateCount = 0
@@ -463,13 +433,6 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     })
     cleanups.push(h.cleanup)
 
-    // Seed mixed-unit weigh-ins (kg weigh-in on today, profile switched to lb) + prior lb workout
-    await h.ctx.rpc.call('gym.upsertBodyMetrics', {
-      date: today,
-      bodyWeight: 75,
-      weightUnit: 'kg'
-    })
-    await h.ctx.rpc.call('gym.updateProfile', { weightUnit: 'lb' })
     await h.ctx.rpc.call('gym.createWorkout', {
       date: '2026-12-20',
       title: 'Prior LB Push',
@@ -480,7 +443,7 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
           exerciseId: 'barbell-bench-press',
           sets: [
             { type: 'warmup', weight: 95, reps: 10, completed: true },
-            { type: 'working', weight: 185, reps: 8, rir: 2, completed: true }
+            { type: 'working', weight: 185, reps: 8, completed: true }
           ]
         }
       ]
@@ -493,8 +456,6 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
       exercises: [
         {
           exerciseId: 'barbell-bench-press',
-          repRangeMin: 8,
-          repRangeMax: 12,
           sets: [
             { type: 'warmup', weight: 40, reps: 10, completed: true },
             { type: 'working', weight: 0, reps: 0, completed: false }
@@ -509,19 +470,15 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     })
     await flushUi()
 
-    // 1. Mixed-unit bwDeltaVsAvg must NOT show absurd -90 delta (75 kg == 165.35 lb == 7d avg -> delta 0)
-    expect(host.textContent).not.toContain('-90')
-    expect(host.textContent).toContain('0 vs 7d avg')
-
-    // 2. Prev column aligns working set (row 2) with prior working set AND includes lb unit indicator
+    // 1. Prev column aligns working set (row 2) with prior working set AND includes lb unit indicator
     const prevCells = Array.from(host.querySelectorAll('.gym-prev-cell')).map((td) =>
       td.textContent?.trim()
     )
-    expect(prevCells[0]).toBe('—') // warmup row doesn't steal Working Set 1
+    expect(prevCells[0]).toBe('—')
     expect(prevCells[1]).toContain('185')
     expect(prevCells[1]).toContain('lb')
 
-    // 3. Stale-closure race: edit weight (onBlur -> update #1 held) then immediately check Done (update #2)
+    // 2. Stale-closure race: edit weight (onBlur -> update #1 held) then immediately check Done (update #2)
     const weightInputs = Array.from(
       host.querySelectorAll<HTMLInputElement>('input[aria-label*="weight"]')
     )
@@ -542,40 +499,12 @@ describe('piframe-gym workspace UI shell, daily workout view, and CSS audit', ()
     await flushUi()
 
     const latestDay = (await h.ctx.rpc.call('gym.getWorkoutDay', { date: today })) as {
-      sessions: Array<{ session: { exercises: Array<{ sets: Array<{ weight: number; completed: boolean }> }> } }>
+      sessions: Array<{
+        session: { exercises: Array<{ sets: Array<{ weight: number; completed: boolean }> }> }
+      }>
     }
     const set2 = latestDay.sessions[0].session.exercises[0].sets[1]
     expect(set2.weight).toBe(85)
     expect(set2.completed).toBe(true)
-
-    // 4. ProfileDialog preserves custom increment edited alongside weightUnit switch
-    clickButtonByText(host, /^Profile$/i)
-    await flushUi()
-    const unitSelect = document.body.querySelector<HTMLSelectElement>(
-      'select[aria-label="Weight Unit"]'
-    )!
-    const barbellIncInput = document.body.querySelector<HTMLInputElement>(
-      'input[aria-label="Barbell increment"]'
-    )
-    expect(barbellIncInput).not.toBeNull()
-    await act(async () => {
-      const selSet = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
-      selSet.call(unitSelect, 'kg')
-      unitSelect.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-    await flushUi()
-    await act(async () => {
-      const inSet = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-      inSet.call(barbellIncInput!, '1.25')
-      barbellIncInput!.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    clickButtonByText(document.body, /Save Profile/i)
-    await flushUi()
-    const savedProfile = (await h.ctx.rpc.call('gym.getProfile')) as {
-      weightUnit: string
-      defaultLoadIncrements: { barbell: number }
-    }
-    expect(savedProfile.weightUnit).toBe('kg')
-    expect(savedProfile.defaultLoadIncrements.barbell).toBe(1.25)
   })
 })

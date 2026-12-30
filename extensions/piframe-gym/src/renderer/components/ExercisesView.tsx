@@ -20,7 +20,6 @@ import {
   MOVEMENT_LABELS,
   MUSCLE_LABELS
 } from '../../shared/exercise-catalog'
-import { convertWeight, roundToStep } from '../../shared/gym-calc'
 import {
   EQUIPMENT_KINDS,
   LOAD_MODES,
@@ -29,7 +28,7 @@ import {
   type EquipmentKind,
   type Exercise,
   type ExerciseHistoryView,
-  type GymProfile,
+  type GymSettings,
   type LoadMode,
   type MovementPattern,
   type MuscleGroup
@@ -37,7 +36,7 @@ import {
 import type { GymRpcClient } from '../rpc-client'
 import { TrendLineChart, type ChartPoint } from './SvgCharts'
 
-type ChartMetric = 'e1rm' | 'weight' | 'volume'
+type ChartMetric = 'weight' | 'e1rm' | 'volume'
 
 interface ExerciseFormState {
   editingId: string | null
@@ -48,7 +47,6 @@ interface ExerciseFormState {
   movementPattern: MovementPattern
   loadMode: LoadMode
   perHand: boolean
-  defaultIncrement: string
   instructions: string
   notes: string
 }
@@ -63,20 +61,12 @@ function emptyExerciseForm(): ExerciseFormState {
     movementPattern: 'horizontal_push',
     loadMode: 'external',
     perHand: false,
-    defaultIncrement: '',
     instructions: '',
     notes: ''
   }
 }
 
-function formFromExercise(ex: Exercise, targetUnit: GymProfile['weightUnit']): ExerciseFormState {
-  const convertedInc =
-    ex.defaultIncrement != null
-      ? roundToStep(
-          convertWeight(ex.defaultIncrement, ex.incrementUnit ?? targetUnit, targetUnit),
-          0.5
-        )
-      : null
+function formFromExercise(ex: Exercise): ExerciseFormState {
   return {
     editingId: ex.id,
     name: ex.name,
@@ -86,7 +76,6 @@ function formFromExercise(ex: Exercise, targetUnit: GymProfile['weightUnit']): E
     movementPattern: ex.movementPattern,
     loadMode: ex.loadMode,
     perHand: Boolean(ex.perHand),
-    defaultIncrement: convertedInc != null ? String(convertedInc) : '',
     instructions: ex.instructions ?? '',
     notes: ex.notes ?? ''
   }
@@ -95,7 +84,7 @@ function formFromExercise(ex: Exercise, targetUnit: GymProfile['weightUnit']): E
 export interface ExercisesViewProps {
   isActive: boolean
   exercises: readonly Exercise[]
-  profile: GymProfile
+  settings: GymSettings
   selectedExerciseId: string | null
   createSeq: number
   externalChangeTick: number
@@ -108,7 +97,7 @@ export interface ExercisesViewProps {
 export function ExercisesView({
   isActive,
   exercises,
-  profile,
+  settings,
   selectedExerciseId,
   createSeq,
   externalChangeTick,
@@ -124,7 +113,7 @@ export function ExercisesView({
   const [muscleFilter, setMuscleFilter] = useState<string>('all')
   const [equipmentFilter, setEquipmentFilter] = useState<string>('all')
   const [showArchived, setShowArchived] = useState(false)
-  const [chartMetric, setChartMetric] = useState<ChartMetric>('e1rm')
+  const [chartMetric, setChartMetric] = useState<ChartMetric>('weight')
   const [history, setHistory] = useState<ExerciseHistoryView | null>(null)
   const [loadingHistory, setLoadingHistory] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
@@ -153,10 +142,7 @@ export function ExercisesView({
   }, [exercises, query, muscleFilter, equipmentFilter, showArchived])
 
   const activeExercise = useMemo(
-    () =>
-      exercises.find((e) => e.id === selectedExerciseId) ??
-      filtered[0] ??
-      null,
+    () => exercises.find((e) => e.id === selectedExerciseId) ?? filtered[0] ?? null,
     [exercises, selectedExerciseId, filtered]
   )
 
@@ -242,11 +228,6 @@ export function ExercisesView({
       setDialogError('Exercise name is required.')
       return
     }
-    const incVal = form.defaultIncrement.trim() ? Number(form.defaultIncrement) : undefined
-    if (incVal !== undefined && (!Number.isFinite(incVal) || incVal <= 0)) {
-      setDialogError('Default increment must be > 0.')
-      return
-    }
     setBusy(true)
     setDialogError(null)
     try {
@@ -258,8 +239,6 @@ export function ExercisesView({
         movementPattern: form.movementPattern,
         loadMode: form.loadMode,
         perHand: form.perHand,
-        defaultIncrement: incVal,
-        incrementUnit: incVal ? profile.weightUnit : undefined,
         instructions: form.instructions.trim() || undefined,
         notes: form.notes.trim() || undefined
       }
@@ -373,7 +352,7 @@ export function ExercisesView({
                   variant="ghost"
                   size="sm"
                   onClick={() => {
-                    setForm(formFromExercise(activeExercise, profile.weightUnit))
+                    setForm(formFromExercise(activeExercise))
                     setDialogError(null)
                     setFormOpen(true)
                   }}
@@ -426,6 +405,26 @@ export function ExercisesView({
                   ) : (
                     <>
                       <div className="gym-surface-card">
+                        <span className="gym-stat-label">
+                          {activeExercise.loadMode === 'assisted'
+                            ? 'Best Effective Load'
+                            : activeExercise.perHand
+                              ? 'Best Weight (Per Hand)'
+                              : 'Best Weight'}
+                        </span>
+                        <span className="gym-kpi-value">
+                          {history.prs.bestWeight
+                            ? `${history.prs.bestWeight.value} ${history.prs.bestWeight.unit}`
+                            : '—'}
+                        </span>
+                        {history.prs.bestWeight && (
+                          <span className="gym-muted">
+                            {history.prs.bestWeight.weight}×{history.prs.bestWeight.reps} (
+                            {history.prs.bestWeight.date})
+                          </span>
+                        )}
+                      </div>
+                      <div className="gym-surface-card">
                         <span className="gym-stat-label">Best e1RM</span>
                         <span className="gym-kpi-value">
                           {history.prs.bestE1RM
@@ -442,23 +441,6 @@ export function ExercisesView({
                         )}
                       </div>
                       <div className="gym-surface-card">
-                        <span className="gym-stat-label">
-                          {activeExercise.loadMode === 'assisted'
-                            ? 'Best Effective Load'
-                            : activeExercise.perHand
-                              ? 'Best Weight (Per Hand)'
-                              : 'Best Weight'}
-                        </span>
-                        <span className="gym-kpi-value">
-                          {history.prs.bestWeight
-                            ? `${history.prs.bestWeight.value} ${history.prs.bestWeight.unit}`
-                            : '—'}
-                        </span>
-                        {history.prs.bestWeight && (
-                          <span className="gym-muted">{history.prs.bestWeight.date}</span>
-                        )}
-                      </div>
-                      <div className="gym-surface-card">
                         <span className="gym-stat-label">Best Set Volume</span>
                         <span className="gym-kpi-value">
                           {history.prs.bestSetVolume
@@ -471,7 +453,11 @@ export function ExercisesView({
                   <div className="gym-surface-card">
                     <span className="gym-stat-label">Completed Sessions</span>
                     <span className="gym-kpi-value">{history.prs.totalCompletedSessions}</span>
-                    <span className="gym-muted">{history.suggestion.summary}</span>
+                    <span className="gym-muted">
+                      {history.prs.lastPerformedDate
+                        ? `Last: ${history.prs.lastPerformedDate}`
+                        : 'Not performed yet'}
+                    </span>
                   </div>
                 </div>
 
@@ -481,18 +467,18 @@ export function ExercisesView({
                     {activeExercise.loadMode !== 'timed' && (
                       <div className="gym-detail-actions">
                         <Button
-                          variant={chartMetric === 'e1rm' ? 'secondary' : 'ghost'}
-                          size="sm"
-                          onClick={() => setChartMetric('e1rm')}
-                        >
-                          e1RM
-                        </Button>
-                        <Button
                           variant={chartMetric === 'weight' ? 'secondary' : 'ghost'}
                           size="sm"
                           onClick={() => setChartMetric('weight')}
                         >
                           Top Weight
+                        </Button>
+                        <Button
+                          variant={chartMetric === 'e1rm' ? 'secondary' : 'ghost'}
+                          size="sm"
+                          onClick={() => setChartMetric('e1rm')}
+                        >
+                          e1RM
                         </Button>
                         <Button
                           variant={chartMetric === 'volume' ? 'secondary' : 'ghost'}
@@ -506,7 +492,7 @@ export function ExercisesView({
                   </div>
                   <TrendLineChart
                     primarySeries={chartSeries}
-                    unit={activeExercise.loadMode === 'timed' ? 'sec' : profile.weightUnit}
+                    unit={activeExercise.loadMode === 'timed' ? 'sec' : settings.weightUnit}
                     yLabel={
                       activeExercise.loadMode === 'timed'
                         ? 'Duration'
@@ -531,8 +517,8 @@ export function ExercisesView({
                           <th>Date</th>
                           <th>Session</th>
                           <th>Working Sets</th>
+                          <th>Top Weight</th>
                           <th>Top e1RM</th>
-                          <th>Volume</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -558,12 +544,14 @@ export function ExercisesView({
                                 )
                                 .join(', ')}
                             </td>
-                            <td>{pt.topE1RM != null ? `${pt.topE1RM} ${pt.weightUnit}` : '—'}</td>
                             <td>
-                              {pt.sessionVolume > 0
-                                ? `${pt.sessionVolume.toLocaleString()} ${pt.weightUnit}`
-                                : '—'}
+                              {activeExercise.loadMode === 'timed'
+                                ? pt.bestDurationSec != null
+                                  ? `${pt.bestDurationSec}s`
+                                  : '—'
+                                : `${pt.topWeight} ${pt.weightUnit}`}
                             </td>
+                            <td>{pt.topE1RM != null ? `${pt.topE1RM} ${pt.weightUnit}` : '—'}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -653,20 +641,10 @@ export function ExercisesView({
                 ))}
               </Select>
             </Field>
-            <Field label={`Custom Increment (${profile.weightUnit})`}>
-              <Input
-                name="defaultIncrement"
-                type="number"
-                step="0.5"
-                value={form.defaultIncrement}
-                onChange={(e) => setForm({ ...form, defaultIncrement: e.target.value })}
-                placeholder="Default by equipment"
-              />
-            </Field>
           </FormGrid>
 
           <div className="gym-form-section">
-            <span className="gym-section-label">Secondary Muscles (0.5× fractional volume)</span>
+            <span className="gym-section-label">Secondary Muscles</span>
             <div className="gym-picker-row-muscles">
               {MUSCLE_GROUPS.filter((m) => m !== form.primaryMuscle).map((m) => {
                 const active = form.secondaryMuscles.includes(m)

@@ -3,56 +3,25 @@
   "date": "2026-12-30",
   "sessions": [
     {
-      "id": "wk-ub-w4-planned",
+      "id": "wk-ub-4-planned",
       "date": "2026-12-30",
       "title": "Upper B — Shoulders & Arms",
       "status": "planned",
       "weightUnit": "kg",
       "programId": "prog-ul-mass",
       "programDayId": "day-upper-b",
-      "mesocycleWeek": 4,
-      "isDeload": false,
-      "startedAt": null,
-      "completedAt": null,
-      "durationMin": null,
-      "sessionRpe": null,
-      "notes": "Incline DB Curl hit 3×14 last week — ready for +2 kg jump.",
       "exercises": [
         {
           "id": "wex-ub4-1",
           "exerciseId": "seated-dumbbell-shoulder-press",
           "exerciseNameSnapshot": "Seated Dumbbell Shoulder Press",
-          "targetSets": 3,
-          "repRangeMin": 8,
-          "repRangeMax": 12,
-          "targetRir": 2,
-          "restSec": 120,
           "sets": [
             {
               "id": "ub4-1-1",
               "type": "working",
               "weight": 0,
-              "reps": 8,
+              "reps": 0,
               "durationSec": null,
-              "rir": 2,
-              "completed": false
-            },
-            {
-              "id": "ub4-1-2",
-              "type": "working",
-              "weight": 0,
-              "reps": 8,
-              "durationSec": null,
-              "rir": 2,
-              "completed": false
-            },
-            {
-              "id": "ub4-1-3",
-              "type": "working",
-              "weight": 0,
-              "reps": 8,
-              "durationSec": null,
-              "rir": 2,
               "completed": false
             }
           ]
@@ -61,232 +30,28 @@
           "id": "wex-ub4-2",
           "exerciseId": "lat-pulldown",
           "exerciseNameSnapshot": "Lat Pulldown",
-          "targetSets": 3,
-          "repRangeMin": 8,
-          "repRangeMax": 12,
-          "targetRir": 1.5,
-          "restSec": 120,
           "sets": [
             {
               "id": "ub4-2-1",
               "type": "working",
               "weight": 0,
-              "reps": 8,
+              "reps": 0,
               "durationSec": null,
-              "rir": 1.5,
-              "completed": false
-            },
-            {
-              "id": "ub4-2-2",
-              "type": "working",
-              "weight": 0,
-              "reps": 8,
-              "durationSec": null,
-              "rir": 1.5,
-              "completed": false
-            },
-            {
-              "id": "ub4-2-3",
-              "type": "working",
-              "weight": 0,
-              "reps": 8,
-              "durationSec": null,
-              "rir": 1.5,
               "completed": false
             }
           ]
         },
         {
           "id": "wex-ub4-3",
-          "exerciseId": "cable-fly",
-          "exerciseNameSnapshot": "Cable Chest Fly",
-          "targetSets": 3,
-          "repRangeMin": 12,
-          "repRangeMax": 15,
-          "targetRir": 1,
-          "restSec": 90,
+          "exerciseId": "incline-dumbbell-curl",
+          "exerciseNameSnapshot": "Incline Dumbbell Curl",
           "sets": [
             {
               "id": "ub4-3-1",
               "type": "working",
               "weight": 0,
-              "reps": 12,
+              "reps": 0,
               "durationSec": null,
-              "rir": 1,
-              "completed": false
-            },
-            {
-              "id": "ub4-3-2",
-              "type": "working",
-              "weight": 0,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": false
-            },
-            {
-              "id": "ub4-3-3",
-              "type": "working",
-              "weight": 0,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": false
-            }
-          ]
-        },
-        {
-          "id": "wex-ub4-4",
-          "exerciseId": "seated-cable-row",
-          "exerciseNameSnapshot": "Seated Cable Row",
-          "targetSets": 3,
-          "repRangeMin": 10,
-          "repRangeMax": 12,
-          "targetRir": 1.5,
-          "restSec": 120,
-          "sets": [
-            {
-              "id": "ub4-4-1",
-              "type": "working",
-              "weight": 0,
-              "reps": 10,
-              "durationSec": null,
-              "rir": 1.5,
-              "completed": false
-            },
-            {
-              "id": "ub4-4-2",
-              "type": "working",
-              "weight": 0,
-              "reps": 10,
-              "durationSec": null,
-              "rir": 1.5,
-              "completed": false
-            },
-            {
-              "id": "ub4-4-3",
-              "type": "working",
-              "weight": 0,
-              "reps": 10,
-              "durationSec": null,
-              "rir": 1.5,
-              "completed": false
-            }
-          ]
-        },
-        {
-          "id": "wex-ub4-5",
-          "exerciseId": "face-pull",
-          "exerciseNameSnapshot": "Cable Face Pull",
-          "targetSets": 3,
-          "repRangeMin": 12,
-          "repRangeMax": 15,
-          "targetRir": 1,
-          "restSec": 75,
-          "sets": [
-            {
-              "id": "ub4-5-1",
-              "type": "working",
-              "weight": 0,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": false
-            },
-            {
-              "id": "ub4-5-2",
-              "type": "working",
-              "weight": 0,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": false
-            },
-            {
-              "id": "ub4-5-3",
-              "type": "working",
-              "weight": 0,
-              "reps": 12,
-              "durationSec": null,
-              "rir": 1,
-              "completed": false
-            }
-          ]
-        },
-        {
-          "id": "wex-ub4-6",
-          "exerciseId": "incline-dumbbell-curl",
-          "exerciseNameSnapshot": "Incline Dumbbell Curl",
-          "targetSets": 3,
-          "repRangeMin": 10,
-          "repRangeMax": 14,
-          "targetRir": 1,
-          "restSec": 75,
-          "sets": [
-            {
-              "id": "ub4-6-1",
-              "type": "working",
-              "weight": 0,
-              "reps": 10,
-              "durationSec": null,
-              "rir": 1,
-              "completed": false
-            },
-            {
-              "id": "ub4-6-2",
-              "type": "working",
-              "weight": 0,
-              "reps": 10,
-              "durationSec": null,
-              "rir": 1,
-              "completed": false
-            },
-            {
-              "id": "ub4-6-3",
-              "type": "working",
-              "weight": 0,
-              "reps": 10,
-              "durationSec": null,
-              "rir": 1,
-              "completed": false
-            }
-          ]
-        },
-        {
-          "id": "wex-ub4-7",
-          "exerciseId": "overhead-cable-triceps-extension",
-          "exerciseNameSnapshot": "Overhead Cable Triceps Extension",
-          "targetSets": 3,
-          "repRangeMin": 10,
-          "repRangeMax": 14,
-          "targetRir": 1,
-          "restSec": 75,
-          "sets": [
-            {
-              "id": "ub4-7-1",
-              "type": "working",
-              "weight": 0,
-              "reps": 10,
-              "durationSec": null,
-              "rir": 1,
-              "completed": false
-            },
-            {
-              "id": "ub4-7-2",
-              "type": "working",
-              "weight": 0,
-              "reps": 10,
-              "durationSec": null,
-              "rir": 1,
-              "completed": false
-            },
-            {
-              "id": "ub4-7-3",
-              "type": "working",
-              "weight": 0,
-              "reps": 10,
-              "durationSec": null,
-              "rir": 1,
               "completed": false
             }
           ]

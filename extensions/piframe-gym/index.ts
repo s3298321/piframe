@@ -21,7 +21,7 @@ import {
   GymStore,
   GymValidationError
 } from './src/main/store'
-import { OBJECTIVE_LABELS, MUSCLE_LABELS } from './src/shared/exercise-catalog'
+import { MUSCLE_LABELS } from './src/shared/exercise-catalog'
 import { formatLocalDate, isValidCalendarDate } from './src/shared/gym-calc'
 import {
   EQUIPMENT_KINDS,
@@ -31,13 +31,12 @@ import {
   MOVEMENT_PATTERNS,
   MUSCLE_GROUPS,
   PROGRAM_STATUSES,
-  PROGRESSION_MODELS,
   SET_TYPES,
-  TRAINING_OBJECTIVES,
   WORKOUT_STATUSES,
   type CompleteWorkoutInput,
   type CreateExerciseInput,
   type CreateProgramInput,
+  type CreateSnapshotInput,
   type CreateWorkoutInput,
   type GymGlobalBridge,
   type GymNavigationPayload,
@@ -48,10 +47,10 @@ import {
   type ScheduleProgramWeekInput,
   type StartProgramWorkoutInput,
   type UpdateExerciseInput,
-  type UpdateProfileInput,
   type UpdateProgramInput,
-  type UpdateWorkoutInput,
-  type UpsertBodyMetricsInput
+  type UpdateSettingsInput,
+  type UpdateSnapshotInput,
+  type UpdateWorkoutInput
 } from './src/shared/types'
 
 export type PiToolContext = NavigationToolContext
@@ -125,7 +124,6 @@ const WORKOUT_SET_SCHEMA = {
     weight: { type: 'number', minimum: 0 },
     reps: { type: 'integer', minimum: 0 },
     durationSec: { type: ['integer', 'null'], minimum: 0 },
-    rir: { type: ['number', 'null'], minimum: 0, maximum: 5 },
     completed: { type: 'boolean' },
     notes: { type: 'string' }
   },
@@ -138,12 +136,6 @@ const WORKOUT_EXERCISE_SCHEMA = {
     id: { type: 'string' },
     exerciseId: { type: 'string' },
     exerciseNameSnapshot: { type: 'string' },
-    supersetGroup: { type: 'string' },
-    targetSets: { type: 'integer', minimum: 1 },
-    repRangeMin: { type: 'integer', minimum: 1 },
-    repRangeMax: { type: 'integer', minimum: 1 },
-    targetRir: { type: ['number', 'null'], minimum: 0, maximum: 5 },
-    restSec: { type: ['integer', 'null'], minimum: 0 },
     notes: { type: 'string' },
     sets: { type: 'array', items: WORKOUT_SET_SCHEMA }
   },
@@ -156,17 +148,9 @@ const PROGRAM_SLOT_SCHEMA = {
   properties: {
     id: { type: 'string' },
     exerciseId: { type: 'string' },
-    targetSets: { type: 'integer', minimum: 1 },
-    repRangeMin: { type: 'integer', minimum: 1 },
-    repRangeMax: { type: 'integer', minimum: 1 },
-    targetRir: { type: ['number', 'null'], minimum: 0, maximum: 5 },
-    restSec: { type: ['integer', 'null'], minimum: 0 },
-    supersetGroup: { type: 'string' },
-    progressionIncrement: { type: 'number', exclusiveMinimum: 0 },
-    incrementUnit: { type: 'string', enum: ['kg', 'lb'] },
     notes: { type: 'string' }
   },
-  required: ['exerciseId', 'targetSets', 'repRangeMin', 'repRangeMax'],
+  required: ['exerciseId'],
   additionalProperties: false
 }
 
@@ -192,6 +176,20 @@ const MEASUREMENTS_SCHEMA = {
     )
   },
   additionalProperties: false
+}
+
+const CUSTOM_METRICS_SCHEMA = {
+  type: ['array', 'null'],
+  items: {
+    type: 'object',
+    properties: {
+      label: { type: 'string' },
+      value: { type: 'number' },
+      unit: { type: 'string' }
+    },
+    required: ['label', 'value', 'unit'],
+    additionalProperties: false
+  }
 }
 
 export function createGymTools(): PiToolDefinition[] {
@@ -222,7 +220,9 @@ export function createGymTools(): PiToolDefinition[] {
       const payload: GymNavigationPayload = {}
       if (params?.view !== undefined) {
         if (!VALID_VIEWS.has(params.view)) {
-          return { error: `Invalid view "${String(params.view)}". Expected day, programs, exercises, or progress.` }
+          return {
+            error: `Invalid view "${String(params.view)}". Expected day, programs, exercises, or progress.`
+          }
         }
         payload.view = params.view
       }
@@ -279,80 +279,43 @@ export function createGymTools(): PiToolDefinition[] {
     },
     navigateTool,
 
-    // Profile
+    // Settings
     {
-      name: 'gym_get_profile',
-      label: 'Get Gym Profile',
-      description:
-        'Read the user training profile: objective (hypertrophy, strength, cut, recomp, maintenance), weight/length units, RIR/RPE preference, weight targets, weekly session target, and per-muscle volume landmarks.',
+      name: 'gym_get_settings',
+      label: 'Get Gym Settings',
+      description: 'Read preferred weight unit (kg/lb) and measurement length unit (cm/in).',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, idempotentHint: true },
       async execute(_id, _params, _sig, _upd, ctx) {
         try {
           const { store } = resolveStore(ctx)
-          const profile = store.getProfile()
-          return okResult(
-            `Objective: ${OBJECTIVE_LABELS[profile.objective]} | Units: ${profile.weightUnit}/${profile.lengthUnit} | Effort: ${profile.effortMetric.toUpperCase()} | Weekly sessions target: ${profile.weeklySessionsTarget}`,
-            { profile }
-          )
+          const settings = store.getSettings()
+          return okResult(`Units: ${settings.weightUnit} / ${settings.lengthUnit}`, { settings })
         } catch (err) {
           return errorResult(err)
         }
       }
     },
     {
-      name: 'gym_update_profile',
-      label: 'Update Gym Profile',
-      description:
-        'Update training objective, units, effort scale, target weight/weekly rate, weekly session target, load increments, or per-muscle volume landmarks.',
+      name: 'gym_update_settings',
+      label: 'Update Gym Settings',
+      description: 'Update preferred weight unit (kg/lb) or measurement length unit (cm/in).',
       parameters: {
         type: 'object',
         properties: {
-          objective: { type: 'string', enum: [...TRAINING_OBJECTIVES] },
-          applyObjectivePresetDefaults: { type: 'boolean' },
           weightUnit: { type: 'string', enum: ['kg', 'lb'] },
-          lengthUnit: { type: 'string', enum: ['cm', 'in'] },
-          effortMetric: { type: 'string', enum: ['rir', 'rpe'] },
-          targetBodyWeight: { type: ['number', 'null'], exclusiveMinimum: 0 },
-          targetWeeklyWeightChange: { type: ['number', 'null'] },
-          weeklySessionsTarget: { type: 'integer', minimum: 1, maximum: 14 },
-          weekStartsOn: { type: 'string', enum: ['monday', 'sunday'] },
-          defaultLoadIncrements: {
-            type: 'object',
-            properties: {
-              barbell: { type: 'number', exclusiveMinimum: 0 },
-              dumbbell: { type: 'number', exclusiveMinimum: 0 },
-              machine: { type: 'number', exclusiveMinimum: 0 },
-              cable: { type: 'number', exclusiveMinimum: 0 },
-              other: { type: 'number', exclusiveMinimum: 0 }
-            },
-            additionalProperties: false
-          },
-          volumeLandmarks: {
-            type: 'object',
-            additionalProperties: {
-              type: 'object',
-              properties: {
-                min: { type: 'number', minimum: 0 },
-                max: { type: 'number', minimum: 0 }
-              },
-              required: ['min', 'max'],
-              additionalProperties: false
-            }
-          },
-          notes: { type: 'string' }
+          lengthUnit: { type: 'string', enum: ['cm', 'in'] }
         },
         additionalProperties: false
       },
-      async execute(_id, params: UpdateProfileInput, _sig, _upd, ctx) {
+      async execute(_id, params: UpdateSettingsInput, _sig, _upd, ctx) {
         try {
           const { store, notify } = resolveStore(ctx)
-          const profile = store.updateProfile(params ?? {})
-          notify({ scope: 'profile' })
-          return okResult(
-            `Updated Gym profile: ${OBJECTIVE_LABELS[profile.objective]} (${profile.weightUnit}/${profile.lengthUnit}, ${profile.effortMetric.toUpperCase()}).`,
-            { profile }
-          )
+          const settings = store.updateSettings(params ?? {})
+          notify({ scope: 'settings' })
+          return okResult(`Updated units: ${settings.weightUnit} / ${settings.lengthUnit}.`, {
+            settings
+          })
         } catch (err) {
           return errorResult(err)
         }
@@ -363,7 +326,8 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_list_exercises',
       label: 'List Gym Exercises',
-      description: 'Search and filter built-in and custom gym exercises by query, muscle group, equipment, or load mode.',
+      description:
+        'Search and filter built-in and custom gym exercises by query, muscle group, equipment, or load mode.',
       parameters: {
         type: 'object',
         properties: {
@@ -382,7 +346,10 @@ export function createGymTools(): PiToolDefinition[] {
           const exercises = store.listExercises(params ?? {})
           const preview = exercises
             .slice(0, 20)
-            .map((e) => `- ${e.name} (\`${e.id}\`, ${e.equipment}, primary: ${e.primaryMuscles.map((m) => MUSCLE_LABELS[m]).join(', ')})`)
+            .map(
+              (e) =>
+                `- ${e.name} (\`${e.id}\`, ${e.equipment}, primary: ${e.primaryMuscles.map((m) => MUSCLE_LABELS[m]).join(', ')})`
+            )
             .join('\n')
           return okResult(
             `Found ${exercises.length} exercise(s).${preview ? `\n${preview}` : ''}${exercises.length > 20 ? `\n… and ${exercises.length - 20} more` : ''}`,
@@ -396,20 +363,26 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_create_exercise',
       label: 'Create Gym Exercise',
-      description: 'Create a custom exercise with primary/secondary muscles, equipment, movement pattern, and load mode.',
+      description:
+        'Create a custom exercise with primary/secondary muscles, equipment, movement pattern, and load mode.',
       parameters: {
         type: 'object',
         properties: {
           id: { type: 'string' },
           name: { type: 'string' },
-          primaryMuscles: { type: 'array', items: { type: 'string', enum: [...MUSCLE_GROUPS] }, minItems: 1 },
-          secondaryMuscles: { type: 'array', items: { type: 'string', enum: [...MUSCLE_GROUPS] } },
+          primaryMuscles: {
+            type: 'array',
+            items: { type: 'string', enum: [...MUSCLE_GROUPS] },
+            minItems: 1
+          },
+          secondaryMuscles: {
+            type: 'array',
+            items: { type: 'string', enum: [...MUSCLE_GROUPS] }
+          },
           equipment: { type: 'string', enum: [...EQUIPMENT_KINDS] },
           movementPattern: { type: 'string', enum: [...MOVEMENT_PATTERNS] },
           loadMode: { type: 'string', enum: [...LOAD_MODES] },
           perHand: { type: 'boolean' },
-          defaultIncrement: { type: 'number', exclusiveMinimum: 0 },
-          incrementUnit: { type: 'string', enum: ['kg', 'lb'] },
           instructions: { type: 'string' },
           notes: { type: 'string' }
         },
@@ -436,14 +409,19 @@ export function createGymTools(): PiToolDefinition[] {
         properties: {
           id: { type: 'string' },
           name: { type: 'string' },
-          primaryMuscles: { type: 'array', items: { type: 'string', enum: [...MUSCLE_GROUPS] }, minItems: 1 },
-          secondaryMuscles: { type: 'array', items: { type: 'string', enum: [...MUSCLE_GROUPS] } },
+          primaryMuscles: {
+            type: 'array',
+            items: { type: 'string', enum: [...MUSCLE_GROUPS] },
+            minItems: 1
+          },
+          secondaryMuscles: {
+            type: 'array',
+            items: { type: 'string', enum: [...MUSCLE_GROUPS] }
+          },
           equipment: { type: 'string', enum: [...EQUIPMENT_KINDS] },
           movementPattern: { type: 'string', enum: [...MOVEMENT_PATTERNS] },
           loadMode: { type: 'string', enum: [...LOAD_MODES] },
           perHand: { type: 'boolean' },
-          defaultIncrement: { type: ['number', 'null'], exclusiveMinimum: 0 },
-          incrementUnit: { type: ['string', 'null'], enum: ['kg', 'lb', null] },
           instructions: { type: 'string' },
           notes: { type: 'string' },
           archived: { type: 'boolean' }
@@ -466,7 +444,8 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_delete_exercise',
       label: 'Delete Gym Exercise',
-      description: 'Delete an unreferenced custom exercise, or archive a built-in/referenced exercise while preserving workout history.',
+      description:
+        'Delete an unreferenced custom exercise, or archive a built-in/referenced exercise while preserving workout history.',
       parameters: {
         type: 'object',
         properties: { id: { type: 'string' } },
@@ -492,34 +471,28 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_get_exercise_history',
       label: 'Get Exercise History & PRs',
-      description: 'Inspect past completed sessions, dynamic PRs (best e1RM, weight, set volume, or duration), and next-session progression suggestion for an exercise.',
+      description:
+        'Inspect weight & repetition history and dynamic PRs (best e1RM, weight, set volume, or duration) for an exercise across all programs.',
       parameters: {
         type: 'object',
         properties: {
           exerciseId: { type: 'string' },
-          limit: { type: 'integer', minimum: 1 },
-          targetDate: { type: 'string' }
+          limit: { type: 'integer', minimum: 1 }
         },
         required: ['exerciseId'],
         additionalProperties: false
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
-      async execute(_id, params: { exerciseId: string; limit?: number; targetDate?: string }, _sig, _upd, ctx) {
+      async execute(_id, params: { exerciseId: string; limit?: number }, _sig, _upd, ctx) {
         try {
           const { store } = resolveStore(ctx)
-          const history = store.getExerciseHistory(params.exerciseId, {
-            limit: params.limit,
-            targetDate: params.targetDate
-          })
+          const history = store.getExerciseHistory(params.exerciseId, { limit: params.limit })
           const prLine = history.prs.bestE1RM
             ? `Best e1RM: ${history.prs.bestE1RM.value} ${history.prs.bestE1RM.unit} (${history.prs.bestE1RM.weight}×${history.prs.bestE1RM.reps} on ${history.prs.bestE1RM.date})`
             : history.prs.bestDurationSec
               ? `Best duration: ${history.prs.bestDurationSec.value}s on ${history.prs.bestDurationSec.date}`
               : 'No completed PRs yet'
-          return okResult(
-            `${history.exercise.name}: ${history.points.length} session(s). ${prLine}. Next: ${history.suggestion.summary}`,
-            history
-          )
+          return okResult(`${history.exercise.name}: ${history.points.length} session(s). ${prLine}.`, history)
         } catch (err) {
           return errorResult(err)
         }
@@ -530,12 +503,10 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_list_programs',
       label: 'List Training Programs',
-      description: 'List training programs/mesocycles with computed weekly fractional muscle volume.',
+      description: 'List training programs (workouts and ordered exercises). At most one program is active at a time.',
       parameters: {
         type: 'object',
-        properties: {
-          status: { type: 'string', enum: [...PROGRAM_STATUSES] }
-        },
+        properties: { status: { type: 'string', enum: [...PROGRAM_STATUSES] } },
         additionalProperties: false
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
@@ -544,9 +515,11 @@ export function createGymTools(): PiToolDefinition[] {
           const { store } = resolveStore(ctx)
           const programs = store.listPrograms({ status: params?.status })
           const lines = programs
-            .map((p) => `- ${p.program.name} (\`${p.program.id}\`) [${p.program.status}] · ${p.program.days.length} days/wk · ${p.program.weeksCount} wks`)
+            .map((p) => `- ${p.name} (\`${p.id}\`) [${p.status}] · ${p.days.length} workouts`)
             .join('\n')
-          return okResult(`Found ${programs.length} program(s).${lines ? `\n${lines}` : ''}`, { programs })
+          return okResult(`Found ${programs.length} program(s).${lines ? `\n${lines}` : ''}`, {
+            programs
+          })
         } catch (err) {
           return errorResult(err)
         }
@@ -555,7 +528,7 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_get_program',
       label: 'Get Training Program',
-      description: 'Read a specific training program with all days, exercise slots, and planned weekly fractional muscle volume.',
+      description: 'Read a training program with its workouts and ordered exercises.',
       parameters: {
         type: 'object',
         properties: { id: { type: 'string' } },
@@ -566,10 +539,10 @@ export function createGymTools(): PiToolDefinition[] {
       async execute(_id, params: { id: string }, _sig, _upd, ctx) {
         try {
           const { store } = resolveStore(ctx)
-          const item = store.getProgram(params.id)
+          const program = store.getProgram(params.id)
           return okResult(
-            `Program "${item.program.name}" (${item.program.status}, ${item.program.days.length} days, ${item.program.weeksCount} weeks).`,
-            item
+            `Program "${program.name}" (${program.status}, ${program.days.length} workouts).`,
+            { program }
           )
         } catch (err) {
           return errorResult(err)
@@ -579,18 +552,14 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_create_program',
       label: 'Create Training Program',
-      description: 'Create a structured strength/hypertrophy program or mesocycle. Activating it automatically demotes any previously active program to draft.',
+      description:
+        'Create a training program defining workouts and their exercises (sets and reps are logged per session). Setting status="active" demotes any previously active program to draft.',
       parameters: {
         type: 'object',
         properties: {
           name: { type: 'string' },
           description: { type: 'string' },
-          objective: { type: 'string', enum: [...TRAINING_OBJECTIVES] },
           status: { type: 'string', enum: [...PROGRAM_STATUSES] },
-          weeksCount: { type: 'integer', minimum: 1, maximum: 52 },
-          deloadWeek: { type: ['integer', 'null'], minimum: 1, maximum: 52 },
-          startDate: { type: ['string', 'null'] },
-          progressionModel: { type: 'string', enum: [...PROGRESSION_MODELS] },
           days: { type: 'array', items: PROGRAM_DAY_SCHEMA }
         },
         required: ['name', 'days'],
@@ -599,11 +568,11 @@ export function createGymTools(): PiToolDefinition[] {
       async execute(_id, params: CreateProgramInput, _sig, _upd, ctx) {
         try {
           const { store, notify } = resolveStore(ctx)
-          const item = store.createProgram(params)
-          notify({ scope: 'programs', id: item.program.id })
+          const program = store.createProgram(params)
+          notify({ scope: 'programs', id: program.id })
           return okResult(
-            `Created program "${item.program.name}" (\`${item.program.id}\`, ${item.program.days.length} days).`,
-            item
+            `Created program "${program.name}" (\`${program.id}\`, ${program.days.length} workouts).`,
+            { program }
           )
         } catch (err) {
           return errorResult(err)
@@ -613,19 +582,14 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_update_program',
       label: 'Update Training Program',
-      description: 'Update a program’s metadata, status (e.g., activate), mesocycle weeks/deload, progression model, or days/exercise slots.',
+      description: 'Update a program’s name, description, status (e.g., activate), or workouts/exercises.',
       parameters: {
         type: 'object',
         properties: {
           id: { type: 'string' },
           name: { type: 'string' },
           description: { type: 'string' },
-          objective: { type: 'string', enum: [...TRAINING_OBJECTIVES] },
           status: { type: 'string', enum: [...PROGRAM_STATUSES] },
-          weeksCount: { type: 'integer', minimum: 1, maximum: 52 },
-          deloadWeek: { type: ['integer', 'null'], minimum: 1, maximum: 52 },
-          startDate: { type: ['string', 'null'] },
-          progressionModel: { type: 'string', enum: [...PROGRESSION_MODELS] },
           days: { type: 'array', items: PROGRAM_DAY_SCHEMA }
         },
         required: ['id'],
@@ -635,9 +599,9 @@ export function createGymTools(): PiToolDefinition[] {
         try {
           const { store, notify } = resolveStore(ctx)
           const { id, ...rest } = params
-          const item = store.updateProgram(id, rest)
+          const program = store.updateProgram(id, rest)
           notify({ scope: 'programs', id })
-          return okResult(`Updated program "${item.program.name}" (${item.program.status}).`, item)
+          return okResult(`Updated program "${program.name}" (${program.status}).`, { program })
         } catch (err) {
           return errorResult(err)
         }
@@ -646,7 +610,7 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_delete_program',
       label: 'Delete Training Program',
-      description: 'Delete a training program file (historical workouts referencing it remain intact).',
+      description: 'Delete a training program file (historical workouts remain intact).',
       parameters: {
         type: 'object',
         properties: { id: { type: 'string' } },
@@ -667,16 +631,14 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_start_program_workout',
       label: 'Start Program Workout on Date',
-      description: 'Instantiate a ProgramDay as a planned (or completed) workout on a given date with live progression suggestions.',
+      description: 'Instantiate a program workout on a calendar date ready for logging sets, weights, and reps.',
       parameters: {
         type: 'object',
         properties: {
           programId: { type: 'string' },
           programDayId: { type: 'string' },
           date: { type: 'string' },
-          status: { type: 'string', enum: [...WORKOUT_STATUSES] },
-          mesocycleWeek: { type: ['integer', 'null'], minimum: 1 },
-          isDeload: { type: 'boolean' }
+          status: { type: 'string', enum: [...WORKOUT_STATUSES] }
         },
         required: ['programId', 'programDayId', 'date'],
         additionalProperties: false
@@ -687,7 +649,7 @@ export function createGymTools(): PiToolDefinition[] {
           const workout = store.startProgramWorkout(params)
           notify({ scope: 'workouts', date: workout.session.date, id: workout.session.id })
           return okResult(
-            `Started "${workout.session.title}" on ${workout.session.date} (${workout.session.exercises.length} exercises${workout.session.isDeload ? ', deload' : ''}).`,
+            `Started "${workout.session.title}" on ${workout.session.date} (${workout.session.exercises.length} exercises).`,
             workout
           )
         } catch (err) {
@@ -698,14 +660,12 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_schedule_program_week',
       label: 'Schedule Program Week',
-      description: 'Schedule all weekday-assigned days of a program onto the 7-day window starting at weekStartDate, skipping duplicates.',
+      description: 'Schedule all weekday-assigned workouts of a program onto the 7-day window starting at weekStartDate, skipping duplicates.',
       parameters: {
         type: 'object',
         properties: {
           programId: { type: 'string' },
-          weekStartDate: { type: 'string' },
-          mesocycleWeek: { type: ['integer', 'null'], minimum: 1 },
-          isDeload: { type: 'boolean' }
+          weekStartDate: { type: 'string' }
         },
         required: ['programId', 'weekStartDate'],
         additionalProperties: false
@@ -729,7 +689,7 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_get_workout_day',
       label: 'Get Workout Day',
-      description: 'Read all workouts, progression cues, PR badges, and body metrics for a calendar date (defaults to today).',
+      description: 'Read all workouts, previous-session references, and PR badges for a calendar date (defaults to today).',
       parameters: {
         type: 'object',
         properties: { date: { type: 'string' } },
@@ -793,10 +753,7 @@ export function createGymTools(): PiToolDefinition[] {
           weightUnit: { type: 'string', enum: ['kg', 'lb'] },
           programId: { type: ['string', 'null'] },
           programDayId: { type: ['string', 'null'] },
-          mesocycleWeek: { type: ['integer', 'null'], minimum: 1 },
-          isDeload: { type: 'boolean' },
           durationMin: { type: ['number', 'null'], minimum: 0 },
-          sessionRpe: { type: ['number', 'null'], minimum: 1, maximum: 10 },
           notes: { type: 'string' },
           exercises: { type: 'array', items: WORKOUT_EXERCISE_SCHEMA }
         },
@@ -820,7 +777,7 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_update_workout',
       label: 'Update Workout',
-      description: 'Update workout title, notes, exercises/sets, duration/RPE, status, or reschedule to newDate.',
+      description: 'Update workout title, notes, exercises/sets, duration, status, or reschedule to newDate.',
       parameters: {
         type: 'object',
         properties: {
@@ -831,7 +788,6 @@ export function createGymTools(): PiToolDefinition[] {
           status: { type: 'string', enum: [...WORKOUT_STATUSES] },
           weightUnit: { type: 'string', enum: ['kg', 'lb'] },
           durationMin: { type: ['number', 'null'], minimum: 0 },
-          sessionRpe: { type: ['number', 'null'], minimum: 1, maximum: 10 },
           notes: { type: 'string' },
           exercises: { type: 'array', items: WORKOUT_EXERCISE_SCHEMA }
         },
@@ -853,8 +809,7 @@ export function createGymTools(): PiToolDefinition[] {
     {
       name: 'gym_complete_workout',
       label: 'Complete Workout',
-      description:
-        'Mark a planned workout completed. uncheckedMode defaults to "auto" (auto-completes filled sets if 0 sets were checked, or preserves unchecked sets if some were selectively ticked).',
+      description: 'Mark a planned workout completed.',
       parameters: {
         type: 'object',
         properties: {
@@ -862,7 +817,6 @@ export function createGymTools(): PiToolDefinition[] {
           id: { type: 'string' },
           completedAt: { type: 'string' },
           durationMin: { type: ['number', 'null'], minimum: 0 },
-          sessionRpe: { type: ['number', 'null'], minimum: 1, maximum: 10 },
           uncheckedMode: {
             type: 'string',
             enum: ['auto', 'complete_filled', 'complete_all', 'keep_unchecked']
@@ -871,7 +825,13 @@ export function createGymTools(): PiToolDefinition[] {
         required: ['date', 'id'],
         additionalProperties: false
       },
-      async execute(_id, params: CompleteWorkoutInput & { date: string; id: string }, _sig, _upd, ctx) {
+      async execute(
+        _id,
+        params: CompleteWorkoutInput & { date: string; id: string },
+        _sig,
+        _upd,
+        ctx
+      ) {
         try {
           const { store, notify } = resolveStore(ctx)
           const { date, id, ...rest } = params
@@ -911,51 +871,11 @@ export function createGymTools(): PiToolDefinition[] {
       }
     },
 
-    // Body Metrics
+    // Progress Snapshots
     {
-      name: 'gym_log_body_metrics',
-      label: 'Log Body & Readiness Metrics',
-      description: 'Log or update daily body weight, body fat %, readiness (sleepHours, energy, soreness, motivation), and body circumference measurements.',
-      parameters: {
-        type: 'object',
-        properties: {
-          date: { type: 'string' },
-          bodyWeight: { type: ['number', 'null'], exclusiveMinimum: 0 },
-          weightUnit: { type: 'string', enum: ['kg', 'lb'] },
-          bodyFatPct: { type: ['number', 'null'], minimum: 1, maximum: 70 },
-          readiness: {
-            type: ['object', 'null'],
-            properties: {
-              sleepHours: { type: ['number', 'null'], minimum: 0, maximum: 24 },
-              energy: { type: ['integer', 'null'], minimum: 1, maximum: 5 },
-              soreness: { type: ['integer', 'null'], minimum: 1, maximum: 5 },
-              motivation: { type: ['integer', 'null'], minimum: 1, maximum: 5 }
-            },
-            additionalProperties: false
-          },
-          measurements: MEASUREMENTS_SCHEMA,
-          notes: { type: ['string', 'null'] }
-        },
-        required: ['date'],
-        additionalProperties: false
-      },
-      async execute(_id, params: UpsertBodyMetricsInput, _sig, _upd, ctx) {
-        try {
-          const { store, notify } = resolveStore(ctx)
-          const entry = store.upsertBodyMetrics(params)
-          notify({ scope: 'metrics', date: entry.date })
-          const weightPart =
-            entry.bodyWeight != null ? `${entry.bodyWeight} ${entry.weightUnit ?? 'kg'}` : 'metrics updated'
-          return okResult(`Saved body check-in for ${entry.date} (${weightPart}).`, { entry })
-        } catch (err) {
-          return errorResult(err)
-        }
-      }
-    },
-    {
-      name: 'gym_list_body_metrics',
-      label: 'List Body Metrics',
-      description: 'List chronological daily body weight, readiness, and circumference logs with optional startDate/endDate bounds.',
+      name: 'gym_list_snapshots',
+      label: 'List Progress Snapshots',
+      description: 'List timestamped progress snapshots (weight, optional body measurements/volumes, body fat %, custom metrics, notes).',
       parameters: {
         type: 'object',
         properties: {
@@ -968,67 +888,95 @@ export function createGymTools(): PiToolDefinition[] {
       async execute(_id, params: { startDate?: string; endDate?: string }, _sig, _upd, ctx) {
         try {
           const { store } = resolveStore(ctx)
-          const entries = store.listBodyMetrics(params ?? {})
-          return okResult(`Found ${entries.length} body metric entry(ies).`, { entries })
+          const snapshots = store.listSnapshots(params ?? {})
+          return okResult(`Found ${snapshots.length} progress snapshot(s).`, { snapshots })
         } catch (err) {
           return errorResult(err)
         }
       }
     },
     {
-      name: 'gym_delete_body_metrics',
-      label: 'Delete Body Metrics Entry',
-      description: 'Delete the body metric check-in for a specific calendar date.',
-      parameters: {
-        type: 'object',
-        properties: { date: { type: 'string' } },
-        required: ['date'],
-        additionalProperties: false
-      },
-      async execute(_id, params: { date: string }, _sig, _upd, ctx) {
-        try {
-          const { store, notify } = resolveStore(ctx)
-          const res = store.deleteBodyMetrics(params.date)
-          notify({ scope: 'metrics', date: params.date })
-          return okResult(
-            res.deleted
-              ? `Deleted body check-in for ${params.date}.`
-              : `No body check-in existed for ${params.date}.`,
-            res
-          )
-        } catch (err) {
-          return errorResult(err)
-        }
-      }
-    },
-
-    // Analytics
-    {
-      name: 'gym_get_progress_summary',
-      label: 'Get Gym Progress Summary',
+      name: 'gym_create_snapshot',
+      label: 'Record Progress Snapshot',
       description:
-        'Return goal-aware progress analytics: 7-day rolling body weight trend & weekly rate vs target, fractional weekly muscle volume vs landmarks, sessions completed this week, active mesocycle week, measurement deltas, and recent PRs.',
+        'Record a timestamped progress snapshot at a specific date and time (YYYY-MM-DDTHH:mm) with optional weight, body fat %, body circumferences/measurements, custom metrics, and notes.',
       parameters: {
         type: 'object',
         properties: {
-          referenceDate: { type: 'string', description: 'Optional YYYY-MM-DD date (defaults to today).' }
+          recordedAt: { type: 'string', description: 'Date & time e.g. "2026-12-30T08:15".' },
+          weight: { type: ['number', 'null'], exclusiveMinimum: 0 },
+          weightUnit: { type: 'string', enum: ['kg', 'lb'] },
+          bodyFatPct: { type: ['number', 'null'], minimum: 1, maximum: 70 },
+          measurements: MEASUREMENTS_SCHEMA,
+          customMetrics: CUSTOM_METRICS_SCHEMA,
+          notes: { type: ['string', 'null'] }
         },
+        required: ['recordedAt'],
         additionalProperties: false
       },
-      annotations: { readOnlyHint: true, idempotentHint: true },
-      async execute(_id, params: { referenceDate?: string }, _sig, _upd, ctx) {
+      async execute(_id, params: CreateSnapshotInput, _sig, _upd, ctx) {
         try {
-          const { store } = resolveStore(ctx)
-          const summary = store.getProgressSummary(params?.referenceDate)
-          const bw = summary.bodyWeightTrend
-          const bwText =
-            bw.latest7dAvg != null
-              ? `${bw.latest7dAvg} ${bw.unit} 7d avg (${bw.weeklyRate != null ? `${bw.weeklyRate >= 0 ? '+' : ''}${bw.weeklyRate} ${bw.unit}/wk` : 'n/a'})`
-              : 'no weigh-ins yet'
+          const { store, notify } = resolveStore(ctx)
+          const snapshot = store.createSnapshot(params)
+          notify({ scope: 'snapshots', id: snapshot.id })
           return okResult(
-            `Progress (${summary.weekStart}..${summary.weekEnd}) · ${OBJECTIVE_LABELS[summary.objective]} · ${summary.sessionsCompletedThisWeek}/${summary.weeklySessionsTarget} sessions · Weight: ${bwText} · Recent PRs: ${summary.recentPRs.length}`,
-            summary
+            `Saved progress snapshot at ${snapshot.recordedAt}${snapshot.weight != null ? ` (${snapshot.weight} ${snapshot.weightUnit ?? 'kg'})` : ''}.`,
+            { snapshot }
           )
+        } catch (err) {
+          return errorResult(err)
+        }
+      }
+    },
+    {
+      name: 'gym_update_snapshot',
+      label: 'Update Progress Snapshot',
+      description: 'Edit an existing progress snapshot by ID.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          recordedAt: { type: 'string' },
+          weight: { type: ['number', 'null'], exclusiveMinimum: 0 },
+          weightUnit: { type: 'string', enum: ['kg', 'lb'] },
+          bodyFatPct: { type: ['number', 'null'], minimum: 1, maximum: 70 },
+          measurements: MEASUREMENTS_SCHEMA,
+          customMetrics: CUSTOM_METRICS_SCHEMA,
+          notes: { type: ['string', 'null'] }
+        },
+        required: ['id'],
+        additionalProperties: false
+      },
+      async execute(_id, params: UpdateSnapshotInput & { id: string }, _sig, _upd, ctx) {
+        try {
+          const { store, notify } = resolveStore(ctx)
+          const { id, ...rest } = params
+          const snapshot = store.updateSnapshot(id, rest)
+          notify({ scope: 'snapshots', id })
+          return okResult(`Updated progress snapshot \`${id}\` (${snapshot.recordedAt}).`, {
+            snapshot
+          })
+        } catch (err) {
+          return errorResult(err)
+        }
+      }
+    },
+    {
+      name: 'gym_delete_snapshot',
+      label: 'Delete Progress Snapshot',
+      description: 'Delete a progress snapshot by ID.',
+      parameters: {
+        type: 'object',
+        properties: { id: { type: 'string' } },
+        required: ['id'],
+        additionalProperties: false
+      },
+      async execute(_id, params: { id: string }, _sig, _upd, ctx) {
+        try {
+          const { store, notify } = resolveStore(ctx)
+          const res = store.deleteSnapshot(params.id)
+          notify({ scope: 'snapshots', id: params.id })
+          return okResult(`Deleted progress snapshot \`${params.id}\`.`, res)
         } catch (err) {
           return errorResult(err)
         }

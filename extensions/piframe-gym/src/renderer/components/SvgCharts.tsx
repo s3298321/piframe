@@ -1,6 +1,4 @@
 import { useState, type JSX } from 'react'
-import { MUSCLE_LABELS } from '../../shared/exercise-catalog'
-import type { WeeklyMuscleVolumeItem } from '../../shared/types'
 
 export interface ChartPoint {
   date: string
@@ -93,7 +91,11 @@ export function TrendLineChart({
       <div className="gym-chart-readout">
         <span className="gym-muted">{yLabel ?? 'Trend'}</span>
         <span className="gym-chart-readout-val">
-          {activePoint.date}: <strong>{activePoint.value} {unit}</strong>
+          {activePoint.date}:{' '}
+          <strong>
+            {activePoint.value}
+            {unit ? ` ${unit}` : ''}
+          </strong>
           {activePoint.detail ? ` (${activePoint.detail})` : ''}
         </span>
       </div>
@@ -185,45 +187,6 @@ export function TrendLineChart({
           </text>
         )}
       </svg>
-    </div>
-  )
-}
-
-export interface VolumeBarChartProps {
-  items: readonly WeeklyMuscleVolumeItem[]
-}
-
-export function VolumeBarChart({ items }: VolumeBarChartProps): JSX.Element {
-  return (
-    <div className="gym-vol-list">
-      {items.map((item) => {
-        const maxScale = Math.max(item.targetMax * 1.35, item.sets, 12)
-        const targetLeft = Math.min(100, (item.targetMin / maxScale) * 100)
-        const targetWidth = Math.max(0, Math.min(100 - targetLeft, ((item.targetMax - item.targetMin) / maxScale) * 100))
-        const fillWidth = Math.min(100, (item.sets / maxScale) * 100)
-        return (
-          <div
-            key={item.muscle}
-            className="gym-vol-row"
-            title={`${MUSCLE_LABELS[item.muscle]}: ${item.directSets} direct + ${item.indirectSets} indirect = ${item.sets} sets (target ${item.targetMin}–${item.targetMax})`}
-          >
-            <span>{MUSCLE_LABELS[item.muscle]}</span>
-            <div className="gym-vol-bar-track">
-              <div
-                className="gym-vol-target-band"
-                style={{ left: `${targetLeft}%`, width: `${targetWidth}%` }}
-              />
-              <div
-                className={`gym-vol-bar-fill gym-vol-bar-fill--${item.status}`}
-                style={{ width: `${fillWidth}%` }}
-              />
-            </div>
-            <span className="gym-vol-value">
-              {item.sets} / {item.targetMin}–{item.targetMax}
-            </span>
-          </div>
-        )
-      })}
     </div>
   )
 }

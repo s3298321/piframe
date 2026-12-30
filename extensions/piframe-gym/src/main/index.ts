@@ -5,13 +5,14 @@
  * `globalThis.__PIFRAME_GYM__` for the in-process Pi extension tools.
  */
 
-import { BUILT_IN_EXERCISES, createDefaultProfile } from '../shared/exercise-catalog'
-import { computeBodyWeightTrend, isValidCalendarDate } from '../shared/gym-calc'
+import { BUILT_IN_EXERCISES, createDefaultSettings } from '../shared/exercise-catalog'
+import { isValidCalendarDate } from '../shared/gym-calc'
 import {
   EVENT_GYM_CHANGED,
   type CompleteWorkoutInput,
   type CreateExerciseInput,
   type CreateProgramInput,
+  type CreateSnapshotInput,
   type CreateWorkoutInput,
   type GymActiveContext,
   type GymGlobalBridge,
@@ -24,10 +25,10 @@ import {
   type ScheduleProgramWeekInput,
   type StartProgramWorkoutInput,
   type UpdateExerciseInput,
-  type UpdateProfileInput,
   type UpdateProgramInput,
-  type UpdateWorkoutInput,
-  type UpsertBodyMetricsInput
+  type UpdateSettingsInput,
+  type UpdateSnapshotInput,
+  type UpdateWorkoutInput
 } from '../shared/types'
 import { GymStore, GymValidationError } from './store'
 
@@ -48,17 +49,14 @@ function defaultActiveContext(): GymActiveContext {
 }
 
 function emptySnapshot(): GymSnapshot {
-  const profile = createDefaultProfile('hypertrophy', 'kg')
   return {
-    profile,
+    settings: createDefaultSettings('kg'),
     exercises: [...BUILT_IN_EXERCISES],
     programs: [],
     activeProgramId: null,
     workoutDates: [],
     completedWorkoutDates: [],
-    metricDates: [],
-    latestMetrics: null,
-    bodyWeightTrend: computeBodyWeightTrend([], profile),
+    snapshots: [],
     prs: []
   }
 }
@@ -94,7 +92,10 @@ function optionalNullableId(obj: Record<string, unknown>, field: string): string
   return trimmed.length > 0 ? trimmed : null
 }
 
-function optionalNullableDate(obj: Record<string, unknown>, field: string): string | null | undefined {
+function optionalNullableDate(
+  obj: Record<string, unknown>,
+  field: string
+): string | null | undefined {
   if (!(field in obj)) return undefined
   const val = obj[field]
   if (val === null) return null
@@ -114,9 +115,7 @@ export default function activate(ctx: PiframeMainContext): () => void {
   let activeContext: GymActiveContext = defaultActiveContext()
 
   const requireStore = (): GymStore => {
-    if (!store) {
-      throw new GymValidationError('No vault is currently open')
-    }
+    if (!store) throw new GymValidationError('No vault is currently open')
     return store
   }
 
@@ -138,24 +137,15 @@ export default function activate(ctx: PiframeMainContext): () => void {
       }
       next.selectedDate = patch.selectedDate
     }
-    if (patch.programId !== undefined) {
-      next.programId = patch.programId
-    }
-    if (patch.exerciseId !== undefined) {
-      next.exerciseId = patch.exerciseId
-    }
+    if (patch.programId !== undefined) next.programId = patch.programId
+    if (patch.exerciseId !== undefined) next.exerciseId = patch.exerciseId
     activeContext = next
     return { ...activeContext }
   }
 
   // Snapshot & Context
-  ctx.registerRpc('gym.getSnapshot', () => {
-    if (!store) return emptySnapshot()
-    return store.getSnapshot()
-  })
-
+  ctx.registerRpc('gym.getSnapshot', () => (store ? store.getSnapshot() : emptySnapshot()))
   ctx.registerRpc('gym.getActiveContext', () => ({ ...activeContext }))
-
   ctx.registerRpc('gym.setActiveContext', (params) => {
     const obj = requireObject(params, 'gym.setActiveContext')
     const patch: Partial<GymActiveContext> = {}
@@ -174,33 +164,28 @@ export default function activate(ctx: PiframeMainContext): () => void {
     return setActiveContext(patch)
   })
 
-  // Profile
-  ctx.registerRpc('gym.getProfile', () => {
-    if (!store) return createDefaultProfile('hypertrophy', 'kg')
-    return store.getProfile()
-  })
-
-  ctx.registerRpc('gym.updateProfile', (params) => {
-    const obj = requireObject(params, 'gym.updateProfile') as unknown as UpdateProfileInput
-    const updated = requireStore().updateProfile(obj)
-    notifyChanged({ scope: 'profile' })
+  // Settings
+  ctx.registerRpc('gym.getSettings', () =>
+    store ? store.getSettings() : createDefaultSettings('kg')
+  )
+  ctx.registerRpc('gym.updateSettings', (params) => {
+    const obj = requireObject(params, 'gym.updateSettings') as unknown as UpdateSettingsInput
+    const updated = requireStore().updateSettings(obj)
+    notifyChanged({ scope: 'settings' })
     return updated
   })
 
   // Exercises
   ctx.registerRpc('gym.listExercises', (params) => {
     const filter = optionalObject(params, 'gym.listExercises') as unknown as ListExercisesFilter
-    if (!store) return [...BUILT_IN_EXERCISES]
-    return store.listExercises(filter)
+    return store ? store.listExercises(filter) : [...BUILT_IN_EXERCISES]
   })
-
   ctx.registerRpc('gym.createExercise', (params) => {
     const obj = requireObject(params, 'gym.createExercise') as unknown as CreateExerciseInput
     const created = requireStore().createExercise(obj)
     notifyChanged({ scope: 'exercises', id: created.id })
     return created
   })
-
   ctx.registerRpc('gym.updateExercise', (params) => {
     const obj = requireObject(params, 'gym.updateExercise')
     const id = requireString(obj, 'id')
@@ -209,7 +194,6 @@ export default function activate(ctx: PiframeMainContext): () => void {
     notifyChanged({ scope: 'exercises', id })
     return updated
   })
-
   ctx.registerRpc('gym.deleteExercise', (params) => {
     const obj = requireObject(params, 'gym.deleteExercise')
     const id = requireString(obj, 'id')
@@ -217,36 +201,29 @@ export default function activate(ctx: PiframeMainContext): () => void {
     notifyChanged({ scope: 'exercises', id })
     return res
   })
-
   ctx.registerRpc('gym.getExerciseHistory', (params) => {
     const obj = requireObject(params, 'gym.getExerciseHistory')
     const exerciseId = requireString(obj, 'exerciseId')
     const limit = typeof obj.limit === 'number' ? obj.limit : undefined
-    const targetDate = typeof obj.targetDate === 'string' ? obj.targetDate : undefined
-    return requireStore().getExerciseHistory(exerciseId, { limit, targetDate })
+    return requireStore().getExerciseHistory(exerciseId, { limit })
   })
 
   // Programs
   ctx.registerRpc('gym.listPrograms', (params) => {
     const obj = optionalObject(params, 'gym.listPrograms')
     const status = typeof obj.status === 'string' ? (obj.status as ProgramStatus) : undefined
-    if (!store) return []
-    return store.listPrograms({ status })
+    return store ? store.listPrograms({ status }) : []
   })
-
   ctx.registerRpc('gym.getProgram', (params) => {
     const obj = requireObject(params, 'gym.getProgram')
-    const id = requireString(obj, 'id')
-    return requireStore().getProgram(id)
+    return requireStore().getProgram(requireString(obj, 'id'))
   })
-
   ctx.registerRpc('gym.createProgram', (params) => {
     const obj = requireObject(params, 'gym.createProgram') as unknown as CreateProgramInput
     const created = requireStore().createProgram(obj)
-    notifyChanged({ scope: 'programs', id: created.program.id })
+    notifyChanged({ scope: 'programs', id: created.id })
     return created
   })
-
   ctx.registerRpc('gym.updateProgram', (params) => {
     const obj = requireObject(params, 'gym.updateProgram')
     const id = requireString(obj, 'id')
@@ -255,7 +232,6 @@ export default function activate(ctx: PiframeMainContext): () => void {
     notifyChanged({ scope: 'programs', id })
     return updated
   })
-
   ctx.registerRpc('gym.deleteProgram', (params) => {
     const obj = requireObject(params, 'gym.deleteProgram')
     const id = requireString(obj, 'id')
@@ -263,16 +239,20 @@ export default function activate(ctx: PiframeMainContext): () => void {
     notifyChanged({ scope: 'programs', id })
     return res
   })
-
   ctx.registerRpc('gym.startProgramWorkout', (params) => {
-    const obj = requireObject(params, 'gym.startProgramWorkout') as unknown as StartProgramWorkoutInput
+    const obj = requireObject(
+      params,
+      'gym.startProgramWorkout'
+    ) as unknown as StartProgramWorkoutInput
     const created = requireStore().startProgramWorkout(obj)
     notifyChanged({ scope: 'workouts', date: created.session.date, id: created.session.id })
     return created
   })
-
   ctx.registerRpc('gym.scheduleProgramWeek', (params) => {
-    const obj = requireObject(params, 'gym.scheduleProgramWeek') as unknown as ScheduleProgramWeekInput
+    const obj = requireObject(
+      params,
+      'gym.scheduleProgramWeek'
+    ) as unknown as ScheduleProgramWeekInput
     const res = requireStore().scheduleProgramWeek(obj)
     notifyChanged({ scope: 'workouts', count: res.created.length })
     return res
@@ -281,22 +261,18 @@ export default function activate(ctx: PiframeMainContext): () => void {
   // Workouts
   ctx.registerRpc('gym.getWorkoutDay', (params) => {
     const obj = requireObject(params, 'gym.getWorkoutDay')
-    const date = requireString(obj, 'date')
-    return requireStore().getWorkoutDay(date)
+    return requireStore().getWorkoutDay(requireString(obj, 'date'))
   })
-
   ctx.registerRpc('gym.listWorkoutRange', (params) => {
     const obj = requireObject(params, 'gym.listWorkoutRange') as unknown as ListWorkoutRangeInput
     return requireStore().listWorkoutRange(obj)
   })
-
   ctx.registerRpc('gym.createWorkout', (params) => {
     const obj = requireObject(params, 'gym.createWorkout') as unknown as CreateWorkoutInput
     const created = requireStore().createWorkout(obj)
     notifyChanged({ scope: 'workouts', date: created.session.date, id: created.session.id })
     return created
   })
-
   ctx.registerRpc('gym.updateWorkout', (params) => {
     const obj = requireObject(params, 'gym.updateWorkout')
     const date = requireString(obj, 'date')
@@ -306,7 +282,6 @@ export default function activate(ctx: PiframeMainContext): () => void {
     notifyChanged({ scope: 'workouts', date: updated.session.date, id })
     return updated
   })
-
   ctx.registerRpc('gym.completeWorkout', (params) => {
     const obj = requireObject(params, 'gym.completeWorkout')
     const date = requireString(obj, 'date')
@@ -320,7 +295,6 @@ export default function activate(ctx: PiframeMainContext): () => void {
     notifyChanged({ scope: 'workouts', date, id })
     return completed
   })
-
   ctx.registerRpc('gym.reopenWorkout', (params) => {
     const obj = requireObject(params, 'gym.reopenWorkout')
     const date = requireString(obj, 'date')
@@ -329,7 +303,6 @@ export default function activate(ctx: PiframeMainContext): () => void {
     notifyChanged({ scope: 'workouts', date, id })
     return reopened
   })
-
   ctx.registerRpc('gym.deleteWorkout', (params) => {
     const obj = requireObject(params, 'gym.deleteWorkout')
     const date = requireString(obj, 'date')
@@ -339,35 +312,33 @@ export default function activate(ctx: PiframeMainContext): () => void {
     return res
   })
 
-  // Body Metrics
-  ctx.registerRpc('gym.listBodyMetrics', (params) => {
-    const obj = optionalObject(params, 'gym.listBodyMetrics')
+  // Progress Snapshots
+  ctx.registerRpc('gym.listSnapshots', (params) => {
+    const obj = optionalObject(params, 'gym.listSnapshots')
     const startDate = typeof obj.startDate === 'string' ? obj.startDate : undefined
     const endDate = typeof obj.endDate === 'string' ? obj.endDate : undefined
-    if (!store) return []
-    return store.listBodyMetrics({ startDate, endDate })
+    return store ? store.listSnapshots({ startDate, endDate }) : []
   })
-
-  ctx.registerRpc('gym.upsertBodyMetrics', (params) => {
-    const obj = requireObject(params, 'gym.upsertBodyMetrics') as unknown as UpsertBodyMetricsInput
-    const entry = requireStore().upsertBodyMetrics(obj)
-    notifyChanged({ scope: 'metrics', date: entry.date })
-    return entry
+  ctx.registerRpc('gym.createSnapshot', (params) => {
+    const obj = requireObject(params, 'gym.createSnapshot') as unknown as CreateSnapshotInput
+    const created = requireStore().createSnapshot(obj)
+    notifyChanged({ scope: 'snapshots', id: created.id })
+    return created
   })
-
-  ctx.registerRpc('gym.deleteBodyMetrics', (params) => {
-    const obj = requireObject(params, 'gym.deleteBodyMetrics')
-    const date = requireString(obj, 'date')
-    const res = requireStore().deleteBodyMetrics(date)
-    notifyChanged({ scope: 'metrics', date })
+  ctx.registerRpc('gym.updateSnapshot', (params) => {
+    const obj = requireObject(params, 'gym.updateSnapshot')
+    const id = requireString(obj, 'id')
+    const { id: _ignored, ...rest } = obj
+    const updated = requireStore().updateSnapshot(id, rest as unknown as UpdateSnapshotInput)
+    notifyChanged({ scope: 'snapshots', id })
+    return updated
+  })
+  ctx.registerRpc('gym.deleteSnapshot', (params) => {
+    const obj = requireObject(params, 'gym.deleteSnapshot')
+    const id = requireString(obj, 'id')
+    const res = requireStore().deleteSnapshot(id)
+    notifyChanged({ scope: 'snapshots', id })
     return res
-  })
-
-  // Analytics
-  ctx.registerRpc('gym.getProgressSummary', (params) => {
-    const obj = optionalObject(params, 'gym.getProgressSummary')
-    const referenceDate = typeof obj.referenceDate === 'string' ? obj.referenceDate : undefined
-    return requireStore().getProgressSummary(referenceDate)
   })
 
   const bridge: GymGlobalBridge = {

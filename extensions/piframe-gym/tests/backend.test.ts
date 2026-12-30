@@ -63,8 +63,8 @@ const EXPECTED_METHODS = [
   'gym.getSnapshot',
   'gym.getActiveContext',
   'gym.setActiveContext',
-  'gym.getProfile',
-  'gym.updateProfile',
+  'gym.getSettings',
+  'gym.updateSettings',
   'gym.listExercises',
   'gym.createExercise',
   'gym.updateExercise',
@@ -84,10 +84,10 @@ const EXPECTED_METHODS = [
   'gym.completeWorkout',
   'gym.reopenWorkout',
   'gym.deleteWorkout',
-  'gym.listBodyMetrics',
-  'gym.upsertBodyMetrics',
-  'gym.deleteBodyMetrics',
-  'gym.getProgressSummary'
+  'gym.listSnapshots',
+  'gym.createSnapshot',
+  'gym.updateSnapshot',
+  'gym.deleteSnapshot'
 ]
 
 describe('piframe-gym Main backend RPCs & global bridge', () => {
@@ -122,12 +122,12 @@ describe('piframe-gym Main backend RPCs & global bridge', () => {
     expect(updatedCtx.view).toBe('programs')
     expect(updatedCtx.selectedDate).toBe('2026-12-30')
 
-    await expect(
-      h.call('gym.setActiveContext', { view: 'invalid-view' })
-    ).rejects.toThrow(GymValidationError)
-    await expect(
-      h.call('gym.setActiveContext', { selectedDate: '2026-99-99' })
-    ).rejects.toThrow(GymValidationError)
+    await expect(h.call('gym.setActiveContext', { view: 'invalid-view' })).rejects.toThrow(
+      GymValidationError
+    )
+    await expect(h.call('gym.setActiveContext', { selectedDate: '2026-99-99' })).rejects.toThrow(
+      GymValidationError
+    )
 
     const expectEmit = async (fn: () => Promise<unknown>) => {
       const before = h.events.filter((e) => e.event === EVENT_GYM_CHANGED).length
@@ -137,7 +137,7 @@ describe('piframe-gym Main backend RPCs & global bridge', () => {
       return res
     }
 
-    await expectEmit(() => h.call('gym.updateProfile', { objective: 'strength' }))
+    await expectEmit(() => h.call('gym.updateSettings', { weightUnit: 'lb' }))
     const ex = (await expectEmit(() =>
       h.call('gym.createExercise', {
         name: 'Safety Bar Squat',
@@ -151,30 +151,28 @@ describe('piframe-gym Main backend RPCs & global bridge', () => {
 
     const prog = (await expectEmit(() =>
       h.call('gym.createProgram', {
-        name: 'Mass Block',
+        name: 'Upper / Lower',
         status: 'active',
         days: [
           {
             name: 'Upper A',
             weekday: 1,
-            exercises: [
-              { exerciseId: 'barbell-bench-press', targetSets: 3, repRangeMin: 8, repRangeMax: 12 }
-            ]
+            exercises: [{ exerciseId: 'barbell-bench-press' }]
           }
         ]
       })
-    )) as { program: { id: string; days: Array<{ id: string }> } }
-    await expectEmit(() => h.call('gym.updateProgram', { id: prog.program.id, description: 'v2' }))
+    )) as { id: string; days: Array<{ id: string }> }
+    await expectEmit(() => h.call('gym.updateProgram', { id: prog.id, description: 'v2' }))
     await expectEmit(() =>
       h.call('gym.startProgramWorkout', {
-        programId: prog.program.id,
-        programDayId: prog.program.days[0].id,
+        programId: prog.id,
+        programDayId: prog.days[0].id,
         date: '2026-12-28'
       })
     )
     await expectEmit(() =>
       h.call('gym.scheduleProgramWeek', {
-        programId: prog.program.id,
+        programId: prog.id,
         weekStartDate: '2026-12-28'
       })
     )
@@ -199,11 +197,12 @@ describe('piframe-gym Main backend RPCs & global bridge', () => {
       h.call('gym.deleteWorkout', { date: '2026-12-30', id: wk.session.id })
     )
 
-    await expectEmit(() =>
-      h.call('gym.upsertBodyMetrics', { date: '2026-12-30', bodyWeight: 74.5 })
-    )
-    await expectEmit(() => h.call('gym.deleteBodyMetrics', { date: '2026-12-30' }))
-    await expectEmit(() => h.call('gym.deleteProgram', { id: prog.program.id }))
+    const snap = (await expectEmit(() =>
+      h.call('gym.createSnapshot', { recordedAt: '2026-12-30T08:15', weight: 74.5 })
+    )) as { id: string }
+    await expectEmit(() => h.call('gym.updateSnapshot', { id: snap.id, weight: 74.6 }))
+    await expectEmit(() => h.call('gym.deleteSnapshot', { id: snap.id }))
+    await expectEmit(() => h.call('gym.deleteProgram', { id: prog.id }))
   })
 
   it('handles null vaultPath gracefully on read and throws clear error on mutation', async () => {
@@ -212,8 +211,6 @@ describe('piframe-gym Main backend RPCs & global bridge', () => {
     expect(snap.workoutDates).toEqual([])
     expect(snap.exercises.length).toBeGreaterThanOrEqual(50)
 
-    await expect(
-      h.call('gym.updateProfile', { objective: 'cut' })
-    ).rejects.toThrow(/No vault/i)
+    await expect(h.call('gym.updateSettings', { weightUnit: 'lb' })).rejects.toThrow(/No vault/i)
   })
 })

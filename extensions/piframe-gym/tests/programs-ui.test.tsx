@@ -7,7 +7,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import activate from '../src/main/index'
 import {
-  EVENT_GYM_CHANGED,
   EXTENSION_ID,
   type BackendRpcHandler,
   type WorkspaceExtensionContext
@@ -119,7 +118,7 @@ function createHarness() {
   }
 }
 
-describe('piframe-gym Programs sheet UI', () => {
+describe('piframe-gym simplified Programs sheet UI', () => {
   let host: HTMLDivElement
   let root: Root | null = null
   const cleanups: Array<() => void> = []
@@ -138,7 +137,7 @@ describe('piframe-gym Programs sheet UI', () => {
     while (cleanups.length > 0) cleanups.pop()!()
   })
 
-  it('creates a program with live weekly volume preview, activates, schedules week, starts day, and preserves parked drafts', async () => {
+  it('shows workouts and exercises without sets/reps/rest/volume clutter, activates, schedules week, starts day, and preserves parked drafts', async () => {
     const h = createHarness()
     cleanups.push(h.cleanup)
 
@@ -149,9 +148,7 @@ describe('piframe-gym Programs sheet UI', () => {
         {
           name: 'Upper A',
           weekday: 1,
-          exercises: [
-            { exerciseId: 'barbell-bench-press', targetSets: 4, repRangeMin: 8, repRangeMax: 12 }
-          ]
+          exercises: [{ exerciseId: 'barbell-bench-press' }]
         }
       ]
     })
@@ -167,7 +164,10 @@ describe('piframe-gym Programs sheet UI', () => {
     await flushUi()
 
     expect(host.textContent).toContain('Existing Draft')
-    expect(host.textContent).toContain('Weekly Planned Volume')
+    expect(host.textContent).toContain('Barbell Bench Press')
+    expect(host.textContent).not.toContain('Weekly Planned Volume')
+    expect(host.textContent).not.toContain('Target RIR')
+    expect(host.textContent).not.toContain('Rep Range')
 
     // Activate Existing Draft
     clickButton(host, /^Activate$/i)
@@ -195,7 +195,7 @@ describe('piframe-gym Programs sheet UI', () => {
 
     const nameInput = host.querySelector<HTMLInputElement>('input[name="programName"]')
     expect(nameInput).not.toBeNull()
-    setInputValue(nameInput!, 'Unsaved Bulk Split')
+    setInputValue(nameInput!, 'Unsaved Split')
     await flushUi()
 
     // Close sheet via Escape
@@ -208,7 +208,7 @@ describe('piframe-gym Programs sheet UI', () => {
     clickButton(host, /^Programs$/i)
     await flushUi()
     const reopenedInput = host.querySelector<HTMLInputElement>('input[name="programName"]')
-    expect(reopenedInput?.value).toBe('Unsaved Bulk Split')
+    expect(reopenedInput?.value).toBe('Unsaved Split')
 
     // Save the new program
     clickButton(host, /Save Program/i)
@@ -216,12 +216,12 @@ describe('piframe-gym Programs sheet UI', () => {
     expect(h.rpcCalls.some((c) => c.method === 'gym.createProgram')).toBe(true)
   })
 
-  it('supports startDate input, clamps deloadWeek when weeksCount shrinks, and confirms before discarding dirty draft', async () => {
+  it('confirms before discarding a dirty draft when switching to another program', async () => {
     const h = createHarness()
     cleanups.push(h.cleanup)
 
     await h.ctx.rpc.call('gym.createProgram', {
-      name: 'Alpha Block',
+      name: 'Alpha Split',
       status: 'active',
       days: [{ name: 'Day 1', exercises: [] }]
     })
@@ -237,22 +237,10 @@ describe('piframe-gym Programs sheet UI', () => {
     clickButton(host, /New Program/i)
     await flushUi()
 
-    // Start date input exists
-    const startDateInput = host.querySelector<HTMLInputElement>('input[name="programStartDate"]')
-    expect(startDateInput).not.toBeNull()
-
-    // Lower weeksCount from 6 -> 4 clamps deloadWeek from 6 -> 4
-    const weeksInput = host.querySelector<HTMLInputElement>('input[name="programWeeksCount"]')!
-    const deloadInput = host.querySelector<HTMLInputElement>('input[name="programDeloadWeek"]')!
-    setInputValue(weeksInput, '4')
-    await flushUi()
-    expect(Number(deloadInput.value)).toBeLessThanOrEqual(4)
-
-    // Typing unsaved name and clicking another program asks confirmation
     const nameInput = host.querySelector<HTMLInputElement>('input[name="programName"]')!
     setInputValue(nameInput, 'Dirty Unsaved Draft')
     await flushUi()
-    clickButton(host, /Alpha Block/i)
+    clickButton(host, /Alpha Split/i)
     await flushUi()
 
     const confirmDialogs = Array.from(

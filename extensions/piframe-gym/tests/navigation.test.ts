@@ -54,9 +54,7 @@ describe('gym_navigate tool', () => {
       days: [
         {
           name: 'Upper A',
-          exercises: [
-            { exerciseId: 'barbell-bench-press', targetSets: 3, repRangeMin: 8, repRangeMax: 12 }
-          ]
+          exercises: [{ exerciseId: 'barbell-bench-press' }]
         }
       ]
     })
@@ -91,7 +89,7 @@ describe('gym_navigate tool', () => {
       { sessionId: 'sess-1' }
     )
 
-    const rProg = await tool.execute('c2', { programId: prog.program.id }, undefined, undefined, {
+    const rProg = await tool.execute('c2', { programId: prog.id }, undefined, undefined, {
       cwd: tmpDir
     })
     expect(rProg.isError).toBeUndefined()
@@ -100,7 +98,7 @@ describe('gym_navigate tool', () => {
         extensionId: 'piframe-gym',
         workspaceId: 'gym',
         action: 'navigate',
-        payload: { view: 'programs', programId: prog.program.id }
+        payload: { view: 'programs', programId: prog.id }
       },
       undefined
     )

@@ -18,33 +18,25 @@ import {
   LoadingState,
   Select
 } from '@piframe/ui/react'
-import { MUSCLE_LABELS } from '../../shared/exercise-catalog'
 import {
-  convertWeight,
   daysBetween,
   formatLocalDate,
   getWeekdayUtc,
-  rirToRpe,
-  round1,
-  rpeToRir,
   shiftCalendarDate
 } from '../../shared/gym-calc'
 import {
   SET_TYPES,
-  type BodyWeightTrendSummary,
-  type EnrichedWorkoutExercise,
   type EnrichedWorkoutSession,
   type Exercise,
-  type GymProfile,
-  type ProgramWithVolume,
+  type GymSettings,
   type SetType,
+  type TrainingProgram,
   type UncheckedCompleteMode,
   type WorkoutDayView,
   type WorkoutExerciseInput,
   type WorkoutSet
 } from '../../shared/types'
 import type { GymRpcClient } from '../rpc-client'
-import { BodyCheckinDialog } from './BodyCheckinDialog'
 import { ExercisePickerDialog } from './ExercisePickerDialog'
 
 const INITIAL_RAIL_RADIUS_DAYS = 30
@@ -115,12 +107,6 @@ function toExerciseInputs(session: EnrichedWorkoutSession['session']): WorkoutEx
     id: e.id,
     exerciseId: e.exerciseId,
     exerciseNameSnapshot: e.exerciseNameSnapshot,
-    supersetGroup: e.supersetGroup,
-    targetSets: e.targetSets,
-    repRangeMin: e.repRangeMin,
-    repRangeMax: e.repRangeMax,
-    targetRir: e.targetRir,
-    restSec: e.restSec,
     notes: e.notes,
     sets: e.sets.map((s) => ({
       id: s.id,
@@ -128,7 +114,6 @@ function toExerciseInputs(session: EnrichedWorkoutSession['session']): WorkoutEx
       weight: s.weight,
       reps: s.reps,
       durationSec: s.durationSec,
-      rir: s.rir,
       completed: s.completed,
       notes: s.notes
     }))
@@ -138,13 +123,11 @@ function toExerciseInputs(session: EnrichedWorkoutSession['session']): WorkoutEx
 export interface DayWorkoutViewProps {
   selectedDate: string
   scrollToDateSeq: number
-  profile: GymProfile
+  settings: GymSettings
   exercises: readonly Exercise[]
-  activeProgram: ProgramWithVolume | null
+  activeProgram: TrainingProgram | null
   workoutDates: readonly string[]
   completedWorkoutDates: readonly string[]
-  metricDates: readonly string[]
-  bodyWeightTrend: BodyWeightTrendSummary
   externalChangeTick: number
   rpcClient: GymRpcClient
   onSelectDate: (date: string) => void
@@ -156,13 +139,11 @@ export interface DayWorkoutViewProps {
 export function DayWorkoutView({
   selectedDate,
   scrollToDateSeq,
-  profile,
+  settings,
   exercises,
   activeProgram,
   workoutDates,
   completedWorkoutDates,
-  metricDates,
-  bodyWeightTrend,
   externalChangeTick,
   rpcClient,
   onSelectDate,
@@ -191,7 +172,6 @@ export function DayWorkoutView({
   const [dayView, setDayView] = useState<WorkoutDayView | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [checkinOpen, setCheckinOpen] = useState(false)
   const [pickerTargetSessionId, setPickerTargetSessionId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<{ date: string; id: string; title: string } | null>(
     null
@@ -332,7 +312,6 @@ export function DayWorkoutView({
 
   const workoutDateSet = useMemo(() => new Set(workoutDates), [workoutDates])
   const completedDateSet = useMemo(() => new Set(completedWorkoutDates), [completedWorkoutDates])
-  const metricDateSet = useMemo(() => new Set(metricDates), [metricDates])
 
   const groupedDates = useMemo(() => {
     const dates = buildDateRange(rangeStart, rangeEnd)
@@ -363,7 +342,7 @@ export function DayWorkoutView({
         date: selectedDate,
         title: 'Gym Workout',
         status: 'planned',
-        weightUnit: profile.weightUnit,
+        weightUnit: settings.weightUnit,
         exercises: []
       })
       onChanged()
@@ -420,58 +399,26 @@ export function DayWorkoutView({
     await nextChain
   }
 
-  const handleAddExercise = async (session: EnrichedWorkoutSession['session'], ex: Exercise): Promise<void> => {
-    const isTimed = ex.loadMode === 'timed'
+  const handleAddExercise = async (
+    session: EnrichedWorkoutSession['session'],
+    ex: Exercise
+  ): Promise<void> => {
     await mutateSessionExercises(session, (list) => [
       ...list,
       {
         exerciseId: ex.id,
         exerciseNameSnapshot: ex.name,
-        targetSets: 3,
-        repRangeMin: isTimed ? 45 : 8,
-        repRangeMax: isTimed ? 60 : 12,
-        targetRir: 2,
         sets: [
           {
             type: 'working',
             weight: 0,
-            reps: isTimed ? 0 : 8,
-            durationSec: isTimed ? 45 : null,
-            rir: 2,
+            reps: 0,
+            durationSec: null,
             completed: false
           }
         ]
       }
     ])
-  }
-
-  const handleFillSuggested = async (
-    session: EnrichedWorkoutSession['session'],
-    item: EnrichedWorkoutExercise
-  ): Promise<void> => {
-    const { progressionSuggestion, exercise } = item
-    const isTimed = exercise?.loadMode === 'timed'
-    const weight = progressionSuggestion.suggestedWeight ?? 0
-    const repsOrSec = progressionSuggestion.suggestedReps ?? item.entry.repRangeMin ?? 8
-    await mutateSessionExercises(session, (list) =>
-      list.map((exIn) => {
-        if (exIn.id !== item.entry.id) return exIn
-        return {
-          ...exIn,
-          sets: exIn.sets.map((s) => {
-            if (s.type === 'warmup' || s.completed) return s
-            const existingReps = s.reps ?? 0
-            const existingDur = s.durationSec ?? 0
-            return {
-              ...s,
-              weight: (s.weight ?? 0) > 0 ? s.weight : weight,
-              reps: isTimed ? 0 : existingReps > 0 ? existingReps : repsOrSec,
-              durationSec: isTimed ? (existingDur > 0 ? existingDur : repsOrSec) : null
-            }
-          })
-        }
-      })
-    )
   }
 
   const handleRequestComplete = (enriched: EnrichedWorkoutSession): void => {
@@ -509,17 +456,6 @@ export function DayWorkoutView({
   }
 
   const selectedDow = getWeekdayUtc(selectedDate)
-  const dayMetrics = dayView?.metrics ?? null
-  const bwDeltaVsAvg =
-    dayMetrics?.bodyWeight != null && bodyWeightTrend.latest7dAvg != null
-      ? round1(
-          convertWeight(
-            dayMetrics.bodyWeight,
-            dayMetrics.weightUnit ?? profile.weightUnit,
-            profile.weightUnit
-          ) - bodyWeightTrend.latest7dAvg
-        )
-      : null
 
   const pickerSession = useMemo(
     () => dayView?.sessions.find((s) => s.session.id === pickerTargetSessionId)?.session ?? null,
@@ -547,9 +483,7 @@ export function DayWorkoutView({
                 const isSelected = day.iso === selectedDate
                 const isToday = day.iso === todayIso
                 const hasEntries =
-                  completedDateSet.has(day.iso) ||
-                  workoutDateSet.has(day.iso) ||
-                  metricDateSet.has(day.iso)
+                  completedDateSet.has(day.iso) || workoutDateSet.has(day.iso)
                 const classes = [
                   'gym-day-row',
                   isToday ? 'is-today' : '',
@@ -600,44 +534,6 @@ export function DayWorkoutView({
 
         {error && <Banner tone="err">{error}</Banner>}
 
-        {/* Glass Body & Readiness Strip */}
-        <div className="gym-glass-card gym-body-strip">
-          <div className="gym-body-strip-info">
-            <span className="gym-strip-label">Body & Readiness</span>
-            {dayMetrics ? (
-              <div className="gym-body-strip-values">
-                {dayMetrics.bodyWeight != null && (
-                  <span className="gym-body-weight-val">
-                    {dayMetrics.bodyWeight} {dayMetrics.weightUnit ?? profile.weightUnit}
-                    {bwDeltaVsAvg !== null && (
-                      <span className="gym-muted">
-                        {' '}
-                        ({bwDeltaVsAvg >= 0 ? '+' : ''}
-                        {bwDeltaVsAvg} vs 7d avg)
-                      </span>
-                    )}
-                  </span>
-                )}
-                {dayMetrics.readiness?.sleepHours != null && (
-                  <Badge tone="neutral">Sleep {dayMetrics.readiness.sleepHours}h</Badge>
-                )}
-                {dayMetrics.readiness?.energy != null && (
-                  <Badge tone="neutral">Energy {dayMetrics.readiness.energy}/5</Badge>
-                )}
-                {dayMetrics.readiness?.soreness != null && (
-                  <Badge tone="neutral">Soreness {dayMetrics.readiness.soreness}/5</Badge>
-                )}
-                {dayMetrics.measurements && <Badge tone="accent">Measurements</Badge>}
-              </div>
-            ) : (
-              <span className="gym-muted">No weigh-in or readiness logged for this day.</span>
-            )}
-          </div>
-          <Button variant="ghost" size="sm" onClick={() => setCheckinOpen(true)}>
-            {dayMetrics ? 'Edit Check-in' : 'Log Check-in'}
-          </Button>
-        </div>
-
         {/* Glass Day Summary Strip */}
         {dayView && dayView.sessions.length > 0 && (
           <div className="gym-glass-card gym-summary-strip">
@@ -651,14 +547,6 @@ export function DayWorkoutView({
                   <span className="gym-stat-label">Tonnage</span>
                   <span className="gym-stat-value">
                     {dayView.dayStats.tonnage.toLocaleString()} {dayView.dayStats.tonnageUnit}
-                  </span>
-                </div>
-                <div className="gym-stat-cell">
-                  <span className="gym-stat-label">Muscles Hit</span>
-                  <span className="gym-stat-value gym-stat-muscles">
-                    {dayView.dayStats.musclesHit.length > 0
-                      ? dayView.dayStats.musclesHit.map((m) => MUSCLE_LABELS[m]).join(', ')
-                      : '—'}
                   </span>
                 </div>
                 {dayView.dayStats.prCount > 0 && (
@@ -688,19 +576,19 @@ export function DayWorkoutView({
               <div className="gym-empty-day-title">No workouts logged on {selectedDate}</div>
               <div className="gym-muted">
                 {activeProgram
-                  ? `Start a session from "${activeProgram.program.name}" or create a blank workout.`
+                  ? `Start a session from "${activeProgram.name}" or create a blank workout.`
                   : 'Create a blank workout or set up a training program in Programs.'}
               </div>
             </div>
             <div className="gym-quickstart-actions">
-              {activeProgram?.program.days.map((day) => {
+              {activeProgram?.days.map((day) => {
                 const isSuggested = day.weekday === selectedDow
                 return (
                   <Button
                     key={day.id}
                     variant={isSuggested ? 'primary' : 'ghost'}
                     size="sm"
-                    onClick={() => void handleStartProgramDay(activeProgram.program.id, day.id)}
+                    onClick={() => void handleStartProgramDay(activeProgram.id, day.id)}
                   >
                     Start {day.name}
                   </Button>
@@ -729,10 +617,6 @@ export function DayWorkoutView({
                       <Badge tone={isCompleted ? 'ok' : 'neutral'}>
                         {isCompleted ? 'Completed' : 'Planned'}
                       </Badge>
-                      {session.mesocycleWeek != null && (
-                        <Badge tone="neutral">Week {session.mesocycleWeek}</Badge>
-                      )}
-                      {session.isDeload && <Badge tone="warn">Deload</Badge>}
                       {session.durationMin != null && (
                         <span className="gym-muted">{session.durationMin} min</span>
                       )}
@@ -797,10 +681,8 @@ export function DayWorkoutView({
                   ) : (
                     <div className="gym-exercises-list">
                       {enriched.exercises.map((item) => {
-                        const { entry, exercise, previousSession, progressionSuggestion, setPrBadges } =
-                          item
+                        const { entry, exercise, previousSession, setPrBadges } = item
                         const isTimed = exercise?.loadMode === 'timed'
-                        const effortLabel = profile.effortMetric.toUpperCase()
                         return (
                           <div key={entry.id} className="gym-exercise-block">
                             <div className="gym-exercise-header">
@@ -822,35 +704,12 @@ export function DayWorkoutView({
                                   {exercise?.loadMode === 'assisted' && (
                                     <Badge tone="neutral">Assisted</Badge>
                                   )}
-                                  {entry.repRangeMin != null && entry.repRangeMax != null && (
-                                    <span className="gym-target-chip">
-                                      {entry.targetSets ?? entry.sets.length} × {entry.repRangeMin}–
-                                      {entry.repRangeMax}
-                                      {isTimed ? 's' : ''}
-                                      {entry.targetRir != null
-                                        ? ` @ ${profile.effortMetric === 'rpe' ? `${rirToRpe(entry.targetRir)} RPE` : `${entry.targetRir} RIR`}`
-                                        : ''}
-                                    </span>
-                                  )}
                                 </div>
-                                <div className="gym-progression-row">
-                                  <span
-                                    className={`gym-progression-cue gym-progression-cue--${progressionSuggestion.action}`}
-                                  >
-                                    {progressionSuggestion.summary}
-                                  </span>
-                                </div>
+                                {entry.notes && (
+                                  <span className="gym-muted">{entry.notes}</span>
+                                )}
                               </div>
                               <div className="gym-exercise-actions">
-                                {progressionSuggestion.suggestedWeight !== null && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => void handleFillSuggested(session, item)}
-                                  >
-                                    Fill Suggested
-                                  </Button>
-                                )}
                                 <IconButton
                                   icon="trash"
                                   size="sm"
@@ -880,7 +739,6 @@ export function DayWorkoutView({
                                           : `Weight (${session.weightUnit})`}
                                     </th>
                                     <th>{isTimed ? 'Sec' : 'Reps'}</th>
-                                    <th>{effortLabel}</th>
                                     <th>Done</th>
                                     <th />
                                   </tr>
@@ -900,12 +758,6 @@ export function DayWorkoutView({
                                         previousSession != null &&
                                         previousSession.weightUnit !== session.weightUnit
                                       const prBadges = setPrBadges[set.id] ?? []
-                                      const effortValue =
-                                        set.rir === null
-                                          ? ''
-                                          : profile.effortMetric === 'rpe'
-                                            ? String(rirToRpe(set.rir))
-                                            : String(set.rir)
 
                                       const patchSet = (patch: Partial<WorkoutSet>) =>
                                         void mutateSessionExercises(session, (list) =>
@@ -965,11 +817,7 @@ export function DayWorkoutView({
                                               aria-label={`Set ${idx + 1} weight`}
                                               defaultValue={String(set.weight)}
                                               key={`${set.id}-w-${set.weight}`}
-                                              placeholder={
-                                                progressionSuggestion.suggestedWeight != null
-                                                  ? String(progressionSuggestion.suggestedWeight)
-                                                  : '0'
-                                              }
+                                              placeholder="0"
                                               onBlur={(e) => {
                                                 const nextW = Math.max(0, Number(e.target.value) || 0)
                                                 if (nextW !== set.weight) {
@@ -992,11 +840,7 @@ export function DayWorkoutView({
                                                 isTimed ? (set.durationSec ?? 0) : set.reps
                                               )}
                                               key={`${set.id}-r-${isTimed ? set.durationSec : set.reps}`}
-                                              placeholder={
-                                                entry.repRangeMin != null
-                                                  ? String(entry.repRangeMin)
-                                                  : undefined
-                                              }
+                                              placeholder="0"
                                               onBlur={(e) => {
                                                 const val = Math.max(
                                                   0,
@@ -1009,31 +853,6 @@ export function DayWorkoutView({
                                                 } else if (val !== set.reps) {
                                                   patchSet({ reps: val })
                                                 }
-                                              }}
-                                            />
-                                          </td>
-                                          <td>
-                                            <Input
-                                              controlSize="sm"
-                                              type="number"
-                                              step="0.5"
-                                              aria-label={`Set ${idx + 1} ${effortLabel}`}
-                                              defaultValue={effortValue}
-                                              key={`${set.id}-rir-${set.rir}-${profile.effortMetric}`}
-                                              placeholder={profile.effortMetric === 'rpe' ? '8' : '2'}
-                                              onBlur={(e) => {
-                                                const raw = e.target.value.trim()
-                                                if (!raw) {
-                                                  if (set.rir !== null) patchSet({ rir: null })
-                                                  return
-                                                }
-                                                const num = Number(raw)
-                                                if (!Number.isFinite(num)) return
-                                                const nextRir =
-                                                  profile.effortMetric === 'rpe'
-                                                    ? rpeToRir(num)
-                                                    : Math.max(0, Math.min(5, num))
-                                                if (nextRir !== set.rir) patchSet({ rir: nextRir })
                                               }}
                                             />
                                           </td>
@@ -1094,11 +913,10 @@ export function DayWorkoutView({
                                           {
                                             type: 'working',
                                             weight: last?.weight ?? 0,
-                                            reps: isTimed ? 0 : (last?.reps ?? entry.repRangeMin ?? 8),
+                                            reps: isTimed ? 0 : (last?.reps ?? 0),
                                             durationSec: isTimed
-                                              ? (last?.durationSec ?? entry.repRangeMin ?? 45)
+                                              ? (last?.durationSec ?? null)
                                               : null,
-                                            rir: last?.rir ?? entry.targetRir ?? 2,
                                             completed: false
                                           }
                                         ]
@@ -1121,24 +939,6 @@ export function DayWorkoutView({
           </div>
         )}
       </section>
-
-      <BodyCheckinDialog
-        open={checkinOpen}
-        date={selectedDate}
-        profile={profile}
-        existing={dayMetrics}
-        onSave={async (input) => {
-          await rpcClient.upsertBodyMetrics(input)
-          onChanged()
-          await loadDay()
-        }}
-        onDelete={async (date) => {
-          await rpcClient.deleteBodyMetrics(date)
-          onChanged()
-          await loadDay()
-        }}
-        onClose={() => setCheckinOpen(false)}
-      />
 
       <ExercisePickerDialog
         open={pickerSession !== null}

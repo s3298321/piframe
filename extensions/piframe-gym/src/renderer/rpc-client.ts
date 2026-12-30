@@ -4,30 +4,30 @@
 
 import {
   EVENT_GYM_CHANGED,
-  type BodyMetricEntry,
   type CompleteWorkoutInput,
   type CreateExerciseInput,
   type CreateProgramInput,
+  type CreateSnapshotInput,
   type CreateWorkoutInput,
   type EnrichedWorkoutSession,
   type Exercise,
   type ExerciseHistoryView,
   type ExtensionRpcApi,
   type GymActiveContext,
-  type GymProfile,
+  type GymSettings,
   type GymSnapshot,
   type ListExercisesFilter,
   type ListWorkoutRangeInput,
   type ProgramStatus,
-  type ProgramWithVolume,
-  type ProgressSummary,
+  type ProgressSnapshot,
   type ScheduleProgramWeekInput,
   type StartProgramWorkoutInput,
+  type TrainingProgram,
   type UpdateExerciseInput,
-  type UpdateProfileInput,
   type UpdateProgramInput,
+  type UpdateSettingsInput,
+  type UpdateSnapshotInput,
   type UpdateWorkoutInput,
-  type UpsertBodyMetricsInput,
   type WorkoutDayView,
   type WorkoutSession
 } from '../shared/types'
@@ -36,20 +36,20 @@ export interface GymRpcClient {
   getSnapshot: () => Promise<GymSnapshot>
   getActiveContext: () => Promise<GymActiveContext>
   setActiveContext: (patch: Partial<GymActiveContext>) => Promise<GymActiveContext>
-  getProfile: () => Promise<GymProfile>
-  updateProfile: (input: UpdateProfileInput) => Promise<GymProfile>
+  getSettings: () => Promise<GymSettings>
+  updateSettings: (input: UpdateSettingsInput) => Promise<GymSettings>
   listExercises: (filter?: ListExercisesFilter) => Promise<Exercise[]>
   createExercise: (input: CreateExerciseInput) => Promise<Exercise>
   updateExercise: (id: string, input: UpdateExerciseInput) => Promise<Exercise>
   deleteExercise: (id: string) => Promise<{ deleted: boolean; archived: boolean; exercise?: Exercise }>
   getExerciseHistory: (
     exerciseId: string,
-    opts?: { limit?: number; targetDate?: string }
+    opts?: { limit?: number }
   ) => Promise<ExerciseHistoryView>
-  listPrograms: (filter?: { status?: ProgramStatus }) => Promise<ProgramWithVolume[]>
-  getProgram: (id: string) => Promise<ProgramWithVolume>
-  createProgram: (input: CreateProgramInput) => Promise<ProgramWithVolume>
-  updateProgram: (id: string, input: UpdateProgramInput) => Promise<ProgramWithVolume>
+  listPrograms: (filter?: { status?: ProgramStatus }) => Promise<TrainingProgram[]>
+  getProgram: (id: string) => Promise<TrainingProgram>
+  createProgram: (input: CreateProgramInput) => Promise<TrainingProgram>
+  updateProgram: (id: string, input: UpdateProgramInput) => Promise<TrainingProgram>
   deleteProgram: (id: string) => Promise<{ deleted: true; id: string }>
   startProgramWorkout: (input: StartProgramWorkoutInput) => Promise<EnrichedWorkoutSession>
   scheduleProgramWeek: (
@@ -70,10 +70,10 @@ export interface GymRpcClient {
   ) => Promise<EnrichedWorkoutSession>
   reopenWorkout: (date: string, id: string) => Promise<EnrichedWorkoutSession>
   deleteWorkout: (date: string, id: string) => Promise<{ deleted: true; date: string; id: string }>
-  listBodyMetrics: (filter?: { startDate?: string; endDate?: string }) => Promise<BodyMetricEntry[]>
-  upsertBodyMetrics: (input: UpsertBodyMetricsInput) => Promise<BodyMetricEntry>
-  deleteBodyMetrics: (date: string) => Promise<{ deleted: boolean; date: string }>
-  getProgressSummary: (referenceDate?: string) => Promise<ProgressSummary>
+  listSnapshots: (filter?: { startDate?: string; endDate?: string }) => Promise<ProgressSnapshot[]>
+  createSnapshot: (input: CreateSnapshotInput) => Promise<ProgressSnapshot>
+  updateSnapshot: (id: string, input: UpdateSnapshotInput) => Promise<ProgressSnapshot>
+  deleteSnapshot: (id: string) => Promise<{ deleted: boolean; id: string }>
   onChanged: (handler: (payload?: unknown) => void) => () => void
 }
 
@@ -82,8 +82,8 @@ export function createGymRpcClient(rpc: ExtensionRpcApi): GymRpcClient {
     getSnapshot: () => rpc.call<GymSnapshot>('gym.getSnapshot'),
     getActiveContext: () => rpc.call<GymActiveContext>('gym.getActiveContext'),
     setActiveContext: (patch) => rpc.call<GymActiveContext>('gym.setActiveContext', patch),
-    getProfile: () => rpc.call<GymProfile>('gym.getProfile'),
-    updateProfile: (input) => rpc.call<GymProfile>('gym.updateProfile', input),
+    getSettings: () => rpc.call<GymSettings>('gym.getSettings'),
+    updateSettings: (input) => rpc.call<GymSettings>('gym.updateSettings', input),
     listExercises: (filter) => rpc.call<Exercise[]>('gym.listExercises', filter ?? {}),
     createExercise: (input) => rpc.call<Exercise>('gym.createExercise', input),
     updateExercise: (id, input) => rpc.call<Exercise>('gym.updateExercise', { id, ...input }),
@@ -93,10 +93,10 @@ export function createGymRpcClient(rpc: ExtensionRpcApi): GymRpcClient {
       }),
     getExerciseHistory: (exerciseId, opts) =>
       rpc.call<ExerciseHistoryView>('gym.getExerciseHistory', { exerciseId, ...(opts ?? {}) }),
-    listPrograms: (filter) => rpc.call<ProgramWithVolume[]>('gym.listPrograms', filter ?? {}),
-    getProgram: (id) => rpc.call<ProgramWithVolume>('gym.getProgram', { id }),
-    createProgram: (input) => rpc.call<ProgramWithVolume>('gym.createProgram', input),
-    updateProgram: (id, input) => rpc.call<ProgramWithVolume>('gym.updateProgram', { id, ...input }),
+    listPrograms: (filter) => rpc.call<TrainingProgram[]>('gym.listPrograms', filter ?? {}),
+    getProgram: (id) => rpc.call<TrainingProgram>('gym.getProgram', { id }),
+    createProgram: (input) => rpc.call<TrainingProgram>('gym.createProgram', input),
+    updateProgram: (id, input) => rpc.call<TrainingProgram>('gym.updateProgram', { id, ...input }),
     deleteProgram: (id) => rpc.call<{ deleted: true; id: string }>('gym.deleteProgram', { id }),
     startProgramWorkout: (input) =>
       rpc.call<EnrichedWorkoutSession>('gym.startProgramWorkout', input),
@@ -116,12 +116,13 @@ export function createGymRpcClient(rpc: ExtensionRpcApi): GymRpcClient {
       rpc.call<EnrichedWorkoutSession>('gym.reopenWorkout', { date, id }),
     deleteWorkout: (date, id) =>
       rpc.call<{ deleted: true; date: string; id: string }>('gym.deleteWorkout', { date, id }),
-    listBodyMetrics: (filter) => rpc.call<BodyMetricEntry[]>('gym.listBodyMetrics', filter ?? {}),
-    upsertBodyMetrics: (input) => rpc.call<BodyMetricEntry>('gym.upsertBodyMetrics', input),
-    deleteBodyMetrics: (date) =>
-      rpc.call<{ deleted: boolean; date: string }>('gym.deleteBodyMetrics', { date }),
-    getProgressSummary: (referenceDate) =>
-      rpc.call<ProgressSummary>('gym.getProgressSummary', referenceDate ? { referenceDate } : {}),
+    listSnapshots: (filter) =>
+      rpc.call<ProgressSnapshot[]>('gym.listSnapshots', filter ?? {}),
+    createSnapshot: (input) => rpc.call<ProgressSnapshot>('gym.createSnapshot', input),
+    updateSnapshot: (id, input) =>
+      rpc.call<ProgressSnapshot>('gym.updateSnapshot', { id, ...input }),
+    deleteSnapshot: (id) =>
+      rpc.call<{ deleted: boolean; id: string }>('gym.deleteSnapshot', { id }),
     onChanged: (handler) =>
       rpc.onEvent((evt) => {
         if (evt.event === EVENT_GYM_CHANGED) {

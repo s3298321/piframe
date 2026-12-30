@@ -9,40 +9,30 @@ import {
 } from 'react'
 import { Banner, Button, DatePicker, PillBar, type IconName } from '@piframe/ui/react'
 import { subscribeWorkspaceNavigation } from '@piframe/navigation'
-import {
-  BUILT_IN_EXERCISES,
-  OBJECTIVE_SHORT_LABELS,
-  createDefaultProfile
-} from '../shared/exercise-catalog'
-import { computeBodyWeightTrend, formatLocalDate, isValidCalendarDate } from '../shared/gym-calc'
+import { BUILT_IN_EXERCISES, createDefaultSettings } from '../shared/exercise-catalog'
+import { formatLocalDate, isValidCalendarDate } from '../shared/gym-calc'
 import type {
-  BodyMetricEntry,
   GymNavigationPayload,
   GymSnapshot,
   GymView,
   WorkspaceExtensionContext
 } from '../shared/types'
-import { BodyCheckinDialog } from './components/BodyCheckinDialog'
 import { DayWorkoutView } from './components/DayWorkoutView'
 import { ExercisesView } from './components/ExercisesView'
 import { GymSheetModal, type GymSheetKind } from './components/GymSheetModal'
-import { ProfileDialog } from './components/ProfileDialog'
 import { ProgramsView } from './components/ProgramsView'
 import { ProgressView } from './components/ProgressView'
 import { captureElementOrigin, type PopupOrigin } from './popup-motion'
 import { createGymRpcClient } from './rpc-client'
 
-const DEFAULT_PROFILE = createDefaultProfile('hypertrophy', 'kg')
 const EMPTY_SNAPSHOT: GymSnapshot = {
-  profile: DEFAULT_PROFILE,
+  settings: createDefaultSettings('kg'),
   exercises: [...BUILT_IN_EXERCISES],
   programs: [],
   activeProgramId: null,
   workoutDates: [],
   completedWorkoutDates: [],
-  metricDates: [],
-  latestMetrics: null,
-  bodyWeightTrend: computeBodyWeightTrend([], DEFAULT_PROFILE),
+  snapshots: [],
   prs: []
 }
 
@@ -74,14 +64,12 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
   const [scrollToDateSeq, setScrollToDateSeq] = useState(0)
   const [selectedProgramId, setSelectedProgramId] = useState<string | null>(null)
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null)
-  const [profileOpen, setProfileOpen] = useState(false)
-  const [quickCheckinOpen, setQuickCheckinOpen] = useState(false)
-  const [quickCheckinExisting, setQuickCheckinExisting] = useState<BodyMetricEntry | null>(null)
   const [snapshot, setSnapshot] = useState<GymSnapshot>(EMPTY_SNAPSHOT)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [externalChangeTick, setExternalChangeTick] = useState(0)
   const [createProgramSeq, setCreateProgramSeq] = useState(0)
   const [createExerciseSeq, setCreateExerciseSeq] = useState(0)
+  const [createSnapshotSeq, setCreateSnapshotSeq] = useState(0)
 
   const todayIso = formatLocalDate()
 
@@ -217,18 +205,9 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
   }, [openSheet])
 
   const activeProgram = useMemo(
-    () => snapshot.programs.find((p) => p.program.id === snapshot.activeProgramId) ?? null,
+    () => snapshot.programs.find((p) => p.id === snapshot.activeProgramId) ?? null,
     [snapshot.programs, snapshot.activeProgramId]
   )
-
-  const goalChipText = useMemo(() => {
-    const label = OBJECTIVE_SHORT_LABELS[snapshot.profile.objective]
-    const bw = snapshot.bodyWeightTrend.latestWeight
-    if (bw != null) {
-      return `${label} · ${bw} ${snapshot.profile.weightUnit}`
-    }
-    return label
-  }, [snapshot.profile.objective, snapshot.profile.weightUnit, snapshot.bodyWeightTrend.latestWeight])
 
   const sheetTitle = useMemo(() => {
     if (openSheet === 'programs') return `Programs (${snapshot.programs.length})`
@@ -236,9 +215,9 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
       const activeCount = snapshot.exercises.filter((e) => !e.archived).length
       return `Exercises (${activeCount})`
     }
-    if (openSheet === 'progress') return 'Progress & Analytics'
+    if (openSheet === 'progress') return `Progress (${snapshot.snapshots.length})`
     return ''
-  }, [openSheet, snapshot.programs.length, snapshot.exercises])
+  }, [openSheet, snapshot.programs.length, snapshot.exercises, snapshot.snapshots.length])
 
   const sheetPrimaryAction = useMemo(():
     | { label: string; icon?: IconName; onClick: () => void }
@@ -255,6 +234,13 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
         label: 'New Exercise',
         icon: 'plus',
         onClick: () => setCreateExerciseSeq((n) => n + 1)
+      }
+    }
+    if (openSheet === 'progress') {
+      return {
+        label: 'New Snapshot',
+        icon: 'plus',
+        onClick: () => setCreateSnapshotSeq((n) => n + 1)
       }
     }
     return undefined
@@ -284,14 +270,6 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
               }}
             />
           </PillBar>
-          <button
-            type="button"
-            className="gym-goal-chip"
-            onClick={() => setProfileOpen(true)}
-            title="Edit training objective & profile"
-          >
-            {goalChipText}
-          </button>
         </div>
 
         <PillBar ariaLabel="Gym sections">
@@ -307,8 +285,8 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
               <span
                 className="gym-header-badge-dot"
                 role="img"
-                title={`Active: ${activeProgram.program.name}`}
-                aria-label={`Active: ${activeProgram.program.name}`}
+                title={`Active: ${activeProgram.name}`}
+                aria-label={`Active: ${activeProgram.name}`}
               />
             )}
           </Button>
@@ -330,13 +308,6 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
           >
             Progress
           </Button>
-          <Button
-            variant="ghost"
-            className="gym-header-pill-btn"
-            onClick={() => setProfileOpen(true)}
-          >
-            Profile
-          </Button>
         </PillBar>
       </header>
 
@@ -350,13 +321,11 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
         <DayWorkoutView
           selectedDate={selectedDate}
           scrollToDateSeq={scrollToDateSeq}
-          profile={snapshot.profile}
+          settings={snapshot.settings}
           exercises={snapshot.exercises}
           activeProgram={activeProgram}
           workoutDates={snapshot.workoutDates}
           completedWorkoutDates={snapshot.completedWorkoutDates}
-          metricDates={snapshot.metricDates}
-          bodyWeightTrend={snapshot.bodyWeightTrend}
           externalChangeTick={externalChangeTick}
           rpcClient={rpcClient}
           onSelectDate={(date) => setSelectedDate(date)}
@@ -388,12 +357,15 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
             isActive={openSheet === 'programs'}
             programs={snapshot.programs}
             exercises={snapshot.exercises}
-            profile={snapshot.profile}
             selectedProgramId={selectedProgramId}
             selectedDate={selectedDate}
             createSeq={createProgramSeq}
             rpcClient={rpcClient}
             onSelectProgram={setSelectedProgramId}
+            onOpenExercise={(exerciseId) => {
+              setSelectedExerciseId(exerciseId)
+              openSheetFrom('exercises')
+            }}
             onStartDayOnDate={handleJumpToDate}
             onChanged={() => void reloadSnapshot()}
           />
@@ -407,7 +379,7 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
           <ExercisesView
             isActive={openSheet === 'exercises'}
             exercises={snapshot.exercises}
-            profile={snapshot.profile}
+            settings={snapshot.settings}
             selectedExerciseId={selectedExerciseId}
             createSeq={createExerciseSeq}
             externalChangeTick={externalChangeTick}
@@ -425,61 +397,14 @@ export function GymApp({ ctx }: GymAppProps): JSX.Element {
         >
           <ProgressView
             isActive={openSheet === 'progress'}
-            profile={snapshot.profile}
-            exercises={snapshot.exercises}
-            selectedDate={selectedDate}
-            externalChangeTick={externalChangeTick}
+            settings={snapshot.settings}
+            snapshots={snapshot.snapshots}
+            createSeq={createSnapshotSeq}
             rpcClient={rpcClient}
-            onOpenExercise={(exerciseId) => {
-              setSelectedExerciseId(exerciseId)
-              openSheetFrom('exercises')
-            }}
-            onOpenCheckin={async () => {
-              try {
-                const list = await rpcClient.listBodyMetrics({
-                  startDate: selectedDate,
-                  endDate: selectedDate
-                })
-                setQuickCheckinExisting(list[0] ?? null)
-              } catch {
-                setQuickCheckinExisting(
-                  snapshot.latestMetrics?.date === selectedDate ? snapshot.latestMetrics : null
-                )
-              }
-              setQuickCheckinOpen(true)
-            }}
-            onOpenProfile={() => setProfileOpen(true)}
+            onChanged={() => void reloadSnapshot()}
           />
         </div>
       </GymSheetModal>
-
-      <BodyCheckinDialog
-        open={quickCheckinOpen}
-        date={selectedDate}
-        profile={snapshot.profile}
-        existing={quickCheckinExisting}
-        onSave={async (input) => {
-          await rpcClient.upsertBodyMetrics(input)
-          setExternalChangeTick((t) => t + 1)
-          await reloadSnapshot()
-        }}
-        onDelete={async (date) => {
-          await rpcClient.deleteBodyMetrics(date)
-          setExternalChangeTick((t) => t + 1)
-          await reloadSnapshot()
-        }}
-        onClose={() => setQuickCheckinOpen(false)}
-      />
-
-      <ProfileDialog
-        open={profileOpen}
-        profile={snapshot.profile}
-        onSave={async (input) => {
-          await rpcClient.updateProfile(input)
-          await reloadSnapshot()
-        }}
-        onClose={() => setProfileOpen(false)}
-      />
     </div>
   )
 }

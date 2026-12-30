@@ -13,23 +13,13 @@ import {
   Select,
   Textarea
 } from '@piframe/ui/react'
-import { MUSCLE_LABELS, OBJECTIVE_LABELS, OBJECTIVE_SHORT_LABELS } from '../../shared/exercise-catalog'
-import {
-  computeProgramWeeklyVolume,
-  getWeekBounds,
-  isValidCalendarDate
-} from '../../shared/gym-calc'
+import { EQUIPMENT_LABELS, MUSCLE_LABELS } from '../../shared/exercise-catalog'
+import { getWeekdayUtc, shiftCalendarDate } from '../../shared/gym-calc'
 import {
   PROGRAM_STATUSES,
-  PROGRESSION_MODELS,
-  TRAINING_OBJECTIVES,
   type Exercise,
-  type GymProfile,
   type ProgramDayInput,
   type ProgramStatus,
-  type ProgramWithVolume,
-  type ProgressionModel,
-  type TrainingObjective,
   type TrainingProgram
 } from '../../shared/types'
 import type { GymRpcClient } from '../rpc-client'
@@ -37,23 +27,17 @@ import { ExercisePickerDialog } from './ExercisePickerDialog'
 
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-const PROGRESSION_LABELS: Record<ProgressionModel, string> = {
-  double_progression: 'Double Progression',
-  linear_load: 'Linear Load',
-  rpe_based: 'RIR / RPE Autoregulated',
-  custom: 'Custom (Reference Only)'
+function getMondayOfWeek(dateIso: string): string {
+  const dow = getWeekdayUtc(dateIso)
+  const diff = dow === 0 ? -6 : 1 - dow
+  return shiftCalendarDate(dateIso, diff)
 }
 
 interface ProgramDraft {
   editingId: string | null // null = creating new
   name: string
   description: string
-  objective: TrainingObjective
   status: ProgramStatus
-  weeksCount: number
-  deloadWeek: number | null
-  startDate: string
-  progressionModel: ProgressionModel
   days: ProgramDayInput[]
 }
 
@@ -62,36 +46,30 @@ function makeDraftFromProgram(p: TrainingProgram): ProgramDraft {
     editingId: p.id,
     name: p.name,
     description: p.description ?? '',
-    objective: p.objective,
     status: p.status,
-    weeksCount: p.weeksCount,
-    deloadWeek: p.deloadWeek,
-    startDate: p.startDate ?? '',
-    progressionModel: p.progressionModel,
     days: p.days.map((d) => ({
       id: d.id,
       name: d.name,
       weekday: d.weekday ?? null,
       notes: d.notes,
-      exercises: d.exercises.map((s) => ({ ...s }))
+      exercises: d.exercises.map((s) => ({
+        id: s.id,
+        exerciseId: s.exerciseId,
+        notes: s.notes
+      }))
     }))
   }
 }
 
-function makeNewDraft(profile: GymProfile): ProgramDraft {
+function makeNewDraft(): ProgramDraft {
   return {
     editingId: null,
     name: '',
     description: '',
-    objective: profile.objective,
     status: 'draft',
-    weeksCount: 6,
-    deloadWeek: 6,
-    startDate: '',
-    progressionModel: 'double_progression',
     days: [
       {
-        name: 'Day 1',
+        name: 'Workout 1',
         weekday: 1,
         exercises: []
       }
@@ -101,14 +79,14 @@ function makeNewDraft(profile: GymProfile): ProgramDraft {
 
 export interface ProgramsViewProps {
   isActive: boolean
-  programs: readonly ProgramWithVolume[]
+  programs: readonly TrainingProgram[]
   exercises: readonly Exercise[]
-  profile: GymProfile
   selectedProgramId: string | null
   selectedDate: string
   createSeq: number
   rpcClient: GymRpcClient
   onSelectProgram: (id: string | null) => void
+  onOpenExercise: (exerciseId: string) => void
   onStartDayOnDate: (date: string) => void
   onChanged: () => void
 }
@@ -117,12 +95,12 @@ export function ProgramsView({
   isActive,
   programs,
   exercises,
-  profile,
   selectedProgramId,
   selectedDate,
   createSeq,
   rpcClient,
   onSelectProgram,
+  onOpenExercise,
   onStartDayOnDate,
   onChanged
 }: ProgramsViewProps): JSX.Element {
@@ -133,8 +111,8 @@ export function ProgramsView({
   const [pickerDayIndex, setPickerDayIndex] = useState<number | null>(null)
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const [scheduleError, setScheduleError] = useState<string | null>(null)
-  const [scheduleWeekStart, setScheduleWeekStart] = useState<string>(
-    () => getWeekBounds(selectedDate, profile.weekStartsOn).start
+  const [scheduleWeekStart, setScheduleWeekStart] = useState<string>(() =>
+    getMondayOfWeek(selectedDate)
   )
   const [deleteTarget, setDeleteTarget] = useState<TrainingProgram | null>(null)
   const [busy, setBusy] = useState(false)
@@ -151,7 +129,7 @@ export function ProgramsView({
   // Auto-select first program when nothing is selected
   useEffect(() => {
     if (!selectedProgramId && programs.length > 0 && !draft) {
-      onSelectProgram(programs[0].program.id)
+      onSelectProgram(programs[0].id)
     }
   }, [selectedProgramId, programs, draft, onSelectProgram])
 
@@ -159,12 +137,12 @@ export function ProgramsView({
   useEffect(() => {
     if (createSeq !== prevCreateSeqRef.current) {
       prevCreateSeqRef.current = createSeq
-      setDraft(makeNewDraft(profile))
+      setDraft(makeNewDraft())
       setDraftDirty(false)
       setError(null)
       setInfoMsg(null)
     }
-  }, [createSeq, profile])
+  }, [createSeq])
 
   // Dismiss transient portaled dialogs if sheet parks (preserving draft!)
   useEffect(() => {
@@ -176,54 +154,20 @@ export function ProgramsView({
     }
   }, [isActive])
 
-  const selectedItem = useMemo(
-    () => programs.find((p) => p.program.id === selectedProgramId) ?? programs[0] ?? null,
+  const selectedProgram = useMemo(
+    () => programs.find((p) => p.id === selectedProgramId) ?? programs[0] ?? null,
     [programs, selectedProgramId]
   )
 
-  const liveDraftVolume = useMemo(() => {
-    if (!draft) return null
-    const synthetic: TrainingProgram = {
-      version: 1,
-      id: draft.editingId ?? 'draft',
-      slug: 'draft',
-      name: draft.name || 'Draft',
-      objective: draft.objective,
-      status: draft.status,
-      weeksCount: draft.weeksCount,
-      deloadWeek: draft.deloadWeek,
-      startDate: draft.startDate || null,
-      progressionModel: draft.progressionModel,
-      days: draft.days.map((d, idx) => ({
-        id: d.id ?? `d-${idx}`,
-        name: d.name,
-        weekday: d.weekday ?? null,
-        exercises: d.exercises.map((s, sIdx) => ({
-          id: s.id ?? `s-${sIdx}`,
-          exerciseId: s.exerciseId,
-          targetSets: s.targetSets,
-          repRangeMin: s.repRangeMin,
-          repRangeMax: s.repRangeMax,
-          targetRir: s.targetRir ?? 2,
-          restSec: s.restSec ?? 120
-        }))
-      })),
-      createdAt: '',
-      updatedAt: ''
-    }
-    return computeProgramWeeklyVolume(synthetic, exerciseMap, profile)
-  }, [draft, exerciseMap, profile])
-
   const groupedPrograms = useMemo(() => {
-    const groups: Array<{ status: ProgramStatus; label: string; items: ProgramWithVolume[] }> = [
+    const groups: Array<{ status: ProgramStatus; label: string; items: TrainingProgram[] }> = [
       { status: 'active', label: 'Active', items: [] },
       { status: 'draft', label: 'Drafts', items: [] },
-      { status: 'completed', label: 'Completed', items: [] },
       { status: 'archived', label: 'Archived', items: [] }
     ]
-    for (const item of programs) {
-      const g = groups.find((x) => x.status === item.program.status)
-      if (g) g.items.push(item)
+    for (const program of programs) {
+      const g = groups.find((x) => x.status === program.status)
+      if (g) g.items.push(program)
     }
     return groups.filter((g) => g.items.length > 0)
   }, [programs])
@@ -235,22 +179,13 @@ export function ProgramsView({
       setError('Program name is required.')
       return
     }
-    if (draft.startDate && !isValidCalendarDate(draft.startDate)) {
-      setError('Start date must be a valid YYYY-MM-DD date.')
-      return
-    }
     setBusy(true)
     setError(null)
     try {
       const payload = {
         name,
         description: draft.description.trim() || undefined,
-        objective: draft.objective,
         status: draft.status,
-        weeksCount: draft.weeksCount,
-        deloadWeek: draft.deloadWeek,
-        startDate: draft.startDate.trim() || null,
-        progressionModel: draft.progressionModel,
         days: draft.days
       }
       const saved = draft.editingId
@@ -258,7 +193,7 @@ export function ProgramsView({
         : await rpcClient.createProgram(payload)
       setDraft(null)
       setDraftDirty(false)
-      onSelectProgram(saved.program.id)
+      onSelectProgram(saved.id)
       onChanged()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -287,31 +222,18 @@ export function ProgramsView({
       const created = await rpcClient.createProgram({
         name: `${prog.name} (Copy)`,
         description: prog.description,
-        objective: prog.objective,
         status: 'draft',
-        weeksCount: prog.weeksCount,
-        deloadWeek: prog.deloadWeek,
-        startDate: null,
-        progressionModel: prog.progressionModel,
         days: prog.days.map((d) => ({
           name: d.name,
           weekday: d.weekday ?? null,
           notes: d.notes,
           exercises: d.exercises.map((s) => ({
             exerciseId: s.exerciseId,
-            targetSets: s.targetSets,
-            repRangeMin: s.repRangeMin,
-            repRangeMax: s.repRangeMax,
-            targetRir: s.targetRir,
-            restSec: s.restSec,
-            supersetGroup: s.supersetGroup,
-            progressionIncrement: s.progressionIncrement,
-            incrementUnit: s.incrementUnit,
             notes: s.notes
           }))
         }))
       })
-      onSelectProgram(created.program.id)
+      onSelectProgram(created.id)
       onChanged()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -339,8 +261,18 @@ export function ProgramsView({
     }
   }
 
-  const activeVolume = liveDraftVolume ?? selectedItem?.weeklyVolume ?? []
-  const visibleVolume = activeVolume.filter((v) => v.sets > 0)
+  const moveSlot = (dayIdx: number, slotIdx: number, delta: -1 | 1): void => {
+    if (!draft) return
+    const day = draft.days[dayIdx]
+    const targetIdx = slotIdx + delta
+    if (targetIdx < 0 || targetIdx >= day.exercises.length) return
+    const nextSlots = [...day.exercises]
+    const [moved] = nextSlots.splice(slotIdx, 1)
+    nextSlots.splice(targetIdx, 0, moved)
+    const nextDays = [...draft.days]
+    nextDays[dayIdx] = { ...day, exercises: nextSlots }
+    updateDraft({ ...draft, days: nextDays })
+  }
 
   return (
     <div className="gym-split-layout">
@@ -351,8 +283,8 @@ export function ProgramsView({
           groupedPrograms.map((group) => (
             <div key={group.status} className="gym-sidebar-group">
               <div className="gym-section-label">{group.label}</div>
-              {group.items.map(({ program }) => {
-                const selected = !draft && selectedItem?.program.id === program.id
+              {group.items.map((program) => {
+                const selected = !draft && selectedProgram?.id === program.id
                 return (
                   <button
                     key={program.id}
@@ -375,8 +307,7 @@ export function ProgramsView({
                       {program.status === 'active' && <Badge tone="ok">Active</Badge>}
                     </div>
                     <span className="gym-sidebar-item-meta">
-                      {OBJECTIVE_SHORT_LABELS[program.objective]} · {program.days.length} days/wk ·{' '}
-                      {program.weeksCount} wks
+                      {program.days.length} {program.days.length === 1 ? 'workout' : 'workouts'}
                     </span>
                   </button>
                 )
@@ -397,7 +328,15 @@ export function ProgramsView({
                 {draft.editingId ? 'Edit Program' : 'New Program'}
               </h3>
               <div className="gym-detail-actions">
-                <Button variant="ghost" size="sm" onClick={() => setDraft(null)} disabled={busy}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setDraft(null)
+                    setDraftDirty(false)
+                  }}
+                  disabled={busy}
+                >
                   Cancel
                 </Button>
                 <Button
@@ -418,38 +357,8 @@ export function ProgramsView({
                     name="programName"
                     value={draft.name}
                     onChange={(e) => updateDraft({ ...draft, name: e.target.value })}
-                    placeholder="Upper / Lower Hypertrophy"
+                    placeholder="Upper / Lower"
                   />
-                </Field>
-                <Field label="Objective">
-                  <Select
-                    aria-label="Program objective"
-                    value={draft.objective}
-                    onChange={(e) =>
-                      updateDraft({ ...draft, objective: e.target.value as TrainingObjective })
-                    }
-                  >
-                    {TRAINING_OBJECTIVES.map((o) => (
-                      <option key={o} value={o}>
-                        {OBJECTIVE_LABELS[o]}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="Progression Model">
-                  <Select
-                    aria-label="Progression model"
-                    value={draft.progressionModel}
-                    onChange={(e) =>
-                      updateDraft({ ...draft, progressionModel: e.target.value as ProgressionModel })
-                    }
-                  >
-                    {PROGRESSION_MODELS.map((m) => (
-                      <option key={m} value={m}>
-                        {PROGRESSION_LABELS[m]}
-                      </option>
-                    ))}
-                  </Select>
                 </Field>
                 <Field label="Status">
                   <Select
@@ -466,119 +375,35 @@ export function ProgramsView({
                     ))}
                   </Select>
                 </Field>
-                <Field label="Weeks Count">
-                  <Input
-                    name="programWeeksCount"
-                    type="number"
-                    min="1"
-                    max="52"
-                    value={String(draft.weeksCount)}
-                    onChange={(e) => {
-                      const nextWeeks = Math.max(1, Math.min(52, Number(e.target.value) || 1))
-                      const nextDeload =
-                        draft.deloadWeek != null && draft.deloadWeek > nextWeeks
-                          ? nextWeeks
-                          : draft.deloadWeek
-                      updateDraft({
-                        ...draft,
-                        weeksCount: nextWeeks,
-                        deloadWeek: nextDeload
-                      })
-                    }}
-                  />
-                </Field>
-                <Field label="Deload Week (optional)">
-                  <Input
-                    name="programDeloadWeek"
-                    type="number"
-                    min="1"
-                    max={String(draft.weeksCount)}
-                    value={draft.deloadWeek != null ? String(draft.deloadWeek) : ''}
-                    placeholder="None"
-                    onChange={(e) => {
-                      const raw = e.target.value.trim()
-                      updateDraft({
-                        ...draft,
-                        deloadWeek: raw
-                          ? Math.max(1, Math.min(draft.weeksCount, Number(raw) || 1))
-                          : null
-                      })
-                    }}
-                  />
-                </Field>
-                <Field label="Mesocycle Start Date (YYYY-MM-DD, optional)">
-                  <Input
-                    name="programStartDate"
-                    type="text"
-                    value={draft.startDate}
-                    placeholder="2026-12-07"
-                    onChange={(e) => updateDraft({ ...draft, startDate: e.target.value })}
-                  />
-                </Field>
               </FormGrid>
               <Field label="Description">
                 <Textarea
                   rows={2}
                   value={draft.description}
-                  onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                  placeholder="Block notes, focus muscles, progression cues..."
+                  onChange={(e) => updateDraft({ ...draft, description: e.target.value })}
+                  placeholder="Optional notes about this split or focus..."
                 />
               </Field>
             </div>
 
-            {/* Live Weekly Planned Volume Preview */}
-            <div className="gym-surface-card">
-              <div className="gym-section-label">Weekly Planned Volume (Live Preview)</div>
-              {visibleVolume.length === 0 ? (
-                <span className="gym-muted">Add exercises to preview weekly fractional sets.</span>
-              ) : (
-                <div className="gym-vol-list">
-                  {visibleVolume.map((item) => {
-                    const maxScale = Math.max(item.targetMax * 1.35, item.sets, 12)
-                    return (
-                      <div key={item.muscle} className="gym-vol-row">
-                        <span>{MUSCLE_LABELS[item.muscle]}</span>
-                        <div className="gym-vol-bar-track">
-                          <div
-                            className="gym-vol-target-band"
-                            style={{
-                              left: `${(item.targetMin / maxScale) * 100}%`,
-                              width: `${((item.targetMax - item.targetMin) / maxScale) * 100}%`
-                            }}
-                          />
-                          <div
-                            className={`gym-vol-bar-fill gym-vol-bar-fill--${item.status}`}
-                            style={{ width: `${Math.min(100, (item.sets / maxScale) * 100)}%` }}
-                          />
-                        </div>
-                        <span className="gym-vol-value">
-                          {item.sets} / {item.targetMin}–{item.targetMax}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Editable Days */}
+            {/* Editable Workouts */}
             <div className="gym-section-row">
-              <span className="gym-section-label">Training Days ({draft.days.length})</span>
+              <span className="gym-section-label">Workouts ({draft.days.length})</span>
               <Button
                 variant="ghost"
                 size="sm"
                 icon="plus"
                 onClick={() =>
-                  setDraft({
+                  updateDraft({
                     ...draft,
                     days: [
                       ...draft.days,
-                      { name: `Day ${draft.days.length + 1}`, weekday: null, exercises: [] }
+                      { name: `Workout ${draft.days.length + 1}`, weekday: null, exercises: [] }
                     ]
                   })
                 }
               >
-                Add Day
+                Add Workout
               </Button>
             </div>
 
@@ -586,16 +411,16 @@ export function ProgramsView({
               <div key={day.id ?? `draft-day-${dIdx}`} className="gym-surface-card">
                 <div className="gym-program-day-head">
                   <Input
-                    aria-label={`Day ${dIdx + 1} name`}
+                    aria-label={`Workout ${dIdx + 1} name`}
                     value={day.name}
                     onChange={(e) => {
                       const nextDays = [...draft.days]
                       nextDays[dIdx] = { ...day, name: e.target.value }
-                      setDraft({ ...draft, days: nextDays })
+                      updateDraft({ ...draft, days: nextDays })
                     }}
                   />
                   <Select
-                    aria-label={`Day ${dIdx + 1} weekday`}
+                    aria-label={`Workout ${dIdx + 1} weekday`}
                     value={day.weekday != null ? String(day.weekday) : ''}
                     onChange={(e) => {
                       const nextDays = [...draft.days]
@@ -603,7 +428,7 @@ export function ProgramsView({
                         ...day,
                         weekday: e.target.value === '' ? null : Number(e.target.value)
                       }
-                      setDraft({ ...draft, days: nextDays })
+                      updateDraft({ ...draft, days: nextDays })
                     }}
                   >
                     <option value="">Any day</option>
@@ -627,7 +452,7 @@ export function ProgramsView({
                     variant="danger"
                     aria-label={`Remove ${day.name}`}
                     onClick={() =>
-                      setDraft({
+                      updateDraft({
                         ...draft,
                         days: draft.days.filter((_, idx) => idx !== dIdx)
                       })
@@ -636,150 +461,118 @@ export function ProgramsView({
                 </div>
 
                 {day.exercises.length === 0 ? (
-                  <span className="gym-muted">No exercises in this day yet.</span>
+                  <span className="gym-muted">No exercises in this workout yet.</span>
                 ) : (
                   <table className="gym-sets-table">
                     <thead>
                       <tr>
+                        <th>#</th>
                         <th>Exercise</th>
-                        <th>Sets</th>
-                        <th>Min</th>
-                        <th>Max</th>
-                        <th>RIR</th>
+                        <th>Notes</th>
                         <th />
                       </tr>
                     </thead>
                     <tbody>
-                      {day.exercises.map((slot, sIdx) => (
-                        <tr key={slot.id ?? `slot-${sIdx}`}>
-                          <td>{exerciseMap.get(slot.exerciseId)?.name ?? slot.exerciseId}</td>
-                          <td>
-                            <Input
-                              controlSize="sm"
-                              type="number"
-                              min="1"
-                              value={String(slot.targetSets)}
-                              onChange={(e) => {
-                                const nextDays = [...draft.days]
-                                const slots = [...day.exercises]
-                                slots[sIdx] = {
-                                  ...slot,
-                                  targetSets: Math.max(1, Number(e.target.value) || 1)
-                                }
-                                nextDays[dIdx] = { ...day, exercises: slots }
-                                setDraft({ ...draft, days: nextDays })
-                              }}
-                            />
-                          </td>
-                          <td>
-                            <Input
-                              controlSize="sm"
-                              type="number"
-                              min="1"
-                              value={String(slot.repRangeMin)}
-                              onChange={(e) => {
-                                const nextDays = [...draft.days]
-                                const slots = [...day.exercises]
-                                const min = Math.max(1, Number(e.target.value) || 1)
-                                slots[sIdx] = {
-                                  ...slot,
-                                  repRangeMin: min,
-                                  repRangeMax: Math.max(min, slot.repRangeMax)
-                                }
-                                nextDays[dIdx] = { ...day, exercises: slots }
-                                setDraft({ ...draft, days: nextDays })
-                              }}
-                            />
-                          </td>
-                          <td>
-                            <Input
-                              controlSize="sm"
-                              type="number"
-                              min="1"
-                              value={String(slot.repRangeMax)}
-                              onChange={(e) => {
-                                const nextDays = [...draft.days]
-                                const slots = [...day.exercises]
-                                slots[sIdx] = {
-                                  ...slot,
-                                  repRangeMax: Math.max(
-                                    slot.repRangeMin,
-                                    Number(e.target.value) || slot.repRangeMin
-                                  )
-                                }
-                                nextDays[dIdx] = { ...day, exercises: slots }
-                                setDraft({ ...draft, days: nextDays })
-                              }}
-                            />
-                          </td>
-                          <td>
-                            <Input
-                              controlSize="sm"
-                              type="number"
-                              step="0.5"
-                              value={slot.targetRir != null ? String(slot.targetRir) : ''}
-                              onChange={(e) => {
-                                const nextDays = [...draft.days]
-                                const slots = [...day.exercises]
-                                const raw = e.target.value.trim()
-                                slots[sIdx] = {
-                                  ...slot,
-                                  targetRir: raw ? Math.max(0, Math.min(5, Number(raw) || 0)) : null
-                                }
-                                nextDays[dIdx] = { ...day, exercises: slots }
-                                setDraft({ ...draft, days: nextDays })
-                              }}
-                            />
-                          </td>
-                          <td>
-                            <IconButton
-                              icon="close"
-                              size="sm"
-                              aria-label="Remove exercise slot"
-                              onClick={() => {
-                                const nextDays = [...draft.days]
-                                nextDays[dIdx] = {
-                                  ...day,
-                                  exercises: day.exercises.filter((_, i) => i !== sIdx)
-                                }
-                                setDraft({ ...draft, days: nextDays })
-                              }}
-                            />
-                          </td>
-                        </tr>
-                      ))}
+                      {day.exercises.map((slot, sIdx) => {
+                        const ex = exerciseMap.get(slot.exerciseId)
+                        return (
+                          <tr key={slot.id ?? `slot-${sIdx}`}>
+                            <td className="gym-set-idx">{sIdx + 1}</td>
+                            <td>
+                              <div className="gym-program-ex-cell">
+                                <span>{ex?.name ?? slot.exerciseId}</span>
+                                {ex && (
+                                  <span className="gym-muted">
+                                    {EQUIPMENT_LABELS[ex.equipment]}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td>
+                              <Input
+                                controlSize="sm"
+                                aria-label={`Exercise ${sIdx + 1} notes`}
+                                value={slot.notes ?? ''}
+                                placeholder="Optional note"
+                                onChange={(e) => {
+                                  const nextDays = [...draft.days]
+                                  const slots = [...day.exercises]
+                                  slots[sIdx] = {
+                                    ...slot,
+                                    notes: e.target.value || undefined
+                                  }
+                                  nextDays[dIdx] = { ...day, exercises: slots }
+                                  updateDraft({ ...draft, days: nextDays })
+                                }}
+                              />
+                            </td>
+                            <td>
+                              <div className="gym-slot-actions">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={sIdx === 0}
+                                  aria-label={`Move ${ex?.name ?? slot.exerciseId} up`}
+                                  onClick={() => moveSlot(dIdx, sIdx, -1)}
+                                >
+                                  ↑
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={sIdx === day.exercises.length - 1}
+                                  aria-label={`Move ${ex?.name ?? slot.exerciseId} down`}
+                                  onClick={() => moveSlot(dIdx, sIdx, 1)}
+                                >
+                                  ↓
+                                </Button>
+                                <IconButton
+                                  icon="close"
+                                  size="sm"
+                                  aria-label="Remove exercise slot"
+                                  onClick={() => {
+                                    const nextDays = [...draft.days]
+                                    nextDays[dIdx] = {
+                                      ...day,
+                                      exercises: day.exercises.filter((_, i) => i !== sIdx)
+                                    }
+                                    updateDraft({ ...draft, days: nextDays })
+                                  }}
+                                />
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 )}
               </div>
             ))}
           </div>
-        ) : selectedItem ? (
+        ) : selectedProgram ? (
           <div className="gym-program-detail">
             <div className="gym-detail-header">
               <div>
                 <div className="gym-session-title-group">
-                  <h3 className="gym-detail-title">{selectedItem.program.name}</h3>
-                  <Badge tone={selectedItem.program.status === 'active' ? 'ok' : 'neutral'}>
-                    {selectedItem.program.status}
+                  <h3 className="gym-detail-title">{selectedProgram.name}</h3>
+                  <Badge tone={selectedProgram.status === 'active' ? 'ok' : 'neutral'}>
+                    {selectedProgram.status}
                   </Badge>
-                  <Badge tone="neutral">{OBJECTIVE_SHORT_LABELS[selectedItem.program.objective]}</Badge>
                 </div>
                 <div className="gym-muted">
-                  {PROGRESSION_LABELS[selectedItem.program.progressionModel]} ·{' '}
-                  {selectedItem.program.weeksCount} weeks
-                  {selectedItem.program.deloadWeek
-                    ? ` · Deload Week ${selectedItem.program.deloadWeek}`
-                    : ''}
+                  {selectedProgram.days.length}{' '}
+                  {selectedProgram.days.length === 1 ? 'workout' : 'workouts'} · Sets and weights
+                  are logged per session
                 </div>
               </div>
               <div className="gym-detail-actions">
-                {selectedItem.program.status !== 'active' && (
+                {selectedProgram.status !== 'active' && (
                   <Button
                     variant="ghost"
                     size="sm"
                     disabled={busy}
-                    onClick={() => void handleActivate(selectedItem.program)}
+                    onClick={() => void handleActivate(selectedProgram)}
                   >
                     Activate
                   </Button>
@@ -789,7 +582,7 @@ export function ProgramsView({
                   size="sm"
                   disabled={busy}
                   onClick={() => {
-                    setScheduleWeekStart(getWeekBounds(selectedDate, profile.weekStartsOn).start)
+                    setScheduleWeekStart(getMondayOfWeek(selectedDate))
                     setScheduleError(null)
                     setScheduleOpen(true)
                   }}
@@ -800,7 +593,7 @@ export function ProgramsView({
                   variant="ghost"
                   size="sm"
                   onClick={() => {
-                    setDraft(makeDraftFromProgram(selectedItem.program))
+                    setDraft(makeDraftFromProgram(selectedProgram))
                     setDraftDirty(false)
                   }}
                 >
@@ -810,7 +603,7 @@ export function ProgramsView({
                   variant="ghost"
                   size="sm"
                   disabled={busy}
-                  onClick={() => void handleDuplicate(selectedItem.program)}
+                  onClick={() => void handleDuplicate(selectedProgram)}
                 >
                   Duplicate
                 </Button>
@@ -818,53 +611,18 @@ export function ProgramsView({
                   icon="trash"
                   size="sm"
                   variant="danger"
-                  aria-label={`Delete ${selectedItem.program.name}`}
-                  onClick={() => setDeleteTarget(selectedItem.program)}
+                  aria-label={`Delete ${selectedProgram.name}`}
+                  onClick={() => setDeleteTarget(selectedProgram)}
                 />
               </div>
             </div>
 
-            {selectedItem.program.description && (
-              <p className="gym-session-notes">{selectedItem.program.description}</p>
+            {selectedProgram.description && (
+              <p className="gym-session-notes">{selectedProgram.description}</p>
             )}
 
-            {/* Weekly Planned Volume */}
-            <div className="gym-surface-card">
-              <div className="gym-section-label">Weekly Planned Volume</div>
-              {visibleVolume.length === 0 ? (
-                <span className="gym-muted">No exercises scheduled in this program yet.</span>
-              ) : (
-                <div className="gym-vol-list">
-                  {visibleVolume.map((item) => {
-                    const maxScale = Math.max(item.targetMax * 1.35, item.sets, 12)
-                    return (
-                      <div key={item.muscle} className="gym-vol-row">
-                        <span>{MUSCLE_LABELS[item.muscle]}</span>
-                        <div className="gym-vol-bar-track">
-                          <div
-                            className="gym-vol-target-band"
-                            style={{
-                              left: `${(item.targetMin / maxScale) * 100}%`,
-                              width: `${((item.targetMax - item.targetMin) / maxScale) * 100}%`
-                            }}
-                          />
-                          <div
-                            className={`gym-vol-bar-fill gym-vol-bar-fill--${item.status}`}
-                            style={{ width: `${Math.min(100, (item.sets / maxScale) * 100)}%` }}
-                          />
-                        </div>
-                        <span className="gym-vol-value">
-                          {item.sets} / {item.targetMin}–{item.targetMax}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Days */}
-            {selectedItem.program.days.map((day) => (
+            {/* Workouts */}
+            {selectedProgram.days.map((day) => (
               <div key={day.id} className="gym-surface-card">
                 <div className="gym-section-row">
                   <div className="gym-session-title-group">
@@ -877,38 +635,40 @@ export function ProgramsView({
                     variant="ghost"
                     size="sm"
                     disabled={busy}
-                    onClick={() => void handleStartDay(selectedItem.program.id, day.id)}
+                    onClick={() => void handleStartDay(selectedProgram.id, day.id)}
                   >
                     Start on Selected Date ({selectedDate})
                   </Button>
                 </div>
                 {day.exercises.length === 0 ? (
-                  <span className="gym-muted">No exercises in this day.</span>
+                  <span className="gym-muted">No exercises in this workout.</span>
                 ) : (
-                  <table className="gym-sets-table">
-                    <thead>
-                      <tr>
-                        <th>Exercise</th>
-                        <th>Sets</th>
-                        <th>Rep Range</th>
-                        <th>Target RIR</th>
-                        <th>Rest</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {day.exercises.map((slot) => (
-                        <tr key={slot.id}>
-                          <td>{exerciseMap.get(slot.exerciseId)?.name ?? slot.exerciseId}</td>
-                          <td>{slot.targetSets}</td>
-                          <td>
-                            {slot.repRangeMin}–{slot.repRangeMax}
-                          </td>
-                          <td>{slot.targetRir != null ? `${slot.targetRir} RIR` : '—'}</td>
-                          <td>{slot.restSec != null ? `${slot.restSec}s` : '—'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <ol className="gym-program-exercise-list">
+                    {day.exercises.map((slot, idx) => {
+                      const ex = exerciseMap.get(slot.exerciseId)
+                      return (
+                        <li key={slot.id} className="gym-program-exercise-row">
+                          <span className="gym-set-idx">{idx + 1}.</span>
+                          <div className="gym-program-exercise-info">
+                            <button
+                              type="button"
+                              className="gym-exercise-link"
+                              onClick={() => onOpenExercise(slot.exerciseId)}
+                            >
+                              {ex?.name ?? slot.exerciseId}
+                            </button>
+                            {ex && (
+                              <span className="gym-muted">
+                                {ex.primaryMuscles.map((m) => MUSCLE_LABELS[m]).join(', ')} ·{' '}
+                                {EQUIPMENT_LABELS[ex.equipment]}
+                              </span>
+                            )}
+                            {slot.notes && <span className="gym-muted">{slot.notes}</span>}
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ol>
                 )}
               </div>
             ))}
@@ -930,22 +690,17 @@ export function ProgramsView({
             exercises: [
               ...day.exercises,
               {
-                exerciseId: ex.id,
-                targetSets: 3,
-                repRangeMin: ex.loadMode === 'timed' ? 45 : 8,
-                repRangeMax: ex.loadMode === 'timed' ? 60 : 12,
-                targetRir: 2,
-                restSec: 120
+                exerciseId: ex.id
               }
             ]
           }
-          setDraft({ ...draft, days: nextDays })
+          updateDraft({ ...draft, days: nextDays })
         }}
         onClose={() => setPickerDayIndex(null)}
       />
 
       <Dialog
-        open={scheduleOpen && selectedItem !== null}
+        open={scheduleOpen && selectedProgram !== null}
         onClose={() => setScheduleOpen(false)}
         size="sm"
         ariaLabel="Schedule Program Week"
@@ -954,8 +709,8 @@ export function ProgramsView({
         <h2 className="pf-dialog-title">Schedule Week</h2>
         {scheduleError && <Banner tone="err">{scheduleError}</Banner>}
         <p className="gym-dialog-copy">
-          Create planned workouts for all weekday-assigned days of{' '}
-          <strong>{selectedItem?.program.name}</strong> starting on:
+          Create planned workouts for all weekday-assigned workouts of{' '}
+          <strong>{selectedProgram?.name}</strong> starting on:
         </p>
         <Field label="Week Start Date">
           <DatePicker
@@ -972,14 +727,14 @@ export function ProgramsView({
           </Button>
           <Button
             variant="primary"
-            disabled={busy || !selectedItem}
+            disabled={busy || !selectedProgram}
             onClick={async () => {
-              if (!selectedItem) return
+              if (!selectedProgram) return
               setBusy(true)
               setScheduleError(null)
               try {
                 const res = await rpcClient.scheduleProgramWeek({
-                  programId: selectedItem.program.id,
+                  programId: selectedProgram.id,
                   weekStartDate: scheduleWeekStart
                 })
                 setScheduleOpen(false)
@@ -1003,7 +758,8 @@ export function ProgramsView({
         <ConfirmDialog
           request={{
             title: 'Discard Unsaved Program Changes?',
-            detail: 'You have unsaved edits in the current program draft. Switch anyway and discard them?',
+            detail:
+              'You have unsaved edits in the current program draft. Switch anyway and discard them?',
             confirmLabel: 'Discard Changes',
             cancelLabel: 'Keep Editing',
             danger: true

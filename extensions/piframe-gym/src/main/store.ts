@@ -2,44 +2,31 @@
  * Local-only, atomic file-backed store for `piframe-gym`.
  *
  * Stores all data lazily under `<vault>/.pi/piframe-extension-data/piframe-gym/`:
- * - `profile.json`
+ * - `settings.json` (weightUnit, lengthUnit)
  * - `exercises.json` (custom exercises + overrides/archives of built-ins)
- * - `metrics.json` (chronological body weight, readiness & measurements)
- * - `programs/<slug>--<id>.json`
- * - `workouts/<YYYY-MM-DD>.json`
+ * - `snapshots.json` (chronological timestamped progress snapshots)
+ * - `programs/<slug>--<id>.json` (workouts & ordered exercises)
+ * - `workouts/<YYYY-MM-DD>.json` (daily logged sessions with weights & reps)
  */
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import {
-  BUILT_IN_EXERCISES,
-  createDefaultProfile,
-  getDefaultLoadIncrements,
-  getObjectivePresetDefaults
-} from '../shared/exercise-catalog'
+import { BUILT_IN_EXERCISES, createDefaultSettings } from '../shared/exercise-catalog'
 import {
   computeAllExercisePRs,
-  computeBodyWeightTrend,
   computeE1RM,
   computeEffectiveLoad,
   computeExercisePRs,
-  computeMeasurementDeltas,
-  computeProgramWeeklyVolume,
-  computeProgressionSuggestion,
   computeSessionStats,
   computeSetTonnage,
-  computeWeeklyMuscleVolume,
   convertWeight,
-  daysBetween,
   findNearestBodyWeight,
-  formatLocalDate,
-  getWeekBounds,
   getWeekdayUtc,
   isValidCalendarDate,
+  isValidRecordedAt,
   round1,
   round2,
-  roundToStep,
   shiftCalendarDate,
   slugify
 } from '../shared/gym-calc'
@@ -51,17 +38,15 @@ import {
   MOVEMENT_PATTERNS,
   MUSCLE_GROUPS,
   PROGRAM_STATUSES,
-  PROGRESSION_MODELS,
   SET_TYPES,
-  TRAINING_OBJECTIVES,
   WORKOUT_STATUSES,
   type BodyMeasurements,
-  type BodyMetricEntry,
-  type BodyMetricsFile,
   type CompleteWorkoutInput,
   type CreateExerciseInput,
   type CreateProgramInput,
+  type CreateSnapshotInput,
   type CreateWorkoutInput,
+  type CustomMetricValue,
   type EnrichedWorkoutExercise,
   type EnrichedWorkoutSession,
   type EquipmentKind,
@@ -69,11 +54,10 @@ import {
   type ExerciseHistoryPoint,
   type ExerciseHistoryView,
   type ExercisesFile,
-  type GymProfile,
+  type GymSettings,
   type GymSnapshot,
   type ListExercisesFilter,
   type ListWorkoutRangeInput,
-  type LoadIncrements,
   type LoadMode,
   type MovementPattern,
   type MuscleGroup,
@@ -83,23 +67,18 @@ import {
   type ProgramDayInput,
   type ProgramExerciseSlot,
   type ProgramStatus,
-  type ProgramWithVolume,
-  type ProgressSummary,
-  type ProgressionModel,
-  type ReadinessMetrics,
-  type RecentPRItem,
+  type ProgressSnapshot,
+  type ProgressSnapshotsFile,
   type ScheduleProgramWeekInput,
   type SetType,
   type StartProgramWorkoutInput,
-  type TrainingObjective,
   type TrainingProgram,
   type UncheckedCompleteMode,
   type UpdateExerciseInput,
-  type UpdateProfileInput,
   type UpdateProgramInput,
+  type UpdateSettingsInput,
+  type UpdateSnapshotInput,
   type UpdateWorkoutInput,
-  type UpsertBodyMetricsInput,
-  type VolumeLandmarkRange,
   type WeightUnit,
   type WorkoutDayFile,
   type WorkoutDayView,
@@ -115,10 +94,8 @@ const VALID_MUSCLES = new Set<string>(MUSCLE_GROUPS)
 const VALID_EQUIPMENT = new Set<string>(EQUIPMENT_KINDS)
 const VALID_MOVEMENTS = new Set<string>(MOVEMENT_PATTERNS)
 const VALID_LOAD_MODES = new Set<string>(LOAD_MODES)
-const VALID_OBJECTIVES = new Set<string>(TRAINING_OBJECTIVES)
 const VALID_SET_TYPES = new Set<string>(SET_TYPES)
 const VALID_PROGRAM_STATUSES = new Set<string>(PROGRAM_STATUSES)
-const VALID_PROGRESSION_MODELS = new Set<string>(PROGRESSION_MODELS)
 const VALID_WORKOUT_STATUSES = new Set<string>(WORKOUT_STATUSES)
 const VALID_UNCHECKED_MODES = new Set<string>([
   'auto',
@@ -179,16 +156,14 @@ function isWithinRoot(rootReal: string, candidateReal: string): boolean {
 
 function readJsonFile<T>(filePath: string): T | null {
   if (!fs.existsSync(filePath)) return null
-  const raw = fs.readFileSync(filePath, 'utf8')
-  return JSON.parse(raw) as T
+  return JSON.parse(fs.readFileSync(filePath, 'utf8')) as T
 }
 
 function writeJsonAtomic(filePath: string, data: unknown): void {
   const dir = path.dirname(filePath)
   fs.mkdirSync(dir, { recursive: true })
   const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`
-  const serialized = `${JSON.stringify(data, null, 2)}\n`
-  fs.writeFileSync(tmpPath, serialized, 'utf8')
+  fs.writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
   fs.renameSync(tmpPath, filePath)
 }
 
@@ -197,6 +172,15 @@ function requireValidDate(date: string, fieldName = 'date'): string {
     throw new GymValidationError(`Invalid ${fieldName} "${String(date)}": expected YYYY-MM-DD`)
   }
   return date
+}
+
+function requireValidRecordedAt(recordedAt: string): string {
+  if (typeof recordedAt !== 'string' || !isValidRecordedAt(recordedAt)) {
+    throw new GymValidationError(
+      `Invalid recordedAt "${String(recordedAt)}": expected YYYY-MM-DDTHH:mm or ISO datetime`
+    )
+  }
+  return recordedAt.trim()
 }
 
 function validateSafeSegment(segment: string, fieldName: string): string {
@@ -213,17 +197,11 @@ function validateSafeSegment(segment: string, fieldName: string): string {
   return segment
 }
 
-function isSameIncrements(a: LoadIncrements, b: LoadIncrements): boolean {
-  return (
-    a.barbell === b.barbell &&
-    a.dumbbell === b.dumbbell &&
-    a.machine === b.machine &&
-    a.cable === b.cable &&
-    a.other === b.other
-  )
-}
-
-function normalizeMuscles(list: readonly MuscleGroup[], fieldName: string, requireNonEmpty: boolean): MuscleGroup[] {
+function normalizeMuscles(
+  list: readonly MuscleGroup[],
+  fieldName: string,
+  requireNonEmpty: boolean
+): MuscleGroup[] {
   if (!Array.isArray(list)) {
     throw new GymValidationError(`${fieldName} must be an array`)
   }
@@ -284,16 +262,16 @@ export class GymStore {
     return target
   }
 
-  private profilePath(): string {
-    return this.resolveContained('profile.json')
+  private settingsPath(): string {
+    return this.resolveContained('settings.json')
   }
 
   private exercisesPath(): string {
     return this.resolveContained('exercises.json')
   }
 
-  private metricsPath(): string {
-    return this.resolveContained('metrics.json')
+  private snapshotsPath(): string {
+    return this.resolveContained('snapshots.json')
   }
 
   private programsDir(): string {
@@ -316,217 +294,38 @@ export class GymStore {
   }
 
   // ===========================================================================
-  // Profile
+  // Settings (`settings.json`)
   // ===========================================================================
 
-  getProfile(): GymProfile {
-    const fallback = createDefaultProfile('hypertrophy', 'kg')
-    const filePath = this.profilePath()
-    const raw = readJsonFile<Partial<GymProfile>>(filePath)
+  getSettings(): GymSettings {
+    const fallback = createDefaultSettings('kg')
+    const raw = readJsonFile<Partial<GymSettings>>(this.settingsPath())
     if (!raw) return fallback
-
-    const objective: TrainingObjective = VALID_OBJECTIVES.has(String(raw.objective))
-      ? (raw.objective as TrainingObjective)
-      : fallback.objective
-    const weightUnit: WeightUnit = raw.weightUnit === 'lb' ? 'lb' : 'kg'
-    const lengthUnit = raw.lengthUnit === 'in' ? 'in' : raw.lengthUnit === 'cm' ? 'cm' : fallback.lengthUnit
-    const effortMetric = raw.effortMetric === 'rpe' ? 'rpe' : 'rir'
-    const weekStartsOn = raw.weekStartsOn === 'sunday' ? 'sunday' : 'monday'
-    const base = createDefaultProfile(objective, weightUnit)
-
-    const mergedLandmarks = { ...base.volumeLandmarks }
-    if (raw.volumeLandmarks && typeof raw.volumeLandmarks === 'object') {
-      for (const m of MUSCLE_GROUPS) {
-        const entry = raw.volumeLandmarks[m]
-        if (
-          entry &&
-          typeof entry.min === 'number' &&
-          typeof entry.max === 'number' &&
-          entry.min >= 0 &&
-          entry.max >= entry.min
-        ) {
-          mergedLandmarks[m] = { min: entry.min, max: entry.max }
-        }
-      }
-    }
-
-    const mergedIncrements: LoadIncrements = {
-      ...base.defaultLoadIncrements,
-      ...(raw.defaultLoadIncrements ?? {})
-    }
-
     return {
       version: 1,
-      objective,
-      weightUnit,
-      lengthUnit,
-      effortMetric,
-      targetBodyWeight:
-        typeof raw.targetBodyWeight === 'number' && Number.isFinite(raw.targetBodyWeight)
-          ? raw.targetBodyWeight
-          : null,
-      targetWeeklyWeightChange:
-        typeof raw.targetWeeklyWeightChange === 'number' &&
-        Number.isFinite(raw.targetWeeklyWeightChange)
-          ? raw.targetWeeklyWeightChange
-          : null,
-      weeklySessionsTarget:
-        typeof raw.weeklySessionsTarget === 'number' && raw.weeklySessionsTarget >= 1
-          ? Math.round(raw.weeklySessionsTarget)
-          : base.weeklySessionsTarget,
-      weekStartsOn,
-      defaultLoadIncrements: mergedIncrements,
-      volumeLandmarks: mergedLandmarks,
-      notes: typeof raw.notes === 'string' ? raw.notes : undefined,
-      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : base.updatedAt
+      weightUnit: raw.weightUnit === 'lb' ? 'lb' : 'kg',
+      lengthUnit: raw.lengthUnit === 'in' ? 'in' : 'cm',
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : fallback.updatedAt
     }
   }
 
-  updateProfile(input: UpdateProfileInput): GymProfile {
-    const current = this.getProfile()
-    const next: GymProfile = {
-      ...current,
-      defaultLoadIncrements: { ...current.defaultLoadIncrements },
-      volumeLandmarks: { ...current.volumeLandmarks }
-    }
-
-    if (input.objective !== undefined) {
-      if (!VALID_OBJECTIVES.has(input.objective)) {
-        throw new GymValidationError(`Invalid objective "${String(input.objective)}"`)
-      }
-      next.objective = input.objective
-    }
-
-    const prevUnit = current.weightUnit
+  updateSettings(input: UpdateSettingsInput): GymSettings {
+    const current = this.getSettings()
+    const next: GymSettings = { ...current }
     if (input.weightUnit !== undefined) {
       if (input.weightUnit !== 'kg' && input.weightUnit !== 'lb') {
         throw new GymValidationError(`Invalid weightUnit "${String(input.weightUnit)}"`)
       }
       next.weightUnit = input.weightUnit
     }
-
     if (input.lengthUnit !== undefined) {
       if (input.lengthUnit !== 'cm' && input.lengthUnit !== 'in') {
         throw new GymValidationError(`Invalid lengthUnit "${String(input.lengthUnit)}"`)
       }
       next.lengthUnit = input.lengthUnit
     }
-
-    if (input.effortMetric !== undefined) {
-      if (input.effortMetric !== 'rir' && input.effortMetric !== 'rpe') {
-        throw new GymValidationError(`Invalid effortMetric "${String(input.effortMetric)}"`)
-      }
-      next.effortMetric = input.effortMetric
-    }
-
-    if (input.weekStartsOn !== undefined) {
-      if (input.weekStartsOn !== 'monday' && input.weekStartsOn !== 'sunday') {
-        throw new GymValidationError(`Invalid weekStartsOn "${String(input.weekStartsOn)}"`)
-      }
-      next.weekStartsOn = input.weekStartsOn
-    }
-
-    // Apply objective preset defaults before explicit overrides when requested
-    if (input.applyObjectivePresetDefaults) {
-      const preset = getObjectivePresetDefaults(next.objective, next.weightUnit)
-      next.targetWeeklyWeightChange = preset.targetWeeklyWeightChange
-      next.weeklySessionsTarget = preset.weeklySessionsTarget
-      for (const m of MUSCLE_GROUPS) {
-        next.volumeLandmarks[m] = { ...preset.volumeLandmarks[m] }
-      }
-    }
-
-    // Handle weightUnit switch auto-conversion & standard plate increment snapping
-    if (next.weightUnit !== prevUnit) {
-      if (input.targetBodyWeight === undefined && current.targetBodyWeight !== null) {
-        next.targetBodyWeight = round1(convertWeight(current.targetBodyWeight, prevUnit, next.weightUnit))
-      }
-      if (
-        input.targetWeeklyWeightChange === undefined &&
-        !input.applyObjectivePresetDefaults &&
-        current.targetWeeklyWeightChange !== null
-      ) {
-        next.targetWeeklyWeightChange = roundToStep(
-          convertWeight(current.targetWeeklyWeightChange, prevUnit, next.weightUnit),
-          0.05
-        )
-      }
-      const oldDefaults = getDefaultLoadIncrements(prevUnit)
-      const newDefaults = getDefaultLoadIncrements(next.weightUnit)
-      if (isSameIncrements(current.defaultLoadIncrements, oldDefaults)) {
-        next.defaultLoadIncrements = { ...newDefaults }
-      } else {
-        next.defaultLoadIncrements = {
-          barbell: Math.max(0.5, roundToStep(convertWeight(current.defaultLoadIncrements.barbell, prevUnit, next.weightUnit), 0.5)),
-          dumbbell: Math.max(0.5, roundToStep(convertWeight(current.defaultLoadIncrements.dumbbell, prevUnit, next.weightUnit), 0.5)),
-          machine: Math.max(0.5, roundToStep(convertWeight(current.defaultLoadIncrements.machine, prevUnit, next.weightUnit), 0.5)),
-          cable: Math.max(0.5, roundToStep(convertWeight(current.defaultLoadIncrements.cable, prevUnit, next.weightUnit), 0.5)),
-          other: Math.max(0.5, roundToStep(convertWeight(current.defaultLoadIncrements.other, prevUnit, next.weightUnit), 0.5))
-        }
-      }
-    }
-
-    if (input.targetBodyWeight !== undefined) {
-      if (input.targetBodyWeight !== null && (!Number.isFinite(input.targetBodyWeight) || input.targetBodyWeight <= 0)) {
-        throw new GymValidationError('targetBodyWeight must be a positive number or null')
-      }
-      next.targetBodyWeight = input.targetBodyWeight === null ? null : round2(input.targetBodyWeight)
-    }
-
-    if (input.targetWeeklyWeightChange !== undefined) {
-      if (
-        input.targetWeeklyWeightChange !== null &&
-        !Number.isFinite(input.targetWeeklyWeightChange)
-      ) {
-        throw new GymValidationError('targetWeeklyWeightChange must be a finite number or null')
-      }
-      next.targetWeeklyWeightChange =
-        input.targetWeeklyWeightChange === null ? null : round2(input.targetWeeklyWeightChange)
-    }
-
-    if (input.weeklySessionsTarget !== undefined) {
-      if (!Number.isInteger(input.weeklySessionsTarget) || input.weeklySessionsTarget < 1 || input.weeklySessionsTarget > 14) {
-        throw new GymValidationError('weeklySessionsTarget must be an integer between 1 and 14')
-      }
-      next.weeklySessionsTarget = input.weeklySessionsTarget
-    }
-
-    if (input.defaultLoadIncrements) {
-      for (const key of ['barbell', 'dumbbell', 'machine', 'cable', 'other'] as const) {
-        const val = input.defaultLoadIncrements[key]
-        if (val !== undefined) {
-          if (!Number.isFinite(val) || val <= 0) {
-            throw new GymValidationError(`defaultLoadIncrements.${key} must be > 0`)
-          }
-          next.defaultLoadIncrements[key] = round2(val)
-        }
-      }
-    }
-
-    if (input.volumeLandmarks) {
-      for (const [muscle, range] of Object.entries(input.volumeLandmarks)) {
-        if (!VALID_MUSCLES.has(muscle) || !range) continue
-        if (
-          !Number.isFinite(range.min) ||
-          !Number.isFinite(range.max) ||
-          range.min < 0 ||
-          range.max < range.min
-        ) {
-          throw new GymValidationError(`Invalid volume landmark range for ${muscle}`)
-        }
-        next.volumeLandmarks[muscle as MuscleGroup] = {
-          min: round1(range.min),
-          max: round1(range.max)
-        }
-      }
-    }
-
-    if (input.notes !== undefined) {
-      next.notes = input.notes.trim() || undefined
-    }
-
     next.updatedAt = nowIso()
-    writeJsonAtomic(this.profilePath(), next)
+    writeJsonAtomic(this.settingsPath(), next)
     return next
   }
 
@@ -548,16 +347,7 @@ export class GymStore {
     const merged: Exercise[] = []
     for (const builtIn of BUILT_IN_EXERCISES) {
       const ov = file.overrides[builtIn.id]
-      if (ov) {
-        merged.push({
-          ...builtIn,
-          ...ov,
-          id: builtIn.id,
-          isBuiltIn: true
-        })
-      } else {
-        merged.push({ ...builtIn })
-      }
+      merged.push(ov ? { ...builtIn, ...ov, id: builtIn.id, isBuiltIn: true } : { ...builtIn })
     }
     for (const custom of file.custom) {
       merged.push({ ...custom, isBuiltIn: false })
@@ -610,9 +400,7 @@ export class GymStore {
 
   getExercise(id: string): Exercise {
     const found = this.getExerciseMap().get(id)
-    if (!found) {
-      throw new GymNotFoundError(`Exercise "${id}" not found`)
-    }
+    if (!found) throw new GymNotFoundError(`Exercise "${id}" not found`)
     return found
   }
 
@@ -620,9 +408,11 @@ export class GymStore {
     const name = input.name?.trim()
     if (!name) throw new GymValidationError('Exercise name is required')
     const primaryMuscles = normalizeMuscles(input.primaryMuscles, 'primaryMuscles', true)
-    const secondaryMuscles = normalizeMuscles(input.secondaryMuscles ?? [], 'secondaryMuscles', false).filter(
-      (m) => !primaryMuscles.includes(m)
-    )
+    const secondaryMuscles = normalizeMuscles(
+      input.secondaryMuscles ?? [],
+      'secondaryMuscles',
+      false
+    ).filter((m) => !primaryMuscles.includes(m))
     if (!VALID_EQUIPMENT.has(input.equipment)) {
       throw new GymValidationError(`Invalid equipment "${String(input.equipment)}"`)
     }
@@ -640,7 +430,6 @@ export class GymStore {
       throw new GymConflictError(`Exercise with id "${id}" already exists`)
     }
 
-    const profile = this.getProfile()
     const now = nowIso()
     const exercise: Exercise = {
       id,
@@ -651,14 +440,6 @@ export class GymStore {
       movementPattern: input.movementPattern as MovementPattern,
       loadMode,
       perHand: input.perHand ? true : undefined,
-      defaultIncrement:
-        typeof input.defaultIncrement === 'number' && input.defaultIncrement > 0
-          ? round2(input.defaultIncrement)
-          : undefined,
-      incrementUnit:
-        typeof input.defaultIncrement === 'number' && input.defaultIncrement > 0
-          ? (input.incrementUnit ?? profile.weightUnit)
-          : undefined,
       instructions: input.instructions?.trim() || undefined,
       notes: input.notes?.trim() || undefined,
       isBuiltIn: false,
@@ -675,7 +456,6 @@ export class GymStore {
 
   updateExercise(id: string, input: UpdateExerciseInput): Exercise {
     const current = this.getExercise(id)
-    const profile = this.getProfile()
     const next: Exercise = { ...current }
 
     if (input.name !== undefined) {
@@ -712,32 +492,10 @@ export class GymStore {
       }
       next.loadMode = input.loadMode
     }
-    if (input.perHand !== undefined) {
-      next.perHand = input.perHand ? true : undefined
-    }
-    if (input.defaultIncrement !== undefined) {
-      if (input.defaultIncrement === null) {
-        next.defaultIncrement = undefined
-        next.incrementUnit = undefined
-      } else {
-        if (!Number.isFinite(input.defaultIncrement) || input.defaultIncrement <= 0) {
-          throw new GymValidationError('defaultIncrement must be > 0 or null')
-        }
-        next.defaultIncrement = round2(input.defaultIncrement)
-        next.incrementUnit = input.incrementUnit ?? next.incrementUnit ?? profile.weightUnit
-      }
-    } else if (input.incrementUnit !== undefined) {
-      next.incrementUnit = input.incrementUnit ?? undefined
-    }
-    if (input.instructions !== undefined) {
-      next.instructions = input.instructions.trim() || undefined
-    }
-    if (input.notes !== undefined) {
-      next.notes = input.notes.trim() || undefined
-    }
-    if (input.archived !== undefined) {
-      next.archived = Boolean(input.archived)
-    }
+    if (input.perHand !== undefined) next.perHand = input.perHand ? true : undefined
+    if (input.instructions !== undefined) next.instructions = input.instructions.trim() || undefined
+    if (input.notes !== undefined) next.notes = input.notes.trim() || undefined
+    if (input.archived !== undefined) next.archived = Boolean(input.archived)
     next.updatedAt = nowIso()
 
     const file = this.readExercisesFile()
@@ -750,8 +508,6 @@ export class GymStore {
         movementPattern: next.movementPattern,
         loadMode: next.loadMode,
         perHand: next.perHand,
-        defaultIncrement: next.defaultIncrement,
-        incrementUnit: next.incrementUnit,
         instructions: next.instructions,
         notes: next.notes,
         archived: next.archived,
@@ -791,30 +547,29 @@ export class GymStore {
     return { deleted: true, archived: false }
   }
 
-  getExerciseHistory(
-    exerciseId: string,
-    opts: { limit?: number; targetDate?: string } = {}
-  ): ExerciseHistoryView {
+  getExerciseHistory(exerciseId: string, opts: { limit?: number } = {}): ExerciseHistoryView {
     const exercise = this.getExercise(exerciseId)
-    const profile = this.getProfile()
+    const settings = this.getSettings()
     const exerciseMap = this.getExerciseMap()
-    const metrics = this.listBodyMetrics()
+    const snapshots = this.listSnapshots()
     const allCompleted = this.readAllWorkoutsRaw().filter((s) => s.status === 'completed')
-    const prs = computeExercisePRs(exerciseId, allCompleted, exerciseMap, profile.weightUnit, metrics)
+    const prs = computeExercisePRs(
+      exerciseId,
+      allCompleted,
+      exerciseMap,
+      settings.weightUnit,
+      snapshots
+    )
 
     const points: ExerciseHistoryPoint[] = []
     const sorted = [...allCompleted].sort(
       (a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt)
     )
 
-    let latestPrevSets: WorkoutSet[] | null = null
-    let latestPrevUnit: WeightUnit | null = null
-    const cutoffDate = opts.targetDate ? requireValidDate(opts.targetDate, 'targetDate') : null
-
     for (const session of sorted) {
       const matching = session.exercises.filter((e) => e.exerciseId === exerciseId)
       if (matching.length === 0) continue
-      const nearestBw = findNearestBodyWeight(metrics, session.date, profile.weightUnit)
+      const nearestBw = findNearestBodyWeight(snapshots, session.date, settings.weightUnit)
 
       const combinedSets: WorkoutSet[] = []
       let topWeight = 0
@@ -828,13 +583,13 @@ export class GymStore {
           combinedSets.push(set)
           if (!set.completed || set.type === 'warmup') continue
           workingSets += 1
-          const displayW = round2(convertWeight(set.weight, session.weightUnit, profile.weightUnit))
+          const displayW = round2(convertWeight(set.weight, session.weightUnit, settings.weightUnit))
           if (displayW > topWeight) topWeight = displayW
           sessionVolume += computeSetTonnage(
             set,
             exercise,
             session.weightUnit,
-            profile.weightUnit,
+            settings.weightUnit,
             nearestBw
           )
           if (exercise.loadMode === 'timed') {
@@ -847,7 +602,7 @@ export class GymStore {
               set,
               exercise,
               session.weightUnit,
-              profile.weightUnit,
+              settings.weightUnit,
               nearestBw
             )
             const e1rm = computeE1RM(eff, set.reps)
@@ -863,7 +618,7 @@ export class GymStore {
           date: session.date,
           sessionId: session.id,
           sessionTitle: session.title,
-          weightUnit: profile.weightUnit,
+          weightUnit: settings.weightUnit,
           topWeight,
           topE1RM,
           sessionVolume: round1(sessionVolume),
@@ -871,31 +626,8 @@ export class GymStore {
           bestDurationSec,
           sets: combinedSets
         })
-        if (!cutoffDate || session.date < cutoffDate) {
-          latestPrevSets = combinedSets
-          latestPrevUnit = session.weightUnit
-        }
       }
     }
-
-    const activeProgram = this.readAllProgramsRaw().find((p) => p.status === 'active')
-    const matchingSlot = activeProgram?.days
-      .flatMap((d) => d.exercises)
-      .find((s) => s.exerciseId === exerciseId)
-
-    const suggestion = computeProgressionSuggestion({
-      exercise,
-      previousSets: latestPrevSets,
-      previousUnit: latestPrevUnit,
-      targetUnit: profile.weightUnit,
-      repRangeMin: matchingSlot?.repRangeMin ?? 8,
-      repRangeMax: matchingSlot?.repRangeMax ?? 12,
-      targetRir: matchingSlot?.targetRir ?? 2,
-      progressionModel: activeProgram?.progressionModel ?? 'double_progression',
-      slotIncrement: matchingSlot?.progressionIncrement,
-      slotIncrementUnit: matchingSlot?.incrementUnit,
-      profile
-    })
 
     const limitedPoints =
       typeof opts.limit === 'number' && opts.limit > 0 ? points.slice(-opts.limit) : points
@@ -903,21 +635,19 @@ export class GymStore {
     return {
       exercise,
       prs,
-      points: limitedPoints,
-      suggestion
+      points: limitedPoints
     }
   }
 
   // ===========================================================================
-  // Programs & Mesocycles
+  // Programs (Workouts & Ordered Exercises Only — Single Active Invariant)
   // ===========================================================================
 
   private readAllProgramsRaw(): TrainingProgram[] {
     const dir = this.programsDir()
     if (!fs.existsSync(dir)) return []
-    const entries = fs.readdirSync(dir)
     const programs: TrainingProgram[] = []
-    for (const fileName of entries) {
+    for (const fileName of fs.readdirSync(dir)) {
       if (!fileName.endsWith('.json')) continue
       const fullPath = this.resolveContained('programs', fileName)
       const parsed = readJsonFile<TrainingProgram>(fullPath)
@@ -926,13 +656,10 @@ export class GymStore {
       }
     }
     return programs.sort((a, b) => {
-      const order: Record<ProgramStatus, number> = {
-        active: 0,
-        draft: 1,
-        completed: 2,
-        archived: 3
-      }
-      return order[a.status] - order[b.status] || b.updatedAt.localeCompare(a.updatedAt)
+      const order: Record<ProgramStatus, number> = { active: 0, draft: 1, archived: 2 }
+      const oa = order[a.status] ?? 1
+      const ob = order[b.status] ?? 1
+      return oa - ob || b.updatedAt.localeCompare(a.updatedAt)
     })
   }
 
@@ -952,59 +679,31 @@ export class GymStore {
 
   private normalizeProgramDays(
     daysInput: ProgramDayInput[],
-    exerciseMap: ReadonlyMap<string, Exercise>,
-    profile: GymProfile
+    exerciseMap: ReadonlyMap<string, Exercise>
   ): ProgramDay[] {
     if (!Array.isArray(daysInput)) {
       throw new GymValidationError('Program days must be an array')
     }
     return daysInput.map((day, idx) => {
-      const name = day.name?.trim() || `Day ${idx + 1}`
+      const name = day.name?.trim() || `Workout ${idx + 1}`
       if (
         day.weekday !== undefined &&
         day.weekday !== null &&
         (!Number.isInteger(day.weekday) || day.weekday < 0 || day.weekday > 6)
       ) {
-        throw new GymValidationError(`Invalid weekday "${String(day.weekday)}": expected 0..6 or null`)
+        throw new GymValidationError(
+          `Invalid weekday "${String(day.weekday)}": expected 0..6 or null`
+        )
       }
       const slots: ProgramExerciseSlot[] = (day.exercises ?? []).map((slot) => {
         if (!exerciseMap.has(slot.exerciseId)) {
-          throw new GymValidationError(`Unknown exerciseId "${slot.exerciseId}" in program day "${name}"`)
+          throw new GymValidationError(
+            `Unknown exerciseId "${slot.exerciseId}" in workout "${name}"`
+          )
         }
-        const targetSets = Math.round(slot.targetSets)
-        const repRangeMin = Math.round(slot.repRangeMin)
-        const repRangeMax = Math.round(slot.repRangeMax)
-        if (!Number.isFinite(targetSets) || targetSets < 1) {
-          throw new GymValidationError('targetSets must be >= 1')
-        }
-        if (!Number.isFinite(repRangeMin) || repRangeMin < 1) {
-          throw new GymValidationError('repRangeMin must be >= 1')
-        }
-        if (!Number.isFinite(repRangeMax) || repRangeMax < repRangeMin) {
-          throw new GymValidationError('repRangeMax must be >= repRangeMin')
-        }
-        const hasInc = typeof slot.progressionIncrement === 'number' && slot.progressionIncrement > 0
         return {
           id: slot.id?.trim() || shortId('slot'),
           exerciseId: slot.exerciseId,
-          targetSets,
-          repRangeMin,
-          repRangeMax,
-          targetRir:
-            slot.targetRir === undefined
-              ? 2
-              : slot.targetRir === null
-                ? null
-                : Math.max(0, Math.min(5, round1(slot.targetRir))),
-          restSec:
-            slot.restSec === undefined
-              ? 120
-              : slot.restSec === null
-                ? null
-                : Math.max(0, Math.round(slot.restSec)),
-          supersetGroup: slot.supersetGroup?.trim() || undefined,
-          progressionIncrement: hasInc ? round2(slot.progressionIncrement!) : undefined,
-          incrementUnit: hasInc ? (slot.incrementUnit ?? profile.weightUnit) : undefined,
           notes: slot.notes?.trim() || undefined
         }
       })
@@ -1033,16 +732,7 @@ export class GymStore {
     }
   }
 
-  private withProgramVolume(program: TrainingProgram): ProgramWithVolume {
-    const profile = this.getProfile()
-    const exerciseMap = this.getExerciseMap()
-    return {
-      program,
-      weeklyVolume: computeProgramWeeklyVolume(program, exerciseMap, profile)
-    }
-  }
-
-  listPrograms(filter: { status?: ProgramStatus } = {}): ProgramWithVolume[] {
+  listPrograms(filter: { status?: ProgramStatus } = {}): TrainingProgram[] {
     let programs = this.readAllProgramsRaw()
     if (filter.status) {
       if (!VALID_PROGRAM_STATUSES.has(filter.status)) {
@@ -1050,49 +740,23 @@ export class GymStore {
       }
       programs = programs.filter((p) => p.status === filter.status)
     }
-    const profile = this.getProfile()
-    const exerciseMap = this.getExerciseMap()
-    return programs.map((program) => ({
-      program,
-      weeklyVolume: computeProgramWeeklyVolume(program, exerciseMap, profile)
-    }))
+    return programs
   }
 
-  getProgram(id: string): ProgramWithVolume {
+  getProgram(id: string): TrainingProgram {
     const found = this.findProgramFileById(id)
-    if (!found) {
-      throw new GymNotFoundError(`Program "${id}" not found`)
-    }
-    return this.withProgramVolume(found.program)
+    if (!found) throw new GymNotFoundError(`Program "${id}" not found`)
+    return found.program
   }
 
-  createProgram(input: CreateProgramInput): ProgramWithVolume {
+  createProgram(input: CreateProgramInput): TrainingProgram {
     const name = input.name?.trim()
     if (!name) throw new GymValidationError('Program name is required')
-    const profile = this.getProfile()
     const exerciseMap = this.getExerciseMap()
-
-    const objective: TrainingObjective = input.objective ?? profile.objective
-    if (!VALID_OBJECTIVES.has(objective)) {
-      throw new GymValidationError(`Invalid program objective "${String(objective)}"`)
-    }
     const status: ProgramStatus = input.status ?? 'draft'
     if (!VALID_PROGRAM_STATUSES.has(status)) {
       throw new GymValidationError(`Invalid program status "${String(status)}"`)
     }
-    const progressionModel: ProgressionModel = input.progressionModel ?? 'double_progression'
-    if (!VALID_PROGRESSION_MODELS.has(progressionModel)) {
-      throw new GymValidationError(`Invalid progressionModel "${String(progressionModel)}"`)
-    }
-    const weeksCount = input.weeksCount ?? 6
-    if (!Number.isInteger(weeksCount) || weeksCount < 1 || weeksCount > 52) {
-      throw new GymValidationError('weeksCount must be an integer between 1 and 52')
-    }
-    const deloadWeek = input.deloadWeek ?? null
-    if (deloadWeek !== null && (!Number.isInteger(deloadWeek) || deloadWeek < 1 || deloadWeek > weeksCount)) {
-      throw new GymValidationError('deloadWeek must be between 1 and weeksCount, or null')
-    }
-    const startDate = input.startDate ? requireValidDate(input.startDate, 'startDate') : null
 
     const id = shortId('prog')
     const slug = slugify(name)
@@ -1103,13 +767,8 @@ export class GymStore {
       slug,
       name,
       description: input.description?.trim() || undefined,
-      objective,
       status,
-      weeksCount,
-      deloadWeek,
-      startDate,
-      progressionModel,
-      days: this.normalizeProgramDays(input.days, exerciseMap, profile),
+      days: this.normalizeProgramDays(input.days, exerciseMap),
       createdAt: now,
       updatedAt: now
     }
@@ -1118,15 +777,12 @@ export class GymStore {
       this.demoteOtherActivePrograms(id)
     }
     writeJsonAtomic(this.programFilePath(slug, id), program)
-    return this.withProgramVolume(program)
+    return program
   }
 
-  updateProgram(id: string, input: UpdateProgramInput): ProgramWithVolume {
+  updateProgram(id: string, input: UpdateProgramInput): TrainingProgram {
     const found = this.findProgramFileById(id)
-    if (!found) {
-      throw new GymNotFoundError(`Program "${id}" not found`)
-    }
-    const profile = this.getProfile()
+    if (!found) throw new GymNotFoundError(`Program "${id}" not found`)
     const exerciseMap = this.getExerciseMap()
     const next: TrainingProgram = { ...found.program }
 
@@ -1139,48 +795,14 @@ export class GymStore {
     if (input.description !== undefined) {
       next.description = input.description.trim() || undefined
     }
-    if (input.objective !== undefined) {
-      if (!VALID_OBJECTIVES.has(input.objective)) {
-        throw new GymValidationError(`Invalid program objective "${String(input.objective)}"`)
-      }
-      next.objective = input.objective
-    }
     if (input.status !== undefined) {
       if (!VALID_PROGRAM_STATUSES.has(input.status)) {
         throw new GymValidationError(`Invalid program status "${String(input.status)}"`)
       }
       next.status = input.status
     }
-    if (input.weeksCount !== undefined) {
-      if (!Number.isInteger(input.weeksCount) || input.weeksCount < 1 || input.weeksCount > 52) {
-        throw new GymValidationError('weeksCount must be an integer between 1 and 52')
-      }
-      next.weeksCount = input.weeksCount
-    }
-    if (input.deloadWeek !== undefined) {
-      if (
-        input.deloadWeek !== null &&
-        (!Number.isInteger(input.deloadWeek) ||
-          input.deloadWeek < 1 ||
-          input.deloadWeek > next.weeksCount)
-      ) {
-        throw new GymValidationError('deloadWeek must be between 1 and weeksCount, or null')
-      }
-      next.deloadWeek = input.deloadWeek
-    } else if (next.deloadWeek !== null && next.deloadWeek > next.weeksCount) {
-      next.deloadWeek = null
-    }
-    if (input.startDate !== undefined) {
-      next.startDate = input.startDate ? requireValidDate(input.startDate, 'startDate') : null
-    }
-    if (input.progressionModel !== undefined) {
-      if (!VALID_PROGRESSION_MODELS.has(input.progressionModel)) {
-        throw new GymValidationError(`Invalid progressionModel "${String(input.progressionModel)}"`)
-      }
-      next.progressionModel = input.progressionModel
-    }
     if (input.days !== undefined) {
-      next.days = this.normalizeProgramDays(input.days, exerciseMap, profile)
+      next.days = this.normalizeProgramDays(input.days, exerciseMap)
     }
 
     next.updatedAt = nowIso()
@@ -1193,86 +815,45 @@ export class GymStore {
     if (nextPath !== found.filePath && fs.existsSync(found.filePath)) {
       fs.unlinkSync(found.filePath)
     }
-    return this.withProgramVolume(next)
+    return next
   }
 
   deleteProgram(id: string): { deleted: true; id: string } {
     const found = this.findProgramFileById(id)
-    if (!found) {
-      throw new GymNotFoundError(`Program "${id}" not found`)
-    }
+    if (!found) throw new GymNotFoundError(`Program "${id}" not found`)
     fs.unlinkSync(found.filePath)
     return { deleted: true, id }
   }
 
-  private deriveMesocycleContext(
-    program: TrainingProgram,
-    date: string,
-    explicitWeek?: number | null,
-    explicitDeload?: boolean
-  ): { mesocycleWeek: number | null; isDeload: boolean } {
-    let mesocycleWeek: number | null = null
-    if (explicitWeek !== undefined) {
-      mesocycleWeek = explicitWeek
-    } else if (program.startDate && date >= program.startDate) {
-      const computed = Math.floor(daysBetween(program.startDate, date) / 7) + 1
-      mesocycleWeek = computed <= program.weeksCount ? computed : null
-    }
-
-    const isDeload =
-      explicitDeload !== undefined
-        ? explicitDeload
-        : mesocycleWeek !== null &&
-          program.deloadWeek !== null &&
-          mesocycleWeek === program.deloadWeek
-
-    return { mesocycleWeek, isDeload }
-  }
-
   startProgramWorkout(input: StartProgramWorkoutInput): EnrichedWorkoutSession {
     requireValidDate(input.date)
-    const { program } = this.getProgram(input.programId)
+    const program = this.getProgram(input.programId)
     const day = program.days.find((d) => d.id === input.programDayId)
     if (!day) {
-      throw new GymNotFoundError(`Program day "${input.programDayId}" not found in "${program.name}"`)
+      throw new GymNotFoundError(
+        `Program workout "${input.programDayId}" not found in "${program.name}"`
+      )
     }
 
     const exerciseMap = this.getExerciseMap()
-    const profile = this.getProfile()
-    const { mesocycleWeek, isDeload } = this.deriveMesocycleContext(
-      program,
-      input.date,
-      input.mesocycleWeek,
-      input.isDeload
-    )
-
+    const settings = this.getSettings()
     const status: WorkoutStatus = input.status ?? 'planned'
+
     const exercises: WorkoutExerciseInput[] = day.exercises.map((slot) => {
       const ex = exerciseMap.get(slot.exerciseId)
-      const isTimed = ex?.loadMode === 'timed'
-      const setCount = isDeload
-        ? Math.max(1, Math.round(slot.targetSets * 0.6))
-        : slot.targetSets
-      const sets: WorkoutSetInput[] = Array.from({ length: setCount }, () => ({
-        type: 'working' as SetType,
-        weight: 0,
-        reps: status === 'completed' ? (isTimed ? 0 : slot.repRangeMin) : 0,
-        durationSec: status === 'completed' && isTimed ? slot.repRangeMin : null,
-        rir: isDeload ? 3.5 : slot.targetRir,
-        completed: status === 'completed'
-      }))
-
       return {
         exerciseId: slot.exerciseId,
         exerciseNameSnapshot: ex?.name ?? slot.exerciseId,
-        supersetGroup: slot.supersetGroup,
-        targetSets: setCount,
-        repRangeMin: slot.repRangeMin,
-        repRangeMax: slot.repRangeMax,
-        targetRir: isDeload ? 3.5 : slot.targetRir,
-        restSec: slot.restSec,
         notes: slot.notes,
-        sets
+        sets: [
+          {
+            type: 'working' as SetType,
+            weight: 0,
+            reps: 0,
+            durationSec: null,
+            completed: status === 'completed'
+          }
+        ]
       }
     })
 
@@ -1280,11 +861,9 @@ export class GymStore {
       date: input.date,
       title: day.name,
       status,
-      weightUnit: profile.weightUnit,
+      weightUnit: settings.weightUnit,
       programId: program.id,
       programDayId: day.id,
-      mesocycleWeek,
-      isDeload,
       notes: day.notes,
       exercises
     })
@@ -1294,7 +873,7 @@ export class GymStore {
     input: ScheduleProgramWeekInput
   ): { created: WorkoutSession[]; skippedDates: string[] } {
     requireValidDate(input.weekStartDate, 'weekStartDate')
-    const { program } = this.getProgram(input.programId)
+    const program = this.getProgram(input.programId)
     const created: WorkoutSession[] = []
     const skippedDates: string[] = []
 
@@ -1321,9 +900,7 @@ export class GymStore {
           programId: program.id,
           programDayId: day.id,
           date: targetDate,
-          status: 'planned',
-          mesocycleWeek: input.mesocycleWeek,
-          isDeload: input.isDeload
+          status: 'planned'
         })
         created.push(enriched.session)
       }
@@ -1346,16 +923,10 @@ export class GymStore {
   private writeWorkoutDayRaw(date: string, sessions: WorkoutSession[]): void {
     const filePath = this.workoutFilePath(date)
     if (sessions.length === 0) {
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath)
-      }
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
       return
     }
-    const payload: WorkoutDayFile = {
-      version: 1,
-      date,
-      sessions
-    }
+    const payload: WorkoutDayFile = { version: 1, date, sessions }
     writeJsonAtomic(filePath, payload)
   }
 
@@ -1366,17 +937,14 @@ export class GymStore {
     for (const fileName of fs.readdirSync(dir)) {
       if (!fileName.endsWith('.json')) continue
       const date = fileName.slice(0, -5)
-      if (isValidCalendarDate(date)) {
-        dates.push(date)
-      }
+      if (isValidCalendarDate(date)) dates.push(date)
     }
     return dates.sort()
   }
 
   private readAllWorkoutsRaw(): WorkoutSession[] {
-    const dates = this.listWorkoutDatesRaw()
     const sessions: WorkoutSession[] = []
-    for (const date of dates) {
+    for (const date of this.listWorkoutDatesRaw()) {
       sessions.push(...this.readWorkoutDayRaw(date))
     }
     return sessions
@@ -1412,22 +980,9 @@ export class GymStore {
           throw new GymValidationError('Set reps must be an integer >= 0')
         }
         const durationSec =
-          setIn.durationSec === undefined
+          setIn.durationSec === undefined || setIn.durationSec === null
             ? null
-            : setIn.durationSec === null
-              ? null
-              : Math.max(0, Math.round(setIn.durationSec))
-        let rir: number | null =
-          setIn.rir === undefined
-            ? type === 'failure'
-              ? 0
-              : null
-            : setIn.rir === null
-              ? null
-              : Math.max(0, Math.min(5, round1(setIn.rir)))
-        if (type === 'failure' && rir === null) {
-          rir = 0
-        }
+            : Math.max(0, Math.round(setIn.durationSec))
         const completed =
           setIn.completed !== undefined ? Boolean(setIn.completed) : sessionStatus === 'completed'
         return {
@@ -1436,7 +991,6 @@ export class GymStore {
           weight: round2(weight),
           reps,
           durationSec,
-          rir,
           completed,
           notes: setIn.notes?.trim() || undefined
         }
@@ -1447,12 +1001,6 @@ export class GymStore {
         exerciseId: exInput.exerciseId,
         exerciseNameSnapshot:
           exInput.exerciseNameSnapshot?.trim() || catalogEx?.name || exInput.exerciseId,
-        supersetGroup: exInput.supersetGroup?.trim() || undefined,
-        targetSets: exInput.targetSets,
-        repRangeMin: exInput.repRangeMin,
-        repRangeMax: exInput.repRangeMax,
-        targetRir: exInput.targetRir,
-        restSec: exInput.restSec,
         notes: exInput.notes?.trim() || undefined,
         sets
       }
@@ -1463,23 +1011,19 @@ export class GymStore {
     session: WorkoutSession,
     allCompleted: readonly WorkoutSession[],
     exerciseMap: ReadonlyMap<string, Exercise>,
-    programsMap: ReadonlyMap<string, TrainingProgram>,
-    profile: GymProfile,
-    metrics: readonly BodyMetricEntry[]
+    settings: GymSettings,
+    snapshots: readonly ProgressSnapshot[]
   ): EnrichedWorkoutSession {
     const priorCompleted = allCompleted
       .filter((s) => s.id !== session.id && s.date < session.date)
       .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))
 
-    const program = session.programId ? programsMap.get(session.programId) : undefined
-    const programDay = program?.days.find((d) => d.id === session.programDayId)
-    const nearestBw = findNearestBodyWeight(metrics, session.date, session.weightUnit)
+    const nearestBw = findNearestBodyWeight(snapshots, session.date, session.weightUnit)
 
     let prCount = 0
     const enrichedExercises: EnrichedWorkoutExercise[] = session.exercises.map((entry) => {
       const ex = exerciseMap.get(entry.exerciseId) ?? null
 
-      // Find most recent completed prior session containing this exercise
       let previousSession: PreviousExerciseReference | null = null
       for (const prior of priorCompleted) {
         const match = prior.exercises.find((e) => e.exerciseId === entry.exerciseId)
@@ -1494,23 +1038,6 @@ export class GymStore {
         }
       }
 
-      const slot = programDay?.exercises.find((s) => s.exerciseId === entry.exerciseId)
-      const progressionSuggestion = computeProgressionSuggestion({
-        exercise: ex,
-        previousSets: previousSession?.sets ?? null,
-        previousUnit: previousSession?.weightUnit ?? null,
-        targetUnit: session.weightUnit,
-        repRangeMin: entry.repRangeMin ?? slot?.repRangeMin ?? 8,
-        repRangeMax: entry.repRangeMax ?? slot?.repRangeMax ?? 12,
-        targetRir: entry.targetRir ?? slot?.targetRir ?? 2,
-        progressionModel: program?.progressionModel ?? 'double_progression',
-        slotIncrement: slot?.progressionIncrement,
-        slotIncrementUnit: slot?.incrementUnit,
-        isDeload: session.isDeload,
-        profile
-      })
-
-      // Compute prior bests for PR badge detection on completed sessions
       const priorPrs =
         session.status === 'completed'
           ? computeExercisePRs(
@@ -1518,7 +1045,7 @@ export class GymStore {
               priorCompleted,
               exerciseMap,
               session.weightUnit,
-              metrics
+              snapshots
             )
           : null
 
@@ -1538,8 +1065,7 @@ export class GymStore {
         tonnage += computeSetTonnage(set, ex, session.weightUnit, session.weightUnit, nearestBw)
 
         const eff = computeEffectiveLoad(set, ex, session.weightUnit, session.weightUnit, nearestBw)
-        const e1rm =
-          ex?.loadMode === 'timed' ? null : computeE1RM(eff, set.reps)
+        const e1rm = ex?.loadMode === 'timed' ? null : computeE1RM(eff, set.reps)
         if (e1rm !== null && (topE1RM === null || e1rm > topE1RM)) {
           topE1RM = e1rm
         }
@@ -1558,7 +1084,12 @@ export class GymStore {
               badges.push('e1rm')
             }
             const weightScore = ex?.loadMode === 'assisted' ? eff : set.weight
-            if (set.reps >= 1 && weightScore > 0 && hasPriorHistory && weightScore > runningBestWeight) {
+            if (
+              set.reps >= 1 &&
+              weightScore > 0 &&
+              hasPriorHistory &&
+              weightScore > runningBestWeight
+            ) {
               runningBestWeight = weightScore
               badges.push('weight')
             }
@@ -1574,7 +1105,6 @@ export class GymStore {
         entry,
         exercise: ex,
         previousSession,
-        progressionSuggestion,
         workingSetsCount,
         tonnage: round1(tonnage),
         topE1RM,
@@ -1582,7 +1112,7 @@ export class GymStore {
       }
     })
 
-    const stats = computeSessionStats(session, exerciseMap, profile.weightUnit, metrics)
+    const stats = computeSessionStats(session, exerciseMap, settings.weightUnit, snapshots)
     stats.prCount = prCount
 
     return {
@@ -1594,16 +1124,14 @@ export class GymStore {
 
   getWorkoutDay(date: string): WorkoutDayView {
     requireValidDate(date)
-    const profile = this.getProfile()
+    const settings = this.getSettings()
     const exerciseMap = this.getExerciseMap()
-    const programsMap = new Map(this.readAllProgramsRaw().map((p) => [p.id, p]))
-    const metricsList = this.listBodyMetrics()
-    const metrics = metricsList.find((m) => m.date === date) ?? null
+    const snapshots = this.listSnapshots()
     const daySessions = this.readWorkoutDayRaw(date)
     const allCompleted = this.readAllWorkoutsRaw().filter((s) => s.status === 'completed')
 
     const enriched = daySessions.map((s) =>
-      this.enrichSession(s, allCompleted, exerciseMap, programsMap, profile, metricsList)
+      this.enrichSession(s, allCompleted, exerciseMap, settings, snapshots)
     )
 
     let completedSessions = 0
@@ -1613,7 +1141,6 @@ export class GymStore {
     let plannedCheckedSets = 0
     let tonnage = 0
     let prCount = 0
-    const muscles = new Set<MuscleGroup>()
 
     for (const item of enriched) {
       if (item.session.status === 'completed') {
@@ -1621,7 +1148,6 @@ export class GymStore {
         workingSets += item.stats.workingSets
         tonnage += item.stats.tonnage
         prCount += item.stats.prCount
-        for (const m of item.stats.musclesHit) muscles.add(m)
       } else {
         plannedSessions += 1
         plannedTotalSets += item.stats.totalSets
@@ -1632,7 +1158,6 @@ export class GymStore {
     return {
       date,
       sessions: enriched,
-      metrics,
       dayStats: {
         completedSessions,
         plannedSessions,
@@ -1640,8 +1165,7 @@ export class GymStore {
         plannedTotalSets,
         plannedCheckedSets,
         tonnage: round1(tonnage),
-        tonnageUnit: profile.weightUnit,
-        musclesHit: MUSCLE_GROUPS.filter((m) => muscles.has(m)),
+        tonnageUnit: settings.weightUnit,
         prCount
       }
     }
@@ -1677,14 +1201,6 @@ export class GymStore {
     if (!VALID_WORKOUT_STATUSES.has(status)) {
       throw new GymValidationError(`Invalid workout status "${String(status)}"`)
     }
-
-    const profile = this.getProfile()
-    const exerciseMap = this.getExerciseMap()
-    const weightUnit: WeightUnit = input.weightUnit ?? profile.weightUnit
-    if (weightUnit !== 'kg' && weightUnit !== 'lb') {
-      throw new GymValidationError(`Invalid weightUnit "${String(weightUnit)}"`)
-    }
-
     if (
       input.durationMin !== undefined &&
       input.durationMin !== null &&
@@ -1692,15 +1208,15 @@ export class GymStore {
     ) {
       throw new GymValidationError('durationMin must be >= 0 or null')
     }
-    if (
-      input.sessionRpe !== undefined &&
-      input.sessionRpe !== null &&
-      (!Number.isFinite(input.sessionRpe) || input.sessionRpe < 1 || input.sessionRpe > 10)
-    ) {
-      throw new GymValidationError('sessionRpe must be between 1 and 10, or null')
-    }
     if (input.notes !== undefined && typeof input.notes !== 'string') {
       throw new GymValidationError('notes must be a string')
+    }
+
+    const settings = this.getSettings()
+    const exerciseMap = this.getExerciseMap()
+    const weightUnit: WeightUnit = input.weightUnit ?? settings.weightUnit
+    if (weightUnit !== 'kg' && weightUnit !== 'lb') {
+      throw new GymValidationError(`Invalid weightUnit "${String(weightUnit)}"`)
     }
 
     const now = nowIso()
@@ -1712,12 +1228,9 @@ export class GymStore {
       weightUnit,
       programId: input.programId ?? null,
       programDayId: input.programDayId ?? null,
-      mesocycleWeek: input.mesocycleWeek ?? null,
-      isDeload: Boolean(input.isDeload),
       startedAt: input.startedAt ?? null,
       completedAt: status === 'completed' ? (input.completedAt ?? now) : null,
       durationMin: input.durationMin ?? null,
-      sessionRpe: input.sessionRpe ?? null,
       notes: input.notes?.trim() || undefined,
       exercises: this.normalizeWorkoutExercises(input.exercises, status, exerciseMap),
       createdAt: now,
@@ -1736,24 +1249,17 @@ export class GymStore {
     requireValidDate(date)
     const sessions = this.readWorkoutDayRaw(date)
     const idx = sessions.findIndex((s) => s.id === id)
-    if (idx === -1) {
-      throw new GymNotFoundError(`Workout "${id}" not found on ${date}`)
-    }
+    if (idx === -1) throw new GymNotFoundError(`Workout "${id}" not found on ${date}`)
 
     const current = sessions[idx]
     const exerciseMap = this.getExerciseMap()
     const targetDate = input.newDate ? requireValidDate(input.newDate, 'newDate') : date
-
     const nextStatus: WorkoutStatus = input.status ?? current.status
     if (!VALID_WORKOUT_STATUSES.has(nextStatus)) {
       throw new GymValidationError(`Invalid workout status "${String(nextStatus)}"`)
     }
 
-    const next: WorkoutSession = {
-      ...current,
-      date: targetDate,
-      status: nextStatus
-    }
+    const next: WorkoutSession = { ...current, date: targetDate, status: nextStatus }
 
     if (input.title !== undefined) {
       const trimmed = input.title.trim()
@@ -1768,8 +1274,6 @@ export class GymStore {
     }
     if (input.programId !== undefined) next.programId = input.programId
     if (input.programDayId !== undefined) next.programDayId = input.programDayId
-    if (input.mesocycleWeek !== undefined) next.mesocycleWeek = input.mesocycleWeek
-    if (input.isDeload !== undefined) next.isDeload = Boolean(input.isDeload)
     if (input.startedAt !== undefined) next.startedAt = input.startedAt
     if (input.completedAt !== undefined) next.completedAt = input.completedAt
     if (input.durationMin !== undefined) {
@@ -1778,30 +1282,15 @@ export class GymStore {
       }
       next.durationMin = input.durationMin
     }
-    if (input.sessionRpe !== undefined) {
-      if (
-        input.sessionRpe !== null &&
-        (!Number.isFinite(input.sessionRpe) || input.sessionRpe < 1 || input.sessionRpe > 10)
-      ) {
-        throw new GymValidationError('sessionRpe must be between 1 and 10, or null')
-      }
-      next.sessionRpe = input.sessionRpe
-    }
     if (input.notes !== undefined) {
-      if (typeof input.notes !== 'string') {
-        throw new GymValidationError('notes must be a string')
-      }
+      if (typeof input.notes !== 'string') throw new GymValidationError('notes must be a string')
       next.notes = input.notes.trim() || undefined
     }
     if (input.exercises !== undefined) {
       next.exercises = this.normalizeWorkoutExercises(input.exercises, nextStatus, exerciseMap)
     }
-    if (nextStatus === 'completed' && !next.completedAt) {
-      next.completedAt = nowIso()
-    }
-    if (nextStatus === 'planned') {
-      next.completedAt = null
-    }
+    if (nextStatus === 'completed' && !next.completedAt) next.completedAt = nowIso()
+    if (nextStatus === 'planned') next.completedAt = null
     next.updatedAt = nowIso()
 
     if (targetDate !== date) {
@@ -1832,15 +1321,11 @@ export class GymStore {
 
     const sessions = this.readWorkoutDayRaw(date)
     const idx = sessions.findIndex((s) => s.id === id)
-    if (idx === -1) {
-      throw new GymNotFoundError(`Workout "${id}" not found on ${date}`)
-    }
+    if (idx === -1) throw new GymNotFoundError(`Workout "${id}" not found on ${date}`)
 
     const exerciseMap = this.getExerciseMap()
     const current = sessions[idx]
-    const allSets = current.exercises.flatMap((e) => e.sets)
-    const anyChecked = allSets.some((s) => s.completed)
-
+    const anyChecked = current.exercises.flatMap((e) => e.sets).some((s) => s.completed)
     const effectiveMode: Exclude<UncheckedCompleteMode, 'auto'> =
       mode === 'auto' ? (anyChecked ? 'keep_unchecked' : 'complete_filled') : mode
 
@@ -1850,9 +1335,7 @@ export class GymStore {
         ...entry,
         sets: entry.sets.map((set) => {
           if (set.completed) return set
-          if (effectiveMode === 'complete_all') {
-            return { ...set, completed: true }
-          }
+          if (effectiveMode === 'complete_all') return { ...set, completed: true }
           if (effectiveMode === 'complete_filled' && isFilledSet(set, ex)) {
             return { ...set, completed: true }
           }
@@ -1867,7 +1350,6 @@ export class GymStore {
       status: 'completed',
       completedAt: input.completedAt ?? now,
       durationMin: input.durationMin !== undefined ? input.durationMin : current.durationMin,
-      sessionRpe: input.sessionRpe !== undefined ? input.sessionRpe : current.sessionRpe,
       exercises: updatedExercises,
       updatedAt: now
     }
@@ -1885,65 +1367,157 @@ export class GymStore {
     requireValidDate(date)
     const sessions = this.readWorkoutDayRaw(date)
     const idx = sessions.findIndex((s) => s.id === id)
-    if (idx === -1) {
-      throw new GymNotFoundError(`Workout "${id}" not found on ${date}`)
-    }
+    if (idx === -1) throw new GymNotFoundError(`Workout "${id}" not found on ${date}`)
     sessions.splice(idx, 1)
     this.writeWorkoutDayRaw(date, sessions)
     return { deleted: true, date, id }
   }
 
   // ===========================================================================
-  // Body & Readiness Metrics
+  // Progress Snapshots (`snapshots.json`)
   // ===========================================================================
 
-  private readMetricsFile(): BodyMetricsFile {
-    const raw = readJsonFile<Partial<BodyMetricsFile>>(this.metricsPath())
-    const entries = Array.isArray(raw?.entries) ? raw.entries : []
+  private readSnapshotsFile(): ProgressSnapshotsFile {
+    const raw = readJsonFile<Partial<ProgressSnapshotsFile>>(this.snapshotsPath())
+    const snapshots = Array.isArray(raw?.snapshots) ? raw.snapshots : []
     return {
       version: 1,
-      entries: [...entries].sort((a, b) => a.date.localeCompare(b.date))
+      snapshots: [...snapshots].sort((a, b) => a.recordedAt.localeCompare(b.recordedAt))
     }
   }
 
-  listBodyMetrics(filter: { startDate?: string; endDate?: string } = {}): BodyMetricEntry[] {
-    let entries = this.readMetricsFile().entries
+  private normalizeMeasurements(
+    input: Partial<BodyMeasurements> | null | undefined,
+    fallbackUnit: GymSettings['lengthUnit'],
+    existing?: BodyMeasurements
+  ): BodyMeasurements | undefined {
+    if (input === undefined) return existing
+    if (input === null) return undefined
+    const unit = input.unit ?? existing?.unit ?? fallbackUnit
+    if (unit !== 'cm' && unit !== 'in') {
+      throw new GymValidationError(`Invalid measurements.unit "${String(unit)}"`)
+    }
+    const merged: BodyMeasurements = { ...(existing ?? { unit }), unit }
+    let hasValue = false
+    for (const key of MEASUREMENT_KEYS) {
+      const val = input[key]
+      if (val !== undefined) {
+        if (val !== null && (!Number.isFinite(val) || val <= 0)) {
+          throw new GymValidationError(`measurements.${key} must be > 0 or null`)
+        }
+        merged[key] = val === null ? null : round2(val)
+      }
+      if (typeof merged[key] === 'number' && merged[key]! > 0) {
+        hasValue = true
+      }
+    }
+    return hasValue ? merged : undefined
+  }
+
+  private normalizeCustomMetrics(
+    input: CustomMetricValue[] | null | undefined,
+    existing?: CustomMetricValue[]
+  ): CustomMetricValue[] | undefined {
+    if (input === undefined) return existing
+    if (input === null) return undefined
+    if (!Array.isArray(input)) {
+      throw new GymValidationError('customMetrics must be an array')
+    }
+    const cleaned: CustomMetricValue[] = []
+    for (const item of input) {
+      const label = item?.label?.trim()
+      if (!label) throw new GymValidationError('Custom metric label is required')
+      if (!Number.isFinite(item.value)) {
+        throw new GymValidationError(`Custom metric "${label}" value must be a finite number`)
+      }
+      cleaned.push({
+        label,
+        value: round2(item.value),
+        unit: typeof item.unit === 'string' ? item.unit.trim() : ''
+      })
+    }
+    return cleaned.length > 0 ? cleaned : undefined
+  }
+
+  listSnapshots(filter: { startDate?: string; endDate?: string } = {}): ProgressSnapshot[] {
+    let list = this.readSnapshotsFile().snapshots
     if (filter.startDate) {
       const s = requireValidDate(filter.startDate, 'startDate')
-      entries = entries.filter((e) => e.date >= s)
+      list = list.filter((snap) => snap.recordedAt.slice(0, 10) >= s)
     }
     if (filter.endDate) {
       const e = requireValidDate(filter.endDate, 'endDate')
-      entries = entries.filter((m) => m.date <= e)
+      list = list.filter((snap) => snap.recordedAt.slice(0, 10) <= e)
     }
-    return entries
+    return list
   }
 
-  upsertBodyMetrics(input: UpsertBodyMetricsInput): BodyMetricEntry {
-    const date = requireValidDate(input.date)
-    const profile = this.getProfile()
-    const file = this.readMetricsFile()
-    const idx = file.entries.findIndex((e) => e.date === date)
-    const existing = idx >= 0 ? file.entries[idx] : undefined
-
-    const next: BodyMetricEntry = existing
-      ? {
-          ...existing,
-          readiness: existing.readiness ? { ...existing.readiness } : undefined,
-          measurements: existing.measurements ? { ...existing.measurements } : undefined
-        }
-      : { date, updatedAt: nowIso() }
-
-    if (input.bodyWeight !== undefined) {
-      if (input.bodyWeight !== null && (!Number.isFinite(input.bodyWeight) || input.bodyWeight <= 0)) {
-        throw new GymValidationError('bodyWeight must be > 0 or null')
-      }
-      next.bodyWeight = input.bodyWeight === null ? null : round2(input.bodyWeight)
-      next.weightUnit = input.weightUnit ?? next.weightUnit ?? profile.weightUnit
-    } else if (input.weightUnit !== undefined) {
-      next.weightUnit = input.weightUnit
+  createSnapshot(input: CreateSnapshotInput): ProgressSnapshot {
+    const recordedAt = requireValidRecordedAt(input.recordedAt)
+    const settings = this.getSettings()
+    if (
+      input.weight !== undefined &&
+      input.weight !== null &&
+      (!Number.isFinite(input.weight) || input.weight <= 0)
+    ) {
+      throw new GymValidationError('weight must be > 0 or null')
+    }
+    if (
+      input.bodyFatPct !== undefined &&
+      input.bodyFatPct !== null &&
+      (!Number.isFinite(input.bodyFatPct) || input.bodyFatPct < 1 || input.bodyFatPct > 70)
+    ) {
+      throw new GymValidationError('bodyFatPct must be between 1 and 70, or null')
+    }
+    if (input.notes !== undefined && input.notes !== null && typeof input.notes !== 'string') {
+      throw new GymValidationError('notes must be a string or null')
     }
 
+    const now = nowIso()
+    const snapshot: ProgressSnapshot = {
+      id: shortId('snap'),
+      recordedAt,
+      weight: input.weight != null ? round2(input.weight) : null,
+      weightUnit: input.weight != null ? (input.weightUnit ?? settings.weightUnit) : undefined,
+      bodyFatPct: input.bodyFatPct != null ? round1(input.bodyFatPct) : null,
+      measurements: this.normalizeMeasurements(input.measurements, settings.lengthUnit),
+      customMetrics: this.normalizeCustomMetrics(input.customMetrics),
+      notes: input.notes?.trim() || undefined,
+      createdAt: now,
+      updatedAt: now
+    }
+
+    const file = this.readSnapshotsFile()
+    file.snapshots.push(snapshot)
+    file.snapshots.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt))
+    writeJsonAtomic(this.snapshotsPath(), file)
+    return snapshot
+  }
+
+  updateSnapshot(id: string, input: UpdateSnapshotInput): ProgressSnapshot {
+    const file = this.readSnapshotsFile()
+    const idx = file.snapshots.findIndex((s) => s.id === id)
+    if (idx === -1) throw new GymNotFoundError(`Snapshot "${id}" not found`)
+
+    const settings = this.getSettings()
+    const current = file.snapshots[idx]
+    const next: ProgressSnapshot = { ...current }
+
+    if (input.recordedAt !== undefined) {
+      next.recordedAt = requireValidRecordedAt(input.recordedAt)
+    }
+    if (input.weight !== undefined) {
+      if (input.weight !== null && (!Number.isFinite(input.weight) || input.weight <= 0)) {
+        throw new GymValidationError('weight must be > 0 or null')
+      }
+      next.weight = input.weight === null ? null : round2(input.weight)
+      next.weightUnit =
+        input.weight === null
+          ? undefined
+          : (input.weightUnit ?? current.weightUnit ?? settings.weightUnit)
+    } else if (input.weightUnit !== undefined && next.weight != null) {
+      next.weightUnit = input.weightUnit
+    }
     if (input.bodyFatPct !== undefined) {
       if (
         input.bodyFatPct !== null &&
@@ -1953,185 +1527,51 @@ export class GymStore {
       }
       next.bodyFatPct = input.bodyFatPct === null ? null : round1(input.bodyFatPct)
     }
-
-    if (input.readiness !== undefined) {
-      if (input.readiness === null) {
-        next.readiness = undefined
-      } else {
-        const merged: ReadinessMetrics = { ...(next.readiness ?? {}) }
-        if (input.readiness.sleepHours !== undefined) {
-          if (
-            input.readiness.sleepHours !== null &&
-            (!Number.isFinite(input.readiness.sleepHours) ||
-              input.readiness.sleepHours < 0 ||
-              input.readiness.sleepHours > 24)
-          ) {
-            throw new GymValidationError('sleepHours must be between 0 and 24')
-          }
-          merged.sleepHours =
-            input.readiness.sleepHours === null ? null : round1(input.readiness.sleepHours)
-        }
-        for (const key of ['energy', 'soreness', 'motivation'] as const) {
-          const val = input.readiness[key]
-          if (val !== undefined) {
-            if (val !== null && (!Number.isInteger(val) || val < 1 || val > 5)) {
-              throw new GymValidationError(`readiness.${key} must be an integer 1..5 or null`)
-            }
-            merged[key] = val
-          }
-        }
-        next.readiness = merged
-      }
-    }
-
     if (input.measurements !== undefined) {
-      if (input.measurements === null) {
-        next.measurements = undefined
-      } else {
-        const unit = input.measurements.unit ?? next.measurements?.unit ?? profile.lengthUnit
-        if (unit !== 'cm' && unit !== 'in') {
-          throw new GymValidationError(`Invalid measurements.unit "${String(unit)}"`)
-        }
-        const merged: BodyMeasurements = { ...(next.measurements ?? { unit }), unit }
-        for (const key of MEASUREMENT_KEYS) {
-          const val = input.measurements[key]
-          if (val !== undefined) {
-            if (val !== null && (!Number.isFinite(val) || val <= 0)) {
-              throw new GymValidationError(`measurements.${key} must be > 0 or null`)
-            }
-            merged[key] = val === null ? null : round2(val)
-          }
-        }
-        next.measurements = merged
-      }
+      next.measurements = this.normalizeMeasurements(
+        input.measurements,
+        settings.lengthUnit,
+        current.measurements
+      )
     }
-
+    if (input.customMetrics !== undefined) {
+      next.customMetrics = this.normalizeCustomMetrics(input.customMetrics, current.customMetrics)
+    }
     if (input.notes !== undefined) {
+      if (input.notes !== null && typeof input.notes !== 'string') {
+        throw new GymValidationError('notes must be a string or null')
+      }
       next.notes = input.notes === null ? undefined : input.notes.trim() || undefined
     }
 
     next.updatedAt = nowIso()
-    if (idx >= 0) {
-      file.entries[idx] = next
-    } else {
-      file.entries.push(next)
-    }
-    file.entries.sort((a, b) => a.date.localeCompare(b.date))
-    writeJsonAtomic(this.metricsPath(), file)
+    file.snapshots[idx] = next
+    file.snapshots.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt))
+    writeJsonAtomic(this.snapshotsPath(), file)
     return next
   }
 
-  deleteBodyMetrics(date: string): { deleted: boolean; date: string } {
-    requireValidDate(date)
-    const file = this.readMetricsFile()
-    const before = file.entries.length
-    file.entries = file.entries.filter((e) => e.date !== date)
-    if (file.entries.length === before) {
-      return { deleted: false, date }
+  deleteSnapshot(id: string): { deleted: true; id: string } {
+    const file = this.readSnapshotsFile()
+    const before = file.snapshots.length
+    file.snapshots = file.snapshots.filter((s) => s.id !== id)
+    if (file.snapshots.length === before) {
+      throw new GymNotFoundError(`Snapshot "${id}" not found`)
     }
-    writeJsonAtomic(this.metricsPath(), file)
-    return { deleted: true, date }
+    writeJsonAtomic(this.snapshotsPath(), file)
+    return { deleted: true, id }
   }
 
   // ===========================================================================
-  // Analytics & Snapshot
+  // Workspace Snapshot
   // ===========================================================================
-
-  getProgressSummary(referenceDate?: string): ProgressSummary {
-    const refDate = referenceDate ? requireValidDate(referenceDate, 'referenceDate') : formatLocalDate()
-    const profile = this.getProfile()
-    const exerciseMap = this.getExerciseMap()
-    const metrics = this.listBodyMetrics()
-    const allWorkouts = this.readAllWorkoutsRaw()
-    const allCompleted = allWorkouts.filter((s) => s.status === 'completed')
-    const { start: weekStart, end: weekEnd } = getWeekBounds(refDate, profile.weekStartsOn)
-
-    const weeklyVolume = computeWeeklyMuscleVolume(allCompleted, exerciseMap, profile, refDate)
-    const sessionsCompletedThisWeek = allCompleted.filter(
-      (s) => s.date >= weekStart && s.date <= weekEnd
-    ).length
-
-    const activeProg = this.readAllProgramsRaw().find((p) => p.status === 'active') ?? null
-    const activeProgramSummary = activeProg
-      ? {
-          id: activeProg.id,
-          name: activeProg.name,
-          currentWeek: this.deriveMesocycleContext(activeProg, refDate).mesocycleWeek,
-          weeksCount: activeProg.weeksCount,
-          deloadWeek: activeProg.deloadWeek,
-          completedProgramSessions: allCompleted.filter((s) => s.programId === activeProg.id).length
-        }
-      : null
-
-    const bodyWeightTrend = computeBodyWeightTrend(metrics, profile)
-    const measurementDeltas = computeMeasurementDeltas(metrics, profile.lengthUnit)
-    const allPRs = computeAllExercisePRs(allCompleted, exerciseMap, profile.weightUnit, metrics)
-
-    const recentCutoff = shiftCalendarDate(refDate, -30)
-    const recentPRs: RecentPRItem[] = []
-    for (const pr of allPRs) {
-      const exMeta = exerciseMap.get(pr.exerciseId)
-      if (pr.bestE1RM && pr.bestE1RM.date >= recentCutoff && pr.bestE1RM.date <= refDate) {
-        const loadStr = exMeta?.perHand
-          ? `2 × ${pr.bestE1RM.weight} ${pr.bestE1RM.unit}`
-          : exMeta?.loadMode === 'assisted'
-            ? `${pr.bestE1RM.weight} ${pr.bestE1RM.unit} assist`
-            : `${pr.bestE1RM.weight} ${pr.bestE1RM.unit}`
-        recentPRs.push({
-          exerciseId: pr.exerciseId,
-          exerciseName: pr.exerciseName,
-          kind: 'e1rm',
-          value: pr.bestE1RM.value,
-          unit: pr.bestE1RM.unit,
-          date: pr.bestE1RM.date,
-          detail: `${loadStr} × ${pr.bestE1RM.reps}`
-        })
-      } else if (
-        pr.bestDurationSec &&
-        pr.bestDurationSec.date >= recentCutoff &&
-        pr.bestDurationSec.date <= refDate
-      ) {
-        recentPRs.push({
-          exerciseId: pr.exerciseId,
-          exerciseName: pr.exerciseName,
-          kind: 'duration',
-          value: pr.bestDurationSec.value,
-          unit: 'sec',
-          date: pr.bestDurationSec.date,
-          detail: `${pr.bestDurationSec.value}s`
-        })
-      }
-    }
-    recentPRs.sort((a, b) => b.date.localeCompare(a.date) || b.value - a.value)
-
-    return {
-      referenceDate: refDate,
-      weekStart,
-      weekEnd,
-      objective: profile.objective,
-      weightUnit: profile.weightUnit,
-      lengthUnit: profile.lengthUnit,
-      bodyWeightTrend,
-      weeklyVolume,
-      sessionsCompletedThisWeek,
-      weeklySessionsTarget: profile.weeklySessionsTarget,
-      activeProgram: activeProgramSummary,
-      measurementDeltas,
-      recentPRs: recentPRs.slice(0, 12),
-      allPRs
-    }
-  }
 
   getSnapshot(): GymSnapshot {
-    const profile = this.getProfile()
+    const settings = this.getSettings()
     const exercises = this.listExercises({ includeArchived: true })
     const exerciseMap = new Map(exercises.map((e) => [e.id, e]))
-    const rawPrograms = this.readAllProgramsRaw()
-    const programs: ProgramWithVolume[] = rawPrograms.map((program) => ({
-      program,
-      weeklyVolume: computeProgramWeeklyVolume(program, exerciseMap, profile)
-    }))
-    const activeProgramId = rawPrograms.find((p) => p.status === 'active')?.id ?? null
+    const programs = this.readAllProgramsRaw()
+    const activeProgramId = programs.find((p) => p.status === 'active')?.id ?? null
 
     const workoutDates = this.listWorkoutDatesRaw()
     const allWorkouts = this.readAllWorkoutsRaw()
@@ -2143,24 +1583,18 @@ export class GymStore {
         allCompleted.push(w)
       }
     }
-    const completedWorkoutDates = [...completedDatesSet].sort()
 
-    const metrics = this.listBodyMetrics()
-    const metricDates = metrics.map((m) => m.date)
-    const latestMetrics = metrics.length > 0 ? metrics[metrics.length - 1] : null
-    const bodyWeightTrend = computeBodyWeightTrend(metrics, profile)
-    const prs = computeAllExercisePRs(allCompleted, exerciseMap, profile.weightUnit, metrics)
+    const snapshots = this.listSnapshots()
+    const prs = computeAllExercisePRs(allCompleted, exerciseMap, settings.weightUnit, snapshots)
 
     return {
-      profile,
+      settings,
       exercises,
       programs,
       activeProgramId,
       workoutDates,
-      completedWorkoutDates,
-      metricDates,
-      latestMetrics,
-      bodyWeightTrend,
+      completedWorkoutDates: [...completedDatesSet].sort(),
+      snapshots,
       prs
     }
   }

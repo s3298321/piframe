@@ -2,11 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import {
-  GymNotFoundError,
-  GymStore,
-  GymValidationError
-} from '../src/main/store'
+import { GymNotFoundError, GymStore, GymValidationError } from '../src/main/store'
 import { GYM_REL_ROOT } from '../src/shared/types'
 
 const tempDirs: string[] = []
@@ -25,27 +21,27 @@ afterEach(() => {
 })
 
 describe('GymStore: lazy empty vault & path safety', () => {
-  it('returns default profile and built-in catalog on empty vault without creating any files on disk', () => {
+  it('returns default settings and built-in catalog on empty vault without creating any files on disk', () => {
     const vault = makeTempVault()
     const store = new GymStore(vault)
 
-    const profile = store.getProfile()
-    expect(profile.objective).toBe('hypertrophy')
-    expect(profile.weightUnit).toBe('kg')
+    const settings = store.getSettings()
+    expect(settings.weightUnit).toBe('kg')
+    expect(settings.lengthUnit).toBe('cm')
 
     const exercises = store.listExercises()
     expect(exercises.length).toBeGreaterThanOrEqual(50)
 
     const day = store.getWorkoutDay('2026-12-30')
     expect(day.sessions).toEqual([])
-    expect(day.metrics).toBeNull()
 
-    const progress = store.getProgressSummary('2026-12-30')
-    expect(progress.sessionsCompletedThisWeek).toBe(0)
+    const snapshots = store.listSnapshots()
+    expect(snapshots).toEqual([])
 
     const snapshot = store.getSnapshot()
     expect(snapshot.workoutDates).toEqual([])
     expect(snapshot.programs).toEqual([])
+    expect(snapshot.snapshots).toEqual([])
 
     expect(fs.existsSync(path.join(vault, '.pi'))).toBe(false)
     expect(fs.existsSync(path.join(vault, GYM_REL_ROOT))).toBe(false)
@@ -75,48 +71,18 @@ describe('GymStore: lazy empty vault & path safety', () => {
   })
 })
 
-describe('GymStore: profile unit switching & presets', () => {
-  it('auto-converts targets and snaps default increments when switching kg -> lb', () => {
+describe('GymStore: settings persistence', () => {
+  it('updates and persists weightUnit and lengthUnit cleanly', () => {
     const vault = makeTempVault()
     const store = new GymStore(vault)
 
-    store.updateProfile({
-      targetBodyWeight: 78,
-      targetWeeklyWeightChange: 0.25
-    })
+    const updated = store.updateSettings({ weightUnit: 'lb', lengthUnit: 'in' })
+    expect(updated.weightUnit).toBe('lb')
+    expect(updated.lengthUnit).toBe('in')
 
-    const switched = store.updateProfile({ weightUnit: 'lb' })
-    expect(switched.weightUnit).toBe('lb')
-    expect(switched.targetBodyWeight).toBeCloseTo(172.0, 1)
-    expect(switched.targetWeeklyWeightChange).toBeCloseTo(0.55, 2)
-    expect(switched.defaultLoadIncrements).toEqual({
-      barbell: 5,
-      dumbbell: 5,
-      machine: 5,
-      cable: 5,
-      other: 5
-    })
-
-    // Explicit caller override is preserved
-    const explicit = store.updateProfile({
-      weightUnit: 'kg',
-      targetBodyWeight: 80,
-      defaultLoadIncrements: { barbell: 1.25 }
-    })
-    expect(explicit.targetBodyWeight).toBe(80)
-    expect(explicit.defaultLoadIncrements.barbell).toBe(1.25)
-  })
-
-  it('applies objective preset defaults only when requested', () => {
-    const vault = makeTempVault()
-    const store = new GymStore(vault)
-    const cut = store.updateProfile({
-      objective: 'cut',
-      applyObjectivePresetDefaults: true
-    })
-    expect(cut.objective).toBe('cut')
-    expect(cut.targetWeeklyWeightChange).toBe(-0.5)
-    expect(cut.volumeLandmarks.chest).toEqual({ min: 8, max: 14 })
+    const reloaded = new GymStore(vault).getSettings()
+    expect(reloaded.weightUnit).toBe('lb')
+    expect(reloaded.lengthUnit).toBe('in')
   })
 })
 
@@ -171,47 +137,24 @@ describe('GymStore: exercise CRUD & archive-on-referenced-delete', () => {
   })
 })
 
-describe('GymStore: programs, single-active invariant, start & schedule week', () => {
-  it('enforces single active program, instantiates deload sets, derives mesocycleWeek, and deduplicates schedule week', () => {
+describe('GymStore: simplified programs, single-active invariant, start & schedule week', () => {
+  it('enforces single active program, starts workouts with 1 blank set per exercise, and deduplicates schedule week', () => {
     const vault = makeTempVault()
     const store = new GymStore(vault)
 
     const progA = store.createProgram({
       name: 'Upper / Lower',
-      objective: 'hypertrophy',
       status: 'active',
-      weeksCount: 6,
-      deloadWeek: 6,
-      startDate: '2026-12-07',
-      progressionModel: 'double_progression',
       days: [
         {
           name: 'Upper A',
           weekday: 1, // Monday
-          exercises: [
-            {
-              exerciseId: 'barbell-bench-press',
-              targetSets: 4,
-              repRangeMin: 8,
-              repRangeMax: 12,
-              targetRir: 2,
-              restSec: 120
-            }
-          ]
+          exercises: [{ exerciseId: 'barbell-bench-press' }, { exerciseId: 'pull-up' }]
         },
         {
           name: 'Lower A',
           weekday: 2, // Tuesday
-          exercises: [
-            {
-              exerciseId: 'barbell-back-squat',
-              targetSets: 3,
-              repRangeMin: 6,
-              repRangeMax: 10,
-              targetRir: 2,
-              restSec: 180
-            }
-          ]
+          exercises: [{ exerciseId: 'barbell-back-squat' }]
         }
       ]
     })
@@ -223,55 +166,29 @@ describe('GymStore: programs, single-active invariant, start & schedule week', (
         {
           name: 'Push',
           weekday: 1,
-          exercises: [
-            {
-              exerciseId: 'barbell-bench-press',
-              targetSets: 3,
-              repRangeMin: 8,
-              repRangeMax: 12
-            }
-          ]
+          exercises: [{ exerciseId: 'barbell-bench-press' }]
         }
       ]
     })
 
-    expect(store.getProgram(progA.program.id).program.status).toBe('draft')
-    expect(store.getProgram(progB.program.id).program.status).toBe('active')
+    expect(store.getProgram(progA.id).status).toBe('draft')
+    expect(store.getProgram(progB.id).status).toBe('active')
 
-    // Start normal week 1 day from progA (startDate 2026-12-07)
-    const normalWk = store.startProgramWorkout({
-      programId: progA.program.id,
-      programDayId: progA.program.days[0].id,
+    // Start workout from progA -> 1 blank set per exercise (weight: 0, reps: 0, completed: false)
+    const started = store.startProgramWorkout({
+      programId: progA.id,
+      programDayId: progA.days[0].id,
       date: '2026-12-07'
     })
-    expect(normalWk.session.mesocycleWeek).toBe(1)
-    expect(normalWk.session.isDeload).toBe(false)
-    expect(normalWk.session.exercises[0].sets.length).toBe(4)
-    expect(normalWk.session.exercises[0].sets[0].weight).toBe(0)
-    expect(normalWk.session.exercises[0].sets[0].reps).toBe(0)
-    expect(normalWk.session.exercises[0].sets[0].completed).toBe(false)
-
-    // Deload week (week 6 starts 2026-12-07 + 35d = 2027-01-11): ~60% of 4 sets = 2 sets
-    const deloadWk = store.startProgramWorkout({
-      programId: progA.program.id,
-      programDayId: progA.program.days[0].id,
-      date: '2027-01-11'
-    })
-    expect(deloadWk.session.mesocycleWeek).toBe(6)
-    expect(deloadWk.session.isDeload).toBe(true)
-    expect(deloadWk.session.exercises[0].sets.length).toBe(2)
-
-    // Past weeksCount (week 7 = 2027-01-18) yields mesocycleWeek: null
-    const postMeso = store.startProgramWorkout({
-      programId: progA.program.id,
-      programDayId: progA.program.days[0].id,
-      date: '2027-01-18'
-    })
-    expect(postMeso.session.mesocycleWeek).toBeNull()
+    expect(started.session.exercises.length).toBe(2)
+    expect(started.session.exercises[0].sets.length).toBe(1)
+    expect(started.session.exercises[0].sets[0].weight).toBe(0)
+    expect(started.session.exercises[0].sets[0].reps).toBe(0)
+    expect(started.session.exercises[0].sets[0].completed).toBe(false)
 
     // Schedule week starting 2026-12-07: Monday already scheduled, Tuesday should be created
     const sched1 = store.scheduleProgramWeek({
-      programId: progA.program.id,
+      programId: progA.id,
       weekStartDate: '2026-12-07'
     })
     expect(sched1.created.map((s) => s.date)).toEqual(['2026-12-08'])
@@ -366,17 +283,13 @@ describe('GymStore: workouts, completeWorkout unchecked modes, date moves & PR r
       date: '2026-12-10',
       title: 'Bench Base',
       status: 'completed',
-      exercises: [
-        { exerciseId: 'barbell-bench-press', sets: [{ weight: 80, reps: 10 }] } // e1RM 106.7
-      ]
+      exercises: [{ exerciseId: 'barbell-bench-press', sets: [{ weight: 80, reps: 10 }] }]
     })
     const w2 = store.createWorkout({
       date: '2026-12-15',
       title: 'Bench PR',
       status: 'completed',
-      exercises: [
-        { exerciseId: 'barbell-bench-press', sets: [{ weight: 90, reps: 8 }] } // e1RM 114
-      ]
+      exercises: [{ exerciseId: 'barbell-bench-press', sets: [{ weight: 90, reps: 8 }] }]
     })
 
     // Move w2 from 2026-12-15 -> 2026-12-16
@@ -394,33 +307,54 @@ describe('GymStore: workouts, completeWorkout unchecked modes, date moves & PR r
   })
 })
 
-describe('GymStore: body metrics sorting, partial merge & delete', () => {
-  it('upserts chronologically, merges partial updates, and deletes cleanly', () => {
+describe('GymStore: progress snapshots CRUD, timestamp ordering & filtering', () => {
+  it('creates, sorts chronologically, updates, filters, and deletes timestamped snapshots', () => {
     const vault = makeTempVault()
     const store = new GymStore(vault)
 
-    store.upsertBodyMetrics({ date: '2026-12-20', bodyWeight: 74.0 })
-    store.upsertBodyMetrics({ date: '2026-12-18', bodyWeight: 73.7 })
-    store.upsertBodyMetrics({
-      date: '2026-12-20',
-      readiness: { sleepHours: 8, energy: 4 },
-      measurements: { unit: 'cm', chest: 100 }
+    const s1 = store.createSnapshot({
+      recordedAt: '2026-12-20T08:00',
+      weight: 74.0,
+      measurements: { unit: 'cm', chest: 100, waist: 80.5 },
+      customMetrics: [{ label: 'Resting HR', value: 58, unit: 'bpm' }],
+      notes: 'Morning fasted'
+    })
+    const s2 = store.createSnapshot({
+      recordedAt: '2026-12-20T19:30',
+      weight: 74.8,
+      notes: 'Post-workout evening'
+    })
+    const s3 = store.createSnapshot({
+      recordedAt: '2026-12-15T07:45',
+      weight: 73.5,
+      bodyFatPct: 14.4
     })
 
-    const list = store.listBodyMetrics()
-    expect(list.map((m) => m.date)).toEqual(['2026-12-18', '2026-12-20'])
-    expect(list[1].bodyWeight).toBe(74.0)
-    expect(list[1].readiness?.sleepHours).toBe(8)
-    expect(list[1].measurements?.chest).toBe(100)
+    const all = store.listSnapshots()
+    expect(all.map((s) => s.id)).toEqual([s3.id, s1.id, s2.id])
 
-    const del = store.deleteBodyMetrics('2026-12-18')
-    expect(del).toEqual({ deleted: true, date: '2026-12-18' })
-    expect(store.listBodyMetrics().length).toBe(1)
+    const filtered = store.listSnapshots({ startDate: '2026-12-18', endDate: '2026-12-21' })
+    expect(filtered.map((s) => s.id)).toEqual([s1.id, s2.id])
+
+    const updated = store.updateSnapshot(s1.id, {
+      weight: 74.1,
+      measurements: { unit: 'cm', chest: 101 }
+    })
+    expect(updated.weight).toBe(74.1)
+    expect(updated.measurements?.chest).toBe(101)
+
+    const del = store.deleteSnapshot(s3.id)
+    expect(del).toEqual({ deleted: true, id: s3.id })
+    expect(store.listSnapshots().length).toBe(2)
+
+    expect(() =>
+      store.createSnapshot({ recordedAt: 'bad-timestamp', weight: 75 })
+    ).toThrow(GymValidationError)
   })
 })
 
-describe('GymStore: review regression tests (template bodyweight/timed sets, validation, perHand PR detail)', () => {
-  it('does not auto-complete untouched bodyweight/assisted/timed template sets on completeWorkout', () => {
+describe('GymStore: regression tests (template bodyweight/timed sets & validation)', () => {
+  it('does not auto-complete untouched bodyweight/timed template sets on completeWorkout', () => {
     const vault = makeTempVault()
     const store = new GymStore(vault)
 
@@ -431,27 +365,23 @@ describe('GymStore: review regression tests (template bodyweight/timed sets, val
         {
           name: 'Full',
           exercises: [
-            { exerciseId: 'barbell-bench-press', targetSets: 2, repRangeMin: 8, repRangeMax: 12 },
-            { exerciseId: 'pull-up', targetSets: 2, repRangeMin: 6, repRangeMax: 10 },
-            { exerciseId: 'plank', targetSets: 2, repRangeMin: 45, repRangeMax: 60 }
+            { exerciseId: 'barbell-bench-press' },
+            { exerciseId: 'pull-up' },
+            { exerciseId: 'plank' }
           ]
         }
       ]
     })
 
     const started = store.startProgramWorkout({
-      programId: prog.program.id,
-      programDayId: prog.program.days[0].id,
+      programId: prog.id,
+      programDayId: prog.days[0].id,
       date: '2026-12-30'
     })
 
-    // User fills only Bench Press sets and leaves Pull-Up + Plank untouched
     const updatedEx = started.session.exercises.map((e, idx) =>
       idx === 0
-        ? {
-            ...e,
-            sets: e.sets.map((s) => ({ ...s, weight: 80, reps: 10 }))
-          }
+        ? { ...e, sets: e.sets.map((s) => ({ ...s, weight: 80, reps: 10 })) }
         : e
     )
     store.updateWorkout('2026-12-30', started.session.id, { exercises: updatedEx })
@@ -464,15 +394,12 @@ describe('GymStore: review regression tests (template bodyweight/timed sets, val
     expect(completed.session.exercises[2].sets.every((s) => !s.completed)).toBe(true)
   })
 
-  it('validates durationMin, sessionRpe, and notes in createWorkout/updateWorkout and labels perHand PR details with 2x', () => {
+  it('validates durationMin and notes in createWorkout', () => {
     const vault = makeTempVault()
     const store = new GymStore(vault)
 
     expect(() =>
       store.createWorkout({ date: '2026-12-30', title: 'Bad Dur', durationMin: -5 })
-    ).toThrow(GymValidationError)
-    expect(() =>
-      store.createWorkout({ date: '2026-12-30', title: 'Bad RPE', sessionRpe: 12 })
     ).toThrow(GymValidationError)
     expect(() =>
       store.createWorkout({
@@ -481,20 +408,5 @@ describe('GymStore: review regression tests (template bodyweight/timed sets, val
         notes: 123 as unknown as string
       })
     ).toThrow(GymValidationError)
-
-    store.createWorkout({
-      date: '2026-12-30',
-      title: 'DB Press',
-      status: 'completed',
-      exercises: [
-        {
-          exerciseId: 'incline-dumbbell-press',
-          sets: [{ weight: 30, reps: 10 }]
-        }
-      ]
-    })
-    const summary = store.getProgressSummary('2026-12-30')
-    const dbPr = summary.recentPRs.find((r) => r.exerciseId === 'incline-dumbbell-press')
-    expect(dbPr?.detail).toContain('2 × 30')
   })
 })
