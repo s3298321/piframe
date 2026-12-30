@@ -822,7 +822,7 @@ export function RegimeEntryDialog({
                           <div className="diet-alt-toggle-buttons">
                             <Button
                               size="sm"
-                              variant={activeChoice === 'primary' ? 'primary' : 'secondary'}
+                              variant={activeChoice === 'primary' ? 'secondary' : 'ghost'}
                               aria-pressed={activeChoice === 'primary'}
                               onClick={() =>
                                 setIngredientChoices((prev) => ({
@@ -836,7 +836,7 @@ export function RegimeEntryDialog({
                             </Button>
                             <Button
                               size="sm"
-                              variant={activeChoice === 'alternative' ? 'primary' : 'secondary'}
+                              variant={activeChoice === 'alternative' ? 'secondary' : 'ghost'}
                               aria-pressed={activeChoice === 'alternative'}
                               onClick={() =>
                                 setIngredientChoices((prev) => ({
@@ -952,7 +952,7 @@ export function RegimeEntryDialog({
         </Field>
 
         <div className="diet-dialog-actions">
-          <Button variant="secondary" disabled={saving} onClick={handleGuardedClose}>
+          <Button variant="ghost" disabled={saving} onClick={handleGuardedClose}>
             Cancel
           </Button>
           {entry ? (

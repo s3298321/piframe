@@ -376,7 +376,6 @@ describe('BatchesView and BatchRestockDialog', () => {
     const onSelectBatch = overrides.onSelectBatch ?? vi.fn()
     const onOpenRecipe = overrides.onOpenRecipe ?? vi.fn()
     const onReload = overrides.onReload ?? vi.fn(async () => {})
-    const onAskAbout = overrides.onAskAbout ?? askAbout
     const containerRef = overrides.containerRef ?? createRef<HTMLDivElement | null>()
 
     return {
@@ -384,7 +383,6 @@ describe('BatchesView and BatchRestockDialog', () => {
       onSelectBatch,
       onOpenRecipe,
       onReload,
-      onAskAbout,
       containerRef,
       render: async (nextSelectedId?: string | null, nextBatches?: BatchWithRequirements[]) => {
         await act(async () => {
@@ -402,7 +400,6 @@ describe('BatchesView and BatchRestockDialog', () => {
                 createSignal={overrides.createSignal ?? { tab: 'batches', seq: 0 }}
                 rpcClient={rpcClient}
                 onReload={onReload}
-                onAskAbout={onAskAbout}
                 containerRef={containerRef}
               />
             </div>
@@ -1214,7 +1211,6 @@ describe('BatchesView and BatchRestockDialog', () => {
               createSignal={{ tab: 'batches', seq: 0 }}
               rpcClient={rpcClient}
               onReload={vi.fn(async () => {})}
-              onAskAbout={vi.fn()}
               containerRef={containerRef}
             />
           </div>

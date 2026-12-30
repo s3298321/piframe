@@ -735,7 +735,7 @@ export function RecipeEditor({
         />
         <Button
           type="button"
-          variant="secondary"
+          variant="ghost"
           size="sm"
           onClick={() => onChange({ ...spec, showMacros: !spec.showMacros })}
         >
@@ -811,7 +811,7 @@ export function RecipeEditor({
             <div className="diet-ing-macros-actions">
               <Button
                 type="button"
-                variant="secondary"
+                variant="ghost"
                 size="sm"
                 aria-label={`Clear ${prefix === 'ing' ? 'primary' : 'alternative'} ingredient ${index + 1} macros`}
                 onClick={() => {
@@ -849,7 +849,7 @@ export function RecipeEditor({
       <div className="diet-detail-header">
         <h2 className="diet-recipe-heading">{recipe ? 'Edit Recipe' : 'New Recipe'}</h2>
         <div className="diet-recipe-header-actions">
-          <Button type="button" variant="secondary" disabled={saving} onClick={onCancel}>
+          <Button type="button" variant="ghost" disabled={saving} onClick={onCancel}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={saving}>
@@ -865,7 +865,7 @@ export function RecipeEditor({
             actions={
               <Button
                 type="button"
-                variant="secondary"
+                variant="ghost"
                 size="sm"
                 onClick={() => hydrateFromRecipe(recipe)}
               >
@@ -941,7 +941,7 @@ export function RecipeEditor({
         <section className="diet-section">
           <div className="diet-section-head">
             <h3 className="diet-section-title">Ingredients (per 1 portion)</h3>
-            <Button type="button" variant="secondary" size="sm" icon="plus" onClick={handleAddIngredient}>
+            <Button type="button" variant="ghost" size="sm" icon="plus" onClick={handleAddIngredient}>
               Add Ingredient
             </Button>
           </div>
@@ -955,7 +955,7 @@ export function RecipeEditor({
                     {!row.alternative ? (
                       <Button
                         type="button"
-                        variant="secondary"
+                        variant="ghost"
                         size="sm"
                         icon="plus"
                         onClick={() =>
@@ -970,7 +970,7 @@ export function RecipeEditor({
                     ) : (
                       <Button
                         type="button"
-                        variant="secondary"
+                        variant="ghost"
                         size="sm"
                         onClick={() =>
                           handleUpdateRow(idx, (prev) => ({
@@ -1030,7 +1030,7 @@ export function RecipeEditor({
             </div>
             <Button
               type="button"
-              variant="secondary"
+              variant="ghost"
               size="sm"
               icon="sparkles"
               disabled={calculating}
@@ -1116,7 +1116,7 @@ export function RecipeEditor({
               />
               <Button
                 type="button"
-                variant="secondary"
+                variant="ghost"
                 size="sm"
                 icon="upload"
                 disabled={!recipe || uploadingImage}
@@ -1178,7 +1178,7 @@ export function RecipeEditor({
                     <div className="diet-thumb-actions">
                       <Button
                         type="button"
-                        variant="secondary"
+                        variant="ghost"
                         size="sm"
                         aria-label={`Insert ${imagePath}`}
                         onClick={() => insertAtCursor(`![${alt}](${imagePath})`)}
@@ -1206,7 +1206,7 @@ export function RecipeEditor({
       <footer className="diet-editor-footer">
         <span className="diet-muted diet-editor-shortcut">Cmd/Ctrl+S to save</span>
         <div className="diet-recipe-header-actions">
-          <Button type="button" variant="secondary" disabled={saving} onClick={onCancel}>
+          <Button type="button" variant="ghost" disabled={saving} onClick={onCancel}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={saving}>

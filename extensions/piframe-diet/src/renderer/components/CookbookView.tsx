@@ -21,7 +21,6 @@ import {
 } from '@piframe/ui/react'
 import type {
   BatchWithRequirements,
-  ChatQuote,
   InventoryItem,
   Recipe,
   RecipeIngredientSpec
@@ -125,7 +124,6 @@ export interface CookbookViewProps {
   createSignal: DietCreateSignal
   rpcClient: DietRpcClient
   onReload: () => Promise<void>
-  onAskAbout?: (quote: ChatQuote) => void
   onOpenExternal: (url: string) => Promise<void>
   externalChangeTick: number
   containerRef: RefObject<HTMLDivElement | null>
@@ -142,7 +140,6 @@ export function CookbookView({
   createSignal,
   rpcClient,
   onReload,
-  onAskAbout,
   onOpenExternal,
   externalChangeTick,
   containerRef,
@@ -245,29 +242,6 @@ export function CookbookView({
     onSelectRecipe(id)
   }
 
-  const handleAskPi = (recipe: Recipe | null): void => {
-    if (!recipe) {
-      onAskAbout?.({
-        text: 'Help me create a new balanced recipe using ingredients in my kitchen inventory.',
-        source: 'extension',
-        meta: {
-          label: 'Diet Cookbook',
-          context:
-            'Workspace: piframe-diet (Cookbook tab). Use diet_list_inventory, diet_list_recipes, and diet_create_recipe to author recipes.'
-        }
-      })
-      return
-    }
-    onAskAbout?.({
-      text: `Let's review or adapt the recipe "${recipe.title}".`,
-      source: 'extension',
-      meta: {
-        label: recipe.title,
-        context: `Workspace: piframe-diet (Cookbook tab). Recipe ID: ${recipe.id}. Use diet_get_recipe, diet_update_recipe, diet_list_inventory, and diet_create_batch to inspect or adapt this recipe.`
-      }
-    })
-  }
-
   const handleConfirmDelete = async (confirmed: boolean): Promise<void> => {
     const target = deleteTarget
     if (!confirmed) {
@@ -311,16 +285,11 @@ export function CookbookView({
           centered
           icon="book"
           title="Your cookbook is empty"
-          description="Save Markdown recipes with per-portion macros, ingredient alternatives, and photos — or ask Pi to write one from your inventory."
+          description="Save Markdown recipes with per-portion macros, ingredient alternatives, and photos."
           actions={
-            <>
-              <Button variant="primary" icon="plus" onClick={() => setMode('create')}>
-                New Recipe
-              </Button>
-              <Button variant="secondary" icon="sparkles" onClick={() => handleAskPi(null)}>
-                Ask Pi
-              </Button>
-            </>
+            <Button variant="primary" icon="plus" onClick={() => setMode('create')}>
+              New Recipe
+            </Button>
           }
         />
       </div>

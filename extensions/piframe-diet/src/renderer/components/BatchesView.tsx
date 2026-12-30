@@ -33,7 +33,6 @@ import type {
   BatchRequirementStatus,
   BatchStatus,
   BatchWithRequirements,
-  ChatQuote,
   InventoryItem,
   Macros,
   Recipe,
@@ -330,7 +329,7 @@ function NewBatchDialog({
           <div className="diet-new-batch-dishes-head">
             <span className="diet-new-batch-dishes-label">Recipes</span>
             {recipes.length > 0 && (
-              <Button variant="secondary" size="sm" icon="plus" onClick={handleAddDishRow}>
+              <Button variant="ghost" size="sm" icon="plus" onClick={handleAddDishRow}>
                 Add Recipe
               </Button>
             )}
@@ -410,7 +409,7 @@ function NewBatchDialog({
           />
         </Field>
         <div className="diet-dialog-actions">
-          <Button variant="secondary" disabled={saving} onClick={handleClose}>
+          <Button variant="ghost" disabled={saving} onClick={handleClose}>
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={saving}>
@@ -583,7 +582,7 @@ function AddRecipeDialog({
           </>
         )}
         <div className="diet-dialog-actions">
-          <Button variant="secondary" disabled={saving} onClick={handleClose}>
+          <Button variant="ghost" disabled={saving} onClick={handleClose}>
             Cancel
           </Button>
           <Button
@@ -611,7 +610,6 @@ export interface BatchesViewProps {
   createSignal: DietCreateSignal
   rpcClient: DietRpcClient
   onReload: () => Promise<void>
-  onAskAbout?: (quote: ChatQuote) => void
   containerRef: RefObject<HTMLDivElement | null>
   isActive?: boolean
 }
@@ -628,7 +626,6 @@ export function BatchesView({
   createSignal,
   rpcClient,
   onReload,
-  onAskAbout,
   containerRef,
   isActive = true
 }: BatchesViewProps): JSX.Element {
@@ -875,29 +872,6 @@ export function BatchesView({
     })
   }
 
-  const handleAskPi = (entry: BatchWithRequirements | null): void => {
-    if (!entry) {
-      onAskAbout?.({
-        text: 'Help me plan a new meal-prep batch using recipes from my cookbook and current inventory.',
-        source: 'extension',
-        meta: {
-          label: 'Diet Batches',
-          context:
-            'Workspace: piframe-diet (Batches tab). Use diet_list_batches, diet_list_recipes, diet_list_inventory, and diet_create_batch to plan batches.'
-        }
-      })
-      return
-    }
-    onAskAbout?.({
-      text: `Let's review the batch "${entry.batch.title}" (${STATUS_META[entry.batch.status].label}).`,
-      source: 'extension',
-      meta: {
-        label: entry.batch.title,
-        context: `Workspace: piframe-diet (Batches tab). Batch ID: ${entry.batch.id}. Status: ${entry.batch.status}. Use diet_get_batch, diet_update_batch, diet_restock_inventory_item, diet_complete_batch, and diet_list_inventory to inspect or manage this batch.`
-      }
-    })
-  }
-
   const reqs = activeEntry?.requirements?.requirements ?? []
   const reqCounts = useMemo(() => {
     let toBuy = 0
@@ -979,14 +953,9 @@ export function BatchesView({
           title="No cooking batches yet"
           description="Plan a batch from your cookbook to calculate exact grocery requirements, swap alternatives, and deduct stock when cooked."
           actions={
-            <>
-              <Button variant="primary" icon="plus" onClick={() => setNewBatchOpen(true)}>
-                New Batch
-              </Button>
-              <Button variant="secondary" icon="sparkles" onClick={() => handleAskPi(null)}>
-                Ask Pi
-              </Button>
-            </>
+            <Button variant="primary" icon="plus" onClick={() => setNewBatchOpen(true)}>
+              New Batch
+            </Button>
           }
         />
         <NewBatchDialog
@@ -1062,7 +1031,7 @@ export function BatchesView({
                 <Button
                   key={opt.value}
                   size="sm"
-                  variant={selected ? 'primary' : 'secondary'}
+                  variant={selected ? 'secondary' : 'ghost'}
                   aria-pressed={selected}
                   onClick={() => setStatusFilter(opt.value)}
                 >
@@ -1162,7 +1131,7 @@ export function BatchesView({
                     </Button>
                     <Button
                       size="sm"
-                      variant="secondary"
+                      variant="ghost"
                       onClick={() => {
                         setTitleDraft(activeBatch.title)
                         setEditingTitle(false)
@@ -1217,14 +1186,6 @@ export function BatchesView({
               </div>
 
               <div className="diet-recipe-header-actions">
-                <Button
-                  variant="secondary"
-                  icon="sparkles"
-                  onClick={() => handleAskPi(activeEntry)}
-                >
-                  Ask Pi
-                </Button>
-
                 {activeBatch.status === 'in_progress' && (
                   <>
                     <Button
@@ -1236,14 +1197,14 @@ export function BatchesView({
                       Mark Done
                     </Button>
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       icon="close"
                       onClick={() => setConfirmKind('cancel')}
                     >
                       Cancel Batch
                     </Button>
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       icon="trash"
                       onClick={() => setConfirmKind('delete')}
                     >
@@ -1254,7 +1215,7 @@ export function BatchesView({
 
                 {activeBatch.status === 'done' && (
                   <Button
-                    variant="secondary"
+                    variant="ghost"
                     icon="copy"
                     disabled={duplicating}
                     onClick={() => void handleDuplicate()}
@@ -1266,7 +1227,7 @@ export function BatchesView({
                 {activeBatch.status === 'cancelled' && (
                   <>
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       icon="copy"
                       disabled={duplicating}
                       onClick={() => void handleDuplicate()}
@@ -1274,7 +1235,7 @@ export function BatchesView({
                       Duplicate as New Batch
                     </Button>
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       icon="trash"
                       onClick={() => setConfirmKind('delete')}
                     >
@@ -1328,7 +1289,7 @@ export function BatchesView({
                   <h3 className="diet-section-title">Dishes</h3>
                   {activeBatch.status === 'in_progress' && (
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       size="sm"
                       icon="plus"
                       onClick={() => setAddRecipeOpen(true)}
@@ -1602,7 +1563,7 @@ export function BatchesView({
                                     <div className="diet-alt-toggle-buttons">
                                       <Button
                                         size="sm"
-                                        variant={choice === 'primary' ? 'primary' : 'secondary'}
+                                        variant={choice === 'primary' ? 'secondary' : 'ghost'}
                                         disabled={!isEditable}
                                         aria-pressed={choice === 'primary'}
                                         onClick={() => {
@@ -1630,7 +1591,7 @@ export function BatchesView({
                                       <Button
                                         size="sm"
                                         variant={
-                                          choice === 'alternative' ? 'primary' : 'secondary'
+                                          choice === 'alternative' ? 'secondary' : 'ghost'
                                         }
                                         disabled={!isEditable}
                                         aria-pressed={choice === 'alternative'}
@@ -1758,7 +1719,7 @@ export function BatchesView({
                                   {(req.status === 'missing' || req.status === 'partial') && (
                                     <Button
                                       size="sm"
-                                      variant="secondary"
+                                      variant="ghost"
                                       aria-label={`Restock ${req.label}`}
                                       onClick={() => setRestockTarget(req)}
                                     >

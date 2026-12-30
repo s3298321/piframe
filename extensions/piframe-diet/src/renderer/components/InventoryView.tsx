@@ -191,7 +191,6 @@ export interface InventoryViewProps {
   onAddOpenChange: (open: boolean) => void
   rpcClient: DietRpcClient
   onMutated: () => Promise<void>
-  onAskPi?: () => void
   containerRef: RefObject<HTMLDivElement | null>
   isActive?: boolean
 }
@@ -203,7 +202,6 @@ export function InventoryView({
   onAddOpenChange,
   rpcClient,
   onMutated,
-  onAskPi,
   containerRef,
   isActive = true
 }: InventoryViewProps): JSX.Element {
@@ -223,6 +221,7 @@ export function InventoryView({
     if (!isActive) {
       setRestockItemId(null)
       setDeleteTarget(null)
+      setEditingItem(null)
     }
   }, [isActive])
 
@@ -368,16 +367,11 @@ export function InventoryView({
             centered
             icon="table"
             title="Your kitchen inventory is empty"
-            description="Track ingredients with stock quantities and nutrition per reference basis, or ask Pi to populate what you have on hand."
+            description="Track ingredients with stock quantities and nutrition per reference basis."
             actions={
-              <>
-                <Button variant="primary" icon="plus" onClick={() => onAddOpenChange(true)}>
-                  Add Item
-                </Button>
-                <Button variant="secondary" icon="sparkles" onClick={onAskPi}>
-                  Ask Pi
-                </Button>
-              </>
+              <Button variant="primary" icon="plus" onClick={() => onAddOpenChange(true)}>
+                Add Item
+              </Button>
             }
           />
         </div>
@@ -390,7 +384,7 @@ export function InventoryView({
             description="Try a different search query or clear the stock filter."
             actions={
               <Button
-                variant="secondary"
+                variant="ghost"
                 onClick={() => {
                   setQuery('')
                   setStockFilter('all')
@@ -449,7 +443,7 @@ export function InventoryView({
                           ref={(el) => {
                             restockAnchorRefs.current.set(item.id, el)
                           }}
-                          variant="secondary"
+                          variant="ghost"
                           size="sm"
                           aria-label={`Restock ${item.label}`}
                           disabled={isBusy}
