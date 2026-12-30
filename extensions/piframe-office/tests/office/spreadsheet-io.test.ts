@@ -719,7 +719,9 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
           el('u'),
           el('sz', { val: 14 }),
           el('color', { rgb: 'FFFF0000' }),
-          el('name', { val: 'Georgia' })
+          el('name', { val: 'Georgia' }),
+          el('family', { val: 2 }),
+          el('scheme', { val: 'minor' })
         ]),
         el('font', null, [el('b'), el('sz', { val: 11 }), el('name', { val: 'Calibri' })])
       ]),
@@ -740,7 +742,7 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
           el('right'),
           el('top'),
           el('bottom', { style: 'thin' }, [el('color', { rgb: 'FF000000' })]),
-          el('diagonal')
+          el('diagonal', { style: 'thin' }, [el('color', { rgb: 'FF0000FF' })])
         ])
       ]),
       el('cellXfs', { count: 3 }, [
@@ -759,7 +761,15 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
             applyBorder: 1,
             applyAlignment: 1
           },
-          [el('alignment', { horizontal: 'center', vertical: 'middle', wrapText: 1 })]
+          [
+            el('alignment', {
+              horizontal: 'center',
+              vertical: 'top',
+              wrapText: 1,
+              textRotation: 45,
+              shrinkToFit: 1
+            })
+          ]
         ),
         el('xf', {
           numFmtId: 0,
@@ -814,7 +824,7 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
     expect(reread.workbook.sheets[0]?.cells.A1?.style).toBeUndefined()
     expect(reread.workbook.sheets[0]?.cells.B1).toBeUndefined()
 
-    // Verify unmodeled font.name, font.size, alignment.vertical, and border on A1 survived while modeled styles & numFmt cleared.
+    // Verify unmodeled font family/scheme, alignment textRotation/shrinkToFit, and diagonal border on A1 survived while modeled styles & numFmt cleared.
     const zip = ZipArchive.fromBuffer(patchedBytes)
     const styleBook = StyleBook.fromXml(parseXml(zip.readText('xl/styles.xml')!))
     const rawSheet = getWorksheetRootByName(zip, 'Sheet1')
@@ -822,17 +832,21 @@ describe('spreadsheet-io (.xlsx and .xls)', () => {
     const a1XfIdx = Number(getAttr(a1El, 's'))
     const a1Style = styleBook.inspectCellXf(a1XfIdx)!
 
-    expect(a1Style.font?.name).toBe('Georgia')
-    expect(a1Style.font?.size).toBe(14)
+    expect(a1Style.font?.name).toBe('Calibri')
+    expect(a1Style.font?.size).toBe(11)
     expect(a1Style.font?.bold).toBe(false)
     expect(a1Style.font?.italic).toBe(false)
     expect(a1Style.font?.underline).toBe(false)
     expect(a1Style.font?.color).toBeUndefined()
     expect(a1Style.fill?.patternType).toBe('none')
     expect(a1Style.numFmt === undefined || a1Style.numFmt === 'General').toBe(true)
-    expect(a1Style.border?.bottom?.style).toBe('thin')
-    expect(a1Style.xf.alignment?.vertical).toBe('middle')
+    expect(a1Style.border?.bottom).toBeUndefined()
+    expect(a1Style.border?.diagonal?.style).toBe('thin')
+    expect(a1Style.xf.alignment?.vertical).toBeUndefined()
     expect(a1Style.xf.alignment?.horizontal).toBeUndefined()
+    const rawStylesXml = zip.readText('xl/styles.xml')!
+    expect(rawStylesXml).toContain('textRotation="45"')
+    expect(rawStylesXml).toContain('shrinkToFit="1"')
     expect(a1Style.xf.alignment?.wrapText).toBe(false)
 
     // B1 had no unmodeled styles left and was deleted, so its <c> element is removed cleanly.
@@ -1498,5 +1512,213 @@ describe('xlsx freezePane and hiddenCols round-trip and patching', () => {
 
     const { workbook: reread } = await readXlsxBuffer(patchedBuf)
     expect(reread.sheets[0]!.hiddenCols).toEqual([1, 2, 3, 4, 6])
+  })
+})
+
+describe('xlsx rich styling, borders, and merged-cell perimeter round-trip', () => {
+  it('round-trips strike, fontSize, fontFamily, valign, indent, and all 6 border styles with sparse default fonts', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'Styled',
+          cells: {
+            A1: { value: 'Plain' },
+            B1: {
+              value: 'Header',
+              style: {
+                bold: true,
+                strike: true,
+                fontSize: 16,
+                fontFamily: 'Georgia',
+                valign: 'top',
+                indent: 2,
+                borders: {
+                  top: { style: 'thin' },
+                  right: { style: 'medium', color: '#2563EB' },
+                  bottom: { style: 'double', color: '#111827' },
+                  left: { style: 'dashed', color: '#EF4444' }
+                }
+              }
+            },
+            C1: {
+              value: 'Middle',
+              style: {
+                valign: 'middle',
+                borders: {
+                  top: { style: 'thick' },
+                  bottom: { style: 'dotted' }
+                }
+              }
+            },
+            D1: {
+              value: 'Bottom',
+              style: { valign: 'bottom' }
+            }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 6
+        }
+      ]
+    }
+
+    const buf = await writeXlsxBuffer(wb)
+    const { workbook: reread } = await readXlsxBuffer(buf)
+    const sheet = reread.sheets[0]!
+
+    // Default cell remains completely sparse (no default fontFamily/fontSize bloat)
+    expect(sheet.cells.A1?.style).toBeUndefined()
+    expect(sheet.cells.B1?.style).toEqual({
+      bold: true,
+      strike: true,
+      fontSize: 16,
+      fontFamily: 'Georgia',
+      valign: 'top',
+      indent: 2,
+      borders: {
+        top: { style: 'thin' },
+        right: { style: 'medium', color: '#2563EB' },
+        bottom: { style: 'double', color: '#111827' },
+        left: { style: 'dashed', color: '#EF4444' }
+      }
+    })
+    expect(sheet.cells.C1?.style).toEqual({
+      valign: 'middle',
+      borders: {
+        top: { style: 'thick' },
+        bottom: { style: 'dotted' }
+      }
+    })
+    expect(sheet.cells.D1?.style).toEqual({ valign: 'bottom' })
+
+    // Verify OOXML uses vertical="center" for valign="middle"
+    const zip = ZipArchive.fromBuffer(buf)
+    const stylesXml = zip.readText('xl/styles.xml')!
+    expect(stylesXml).toContain('vertical="center"')
+    expect(stylesXml).toContain('indent="2"')
+  })
+
+  it('preserves untouched unmodeled border sides (slantDashDot + theme tint) and diagonal borders on single-side edits', async () => {
+    // Review Focus #2
+    const origStyles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 1 }, [el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })])]),
+      el('fills', { count: 2 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })])
+      ]),
+      el('borders', { count: 2 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')]),
+        el('border', { diagonalUp: 1 }, [
+          el('left', { style: 'slantDashDot' }, [el('color', { theme: 4, tint: '0.4' })]),
+          el('right'),
+          el('top'),
+          el('bottom'),
+          el('diagonal', { style: 'thin' }, [el('color', { rgb: 'FF00AA00' })])
+        ])
+      ]),
+      el('cellXfs', { count: 2 }, [
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 }),
+        el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 1, xfId: 0, applyBorder: 1 })
+      ])
+    ])
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1', s: 1 }, [el('v', null, '10')])])])
+    ])
+    const origBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Sheet1', xml: sheetXml }],
+      styles: origStyles
+    })
+
+    const { workbook } = await readXlsxBuffer(origBuf)
+    // Add top border while keeping existing left border untouched
+    const curBorders = workbook.sheets[0]!.cells.A1!.style!.borders!
+    expect(curBorders.left?.style).toBe('dashed')
+    workbook.sheets[0]!.cells.A1!.style!.borders = {
+      ...curBorders,
+      top: { style: 'medium', color: '#2563EB' }
+    }
+
+    const patchedBuf = await writeXlsxBuffer(workbook, origBuf)
+    const zip = ZipArchive.fromBuffer(patchedBuf)
+    const stylesRoot = parseXml(zip.readText('xl/styles.xml')!)
+    const rawSheet = getWorksheetRootByName(zip, 'Sheet1')
+    const a1XfIdx = Number(getAttr(findCellEl(rawSheet, 'A1'), 's'))
+    const xfs = findChildren(findChild(stylesRoot, 'cellXfs')!, 'xf')
+    const borderId = Number(getAttr(xfs[a1XfIdx]!, 'borderId'))
+    const borders = findChildren(findChild(stylesRoot, 'borders')!, 'border')
+    const borderEl = borders[borderId]!
+
+    expect(getAttr(borderEl, 'diagonalUp')).toBe('1')
+    const leftEl = findChild(borderEl, 'left')!
+    expect(getAttr(leftEl, 'style')).toBe('slantDashDot')
+    const leftColor = findChild(leftEl, 'color')!
+    expect(getAttr(leftColor, 'theme')).toBe('4')
+    expect(getAttr(leftColor, 'tint')).toBe('0.4')
+    const topEl = findChild(borderEl, 'top')!
+    expect(getAttr(topEl, 'style')).toBe('medium')
+    const diagEl = findChild(borderEl, 'diagonal')!
+    expect(getAttr(diagEl, 'style')).toBe('thin')
+  })
+
+  it('reconciles merged-cell perimeter borders on read/write and strips stale non-master borders when cleared', async () => {
+    // Review Focus #1
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'Merged',
+          cells: {
+            A1: {
+              value: 'Merged Box',
+              style: {
+                fill: '#FEF3C7',
+                borders: {
+                  top: { style: 'medium', color: '#1E40AF' },
+                  right: { style: 'medium', color: '#1E40AF' },
+                  bottom: { style: 'double', color: '#1E40AF' },
+                  left: { style: 'medium', color: '#1E40AF' }
+                }
+              }
+            }
+          },
+          merges: [{ startRow: 0, startCol: 0, endRow: 1, endCol: 2 }], // A1:C2
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 6
+        }
+      ]
+    }
+
+    const buf = await writeXlsxBuffer(wb)
+    // Verify perimeter cells C1, A2, B2, C2 received outer border edges in XML
+    const zip = ZipArchive.fromBuffer(buf)
+    const styleBook = StyleBook.fromXml(parseXml(zip.readText('xl/styles.xml')!))
+    const rawSheet = getWorksheetRootByName(zip, 'Merged')
+    const c1Style = styleBook.inspectCellXf(Number(getAttr(findCellEl(rawSheet, 'C1'), 's')))!
+    const c2Style = styleBook.inspectCellXf(Number(getAttr(findCellEl(rawSheet, 'C2'), 's')))!
+    expect(c1Style.border?.top?.style).toBe('medium')
+    expect(c1Style.border?.right?.style).toBe('medium')
+    expect(c1Style.border?.bottom).toBeUndefined()
+    expect(c2Style.border?.right?.style).toBe('medium')
+    expect(c2Style.border?.bottom?.style).toBe('double')
+
+    // Read back -> master A1 reconstructs all 4 perimeter borders
+    const { workbook: reread } = await readXlsxBuffer(buf)
+    expect(reread.sheets[0]!.cells.A1!.style?.borders).toEqual({
+      top: { style: 'medium', color: '#1E40AF' },
+      right: { style: 'medium', color: '#1E40AF' },
+      bottom: { style: 'double', color: '#1E40AF' },
+      left: { style: 'medium', color: '#1E40AF' }
+    })
+
+    // Clear all borders & fill from A1, patch in place -> reload MUST NOT resurrect old perimeter borders!
+    delete reread.sheets[0]!.cells.A1!.style
+    const clearedBuf = await writeXlsxBuffer(reread, buf)
+    const { workbook: afterClear } = await readXlsxBuffer(clearedBuf)
+    expect(afterClear.sheets[0]!.cells.A1!.style).toBeUndefined()
   })
 })

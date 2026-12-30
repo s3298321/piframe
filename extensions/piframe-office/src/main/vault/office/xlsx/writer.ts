@@ -9,7 +9,9 @@ import { formatSqref } from '../../../../core/spreadsheet/refs'
 import { isCrossSheetValidationRule } from '../../../../core/spreadsheet/validation'
 import type {
   SpreadsheetAutoFilter,
+  SpreadsheetCellBorders,
   SpreadsheetCellData,
+  SpreadsheetCellStyle,
   SpreadsheetColumnFilter,
   SpreadsheetDataValidationRule,
   SpreadsheetFilterCriterion,
@@ -692,6 +694,26 @@ function patchWorksheetXml(
     if (col0 > maxCol0) maxCol0 = col0
   }
 
+  const mergeByMasterAddr = new Map<string, SpreadsheetMergeRange>()
+  for (const m of targetMerges) {
+    mergeByMasterAddr.set(formatA1(m.startRow, m.startCol), m)
+  }
+
+  const projectMergeBorderForCoord = (
+    masterBorders: SpreadsheetCellBorders | undefined,
+    merge: SpreadsheetMergeRange,
+    row0: number,
+    col0: number
+  ): SpreadsheetCellBorders | undefined => {
+    if (!masterBorders) return undefined
+    const projected: SpreadsheetCellBorders = {}
+    if (row0 === merge.startRow && masterBorders.top) projected.top = masterBorders.top
+    if (row0 === merge.endRow && masterBorders.bottom) projected.bottom = masterBorders.bottom
+    if (col0 === merge.startCol && masterBorders.left) projected.left = masterBorders.left
+    if (col0 === merge.endCol && masterBorders.right) projected.right = masterBorders.right
+    return Object.keys(projected).length > 0 ? projected : undefined
+  }
+
   const handledAddresses = new Set<string>()
   for (const [rawAddr, cellData] of Object.entries(sheet.cells)) {
     const pos = parseA1(rawAddr)
@@ -705,7 +727,15 @@ function patchWorksheetXml(
     handledAddresses.add(addr)
 
     const existing = existingCells.get(addr)
-    const nextXfIdx = styleBook.patchStyleIndex(existing?.xfIdx ?? 0, cellData.style)
+    const merge = mergeByMasterAddr.get(addr)
+    let effectiveStyle = cellData.style
+    if (merge && cellData.style?.borders) {
+      const projected = projectMergeBorderForCoord(cellData.style.borders, merge, pos.row, pos.col)
+      effectiveStyle = { ...cellData.style }
+      if (projected) effectiveStyle.borders = projected
+      else delete effectiveStyle.borders
+    }
+    const nextXfIdx = styleBook.patchStyleIndex(existing?.xfIdx ?? 0, effectiveStyle)
     const built = buildCellElement(addr, cellData, nextXfIdx, existing, styleBook, sst, date1904)
     if (built !== null) {
       addCellToRow(pos.row, pos.col, built)
@@ -713,17 +743,36 @@ function patchWorksheetXml(
     }
   }
 
-  // Reconcile existing cells that were removed or are non-master merged cells.
+  // Authoritatively reconcile all non-master merged cells against master fill & perimeter borders
+  // so merged boxes render uninterrupted borders in Excel AND clearing borders strips stale XML.
+  for (const merge of targetMerges) {
+    const masterAddr = formatA1(merge.startRow, merge.startCol)
+    const masterStyle = sheet.cells[masterAddr]?.style
+    for (let r = merge.startRow; r <= merge.endRow; r++) {
+      for (let c = merge.startCol; c <= merge.endCol; c++) {
+        if (r === merge.startRow && c === merge.startCol) continue
+        const addr = formatA1(r, c)
+        handledAddresses.add(addr)
+        const existing = existingCells.get(addr)
+        const edgeBorders = projectMergeBorderForCoord(masterStyle?.borders, merge, r, c)
+        let projectedStyle: SpreadsheetCellStyle | undefined
+        if (masterStyle?.fill || edgeBorders) {
+          projectedStyle = {}
+          if (masterStyle?.fill) projectedStyle.fill = masterStyle.fill
+          if (edgeBorders) projectedStyle.borders = edgeBorders
+        }
+        const nextXfIdx = styleBook.patchStyleIndex(existing?.xfIdx ?? 0, projectedStyle)
+        if (nextXfIdx !== 0) {
+          addCellToRow(r, c, el('c', { r: addr, s: nextXfIdx }))
+          recordBounds(r, c)
+        }
+      }
+    }
+  }
+
+  // Reconcile existing cells that were removed.
   for (const [addr, existing] of existingCells.entries()) {
     if (handledAddresses.has(addr)) {
-      continue
-    }
-    if (targetNonMasterMerges.has(addr)) {
-      // Keep style-only placeholder on non-master merged cells if styled (preserves merge borders).
-      if (existing.xfIdx !== 0) {
-        addCellToRow(existing.row0, existing.col0, el('c', { r: addr, s: existing.xfIdx }))
-        recordBounds(existing.row0, existing.col0)
-      }
       continue
     }
 

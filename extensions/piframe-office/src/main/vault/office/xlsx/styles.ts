@@ -3,7 +3,13 @@
  * and in-place style patcher.
  */
 
-import type { SpreadsheetCellStyle } from '../../../../shared/types'
+import type {
+  SpreadsheetBorderSide,
+  SpreadsheetBorderStyle,
+  SpreadsheetCellBorders,
+  SpreadsheetCellStyle,
+  SpreadsheetVerticalAlign
+} from '../../../../shared/types'
 import {
   type XmlElement,
   el,
@@ -45,6 +51,8 @@ export interface ParsedFillInfo {
 export interface ParsedBorderSide {
   style: string
   color?: string
+  /** True when the side color is absent, automatic (`auto="1"` / `indexed="64"`), or un-tinted `theme="1"`. */
+  isDefaultThemeColor: boolean
 }
 
 export interface ParsedBorderInfo {
@@ -59,6 +67,7 @@ export interface ParsedAlignmentInfo {
   horizontal?: string
   vertical?: string
   wrapText: boolean
+  indent?: number
 }
 
 export interface ParsedCellXfInfo {
@@ -321,8 +330,16 @@ function parseBorderElement(
     if (sideEl === undefined) return undefined
     const style = getAttrLocal(sideEl, 'style')
     if (style === undefined || style === 'none' || style.length === 0) return undefined
-    const color = resolveColorElement(findChildLocal(sideEl, 'color'), themeColors, indexedColors).hex
-    return { style, color }
+    const colorEl = findChildLocal(sideEl, 'color')
+    const resolved = resolveColorElement(colorEl, themeColors, indexedColors)
+    const autoAttr = getAttrLocal(colorEl, 'auto')
+    const indexedAttr = getAttrLocal(colorEl, 'indexed')
+    const isDefaultThemeColor =
+      colorEl === undefined ||
+      (autoAttr !== undefined && parseOoxmlBool(autoAttr, false)) ||
+      indexedAttr === '64' ||
+      resolved.isDefaultDarkTheme
+    return { style, color: resolved.hex, isDefaultThemeColor }
   }
 
   return {
@@ -349,10 +366,16 @@ function parseCellXfElement(xfEl: XmlElement): ParsedCellXfInfo {
   const alignEl = findChildLocal(xfEl, 'alignment')
   let alignment: ParsedAlignmentInfo | undefined
   if (alignEl !== undefined) {
+    const indentRaw = getAttrLocal(alignEl, 'indent')
+    const indentParsed = indentRaw !== undefined ? Number.parseInt(indentRaw, 10) : NaN
     alignment = {
       horizontal: getAttrLocal(alignEl, 'horizontal'),
       vertical: getAttrLocal(alignEl, 'vertical'),
-      wrapText: parseOoxmlBool(getAttrLocal(alignEl, 'wrapText'), false)
+      wrapText: parseOoxmlBool(getAttrLocal(alignEl, 'wrapText'), false),
+      indent:
+        Number.isInteger(indentParsed) && indentParsed > 0
+          ? Math.min(15, indentParsed)
+          : undefined
     }
   }
 
@@ -369,6 +392,73 @@ function parseCellXfElement(xfEl: XmlElement): ParsedCellXfInfo {
     applyNumberFormat: parseOptionalBool('applyNumberFormat'),
     alignment
   }
+}
+
+const VALID_BORDER_STYLE_SET = new Set<SpreadsheetBorderStyle>([
+  'thin',
+  'medium',
+  'thick',
+  'dashed',
+  'dotted',
+  'double'
+])
+
+function mapOoxmlBorderStyle(raw: string | undefined): SpreadsheetBorderStyle | undefined {
+  if (!raw || raw === 'none') return undefined
+  if (VALID_BORDER_STYLE_SET.has(raw as SpreadsheetBorderStyle)) {
+    return raw as SpreadsheetBorderStyle
+  }
+  if (raw === 'hair') return 'thin'
+  if (
+    raw === 'mediumDashed' ||
+    raw === 'dashDot' ||
+    raw === 'mediumDashDot' ||
+    raw === 'dashDotDot' ||
+    raw === 'mediumDashDotDot' ||
+    raw === 'slantDashDot'
+  ) {
+    return 'dashed'
+  }
+  return undefined
+}
+
+function mapOoxmlVerticalAlign(raw: string | undefined): SpreadsheetVerticalAlign | undefined {
+  if (raw === 'top') return 'top'
+  if (raw === 'center') return 'middle'
+  if (raw === 'bottom') return 'bottom'
+  return undefined
+}
+
+function normalizeBorderSide(
+  side: SpreadsheetBorderSide | undefined
+): SpreadsheetBorderSide | undefined {
+  if (!side || !VALID_BORDER_STYLE_SET.has(side.style)) return undefined
+  const argb = hexToArgb(side.color)
+  const hex = argbToHex(argb)
+  return hex !== undefined ? { style: side.style, color: hex } : { style: side.style }
+}
+
+function borderSidesEqual(
+  a: SpreadsheetBorderSide | undefined,
+  b: SpreadsheetBorderSide | undefined
+): boolean {
+  if (a === undefined && b === undefined) return true
+  if (a === undefined || b === undefined) return false
+  return a.style === b.style && a.color === b.color
+}
+
+function bordersEqual(
+  a: SpreadsheetCellBorders | undefined,
+  b: SpreadsheetCellBorders | undefined
+): boolean {
+  if (a === undefined && b === undefined) return true
+  if (a === undefined || b === undefined) return false
+  return (
+    borderSidesEqual(a.top, b.top) &&
+    borderSidesEqual(a.right, b.right) &&
+    borderSidesEqual(a.bottom, b.bottom) &&
+    borderSidesEqual(a.left, b.left)
+  )
 }
 
 function normalizeModeledStyle(style: SpreadsheetCellStyle | undefined): SpreadsheetCellStyle | undefined {
@@ -390,6 +480,18 @@ function normalizeModeledStyle(style: SpreadsheetCellStyle | undefined): Spreads
     out.underline = true
     hasAny = true
   }
+  if (style.strike === true) {
+    out.strike = true
+    hasAny = true
+  }
+  if (typeof style.fontSize === 'number' && Number.isFinite(style.fontSize) && style.fontSize > 0) {
+    out.fontSize = Math.round(Math.min(72, Math.max(6, style.fontSize)) * 2) / 2
+    hasAny = true
+  }
+  if (typeof style.fontFamily === 'string' && style.fontFamily.trim().length > 0) {
+    out.fontFamily = style.fontFamily.trim().slice(0, 80)
+    hasAny = true
+  }
   const colorArgb = hexToArgb(style.color)
   const colorHex = argbToHex(colorArgb)
   if (colorHex !== undefined) {
@@ -406,6 +508,17 @@ function normalizeModeledStyle(style: SpreadsheetCellStyle | undefined): Spreads
     out.align = style.align
     hasAny = true
   }
+  if (style.valign === 'top' || style.valign === 'middle' || style.valign === 'bottom') {
+    out.valign = style.valign
+    hasAny = true
+  }
+  if (typeof style.indent === 'number' && Number.isFinite(style.indent)) {
+    const clamped = Math.min(15, Math.max(0, Math.floor(style.indent)))
+    if (clamped > 0) {
+      out.indent = clamped
+      hasAny = true
+    }
+  }
   if (style.wrap === true) {
     out.wrap = true
     hasAny = true
@@ -413,6 +526,21 @@ function normalizeModeledStyle(style: SpreadsheetCellStyle | undefined): Spreads
   if (typeof style.numFmt === 'string' && style.numFmt.length > 0 && style.numFmt !== 'General') {
     out.numFmt = style.numFmt
     hasAny = true
+  }
+  if (style.borders !== undefined) {
+    const b: SpreadsheetCellBorders = {}
+    const top = normalizeBorderSide(style.borders.top)
+    const right = normalizeBorderSide(style.borders.right)
+    const bottom = normalizeBorderSide(style.borders.bottom)
+    const left = normalizeBorderSide(style.borders.left)
+    if (top) b.top = top
+    if (right) b.right = right
+    if (bottom) b.bottom = bottom
+    if (left) b.left = left
+    if (Object.keys(b).length > 0) {
+      out.borders = b
+      hasAny = true
+    }
   }
 
   return hasAny ? out : undefined
@@ -428,11 +556,17 @@ function modeledStylesEqual(
     a.bold === b.bold &&
     a.italic === b.italic &&
     a.underline === b.underline &&
+    a.strike === b.strike &&
+    a.fontSize === b.fontSize &&
+    a.fontFamily === b.fontFamily &&
     a.color === b.color &&
     a.fill === b.fill &&
     a.align === b.align &&
+    a.valign === b.valign &&
+    a.indent === b.indent &&
     a.wrap === b.wrap &&
-    a.numFmt === b.numFmt
+    a.numFmt === b.numFmt &&
+    bordersEqual(a.borders, b.borders)
   )
 }
 
@@ -468,6 +602,7 @@ export class StyleBook {
 
   private readonly borderElements: XmlElement[] = []
   private readonly parsedBorders: ParsedBorderInfo[] = []
+  private readonly borderKeyToIndex = new Map<string, number>()
 
   private readonly cellXfElements: XmlElement[] = []
   private readonly parsedCellXfs: ParsedCellXfInfo[] = []
@@ -672,6 +807,10 @@ export class StyleBook {
     const idx = this.borderElements.length
     this.borderElements.push(borderEl)
     this.parsedBorders.push(parseBorderElement(borderEl, this.themeColors, this.indexedColors))
+    const key = canonicalXmlKey(borderEl)
+    if (!this.borderKeyToIndex.has(key)) {
+      this.borderKeyToIndex.set(key, idx)
+    }
     return idx
   }
 
@@ -737,6 +876,10 @@ export class StyleBook {
       }
     }
 
+    const defaultFont = this.parsedFonts[0]
+    const defaultFontSize = defaultFont?.size ?? 11
+    const defaultFontName = (defaultFont?.name ?? 'Calibri').toLowerCase()
+
     const font = this.parsedFonts[xf.fontId]
     if (font !== undefined && xf.applyFont !== false) {
       if (font.bold) {
@@ -749,6 +892,22 @@ export class StyleBook {
       }
       if (font.underline) {
         style.underline = true
+        hasAny = true
+      }
+      if (font.strike) {
+        style.strike = true
+        hasAny = true
+      }
+      if (font.size !== undefined && Math.abs(font.size - defaultFontSize) > 0.01) {
+        style.fontSize = Math.round(Math.min(72, Math.max(6, font.size)) * 2) / 2
+        hasAny = true
+      }
+      if (
+        font.name !== undefined &&
+        font.name.trim().length > 0 &&
+        font.name.trim().toLowerCase() !== defaultFontName
+      ) {
+        style.fontFamily = font.name.trim().slice(0, 80)
         hasAny = true
       }
       // On unfilled cells, treat automatic dark1 theme (`theme="1"`) and default black
@@ -769,8 +928,47 @@ export class StyleBook {
         style.align = horiz
         hasAny = true
       }
+      const valign = mapOoxmlVerticalAlign(xf.alignment.vertical)
+      if (valign !== undefined) {
+        style.valign = valign
+        hasAny = true
+      }
+      if (xf.alignment.indent !== undefined && xf.alignment.indent > 0) {
+        style.indent = xf.alignment.indent
+        hasAny = true
+      }
       if (xf.alignment.wrapText) {
         style.wrap = true
+        hasAny = true
+      }
+    }
+
+    const border = this.parsedBorders[xf.borderId]
+    if (border !== undefined && xf.applyBorder !== false) {
+      const extractedBorders: SpreadsheetCellBorders = {}
+      const extractSide = (
+        parsed: ParsedBorderSide | undefined
+      ): SpreadsheetBorderSide | undefined => {
+        if (!parsed) return undefined
+        const mappedStyle = mapOoxmlBorderStyle(parsed.style)
+        if (!mappedStyle) return undefined
+        const isAutoInk =
+          parsed.isDefaultThemeColor ||
+          (style.fill === undefined && parsed.color === '#000000')
+        return !isAutoInk && parsed.color !== undefined
+          ? { style: mappedStyle, color: parsed.color }
+          : { style: mappedStyle }
+      }
+      const top = extractSide(border.top)
+      const right = extractSide(border.right)
+      const bottom = extractSide(border.bottom)
+      const left = extractSide(border.left)
+      if (top) extractedBorders.top = top
+      if (right) extractedBorders.right = right
+      if (bottom) extractedBorders.bottom = bottom
+      if (left) extractedBorders.left = left
+      if (Object.keys(extractedBorders).length > 0) {
+        style.borders = extractedBorders
         hasAny = true
       }
     }
@@ -809,13 +1007,16 @@ export class StyleBook {
 
   private ensureFont(baseFontId: number, target: SpreadsheetCellStyle | undefined): number {
     const baseEl = this.fontElements[baseFontId] ?? this.fontElements[0]!
+    const defaultFontEl = this.fontElements[0]!
     const cloned = cloneElement(baseEl)
 
-    // Remove modeled font properties while preserving unmodeled ones (name, sz, family, scheme, strike, etc.).
+    // Remove modeled font properties while preserving unmodeled ones (family, charset, scheme, vertAlign, etc.).
+    const hasExplicitFamily = target?.fontFamily !== undefined
     cloned.children = cloned.children.filter((c) => {
       if (c.type !== 'element') return true
       const ln = getLocalName(c.name)
-      return ln !== 'b' && ln !== 'i' && ln !== 'u' && ln !== 'color'
+      if (hasExplicitFamily && ln === 'scheme') return false
+      return ln !== 'b' && ln !== 'i' && ln !== 'u' && ln !== 'strike' && ln !== 'sz' && ln !== 'name' && ln !== 'color'
     })
 
     if (target?.bold === true) {
@@ -826,6 +1027,21 @@ export class StyleBook {
     }
     if (target?.underline === true) {
       cloned.children.push(el('u'))
+    }
+    if (target?.strike === true) {
+      cloned.children.push(el('strike'))
+    }
+    if (target?.fontSize !== undefined) {
+      cloned.children.push(el('sz', { val: target.fontSize }))
+    } else {
+      const defaultSz = findChildLocal(defaultFontEl, 'sz')
+      if (defaultSz) cloned.children.push(cloneElement(defaultSz))
+    }
+    if (target?.fontFamily !== undefined) {
+      cloned.children.push(el('name', { val: target.fontFamily }))
+    } else {
+      const defaultName = findChildLocal(defaultFontEl, 'name')
+      if (defaultName) cloned.children.push(cloneElement(defaultName))
     }
     const argb = hexToArgb(target?.color)
     if (argb !== undefined) {
@@ -840,6 +1056,70 @@ export class StyleBook {
       return existing
     }
     return this.registerFontElement(cloned)
+  }
+
+  private ensureBorder(
+    baseBorderId: number,
+    currentModeledBorders: SpreadsheetCellBorders | undefined,
+    targetBorders: SpreadsheetCellBorders | undefined
+  ): number {
+    if (bordersEqual(currentModeledBorders, targetBorders)) {
+      return baseBorderId
+    }
+
+    const baseEl = this.borderElements[baseBorderId] ?? this.borderElements[0]!
+    const buildSideEl = (sideName: 'left' | 'right' | 'top' | 'bottom'): XmlElement => {
+      const curSide = currentModeledBorders?.[sideName]
+      const targetSide = targetBorders?.[sideName]
+      if (borderSidesEqual(curSide, targetSide)) {
+        const existingEl = findChildLocal(baseEl, sideName)
+        return existingEl ? cloneElement(existingEl) : el(sideName)
+      }
+      if (!targetSide) {
+        return el(sideName)
+      }
+      const argb = hexToArgb(targetSide.color)
+      const colorEl = argb !== undefined ? el('color', { rgb: argb }) : el('color', { auto: 1 })
+      return el(sideName, { style: targetSide.style }, [colorEl])
+    }
+
+    const existingDiag = findChildLocal(baseEl, 'diagonal')
+    const diagEl = existingDiag ? cloneElement(existingDiag) : el('diagonal')
+
+    // Canonical ECMA-376 CT_Border order: left -> right -> top -> bottom -> diagonal
+    const children: XmlElement[] = [
+      buildSideEl('left'),
+      buildSideEl('right'),
+      buildSideEl('top'),
+      buildSideEl('bottom'),
+      diagEl
+    ]
+
+    const attrs: Record<string, string> = { ...baseEl.attrs }
+    const hasAnyStyledSide = children.some((c) => {
+      const st = getAttrLocal(c, 'style')
+      return st !== undefined && st !== 'none' && st.length > 0
+    })
+    const hasDiagAttr =
+      attrs.diagonalUp === '1' ||
+      attrs.diagonalUp === 'true' ||
+      attrs.diagonalDown === '1' ||
+      attrs.diagonalDown === 'true'
+
+    if (!hasAnyStyledSide && !hasDiagAttr) {
+      const b0 = this.parsedBorders[0]
+      if (b0 && !b0.left && !b0.right && !b0.top && !b0.bottom && !b0.diagonal) {
+        return 0
+      }
+    }
+
+    const borderEl = el('border', attrs, children)
+    const key = canonicalXmlKey(borderEl)
+    const existing = this.borderKeyToIndex.get(key)
+    if (existing !== undefined) {
+      return existing
+    }
+    return this.registerBorderElement(borderEl)
   }
 
   private ensureFill(baseFillId: number, targetFillHex: string | undefined): number {
@@ -893,7 +1173,11 @@ export class StyleBook {
     const effectiveBorderId = baseXfInfo.applyBorder === false ? 0 : baseXfInfo.borderId
     const nextFontId = this.ensureFont(effectiveFontId, normalizedTarget)
     const nextFillId = this.ensureFill(effectiveFillId, normalizedTarget?.fill)
-    const nextBorderId = effectiveBorderId
+    const nextBorderId = this.ensureBorder(
+      effectiveBorderId,
+      currentModeled?.borders,
+      normalizedTarget?.borders
+    )
 
     const clonedXf = cloneElement(baseXfEl)
     clonedXf.attrs.numFmtId = String(nextNumFmtId)
@@ -928,7 +1212,7 @@ export class StyleBook {
       delete clonedXf.attrs.applyBorder
     }
 
-    // Patch <alignment> while preserving unmodeled attributes (vertical, indent, textRotation, etc.).
+    // Patch <alignment> while preserving unmodeled attributes (textRotation, shrinkToFit, readingOrder, etc.).
     const existingAlignEl = findChildLocal(clonedXf, 'alignment')
     const nextAlignAttrs: Record<string, string> = existingAlignEl
       ? { ...existingAlignEl.attrs }
@@ -938,6 +1222,18 @@ export class StyleBook {
       nextAlignAttrs.horizontal = normalizedTarget.align
     } else {
       delete nextAlignAttrs.horizontal
+    }
+
+    if (normalizedTarget?.valign !== undefined) {
+      nextAlignAttrs.vertical = normalizedTarget.valign === 'middle' ? 'center' : normalizedTarget.valign
+    } else {
+      delete nextAlignAttrs.vertical
+    }
+
+    if (normalizedTarget?.indent !== undefined && normalizedTarget.indent > 0) {
+      nextAlignAttrs.indent = String(normalizedTarget.indent)
+    } else {
+      delete nextAlignAttrs.indent
     }
 
     if (normalizedTarget?.wrap === true) {

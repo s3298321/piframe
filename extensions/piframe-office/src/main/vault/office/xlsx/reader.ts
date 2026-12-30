@@ -8,6 +8,7 @@ import { parseSqref } from '../../../../core/spreadsheet/refs'
 import type {
   OfficeFormatWarning,
   SpreadsheetAutoFilter,
+  SpreadsheetCellBorders,
   SpreadsheetCellData,
   SpreadsheetCellValue,
   SpreadsheetColumnFilter,
@@ -315,6 +316,8 @@ function parseWorksheet(
   const sharedFormulas = new Map<string, SharedFormulaMaster>()
   const hiddenRows: number[] = []
   const sheetDataEl = findChildLocal(wsRoot, 'sheetData')
+  const nonMasterXfMap = new Map<string, number>()
+
   if (sheetDataEl !== undefined) {
     let prevRowNumber = 0
 
@@ -348,15 +351,19 @@ function parseWorksheet(
         prevCol = col0
 
         const addr = formatA1(row0, col0)
-        if (nonMasterMerged.has(addr)) {
-          continue
-        }
-
         const sAttr = getAttrLocal(cEl, 's')
         const xfIdx =
           sAttr !== undefined && /^\d+$/.test(sAttr.trim())
             ? Number.parseInt(sAttr.trim(), 10)
             : undefined
+
+        if (nonMasterMerged.has(addr)) {
+          if (xfIdx !== undefined) {
+            nonMasterXfMap.set(addr, xfIdx)
+          }
+          continue
+        }
+
         const style = styleBook.extractCellStyle(xfIdx)
         const numFmt = styleBook.getNumFmt(xfIdx)
 
@@ -494,6 +501,67 @@ function parseWorksheet(
 
       if (rowHasPopulated) {
         maxRow = Math.max(maxRow, rowNumber)
+      }
+    }
+  }
+
+  // Reconcile perimeter borders of merged cells (Excel stores right/bottom borders on non-master perimeter cells).
+  for (const merge of merges) {
+    const masterAddr = formatA1(merge.startRow, merge.startCol)
+    const masterCell = cells[masterAddr]
+    const existingBorders = masterCell?.style?.borders
+    const reconciled: SpreadsheetCellBorders = existingBorders ? { ...existingBorders } : {}
+
+    const extractNonMasterBorders = (r: number, c: number): SpreadsheetCellBorders | undefined => {
+      if (r === merge.startRow && c === merge.startCol) return existingBorders
+      const xfIdx = nonMasterXfMap.get(formatA1(r, c))
+      return xfIdx !== undefined ? styleBook.extractCellStyle(xfIdx)?.borders : undefined
+    }
+
+    if (!reconciled.top) {
+      for (let c = merge.startCol; c <= merge.endCol; c++) {
+        const b = extractNonMasterBorders(merge.startRow, c)?.top
+        if (b) {
+          reconciled.top = b
+          break
+        }
+      }
+    }
+    if (!reconciled.left) {
+      for (let r = merge.startRow; r <= merge.endRow; r++) {
+        const b = extractNonMasterBorders(r, merge.startCol)?.left
+        if (b) {
+          reconciled.left = b
+          break
+        }
+      }
+    }
+    if (merge.endCol > merge.startCol) {
+      const rightFromEdge =
+        extractNonMasterBorders(merge.startRow, merge.endCol)?.right ??
+        extractNonMasterBorders(merge.endRow, merge.endCol)?.right
+      if (rightFromEdge) {
+        reconciled.right = rightFromEdge
+      }
+    }
+    if (merge.endRow > merge.startRow) {
+      const bottomFromEdge =
+        extractNonMasterBorders(merge.endRow, merge.startCol)?.bottom ??
+        extractNonMasterBorders(merge.endRow, merge.endCol)?.bottom
+      if (bottomFromEdge) {
+        reconciled.bottom = bottomFromEdge
+      }
+    }
+
+    if (Object.keys(reconciled).length > 0) {
+      if (masterCell) {
+        masterCell.style = { ...(masterCell.style ?? {}), borders: reconciled }
+      } else {
+        cells[masterAddr] = {
+          value: null,
+          display: '',
+          style: { borders: reconciled }
+        }
       }
     }
   }
