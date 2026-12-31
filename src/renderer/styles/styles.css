@@ -3799,7 +3799,7 @@ select.settings-override-select:disabled {
   overflow: hidden;
   max-height: 280px;
   overflow-y: auto;
-  background: var(--surface-2, var(--bg));
+  background: var(--settings-control-bg, var(--bg));
 }
 
 .dictionary-word-row {

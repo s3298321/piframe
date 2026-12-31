@@ -330,7 +330,8 @@ export function CellCodeEditor({
         EditorView.editable.of(!readOnly),
         ariaCompartment.current.of(
           EditorView.contentAttributes.of({
-            'aria-label': ariaLabelRef.current ?? `${language} cell editor`
+            'aria-label': ariaLabelRef.current ?? `${language} cell editor`,
+            spellcheck: language === 'markdown' ? 'true' : 'false'
           })
         ),
         ...languageExtensions,
@@ -419,7 +420,8 @@ export function CellCodeEditor({
     view.current?.dispatch({
       effects: ariaCompartment.current.reconfigure(
         EditorView.contentAttributes.of({
-          'aria-label': ariaLabel ?? `${language} cell editor`
+          'aria-label': ariaLabel ?? `${language} cell editor`,
+          spellcheck: language === 'markdown' ? 'true' : 'false'
         })
       )
     })
