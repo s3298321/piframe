@@ -63,7 +63,18 @@ const MIME_BY_EXT: Record<string, string> = {
   ogg: 'audio/ogg',
   woff: 'font/woff',
   woff2: 'font/woff2',
-  ttf: 'font/ttf'
+  ttf: 'font/ttf',
+  ico: 'image/x-icon',
+  wasm: 'application/wasm',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  flac: 'audio/flac',
+  otf: 'font/otf',
+  eot: 'application/vnd.ms-fontobject',
+  xml: 'application/xml; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  webmanifest: 'application/manifest+json',
+  map: 'application/json'
 }
 
 /** Extracts lowercase extension without leading dot, or "" for extensionless/dotfiles. */

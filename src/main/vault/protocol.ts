@@ -13,7 +13,9 @@ import {
   fromAssetUrl,
   fromChatMediaUrl,
   isPathInsideRoot,
+  normalizeRelPath,
   peekChatMediaStagingDir,
+  PIFRAME_ASSET_HOST,
   PIFRAME_ASSET_SCHEME,
   resolveVaultPath,
   VaultPathError
@@ -37,19 +39,90 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges'
 }
 
+const VAULT_ORIGIN_PREFIX = `${PIFRAME_ASSET_SCHEME}://${PIFRAME_ASSET_HOST}`
+
 /**
- * Strict no-network CSP for HTML assets (e.g. sandboxed interactive visualizations)
+ * Strict offline CSP for extension-data HTML (under `.pi/` or `.piframe/`)
  * served over `piframe-asset://vault/...`.
  */
-const SANDBOXED_HTML_CSP = [
-  "default-src 'self' piframe-asset:",
-  "script-src 'self' 'unsafe-inline' piframe-asset:",
-  "style-src 'self' 'unsafe-inline' piframe-asset:",
-  "img-src 'self' data: blob: piframe-asset:",
-  "media-src 'self' blob: piframe-asset:",
-  "font-src 'self' data: piframe-asset:",
-  "connect-src 'none'"
+export const EXTENSION_DATA_HTML_CSP = [
+  "default-src 'self' piframe-asset://vault",
+  "script-src 'self' 'unsafe-inline' piframe-asset://vault",
+  "style-src 'self' 'unsafe-inline' piframe-asset://vault",
+  "img-src 'self' data: blob: piframe-asset://vault",
+  "media-src 'self' blob: piframe-asset://vault",
+  "font-src 'self' data: piframe-asset://vault",
+  "connect-src 'none'",
+  "object-src 'none'",
+  "base-uri 'self' piframe-asset://vault",
+  "form-action 'none'"
 ].join('; ')
+
+/**
+ * Vault-only browser-parity CSP for standard vault HTML (outside `.pi/` and `.piframe/`)
+ * served over `piframe-asset://vault/...`.
+ */
+export const VAULT_HTML_CSP = [
+  "default-src 'self' piframe-asset://vault",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: piframe-asset://vault",
+  "style-src 'self' 'unsafe-inline' blob: piframe-asset://vault",
+  "img-src 'self' data: blob: piframe-asset://vault",
+  "media-src 'self' data: blob: piframe-asset://vault",
+  "font-src 'self' data: blob: piframe-asset://vault",
+  "connect-src 'self' data: blob: piframe-asset://vault",
+  "worker-src 'self' blob: piframe-asset://vault",
+  "frame-src 'self' blob: piframe-asset://vault",
+  "object-src 'none'",
+  "base-uri 'self' piframe-asset://vault",
+  "form-action 'self' piframe-asset://vault"
+].join('; ')
+
+/** Returns true iff normalized `relPath` targets `.pi`, `.piframe`, or a descendant of either. */
+export function isVaultInternalRelPath(relPath: string): boolean {
+  let normalized: string
+  try {
+    normalized = normalizeRelPath(relPath)
+  } catch {
+    return false
+  }
+  const lower = normalized.toLowerCase()
+  return (
+    lower === '.pi' ||
+    lower === '.piframe' ||
+    lower.startsWith('.pi/') ||
+    lower.startsWith('.piframe/')
+  )
+}
+
+function getHtmlCsp(relPath: string): string {
+  return isVaultInternalRelPath(relPath) ? EXTENSION_DATA_HTML_CSP : VAULT_HTML_CSP
+}
+
+function isVaultOriginHeader(value: string | null): boolean {
+  if (!value) {
+    return false
+  }
+  const lower = value.trim().toLowerCase()
+  return (
+    lower === VAULT_ORIGIN_PREFIX ||
+    lower.startsWith(`${VAULT_ORIGIN_PREFIX}/`) ||
+    lower.startsWith(`${VAULT_ORIGIN_PREFIX}?`) ||
+    lower.startsWith(`${VAULT_ORIGIN_PREFIX}#`)
+  )
+}
+
+function parseVaultRefererRelPath(request: Request): string | null {
+  const referer = request.headers.get('referer')
+  if (!referer) {
+    return null
+  }
+  const trimmed = referer.trim()
+  if (!isVaultOriginHeader(trimmed)) {
+    return null
+  }
+  const normalized = `${VAULT_ORIGIN_PREFIX}${trimmed.slice(VAULT_ORIGIN_PREFIX.length)}`
+  return fromAssetUrl(normalized)
+}
 
 function isHtmlAssetExtension(ext: string): boolean {
   return ext === 'html' || ext === 'htm'
@@ -101,6 +174,8 @@ export type ProtectedAssetReader = (relPath: string) => VaultFileLayerAssetResul
 
 export interface PiframeAssetHandlerOptions {
   readProtectedAsset?: ProtectedAssetReader
+  /** Returns true when `relPath` refers to a protected file or folder. */
+  isProtectedPath?: (relPath: string) => boolean
   /** Override for ephemeral chat-media temp directory (defaults to `os.tmpdir()/piframe-chat-media`). */
   chatMediaDir?: string
 }
@@ -171,6 +246,12 @@ export function createPiframeAssetHandler(
 
     const chatMediaFileName = fromChatMediaUrl(request.url)
     if (chatMediaFileName !== null) {
+      if (
+        isVaultOriginHeader(request.headers.get('referer')) ||
+        isVaultOriginHeader(request.headers.get('origin'))
+      ) {
+        return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
+      }
       const stagingDir = peekChatMediaStagingDir(options?.chatMediaDir)
       if (!stagingDir) {
         return new Response('Not found', { status: 404, headers: CORS_HEADERS })
@@ -231,6 +312,14 @@ export function createPiframeAssetHandler(
       return new Response('Forbidden asset URL', { status: 403, headers: CORS_HEADERS })
     }
 
+    // Standard vault HTML must not read internal .pi/ or .piframe/ files.
+    if (isVaultInternalRelPath(relPath)) {
+      const refRel = parseVaultRefererRelPath(request)
+      if (refRel !== null && !isVaultInternalRelPath(refRel)) {
+        return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
+      }
+    }
+
     // Intercept protected vault files before disk lookup.
     if (options?.readProtectedAsset) {
       let protectedResult: VaultFileLayerAssetResult | null = null
@@ -249,6 +338,12 @@ export function createPiframeAssetHandler(
             headers: { ...CORS_HEADERS, 'Cache-Control': 'no-store' }
           })
         }
+        if (protectedResult.isProtected) {
+          const refRel = parseVaultRefererRelPath(request)
+          if (refRel !== null && options.isProtectedPath && !options.isProtectedPath(refRel)) {
+            return new Response('Forbidden', { status: 403, headers: CORS_HEADERS })
+          }
+        }
         const ext = getFileExtension(relPath)
         const contentType = getMediaMimeType(ext) ?? 'application/octet-stream'
         return buildBufferAssetResponse(
@@ -256,7 +351,7 @@ export function createPiframeAssetHandler(
           protectedResult.bytes,
           contentType,
           protectedResult.isProtected ? 'no-store' : 'no-cache',
-          isHtmlAssetExtension(ext) ? SANDBOXED_HTML_CSP : undefined
+          isHtmlAssetExtension(ext) ? getHtmlCsp(relPath) : undefined
         )
       }
     }
@@ -293,7 +388,7 @@ export function createPiframeAssetHandler(
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
-      ...(isHtmlAssetExtension(ext) ? { 'Content-Security-Policy': SANDBOXED_HTML_CSP } : {})
+      ...(isHtmlAssetExtension(ext) ? { 'Content-Security-Policy': getHtmlCsp(relPath) } : {})
     })
 
     if (request.method === 'HEAD') {
