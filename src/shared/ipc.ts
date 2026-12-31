@@ -19,6 +19,8 @@ import type {
   DictationTranscribeArgs,
   DictationTranscribeResult,
   DiscoveredEndpointModel,
+  EditorContextMenuAction,
+  EditorContextMenuPayload,
   ExtensionCommandInfo,
   ExtensionDialogResponse,
   ExtensionSecretStatus,
@@ -64,6 +66,7 @@ import type {
   PiStreamEvent,
   PiStreamingBehavior,
   PiThinkingLevel,
+  ProviderSubscriptionLimits,
   PiframeExtensionDescriptor,
   PiframeExtensionEvent,
   PiframeExtensionSettingsChangedEvent,
@@ -72,6 +75,8 @@ import type {
   PiframeSettingsScope,
   ResolvedPiframeSettings,
   SessionClaimResult,
+  SpellcheckAddWordResult,
+  SpellcheckState,
   StagedChatMediaResult,
   TerminalCreateOptions,
   TerminalDataEvent,
@@ -209,6 +214,7 @@ export const IPC_CHANNELS = {
     getPendingChatBlockRequest: 'pi:getPendingChatBlockRequest',
     respondChatBlockRequest: 'pi:respondChatBlockRequest',
     getLiveState: 'pi:getLiveState',
+    refreshSubscriptionLimits: 'pi:refreshSubscriptionLimits',
     listModels: 'pi:listModels',
     setModel: 'pi:setModel',
     setThinkingLevel: 'pi:setThinkingLevel',
@@ -282,6 +288,15 @@ export const IPC_CHANNELS = {
     onExit: 'terminal:exit',
     onToggle: 'terminal:toggle',
     setVisibility: 'terminal:setVisibility'
+  },
+  spellcheck: {
+    getState: 'spellcheck:getState',
+    setEnabled: 'spellcheck:setEnabled',
+    addWord: 'spellcheck:addWord',
+    removeWord: 'spellcheck:removeWord',
+    executeContextAction: 'spellcheck:executeContextAction',
+    onChanged: 'spellcheck:changed',
+    onContextMenu: 'spellcheck:contextMenu'
   }
 } as const
 
@@ -459,6 +474,10 @@ export interface PiframeApi {
       response: ChatBlockResponse
     ) => Promise<boolean>
     getLiveState: (sessionId?: string) => Promise<PiLiveState | null>
+    refreshSubscriptionLimits: (
+      providerId?: string,
+      force?: boolean
+    ) => Promise<ProviderSubscriptionLimits | null>
     listModels: (sessionId?: string) => Promise<PiModelInfo[]>
     setModel: (sessionId: string, provider: string, modelId: string) => Promise<PiSessionSummary>
     setThinkingLevel: (sessionId: string, level: PiThinkingLevel) => Promise<PiSessionSummary>
@@ -579,6 +598,15 @@ export interface PiframeApi {
     onData: (handler: (event: TerminalDataEvent) => void) => () => void
     onExit: (handler: (event: TerminalExitEvent) => void) => () => void
     onToggle: (handler: () => void) => () => void
+  }
+  spellcheck: {
+    getState: () => Promise<SpellcheckState>
+    setEnabled: (enabled: boolean) => Promise<SpellcheckState>
+    addWord: (word: string) => Promise<SpellcheckAddWordResult>
+    removeWord: (word: string) => Promise<SpellcheckState>
+    executeContextAction: (action: EditorContextMenuAction) => Promise<void>
+    onChanged: (handler: (state: SpellcheckState) => void) => () => void
+    onContextMenu: (handler: (payload: EditorContextMenuPayload) => void) => () => void
   }
 }
 

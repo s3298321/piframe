@@ -603,4 +603,33 @@ describe('piframe-notebook renderer UI (mount)', () => {
     })
     container.remove()
   })
+
+  it('enables spellcheck on Markdown cells while keeping Python code cells opted out', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const mock = createMockContext()
+
+    await act(async () => {
+      cleanups.push(mount(container, mock.ctx))
+    })
+    await flushUi()
+
+    const codeContent = container.querySelector<HTMLElement>(
+      '[data-cell-id="code-cell"] .cm-content'
+    )
+    expect(codeContent?.getAttribute('spellcheck')).toBe('false')
+
+    // Enter editing mode on the markdown cell
+    const editMdBtn = container.querySelector<HTMLButtonElement>(
+      '[data-cell-id="md-cell"] button[aria-label="Edit markdown"]'
+    )
+    expect(editMdBtn).not.toBeNull()
+    await act(async () => {
+      editMdBtn!.click()
+    })
+    await flushUi()
+
+    const mdContent = container.querySelector<HTMLElement>('[data-cell-id="md-cell"] .cm-content')
+    expect(mdContent?.getAttribute('spellcheck')).toBe('true')
+  })
 })

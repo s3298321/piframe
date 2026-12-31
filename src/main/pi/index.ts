@@ -9,6 +9,17 @@ export {
   type PiBuiltInExtensionsOptions
 } from './builtin-extensions'
 export {
+  createSubscriptionLimitsObserverExtension,
+  decodeJwtAccountId,
+  DEFAULT_SUBSCRIPTION_LIMIT_ADAPTERS,
+  formatWindowLabel,
+  openAiSubscriptionAdapter,
+  type SubscriptionLimitAdapter,
+  type SubscriptionLimitFetchContext,
+  SubscriptionLimitsTracker,
+  type SubscriptionLimitsTrackerOptions
+} from './subscription-limits'
+export {
   createAwarenessExtension,
   createNavigationExtension
 } from './workspace-extensions'

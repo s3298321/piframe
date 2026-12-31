@@ -56,6 +56,7 @@ import {
 } from '../extensions/ExtensionHost'
 import { collectSortedExtensionSettingsTabs } from '../extensions/useExtensions'
 import CodemodeSettingsTab from './CodemodeSettingsTab'
+import DictionarySettingsTab from './DictionarySettingsTab'
 import McpSettingsTab from './McpSettingsTab'
 
 export type SettingsTab = SettingsTabId
@@ -105,6 +106,7 @@ const LEADING_BUILTIN_TABS: ReadonlyArray<{
   { id: 'providers', label: 'Providers', icon: 'key' },
   { id: 'chat', label: 'Chat', icon: 'sparkles' },
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
+  { id: 'dictionary', label: 'Dictionary', icon: 'book' },
   { id: 'extensions', label: 'Extensions', icon: 'puzzle' },
   { id: 'mcp', label: 'MCP', icon: 'server' },
   { id: 'codemode', label: 'Codemode', icon: 'terminal' }
@@ -1336,6 +1338,7 @@ export default function SettingsModal({
             {activeBuiltinTab &&
               tab !== 'chat' &&
               tab !== 'appearance' &&
+              tab !== 'dictionary' &&
               tab !== 'extensions' &&
               tab !== 'mcp' &&
               tab !== 'codemode' &&
@@ -2907,6 +2910,9 @@ export default function SettingsModal({
                 )}
               </div>
             )}
+
+            {/* ==================== DICTIONARY TAB ==================== */}
+            {tab === 'dictionary' && <DictionarySettingsTab />}
 
             {/* ==================== UPDATES TAB ==================== */}
             {tab === 'updates' && (

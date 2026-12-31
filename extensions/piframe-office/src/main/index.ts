@@ -11,8 +11,18 @@
 
 import { statSync } from 'node:fs'
 import path from 'node:path'
+import {
+  clearSpreadsheetDirtyIfVersionMatches,
+  getLiveSpreadsheetView,
+  getSpreadsheetDirtyInfo,
+  resolveSpreadsheetSaveRequest,
+  setLiveSpreadsheetView,
+  setSpreadsheetDirty,
+  trackSpreadsheetWrite
+} from '../shared/spreadsheet-view-state'
 import type {
   DocumentWritePayload,
+  FileTreeContextAction,
   OfficeExportPdfResult,
   OfficeSaveCopyPayload,
   PiframeMainContext,
@@ -22,6 +32,7 @@ import { getFileExtension } from './vault/files'
 import {
   buildPrintableDocumentHtml,
   convertOfficeToModern,
+  createOfficeFileInFolder,
   defaultPdfExportPath,
   extractOfficePlainText,
   readOfficeFile,
@@ -35,7 +46,24 @@ import {
   buildPrintableSpreadsheetHtml,
   loadElectronModule
 } from './vault/office/pdf-export'
-import { normalizeRelPath, resolveVaultPath, VaultPathError } from './vault/paths'
+import {
+  isInsideReservedDir,
+  normalizeRelPath,
+  resolveVaultPath,
+  VaultPathError
+} from './vault/paths'
+
+const FILE_LAYER_LOCKED_MARKER = 'PIFRAME_FILE_LAYER_LOCKED:'
+
+const FOLDER_CREATE_CONTEXT_ACTIONS: FileTreeContextAction[] = [
+  { id: 'new-excel', label: 'New Excel document here', icon: 'table' },
+  { id: 'new-word', label: 'New Word document here', icon: 'fileText' }
+]
+
+const ROOT_CREATE_CONTEXT_ACTIONS: FileTreeContextAction[] = [
+  { id: 'new-excel', label: 'New Excel document', icon: 'table' },
+  { id: 'new-word', label: 'New Word document', icon: 'fileText' }
+]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -209,9 +237,48 @@ export function activate(ctx: PiframeMainContext): () => void {
     const vaultPath = requireVaultPath(ctx)
     const obj = requireParamsObject(params, 'office.writeSpreadsheet')
     const relPath = requireStringParam(obj, 'relPath', 'office.writeSpreadsheet')
+    const normalized = normalizeRelPath(relPath)
     const workbook = validateWorkbookPayload(obj.workbook, 'office.writeSpreadsheet')
     const expectedHash = parseExpectedHash(obj, 'office.writeSpreadsheet')
-    return await writeOfficeSpreadsheet(vaultPath, relPath, workbook, expectedHash, ctx.files)
+    const unmountMountId = typeof obj.unmountMountId === 'string' ? obj.unmountMountId : undefined
+    return await trackSpreadsheetWrite(vaultPath, normalized, async () => {
+      const preWriteVersion = getSpreadsheetDirtyInfo(vaultPath, normalized).version
+      try {
+        const result = await writeOfficeSpreadsheet(
+          vaultPath,
+          normalized,
+          workbook,
+          expectedHash,
+          ctx.files
+        )
+        if (result.status === 'ok') {
+          if (unmountMountId) {
+            setSpreadsheetDirty(vaultPath, normalized, false, {
+              mountId: unmountMountId,
+              unmounted: true
+            })
+          } else {
+            clearSpreadsheetDirtyIfVersionMatches(vaultPath, normalized, preWriteVersion)
+          }
+        } else if (unmountMountId) {
+          setSpreadsheetDirty(vaultPath, normalized, true, {
+            mountId: unmountMountId,
+            unmounted: true,
+            error: 'Spreadsheet changed on disk before unsaved edits could be flushed on close.'
+          })
+        }
+        return result
+      } catch (cause: unknown) {
+        if (unmountMountId) {
+          setSpreadsheetDirty(vaultPath, normalized, true, {
+            mountId: unmountMountId,
+            unmounted: true,
+            error: cause instanceof Error ? cause.message : String(cause)
+          })
+        }
+        throw cause
+      }
+    })
   })
 
   ctx.registerRpc('office.convertToModern', async (params) => {
@@ -331,7 +398,131 @@ export function activate(ctx: PiframeMainContext): () => void {
     return { status: 'ok', filePath: writtenPath }
   })
 
+  ctx.registerRpc('office.setSpreadsheetView', (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.setSpreadsheetView')
+    const relPath = requireStringParam(obj, 'relPath', 'office.setSpreadsheetView')
+    const normalized = normalizeRelPath(relPath)
+    const sheetIndex =
+      typeof obj.sheetIndex === 'number' && Number.isInteger(obj.sheetIndex) && obj.sheetIndex >= 0
+        ? obj.sheetIndex
+        : 0
+    const sheetName = requireStringParam(obj, 'sheetName', 'office.setSpreadsheetView')
+    const source = obj.source === 'agent' ? 'agent' : 'user'
+    return setLiveSpreadsheetView(vaultPath, normalized, { sheetIndex, sheetName, source })
+  })
+
+  ctx.registerRpc('office.getSpreadsheetView', (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.getSpreadsheetView')
+    const relPath = requireStringParam(obj, 'relPath', 'office.getSpreadsheetView')
+    const normalized = normalizeRelPath(relPath)
+    return getLiveSpreadsheetView(vaultPath, normalized)
+  })
+
+  ctx.registerRpc('office.setSpreadsheetDirty', (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.setSpreadsheetDirty')
+    const relPath = requireStringParam(obj, 'relPath', 'office.setSpreadsheetDirty')
+    const normalized = normalizeRelPath(relPath)
+    const dirty = Boolean(obj.dirty)
+    const mountId = typeof obj.mountId === 'string' && obj.mountId.length > 0 ? obj.mountId : undefined
+    const seq = typeof obj.seq === 'number' ? obj.seq : undefined
+    const claimMount = Boolean(obj.claimMount)
+    const unmounted = Boolean(obj.unmounted)
+    const error = typeof obj.error === 'string' && obj.error.trim().length > 0 ? obj.error : undefined
+    const legacyRevision = typeof obj.revision === 'number' ? obj.revision : undefined
+
+    const recordedRevision =
+      mountId || claimMount || unmounted
+        ? setSpreadsheetDirty(vaultPath, normalized, dirty, {
+            mountId,
+            seq,
+            claimMount,
+            unmounted,
+            error
+          })
+        : setSpreadsheetDirty(vaultPath, normalized, dirty, legacyRevision)
+    return { relPath: normalized, dirty, revision: recordedRevision }
+  })
+
+  ctx.registerRpc('office.reportSpreadsheetSaveResult', (params) => {
+    const vaultPath = requireVaultPath(ctx)
+    const obj = requireParamsObject(params, 'office.reportSpreadsheetSaveResult')
+    const relPath = requireStringParam(obj, 'relPath', 'office.reportSpreadsheetSaveResult')
+    const normalized = normalizeRelPath(relPath)
+    const requestId = requireStringParam(obj, 'requestId', 'office.reportSpreadsheetSaveResult')
+    const ok = Boolean(obj.ok)
+    const error = typeof obj.error === 'string' && obj.error.trim().length > 0 ? obj.error : undefined
+    const mountId = typeof obj.mountId === 'string' && obj.mountId.length > 0 ? obj.mountId : undefined
+    const seq = typeof obj.seq === 'number' ? obj.seq : undefined
+    const resolved = resolveSpreadsheetSaveRequest(
+      requestId,
+      ok ? { ok: true } : { ok: false, error },
+      { vaultPath, relPath: normalized }
+    )
+    if (resolved && ok) {
+      if (mountId) {
+        setSpreadsheetDirty(vaultPath, normalized, false, { mountId, seq })
+      } else {
+        const rev =
+          typeof obj.revision === 'number'
+            ? obj.revision
+            : getSpreadsheetDirtyInfo(vaultPath, normalized).version
+        setSpreadsheetDirty(vaultPath, normalized, false, rev)
+      }
+    }
+    return { relPath: normalized, requestId, resolved }
+  })
+
+  const unregisterContextActions = ctx.registerFileTreeContextActions?.({
+    getContextActions: (_vaultPath, node) => {
+      if (node.kind !== 'folder') return []
+      try {
+        const normalized = normalizeRelPath(node.path, { allowEmpty: true })
+        if (!normalized || isInsideReservedDir(normalized)) {
+          return []
+        }
+      } catch {
+        return []
+      }
+      return FOLDER_CREATE_CONTEXT_ACTIONS
+    },
+    getRootContextActions: () => ROOT_CREATE_CONTEXT_ACTIONS,
+    runContextAction: async (vaultPath, actionId, logicalRelPath) => {
+      const format =
+        actionId === 'new-excel' ? 'xlsx' : actionId === 'new-word' ? 'docx' : null
+      if (!format) {
+        return { status: 'error', message: `Unknown Office context action: ${actionId}` }
+      }
+      try {
+        const created = await createOfficeFileInFolder(
+          vaultPath,
+          logicalRelPath,
+          format,
+          ctx.files
+        )
+        return {
+          status: 'ok',
+          openPath: created.relPath,
+          renamePath: created.relPath
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        if (message.includes(FILE_LAYER_LOCKED_MARKER)) {
+          return {
+            status: 'needs_auth',
+            mode: 'unlock',
+            reason: message
+          }
+        }
+        return { status: 'error', message }
+      }
+    }
+  })
+
   return () => {
+    unregisterContextActions?.()
     // RPC handlers are cleaned up by PiframeExtensionManager on reload/dispose.
   }
 }

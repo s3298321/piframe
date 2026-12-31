@@ -71,4 +71,52 @@ describe('Chat layout CSS constraints', () => {
     expect(stylesCss).toMatch(/\.app\s*\{[^}]*overflow:\s*clip;/)
     expect(stylesCss).toMatch(/\.writing-sidebar-body\s*\{[^}]*overflow:\s*clip;/)
   })
+
+  it('styles collapsible reasoning traces as a quiet disclosure with a capped scrollable muted body and reduced-motion override', () => {
+    const chatCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/chat-presentation.css'),
+      'utf8'
+    )
+
+    expect(chatCss).toMatch(
+      /\.chat-thinking-toggle\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*color:\s*var\(--muted\);/
+    )
+    expect(chatCss).toMatch(
+      /\.chat-thinking-body\s*\{[^}]*color:\s*var\(--muted\);[^}]*max-height:\s*220px;[^}]*overflow-y:\s*auto;/
+    )
+    // Must outrank .chat-turn.assistant .prose (0,3,0) imported later in styles.css so 0.78rem applies.
+    expect(chatCss).toMatch(
+      /\.chat-turn\.assistant\s+\.chat-thinking-body\s+\.chat-body\.prose\s*\{[^}]*font-size:\s*inherit;/
+    )
+    expect(chatCss).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.chat-thinking-toggle[\s\S]*?\.chat-thinking\.streaming\s+\.chat-thinking-label[\s\S]*?animation:\s*none;[\s\S]*?transition:\s*none;/
+    )
+  })
+
+  it('styles provider subscription limit bars with theme accent, warning, and error variables', () => {
+    const stylesCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/styles.css'),
+      'utf8'
+    )
+
+    expect(stylesCss).toMatch(/\.sidechat-sub-limits\s*\{/)
+    expect(stylesCss).toMatch(/\.sidechat-sub-limit-bar\s*\{/)
+    expect(stylesCss).toMatch(/\.sidechat-sub-limit-fill\s*\{[^}]*background:\s*var\(--accent\);/)
+    expect(stylesCss).toMatch(/\.sidechat-sub-limit-fill\.warning\s*\{[^}]*background:\s*var\(--warn\);/)
+    expect(stylesCss).toMatch(/\.sidechat-sub-limit-fill\.exceeded\s*\{[^}]*background:\s*var\(--err\);/)
+  })
+
+  it('styles chat prose links with blue theme color and subtle resting underline', () => {
+    const chatCss = readFileSync(
+      path.resolve(__dirname, '../../src/renderer/styles/chat-presentation.css'),
+      'utf8'
+    )
+
+    expect(chatCss).toMatch(
+      /\.chat-turn\s+\.prose\s+a\s*\{[^}]*color:\s*var\(--status-unread,\s*#5ea8ff\);[^}]*text-decoration:\s*underline;/
+    )
+    expect(chatCss).toMatch(
+      /\.chat-turn\s+\.prose\s+a:hover\s*\{[^}]*text-decoration-color:\s*currentColor;/
+    )
+  })
 })

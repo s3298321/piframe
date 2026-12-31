@@ -47,6 +47,16 @@ describe('shared contracts', () => {
     expect(IPC_CHANNELS.app.installUpdate).toBe('app:installUpdate')
     expect(IPC_CHANNELS.app.onUpdateChanged).toBe('app:updateChanged')
     expect(BUILTIN_SETTINGS_TAB_IDS.slice(-2)).toEqual(['updates', 'about'])
+    expect(BUILTIN_SETTINGS_TAB_IDS.indexOf('dictionary')).toBe(
+      BUILTIN_SETTINGS_TAB_IDS.indexOf('appearance') + 1
+    )
+    expect(IPC_CHANNELS.spellcheck.getState).toBe('spellcheck:getState')
+    expect(IPC_CHANNELS.spellcheck.setEnabled).toBe('spellcheck:setEnabled')
+    expect(IPC_CHANNELS.spellcheck.addWord).toBe('spellcheck:addWord')
+    expect(IPC_CHANNELS.spellcheck.removeWord).toBe('spellcheck:removeWord')
+    expect(IPC_CHANNELS.spellcheck.executeContextAction).toBe('spellcheck:executeContextAction')
+    expect(IPC_CHANNELS.spellcheck.onChanged).toBe('spellcheck:changed')
+    expect(IPC_CHANNELS.spellcheck.onContextMenu).toBe('spellcheck:contextMenu')
     expect(IPC_CHANNELS.dictation.listProviders).toBe('dictation:listProviders')
     expect(IPC_CHANNELS.dictation.begin).toBe('dictation:begin')
     expect(IPC_CHANNELS.dictation.connect).toBe('dictation:connect')
@@ -75,6 +85,9 @@ describe('shared contracts', () => {
     expect(DEFAULT_VAULT_SETTINGS.dictationModel).toBeNull()
     expect(DEFAULT_VAULT_SETTINGS.terminalOpen).toBe(false)
     expect(DEFAULT_VAULT_SETTINGS.terminalHeight).toBe(260)
+    expect(DEFAULT_VAULT_SETTINGS.spellcheckEnabled).toBe(true)
+    expect(PIFRAME_SETTING_KEYS).toContain('spellcheckEnabled')
+    expect(SHARED_VAULT_SETTING_KEYS).toContain('spellcheckEnabled')
   })
 
   it('allows module/blob Web Workers and WASM codecs in renderer CSP without loosening eval', () => {
@@ -100,6 +113,17 @@ describe('shared contracts', () => {
     expect(css).toContain('.left-ribbon-item.is-dragging')
     expect(css).toContain('.left-ribbon-item.is-settling')
     expect(css).toContain('prefers-reduced-motion: reduce')
+  })
+
+  it('uses visible var(--err) token instead of white --err-fg for dictionary validation errors', () => {
+    const css = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/styles/styles.css'),
+      'utf8'
+    )
+    const match = css.match(/\.dictionary-feedback-error\s*\{[^}]*\}/)
+    expect(match).not.toBeNull()
+    expect(match![0]).toContain('var(--err)')
+    expect(match![0]).not.toContain('--err-fg')
   })
 
   it('defines unified frosted-grain shell canvas and borderless rounded workspace card', () => {

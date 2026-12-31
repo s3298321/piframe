@@ -24,6 +24,7 @@ import {
   type ChatQuote,
   type CustomProviderApi,
   type CustomProviderConfig,
+  type EditorContextMenuAction,
   type ExtensionDialogResponse,
   type ExtensionSettingsReadScope,
   type ExtensionSettingsScope,
@@ -61,12 +62,21 @@ import {
   type InstalledWorkspaceDescriptor
 } from './navigation/coordinator'
 import { cleanupChatMediaStagingDir, PiAuthManager, PiSdkService } from './pi'
+import {
+  SpellcheckService,
+  buildEditorContextMenuPayload,
+  executeEditorContextMenuAction
+} from './spellcheck'
 import { TerminalManager } from './terminal'
 import {
   PIFRAME_ASSET_SCHEME_PRIVILEGE,
   registerPiframeAssetProtocol,
   scaffoldExampleVault,
+  shouldBlockVaultFrameNavigation,
+  shouldBlockVaultFrameRequest,
   UNREGISTERED_FILE_LAYER_STATUS,
+  VAULT_ASSET_ORIGIN,
+  VaultFrameTrustTracker,
   VaultManager,
   VaultPathError
 } from './vault'
@@ -126,6 +136,7 @@ protocol.registerSchemesAsPrivileged([
 const windows = new Set<BrowserWindow>()
 const windowContexts = new Map<number, WindowContextInfo>()
 const terminalOpenByWindow = new Map<number, boolean>()
+const vaultFrameTrustTracker = new VaultFrameTrustTracker()
 let transitioningWelcomeWindow: BrowserWindow | null = null
 const opaqueWindows = new WeakSet<BrowserWindow>()
 let vaultOpenInFlight: Promise<VaultState> | null = null
@@ -138,6 +149,7 @@ let extensionManager: PiframeExtensionManager | null = null
 let piService: PiSdkService | null = null
 let voiceService: VoiceService | null = null
 let dictationService: DictationService | null = null
+let spellcheckService: SpellcheckService | null = null
 let terminalManager: TerminalManager | null = null
 let menuController: ApplicationMenuController | null = null
 let appUpdater: AppUpdater | null = null
@@ -392,6 +404,17 @@ function requireVaultManager(): VaultManager {
   return vaultManager
 }
 
+async function clearVaultAssetOriginStorage(): Promise<void> {
+  try {
+    if (!app.isReady()) return
+    const defaultSession = session?.defaultSession
+    if (!defaultSession || typeof defaultSession.clearStorageData !== 'function') return
+    await defaultSession.clearStorageData({ origin: VAULT_ASSET_ORIGIN })
+  } catch {
+    // Best-effort storage clearing.
+  }
+}
+
 function requireAuthManager(): PiAuthManager {
   if (!authManager) {
     authManager = new PiAuthManager({
@@ -436,6 +459,8 @@ function requireExtensionManager(): PiframeExtensionManager {
           vaultManager?.onFileLayerStatusChanged(listener) ?? (() => {}),
         lockFileLayer: () => {
           vaultManager?.lockFileLayer()
+          vaultFrameTrustTracker.clearAll()
+          void clearVaultAssetOriginStorage()
         },
         registerContextActionProvider: (extensionId, provider) =>
           requireVaultManager().registerContextActionProvider(extensionId, provider)
@@ -714,6 +739,8 @@ async function openVaultWithLifecycleInner(
     await piService.waitForPackageMutations().catch(() => undefined)
   }
   await disposePiService()
+  vaultFrameTrustTracker.clearAll()
+  await clearVaultAssetOriginStorage()
 
   let state: VaultState
   try {
@@ -854,6 +881,10 @@ function initializeServices(): void {
     broadcastToWindows(IPC_CHANNELS.vault.onSettingsChanged, sharedPatch)
   })
   unsubFileLayerStatus = vm.onFileLayerStatusChanged((status) => {
+    if (status.registered && status.locked) {
+      vaultFrameTrustTracker.clearAll()
+      void clearVaultAssetOriginStorage()
+    }
     broadcastToWindows(IPC_CHANNELS.vault.onFileLayerStatusChanged, status)
   })
 
@@ -876,6 +907,18 @@ function initializeServices(): void {
   dictationService = new DictationService({
     getAuth: async () => requireAuthManager(),
     getSettings: () => (vm.getVaultPath() === null ? null : vm.getSettings())
+  })
+
+  spellcheckService = new SpellcheckService({
+    session: session.defaultSession,
+    getEnabled: () => vm.getScopedSettings().globalSettings.spellcheckEnabled ?? true,
+    setEnabled: (enabled) => {
+      vm.updateSettings({ spellcheckEnabled: enabled }, 'global')
+      broadcastToWindows(IPC_CHANNELS.vault.onSettingsChanged, { spellcheckEnabled: enabled })
+    },
+    onChanged: (state) => {
+      broadcastToWindows(IPC_CHANNELS.spellcheck.onChanged, state)
+    }
   })
 
   terminalManager = new TerminalManager({
@@ -985,6 +1028,16 @@ async function shutdownServices(): Promise<void> {
     } catch {
       // Best-effort cleanup during shutdown.
     }
+    try {
+      vaultFrameTrustTracker.clearAll()
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
+    try {
+      await clearVaultAssetOriginStorage()
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
     cleanupChatMediaStagingDir()
   })()
   return shutdownPromise
@@ -1043,6 +1096,9 @@ function registerIpcHandlers(): void {
       if (patch.dictationProvider !== undefined || patch.dictationModel !== undefined) {
         dictationService?.stop(true)
       }
+      if (patch.spellcheckEnabled !== undefined) {
+        spellcheckService?.syncEnabledFromSettings()
+      }
       const sharedPatch = extractSharedSettingsPatch(patch, updated)
       if (Object.keys(sharedPatch).length > 0) {
         broadcastToWindows(IPC_CHANNELS.vault.onSettingsChanged, sharedPatch, {
@@ -1077,8 +1133,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.vault.getFileLayerStatus, () =>
     requireVaultManager().getFileLayerStatus()
   )
-  ipcMain.handle(IPC_CHANNELS.vault.lockFileLayer, () => {
+  ipcMain.handle(IPC_CHANNELS.vault.lockFileLayer, async () => {
     requireVaultManager().lockFileLayer()
+    vaultFrameTrustTracker.clearAll()
+    await clearVaultAssetOriginStorage()
   })
   ipcMain.handle(IPC_CHANNELS.vault.getNodeContextActions, async (_event, relPath: string) =>
     requireVaultManager().getNodeContextActions(relPath)
@@ -1207,9 +1265,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.pi.setApiKey, async (_event, providerId: string, apiKey: string) =>
     requireAuthManager().setApiKey(providerId, apiKey)
   )
-  ipcMain.handle(IPC_CHANNELS.pi.logoutProvider, async (_event, providerId: string) =>
-    requireAuthManager().logoutProvider(providerId)
-  )
+  ipcMain.handle(IPC_CHANNELS.pi.logoutProvider, async (_event, providerId: string) => {
+    const info = await requireAuthManager().logoutProvider(providerId)
+    piService?.clearSubscriptionLimits(providerId)
+    return info
+  })
   ipcMain.handle(IPC_CHANNELS.pi.startOAuthLogin, async (_event, providerId: string) =>
     requireAuthManager().startOAuthLogin(providerId)
   )
@@ -1475,6 +1535,13 @@ function registerIpcHandlers(): void {
     if (requireVaultManager().getVaultPath() === null) return null
     return ensurePiService().getLiveState(sessionId)
   })
+  ipcMain.handle(
+    IPC_CHANNELS.pi.refreshSubscriptionLimits,
+    async (_event, providerId?: string, force?: boolean) => {
+      if (requireVaultManager().getVaultPath() === null) return null
+      return ensurePiService().refreshSubscriptionLimits(providerId, Boolean(force))
+    }
+  )
   ipcMain.handle(IPC_CHANNELS.pi.listModels, async () => ensurePiService().listModels())
   ipcMain.handle(
     IPC_CHANNELS.pi.setModel,
@@ -1713,6 +1780,31 @@ function registerIpcHandlers(): void {
       syncMenuForWindow(focused)
     }
   })
+
+  // --- spellcheck.* ---
+  ipcMain.handle(IPC_CHANNELS.spellcheck.getState, () => {
+    if (!spellcheckService) throw new Error('SpellcheckService is not initialized.')
+    return spellcheckService.getState()
+  })
+  ipcMain.handle(IPC_CHANNELS.spellcheck.setEnabled, (_event, enabled: boolean) => {
+    if (!spellcheckService) throw new Error('SpellcheckService is not initialized.')
+    return spellcheckService.setEnabled(Boolean(enabled))
+  })
+  ipcMain.handle(IPC_CHANNELS.spellcheck.addWord, (_event, word: string) => {
+    if (!spellcheckService) throw new Error('SpellcheckService is not initialized.')
+    return spellcheckService.addWord(word)
+  })
+  ipcMain.handle(IPC_CHANNELS.spellcheck.removeWord, (_event, word: string) => {
+    if (!spellcheckService) throw new Error('SpellcheckService is not initialized.')
+    return spellcheckService.removeWord(word)
+  })
+  ipcMain.handle(
+    IPC_CHANNELS.spellcheck.executeContextAction,
+    (event, action: EditorContextMenuAction) => {
+      if (!spellcheckService) return
+      executeEditorContextMenuAction(event.sender, action, spellcheckService)
+    }
+  )
 }
 
 interface CreateWindowOptions {
@@ -1868,6 +1960,38 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
     }
   })
 
+  win.webContents.on('context-menu', (_event, params) => {
+    const payload = buildEditorContextMenuPayload(params, {
+      spellcheckEnabled: spellcheckService?.getState().enabled ?? true,
+      zoomFactor: win.webContents.getZoomFactor()
+    })
+    if (payload && !win.webContents.isDestroyed()) {
+      win.webContents.send(IPC_CHANNELS.spellcheck.onContextMenu, payload)
+    }
+  })
+
+  win.webContents.on(
+    'did-frame-navigate',
+    (_event, url, _code, _status, isMainFrame, frameProcessId, frameRoutingId) => {
+      if (!isMainFrame) {
+        vaultFrameTrustTracker.recordCommittedNavigation(frameProcessId, frameRoutingId, url, {
+          isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false
+        })
+      }
+    }
+  )
+
+  win.webContents.on('will-frame-navigate', (details) => {
+    if (
+      shouldBlockVaultFrameNavigation(details, {
+        isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false,
+        trustTracker: vaultFrameTrustTracker
+      })
+    ) {
+      details.preventDefault()
+    }
+  })
+
   if (process.env['ELECTRON_RENDERER_URL']) {
     void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
@@ -1900,7 +2024,7 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
   return win
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (process.platform === 'darwin' && app.dock) {
     const dockIcon = loadAppIcon()
     if (dockIcon) app.dock.setIcon(dockIcon)
@@ -1918,11 +2042,22 @@ app.whenReady().then(() => {
   })
 
   initializeServices()
+  void spellcheckService?.init().catch(() => undefined)
 
   registerPiframeAssetProtocol(() => vaultManager?.getVaultPath() ?? null, undefined, {
-    readProtectedAsset: (relPath) => vaultManager?.readAssetForProtocol(relPath) ?? null
+    readProtectedAsset: (relPath) => vaultManager?.readAssetForProtocol(relPath) ?? null,
+    isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false
   })
   registerPiframeExtProtocol((extId) => requireExtensionManager().getExtensionRootDir(extId))
+
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    callback({
+      cancel: shouldBlockVaultFrameRequest(details, {
+        isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false,
+        trustTracker: vaultFrameTrustTracker
+      })
+    })
+  })
 
   registerIpcHandlers()
   appUpdater?.start()
@@ -1955,6 +2090,7 @@ app.whenReady().then(() => {
     broadcastToWindows(IPC_CHANNELS.app.onThemeChanged, state)
   })
 
+  await clearVaultAssetOriginStorage()
   createWindow()
 
   app.on('activate', (_event, hasVisibleWindows) => {

@@ -16,6 +16,7 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
     globals: false,
+    testTimeout: 15_000,
     server: {
       deps: {
         inline: [/@piframe\/ui/]

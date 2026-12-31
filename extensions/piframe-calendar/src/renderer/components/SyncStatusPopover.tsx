@@ -29,6 +29,9 @@ function resolveStatusMeta(status: CalendarSyncStatusSnapshot): {
     case 'syncing':
       return { label: 'Syncing…', tone: 'context', badgeTone: 'accent', pulse: true, showTriggerDot: true }
     case 'idle':
+      if (status.enabled && status.linkedCalendarCount === 0) {
+        return { label: 'Not linked', tone: 'warn', badgeTone: 'warn', pulse: false, showTriggerDot: true }
+      }
       return { label: 'Synced', tone: 'ok', badgeTone: 'ok', pulse: false, showTriggerDot: false }
     case 'auth_required':
       return { label: 'Auth required', tone: 'warn', badgeTone: 'warn', pulse: false, showTriggerDot: true }
@@ -50,6 +53,7 @@ export function SyncStatusPopover({
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const meta = resolveStatusMeta(status)
+  const hasNoLinkedCalendars = status.enabled && status.linkedCalendarCount === 0
   const showDot = meta.showTriggerDot || syncingNow || status.pendingOutboxCount > 0
 
   return (
@@ -97,6 +101,12 @@ export function SyncStatusPopover({
           )}
         </div>
 
+        {hasNoLinkedCalendars && !status.lastError && (
+          <Banner tone="warn">
+            No calendars linked yet. Open Settings → Calendar to discover and link a remote calendar.
+          </Banner>
+        )}
+
         {status.lastError && (
           <Banner tone={status.state === 'auth_required' ? 'warn' : 'err'}>
             {status.lastError}
@@ -121,7 +131,7 @@ export function SyncStatusPopover({
             variant="primary"
             size="sm"
             icon="refresh"
-            disabled={!status.enabled || syncingNow}
+            disabled={!status.enabled || hasNoLinkedCalendars || syncingNow}
             onClick={() => {
               onSyncNow()
             }}

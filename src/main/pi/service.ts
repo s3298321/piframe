@@ -61,6 +61,7 @@ import type {
   PiThinkingLevel,
   PiToolActivity,
   PiframeExtensionDescriptor,
+  ProviderSubscriptionLimits,
   SessionClaimResult,
   StagedChatMediaResult,
   ThreadTitleGenerationSettings,
@@ -81,6 +82,11 @@ import {
   updateCodemodeSettings
 } from './builtin-settings'
 import { fetchOfficialExtensionCatalog } from './catalog'
+import {
+  bumpPiExtensionReloadGeneration,
+  ensurePiExtensionReloadHookInstalled,
+  registerPiExtensionReloadRoots
+} from './extension-reload-hook'
 import { ChatMediaStore, type MediaStagingInput } from './media-attachments'
 import { PiMcpService } from './mcp-service'
 import { PiPackageService, resolveHostPath } from './packages'
@@ -98,6 +104,10 @@ import {
   readSessionMessagesFromDisk,
   readToolResultOutputFromDisk
 } from './session-store'
+import {
+  createSubscriptionLimitsObserverExtension,
+  SubscriptionLimitsTracker
+} from './subscription-limits'
 import { generateThreadTitle } from './title-generator'
 import { evaluateVaultTrust, setVaultTrustDecision } from './trust'
 import type { PiImageNormalizer, VaultAccessPort } from './types'
@@ -140,6 +150,8 @@ export interface PiSdkServiceOptions {
   piframeHomeDir?: string
   /** Optional debounce interval (ms) for watching Pi's sessions directory. */
   sessionsWatchDebounceMs?: number
+  /** Optional fetch implementation override (used by subscription limits refresh tests). */
+  fetchImpl?: typeof fetch
 }
 
 export interface PiVoiceContext {
@@ -227,6 +239,8 @@ interface ManagedSession {
   busy: boolean
   isCompacting: boolean
   isRetrying: boolean
+  thinkingStartedAt: number | null
+  thinkingDurationMs: number
   activeTools: Map<string, PiToolActivity>
   toolOutputs: Map<string, string>
   pendingDialog: PendingDialogHandle | null
@@ -512,9 +526,12 @@ export class PiSdkService {
   private readonly media: ChatMediaStore
   private readonly repository: SessionRepository
   private readonly mcpService: PiMcpService
+  private readonly subscriptionLimits: SubscriptionLimitsTracker
 
   private packageService: PiPackageService | null = null
   private resourceLoader: DefaultResourceLoader | null = null
+  private resourceLoaderVaultPath: string | null = null
+  private pendingExtensionCacheReset = false
   private resourcesReadyPromise: Promise<void> | null = null
   private unsubPkgProgress: (() => void) | null = null
 
@@ -522,6 +539,7 @@ export class PiSdkService {
   private readonly sessions = this.registry.live
   private readonly sessionLastWindow = new Map<string, number>()
   private readonly activeVoiceDelegations = new Map<string, ActiveVoiceDelegation>()
+  private readonly thinkingDurations = new Map<string, number>()
   private readonly searchIndex = new SessionSearchIndex()
   private readonly listeners = new Set<(event: PiStreamEvent) => void>()
   private readonly pkgProgressListeners = new Set<(event: PiPackageProgressEvent) => void>()
@@ -542,6 +560,9 @@ export class PiSdkService {
       options.normalizeImage,
       options.piframeHomeDir
     )
+    this.subscriptionLimits = new SubscriptionLimitsTracker({
+      fetchImpl: options.fetchImpl
+    })
     this.repository = new SessionRepository(
       this.agentDir, () => this.ensurePackageService().getSettingsManager(),
       () => this.handleExternalSessionsChange(), options.sessionsWatchDebounceMs
@@ -646,6 +667,8 @@ export class PiSdkService {
   /** Initializes or refreshes `DefaultResourceLoader` and `PiframeExtensionManager`. */
   async ensureResourcesLoaded(forceReload = false): Promise<void> {
     if (forceReload) {
+      this.pendingExtensionCacheReset = true
+      bumpPiExtensionReloadGeneration()
       this.resourcesReadyPromise = null
     }
     if (!this.resourcesReadyPromise) {
@@ -671,10 +694,15 @@ export class PiSdkService {
       agentDir: this.agentDir,
       settingsManager,
       packageCommandOutput: 'capture',
-      extensionFactories: createPiBuiltInExtensions({
-        agentDir: this.agentDir,
-        openExternal: this.openExternal
-      })
+      extensionFactories: [
+        ...createPiBuiltInExtensions({
+          agentDir: this.agentDir,
+          openExternal: this.openExternal
+        }),
+        createSubscriptionLimitsObserverExtension(this.subscriptionLimits, (limits) => {
+          this.handleSubscriptionLimitsUpdated(limits)
+        })
+      ]
     })
   }
 
@@ -694,6 +722,14 @@ export class PiSdkService {
     if (this.disposed) return
     const configuredPackages = pkgSvc.listConfiguredPackages()
 
+    ensurePiExtensionReloadHookInstalled()
+    registerPiExtensionReloadRoots([
+      this.agentDir,
+      vaultPath ? path.join(vaultPath, '.pi') : null,
+      ...configuredPackages.flatMap((pkg) => [pkg.installedPath, pkg.resolvedPath]),
+      ...(resolvedPaths?.extensions.map((res) => res.path) ?? [])
+    ])
+
     const extensions = await this.extensionManager.reload({
       agentDir: this.agentDir,
       vaultPath,
@@ -704,13 +740,34 @@ export class PiSdkService {
     if (this.disposed) return
 
     if (vaultPath) {
-      const loader = this.createResourceLoader(vaultPath, pkgSvc.getSettingsManager())
-      await loader.reload()
-      if (this.disposed) return
-      this.resourceLoader = loader
+      const canReuseLoader =
+        this.resourceLoader !== null && this.resourceLoaderVaultPath === vaultPath
+      if (canReuseLoader && this.resourceLoader) {
+        // Reusing the loaded DefaultResourceLoader ensures `reload()` invokes Pi SDK's
+        // `clearExtensionCache()` (which only runs when `this.loaded === true`), so updated
+        // extensions are re-imported through our cache-busting ESM hook instead of returning
+        // stale factories from Pi's module-level extensionCache.
+        await this.resourceLoader.reload()
+        if (this.disposed) return
+        this.pendingExtensionCacheReset = false
+      } else {
+        const loader = this.createResourceLoader(vaultPath, pkgSvc.getSettingsManager())
+        await loader.reload()
+        if (this.disposed) return
+        if (this.pendingExtensionCacheReset) {
+          // A global package may have been updated while no vault was open; a second reload
+          // now that `loader.loaded === true` guarantees Pi SDK's `extensionCache` is flushed.
+          await loader.reload()
+          if (this.disposed) return
+          this.pendingExtensionCacheReset = false
+        }
+        this.resourceLoader = loader
+        this.resourceLoaderVaultPath = vaultPath
+      }
       this.repository.configure(vaultPath)
     } else {
       this.resourceLoader = null
+      this.resourceLoaderVaultPath = null
       this.repository.stop()
     }
 
@@ -1279,7 +1336,7 @@ export class PiSdkService {
     if (!file) return []
     const vaultPath = this.requireVaultPath()
     const manager = this.sessions.get(sessionId)?.sessionManager ?? this.registry.opened.get(sessionId)
-    return manager
+    const messages = manager
       ? buildMessagesFromBranch(manager.getBranch() as unknown as RawSessionEntry[], {
           vaultPath,
           piframeHomeDir: this.piframeHomeDir,
@@ -1290,6 +1347,16 @@ export class PiSdkService {
           vault: vaultPath,
           piframeHomeDir: this.piframeHomeDir
         })
+    if (this.thinkingDurations.size === 0) return messages
+    return messages.map((msg) => {
+      if (msg.role !== 'assistant' || !msg.thinking || msg.thinkingDurationMs !== undefined) {
+        return msg
+      }
+      const durationMs = this.thinkingDurations.get(
+        `${sessionId}:${msg.timestamp}:${msg.thinking}`
+      )
+      return durationMs !== undefined ? { ...msg, thinkingDurationMs: durationMs } : msg
+    })
   }
 
   async getToolResultOutput(
@@ -1709,6 +1776,7 @@ export class PiSdkService {
     }
 
     const defModel = this.resolveConfiguredFallbackModel(rt, settings)
+    const providerId = defModel?.provider
 
     return {
       sessionId: sessionId ?? null,
@@ -1733,7 +1801,70 @@ export class PiSdkService {
       steeringMode: settings.getSteeringMode(),
       followUpMode: settings.getFollowUpMode(),
       autoCompactionEnabled: settings.getCompactionEnabled(),
-      pendingMessageCount: 0
+      pendingMessageCount: 0,
+      subscriptionLimits: providerId ? this.subscriptionLimits.get(providerId) : null,
+      canRefreshSubscriptionLimits: providerId
+        ? this.subscriptionLimits.canRefresh(providerId, rt.isUsingOAuth(providerId))
+        : false
+    }
+  }
+
+  async refreshSubscriptionLimits(
+    providerId?: string,
+    force = false
+  ): Promise<ProviderSubscriptionLimits | null> {
+    const rt = await this.authManager.getRuntime()
+    let targetProvider = providerId?.trim() || undefined
+    if (!targetProvider) {
+      const pkgSvc = this.ensurePackageService()
+      const defModel = this.resolveConfiguredFallbackModel(rt, pkgSvc.getSettingsManager())
+      targetProvider = defModel?.provider
+    }
+    if (!targetProvider) return null
+
+    const isUsingOAuth = rt.isUsingOAuth(targetProvider)
+    if (!this.subscriptionLimits.canRefresh(targetProvider, isUsingOAuth)) {
+      return this.subscriptionLimits.get(targetProvider)
+    }
+
+    return this.subscriptionLimits.refresh(
+      targetProvider,
+      {
+        isUsingOAuth,
+        getAccessToken: async () => {
+          const resolved = await rt.getAuth(targetProvider).catch(() => undefined)
+          return resolved?.auth.apiKey?.trim() || null
+        }
+      },
+      {
+        force,
+        onFresh: (limits) => this.handleSubscriptionLimitsUpdated(limits)
+      }
+    )
+  }
+
+  clearSubscriptionLimits(providerId?: string): void {
+    this.subscriptionLimits.clear(providerId)
+    for (const managed of this.sessions.values()) {
+      if (!providerId || managed.session.model?.provider === providerId) {
+        this.emit({
+          sessionId: managed.id,
+          type: 'state_changed',
+          state: this.buildLiveState(managed)
+        })
+      }
+    }
+  }
+
+  private handleSubscriptionLimitsUpdated(limits: ProviderSubscriptionLimits): void {
+    for (const managed of this.sessions.values()) {
+      if (managed.session.model?.provider === limits.providerId) {
+        this.emit({
+          sessionId: managed.id,
+          type: 'state_changed',
+          state: this.buildLiveState(managed)
+        })
+      }
     }
   }
 
@@ -2470,6 +2601,7 @@ export class PiSdkService {
     this.media.dispose()
     this.registry.clear()
     this.sessionLastWindow.clear()
+    this.thinkingDurations.clear()
     for (const delegation of [...this.activeVoiceDelegations.values()]) {
       delegation.aborted = true
       await delegation.abort().catch(() => undefined)
@@ -2483,6 +2615,8 @@ export class PiSdkService {
     await this.mcpService.dispose()
     await this.disposeActiveSessions()
     this.resourceLoader = null
+    this.resourceLoaderVaultPath = null
+    this.pendingExtensionCacheReset = false
     this.packageService = null
     this.resourcesReadyPromise = null
   }
@@ -2583,6 +2717,8 @@ export class PiSdkService {
       busy: false,
       isCompacting: false,
       isRetrying: false,
+      thinkingStartedAt: null,
+      thinkingDurationMs: 0,
       activeTools: new Map(),
       toolOutputs: new Map(),
       pendingDialog: null,
@@ -2884,6 +3020,10 @@ export class PiSdkService {
 
       case 'message_start': {
         const mapped = this.mapAgentMessage(event.message, managed.activeTools)
+        if (mapped?.role === 'assistant') {
+          managed.thinkingStartedAt = null
+          managed.thinkingDurationMs = 0
+        }
         if (mapped) {
           this.emit({ sessionId, type: 'message_start', message: mapped })
         }
@@ -2892,10 +3032,27 @@ export class PiSdkService {
 
       case 'message_update': {
         const sub = event.assistantMessageEvent
-        if (sub.type === 'text_delta') {
-          this.emit({ sessionId, type: 'text_delta', delta: sub.delta })
+        if (sub.type === 'thinking_start') {
+          managed.thinkingStartedAt ??= Date.now()
         } else if (sub.type === 'thinking_delta') {
+          managed.thinkingStartedAt ??= Date.now()
           this.emit({ sessionId, type: 'thinking_delta', delta: sub.delta })
+        } else if (sub.type === 'thinking_end') {
+          if (managed.thinkingStartedAt !== null) {
+            managed.thinkingDurationMs += Math.max(0, Date.now() - managed.thinkingStartedAt)
+            managed.thinkingStartedAt = null
+          }
+        } else if (sub.type === 'text_delta') {
+          if (managed.thinkingStartedAt !== null) {
+            managed.thinkingDurationMs += Math.max(0, Date.now() - managed.thinkingStartedAt)
+            managed.thinkingStartedAt = null
+          }
+          this.emit({ sessionId, type: 'text_delta', delta: sub.delta })
+        } else if (sub.type === 'toolcall_start' || sub.type === 'toolcall_delta') {
+          if (managed.thinkingStartedAt !== null) {
+            managed.thinkingDurationMs += Math.max(0, Date.now() - managed.thinkingStartedAt)
+            managed.thinkingStartedAt = null
+          }
         }
         break
       }
@@ -2941,6 +3098,24 @@ export class PiSdkService {
         }
         const mapped = this.mapAgentMessage(event.message, managed.activeTools)
         if (mapped) {
+          if (mapped.role === 'assistant') {
+            if (managed.thinkingStartedAt !== null) {
+              managed.thinkingDurationMs += Math.max(0, Date.now() - managed.thinkingStartedAt)
+              managed.thinkingStartedAt = null
+            }
+            if (mapped.thinking && managed.thinkingDurationMs > 0) {
+              mapped.thinkingDurationMs = managed.thinkingDurationMs
+              if (this.thinkingDurations.size > 2000) {
+                const oldest = this.thinkingDurations.keys().next().value
+                if (oldest !== undefined) this.thinkingDurations.delete(oldest)
+              }
+              this.thinkingDurations.set(
+                `${sessionId}:${mapped.timestamp}:${mapped.thinking}`,
+                managed.thinkingDurationMs
+              )
+            }
+            managed.thinkingDurationMs = 0
+          }
           if (managed.pendingAutoTitle && mapped.role === 'assistant') {
             if (mapped.text.trim().length > 0) {
               managed.pendingAutoTitle.assistantResponseParts.push(mapped.text)
@@ -3139,7 +3314,14 @@ export class PiSdkService {
       followUpMode: s.followUpMode,
       autoCompactionEnabled: s.autoCompactionEnabled,
       pendingMessageCount: s.pendingMessageCount,
-      stats
+      stats,
+      subscriptionLimits: m?.provider ? this.subscriptionLimits.get(m.provider) : null,
+      canRefreshSubscriptionLimits: m?.provider
+        ? this.subscriptionLimits.canRefresh(
+            m.provider,
+            s.modelRuntime.isUsingOAuth(m.provider)
+          )
+        : false
     }
   }
 

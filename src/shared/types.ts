@@ -77,6 +77,8 @@ export interface VaultSettings {
   dictationModel: string | null
   /** Global-only flag tracking whether the user has completed or dismissed first-run onboarding. */
   onboardingCompleted: boolean
+  /** Global-only flag controlling Electron's built-in spellchecker across all windows. */
+  spellcheckEnabled: boolean
 }
 
 export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
@@ -101,7 +103,8 @@ export const DEFAULT_VAULT_SETTINGS: VaultSettings = {
   voiceId: null,
   dictationProvider: null,
   dictationModel: null,
-  onboardingCompleted: false
+  onboardingCompleted: false,
+  spellcheckEnabled: true
 }
 
 // Persistence and window broadcasts are different policies. Folder provider
@@ -123,6 +126,7 @@ export const PIFRAME_SETTING_KEYS = [
   'showHiddenFiles',
   'fileHandlerOverrides',
   'onboardingCompleted',
+  'spellcheckEnabled',
   ...PROVIDER_SETTING_KEYS
 ] as const satisfies ReadonlyArray<keyof VaultSettings>
 
@@ -132,7 +136,7 @@ export const PIFRAME_SETTING_KEYS = [
  * `chatWidth`, `sidebarWidth`, `expandedFolders`) remain independent per open window.
  */
 export const SHARED_VAULT_SETTING_KEYS = [
-  'theme', 'textScale', 'showHiddenFiles', 'hiddenRibbonWorkspaces', 'ribbonWorkspaceOrder', 'fileHandlerOverrides',
+  'theme', 'textScale', 'showHiddenFiles', 'hiddenRibbonWorkspaces', 'ribbonWorkspaceOrder', 'fileHandlerOverrides', 'spellcheckEnabled',
   ...PROVIDER_SETTING_KEYS
 ] as const satisfies ReadonlyArray<keyof VaultSettings>
 
@@ -205,7 +209,7 @@ export interface FileTreeContextAction {
 }
 
 export type FileLayerActionResult =
-  | { status: 'ok' }
+  | { status: 'ok'; openPath?: string; renamePath?: string }
   | { status: 'needs_auth'; mode: 'setup' | 'unlock'; reason?: string }
   | { status: 'error'; message: string }
 
@@ -425,6 +429,8 @@ export interface PiChatMessage {
   customData?: unknown
   text: string
   thinking?: string
+  /** Elapsed thinking duration in milliseconds (populated for turns recorded in this session). */
+  thinkingDurationMs?: number
   quote?: ChatQuote
   attachments?: ChatAttachment[]
   toolCalls?: PiToolActivity[]
@@ -636,6 +642,33 @@ export interface PiSessionStats {
   }
 }
 
+export interface SubscriptionLimitWindow {
+  id: string
+  label: string
+  /** Percentage of the window quota used, clamped to 0..100. */
+  usedPercent: number
+  /** Epoch milliseconds when this window resets, if reported by the provider. */
+  resetAt?: number
+  /** Duration of the rolling window in seconds, if reported by the provider. */
+  windowSeconds?: number
+  status?: 'ok' | 'warning' | 'exceeded'
+}
+
+export interface SubscriptionCreditsInfo {
+  hasCredits: boolean
+  unlimited?: boolean
+  balance?: string
+}
+
+export interface ProviderSubscriptionLimits {
+  providerId: string
+  planLabel?: string
+  windows: SubscriptionLimitWindow[]
+  credits?: SubscriptionCreditsInfo
+  source: 'headers' | 'stream' | 'api'
+  updatedAt: number
+}
+
 export interface PiLiveState {
   sessionId: string | null
   sessionFile: string | null
@@ -650,6 +683,8 @@ export interface PiLiveState {
   autoCompactionEnabled: boolean
   pendingMessageCount: number
   stats?: PiSessionStats
+  subscriptionLimits?: ProviderSubscriptionLimits | null
+  canRefreshSubscriptionLimits?: boolean
 }
 
 export type ExtensionDialogKind = 'select' | 'confirm' | 'input' | 'editor'
@@ -751,6 +786,7 @@ export const BUILTIN_SETTINGS_TAB_IDS = [
   'providers',
   'chat',
   'appearance',
+  'dictionary',
   'extensions',
   'mcp',
   'codemode',
@@ -1309,3 +1345,45 @@ export interface AppRuntimeInfo {
   license: string
   repositoryUrl: string
 }
+
+// =============================================================================
+// Spellcheck & Custom Dictionary
+// =============================================================================
+
+export interface SpellcheckState {
+  enabled: boolean
+  words: string[]
+}
+
+export interface SpellcheckAddWordResult {
+  ok: boolean
+  added: boolean
+  word?: string
+  error?: string
+  state: SpellcheckState
+}
+
+export interface EditorContextMenuEditFlags {
+  canCut: boolean
+  canCopy: boolean
+  canPaste: boolean
+  canSelectAll: boolean
+}
+
+export interface EditorContextMenuPayload {
+  x: number
+  y: number
+  isEditable: boolean
+  misspelledWord: string
+  dictionarySuggestions: string[]
+  selectionText: string
+  editFlags: EditorContextMenuEditFlags
+}
+
+export type EditorContextMenuAction =
+  | { type: 'replaceMisspelling'; suggestion: string }
+  | { type: 'addWord'; word: string }
+  | { type: 'cut' }
+  | { type: 'copy' }
+  | { type: 'paste' }
+  | { type: 'selectAll' }

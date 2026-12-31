@@ -9,6 +9,8 @@ import type {
   CustomProviderConfig,
   DictationConnectArgs,
   DictationTranscribeArgs,
+  EditorContextMenuAction,
+  EditorContextMenuPayload,
   ExtensionDialogResponse,
   ExtensionSettingsReadScope,
   ExtensionSettingsScope,
@@ -33,6 +35,7 @@ import type {
   PiframeNavigationResult,
   PiframeSettingKey,
   PiframeSettingsScope,
+  SpellcheckState,
   TerminalCreateOptions,
   TerminalDataEvent,
   TerminalExitEvent,
@@ -317,6 +320,8 @@ const api: PiframeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.pi.respondChatBlockRequest, sessionId, requestId, response),
     getLiveState: (sessionId?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.getLiveState, sessionId),
+    refreshSubscriptionLimits: (providerId?: string, force?: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.refreshSubscriptionLimits, providerId, force),
     listModels: (sessionId?: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.listModels, sessionId),
     setModel: (sessionId: string, provider: string, modelId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.setModel, sessionId, provider, modelId),
@@ -512,6 +517,19 @@ const api: PiframeApi = {
         ipcRenderer.removeListener(IPC_CHANNELS.terminal.onToggle, listener)
       }
     }
+  },
+  spellcheck: {
+    getState: () => ipcRenderer.invoke(IPC_CHANNELS.spellcheck.getState),
+    setEnabled: (enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.spellcheck.setEnabled, enabled),
+    addWord: (word: string) => ipcRenderer.invoke(IPC_CHANNELS.spellcheck.addWord, word),
+    removeWord: (word: string) => ipcRenderer.invoke(IPC_CHANNELS.spellcheck.removeWord, word),
+    executeContextAction: (action: EditorContextMenuAction) =>
+      ipcRenderer.invoke(IPC_CHANNELS.spellcheck.executeContextAction, action),
+    onChanged: (handler: (state: SpellcheckState) => void) =>
+      subscribe<SpellcheckState>(IPC_CHANNELS.spellcheck.onChanged, handler),
+    onContextMenu: (handler: (payload: EditorContextMenuPayload) => void) =>
+      subscribe<EditorContextMenuPayload>(IPC_CHANNELS.spellcheck.onContextMenu, handler)
   }
 }
 

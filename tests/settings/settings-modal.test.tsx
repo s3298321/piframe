@@ -711,11 +711,12 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       document.body.querySelectorAll<HTMLButtonElement>('button.settings-modal-tab')
     ).map((b) => b.textContent?.trim())
 
-    // Exact requested order: Providers, Chat, Appearance, Extensions, built-in extension tabs (MCP, Codemode), alphabetically sorted custom extension tabs, Updates, About
+    // Exact requested order: Providers, Chat, Appearance, Dictionary, Extensions, built-in extension tabs (MCP, Codemode), alphabetically sorted custom extension tabs, Updates, About
     expect(tabLabels).toEqual([
       'Providers',
       'Chat',
       'Appearance',
+      'Dictionary',
       'Extensions',
       'MCP',
       'Codemode',
@@ -2613,7 +2614,7 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
       pi: {
         getEnvironment: vi.fn(async () => ({
           agentDir: '/tmp/pi',
-          sdkVersion: '1.10.0',
+          sdkVersion: '1.11.0',
           trust: { state: 'denied', detectedPaths: ['.pi/settings.json'] },
           loadedExtensionCount: 0,
           loadedSkillCount: 0,
@@ -2717,5 +2718,78 @@ describe('SettingsModal (Providers, Extensions, Appearance & About tabs)', () =>
     expect(cleanupAllAttachments).toHaveBeenCalledTimes(1)
     expect(document.body.textContent).toContain('No stored chat attachments')
     expect(cleanAllBtn.disabled).toBe(true)
+  })
+
+  it('lists Dictionary immediately after Appearance with no vault scope switch and renders DictionarySettingsTab', async () => {
+    ;(window as unknown as { piframe: Record<string, unknown> }).piframe = {
+      pi: {
+        getEnvironment: vi.fn(async () => ({
+          agentDir: '/tmp/pi',
+          sdkVersion: '1.11.0',
+          trust: { state: 'approved', detectedPaths: [], source: 'pi-trust-store' },
+          loadedExtensionCount: 0,
+          loadedSkillCount: 0,
+          loadedPromptCount: 0,
+          diagnostics: []
+        })),
+        listProviders: vi.fn(async () => []),
+        listModels: vi.fn(async () => []),
+        listCustomProviders: vi.fn(async () => []),
+        listPackages: vi.fn(async () => []),
+        listBuiltinExtensions: vi.fn(async () => []),
+        listSkills: vi.fn(async () => []),
+        listCommands: vi.fn(async () => []),
+        onAuthFlowEvent: vi.fn(() => () => {}),
+        onPackageProgress: vi.fn(() => () => {})
+      },
+      extensions: {
+        list: vi.fn(async () => [])
+      },
+      spellcheck: {
+        getState: vi.fn(async () => ({ enabled: true, words: ['piframe'] })),
+        setEnabled: vi.fn(async (enabled: boolean) => ({ enabled, words: ['piframe'] })),
+        addWord: vi.fn(async (word: string) => ({
+          ok: true,
+          added: true,
+          word,
+          state: { enabled: true, words: ['piframe', word] }
+        })),
+        removeWord: vi.fn(async () => ({ enabled: true, words: [] })),
+        onChanged: vi.fn(() => () => {})
+      },
+      app: {
+        openExternal: vi.fn(async () => undefined)
+      }
+    }
+
+    await act(async () => {
+      root.render(
+        <SettingsModal
+          vaultPath="/tmp/vault"
+          theme="bond"
+          settings={DEFAULT_VAULT_SETTINGS}
+          onThemeChange={vi.fn(async () => undefined)}
+          onUpdateSettings={vi.fn(async () => undefined)}
+          onClose={vi.fn()}
+        />
+      )
+    })
+    await flushReact()
+
+    const tabs = [...document.body.querySelectorAll<HTMLButtonElement>('button.settings-modal-tab')]
+    const labels = tabs.map((btn) => btn.textContent?.trim())
+    const appearanceIdx = labels.indexOf('Appearance')
+    const dictionaryIdx = labels.indexOf('Dictionary')
+    expect(appearanceIdx).toBeGreaterThanOrEqual(0)
+    expect(dictionaryIdx).toBe(appearanceIdx + 1)
+
+    await act(async () => {
+      tabs[dictionaryIdx]!.click()
+    })
+    await flushReact()
+
+    expect(document.body.querySelector('[aria-label="Settings scope"]')).toBeNull()
+    expect(document.body.textContent).toContain('Custom Dictionary')
+    expect(document.body.textContent).toContain('piframe')
   })
 })

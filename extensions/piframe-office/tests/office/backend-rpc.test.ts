@@ -5,8 +5,18 @@ import { afterEach, describe, expect, it } from 'vitest'
 import piframeOfficeExtension from '../../index'
 import activate from '../../src/main/index'
 import { createEmptyDocxBuffer, writeDocxBuffer } from '../../src/main/vault/office/docx-writer'
+import { readOfficeFile } from '../../src/main/vault/office/index'
 import { buildPrintableSpreadsheetHtml } from '../../src/main/vault/office/pdf-export'
 import { createEmptyXlsBuffer, writeXlsxBuffer } from '../../src/main/vault/office/spreadsheet-io'
+import {
+  clearLiveSpreadsheetViewForTests,
+  isSpreadsheetDirty,
+  requestSpreadsheetSave,
+  setSpreadsheetDirty,
+  trackSpreadsheetWrite,
+  waitForInFlightSpreadsheetWrite
+} from '../../src/shared/spreadsheet-view-state'
+import { SPREADSHEET_REQUEST_SAVE_EVENT } from '../../src/shared/types'
 import type {
   BackendRpcHandler,
   DocumentFileContentResult,
@@ -53,6 +63,7 @@ function createHarness(vaultPath: string | null) {
 }
 
 afterEach(() => {
+  clearLiveSpreadsheetViewForTests()
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
@@ -292,5 +303,533 @@ describe('piframe-office backend RPC & path security', () => {
     expect(printable).toContain('<title>Q1 &lt;Budget&gt;</title>')
     expect(printable).toContain('Servers')
     expect(printable).toContain('500')
+
+    // Live spreadsheet active-sheet view state RPCs round-trip per vault/file
+    expect(
+      await harness.call('office.getSpreadsheetView', { relPath: 'budget.xlsx' })
+    ).toBeNull()
+    await harness.call('office.setSpreadsheetView', {
+      relPath: 'budget.xlsx',
+      sheetIndex: 0,
+      sheetName: 'Q1'
+    })
+    expect(
+      await harness.call('office.getSpreadsheetView', { relPath: 'budget.xlsx' })
+    ).toMatchObject({
+      relPath: 'budget.xlsx',
+      sheetIndex: 0,
+      sheetName: 'Q1',
+      source: 'user'
+    })
+  })
+
+  it('tracks spreadsheet dirty revisions, awaits in-flight writes, and resolves/rejects save requests', async () => {
+    const vault = makeTempDir('piframe-office-dirty-')
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Sheet1',
+          cells: { A1: { value: 1 } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5
+        }
+      ],
+      activeSheetIndex: 0
+    }
+    writeFileSync(path.join(vault, 'plan.xlsx'), await writeXlsxBuffer(wb))
+    const harness = createHarness(vault)
+
+    // Dirty state toggles and ignores stale lower revisions (Review Focus #1)
+    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(false)
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'plan.xlsx',
+      dirty: true,
+      revision: 2
+    })
+    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(true)
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'plan.xlsx',
+      dirty: false,
+      revision: 1
+    })
+    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(true)
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'plan.xlsx',
+      dirty: false,
+      revision: 2
+    })
+    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(false)
+
+    // In-flight write tracking makes concurrent readers wait until write finishes (Review Focus #2)
+    let releaseWrite!: () => void
+    const writeGate = new Promise<string>((resolve) => {
+      releaseWrite = () => resolve('done')
+    })
+    let waited = false
+    const tracked = trackSpreadsheetWrite(vault, 'plan.xlsx', () => writeGate)
+    const waiter = waitForInFlightSpreadsheetWrite(vault, 'plan.xlsx').then(() => {
+      waited = true
+    })
+    await Promise.resolve()
+    expect(waited).toBe(false)
+    releaseWrite()
+    await Promise.all([tracked, waiter])
+    expect(waited).toBe(true)
+
+    // office.writeSpreadsheet clears dirty on ok only if revision did not advance mid-write
+    setSpreadsheetDirty(vault, 'plan.xlsx', true, 5)
+    const loaded = await harness.call<SpreadsheetFileContentResult>('office.readSpreadsheet', {
+      relPath: 'plan.xlsx'
+    })
+    const writeRes = await harness.call<OfficeWriteResult>('office.writeSpreadsheet', {
+      relPath: 'plan.xlsx',
+      workbook: loaded.workbook,
+      expectedHash: loaded.hash
+    })
+    expect(writeRes.status).toBe('ok')
+    expect(isSpreadsheetDirty(vault, 'plan.xlsx')).toBe(false)
+
+    // requestSpreadsheetSave <-> office.reportSpreadsheetSaveResult handshake (ok, error, timeout)
+    const emitted: Array<{ event: string; payload: { vaultPath: string; relPath: string; requestId: string } }> = []
+    const okPromise = requestSpreadsheetSave(
+      vault,
+      'plan.xlsx',
+      (event, payload) => {
+        emitted.push({ event, payload })
+        void harness.call('office.reportSpreadsheetSaveResult', {
+          relPath: payload.relPath,
+          requestId: payload.requestId,
+          ok: true
+        })
+      },
+      1000
+    )
+    expect(await okPromise).toEqual({ ok: true })
+    expect(emitted[0]!.event).toBe(SPREADSHEET_REQUEST_SAVE_EVENT)
+    expect(emitted[0]!.payload.relPath).toBe('plan.xlsx')
+
+    const errPromise = requestSpreadsheetSave(
+      vault,
+      'plan.xlsx',
+      (_event, payload) => {
+        void harness.call('office.reportSpreadsheetSaveResult', {
+          relPath: payload.relPath,
+          requestId: payload.requestId,
+          ok: false,
+          error: 'External conflict'
+        })
+      },
+      1000
+    )
+    expect(await errPromise).toEqual({ ok: false, error: 'External conflict' })
+
+    const timeoutRes = await requestSpreadsheetSave(vault, 'plan.xlsx', () => {}, 30)
+    expect(timeoutRes.ok).toBe(false)
+    expect(timeoutRes.error).toMatch(/timed out/i)
+
+    harness.dispose()
+  })
+
+  it('handles remount mountId transitions, serializes concurrent writes lazily, preserves dirty on mid-write edit/conflict, and scopes save resolution by vaultPath/relPath', async () => {
+    const vault = makeTempDir('piframe-office-remount-')
+    const otherVault = makeTempDir('piframe-office-other-')
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'Sheet1',
+          cells: { A1: { value: 1 } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5
+        }
+      ],
+      activeSheetIndex: 0
+    }
+    writeFileSync(path.join(vault, 'book.xlsx'), await writeXlsxBuffer(wb))
+    const harness = createHarness(vault)
+    const otherHarness = createHarness(otherVault)
+
+    // Critical #1: mount m1 reaches seq 5 (dirty: false), then remount m2 starts at seq 1 & edits at seq 2 -> MUST mark dirty: true, while stale m1 RPCs are ignored
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'book.xlsx',
+      dirty: true,
+      mountId: 'm1',
+      seq: 4,
+      claimMount: true
+    })
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'book.xlsx',
+      dirty: false,
+      mountId: 'm1',
+      seq: 5
+    })
+    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(false)
+
+    // Remount as m2 starting seq back at 1
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'book.xlsx',
+      dirty: false,
+      mountId: 'm2',
+      seq: 1,
+      claimMount: true
+    })
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'book.xlsx',
+      dirty: true,
+      mountId: 'm2',
+      seq: 2
+    })
+    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(true)
+
+    // Stale RPC from old mount m1 (even with higher seq 6) MUST NOT clobber active mount m2
+    await harness.call('office.setSpreadsheetDirty', {
+      relPath: 'book.xlsx',
+      dirty: false,
+      mountId: 'm1',
+      seq: 6
+    })
+    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(true)
+
+    // Critical #2: trackSpreadsheetWrite accepts lazy thunk and serializes overlapping writes (second does NOT start until first completes)
+    const order: string[] = []
+    let releaseFirst!: () => void
+    const first = trackSpreadsheetWrite(vault, 'book.xlsx', () => {
+      order.push('start-1')
+      return new Promise<string>((resolve) => {
+        releaseFirst = () => {
+          order.push('end-1')
+          resolve('one')
+        }
+      })
+    })
+    const second = trackSpreadsheetWrite(vault, 'book.xlsx', async () => {
+      order.push('start-2')
+      order.push('end-2')
+      return 'two'
+    })
+    await Promise.resolve()
+    expect(order).toEqual(['start-1'])
+    releaseFirst()
+    expect(await Promise.all([first, second])).toEqual(['one', 'two'])
+    expect(order).toEqual(['start-1', 'end-1', 'start-2', 'end-2'])
+
+    // Important #9: conflict write preserves dirty: true
+    const loaded = await harness.call<SpreadsheetFileContentResult>('office.readSpreadsheet', {
+      relPath: 'book.xlsx'
+    })
+    const conflictRes = await harness.call<OfficeWriteResult>('office.writeSpreadsheet', {
+      relPath: 'book.xlsx',
+      workbook: loaded.workbook,
+      expectedHash: 'wrong-hash'
+    })
+    expect(conflictRes.status).toBe('conflict')
+    expect(isSpreadsheetDirty(vault, 'book.xlsx')).toBe(true)
+
+    // Important #4: reportSpreadsheetSaveResult from a DIFFERENT vault cannot resolve vault's pending waiter
+    let capturedReqId = ''
+    const savePromise = requestSpreadsheetSave(
+      vault,
+      'book.xlsx',
+      (_event, payload) => {
+        capturedReqId = payload.requestId
+      },
+      500
+    )
+    const wrongVaultReport = await otherHarness.call<{ resolved: boolean }>(
+      'office.reportSpreadsheetSaveResult',
+      {
+        relPath: 'book.xlsx',
+        requestId: capturedReqId,
+        ok: true
+      }
+    )
+    expect(wrongVaultReport.resolved).toBe(false)
+    const rightVaultReport = await harness.call<{ resolved: boolean }>(
+      'office.reportSpreadsheetSaveResult',
+      {
+        relPath: 'book.xlsx',
+        requestId: capturedReqId,
+        ok: true
+      }
+    )
+    expect(rightVaultReport.resolved).toBe(true)
+    expect(await savePromise).toEqual({ ok: true })
+
+    harness.dispose()
+    otherHarness.dispose()
+  })
+
+  it('renders borders, strikethrough, font size/family, valign, indent, and sanitizes fontFamily in printable spreadsheet HTML', () => {
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'Summary',
+          cells: {
+            A1: {
+              value: 'Total Revenue',
+              display: 'Total Revenue',
+              style: {
+                bold: true,
+                underline: true,
+                strike: true,
+                fontSize: 16,
+                fontFamily: 'Georgia',
+                valign: 'top',
+                indent: 2,
+                borders: {
+                  top: { style: 'thin' },
+                  bottom: { style: 'double', color: '#1E40AF' }
+                }
+              }
+            },
+            B1: {
+              value: 'Injected',
+              display: 'Injected',
+              style: {
+                fontFamily: 'Arial; background: url(https://evil.test/x.png)'
+              }
+            }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5
+        }
+      ]
+    }
+
+    const html = buildPrintableSpreadsheetHtml(wb, 'Finance')
+    expect(html).toContain('text-decoration: underline line-through')
+    expect(html).toContain('font-size: 16pt')
+    expect(html).toContain('font-family: Georgia')
+    expect(html).toContain('vertical-align: top')
+    expect(html).toContain('padding-left: 32px')
+    expect(html).toContain('border-top: 1px solid #1e293b')
+    expect(html).toContain('border-bottom: 3px double #1E40AF')
+    // Review Focus #5: unsafe fontFamily must NOT inject CSS declarations or url()
+    expect(html).not.toContain('url(https://evil.test')
+    expect(html).not.toContain('background: url')
+    // Spreadsheet gridlines must be thinner than 1px so 1px dashed/dotted borders win border-collapse
+    expect(html).toContain('.sheet-section td { border: 0.5pt solid #cbd5e1;')
+  })
+
+  it('renders conditional formatting (tri-state font override, colorScale auto contrast, dataBar gradient + showValue:false, iconSet SVG) in printable HTML', () => {
+    const wb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'KPI',
+          cells: {
+            A1: { value: 90, display: '90', style: { bold: true, underline: true } },
+            A2: { value: 10, display: '10' },
+            B1: { value: 75, display: '75' },
+            C1: { value: 100, display: '100' }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 10,
+          colCount: 5,
+          conditionalFormats: [
+            {
+              id: 'cf-tristate',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 0, endCol: 0 }],
+              priority: 1,
+              type: 'cellIs',
+              operator: 'greaterThan',
+              formula1: '50',
+              style: { bold: false, underline: false, fill: '#FFC7CE', color: '#9C0006' }
+            },
+            {
+              id: 'cf-scale',
+              ranges: [{ startRow: 1, startCol: 0, endRow: 1, endCol: 0 }],
+              priority: 2,
+              type: 'colorScale',
+              colorScale: [
+                { type: 'num', value: '0', color: '#000000' },
+                { type: 'num', value: '100', color: '#FFFFFF' }
+              ]
+            },
+            {
+              id: 'cf-bar',
+              ranges: [{ startRow: 0, startCol: 1, endRow: 0, endCol: 1 }],
+              priority: 3,
+              type: 'dataBar',
+              dataBar: {
+                min: { type: 'num', value: '0' },
+                max: { type: 'num', value: '100' },
+                color: '#2563EB',
+                showValue: false
+              }
+            },
+            {
+              id: 'cf-icon',
+              ranges: [{ startRow: 0, startCol: 2, endRow: 0, endCol: 2 }],
+              priority: 4,
+              type: 'iconSet',
+              iconSet: {
+                name: '3TrafficLights1',
+                thresholds: [
+                  { type: 'num', value: '30' },
+                  { type: 'num', value: '70' }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+
+    const html = buildPrintableSpreadsheetHtml(wb, 'KPI Report')
+    // A1: tri-state bold:false & underline:false override base bold+underline, while conditional fill/color apply
+    const a1Cell = /<td[^>]*>90<\/td>/.exec(html)?.[0] ?? ''
+    expect(a1Cell).toContain('background-color: #FFC7CE')
+    expect(a1Cell).toContain('color: #9C0006')
+    expect(a1Cell).not.toContain('font-weight: 700')
+    expect(a1Cell).not.toContain('underline')
+    // A2: dark interpolated colorScale gets light autoContrastText
+    const a2Cell = /<td[^>]*>10<\/td>/.exec(html)?.[0] ?? ''
+    expect(a2Cell).toContain('color: #F8FAFC')
+    // B1: dataBar linear-gradient + showValue:false omits "75"
+    expect(html).toContain('linear-gradient(to right')
+    expect(html).not.toContain('>75<')
+    // C1: iconSet renders inline SVG alongside "100"
+    expect(html).toContain('<svg')
+    expect(html).toContain('100')
+  })
+
+  it('registers folder and root context actions that create valid .xlsx and .docx files (blocking .pi/.piframe and respecting locked file layers)', async () => {
+    const vault = makeTempDir('piframe-office-ctx-actions-')
+    mkdirSync(path.join(vault, 'reports'), { recursive: true })
+
+    const providers: any[] = []
+    let disposedCount = 0
+    const ctx: PiframeMainContext = {
+      extensionId: 'piframe-office',
+      extensionDir: process.cwd(),
+      vaultPath: vault,
+      registerRpc: () => {},
+      emit: () => {},
+      registerFileTreeContextActions: (provider) => {
+        providers.push(provider)
+        return () => {
+          disposedCount++
+        }
+      }
+    }
+    const dispose = activate(ctx)
+    expect(providers).toHaveLength(1)
+    const provider = providers[0]!
+
+    // Folder node gets "New Excel document here" and "New Word document here"
+    const folderActions = await provider.getContextActions(vault, {
+      path: 'reports',
+      name: 'reports',
+      kind: 'folder',
+      extension: ''
+    })
+    expect(folderActions).toEqual([
+      { id: 'new-excel', label: 'New Excel document here', icon: 'table' },
+      { id: 'new-word', label: 'New Word document here', icon: 'fileText' }
+    ])
+
+    // Root gets "New Excel document" and "New Word document"
+    const rootActions = await provider.getRootContextActions!(vault)
+    expect(rootActions).toEqual([
+      { id: 'new-excel', label: 'New Excel document', icon: 'table' },
+      { id: 'new-word', label: 'New Word document', icon: 'fileText' }
+    ])
+
+    // Files and reserved .pi / .piframe folders get no actions
+    expect(
+      await provider.getContextActions(vault, { path: 'reports/a.xlsx', name: 'a.xlsx', kind: 'file', extension: 'xlsx' })
+    ).toEqual([])
+    expect(
+      await provider.getContextActions(vault, { path: '.pi', name: '.pi', kind: 'folder', extension: '' })
+    ).toEqual([])
+    expect(
+      await provider.getContextActions(vault, { path: '.piframe', name: '.piframe', kind: 'folder', extension: '' })
+    ).toEqual([])
+
+    // Running new-excel in 'reports' creates a valid OOXML Untitled.xlsx and returns openPath/renamePath
+    const res1 = await provider.runContextAction(vault, 'new-excel', 'reports')
+    expect(res1).toEqual({
+      status: 'ok',
+      openPath: 'reports/Untitled.xlsx',
+      renamePath: 'reports/Untitled.xlsx'
+    })
+    // Running again picks non-colliding Untitled-2.xlsx
+    const res2 = await provider.runContextAction(vault, 'new-excel', 'reports')
+    expect(res2).toEqual({
+      status: 'ok',
+      openPath: 'reports/Untitled-2.xlsx',
+      renamePath: 'reports/Untitled-2.xlsx'
+    })
+    // Running new-word at vault root '' creates a valid OOXML Untitled.docx
+    const res3 = await provider.runContextAction(vault, 'new-word', '')
+    expect(res3).toEqual({
+      status: 'ok',
+      openPath: 'Untitled.docx',
+      renamePath: 'Untitled.docx'
+    })
+
+    // Verify both created files are real, readable OOXML documents (not empty 0-byte files!)
+    const readXlsx = await readOfficeFile(vault, 'reports/Untitled.xlsx')
+    expect(readXlsx.kind).toBe('spreadsheet')
+    if (readXlsx.kind === 'spreadsheet') {
+      expect(readXlsx.format).toBe('xlsx')
+      expect(readXlsx.workbook.sheets).toHaveLength(1)
+    }
+    const readDocx = await readOfficeFile(vault, 'Untitled.docx')
+    expect(readDocx.kind).toBe('document')
+    if (readDocx.kind === 'document') {
+      expect(readDocx.format).toBe('docx')
+    }
+
+    // Reserved folder target is rejected even if invoked directly
+    const badRes = await provider.runContextAction(vault, 'new-excel', '.piframe')
+    expect(badRes.status).toBe('error')
+
+    // Locked file layer error maps cleanly to needs_auth
+    const lockedProviders: any[] = []
+    const lockedDispose = activate({
+      extensionId: 'piframe-office',
+      extensionDir: process.cwd(),
+      vaultPath: vault,
+      registerRpc: () => {},
+      emit: () => {},
+      files: {
+        stat: () => {
+          throw new Error('ENOENT')
+        },
+        readBytes: () => {
+          throw new Error('ENOENT')
+        },
+        writeBytes: () => {
+          throw new Error('PIFRAME_FILE_LAYER_LOCKED: Unlock private files first.')
+        }
+      },
+      registerFileTreeContextActions: (p) => {
+        lockedProviders.push(p)
+        return () => {}
+      }
+    })
+    const lockedRes = await lockedProviders[0]!.runContextAction(vault, 'new-excel', 'reports')
+    expect(lockedRes).toEqual({
+      status: 'needs_auth',
+      mode: 'unlock',
+      reason: 'PIFRAME_FILE_LAYER_LOCKED: Unlock private files first.'
+    })
+
+    lockedDispose()
+    dispose()
+    expect(disposedCount).toBe(1)
   })
 })

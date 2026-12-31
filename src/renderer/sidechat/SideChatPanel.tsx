@@ -18,6 +18,7 @@ import type {
   PiSessionSummary,
   PiThinkingLevel,
   PiToolActivity,
+  ProviderSubscriptionLimits,
   ThemeState
 } from '@shared/types'
 import { Button, IconButton } from '@piframe/ui/react'
@@ -93,6 +94,30 @@ const THINKING_LABELS: Record<PiThinkingLevel, string> = {
   high: 'High',
   xhigh: 'Extra high',
   max: 'Max'
+}
+
+function formatLimitReset(resetAt: number, now = Date.now()): string {
+  const diffMs = resetAt - now
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return 'Resetting'
+  const totalMinutes = Math.ceil(diffMs / 60_000)
+  if (totalMinutes < 60) return `resets in ${totalMinutes}m`
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  if (hours < 24) {
+    return minutes > 0 ? `resets in ${hours}h ${minutes}m` : `resets in ${hours}h`
+  }
+  const date = new Date(resetAt)
+  const weekday = date.toLocaleDateString(undefined, { weekday: 'short' })
+  const time = date.toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  })
+  return `resets ${weekday} ${time}`
+}
+
+function hasExpiredLimitWindow(limits: ProviderSubscriptionLimits, now = Date.now()): boolean {
+  return limits.windows.some((w) => w.resetAt !== undefined && w.resetAt <= now)
 }
 
 const STANDARD_THINKING_LEVELS: PiThinkingLevel[] = ['off', 'low', 'medium', 'high']
@@ -493,6 +518,22 @@ function getTopLevelTools(tools: readonly PiToolActivity[]): PiToolActivity[] {
   return deduped.filter((tool) => !childIds.has(tool.toolCallId))
 }
 
+function filterRunningTools(tools: readonly PiToolActivity[]): PiToolActivity[] {
+  const result: PiToolActivity[] = []
+  for (const tool of tools) {
+    const runningChildren = tool.childTools?.length ? filterRunningTools(tool.childTools) : []
+    if (tool.status === 'running' || runningChildren.length > 0) {
+      if (tool.childTools?.length) {
+        const { childTools: _allChildren, ...rest } = tool
+        result.push(runningChildren.length > 0 ? { ...rest, childTools: runningChildren } : rest)
+      } else {
+        result.push(tool)
+      }
+    }
+  }
+  return result
+}
+
 function ToolActivityCard({
   activity,
   sessionId
@@ -662,11 +703,120 @@ function MessageToolCalls({
   )
 }
 
+function formatThinkingDuration(ms?: number): string | null {
+  if (ms === undefined || !Number.isFinite(ms) || ms <= 0) return null
+  const totalSeconds = Math.max(1, Math.round(ms / 1000))
+  if (totalSeconds < 60) return `${totalSeconds}s`
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
+}
+
+function ThinkingBlock({
+  thinking,
+  durationMs,
+  streaming = false,
+  expandedOverride,
+  onToggleExpanded,
+  vaultPath,
+  onOpenVaultFile
+}: {
+  thinking: string
+  durationMs?: number
+  streaming?: boolean
+  expandedOverride?: boolean
+  onToggleExpanded?: (nextExpanded: boolean) => void
+  vaultPath?: string
+  onOpenVaultFile?: (relPath: string) => void | Promise<boolean | void>
+}): JSX.Element | null {
+  const trimmed = thinking.trim()
+  const [localExpanded, setLocalExpanded] = useState(
+    expandedOverride !== undefined ? expandedOverride : Boolean(streaming)
+  )
+  const [measuredDurationMs, setMeasuredDurationMs] = useState<number | undefined>(undefined)
+  const streamStartRef = useRef<number | null>(streaming ? Date.now() : null)
+  const userToggledRef = useRef(false)
+  const pinnedRef = useRef(true)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const expanded = expandedOverride !== undefined ? expandedOverride : localExpanded
+
+  useEffect(() => {
+    if (streaming) {
+      if (streamStartRef.current === null) {
+        streamStartRef.current = Date.now()
+      }
+    } else if (streamStartRef.current !== null) {
+      setMeasuredDurationMs(Math.max(1, Date.now() - streamStartRef.current))
+      streamStartRef.current = null
+    }
+    if (expandedOverride === undefined && !userToggledRef.current) {
+      setLocalExpanded(Boolean(streaming))
+    }
+  }, [streaming, expandedOverride])
+
+  useEffect(() => {
+    if (!streaming || !expanded) return
+    const el = bodyRef.current
+    if (!el || !pinnedRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [trimmed, streaming, expanded])
+
+  if (!trimmed) return null
+
+  const durationText = formatThinkingDuration(durationMs ?? measuredDurationMs)
+  const label = streaming ? 'Thinking…' : durationText ? `Thought for ${durationText}` : 'Thought'
+
+  return (
+    <div
+      className={`chat-thinking${expanded ? ' expanded' : ''}${streaming ? ' streaming' : ''}`}
+      data-ask="none"
+    >
+      <button
+        type="button"
+        className="chat-thinking-toggle"
+        aria-expanded={expanded}
+        onClick={() => {
+          const next = !expanded
+          userToggledRef.current = true
+          setLocalExpanded(next)
+          onToggleExpanded?.(next)
+        }}
+      >
+        <span className="chat-thinking-label">{label}</span>
+        <ToolChevronIcon expanded={expanded} />
+      </button>
+      {expanded && (
+        <div
+          ref={bodyRef}
+          className="chat-thinking-body"
+          onScroll={(event) => {
+            const el = event.currentTarget
+            pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24
+          }}
+        >
+          <AssistantMarkdown
+            source={trimmed}
+            vaultPath={vaultPath}
+            onOpenVaultFile={onOpenVaultFile}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface DisplayTurn {
   key: string
   message: PiChatMessage
   messageIndex: number
   tools: PiToolActivity[]
+  thinking?: string
+  thinkingDurationMs?: number
+}
+
+function joinThinking(parts: readonly string[]): string | undefined {
+  const nonEmpty = parts.map((part) => part.trim()).filter(Boolean)
+  return nonEmpty.length > 0 ? nonEmpty.join('\n\n') : undefined
 }
 
 function buildDisplayTurns(
@@ -677,18 +827,27 @@ function buildDisplayTurns(
 ): DisplayTurn[] {
   const turns: DisplayTurn[] = []
   let pendingTools: PiToolActivity[] = []
+  let pendingThinking: string[] = []
+  let pendingThinkingDurationMs = 0
   let pendingAnchor: { message: PiChatMessage; index: number } | null = null
 
   const flushPending = (): void => {
-    if (pendingTools.length > 0 && pendingAnchor) {
+    if ((pendingTools.length > 0 || pendingThinking.length > 0) && pendingAnchor) {
+      const thinking = joinThinking(pendingThinking)
       turns.push({
         key: pendingAnchor.message.id,
         message: pendingAnchor.message,
         messageIndex: pendingAnchor.index,
-        tools: getTopLevelTools(pendingTools)
+        tools: getTopLevelTools(pendingTools),
+        ...(thinking ? { thinking } : {}),
+        ...(thinking && pendingThinkingDurationMs > 0
+          ? { thinkingDurationMs: pendingThinkingDurationMs }
+          : {})
       })
     }
     pendingTools = []
+    pendingThinking = []
+    pendingThinkingDurationMs = 0
     pendingAnchor = null
   }
 
@@ -725,6 +884,13 @@ function buildDisplayTurns(
       regularTools.push(tool)
     }
 
+    const messageThinking = message.thinking?.trim()
+    const messageThinkingDuration =
+      typeof message.thinkingDurationMs === 'number' &&
+      Number.isFinite(message.thinkingDurationMs) &&
+      message.thinkingDurationMs > 0
+        ? message.thinkingDurationMs
+        : 0
     const hasVisibleContent =
       message.text.trim().length > 0 ||
       Boolean(message.errorMessage) ||
@@ -732,17 +898,38 @@ function buildDisplayTurns(
       hasCustomToolBlock
 
     if (!hasVisibleContent) {
-      if (regularTools.length > 0) {
-        pendingTools.push(...regularTools)
+      if (regularTools.length > 0 || messageThinking) {
+        if (regularTools.length > 0) pendingTools.push(...regularTools)
+        if (messageThinking) {
+          pendingThinking.push(messageThinking)
+          pendingThinkingDurationMs += messageThinkingDuration
+        }
         pendingAnchor = { message, index: i }
       }
       continue
     }
 
     const combinedTools = getTopLevelTools([...pendingTools, ...regularTools])
+    const combinedThinking = joinThinking([
+      ...pendingThinking,
+      ...(messageThinking ? [messageThinking] : [])
+    ])
+    const combinedThinkingDurationMs =
+      pendingThinkingDurationMs + (messageThinking ? messageThinkingDuration : 0)
     pendingTools = []
+    pendingThinking = []
+    pendingThinkingDurationMs = 0
     pendingAnchor = null
-    turns.push({ key: message.id, message, messageIndex: i, tools: combinedTools })
+    turns.push({
+      key: message.id,
+      message,
+      messageIndex: i,
+      tools: combinedTools,
+      ...(combinedThinking ? { thinking: combinedThinking } : {}),
+      ...(combinedThinking && combinedThinkingDurationMs > 0
+        ? { thinkingDurationMs: combinedThinkingDurationMs }
+        : {})
+    })
   }
 
   if (!answering) {
@@ -794,6 +981,10 @@ function MessageMeta({
 const ChatTurn = memo(function ChatTurn({
   message,
   tools,
+  thinking,
+  thinkingDurationMs,
+  thinkingExpanded,
+  onToggleThinking,
   sessionId,
   vaultPath,
   providerLabel,
@@ -807,6 +998,10 @@ const ChatTurn = memo(function ChatTurn({
 }: {
   message: PiChatMessage
   tools?: PiToolActivity[]
+  thinking?: string
+  thinkingDurationMs?: number
+  thinkingExpanded?: boolean
+  onToggleThinking?: (nextExpanded: boolean) => void
   sessionId: string | null
   vaultPath: string
   providerLabel?: string
@@ -905,8 +1100,11 @@ const ChatTurn = memo(function ChatTurn({
 
   const hasText = message.text.trim().length > 0
   const hasSummaryTools = Boolean(tools && tools.length > 0)
+  const effectiveThinking = (thinking ?? message.thinking)?.trim() ?? ''
+  const hasThinking = effectiveThinking.length > 0
   if (
     !hasText &&
+    !hasThinking &&
     !message.errorMessage &&
     message.stopReason !== 'aborted' &&
     customToolBlocks.length === 0 &&
@@ -917,6 +1115,16 @@ const ChatTurn = memo(function ChatTurn({
 
   return (
     <div className="chat-turn assistant">
+      {hasThinking && (
+        <ThinkingBlock
+          thinking={effectiveThinking}
+          durationMs={thinkingDurationMs ?? message.thinkingDurationMs}
+          expandedOverride={thinkingExpanded}
+          onToggleExpanded={onToggleThinking}
+          vaultPath={vaultPath}
+          onOpenVaultFile={onOpenVaultFile}
+        />
+      )}
       {customToolBlocks.map(({ tool, block }) => {
         const ctx: ChatBlockContext = {
           kind: 'chatBlock',
@@ -984,7 +1192,8 @@ export function VoiceTurnView({
   const userText = turn.userText.trim()
   const preambleText = turn.preambleText.trim()
   const assistantText = turn.assistantText.trim()
-  const showTools = !assistantText && !turn.assistantFinal && turn.tools.length > 0
+  const runningTools = filterRunningTools(turn.tools)
+  const showTools = !assistantText && !turn.assistantFinal && runningTools.length > 0
   const hasAssistant = Boolean(
     preambleText || assistantText || showTools || turn.delegating || thinking
   )
@@ -1005,7 +1214,7 @@ export function VoiceTurnView({
           {preambleText && (
             <div className="chat-body voice-transcript-stream">{preambleText}</div>
           )}
-          {showTools && <ToolActivityList tools={turn.tools} />}
+          {showTools && <ToolActivityList tools={runningTools} />}
           {assistantText ? (
             turn.assistantFinal ? (
               <div className="chat-answer">
@@ -1071,6 +1280,12 @@ export default function SideChatPanel({
   const [confirmDelete, setConfirmDelete] = useState<PiSessionSummary | null>(null)
   const [answerOffer, setAnswerOffer] = useState<AnswerOffer | null>(null)
   const [attachmentsBySession, setAttachmentsBySession] = useState<Record<string, ChatAttachment[]>>({})
+  const [thinkingExpandedBySlot, setThinkingExpandedBySlot] = useState<Record<string, boolean>>({})
+  const setThinkingSlotExpanded = useCallback((slotKey: string, nextExpanded: boolean) => {
+    setThinkingExpandedBySlot((current) =>
+      current[slotKey] === nextExpanded ? current : { ...current, [slotKey]: nextExpanded }
+    )
+  }, [])
   const [stagingMedia, setStagingMedia] = useState(false)
   const [pickingAttachments, setPickingAttachments] = useState(false)
   const [mediaNotice, setMediaNotice] = useState<string | null>(null)
@@ -1086,6 +1301,9 @@ export default function SideChatPanel({
     useState<ChatAttachmentStorageStats | null>(null)
   const [sessionActionBusy, setSessionActionBusy] = useState(false)
   const [sessionActionNote, setSessionActionNote] = useState<string | null>(null)
+  const [limitsRefreshing, setLimitsRefreshing] = useState(false)
+  const [fetchedLimits, setFetchedLimits] = useState<ProviderSubscriptionLimits | null>(null)
+  const autoRefreshedPopoverRef = useRef(false)
 
   const paneRef = useRef<HTMLElement | null>(null)
   const mainPaneRef = useRef<HTMLDivElement | null>(null)
@@ -1104,6 +1322,7 @@ export default function SideChatPanel({
 
   useEffect(() => {
     setAttachmentsBySession({})
+    setThinkingExpandedBySlot({})
     setMediaNotice(null)
     setDragActive(false)
     dragDepthRef.current = 0
@@ -1124,7 +1343,13 @@ export default function SideChatPanel({
   useEffect(() => {
     setSessionMenuOpen(false)
     setSessionActionNote(null)
+    setSessionLiveState(null)
   }, [chat.activeId, view])
+
+  useEffect(() => {
+    // Clear one-shot popover snapshot whenever live state updates via state_changed.
+    setSessionLiveState(null)
+  }, [chat.liveState])
 
   useEffect(() => {
     if (expanded) {
@@ -1204,7 +1429,74 @@ export default function SideChatPanel({
     }
   }, [sessionMenuOpen, targetSessionId])
 
-  const effectiveLiveState = sessionLiveState ?? chat.liveState
+  const effectiveLiveState =
+    sessionLiveState && (!targetSessionId || sessionLiveState.sessionId === targetSessionId)
+      ? sessionLiveState
+      : chat.liveState
+  const liveProviderId = effectiveLiveState?.model?.provider ?? null
+  const canRefreshLimits = Boolean(effectiveLiveState?.canRefreshSubscriptionLimits && liveProviderId)
+  const liveSubscriptionLimits =
+    liveProviderId && effectiveLiveState?.subscriptionLimits?.providerId === liveProviderId
+      ? effectiveLiveState.subscriptionLimits
+      : null
+  const matchingFetchedLimits =
+    liveProviderId && fetchedLimits?.providerId === liveProviderId ? fetchedLimits : null
+  const activeSubscriptionLimits =
+    !canRefreshLimits && !liveSubscriptionLimits
+      ? null
+      : liveSubscriptionLimits && matchingFetchedLimits
+        ? liveSubscriptionLimits.updatedAt >= matchingFetchedLimits.updatedAt
+          ? liveSubscriptionLimits
+          : matchingFetchedLimits
+        : liveSubscriptionLimits ?? matchingFetchedLimits
+
+  useEffect(() => {
+    setFetchedLimits(null)
+  }, [liveProviderId])
+
+  useEffect(() => {
+    if (!canRefreshLimits && !liveSubscriptionLimits) {
+      setFetchedLimits(null)
+    }
+  }, [canRefreshLimits, liveSubscriptionLimits])
+
+  const triggerSubscriptionLimitsRefresh = useCallback(
+    async (providerId: string, force: boolean): Promise<void> => {
+      const refresher = window.piframe?.pi?.refreshSubscriptionLimits
+      if (typeof refresher !== 'function') return
+      setLimitsRefreshing(true)
+      try {
+        const next = await refresher(providerId, force)
+        if (next && next.providerId === providerId) {
+          setFetchedLimits(next)
+        }
+      } catch {
+        // Keep previously displayed snapshot on transient fetch failures.
+      } finally {
+        setLimitsRefreshing(false)
+      }
+    },
+    []
+  )
+
+  useEffect(() => {
+    if (!sessionMenuOpen) {
+      autoRefreshedPopoverRef.current = false
+      return
+    }
+    if (autoRefreshedPopoverRef.current || !canRefreshLimits || !liveProviderId) return
+    const needsRefresh =
+      !activeSubscriptionLimits || hasExpiredLimitWindow(activeSubscriptionLimits)
+    if (!needsRefresh) return
+    autoRefreshedPopoverRef.current = true
+    void triggerSubscriptionLimitsRefresh(liveProviderId, false)
+  }, [
+    sessionMenuOpen,
+    canRefreshLimits,
+    liveProviderId,
+    activeSubscriptionLimits,
+    triggerSubscriptionLimitsRefresh
+  ])
 
   const handleSessionQueueMode = useCallback(
     async (kind: 'steering' | 'followUp', mode: PiQueueMode): Promise<void> => {
@@ -1303,6 +1595,20 @@ export default function SideChatPanel({
       next[migration.to] = [...source, ...existing]
       return next
     })
+    setThinkingExpandedBySlot((current) => {
+      const prefix = `${migration.from}:`
+      let changed = false
+      const next: Record<string, boolean> = {}
+      for (const [k, v] of Object.entries(current)) {
+        if (k.startsWith(prefix)) {
+          changed = true
+          next[`${migration.to}:${k.slice(prefix.length)}`] = v
+        } else {
+          next[k] = v
+        }
+      }
+      return changed ? next : current
+    })
   }, [chat.activeId, chat.lastMaterialized])
 
   const pendingAttachments = useMemo(
@@ -1342,6 +1648,8 @@ export default function SideChatPanel({
       ),
     [chat.liveTools, pendingChatBlockToolCallId, renderedCustomToolCallIds]
   )
+
+  const runningLiveTools = useMemo(() => filterRunningTools(visibleLiveTools), [visibleLiveTools])
 
   const displayTurns = useMemo(
     () =>
@@ -1457,11 +1765,15 @@ export default function SideChatPanel({
       JSON.stringify([
         chat.activeId,
         chat.messages.length,
+        chat.messages.at(-1)?.id ?? null,
         chat.messages.at(-1)?.text.length ?? 0,
         chat.messages.at(-1)?.attachments?.length ?? 0,
         chat.messages.at(-1)?.toolCalls?.length ?? 0,
         chat.streamingText?.length ?? 0,
+        chat.streamingThinking?.length ?? 0,
         visibleLiveTools.length,
+        runningLiveTools.length,
+        answering,
         chat.pendingChatBlockRequest?.requestId ?? null,
         chat.pendingExtensionDialog?.requestId ?? null,
         chat.error
@@ -1470,7 +1782,10 @@ export default function SideChatPanel({
       chat.activeId,
       chat.messages,
       chat.streamingText,
+      chat.streamingThinking,
       visibleLiveTools.length,
+      runningLiveTools.length,
+      answering,
       chat.pendingChatBlockRequest?.requestId,
       chat.pendingExtensionDialog?.requestId,
       chat.error
@@ -1836,6 +2151,7 @@ export default function SideChatPanel({
     const attachedQuote = quote ?? undefined
     const streamingBehavior = answering ? 'steer' : undefined
     submittingRef.current = true
+    jumpToLatest()
     setDraft('')
     setMediaNotice(null)
     if (attachedMedia.length > 0) {
@@ -1872,6 +2188,7 @@ export default function SideChatPanel({
     unsupportedMediaMessage,
     answering,
     quote,
+    jumpToLatest,
     setDraft,
     chat,
     onQuoteClear
@@ -2223,6 +2540,85 @@ export default function SideChatPanel({
                     </p>
                   )}
                 </div>
+
+                {(Boolean(activeSubscriptionLimits?.windows.length) || canRefreshLimits) && (
+                  <>
+                    <div className="sidechat-session-divider" />
+                    <div className="sidechat-session-section">
+                      <div className="sidechat-session-section-head">
+                        <div className="sidechat-session-section-title">
+                          Subscription Limits
+                          {activeSubscriptionLimits?.planLabel && (
+                            <span className="sidechat-sub-plan-badge">
+                              {activeSubscriptionLimits.planLabel}
+                            </span>
+                          )}
+                        </div>
+                        {canRefreshLimits && liveProviderId && (
+                          <IconButton
+                            icon="refresh"
+                            size="sm"
+                            aria-label="Refresh subscription limits"
+                            title="Refresh subscription limits"
+                            disabled={limitsRefreshing}
+                            onClick={() =>
+                              void triggerSubscriptionLimitsRefresh(liveProviderId, true)
+                            }
+                          />
+                        )}
+                      </div>
+                      {activeSubscriptionLimits && activeSubscriptionLimits.windows.length > 0 ? (
+                        <div className="sidechat-sub-limits">
+                          {activeSubscriptionLimits.windows.map((win) => (
+                            <div key={win.id} className="sidechat-sub-limit">
+                              <div className="sidechat-sub-limit-row">
+                                <span className="sidechat-sub-limit-label">{win.label}</span>
+                                <span className="sidechat-sub-limit-pct">{win.usedPercent}%</span>
+                              </div>
+                              <div
+                                className="sidechat-sub-limit-bar"
+                                role="progressbar"
+                                aria-label={win.label}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={win.usedPercent}
+                              >
+                                <div
+                                  className={`sidechat-sub-limit-fill${
+                                    win.status && win.status !== 'ok' ? ` ${win.status}` : ''
+                                  }`}
+                                  style={{ width: `${win.usedPercent}%` }}
+                                />
+                              </div>
+                              {win.resetAt !== undefined && (
+                                <div className="sidechat-sub-limit-meta">
+                                  {formatLimitReset(win.resetAt)}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                          {activeSubscriptionLimits.credits &&
+                            (activeSubscriptionLimits.credits.unlimited ||
+                              activeSubscriptionLimits.credits.hasCredits) && (
+                              <div className="sidechat-sub-limit-meta">
+                                {activeSubscriptionLimits.credits.unlimited
+                                  ? 'Extra credits: Unlimited'
+                                  : activeSubscriptionLimits.credits.balance
+                                    ? `Extra credits: ${activeSubscriptionLimits.credits.balance}`
+                                    : 'Extra credits available'}
+                              </div>
+                            )}
+                        </div>
+                      ) : (
+                        <p className="meta" style={{ margin: 0, fontSize: '0.78rem' }}>
+                          {limitsRefreshing
+                            ? 'Loading subscription limits…'
+                            : 'No subscription limits loaded yet.'}
+                        </p>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>,
               document.body
             )}
@@ -2272,23 +2668,30 @@ export default function SideChatPanel({
               </div>
             )}
 
-            {displayTurns.map((turn) => (
-              <ChatTurn
-                key={turn.key}
-                message={turn.message}
-                tools={turn.tools}
-                sessionId={chat.activeId}
-                vaultPath={vaultPath}
-                providerLabel={turn.message.provider}
-                fresh={settled?.id === chat.activeId && turn.messageIndex >= settled.count}
-                pendingToolCallId={pendingChatBlockToolCallId}
-                extensions={extensions}
-                themeState={themeState}
-                moduleLoader={moduleLoader}
-                onOpenImage={setLightboxImage}
-                onOpenVaultFile={onOpenVaultFile}
-              />
-            ))}
+            {displayTurns.map((turn, turnIndex) => {
+              const slotKey = `${chat.activeId ?? 'draft'}:${turnIndex}`
+              return (
+                <ChatTurn
+                  key={turn.key}
+                  message={turn.message}
+                  tools={turn.tools}
+                  thinking={turn.thinking}
+                  thinkingDurationMs={turn.thinkingDurationMs}
+                  thinkingExpanded={thinkingExpandedBySlot[slotKey]}
+                  onToggleThinking={(next) => setThinkingSlotExpanded(slotKey, next)}
+                  sessionId={chat.activeId}
+                  vaultPath={vaultPath}
+                  providerLabel={turn.message.provider}
+                  fresh={settled?.id === chat.activeId && turn.messageIndex >= settled.count}
+                  pendingToolCallId={pendingChatBlockToolCallId}
+                  extensions={extensions}
+                  themeState={themeState}
+                  moduleLoader={moduleLoader}
+                  onOpenImage={setLightboxImage}
+                  onOpenVaultFile={onOpenVaultFile}
+                />
+              )
+            })}
 
             {chat.pendingExtensionDialog && (
               <ExtensionDialog
@@ -2352,19 +2755,46 @@ export default function SideChatPanel({
 
             {(() => {
               const hasStreamingText = Boolean(chat.streamingText?.trim())
-              const showLiveTools = !hasStreamingText && visibleLiveTools.length > 0
+              const hasStreamingThinking = Boolean(chat.streamingThinking?.trim())
+              const showLiveTools = !hasStreamingText && runningLiveTools.length > 0
+              const isActivelyThinking =
+                hasStreamingThinking && !hasStreamingText && !showLiveTools
               const showTyping =
                 !hasStreamingText &&
+                !hasStreamingThinking &&
                 !hasPendingInteraction &&
-                (chat.streamingText !== null ||
-                  Boolean(chat.streamingThinking) ||
+                !showLiveTools &&
+                (answering ||
+                  chat.streamingText !== null ||
                   visibleLiveTools.length > 0)
-              if (!hasStreamingText && !showLiveTools && !showTyping) return null
+              if (!hasStreamingText && !hasStreamingThinking && !showLiveTools && !showTyping) {
+                return null
+              }
               return (
                 <div
-                  className={`chat-turn assistant partial${!hasStreamingText && !showLiveTools ? ' thinking' : ''}`}
+                  className={`chat-turn assistant partial${!hasStreamingText && !hasStreamingThinking && !showLiveTools ? ' thinking' : ''}`}
                 >
-                  {showLiveTools && <ToolActivityList tools={visibleLiveTools} sessionId={chat.activeId} />}
+                  {hasStreamingThinking && (
+                    <ThinkingBlock
+                      key={`${chat.activeId ?? 'draft'}:${displayTurns.length}`}
+                      thinking={chat.streamingThinking!}
+                      streaming={isActivelyThinking}
+                      expandedOverride={
+                        thinkingExpandedBySlot[`${chat.activeId ?? 'draft'}:${displayTurns.length}`]
+                      }
+                      onToggleExpanded={(next) =>
+                        setThinkingSlotExpanded(
+                          `${chat.activeId ?? 'draft'}:${displayTurns.length}`,
+                          next
+                        )
+                      }
+                      vaultPath={vaultPath}
+                      onOpenVaultFile={onOpenVaultFile}
+                    />
+                  )}
+                  {showLiveTools && (
+                    <ToolActivityList tools={runningLiveTools} sessionId={chat.activeId} />
+                  )}
                   {hasStreamingText ? (
                     <AssistantMarkdown
                       source={chat.streamingText!}
