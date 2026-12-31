@@ -463,6 +463,99 @@
   background: color-mix(in srgb, var(--sheet-ref-color-5) 12%, transparent);
 }
 
+.sheet-cut-source-rect {
+  position: absolute;
+  pointer-events: none;
+  z-index: 3;
+  border: 1.5px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  box-sizing: border-box;
+}
+
+.sheet-editor.format-painter-active .sheet-cell {
+  cursor: copy;
+}
+
+/* Find & Replace bar */
+.sheet-find-replace-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--card);
+  border-bottom: 1px solid var(--pane-divider, var(--border));
+}
+
+.sheet-find-replace-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sheet-find-replace-spacer {
+  width: 28px;
+  flex-shrink: 0;
+}
+
+.sheet-find-replace-input {
+  width: 220px;
+  max-width: 40vw;
+}
+
+.sheet-find-replace-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.sheet-find-chip {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-sm, 5px);
+  background: var(--bg);
+  background-clip: padding-box;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sheet-find-chip:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+
+.sheet-find-chip.active {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
+  border-color: var(--border);
+}
+
+.sheet-find-replace-count,
+.sheet-find-replace-note {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Selection Status Bar right-aligned inside .sheet-tabs-bar */
+.sheet-selection-stats {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 /* Inline cell editor */
 .sheet-cells-layer .sheet-cell-editor {
   position: absolute;

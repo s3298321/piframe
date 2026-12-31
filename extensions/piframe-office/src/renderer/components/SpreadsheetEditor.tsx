@@ -38,6 +38,7 @@ import {
   autoFitRowHeights,
   canRedo,
   canUndo,
+  captureClipboardSnapshot,
   clearAllAutoFilters,
   clearConditionalFormats,
   clearDataValidation,
@@ -45,6 +46,7 @@ import {
   clearRangeFormatting,
   colIndexToLetters,
   computeDoubleClickFillTarget,
+  computeSelectionStats,
   createHistory,
   cycleFormulaRefAnchorAtCursor,
   EXCEL_MAX_COL,
@@ -61,6 +63,7 @@ import {
   fillSelectionDown,
   fillSelectionRight,
   filterByCellValue,
+  findCellsInSheet,
   findEdgeCell,
   findInvalidCells,
   findMatchingDefinedNameForSelection,
@@ -84,6 +87,7 @@ import {
   normalizeRange,
   parseCellRef,
   parseRangeRef,
+  pasteClipboardSnapshot,
   pasteTsvIntoRange,
   pushHistory,
   reapplyAutoFilter,
@@ -92,6 +96,7 @@ import {
   renameSheet,
   reorderConditionalFormat,
   reorderSheet,
+  replaceInSheet,
   resolveDefinedNameForSheet,
   resolveDefinedNameTarget,
   resolveValidationListOptions,
@@ -116,7 +121,10 @@ import {
   validateDefinedName,
   type CellCoord,
   type CellRange,
+  type FindMatch,
   type FormulaPickSpan,
+  type InternalClipboardSnapshot,
+  type PasteSpecialMode,
   type SortDirection,
   type WorkbookHistory
 } from '../../core/spreadsheet'
@@ -124,7 +132,6 @@ import {
   Badge,
   Banner,
   Button,
-  FindBar,
   Icon,
   IconButton,
   Input,
@@ -142,6 +149,7 @@ import {
 } from './DataValidationAlertDialog'
 import { CfIconSvg, ConditionalFormatDialog } from './ConditionalFormatDialog'
 import { NameManagerDialog } from './NameManagerDialog'
+import { SpreadsheetFindReplaceBar } from './SpreadsheetFindReplaceBar'
 import { resolveSpreadsheetSheetIndex, saveSpreadsheetSheetState } from '../view-state'
 
 function parseNameBoxRefTarget(
@@ -378,10 +386,12 @@ type ContextMenuState =
   | { kind: 'col'; x: number; y: number; col: number }
   | { kind: 'sheet'; x: number; y: number; sheetIndex: number }
 
-interface FindMatch {
-  row: number
-  col: number
-  address: string
+function formatStatusStatNumber(value: number): string {
+  if (!Number.isFinite(value)) return '0'
+  if (Math.abs(value - Math.round(value)) < 1e-9) {
+    return Math.round(value).toLocaleString('en-US')
+  }
+  return Number(value.toFixed(4)).toLocaleString('en-US', { maximumFractionDigits: 4 })
 }
 
 function ensureNonEmptyWorkbook(workbook: SpreadsheetWorkbookData): SpreadsheetWorkbookData {
@@ -736,8 +746,24 @@ export function SpreadsheetEditor({
   const [bannerDismissed, setBannerDismissed] = useState(false)
 
   const [findOpen, setFindOpen] = useState(false)
+  const [replaceExpanded, setReplaceExpanded] = useState(false)
   const [findQuery, setFindQuery] = useState('')
+  const [replaceText, setReplaceText] = useState('')
+  const [findMatchCase, setFindMatchCase] = useState(false)
+  const [findWholeCell, setFindWholeCell] = useState(false)
+  const [findSearchFormulas, setFindSearchFormulas] = useState(false)
+  const [findStatusNote, setFindStatusNote] = useState<string | null>(null)
   const [findMatchIdx, setFindMatchIdx] = useState(0)
+  const [cutOutline, setCutOutline] = useState<{ sheetIndex: number; range: CellRange } | null>(null)
+  const [formatPainter, setFormatPainter] = useState<{
+    mode: 'once' | 'sticky'
+    snapshot: InternalClipboardSnapshot
+  } | null>(null)
+  const formatPainterRef = useRef<{
+    mode: 'once' | 'sticky'
+    snapshot: InternalClipboardSnapshot
+  } | null>(null)
+  formatPainterRef.current = formatPainter
   const [autoFilterMenu, setAutoFilterMenu] = useState<{
     col: number
     x: number
@@ -782,6 +808,8 @@ export function SpreadsheetEditor({
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const cellEditorRef = useRef<HTMLTextAreaElement | null>(null)
   const formulaInputRef = useRef<HTMLInputElement | null>(null)
+  const findInputRef = useRef<HTMLInputElement | null>(null)
+  const replaceInputRef = useRef<HTMLInputElement | null>(null)
   const nameBoxWrapRef = useRef<HTMLDivElement | null>(null)
   const nameBoxInputRef = useRef<HTMLInputElement | null>(null)
   const toolbarRef = useRef<HTMLDivElement | null>(null)
@@ -793,7 +821,7 @@ export function SpreadsheetEditor({
   const didMouseDownRef = useRef(false)
   const editSettledRef = useRef(false)
   const formulaPickAnchorRef = useRef<CellCoord | null>(null)
-  const internalClipboardRef = useRef<string>('')
+  const internalClipboardRef = useRef<InternalClipboardSnapshot | null>(null)
 
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
@@ -1490,27 +1518,73 @@ export function SpreadsheetEditor({
     }
   }, [colorMenu, bordersMenuOpen, formatMenuOpen, contextMenu, freezeMenuOpen, nameBoxMenuOpen])
 
-  // Finalize drag selection on window mouseup.
+  // Finalize drag selection (and apply Format Painter) on window mouseup.
+  const applyFormatPainterToRange = useCallback(
+    (targetRange: CellRange): void => {
+      const fp = formatPainterRef.current
+      if (!fp) return
+      const currentWb = historyRef.current.present
+      const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+      const res = pasteClipboardSnapshot(currentWb, sheetIdx, targetRange, fp.snapshot, 'formatting')
+      commitWorkbook(res.workbook)
+      if (fp.mode === 'once') {
+        formatPainterRef.current = null
+        setFormatPainter(null)
+      }
+    },
+    [commitWorkbook]
+  )
+
   useEffect(() => {
     const onWindowMouseUp = (): void => {
       if (!isDraggingRef.current) return
       isDraggingRef.current = false
       hasDraggedRef.current = false
       dragStartPointRef.current = null
+      if (formatPainterRef.current && !editorRootRef.current?.closest('[inert]')) {
+        applyFormatPainterToRange(selectionRef.current)
+      }
     }
     window.addEventListener('mouseup', onWindowMouseUp)
     return () => window.removeEventListener('mouseup', onWindowMouseUp)
-  }, [])
+  }, [applyFormatPainterToRange])
 
-  // Clipboard helpers (TSV interoperable with Excel / Google Sheets; skips hidden filtered rows).
+  // Global Escape exits Format Painter or cancels a pending Cut (with [inert] guard).
+  useEffect(() => {
+    if (!formatPainter && !cutOutline) return
+    const onEscape = (event: KeyboardEvent): void => {
+      if (editorRootRef.current?.closest('[inert]')) return
+      if (event.key !== 'Escape') return
+      if (formatPainterRef.current) {
+        formatPainterRef.current = null
+        setFormatPainter(null)
+      }
+      if (internalClipboardRef.current?.isCut) {
+        internalClipboardRef.current = null
+      }
+      setCutOutline(null)
+    }
+    window.addEventListener('keydown', onEscape)
+    return () => window.removeEventListener('keydown', onEscape)
+  }, [formatPainter, cutOutline])
+
+  // Rich internal clipboard + OS TSV interop.
   const copySelectionToClipboard = useCallback(async (): Promise<void> => {
-    const tsv = serializeRangeToTsv(activeSheetRef.current, selectionRef.current, {
-      skipHiddenRows: true
-    })
-    internalClipboardRef.current = tsv
+    const snap = captureClipboardSnapshot(
+      activeSheetRef.current,
+      safeSheetIndexRef.current,
+      selectionRef.current,
+      false,
+      {
+        hiddenRows: hiddenRowSetRef.current,
+        hiddenCols: hiddenColSetRef.current
+      }
+    )
+    internalClipboardRef.current = snap
+    setCutOutline(null)
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
-        await navigator.clipboard.writeText(tsv)
+        await navigator.clipboard.writeText(snap.tsv)
       }
     } catch {
       // Fallback to internal clipboard ref when browser clipboard permission is denied.
@@ -1518,33 +1592,125 @@ export function SpreadsheetEditor({
   }, [])
 
   const cutSelectionToClipboard = useCallback(async (): Promise<void> => {
-    await copySelectionToClipboard()
-    const next = clearRange(workbook, safeSheetIndex, selectionRef.current)
-    commitWorkbook(next)
-  }, [copySelectionToClipboard, workbook, safeSheetIndex, commitWorkbook])
+    const snap = captureClipboardSnapshot(
+      activeSheetRef.current,
+      safeSheetIndexRef.current,
+      selectionRef.current,
+      true,
+      {
+        hiddenRows: hiddenRowSetRef.current,
+        hiddenCols: hiddenColSetRef.current
+      }
+    )
+    internalClipboardRef.current = snap
+    setCutOutline({ sheetIndex: safeSheetIndexRef.current, range: selectionRef.current })
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        await navigator.clipboard.writeText(snap.tsv)
+      }
+    } catch {
+      // Fallback to internal clipboard ref when browser clipboard permission is denied.
+    }
+  }, [])
 
   const pasteTsvText = useCallback(
     (tsv: string): void => {
       if (!tsv) return
       const range = selectionRef.current
-      const next = pasteTsvIntoRange(workbook, safeSheetIndex, range.startRow, range.startCol, tsv)
+      const next = pasteTsvIntoRange(
+        historyRef.current.present,
+        safeSheetIndexRef.current,
+        range.startRow,
+        range.startCol,
+        tsv
+      )
       commitWorkbook(next)
     },
-    [workbook, safeSheetIndex, commitWorkbook]
+    [commitWorkbook]
   )
 
   const pasteFromClipboard = useCallback(async (): Promise<void> => {
-    let text = internalClipboardRef.current
+    const internal = internalClipboardRef.current
+    let osText = ''
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function') {
-        const clip = await navigator.clipboard.readText()
-        if (clip) text = clip
+        osText = (await navigator.clipboard.readText()) ?? ''
       }
     } catch {
       // Use internal clipboard fallback when clipboard read is blocked.
     }
-    pasteTsvText(text)
-  }, [pasteTsvText])
+
+    if (internal && (!osText || osText === internal.tsv)) {
+      const res = pasteClipboardSnapshot(
+        historyRef.current.present,
+        safeSheetIndexRef.current,
+        selectionRef.current,
+        internal,
+        'all'
+      )
+      commitWorkbook(res.workbook)
+      selectRange(
+        { row: res.pastedRange.startRow, col: res.pastedRange.startCol },
+        { row: res.pastedRange.endRow, col: res.pastedRange.endCol },
+        false
+      )
+      if (internal.isCut) {
+        internalClipboardRef.current = null
+        setCutOutline(null)
+      }
+      return
+    }
+
+    if (osText) {
+      pasteTsvText(osText)
+    }
+  }, [commitWorkbook, selectRange, pasteTsvText])
+
+  const pasteSpecial = useCallback(
+    (mode: PasteSpecialMode): void => {
+      const internal = internalClipboardRef.current
+      if (!internal || internal.isCut) return
+      const res = pasteClipboardSnapshot(
+        historyRef.current.present,
+        safeSheetIndexRef.current,
+        selectionRef.current,
+        internal,
+        mode
+      )
+      commitWorkbook(res.workbook)
+      selectRange(
+        { row: res.pastedRange.startRow, col: res.pastedRange.startCol },
+        { row: res.pastedRange.endRow, col: res.pastedRange.endCol },
+        false
+      )
+    },
+    [commitWorkbook, selectRange]
+  )
+
+  const handleToggleFormatPainter = useCallback(
+    (mode: 'once' | 'sticky'): void => {
+      if (editingRef.current) commitInlineEdit()
+      if (mode === 'once' && formatPainterRef.current) {
+        formatPainterRef.current = null
+        setFormatPainter(null)
+        return
+      }
+      const snap = captureClipboardSnapshot(
+        activeSheetRef.current,
+        safeSheetIndexRef.current,
+        selectionRef.current,
+        false,
+        {
+          hiddenRows: hiddenRowSetRef.current,
+          hiddenCols: hiddenColSetRef.current
+        }
+      )
+      const next = { mode, snapshot: snap }
+      formatPainterRef.current = next
+      setFormatPainter(next)
+    },
+    [commitInlineEdit]
+  )
 
   // Styling actions on current selection.
   const applyStyle = useCallback(
@@ -1784,22 +1950,15 @@ export function SpreadsheetEditor({
     commitWorkbook(next)
   }, [workbook, safeSheetIndex, commitWorkbook])
 
-  // Find in sheet matches.
+  // Find & Replace in sheet matches.
   const findMatches = useMemo<FindMatch[]>(() => {
-    const needle = findQuery.trim().toLowerCase()
-    if (!findOpen || !needle) return []
-    const hits: FindMatch[] = []
-    for (const [address, cell] of Object.entries(activeSheet.cells)) {
-      const display = getCellDisplayText(cell).toLowerCase()
-      const formula = cell.formula?.toLowerCase() ?? ''
-      if (display.includes(needle) || formula.includes(needle)) {
-        const coord = parseCellRef(address)
-        if (coord) hits.push({ row: coord.row, col: coord.col, address })
-      }
-    }
-    hits.sort((a, b) => (a.row !== b.row ? a.row - b.row : a.col - b.col))
-    return hits
-  }, [findOpen, findQuery, activeSheet.cells])
+    if (!findOpen || !findQuery) return []
+    return findCellsInSheet(activeSheet, findQuery, {
+      matchCase: findMatchCase,
+      wholeCell: findWholeCell,
+      searchFormulas: findSearchFormulas
+    })
+  }, [findOpen, findQuery, findMatchCase, findWholeCell, findSearchFormulas, activeSheet])
 
   const findMatchSet = useMemo(() => {
     const set = new Set<string>()
@@ -1826,42 +1985,119 @@ export function SpreadsheetEditor({
 
   useEffect(() => {
     setFindMatchIdx(0)
+    setFindStatusNote(null)
     const matches = findMatchesRef.current
-    if (findOpen && findQuery.trim() && matches.length > 0) {
+    if (findOpen && findQuery && matches.length > 0) {
       const first = matches[0]!
       setAnchor({ row: first.row, col: first.col })
       setFocusCell({ row: first.row, col: first.col })
       scrollCellIntoView(first.row, first.col)
     }
-  }, [findOpen, findQuery, safeSheetIndex, scrollCellIntoView])
+  }, [findOpen, findQuery, findMatchCase, findWholeCell, findSearchFormulas, safeSheetIndex, scrollCellIntoView])
 
-  const openFindBar = useCallback((): void => {
+  const openFindBar = useCallback((withReplace = false): void => {
     setFindOpen(true)
+    setFindStatusNote(null)
+    if (withReplace) {
+      setReplaceExpanded(true)
+    }
     requestAnimationFrame(() => {
-      const input = editorRootRef.current?.querySelector<HTMLInputElement>('.sheet-find-bar input')
-      input?.focus()
-      input?.select()
+      const target = withReplace && findInputRef.current?.value
+        ? replaceInputRef.current
+        : findInputRef.current
+      target?.focus()
+      target?.select()
     })
   }, [])
+
+  const handleReplaceCurrent = useCallback((): void => {
+    if (!findQuery || findMatches.length === 0) return
+    const targetHit = findMatches[findMatchIdx % findMatches.length]
+    if (!targetHit) return
+    const res = replaceInSheet(
+      historyRef.current.present,
+      safeSheetIndexRef.current,
+      findQuery,
+      replaceText,
+      {
+        matchCase: findMatchCase,
+        wholeCell: findWholeCell,
+        searchFormulas: findSearchFormulas,
+        targetAddress: targetHit.address
+      }
+    )
+    if (res.skippedFormula) {
+      setFindStatusNote('Skipped formula cell (enable fx to edit formulas)')
+      if (findMatches.length > 1) {
+        jumpToFindMatch(findMatchIdx + 1)
+      }
+      return
+    }
+    if (res.replacedCells > 0) {
+      commitWorkbook(res.workbook)
+      setFindStatusNote(null)
+    }
+  }, [
+    findQuery,
+    replaceText,
+    findMatches,
+    findMatchIdx,
+    findMatchCase,
+    findWholeCell,
+    findSearchFormulas,
+    commitWorkbook,
+    jumpToFindMatch
+  ])
+
+  const handleReplaceAll = useCallback((): void => {
+    if (!findQuery) return
+    const res = replaceInSheet(
+      historyRef.current.present,
+      safeSheetIndexRef.current,
+      findQuery,
+      replaceText,
+      {
+        matchCase: findMatchCase,
+        wholeCell: findWholeCell,
+        searchFormulas: findSearchFormulas
+      }
+    )
+    if (res.replacedCells > 0) {
+      commitWorkbook(res.workbook)
+      setFindStatusNote(
+        `Replaced ${res.replacedCells} cell${res.replacedCells === 1 ? '' : 's'}`
+      )
+    } else {
+      setFindStatusNote('No replaceable matches')
+    }
+  }, [findQuery, replaceText, findMatchCase, findWholeCell, findSearchFormulas, commitWorkbook])
 
   const commitInlineEditRef = useRef(commitInlineEdit)
   commitInlineEditRef.current = commitInlineEdit
 
-  // Window-level Cmd/Ctrl+S (save) and Cmd/Ctrl+F (find) so shortcuts work regardless of focus.
+  // Window-level Cmd/Ctrl+S (save), Cmd/Ctrl+F (find), and Cmd+Option+F / Ctrl+H (replace).
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent): void => {
       if (editorRootRef.current?.closest('[inert]')) return
-      if (!(event.metaKey || event.ctrlKey)) return
       const lowerKey = event.key.toLowerCase()
+      if (event.ctrlKey && !event.metaKey && !event.altKey && lowerKey === 'h') {
+        event.preventDefault()
+        openFindBar(true)
+        return
+      }
+      if (!(event.metaKey || event.ctrlKey)) return
       if (lowerKey === 's') {
         event.preventDefault()
         if (editingRef.current) {
           commitInlineEditRef.current()
         }
         onSaveNowRef.current()
+      } else if (lowerKey === 'f' && event.altKey) {
+        event.preventDefault()
+        openFindBar(true)
       } else if (lowerKey === 'f') {
         event.preventDefault()
-        openFindBar()
+        openFindBar(false)
       }
     }
     window.addEventListener('keydown', onWindowKeyDown)
@@ -2082,7 +2318,12 @@ export function SpreadsheetEditor({
         void cutSelectionToClipboard()
         return
       }
-      if (mod && lowerKey === 'v') {
+      if (mod && event.shiftKey && lowerKey === 'v') {
+        event.preventDefault()
+        pasteSpecial('values')
+        return
+      }
+      if (mod && !event.shiftKey && lowerKey === 'v') {
         event.preventDefault()
         void pasteFromClipboard()
         return
@@ -2146,6 +2387,14 @@ export function SpreadsheetEditor({
         setAutoFilterMenu(null)
         setDvDropdown(null)
         setFindOpen(false)
+        if (formatPainterRef.current) {
+          formatPainterRef.current = null
+          setFormatPainter(null)
+        }
+        if (internalClipboardRef.current?.isCut) {
+          internalClipboardRef.current = null
+        }
+        setCutOutline(null)
         return
       }
 
@@ -2327,6 +2576,7 @@ export function SpreadsheetEditor({
       copySelectionToClipboard,
       cutSelectionToClipboard,
       pasteFromClipboard,
+      pasteSpecial,
       applyStyle,
       startInlineEdit,
       handleClearSelection,
@@ -3188,10 +3438,15 @@ export function SpreadsheetEditor({
           hasDraggedRef.current = false
           dragStartPointRef.current = { x: event.clientX, y: event.clientY }
           if (event.shiftKey) {
-            setFocusCell({ row: item.endRow, col: item.endCol })
+            const nextFocus = { row: item.endRow, col: item.endCol }
+            setFocusCell(nextFocus)
+            selectionRef.current = normalizeRange(anchor, nextFocus)
           } else {
-            setAnchor({ row: item.row, col: item.col })
-            setFocusCell({ row: item.endRow, col: item.endCol })
+            const nextAnchor = { row: item.row, col: item.col }
+            const nextFocus = { row: item.endRow, col: item.endCol }
+            setAnchor(nextAnchor)
+            setFocusCell(nextFocus)
+            selectionRef.current = normalizeRange(nextAnchor, nextFocus)
           }
           viewportRef.current?.focus()
         }}
@@ -3234,7 +3489,9 @@ export function SpreadsheetEditor({
             }
             hasDraggedRef.current = true
           }
-          setFocusCell({ row: item.endRow, col: item.endCol })
+          const nextFocus = { row: item.endRow, col: item.endCol }
+          setFocusCell(nextFocus)
+          selectionRef.current = normalizeRange(anchor, nextFocus)
         }}
         onMouseMove={(event) => {
           if (!isDraggingRef.current || hasDraggedRef.current) return
@@ -3246,7 +3503,9 @@ export function SpreadsheetEditor({
           const start = dragStartPointRef.current
           if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) >= DRAG_SELECT_THRESHOLD_PX) {
             hasDraggedRef.current = true
-            setFocusCell({ row: item.endRow, col: item.endCol })
+            const nextFocus = { row: item.endRow, col: item.endCol }
+            setFocusCell(nextFocus)
+            selectionRef.current = normalizeRange(anchor, nextFocus)
           }
         }}
         onClick={(event) => {
@@ -3424,6 +3683,10 @@ export function SpreadsheetEditor({
     }
 
     const clippedSelection = isMultiCellSelection ? clipRangeToQuadrant(selection) : null
+    const clippedCutOutline =
+      cutOutline && cutOutline.sheetIndex === safeSheetIndex
+        ? clipRangeToQuadrant(cutOutline.range)
+        : null
 
     const clippedFillPreview =
       fillDrag &&
@@ -3466,6 +3729,18 @@ export function SpreadsheetEditor({
               top: clippedSelection.top,
               width: clippedSelection.width,
               height: clippedSelection.height
+            }}
+          />
+        )}
+
+        {clippedCutOutline && (
+          <div
+            className="sheet-cut-source-rect"
+            style={{
+              left: clippedCutOutline.left,
+              top: clippedCutOutline.top,
+              width: clippedCutOutline.width,
+              height: clippedCutOutline.height
             }}
           />
         )}
@@ -3608,8 +3883,17 @@ export function SpreadsheetEditor({
         ? nonLegacyWarnings.map((w) => w.message).join(' · ')
         : file.warnings.map((w) => w.message).join(' · ')
 
+  const selectionStats = useMemo(() => {
+    if (!isMultiCellSelection) return null
+    const stats = computeSelectionStats(activeSheet, selection, hiddenRowSet, hiddenColSet)
+    return stats.cellCount > 1 && stats.nonEmptyCount > 0 ? stats : null
+  }, [isMultiCellSelection, activeSheet, selection, hiddenRowSet, hiddenColSet])
+
   return (
-    <div className="sheet-editor" ref={editorRootRef}>
+    <div
+      className={`sheet-editor${formatPainter ? ' format-painter-active' : ''}`}
+      ref={editorRootRef}
+    >
       {showBanner && (
         <Banner
           tone={file.format === 'xlsx' && file.warnings.length > 0 ? 'warn' : 'info'}
@@ -3707,6 +3991,34 @@ export function SpreadsheetEditor({
               onClick={() => applyStyle({ strike: !activeStyle?.strike })}
             >
               <span style={{ textDecoration: 'line-through' }}>S</span>
+            </IconButton>
+            <IconButton
+              size="sm"
+              active={Boolean(formatPainter)}
+              aria-label="Format Painter"
+              aria-pressed={Boolean(formatPainter)}
+              tooltip={
+                formatPainter?.mode === 'sticky'
+                  ? 'Format Painter locked (Esc or click to exit)'
+                  : 'Format Painter (click once, double-click to lock)'
+              }
+              onClick={() => handleToggleFormatPainter('once')}
+              onDoubleClick={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                handleToggleFormatPainter('sticky')
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M2.5 3h9v3.5h-9V3zm9 1.75h1.75v3.5H7.5v1.5"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <rect x="6.25" y="9.75" width="2.5" height="4.25" rx="0.75" stroke="currentColor" strokeWidth="1.3" />
+              </svg>
             </IconButton>
           </ToolbarGroup>
 
@@ -4434,27 +4746,35 @@ export function SpreadsheetEditor({
         </Toolbar>
       </div>
 
-      {findOpen && (
-        <FindBar
-          className="sheet-find-bar"
-          value={findQuery}
-          onChange={setFindQuery}
-          onPrev={() => jumpToFindMatch(findMatchIdx - 1)}
-          onNext={() => jumpToFindMatch(findMatchIdx + 1)}
-          onClose={() => {
-            setFindOpen(false)
-            viewportRef.current?.focus()
-          }}
-          placeholder="Find in sheet…"
-          matchCountText={
-            findQuery.trim()
-              ? findMatches.length > 0
-                ? `${(findMatchIdx % findMatches.length) + 1} / ${findMatches.length}`
-                : 'No matches'
-              : ''
-          }
-        />
-      )}
+      <SpreadsheetFindReplaceBar
+        open={findOpen}
+        replaceExpanded={replaceExpanded}
+        onToggleReplace={() => setReplaceExpanded((prev) => !prev)}
+        findQuery={findQuery}
+        onFindQueryChange={setFindQuery}
+        replaceText={replaceText}
+        onReplaceTextChange={setReplaceText}
+        matchCase={findMatchCase}
+        onToggleMatchCase={() => setFindMatchCase((prev) => !prev)}
+        wholeCell={findWholeCell}
+        onToggleWholeCell={() => setFindWholeCell((prev) => !prev)}
+        searchFormulas={findSearchFormulas}
+        onToggleSearchFormulas={() => setFindSearchFormulas((prev) => !prev)}
+        matchCount={findMatches.length}
+        activeMatchIndex={findMatchIdx}
+        statusNote={findStatusNote}
+        onPrev={() => jumpToFindMatch(findMatchIdx - 1)}
+        onNext={() => jumpToFindMatch(findMatchIdx + 1)}
+        onReplace={handleReplaceCurrent}
+        onReplaceAll={handleReplaceAll}
+        onClose={() => {
+          setFindOpen(false)
+          setFindStatusNote(null)
+          viewportRef.current?.focus()
+        }}
+        findInputRef={findInputRef}
+        replaceInputRef={replaceInputRef}
+      />
 
       <div className="sheet-formula-bar">
         <div ref={nameBoxWrapRef} className="sheet-name-box-wrap">
@@ -4992,6 +5312,32 @@ export function SpreadsheetEditor({
             </span>
           </Badge>
         )}
+
+        {selectionStats && (
+          <div
+            className="sheet-selection-stats"
+            role="status"
+            aria-label="Selection statistics"
+          >
+            <span>Count: {selectionStats.nonEmptyCount}</span>
+            {selectionStats.numericCount > 0 && (
+              <>
+                <span title={String(selectionStats.sum)}>
+                  Sum: {formatStatusStatNumber(selectionStats.sum)}
+                </span>
+                <span title={String(selectionStats.average)}>
+                  Avg: {formatStatusStatNumber(selectionStats.average)}
+                </span>
+                <span title={String(selectionStats.min)}>
+                  Min: {formatStatusStatNumber(selectionStats.min)}
+                </span>
+                <span title={String(selectionStats.max)}>
+                  Max: {formatStatusStatNumber(selectionStats.max)}
+                </span>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {autoFilterMenu &&
@@ -5234,6 +5580,56 @@ export function SpreadsheetEditor({
                 <span>Paste</span>
                 <span className="workspace-menu-hint">{modSymbol}V</span>
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                disabled={!internalClipboardRef.current || internalClipboardRef.current.isCut}
+                onClick={() => {
+                  setContextMenu(null)
+                  pasteSpecial('values')
+                }}
+              >
+                <span>Paste Values</span>
+                <span className="workspace-menu-hint">{modSymbol}⇧V</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                disabled={!internalClipboardRef.current || internalClipboardRef.current.isCut}
+                onClick={() => {
+                  setContextMenu(null)
+                  pasteSpecial('formulas')
+                }}
+              >
+                <span>Paste Formulas</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                disabled={!internalClipboardRef.current || internalClipboardRef.current.isCut}
+                onClick={() => {
+                  setContextMenu(null)
+                  pasteSpecial('formatting')
+                }}
+              >
+                <span>Paste Formatting</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                disabled={!internalClipboardRef.current || internalClipboardRef.current.isCut}
+                onClick={() => {
+                  setContextMenu(null)
+                  pasteSpecial('transpose')
+                }}
+              >
+                <span>Paste Transposed</span>
+              </button>
+              <div className="sheet-context-sep" />
               <button
                 type="button"
                 role="menuitem"

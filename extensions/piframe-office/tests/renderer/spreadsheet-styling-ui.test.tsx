@@ -119,7 +119,7 @@ describe('SpreadsheetEditor Rich Cell Styling & Borders UI', () => {
     expect(a1.style.textDecoration).toBe('underline')
     expect(onChange.mock.calls.at(-1)![0].sheets[0]!.cells.A1?.value).toBe('KeepMe')
 
-    // Cmd/Ctrl+X (without Shift) on B1 still cuts B1
+    // Cmd/Ctrl+X (without Shift) on B1 initiates Excel-style deferred cut (clears B1 on paste)
     clickCell(host, 0, 1)
     await flushUi()
     act(() => {
@@ -128,7 +128,17 @@ describe('SpreadsheetEditor Rich Cell Styling & Borders UI', () => {
       )
     })
     await flushUi()
+    expect(host.querySelector('.sheet-cut-source-rect')).toBeTruthy()
+    clickCell(host, 0, 2)
+    await flushUi()
+    act(() => {
+      vp.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'v', metaKey: true, shiftKey: false, bubbles: true })
+      )
+    })
+    await flushUi()
     expect(onChange.mock.calls.at(-1)![0].sheets[0]!.cells.B1).toBeUndefined()
+    expect(onChange.mock.calls.at(-1)![0].sheets[0]!.cells.C1?.value).toBe('CutMe')
   })
 
   it('applies border presets with style & color via Borders popover without zIndex stacking trap, and supports Undo', async () => {
