@@ -46,6 +46,7 @@ import {
   colIndexToLetters,
   computeDoubleClickFillTarget,
   createHistory,
+  cycleFormulaRefAnchorAtCursor,
   EXCEL_MAX_COL,
   EXCEL_MAX_ROW,
   defineName,
@@ -56,6 +57,7 @@ import {
   deleteSheet,
   duplicateSheet,
   evaluateSheetConditionalFormats,
+  extractFormulaReferenceHighlights,
   fillSelectionDown,
   fillSelectionRight,
   filterByCellValue,
@@ -67,6 +69,7 @@ import {
   formatCellRef,
   formatDefinedNameFormulaForSelection,
   formatRangeRef,
+  formatSheetPrefix,
   getAutoFilterColumnStats,
   getAutoFilterStatusSummary,
   getCellDataValidation,
@@ -74,7 +77,9 @@ import {
   hideCols,
   hideRows,
   insertCol,
+  insertOrReplaceFormulaRef,
   insertRow,
+  isFormulaRefInsertPosition,
   isVisibleDefinedName,
   normalizeRange,
   parseCellRef,
@@ -111,6 +116,7 @@ import {
   validateDefinedName,
   type CellCoord,
   type CellRange,
+  type FormulaPickSpan,
   type SortDirection,
   type WorkbookHistory
 } from '../../core/spreadsheet'
@@ -362,6 +368,8 @@ interface EditingState {
   col: number
   value: string
   fromFormulaBar: boolean
+  originSheetIdx: number
+  pickSpan: FormulaPickSpan | null
 }
 
 type ContextMenuState =
@@ -784,6 +792,7 @@ export function SpreadsheetEditor({
   const dragStartPointRef = useRef<{ x: number; y: number } | null>(null)
   const didMouseDownRef = useRef(false)
   const editSettledRef = useRef(false)
+  const formulaPickAnchorRef = useRef<CellCoord | null>(null)
   const internalClipboardRef = useRef<string>('')
 
   const onChangeRef = useRef(onChange)
@@ -1170,9 +1179,19 @@ export function SpreadsheetEditor({
       const seed = initialValue !== undefined ? initialValue : getRawCellText(cell)
 
       editSettledRef.current = false
+      formulaPickAnchorRef.current = null
       setAnchor({ row: targetRow, col: targetCol })
       setFocusCell({ row: targetRow, col: targetCol })
-      setEditing({ row: targetRow, col: targetCol, value: seed, fromFormulaBar })
+      const nextEdit: EditingState = {
+        row: targetRow,
+        col: targetCol,
+        value: seed,
+        fromFormulaBar,
+        originSheetIdx: safeSheetIndexRef.current,
+        pickSpan: null
+      }
+      editingRef.current = nextEdit
+      setEditing(nextEdit)
 
       if (!fromFormulaBar) {
         requestAnimationFrame(() => {
@@ -1193,20 +1212,27 @@ export function SpreadsheetEditor({
       const current = editingRef.current
       if (!current || editSettledRef.current) return
       editSettledRef.current = true
+      formulaPickAnchorRef.current = null
 
-      const existing = activeSheetRef.current.cells[formatCellRef(current.row, current.col)]
+      const targetSheetIdx = clampSheetIndex(historyRef.current.present, current.originSheetIdx)
+      const targetSheet = historyRef.current.present.sheets[targetSheetIdx]
+      const existing = targetSheet?.cells[formatCellRef(current.row, current.col)]
       const prevRaw = getRawCellText(existing)
 
       if (current.value !== prevRaw) {
         const validation = validateCellInput(
-          workbook,
-          safeSheetIndex,
+          historyRef.current.present,
+          targetSheetIdx,
           current.row,
           current.col,
           current.value
         )
         if (!validation.valid && validation.rule?.showErrorMessage !== false) {
+          editingRef.current = null
           setEditing(null)
+          if (safeSheetIndexRef.current !== targetSheetIdx) {
+            setActiveSheetIndex(targetSheetIdx)
+          }
           setPendingValidationAlert({
             row: current.row,
             col: current.col,
@@ -1216,7 +1242,13 @@ export function SpreadsheetEditor({
           })
           return
         }
-        let nextWb = setCellInput(workbook, safeSheetIndex, current.row, current.col, current.value)
+        let nextWb = setCellInput(
+          historyRef.current.present,
+          targetSheetIdx,
+          current.row,
+          current.col,
+          current.value
+        )
         if (current.value.includes('\n') && !current.value.startsWith('=')) {
           const singleCellRange: CellRange = {
             startRow: current.row,
@@ -1224,15 +1256,20 @@ export function SpreadsheetEditor({
             endRow: current.row,
             endCol: current.col
           }
-          nextWb = applyRangeStyle(nextWb, safeSheetIndex, singleCellRange, { wrap: true })
-          if (activeSheetRef.current.rowHeights[current.row] === undefined) {
-            nextWb = autoFitRowHeights(nextWb, safeSheetIndex, [current.row])
+          nextWb = applyRangeStyle(nextWb, targetSheetIdx, singleCellRange, { wrap: true })
+          if (targetSheet?.rowHeights[current.row] === undefined) {
+            nextWb = autoFitRowHeights(nextWb, targetSheetIdx, [current.row])
           }
         }
         commitWorkbook(nextWb)
       }
 
+      editingRef.current = null
       setEditing(null)
+
+      if (safeSheetIndexRef.current !== targetSheetIdx) {
+        setActiveSheetIndex(targetSheetIdx)
+      }
 
       if (move) {
         const nextRow =
@@ -1247,9 +1284,12 @@ export function SpreadsheetEditor({
         setFocusCell({ row: nextRow, col: nextCol })
         scrollCellIntoView(nextRow, nextCol)
         requestAnimationFrame(() => viewportRef.current?.focus())
+      } else {
+        setAnchor({ row: current.row, col: current.col })
+        setFocusCell({ row: current.row, col: current.col })
       }
     },
-    [workbook, safeSheetIndex, commitWorkbook, totalRows, totalCols, scrollCellIntoView]
+    [commitWorkbook, totalRows, totalCols, scrollCellIntoView]
   )
 
   const handleValidationAlertRetry = useCallback((): void => {
@@ -1298,11 +1338,100 @@ export function SpreadsheetEditor({
   }, [pendingValidationAlert])
 
   const cancelInlineEdit = useCallback((): void => {
-    if (!editingRef.current) return
+    const current = editingRef.current
+    if (!current) return
     editSettledRef.current = true
+    formulaPickAnchorRef.current = null
+    editingRef.current = null
     setEditing(null)
+    if (safeSheetIndexRef.current !== current.originSheetIdx) {
+      setActiveSheetIndex(current.originSheetIdx)
+    }
+    setAnchor({ row: current.row, col: current.col })
+    setFocusCell({ row: current.row, col: current.col })
     requestAnimationFrame(() => viewportRef.current?.focus())
   }, [])
+
+  const getActiveFormulaInputEl = useCallback((): HTMLInputElement | HTMLTextAreaElement | null => {
+    if (document.activeElement === formulaInputRef.current && formulaInputRef.current) {
+      return formulaInputRef.current
+    }
+    if (document.activeElement === cellEditorRef.current && cellEditorRef.current) {
+      return cellEditorRef.current
+    }
+    return cellEditorRef.current ?? formulaInputRef.current
+  }, [])
+
+  const canFormulaPick = useCallback(
+    (current: EditingState | null): boolean => {
+      if (!current || !current.value.trimStart().startsWith('=')) return false
+      if (current.pickSpan !== null) return true
+      const el = getActiveFormulaInputEl()
+      const pos = el?.selectionStart ?? current.value.length
+      return isFormulaRefInsertPosition(current.value, pos)
+    },
+    [getActiveFormulaInputEl]
+  )
+
+  const applyPickedFormulaRange = useCallback(
+    (pickedRange: CellRange): void => {
+      const current = editingRef.current
+      if (!current) return
+      const refBody = formatRangeRef(pickedRange)
+      const refText =
+        safeSheetIndexRef.current === current.originSheetIdx
+          ? refBody
+          : `${formatSheetPrefix(activeSheetRef.current.name)}${refBody}`
+      const el = getActiveFormulaInputEl()
+      const selStart = el?.selectionStart ?? current.value.length
+      const selEnd = el?.selectionEnd ?? current.value.length
+      const res = insertOrReplaceFormulaRef(
+        current.value,
+        selStart,
+        selEnd,
+        refText,
+        current.pickSpan
+      )
+      const nextEdit: EditingState = {
+        ...current,
+        value: res.value,
+        pickSpan: res.pickSpan
+      }
+      editingRef.current = nextEdit
+      setEditing(nextEdit)
+      setFormulaDraft(res.value)
+      requestAnimationFrame(() => {
+        const target = getActiveFormulaInputEl()
+        if (target) {
+          target.focus()
+          target.setSelectionRange(res.caretPos, res.caretPos)
+        }
+      })
+    },
+    [getActiveFormulaInputEl]
+  )
+
+  const handleFormulaF4 = useCallback(
+    (target: HTMLInputElement | HTMLTextAreaElement): void => {
+      const current = editingRef.current
+      if (!current) return
+      const pos = target.selectionStart ?? current.value.length
+      const cycled = cycleFormulaRefAnchorAtCursor(current.value, pos)
+      if (!cycled) return
+      const nextEdit: EditingState = {
+        ...current,
+        value: cycled.value,
+        pickSpan: null
+      }
+      editingRef.current = nextEdit
+      setEditing(nextEdit)
+      setFormulaDraft(cycled.value)
+      requestAnimationFrame(() => {
+        target.setSelectionRange(cycled.selStart, cycled.selEnd)
+      })
+    },
+    []
+  )
 
   // Close popovers and context menus on outside click or Escape.
   useEffect(() => {
@@ -2237,11 +2366,31 @@ export function SpreadsheetEditor({
 
   // Sheet tab actions.
   const switchSheet = useCallback((index: number): void => {
+    const current = historyRef.current
+    const clamped = clampSheetIndex(current.present, index)
+
+    // Cross-sheet formula picking: keep editing active on originSheetIdx while viewing target sheet
+    if (editingRef.current && canFormulaPick(editingRef.current)) {
+      formulaPickAnchorRef.current = null
+      setActiveSheetIndex(clamped)
+      setContextMenu(null)
+      setDvDropdown(null)
+      if (clamped !== editingRef.current.originSheetIdx) {
+        requestAnimationFrame(() => {
+          const input = formulaInputRef.current
+          if (input) {
+            input.focus()
+            const len = input.value.length
+            input.setSelectionRange(len, len)
+          }
+        })
+      }
+      return
+    }
+
     if (editingRef.current) {
       commitInlineEdit()
     }
-    const current = historyRef.current
-    const clamped = clampSheetIndex(current.present, index)
     if (current.present.activeSheetIndex !== clamped) {
       const nextPresent = { ...current.present, activeSheetIndex: clamped }
       const nextHistory: WorkbookHistory = {
@@ -2276,7 +2425,7 @@ export function SpreadsheetEditor({
       viewportRef.current.scrollLeft = 0
       viewportRef.current.scrollTop = 0
     }
-  }, [commitInlineEdit, persistActiveSheet])
+  }, [commitInlineEdit, persistActiveSheet, canFormulaPick])
 
   const jumpToTarget = useCallback(
     (sheetIndex: number, range: CellRange): void => {
@@ -3010,7 +3159,26 @@ export function SpreadsheetEditor({
           setAutoFilterMenu(null)
           setDvDropdown(null)
           if (editingRef.current) {
-            if (editingRef.current.row === item.row && editingRef.current.col === item.col) {
+            if (canFormulaPick(editingRef.current)) {
+              formulaPickAnchorRef.current = { row: item.row, col: item.col }
+              applyPickedFormulaRange({
+                startRow: item.row,
+                startCol: item.col,
+                endRow: item.endRow,
+                endCol: item.endCol
+              })
+              const onPickUp = (): void => {
+                window.removeEventListener('mouseup', onPickUp)
+                formulaPickAnchorRef.current = null
+              }
+              window.addEventListener('mouseup', onPickUp)
+              return
+            }
+            if (
+              editingRef.current.originSheetIdx === safeSheetIndexRef.current &&
+              editingRef.current.row === item.row &&
+              editingRef.current.col === item.col
+            ) {
               return
             }
             commitInlineEdit()
@@ -3028,6 +3196,19 @@ export function SpreadsheetEditor({
           viewportRef.current?.focus()
         }}
         onMouseEnter={(event) => {
+          if (formulaPickAnchorRef.current && editingRef.current) {
+            if ((event.buttons & 1) === 0) {
+              formulaPickAnchorRef.current = null
+              return
+            }
+            if (editorRootRef.current?.closest('[inert]')) return
+            const picked = normalizeRange(formulaPickAnchorRef.current, {
+              row: item.endRow,
+              col: item.endCol
+            })
+            applyPickedFormulaRange(picked)
+            return
+          }
           if (fillDragRef.current) {
             const nextPreview = computeSnappedFillPreview(
               fillDragRef.current.sourceRange,
@@ -3213,6 +3394,12 @@ export function SpreadsheetEditor({
     )
   }
 
+  const formulaHighlights = useMemo(() => {
+    if (!editing || !editing.value.trimStart().startsWith('=')) return []
+    const originName = workbook.sheets[editing.originSheetIdx]?.name ?? activeSheet.name
+    return extractFormulaReferenceHighlights(editing.value, activeSheet.name, originName)
+  }, [editing, workbook.sheets, activeSheet.name])
+
   const renderQuadrantOverlays = (quadrant: GridQuadrant) => {
     const qStartRow = quadrant === 'corner' || quadrant === 'topRows' ? 0 : frozenRows
     const qEndRow = quadrant === 'corner' || quadrant === 'topRows' ? frozenRows - 1 : totalRows - 1
@@ -3264,6 +3451,7 @@ export function SpreadsheetEditor({
       rowOffsets[Math.min(selection.endRow + 1, totalRows)] ?? activeCellBox.top + activeCellBox.height
 
     const ownsActive = quadrant === activeCellQuadrant
+    const isViewingOriginSheet = !editing || safeSheetIndex === editing.originSheetIdx
     const editLineCount = editing ? editing.value.split('\n').length : 1
     const editorHeight =
       editLineCount > 1 ? Math.max(activeCellBox.height, editLineCount * 18 + 8) : activeCellBox.height
@@ -3281,6 +3469,24 @@ export function SpreadsheetEditor({
             }}
           />
         )}
+
+        {formulaHighlights.map((hl, hlIdx) => {
+          const box = clipRangeToQuadrant(hl.range)
+          if (!box) return null
+          return (
+            <div
+              key={`fhl-${hlIdx}-${hl.colorIndex}-${hl.text}`}
+              className="sheet-formula-ref-highlight"
+              data-color-index={hl.colorIndex}
+              style={{
+                left: box.left,
+                top: box.top,
+                width: box.width,
+                height: box.height
+              }}
+            />
+          )
+        })}
 
         {clippedFillPreview && (
           <div
@@ -3319,7 +3525,7 @@ export function SpreadsheetEditor({
           />
         )}
 
-        {ownsActive && editing && !editing.fromFormulaBar && (
+        {ownsActive && editing && !editing.fromFormulaBar && isViewingOriginSheet && (
           <textarea
             ref={cellEditorRef}
             className={`sheet-cell-editor${editLineCount > 1 ? ' multiline' : ''}`}
@@ -3334,10 +3540,16 @@ export function SpreadsheetEditor({
             value={editing.value}
             onChange={(event) => {
               const val = event.target.value
-              setEditing((prev) => (prev ? { ...prev, value: val } : null))
+              setEditing((prev) => {
+                if (!prev) return null
+                const next = { ...prev, value: val, pickSpan: null }
+                editingRef.current = next
+                return next
+              })
             }}
             onBlur={(event) => {
               if (event.relatedTarget === formulaInputRef.current) return
+              if (canFormulaPick(editingRef.current)) return
               commitInlineEdit()
             }}
             onKeyDown={(event) => {
@@ -3347,6 +3559,11 @@ export function SpreadsheetEditor({
                 return
               }
               event.stopPropagation()
+              if (event.key === 'F4') {
+                event.preventDefault()
+                handleFormulaF4(event.currentTarget)
+                return
+              }
               if (event.key === 'Enter' && event.altKey) {
                 event.preventDefault()
                 const target = event.currentTarget
@@ -4381,17 +4598,32 @@ export function SpreadsheetEditor({
           onChange={(event) => {
             const nextVal = event.target.value
             setFormulaDraft(nextVal)
-            setEditing((prev) =>
-              prev
-                ? { ...prev, value: nextVal }
-                : { row: anchor.row, col: anchor.col, value: nextVal, fromFormulaBar: true }
-            )
+            setEditing((prev) => {
+              const next: EditingState = prev
+                ? { ...prev, value: nextVal, pickSpan: null }
+                : {
+                    row: anchor.row,
+                    col: anchor.col,
+                    value: nextVal,
+                    fromFormulaBar: true,
+                    originSheetIdx: safeSheetIndexRef.current,
+                    pickSpan: null
+                  }
+              editingRef.current = next
+              return next
+            })
           }}
           onBlur={(event) => {
             if (event.relatedTarget === cellEditorRef.current) return
+            if (canFormulaPick(editingRef.current)) return
             if (editingRef.current) commitInlineEdit()
           }}
           onKeyDown={(event) => {
+            if (event.key === 'F4') {
+              event.preventDefault()
+              handleFormulaF4(event.currentTarget)
+              return
+            }
             if (event.key === 'Enter') {
               event.preventDefault()
               commitInlineEdit({ dRow: event.shiftKey ? -1 : 1, dCol: 0 })
@@ -4693,6 +4925,11 @@ export function SpreadsheetEditor({
               className={`sheet-tab${isActive ? ' active' : ''}${isDragging ? ' dragging' : ''}${
                 showDropBefore ? ' drop-before' : ''
               }${showDropAfter ? ' drop-after' : ''}`}
+              onMouseDown={(event) => {
+                if (canFormulaPick(editingRef.current)) {
+                  event.preventDefault()
+                }
+              }}
               onClick={() => switchSheet(idx)}
               onDoubleClick={() => beginSheetRename(idx)}
               onContextMenu={(event) => {

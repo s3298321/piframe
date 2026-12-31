@@ -419,6 +419,50 @@
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
+/* Formula reference highlight boxes (6-color palette) */
+.sheet-editor {
+  --sheet-ref-color-0: #3b82f6;
+  --sheet-ref-color-1: #ef4444;
+  --sheet-ref-color-2: #a855f7;
+  --sheet-ref-color-3: #10b981;
+  --sheet-ref-color-4: #f59e0b;
+  --sheet-ref-color-5: #ec4899;
+}
+
+.sheet-formula-ref-highlight {
+  position: absolute;
+  pointer-events: none;
+  z-index: 4;
+  border: 1.5px solid var(--sheet-ref-color-0);
+  background: color-mix(in srgb, var(--sheet-ref-color-0) 12%, transparent);
+  box-sizing: border-box;
+}
+
+.sheet-formula-ref-highlight[data-color-index='1'] {
+  border-color: var(--sheet-ref-color-1);
+  background: color-mix(in srgb, var(--sheet-ref-color-1) 12%, transparent);
+}
+
+.sheet-formula-ref-highlight[data-color-index='2'] {
+  border-color: var(--sheet-ref-color-2);
+  background: color-mix(in srgb, var(--sheet-ref-color-2) 12%, transparent);
+}
+
+.sheet-formula-ref-highlight[data-color-index='3'] {
+  border-color: var(--sheet-ref-color-3);
+  background: color-mix(in srgb, var(--sheet-ref-color-3) 12%, transparent);
+}
+
+.sheet-formula-ref-highlight[data-color-index='4'] {
+  border-color: var(--sheet-ref-color-4);
+  background: color-mix(in srgb, var(--sheet-ref-color-4) 12%, transparent);
+}
+
+.sheet-formula-ref-highlight[data-color-index='5'] {
+  border-color: var(--sheet-ref-color-5);
+  background: color-mix(in srgb, var(--sheet-ref-color-5) 12%, transparent);
+}
+
 /* Inline cell editor */
 .sheet-cells-layer .sheet-cell-editor {
   position: absolute;
