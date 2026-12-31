@@ -2190,4 +2190,71 @@ describe('xlsx conditionalFormats and dxfs round-trip and patching', () => {
     // x14:conditionalFormattings preserved untouched in extLst
     expect(patchedZip.readText('xl/worksheets/sheet1.xml')!).toContain('x14:conditionalFormattings')
   })
+
+  it('preserves malformed colorScale/dataBar rules on patch, writes ISO date cellIs formulas as DATE(), and parses <u val="0"/> as underline:false (Review Fixes #3, #4, #6)', async () => {
+    const styles = el('styleSheet', { xmlns: NS_MAIN }, [
+      el('fonts', { count: 1 }, [el('font', null, [el('sz', { val: 11 }), el('name', { val: 'Calibri' })])]),
+      el('fills', { count: 2 }, [
+        el('fill', null, [el('patternFill', { patternType: 'none' })]),
+        el('fill', null, [el('patternFill', { patternType: 'gray125' })])
+      ]),
+      el('borders', { count: 1 }, [
+        el('border', null, [el('left'), el('right'), el('top'), el('bottom'), el('diagonal')])
+      ]),
+      el('cellXfs', { count: 1 }, [el('xf', { numFmtId: 0, fontId: 0, fillId: 0, borderId: 0, xfId: 0 })]),
+      el('dxfs', { count: 1 }, [
+        // Fix #6: <u val="0"/> must parse as underline: false (not true)
+        el('dxf', null, [el('font', null, [el('u', { val: 0 })])])
+      ])
+    ])
+    const sheetXml = el('worksheet', { xmlns: NS_MAIN }, [
+      el('sheetData', null, [el('row', { r: 1 }, [el('c', { r: 'A1' }, [el('v', null, '10')])])]),
+      el('conditionalFormatting', { sqref: 'A1:A5' }, [
+        el('cfRule', { type: 'cellIs', dxfId: 0, priority: 1, operator: 'greaterThan' }, [
+          el('formula', null, '5')
+        ]),
+        // Fix #3: malformed colorScale (cfvo/color count mismatch) skipped by reader -> MUST survive patch!
+        el('cfRule', { type: 'colorScale', priority: 2 }, [
+          el('colorScale', null, [
+            el('cfvo', { type: 'min' }),
+            el('cfvo', { type: 'max' }),
+            el('color', { rgb: 'FF0000FF' })
+          ])
+        ])
+      ])
+    ])
+    const origBuf = buildRawXlsxArchive({
+      sheets: [{ name: 'Edge', xml: sheetXml }],
+      styles
+    })
+
+    const { workbook } = await readXlsxBuffer(origBuf)
+    expect(workbook.sheets[0]!.conditionalFormats).toHaveLength(1)
+    expect(workbook.sheets[0]!.conditionalFormats![0]!.style?.underline).toBe(false)
+
+    // Fix #4: cellIs rule with unquoted ISO date string must serialize as DATE(2026,1,15) in XML
+    workbook.sheets[0]!.conditionalFormats!.push({
+      id: 'cf-iso',
+      ranges: [{ startRow: 0, startCol: 1, endRow: 4, endCol: 1 }],
+      priority: 2,
+      type: 'cellIs',
+      operator: 'greaterThan',
+      formula1: '2026-01-15',
+      style: { bold: true }
+    })
+
+    const patchedBuf = await writeXlsxBuffer(workbook, origBuf)
+    const patchedZip = ZipArchive.fromBuffer(patchedBuf)
+    const patchedWs = getWorksheetRootByName(patchedZip, 'Edge')
+    const allRules = findChildren(patchedWs, 'conditionalFormatting').flatMap((cf) =>
+      findChildren(cf, 'cfRule')
+    )
+    // Malformed colorScale preserved verbatim alongside the 2 modeled rules
+    expect(allRules.some((r) => getAttr(r, 'type') === 'colorScale')).toBe(true)
+    expect(allRules).toHaveLength(3)
+    const isoRule = allRules.find(
+      (r) => getAttr(r, 'type') === 'cellIs' && getText(findChild(r, 'formula')!) === 'DATE(2026,1,15)'
+    )
+    expect(isoRule).toBeDefined()
+  })
 })

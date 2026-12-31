@@ -2083,41 +2083,73 @@ function cloneConditionalFormatRule(
     priority: rule.priority,
     type: rule.type
   }
+
+  if (rule.type === 'colorScale') {
+    if (rule.colorScale && rule.colorScale.length >= 2) {
+      cloned.colorScale = rule.colorScale.map((stop): SpreadsheetCfColorScaleStop => ({
+        type: stop.type,
+        ...(stop.value !== undefined ? { value: stop.value } : {}),
+        color: normalizeStyleHexColor(stop.color) ?? '#FFFFFF'
+      }))
+    }
+    return cloned
+  }
+
+  if (rule.type === 'dataBar') {
+    if (rule.dataBar) {
+      cloned.dataBar = {
+        ...(rule.dataBar.min ? { min: cloneCfvo(rule.dataBar.min) } : {}),
+        ...(rule.dataBar.max ? { max: cloneCfvo(rule.dataBar.max) } : {}),
+        color: normalizeStyleHexColor(rule.dataBar.color) ?? '#2563EB',
+        ...(rule.dataBar.showValue === false ? { showValue: false } : {})
+      }
+    }
+    return cloned
+  }
+
+  if (rule.type === 'iconSet') {
+    if (rule.iconSet) {
+      cloned.iconSet = {
+        name: rule.iconSet.name,
+        thresholds: rule.iconSet.thresholds.map(cloneCfvo),
+        ...(rule.iconSet.reverse ? { reverse: true } : {}),
+        ...(rule.iconSet.showValue === false ? { showValue: false } : {})
+      }
+    }
+    return cloned
+  }
+
+  // Differential-style rules
   if (rule.stopIfTrue) cloned.stopIfTrue = true
   const normStyle = normalizeDifferentialStyle(rule.style)
   if (normStyle) cloned.style = normStyle
-  if (rule.operator !== undefined) cloned.operator = rule.operator
-  if (rule.formula1 !== undefined) cloned.formula1 = rule.formula1
-  if (rule.formula2 !== undefined) cloned.formula2 = rule.formula2
-  if (rule.text !== undefined) cloned.text = rule.text
-  if (rule.rank !== undefined) cloned.rank = Math.min(1000, Math.max(1, Math.floor(rule.rank)))
-  if (rule.percent) cloned.percent = true
-  if (rule.bottom) cloned.bottom = true
-  if (rule.above !== undefined) cloned.above = rule.above
-  if (rule.equalAverage) cloned.equalAverage = true
-  if (rule.stdDev !== undefined) cloned.stdDev = rule.stdDev
-  if (rule.colorScale && rule.colorScale.length >= 2) {
-    cloned.colorScale = rule.colorScale.map((stop): SpreadsheetCfColorScaleStop => ({
-      type: stop.type,
-      ...(stop.value !== undefined ? { value: stop.value } : {}),
-      color: normalizeStyleHexColor(stop.color) ?? '#FFFFFF'
-    }))
-  }
-  if (rule.dataBar) {
-    cloned.dataBar = {
-      ...(rule.dataBar.min ? { min: cloneCfvo(rule.dataBar.min) } : {}),
-      ...(rule.dataBar.max ? { max: cloneCfvo(rule.dataBar.max) } : {}),
-      color: normalizeStyleHexColor(rule.dataBar.color) ?? '#2563EB',
-      ...(rule.dataBar.showValue === false ? { showValue: false } : {})
+
+  if (rule.type === 'cellIs') {
+    if (rule.operator !== undefined) cloned.operator = rule.operator
+    if (rule.formula1 !== undefined) cloned.formula1 = rule.formula1
+    if (
+      (rule.operator === 'between' || rule.operator === 'notBetween') &&
+      rule.formula2 !== undefined
+    ) {
+      cloned.formula2 = rule.formula2
     }
-  }
-  if (rule.iconSet) {
-    cloned.iconSet = {
-      name: rule.iconSet.name,
-      thresholds: rule.iconSet.thresholds.map(cloneCfvo),
-      ...(rule.iconSet.reverse ? { reverse: true } : {}),
-      ...(rule.iconSet.showValue === false ? { showValue: false } : {})
-    }
+  } else if (
+    rule.type === 'containsText' ||
+    rule.type === 'notContainsText' ||
+    rule.type === 'beginsWith' ||
+    rule.type === 'endsWith'
+  ) {
+    if (rule.text !== undefined) cloned.text = rule.text
+  } else if (rule.type === 'expression') {
+    if (rule.formula1 !== undefined) cloned.formula1 = rule.formula1
+  } else if (rule.type === 'top10') {
+    if (rule.rank !== undefined) cloned.rank = Math.min(1000, Math.max(1, Math.floor(rule.rank)))
+    if (rule.percent) cloned.percent = true
+    if (rule.bottom) cloned.bottom = true
+  } else if (rule.type === 'aboveAverage') {
+    if (rule.above !== undefined) cloned.above = rule.above
+    if (rule.equalAverage) cloned.equalAverage = true
+    if (rule.stdDev !== undefined) cloned.stdDev = rule.stdDev
   }
   return cloned
 }

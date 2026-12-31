@@ -1410,8 +1410,8 @@ function parseDxfElement(
     }
     const uEl = findChildLocal(fontEl, 'u')
     if (uEl !== undefined) {
-      const uVal = getAttrLocal(uEl, 'val')
-      out.underline = uVal === undefined ? true : uVal.toLowerCase() !== 'none'
+      const uVal = getAttrLocal(uEl, 'val')?.toLowerCase()
+      out.underline = uVal === undefined ? true : uVal !== 'none' && uVal !== '0' && uVal !== 'false'
     }
     const colorEl = findChildLocal(fontEl, 'color')
     const resolvedColor = resolveColorElement(colorEl, themeColors, indexedColors)

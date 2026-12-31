@@ -1266,55 +1266,126 @@ function parseCfvoInput(raw: unknown, label: string, allowGte = false): Spreadsh
   return out
 }
 
-function parseCfDifferentialStyleInput(raw: unknown, label: string): SpreadsheetDifferentialStyle {
+function parseCfDifferentialStyleInput(
+  raw: unknown,
+  label: string,
+  baseStyle?: SpreadsheetDifferentialStyle
+): SpreadsheetDifferentialStyle | undefined {
+  if (raw === null) return undefined
   if (!isRecord(raw)) {
-    throw new Error(`${label}.style must be an object.`)
+    throw new Error(`${label}.style must be an object or null.`)
   }
-  const out: SpreadsheetDifferentialStyle = {}
+  const out: SpreadsheetDifferentialStyle = baseStyle ? { ...baseStyle } : {}
+  if (baseStyle?.borders) {
+    out.borders = { ...baseStyle.borders }
+  }
   const flags = ['bold', 'italic', 'underline', 'strike'] as const
   for (const key of flags) {
-    if (Object.prototype.hasOwnProperty.call(raw, key) && raw[key] !== undefined && raw[key] !== null) {
-      if (typeof raw[key] !== 'boolean') {
-        throw new Error(`${label}.style.${key} must be a boolean.`)
+    if (Object.prototype.hasOwnProperty.call(raw, key)) {
+      if (raw[key] === null || raw[key] === undefined) {
+        delete out[key]
+      } else if (typeof raw[key] === 'boolean') {
+        out[key] = raw[key]
+      } else {
+        throw new Error(`${label}.style.${key} must be a boolean or null.`)
       }
-      out[key] = raw[key]
     }
   }
   if (Object.prototype.hasOwnProperty.call(raw, 'color')) {
     const c = parseHexBorderColor(raw.color, `${label}.style.color`)
     if (c) out.color = c
+    else delete out.color
   }
   if (Object.prototype.hasOwnProperty.call(raw, 'fill')) {
     const f = parseHexBorderColor(raw.fill, `${label}.style.fill`)
     if (f) out.fill = f
+    else delete out.fill
   }
-  if (Object.prototype.hasOwnProperty.call(raw, 'numFmt') && raw.numFmt !== null && raw.numFmt !== undefined) {
-    if (typeof raw.numFmt !== 'string') {
-      throw new Error(`${label}.style.numFmt must be a string.`)
+  if (Object.prototype.hasOwnProperty.call(raw, 'numFmt')) {
+    if (raw.numFmt === null || raw.numFmt === undefined || raw.numFmt === '') {
+      delete out.numFmt
+    } else if (typeof raw.numFmt === 'string') {
+      out.numFmt = raw.numFmt.trim()
+    } else {
+      throw new Error(`${label}.style.numFmt must be a string or null.`)
     }
-    if (raw.numFmt.trim()) out.numFmt = raw.numFmt.trim()
   }
-  if (Object.prototype.hasOwnProperty.call(raw, 'borders') && raw.borders !== null && raw.borders !== undefined) {
-    if (!isRecord(raw.borders)) {
-      throw new Error(`${label}.style.borders must be an object.`)
-    }
-    const b: SpreadsheetCellBorders = {}
-    for (const side of ['top', 'right', 'bottom', 'left'] as const) {
-      if (Object.prototype.hasOwnProperty.call(raw.borders, side)) {
-        const parsed = normalizeBorderSideInput(raw.borders[side], `${label}.style.borders.${side}`)
-        if (parsed) b[side] = parsed
+  if (Object.prototype.hasOwnProperty.call(raw, 'borders')) {
+    if (raw.borders === null || raw.borders === undefined) {
+      delete out.borders
+    } else if (!isRecord(raw.borders)) {
+      throw new Error(`${label}.style.borders must be an object or null.`)
+    } else {
+      const b: SpreadsheetCellBorders = out.borders ? { ...out.borders } : {}
+      for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+        if (Object.prototype.hasOwnProperty.call(raw.borders, side)) {
+          const parsed = normalizeBorderSideInput(raw.borders[side], `${label}.style.borders.${side}`)
+          if (parsed) b[side] = parsed
+          else delete b[side]
+        }
       }
+      if (Object.keys(b).length > 0) out.borders = b
+      else delete out.borders
     }
-    if (Object.keys(b).length > 0) out.borders = b
   }
-  return out
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function assertStrictBooleanField(val: unknown, fieldName: string, label: string): boolean {
+  if (typeof val !== 'boolean') {
+    throw new Error(`${label}: ${fieldName} must be a boolean.`)
+  }
+  return val
+}
+
+function validateMergedCfRule(
+  rule: Partial<SpreadsheetConditionalFormatRule> & { type: SpreadsheetConditionalFormatRuleType },
+  label: string
+): void {
+  if (rule.type === 'cellIs') {
+    if (!rule.formula1 || !rule.formula1.trim()) {
+      throw new Error(`${label}: formula1 is required for cellIs rules.`)
+    }
+    if (
+      (rule.operator === 'between' || rule.operator === 'notBetween') &&
+      (!rule.formula2 || !rule.formula2.trim())
+    ) {
+      throw new Error(`${label}: formula2 is required for "${rule.operator}" rules.`)
+    }
+  } else if (
+    rule.type === 'containsText' ||
+    rule.type === 'notContainsText' ||
+    rule.type === 'beginsWith' ||
+    rule.type === 'endsWith'
+  ) {
+    if (!rule.text || rule.text.length === 0) {
+      throw new Error(`${label}: text is required for ${rule.type} rules.`)
+    }
+  } else if (rule.type === 'expression') {
+    if (!rule.formula1 || !rule.formula1.trim()) {
+      throw new Error(`${label}: formula1 is required for expression rules.`)
+    }
+  } else if (rule.type === 'colorScale') {
+    if (!rule.colorScale || rule.colorScale.length < 2 || rule.colorScale.length > 3) {
+      throw new Error(`${label}: colorScale array (2 or 3 stops) is required.`)
+    }
+  } else if (rule.type === 'dataBar') {
+    if (!rule.dataBar || !rule.dataBar.color) {
+      throw new Error(`${label}: dataBar configuration is required.`)
+    }
+  } else if (rule.type === 'iconSet') {
+    if (!rule.iconSet || !(rule.iconSet.name in CF_ICON_SET_COUNTS)) {
+      throw new Error(`${label}: iconSet configuration is required.`)
+    }
+  }
 }
 
 function parseCfRuleFieldsInput(
   ruleType: SpreadsheetConditionalFormatRuleType,
   rawOp: Record<string, unknown>,
   label: string,
-  requireOperands: boolean
+  requireOperands: boolean,
+  baseStyle?: SpreadsheetDifferentialStyle
 ): Partial<Omit<SpreadsheetConditionalFormatRule, 'id' | 'ranges' | 'type'>> {
   const out: Partial<Omit<SpreadsheetConditionalFormatRule, 'id' | 'ranges' | 'type'>> = {}
 
@@ -1326,14 +1397,11 @@ function parseCfRuleFieldsInput(
     out.priority = p
   }
   if (rawOp.stopIfTrue !== undefined) {
-    if (typeof rawOp.stopIfTrue !== 'boolean') {
-      throw new Error(`${label}: stopIfTrue must be a boolean.`)
-    }
-    out.stopIfTrue = rawOp.stopIfTrue
+    out.stopIfTrue = assertStrictBooleanField(rawOp.stopIfTrue, 'stopIfTrue', label)
   }
 
-  if (rawOp.style !== undefined) {
-    out.style = parseCfDifferentialStyleInput(rawOp.style, label)
+  if (Object.prototype.hasOwnProperty.call(rawOp, 'style') && rawOp.style !== undefined) {
+    out.style = parseCfDifferentialStyleInput(rawOp.style, label, baseStyle)
   }
 
   if (ruleType === 'cellIs') {
@@ -1397,11 +1465,19 @@ function parseCfRuleFieldsInput(
     } else if (requireOperands) {
       out.rank = 10
     }
-    if (rawOp.percent !== undefined) out.percent = Boolean(rawOp.percent)
-    if (rawOp.bottom !== undefined) out.bottom = Boolean(rawOp.bottom)
+    if (rawOp.percent !== undefined) {
+      out.percent = assertStrictBooleanField(rawOp.percent, 'percent', label)
+    }
+    if (rawOp.bottom !== undefined) {
+      out.bottom = assertStrictBooleanField(rawOp.bottom, 'bottom', label)
+    }
   } else if (ruleType === 'aboveAverage') {
-    if (rawOp.above !== undefined) out.above = Boolean(rawOp.above)
-    if (rawOp.equalAverage !== undefined) out.equalAverage = Boolean(rawOp.equalAverage)
+    if (rawOp.above !== undefined) {
+      out.above = assertStrictBooleanField(rawOp.above, 'above', label)
+    }
+    if (rawOp.equalAverage !== undefined) {
+      out.equalAverage = assertStrictBooleanField(rawOp.equalAverage, 'equalAverage', label)
+    }
     if (rawOp.stdDev !== undefined) {
       const sd = Number(rawOp.stdDev)
       if (sd !== 1 && sd !== 2 && sd !== 3) {
@@ -1441,6 +1517,9 @@ function parseCfRuleFieldsInput(
       if (!color) {
         throw new Error(`${label}.dataBar.color is required.`)
       }
+      if (rawOp.dataBar.showValue !== undefined) {
+        assertStrictBooleanField(rawOp.dataBar.showValue, 'dataBar.showValue', label)
+      }
       const minObj =
         rawOp.dataBar.min !== undefined ? parseCfvoInput(rawOp.dataBar.min, `${label}.dataBar.min`) : undefined
       const maxObj =
@@ -1468,14 +1547,20 @@ function parseCfRuleFieldsInput(
       const iconName = name as SpreadsheetCfIconSetName
       const needed = CF_ICON_SET_COUNTS[iconName] - 1
       const rawThresh = rawOp.iconSet.thresholds
-      if (!Array.isArray(rawThresh) || rawThresh.length < needed) {
+      if (!Array.isArray(rawThresh) || rawThresh.length !== needed) {
         throw new Error(
-          `${label}.iconSet.thresholds requires ${needed} boundary thresholds for "${iconName}".`
+          `${label}.iconSet.thresholds requires exactly ${needed} boundary thresholds for "${iconName}" (omit the implicit 0th floor).`
         )
       }
-      const thresholds = rawThresh
-        .slice(0, needed)
-        .map((t, idx) => parseCfvoInput(t, `${label}.iconSet.thresholds[${idx}]`, true))
+      if (rawOp.iconSet.reverse !== undefined) {
+        assertStrictBooleanField(rawOp.iconSet.reverse, 'iconSet.reverse', label)
+      }
+      if (rawOp.iconSet.showValue !== undefined) {
+        assertStrictBooleanField(rawOp.iconSet.showValue, 'iconSet.showValue', label)
+      }
+      const thresholds = rawThresh.map((t, idx) =>
+        parseCfvoInput(t, `${label}.iconSet.thresholds[${idx}]`, true)
+      )
       out.iconSet = {
         name: iconName,
         thresholds,
@@ -1843,12 +1928,24 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
           ranges: {
             type: 'array',
             items: { type: 'string' },
-            description: 'For setDataValidation / clearDataValidation: multi-area A1/sqref ranges (alternative to single "range").'
+            description:
+              'For setDataValidation / clearDataValidation / addConditionalFormat / updateConditionalFormat: multi-area A1/sqref ranges (alternative to single "range").'
           },
           type: {
             type: 'string',
-            enum: ['any', 'whole', 'decimal', 'list', 'date', 'time', 'textLength', 'custom'],
-            description: 'For setDataValidation: validation rule type.'
+            enum: [
+              'any',
+              'whole',
+              'decimal',
+              'list',
+              'date',
+              'time',
+              'textLength',
+              'custom',
+              ...MODELED_CF_TYPES
+            ],
+            description:
+              'Rule type: for setDataValidation ("any"|"whole"|"decimal"|"list"|"date"|"time"|"textLength"|"custom") or for addConditionalFormat / updateConditionalFormat ("cellIs"|"containsText"|"notContainsText"|"beginsWith"|"endsWith"|"containsBlanks"|"notContainsBlanks"|"containsErrors"|"notContainsErrors"|"duplicateValues"|"uniqueValues"|"top10"|"aboveAverage"|"expression"|"colorScale"|"dataBar"|"iconSet").'
           },
           operator: {
             type: 'string',
@@ -1862,15 +1959,18 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
               'greaterThanOrEqual',
               'lessThanOrEqual'
             ],
-            description: 'For setDataValidation: comparison operator for whole/decimal/date/time/textLength (default: "between").'
+            description:
+              'Comparison operator for setDataValidation (default: "between") or addConditionalFormat/updateConditionalFormat cellIs rules (default: "equal").'
           },
           formula1: {
             type: 'string',
-            description: 'For setDataValidation: first bound, formula (leading "=" optional), or list range source (e.g. "=Lists!$A$1:$A$10").'
+            description:
+              'For setDataValidation / addConditionalFormat / updateConditionalFormat: primary value, bound, formula (leading "=" optional), or list range source.'
           },
           formula2: {
             type: 'string',
-            description: 'For setDataValidation: second bound for between/notBetween.'
+            description:
+              'For setDataValidation / addConditionalFormat / updateConditionalFormat: second bound for between/notBetween.'
           },
           allowBlank: {
             type: 'boolean',
@@ -2975,8 +3075,15 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   nextType,
                   rawOp,
                   `${tag} (updateConditionalFormat)`,
-                  false
+                  false,
+                  nextType === existing.type ? existing.style : undefined
                 )
+                const mergedPreview = {
+                  ...(nextType === existing.type ? existing : {}),
+                  ...parsedFields,
+                  type: nextType
+                }
+                validateMergedCfRule(mergedPreview, `${tag} (updateConditionalFormat)`)
                 wb = updateConditionalFormat(wb, sIdx, ruleId, {
                   ...(parsedRanges && parsedRanges.length > 0 ? { ranges: parsedRanges } : {}),
                   ...(rawOp.type !== undefined ? { type: nextType } : {}),

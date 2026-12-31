@@ -110,6 +110,15 @@ function parseIsoDateToSerial(raw: string): number | null {
   const year = Number(m[1])
   const month = Number(m[2])
   const day = Number(m[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  const check = new Date(Date.UTC(year, month - 1, day))
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day
+  ) {
+    return null
+  }
   return datePartsToExcelSerial(year, month, day, 0, 0, 0, false)
 }
 

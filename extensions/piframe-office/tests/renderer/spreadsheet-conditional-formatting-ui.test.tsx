@@ -363,4 +363,123 @@ describe('SpreadsheetEditor Conditional Formatting UI', () => {
     await flushUi()
     expect(document.querySelector('[role="dialog"]')).toBeTruthy()
   })
+
+  it('preserves custom thresholds/borders/numFmt/colorScale/dataBar bounds on Edit and allows unchecking flags or switching rule type cleanly (Review Fix #2)', async () => {
+    const wb: SpreadsheetWorkbookData = {
+      sheets: [
+        {
+          name: 'EditTest',
+          cells: { A1: { value: 50, display: '50' } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 20,
+          colCount: 10,
+          conditionalFormats: [
+            {
+              id: 'cf-icon-custom',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 4, endCol: 0 }],
+              priority: 1,
+              type: 'iconSet',
+              iconSet: {
+                name: '3Arrows',
+                thresholds: [
+                  { type: 'num', value: '10', gte: false },
+                  { type: 'num', value: '90', gte: true }
+                ]
+              }
+            },
+            {
+              id: 'cf-styled',
+              ranges: [{ startRow: 0, startCol: 0, endRow: 4, endCol: 0 }],
+              priority: 2,
+              stopIfTrue: true,
+              type: 'top10',
+              rank: 5,
+              percent: true,
+              bottom: true,
+              style: {
+                fill: '#FFC7CE',
+                borders: { bottom: { style: 'double', color: '#9C0006' } },
+                numFmt: '$#,##0'
+              }
+            }
+          ]
+        }
+      ]
+    }
+    const onChange = vi.fn<(next: SpreadsheetWorkbookData) => void>()
+    renderEditor(wb, onChange)
+    await flushUi()
+
+    act(() => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Conditional formatting"]')!.click()
+    })
+    await flushUi()
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+
+    // 1. Edit custom iconSet -> toggle Reverse icon order -> custom numeric thresholds MUST survive!
+    const editButtons = [...dialog.querySelectorAll<HTMLButtonElement>('button')].filter(
+      (b) => b.textContent?.trim() === 'Edit'
+    )
+    act(() => {
+      editButtons[0]!.click()
+    })
+    await flushUi()
+    const revCheckbox = [...dialog.querySelectorAll<HTMLLabelElement>('label')]
+      .find((l) => l.textContent?.includes('Reverse icon order'))!
+      .querySelector<HTMLInputElement>('input')!
+    act(() => {
+      revCheckbox.click()
+    })
+    await flushUi()
+    act(() => {
+      ;[...dialog.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent?.trim() === 'Save Rule')!
+        .click()
+    })
+    await flushUi()
+    const savedIcon = onChange.mock.calls.at(-1)![0].sheets[0]!.conditionalFormats![0]!
+    expect(savedIcon.iconSet).toEqual({
+      name: '3Arrows',
+      thresholds: [
+        { type: 'num', value: '10', gte: false },
+        { type: 'num', value: '90', gte: true }
+      ],
+      reverse: true
+    })
+
+    // 2. Edit top10 rule -> uncheck Percent, switch Bottom->Top, uncheck Stop if true -> borders/numFmt survive & flags clear!
+    const editButtons2 = [...dialog.querySelectorAll<HTMLButtonElement>('button')].filter(
+      (b) => b.textContent?.trim() === 'Edit'
+    )
+    act(() => {
+      editButtons2[1]!.click()
+    })
+    await flushUi()
+    setInputValue(dialog.querySelector<HTMLSelectElement>('select[aria-label="Top or bottom"]')!, 'top')
+    const pctCb = [...dialog.querySelectorAll<HTMLLabelElement>('label')]
+      .find((l) => l.textContent?.includes('Percent (%)'))!
+      .querySelector<HTMLInputElement>('input')!
+    const stopCb = [...dialog.querySelectorAll<HTMLLabelElement>('label')]
+      .find((l) => l.textContent?.includes('Stop if true'))!
+      .querySelector<HTMLInputElement>('input')!
+    act(() => {
+      pctCb.click()
+      stopCb.click()
+    })
+    await flushUi()
+    act(() => {
+      ;[...dialog.querySelectorAll<HTMLButtonElement>('button')]
+        .find((b) => b.textContent?.trim() === 'Save Rule')!
+        .click()
+    })
+    await flushUi()
+    const savedTop = onChange.mock.calls.at(-1)![0].sheets[0]!.conditionalFormats![1]!
+    expect(savedTop.bottom).toBeUndefined()
+    expect(savedTop.percent).toBeUndefined()
+    expect(savedTop.stopIfTrue).toBeUndefined()
+    expect(savedTop.style?.borders?.bottom?.style).toBe('double')
+    expect(savedTop.style?.numFmt).toBe('$#,##0')
+  })
 })

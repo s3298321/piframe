@@ -345,11 +345,30 @@ export function ConditionalFormatDialog({
 
   // Visual rule state
   const [scalePresetId, setScalePresetId] = useState('ryg')
+  const [scalePresetTouched, setScalePresetTouched] = useState(false)
+  const [preservedColorScale, setPreservedColorScale] = useState<
+    SpreadsheetCfColorScaleStop[] | undefined
+  >(undefined)
   const [barColor, setBarColor] = useState('#2563EB')
   const [barHideValue, setBarHideValue] = useState(false)
+  const [preservedBarMin, setPreservedBarMin] = useState<SpreadsheetCfValueObject | undefined>(
+    undefined
+  )
+  const [preservedBarMax, setPreservedBarMax] = useState<SpreadsheetCfValueObject | undefined>(
+    undefined
+  )
   const [iconSetName, setIconSetName] = useState<SpreadsheetCfIconSetName>('3TrafficLights1')
+  const [initialIconSetName, setInitialIconSetName] =
+    useState<SpreadsheetCfIconSetName>('3TrafficLights1')
+  const [preservedIconThresholds, setPreservedIconThresholds] = useState<
+    SpreadsheetCfValueObject[] | undefined
+  >(undefined)
   const [iconReverse, setIconReverse] = useState(false)
   const [iconHideValue, setIconHideValue] = useState(false)
+  const [preservedBorders, setPreservedBorders] =
+    useState<SpreadsheetDifferentialStyle['borders']>(undefined)
+  const [preservedNumFmt, setPreservedNumFmt] = useState<string | undefined>(undefined)
+  const [preservedStdDev, setPreservedStdDev] = useState<number | undefined>(undefined)
 
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -393,11 +412,20 @@ export function ConditionalFormatDialog({
     setUnderline(undefined)
     setStrike(undefined)
     setScalePresetId('ryg')
+    setScalePresetTouched(false)
+    setPreservedColorScale(undefined)
     setBarColor('#2563EB')
     setBarHideValue(false)
+    setPreservedBarMin(undefined)
+    setPreservedBarMax(undefined)
     setIconSetName('3TrafficLights1')
+    setInitialIconSetName('3TrafficLights1')
+    setPreservedIconThresholds(undefined)
     setIconReverse(false)
     setIconHideValue(false)
+    setPreservedBorders(undefined)
+    setPreservedNumFmt(undefined)
+    setPreservedStdDev(undefined)
     setFormError(null)
     setMode('edit')
   }
@@ -423,9 +451,20 @@ export function ConditionalFormatDialog({
     setItalic(rule.style?.italic)
     setUnderline(rule.style?.underline)
     setStrike(rule.style?.strike)
+    setPreservedBorders(rule.style?.borders)
+    setPreservedNumFmt(rule.style?.numFmt)
+    setPreservedStdDev(rule.stdDev)
+    setScalePresetId('ryg')
+    setScalePresetTouched(false)
+    setPreservedColorScale(rule.colorScale?.map((s) => ({ ...s })))
     setBarColor(rule.dataBar?.color ?? '#2563EB')
     setBarHideValue(rule.dataBar?.showValue === false)
-    setIconSetName(rule.iconSet?.name ?? '3TrafficLights1')
+    setPreservedBarMin(rule.dataBar?.min ? { ...rule.dataBar.min } : undefined)
+    setPreservedBarMax(rule.dataBar?.max ? { ...rule.dataBar.max } : undefined)
+    const nextIconName = rule.iconSet?.name ?? '3TrafficLights1'
+    setIconSetName(nextIconName)
+    setInitialIconSetName(nextIconName)
+    setPreservedIconThresholds(rule.iconSet?.thresholds.map((t) => ({ ...t })))
     setIconReverse(Boolean(rule.iconSet?.reverse))
     setIconHideValue(rule.iconSet?.showValue === false)
     setFormError(null)
@@ -455,7 +494,7 @@ export function ConditionalFormatDialog({
     const base: Omit<SpreadsheetConditionalFormatRule, 'id' | 'priority'> = {
       ranges: parsedRanges,
       type: ruleType,
-      ...(stopIfTrue && !isVisualRuleType(ruleType) ? { stopIfTrue: true } : {})
+      stopIfTrue: !isVisualRuleType(ruleType) ? stopIfTrue : false
     }
 
     if (ruleType === 'cellIs') {
@@ -471,6 +510,8 @@ export function ConditionalFormatDialog({
           return
         }
         base.formula2 = formula2.trim()
+      } else {
+        base.formula2 = undefined
       }
     } else if (
       ruleType === 'containsText' ||
@@ -496,23 +537,37 @@ export function ConditionalFormatDialog({
         return
       }
       base.rank = rNum
-      if (percent) base.percent = true
-      if (bottom) base.bottom = true
+      base.percent = percent
+      base.bottom = bottom
     } else if (ruleType === 'aboveAverage') {
       base.above = above
-      if (equalAverage) base.equalAverage = true
+      base.equalAverage = equalAverage
+      if (preservedStdDev !== undefined) base.stdDev = preservedStdDev
     } else if (ruleType === 'colorScale') {
-      const preset = COLOR_SCALE_PRESETS.find((p) => p.id === scalePresetId) ?? COLOR_SCALE_PRESETS[0]!
-      base.colorScale = preset.stops.map((s) => ({ ...s }))
+      if (!scalePresetTouched && preservedColorScale && preservedColorScale.length >= 2) {
+        base.colorScale = preservedColorScale.map((s) => ({ ...s }))
+      } else {
+        const preset = COLOR_SCALE_PRESETS.find((p) => p.id === scalePresetId) ?? COLOR_SCALE_PRESETS[0]!
+        base.colorScale = preset.stops.map((s) => ({ ...s }))
+      }
     } else if (ruleType === 'dataBar') {
       base.dataBar = {
+        ...(preservedBarMin ? { min: { ...preservedBarMin } } : {}),
+        ...(preservedBarMax ? { max: { ...preservedBarMax } } : {}),
         color: barColor,
         ...(barHideValue ? { showValue: false } : {})
       }
     } else if (ruleType === 'iconSet') {
+      const needed = CF_ICON_SET_COUNTS[iconSetName] - 1
+      const keepThresholds =
+        iconSetName === initialIconSetName &&
+        preservedIconThresholds &&
+        preservedIconThresholds.length === needed
       base.iconSet = {
         name: iconSetName,
-        thresholds: defaultThresholdsForIconSet(iconSetName),
+        thresholds: keepThresholds
+          ? preservedIconThresholds.map((t) => ({ ...t }))
+          : defaultThresholdsForIconSet(iconSetName),
         ...(iconReverse ? { reverse: true } : {}),
         ...(iconHideValue ? { showValue: false } : {})
       }
@@ -526,7 +581,11 @@ export function ConditionalFormatDialog({
       if (italic !== undefined) style.italic = italic
       if (underline !== undefined) style.underline = underline
       if (strike !== undefined) style.strike = strike
-      if (Object.keys(style).length > 0) base.style = style
+      if (preservedBorders) style.borders = preservedBorders
+      if (preservedNumFmt) style.numFmt = preservedNumFmt
+      base.style = Object.keys(style).length > 0 ? style : undefined
+    } else {
+      base.style = undefined
     }
 
     if (editingRuleId) {
@@ -854,7 +913,10 @@ export function ConditionalFormatDialog({
                 controlSize="sm"
                 aria-label="Color scale preset"
                 value={scalePresetId}
-                onChange={(e) => setScalePresetId(e.target.value)}
+                onChange={(e) => {
+                  setScalePresetTouched(true)
+                  setScalePresetId(e.target.value)
+                }}
               >
                 {COLOR_SCALE_PRESETS.map((p) => (
                   <option key={p.id} value={p.id}>

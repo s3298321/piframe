@@ -923,9 +923,28 @@ function patchWorksheetXml(
   return wsRoot
 }
 
-function isModeledCfRuleElement(ruleEl: XmlElement): boolean {
+const VALID_WRITER_CFVO_TYPES = new Set(['min', 'max', 'num', 'percent', 'percentile', 'formula'])
+const ISO_DATE_OPERAND_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+function isModeledCfRuleElement(ruleEl: XmlElement, styleBook: StyleBook): boolean {
   const rawType = getAttrLocal(ruleEl, 'type') as SpreadsheetConditionalFormatRuleType | undefined
   if (!rawType || !MODELED_CF_TYPES.has(rawType)) return false
+  if (rawType === 'colorScale') {
+    const csEl = findChildLocal(ruleEl, 'colorScale')
+    if (!csEl) return false
+    const cfvos = findChildrenLocal(csEl, 'cfvo')
+    const colors = findChildrenLocal(csEl, 'color')
+    if (cfvos.length < 2 || cfvos.length !== colors.length) return false
+    for (let i = 0; i < cfvos.length; i++) {
+      const t = getAttrLocal(cfvos[i], 'type')
+      if (!t || !VALID_WRITER_CFVO_TYPES.has(t)) return false
+      if (!styleBook.resolveColor(colors[i])) return false
+    }
+    return true
+  }
+  if (rawType === 'dataBar') {
+    return findChildLocal(ruleEl, 'dataBar') !== undefined
+  }
   if (rawType === 'iconSet') {
     const isEl = findChildLocal(ruleEl, 'iconSet')
     if (!isEl) return false
@@ -934,6 +953,27 @@ function isModeledCfRuleElement(ruleEl: XmlElement): boolean {
     if (!(iconName in CF_ICON_SET_COUNTS)) return false
   }
   return true
+}
+
+function formatCellIsFormulaForOoxml(formula: string | undefined): string {
+  const stripped = stripLeadingEquals(formula)
+  const m = ISO_DATE_OPERAND_RE.exec(stripped)
+  if (m) {
+    const year = Number(m[1])
+    const month = Number(m[2])
+    const day = Number(m[3])
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const check = new Date(Date.UTC(year, month - 1, day))
+      if (
+        check.getUTCFullYear() === year &&
+        check.getUTCMonth() + 1 === month &&
+        check.getUTCDate() === day
+      ) {
+        return `DATE(${year},${month},${day})`
+      }
+    }
+  }
+  return stripped
 }
 
 function buildCfvoElement(cfvo: SpreadsheetCfValueObject, emitGte = false): XmlElement {
@@ -1022,10 +1062,10 @@ function buildCfRuleElement(
   switch (rule.type) {
     case 'cellIs': {
       attrs.operator = rule.operator ?? 'equal'
-      const f1 = stripLeadingEquals(rule.formula1)
+      const f1 = formatCellIsFormulaForOoxml(rule.formula1)
       if (f1.length > 0) children.push(el('formula', null, f1))
       if (rule.operator === 'between' || rule.operator === 'notBetween') {
-        const f2 = stripLeadingEquals(rule.formula2)
+        const f2 = formatCellIsFormulaForOoxml(rule.formula2)
         if (f2.length > 0) children.push(el('formula', null, f2))
       }
       break
@@ -1123,7 +1163,7 @@ function patchWorksheetConditionalFormattings(
     const sqref = getAttrLocal(child, 'sqref')
     if (!sqref) continue
     for (const ruleEl of findChildrenLocal(child, 'cfRule')) {
-      if (!isModeledCfRuleElement(ruleEl)) {
+      if (!isModeledCfRuleElement(ruleEl, styleBook)) {
         const list = preservedBySqref.get(sqref) ?? []
         list.push(cloneElement(ruleEl))
         preservedBySqref.set(sqref, list)

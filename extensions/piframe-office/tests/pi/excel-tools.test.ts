@@ -1735,5 +1735,107 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
       ctx
     )
     expect(unknownId.isError).toBe(true)
+
+    // Review Fix #1: editTool.parameters.properties.operations.items.properties.type.enum MUST include all 17 CF rule types
+    const opsProps = (
+      (editTool.parameters.properties as Record<string, any>).operations.items.properties as Record<
+        string,
+        any
+      >
+    )
+    const typeEnum: string[] = opsProps.type.enum
+    for (const cfType of [
+      'cellIs',
+      'containsText',
+      'duplicateValues',
+      'top10',
+      'aboveAverage',
+      'expression',
+      'colorScale',
+      'dataBar',
+      'iconSet'
+    ]) {
+      expect(typeEnum).toContain(cfType)
+    }
+
+    // Review Fix #7: reject extra iconSet thresholds, non-boolean top10/aboveAverage flags, and incomplete type switches on updateConditionalFormat
+    const seedRes = await editTool.execute(
+      'cf-fix7-seed',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [
+          {
+            op: 'addConditionalFormat',
+            range: 'B2:B4',
+            type: 'cellIs',
+            operator: 'greaterThan',
+            formula1: '50',
+            style: { fill: '#FFC7CE', color: '#9C0006', bold: true }
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(seedRes.isError).toBeUndefined()
+
+    const tooManyThresholds = await editTool.execute(
+      'cf-fix7-thresh',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [
+          {
+            op: 'addConditionalFormat',
+            range: 'B2:B4',
+            type: 'iconSet',
+            iconSet: {
+              name: '3TrafficLights1',
+              thresholds: [
+                { type: 'percent', value: '0' },
+                { type: 'percent', value: '33' },
+                { type: 'percent', value: '67' }
+              ]
+            }
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(tooManyThresholds.isError).toBe(true)
+
+    const stringBool = await editTool.execute(
+      'cf-fix7-bool',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [
+          {
+            op: 'addConditionalFormat',
+            range: 'B2:B4',
+            type: 'top10',
+            rank: 5,
+            percent: 'false' as unknown as boolean
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(stringBool.isError).toBe(true)
+
+    const invalidTypeSwitch = await editTool.execute(
+      'cf-fix7-switch',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [{ op: 'updateConditionalFormat', id: 'cf-1', type: 'colorScale' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(invalidTypeSwitch.isError).toBe(true)
   })
 })

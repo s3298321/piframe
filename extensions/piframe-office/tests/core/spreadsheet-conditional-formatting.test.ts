@@ -545,4 +545,41 @@ describe('Conditional Formatting Evaluation Engine', () => {
     const evalAfterDel = evaluateSheetConditionalFormats(afterDelSheet, 0)
     expect(evalAfterDel.get('A2')?.style?.bold).toBeUndefined()
   })
+
+  it('rejects impossible calendar dates like 2026-02-31 in ISO date coercion and strips stale fields when updateConditionalFormat changes type (Review Fixes #2 & #5)', () => {
+    const wb = makeWorkbook(
+      {
+        A1: { value: '2026-02-31', display: '2026-02-31' },
+        A2: { value: '2026-13-45', display: '2026-13-45' },
+        A3: { value: '2026-02-28', display: '2026-02-28' }
+      },
+      [
+        {
+          id: 'cf-date',
+          ranges: [{ startRow: 0, startCol: 0, endRow: 2, endCol: 0 }],
+          priority: 1,
+          type: 'cellIs',
+          operator: 'greaterThan',
+          formula1: 'DATE(2026,1,1)',
+          style: { bold: true }
+        }
+      ]
+    )
+
+    const res = evaluateSheetConditionalFormats(wb, 0)
+    expect(res.get('A1')).toBeUndefined()
+    expect(res.get('A2')).toBeUndefined()
+    expect(res.get('A3')?.style?.bold).toBe(true)
+
+    // Switching rule type via updateConditionalFormat strips stale cellIs fields
+    const switched = updateConditionalFormat(wb, 0, 'cf-date', {
+      type: 'dataBar',
+      dataBar: { color: '#2563EB' }
+    })
+    const rule = switched.sheets[0]!.conditionalFormats![0]!
+    expect(rule.type).toBe('dataBar')
+    expect(rule.operator).toBeUndefined()
+    expect(rule.formula1).toBeUndefined()
+    expect(rule.style).toBeUndefined()
+  })
 })
