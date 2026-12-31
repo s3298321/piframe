@@ -502,7 +502,10 @@ export function ChartDialog({
             </div>
             <div className="sheet-chart-series-list">
               {draftSeries.map((s, idx) => (
-                <div key={s.id} className="sheet-chart-series-item">
+                <div
+                  key={s.id}
+                  className={`sheet-chart-series-item${draftType === 'combo' ? ' combo' : ''}`}
+                >
                   <input
                     type="color"
                     className="sheet-chart-series-color"
@@ -514,8 +517,21 @@ export function ChartDialog({
                     controlSize="sm"
                     aria-label={`Series ${idx + 1} name`}
                     placeholder="Name"
-                    value={s.name ?? ''}
-                    onChange={(event) => updateSeriesField(idx, { name: event.target.value })}
+                    value={
+                      s.name !== undefined
+                        ? s.name
+                        : s.nameFormula
+                          ? `=${s.nameFormula}`
+                          : ''
+                    }
+                    onChange={(event) => {
+                      const val = event.target.value
+                      if (val.startsWith('=')) {
+                        updateSeriesField(idx, { name: undefined, nameFormula: val.slice(1) })
+                      } else {
+                        updateSeriesField(idx, { name: val, nameFormula: undefined })
+                      }
+                    }}
                   />
                   {draftType === 'scatter' ? (
                     <Input

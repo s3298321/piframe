@@ -347,4 +347,124 @@ describe('OOXML DrawingML + ChartML lossless round-trip', () => {
     const ws2Root = parseXml(cleanZip.readText('xl/worksheets/sheet2.xml')!)
     expect(findChildLocal(ws2Root, 'drawing')).toBeUndefined()
   })
+
+  it('validates ECMA-376 <c:overlap> order, formula-less scatter <c:numLit>, chartsheet path reservation, and protects non-chart theme/media targets during orphan pruning (Review Fixes #1, #2, #3, #4)', () => {
+    // #3 & #4: Stacked column <c:overlap> must come AFTER <c:ser>/<c:dLbls> and BEFORE <c:axId>;
+    // formula-less scatter series must emit <c:numLit>, NOT bare <c:numCache>!
+    let wb = makeDataWorkbook()
+    wb = addChart(wb, 0, {
+      type: 'column',
+      grouping: 'stacked',
+      dataRange: { startRow: 0, startCol: 0, endRow: 3, endCol: 2 },
+      showDataLabels: true
+    })
+    wb = addChart(wb, 0, {
+      type: 'scatter',
+      series: [{ name: 'LitXY', cachedXValues: [1, 2, 3], cachedValues: [10, 20, 30] }]
+    })
+    const buf = writeXlsxWorkbook(wb)
+    const zip = ZipArchive.fromBuffer(buf)
+
+    const barChartRoot = parseXml(zip.readText('xl/charts/chart1.xml')!)
+    const plotArea = findChildLocal(findChildLocal(barChartRoot, 'chart'), 'plotArea')!
+    const barChartEl = findChildLocal(plotArea, 'barChart')!
+    const barChildNames = barChartEl.children
+      .filter((c) => c.type === 'element')
+      .map((c) => c.name.replace(/^c:/, ''))
+    const lastSerIdx = barChildNames.lastIndexOf('ser')
+    const overlapIdx = barChildNames.indexOf('overlap')
+    const firstAxIdx = barChildNames.indexOf('axId')
+    expect(overlapIdx).toBeGreaterThan(lastSerIdx)
+    expect(overlapIdx).toBeLessThan(firstAxIdx)
+
+    const scatterXml = zip.readText('xl/charts/chart2.xml')!
+    expect(scatterXml).toContain('<c:numLit>')
+    expect(scatterXml).not.toContain('<c:xVal><c:numCache')
+    expect(scatterXml).not.toContain('<c:yVal><c:numCache')
+    const roundTripped = readXlsxWorkbook(buf)
+    expect(roundTripped.workbook.sheets[0]!.charts![1]!.series[0]!.cachedXValues).toEqual([1, 2, 3])
+    expect(roundTripped.workbook.sheets[0]!.charts![1]!.series[0]!.cachedValues).toEqual([10, 20, 30])
+
+    // #1 & #2: Inject a chartsheet owning drawing1.xml/chart1.xml AND a theme1.xml + shared image1.png referenced by sheet1's chart rels!
+    const baseWb = makeDataWorkbook()
+    const baseWithChart = addChart(baseWb, 0, {
+      type: 'column',
+      title: 'SheetChart',
+      dataRange: { startRow: 0, startCol: 0, endRow: 3, endCol: 1 }
+    })
+    const baseBuf = writeXlsxWorkbook(baseWithChart)
+    const z2 = ZipArchive.fromBuffer(baseBuf)
+
+    // Move worksheet's chart to chart2/drawing2 and add a standalone chartsheet referencing drawing1/chart1!
+    const s1ChartXml = z2.readText('xl/charts/chart1.xml')!
+    const s1DrXml = z2.readText('xl/drawings/drawing1.xml')!
+    z2.set('xl/charts/chart2.xml', s1ChartXml)
+    z2.set('xl/drawings/drawing2.xml', s1DrXml)
+    z2.set(
+      'xl/drawings/_rels/drawing2.xml.rels',
+      '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart2.xml"/></Relationships>'
+    )
+    z2.set(
+      'xl/worksheets/_rels/sheet1.xml.rels',
+      '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing2.xml"/></Relationships>'
+    )
+    // Add theme1.xml & shared image1.png referenced from chart2.xml.rels (MUST NOT be pruned when chart2 is deleted!)
+    z2.set('xl/theme/theme1.xml', '<?xml version="1.0" encoding="UTF-8"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office"/>')
+    z2.set('xl/media/image1.png', Buffer.from([1, 2, 3, 4]))
+    z2.set(
+      'xl/charts/_rels/chart2.xml.rels',
+      '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdTh" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/><Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>'
+    )
+
+    // Add chartsheet1 referencing drawing1/chart1
+    z2.set('xl/charts/chart1.xml', '<?xml version="1.0" encoding="UTF-8"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:title><c:tx><c:rich><a:bodyPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/><a:lstStyle xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/><a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:t>PRESERVED_CHARTSHEET</a:t></a:r></a:p></c:rich></c:tx></c:title></c:chart></c:chartSpace>')
+    z2.set('xl/chartsheets/sheet1.xml', '<?xml version="1.0" encoding="UTF-8"?><chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><drawing r:id="rId1"/></chartsheet>')
+    z2.set(
+      'xl/chartsheets/_rels/sheet1.xml.rels',
+      '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>'
+    )
+    const wbXmlRoot = parseXml(z2.readText('xl/workbook.xml')!)
+    const sheetsNode = findChildLocal(wbXmlRoot, 'sheets')!
+    sheetsNode.children.push({
+      type: 'element',
+      name: 'sheet',
+      attrs: { name: 'Chart1', sheetId: '2', 'r:id': 'rIdCs1' },
+      children: []
+    })
+    z2.set('xl/workbook.xml', serializeXml(wbXmlRoot, { declaration: true }))
+    const wbRelsRoot = parseXml(z2.readText('xl/_rels/workbook.xml.rels')!)
+    wbRelsRoot.children.push({
+      type: 'element',
+      name: 'Relationship',
+      attrs: {
+        Id: 'rIdCs1',
+        Type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet',
+        Target: 'chartsheets/sheet1.xml'
+      },
+      children: []
+    })
+    z2.set('xl/_rels/workbook.xml.rels', serializeXml(wbRelsRoot, { declaration: true }))
+    const richBuf = z2.toBuffer()
+
+    // Patch: delete old SheetChart and add a brand-new Line chart on Dashboard!
+    const parsed = readXlsxWorkbook(richBuf)
+    let nextWb = deleteChart(parsed.workbook, 0, parsed.workbook.sheets[0]!.charts![0]!.id)
+    nextWb = addChart(nextWb, 0, {
+      type: 'line',
+      title: 'NewWorksheetChart',
+      dataRange: { startRow: 0, startCol: 0, endRow: 3, endCol: 1 }
+    })
+    const patchedBuf = writeXlsxWorkbook(nextWb, richBuf)
+    const pZip = ZipArchive.fromBuffer(patchedBuf)
+
+    // #1: xl/theme/theme1.xml and xl/media/image1.png MUST STILL EXIST!
+    expect(pZip.has('xl/theme/theme1.xml')).toBe(true)
+    expect(pZip.has('xl/media/image1.png')).toBe(true)
+
+    // #2: Chartsheet's chart1.xml MUST NOT be overwritten by NewWorksheetChart!
+    expect(pZip.readText('xl/charts/chart1.xml')).toContain('PRESERVED_CHARTSHEET')
+    // And NewWorksheetChart must round-trip intact!
+    const finalRead = readXlsxWorkbook(patchedBuf)
+    expect(finalRead.workbook.sheets[0]!.charts![0]!.title).toBe('NewWorksheetChart')
+  })
 })

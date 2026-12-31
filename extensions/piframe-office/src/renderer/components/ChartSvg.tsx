@@ -375,9 +375,9 @@ export function ChartSvg({
       for (const s of data.series) {
         const xs = s.xValues ?? []
         for (let i = 0; i < s.values.length; i++) {
-          const xv = xs[i] ?? i + 1
+          const xv = s.xValues !== undefined ? xs[i] : i + 1
           const yv = s.values[i]
-          if (xv !== null && yv !== null) {
+          if (xv !== null && xv !== undefined && yv !== null && yv !== undefined) {
             if (xv < minX) minX = xv
             if (xv > maxX) maxX = xv
             if (yv < minY) minY = yv
@@ -425,9 +425,9 @@ export function ChartSvg({
             const xs = s.xValues ?? []
             const pts: Array<{ x: number; y: number; rawX: number; rawY: number; idx: number }> = []
             for (let i = 0; i < s.values.length; i++) {
-              const xv = xs[i] ?? i + 1
+              const xv = s.xValues !== undefined ? xs[i] : i + 1
               const yv = s.values[i]
-              if (xv !== null && yv !== null) {
+              if (xv !== null && xv !== undefined && yv !== null && yv !== undefined) {
                 pts.push({ x: mapX(xv), y: mapY(yv), rawX: xv, rawY: yv, idx: i })
               }
             }
@@ -941,31 +941,40 @@ export function ChartSvg({
         {renderPlot()}
         {renderLegend()}
 
-        {!isPieLike && chart.xAxisTitle && (
-          <text
-            x={plotLeft + plotW / 2}
-            y={safeH - legendBottomH - 4}
-            textAnchor="middle"
-            fontSize={10.5}
-            fontWeight={500}
-            fill={mutedColor}
-          >
-            {chart.xAxisTitle}
-          </text>
-        )}
-        {!isPieLike && chart.yAxisTitle && (
-          <text
-            x={12 + legendLeftW}
-            y={plotTop + plotH / 2}
-            textAnchor="middle"
-            fontSize={10.5}
-            fontWeight={500}
-            fill={mutedColor}
-            transform={`rotate(-90 ${12 + legendLeftW} ${plotTop + plotH / 2})`}
-          >
-            {chart.yAxisTitle}
-          </text>
-        )}
+        {!isPieLike &&
+          (() => {
+            const bottomAxisTitle = chart.type === 'bar' ? chart.yAxisTitle : chart.xAxisTitle
+            const leftAxisTitle = chart.type === 'bar' ? chart.xAxisTitle : chart.yAxisTitle
+            return (
+              <>
+                {bottomAxisTitle && (
+                  <text
+                    x={plotLeft + plotW / 2}
+                    y={safeH - legendBottomH - 4}
+                    textAnchor="middle"
+                    fontSize={10.5}
+                    fontWeight={500}
+                    fill={mutedColor}
+                  >
+                    {bottomAxisTitle}
+                  </text>
+                )}
+                {leftAxisTitle && (
+                  <text
+                    x={12 + legendLeftW}
+                    y={plotTop + plotH / 2}
+                    textAnchor="middle"
+                    fontSize={10.5}
+                    fontWeight={500}
+                    fill={mutedColor}
+                    transform={`rotate(-90 ${12 + legendLeftW} ${plotTop + plotH / 2})`}
+                  >
+                    {leftAxisTitle}
+                  </text>
+                )}
+              </>
+            )
+          })()}
       </svg>
 
       {tooltip && (

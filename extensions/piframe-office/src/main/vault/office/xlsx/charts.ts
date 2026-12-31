@@ -792,7 +792,7 @@ function buildSeriesXmlElement(
         ])
       )
     } else if (xVals.length > 0) {
-      children.push(el('c:xVal', null, [buildNumCacheElement(xVals)]))
+      children.push(el('c:xVal', null, [el('c:numLit', null, buildNumCacheElement(xVals).children)]))
     }
     if (series.valuesFormula && series.valuesFormula.trim().length > 0) {
       children.push(
@@ -804,7 +804,7 @@ function buildSeriesXmlElement(
         ])
       )
     } else if (yVals.length > 0) {
-      children.push(el('c:yVal', null, [buildNumCacheElement(yVals)]))
+      children.push(el('c:yVal', null, [el('c:numLit', null, buildNumCacheElement(yVals).children)]))
     }
     if (series.smooth) {
       children.push(el('c:smooth', { val: '1' }))
@@ -944,11 +944,11 @@ export function buildChartXmlElement(
       el('c:barChart', null, [
         el('c:barDir', { val: chart.type === 'bar' ? 'bar' : 'col' }),
         el('c:grouping', { val: grp }),
-        ...(grp === 'stacked' || grp === 'percentStacked' ? [el('c:overlap', { val: '100' })] : []),
         ...chart.series.map((s, idx) =>
           buildSeriesXmlElement(s, resolved.series[idx], resolved.categories, idx, 'barChart', showDataLabels)
         ),
         ...(showDataLabels ? [el('c:dLbls', null, [el('c:showVal', { val: '1' })])] : []),
+        ...(grp === 'stacked' || grp === 'percentStacked' ? [el('c:overlap', { val: '100' })] : []),
         el('c:axId', { val: catAxId }),
         el('c:axId', { val: valAxId })
       ])

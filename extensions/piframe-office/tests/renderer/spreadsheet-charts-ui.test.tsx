@@ -253,12 +253,100 @@ describe('SpreadsheetEditor Embedded Charts UI (ChartDialog + Live SVG + Keyboar
     expect(xlsChartBtn?.disabled).toBe(true)
   })
 
-  it('keeps .sheet-charts-layer at z-index: 3 inside .sheet-cells-layer (below frozen panes) with Bond/Panda tokens', () => {
+  it('keeps .sheet-charts-layer at z-index: 3 inside .sheet-cells-layer (below frozen panes) with Bond/Panda tokens and 6-col Combo series grid (Review Fix #6)', () => {
     const css = readFileSync(
       path.resolve(__dirname, '../../src/renderer/components/spreadsheet-editor.css'),
       'utf8'
     )
     expect(css).toMatch(/\.sheet-charts-layer\s*\{[^}]*z-index:\s*3\b/)
     expect(css).toMatch(/\.sheet-chart-type-btn\s*\{[^}]*background-clip:\s*padding-box/)
+    expect(css).toMatch(/\.sheet-chart-series-item\.combo\s*\{/)
+  })
+
+  it('overrides nameFormula when editing series name, clears stale selectedChartId on Undo, and includes meta.context on Ask about chart (Review Fixes #7, #10, #11)', async () => {
+    const onAskAbout = vi.fn()
+    const file: SpreadsheetFileContentResult = {
+      kind: 'spreadsheet',
+      path: 'charts-fixes.xlsx',
+      name: 'charts-fixes.xlsx',
+      format: 'xlsx',
+      hash: 'charts-fix-hash',
+      size: 100,
+      mtimeMs: 1,
+      warnings: [],
+      workbook: makeSampleWorkbook()
+    }
+    root = createRoot(host)
+    act(() => {
+      root!.render(
+        <SpreadsheetEditor
+          file={file}
+          onChange={() => {}}
+          onSaveNow={() => {}}
+          onAskAbout={onAskAbout}
+        />
+      )
+    })
+    await flushUi()
+
+    // Insert a range-inferred chart (sets nameFormula = Sales!$B$1)
+    act(() => {
+      ;(host.querySelector('button[aria-label="Chart"]') as HTMLButtonElement).click()
+    })
+    await flushUi()
+    act(() => {
+      const btn = Array.from(document.querySelectorAll('[role="dialog"] button')).find(
+        (b) => b.textContent?.trim() === 'Insert Chart'
+      ) as HTMLButtonElement
+      btn.click()
+    })
+    await flushUi()
+
+    // Select chart & click Ask -> must populate meta.context with chart ID and tool hints (#10)
+    act(() => {
+      ;(host.querySelector('.sheet-chart-card') as HTMLElement).dispatchEvent(
+        new MouseEvent('mousedown', { bubbles: true, button: 0 })
+      )
+    })
+    await flushUi()
+    const askBtn = host.querySelector('button[aria-label="Ask about chart"]') as HTMLButtonElement
+    expect(askBtn).not.toBeNull()
+    act(() => {
+      askBtn.click()
+    })
+    expect(onAskAbout).toHaveBeenCalledTimes(1)
+    expect(onAskAbout.mock.calls[0]![0].meta?.context).toContain('chart-1')
+    expect(onAskAbout.mock.calls[0]![0].meta?.context).toContain('excel_read')
+
+    // Edit series 1 name (which had nameFormula) -> must clear nameFormula and render new custom name (#7)
+    act(() => {
+      ;(host.querySelector('button[aria-label="Edit chart"]') as HTMLButtonElement).click()
+    })
+    await flushUi()
+    const serNameInput = document.querySelector('input[aria-label="Series 1 name"]') as HTMLInputElement
+    expect(serNameInput).not.toBeNull()
+    setInputValue(serNameInput, 'Custom Rev')
+    act(() => {
+      const saveBtn = Array.from(document.querySelectorAll('[role="dialog"] button')).find(
+        (b) => b.textContent?.trim() === 'Save'
+      ) as HTMLButtonElement
+      saveBtn.click()
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-chart-card')?.textContent).toContain('Custom Rev')
+
+    // Undo twice (reverts edit + reverts insert) while chart-1 was selected -> selectedChartId clears cleanly so toolbar Chart tooltip resets (#11)
+    const undoBtn = host.querySelector('button[aria-label="Undo"]') as HTMLButtonElement
+    act(() => {
+      undoBtn.click()
+    })
+    await flushUi()
+    act(() => {
+      undoBtn.click()
+    })
+    await flushUi()
+    expect(host.querySelector('.sheet-chart-card')).toBeNull()
+    const chartToolbarBtn = host.querySelector('button[aria-label="Chart"]') as HTMLButtonElement
+    expect(chartToolbarBtn.getAttribute('title') ?? chartToolbarBtn.getAttribute('data-tooltip') ?? '').not.toContain('Edit selected chart')
   })
 })

@@ -141,10 +141,10 @@ export function ChartOverlay({
     }
 
     const onPointerUp = (): void => {
-      if (editorRootRef.current?.closest('[inert]')) return
       const cur = dragRef.current
       dragRef.current = null
       setDragState(null)
+      if (editorRootRef.current?.closest('[inert]')) return
       if (!cur || !cur.moved) return
       const nextAnchor = pixelRectToTwoCellAnchor(
         cur.currentRect,
@@ -174,7 +174,7 @@ export function ChartOverlay({
   ): void => {
     if (event.button !== 0) return
     if ((event.target as HTMLElement | null)?.closest('.sheet-chart-actions')) return
-    event.preventDefault()
+    if (mode !== 'move') event.preventDefault()
     event.stopPropagation()
     onSelectChart(chart.id)
     const next: ActiveDragState = {

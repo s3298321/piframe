@@ -903,6 +903,19 @@ export function SpreadsheetEditor({
   const safeSheetIndex = clampSheetIndex(workbook, activeSheetIndex)
   const activeSheet = workbook.sheets[safeSheetIndex]!
 
+  const effectiveSelectedChartId = useMemo(
+    () =>
+      selectedChartId && (activeSheet.charts ?? []).some((c) => c.id === selectedChartId)
+        ? selectedChartId
+        : null,
+    [selectedChartId, activeSheet.charts]
+  )
+  useEffect(() => {
+    if (selectedChartId && !effectiveSelectedChartId) {
+      setSelectedChartId(null)
+    }
+  }, [selectedChartId, effectiveSelectedChartId])
+
   const selection = useMemo<CellRange>(() => normalizeRange(anchor, focusCell), [anchor, focusCell])
   const selectionRef = useRef(selection)
   selectionRef.current = selection
@@ -2637,10 +2650,10 @@ export function SpreadsheetEditor({
 
       if (key === 'Delete' || key === 'Backspace') {
         event.preventDefault()
-        if (selectedChartId) {
+        if (effectiveSelectedChartId) {
           const currentWb = historyRef.current.present
           const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
-          commitWorkbook(deleteChart(currentWb, sheetIdx, selectedChartId))
+          commitWorkbook(deleteChart(currentWb, sheetIdx, effectiveSelectedChartId))
           setSelectedChartId(null)
           return
         }
@@ -5004,17 +5017,17 @@ export function SpreadsheetEditor({
             <Button
               variant="ghost"
               size="sm"
-              active={Boolean(selectedChartId)}
+              active={Boolean(effectiveSelectedChartId)}
               disabled={file.format === 'xls'}
               aria-label="Chart"
               tooltip={
                 file.format === 'xls'
                   ? 'Embedded charts require .xlsx format'
-                  : selectedChartId
+                  : effectiveSelectedChartId
                     ? 'Edit selected chart'
                     : 'Insert Chart from selection'
               }
-              onClick={() => openChartDialog(selectedChartId ?? undefined)}
+              onClick={() => openChartDialog(effectiveSelectedChartId ?? undefined)}
             >
               Chart
             </Button>
@@ -5547,7 +5560,7 @@ export function SpreadsheetEditor({
                 defaultColWidth={DEFAULT_COL_WIDTH}
                 defaultRowHeight={DEFAULT_ROW_HEIGHT}
                 theme={effectiveTheme}
-                selectedChartId={selectedChartId}
+                selectedChartId={effectiveSelectedChartId}
                 editorRootRef={editorRootRef}
                 onSelectChart={(id) => {
                   setSelectedChartId(id)
@@ -5572,13 +5585,20 @@ export function SpreadsheetEditor({
                         const summary = resolved.series
                           .map((s) => `${s.name}: [${s.values.slice(0, 8).join(', ')}]`)
                           .join('\n')
+                        const anchorRef = formatRangeRef({
+                          startRow: ch.anchor.fromRow,
+                          startCol: ch.anchor.fromCol,
+                          endRow: ch.anchor.toRow,
+                          endCol: ch.anchor.toCol
+                        })
                         onAskAbout({
                           text: `Chart "${ch.title || ch.id}" (${ch.type}) on Sheet "${activeSheet.name}":\n${summary || '(no numeric data)'}`,
                           source: 'spreadsheet',
                           filePath: file.path,
                           meta: {
                             label: `Chart: ${ch.title || ch.id}`,
-                            sheet: activeSheet.name
+                            sheet: activeSheet.name,
+                            context: `Chart ID: ${ch.id}, Sheet: "${activeSheet.name}", Type: ${ch.type}, Anchor: ${anchorRef}. Use excel_read (mode: "charts") or excel_edit (updateChart/deleteChart) to inspect or modify this chart.`
                           }
                         })
                       }

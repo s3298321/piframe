@@ -2160,9 +2160,13 @@ function patchExistingXlsxWorkbook(
       candidateOrphanChartAndDrawingPaths.add(chRelsPath)
       const chRelsRoot = parseXml(chRelsText)
       for (const relEl of findChildrenLocal(chRelsRoot, 'Relationship')) {
+        if (getAttrLocal(relEl, 'TargetMode')?.toLowerCase() === 'external') continue
         const tgt = getAttrLocal(relEl, 'Target')
         if (!tgt) continue
-        candidateOrphanChartAndDrawingPaths.add(resolveOoxmlTarget(chartPartPath, tgt))
+        const resolved = resolveOoxmlTarget(chartPartPath, tgt)
+        if (/^xl\/charts\//i.test(resolved)) {
+          candidateOrphanChartAndDrawingPaths.add(resolved)
+        }
       }
     }
   }
@@ -2175,6 +2179,7 @@ function patchExistingXlsxWorkbook(
       candidateOrphanChartAndDrawingPaths.add(drRelsPath)
       const drRelsRoot = parseXml(drRelsText)
       for (const relEl of findChildrenLocal(drRelsRoot, 'Relationship')) {
+        if (getAttrLocal(relEl, 'TargetMode')?.toLowerCase() === 'external') continue
         const type = getAttrLocal(relEl, 'Type') ?? ''
         const tgt = getAttrLocal(relEl, 'Target')
         if (!tgt) continue
@@ -2233,6 +2238,67 @@ function patchExistingXlsxWorkbook(
   const reservedPaths = new Set<string>(
     [...matchedByTargetIdx.values()].map((info) => info.partPath)
   )
+
+  // Reserve drawing/chart/companion paths owned by preserved non-worksheets (e.g. chartsheets)
+  // so worksheet patching never overwrites or prunes them.
+  const reservedChartAndDrawingPaths = new Set<string>()
+  const reserveChartAndCompanions = (chartPartPath: string): void => {
+    reservedChartAndDrawingPaths.add(chartPartPath.toLowerCase())
+    const chRelsPath = relsPathForPart(chartPartPath)
+    const chRelsText = sourceZip.readText(chRelsPath)
+    if (chRelsText && chRelsText.trim().length > 0) {
+      reservedChartAndDrawingPaths.add(chRelsPath.toLowerCase())
+      const chRelsRoot = parseXml(chRelsText)
+      for (const relEl of findChildrenLocal(chRelsRoot, 'Relationship')) {
+        if (getAttrLocal(relEl, 'TargetMode')?.toLowerCase() === 'external') continue
+        const tgt = getAttrLocal(relEl, 'Target')
+        if (!tgt) continue
+        const resolved = resolveOoxmlTarget(chartPartPath, tgt)
+        if (/^xl\/charts\//i.test(resolved)) {
+          reservedChartAndDrawingPaths.add(resolved.toLowerCase())
+        }
+      }
+    }
+  }
+  const reserveDrawingAndCharts = (drawingPartPath: string): void => {
+    reservedChartAndDrawingPaths.add(drawingPartPath.toLowerCase())
+    const drRelsPath = relsPathForPart(drawingPartPath)
+    const drRelsText = sourceZip.readText(drRelsPath)
+    if (drRelsText && drRelsText.trim().length > 0) {
+      reservedChartAndDrawingPaths.add(drRelsPath.toLowerCase())
+      const drRelsRoot = parseXml(drRelsText)
+      for (const relEl of findChildrenLocal(drRelsRoot, 'Relationship')) {
+        if (getAttrLocal(relEl, 'TargetMode')?.toLowerCase() === 'external') continue
+        const type = getAttrLocal(relEl, 'Type') ?? ''
+        const tgt = getAttrLocal(relEl, 'Target')
+        if (!tgt) continue
+        if (isRelType(type, 'chart') || type.toLowerCase().endsWith('/chartex')) {
+          reserveChartAndCompanions(resolveOoxmlTarget(drawingPartPath, tgt))
+        }
+      }
+    }
+  }
+  for (const nonWs of preservedNonWorksheets) {
+    const rId = getAttrLocal(nonWs.el, 'id') ?? ''
+    const rel = relsById.get(rId)
+    if (!rel) continue
+    const nonWsPath = resolveOoxmlTarget(workbookPath, rel.target)
+    const nonWsRelsText = sourceZip.readText(relsPathForPart(nonWsPath))
+    if (!nonWsRelsText || nonWsRelsText.trim().length === 0) continue
+    const nonWsRelsRoot = parseXml(nonWsRelsText)
+    for (const relEl of findChildrenLocal(nonWsRelsRoot, 'Relationship')) {
+      if (getAttrLocal(relEl, 'TargetMode')?.toLowerCase() === 'external') continue
+      const type = getAttrLocal(relEl, 'Type') ?? ''
+      const tgt = getAttrLocal(relEl, 'Target')
+      if (!tgt) continue
+      const resolved = resolveOoxmlTarget(nonWsPath, tgt)
+      if (isRelType(type, 'drawing')) {
+        reserveDrawingAndCharts(resolved)
+      } else if (isRelType(type, 'chart') || type.toLowerCase().endsWith('/chartex')) {
+        reserveChartAndCompanions(resolved)
+      }
+    }
+  }
 
   const writtenTablePaths = new Set<string>()
   const writtenChartAndDrawingPaths = new Set<string>()
@@ -2339,6 +2405,12 @@ function patchExistingXlsxWorkbook(
     }
 
     const chartAnchors: XmlElement[] = []
+    while (
+      reservedChartAndDrawingPaths.has(`xl/drawings/drawing${nextPatchDrawingNum}.xml`) ||
+      writtenChartAndDrawingPaths.has(`xl/drawings/drawing${nextPatchDrawingNum}.xml`)
+    ) {
+      nextPatchDrawingNum++
+    }
     const targetDrPath = `xl/drawings/drawing${nextPatchDrawingNum}.xml`
     const targetDrDir = 'xl/drawings'
     let shapeSeq = 100
@@ -2353,6 +2425,12 @@ function patchExistingXlsxWorkbook(
         continue
       }
 
+      while (
+        reservedChartAndDrawingPaths.has(`xl/charts/chart${nextPatchChartNum}.xml`) ||
+        writtenChartAndDrawingPaths.has(`xl/charts/chart${nextPatchChartNum}.xml`)
+      ) {
+        nextPatchChartNum++
+      }
       const chNum = nextPatchChartNum++
       const chPath = `xl/charts/chart${chNum}.xml`
       writtenChartAndDrawingPaths.add(chPath.toLowerCase())
@@ -2374,11 +2452,29 @@ function patchExistingXlsxWorkbook(
             const type = getAttrLocal(relEl, 'Type') ?? ''
             const tgt = getAttrLocal(relEl, 'Target') ?? ''
             if (!id || !tgt) continue
+            if (getAttrLocal(relEl, 'TargetMode')?.toLowerCase() === 'external') {
+              nextChRelEls.push(cloneElement(relEl))
+              continue
+            }
             const resolvedComp = resolveOoxmlTarget(ch.ooxmlSourcePath, tgt)
+            if (!/^xl\/charts\//i.test(resolvedComp)) {
+              // Shared non-chart part (e.g. ../theme/theme1.xml, ../media/image1.png): preserve reference in place.
+              nextChRelEls.push(
+                el('Relationship', {
+                  Id: id,
+                  Type: type,
+                  Target: toRelativeTarget('xl/charts', resolvedComp)
+                })
+              )
+              continue
+            }
             const compBytes = sourceZip.readBuffer(resolvedComp)
             if (!compBytes) continue
             let destComp = resolvedComp
-            if (writtenChartAndDrawingPaths.has(destComp.toLowerCase())) {
+            if (
+              writtenChartAndDrawingPaths.has(destComp.toLowerCase()) ||
+              reservedChartAndDrawingPaths.has(destComp.toLowerCase())
+            ) {
               const dot = resolvedComp.lastIndexOf('.')
               destComp =
                 dot > 0
@@ -2551,7 +2647,8 @@ function patchExistingXlsxWorkbook(
 
   // Prune any orphaned drawing, chart, companion style/colors, and .rels parts & their [Content_Types].xml overrides.
   for (const oldPartPath of candidateOrphanChartAndDrawingPaths) {
-    if (!writtenChartAndDrawingPaths.has(oldPartPath.toLowerCase())) {
+    const key = oldPartPath.toLowerCase()
+    if (!writtenChartAndDrawingPaths.has(key) && !reservedChartAndDrawingPaths.has(key)) {
       zip.delete(oldPartPath)
       removeContentTypeOverride(ctRoot, oldPartPath)
     }

@@ -338,7 +338,7 @@ describe('ChartSvg & ChartOverlay (Review Focus #5)', () => {
     expect(widthPx).toBe(MIN_CHART_WIDTH)
     expect(heightPx).toBe(MIN_CHART_HEIGHT)
 
-    // [inert] guard blocks window drag moves/commits
+    // [inert] guard blocks window drag moves/commits AND releases stuck dragging class on pointerup while inert (Review Fix #12)
     act(() => {
       card.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 150, clientY: 80 }))
     })
@@ -349,5 +349,84 @@ describe('ChartSvg & ChartOverlay (Review Focus #5)', () => {
     })
     host.removeAttribute('inert')
     expect(onMoveResizeChart).toHaveBeenCalledTimes(2)
+    expect(card.className).not.toContain('dragging')
+
+    // Review Fix #5: pointerdown on card body does NOT call preventDefault (so browser dblclick isn't suppressed)
+    const pdEvent = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 150, clientY: 80 })
+    act(() => {
+      card.dispatchEvent(pdEvent)
+    })
+    expect(pdEvent.defaultPrevented).toBe(false)
+    act(() => {
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 150, clientY: 80 }))
+    })
+  })
+
+  it('skips null X points in Scatter and renders swapped axis titles on horizontal bar charts (Review Fixes #8 & #9)', () => {
+    root = createRoot(host)
+    // #8: Scatter with explicit null X value must NOT fabricate X = i + 1
+    const scatterChart: SpreadsheetChart = {
+      id: 'sc-null',
+      type: 'scatter',
+      anchor: makeAnchor(),
+      series: []
+    }
+    act(() => {
+      root!.render(
+        <ChartSvg
+          chart={scatterChart}
+          data={{
+            categories: [],
+            series: [
+              {
+                id: 's1',
+                name: 'XY',
+                color: '#2563EB',
+                chartType: 'scatter',
+                smooth: false,
+                showMarkers: true,
+                xValues: [1, null, 5],
+                values: [10, 20, 30]
+              }
+            ],
+            hasNumericData: true
+          }}
+          width={400}
+          height={260}
+          theme="light"
+        />
+      )
+    })
+    expect(host.querySelectorAll('circle[data-series-index="0"]').length).toBe(2)
+
+    // #9: Horizontal bar chart puts xAxisTitle (category axis) on left (rotated) and yAxisTitle (value axis) on bottom!
+    const barChart: SpreadsheetChart = {
+      id: 'bar-ax',
+      type: 'bar',
+      anchor: makeAnchor(),
+      series: [],
+      xAxisTitle: 'Category Axis',
+      yAxisTitle: 'Value Axis'
+    }
+    act(() => {
+      root!.render(
+        <ChartSvg
+          chart={barChart}
+          data={{
+            categories: ['A', 'B'],
+            series: [{ id: 's1', name: 'V', color: '#2563EB', chartType: 'bar', smooth: false, showMarkers: false, values: [10, 20] }],
+            hasNumericData: true
+          }}
+          width={420}
+          height={260}
+          theme="light"
+        />
+      )
+    })
+    const texts = Array.from(host.querySelectorAll('text'))
+    const catTitle = texts.find((t) => t.textContent === 'Category Axis')
+    const valTitle = texts.find((t) => t.textContent === 'Value Axis')
+    expect(catTitle?.getAttribute('transform')).toContain('rotate(-90')
+    expect(valTitle?.getAttribute('transform')).toBeNull()
   })
 })

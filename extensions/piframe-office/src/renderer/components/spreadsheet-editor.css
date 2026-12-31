@@ -2701,6 +2701,10 @@
   gap: 6px;
 }
 
+.sheet-chart-series-item.combo {
+  grid-template-columns: 28px minmax(64px, 0.8fr) minmax(80px, 1fr) minmax(80px, 1fr) 68px auto;
+}
+
 .sheet-chart-series-color {
   width: 28px;
   height: 28px;
