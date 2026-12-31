@@ -178,9 +178,23 @@ export {
   findCellsInSheet,
   replaceInSheet,
   computeSelectionStats,
+  captureClipboardSnapshot,
+  pasteClipboardSnapshot,
   type AutoFillOptions,
   type FindReplaceOptions,
   type FindMatch,
   type ReplaceResult,
-  type SelectionStats
+  type SelectionStats,
+  type ClipboardCellSnapshot,
+  type InternalClipboardSnapshot,
+  type PasteSpecialMode
 } from './ergonomics'
+
+export {
+  extractFormulaReferenceHighlights,
+  isFormulaRefInsertPosition,
+  insertOrReplaceFormulaRef,
+  cycleFormulaRefAnchorAtCursor,
+  type FormulaHighlightRef,
+  type FormulaPickSpan
+} from './formula-editing'

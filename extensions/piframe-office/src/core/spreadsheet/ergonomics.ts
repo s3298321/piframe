@@ -1254,3 +1254,267 @@ export function computeSelectionStats(
     max: numericCount > 0 ? max : 0
   }
 }
+
+export interface ClipboardCellSnapshot {
+  sourceRow: number
+  sourceCol: number
+  value?: SpreadsheetCellValue
+  formula?: string
+  display?: string
+  style?: SpreadsheetCellStyle
+}
+
+export interface InternalClipboardSnapshot {
+  sourceSheetIndex: number
+  sourceRange: CellRange
+  rows: Array<Array<ClipboardCellSnapshot | undefined>>
+  tsv: string
+  isCut: boolean
+}
+
+export type PasteSpecialMode = 'all' | 'values' | 'formulas' | 'formatting' | 'transpose'
+
+function escapeTsvField(value: string): string {
+  if (value.includes('\t') || value.includes('\n') || value.includes('\r') || value.includes('"')) {
+    return `"${value.replace(/"/g, '""')}"`
+  }
+  return value
+}
+
+/**
+ * Capture a rich internal clipboard snapshot of visible cells in `range`, preserving
+ * formulas, values, display text, cloned styles, and each cell's original `(sourceRow, sourceCol)`
+ * alongside an exact matching TSV representation for OS clipboard interop.
+ */
+export function captureClipboardSnapshot(
+  sheet: SpreadsheetSheetData,
+  sheetIndex: number,
+  range: CellRange,
+  isCut: boolean,
+  options?: { hiddenRows?: ReadonlySet<number>; hiddenCols?: ReadonlySet<number> }
+): InternalClipboardSnapshot {
+  const norm = normalizeCellRange(range)
+  const hiddenRows = options?.hiddenRows
+  const hiddenCols = options?.hiddenCols
+
+  const rows: Array<Array<ClipboardCellSnapshot | undefined>> = []
+  const tsvLines: string[] = []
+
+  for (let r = norm.startRow; r <= norm.endRow; r++) {
+    if (hiddenRows?.has(r)) continue
+    const rowArr: Array<ClipboardCellSnapshot | undefined> = []
+    const tsvCols: string[] = []
+    for (let c = norm.startCol; c <= norm.endCol; c++) {
+      if (hiddenCols?.has(c)) continue
+      const cell = sheet.cells[formatCellRef(r, c)]
+      if (!cell || isCellCompletelyEmpty(cell)) {
+        rowArr.push({ sourceRow: r, sourceCol: c })
+        tsvCols.push('')
+      } else {
+        const style = cloneCellStyle(cell.style)
+        const snap: ClipboardCellSnapshot = {
+          sourceRow: r,
+          sourceCol: c,
+          ...(cell.value !== undefined ? { value: cell.value } : {}),
+          ...(cell.formula !== undefined ? { formula: cell.formula } : {}),
+          ...(cell.display !== undefined ? { display: cell.display } : {}),
+          ...(style ? { style } : {})
+        }
+        rowArr.push(snap)
+        const text =
+          cell.display !== undefined
+            ? cell.display
+            : cell.value !== undefined && cell.value !== null
+              ? formatCellDisplay(cell.value, cell.style?.numFmt)
+              : ''
+        tsvCols.push(escapeTsvField(text))
+      }
+    }
+    if (rowArr.length > 0) {
+      rows.push(rowArr)
+      tsvLines.push(tsvCols.join('\t'))
+    }
+  }
+
+  return {
+    sourceSheetIndex: sheetIndex,
+    sourceRange: norm,
+    rows,
+    tsv: tsvLines.join('\n'),
+    isCut
+  }
+}
+
+/**
+ * Paste a rich `InternalClipboardSnapshot` into `targetRange` using the specified
+ * Paste Special mode (`all`, `values`, `formulas`, `formatting`, `transpose`).
+ * Tiles only when `targetRange` is an exact positive integer multiple on both axes;
+ * otherwise anchors at `(targetRange.startRow, targetRange.startCol)`.
+ */
+export function pasteClipboardSnapshot(
+  wb: SpreadsheetWorkbookData,
+  targetSheetIndex: number,
+  targetRange: CellRange,
+  snapshot: InternalClipboardSnapshot,
+  mode: PasteSpecialMode,
+  options?: WorkbookMutationOptions
+): { workbook: SpreadsheetWorkbookData; pastedRange: CellRange } {
+  const targetSheet = wb.sheets[targetSheetIndex]
+  const srcRows = snapshot.rows.length
+  const srcCols = snapshot.rows[0]?.length ?? 0
+  const dst = normalizeCellRange(targetRange)
+
+  if (!targetSheet || srcRows === 0 || srcCols === 0) {
+    return { workbook: wb, pastedRange: dst }
+  }
+
+  const transposed = mode === 'transpose'
+  const effSrcRows = transposed ? srcCols : srcRows
+  const effSrcCols = transposed ? srcRows : srcCols
+
+  const targetRows = dst.endRow - dst.startRow + 1
+  const targetCols = dst.endCol - dst.startCol + 1
+  const isExactMultiple =
+    targetRows >= effSrcRows &&
+    targetCols >= effSrcCols &&
+    targetRows % effSrcRows === 0 &&
+    targetCols % effSrcCols === 0
+
+  const outRows = isExactMultiple ? targetRows : effSrcRows
+  const outCols = isExactMultiple ? targetCols : effSrcCols
+
+  const pastedRange: CellRange = {
+    startRow: dst.startRow,
+    startCol: dst.startCol,
+    endRow: dst.startRow + outRows - 1,
+    endCol: dst.startCol + outCols - 1
+  }
+
+  const nextTargetCells: Record<string, SpreadsheetCellData> = { ...targetSheet.cells }
+  const writtenKeys = new Set<string>()
+  let maxRow = targetSheet.rowCount
+  let maxCol = targetSheet.colCount
+
+  for (let dr = 0; dr < outRows; dr++) {
+    const r = dst.startRow + dr
+    const blockR = dr % effSrcRows
+    for (let dc = 0; dc < outCols; dc++) {
+      const c = dst.startCol + dc
+      const blockC = dc % effSrcCols
+      const entry = transposed
+        ? snapshot.rows[blockC]?.[blockR]
+        : snapshot.rows[blockR]?.[blockC]
+      const dstAddr = formatCellRef(r, c)
+      writtenKeys.add(dstAddr)
+      const existingDst = nextTargetCells[dstAddr]
+
+      const hasSrcContent =
+        entry !== undefined &&
+        ((entry.formula !== undefined && entry.formula.length > 0) ||
+          (entry.value !== undefined && entry.value !== null && entry.value !== '') ||
+          (entry.style !== undefined && Object.keys(entry.style).length > 0))
+
+      const rowDelta = entry ? r - entry.sourceRow : 0
+      const colDelta = entry ? c - entry.sourceCol : 0
+
+      if (mode === 'formatting') {
+        const nextStyle = cloneCellStyle(entry?.style)
+        const nextCell: SpreadsheetCellData = {}
+        if (existingDst?.formula !== undefined) nextCell.formula = existingDst.formula
+        if (existingDst?.value !== undefined) nextCell.value = existingDst.value
+        if (nextStyle) {
+          nextCell.style = nextStyle
+          if (existingDst?.value !== undefined && existingDst.value !== null) {
+            nextCell.display = formatCellDisplay(existingDst.value, nextStyle.numFmt)
+          } else if (existingDst?.display !== undefined) {
+            nextCell.display = existingDst.display
+          }
+        } else if (existingDst?.display !== undefined) {
+          nextCell.display = existingDst.display
+        }
+        if (isCellCompletelyEmpty(nextCell)) delete nextTargetCells[dstAddr]
+        else nextTargetCells[dstAddr] = nextCell
+      } else if (mode === 'values') {
+        const dstStyle = cloneCellStyle(existingDst?.style)
+        const nextCell: SpreadsheetCellData = {}
+        if (entry?.value !== undefined && entry.value !== null && entry.value !== '') {
+          nextCell.value = entry.value
+          nextCell.display = formatCellDisplay(entry.value, dstStyle?.numFmt)
+        }
+        if (dstStyle) nextCell.style = dstStyle
+        if (isCellCompletelyEmpty(nextCell)) delete nextTargetCells[dstAddr]
+        else nextTargetCells[dstAddr] = nextCell
+      } else if (mode === 'formulas') {
+        const dstStyle = cloneCellStyle(existingDst?.style)
+        const nextCell: SpreadsheetCellData = {}
+        if (entry?.formula !== undefined && entry.formula.startsWith('=')) {
+          nextCell.formula = shiftRelativeCellRefs(entry.formula, rowDelta, colDelta)
+        } else if (entry?.value !== undefined && entry.value !== null && entry.value !== '') {
+          nextCell.value = entry.value
+          nextCell.display = formatCellDisplay(entry.value, dstStyle?.numFmt)
+        }
+        if (dstStyle) nextCell.style = dstStyle
+        if (isCellCompletelyEmpty(nextCell)) delete nextTargetCells[dstAddr]
+        else nextTargetCells[dstAddr] = nextCell
+      } else {
+        // 'all' or 'transpose'
+        if (!hasSrcContent || !entry) {
+          delete nextTargetCells[dstAddr]
+        } else {
+          const nextStyle = cloneCellStyle(entry.style)
+          const nextCell: SpreadsheetCellData = {}
+          if (entry.formula !== undefined && entry.formula.startsWith('=')) {
+            nextCell.formula = shiftRelativeCellRefs(entry.formula, rowDelta, colDelta)
+          } else {
+            if (entry.value !== undefined) nextCell.value = entry.value
+            if (entry.display !== undefined) nextCell.display = entry.display
+            else if (entry.value !== undefined && entry.value !== null) {
+              nextCell.display = formatCellDisplay(entry.value, nextStyle?.numFmt)
+            }
+          }
+          if (nextStyle) nextCell.style = nextStyle
+          if (isCellCompletelyEmpty(nextCell)) delete nextTargetCells[dstAddr]
+          else nextTargetCells[dstAddr] = nextCell
+        }
+      }
+
+      if (r + 1 > maxRow) maxRow = r + 1
+      if (c + 1 > maxCol) maxCol = c + 1
+    }
+  }
+
+  let updatedWb = replaceSheet(wb, targetSheetIndex, {
+    ...targetSheet,
+    cells: nextTargetCells,
+    rowCount: maxRow,
+    colCount: maxCol
+  })
+
+  // Atomic cut-source clearing: clear only originally copied cells not overwritten by target
+  if (snapshot.isCut && mode === 'all') {
+    const srcSheet = updatedWb.sheets[snapshot.sourceSheetIndex]
+    if (srcSheet) {
+      const nextSrcCells: Record<string, SpreadsheetCellData> =
+        snapshot.sourceSheetIndex === targetSheetIndex
+          ? { ...nextTargetCells }
+          : { ...srcSheet.cells }
+      for (const rowArr of snapshot.rows) {
+        for (const entry of rowArr) {
+          if (!entry) continue
+          const srcAddr = formatCellRef(entry.sourceRow, entry.sourceCol)
+          if (snapshot.sourceSheetIndex === targetSheetIndex && writtenKeys.has(srcAddr)) {
+            continue
+          }
+          delete nextSrcCells[srcAddr]
+        }
+      }
+      updatedWb = replaceSheet(updatedWb, snapshot.sourceSheetIndex, {
+        ...srcSheet,
+        cells: nextSrcCells
+      })
+    }
+  }
+
+  const finalWb = options?.recalculate === false ? updatedWb : recalculateWorkbook(updatedWb)
+  return { workbook: finalWb, pastedRange }
+}
