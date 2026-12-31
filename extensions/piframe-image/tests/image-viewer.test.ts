@@ -413,6 +413,9 @@ describe('piframe-image extension', () => {
     const alertCard = container.querySelector('[role="alert"]')
     expect(alertCard).not.toBeNull()
     expect(alertCard!.textContent).toContain('Unable to display image')
+    expect(img.getAttribute('src')).toBeNull()
+    expect(img.onload).toBeNull()
+    expect(img.onerror).toBeNull()
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')!.disabled).toBe(true)
 
     const retryBtn = alertCard!.querySelector<HTMLButtonElement>('button')!
@@ -550,6 +553,101 @@ describe('piframe-image extension', () => {
     resolvers[2]!({ path: 'race.png', name: 'race.png', extension: 'png', size: 200, mtimeMs: 2, hash: 'v2' })
     await flushMicrotasks()
     expect(img.getAttribute('src')).toBe('piframe-asset://vault/race.png?v=v3')
+  })
+
+  it('discards out-of-order getAssetUrl resolutions, stale onload/onerror callbacks, and post-dispose loads', async () => {
+    // 1. Out-of-order getAssetUrl resolutions + stale onload/onerror
+    const assetResolvers: Array<(url: string) => void> = []
+    let statSeq = 0
+    const mockRace = createMockContext({
+      filePath: 'swap.png',
+      statImpl: async (relPath) => ({
+        path: relPath,
+        name: 'swap.png',
+        extension: 'png',
+        size: 100 * (++statSeq),
+        mtimeMs: statSeq,
+        hash: `h${statSeq}`
+      }),
+      getAssetUrlImpl: () =>
+        new Promise<string>((r) => {
+          assetResolvers.push(r)
+        })
+    })
+    cleanups.push(mount(container, mockRace.ctx))
+    await flushMicrotasks()
+
+    const img = container.querySelector<HTMLImageElement>('.image-preview-img')!
+
+    // Trigger a second load before first getAssetUrl resolves
+    mockRace.emitExternalChange()
+    await flushMicrotasks()
+    expect(assetResolvers).toHaveLength(2)
+
+    // Second getAssetUrl resolves first -> sets v=h2
+    assetResolvers[1]!('piframe-asset://vault/swap.png')
+    await flushMicrotasks()
+    expect(img.getAttribute('src')).toBe('piframe-asset://vault/swap.png?v=h2')
+    const staleOnLoad = img.onload
+    const staleOnError = img.onerror
+
+    // First (stale) getAssetUrl resolves later -> must NOT overwrite src
+    assetResolvers[0]!('piframe-asset://vault/stale.png')
+    await flushMicrotasks()
+    expect(img.getAttribute('src')).toBe('piframe-asset://vault/swap.png?v=h2')
+
+    // Start a third load -> bumps renderEpoch, then invoke stale onload/onerror from load #2
+    mockRace.emitExternalChange()
+    await flushMicrotasks()
+    assetResolvers[2]!('piframe-asset://vault/swap.png')
+    await flushMicrotasks()
+    expect(img.getAttribute('src')).toBe('piframe-asset://vault/swap.png?v=h3')
+
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 999 })
+    Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 999 })
+    staleOnLoad?.call(img, new Event('load'))
+    expect(container.querySelector<HTMLSpanElement>('.image-meta')!.textContent).toBe('')
+    staleOnError?.call(img, new Event('error'))
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+
+    // 2. Post-dispose stat() resolution must NOT call getAssetUrl
+    const statResolvers: Array<(res: FileStatResult) => void> = []
+    const container2 = document.createElement('div')
+    document.body.appendChild(container2)
+    const mockDisposeStat = createMockContext({
+      filePath: 'gone.png',
+      statImpl: () =>
+        new Promise<FileStatResult>((r) => {
+          statResolvers.push(r)
+        })
+    })
+    const cleanup2 = mount(container2, mockDisposeStat.ctx)
+    await flushMicrotasks()
+    cleanup2()
+    statResolvers[0]!({ path: 'gone.png', name: 'gone.png', extension: 'png', size: 100, mtimeMs: 1, hash: 'h1' })
+    await flushMicrotasks()
+    expect(mockDisposeStat.getAssetUrl).not.toHaveBeenCalled()
+    container2.remove()
+
+    // 3. Post-dispose getAssetUrl() resolution must NOT touch detached img.src
+    const assetDisposeResolvers: Array<(url: string) => void> = []
+    const container3 = document.createElement('div')
+    document.body.appendChild(container3)
+    const mockDisposeAsset = createMockContext({
+      filePath: 'gone2.png',
+      getAssetUrlImpl: () =>
+        new Promise<string>((r) => {
+          assetDisposeResolvers.push(r)
+        })
+    })
+    const cleanup3 = mount(container3, mockDisposeAsset.ctx)
+    await flushMicrotasks()
+    const detachedImg = container3.querySelector<HTMLImageElement>('.image-preview-img')!
+    cleanup3()
+    assetDisposeResolvers[0]!('piframe-asset://vault/gone2.png')
+    await flushMicrotasks()
+    expect(detachedImg.getAttribute('src')).toBeNull()
+    container3.remove()
   })
 
   it('reacts to theme changes, cleans up styles and listeners on unmount, and ships Bond/Panda CSS', async () => {

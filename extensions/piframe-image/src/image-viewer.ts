@@ -384,6 +384,9 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     currentHash = null
     metadata = null
     editingZoom = false
+    previewImg.onload = null
+    previewImg.onerror = null
+    previewImg.removeAttribute('src')
     syncToolbarUi()
     showStateCard(headingText, detailText, { isError: true, showRetry: true })
   }
@@ -469,8 +472,6 @@ export function mount(container: HTMLElement, ctx: FileHandlerContext): () => vo
     } catch (cause: unknown) {
       if (disposed || reqId !== requestEpoch) return
       renderEpoch += 1
-      previewImg.onload = null
-      previewImg.onerror = null
       const detail = cause instanceof Error ? cause.message : String(cause)
       enterErrorState('Unable to display image', detail || 'Failed to read image file.')
     }
