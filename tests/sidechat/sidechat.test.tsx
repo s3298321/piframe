@@ -9,7 +9,7 @@ import type {
   PiStreamEvent,
   PiToolActivity
 } from '../../src/shared/types'
-import SideChatPanel from '../../src/renderer/sidechat/SideChatPanel'
+import SideChatPanel, { VoiceTurnView } from '../../src/renderer/sidechat/SideChatPanel'
 import { usePiChat, type PiChatState } from '../../src/renderer/sidechat/usePiChat'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -428,6 +428,1062 @@ describe('SideChatPanel', () => {
     // Turn 3: second answer has no leaked tools
     expect(assistantTurns[2]!.textContent).toContain('Plain answer.')
     expect(assistantTurns[2]!.querySelector('.chat-tool-summary-toggle')).toBeNull()
+  })
+
+  it('shows only currently running live tool calls during a turn and keeps all completed calls in the post-turn disclosure', () => {
+    const doneRead1: PiToolActivity = {
+      toolCallId: 'tc-r1',
+      toolName: 'read',
+      status: 'done',
+      startedAt: 1001,
+      endedAt: 1002
+    }
+    const errGrep: PiToolActivity = {
+      toolCallId: 'tc-g1',
+      toolName: 'grep',
+      status: 'error',
+      isError: true,
+      startedAt: 1003,
+      endedAt: 1004
+    }
+    const runningEdit: PiToolActivity = {
+      toolCallId: 'tc-e1',
+      toolName: 'excel_edit',
+      status: 'running',
+      startedAt: 1005
+    }
+
+    // Mid-turn: 2 finished tools + 1 running tool -> only running tool renders live.
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({
+            streaming: true,
+            streamingText: '',
+            messages: [
+              { id: 'u1', role: 'user', text: 'simplify workbook', timestamp: 1000 },
+              {
+                id: 'a-1',
+                role: 'assistant',
+                text: '',
+                toolCalls: [doneRead1, errGrep],
+                timestamp: 1001
+              }
+            ],
+            liveTools: [doneRead1, errGrep, runningEdit]
+          })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const liveCards = Array.from(container.querySelectorAll('.project-tool-card'))
+    expect(liveCards).toHaveLength(1)
+    expect(liveCards[0]!.textContent).toContain('excel_edit')
+    expect(liveCards[0]!.textContent).toContain('Running')
+    expect(container.querySelector('.chat-tool-summary-toggle')).toBeNull()
+
+    // Inter-tool gap: excel_edit finishes while still answering and before next text/thinking arrives.
+    const doneEdit: PiToolActivity = { ...runningEdit, status: 'done', endedAt: 1006 }
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({
+            streaming: true,
+            streamingText: null,
+            messages: [
+              { id: 'u1', role: 'user', text: 'simplify workbook', timestamp: 1000 },
+              {
+                id: 'a-1',
+                role: 'assistant',
+                text: '',
+                toolCalls: [doneRead1, errGrep],
+                timestamp: 1001
+              },
+              {
+                id: 'a-2',
+                role: 'assistant',
+                text: '',
+                toolCalls: [doneEdit],
+                timestamp: 1005
+              }
+            ],
+            liveTools: [doneRead1, errGrep, doneEdit]
+          })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    expect(container.querySelectorAll('.project-tool-card')).toHaveLength(0)
+    expect(container.querySelector('.chat-typing')).not.toBeNull()
+    expect(container.querySelector('.chat-tool-summary-toggle')).toBeNull()
+
+    // Finished turn: all 3 tools appear inside the collapsible post-turn disclosure.
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({
+            streaming: false,
+            streamingText: null,
+            messages: [
+              { id: 'u1', role: 'user', text: 'simplify workbook', timestamp: 1000 },
+              {
+                id: 'a-1',
+                role: 'assistant',
+                text: '',
+                toolCalls: [doneRead1, errGrep],
+                timestamp: 1001
+              },
+              {
+                id: 'a-2',
+                role: 'assistant',
+                text: '',
+                toolCalls: [doneEdit],
+                timestamp: 1005
+              },
+              {
+                id: 'a-final',
+                role: 'assistant',
+                text: 'Workbook simplified.',
+                timestamp: 1010
+              }
+            ],
+            liveTools: []
+          })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const toggle = container.querySelector<HTMLButtonElement>('.chat-tool-summary-toggle')
+    expect(toggle).not.toBeNull()
+    expect(toggle!.textContent).toContain('3 tool calls')
+    expect(container.querySelectorAll('.project-tool-card')).toHaveLength(0)
+    act(() => {
+      toggle!.click()
+    })
+    expect(container.querySelectorAll('.project-tool-card')).toHaveLength(3)
+  })
+
+  it('filters VoiceTurnView live tools and nested childTools to currently running entries only', () => {
+    act(() => {
+      root.render(
+        <VoiceTurnView
+          thinking={false}
+          turn={{
+            id: 'vt-1',
+            userItemId: 'u-item-1',
+            userText: 'check files',
+            userTranscriptFinal: true,
+            assistantItemId: 'a-item-1',
+            preambleText: '',
+            assistantText: '',
+            assistantFinal: false,
+            delegating: true,
+            committed: false,
+            timestamp: 1000,
+            tools: [
+              {
+                toolCallId: 'tc-done',
+                toolName: 'read',
+                status: 'done',
+                startedAt: 1000,
+                endedAt: 1001
+              },
+              {
+                toolCallId: 'tc-parent',
+                toolName: 'delegate',
+                status: 'running',
+                startedAt: 1002,
+                childTools: [
+                  {
+                    toolCallId: 'tc-child-done',
+                    toolName: 'ls',
+                    status: 'done',
+                    startedAt: 1003,
+                    endedAt: 1004
+                  },
+                  {
+                    toolCallId: 'tc-child-running',
+                    toolName: 'excel_edit',
+                    status: 'running',
+                    startedAt: 1005
+                  }
+                ]
+              }
+            ]
+          }}
+        />
+      )
+    })
+
+    const cards = Array.from(container.querySelectorAll('.project-tool-card'))
+    expect(cards).toHaveLength(2)
+    expect(container.textContent).toContain('delegate')
+    expect(container.textContent).toContain('excel_edit')
+    expect(container.textContent).not.toContain('read')
+    expect(container.textContent).not.toContain('ls')
+  })
+
+  it('streams reasoning traces expanded while thinking and auto-collapses when answer text or a live tool starts', () => {
+    const renderWith = (overrides: Partial<PiChatState>): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState(overrides)}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    // 1. Live thinking: expanded by default, label "Thinking…", markdown rendered, no typing dots.
+    renderWith({
+      streaming: true,
+      streamingThinking: '**Checking** files…',
+      streamingText: '',
+      liveTools: []
+    })
+
+    const thinkingEl = container.querySelector('.chat-thinking')
+    expect(thinkingEl).not.toBeNull()
+    expect(thinkingEl!.classList.contains('streaming')).toBe(true)
+    expect(thinkingEl!.classList.contains('expanded')).toBe(true)
+    expect(thinkingEl!.getAttribute('data-ask')).toBe('none')
+    const toggle = thinkingEl!.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.textContent).toContain('Thinking…')
+    expect(thinkingEl!.querySelector('.chat-thinking-body')?.textContent).toContain('Checking files…')
+    expect(thinkingEl!.querySelector('.chat-thinking-body strong')?.textContent).toBe('Checking')
+    expect(container.querySelector('.chat-typing')).toBeNull()
+
+    // 2. Live tool starts while streamingThinking is still present: auto-collapses to "Thought".
+    renderWith({
+      streaming: true,
+      streamingThinking: '**Checking** files…',
+      streamingText: '',
+      liveTools: [
+        {
+          toolCallId: 'tc-run-1',
+          toolName: 'read',
+          status: 'running',
+          startedAt: 1001
+        }
+      ]
+    })
+
+    const collapsedForTool = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(collapsedForTool.getAttribute('aria-expanded')).toBe('false')
+    expect(collapsedForTool.textContent).toContain('Thought')
+    expect(container.querySelector('.chat-thinking-body')).toBeNull()
+    expect(container.querySelectorAll('.project-tool-card')).toHaveLength(1)
+
+    // 3. Answer text starts arriving: stays collapsed with label "Thought", answer renders below.
+    renderWith({
+      streaming: true,
+      streamingThinking: '**Checking** files…',
+      streamingText: 'Here is the summary.',
+      liveTools: []
+    })
+
+    const collapsedForText = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(collapsedForText.getAttribute('aria-expanded')).toBe('false')
+    expect(collapsedForText.textContent).toContain('Thought')
+    expect(container.querySelector('.chat-thinking-body')).toBeNull()
+    expect(container.textContent).toContain('Here is the summary.')
+  })
+
+  it('respects manual user toggle of ThinkingBlock during streaming and falls back to typing dots on whitespace-only thinking', () => {
+    const renderWith = (overrides: Partial<PiChatState>): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState(overrides)}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    // Whitespace-only thinking falls back to 3-dot indicator.
+    renderWith({
+      streaming: true,
+      streamingThinking: '   \n  ',
+      streamingText: ''
+    })
+    expect(container.querySelector('.chat-thinking')).toBeNull()
+    expect(container.querySelector('.chat-typing')).not.toBeNull()
+
+    // Start real thinking -> expanded.
+    renderWith({
+      streaming: true,
+      streamingThinking: 'Step 1',
+      streamingText: ''
+    })
+    const toggle = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+
+    // User manually collapses while still streaming -> stays collapsed on subsequent deltas.
+    act(() => {
+      toggle.click()
+    })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    renderWith({
+      streaming: true,
+      streamingThinking: 'Step 1\nStep 2',
+      streamingText: ''
+    })
+    expect(
+      container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!.getAttribute('aria-expanded')
+    ).toBe('false')
+
+    // Answer starts arriving and user expands Thought -> stays expanded on subsequent text deltas.
+    renderWith({
+      streaming: true,
+      streamingThinking: 'Step 1\nStep 2',
+      streamingText: 'Answer part 1'
+    })
+    const toggleAfterText = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    act(() => {
+      toggleAfterText.click()
+    })
+    expect(toggleAfterText.getAttribute('aria-expanded')).toBe('true')
+
+    renderWith({
+      streaming: true,
+      streamingThinking: 'Step 1\nStep 2',
+      streamingText: 'Answer part 1 and part 2'
+    })
+    expect(
+      container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!.getAttribute('aria-expanded')
+    ).toBe('true')
+    expect(container.querySelector('.chat-thinking-body')?.textContent).toContain('Step 2')
+  })
+
+  it('folds intermediate reasoning traces onto the completed assistant turn without bleeding across user turns', () => {
+    const messages: PiChatMessage[] = [
+      { id: 'u1', role: 'user', text: 'analyze repo', timestamp: 1000 },
+      {
+        id: 'a-step-1',
+        role: 'assistant',
+        text: '',
+        thinking: 'Step 1 thought',
+        toolCalls: [
+          {
+            toolCallId: 'tc-1',
+            toolName: 'read',
+            status: 'done',
+            startedAt: 1001,
+            endedAt: 1002
+          }
+        ],
+        timestamp: 1001
+      },
+      {
+        id: 'a-step-2',
+        role: 'assistant',
+        text: '',
+        thinking: 'Step 2 thought',
+        toolCalls: [
+          {
+            toolCallId: 'tc-2',
+            toolName: 'grep',
+            status: 'done',
+            startedAt: 1003,
+            endedAt: 1004
+          }
+        ],
+        timestamp: 1003
+      },
+      {
+        id: 'a-final',
+        role: 'assistant',
+        text: 'Analysis complete.',
+        thinking: 'Final thought',
+        timestamp: 1010
+      },
+      { id: 'u2', role: 'user', text: 'follow up', timestamp: 1020 },
+      { id: 'a-2', role: 'assistant', text: 'Direct reply.', timestamp: 1025 }
+    ]
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({ messages })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const assistantTurns = Array.from(container.querySelectorAll('.chat-turn.assistant'))
+    expect(assistantTurns).toHaveLength(2)
+
+    // First assistant turn has collapsed Thought disclosure above .chat-answer, outside [data-ask="answer"].
+    const firstTurn = assistantTurns[0]!
+    const thinkingBlock = firstTurn.querySelector('.chat-thinking')
+    expect(thinkingBlock).not.toBeNull()
+    expect(thinkingBlock!.getAttribute('data-ask')).toBe('none')
+    expect(thinkingBlock!.closest('[data-ask="answer"]')).toBeNull()
+    const answerEl = firstTurn.querySelector('.chat-answer')!
+    expect(Boolean(thinkingBlock!.compareDocumentPosition(answerEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+
+    const toggle = thinkingBlock!.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(toggle.textContent).toContain('Thought')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(thinkingBlock!.querySelector('.chat-thinking-body')).toBeNull()
+
+    // Expanding reveals all 3 folded thoughts in order.
+    act(() => {
+      toggle.click()
+    })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const bodyText = thinkingBlock!.querySelector('.chat-thinking-body')?.textContent ?? ''
+    expect(bodyText).toContain('Step 1 thought')
+    expect(bodyText).toContain('Step 2 thought')
+    expect(bodyText).toContain('Final thought')
+    expect(bodyText.indexOf('Step 1 thought')).toBeLessThan(bodyText.indexOf('Step 2 thought'))
+    expect(bodyText.indexOf('Step 2 thought')).toBeLessThan(bodyText.indexOf('Final thought'))
+
+    // Second assistant turn has no thinking block (no bleed across user turn).
+    expect(assistantTurns[1]!.querySelector('.chat-thinking')).toBeNull()
+  })
+
+  it('shows thinking duration on ThinkingBlock (summing folded multi-step durations and falling back to Thought when unknown)', () => {
+    const messages: PiChatMessage[] = [
+      { id: 'u1', role: 'user', text: 'first', timestamp: 1000 },
+      {
+        id: 'a1-step',
+        role: 'assistant',
+        text: '',
+        thinking: 'Checking files',
+        thinkingDurationMs: 2400,
+        toolCalls: [{ toolCallId: 'tc-1', toolName: 'read', status: 'done', startedAt: 1001, endedAt: 1002 }],
+        timestamp: 1001
+      },
+      {
+        id: 'a1-final',
+        role: 'assistant',
+        text: 'Done.',
+        thinking: 'Writing answer',
+        thinkingDurationMs: 3600,
+        timestamp: 1005
+      },
+      { id: 'u2', role: 'user', text: 'second', timestamp: 1010 },
+      {
+        id: 'a2',
+        role: 'assistant',
+        text: 'Long think.',
+        thinking: 'Deep analysis',
+        thinkingDurationMs: 72_000,
+        timestamp: 1015
+      },
+      { id: 'u3', role: 'user', text: 'third', timestamp: 1020 },
+      {
+        id: 'a3',
+        role: 'assistant',
+        text: 'Legacy session.',
+        thinking: 'Old trace without duration',
+        timestamp: 1025
+      }
+    ]
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({ messages })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const toggles = Array.from(container.querySelectorAll<HTMLButtonElement>('.chat-thinking-toggle'))
+    expect(toggles).toHaveLength(3)
+    expect(toggles[0]!.textContent).toBe('Thought for 6s')
+    expect(toggles[1]!.textContent).toBe('Thought for 1m 12s')
+    expect(toggles[2]!.textContent).toBe('Thought')
+  })
+
+  it('auto-scrolls to bottom on send even when scrolled up, survives composer/thinking layout clamps, and pauses only on user scroll-up', async () => {
+    let scrollHeight = 3000
+    let clientHeight = 500
+    let scrollTop = 2500
+
+    const attachScrollMetrics = (el: HTMLElement): void => {
+      Object.defineProperty(el, 'scrollHeight', {
+        configurable: true,
+        get: () => scrollHeight
+      })
+      Object.defineProperty(el, 'clientHeight', {
+        configurable: true,
+        get: () => clientHeight
+      })
+      Object.defineProperty(el, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTop,
+        set: (value: number) => {
+          const maxTop = Math.max(0, scrollHeight - clientHeight)
+          scrollTop = Math.max(0, Math.min(maxTop, value))
+        }
+      })
+    }
+
+    const send = vi.fn(async () => true)
+    const initialMessages: PiChatMessage[] = [
+      { id: 'u1', role: 'user', text: 'earlier question', timestamp: 1000 },
+      { id: 'a1', role: 'assistant', text: 'earlier long answer', timestamp: 1005 }
+    ]
+
+    const renderWith = (overrides: Partial<PiChatState> = {}): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState({ messages: initialMessages, send, ...overrides })}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    renderWith()
+    const scrollEl = container.querySelector<HTMLDivElement>('.sidechat-scroll')!
+    attachScrollMetrics(scrollEl)
+
+    // Initialize at bottom of a long thread.
+    act(() => {
+      scrollEl.dispatchEvent(new Event('scroll'))
+    })
+    expect(container.querySelector('.sidechat-latest')).toBeNull()
+
+    // Case 1: Composer shrinks when sending (clientHeight 500 -> 580 -> browser clamps scrollTop 2500 -> 2420)
+    // while new message grows scrollHeight (3000 -> 3300). Must stay following and scroll to new bottom (2720).
+    clientHeight = 580
+    scrollTop = 2420
+    scrollHeight = 3300
+    renderWith({
+      messages: [
+        ...initialMessages,
+        { id: 'u2', role: 'user', text: 'follow-up with image', timestamp: 1010 }
+      ]
+    })
+    expect(container.querySelector('.sidechat-latest')).toBeNull()
+    expect(scrollTop).toBe(2720)
+
+    // Case 2: ThinkingBlock streams then collapses while text arrives -> stays pinned at bottom.
+    scrollHeight = 3520
+    renderWith({
+      messages: [
+        ...initialMessages,
+        { id: 'u2', role: 'user', text: 'follow-up with image', timestamp: 1010 }
+      ],
+      streaming: true,
+      streamingThinking: 'Reasoning about the sheet…',
+      streamingText: ''
+    })
+    expect(scrollTop).toBe(2940)
+
+    // User genuinely scrolls up while streaming -> must pause following and show jump-to-latest button.
+    scrollTop = 2400
+    act(() => {
+      scrollEl.dispatchEvent(new Event('scroll'))
+    })
+    expect(container.querySelector('.sidechat-latest')).not.toBeNull()
+
+    // New streaming text arrives while user is scrolled up -> must NOT yank user back down.
+    scrollHeight = 3650
+    renderWith({
+      messages: [
+        ...initialMessages,
+        { id: 'u2', role: 'user', text: 'follow-up with image', timestamp: 1010 }
+      ],
+      streaming: true,
+      streamingThinking: 'Reasoning about the sheet…',
+      streamingText: 'Here is why the Net Worth sheet looks like that.'
+    })
+    expect(scrollTop).toBe(2400)
+    expect(container.querySelector('.sidechat-latest')).not.toBeNull()
+
+    // Case 3: While STILL scrolled up (scrollTop = 2400), user types and sends another message ->
+    // MUST immediately jump to bottom and resume following.
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea.sidechat-input')!
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, 'steering question')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const sendBtn = container.querySelector<HTMLButtonElement>('button.sidechat-send')!
+    await act(async () => {
+      sendBtn.click()
+      await Promise.resolve()
+    })
+
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('.sidechat-latest')).toBeNull()
+    expect(scrollTop).toBe(scrollHeight - clientHeight)
+  })
+
+  it('preserves a manually expanded ThinkingBlock when streaming finishes and transitions into a finalized ChatTurn', () => {
+    const u1: PiChatMessage = { id: 'u1', role: 'user', text: 'explain this', timestamp: 1000 }
+    const renderWith = (overrides: Partial<PiChatState>): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState(overrides)}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    // Answer is streaming; ThinkingBlock auto-collapsed to "Thought".
+    renderWith({
+      streaming: true,
+      messages: [u1],
+      streamingThinking: 'Careful reasoning trace',
+      streamingText: 'Draft answer…'
+    })
+
+    const streamingToggle = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(streamingToggle.getAttribute('aria-expanded')).toBe('false')
+
+    // User manually opens Thought to read while answer is still streaming.
+    act(() => {
+      streamingToggle.click()
+    })
+    expect(streamingToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.chat-thinking-body')?.textContent).toContain(
+      'Careful reasoning trace'
+    )
+
+    // message_end swaps partial turn into finalized ChatTurn: must remain open (not snap shut).
+    renderWith({
+      streaming: false,
+      messages: [
+        u1,
+        {
+          id: 'a1-live',
+          role: 'assistant',
+          text: 'Final answer.',
+          thinking: 'Careful reasoning trace',
+          timestamp: 1005
+        }
+      ],
+      streamingThinking: null,
+      streamingText: null
+    })
+
+    const finalizedToggle = container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!
+    expect(finalizedToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.chat-thinking-body')?.textContent).toContain(
+      'Careful reasoning trace'
+    )
+
+    // agent_end reloads persisted message with new UUID: still stays open.
+    renderWith({
+      streaming: false,
+      messages: [
+        u1,
+        {
+          id: 'a1-persisted-uuid',
+          role: 'assistant',
+          text: 'Final answer.',
+          thinking: 'Careful reasoning trace',
+          timestamp: 1005
+        }
+      ],
+      streamingThinking: null,
+      streamingText: null
+    })
+
+    expect(
+      container.querySelector<HTMLButtonElement>('.chat-thinking-toggle')!.getAttribute('aria-expanded')
+    ).toBe('true')
+  })
+
+  it('displays provider subscription limits in the Session Stats popover and refreshes on demand', async () => {
+    const now = Date.now()
+    let resolveAutoRefresh: ((value: unknown) => void) | null = null
+    const refreshSubscriptionLimits = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveAutoRefresh = resolve
+          })
+      )
+      .mockResolvedValueOnce({
+        providerId: 'openai-codex',
+        planLabel: 'Plus',
+        windows: [
+          {
+            id: 'primary',
+            label: '5h limit',
+            usedPercent: 55,
+            resetAt: now + 3_600_000,
+            windowSeconds: 18000,
+            status: 'ok' as const
+          }
+        ],
+        source: 'api' as const,
+        updatedAt: now + 1000
+      })
+
+    ;(window as unknown as { piframe?: unknown }).piframe = {
+      pi: {
+        refreshSubscriptionLimits
+      }
+    }
+
+    const baseLiveState = {
+      sessionId: 'session-1',
+      sessionFile: '/tmp/session-1.jsonl',
+      model: {
+        provider: 'openai-codex',
+        id: 'gpt-5.1-codex',
+        name: 'GPT-5.1 Codex',
+        reasoning: true,
+        input: ['text' as const],
+        contextWindow: 200000,
+        maxTokens: 16384,
+        available: true
+      },
+      thinkingLevel: 'medium' as const,
+      availableThinkingLevels: ['off' as const, 'medium' as const, 'high' as const],
+      isStreaming: false,
+      isCompacting: false,
+      steeringMode: 'one-at-a-time' as const,
+      followUpMode: 'one-at-a-time' as const,
+      autoCompactionEnabled: true,
+      pendingMessageCount: 0,
+      stats: {
+        userMessages: 2,
+        assistantMessages: 2,
+        toolCalls: 4,
+        totalMessages: 4,
+        tokens: { input: 1000, output: 500, cacheRead: 0, cacheWrite: 0, total: 1500 },
+        cost: 0
+      },
+      canRefreshSubscriptionLimits: true,
+      subscriptionLimits: {
+        providerId: 'openai-codex',
+        planLabel: 'Plus',
+        windows: [
+          {
+            id: 'primary',
+            label: '5h limit',
+            usedPercent: 42,
+            resetAt: now + 7_800_000,
+            windowSeconds: 18000,
+            status: 'ok' as const
+          },
+          {
+            id: 'secondary',
+            label: 'Weekly limit',
+            usedPercent: 85,
+            resetAt: now - 60_000, // Past timestamp must render "Resetting", never negative!
+            windowSeconds: 604800,
+            status: 'warning' as const
+          }
+        ],
+        source: 'headers' as const,
+        updatedAt: now
+      }
+    }
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({ liveState: baseLiveState })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    // Open Session Controls & Stats popover: renders cached snapshot immediately and triggers auto-refresh for expired window.
+    const moreBtn = container.querySelector<HTMLButtonElement>('button.sidechat-more')!
+    act(() => {
+      moreBtn.click()
+    })
+
+    const popover = document.body.querySelector('.sidechat-session-popover')!
+    expect(popover).not.toBeNull()
+    expect(popover.textContent).toContain('Subscription Limits')
+    expect(popover.textContent).toContain('Plus')
+    expect(popover.textContent).toContain('5h limit')
+    expect(popover.textContent).toContain('42%')
+    expect(popover.textContent).toContain('Weekly limit')
+    expect(popover.textContent).toContain('85%')
+    expect(popover.textContent).toContain('Resetting')
+    expect(popover.textContent).not.toContain('resets in -')
+    expect(refreshSubscriptionLimits).toHaveBeenCalledWith('openai-codex', false)
+
+    // Complete auto-refresh (returns null -> keeps cached snapshot, re-enables Refresh button).
+    await act(async () => {
+      resolveAutoRefresh!(null)
+      await Promise.resolve()
+    })
+
+    // Clicking Refresh button forces a live fetch and updates displayed percentage.
+    const refreshBtn = popover.querySelector<HTMLButtonElement>(
+      'button[aria-label="Refresh subscription limits"]'
+    )!
+    expect(refreshBtn).not.toBeNull()
+    await act(async () => {
+      refreshBtn.click()
+      await Promise.resolve()
+    })
+    expect(refreshSubscriptionLimits).toHaveBeenCalledWith('openai-codex', true)
+    expect(popover.textContent).toContain('55%')
+  })
+
+  it('hides the Subscription Limits section when the active provider has no limits and cannot refresh', () => {
+    const baseLiveState = {
+      sessionId: 'session-1',
+      sessionFile: '/tmp/session-1.jsonl',
+      model: {
+        provider: 'anthropic',
+        id: 'claude-sonnet-4-5',
+        name: 'Claude Sonnet 4.5',
+        reasoning: true,
+        input: ['text' as const],
+        contextWindow: 200000,
+        maxTokens: 8192,
+        available: true
+      },
+      thinkingLevel: 'medium' as const,
+      availableThinkingLevels: ['off' as const, 'medium' as const, 'high' as const],
+      isStreaming: false,
+      isCompacting: false,
+      steeringMode: 'one-at-a-time' as const,
+      followUpMode: 'one-at-a-time' as const,
+      autoCompactionEnabled: true,
+      pendingMessageCount: 0,
+      canRefreshSubscriptionLimits: false,
+      subscriptionLimits: null
+    }
+
+    act(() => {
+      root.render(
+        <SideChatPanel
+          vaultPath="/tmp/vault"
+          visible={true}
+          width={380}
+          textScale={1}
+          chat={makeChatState({ liveState: baseLiveState })}
+          quote={null}
+          onQuoteClear={() => undefined}
+          onAskAbout={() => undefined}
+          onWidthChange={() => undefined}
+          onOpenSettings={() => undefined}
+        />
+      )
+    })
+
+    const moreBtn = container.querySelector<HTMLButtonElement>('button.sidechat-more')!
+    act(() => {
+      moreBtn.click()
+    })
+
+    const popover = document.body.querySelector('.sidechat-session-popover')!
+    expect(popover).not.toBeNull()
+    expect(popover.textContent).not.toContain('Subscription Limits')
+  })
+
+  it('reconciles fetchedLimits with newer live updates, logout clears, and session switches', async () => {
+    const now = Date.now()
+    const refreshSubscriptionLimits = vi.fn(async () => ({
+      providerId: 'openai-codex',
+      planLabel: 'Plus',
+      windows: [
+        {
+          id: 'primary',
+          label: '5h limit',
+          usedPercent: 30,
+          resetAt: now + 7_200_000,
+          windowSeconds: 18000,
+          status: 'ok' as const
+        }
+      ],
+      source: 'api' as const,
+      updatedAt: now + 100
+    }))
+
+    ;(window as unknown as { piframe?: unknown }).piframe = {
+      pi: {
+        refreshSubscriptionLimits
+      }
+    }
+
+    const codexLive = (overrides: Record<string, unknown> = {}) => ({
+      sessionId: 'session-1',
+      sessionFile: '/tmp/session-1.jsonl',
+      model: {
+        provider: 'openai-codex',
+        id: 'gpt-5.1-codex',
+        name: 'GPT-5.1 Codex',
+        reasoning: true,
+        input: ['text' as const],
+        contextWindow: 200000,
+        maxTokens: 16384,
+        available: true
+      },
+      thinkingLevel: 'medium' as const,
+      availableThinkingLevels: ['off' as const, 'medium' as const, 'high' as const],
+      isStreaming: false,
+      isCompacting: false,
+      steeringMode: 'one-at-a-time' as const,
+      followUpMode: 'one-at-a-time' as const,
+      autoCompactionEnabled: true,
+      pendingMessageCount: 0,
+      canRefreshSubscriptionLimits: true,
+      subscriptionLimits: null,
+      ...overrides
+    })
+
+    const renderWith = (chatOverrides: Partial<PiChatState>): void => {
+      act(() => {
+        root.render(
+          <SideChatPanel
+            vaultPath="/tmp/vault"
+            visible={true}
+            width={380}
+            textScale={1}
+            chat={makeChatState(chatOverrides)}
+            quote={null}
+            onQuoteClear={() => undefined}
+            onAskAbout={() => undefined}
+            onWidthChange={() => undefined}
+            onOpenSettings={() => undefined}
+          />
+        )
+      })
+    }
+
+    renderWith({ liveState: codexLive() })
+
+    // Open popover -> auto-fetches 30% snapshot (updatedAt = now + 100).
+    const moreBtn = container.querySelector<HTMLButtonElement>('button.sidechat-more')!
+    await act(async () => {
+      moreBtn.click()
+      await Promise.resolve()
+    })
+    const popover = document.body.querySelector('.sidechat-session-popover')!
+    expect(popover.textContent).toContain('30%')
+
+    // Newer passive header update arrives via state_changed (updatedAt = now + 500, 61%) -> must NOT be shadowed by fetchedLimits.
+    renderWith({
+      liveState: codexLive({
+        subscriptionLimits: {
+          providerId: 'openai-codex',
+          planLabel: 'Plus',
+          windows: [
+            {
+              id: 'primary',
+              label: '5h limit',
+              usedPercent: 61,
+              resetAt: now + 7_200_000,
+              windowSeconds: 18000,
+              status: 'ok' as const
+            }
+          ],
+          source: 'headers' as const,
+          updatedAt: now + 500
+        }
+      })
+    })
+    expect(popover.textContent).toContain('61%')
+    expect(popover.textContent).not.toContain('30%')
+
+    // Logout clears limits and sets canRefreshSubscriptionLimits: false -> must clear stale fetchedLimits too.
+    renderWith({
+      liveState: codexLive({
+        canRefreshSubscriptionLimits: false,
+        subscriptionLimits: null
+      })
+    })
+    expect(popover.textContent).not.toContain('Subscription Limits')
+    expect(popover.textContent).not.toContain('30%')
   })
 
   it('fetches full tool output on demand when expanding a truncated tool card and caches the result', async () => {

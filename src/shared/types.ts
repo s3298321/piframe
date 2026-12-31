@@ -410,6 +410,8 @@ export interface PiChatMessage {
   customData?: unknown
   text: string
   thinking?: string
+  /** Elapsed thinking duration in milliseconds (populated for turns recorded in this session). */
+  thinkingDurationMs?: number
   quote?: ChatQuote
   attachments?: ChatAttachment[]
   toolCalls?: PiToolActivity[]
@@ -621,6 +623,33 @@ export interface PiSessionStats {
   }
 }
 
+export interface SubscriptionLimitWindow {
+  id: string
+  label: string
+  /** Percentage of the window quota used, clamped to 0..100. */
+  usedPercent: number
+  /** Epoch milliseconds when this window resets, if reported by the provider. */
+  resetAt?: number
+  /** Duration of the rolling window in seconds, if reported by the provider. */
+  windowSeconds?: number
+  status?: 'ok' | 'warning' | 'exceeded'
+}
+
+export interface SubscriptionCreditsInfo {
+  hasCredits: boolean
+  unlimited?: boolean
+  balance?: string
+}
+
+export interface ProviderSubscriptionLimits {
+  providerId: string
+  planLabel?: string
+  windows: SubscriptionLimitWindow[]
+  credits?: SubscriptionCreditsInfo
+  source: 'headers' | 'stream' | 'api'
+  updatedAt: number
+}
+
 export interface PiLiveState {
   sessionId: string | null
   sessionFile: string | null
@@ -635,6 +664,8 @@ export interface PiLiveState {
   autoCompactionEnabled: boolean
   pendingMessageCount: number
   stats?: PiSessionStats
+  subscriptionLimits?: ProviderSubscriptionLimits | null
+  canRefreshSubscriptionLimits?: boolean
 }
 
 export type ExtensionDialogKind = 'select' | 'confirm' | 'input' | 'editor'

@@ -64,6 +64,7 @@ import type {
   PiStreamEvent,
   PiStreamingBehavior,
   PiThinkingLevel,
+  ProviderSubscriptionLimits,
   PiframeExtensionDescriptor,
   PiframeExtensionEvent,
   PiframeExtensionSettingsChangedEvent,
@@ -205,6 +206,7 @@ export const IPC_CHANNELS = {
     getPendingChatBlockRequest: 'pi:getPendingChatBlockRequest',
     respondChatBlockRequest: 'pi:respondChatBlockRequest',
     getLiveState: 'pi:getLiveState',
+    refreshSubscriptionLimits: 'pi:refreshSubscriptionLimits',
     listModels: 'pi:listModels',
     setModel: 'pi:setModel',
     setThinkingLevel: 'pi:setThinkingLevel',
@@ -458,6 +460,10 @@ export interface PiframeApi {
       response: ChatBlockResponse
     ) => Promise<boolean>
     getLiveState: (sessionId?: string) => Promise<PiLiveState | null>
+    refreshSubscriptionLimits: (
+      providerId?: string,
+      force?: boolean
+    ) => Promise<ProviderSubscriptionLimits | null>
     listModels: (sessionId?: string) => Promise<PiModelInfo[]>
     setModel: (sessionId: string, provider: string, modelId: string) => Promise<PiSessionSummary>
     setThinkingLevel: (sessionId: string, level: PiThinkingLevel) => Promise<PiSessionSummary>

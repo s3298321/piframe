@@ -311,6 +311,8 @@ const api: PiframeApi = {
       ipcRenderer.invoke(IPC_CHANNELS.pi.respondChatBlockRequest, sessionId, requestId, response),
     getLiveState: (sessionId?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.getLiveState, sessionId),
+    refreshSubscriptionLimits: (providerId?: string, force?: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pi.refreshSubscriptionLimits, providerId, force),
     listModels: (sessionId?: string) => ipcRenderer.invoke(IPC_CHANNELS.pi.listModels, sessionId),
     setModel: (sessionId: string, provider: string, modelId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.pi.setModel, sessionId, provider, modelId),
