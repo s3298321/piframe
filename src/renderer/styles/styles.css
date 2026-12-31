@@ -3754,3 +3754,7 @@ select.settings-override-select:disabled {
   color: var(--fg);
   font-size: 0.75rem;
 }
+
+.editor-context-menu-suggestion .pf-menu-item-label {
+  font-weight: 600;
+}
