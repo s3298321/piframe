@@ -33,6 +33,9 @@ import {
   addSheet,
   applyRangeBorders,
   applyRangeStyle,
+  autoFillRange,
+  autoFitColumnWidths,
+  autoFitRowHeights,
   canRedo,
   canUndo,
   clearAllAutoFilters,
@@ -41,6 +44,7 @@ import {
   clearRange,
   clearRangeFormatting,
   colIndexToLetters,
+  computeDoubleClickFillTarget,
   createHistory,
   EXCEL_MAX_COL,
   EXCEL_MAX_ROW,
@@ -52,9 +56,13 @@ import {
   deleteSheet,
   duplicateSheet,
   evaluateSheetConditionalFormats,
+  fillSelectionDown,
+  fillSelectionRight,
   filterByCellValue,
+  findEdgeCell,
   findInvalidCells,
   findMatchingDefinedNameForSelection,
+  findSmartSelectRegion,
   formatCellDisplay,
   formatCellRef,
   formatDefinedNameFormulaForSelection,
@@ -88,6 +96,7 @@ import {
   setColWidth,
   setDataValidation,
   setFreezePane,
+  setRowHeight,
   sortAutoFilterByColor,
   sortAutoFilterByColumn,
   sortSheetByColumn,
@@ -750,6 +759,10 @@ export function SpreadsheetEditor({
   const [showInvalidHighlight, setShowInvalidHighlight] = useState(false)
 
   const [resizingCol, setResizingCol] = useState<{ col: number; width: number } | null>(null)
+  const [resizingRow, setResizingRow] = useState<{ row: number; height: number } | null>(null)
+  const [fillDrag, setFillDrag] = useState<{ sourceRange: CellRange; previewRange: CellRange } | null>(null)
+  const fillDragRef = useRef<{ sourceRange: CellRange; previewRange: CellRange } | null>(null)
+  fillDragRef.current = fillDrag
   const [viewport, setViewport] = useState({
     scrollLeft: 0,
     scrollTop: 0,
@@ -759,7 +772,7 @@ export function SpreadsheetEditor({
 
   const editorRootRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
-  const cellEditorRef = useRef<HTMLInputElement | null>(null)
+  const cellEditorRef = useRef<HTMLTextAreaElement | null>(null)
   const formulaInputRef = useRef<HTMLInputElement | null>(null)
   const nameBoxWrapRef = useRef<HTMLDivElement | null>(null)
   const nameBoxInputRef = useRef<HTMLInputElement | null>(null)
@@ -829,12 +842,13 @@ export function SpreadsheetEditor({
       if (hiddenRowSet.has(r)) {
         offsets[r + 1] = offsets[r]!
       } else {
-        const height = activeSheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT
+        const overrideHeight = resizingRow && resizingRow.row === r ? resizingRow.height : undefined
+        const height = overrideHeight ?? activeSheet.rowHeights[r] ?? DEFAULT_ROW_HEIGHT
         offsets[r + 1] = offsets[r]! + Math.max(18, height)
       }
     }
     return offsets
-  }, [totalRows, activeSheet.rowHeights, hiddenRowSet])
+  }, [totalRows, activeSheet.rowHeights, resizingRow, hiddenRowSet])
 
   const totalGridWidth = colOffsets[totalCols] ?? 0
   const totalGridHeight = rowOffsets[totalRows] ?? 0
@@ -1202,7 +1216,19 @@ export function SpreadsheetEditor({
           })
           return
         }
-        const nextWb = setCellInput(workbook, safeSheetIndex, current.row, current.col, current.value)
+        let nextWb = setCellInput(workbook, safeSheetIndex, current.row, current.col, current.value)
+        if (current.value.includes('\n') && !current.value.startsWith('=')) {
+          const singleCellRange: CellRange = {
+            startRow: current.row,
+            startCol: current.col,
+            endRow: current.row,
+            endCol: current.col
+          }
+          nextWb = applyRangeStyle(nextWb, safeSheetIndex, singleCellRange, { wrap: true })
+          if (activeSheetRef.current.rowHeights[current.row] === undefined) {
+            nextWb = autoFitRowHeights(nextWb, safeSheetIndex, [current.row])
+          }
+        }
         commitWorkbook(nextWb)
       }
 
@@ -1724,6 +1750,7 @@ export function SpreadsheetEditor({
       setResizingCol({ col, width: initialWidth })
 
       const onMouseMove = (moveEvent: MouseEvent): void => {
+        if (editorRootRef.current?.closest('[inert]')) return
         latestWidth = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, Math.round(initialWidth + moveEvent.clientX - startX)))
         setResizingCol({ col, width: latestWidth })
       }
@@ -1731,15 +1758,159 @@ export function SpreadsheetEditor({
         window.removeEventListener('mousemove', onMouseMove)
         window.removeEventListener('mouseup', onMouseUp)
         setResizingCol(null)
+        if (editorRootRef.current?.closest('[inert]')) return
         if (latestWidth !== initialWidth) {
-          const next = setColWidth(workbook, safeSheetIndex, col, latestWidth)
+          const next = setColWidth(historyRef.current.present, safeSheetIndex, col, latestWidth)
           commitWorkbook(next)
         }
       }
       window.addEventListener('mousemove', onMouseMove)
       window.addEventListener('mouseup', onMouseUp)
     },
-    [workbook, safeSheetIndex, commitWorkbook]
+    [safeSheetIndex, commitWorkbook]
+  )
+
+  const handleColAutoFit = useCallback(
+    (col: number, event: ReactMouseEvent<HTMLDivElement>): void => {
+      event.preventDefault()
+      event.stopPropagation()
+      const sel = selectionRef.current
+      const cols =
+        sel.endCol > sel.startCol && col >= sel.startCol && col <= sel.endCol
+          ? Array.from({ length: sel.endCol - sel.startCol + 1 }, (_, i) => sel.startCol + i)
+          : [col]
+      const next = autoFitColumnWidths(historyRef.current.present, safeSheetIndex, cols)
+      if (next !== historyRef.current.present) commitWorkbook(next)
+    },
+    [safeSheetIndex, commitWorkbook]
+  )
+
+  // Row resize drag handler.
+  const startRowResize = useCallback(
+    (row: number, event: ReactMouseEvent<HTMLDivElement>): void => {
+      event.preventDefault()
+      event.stopPropagation()
+      const startY = event.clientY
+      const initialHeight = activeSheetRef.current.rowHeights[row] ?? DEFAULT_ROW_HEIGHT
+      let latestHeight = initialHeight
+      setResizingRow({ row, height: initialHeight })
+
+      const onMouseMove = (moveEvent: MouseEvent): void => {
+        if (editorRootRef.current?.closest('[inert]')) return
+        latestHeight = Math.min(260, Math.max(18, Math.round(initialHeight + moveEvent.clientY - startY)))
+        setResizingRow({ row, height: latestHeight })
+      }
+      const onMouseUp = (): void => {
+        window.removeEventListener('mousemove', onMouseMove)
+        window.removeEventListener('mouseup', onMouseUp)
+        setResizingRow(null)
+        if (editorRootRef.current?.closest('[inert]')) return
+        if (latestHeight !== initialHeight) {
+          const next = setRowHeight(historyRef.current.present, safeSheetIndex, row, latestHeight)
+          commitWorkbook(next)
+        }
+      }
+      window.addEventListener('mousemove', onMouseMove)
+      window.addEventListener('mouseup', onMouseUp)
+    },
+    [safeSheetIndex, commitWorkbook]
+  )
+
+  const handleRowAutoFit = useCallback(
+    (row: number, event: ReactMouseEvent<HTMLDivElement>): void => {
+      event.preventDefault()
+      event.stopPropagation()
+      const sel = selectionRef.current
+      const rows =
+        sel.endRow > sel.startRow && row >= sel.startRow && row <= sel.endRow
+          ? Array.from({ length: sel.endRow - sel.startRow + 1 }, (_, i) => sel.startRow + i)
+          : [row]
+      const next = autoFitRowHeights(historyRef.current.present, safeSheetIndex, rows)
+      if (next !== historyRef.current.present) commitWorkbook(next)
+    },
+    [safeSheetIndex, commitWorkbook]
+  )
+
+  // Fill handle drag & double-click handlers.
+  const computeSnappedFillPreview = useCallback((sourceRange: CellRange, hoverRow: number, hoverCol: number): CellRange => {
+    const vertDist =
+      hoverRow > sourceRange.endRow
+        ? hoverRow - sourceRange.endRow
+        : hoverRow < sourceRange.startRow
+          ? sourceRange.startRow - hoverRow
+          : 0
+    const horizDist =
+      hoverCol > sourceRange.endCol
+        ? hoverCol - sourceRange.endCol
+        : hoverCol < sourceRange.startCol
+          ? sourceRange.startCol - hoverCol
+          : 0
+    if (vertDist === 0 && horizDist === 0) return sourceRange
+    if (vertDist >= horizDist) {
+      return {
+        startRow: Math.min(sourceRange.startRow, hoverRow),
+        endRow: Math.max(sourceRange.endRow, hoverRow),
+        startCol: sourceRange.startCol,
+        endCol: sourceRange.endCol
+      }
+    }
+    return {
+      startRow: sourceRange.startRow,
+      endRow: sourceRange.endRow,
+      startCol: Math.min(sourceRange.startCol, hoverCol),
+      endCol: Math.max(sourceRange.endCol, hoverCol)
+    }
+  }, [])
+
+  const startFillDrag = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>): void => {
+      if (event.button !== 0) return
+      event.preventDefault()
+      event.stopPropagation()
+      const sourceRange = selectionRef.current
+      const initial = { sourceRange, previewRange: sourceRange }
+      fillDragRef.current = initial
+      setFillDrag(initial)
+
+      const onMouseUp = (upEvent: MouseEvent): void => {
+        window.removeEventListener('mouseup', onMouseUp)
+        const current = fillDragRef.current
+        fillDragRef.current = null
+        setFillDrag(null)
+        if (!current || editorRootRef.current?.closest('[inert]')) return
+        const s = current.sourceRange
+        const p = current.previewRange
+        if (
+          p.startRow === s.startRow &&
+          p.endRow === s.endRow &&
+          p.startCol === s.startCol &&
+          p.endCol === s.endCol
+        ) {
+          return
+        }
+        const next = autoFillRange(historyRef.current.present, safeSheetIndex, s, p, {
+          copyOnly: upEvent.altKey
+        })
+        commitWorkbook(next)
+        selectRange({ row: p.startRow, col: p.startCol }, { row: p.endRow, col: p.endCol }, false)
+      }
+      window.addEventListener('mouseup', onMouseUp)
+    },
+    [safeSheetIndex, commitWorkbook, selectRange]
+  )
+
+  const handleFillDoubleClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>): void => {
+      event.preventDefault()
+      event.stopPropagation()
+      const src = selectionRef.current
+      const target = computeDoubleClickFillTarget(activeSheetRef.current, src)
+      if (!target) return
+      const next = autoFillRange(historyRef.current.present, safeSheetIndex, src, target)
+      commitWorkbook(next)
+      selectRange({ row: target.startRow, col: target.startCol }, { row: target.endRow, col: target.endCol }, false)
+    },
+    [safeSheetIndex, commitWorkbook, selectRange]
   )
 
   // Grid keyboard navigation and shortcuts.
@@ -1790,6 +1961,34 @@ export function SpreadsheetEditor({
       if (mod && event.shiftKey && lowerKey === 'l') {
         event.preventDefault()
         handleToggleAutoFilter()
+        return
+      }
+      if (mod && !event.shiftKey && lowerKey === 'd') {
+        event.preventDefault()
+        const next = fillSelectionDown(historyRef.current.present, safeSheetIndex, selectionRef.current)
+        if (next !== historyRef.current.present) commitWorkbook(next)
+        return
+      }
+      if (mod && !event.shiftKey && lowerKey === 'r') {
+        event.preventDefault()
+        const next = fillSelectionRight(historyRef.current.present, safeSheetIndex, selectionRef.current)
+        if (next !== historyRef.current.present) commitWorkbook(next)
+        return
+      }
+      if (mod && !event.shiftKey && lowerKey === 'a') {
+        event.preventDefault()
+        const region = findSmartSelectRegion(activeSheetRef.current, anchor.row, anchor.col, totalRows, totalCols)
+        const cur = selectionRef.current
+        const alreadyRegion =
+          cur.startRow === region.startRow &&
+          cur.endRow === region.endRow &&
+          cur.startCol === region.startCol &&
+          cur.endCol === region.endCol
+        if (alreadyRegion) {
+          selectRange({ row: 0, col: 0 }, { row: totalRows - 1, col: totalCols - 1 }, false)
+        } else {
+          selectRange({ row: region.startRow, col: region.startCol }, { row: region.endRow, col: region.endCol }, false)
+        }
         return
       }
       if (mod && lowerKey === 'b') {
@@ -1855,10 +2054,89 @@ export function SpreadsheetEditor({
         return
       }
 
+      if (key === 'Home') {
+        event.preventDefault()
+        const firstVisCol = (() => {
+          for (let c = 0; c < totalCols; c++) if (!hiddenColSetRef.current.has(c)) return c
+          return 0
+        })()
+        const firstVisRow = (() => {
+          for (let r = 0; r < totalRows; r++) if (!hiddenRowSetRef.current.has(r)) return r
+          return 0
+        })()
+        const target: CellCoord = mod
+          ? { row: firstVisRow, col: firstVisCol }
+          : { row: event.shiftKey ? focusCell.row : anchor.row, col: firstVisCol }
+        if (event.shiftKey) selectRange(anchor, target)
+        else selectRange(target, target)
+        return
+      }
+
+      if (mod && key === 'End') {
+        event.preventDefault()
+        let lastRow = 0
+        let lastCol = 0
+        for (const [addr, cell] of Object.entries(activeSheetRef.current.cells)) {
+          const hasContent =
+            (cell.formula !== undefined && cell.formula.length > 0) ||
+            (cell.value !== undefined && cell.value !== null && cell.value !== '')
+          if (!hasContent) continue
+          const coord = parseCellRef(addr)
+          if (coord) {
+            if (coord.row > lastRow) lastRow = coord.row
+            if (coord.col > lastCol) lastCol = coord.col
+          }
+        }
+        if (lastRow >= totalRows || lastCol >= totalCols) {
+          setViewBounds((prev) => ({
+            rows: Math.max(prev.rows, lastRow + 10),
+            cols: Math.max(prev.cols, lastCol + 4)
+          }))
+        }
+        const target = { row: lastRow, col: lastCol }
+        if (event.shiftKey) selectRange(anchor, target)
+        else selectRange(target, target)
+        return
+      }
+
+      if (key === 'PageDown' || key === 'PageUp') {
+        event.preventDefault()
+        const dir = key === 'PageDown' ? 1 : -1
+        const pageStep = Math.max(1, Math.floor((viewport.height || FALLBACK_VIEWPORT_HEIGHT) / DEFAULT_ROW_HEIGHT) - 2)
+        const base = event.shiftKey ? focusCell : anchor
+        let r = base.row
+        for (let i = 0; i < pageStep; i++) {
+          const nextR = stepVisibleRow(r, dir, totalRows, hiddenRowSetRef.current)
+          if (nextR === r) break
+          r = nextR
+        }
+        const target = { row: r, col: base.col }
+        if (event.shiftKey) selectRange(anchor, target)
+        else selectRange(target, target)
+        return
+      }
+
       if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') {
         event.preventDefault()
         const dRow = key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0
         const dCol = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0
+        if (mod) {
+          const startCoord = event.shiftKey ? focusCell : anchor
+          const edge = findEdgeCell(
+            activeSheetRef.current,
+            startCoord.row,
+            startCoord.col,
+            dRow,
+            dCol,
+            totalRows,
+            totalCols,
+            hiddenRowSetRef.current,
+            hiddenColSetRef.current
+          )
+          if (event.shiftKey) selectRange(anchor, edge)
+          else selectRange(edge, edge)
+          return
+        }
         if (event.shiftKey) {
           const nextRow =
             dRow !== 0
@@ -1926,7 +2204,10 @@ export function SpreadsheetEditor({
       handleToggleAutoFilter,
       totalRows,
       totalCols,
-      selectRange
+      selectRange,
+      safeSheetIndex,
+      commitWorkbook,
+      viewport.height
     ]
   )
 
@@ -2543,6 +2824,7 @@ export function SpreadsheetEditor({
         <div
           className="sheet-col-resize-handle"
           onMouseDown={(event) => startColResize(c, event)}
+          onDoubleClick={(event) => handleColAutoFit(c, event)}
           onClick={(event) => event.stopPropagation()}
         />
       </div>
@@ -2595,7 +2877,13 @@ export function SpreadsheetEditor({
           setContextMenu({ kind: 'row', x: pos.x, y: pos.y, row: r })
         }}
       >
-        {r + 1}
+        <span>{r + 1}</span>
+        <div
+          className="sheet-row-resize-handle"
+          onMouseDown={(event) => startRowResize(r, event)}
+          onDoubleClick={(event) => handleRowAutoFit(r, event)}
+          onClick={(event) => event.stopPropagation()}
+        />
       </div>
     )
   }
@@ -2740,6 +3028,17 @@ export function SpreadsheetEditor({
           viewportRef.current?.focus()
         }}
         onMouseEnter={(event) => {
+          if (fillDragRef.current) {
+            const nextPreview = computeSnappedFillPreview(
+              fillDragRef.current.sourceRange,
+              item.endRow,
+              item.endCol
+            )
+            const nextState = { sourceRange: fillDragRef.current.sourceRange, previewRange: nextPreview }
+            fillDragRef.current = nextState
+            setFillDrag(nextState)
+            return
+          }
           if (!isDraggingRef.current) return
           if ((event.buttons & 1) === 0) {
             isDraggingRef.current = false
@@ -2920,24 +3219,54 @@ export function SpreadsheetEditor({
     const qStartCol = quadrant === 'corner' || quadrant === 'leftCols' ? 0 : frozenCols
     const qEndCol = quadrant === 'corner' || quadrant === 'leftCols' ? frozenCols - 1 : totalCols - 1
 
-    let clippedSelection: { left: number; top: number; width: number; height: number } | null = null
-    if (isMultiCellSelection && qStartRow <= qEndRow && qStartCol <= qEndCol) {
-      const r0 = Math.max(selection.startRow, qStartRow)
-      const r1 = Math.min(selection.endRow, qEndRow)
-      const c0 = Math.max(selection.startCol, qStartCol)
-      const c1 = Math.min(selection.endCol, qEndCol)
-      if (r0 <= r1 && c0 <= c1) {
-        const left = colOffsets[c0] ?? 0
-        const right = colOffsets[Math.min(c1 + 1, totalCols)] ?? left + DEFAULT_COL_WIDTH
-        const top = rowOffsets[r0] ?? 0
-        const bottom = rowOffsets[Math.min(r1 + 1, totalRows)] ?? top + DEFAULT_ROW_HEIGHT
-        if (right > left && bottom > top) {
-          clippedSelection = { left, top, width: right - left, height: bottom - top }
-        }
-      }
+    const clipRangeToQuadrant = (
+      r: CellRange
+    ): { left: number; top: number; width: number; height: number } | null => {
+      if (qStartRow > qEndRow || qStartCol > qEndCol) return null
+      const r0 = Math.max(r.startRow, qStartRow)
+      const r1 = Math.min(r.endRow, qEndRow)
+      const c0 = Math.max(r.startCol, qStartCol)
+      const c1 = Math.min(r.endCol, qEndCol)
+      if (r0 > r1 || c0 > c1) return null
+      const left = colOffsets[c0] ?? 0
+      const right = colOffsets[Math.min(c1 + 1, totalCols)] ?? left + DEFAULT_COL_WIDTH
+      const top = rowOffsets[r0] ?? 0
+      const bottom = rowOffsets[Math.min(r1 + 1, totalRows)] ?? top + DEFAULT_ROW_HEIGHT
+      if (right <= left || bottom <= top) return null
+      return { left, top, width: right - left, height: bottom - top }
     }
 
+    const clippedSelection = isMultiCellSelection ? clipRangeToQuadrant(selection) : null
+
+    const clippedFillPreview =
+      fillDrag &&
+      (fillDrag.previewRange.startRow !== fillDrag.sourceRange.startRow ||
+        fillDrag.previewRange.endRow !== fillDrag.sourceRange.endRow ||
+        fillDrag.previewRange.startCol !== fillDrag.sourceRange.startCol ||
+        fillDrag.previewRange.endCol !== fillDrag.sourceRange.endCol)
+        ? clipRangeToQuadrant(fillDrag.previewRange)
+        : null
+
+    const handleInTop = selection.endRow < frozenRows
+    const handleInLeft = selection.endCol < frozenCols
+    const handleQuadrant: GridQuadrant =
+      handleInTop && handleInLeft
+        ? 'corner'
+        : handleInTop
+          ? 'topRows'
+          : handleInLeft
+            ? 'leftCols'
+            : 'body'
+    const ownsFillHandle = !editing && quadrant === handleQuadrant
+    const fillHandleRight =
+      colOffsets[Math.min(selection.endCol + 1, totalCols)] ?? activeCellBox.left + activeCellBox.width
+    const fillHandleBottom =
+      rowOffsets[Math.min(selection.endRow + 1, totalRows)] ?? activeCellBox.top + activeCellBox.height
+
     const ownsActive = quadrant === activeCellQuadrant
+    const editLineCount = editing ? editing.value.split('\n').length : 1
+    const editorHeight =
+      editLineCount > 1 ? Math.max(activeCellBox.height, editLineCount * 18 + 8) : activeCellBox.height
 
     return (
       <>
@@ -2949,6 +3278,18 @@ export function SpreadsheetEditor({
               top: clippedSelection.top,
               width: clippedSelection.width,
               height: clippedSelection.height
+            }}
+          />
+        )}
+
+        {clippedFillPreview && (
+          <div
+            className="sheet-fill-preview-rect"
+            style={{
+              left: clippedFillPreview.left,
+              top: clippedFillPreview.top,
+              width: clippedFillPreview.width,
+              height: clippedFillPreview.height
             }}
           />
         )}
@@ -2965,17 +3306,30 @@ export function SpreadsheetEditor({
           />
         )}
 
+        {ownsFillHandle && (
+          <div
+            className="sheet-fill-handle"
+            style={{
+              left: fillHandleRight - 4,
+              top: fillHandleBottom - 4
+            }}
+            title="Drag to fill series (Option/Alt to copy, double-click to fill down)"
+            onMouseDown={startFillDrag}
+            onDoubleClick={handleFillDoubleClick}
+          />
+        )}
+
         {ownsActive && editing && !editing.fromFormulaBar && (
-          <input
+          <textarea
             ref={cellEditorRef}
-            className="sheet-cell-editor"
-            type="text"
+            className={`sheet-cell-editor${editLineCount > 1 ? ' multiline' : ''}`}
             aria-label="Cell editor"
+            rows={editLineCount}
             style={{
               left: activeCellBox.left,
               top: activeCellBox.top,
               width: Math.max(activeCellBox.width, 120),
-              height: activeCellBox.height
+              height: editorHeight
             }}
             value={editing.value}
             onChange={(event) => {
@@ -2993,6 +3347,20 @@ export function SpreadsheetEditor({
                 return
               }
               event.stopPropagation()
+              if (event.key === 'Enter' && event.altKey) {
+                event.preventDefault()
+                const target = event.currentTarget
+                const start = target.selectionStart ?? editing.value.length
+                const end = target.selectionEnd ?? editing.value.length
+                const nextVal = `${editing.value.slice(0, start)}\n${editing.value.slice(end)}`
+                setEditing((prev) => (prev ? { ...prev, value: nextVal } : null))
+                requestAnimationFrame(() => {
+                  if (cellEditorRef.current) {
+                    cellEditorRef.current.setSelectionRange(start + 1, start + 1)
+                  }
+                })
+                return
+              }
               if (event.key === 'Enter') {
                 event.preventDefault()
                 commitInlineEdit({ dRow: event.shiftKey ? -1 : 1, dCol: 0 })
