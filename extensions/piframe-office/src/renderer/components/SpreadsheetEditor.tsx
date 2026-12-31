@@ -29,21 +29,25 @@ import type {
 } from '@shared/types'
 import { SPREADSHEET_SELECT_SHEET_EVENT } from '@shared/types'
 import {
+  addConditionalFormat,
   addSheet,
   applyRangeBorders,
   applyRangeStyle,
   canRedo,
   canUndo,
   clearAllAutoFilters,
+  clearConditionalFormats,
   clearDataValidation,
   clearRange,
   clearRangeFormatting,
   colIndexToLetters,
   createHistory,
   deleteCol,
+  deleteConditionalFormat,
   deleteRow,
   deleteSheet,
   duplicateSheet,
+  evaluateSheetConditionalFormats,
   filterByCellValue,
   findInvalidCells,
   formatCellDisplay,
@@ -65,6 +69,7 @@ import {
   recalculateWorkbook,
   redoHistory,
   renameSheet,
+  reorderConditionalFormat,
   reorderSheet,
   resolveValidationListOptions,
   serializeRangeToTsv,
@@ -81,6 +86,7 @@ import {
   undoHistory,
   unhideCols,
   unhideRows,
+  updateConditionalFormat,
   validateCellInput,
   type CellCoord,
   type CellRange,
@@ -107,6 +113,7 @@ import {
   DataValidationAlertDialog,
   type PendingValidationAlert
 } from './DataValidationAlertDialog'
+import { CfIconSvg, ConditionalFormatDialog } from './ConditionalFormatDialog'
 import { resolveSpreadsheetSheetIndex, saveSpreadsheetSheetState } from '../view-state'
 
 const MIN_ROWS = 100
@@ -666,6 +673,7 @@ export function SpreadsheetEditor({
   const [pendingValidationAlert, setPendingValidationAlert] =
     useState<PendingValidationAlert | null>(null)
   const [dvDialogOpen, setDvDialogOpen] = useState(false)
+  const [cfDialogOpen, setCfDialogOpen] = useState(false)
   const [freezeMenuOpen, setFreezeMenuOpen] = useState(false)
   const [showInvalidHighlight, setShowInvalidHighlight] = useState(false)
 
@@ -881,6 +889,7 @@ export function SpreadsheetEditor({
     setDvDropdown(null)
     setPendingValidationAlert(null)
     setDvDialogOpen(false)
+    setCfDialogOpen(false)
     setFreezeMenuOpen(false)
     setRenamingSheetIdx(null)
     draggingSheetIdxRef.current = null
@@ -1877,6 +1886,7 @@ export function SpreadsheetEditor({
     setDvDropdown(null)
     setPendingValidationAlert(null)
     setDvDialogOpen(false)
+    setCfDialogOpen(false)
     setFreezeMenuOpen(false)
     setRenamingSheetIdx(null)
     if (viewportRef.current) {
@@ -2149,6 +2159,25 @@ export function SpreadsheetEditor({
     frozenCols
   ])
 
+  const cfResults = useMemo(
+    () => evaluateSheetConditionalFormats(workbook, safeSheetIndex, visibleCells),
+    [workbook, safeSheetIndex, visibleCells]
+  )
+
+  const hasSelectionConditionalFormats = useMemo(() => {
+    const rules = activeSheet.conditionalFormats
+    if (!rules || rules.length === 0) return false
+    return rules.some((rule) =>
+      rule.ranges.some(
+        (r) =>
+          r.startRow <= selection.endRow &&
+          r.endRow >= selection.startRow &&
+          r.startCol <= selection.endCol &&
+          r.endCol >= selection.startCol
+      )
+    )
+  }, [activeSheet.conditionalFormats, selection])
+
   const visibleCols = useMemo(() => {
     const cols: number[] = []
     const added = new Set<number>()
@@ -2341,7 +2370,14 @@ export function SpreadsheetEditor({
   const renderCellItem = (item: (typeof visibleCells)[number]) => {
     const cell = activeSheet.cells[item.address]
     const style = cell?.style
-    const display = getCellDisplayText(cell)
+    const cf = cfResults.get(item.address)
+    const cfStyle = cf?.style
+    const hideValue = cf?.dataBar?.showValue === false || cf?.icon?.showValue === false
+    const display = hideValue
+      ? ''
+      : cfStyle?.numFmt && cell?.value !== undefined && cell.value !== null
+        ? formatCellDisplay(cell.value, cfStyle.numFmt)
+        : getCellDisplayText(cell)
     const isNumeric = typeof cell?.value === 'number'
     const align = style?.align ?? (isNumeric ? 'right' : 'left')
     const isSelected =
@@ -2352,9 +2388,14 @@ export function SpreadsheetEditor({
     const isMatch = findMatchSet.has(item.address)
     const isCurrentMatch = currentMatchAddress === item.address
 
+    const effBold = cfStyle?.bold !== undefined ? cfStyle.bold : Boolean(style?.bold)
+    const effItalic = cfStyle?.italic !== undefined ? cfStyle.italic : Boolean(style?.italic)
+    const effUnderline = cfStyle?.underline !== undefined ? cfStyle.underline : Boolean(style?.underline)
+    const effStrike = cfStyle?.strike !== undefined ? cfStyle.strike : Boolean(style?.strike)
+
     const textDecorationParts: string[] = []
-    if (style?.underline) textDecorationParts.push('underline')
-    if (style?.strike) textDecorationParts.push('line-through')
+    if (effUnderline) textDecorationParts.push('underline')
+    if (effStrike) textDecorationParts.push('line-through')
     const textDecoration = textDecorationParts.length > 0 ? textDecorationParts.join(' ') : undefined
     const scaledFontSize = style?.fontSize
       ? `${Math.round(style.fontSize * (12.5 / 11) * 10) / 10}px`
@@ -2384,24 +2425,27 @@ export function SpreadsheetEditor({
     const paddingRight =
       indentLevel > 0 && align === 'right' ? baseRightPad + indentLevel * 12 : undefined
 
+    const effColor = cfStyle?.color || style?.color || cf?.autoContrastText || undefined
+    const effFill = cfStyle?.fill || style?.fill || undefined
+
     const inlineStyle: CSSProperties = {
       left: item.left,
       top: item.top,
       width: item.width,
       height: item.height,
-      fontWeight: style?.bold ? 700 : undefined,
-      fontStyle: style?.italic ? 'italic' : undefined,
+      fontWeight: effBold ? 700 : undefined,
+      fontStyle: effItalic ? 'italic' : undefined,
       textDecoration,
       fontSize: scaledFontSize,
       fontFamily: style?.fontFamily || undefined,
-      color: style?.color || undefined,
-      backgroundColor: style?.fill || undefined,
+      color: effColor,
+      backgroundColor: effFill,
       paddingLeft,
       paddingRight,
-      borderTop: borderSideToCss(style?.borders?.top),
-      borderRight: borderSideToCss(style?.borders?.right),
-      borderBottom: borderSideToCss(style?.borders?.bottom),
-      borderLeft: borderSideToCss(style?.borders?.left)
+      borderTop: borderSideToCss(cfStyle?.borders?.top ?? style?.borders?.top),
+      borderRight: borderSideToCss(cfStyle?.borders?.right ?? style?.borders?.right),
+      borderBottom: borderSideToCss(cfStyle?.borders?.bottom ?? style?.borders?.bottom),
+      borderLeft: borderSideToCss(cfStyle?.borders?.left ?? style?.borders?.left)
     }
 
     const valignClass = style?.valign
@@ -2533,6 +2577,22 @@ export function SpreadsheetEditor({
           setContextMenu({ kind: 'cell', x: pos.x, y: pos.y, row: item.row, col: item.col })
         }}
       >
+        {cf?.dataBar && (
+          <span
+            className="sheet-cf-databar"
+            aria-hidden="true"
+            style={{
+              width: `${Math.round(cf.dataBar.ratio * 1000) / 10}%`,
+              backgroundColor: `color-mix(in srgb, ${cf.dataBar.color} 38%, transparent)`,
+              borderRight: `1.5px solid ${cf.dataBar.color}`
+            }}
+          />
+        )}
+        {cf?.icon && (
+          <span className="sheet-cf-icon" aria-hidden="true">
+            <CfIconSvg set={cf.icon.set} index={cf.icon.index} count={cf.icon.count} />
+          </span>
+        )}
         <span className="sheet-cell-text">{display}</span>
         {isDvDropdownCell && (
           <button
@@ -3390,6 +3450,26 @@ export function SpreadsheetEditor({
             >
               Validation
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              active={hasSelectionConditionalFormats}
+              aria-label="Conditional formatting"
+              tooltip="Manage Conditional Formatting rules (highlights, color scales, data bars, icon sets)"
+              onClick={() => {
+                if (editingRef.current) commitInlineEdit()
+                setContextMenu(null)
+                setColorMenu(null)
+                setBordersMenuOpen(false)
+                setFormatMenuOpen(false)
+                setAutoFilterMenu(null)
+                setDvDropdown(null)
+                setFreezeMenuOpen(false)
+                setCfDialogOpen(true)
+              }}
+            >
+              Cond. Format
+            </Button>
             <div className="sheet-toolbar-popover-wrap">
               <Button
                 variant="ghost"
@@ -4032,6 +4112,46 @@ export function SpreadsheetEditor({
         }}
       />
 
+      <ConditionalFormatDialog
+        open={cfDialogOpen}
+        selection={selection}
+        rules={activeSheet.conditionalFormats ?? []}
+        onAddRule={(ruleInput) => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(addConditionalFormat(currentWb, sheetIdx, ruleInput))
+        }}
+        onUpdateRule={(ruleId, patch) => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(updateConditionalFormat(currentWb, sheetIdx, ruleId, patch))
+        }}
+        onDeleteRule={(ruleId) => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(deleteConditionalFormat(currentWb, sheetIdx, ruleId))
+        }}
+        onReorderRule={(ruleId, targetPriority) => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(reorderConditionalFormat(currentWb, sheetIdx, ruleId, targetPriority))
+        }}
+        onClearSelection={() => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(clearConditionalFormats(currentWb, sheetIdx, selectionRef.current))
+        }}
+        onClearAll={() => {
+          const currentWb = historyRef.current.present
+          const sheetIdx = clampSheetIndex(currentWb, safeSheetIndexRef.current)
+          commitWorkbook(clearConditionalFormats(currentWb, sheetIdx))
+        }}
+        onClose={() => {
+          setCfDialogOpen(false)
+          requestAnimationFrame(() => viewportRef.current?.focus())
+        }}
+      />
+
       {contextMenu && (
         <div
           ref={contextMenuRef}
@@ -4231,6 +4351,17 @@ export function SpreadsheetEditor({
                 }}
               >
                 <span>Data Validation…</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sheet-context-item"
+                onClick={() => {
+                  setContextMenu(null)
+                  setCfDialogOpen(true)
+                }}
+              >
+                <span>Conditional Formatting…</span>
               </button>
               <button
                 type="button"

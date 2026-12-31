@@ -357,6 +357,7 @@
 }
 
 .sheet-cell-text {
+  position: relative;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1642,4 +1643,200 @@
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--fg);
+}
+
+/* ============================================================================
+   Conditional Formatting (Data Bars, Icon Sets, Manage Rules Dialog)
+   ============================================================================ */
+
+.sheet-cf-databar {
+  position: absolute;
+  left: 1px;
+  top: 2px;
+  bottom: 2px;
+  max-width: calc(100% - 2px);
+  border-radius: 2px;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.sheet-cf-icon {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 4px;
+  line-height: 1;
+}
+
+.sheet-cf-dialog {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.sheet-cf-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sheet-cf-rule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 140px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+}
+
+.sheet-cf-empty {
+  margin: auto;
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sheet-cf-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+}
+
+.sheet-cf-rule-swatch {
+  flex: none;
+  width: 34px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.sheet-cf-swatch-aa {
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+}
+
+.sheet-cf-swatch-gradient {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.sheet-cf-swatch-bar {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  box-sizing: border-box;
+}
+
+.sheet-cf-swatch-bar > span {
+  height: 100%;
+  border-radius: 2px;
+  display: block;
+}
+
+.sheet-cf-rule-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sheet-cf-rule-summary {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-cf-rule-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.sheet-cf-stop-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-ui);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.sheet-cf-rule-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sheet-cf-clear-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sheet-cf-editor-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sheet-cf-inline-fields {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sheet-cf-style-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.sheet-cf-swatch-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sheet-cf-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
 }
