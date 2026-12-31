@@ -52,6 +52,7 @@ export interface FormulaAstEvalResult {
 
 function buildEvalContext(callbacks: EvaluatorCallbacks): EvalContext {
   const lexicalStack: Array<{ key: string; value: EvalValue }> = []
+  let arrayMode = false
 
   const ctx: EvalContext = {
     sheetIdx: callbacks.sheetIdx,
@@ -59,6 +60,9 @@ function buildEvalContext(callbacks: EvaluatorCallbacks): EvalContext {
     col: callbacks.col,
     depth: callbacks.depth,
     maxRangeCells: callbacks.maxRangeCells,
+    get arrayMode() {
+      return arrayMode
+    },
     resolveSheetIndex: callbacks.resolveSheetIndex,
     getSheetBounds: callbacks.getSheetBounds,
     resolveCell: callbacks.resolveCell,
@@ -78,6 +82,15 @@ function buildEvalContext(callbacks: EvaluatorCallbacks): EvalContext {
         return fn()
       } finally {
         lexicalStack.pop()
+      }
+    },
+    withArrayMode: <T>(enabled: boolean, fn: () => T): T => {
+      const prev = arrayMode
+      arrayMode = enabled
+      try {
+        return fn()
+      } finally {
+        arrayMode = prev
       }
     },
     evaluateNode: (node) => evalNode(node, ctx),
@@ -371,51 +384,129 @@ function evalUnion(items: readonly FormulaNode[], ctx: EvalContext): EvalValue {
   return { kind: 'ref', areas }
 }
 
+function applyBinaryScalar(
+  op: Extract<FormulaNode, { type: 'binary' }>['op'],
+  left: ScalarValue,
+  right: ScalarValue
+): ScalarValue {
+  if (isFormulaError(left)) return left
+  if (isFormulaError(right)) return right
+  try {
+    switch (op) {
+      case '+':
+        return checkFiniteNumber(toNumber(left) + toNumber(right))
+      case '-':
+        return checkFiniteNumber(toNumber(left) - toNumber(right))
+      case '*':
+        return checkFiniteNumber(toNumber(left) * toNumber(right))
+      case '/': {
+        const denom = toNumber(right)
+        if (denom === 0) return makeError(FORMULA_ERRORS.DIV0)
+        return checkFiniteNumber(toNumber(left) / denom)
+      }
+      case '^': {
+        const base = toNumber(left)
+        const exp = toNumber(right)
+        if (base === 0 && exp === 0) return makeError(FORMULA_ERRORS.NUM)
+        if (base === 0 && exp < 0) return makeError(FORMULA_ERRORS.DIV0)
+        return checkFiniteNumber(Math.pow(base, exp))
+      }
+      case '&':
+        return toStringValue(left) + toStringValue(right)
+      case '=':
+        return compareScalars(left, right) === 0
+      case '<>':
+        return compareScalars(left, right) !== 0
+      case '<':
+        return compareScalars(left, right) < 0
+      case '<=':
+        return compareScalars(left, right) <= 0
+      case '>':
+        return compareScalars(left, right) > 0
+      case '>=':
+        return compareScalars(left, right) >= 0
+    }
+  } catch (err: unknown) {
+    if (isFormulaError(err)) return err
+    throw err
+  }
+}
+
+function toBroadcastMatrix(val: EvalValue, ctx: EvalContext): ScalarValue[][] {
+  if (isArrayValue(val)) return val.rows.map((r) => [...r])
+  if (isRefValue(val)) {
+    if (val.areas.length !== 1) throw makeError(FORMULA_ERRORS.VALUE)
+    return ctx.resolveAreaToMatrix(val.areas[0]!)
+  }
+  if (isOmittedValue(val)) return [[null]]
+  return [[val]]
+}
+
 function evalBinary(
   op: Extract<FormulaNode, { type: 'binary' }>['op'],
   leftNode: FormulaNode,
   rightNode: FormulaNode,
   ctx: EvalContext
-): ScalarValue {
-  const left = resolveEvalToScalar(evalNode(leftNode, ctx), ctx)
-  if (isFormulaError(left)) throw left
-  const right = resolveEvalToScalar(evalNode(rightNode, ctx), ctx)
-  if (isFormulaError(right)) throw right
+): EvalValue {
+  const rawLeft = evalNode(leftNode, ctx)
+  const rawRight = evalNode(rightNode, ctx)
 
-  switch (op) {
-    case '+':
-      return checkFiniteNumber(toNumber(left) + toNumber(right))
-    case '-':
-      return checkFiniteNumber(toNumber(left) - toNumber(right))
-    case '*':
-      return checkFiniteNumber(toNumber(left) * toNumber(right))
-    case '/': {
-      const denom = toNumber(right)
-      if (denom === 0) throw makeError(FORMULA_ERRORS.DIV0)
-      return checkFiniteNumber(toNumber(left) / denom)
+  if (
+    ctx.arrayMode &&
+    (isArrayValue(rawLeft) ||
+      isArrayValue(rawRight) ||
+      isRefValue(rawLeft) ||
+      isRefValue(rawRight))
+  ) {
+    const lm = toBroadcastMatrix(rawLeft, ctx)
+    const rm = toBroadcastMatrix(rawRight, ctx)
+    const lRows = lm.length
+    const lCols = lm[0]?.length ?? 0
+    const rRows = rm.length
+    const rCols = rm[0]?.length ?? 0
+    if (lRows > 1 || lCols > 1 || rRows > 1 || rCols > 1) {
+      const outRows = Math.max(lRows, rRows)
+      const outCols = Math.max(lCols, rCols)
+      if (outRows * outCols > ctx.maxRangeCells) throw makeError(FORMULA_ERRORS.NUM)
+      const rows: ScalarValue[][] = []
+      for (let r = 0; r < outRows; r++) {
+        const rowArr: ScalarValue[] = []
+        for (let c = 0; c < outCols; c++) {
+          const lv =
+            r < lRows && c < lCols
+              ? lm[r]![c]!
+              : lRows === 1 && c < lCols
+                ? lm[0]![c]!
+                : lCols === 1 && r < lRows
+                  ? lm[r]![0]!
+                  : lRows === 1 && lCols === 1
+                    ? lm[0]![0]!
+                    : makeError(FORMULA_ERRORS.NA)
+          const rv =
+            r < rRows && c < rCols
+              ? rm[r]![c]!
+              : rRows === 1 && c < rCols
+                ? rm[0]![c]!
+                : rCols === 1 && r < rRows
+                  ? rm[r]![0]!
+                  : rRows === 1 && rCols === 1
+                    ? rm[0]![0]!
+                    : makeError(FORMULA_ERRORS.NA)
+          rowArr.push(applyBinaryScalar(op, lv, rv))
+        }
+        rows.push(rowArr)
+      }
+      return { kind: 'array', rows }
     }
-    case '^': {
-      const base = toNumber(left)
-      const exp = toNumber(right)
-      if (base === 0 && exp === 0) throw makeError(FORMULA_ERRORS.NUM)
-      if (base === 0 && exp < 0) throw makeError(FORMULA_ERRORS.DIV0)
-      return checkFiniteNumber(Math.pow(base, exp))
-    }
-    case '&':
-      return toStringValue(left) + toStringValue(right)
-    case '=':
-      return compareScalars(left, right) === 0
-    case '<>':
-      return compareScalars(left, right) !== 0
-    case '<':
-      return compareScalars(left, right) < 0
-    case '<=':
-      return compareScalars(left, right) <= 0
-    case '>':
-      return compareScalars(left, right) > 0
-    case '>=':
-      return compareScalars(left, right) >= 0
   }
+
+  const left = resolveEvalToScalar(rawLeft, ctx)
+  if (isFormulaError(left)) throw left
+  const right = resolveEvalToScalar(rawRight, ctx)
+  if (isFormulaError(right)) throw right
+  const result = applyBinaryScalar(op, left, right)
+  if (isFormulaError(result)) throw result
+  return result
 }
 
 function resolveBounds(

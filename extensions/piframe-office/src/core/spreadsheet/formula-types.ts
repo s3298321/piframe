@@ -140,12 +140,14 @@ export interface EvalContext {
   readonly col: number
   readonly depth: number
   readonly maxRangeCells: number
+  readonly arrayMode?: boolean
   resolveSheetIndex(sheetName: string | undefined): number
   getSheetBounds(sheetIdx: number): SheetBounds
   resolveCell(sheetIdx: number, row: number, col: number): ScalarValue
   resolveDefinedName?(name: string, sheetName: string | undefined): EvalValue
   getLexicalBinding?(name: string): EvalValue | undefined
   withLexicalBinding?<T>(name: string, value: EvalValue, fn: () => T): T
+  withArrayMode?<T>(enabled: boolean, fn: () => T): T
   isRowHidden?(sheetIdx: number, row: number, includeManualHidden: boolean): boolean
   getCellFormula?(sheetIdx: number, row: number, col: number): string | undefined
   evaluateNode(node: FormulaNode): EvalValue
