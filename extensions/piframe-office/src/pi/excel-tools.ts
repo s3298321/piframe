@@ -6,11 +6,15 @@
 import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import {
+  CF_ICON_SET_COUNTS,
+  MODELED_CF_TYPES,
+  addConditionalFormat,
   addSheet,
   applyRangeBorders,
   applyRangeStyle,
   autoFitColumnWidths,
   clearAllAutoFilters,
+  clearConditionalFormats,
   clearDataValidation,
   clearRange,
   clearRangeFormatting,
@@ -18,6 +22,7 @@ import {
   colLettersToIndex,
   copyRangeWithFormulaShift,
   deleteCols,
+  deleteConditionalFormat,
   deleteRows,
   deleteSheet,
   disableAutoFilter,
@@ -53,9 +58,11 @@ import {
   sortAutoFilterByColor,
   sortAutoFilterByColumn,
   sortSheetByColumn,
+  summarizeConditionalFormatRule,
   toggleMergeRange,
   unhideCols,
   unhideRows,
+  updateConditionalFormat,
   validateCellValue,
   type CellBatchInput,
   type CellRange
@@ -78,11 +85,19 @@ import type {
   SpreadsheetCellBorders,
   SpreadsheetCellData,
   SpreadsheetCellStyle,
+  SpreadsheetCfColorScaleStop,
+  SpreadsheetCfIconSetName,
+  SpreadsheetCfOperator,
+  SpreadsheetCfValueObject,
+  SpreadsheetCfValueObjectType,
   SpreadsheetColumnFilter,
+  SpreadsheetConditionalFormatRule,
+  SpreadsheetConditionalFormatRuleType,
   SpreadsheetDataValidationErrorStyle,
   SpreadsheetDataValidationOperator,
   SpreadsheetDataValidationRule,
   SpreadsheetDataValidationType,
+  SpreadsheetDifferentialStyle,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
 } from '../shared/types'
@@ -344,6 +359,10 @@ function formatSheetOverviewLine(
   if (dvCount > 0) {
     parts.push(`${dvCount} validation${dvCount === 1 ? '' : 's'}`)
   }
+  const cfCount = sheet.conditionalFormats?.length ?? 0
+  if (cfCount > 0) {
+    parts.push(`${cfCount} conditional format${cfCount === 1 ? '' : 's'}`)
+  }
   return `- [${index}] **${sheet.name}**${activeTag}: ${parts.join(', ')}`
 }
 
@@ -556,7 +575,7 @@ function buildSheetTableView(
 
 export interface ExcelReadParams {
   path: string
-  mode?: 'table' | 'overview' | 'cells' | 'validations'
+  mode?: 'table' | 'overview' | 'cells' | 'validations' | 'conditionalFormats'
   sheet?: string | number
   range?: string
   rowOffset?: number
@@ -583,9 +602,9 @@ export const EXCEL_READ_PARAMETERS: Record<string, unknown> = {
     },
     mode: {
       type: 'string',
-      enum: ['table', 'overview', 'cells', 'validations'],
+      enum: ['table', 'overview', 'cells', 'validations', 'conditionalFormats'],
       description:
-        'View mode: "table" (default, Markdown grid with explicit Row & A/B/C headers), "overview" (sheet metadata, bounds, merges, AutoFilter, validation counts), "cells" (JSON cell map with values, formulas, and optional styles), or "validations" (all Data Validation rules, resolved dropdown options, and invalid cell audit).'
+        'View mode: "table" (default, Markdown grid with explicit Row & A/B/C headers), "overview" (sheet metadata, bounds, merges, AutoFilter, validation & conditional format counts), "cells" (JSON cell map with values, formulas, and optional styles), "validations" (all Data Validation rules, resolved dropdown options, and invalid cell audit), or "conditionalFormats" (all Conditional Formatting rules with priorities, ranges, conditions, and styles).'
     },
     sheet: {
       anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }],
@@ -879,6 +898,68 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
           })
         }
 
+        // Conditional formatting inspection mode
+        if (mode === 'conditionalFormats') {
+          const targetSheetIndices =
+            params.sheet !== undefined
+              ? [resolveSheetIndex(wb, params.sheet, defaultSheetIdx)]
+              : wb.sheets.map((_, idx) => idx)
+
+          const sections: string[] = [headerLines.join('\n')]
+          let totalRules = 0
+
+          for (const sIdx of targetSheetIndices) {
+            const s = wb.sheets[sIdx]!
+            const rules = (s.conditionalFormats ?? [])
+              .slice()
+              .sort((a, b) => a.priority - b.priority)
+            totalRules += rules.length
+
+            const sheetLines: string[] = [`### Conditional Formats: ${s.name} (${rules.length})`]
+            if (rules.length === 0) {
+              sheetLines.push('_(No conditional formatting rules on this sheet)_')
+            } else {
+              for (const rule of rules) {
+                const details: Record<string, unknown> = {
+                  id: rule.id,
+                  priority: rule.priority,
+                  ranges: formatSqref(rule.ranges),
+                  type: rule.type,
+                  summary: summarizeConditionalFormatRule(rule),
+                  ...(rule.stopIfTrue ? { stopIfTrue: true } : {}),
+                  ...(rule.operator ? { operator: rule.operator } : {}),
+                  ...(rule.formula1 !== undefined ? { formula1: rule.formula1 } : {}),
+                  ...(rule.formula2 !== undefined ? { formula2: rule.formula2 } : {}),
+                  ...(rule.text !== undefined ? { text: rule.text } : {}),
+                  ...(rule.rank !== undefined ? { rank: rule.rank } : {}),
+                  ...(rule.percent ? { percent: true } : {}),
+                  ...(rule.bottom ? { bottom: true } : {}),
+                  ...(rule.above !== undefined ? { above: rule.above } : {}),
+                  ...(rule.equalAverage ? { equalAverage: true } : {}),
+                  ...(rule.stdDev !== undefined ? { stdDev: rule.stdDev } : {}),
+                  ...(rule.style ? { style: rule.style } : {}),
+                  ...(rule.colorScale ? { colorScale: rule.colorScale } : {}),
+                  ...(rule.dataBar ? { dataBar: rule.dataBar } : {}),
+                  ...(rule.iconSet ? { iconSet: rule.iconSet } : {})
+                }
+                sheetLines.push(
+                  `- \`${rule.id}\` [P${rule.priority}] \`${formatSqref(rule.ranges)}\` (${rule.type}): ${summarizeConditionalFormatRule(rule)} — \`${JSON.stringify(details)}\``
+                )
+              }
+            }
+            sections.push(sheetLines.join('\n'))
+          }
+
+          const bounded = truncateToolText(sections.join('\n\n'))
+          return okResult(bounded.text, {
+            path: loaded.path,
+            hash: loaded.hash,
+            uiActiveSheet,
+            conditionalFormatCount: totalRules,
+            truncated: bounded.truncated
+          })
+        }
+
         // Table or Cells mode for one sheet
         const targetIdx = resolveSheetIndex(wb, params.sheet, defaultSheetIdx)
         const sheet = wb.sheets[targetIdx]!
@@ -1113,6 +1194,302 @@ function normalizeBorderSideInput(
   return color ? { style: styleVal as SpreadsheetBorderStyle, color } : { style: styleVal as SpreadsheetBorderStyle }
 }
 
+const VALID_CF_OPERATOR_ENUM = new Set<SpreadsheetCfOperator>([
+  'lessThan',
+  'lessThanOrEqual',
+  'equal',
+  'notEqual',
+  'greaterThanOrEqual',
+  'greaterThan',
+  'between',
+  'notBetween'
+])
+
+const VALID_CFVO_TYPE_ENUM = new Set<SpreadsheetCfValueObjectType>([
+  'min',
+  'max',
+  'num',
+  'percent',
+  'percentile',
+  'formula'
+])
+
+function parseCfRangesInput(rawRange: unknown, rawRanges: unknown, label: string): CellRange[] {
+  const tokens: string[] = []
+  if (typeof rawRange === 'string' && rawRange.trim()) tokens.push(rawRange.trim())
+  if (Array.isArray(rawRanges)) {
+    for (const item of rawRanges) {
+      if (typeof item === 'string' && item.trim()) tokens.push(item.trim())
+    }
+  }
+  const out: CellRange[] = []
+  for (const token of tokens) {
+    const parsed = parseSqref(token)
+    if (parsed.length === 0) {
+      throw new Error(`${label}: invalid A1/sqref range "${token}".`)
+    }
+    out.push(...parsed)
+  }
+  return out
+}
+
+function parseCfRuleTypeInput(raw: unknown, label: string): SpreadsheetConditionalFormatRuleType {
+  if (typeof raw !== 'string' || !MODELED_CF_TYPES.has(raw as SpreadsheetConditionalFormatRuleType)) {
+    throw new Error(
+      `${label}: invalid conditional format type "${String(raw)}". Must be one of ${[...MODELED_CF_TYPES].join(', ')}.`
+    )
+  }
+  return raw as SpreadsheetConditionalFormatRuleType
+}
+
+function parseCfvoInput(raw: unknown, label: string, allowGte = false): SpreadsheetCfValueObject {
+  if (!isRecord(raw)) {
+    throw new Error(`${label} must be an object { type, value? }.`)
+  }
+  const t = raw.type
+  if (typeof t !== 'string' || !VALID_CFVO_TYPE_ENUM.has(t as SpreadsheetCfValueObjectType)) {
+    throw new Error(`${label}.type must be one of min, max, num, percent, percentile, formula.`)
+  }
+  const out: SpreadsheetCfValueObject = { type: t as SpreadsheetCfValueObjectType }
+  if (t !== 'min' && t !== 'max') {
+    if (raw.value === undefined || raw.value === null || String(raw.value).trim() === '') {
+      throw new Error(`${label}.value is required for type "${t}".`)
+    }
+    out.value = String(raw.value).trim()
+  }
+  if (allowGte && raw.gte !== undefined) {
+    if (typeof raw.gte !== 'boolean') {
+      throw new Error(`${label}.gte must be a boolean.`)
+    }
+    if (raw.gte === false) out.gte = false
+  }
+  return out
+}
+
+function parseCfDifferentialStyleInput(raw: unknown, label: string): SpreadsheetDifferentialStyle {
+  if (!isRecord(raw)) {
+    throw new Error(`${label}.style must be an object.`)
+  }
+  const out: SpreadsheetDifferentialStyle = {}
+  const flags = ['bold', 'italic', 'underline', 'strike'] as const
+  for (const key of flags) {
+    if (Object.prototype.hasOwnProperty.call(raw, key) && raw[key] !== undefined && raw[key] !== null) {
+      if (typeof raw[key] !== 'boolean') {
+        throw new Error(`${label}.style.${key} must be a boolean.`)
+      }
+      out[key] = raw[key]
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'color')) {
+    const c = parseHexBorderColor(raw.color, `${label}.style.color`)
+    if (c) out.color = c
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'fill')) {
+    const f = parseHexBorderColor(raw.fill, `${label}.style.fill`)
+    if (f) out.fill = f
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'numFmt') && raw.numFmt !== null && raw.numFmt !== undefined) {
+    if (typeof raw.numFmt !== 'string') {
+      throw new Error(`${label}.style.numFmt must be a string.`)
+    }
+    if (raw.numFmt.trim()) out.numFmt = raw.numFmt.trim()
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'borders') && raw.borders !== null && raw.borders !== undefined) {
+    if (!isRecord(raw.borders)) {
+      throw new Error(`${label}.style.borders must be an object.`)
+    }
+    const b: SpreadsheetCellBorders = {}
+    for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+      if (Object.prototype.hasOwnProperty.call(raw.borders, side)) {
+        const parsed = normalizeBorderSideInput(raw.borders[side], `${label}.style.borders.${side}`)
+        if (parsed) b[side] = parsed
+      }
+    }
+    if (Object.keys(b).length > 0) out.borders = b
+  }
+  return out
+}
+
+function parseCfRuleFieldsInput(
+  ruleType: SpreadsheetConditionalFormatRuleType,
+  rawOp: Record<string, unknown>,
+  label: string,
+  requireOperands: boolean
+): Partial<Omit<SpreadsheetConditionalFormatRule, 'id' | 'ranges' | 'type'>> {
+  const out: Partial<Omit<SpreadsheetConditionalFormatRule, 'id' | 'ranges' | 'type'>> = {}
+
+  if (rawOp.priority !== undefined) {
+    const p = Number(rawOp.priority)
+    if (!Number.isInteger(p) || p < 1) {
+      throw new Error(`${label}: priority must be a positive integer.`)
+    }
+    out.priority = p
+  }
+  if (rawOp.stopIfTrue !== undefined) {
+    if (typeof rawOp.stopIfTrue !== 'boolean') {
+      throw new Error(`${label}: stopIfTrue must be a boolean.`)
+    }
+    out.stopIfTrue = rawOp.stopIfTrue
+  }
+
+  if (rawOp.style !== undefined) {
+    out.style = parseCfDifferentialStyleInput(rawOp.style, label)
+  }
+
+  if (ruleType === 'cellIs') {
+    if (rawOp.operator !== undefined) {
+      if (
+        typeof rawOp.operator !== 'string' ||
+        !VALID_CF_OPERATOR_ENUM.has(rawOp.operator as SpreadsheetCfOperator)
+      ) {
+        throw new Error(`${label}: invalid cellIs operator "${String(rawOp.operator)}".`)
+      }
+      out.operator = rawOp.operator as SpreadsheetCfOperator
+    } else if (requireOperands) {
+      out.operator = 'equal'
+    }
+    if (rawOp.formula1 !== undefined) {
+      const f1 = String(rawOp.formula1).trim()
+      if (!f1) throw new Error(`${label}: formula1 must be non-empty for cellIs.`)
+      out.formula1 = f1
+    } else if (requireOperands) {
+      throw new Error(`${label}: formula1 is required for cellIs rules.`)
+    }
+    if (rawOp.formula2 !== undefined) {
+      out.formula2 = String(rawOp.formula2).trim()
+    }
+    if (
+      requireOperands &&
+      (out.operator === 'between' || out.operator === 'notBetween') &&
+      (!out.formula2 || out.formula2.length === 0)
+    ) {
+      throw new Error(`${label}: formula2 is required for "${out.operator}" rules.`)
+    }
+  } else if (
+    ruleType === 'containsText' ||
+    ruleType === 'notContainsText' ||
+    ruleType === 'beginsWith' ||
+    ruleType === 'endsWith'
+  ) {
+    if (rawOp.text !== undefined) {
+      if (typeof rawOp.text !== 'string' || rawOp.text.length === 0) {
+        throw new Error(`${label}: text must be a non-empty string for ${ruleType}.`)
+      }
+      out.text = rawOp.text
+    } else if (requireOperands) {
+      throw new Error(`${label}: text is required for ${ruleType} rules.`)
+    }
+  } else if (ruleType === 'expression') {
+    if (rawOp.formula1 !== undefined) {
+      const f1 = String(rawOp.formula1).trim()
+      if (!f1) throw new Error(`${label}: formula1 must be non-empty for expression rules.`)
+      out.formula1 = f1
+    } else if (requireOperands) {
+      throw new Error(`${label}: formula1 is required for expression rules.`)
+    }
+  } else if (ruleType === 'top10') {
+    if (rawOp.rank !== undefined) {
+      const r = Number(rawOp.rank)
+      if (!Number.isInteger(r) || r < 1 || r > 1000) {
+        throw new Error(`${label}: rank must be an integer between 1 and 1000.`)
+      }
+      out.rank = r
+    } else if (requireOperands) {
+      out.rank = 10
+    }
+    if (rawOp.percent !== undefined) out.percent = Boolean(rawOp.percent)
+    if (rawOp.bottom !== undefined) out.bottom = Boolean(rawOp.bottom)
+  } else if (ruleType === 'aboveAverage') {
+    if (rawOp.above !== undefined) out.above = Boolean(rawOp.above)
+    if (rawOp.equalAverage !== undefined) out.equalAverage = Boolean(rawOp.equalAverage)
+    if (rawOp.stdDev !== undefined) {
+      const sd = Number(rawOp.stdDev)
+      if (sd !== 1 && sd !== 2 && sd !== 3) {
+        throw new Error(`${label}: stdDev must be 1, 2, or 3.`)
+      }
+      out.stdDev = sd
+    }
+  } else if (ruleType === 'colorScale') {
+    if (rawOp.colorScale !== undefined) {
+      if (!Array.isArray(rawOp.colorScale) || rawOp.colorScale.length < 2 || rawOp.colorScale.length > 3) {
+        throw new Error(`${label}: colorScale must be an array of 2 or 3 stops.`)
+      }
+      out.colorScale = rawOp.colorScale.map((stop, idx): SpreadsheetCfColorScaleStop => {
+        const cfvo = parseCfvoInput(stop, `${label}.colorScale[${idx}]`)
+        const color = parseHexBorderColor(
+          (stop as Record<string, unknown>).color,
+          `${label}.colorScale[${idx}].color`
+        )
+        if (!color) {
+          throw new Error(`${label}.colorScale[${idx}].color is required.`)
+        }
+        return {
+          type: cfvo.type,
+          ...(cfvo.value !== undefined ? { value: cfvo.value } : {}),
+          color
+        }
+      })
+    } else if (requireOperands) {
+      throw new Error(`${label}: colorScale array (2 or 3 stops) is required.`)
+    }
+  } else if (ruleType === 'dataBar') {
+    if (rawOp.dataBar !== undefined) {
+      if (!isRecord(rawOp.dataBar)) {
+        throw new Error(`${label}: dataBar must be an object.`)
+      }
+      const color = parseHexBorderColor(rawOp.dataBar.color, `${label}.dataBar.color`)
+      if (!color) {
+        throw new Error(`${label}.dataBar.color is required.`)
+      }
+      const minObj =
+        rawOp.dataBar.min !== undefined ? parseCfvoInput(rawOp.dataBar.min, `${label}.dataBar.min`) : undefined
+      const maxObj =
+        rawOp.dataBar.max !== undefined ? parseCfvoInput(rawOp.dataBar.max, `${label}.dataBar.max`) : undefined
+      out.dataBar = {
+        ...(minObj ? { min: minObj } : {}),
+        ...(maxObj ? { max: maxObj } : {}),
+        color,
+        ...(rawOp.dataBar.showValue === false ? { showValue: false } : {})
+      }
+    } else if (requireOperands) {
+      throw new Error(`${label}: dataBar configuration is required.`)
+    }
+  } else if (ruleType === 'iconSet') {
+    if (rawOp.iconSet !== undefined) {
+      if (!isRecord(rawOp.iconSet)) {
+        throw new Error(`${label}: iconSet must be an object.`)
+      }
+      const name = rawOp.iconSet.name
+      if (typeof name !== 'string' || !(name in CF_ICON_SET_COUNTS)) {
+        throw new Error(
+          `${label}.iconSet.name "${String(name)}" is invalid. Must be one of ${Object.keys(CF_ICON_SET_COUNTS).join(', ')}.`
+        )
+      }
+      const iconName = name as SpreadsheetCfIconSetName
+      const needed = CF_ICON_SET_COUNTS[iconName] - 1
+      const rawThresh = rawOp.iconSet.thresholds
+      if (!Array.isArray(rawThresh) || rawThresh.length < needed) {
+        throw new Error(
+          `${label}.iconSet.thresholds requires ${needed} boundary thresholds for "${iconName}".`
+        )
+      }
+      const thresholds = rawThresh
+        .slice(0, needed)
+        .map((t, idx) => parseCfvoInput(t, `${label}.iconSet.thresholds[${idx}]`, true))
+      out.iconSet = {
+        name: iconName,
+        thresholds,
+        ...(rawOp.iconSet.reverse ? { reverse: true } : {}),
+        ...(rawOp.iconSet.showValue === false ? { showValue: false } : {})
+      }
+    } else if (requireOperands) {
+      throw new Error(`${label}: iconSet configuration is required.`)
+    }
+  }
+
+  return out
+}
+
 function normalizeStylePatch(raw: unknown, label: string): Partial<SpreadsheetCellStyle> {
   if (!isRecord(raw)) {
     throw new Error(`${label}: style must be an object.`)
@@ -1298,6 +1675,10 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
               'setAutoFilter',
               'setDataValidation',
               'clearDataValidation',
+              'addConditionalFormat',
+              'updateConditionalFormat',
+              'deleteConditionalFormat',
+              'clearConditionalFormat',
               'setFreezePane',
               'hideCols',
               'unhideCols',
@@ -1535,6 +1916,115 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
             ],
             description:
               'For setFreezePane: number of frozen left columns (0 = none). For hideCols / unhideCols: array of column letters, 1-based numbers, or ranges like "C:E".'
+          },
+          id: {
+            type: 'string',
+            description: 'For updateConditionalFormat / deleteConditionalFormat: conditional format rule ID (from excel_read mode="conditionalFormats").'
+          },
+          priority: {
+            type: 'integer',
+            minimum: 1,
+            description: 'For addConditionalFormat / updateConditionalFormat: 1-based rule priority (1 = highest).'
+          },
+          stopIfTrue: {
+            type: 'boolean',
+            description: 'For addConditionalFormat / updateConditionalFormat: stop evaluating lower-priority rules if this rule matches.'
+          },
+          text: {
+            type: 'string',
+            description: 'For addConditionalFormat / updateConditionalFormat text rules (containsText, notContainsText, beginsWith, endsWith).'
+          },
+          rank: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 1000,
+            description: 'For top10 conditional format: rank count or percentage (default: 10).'
+          },
+          percent: {
+            type: 'boolean',
+            description: 'For top10 conditional format: true for top/bottom N% instead of N items.'
+          },
+          bottom: {
+            type: 'boolean',
+            description: 'For top10 conditional format: true for bottom N instead of top N.'
+          },
+          above: {
+            type: 'boolean',
+            description: 'For aboveAverage conditional format: true for above average (default), false for below average.'
+          },
+          equalAverage: {
+            type: 'boolean',
+            description: 'For aboveAverage conditional format: include values equal to the average.'
+          },
+          stdDev: {
+            type: 'integer',
+            enum: [1, 2, 3],
+            description: 'For aboveAverage conditional format: optional standard deviations above/below average.'
+          },
+          colorScale: {
+            type: 'array',
+            minItems: 2,
+            maxItems: 3,
+            items: {
+              type: 'object',
+              required: ['type', 'color'],
+              properties: {
+                type: { type: 'string', enum: ['min', 'max', 'num', 'percent', 'percentile', 'formula'] },
+                value: { type: 'string' },
+                color: { type: 'string' }
+              }
+            },
+            description: 'For colorScale conditional format: 2 or 3 stops ordered min -> [mid] -> max.'
+          },
+          dataBar: {
+            type: 'object',
+            required: ['color'],
+            properties: {
+              min: {
+                type: 'object',
+                required: ['type'],
+                properties: {
+                  type: { type: 'string', enum: ['min', 'max', 'num', 'percent', 'percentile', 'formula'] },
+                  value: { type: 'string' }
+                }
+              },
+              max: {
+                type: 'object',
+                required: ['type'],
+                properties: {
+                  type: { type: 'string', enum: ['min', 'max', 'num', 'percent', 'percentile', 'formula'] },
+                  value: { type: 'string' }
+                }
+              },
+              color: { type: 'string' },
+              showValue: { type: 'boolean' }
+            },
+            description: 'For dataBar conditional format: bar color, optional min/max bounds, and showValue flag.'
+          },
+          iconSet: {
+            type: 'object',
+            required: ['name', 'thresholds'],
+            properties: {
+              name: {
+                type: 'string',
+                enum: Object.keys(CF_ICON_SET_COUNTS)
+              },
+              thresholds: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['type'],
+                  properties: {
+                    type: { type: 'string', enum: ['min', 'max', 'num', 'percent', 'percentile', 'formula'] },
+                    value: { type: 'string' },
+                    gte: { type: 'boolean' }
+                  }
+                }
+              },
+              reverse: { type: 'boolean' },
+              showValue: { type: 'boolean' }
+            },
+            description: 'For iconSet conditional format: standard OOXML icon set name and N-1 boundary thresholds.'
           }
         }
       }
@@ -2429,6 +2919,108 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   }
                   wb = clearDataValidation(wb, sIdx, parsedRanges)
                   opSummaries.push(`clearDataValidation(${formatSqref(parsedRanges)})`)
+                }
+                touchedSheetIndices.add(sIdx)
+                break
+              }
+
+              case 'addConditionalFormat': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const ranges = parseCfRangesInput(rawOp.range, rawOp.ranges, `${tag} (addConditionalFormat)`)
+                if (ranges.length === 0) {
+                  throw new Error(`${tag} (addConditionalFormat): "range" (or "ranges") is required.`)
+                }
+                const ruleType = parseCfRuleTypeInput(rawOp.type, `${tag} (addConditionalFormat)`)
+                const parsedFields = parseCfRuleFieldsInput(
+                  ruleType,
+                  rawOp,
+                  `${tag} (addConditionalFormat)`,
+                  true
+                )
+                const beforeIds = new Set((wb.sheets[sIdx]?.conditionalFormats ?? []).map((r) => r.id))
+                wb = addConditionalFormat(wb, sIdx, {
+                  ranges,
+                  type: ruleType,
+                  ...parsedFields
+                })
+                const created = (wb.sheets[sIdx]?.conditionalFormats ?? []).find((r) => !beforeIds.has(r.id))
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(
+                  `addConditionalFormat(${created?.id ?? ruleType} on ${formatSqref(ranges)})`
+                )
+                break
+              }
+
+              case 'updateConditionalFormat': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const ruleId = typeof rawOp.id === 'string' ? rawOp.id.trim() : ''
+                if (!ruleId) {
+                  throw new Error(`${tag} (updateConditionalFormat): "id" is required.`)
+                }
+                const existing = wb.sheets[sIdx]?.conditionalFormats?.find((r) => r.id === ruleId)
+                if (!existing) {
+                  throw new Error(
+                    `${tag} (updateConditionalFormat): conditional format rule "${ruleId}" not found on sheet "${wb.sheets[sIdx]?.name ?? sIdx}".`
+                  )
+                }
+                const nextType =
+                  rawOp.type !== undefined
+                    ? parseCfRuleTypeInput(rawOp.type, `${tag} (updateConditionalFormat)`)
+                    : existing.type
+                const parsedRanges =
+                  rawOp.range !== undefined || rawOp.ranges !== undefined
+                    ? parseCfRangesInput(rawOp.range, rawOp.ranges, `${tag} (updateConditionalFormat)`)
+                    : undefined
+                const parsedFields = parseCfRuleFieldsInput(
+                  nextType,
+                  rawOp,
+                  `${tag} (updateConditionalFormat)`,
+                  false
+                )
+                wb = updateConditionalFormat(wb, sIdx, ruleId, {
+                  ...(parsedRanges && parsedRanges.length > 0 ? { ranges: parsedRanges } : {}),
+                  ...(rawOp.type !== undefined ? { type: nextType } : {}),
+                  ...parsedFields
+                })
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`updateConditionalFormat(${ruleId})`)
+                break
+              }
+
+              case 'deleteConditionalFormat': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const ruleId = typeof rawOp.id === 'string' ? rawOp.id.trim() : ''
+                if (!ruleId) {
+                  throw new Error(`${tag} (deleteConditionalFormat): "id" is required.`)
+                }
+                const exists = wb.sheets[sIdx]?.conditionalFormats?.some((r) => r.id === ruleId)
+                if (!exists) {
+                  throw new Error(
+                    `${tag} (deleteConditionalFormat): conditional format rule "${ruleId}" not found.`
+                  )
+                }
+                wb = deleteConditionalFormat(wb, sIdx, ruleId)
+                touchedSheetIndices.add(sIdx)
+                opSummaries.push(`deleteConditionalFormat(${ruleId})`)
+                break
+              }
+
+              case 'clearConditionalFormat': {
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                if (typeof rawOp.range === 'string' && rawOp.range.trim()) {
+                  const list = parseSqref(rawOp.range.trim())
+                  if (list.length === 0) {
+                    throw new Error(
+                      `${tag} (clearConditionalFormat): invalid A1/sqref range "${rawOp.range}".`
+                    )
+                  }
+                  for (const r of list) {
+                    wb = clearConditionalFormats(wb, sIdx, r)
+                  }
+                  opSummaries.push(`clearConditionalFormat(${formatSqref(list)})`)
+                } else {
+                  wb = clearConditionalFormats(wb, sIdx)
+                  opSummaries.push('clearConditionalFormat(all)')
                 }
                 touchedSheetIndices.add(sIdx)
                 break

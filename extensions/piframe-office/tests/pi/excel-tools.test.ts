@@ -1487,4 +1487,253 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     expect(afterClear.content[0]!.text).not.toContain('"strike"')
     expect(afterClear.content[0]!.text).not.toContain('"borders"')
   })
+
+  it('supports conditional formatting in excel_edit (add/update/delete/clear) and excel_read (mode: conditionalFormats & overview)', async () => {
+    const ctx = { cwd: tempDir }
+
+    // 1. Create workbook with multiple CF rule types
+    const createRes = await editTool.execute(
+      'cf-create',
+      {
+        path: 'reports/cf.xlsx',
+        createIfMissing: true,
+        operations: [
+          {
+            op: 'setRange',
+            startCell: 'A1',
+            values: [
+              ['Item', 'Score', 'Status'],
+              ['Alpha', 95, 'Done'],
+              ['Beta', 40, 'Late'],
+              ['Gamma', 75, 'Open']
+            ]
+          },
+          {
+            op: 'addConditionalFormat',
+            range: 'B2:B4',
+            type: 'cellIs',
+            operator: 'greaterThan',
+            formula1: '80',
+            stopIfTrue: true,
+            style: { bold: true, fill: '#dcfce7', color: '#166534' }
+          },
+          {
+            op: 'addConditionalFormat',
+            range: 'A2:C4',
+            type: 'expression',
+            formula1: '=$C2="Late"',
+            priority: 2,
+            style: { fill: '#FEE2E2', color: '#991B1B' }
+          },
+          {
+            op: 'addConditionalFormat',
+            range: 'B2:B4',
+            type: 'colorScale',
+            priority: 3,
+            colorScale: [
+              { type: 'min', color: '#F8696B' },
+              { type: 'max', color: '#63BE7B' }
+            ]
+          },
+          {
+            op: 'addConditionalFormat',
+            range: 'B2:B4',
+            type: 'dataBar',
+            priority: 4,
+            dataBar: { color: '#2563EB', showValue: true }
+          },
+          {
+            op: 'addConditionalFormat',
+            range: 'B2:B4',
+            type: 'iconSet',
+            priority: 5,
+            iconSet: {
+              name: '3TrafficLights1',
+              thresholds: [
+                { type: 'percent', value: '33' },
+                { type: 'percent', value: '67' }
+              ]
+            }
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(createRes.isError).toBeUndefined()
+
+    // 2. Overview reports rule count
+    const overview = await readTool.execute(
+      'cf-overview',
+      { path: 'reports/cf.xlsx', mode: 'overview' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(overview.content[0]!.text).toContain('5 conditional formats')
+
+    // 3. mode: 'conditionalFormats' returns full details
+    const cfRead = await readTool.execute(
+      'cf-read',
+      { path: 'reports/cf.xlsx', mode: 'conditionalFormats' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(cfRead.isError).toBeUndefined()
+    const cfText = cfRead.content[0]!.text
+    expect(cfText).toContain('cf-1')
+    expect(cfText).toContain('cellIs')
+    expect(cfText).toContain('#DCFCE7')
+    expect(cfText).toContain('=$C2="Late"')
+    expect(cfText).toContain('colorScale')
+    expect(cfText).toContain('dataBar')
+    expect(cfText).toContain('3TrafficLights1')
+
+    // 4. updateConditionalFormat patches style & priority
+    const updateRes = await editTool.execute(
+      'cf-update',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [
+          {
+            op: 'updateConditionalFormat',
+            id: 'cf-2',
+            priority: 1,
+            style: { italic: true, fill: '#FEF3C7' }
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(updateRes.isError).toBeUndefined()
+
+    const afterUpdate = await readTool.execute(
+      'cf-after-update',
+      { path: 'reports/cf.xlsx', mode: 'conditionalFormats' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(afterUpdate.content[0]!.text).toContain('#FEF3C7')
+
+    // 5. deleteConditionalFormat removes rule by id
+    const delRes = await editTool.execute(
+      'cf-del',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [{ op: 'deleteConditionalFormat', id: 'cf-5' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(delRes.isError).toBeUndefined()
+
+    // 6. clearConditionalFormat (partial range subtraction, then full sheet)
+    const clearPartial = await editTool.execute(
+      'cf-clear-part',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [{ op: 'clearConditionalFormat', range: 'B2:B4' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(clearPartial.isError).toBeUndefined()
+    const afterPartial = await readTool.execute(
+      'cf-after-partial',
+      { path: 'reports/cf.xlsx', mode: 'overview' },
+      undefined,
+      undefined,
+      ctx
+    )
+    // Only the A2:C4 expression rule survives (with B2:B4 subtracted)
+    expect(afterPartial.content[0]!.text).toContain('1 conditional format')
+
+    const clearAll = await editTool.execute(
+      'cf-clear-all',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [{ op: 'clearConditionalFormat' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(clearAll.isError).toBeUndefined()
+    const afterAll = await readTool.execute(
+      'cf-after-all',
+      { path: 'reports/cf.xlsx', mode: 'overview' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(afterAll.content[0]!.text).not.toContain('conditional format')
+
+    // 7. Transactional validation errors
+    const badType = await editTool.execute(
+      'cf-bad-type',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [{ op: 'addConditionalFormat', range: 'A1:A5', type: 'sparkles' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(badType.isError).toBe(true)
+
+    const badColor = await editTool.execute(
+      'cf-bad-color',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [{ op: 'addConditionalFormat', range: 'A1:A5', type: 'dataBar', dataBar: { color: 'navy' } }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(badColor.isError).toBe(true)
+
+    const missingFormula = await editTool.execute(
+      'cf-missing-formula',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [{ op: 'addConditionalFormat', range: 'A1:A5', type: 'expression' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(missingFormula.isError).toBe(true)
+
+    const badIconSet = await editTool.execute(
+      'cf-bad-icon',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [{ op: 'addConditionalFormat', range: 'A1:A5', type: 'iconSet', iconSet: { name: '99Stars', thresholds: [] } }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(badIconSet.isError).toBe(true)
+
+    const unknownId = await editTool.execute(
+      'cf-unknown-id',
+      {
+        path: 'reports/cf.xlsx',
+        operations: [{ op: 'deleteConditionalFormat', id: 'cf-does-not-exist' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(unknownId.isError).toBe(true)
+  })
 })
