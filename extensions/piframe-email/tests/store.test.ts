@@ -407,13 +407,86 @@ describe('EmailStore', () => {
       accountId: 'work',
       to: 'client@example.com',
       subject: 'Invoice',
-      textBody: 'Attached is the invoice.'
+      textBody: 'Attached is the invoice.',
+      htmlBody: '<p>Attached is the invoice.</p>',
+      messageIdHeader: '<sent-1@work.dev>',
+      inReplyTo: '<orig-0@work.dev>',
+      references: ['<orig-0@work.dev>']
     })
     expect(sent.folder).toBe('sent')
     expect(sent.isRead).toBe(true)
     expect(sent.from).toEqual({ name: 'Work', email: 'me@work.dev' })
     expect(store.getFolderCounts(['work']).sent).toBe(1)
     expect(store.getFolderCounts(['other']).sent).toBe(0)
+
+    // Verify messages-index.json never leaks detail-only body or header fields
+    const rawIndex = JSON.parse(
+      fs.readFileSync(path.join(store.rootDir, 'messages-index.json'), 'utf8')
+    ) as { messages: Array<Record<string, unknown>> }
+    const sentIndexEntry = rawIndex.messages.find((item) => item.id === sent.id)
+    expect(sentIndexEntry).toBeDefined()
+    expect(sentIndexEntry).not.toHaveProperty('textBody')
+    expect(sentIndexEntry).not.toHaveProperty('htmlBody')
+    expect(sentIndexEntry).not.toHaveProperty('messageIdHeader')
+    expect(sentIndexEntry).not.toHaveProperty('inReplyTo')
+    expect(sentIndexEntry).not.toHaveProperty('references')
+
+    const listedSent = store.listMessages({ folder: 'sent' })[0]
+    expect(listedSent).not.toHaveProperty('textBody')
+    expect(listedSent).not.toHaveProperty('htmlBody')
+    expect(listedSent).not.toHaveProperty('messageIdHeader')
+    expect(store.getMessage(sent.id)?.textBody).toBe('Attached is the invoice.')
+    expect(store.getMessage(sent.id)?.messageIdHeader).toBe('<sent-1@work.dev>')
+  })
+
+  it('does not create empty body files on summary-only upserts until body content arrives', () => {
+    const store = new EmailStore(tmpDir)
+    store.createAccount({ id: 'work', name: 'Work', email: 'me@work.dev' })
+
+    const summaryOnly = store.upsertRemoteMessage('work', {
+      remoteId: 'hdr_only_1',
+      folder: 'inbox',
+      from: 'news@example.com',
+      to: 'me@work.dev',
+      subject: 'Weekly Digest',
+      snippet: 'Top stories this week',
+      date: '2026-12-31T08:00:00.000Z',
+      isRead: false
+    })
+    expect(summaryOnly.created).toBe(true)
+    expect(store.hasMessageBody('work', summaryOnly.message.id)).toBe(false)
+    expect(
+      fs.existsSync(path.join(store.rootDir, 'messages', 'work', `${summaryOnly.message.id}.json`))
+    ).toBe(false)
+
+    // Subsequent summary-only update with skipBodyWriteIfExists still leaves hasMessageBody false
+    const flagUpdate = store.upsertRemoteMessage(
+      'work',
+      {
+        remoteId: 'hdr_only_1',
+        from: 'news@example.com',
+        isRead: true
+      },
+      { skipBodyWriteIfExists: true }
+    )
+    expect(flagUpdate.updated).toBe(true)
+    expect(flagUpdate.message.isRead).toBe(true)
+    expect(flagUpdate.message.snippet).toBe('Top stories this week')
+    expect(store.hasMessageBody('work', summaryOnly.message.id)).toBe(false)
+
+    // Once actual body content arrives, body file is created and hasMessageBody flips to true
+    const hydrated = store.upsertRemoteMessage(
+      'work',
+      {
+        remoteId: 'hdr_only_1',
+        from: 'news@example.com',
+        textBody: 'Full newsletter body content.'
+      },
+      { skipBodyWriteIfExists: true }
+    )
+    expect(hydrated.updated).toBe(true)
+    expect(store.hasMessageBody('work', summaryOnly.message.id)).toBe(true)
+    expect(store.getMessage(summaryOnly.message.id)?.textBody).toBe('Full newsletter body content.')
   })
 
   it('keeps starred messages when pruneAccountCache cap is smaller than starred count', () => {

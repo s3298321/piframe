@@ -365,14 +365,27 @@ function cloneAccount(acc: EmailAccountRecord): EmailAccountRecord {
 
 function cloneSummary(msg: EmailMessageSummary): EmailMessageSummary {
   return {
-    ...msg,
+    id: msg.id,
+    accountId: msg.accountId,
+    threadId: msg.threadId,
+    ...(msg.remoteId !== undefined ? { remoteId: msg.remoteId } : {}),
+    ...(msg.remoteThreadId !== undefined ? { remoteThreadId: msg.remoteThreadId } : {}),
+    folder: msg.folder,
     labels: [...msg.labels],
     from: cloneAddress(msg.from),
     to: msg.to.map(cloneAddress),
     ...(msg.cc !== undefined ? { cc: msg.cc.map(cloneAddress) } : {}),
     ...(msg.bcc !== undefined ? { bcc: msg.bcc.map(cloneAddress) } : {}),
     ...(msg.replyTo !== undefined ? { replyTo: msg.replyTo.map(cloneAddress) } : {}),
-    ...(msg.attachments !== undefined ? { attachments: cloneAttachments(msg.attachments) } : {})
+    subject: msg.subject,
+    snippet: msg.snippet,
+    date: msg.date,
+    isRead: msg.isRead,
+    isStarred: msg.isStarred,
+    hasAttachments: msg.hasAttachments,
+    ...(msg.attachments !== undefined ? { attachments: cloneAttachments(msg.attachments) } : {}),
+    ...(msg.syncedAt !== undefined ? { syncedAt: msg.syncedAt } : {}),
+    updatedAt: msg.updatedAt
   }
 }
 
@@ -950,9 +963,16 @@ export class EmailStore {
         ? Boolean(remote.isStarred)
         : existing?.isStarred ?? false
 
+    const hasBodyContent = remote.textBody !== undefined || remote.htmlBody !== undefined
+    const hasBodySource =
+      hasBodyContent ||
+      remote.messageIdHeader !== undefined ||
+      remote.inReplyTo !== undefined ||
+      remote.references !== undefined
     const msgPath = this.getMessagePath(safeAccountId, id)
     const bodyExists = fs.existsSync(msgPath)
-    const shouldWriteBody = !(existing && options?.skipBodyWriteIfExists && bodyExists)
+    const shouldWriteBody =
+      hasBodySource && !(existing && options?.skipBodyWriteIfExists && bodyExists)
 
     const textBody =
       remote.textBody !== undefined
@@ -961,10 +981,9 @@ export class EmailStore {
           ? htmlToPlainText(remote.htmlBody)
           : ''
     const hasExplicitSnippet = typeof remote.snippet === 'string' && remote.snippet.trim().length > 0
-    const hasBodySource = remote.textBody !== undefined || remote.htmlBody !== undefined
     const snippet = hasExplicitSnippet
       ? makeSnippet(remote.snippet!)
-      : shouldWriteBody && hasBodySource
+      : shouldWriteBody && hasBodyContent
         ? makeSnippet(textBody || (remote.htmlBody ? htmlToPlainText(remote.htmlBody) : ''))
         : existing?.snippet ?? ''
 
