@@ -873,9 +873,16 @@ export function buildEmailSchemaMappedArgs(
     if (msgKey && values.messageId !== undefined) {
       args[msgKey] = values.messageId
     } else if (hasSchemaProps) {
-      const threadKey = pickProp(props, ['thread_id', 'threadId'], customArgMap?.threadId)
-      if (threadKey && (values.threadId ?? values.messageId) !== undefined) {
-        args[threadKey] = values.threadId ?? values.messageId
+      const batchKey = pickProp(props, ['ids', 'message_ids', 'messageIds'], customArgMap?.messageIds)
+      if (batchKey && values.messageId !== undefined) {
+        args[batchKey] = isArrayPropertySchema(props[batchKey])
+          ? [values.messageId]
+          : values.messageId
+      } else {
+        const threadKey = pickProp(props, ['thread_id', 'threadId'], customArgMap?.threadId)
+        if (threadKey && values.threadId !== undefined) {
+          args[threadKey] = values.threadId
+        }
       }
     }
 

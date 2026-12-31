@@ -7,6 +7,7 @@ import { formatEmailAddress, htmlToPlainText, makeSnippet } from '../shared/emai
 import type {
   EmailAccountView,
   EmailDraft,
+  EmailFolder,
   EmailMessageDetail,
   EmailNavigationPayload,
   EmailThreadSummary,
@@ -86,6 +87,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
   const threadFetchSeqRef = useRef(0)
   const loadedThreadKeyRef = useRef<string | null>(null)
   const loadedDataVersionRef = useRef(-1)
+  const pendingMovedOutRef = useRef<Map<string, EmailFolder>>(new Map())
 
   const [folder, setFolder] = useState<EmailViewFilter>('inbox')
   const [focusedAccountId, setFocusedAccountId] = useState<string | null>(null)
@@ -304,31 +306,80 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
     [data.markRead, data.reportError]
   )
 
+  const runMoveFolder = useCallback(
+    (
+      thread: EmailThreadSummary,
+      targetFolder: EmailFolder,
+      action: () => Promise<void>
+    ): void => {
+      const key = threadSelectionKey(thread)
+      const previousFolder = thread.folder
+      pendingMovedOutRef.current.set(key, targetFolder)
+      setSelectedThreadFallback((prev) =>
+        prev && threadSelectionKey(prev) === key ? { ...prev, folder: targetFolder } : prev
+      )
+      void action().catch((err: unknown) => {
+        if (pendingMovedOutRef.current.get(key) === targetFolder) {
+          pendingMovedOutRef.current.delete(key)
+        }
+        setSelectedThreadFallback((prev) =>
+          prev && threadSelectionKey(prev) === key ? { ...prev, folder: previousFolder } : prev
+        )
+        data.reportError(err)
+      })
+    },
+    [data.reportError]
+  )
+
+  // Clear or update selection once a moved thread leaves the active folder view.
+  useEffect(() => {
+    if (!selectedThreadKey) return
+    const targetFolder = pendingMovedOutRef.current.get(selectedThreadKey)
+    if (!targetFolder) return
+
+    const stillInList = data.threads.find((t) => threadSelectionKey(t) === selectedThreadKey)
+    if (stillInList) {
+      if (stillInList.folder === targetFolder) {
+        pendingMovedOutRef.current.delete(selectedThreadKey)
+        setSelectedThreadFallback(stillInList)
+      }
+      return
+    }
+
+    pendingMovedOutRef.current.delete(selectedThreadKey)
+    threadFetchSeqRef.current += 1
+    loadedThreadKeyRef.current = null
+    setThreadMessages([])
+    setThreadLoading(false)
+    setSelectedThreadKey(null)
+    setSelectedThreadFallback(null)
+  }, [data.dataVersion, data.threads, selectedThreadKey])
+
   const handleArchive = useCallback(
     (thread: EmailThreadSummary): void => {
-      void data
-        .archive({ threadId: thread.threadId, accountId: thread.accountId })
-        .catch((err: unknown) => data.reportError(err))
+      runMoveFolder(thread, 'archive', () =>
+        data.archive({ threadId: thread.threadId, accountId: thread.accountId })
+      )
     },
-    [data.archive, data.reportError]
+    [data.archive, runMoveFolder]
   )
 
   const handleTrash = useCallback(
     (thread: EmailThreadSummary): void => {
-      void data
-        .trash({ threadId: thread.threadId, accountId: thread.accountId })
-        .catch((err: unknown) => data.reportError(err))
+      runMoveFolder(thread, 'trash', () =>
+        data.trash({ threadId: thread.threadId, accountId: thread.accountId })
+      )
     },
-    [data.trash, data.reportError]
+    [data.trash, runMoveFolder]
   )
 
   const handleMoveToInbox = useCallback(
     (thread: EmailThreadSummary): void => {
-      void data
-        .moveFolder({ threadId: thread.threadId, accountId: thread.accountId }, 'inbox')
-        .catch((err: unknown) => data.reportError(err))
+      runMoveFolder(thread, 'inbox', () =>
+        data.moveFolder({ threadId: thread.threadId, accountId: thread.accountId }, 'inbox')
+      )
     },
-    [data.moveFolder, data.reportError]
+    [data.moveFolder, runMoveFolder]
   )
 
   const handleAskPiThread = useCallback(
@@ -370,7 +421,7 @@ export function EmailApp({ ctx }: { ctx: WorkspaceExtensionContext }): JSX.Eleme
         `draftId: ${draft.id}`,
         `accountId: ${draft.accountId}`,
         draft.threadId ? `threadId: ${draft.threadId}` : null,
-        'tools: email_update_draft, email_send_draft, email_get_thread'
+        'tools: email_update_draft, email_send, email_get_thread'
       ]
         .filter(Boolean)
         .join('\n')

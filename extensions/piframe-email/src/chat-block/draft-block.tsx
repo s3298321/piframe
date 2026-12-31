@@ -558,10 +558,14 @@ export function EmailDraftBlock({ ctx }: { ctx: ChatBlockExtensionContext }): JS
     if (!hasPersistedId) return
     setActionError(null)
     try {
-      await ctx.rpc.call('email.openInWorkspace', {
+      const res = await ctx.rpc.call<{ ok?: boolean; error?: string }>('email.openInWorkspace', {
         action: 'open_draft',
         draftId: draft.id
       })
+      if (!mountedRef.current) return
+      if (res && res.ok === false) {
+        setActionError(res.error || 'Could not open draft in Email workspace.')
+      }
     } catch (err) {
       if (!mountedRef.current) return
       setActionError(formatErrorMessage(err))

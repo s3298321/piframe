@@ -867,4 +867,37 @@ describe('piframe-email main RPC backend', () => {
       undefined
     )
   })
+
+  it('email.createDraft builds payload explicitly (omitting empty IDs) and rejects non-string subject/body', async () => {
+    const h = createHarness()
+    const created = await h.call<EmailDraft>('email.createDraft', {
+      accountId: '  ',
+      to: 'alice@example.com',
+      subject: 'Clean Draft',
+      body: 'Body text',
+      replyToMessageId: '',
+      threadId: '   ',
+      remoteThreadId: ''
+    })
+    expect(created.subject).toBe('Clean Draft')
+    expect(created.body).toBe('Body text')
+    expect(created.replyToMessageId).toBeUndefined()
+    expect(created.threadId).toBeUndefined()
+    expect(created.remoteThreadId).toBeUndefined()
+
+    await expect(
+      h.call('email.createDraft', {
+        to: 'alice@example.com',
+        subject: 42,
+        body: 'Body'
+      })
+    ).rejects.toThrow(/subject/i)
+    await expect(
+      h.call('email.createDraft', {
+        to: 'alice@example.com',
+        subject: 'Ok',
+        body: ['bad']
+      })
+    ).rejects.toThrow(/body/i)
+  })
 })

@@ -827,6 +827,30 @@ describe('EmailDraftBlock chat block', () => {
     expect(findButton(container, 'Send')).toBeUndefined()
   })
 
+  it('shows an error banner when Open in Mail returns { ok: false, error }', async () => {
+    const harness = createMockHarness({
+      draft: makeDraft(),
+      rpcImpl: async (method) => {
+        if (method === 'email.getDraft') return makeDraft()
+        if (method === 'email.listAccounts') return DEFAULT_ACCOUNTS
+        if (method === 'email.openInWorkspace') {
+          return { ok: false, error: 'Workspace unavailable' }
+        }
+        return null
+      }
+    })
+
+    await mountBlock(harness.ctx)
+    await flushAsync()
+
+    await act(async () => {
+      findButton(container, 'Open in Mail')!.click()
+    })
+    await flushAsync()
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Workspace unavailable')
+  })
+
   it('keeps chat-block styles token-only with Bond/Panda button border rules', () => {
     const cssPath = path.resolve(import.meta.dirname, '../src/chat-block/styles.css')
     const css = fs.readFileSync(cssPath, 'utf8')

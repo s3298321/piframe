@@ -54,6 +54,8 @@ import {
 } from './presets'
 import {
   EmailSyncAuthRequiredError,
+  markRemoteExplicitFields,
+  mergeRemoteMessage,
   type EmailPullMessagesParams,
   type EmailPullMessagesResult,
   type EmailSyncAdapter,
@@ -833,14 +835,25 @@ function normalizeDateIso(raw: unknown): string {
   return new Date().toISOString()
 }
 
+function formatGmailAfterDate(date: Date): string {
+  const year = date.getUTCFullYear()
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(date.getUTCDate()).padStart(2, '0')
+  return `${year}/${month}/${day}`
+}
+
 function inferFolderAndSkip(
   raw: Record<string, unknown>,
   labels: string[]
-): { folder: EmailFolder; skip: boolean } {
+): { folder: EmailFolder; skip: boolean; explicitFolder: boolean } {
+  if (raw.isDraft === true || raw.is_draft === true) {
+    return { folder: 'inbox', skip: true, explicitFolder: true }
+  }
+
   const upperLabels = new Set(labels.map((l) => l.toUpperCase()))
   for (const label of SKIPPED_GMAIL_LABELS) {
     if (upperLabels.has(label)) {
-      return { folder: 'inbox', skip: true }
+      return { folder: 'inbox', skip: true, explicitFolder: true }
     }
   }
 
@@ -858,30 +871,30 @@ function inferFolderAndSkip(
 
   if (folderRaw) {
     if (folderRaw.includes('draft') || folderRaw.includes('junk') || folderRaw.includes('spam')) {
-      return { folder: 'inbox', skip: true }
+      return { folder: 'inbox', skip: true, explicitFolder: true }
     }
     if (folderRaw.includes('deleteditems') || folderRaw.includes('deleted items') || folderRaw.includes('trash')) {
-      return { folder: 'trash', skip: false }
+      return { folder: 'trash', skip: false, explicitFolder: true }
     }
     if (folderRaw.includes('sentitems') || folderRaw.includes('sent items') || folderRaw === 'sent') {
-      return { folder: 'sent', skip: false }
+      return { folder: 'sent', skip: false, explicitFolder: true }
     }
     if (folderRaw.includes('archive')) {
-      return { folder: 'archive', skip: false }
+      return { folder: 'archive', skip: false, explicitFolder: true }
     }
     if (folderRaw.includes('inbox')) {
-      return { folder: 'inbox', skip: false }
+      return { folder: 'inbox', skip: false, explicitFolder: true }
     }
   }
 
   if (upperLabels.size > 0) {
-    if (upperLabels.has('TRASH')) return { folder: 'trash', skip: false }
-    if (upperLabels.has('INBOX')) return { folder: 'inbox', skip: false }
-    if (upperLabels.has('SENT')) return { folder: 'sent', skip: false }
-    return { folder: 'archive', skip: false }
+    if (upperLabels.has('TRASH')) return { folder: 'trash', skip: false, explicitFolder: true }
+    if (upperLabels.has('INBOX')) return { folder: 'inbox', skip: false, explicitFolder: true }
+    if (upperLabels.has('SENT')) return { folder: 'sent', skip: false, explicitFolder: true }
+    return { folder: 'archive', skip: false, explicitFolder: true }
   }
 
-  return { folder: 'inbox', skip: false }
+  return { folder: 'inbox', skip: false, explicitFolder: false }
 }
 
 function parseReferencesHeader(raw: string | string[] | undefined): string[] | undefined {
@@ -904,13 +917,14 @@ function normalizeRemoteMessage(
   const remoteId = String(idRaw).trim()
   if (!remoteId) return null
 
+  const hasExplicitLabels = Array.isArray(raw.labelIds) || Array.isArray(raw.labels)
   const labels = Array.isArray(raw.labelIds)
     ? raw.labelIds.filter((l): l is string => typeof l === 'string')
     : Array.isArray(raw.labels)
       ? raw.labels.filter((l): l is string => typeof l === 'string')
       : []
 
-  const { folder, skip } = inferFolderAndSkip(raw, labels)
+  const { folder, skip, explicitFolder } = inferFolderAndSkip(raw, labels)
   if (skip && options.skipNonInboxSpecial) {
     return null
   }
@@ -929,6 +943,8 @@ function normalizeRemoteMessage(
     raw.replyTo ?? raw.reply_to ?? headers.get('reply-to')
   )
 
+  const hasExplicitSubject =
+    raw.subject !== undefined || raw.Subject !== undefined || headers.has('subject')
   const subjectRaw = raw.subject ?? raw.Subject ?? headers.get('subject') ?? ''
   const subject = typeof subjectRaw === 'string' ? subjectRaw : ''
 
@@ -937,6 +953,8 @@ function normalizeRemoteMessage(
   const remoteThreadId =
     typeof threadIdRaw === 'string' && threadIdRaw.trim() ? threadIdRaw.trim() : undefined
 
+  const hasExplicitIsRead =
+    typeof raw.isRead === 'boolean' || typeof raw.is_read === 'boolean' || labels.length > 0
   const isRead =
     typeof raw.isRead === 'boolean'
       ? raw.isRead
@@ -947,6 +965,13 @@ function normalizeRemoteMessage(
           : true
 
   const flagObj = isPlainObject(raw.flag) ? raw.flag : undefined
+  const hasExplicitIsStarred =
+    typeof raw.isStarred === 'boolean' ||
+    typeof raw.is_starred === 'boolean' ||
+    typeof raw.starred === 'boolean' ||
+    typeof raw.flagged === 'boolean' ||
+    typeof flagObj?.flagStatus === 'string' ||
+    labels.length > 0
   const isStarred =
     typeof raw.isStarred === 'boolean'
       ? raw.isStarred
@@ -1028,24 +1053,25 @@ function normalizeRemoteMessage(
   }
 
   const snippetRaw = raw.snippet ?? raw.bodyPreview ?? raw.summary ?? raw.preview
-  const snippet =
-    typeof snippetRaw === 'string' && snippetRaw.trim().length > 0
-      ? makeSnippet(snippetRaw)
-      : textBody
-        ? makeSnippet(textBody)
-        : ''
+  const hasExplicitSnippet = typeof snippetRaw === 'string' && snippetRaw.trim().length > 0
+  const snippet = hasExplicitSnippet
+    ? makeSnippet(snippetRaw)
+    : textBody
+      ? makeSnippet(textBody)
+      : ''
 
-  const date = normalizeDateIso(
+  const rawDateCandidate =
     raw.receivedDateTime ??
-      raw.sentDateTime ??
-      raw.date ??
-      raw.receivedTime ??
-      raw.sentTime ??
-      raw.messageTimestamp ??
-      raw.internalDate ??
-      raw.timestamp ??
-      headers.get('date')
-  )
+    raw.sentDateTime ??
+    raw.date ??
+    raw.receivedTime ??
+    raw.sentTime ??
+    raw.messageTimestamp ??
+    raw.internalDate ??
+    raw.timestamp ??
+    headers.get('date')
+  const hasExplicitDate = rawDateCandidate !== undefined && rawDateCandidate !== null && String(rawDateCandidate).trim().length > 0
+  const date = normalizeDateIso(rawDateCandidate)
 
   const hasAttachments = raw.hasAttachments === true || attachments.length > 0
 
@@ -1064,7 +1090,7 @@ function normalizeRemoteMessage(
 
   // Stub-only invariant: omit textBody, htmlBody, messageIdHeader, inReplyTo, and references
   // on list stubs without inline bodies so EmailStore.hasMessageBody() remains false.
-  return {
+  const record: RemoteMessageRecord = {
     remoteId,
     ...(remoteThreadId ? { remoteThreadId } : {}),
     folder,
@@ -1087,6 +1113,20 @@ function normalizeRemoteMessage(
     ...(includeBodyFields && inReplyToRaw ? { inReplyTo: inReplyToRaw } : {}),
     ...(includeBodyFields && references ? { references } : {})
   }
+
+  if (options.isDetailFetch) {
+    const explicitFields = new Set<string>()
+    if (explicitFolder) explicitFields.add('folder')
+    if (hasExplicitLabels) explicitFields.add('labels')
+    if (hasExplicitIsRead) explicitFields.add('isRead')
+    if (hasExplicitIsStarred) explicitFields.add('isStarred')
+    if (hasExplicitDate) explicitFields.add('date')
+    if (hasExplicitSubject) explicitFields.add('subject')
+    if (hasExplicitSnippet) explicitFields.add('snippet')
+    markRemoteExplicitFields(record, explicitFields)
+  }
+
+  return record
 }
 
 function parseProfile(payload: unknown): RemoteProfileInfo | null {
@@ -1675,8 +1715,43 @@ export function createMcpEmailSyncAdapter(
     async pullMessages(params?: EmailPullMessagesParams): Promise<EmailPullMessagesResult> {
       const session = await discover(false)
       const maxMessages = params?.maxMessages ?? DEFAULT_MAX_MESSAGES
+      const includeTrash = params?.includeTrash === true
       const shouldHydrateBodies =
         params?.hydrateBodies !== false && Boolean(session.matchedTools.getMessage)
+
+      const isGmail = session.preset === 'composio-gmail' || session.toolkit === 'gmail'
+      const isOutlook = isOutlookSession(session)
+      const lookbackDays =
+        typeof params?.lookbackDays === 'number' &&
+        Number.isFinite(params.lookbackDays) &&
+        params.lookbackDays > 0
+          ? params.lookbackDays
+          : undefined
+      const cutoffDate =
+        lookbackDays !== undefined ? new Date(Date.now() - lookbackDays * 86_400_000) : undefined
+
+      let listQuery = params?.query?.trim() || undefined
+      let listFilter: string | undefined
+      let includeSpamTrash: boolean | undefined
+
+      if (isGmail) {
+        const parts: string[] = []
+        if (listQuery) parts.push(listQuery)
+        if (cutoffDate && (!listQuery || !/\bafter:/i.test(listQuery))) {
+          parts.push(`after:${formatGmailAfterDate(cutoffDate)}`)
+        }
+        if (!includeTrash && (!listQuery || !/\bin:(?:trash|anywhere)/i.test(listQuery))) {
+          parts.push('-in:trash -in:spam')
+        }
+        if (parts.length > 0) {
+          listQuery = parts.join(' ')
+        }
+        if (!includeTrash) {
+          includeSpamTrash = false
+        }
+      } else if (isOutlook && cutoffDate) {
+        listFilter = `receivedDateTime ge ${cutoffDate.toISOString()}`
+      }
 
       const records: RemoteMessageRecord[] = []
       let pageToken = params?.cursor
@@ -1686,7 +1761,9 @@ export function createMcpEmailSyncAdapter(
       for (let page = 0; page < MAX_PAGINATION_PAGES; page++) {
         const remaining = Math.max(1, maxMessages - records.length)
         const payload = await invokeOperation('listMessages', {
-          ...(params?.query ? { query: params.query } : {}),
+          ...(listQuery ? { query: listQuery } : {}),
+          ...(listFilter ? { filter: listFilter } : {}),
+          ...(includeSpamTrash !== undefined ? { includeSpamTrash } : {}),
           ...(pageToken ? { pageToken } : {}),
           maxResults: remaining
         })
@@ -1698,6 +1775,7 @@ export function createMcpEmailSyncAdapter(
             skipNonInboxSpecial: true
           })
           if (!normalized) continue
+          if (!includeTrash && normalized.folder === 'trash') continue
           records.push(normalized)
           if (records.length >= maxMessages) break
         }
@@ -1727,10 +1805,7 @@ export function createMcpEmailSyncAdapter(
           if (params?.shouldHydrate && !params.shouldHydrate(stub)) continue
           const detail = await fetchMessageDetail(stub.remoteId)
           if (detail) {
-            records[i] = {
-              ...stub,
-              ...detail
-            }
+            records[i] = mergeRemoteMessage(stub, detail)
           }
         }
       }
@@ -1860,8 +1935,38 @@ export function createMcpEmailSyncAdapter(
         patch.isStarred !== undefined
 
       if (hasModifyFields && session.matchedTools.modifyMessage) {
+        const modToolName = session.matchedTools.modifyMessage
+        const modDesc =
+          session.preset === 'composio-tool-router'
+            ? session.innerToolMap.get(modToolName)
+            : session.toolMap.get(modToolName)
+        const modProps = isPlainObject(modDesc?.inputSchema?.properties)
+          ? modDesc.inputSchema.properties
+          : {}
+        const modHasProps = Object.keys(modProps).length > 0
+        const acceptsMsg =
+          !modHasProps ||
+          [
+            'message_id',
+            'messageId',
+            'id',
+            'mail_id',
+            'mailId',
+            'ids',
+            'message_ids',
+            'messageIds'
+          ].some((k) => Object.prototype.hasOwnProperty.call(modProps, k))
+        const acceptsThread =
+          modHasProps &&
+          ['thread_id', 'threadId'].some((k) => Object.prototype.hasOwnProperty.call(modProps, k))
+        if (!acceptsMsg && acceptsThread && !patch.remoteThreadId) {
+          throw new Error(
+            `Tool "${modToolName}" requires a remoteThreadId, which is missing for message "${remoteId}".`
+          )
+        }
         await invokeOperation('modifyMessage', {
           messageId: remoteId,
+          ...(patch.remoteThreadId ? { threadId: patch.remoteThreadId } : {}),
           ...(addLabelIds.length > 0 ? { addLabelIds } : {}),
           ...(removeLabelIds.length > 0 ? { removeLabelIds } : {}),
           ...(patch.isRead !== undefined ? { isRead: patch.isRead } : {}),

@@ -473,8 +473,8 @@ describe('EmailSyncEngine', () => {
       expect(after.isRead).toBe(true)
       expect(after.folder).toBe('archive')
       expect(mock.modifyCalls).toEqual([
-        { remoteId: 'gm-10', patch: { isRead: true } },
-        { remoteId: 'gm-10', patch: { folder: 'archive' } }
+        { remoteId: 'gm-10', patch: { isRead: true, remoteThreadId: 'rthr_gm-10' } },
+        { remoteId: 'gm-10', patch: { folder: 'archive', remoteThreadId: 'rthr_gm-10' } }
       ])
       expect(syncStateStore.read().outbox).toHaveLength(0)
 

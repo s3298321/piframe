@@ -39,6 +39,7 @@ import {
 import type { EnqueueOutboxInput, SyncStateStore } from '../sync-state-store'
 import {
   EmailSyncAuthRequiredError,
+  mergeRemoteMessage,
   type EmailPullMessagesResult,
   type EmailSyncAdapter,
   type RemoteMessageRecord,
@@ -1054,7 +1055,7 @@ export class EmailSyncEngine {
       ) {
         const detail = await adapter.getMessage(hydrated.remoteId)
         if (detail) {
-          hydrated = { ...hydrated, ...detail }
+          hydrated = mergeRemoteMessage(hydrated, detail)
         }
       }
 
@@ -1098,22 +1099,32 @@ export class EmailSyncEngine {
       const seqBefore = this.accountMutationSeq.get(msgKey) ?? 0
       setFailingOpId(op.id)
 
+      const remoteThreadId =
+        op.remoteThreadId ?? this.store.getMessage(op.messageId)?.remoteThreadId
+      const threadPatch = remoteThreadId ? { remoteThreadId } : {}
+
       switch (op.kind) {
         case 'markRead':
           if (op.payload?.isRead !== undefined) {
-            await adapter.modifyMessage(remoteId, { isRead: op.payload.isRead })
+            await adapter.modifyMessage(remoteId, { isRead: op.payload.isRead, ...threadPatch })
           }
           break
         case 'toggleStar':
           if (op.payload?.isStarred !== undefined) {
-            await adapter.modifyMessage(remoteId, { isStarred: op.payload.isStarred })
+            await adapter.modifyMessage(remoteId, {
+              isStarred: op.payload.isStarred,
+              ...threadPatch
+            })
           }
           break
         case 'moveFolder':
           if (op.payload?.folder === 'trash') {
             await adapter.trashMessage(remoteId)
           } else if (op.payload?.folder) {
-            await adapter.modifyMessage(remoteId, { folder: op.payload.folder })
+            await adapter.modifyMessage(remoteId, {
+              folder: op.payload.folder,
+              ...threadPatch
+            })
           }
           break
         case 'trash':
@@ -1303,7 +1314,7 @@ export class EmailSyncEngine {
     if (hasBody) return record
     if (!this.needsBodyHydration(accountId, record.remoteId)) return record
     const detail = await adapter.getMessage(record.remoteId)
-    return detail ? { ...record, ...detail } : record
+    return detail ? mergeRemoteMessage(record, detail) : record
   }
 
   private getPendingOutboxMessageIds(accountId: string): Set<string> {

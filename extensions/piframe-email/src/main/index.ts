@@ -130,6 +130,18 @@ function optionalStringArray(obj: Record<string, unknown>, field: string): strin
   return value.map((item) => item.trim()).filter(Boolean)
 }
 
+function optionalAddressInput(
+  obj: Record<string, unknown>,
+  field: string
+): CreateDraftInput['to'] | undefined {
+  const value = obj[field]
+  if (value === undefined) return undefined
+  if (typeof value === 'string' || Array.isArray(value)) {
+    return value as CreateDraftInput['to']
+  }
+  throw new EmailValidationError(`Invalid "${field}" parameter: expected address string or array`)
+}
+
 function requireBoolean(obj: Record<string, unknown>, field: string): boolean {
   const value = obj[field]
   if (typeof value !== 'boolean') {
@@ -791,19 +803,28 @@ export function activate(ctx: PiframeMainContext): () => void {
   ctx.registerRpc('email.createDraft', (params) => {
     const activeStore = requireStore()
     const rec = requireObject(params, 'email.createDraft')
-    const input = rec as unknown as CreateDraftInput
-    const replyToMessageId = optionalString(rec, 'replyToMessageId')?.trim()
+    const replyToMessageId = optionalString(rec, 'replyToMessageId')?.trim() || undefined
     const replied = replyToMessageId ? activeStore.getMessage(replyToMessageId) : null
     const accountId =
       optionalString(rec, 'accountId')?.trim() || replied?.accountId || resolveDefaultAccountId()
 
-    const threadId = optionalString(rec, 'threadId')?.trim() || replied?.threadId
+    const threadId = optionalString(rec, 'threadId')?.trim() || replied?.threadId || undefined
     const remoteThreadId =
-      optionalString(rec, 'remoteThreadId')?.trim() || replied?.remoteThreadId
+      optionalString(rec, 'remoteThreadId')?.trim() || replied?.remoteThreadId || undefined
+    const to = optionalAddressInput(rec, 'to') ?? []
+    const cc = optionalAddressInput(rec, 'cc')
+    const bcc = optionalAddressInput(rec, 'bcc')
+    const subject = optionalString(rec, 'subject') ?? ''
+    const body = optionalString(rec, 'body') ?? ''
 
     const draft = activeStore.createDraft({
-      ...input,
       accountId,
+      to,
+      ...(cc !== undefined ? { cc } : {}),
+      ...(bcc !== undefined ? { bcc } : {}),
+      subject,
+      body,
+      ...(replyToMessageId ? { replyToMessageId } : {}),
       ...(threadId ? { threadId } : {}),
       ...(remoteThreadId ? { remoteThreadId } : {})
     })

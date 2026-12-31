@@ -634,4 +634,31 @@ describe('EmailStore', () => {
     expect(store.getDraft(personalDraft.id)?.status).toBe('draft')
     expect(store.listDrafts()).toHaveLength(1)
   })
+
+  it('rejects deleteDraft on sending/sent drafts and non-string subject/body in updateDraft', () => {
+    const store = new EmailStore(tmpDir)
+    store.createAccount({ id: 'work', name: 'Work', email: 'me@work.dev' })
+
+    const draft = store.createDraft({
+      accountId: 'work',
+      to: 'alice@example.com',
+      subject: 'Initial',
+      body: 'Body'
+    })
+
+    expect(() =>
+      store.updateDraft(draft.id, { subject: 123 as unknown as string })
+    ).toThrow(EmailValidationError)
+    expect(() =>
+      store.updateDraft(draft.id, { body: { text: 'nope' } as unknown as string })
+    ).toThrow(EmailValidationError)
+
+    store.setDraftStatus(draft.id, 'sending')
+    expect(() => store.deleteDraft(draft.id)).toThrow(EmailValidationError)
+    expect(store.getDraft(draft.id)?.status).toBe('sending')
+
+    store.setDraftStatus(draft.id, 'sent', { sentAt: '2026-12-31T05:00:00.000Z' })
+    expect(() => store.deleteDraft(draft.id)).toThrow(EmailValidationError)
+    expect(store.getDraft(draft.id)?.status).toBe('sent')
+  })
 })

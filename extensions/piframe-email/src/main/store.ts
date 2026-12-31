@@ -1532,9 +1532,15 @@ export class EmailStore {
       draft.bcc = parseAddressList(patch.bcc)
     }
     if (patch.subject !== undefined) {
+      if (typeof patch.subject !== 'string') {
+        throw new EmailValidationError('Draft subject must be a string')
+      }
       draft.subject = patch.subject
     }
     if (patch.body !== undefined) {
+      if (typeof patch.body !== 'string') {
+        throw new EmailValidationError('Draft body must be a string')
+      }
       draft.body = patch.body
     }
     if (patch.replyToMessageId === null) {
@@ -1596,6 +1602,9 @@ export class EmailStore {
     const draft = drafts.find((item) => item.id === safeId)
     if (!draft) {
       return { deleted: false }
+    }
+    if (draft.status === 'sent' || draft.status === 'sending') {
+      throw new EmailValidationError(`Cannot discard draft in status "${draft.status}"`)
     }
 
     draft.status = 'discarded'

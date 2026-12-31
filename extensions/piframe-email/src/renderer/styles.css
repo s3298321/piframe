@@ -837,6 +837,9 @@
 }
 
 .mail-html-body {
+  position: relative;
+  contain: layout paint;
+  isolation: isolate;
   font-size: 0.86rem;
   line-height: 1.55;
   color: var(--fg);

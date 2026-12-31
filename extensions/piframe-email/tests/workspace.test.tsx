@@ -870,4 +870,138 @@ describe('piframe-email workspace UI', () => {
     expect(container.textContent).toContain('Loaded Remote Thread')
     expect(container.textContent).toContain('Fetched directly by open_thread')
   })
+
+  it('uses email_send (not email_send_draft) in Ask Pi draft context', async () => {
+    const draft = makeDraft({ id: 'draft_ctx', subject: 'Launch Note', body: 'Ready to send.' })
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method, params) => {
+        if (method === 'email.getSnapshot') {
+          const rec = (params ?? {}) as { folder?: string }
+          return makeSnapshot({
+            threads: rec.folder === 'drafts' ? [] : [makeThread()],
+            drafts: [draft]
+          })
+        }
+        return undefined
+      }
+    })
+
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(<EmailApp ctx={mock.ctx} />)
+    })
+    await flushMicrotasks()
+
+    await act(async () => {
+      await mock.navigate('open_draft', { draftId: 'draft_ctx' })
+    })
+    await flushMicrotasks()
+
+    const askPiBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Ask Pi')
+    )
+    expect(askPiBtn).toBeTruthy()
+    await act(async () => {
+      askPiBtn!.click()
+    })
+
+    expect(mock.askAbout).toHaveBeenCalledTimes(1)
+    const context = String(mock.askAbout.mock.calls[0][0].meta?.context ?? '')
+    expect(context).toContain('email_send')
+    expect(context).not.toContain('email_send_draft')
+  })
+
+  it('scrubs obfuscated CSS remote images, strips position fixed/sticky, and enforces reading pane containment', () => {
+    const commentObfuscated = sanitizeEmailHtml(
+      '<div style="background-image: url/**/(https://tracker.example/c.gif); color: red">Hi</div>',
+      true
+    )
+    expect(commentObfuscated.blockedImageCount).toBe(1)
+    expect(commentObfuscated.html).not.toContain('tracker.example')
+    expect(commentObfuscated.html).toContain('color: red')
+
+    const escapeObfuscated = sanitizeEmailHtml(
+      '<div style="background-image: \\75 rl(https://tracker.example/e.gif); color: green">Hi</div>',
+      true
+    )
+    expect(escapeObfuscated.blockedImageCount).toBe(1)
+    expect(escapeObfuscated.html).not.toContain('tracker.example')
+    expect(escapeObfuscated.html).toContain('color: green')
+
+    const overlayFixed = sanitizeEmailHtml(
+      '<div style="position: fixed; top: 0; left: 0; width: 100%; color: blue">Overlay</div>' +
+        '<div style="pos\\69 tion: f\\69 xed !important">Escaped</div>' +
+        '<div style="position: sticky; top: 0">Sticky</div>',
+      true
+    )
+    expect(overlayFixed.html).not.toMatch(/position\s*:\s*fixed/i)
+    expect(overlayFixed.html).not.toMatch(/position\s*:\s*sticky/i)
+    expect(overlayFixed.html).toContain('color: blue')
+
+    const cssPath = path.resolve(import.meta.dirname, '..', 'src', 'renderer', 'styles.css')
+    const css = fs.readFileSync(cssPath, 'utf8')
+    const htmlBodyBlock = /\.mail-html-body\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(htmlBodyBlock).toContain('position: relative')
+    expect(htmlBodyBlock).toContain('contain: layout paint')
+    expect(htmlBodyBlock).toContain('isolation: isolate')
+    expect(htmlBodyBlock).toContain('overflow-x: auto')
+  })
+
+  it('clears stale Inbox selection and Archive button when archiving the open Inbox thread', async () => {
+    let archived = false
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'email.getSnapshot') {
+          return makeSnapshot({
+            threads: archived ? [] : [makeThread({ folder: 'inbox' })],
+            folderCounts: {
+              inbox: archived ? 0 : 1,
+              unread: archived ? 0 : 1,
+              starred: 0,
+              sent: 0,
+              drafts: 0,
+              archive: archived ? 1 : 0,
+              trash: 0
+            }
+          })
+        }
+        if (method === 'email.getThread') return [makeMessage({ folder: 'inbox' })]
+        if (method === 'email.archive') {
+          archived = true
+          return { count: 1, messages: [makeMessage({ folder: 'archive' })] }
+        }
+        if (method === 'email.markRead') return { count: 1, messages: [] }
+        return undefined
+      }
+    })
+
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(<EmailApp ctx={mock.ctx} />)
+    })
+    await flushMicrotasks()
+
+    const row = container.querySelector('.mail-thread-row') as HTMLButtonElement | null
+    expect(row).not.toBeNull()
+    await act(async () => {
+      row!.click()
+    })
+    await flushMicrotasks()
+
+    const archiveBtn = Array.from(container.querySelectorAll('.mail-reading-header button')).find(
+      (b) => b.textContent?.trim() === 'Archive'
+    ) as HTMLButtonElement | undefined
+    expect(archiveBtn).toBeTruthy()
+
+    await act(async () => {
+      archiveBtn!.click()
+    })
+    await flushMicrotasks()
+
+    const staleArchiveBtn = Array.from(
+      container.querySelectorAll('.mail-reading-header button')
+    ).find((b) => b.textContent?.trim() === 'Archive')
+    expect(staleArchiveBtn).toBeUndefined()
+    expect(container.textContent).toContain('Select a conversation')
+  })
 })

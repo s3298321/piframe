@@ -1624,3 +1624,218 @@ describe('Two-layer auth detection and false-positive immunity', () => {
     expect(probe.matchedTools.sendEmail).toBe('YAHOO_MAIL_SEND_EMAIL')
   })
 })
+
+describe('review hardening regressions', () => {
+  it('skips Outlook isDraft: true messages and preserves stub metadata when getMessage returns a partial payload', async () => {
+    const { mcp } = createMockMcp(OUTLOOK_TOOLS, (_server, toolName, args) => {
+      if (toolName === 'OUTLOOK_LIST_MESSAGES') {
+        return jsonResult({
+          value: [
+            {
+              id: 'ol_draft',
+              isDraft: true,
+              parentFolderId: 'AQMkADAwATM3ZmYAZS0x',
+              subject: 'Draft hidden by opaque folder id',
+              isRead: true
+            },
+            {
+              id: 'ol_sent_unread',
+              conversationId: 'conv_sent',
+              parentFolderName: 'Sent Items',
+              from: { emailAddress: { name: 'Me', address: 'me@contoso.com' } },
+              toRecipients: [{ emailAddress: { address: 'alice@contoso.com' } }],
+              subject: 'Proposal Sent',
+              bodyPreview: 'Stub preview',
+              receivedDateTime: '2026-12-20T09:00:00.000Z',
+              isRead: false,
+              flag: { flagStatus: 'flagged' }
+            }
+          ]
+        })
+      }
+      if (toolName === 'OUTLOOK_GET_MESSAGE') {
+        expect(args?.message_id).toBe('ol_sent_unread')
+        // Partial payload omitting folder, isRead, flag, date, subject, from, to
+        return jsonResult({
+          id: 'ol_sent_unread',
+          body: { contentType: 'Text', content: 'Full proposal body' }
+        })
+      }
+      throw new Error(`Unexpected tool: ${toolName}`)
+    })
+
+    const adapter = createMcpEmailSyncAdapter({
+      mcp,
+      serverName: 'outlook-mcp',
+      preset: 'composio-outlook'
+    })
+
+    const pulled = await adapter.pullMessages()
+    expect(pulled.messages).toHaveLength(1)
+    expect(pulled.messages[0]).toMatchObject({
+      remoteId: 'ol_sent_unread',
+      folder: 'sent',
+      isRead: false,
+      isStarred: true,
+      subject: 'Proposal Sent',
+      date: '2026-12-20T09:00:00.000Z',
+      from: { name: 'Me', email: 'me@contoso.com' },
+      to: [{ email: 'alice@contoso.com' }],
+      textBody: 'Full proposal body'
+    })
+  })
+
+  it('maps GMAIL_BATCH_MODIFY_MESSAGES ids[] and requires remoteThreadId for GMAIL_MODIFY_THREAD_LABELS', async () => {
+    const batchTools: ExtensionMcpToolDescriptor[] = [
+      {
+        name: 'GMAIL_BATCH_MODIFY_MESSAGES',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            user_id: { type: 'string' },
+            ids: { type: 'array', items: { type: 'string' } },
+            add_label_ids: { type: 'array', items: { type: 'string' } },
+            remove_label_ids: { type: 'array', items: { type: 'string' } }
+          }
+        }
+      }
+    ]
+    const batchMock = createMockMcp(batchTools, () => jsonResult({ successful: true, data: {} }))
+    const batchAdapter = createMcpEmailSyncAdapter({
+      mcp: batchMock.mcp,
+      serverName: 'gmail-batch',
+      preset: 'composio-gmail'
+    })
+    await batchAdapter.modifyMessage('gm_42', { isRead: true, isStarred: true })
+    expect(batchMock.callTool).toHaveBeenCalledWith(
+      'gmail-batch',
+      'GMAIL_BATCH_MODIFY_MESSAGES',
+      {
+        user_id: 'me',
+        ids: ['gm_42'],
+        add_label_ids: ['STARRED'],
+        remove_label_ids: ['UNREAD']
+      },
+      undefined
+    )
+
+    const threadTools: ExtensionMcpToolDescriptor[] = [
+      {
+        name: 'GMAIL_MODIFY_THREAD_LABELS',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            user_id: { type: 'string' },
+            thread_id: { type: 'string' },
+            add_label_ids: { type: 'array', items: { type: 'string' } },
+            remove_label_ids: { type: 'array', items: { type: 'string' } }
+          }
+        }
+      }
+    ]
+    const threadMock = createMockMcp(threadTools, () => jsonResult({ successful: true, data: {} }))
+    const threadAdapter = createMcpEmailSyncAdapter({
+      mcp: threadMock.mcp,
+      serverName: 'gmail-thread',
+      preset: 'composio-gmail'
+    })
+
+    // Missing remoteThreadId must fail instead of putting messageId into thread_id.
+    await expect(threadAdapter.modifyMessage('gm_42', { isRead: true })).rejects.toThrow(
+      /remoteThreadId/
+    )
+    expect(threadMock.callTool).not.toHaveBeenCalled()
+
+    await threadAdapter.modifyMessage('gm_42', {
+      isRead: true,
+      remoteThreadId: 'thr_real_99'
+    })
+    expect(threadMock.callTool).toHaveBeenCalledWith(
+      'gmail-thread',
+      'GMAIL_MODIFY_THREAD_LABELS',
+      {
+        user_id: 'me',
+        thread_id: 'thr_real_99',
+        remove_label_ids: ['UNREAD']
+      },
+      undefined
+    )
+  })
+
+  it('applies lookbackDays query/filter and skips Trash on default pullMessages while keeping Trash in searchMessages/getMessage', async () => {
+    const gmailMock = createMockMcp(GMAIL_TOOLS, (_server, toolName) => {
+      if (toolName === 'GMAIL_FETCH_EMAILS') {
+        return jsonResult({
+          successful: true,
+          data: {
+            messages: [
+              { id: 'gm_inbox', labelIds: ['INBOX'], snippet: 'Active' },
+              { id: 'gm_trash', labelIds: ['TRASH'], snippet: 'Trashed' }
+            ]
+          }
+        })
+      }
+      if (toolName === 'GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID') {
+        return jsonResult({
+          successful: true,
+          data: {
+            id: 'gm_trash',
+            labelIds: ['TRASH'],
+            payload: {
+              mimeType: 'text/plain',
+              body: { data: encodeBase64Url('Trashed body') }
+            }
+          }
+        })
+      }
+      throw new Error(`Unexpected tool: ${toolName}`)
+    })
+
+    const gmailAdapter = createMcpEmailSyncAdapter({
+      mcp: gmailMock.mcp,
+      serverName: 'gmail-mcp',
+      preset: 'composio-gmail'
+    })
+    const pulledGmail = await gmailAdapter.pullMessages({ lookbackDays: 7, hydrateBodies: false })
+    expect(pulledGmail.messages.map((m) => m.remoteId)).toEqual(['gm_inbox'])
+    const listArgs = gmailMock.callTool.mock.calls[0][2] as Record<string, unknown>
+    expect(String(listArgs.query)).toMatch(/^after:\d{4}\/\d{2}\/\d{2} -in:trash -in:spam$/)
+    expect(listArgs.include_spam_trash).toBe(false)
+
+    const searchedGmail = await gmailAdapter.searchMessages('Trashed', 10)
+    expect(searchedGmail.map((m) => m.remoteId)).toEqual(['gm_inbox', 'gm_trash'])
+    const fetchedTrash = await gmailAdapter.getMessage('gm_trash')
+    expect(fetchedTrash?.folder).toBe('trash')
+
+    const outlookMock = createMockMcp(OUTLOOK_TOOLS, (_server, toolName) => {
+      if (toolName === 'OUTLOOK_LIST_MESSAGES') {
+        return jsonResult({
+          value: [
+            {
+              id: 'ol_inbox',
+              parentFolderName: 'Inbox',
+              subject: 'Kept',
+              body: { contentType: 'Text', content: 'Inbox body' }
+            },
+            {
+              id: 'ol_trash',
+              parentFolderName: 'Deleted Items',
+              subject: 'Trashed',
+              body: { contentType: 'Text', content: 'Trash body' }
+            }
+          ]
+        })
+      }
+      throw new Error(`Unexpected tool: ${toolName}`)
+    })
+    const outlookAdapter = createMcpEmailSyncAdapter({
+      mcp: outlookMock.mcp,
+      serverName: 'outlook-mcp',
+      preset: 'composio-outlook'
+    })
+    const pulledOutlook = await outlookAdapter.pullMessages({ lookbackDays: 14 })
+    expect(pulledOutlook.messages.map((m) => m.remoteId)).toEqual(['ol_inbox'])
+    const olArgs = outlookMock.callTool.mock.calls[0][2] as Record<string, unknown>
+    expect(String(olArgs.filter)).toMatch(/^receivedDateTime ge \d{4}-\d{2}-\d{2}T/)
+  })
+})

@@ -90,42 +90,65 @@ function cssArgsMatchUrl(args: string, predicate: (url: string) => boolean): boo
     .some((tok) => Boolean(tok) && predicate(tok))
 }
 
+function normalizeCssForInspection(raw: string): string {
+  // Strip CSS comments (including unterminated trailing comment) and decode CSS backslash escapes.
+  const withoutComments = raw.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '')
+  return withoutComments.replace(
+    /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[\t\n\f\r ])?|(\r\n|[\n\r\f])|(.))/g,
+    (_match, hex: string | undefined, newline: string | undefined, ch: string | undefined) => {
+      if (hex) {
+        const code = parseInt(hex, 16)
+        if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+          return '\uFFFD'
+        }
+        return String.fromCodePoint(code)
+      }
+      if (newline) return ''
+      return ch ?? ''
+    }
+  )
+}
+
 function scrubCssRemoteImages(
   style: string,
   blockRemoteImages: boolean
-): { style: string; blockedCount: number } {
+): { style: string; blockedCount: number; didRewrite: boolean } {
+  const normalized = normalizeCssForInspection(style)
   let blockedCount = 0
+  let didRewrite = normalized !== style
   let out = ''
   let cursor = 0
   CSS_IMAGE_FN_RE.lastIndex = 0
   let match: RegExpExecArray | null
 
-  while ((match = CSS_IMAGE_FN_RE.exec(style)) !== null) {
+  while ((match = CSS_IMAGE_FN_RE.exec(normalized)) !== null) {
     const fnName = match[1]
     const nameOffset = match.index + match[0].toLowerCase().lastIndexOf(fnName.toLowerCase())
-    const openParenIdx = style.indexOf('(', nameOffset + fnName.length)
+    const openParenIdx = normalized.indexOf('(', nameOffset + fnName.length)
     if (openParenIdx < 0) continue
-    const closeParenIdx = findClosingParen(style, openParenIdx)
-    const args = style.slice(openParenIdx + 1, closeParenIdx)
+    const closeParenIdx = findClosingParen(normalized, openParenIdx)
+    const args = normalized.slice(openParenIdx + 1, closeParenIdx)
     const hasUnsafe = cssArgsMatchUrl(args, isUnsafeScheme)
     const hasRemote = cssArgsMatchUrl(args, isRemoteUrl)
 
-    out += style.slice(cursor, nameOffset)
+    out += normalized.slice(cursor, nameOffset)
     if (hasUnsafe) {
       out += 'none'
+      didRewrite = true
     } else if (blockRemoteImages && hasRemote) {
       blockedCount += 1
       out += 'none'
+      didRewrite = true
     } else {
-      out += style.slice(nameOffset, closeParenIdx + 1)
+      out += normalized.slice(nameOffset, closeParenIdx + 1)
     }
 
     cursor = closeParenIdx + 1
     CSS_IMAGE_FN_RE.lastIndex = cursor
   }
 
-  out += style.slice(cursor)
-  return { style: out, blockedCount }
+  out += normalized.slice(cursor)
+  return { style: out, blockedCount, didRewrite }
 }
 
 function countForbiddenRemoteMedia(html: string): number {
@@ -268,19 +291,28 @@ export function sanitizeEmailHtml(
       }
     }
 
-    // Scrub `url(...)`, `image-set(...)`, `-webkit-image-set(...)`, and `image(...)` in inline style attributes.
-    const style = el.getAttribute('style')
-    if (style && /(?:url|image-set|image)\s*\(/i.test(style)) {
-      const scrubbed = scrubCssRemoteImages(style, blockRemoteImages)
+    // Scrub CSS remote images (after comment stripping & escape decoding) and strip fixed/sticky positioning.
+    const rawStyle = el.getAttribute('style')
+    if (rawStyle) {
+      const scrubbed = scrubCssRemoteImages(rawStyle, blockRemoteImages)
       blockedImageCount += scrubbed.blockedCount
+      let strippedPosition = false
       const declarations = scrubbed.style
         .split(';')
         .map((decl) => decl.trim())
-        .filter((decl) => decl.length > 0 && !/:\s*none\s*$/i.test(decl))
-      if (declarations.length > 0) {
-        el.setAttribute('style', declarations.join('; '))
-      } else {
+        .filter((decl) => {
+          if (decl.length === 0) return false
+          if (scrubbed.didRewrite && /:\s*none\s*$/i.test(decl)) return false
+          if (/^position\s*:\s*(?:fixed|sticky)(?:\s*!\s*important)?$/i.test(decl)) {
+            strippedPosition = true
+            return false
+          }
+          return true
+        })
+      if (declarations.length === 0) {
         el.removeAttribute('style')
+      } else if (scrubbed.didRewrite || strippedPosition) {
+        el.setAttribute('style', declarations.join('; '))
       }
     }
 
