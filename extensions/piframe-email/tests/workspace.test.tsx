@@ -1,0 +1,694 @@
+// @vitest-environment jsdom
+import fs from 'node:fs'
+import path from 'node:path'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  EVENT_EMAIL_CHANGED,
+  EVENT_EMAIL_DRAFT_CHANGED,
+  EVENT_EMAIL_SYNC_STATUS,
+  EXTENSION_ID,
+  type EmailAccountView,
+  type EmailDraft,
+  type EmailMessageDetail,
+  type EmailSnapshot,
+  type EmailSyncSettings,
+  type EmailSyncStatusSnapshot,
+  type EmailThreadSummary,
+  type EmailUiSettings,
+  type ExtensionSettingsReadScope,
+  type ExtensionSettingsScope,
+  type WorkspaceExtensionContext
+} from '../src/shared/types'
+import { ReadingPane, sanitizeEmailHtml } from '../src/renderer/components/ReadingPane'
+import { EmailApp, mount } from '../src/renderer/workspace'
+
+declare global {
+  // eslint-disable-next-line no-var
+  var IS_REACT_ACT_ENVIRONMENT: boolean | undefined
+}
+
+const DEFAULT_UI_SETTINGS: EmailUiSettings = {
+  defaultView: 'inbox',
+  density: 'comfortable',
+  readingPaneLayout: 'right',
+  blockRemoteImages: true,
+  markReadOnOpen: true,
+  defaultSignature: ''
+}
+
+const DEFAULT_SYNC_SETTINGS: EmailSyncSettings = {
+  enabled: false,
+  accounts: [],
+  pollIntervalSeconds: 120,
+  autoPushOnChange: true,
+  lookbackDays: 30,
+  maxMessagesPerAccount: 100
+}
+
+const DEFAULT_SYNC_STATUS: EmailSyncStatusSnapshot = {
+  state: 'disabled',
+  enabled: false,
+  lastSyncedAt: null,
+  lastError: null,
+  pendingOutboxCount: 0,
+  accounts: {}
+}
+
+function makeAccount(overrides: Partial<EmailAccountView> = {}): EmailAccountView {
+  return {
+    id: 'acc_work',
+    name: 'Work',
+    email: 'alex@work.example',
+    color: '#5ea8ff',
+    visible: true,
+    isDefault: true,
+    unreadCount: 1,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    ...overrides
+  }
+}
+
+function makeThread(overrides: Partial<EmailThreadSummary> = {}): EmailThreadSummary {
+  return {
+    threadId: 'thr_1',
+    accountId: 'acc_work',
+    subject: 'Q1 Roadmap Review',
+    participants: [{ name: 'Sam Lee', email: 'sam@partner.example' }],
+    snippet: 'Sharing the updated draft before tomorrow.',
+    latestDate: '2026-12-30T15:00:00.000Z',
+    messageCount: 1,
+    unreadCount: 1,
+    isStarred: false,
+    hasAttachments: true,
+    folder: 'inbox',
+    labels: ['INBOX'],
+    messageIds: ['msg_1'],
+    ...overrides
+  }
+}
+
+function makeMessage(overrides: Partial<EmailMessageDetail> = {}): EmailMessageDetail {
+  return {
+    id: 'msg_1',
+    accountId: 'acc_work',
+    threadId: 'thr_1',
+    remoteId: 'rem_1',
+    remoteThreadId: 'rem_thr_1',
+    folder: 'inbox',
+    labels: ['INBOX'],
+    from: { name: 'Sam Lee', email: 'sam@partner.example' },
+    to: [{ name: 'Alex', email: 'alex@work.example' }],
+    subject: 'Q1 Roadmap Review',
+    snippet: 'Sharing the updated draft before tomorrow.',
+    date: '2026-12-30T15:00:00.000Z',
+    isRead: false,
+    isStarred: false,
+    hasAttachments: false,
+    textBody: 'Sharing the updated draft before tomorrow.',
+    htmlBody:
+      '<p>Hello! Check <a href="https://example.com/docs">the docs</a>.</p><img src="https://tracker.example/p.gif" alt="pixel">',
+    updatedAt: '2026-12-30T15:00:00.000Z',
+    ...overrides
+  }
+}
+
+function makeDraft(overrides: Partial<EmailDraft> = {}): EmailDraft {
+  return {
+    id: 'draft_1',
+    accountId: 'acc_work',
+    to: [{ name: 'Sam Lee', email: 'sam@partner.example' }],
+    cc: [],
+    bcc: [],
+    subject: 'Re: Q1 Roadmap Review',
+    body: 'Thanks Sam, looks good to me.',
+    status: 'draft',
+    createdAt: '2026-12-30T16:00:00.000Z',
+    updatedAt: '2026-12-30T16:00:00.000Z',
+    ...overrides
+  }
+}
+
+function makeSnapshot(overrides: Partial<EmailSnapshot> = {}): EmailSnapshot {
+  return {
+    accounts: overrides.accounts ?? [makeAccount()],
+    threads: overrides.threads ?? [makeThread()],
+    drafts: overrides.drafts ?? [makeDraft()],
+    folderCounts: overrides.folderCounts ?? {
+      inbox: 1,
+      unread: 1,
+      starred: 0,
+      sent: 0,
+      drafts: 1,
+      archive: 0,
+      trash: 0
+    },
+    syncStatus: overrides.syncStatus ?? DEFAULT_SYNC_STATUS,
+    uiSettings: overrides.uiSettings ?? DEFAULT_UI_SETTINGS,
+    syncSettings: overrides.syncSettings ?? DEFAULT_SYNC_SETTINGS,
+    generatedAt: overrides.generatedAt ?? '2026-12-30T17:00:00.000Z'
+  }
+}
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function createMockWorkspaceContext(options: {
+  rpcImpl: (method: string, params?: unknown) => Promise<unknown> | unknown
+}) {
+  const eventListeners = new Set<
+    (event: { extensionId: string; event: string; payload?: unknown }) => void
+  >()
+  const navListeners = new Set<
+    (command: { action: string; payload?: unknown }) => Promise<unknown> | unknown
+  >()
+  const askAbout = vi.fn()
+  const openChat = vi.fn()
+  const onOpenSettings = vi.fn()
+  const onOpenExternal = vi.fn(async () => {})
+  const rpcCall = vi.fn(async <T = unknown>(method: string, params?: unknown): Promise<T> => {
+    return (await options.rpcImpl(method, params)) as T
+  })
+
+  const userMap = new Map<string, unknown>()
+  const projectMap = new Map<string, unknown>()
+
+  const ctx: WorkspaceExtensionContext = {
+    kind: 'workspace',
+    extensionId: EXTENSION_ID,
+    workspaceId: 'email',
+    vaultPath: '/tmp/test-vault',
+    theme: { theme: 'bond', effectiveAppearance: 'dark', reducedTransparency: false },
+    textScale: 1,
+    vault: {
+      getTree: async () => [],
+      watch: () => () => {}
+    },
+    rpc: {
+      call: rpcCall as WorkspaceExtensionContext['rpc']['call'],
+      onEvent(handler) {
+        eventListeners.add(handler)
+        return () => eventListeners.delete(handler)
+      }
+    },
+    settings: {
+      getAll: async (scope: ExtensionSettingsReadScope = 'effective') => {
+        if (scope === 'user') return Object.fromEntries(userMap)
+        if (scope === 'project') return Object.fromEntries(projectMap)
+        return { ...Object.fromEntries(userMap), ...Object.fromEntries(projectMap) }
+      },
+      get: async <T = unknown>(key: string, scope: ExtensionSettingsReadScope = 'effective') => {
+        if (scope === 'user') return userMap.get(key) as T | undefined
+        if (scope === 'project') return projectMap.get(key) as T | undefined
+        return (projectMap.has(key) ? projectMap.get(key) : userMap.get(key)) as T | undefined
+      },
+      set: async (key: string, value: unknown, scope: ExtensionSettingsScope = 'project') => {
+        ;(scope === 'project' ? projectMap : userMap).set(key, value)
+      },
+      delete: async (key: string, scope: ExtensionSettingsScope = 'project') => {
+        ;(scope === 'project' ? projectMap : userMap).delete(key)
+      },
+      reset: async (scope: ExtensionSettingsScope = 'project') => {
+        ;(scope === 'project' ? projectMap : userMap).clear()
+      }
+    },
+    navigation: {
+      onNavigate(handler) {
+        navListeners.add(handler)
+        return () => navListeners.delete(handler)
+      }
+    },
+    chat: {
+      askAbout,
+      openChat
+    },
+    onThemeChange: () => () => {},
+    onTextScaleChange: () => () => {},
+    onUpdateTextScale: () => {},
+    onRevealInFinder: () => {},
+    onOpenExternal,
+    onSelectFile: () => {},
+    onOpenWorkspace: () => {},
+    onOpenSettings
+  }
+
+  return {
+    ctx,
+    rpcCall,
+    askAbout,
+    openChat,
+    onOpenSettings,
+    onOpenExternal,
+    emit(event: string, payload?: unknown) {
+      for (const listener of eventListeners) {
+        listener({ extensionId: EXTENSION_ID, event, payload })
+      }
+    },
+    async navigate(action: string, payload?: unknown) {
+      let last: unknown
+      for (const listener of navListeners) {
+        last = await listener({ action, payload })
+      }
+      return last
+    }
+  }
+}
+
+async function flushMicrotasks(ticks = 4): Promise<void> {
+  for (let i = 0; i < ticks; i++) {
+    await act(async () => {
+      await Promise.resolve()
+    })
+  }
+}
+
+describe('piframe-email workspace UI', () => {
+  let container: HTMLDivElement
+  let root: Root | null = null
+
+  beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    container = document.createElement('div')
+    document.body.appendChild(container)
+  })
+
+  afterEach(() => {
+    if (root) {
+      act(() => {
+        root?.unmount()
+      })
+      root = null
+    }
+    container.remove()
+    document.body.innerHTML = ''
+    document.head.querySelectorAll('#piframe-email-styles').forEach((el) => el.remove())
+    vi.restoreAllMocks()
+  })
+
+  it('retains in-flight snapshot data when an email.syncStatus event resolves first (out-of-order RPC regression)', async () => {
+    const snapshotDeferred = createDeferred<EmailSnapshot>()
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'email.getSnapshot') return snapshotDeferred.promise
+        if (method === 'email.getThread') return [makeMessage()]
+        return undefined
+      }
+    })
+
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(<EmailApp ctx={mock.ctx} />)
+    })
+
+    const fresherSyncStatus: EmailSyncStatusSnapshot = {
+      state: 'auth_required',
+      enabled: true,
+      lastSyncedAt: '2026-12-30T17:05:00.000Z',
+      lastError: 'OAuth token expired',
+      pendingOutboxCount: 2,
+      accounts: {
+        acc_work: {
+          accountId: 'acc_work',
+          state: 'auth_required',
+          enabled: true,
+          serverName: 'composio-gmail',
+          resolvedPreset: 'composio-gmail',
+          toolkit: 'gmail',
+          lastSyncedAt: '2026-12-30T17:05:00.000Z',
+          lastError: 'OAuth token expired',
+          authLayer: 'toolkit',
+          connectUrl: 'https://connect.example/auth',
+          nextRetryAt: null,
+          pendingOutboxCount: 2
+        }
+      }
+    }
+
+    await act(async () => {
+      mock.emit(EVENT_EMAIL_SYNC_STATUS, fresherSyncStatus)
+    })
+
+    await act(async () => {
+      snapshotDeferred.resolve(
+        makeSnapshot({
+          threads: [makeThread({ subject: 'Delayed Snapshot Thread' })],
+          syncStatus: DEFAULT_SYNC_STATUS
+        })
+      )
+    })
+    await flushMicrotasks()
+
+    expect(container.textContent).toContain('Delayed Snapshot Thread')
+    const syncBtn = container.querySelector('.mail-sync-trigger') as HTMLButtonElement | null
+    expect(syncBtn?.getAttribute('aria-label')).toContain('Auth required')
+  })
+
+  it('sanitizes dangerous HTML, blocks remote images by default, toggles them on click, and routes safe links via onOpenExternal', async () => {
+    const dirtyHtml = [
+      '<p>Hello</p>',
+      '<script>alert("xss")</script>',
+      '<iframe src="https://evil.example/frame"></iframe>',
+      '<object data="https://evil.example/obj"></object>',
+      '<form action="https://evil.example/submit"><input name="pw" /></form>',
+      '<img src="x" onerror="alert(1)" />',
+      '<img src="https://tracker.example/p.gif" alt="pixel" />',
+      '<a href="javascript:alert(2)">Bad Link</a>',
+      '<a href="https://example.com/docs">Safe Link</a>'
+    ].join('')
+
+    const blocked = sanitizeEmailHtml(dirtyHtml, true)
+    expect(blocked.blockedImageCount).toBe(1)
+    expect(blocked.html).not.toMatch(/<script/i)
+    expect(blocked.html).not.toMatch(/<iframe/i)
+    expect(blocked.html).not.toMatch(/<object/i)
+    expect(blocked.html).not.toMatch(/<form/i)
+    expect(blocked.html).not.toMatch(/onerror/i)
+    expect(blocked.html).not.toMatch(/javascript:/i)
+    expect(blocked.html).not.toContain('tracker.example')
+
+    const allowed = sanitizeEmailHtml(dirtyHtml, false)
+    expect(allowed.blockedImageCount).toBe(0)
+    expect(allowed.html).toContain('https://tracker.example/p.gif')
+    expect(allowed.html).not.toMatch(/<script/i)
+    expect(allowed.html).not.toMatch(/onerror/i)
+    expect(allowed.html).not.toMatch(/javascript:/i)
+
+    const cssBgBlocked = sanitizeEmailHtml(
+      '<div style="background-image: url(https://tracker.example/bg.png); color: red">Hi</div>',
+      true
+    )
+    expect(cssBgBlocked.blockedImageCount).toBe(1)
+    expect(cssBgBlocked.html).not.toContain('tracker.example')
+
+    const dataImg = sanitizeEmailHtml('<img src="data:image/png;base64,AAAA" alt="inline" />', true)
+    expect(dataImg.html).not.toContain('data:image')
+
+    const onOpenExternal = vi.fn(async () => {})
+    const thread = makeThread()
+    const message = makeMessage()
+
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(
+        <ReadingPane
+          thread={thread}
+          messages={[message]}
+          account={makeAccount()}
+          loading={false}
+          blockRemoteImages={true}
+          onReply={vi.fn()}
+          onToggleStar={vi.fn()}
+          onToggleRead={vi.fn()}
+          onArchive={vi.fn()}
+          onTrash={vi.fn()}
+          onMoveToInbox={vi.fn()}
+          onAskPi={vi.fn()}
+          onOpenExternal={onOpenExternal}
+        />
+      )
+    })
+
+    expect(container.textContent).toContain('Remote images hidden (1)')
+    expect(container.querySelector('.mail-html-body img[src^="https://"]')).toBeNull()
+
+    const link = container.querySelector('.mail-html-body a[href="https://example.com/docs"]') as HTMLAnchorElement
+    expect(link).not.toBeNull()
+    await act(async () => {
+      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+    expect(onOpenExternal).toHaveBeenCalledWith('https://example.com/docs')
+
+    const showImagesBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Show remote images')
+    )
+    expect(showImagesBtn).toBeTruthy()
+    await act(async () => {
+      showImagesBtn!.click()
+    })
+    expect(container.querySelector('.mail-html-body img[src="https://tracker.example/p.gif"]')).not.toBeNull()
+  })
+
+  it('guards window keyboard shortcuts when parked inside [inert] and handles them when active', async () => {
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'email.getSnapshot') return makeSnapshot()
+        if (method === 'email.getThread') return [makeMessage()]
+        if (method === 'email.archive') return { count: 1, messages: [] }
+        if (method === 'email.trash') return { count: 1, messages: [] }
+        if (method === 'email.toggleStar') return makeMessage({ isStarred: true })
+        if (method === 'email.markRead') return { count: 1, messages: [] }
+        return undefined
+      }
+    })
+
+    const inertWrapper = document.createElement('div')
+    inertWrapper.setAttribute('inert', '')
+    container.appendChild(inertWrapper)
+
+    root = createRoot(inertWrapper)
+    await act(async () => {
+      root!.render(<EmailApp ctx={mock.ctx} />)
+    })
+    await flushMicrotasks()
+
+    // Select the thread first so r, e, # would act if unguarded
+    const threadRow = inertWrapper.querySelector('.mail-thread-row') as HTMLButtonElement | null
+    expect(threadRow).not.toBeNull()
+    await act(async () => {
+      threadRow!.click()
+    })
+    await flushMicrotasks()
+    mock.rpcCall.mockClear()
+
+    for (const key of ['c', 'r', 'e', '#']) {
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      })
+    }
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(mock.rpcCall.mock.calls.some(([m]) => m === 'email.archive')).toBe(false)
+    expect(mock.rpcCall.mock.calls.some(([m]) => m === 'email.trash')).toBe(false)
+
+    // Now unpark the view
+    inertWrapper.removeAttribute('inert')
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true, cancelable: true }))
+    })
+    await flushMicrotasks()
+    expect(mock.rpcCall).toHaveBeenCalledWith('email.archive', {
+      threadId: 'thr_1',
+      accountId: 'acc_work'
+    })
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '#', bubbles: true, cancelable: true }))
+    })
+    await flushMicrotasks()
+    expect(mock.rpcCall).toHaveBeenCalledWith('email.trash', {
+      threadId: 'thr_1',
+      accountId: 'acc_work'
+    })
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }))
+    })
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.textContent).toContain('New Message')
+  })
+
+  it('handles @piframe/navigation open_draft command and Ask Pi rich quote metadata', async () => {
+    const draft = makeDraft({ id: 'draft_42', subject: 'Budget Follow-up' })
+    const message = makeMessage()
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method, params) => {
+        if (method === 'email.getSnapshot') {
+          const rec = (params ?? {}) as { folder?: string }
+          return makeSnapshot({
+            threads: rec.folder === 'drafts' ? [] : [makeThread()],
+            drafts: [draft]
+          })
+        }
+        if (method === 'email.getThread') return [message]
+        return undefined
+      }
+    })
+
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(<EmailApp ctx={mock.ctx} />)
+    })
+    await flushMicrotasks()
+
+    // Select thread and click Ask Pi
+    const threadRow = container.querySelector('.mail-thread-row') as HTMLButtonElement | null
+    expect(threadRow).not.toBeNull()
+    await act(async () => {
+      threadRow!.click()
+    })
+    await flushMicrotasks()
+
+    const askPiBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Ask Pi')
+    )
+    expect(askPiBtn).toBeTruthy()
+    await act(async () => {
+      askPiBtn!.click()
+    })
+
+    expect(mock.askAbout).toHaveBeenCalledTimes(1)
+    const quote = mock.askAbout.mock.calls[0][0]
+    expect(quote.source).toBe('extension')
+    expect(quote.meta?.label).toBe('Email: Q1 Roadmap Review')
+    expect(String(quote.meta?.context)).toContain('thr_1')
+    expect(String(quote.meta?.context)).toContain('acc_work')
+    expect(String(quote.meta?.context)).toContain('msg_1')
+    expect(mock.openChat).toHaveBeenCalledTimes(1)
+
+    // Dispatch direct open_draft navigation command
+    await act(async () => {
+      const result = await mock.navigate('open_draft', { draftId: 'draft_42' })
+      expect(result).toEqual({ ok: true })
+    })
+    await flushMicrotasks()
+
+    const draftRadio = Array.from(container.querySelectorAll('[role="radio"]')).find((el) =>
+      el.textContent?.includes('Drafts')
+    )
+    expect(draftRadio?.getAttribute('aria-checked')).toBe('true')
+    const subjectInput = container.querySelector(
+      '.mail-draft-pane input[aria-label="Draft subject"]'
+    ) as HTMLInputElement | null
+    expect(subjectInput?.value).toBe('Budget Follow-up')
+
+    // Live email.draftChanged refreshes draft when clean
+    await act(async () => {
+      mock.emit(EVENT_EMAIL_DRAFT_CHANGED, { draftId: 'draft_42' })
+      mock.emit(EVENT_EMAIL_CHANGED, { reason: 'draft_changed' })
+    })
+    await flushMicrotasks()
+    expect(mock.rpcCall.mock.calls.filter(([m]) => m === 'email.getSnapshot').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('supports Search on server button when query is active and sidebar account actions', async () => {
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method, params) => {
+        if (method === 'email.getSnapshot') return makeSnapshot()
+        if (method === 'email.getThread') return [makeMessage()]
+        if (method === 'email.searchRemote') return []
+        if (method === 'email.updateAccount') {
+          const p = params as { id: string; visible?: boolean }
+          return makeAccount({ id: p.id, visible: p.visible ?? true })
+        }
+        return undefined
+      }
+    })
+
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(<EmailApp ctx={mock.ctx} />)
+    })
+    await flushMicrotasks()
+
+    // Click + button in sidebar Accounts section to open Settings
+    const addAccBtn = container.querySelector('button[aria-label="Add email account"]') as HTMLButtonElement
+    expect(addAccBtn).not.toBeNull()
+    await act(async () => {
+      addAccBtn.click()
+    })
+    expect(mock.onOpenSettings).toHaveBeenCalledWith('ext:piframe-email:email')
+
+    // Toggle account visibility dot
+    const toggleBtn = container.querySelector(
+      'button[aria-label="Toggle visibility for Work"]'
+    ) as HTMLButtonElement
+    expect(toggleBtn).not.toBeNull()
+    await act(async () => {
+      toggleBtn.click()
+    })
+    await flushMicrotasks()
+    expect(mock.rpcCall).toHaveBeenCalledWith('email.updateAccount', {
+      id: 'acc_work',
+      visible: false
+    })
+
+    // Trigger search via / shortcut and click Search on server
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    })
+    const searchInput = container.querySelector('input[type="search"]') as HTMLInputElement
+    expect(searchInput).not.toBeNull()
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(searchInput, 'roadmap')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await flushMicrotasks()
+
+    const remoteSearchBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Search on server')
+    )
+    expect(remoteSearchBtn).toBeTruthy()
+    await act(async () => {
+      remoteSearchBtn!.click()
+    })
+    await flushMicrotasks()
+    expect(mock.rpcCall).toHaveBeenCalledWith('email.searchRemote', { query: 'roadmap' })
+  })
+
+  it('ref-counts #piframe-email-styles on mount and removes it on unmount', async () => {
+    const mock = createMockWorkspaceContext({
+      rpcImpl: (method) => {
+        if (method === 'email.getSnapshot') return makeSnapshot()
+        return undefined
+      }
+    })
+    const el1 = document.createElement('div')
+    const el2 = document.createElement('div')
+    document.body.append(el1, el2)
+
+    let unmount1!: () => void
+    let unmount2!: () => void
+    await act(async () => {
+      unmount1 = mount(el1, mock.ctx)
+      unmount2 = mount(el2, mock.ctx)
+    })
+    expect(document.head.querySelectorAll('#piframe-email-styles').length).toBe(1)
+
+    act(() => unmount1())
+    expect(document.head.querySelectorAll('#piframe-email-styles').length).toBe(1)
+
+    act(() => unmount2())
+    expect(document.head.querySelectorAll('#piframe-email-styles').length).toBe(0)
+    el1.remove()
+    el2.remove()
+  })
+
+  it('satisfies CSS glass-shell, button border, disabled opacity, and zero hardcoded hex invariants', () => {
+    const cssPath = path.resolve(import.meta.dirname, '..', 'src', 'renderer', 'styles.css')
+    const css = fs.readFileSync(cssPath, 'utf8')
+
+    expect(css).toContain('var(--pill-header-height')
+    expect(css).toContain('border: 1px solid var(--border)')
+    expect(css).toContain('background-clip: padding-box')
+    expect(css).toContain('opacity: 1')
+    expect(css).toContain('color-mix(')
+    expect(css).toContain(':where(')
+    expect(css).toContain('.mail-settings')
+    expect(css).toContain('var(--glass-card-bg)')
+    expect(css).toContain('var(--glass-card-border)')
+    // Zero hardcoded hex color literals anywhere in stylesheet (including comments)
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
+  })
+})
