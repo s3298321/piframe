@@ -8,6 +8,7 @@ import path from 'node:path'
 import {
   CF_ICON_SET_COUNTS,
   MODELED_CF_TYPES,
+  addChart,
   addConditionalFormat,
   addSheet,
   applyRangeBorders,
@@ -24,6 +25,7 @@ import {
   copyRangeWithFormulaShift,
   createTable,
   defineName,
+  deleteChart,
   deleteCols,
   deleteConditionalFormat,
   deleteDefinedName,
@@ -57,6 +59,7 @@ import {
   recalculateWorkbook,
   renameSheet,
   reorderSheet,
+  resolveChartData,
   resolveValidationListOptions,
   setAutoFilterColumnFilter,
   setCellsBatch,
@@ -72,6 +75,7 @@ import {
   toggleMergeRange,
   unhideCols,
   unhideRows,
+  updateChart,
   updateConditionalFormat,
   updateDefinedName,
   updateTable,
@@ -103,6 +107,12 @@ import type {
   SpreadsheetCfOperator,
   SpreadsheetCfValueObject,
   SpreadsheetCfValueObjectType,
+  SpreadsheetChart,
+  SpreadsheetChartAnchor,
+  SpreadsheetChartGrouping,
+  SpreadsheetChartLegendPosition,
+  SpreadsheetChartSeries,
+  SpreadsheetChartType,
   SpreadsheetColumnFilter,
   SpreadsheetConditionalFormatRule,
   SpreadsheetConditionalFormatRuleType,
@@ -833,9 +843,205 @@ function formatTableSummaryLine(
   ].join('\n')
 }
 
+const VALID_CHART_TYPES: ReadonlySet<SpreadsheetChartType> = new Set([
+  'column',
+  'bar',
+  'line',
+  'area',
+  'pie',
+  'doughnut',
+  'scatter',
+  'combo'
+])
+
+const VALID_CHART_GROUPINGS: ReadonlySet<SpreadsheetChartGrouping> = new Set([
+  'clustered',
+  'stacked',
+  'percentStacked',
+  'standard'
+])
+
+const VALID_LEGEND_POSITIONS: ReadonlySet<SpreadsheetChartLegendPosition> = new Set([
+  'top',
+  'bottom',
+  'left',
+  'right',
+  'none'
+])
+
+function formatChartAnchorRange(anchor: SpreadsheetChartAnchor): string {
+  return formatRangeRef({
+    startRow: anchor.fromRow,
+    startCol: anchor.fromCol,
+    endRow: anchor.toRow,
+    endCol: anchor.toCol
+  })
+}
+
+function parseChartAnchorRange(raw: string): SpreadsheetChartAnchor | null {
+  const parsed = parseRangeRef(raw.trim())
+  if (!parsed) return null
+  return {
+    fromCol: parsed.startCol,
+    fromRow: parsed.startRow,
+    fromColOffPx: 0,
+    fromRowOffPx: 0,
+    toCol: parsed.endCol,
+    toRow: parsed.endRow,
+    toColOffPx: 0,
+    toRowOffPx: 0
+  }
+}
+
+function formatChartSummaryLine(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  chart: SpreadsheetChart,
+  detailed: boolean
+): string {
+  const sheetName = wb.sheets[sheetIndex]?.name ?? `Sheet${sheetIndex + 1}`
+  const anchorStr = formatChartAnchorRange(chart.anchor)
+  const label = chart.title || chart.id
+  const typeDesc = chart.unsupportedType
+    ? `unsupported: ${chart.unsupportedType}`
+    : chart.grouping
+      ? `${chart.type} (${chart.grouping})`
+      : chart.type
+
+  if (!detailed) {
+    return `- **${label}** (${sheetName} \`${anchorStr}\`, ${typeDesc}, ${chart.series.length} series)`
+  }
+
+  const resolved = resolveChartData(wb, sheetIndex, chart, 'light')
+  const metaFlags: string[] = [typeDesc]
+  if (chart.legendPosition && chart.legendPosition !== 'none') {
+    metaFlags.push(`legend: ${chart.legendPosition}`)
+  }
+  if (chart.xAxisTitle) metaFlags.push(`xAxis: "${chart.xAxisTitle}"`)
+  if (chart.yAxisTitle) metaFlags.push(`yAxis: "${chart.yAxisTitle}"`)
+  if (chart.showDataLabels) metaFlags.push('dataLabels')
+  if (chart.plotVisibleOnly === false) metaFlags.push('includesHidden')
+
+  const lines: string[] = [
+    `- **${label}** (id: ${chart.id}, Sheet "${sheetName}", anchor \`${anchorStr}\`) [${metaFlags.join('; ')}]`
+  ]
+  if (chart.unsupportedType) {
+    lines.push(`  - _(Unsupported chart type \`${chart.unsupportedType}\` — preserved verbatim on save)_`)
+  } else {
+    for (let i = 0; i < chart.series.length; i++) {
+      const s = chart.series[i]!
+      const rs = resolved.series[i]
+      const refs: string[] = []
+      if (s.xValuesFormula) refs.push(`x: \`${s.xValuesFormula}\``)
+      if (s.categoriesFormula) refs.push(`cat: \`${s.categoriesFormula}\``)
+      if (s.valuesFormula) refs.push(`val: \`${s.valuesFormula}\``)
+      if (s.chartType) refs.push(`as ${s.chartType}`)
+      const sampleVals = (rs?.values ?? [])
+        .slice(0, 5)
+        .map((v) => (v === null ? 'null' : String(v)))
+      const preview =
+        sampleVals.length > 0
+          ? ` → [${sampleVals.join(', ')}${(rs?.values.length ?? 0) > 5 ? ', …' : ''}]`
+          : ''
+      lines.push(
+        `  - Series ${i + 1}: **${rs?.name ?? s.name ?? `Series ${i + 1}`}** (${refs.join(', ') || 'cached'})${preview}`
+      )
+    }
+  }
+  return lines.join('\n')
+}
+
+function parseChartSeriesInput(
+  rawSeries: unknown,
+  label: string
+): Array<Omit<SpreadsheetChartSeries, 'id'> & { id?: string }> {
+  if (!Array.isArray(rawSeries)) {
+    throw new Error(`${label}: "series" must be an array of series objects.`)
+  }
+  return rawSeries.map((entry, idx) => {
+    if (!isRecord(entry)) {
+      throw new Error(`${label}: series[${idx}] must be an object.`)
+    }
+    const comboType = entry.chartType
+    if (
+      comboType !== undefined &&
+      comboType !== 'column' &&
+      comboType !== 'line' &&
+      comboType !== 'area'
+    ) {
+      throw new Error(`${label}: series[${idx}].chartType must be "column", "line", or "area".`)
+    }
+    return {
+      ...(typeof entry.id === 'string' && entry.id.trim() ? { id: entry.id.trim() } : {}),
+      ...(typeof entry.name === 'string' && entry.name.trim() ? { name: entry.name.trim() } : {}),
+      ...(typeof entry.nameFormula === 'string' && entry.nameFormula.trim()
+        ? { nameFormula: entry.nameFormula.trim().replace(/^=/, '') }
+        : {}),
+      ...(typeof entry.categoriesFormula === 'string' && entry.categoriesFormula.trim()
+        ? { categoriesFormula: entry.categoriesFormula.trim().replace(/^=/, '') }
+        : {}),
+      ...(typeof entry.valuesFormula === 'string' && entry.valuesFormula.trim()
+        ? { valuesFormula: entry.valuesFormula.trim().replace(/^=/, '') }
+        : {}),
+      ...(typeof entry.xValuesFormula === 'string' && entry.xValuesFormula.trim()
+        ? { xValuesFormula: entry.xValuesFormula.trim().replace(/^=/, '') }
+        : {}),
+      ...(comboType !== undefined ? { chartType: comboType } : {}),
+      ...(typeof entry.color === 'string' && entry.color.trim() ? { color: entry.color.trim() } : {}),
+      ...(typeof entry.smooth === 'boolean' ? { smooth: entry.smooth } : {}),
+      ...(typeof entry.showMarkers === 'boolean' ? { showMarkers: entry.showMarkers } : {})
+    }
+  })
+}
+
+function findChartTarget(
+  wb: SpreadsheetWorkbookData,
+  sheetIdx: number,
+  rawOp: Record<string, unknown>,
+  label: string
+): { sheetIndex: number; chart: SpreadsheetChart } {
+  const chartId = typeof rawOp.chartId === 'string' ? rawOp.chartId.trim() : ''
+  const titleNeedle = typeof rawOp.title === 'string' ? rawOp.title.trim().toLowerCase() : ''
+
+  if (chartId) {
+    // Search target sheet first, then all sheets
+    const onSheet = (wb.sheets[sheetIdx]?.charts ?? []).find((c) => c.id === chartId)
+    if (onSheet) return { sheetIndex: sheetIdx, chart: onSheet }
+    for (let i = 0; i < wb.sheets.length; i++) {
+      const found = (wb.sheets[i]?.charts ?? []).find((c) => c.id === chartId)
+      if (found) return { sheetIndex: i, chart: found }
+    }
+    throw new Error(`${label}: chart "${chartId}" was not found.`)
+  }
+
+  if (titleNeedle) {
+    const onSheet = (wb.sheets[sheetIdx]?.charts ?? []).find(
+      (c) => (c.title ?? '').trim().toLowerCase() === titleNeedle
+    )
+    if (onSheet) return { sheetIndex: sheetIdx, chart: onSheet }
+    for (let i = 0; i < wb.sheets.length; i++) {
+      const found = (wb.sheets[i]?.charts ?? []).find(
+        (c) => (c.title ?? '').trim().toLowerCase() === titleNeedle
+      )
+      if (found) return { sheetIndex: i, chart: found }
+    }
+    throw new Error(`${label}: chart titled "${rawOp.title}" was not found.`)
+  }
+
+  throw new Error(`${label}: requires "chartId" (or matching "title").`)
+}
+
 export interface ExcelReadParams {
   path: string
-  mode?: 'table' | 'overview' | 'cells' | 'validations' | 'conditionalFormats' | 'definedNames' | 'tables'
+  mode?:
+    | 'table'
+    | 'overview'
+    | 'cells'
+    | 'validations'
+    | 'conditionalFormats'
+    | 'definedNames'
+    | 'tables'
+    | 'charts'
   sheet?: string | number
   range?: string
   rowOffset?: number
@@ -864,9 +1070,9 @@ export const EXCEL_READ_PARAMETERS: Record<string, unknown> = {
     },
     mode: {
       type: 'string',
-      enum: ['table', 'overview', 'cells', 'validations', 'conditionalFormats', 'definedNames', 'tables'],
+      enum: ['table', 'overview', 'cells', 'validations', 'conditionalFormats', 'definedNames', 'tables', 'charts'],
       description:
-        'View mode: "table" (default, Markdown grid with explicit Row & A/B/C headers), "overview" (sheet metadata, bounds, merges, AutoFilter, tables, validation, conditional format & defined name summaries), "cells" (JSON cell map with values, formulas, and optional styles), "validations" (all Data Validation rules, resolved dropdown options, and invalid cell audit), "conditionalFormats" (all Conditional Formatting rules with priorities, ranges, conditions, and styles), "definedNames" (all workbook and sheet-scoped named ranges/formulas with evaluated previews), or "tables" (all native Excel Tables with ranges, columns, styles, totals functions, and filter state).'
+        'View mode: "table" (default, Markdown grid with explicit Row & A/B/C headers), "overview" (sheet metadata, bounds, merges, AutoFilter, tables, charts, validation, conditional format & defined name summaries), "cells" (JSON cell map with values, formulas, and optional styles), "validations" (all Data Validation rules, resolved dropdown options, and invalid cell audit), "conditionalFormats" (all Conditional Formatting rules with priorities, ranges, conditions, and styles), "definedNames" (all workbook and sheet-scoped named ranges/formulas with evaluated previews), "tables" (all native Excel Tables with ranges, columns, styles, totals functions, and filter state), or "charts" (all embedded charts with IDs, types, anchor ranges, series formulas, and resolved value previews).'
     },
     sheet: {
       anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }],
@@ -1123,6 +1329,15 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
           if (tableNotes.length > 0) {
             extraParts.push(`**Tables (${tableNotes.length}):**\n${tableNotes.join('\n')}`)
           }
+          const chartNotes: string[] = []
+          for (let sIdx = 0; sIdx < wb.sheets.length; sIdx++) {
+            for (const ch of wb.sheets[sIdx]?.charts ?? []) {
+              chartNotes.push(formatChartSummaryLine(wb, sIdx, ch, false))
+            }
+          }
+          if (chartNotes.length > 0) {
+            extraParts.push(`**Charts (${chartNotes.length}):**\n${chartNotes.join('\n')}`)
+          }
           if (matchingNames.length > 0 || params.includeDefinedNames === true) {
             const cap = params.includeDefinedNames === true ? matchingNames.length : 25
             const shown = matchingNames.slice(0, cap)
@@ -1144,7 +1359,46 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
             sheetCount: wb.sheets.length,
             sheets: wb.sheets.map((s) => s.name),
             definedNameCount: matchingNames.length,
-            tableCount: tableNotes.length
+            tableCount: tableNotes.length,
+            chartCount: chartNotes.length
+          })
+        }
+
+        // Charts inspection mode
+        if (mode === 'charts') {
+          const targetSheetIndices =
+            params.sheet !== undefined
+              ? [resolveSheetIndex(wb, params.sheet, defaultSheetIdx)]
+              : wb.sheets.map((_, idx) => idx)
+
+          const matchingCharts: Array<{ sheetIndex: number; chart: SpreadsheetChart }> = []
+          for (const sIdx of targetSheetIndices) {
+            for (const ch of wb.sheets[sIdx]?.charts ?? []) {
+              matchingCharts.push({ sheetIndex: sIdx, chart: ch })
+            }
+          }
+          const lines: string[] = [
+            headerLines.join('\n'),
+            `### Charts (${matchingCharts.length})`
+          ]
+          if (matchingCharts.length === 0) {
+            lines.push(
+              params.sheet !== undefined
+                ? '_(No charts on this sheet)_'
+                : '_(No charts in this workbook)_'
+            )
+          } else {
+            for (const item of matchingCharts) {
+              lines.push(formatChartSummaryLine(wb, item.sheetIndex, item.chart, true))
+            }
+          }
+          const bounded = truncateToolText(lines.join('\n'))
+          return okResult(bounded.text, {
+            path: loaded.path,
+            hash: loaded.hash,
+            uiActiveSheet,
+            chartCount: matchingCharts.length,
+            truncated: bounded.truncated
           })
         }
 
@@ -1469,7 +1723,13 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
                 .map((t) => `${t.displayName} (${formatRangeRef(t.range)})`)
                 .join(', ')}`
             : ''
-        const body = `${headerLines.join('\n')}${mergeLine}${sheetTablesLine}\n\n### Sheet: ${sheet.name} (${rangeLabel})\n\n${view.markdown}${tableDvSection}`
+        const sheetChartsLine =
+          sheet.charts && sheet.charts.length > 0
+            ? `\n**Charts:** ${sheet.charts
+                .map((c) => `${c.title || c.id} (${c.type}, ${formatChartAnchorRange(c.anchor)})`)
+                .join(', ')}`
+            : ''
+        const body = `${headerLines.join('\n')}${mergeLine}${sheetTablesLine}${sheetChartsLine}\n\n### Sheet: ${sheet.name} (${rangeLabel})\n\n${view.markdown}${tableDvSection}`
         const bounded = truncateToolText(body)
         return okResult(bounded.text, {
           path: loaded.path,
@@ -2155,7 +2415,10 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
               'createTable',
               'updateTable',
               'deleteTable',
-              'convertTableToRange'
+              'convertTableToRange',
+              'addChart',
+              'updateChart',
+              'deleteChart'
             ],
             description: 'Operation kind.'
           },
@@ -2329,7 +2592,15 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
               'time',
               'textLength',
               'custom',
-              ...MODELED_CF_TYPES
+              ...MODELED_CF_TYPES,
+              'column',
+              'bar',
+              'line',
+              'area',
+              'pie',
+              'doughnut',
+              'scatter',
+              'combo'
             ],
             description:
               'Rule type: for setDataValidation ("any"|"whole"|"decimal"|"list"|"date"|"time"|"textLength"|"custom") or for addConditionalFormat / updateConditionalFormat ("cellIs"|"containsText"|"notContainsText"|"beginsWith"|"endsWith"|"containsBlanks"|"notContainsBlanks"|"containsErrors"|"notContainsErrors"|"duplicateValues"|"uniqueValues"|"top10"|"aboveAverage"|"expression"|"colorScale"|"dataBar"|"iconSet").'
@@ -2585,6 +2856,67 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
           clearCells: {
             type: 'boolean',
             description: 'For deleteTable: also clear all cells inside the table range (default: false).'
+          },
+          chartId: {
+            type: 'string',
+            description: 'For updateChart / deleteChart: target chart ID (from excel_read mode="charts").'
+          },
+          chartType: {
+            type: 'string',
+            enum: ['column', 'bar', 'line', 'area', 'pie', 'doughnut', 'scatter', 'combo'],
+            description: 'For addChart / updateChart: chart type (alias for "type").'
+          },
+          grouping: {
+            type: 'string',
+            enum: ['clustered', 'stacked', 'percentStacked', 'standard'],
+            description: 'For addChart / updateChart: bar/column/line/area grouping mode.'
+          },
+          title: {
+            type: 'string',
+            description: 'For addChart / updateChart / deleteChart: chart title (or title lookup for update/delete when chartId is omitted).'
+          },
+          dataRange: {
+            type: 'string',
+            description: 'For addChart: A1 range to auto-infer chart categories and series (e.g. "A1:C10").'
+          },
+          seriesInRows: {
+            type: 'boolean',
+            description: 'For addChart with dataRange: treat rows as series instead of columns.'
+          },
+          series: {
+            type: 'array',
+            items: { type: 'object' },
+            description:
+              'For addChart / updateChart: explicit array of series objects ({ name?, nameFormula?, categoriesFormula?, valuesFormula?, xValuesFormula?, chartType?, color?, smooth?, showMarkers? }).'
+          },
+          anchorRange: {
+            type: 'string',
+            description: 'For addChart / updateChart: A1 cell span positioning the chart overlay (e.g. "E2:K15").'
+          },
+          legendPosition: {
+            type: 'string',
+            enum: ['top', 'bottom', 'left', 'right', 'none'],
+            description: 'For addChart / updateChart: legend placement.'
+          },
+          xAxisTitle: {
+            type: 'string',
+            description: 'For addChart / updateChart: horizontal axis title.'
+          },
+          yAxisTitle: {
+            type: 'string',
+            description: 'For addChart / updateChart: vertical axis title.'
+          },
+          showGridlines: {
+            type: 'boolean',
+            description: 'For addChart / updateChart: show major value-axis gridlines.'
+          },
+          showDataLabels: {
+            type: 'boolean',
+            description: 'For addChart / updateChart: show numeric value labels on bars/points/slices.'
+          },
+          plotVisibleOnly: {
+            type: 'boolean',
+            description: 'For addChart / updateChart: skip hidden/filtered rows & columns (default: true).'
           }
         }
       }
@@ -4016,6 +4348,157 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                 })
                 formulasDirty = true
                 opSummaries.push(`deleteTable(${String(rawTarget)})`)
+                break
+              }
+
+              case 'addChart': {
+                flushRecalc()
+                const sIdx = getTargetSheetIdx(rawOp.sheet)
+                const rawChartType = (rawOp.chartType ?? rawOp.type) as string | undefined
+                if (!rawChartType || !VALID_CHART_TYPES.has(rawChartType as SpreadsheetChartType)) {
+                  throw new Error(
+                    `${tag} (addChart): requires valid chartType/type (${[...VALID_CHART_TYPES].join(', ')}).`
+                  )
+                }
+                const parsedDataRange =
+                  typeof rawOp.dataRange === 'string' && rawOp.dataRange.trim()
+                    ? parseRangeRef(rawOp.dataRange.trim())
+                    : rawOp.range !== undefined && typeof rawOp.range === 'string' && rawOp.range.trim()
+                      ? parseRangeRef(rawOp.range.trim())
+                      : undefined
+                if (rawOp.dataRange !== undefined && !parsedDataRange) {
+                  throw new Error(`${tag} (addChart): invalid A1 "dataRange".`)
+                }
+                const parsedSeries =
+                  rawOp.series !== undefined
+                    ? parseChartSeriesInput(rawOp.series, `${tag} (addChart)`)
+                    : undefined
+                if (!parsedDataRange && (!parsedSeries || parsedSeries.length === 0)) {
+                  throw new Error(`${tag} (addChart): requires "dataRange" or non-empty "series".`)
+                }
+                const anchor =
+                  typeof rawOp.anchorRange === 'string' && rawOp.anchorRange.trim()
+                    ? parseChartAnchorRange(rawOp.anchorRange)
+                    : undefined
+                if (rawOp.anchorRange !== undefined && !anchor) {
+                  throw new Error(`${tag} (addChart): invalid A1 "anchorRange".`)
+                }
+                const grouping = rawOp.grouping as SpreadsheetChartGrouping | undefined
+                if (grouping !== undefined && !VALID_CHART_GROUPINGS.has(grouping)) {
+                  throw new Error(`${tag} (addChart): invalid "grouping" "${String(grouping)}".`)
+                }
+                const legendPosition = rawOp.legendPosition as
+                  | SpreadsheetChartLegendPosition
+                  | undefined
+                if (legendPosition !== undefined && !VALID_LEGEND_POSITIONS.has(legendPosition)) {
+                  throw new Error(
+                    `${tag} (addChart): invalid "legendPosition" "${String(legendPosition)}".`
+                  )
+                }
+
+                const prevLen = (wb.sheets[sIdx]?.charts ?? []).length
+                wb = addChart(wb, sIdx, {
+                  type: rawChartType as SpreadsheetChartType,
+                  ...(grouping ? { grouping } : {}),
+                  ...(typeof rawOp.title === 'string' ? { title: rawOp.title } : {}),
+                  ...(parsedDataRange ? { dataRange: parsedDataRange } : {}),
+                  ...(typeof rawOp.seriesInRows === 'boolean'
+                    ? { seriesInRows: rawOp.seriesInRows }
+                    : {}),
+                  ...(parsedSeries ? { series: parsedSeries } : {}),
+                  ...(anchor ? { anchor } : {}),
+                  ...(legendPosition ? { legendPosition } : {}),
+                  ...(typeof rawOp.xAxisTitle === 'string' ? { xAxisTitle: rawOp.xAxisTitle } : {}),
+                  ...(typeof rawOp.yAxisTitle === 'string' ? { yAxisTitle: rawOp.yAxisTitle } : {}),
+                  ...(typeof rawOp.showGridlines === 'boolean'
+                    ? { showGridlines: rawOp.showGridlines }
+                    : {}),
+                  ...(typeof rawOp.showDataLabels === 'boolean'
+                    ? { showDataLabels: rawOp.showDataLabels }
+                    : {}),
+                  ...(typeof rawOp.plotVisibleOnly === 'boolean'
+                    ? { plotVisibleOnly: rawOp.plotVisibleOnly }
+                    : {})
+                })
+                const createdCh = wb.sheets[sIdx]?.charts?.[prevLen]
+                opSummaries.push(`addChart(${createdCh?.id ?? rawChartType})`)
+                break
+              }
+
+              case 'updateChart': {
+                flushRecalc()
+                const targetSheetIdx = getTargetSheetIdx(rawOp.sheet)
+                const found = findChartTarget(wb, targetSheetIdx, rawOp, `${tag} (updateChart)`)
+                const rawChartType = (rawOp.chartType ?? rawOp.type) as string | undefined
+                if (
+                  rawChartType !== undefined &&
+                  !VALID_CHART_TYPES.has(rawChartType as SpreadsheetChartType)
+                ) {
+                  throw new Error(`${tag} (updateChart): invalid chartType "${rawChartType}".`)
+                }
+                const grouping = rawOp.grouping as SpreadsheetChartGrouping | undefined
+                if (grouping !== undefined && !VALID_CHART_GROUPINGS.has(grouping)) {
+                  throw new Error(`${tag} (updateChart): invalid "grouping" "${String(grouping)}".`)
+                }
+                const legendPosition = rawOp.legendPosition as
+                  | SpreadsheetChartLegendPosition
+                  | undefined
+                if (legendPosition !== undefined && !VALID_LEGEND_POSITIONS.has(legendPosition)) {
+                  throw new Error(
+                    `${tag} (updateChart): invalid "legendPosition" "${String(legendPosition)}".`
+                  )
+                }
+                const anchor =
+                  typeof rawOp.anchorRange === 'string' && rawOp.anchorRange.trim()
+                    ? parseChartAnchorRange(rawOp.anchorRange)
+                    : undefined
+                if (rawOp.anchorRange !== undefined && !anchor) {
+                  throw new Error(`${tag} (updateChart): invalid A1 "anchorRange".`)
+                }
+                const parsedSeries =
+                  rawOp.series !== undefined
+                    ? parseChartSeriesInput(rawOp.series, `${tag} (updateChart)`).map((s, idx) => ({
+                        ...s,
+                        id: s.id ?? `s-${idx + 1}`
+                      }))
+                    : undefined
+                const nextTitle =
+                  typeof rawOp.newTitle === 'string'
+                    ? rawOp.newTitle
+                    : rawOp.chartId !== undefined && typeof rawOp.title === 'string'
+                      ? rawOp.title
+                      : undefined
+
+                wb = updateChart(wb, found.sheetIndex, found.chart.id, {
+                  ...(rawChartType !== undefined
+                    ? { type: rawChartType as SpreadsheetChartType }
+                    : {}),
+                  ...(grouping !== undefined ? { grouping } : {}),
+                  ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+                  ...(parsedSeries !== undefined ? { series: parsedSeries } : {}),
+                  ...(anchor ? { anchor } : {}),
+                  ...(legendPosition !== undefined ? { legendPosition } : {}),
+                  ...(typeof rawOp.xAxisTitle === 'string' ? { xAxisTitle: rawOp.xAxisTitle } : {}),
+                  ...(typeof rawOp.yAxisTitle === 'string' ? { yAxisTitle: rawOp.yAxisTitle } : {}),
+                  ...(typeof rawOp.showGridlines === 'boolean'
+                    ? { showGridlines: rawOp.showGridlines }
+                    : {}),
+                  ...(typeof rawOp.showDataLabels === 'boolean'
+                    ? { showDataLabels: rawOp.showDataLabels }
+                    : {}),
+                  ...(typeof rawOp.plotVisibleOnly === 'boolean'
+                    ? { plotVisibleOnly: rawOp.plotVisibleOnly }
+                    : {})
+                })
+                opSummaries.push(`updateChart(${found.chart.id})`)
+                break
+              }
+
+              case 'deleteChart': {
+                const targetSheetIdx = getTargetSheetIdx(rawOp.sheet)
+                const found = findChartTarget(wb, targetSheetIdx, rawOp, `${tag} (deleteChart)`)
+                wb = deleteChart(wb, found.sheetIndex, found.chart.id)
+                opSummaries.push(`deleteChart(${found.chart.id})`)
                 break
               }
 
