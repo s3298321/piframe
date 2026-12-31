@@ -1838,4 +1838,184 @@ describe('Excel Pi tools (excel_read & excel_edit)', () => {
     )
     expect(invalidTypeSwitch.isError).toBe(true)
   })
+
+  it('supports defineName, updateDefinedName, deleteDefinedName in excel_edit and definedNames/overview inspection in excel_read', async () => {
+    const ctx = { cwd: tempDir }
+
+    // Seed workbook with data + a hidden built-in _xlnm.Print_Area
+    const seedBytes = await writeXlsxBuffer({
+      sheets: [
+        {
+          name: 'Sales',
+          cells: {
+            A1: { value: 10 },
+            A2: { value: 20 },
+            A3: { value: 30 }
+          },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 100,
+          colCount: 26
+        },
+        {
+          name: 'Config',
+          cells: { A1: { value: 0.2 } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          rowCount: 100,
+          colCount: 26
+        }
+      ],
+      activeSheetIndex: 0,
+      definedNames: [
+        { name: '_xlnm.Print_Area', formula: 'Sales!$A$1:$B$5', localSheetId: 0, hidden: true }
+      ]
+    })
+    writeFileSync(path.join(tempDir, 'names.xlsx'), seedBytes)
+
+    // 1. Define workbook & sheet-scoped names, use them in formulas
+    const defRes = await editTool.execute(
+      'dn-1',
+      {
+        path: 'names.xlsx',
+        operations: [
+          { op: 'defineName', name: 'TaxRate', formula: '0.1', comment: 'Default VAT' },
+          { op: 'defineName', name: 'Amounts', formula: 'Sales!$A$1:$A$3' },
+          { op: 'defineName', name: 'LocalRate', formula: 'Config!$A$1', scope: 'sheet', sheet: 'Config' },
+          {
+            op: 'setCells',
+            sheet: 'Sales',
+            cells: {
+              B1: '=SUM(Amounts)',
+              B2: '=B1*(1-TaxRate)'
+            }
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(defRes.isError).toBeUndefined()
+    expect(defRes.content[0]!.text).toContain('60')
+    expect(defRes.content[0]!.text).toContain('54')
+
+    // 2. Duplicate without overwrite fails; with overwrite succeeds; string boolean rejected
+    const dupFail = await editTool.execute(
+      'dn-dup',
+      {
+        path: 'names.xlsx',
+        operations: [{ op: 'defineName', name: 'TaxRate', formula: '0.2' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(dupFail.isError).toBe(true)
+
+    const badBool = await editTool.execute(
+      'dn-bad-bool',
+      {
+        path: 'names.xlsx',
+        operations: [
+          {
+            op: 'defineName',
+            name: 'TaxRate',
+            formula: '0.2',
+            overwrite: 'false' as unknown as boolean
+          }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(badBool.isError).toBe(true)
+
+    // 3. Read overview -> shows concise Defined names summary without _xlnm.*
+    const overviewRes = await readTool.execute(
+      'dn-ov',
+      { path: 'names.xlsx', mode: 'overview' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(overviewRes.isError).toBeUndefined()
+    const overviewText = overviewRes.content[0]!.text
+    expect(overviewText).toContain('Defined names (3)')
+    expect(overviewText).toContain('TaxRate')
+    expect(overviewText).toContain('Amounts')
+    expect(overviewText).toContain('LocalRate')
+    expect(overviewText).not.toContain('_xlnm.Print_Area')
+
+    // 4. Read mode: 'definedNames' -> full details + evaluated previews, hidden excluded by default
+    const dnModeRes = await readTool.execute(
+      'dn-list',
+      { path: 'names.xlsx', mode: 'definedNames' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(dnModeRes.isError).toBeUndefined()
+    const dnText = dnModeRes.content[0]!.text
+    expect(dnText).toContain('TaxRate')
+    expect(dnText).toContain('Default VAT')
+    expect(dnText).toContain('0.1')
+    expect(dnText).toContain('Config')
+    expect(dnText).not.toContain('_xlnm.Print_Area')
+
+    // includeHiddenNames: true reveals _xlnm.Print_Area
+    const dnHiddenRes = await readTool.execute(
+      'dn-list-hidden',
+      { path: 'names.xlsx', mode: 'definedNames', includeHiddenNames: true },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(dnHiddenRes.isError).toBeUndefined()
+    expect(dnHiddenRes.content[0]!.text).toContain('_xlnm.Print_Area')
+
+    // 5. Update (rename + widen + comment) and Delete
+    const updRes = await editTool.execute(
+      'dn-upd',
+      {
+        path: 'names.xlsx',
+        operations: [
+          { op: 'updateDefinedName', name: 'TaxRate', newName: 'VatRate', formula: '0.25', comment: 'Updated' },
+          { op: 'updateDefinedName', name: 'LocalRate', scope: 'sheet', sheet: 'Config', newScope: 'workbook' },
+          { op: 'deleteDefinedName', name: 'Amounts' }
+        ]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(updRes.isError).toBeUndefined()
+
+    const afterTable = await readTool.execute(
+      'dn-after',
+      { path: 'names.xlsx', mode: 'definedNames' },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(afterTable.content[0]!.text).toContain('VatRate')
+    expect(afterTable.content[0]!.text).toContain('Updated')
+    expect(afterTable.content[0]!.text).not.toContain('Amounts')
+
+    // Built-in _xlnm.Print_Area cannot be deleted
+    const delBuiltin = await editTool.execute(
+      'dn-del-builtin',
+      {
+        path: 'names.xlsx',
+        operations: [{ op: 'deleteDefinedName', name: '_xlnm.Print_Area', scope: 'sheet', sheet: 'Sales' }]
+      },
+      undefined,
+      undefined,
+      ctx
+    )
+    expect(delBuiltin.isError).toBe(true)
+  })
 })

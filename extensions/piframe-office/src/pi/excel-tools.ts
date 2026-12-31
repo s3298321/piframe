@@ -21,14 +21,18 @@ import {
   colIndexToLetters,
   colLettersToIndex,
   copyRangeWithFormulaShift,
+  defineName,
   deleteCols,
   deleteConditionalFormat,
+  deleteDefinedName,
   deleteRows,
   deleteSheet,
   disableAutoFilter,
   duplicateSheet,
   enableAutoFilter,
   encodeLiteralListFormula,
+  evaluateWorkbookExpression,
+  findDefinedName,
   findInvalidCells,
   formatCellDisplay,
   formatCellRef,
@@ -41,6 +45,7 @@ import {
   insertCols,
   insertRows,
   isLiteralListFormula,
+  isVisibleDefinedName,
   parseCellRef,
   parseRangeRef,
   parseSqref,
@@ -63,10 +68,12 @@ import {
   unhideCols,
   unhideRows,
   updateConditionalFormat,
+  updateDefinedName,
   validateCellValue,
   type CellBatchInput,
   type CellRange
 } from '../core/spreadsheet'
+import { isArrayValue, isRefValue } from '../core/spreadsheet/formula-types'
 import { readOfficeFile, writeOfficeSpreadsheet } from '../main/vault/office/index'
 import {
   getLiveSpreadsheetView,
@@ -97,6 +104,7 @@ import type {
   SpreadsheetDataValidationOperator,
   SpreadsheetDataValidationRule,
   SpreadsheetDataValidationType,
+  SpreadsheetDefinedName,
   SpreadsheetDifferentialStyle,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
@@ -573,9 +581,98 @@ function buildSheetTableView(
   }
 }
 
+function formatDefinedNamePreview(
+  wb: SpreadsheetWorkbookData,
+  dn: SpreadsheetDefinedName,
+  defaultSheetIdx: number
+): string {
+  const evalSheetIdx =
+    dn.localSheetId !== undefined && dn.localSheetId >= 0 && dn.localSheetId < wb.sheets.length
+      ? dn.localSheetId
+      : Math.max(0, Math.min(defaultSheetIdx, Math.max(0, wb.sheets.length - 1)))
+  const expr = dn.formula.trim().replace(/^=/, '').trim()
+  if (!expr) return '(empty)'
+  const res = evaluateWorkbookExpression(wb, evalSheetIdx, 0, 0, expr)
+  if (res.errorCode) return res.errorCode
+  const ev = res.evalValue
+  if (ev && isRefValue(ev)) {
+    const area = ev.areas[0]
+    if (!area) return '(empty)'
+    const targetSheet = wb.sheets[area.sheetIdx]
+    if (!targetSheet) return '#REF!'
+    const bounds = res.sheetBounds[area.sheetIdx] ?? { maxRow: 0, maxCol: 0 }
+    const fromRow = area.fromRow ?? 0
+    const toRow = Math.min(area.toRow ?? bounds.maxRow, bounds.maxRow)
+    const fromCol = area.fromCol ?? 0
+    const toCol = Math.min(area.toCol ?? bounds.maxCol, bounds.maxCol)
+    if (
+      ev.areas.length === 1 &&
+      area.fromRow !== null &&
+      area.toRow !== null &&
+      area.fromCol !== null &&
+      area.toCol !== null &&
+      area.fromRow === area.toRow &&
+      area.fromCol === area.toCol
+    ) {
+      const cell = targetSheet.cells[formatCellRef(area.fromRow, area.fromCol)]
+      const disp = cell ? getDisplayText(cell) : ''
+      return disp === '' ? '(blank)' : disp
+    }
+    const items: string[] = []
+    let more = false
+    for (let r = fromRow; r <= toRow; r++) {
+      for (let c = fromCol; c <= toCol; c++) {
+        if (items.length >= 5) {
+          more = true
+          break
+        }
+        const cell = targetSheet.cells[formatCellRef(r, c)]
+        const disp = cell ? getDisplayText(cell) : ''
+        items.push(disp === '' ? '""' : disp)
+      }
+      if (more) break
+    }
+    return `{${items.join(', ')}${more ? ', …' : ''}}`
+  }
+  if (ev && isArrayValue(ev)) {
+    const items: string[] = []
+    let more = false
+    for (const row of ev.rows) {
+      for (const cell of row) {
+        if (items.length >= 5) {
+          more = true
+          break
+        }
+        items.push(cell === null ? '""' : typeof cell === 'object' ? cell.code : String(cell))
+      }
+      if (more) break
+    }
+    return `{${items.join(', ')}${more ? ', …' : ''}}`
+  }
+  const disp = formatCellDisplay(res.scalar)
+  return disp === '' ? '(blank)' : disp
+}
+
+function formatDefinedNameSummaryLine(
+  wb: SpreadsheetWorkbookData,
+  dn: SpreadsheetDefinedName,
+  defaultSheetIdx: number
+): string {
+  const scopeLabel =
+    dn.localSheetId !== undefined
+      ? `Sheet "${wb.sheets[dn.localSheetId]?.name ?? `#${dn.localSheetId}`}"`
+      : 'Workbook'
+  const preview = formatDefinedNamePreview(wb, dn, defaultSheetIdx)
+  const flags: string[] = []
+  if (dn.comment) flags.push(`comment: ${dn.comment}`)
+  if (dn.hidden) flags.push('hidden')
+  const suffix = flags.length > 0 ? ` [${flags.join('; ')}]` : ''
+  return `- **${dn.name}** (${scopeLabel}): \`=${dn.formula}\` → ${preview}${suffix}`
+}
+
 export interface ExcelReadParams {
   path: string
-  mode?: 'table' | 'overview' | 'cells' | 'validations' | 'conditionalFormats'
+  mode?: 'table' | 'overview' | 'cells' | 'validations' | 'conditionalFormats' | 'definedNames'
   sheet?: string | number
   range?: string
   rowOffset?: number
@@ -587,6 +684,8 @@ export interface ExcelReadParams {
   includeHiddenRows?: boolean
   includeHiddenCols?: boolean
   includeValidations?: boolean
+  includeDefinedNames?: boolean
+  includeHiddenNames?: boolean
   search?: string
   matchCase?: boolean
   searchFormulas?: boolean
@@ -602,9 +701,9 @@ export const EXCEL_READ_PARAMETERS: Record<string, unknown> = {
     },
     mode: {
       type: 'string',
-      enum: ['table', 'overview', 'cells', 'validations', 'conditionalFormats'],
+      enum: ['table', 'overview', 'cells', 'validations', 'conditionalFormats', 'definedNames'],
       description:
-        'View mode: "table" (default, Markdown grid with explicit Row & A/B/C headers), "overview" (sheet metadata, bounds, merges, AutoFilter, validation & conditional format counts), "cells" (JSON cell map with values, formulas, and optional styles), "validations" (all Data Validation rules, resolved dropdown options, and invalid cell audit), or "conditionalFormats" (all Conditional Formatting rules with priorities, ranges, conditions, and styles).'
+        'View mode: "table" (default, Markdown grid with explicit Row & A/B/C headers), "overview" (sheet metadata, bounds, merges, AutoFilter, validation, conditional format & defined name summaries), "cells" (JSON cell map with values, formulas, and optional styles), "validations" (all Data Validation rules, resolved dropdown options, and invalid cell audit), "conditionalFormats" (all Conditional Formatting rules with priorities, ranges, conditions, and styles), or "definedNames" (all workbook and sheet-scoped named ranges/formulas with evaluated previews).'
     },
     sheet: {
       anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }],
@@ -655,6 +754,14 @@ export const EXCEL_READ_PARAMETERS: Record<string, unknown> = {
     includeValidations: {
       type: 'boolean',
       description: 'Include intersecting Data Validation rules in "table" and "cells" modes (default: true).'
+    },
+    includeDefinedNames: {
+      type: 'boolean',
+      description: 'Include full defined names list in "overview" mode beyond the default 25-name cap (default: false).'
+    },
+    includeHiddenNames: {
+      type: 'boolean',
+      description: 'Include hidden and built-in _xlnm.* defined names in "definedNames" and "overview" modes (default: false).'
     },
     search: {
       type: 'string',
@@ -836,13 +943,68 @@ export function createExcelReadTool(): PiToolDefinition<ExcelReadParams, Record<
               )
             }
           }
-          const extra = mergeNotes.length > 0 ? `\n\n**Merged Ranges:**\n${mergeNotes.join('\n')}` : ''
+          const includeHiddenNames = params.includeHiddenNames === true
+          const matchingNames = (wb.definedNames ?? []).filter(
+            (dn) => includeHiddenNames || isVisibleDefinedName(dn)
+          )
+          const extraParts: string[] = []
+          if (mergeNotes.length > 0) {
+            extraParts.push(`**Merged Ranges:**\n${mergeNotes.join('\n')}`)
+          }
+          if (matchingNames.length > 0 || params.includeDefinedNames === true) {
+            const cap = params.includeDefinedNames === true ? matchingNames.length : 25
+            const shown = matchingNames.slice(0, cap)
+            const lines = shown.map((dn) => formatDefinedNameSummaryLine(wb, dn, defaultSheetIdx))
+            if (matchingNames.length > shown.length) {
+              lines.push(
+                `- ... (${matchingNames.length - shown.length} more defined names; use mode: "definedNames" to view all)`
+              )
+            }
+            extraParts.push(
+              `**Defined names (${matchingNames.length}):**\n${lines.length > 0 ? lines.join('\n') : '_(None)_'}`
+            )
+          }
+          const extra = extraParts.length > 0 ? `\n\n${extraParts.join('\n\n')}` : ''
           return okResult(`${headerLines.join('\n')}${extra}`, {
             path: loaded.path,
             hash: loaded.hash,
             uiActiveSheet,
             sheetCount: wb.sheets.length,
-            sheets: wb.sheets.map((s) => s.name)
+            sheets: wb.sheets.map((s) => s.name),
+            definedNameCount: matchingNames.length
+          })
+        }
+
+        // Defined names inspection mode
+        if (mode === 'definedNames') {
+          const includeHiddenNames = params.includeHiddenNames === true
+          const filterSheetIdx =
+            params.sheet !== undefined ? resolveSheetIndex(wb, params.sheet, defaultSheetIdx) : null
+          const matchingNames = (wb.definedNames ?? []).filter((dn) => {
+            if (!includeHiddenNames && !isVisibleDefinedName(dn)) return false
+            if (filterSheetIdx !== null) {
+              return dn.localSheetId === undefined || dn.localSheetId === filterSheetIdx
+            }
+            return true
+          })
+          const lines: string[] = [
+            headerLines.join('\n'),
+            `### Defined Names (${matchingNames.length})`
+          ]
+          if (matchingNames.length === 0) {
+            lines.push('_(No defined names in this workbook)_')
+          } else {
+            for (const dn of matchingNames) {
+              lines.push(formatDefinedNameSummaryLine(wb, dn, defaultSheetIdx))
+            }
+          }
+          const bounded = truncateToolText(lines.join('\n'))
+          return okResult(bounded.text, {
+            path: loaded.path,
+            hash: loaded.hash,
+            uiActiveSheet,
+            definedNameCount: matchingNames.length,
+            truncated: bounded.truncated
           })
         }
 
@@ -1768,7 +1930,10 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
               'hideCols',
               'unhideCols',
               'hideRows',
-              'unhideRows'
+              'unhideRows',
+              'defineName',
+              'updateDefinedName',
+              'deleteDefinedName'
             ],
             description: 'Operation kind.'
           },
@@ -2125,6 +2290,34 @@ export const EXCEL_EDIT_PARAMETERS: Record<string, unknown> = {
               showValue: { type: 'boolean' }
             },
             description: 'For iconSet conditional format: standard OOXML icon set name and N-1 boundary thresholds.'
+          },
+          formula: {
+            type: 'string',
+            description:
+              'For defineName / updateDefinedName: formula expression (leading "=" optional, e.g. "Sheet1!$A$1:$A$10" or "0.085").'
+          },
+          scope: {
+            type: 'string',
+            enum: ['workbook', 'sheet'],
+            description:
+              'For defineName / updateDefinedName / deleteDefinedName: "workbook" (default) or "sheet" (paired with "sheet" or default sheet).'
+          },
+          newScope: {
+            type: 'string',
+            enum: ['workbook', 'sheet'],
+            description: 'For updateDefinedName: target scope when moving between workbook and sheet scope.'
+          },
+          newSheet: {
+            anyOf: [{ type: 'string' }, { type: 'integer', minimum: 0 }],
+            description: 'For updateDefinedName: target sheet name or 0-based index when newScope is "sheet".'
+          },
+          comment: {
+            anyOf: [{ type: 'string' }, { type: 'null' }],
+            description: 'For defineName / updateDefinedName: optional comment (pass null on update to clear).'
+          },
+          overwrite: {
+            type: 'boolean',
+            description: 'For defineName: overwrite an existing defined name in the same scope (default: false).'
           }
         }
       }
@@ -3247,6 +3440,127 @@ export function createExcelEditTool(): PiToolDefinition<ExcelEditParams, Record<
                   opSummaries.push(`unhideRows(${rowIndices.length})`)
                 }
                 touchedSheetIndices.add(sIdx)
+                break
+              }
+
+              case 'defineName': {
+                const name = typeof rawOp.name === 'string' ? rawOp.name.trim() : ''
+                if (!name) throw new Error(`${tag}: defineName requires a non-empty "name".`)
+                if (typeof rawOp.formula !== 'string' || !rawOp.formula.trim()) {
+                  throw new Error(`${tag}: defineName requires a non-empty "formula".`)
+                }
+                const scopeRaw = rawOp.scope
+                if (scopeRaw !== undefined && scopeRaw !== 'workbook' && scopeRaw !== 'sheet') {
+                  throw new Error(`${tag}: scope must be "workbook" or "sheet".`)
+                }
+                let localSheetId: number | undefined
+                if (scopeRaw === 'sheet') {
+                  localSheetId = getTargetSheetIdx(rawOp.sheet)
+                }
+                if (rawOp.overwrite !== undefined && typeof rawOp.overwrite !== 'boolean') {
+                  throw new Error(`${tag}: overwrite must be a boolean.`)
+                }
+                if (rawOp.comment !== undefined && rawOp.comment !== null && typeof rawOp.comment !== 'string') {
+                  throw new Error(`${tag}: comment must be a string.`)
+                }
+                wb = defineName(
+                  wb,
+                  {
+                    name,
+                    formula: rawOp.formula,
+                    ...(localSheetId !== undefined ? { localSheetId } : {}),
+                    ...(typeof rawOp.comment === 'string' ? { comment: rawOp.comment } : {}),
+                    overwrite: rawOp.overwrite === true
+                  },
+                  { recalculate: false }
+                )
+                formulasDirty = true
+                opSummaries.push(`defineName(${name})`)
+                break
+              }
+
+              case 'updateDefinedName': {
+                const name = typeof rawOp.name === 'string' ? rawOp.name.trim() : ''
+                if (!name) throw new Error(`${tag}: updateDefinedName requires a non-empty "name".`)
+                const scopeRaw = rawOp.scope
+                if (scopeRaw !== undefined && scopeRaw !== 'workbook' && scopeRaw !== 'sheet') {
+                  throw new Error(`${tag}: scope must be "workbook" or "sheet".`)
+                }
+                let targetLocalSheetId: number | undefined
+                if (scopeRaw === 'sheet') {
+                  targetLocalSheetId = getTargetSheetIdx(rawOp.sheet)
+                } else if (scopeRaw === undefined) {
+                  const candidateSheet = getTargetSheetIdx(rawOp.sheet)
+                  if (findDefinedName(wb, name, candidateSheet)) {
+                    targetLocalSheetId = candidateSheet
+                  } else {
+                    targetLocalSheetId = undefined
+                  }
+                }
+
+                const newScopeRaw = rawOp.newScope
+                if (
+                  newScopeRaw !== undefined &&
+                  newScopeRaw !== 'workbook' &&
+                  newScopeRaw !== 'sheet'
+                ) {
+                  throw new Error(`${tag}: newScope must be "workbook" or "sheet".`)
+                }
+                let nextLocalSheetId: number | null | undefined
+                if (newScopeRaw === 'workbook') {
+                  nextLocalSheetId = null
+                } else if (newScopeRaw === 'sheet') {
+                  nextLocalSheetId = getTargetSheetIdx(rawOp.newSheet ?? rawOp.sheet)
+                } else if (rawOp.newSheet !== undefined) {
+                  nextLocalSheetId = getTargetSheetIdx(rawOp.newSheet)
+                }
+
+                if (rawOp.newName !== undefined && typeof rawOp.newName !== 'string') {
+                  throw new Error(`${tag}: newName must be a string.`)
+                }
+                if (rawOp.formula !== undefined && typeof rawOp.formula !== 'string') {
+                  throw new Error(`${tag}: formula must be a string.`)
+                }
+                if (
+                  rawOp.comment !== undefined &&
+                  rawOp.comment !== null &&
+                  typeof rawOp.comment !== 'string'
+                ) {
+                  throw new Error(`${tag}: comment must be a string or null.`)
+                }
+
+                wb = updateDefinedName(
+                  wb,
+                  { name, localSheetId: targetLocalSheetId },
+                  {
+                    ...(rawOp.newName !== undefined ? { name: rawOp.newName } : {}),
+                    ...(rawOp.formula !== undefined ? { formula: rawOp.formula } : {}),
+                    ...(nextLocalSheetId !== undefined ? { localSheetId: nextLocalSheetId } : {}),
+                    ...(rawOp.comment !== undefined ? { comment: rawOp.comment as string | null } : {})
+                  },
+                  { recalculate: false }
+                )
+                formulasDirty = true
+                opSummaries.push(`updateDefinedName(${name})`)
+                break
+              }
+
+              case 'deleteDefinedName': {
+                const name = typeof rawOp.name === 'string' ? rawOp.name.trim() : ''
+                if (!name) throw new Error(`${tag}: deleteDefinedName requires a non-empty "name".`)
+                const scopeRaw = rawOp.scope
+                if (scopeRaw !== undefined && scopeRaw !== 'workbook' && scopeRaw !== 'sheet') {
+                  throw new Error(`${tag}: scope must be "workbook" or "sheet".`)
+                }
+                let targetLocalSheetId: number | undefined
+                if (scopeRaw === 'sheet') {
+                  targetLocalSheetId = getTargetSheetIdx(rawOp.sheet)
+                } else if (scopeRaw === undefined && rawOp.sheet !== undefined) {
+                  targetLocalSheetId = getTargetSheetIdx(rawOp.sheet)
+                }
+                wb = deleteDefinedName(wb, name, targetLocalSheetId, { recalculate: false })
+                formulasDirty = true
+                opSummaries.push(`deleteDefinedName(${name})`)
                 break
               }
 
