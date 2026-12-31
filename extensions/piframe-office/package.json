@@ -1,6 +1,6 @@
 {
   "name": "piframe-office",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Word (.docx, .doc) and Excel (.xlsx, .xls) viewer & editor extension for Pi and piframe",
   "type": "module",
   "license": "MIT",

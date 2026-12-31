@@ -17,6 +17,13 @@ export const NS_SPREADSHEETML = 'http://schemas.openxmlformats.org/spreadsheetml
 export const NS_OFFICE_RELS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 export const NS_PACKAGE_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships'
 export const NS_CONTENT_TYPES = 'http://schemas.openxmlformats.org/package/2006/content-types'
+export const NS_X14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main'
+export const NS_XM = 'http://schemas.microsoft.com/office/excel/2006/main'
+export const NS_DRAWINGML = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+export const NS_SPREADSHEET_DRAWING =
+  'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+export const NS_CHART = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
+export const X14_DATA_VALIDATIONS_EXT_URI = '{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}'
 
 export const REL_TYPE_OFFICE_DOCUMENT =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument'
@@ -32,6 +39,10 @@ export const REL_TYPE_CALC_CHAIN =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain'
 export const REL_TYPE_CHARTSHEET =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet'
+export const REL_TYPE_DRAWING =
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing'
+export const REL_TYPE_CHART =
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart'
 
 export const CT_RELS = 'application/vnd.openxmlformats-package.relationships+xml'
 export const CT_XML = 'application/xml'
@@ -45,6 +56,8 @@ export const CT_SHARED_STRINGS =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml'
 export const CT_CALC_CHAIN =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml'
+export const CT_DRAWING = 'application/vnd.openxmlformats-officedocument.drawing+xml'
+export const CT_CHART = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml'
 
 // --- Dimensions & Unit Conversions ---
 

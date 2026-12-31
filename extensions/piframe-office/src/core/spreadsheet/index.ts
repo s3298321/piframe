@@ -1,6 +1,8 @@
 /** Barrel exports for the pure spreadsheet engine. */
 
 export {
+  EXCEL_MAX_ROW,
+  EXCEL_MAX_COL,
   colIndexToLetters,
   colLettersToIndex,
   parseCellRef,
@@ -8,6 +10,12 @@ export {
   normalizeRange,
   formatRangeRef,
   parseRangeRef,
+  isFullColRange,
+  isFullRowRange,
+  parseSqrefRange,
+  formatSqrefRange,
+  parseSqref,
+  formatSqref,
   formatSheetPrefix,
   shiftFormulaRefs,
   shiftRelativeCellRefs,
@@ -16,8 +24,22 @@ export {
   renameSheetInFormula,
   type CellCoord,
   type CellRange,
-  type ShiftAxis
+  type ShiftAxis,
+  type ShiftFormulaOptions
 } from './refs'
+
+export {
+  validateDefinedName,
+  isBuiltInDefinedName,
+  isVisibleDefinedName,
+  findDefinedName,
+  resolveDefinedNameForSheet,
+  resolveDefinedNameTarget,
+  findMatchingDefinedNameForSelection,
+  formatDefinedNameFormulaForSelection,
+  renameDefinedNameInFormula,
+  type RenameDefinedNameOptions
+} from './defined-names'
 
 export {
   detectAutoFilterRange,
@@ -39,6 +61,12 @@ export {
   getAutoFilterCellDisplay,
   normalizeFilterColor,
   isNumericConditionOp,
+  reconcileSheetHiddenRows,
+  getTableColumnStats,
+  setTableColumnFilter,
+  clearTableAutoFilter,
+  sortTableByColumn,
+  sortTableByColor,
   type AutoFilterUniqueValue,
   type AutoFilterColorOption,
   type AutoFilterColumnStats,
@@ -47,9 +75,47 @@ export {
 
 export {
   CYCLE_ERROR_CODE,
+  evaluateWorkbookExpression,
   formatCellDisplay,
-  recalculateWorkbook
+  recalculateWorkbook,
+  type FormulaCellOverride,
+  type EvaluatedExpressionResult
 } from './formulas'
+
+export {
+  isLiteralListFormula,
+  parseLiteralListFormula,
+  encodeLiteralListFormula,
+  getCellDataValidation,
+  resolveValidationListOptions,
+  validateCellInput,
+  validateCellValue,
+  findInvalidCells,
+  formatValidationDefaultMessage,
+  subtractRangeFromRanges,
+  setDataValidation,
+  clearDataValidation,
+  shiftDataValidationsForAxis,
+  renameSheetInDataValidations,
+  cloneDataValidations,
+  isCrossSheetValidationRule,
+  formatValidationFormulaForEditor,
+  parseValidationFormulaFromEditor,
+  type ValidationListOption,
+  type ResolvedValidationList,
+  type DataValidationResult,
+  type InvalidCellEntry
+} from './validation'
+
+export {
+  MODELED_CF_TYPES,
+  CF_ICON_SET_COUNTS,
+  evaluateSheetConditionalFormats,
+  summarizeConditionalFormatRule,
+  type ResolvedDataBar,
+  type ResolvedIcon,
+  type ResolvedConditionalFormat
+} from './conditional-formatting'
 
 export {
   createHistory,
@@ -61,7 +127,9 @@ export {
   setCellInput,
   setCellsBatch,
   clearRange,
+  clearRangeFormatting,
   applyRangeStyle,
+  applyRangeBorders,
   toggleMergeRange,
   insertRow,
   deleteRow,
@@ -79,12 +147,122 @@ export {
   reorderSheet,
   setColWidth,
   setRowHeight,
+  setFreezePane,
+  hideCols,
+  unhideCols,
+  hideRows,
+  unhideRows,
+  addConditionalFormat,
+  updateConditionalFormat,
+  deleteConditionalFormat,
+  reorderConditionalFormat,
+  clearConditionalFormats,
+  defineName,
+  updateDefinedName,
+  deleteDefinedName,
+  createTable,
+  updateTable,
+  setTableColumnTotal,
+  convertTableToRange,
+  deleteTable,
+  addChart,
+  updateChart,
+  moveResizeChart,
+  deleteChart,
   copyRangeWithFormulaShift,
   autoFitColumnWidths,
   serializeRangeToTsv,
   pasteTsvIntoRange,
   type CellBatchInput,
+  type CreateTableInput,
+  type UpdateTablePatch,
+  type AddChartInput,
+  type UpdateChartPatch,
+  type DefineNameInput,
+  type UpdateDefinedNameTarget,
+  type UpdateDefinedNamePatch,
   type SortDirection,
   type WorkbookHistory,
   type WorkbookMutationOptions
 } from './operations'
+
+export {
+  autoFillRange,
+  computeDoubleClickFillTarget,
+  fillSelectionDown,
+  fillSelectionRight,
+  findEdgeCell,
+  findSmartSelectRegion,
+  autoFitRowHeights,
+  findCellsInSheet,
+  replaceInSheet,
+  computeSelectionStats,
+  captureClipboardSnapshot,
+  pasteClipboardSnapshot,
+  type AutoFillOptions,
+  type FindReplaceOptions,
+  type FindMatch,
+  type ReplaceResult,
+  type SelectionStats,
+  type ClipboardCellSnapshot,
+  type InternalClipboardSnapshot,
+  type PasteSpecialMode
+} from './ergonomics'
+
+export {
+  extractFormulaReferenceHighlights,
+  isFormulaRefInsertPosition,
+  insertOrReplaceFormulaRef,
+  cycleFormulaRefAnchorAtCursor,
+  type FormulaHighlightRef,
+  type FormulaPickSpan
+} from './formula-editing'
+
+export {
+  TABLE_STYLE_PRESETS,
+  validateTableName,
+  generateDefaultTableName,
+  generateNextTableId,
+  getTableSections,
+  findTableAtCell,
+  findTableByName,
+  getSubtotalCodeForTotalsFunction,
+  escapeStructuredName,
+  unescapeStructuredName,
+  formatStructuredColRef,
+  buildTotalsRowFormula,
+  parseStructuredRefSpec,
+  resolveStructuredRefToRange,
+  resolveTableCellStyle,
+  rewriteStructuredRefsInFormula,
+  convertTableStructuredRefsToA1,
+  evaluateSheetFilterHiddenRows,
+  type TableStylePresetMeta,
+  type TableSections,
+  type StructuredRefItem,
+  type ParsedStructuredRefSpec
+} from './tables'
+
+export {
+  EMU_PER_PX,
+  MIN_CHART_WIDTH,
+  MIN_CHART_HEIGHT,
+  CHART_PALETTE_LIGHT,
+  CHART_PALETTE_DARK,
+  isExternalWorkbookFormula,
+  resolveChartData,
+  inferChartFromRange,
+  computeNiceAxisScale,
+  resolveChartPixelRect,
+  pixelRectToTwoCellAnchor,
+  cloneChart,
+  generateNextChartId,
+  shiftChartsForAxis,
+  renameSheetInCharts,
+  rewriteStructuredRefsInCharts,
+  convertTableStructuredRefsInCharts,
+  type ResolvedChartSeries,
+  type ResolvedChartData,
+  type NiceAxisScale,
+  type ChartPixelRect
+} from './charts'

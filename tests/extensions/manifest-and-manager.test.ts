@@ -1177,6 +1177,67 @@ describe('extensions: manifest, PiframeExtensionManager & piframe-ext:// protoco
     }
   })
 
+  it('supports opt-in getRootContextActions for empty relPath and passes through openPath/renamePath without invoking node-only providers or fileLayer', async () => {
+    const vm = new VaultManager({ piframeHomeDir: path.join(tempDir, 'piframe-home') })
+    vm.open(vaultDir)
+
+    const fileLayerCalls: string[] = []
+    vm.setFileLayer({
+      id: 'fl',
+      extensionId: 'fl-ext',
+      label: 'Layer',
+      transformTree: (_vp, nodes) => nodes,
+      isMetadataPath: () => false,
+      toLogicalPath: (p) => p,
+      isProtectedPath: () => false,
+      getStatus: () => ({ initialized: true, locked: false, protectedFileCount: 0 }),
+      getContextActions: (_vp, node) => {
+        fileLayerCalls.push(node.path)
+        return [{ id: 'fl-folder', label: 'Make Private' }]
+      }
+    })
+
+    const nodeOnlyCalls: string[] = []
+    vm.registerContextActionProvider('node-only-ext', {
+      getContextActions: (_vp, node) => {
+        nodeOnlyCalls.push(node.path)
+        return [{ id: 'assoc', label: 'Associate' }]
+      },
+      runContextAction: () => ({ status: 'ok' })
+    })
+
+    const rootRuns: Array<{ actionId: string; relPath: string }> = []
+    vm.registerContextActionProvider('creator-ext', {
+      getContextActions: (_vp, node) =>
+        node.kind === 'folder' ? [{ id: 'new-doc', label: 'New Doc here' }] : [],
+      getRootContextActions: () => [{ id: 'new-doc', label: 'New Doc', icon: 'fileText' }],
+      runContextAction: (_vp, actionId, relPath) => {
+        rootRuns.push({ actionId, relPath })
+        return { status: 'ok', openPath: 'Untitled.docx', renamePath: 'Untitled.docx' }
+      }
+    })
+
+    try {
+      const rootActions = await vm.getNodeContextActions('')
+      expect(rootActions).toEqual([
+        { id: 'ext:creator-ext:new-doc', label: 'New Doc', icon: 'fileText' }
+      ])
+      // File layer and node-only providers MUST NOT be called on vault root ''
+      expect(fileLayerCalls).toEqual([])
+      expect(nodeOnlyCalls).toEqual([])
+
+      const res = await vm.runNodeContextAction('ext:creator-ext:new-doc', '')
+      expect(res).toEqual({
+        status: 'ok',
+        openPath: 'Untitled.docx',
+        renamePath: 'Untitled.docx'
+      })
+      expect(rootRuns).toEqual([{ actionId: 'new-doc', relPath: '' }])
+    } finally {
+      vm.close()
+    }
+  })
+
   it('parses and validates piframe.titleBarItems manifest entries', () => {
     const extDir = path.join(tempDir, 'titlebar-manifest-ext')
     mkdirSync(extDir, { recursive: true })

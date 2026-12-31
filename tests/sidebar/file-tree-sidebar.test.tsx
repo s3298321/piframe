@@ -1335,4 +1335,49 @@ describe('FileTreeSidebar', () => {
       expect.objectContaining({ path: 'notes/visible.md' })
     )
   })
+
+  it('loads and runs dynamic vault-root context actions when right-clicking empty sidebar space', async () => {
+    const onLoadNodeContextActions = vi.fn(async (node: VaultTreeNode): Promise<FileTreeContextAction[]> =>
+      node.path === ''
+        ? [
+            { id: 'ext:office:new-excel', label: 'New Excel document', icon: 'table' },
+            { id: 'ext:office:new-word', label: 'New Word document', icon: 'fileText' }
+          ]
+        : []
+    )
+    const onRunNodeContextAction = vi.fn()
+
+    renderSidebar(false, {
+      onLoadNodeContextActions,
+      onRunNodeContextAction
+    })
+
+    const aside = container.querySelector<HTMLElement>('aside.writing-sidebar')!
+    expect(aside).not.toBeNull()
+
+    await act(async () => {
+      aside.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 200 })
+      )
+      await Promise.resolve()
+    })
+
+    expect(onLoadNodeContextActions).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '', kind: 'folder' })
+    )
+
+    const excelItem = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    ).find((el) => el.textContent?.includes('New Excel document'))
+    expect(excelItem).toBeDefined()
+
+    act(() => {
+      excelItem!.click()
+    })
+
+    expect(onRunNodeContextAction).toHaveBeenCalledWith(
+      'ext:office:new-excel',
+      expect.objectContaining({ path: '', kind: 'folder' })
+    )
+  })
 })

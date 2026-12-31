@@ -161,6 +161,7 @@ export interface FileHandlerContext {
     askAbout: (quote: ChatQuote) => void
   }
   readonly onExternalChange: (handler: () => void) => () => void
+  readonly onVaultChange?: (handler: (event: VaultWatchEvent) => void) => () => void
   readonly onThemeChange: (handler: (theme: ThemeState) => void) => () => void
   readonly onTextScaleChange: (handler: (scale: number) => void) => () => void
   readonly onUpdateTextScale: (scale: number) => void

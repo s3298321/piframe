@@ -72,7 +72,11 @@ import {
   PIFRAME_ASSET_SCHEME_PRIVILEGE,
   registerPiframeAssetProtocol,
   scaffoldExampleVault,
+  shouldBlockVaultFrameNavigation,
+  shouldBlockVaultFrameRequest,
   UNREGISTERED_FILE_LAYER_STATUS,
+  VAULT_ASSET_ORIGIN,
+  VaultFrameTrustTracker,
   VaultManager,
   VaultPathError
 } from './vault'
@@ -132,6 +136,7 @@ protocol.registerSchemesAsPrivileged([
 const windows = new Set<BrowserWindow>()
 const windowContexts = new Map<number, WindowContextInfo>()
 const terminalOpenByWindow = new Map<number, boolean>()
+const vaultFrameTrustTracker = new VaultFrameTrustTracker()
 let transitioningWelcomeWindow: BrowserWindow | null = null
 const opaqueWindows = new WeakSet<BrowserWindow>()
 let vaultOpenInFlight: Promise<VaultState> | null = null
@@ -399,6 +404,17 @@ function requireVaultManager(): VaultManager {
   return vaultManager
 }
 
+async function clearVaultAssetOriginStorage(): Promise<void> {
+  try {
+    if (!app.isReady()) return
+    const defaultSession = session?.defaultSession
+    if (!defaultSession || typeof defaultSession.clearStorageData !== 'function') return
+    await defaultSession.clearStorageData({ origin: VAULT_ASSET_ORIGIN })
+  } catch {
+    // Best-effort storage clearing.
+  }
+}
+
 function requireAuthManager(): PiAuthManager {
   if (!authManager) {
     authManager = new PiAuthManager({
@@ -443,6 +459,8 @@ function requireExtensionManager(): PiframeExtensionManager {
           vaultManager?.onFileLayerStatusChanged(listener) ?? (() => {}),
         lockFileLayer: () => {
           vaultManager?.lockFileLayer()
+          vaultFrameTrustTracker.clearAll()
+          void clearVaultAssetOriginStorage()
         },
         registerContextActionProvider: (extensionId, provider) =>
           requireVaultManager().registerContextActionProvider(extensionId, provider)
@@ -721,6 +739,8 @@ async function openVaultWithLifecycleInner(
     await piService.waitForPackageMutations().catch(() => undefined)
   }
   await disposePiService()
+  vaultFrameTrustTracker.clearAll()
+  await clearVaultAssetOriginStorage()
 
   let state: VaultState
   try {
@@ -861,6 +881,10 @@ function initializeServices(): void {
     broadcastToWindows(IPC_CHANNELS.vault.onSettingsChanged, sharedPatch)
   })
   unsubFileLayerStatus = vm.onFileLayerStatusChanged((status) => {
+    if (status.registered && status.locked) {
+      vaultFrameTrustTracker.clearAll()
+      void clearVaultAssetOriginStorage()
+    }
     broadcastToWindows(IPC_CHANNELS.vault.onFileLayerStatusChanged, status)
   })
 
@@ -1004,6 +1028,16 @@ async function shutdownServices(): Promise<void> {
     } catch {
       // Best-effort cleanup during shutdown.
     }
+    try {
+      vaultFrameTrustTracker.clearAll()
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
+    try {
+      await clearVaultAssetOriginStorage()
+    } catch {
+      // Best-effort cleanup during shutdown.
+    }
     cleanupChatMediaStagingDir()
   })()
   return shutdownPromise
@@ -1099,8 +1133,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.vault.getFileLayerStatus, () =>
     requireVaultManager().getFileLayerStatus()
   )
-  ipcMain.handle(IPC_CHANNELS.vault.lockFileLayer, () => {
+  ipcMain.handle(IPC_CHANNELS.vault.lockFileLayer, async () => {
     requireVaultManager().lockFileLayer()
+    vaultFrameTrustTracker.clearAll()
+    await clearVaultAssetOriginStorage()
   })
   ipcMain.handle(IPC_CHANNELS.vault.getNodeContextActions, async (_event, relPath: string) =>
     requireVaultManager().getNodeContextActions(relPath)
@@ -1888,6 +1924,28 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
     }
   })
 
+  win.webContents.on(
+    'did-frame-navigate',
+    (_event, url, _code, _status, isMainFrame, frameProcessId, frameRoutingId) => {
+      if (!isMainFrame) {
+        vaultFrameTrustTracker.recordCommittedNavigation(frameProcessId, frameRoutingId, url, {
+          isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false
+        })
+      }
+    }
+  )
+
+  win.webContents.on('will-frame-navigate', (details) => {
+    if (
+      shouldBlockVaultFrameNavigation(details, {
+        isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false,
+        trustTracker: vaultFrameTrustTracker
+      })
+    ) {
+      details.preventDefault()
+    }
+  })
+
   if (process.env['ELECTRON_RENDERER_URL']) {
     void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
@@ -1920,7 +1978,7 @@ function createWindow(options?: CreateWindowOptions): BrowserWindow {
   return win
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (process.platform === 'darwin' && app.dock) {
     const dockIcon = loadAppIcon()
     if (dockIcon) app.dock.setIcon(dockIcon)
@@ -1941,9 +1999,19 @@ app.whenReady().then(() => {
   void spellcheckService?.init().catch(() => undefined)
 
   registerPiframeAssetProtocol(() => vaultManager?.getVaultPath() ?? null, undefined, {
-    readProtectedAsset: (relPath) => vaultManager?.readAssetForProtocol(relPath) ?? null
+    readProtectedAsset: (relPath) => vaultManager?.readAssetForProtocol(relPath) ?? null,
+    isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false
   })
   registerPiframeExtProtocol((extId) => requireExtensionManager().getExtensionRootDir(extId))
+
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    callback({
+      cancel: shouldBlockVaultFrameRequest(details, {
+        isProtectedPath: (relPath) => vaultManager?.isProtectedPath(relPath) ?? false,
+        trustTracker: vaultFrameTrustTracker
+      })
+    })
+  })
 
   registerIpcHandlers()
   appUpdater?.start()
@@ -1976,6 +2044,7 @@ app.whenReady().then(() => {
     broadcastToWindows(IPC_CHANNELS.app.onThemeChanged, state)
   })
 
+  await clearVaultAssetOriginStorage()
   createWindow()
 
   app.on('activate', (_event, hasVisibleWindows) => {

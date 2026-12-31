@@ -1360,4 +1360,102 @@ describe('createMcpCalendarSyncAdapter', () => {
     expect('attendees' in minimalArgs).toBe(false)
     expect('recurrence' in minimalArgs).toBe(false)
   })
+
+  it('fails probe() with preset mismatch guidance when composio-google-calendar is selected against a tool-router server', async () => {
+    const routerTools: ExtensionMcpToolDescriptor[] = [
+      { name: 'COMPOSIO_SEARCH_TOOLS', inputSchema: { type: 'object', properties: {} } },
+      { name: 'COMPOSIO_MULTI_EXECUTE_TOOL', inputSchema: { type: 'object', properties: {} } },
+      { name: 'COMPOSIO_MANAGE_CONNECTIONS', inputSchema: { type: 'object', properties: {} } }
+    ]
+
+    const mcp = makeMockMcp(routerTools, async () => {
+      throw new Error('Should not execute tools when preset mismatches')
+    })
+
+    const adapter = createMcpCalendarSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'composio-google-calendar'
+    })
+
+    const probe = await adapter.probe()
+    expect(probe.ok).toBe(false)
+    expect(probe.detectedPreset).toBe('composio-google-calendar')
+    expect(probe.error).toMatch(/composio-tool-router/i)
+    expect(probe.error).toMatch(/auto-detect/i)
+  })
+
+  it('calls COMPOSIO_MANAGE_CONNECTIONS to obtain connectUrl when COMPOSIO_SEARCH_TOOLS reports googlecalendar unconnected without a URL', async () => {
+    const routerTools: ExtensionMcpToolDescriptor[] = [
+      {
+        name: 'COMPOSIO_SEARCH_TOOLS',
+        inputSchema: { type: 'object', properties: { queries: { type: 'array' } } }
+      },
+      {
+        name: 'COMPOSIO_MULTI_EXECUTE_TOOL',
+        inputSchema: { type: 'object', properties: {} }
+      },
+      {
+        name: 'COMPOSIO_MANAGE_CONNECTIONS',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            toolkits: { type: 'array', items: { type: 'string' } },
+            session_id: { type: 'string' }
+          }
+        }
+      }
+    ]
+
+    const calls: Array<{ name: string; args?: Record<string, unknown> }> = []
+    const mcp = makeMockMcp(routerTools, async (_server, toolName, args) => {
+      calls.push({ name: toolName, args })
+      if (toolName === 'COMPOSIO_SEARCH_TOOLS') {
+        return jsonTextResult({
+          data: {
+            session_id: 'sess_no_url',
+            toolkit_connection_statuses: [
+              {
+                toolkit: 'googlecalendar',
+                has_active_connection: false
+              }
+            ]
+          }
+        })
+      }
+      if (toolName === 'COMPOSIO_MANAGE_CONNECTIONS') {
+        return jsonTextResult({
+          data: {
+            results: {
+              googlecalendar: {
+                status: 'initiated',
+                redirect_url: 'https://connect.composio.dev/link/ln_gcal_123'
+              }
+            }
+          }
+        })
+      }
+      throw new Error(`Unexpected tool: ${toolName}`)
+    })
+
+    const adapter = createMcpCalendarSyncAdapter({
+      mcp,
+      serverName: 'composio',
+      preset: 'auto'
+    })
+
+    const probe = await adapter.probe()
+    expect(probe.ok).toBe(false)
+    expect(probe.authRequired).toBe(true)
+    expect(probe.authLayer).toBe('toolkit')
+    expect(probe.connectUrl).toBe('https://connect.composio.dev/link/ln_gcal_123')
+    expect(calls.map((c) => c.name)).toEqual([
+      'COMPOSIO_SEARCH_TOOLS',
+      'COMPOSIO_MANAGE_CONNECTIONS'
+    ])
+    expect(calls[1].args).toEqual({
+      toolkits: ['googlecalendar'],
+      session_id: 'sess_no_url'
+    })
+  })
 })

@@ -1,0 +1,281 @@
+/* piframe-email — Interactive Email Draft Preview chat block styles.
+   Bond (dark) & Panda (light) CSS variables only — zero hardcoded color literals. */
+
+:where(.em-db-card, .em-db-card *) {
+  box-sizing: border-box;
+}
+
+:where(.em-db-card p, .em-db-card dl, .em-db-card dt, .em-db-card dd) {
+  margin: 0;
+}
+
+.em-db-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-lg);
+  background: var(--card);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 0.85rem;
+  line-height: 1.45;
+  overflow: hidden;
+  transition: border-color var(--pf-dur-fast) ease;
+}
+
+.em-db-card--sent {
+  border-color: var(--ok-border);
+}
+
+.em-db-card--failed {
+  border-color: var(--err-border);
+}
+
+.em-db-card--discarded {
+  background: color-mix(in srgb, var(--card) 72%, var(--bg));
+  color: var(--muted);
+}
+
+/* ---------- Button Borders, Disabled States & Inline Sizing ---------- */
+
+.em-db-card .pf-btn:not(.pf-btn--ghost) {
+  border: 1px solid var(--border);
+  background-clip: padding-box;
+  font-weight: 500;
+}
+
+.em-db-card .pf-btn--ghost {
+  border: 1px solid transparent;
+  background: transparent;
+  font-weight: 500;
+}
+
+.em-db-card .pf-btn--ghost:not(:disabled):hover {
+  background: var(--hover-bg);
+  border-color: transparent;
+  color: var(--fg);
+}
+
+.em-db-card .pf-btn--ghost.em-db-danger-ghost {
+  color: var(--err);
+}
+
+.em-db-card .pf-btn--ghost.em-db-danger-ghost:not(:disabled):hover {
+  background: var(--err-bg);
+  border-color: transparent;
+  color: var(--err);
+}
+
+.em-db-card .pf-btn--danger,
+.em-db-card .pf-btn--danger-subtle {
+  border-color: var(--err-border);
+  background-clip: padding-box;
+}
+
+.em-db-card .pf-btn--primary:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--accent) 45%, var(--card));
+  color: color-mix(in srgb, var(--accent-fg) 50%, var(--card));
+  border-color: var(--border);
+}
+
+.em-db-card .pf-btn--secondary:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--chip-bg) 45%, var(--card));
+  color: color-mix(in srgb, var(--fg) 42%, var(--card));
+  border-color: var(--border);
+}
+
+:where(.em-db-card) .pf-btn:where(:not(.pf-btn--sm):not(.pf-btn--lg)),
+:where(.em-db-card) .pf-input:where(:not(.pf-input--sm):not(.pf-input--lg)),
+:where(.em-db-card) .pf-select:where(:not(.pf-select--sm)) {
+  height: var(--pf-control-h-md, 28px);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+/* ---------- Header ---------- */
+
+.em-db-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  min-height: var(--pane-heading-height, 40px);
+  padding: var(--pane-heading-padding-top, 6px) 0.75rem var(--pane-heading-padding-bottom, 6px);
+  border-bottom: 1px solid var(--pane-divider, var(--border));
+}
+
+.em-db-head-left {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.em-db-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.em-db-card--discarded .em-db-title {
+  color: var(--muted);
+}
+
+.em-db-head-right {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: none;
+}
+
+.em-db-timestamp {
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---------- Banner Slot ---------- */
+
+.em-db-banner-wrap {
+  padding: 0.55rem 0.75rem 0;
+}
+
+/* ---------- Metadata Preview ---------- */
+
+.em-db-meta {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  row-gap: 0.3rem;
+  column-gap: 0.5rem;
+  align-items: center;
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--pane-divider, var(--border));
+  font-size: 0.8rem;
+}
+
+.em-db-meta-label {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 500;
+}
+
+.em-db-meta-value {
+  min-width: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.em-db-card--discarded .em-db-meta-value {
+  color: var(--muted);
+}
+
+.em-db-meta-subject {
+  font-weight: 600;
+}
+
+.em-db-from-select {
+  width: 100%;
+  max-width: 100%;
+}
+
+/* ---------- Body Preview ---------- */
+
+.em-db-body {
+  padding: 0.7rem 0.75rem;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.83rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.em-db-card--discarded .em-db-body {
+  color: var(--muted);
+}
+
+.em-db-body-empty {
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* ---------- Edit Form ---------- */
+
+.em-db-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.7rem 0.75rem;
+  background: var(--bg);
+}
+
+.em-db-form .pf-field {
+  gap: 0.25rem;
+}
+
+.em-db-form .pf-field-label {
+  font-size: 0.73rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.em-db-form-readonly {
+  display: flex;
+  align-items: center;
+  min-height: var(--pf-control-h-md, 28px);
+  padding: 0 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--pf-radius-control);
+  background: var(--card);
+  color: var(--fg);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.em-db-form-textarea {
+  min-height: 112px;
+  resize: vertical;
+  font-family: var(--font-ui);
+  font-size: 0.83rem;
+  line-height: 1.5;
+}
+
+/* ---------- Footer ---------- */
+
+.em-db-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0.55rem 0.75rem;
+  border-top: 1px solid var(--pane-divider, var(--border));
+}
+
+.em-db-foot-left,
+.em-db-foot-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.em-db-foot-status {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+/* ---------- Placeholder / Missing State ---------- */
+
+.em-db-placeholder {
+  padding: 0.75rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+}

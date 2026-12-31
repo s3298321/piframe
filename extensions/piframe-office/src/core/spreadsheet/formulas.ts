@@ -7,14 +7,20 @@
 import type {
   SpreadsheetCellData,
   SpreadsheetCellValue,
+  SpreadsheetDefinedName,
   SpreadsheetSheetData,
   SpreadsheetWorkbookData
 } from '@shared/types'
-import { evaluateFormulaAst } from './formula-eval'
+import {
+  evaluateFormulaAst,
+  evaluateFormulaAstRaw,
+  evaluateFormulaAstValue
+} from './formula-eval'
 import { parseFormula } from './formula-parser'
 import {
   CycleDetectedError,
   ERROR_CODE_RE,
+  type EvalValue,
   FORMULA_ERRORS,
   type FormulaErrorCode,
   type ScalarValue,
@@ -29,6 +35,12 @@ import {
   isExcelDateFormat
 } from './numfmt'
 import { formatCellRef, parseCellRef } from './refs'
+import {
+  evaluateSheetFilterHiddenRows,
+  findTableByName,
+  getTableSections,
+  resolveStructuredRefToRange
+} from './tables'
 
 export const CYCLE_ERROR_CODE = FORMULA_ERRORS.CYCLE
 export type { NumberFormatOptions }
@@ -88,22 +100,64 @@ export function formatCellDisplay(
   return formatWithEngine(fmt, normalized, String(normalized), options)
 }
 
-/**
- * Recalculate all formula cells and formatted display strings across every sheet in a workbook.
- * Returns a new workbook without mutating the input.
- */
-export function recalculateWorkbook(workbook: SpreadsheetWorkbookData): SpreadsheetWorkbookData {
+interface WorkbookEvalRuntime {
+  sheetBounds: SheetBounds[]
+  evaluateFormulaCell: (
+    sheetIdx: number,
+    row: number,
+    col: number,
+    address: string,
+    formula: string,
+    depth: number
+  ) => SpreadsheetCellValue
+  evaluateRawExpression: (
+    sheetIdx: number,
+    row: number,
+    col: number,
+    expressionWithoutEquals: string
+  ) => { value: EvalValue; scalar: ScalarValue }
+}
+
+function createWorkbookEvalRuntime(
+  workbook: SpreadsheetWorkbookData,
+  cellOverride?: FormulaCellOverride
+): WorkbookEvalRuntime {
   const sheetByNameLower = new Map<string, number>()
   const sheetBounds: SheetBounds[] = []
+  const hiddenRowSets: Array<Set<number> | null> = []
 
   for (let i = 0; i < workbook.sheets.length; i++) {
     const sheet = workbook.sheets[i]!
     sheetByNameLower.set(sheet.name.toLowerCase(), i)
     sheetBounds.push(computeSheetBounds(sheet))
+    hiddenRowSets.push(
+      sheet.hiddenRows && sheet.hiddenRows.length > 0 ? new Set(sheet.hiddenRows) : null
+    )
+  }
+
+  // Index defined names by scope for O(1) lookup (case-insensitive).
+  const workbookDefinedNames = new Map<string, SpreadsheetDefinedName>()
+  const sheetDefinedNames = new Map<number, Map<string, SpreadsheetDefinedName>>()
+  if (workbook.definedNames) {
+    for (const dn of workbook.definedNames) {
+      const lower = dn.name.toLowerCase()
+      if (dn.localSheetId !== undefined) {
+        let map = sheetDefinedNames.get(dn.localSheetId)
+        if (!map) {
+          map = new Map<string, SpreadsheetDefinedName>()
+          sheetDefinedNames.set(dn.localSheetId, map)
+        }
+        map.set(lower, dn)
+      } else {
+        workbookDefinedNames.set(lower, dn)
+      }
+    }
   }
 
   const evaluated = new Map<string, SpreadsheetCellValue>()
   const visiting = new Set<string>()
+  const visitingNames = new Set<string>()
+  const areaMatrixCache = cellOverride ? undefined : new Map<string, ScalarValue[][]>()
 
   function cellKey(sheetIdx: number, address: string): string {
     return `${sheetIdx}!${address}`
@@ -115,12 +169,147 @@ export function recalculateWorkbook(workbook: SpreadsheetWorkbookData): Spreadsh
     return found !== undefined ? found : -1
   }
 
+  const filterHiddenRowSets = workbook.sheets.map((sheet) =>
+    evaluateSheetFilterHiddenRows(sheet)
+  )
+
+  function isRowHidden(sheetIdx: number, row: number, includeManualHidden: boolean): boolean {
+    const set = hiddenRowSets[sheetIdx]
+    if (!set || !set.has(row)) return false
+    if (includeManualHidden) return true
+    return filterHiddenRowSets[sheetIdx]?.has(row) ?? false
+  }
+
+  function resolveStructuredRef(
+    callerSheetIdx: number,
+    callerRow: number,
+    callerCol: number,
+    tableName: string | undefined,
+    spec: string
+  ): EvalValue {
+    const resolved = resolveStructuredRefToRange(
+      workbook,
+      tableName,
+      spec,
+      callerSheetIdx,
+      callerRow,
+      callerCol
+    )
+    if ('error' in resolved) {
+      throw makeError(resolved.error)
+    }
+    return {
+      kind: 'ref',
+      areas: [
+        {
+          sheetIdx: resolved.sheetIndex,
+          fromRow: resolved.range.startRow,
+          fromCol: resolved.range.startCol,
+          toRow: resolved.range.endRow,
+          toCol: resolved.range.endCol
+        }
+      ]
+    }
+  }
+
+  function getCellFormula(sheetIdx: number, row: number, col: number): string | undefined {
+    const sheet = workbook.sheets[sheetIdx]
+    if (!sheet || row < 0 || col < 0) return undefined
+    const cell = sheet.cells[formatCellRef(row, col)]
+    return cell?.formula && cell.formula.startsWith('=') ? cell.formula : undefined
+  }
+
+  function resolveDefinedName(
+    callerSheetIdx: number,
+    callerRow: number,
+    callerCol: number,
+    name: string,
+    sheetName: string | undefined,
+    depth: number
+  ): EvalValue {
+    const lower = name.toLowerCase()
+    let matched: SpreadsheetDefinedName | undefined
+
+    if (sheetName !== undefined) {
+      const targetIdx = resolveSheetIndex(sheetName, callerSheetIdx)
+      if (targetIdx < 0) throw makeError(FORMULA_ERRORS.REF)
+      matched = sheetDefinedNames.get(targetIdx)?.get(lower)
+      if (!matched) throw makeError(FORMULA_ERRORS.NAME)
+    } else {
+      matched = sheetDefinedNames.get(callerSheetIdx)?.get(lower) ?? workbookDefinedNames.get(lower)
+      if (!matched) {
+        // Excel allows bare TableName (e.g. =ROWS(Sales)) to resolve to TableName[#Data]
+        const foundTable = findTableByName(workbook, name)
+        if (foundTable) {
+          const sections = getTableSections(foundTable.table)
+          if (!sections.dataRange) throw makeError(FORMULA_ERRORS.REF)
+          return {
+            kind: 'ref',
+            areas: [
+              {
+                sheetIdx: foundTable.sheetIndex,
+                fromRow: sections.dataRange.startRow,
+                fromCol: sections.dataRange.startCol,
+                toRow: sections.dataRange.endRow,
+                toCol: sections.dataRange.endCol
+              }
+            ]
+          }
+        }
+        throw makeError(FORMULA_ERRORS.NAME)
+      }
+    }
+
+    const scopeKey = `${matched.localSheetId ?? 'wb'}:${lower}`
+    if (visitingNames.has(scopeKey) || depth >= MAX_EVAL_DEPTH) {
+      throw new CycleDetectedError(scopeKey)
+    }
+
+    const expr = matched.formula.trim().replace(/^=/, '').trim()
+    if (!expr) {
+      throw makeError(FORMULA_ERRORS.VALUE)
+    }
+
+    const evalSheetIdx = matched.localSheetId !== undefined ? matched.localSheetId : callerSheetIdx
+    visitingNames.add(scopeKey)
+    try {
+      const ast = parseFormula(expr)
+      return evaluateFormulaAstRaw(ast, {
+        sheetIdx: evalSheetIdx,
+        row: callerRow,
+        col: callerCol,
+        depth: depth + 1,
+        maxRangeCells: MAX_RANGE_CELLS,
+        resolveSheetIndex: (sn) => resolveSheetIndex(sn, evalSheetIdx),
+        getSheetBounds: (idx) => sheetBounds[idx] ?? { maxRow: 0, maxCol: 0 },
+        resolveCell: (sIdx, r, c) => resolveCellForFormula(sIdx, r, c, depth + 2),
+        resolveDefinedName: (n, sn) =>
+          resolveDefinedName(evalSheetIdx, callerRow, callerCol, n, sn, depth + 1),
+        resolveStructuredRef: (tn, sp) =>
+          resolveStructuredRef(evalSheetIdx, callerRow, callerCol, tn, sp),
+        isRowHidden,
+        getCellFormula,
+        areaMatrixCache
+      })
+    } finally {
+      visitingNames.delete(scopeKey)
+    }
+  }
+
   function resolveCellForFormula(
     sheetIdx: number,
     row: number,
     col: number,
     depth: number
   ): ScalarValue {
+    if (
+      cellOverride &&
+      sheetIdx === cellOverride.sheetIdx &&
+      row === cellOverride.row &&
+      col === cellOverride.col
+    ) {
+      return toScalarValue(cellOverride.value)
+    }
     const sheet = workbook.sheets[sheetIdx]
     if (!sheet || row < 0 || col < 0) return makeError(FORMULA_ERRORS.REF)
     const address = formatCellRef(row, col)
@@ -168,7 +357,12 @@ export function recalculateWorkbook(workbook: SpreadsheetWorkbookData): Spreadsh
         resolveSheetIndex: (sheetName) => resolveSheetIndex(sheetName, sheetIdx),
         getSheetBounds: (idx) => sheetBounds[idx] ?? { maxRow: 0, maxCol: 0 },
         resolveCell: (targetSheetIdx, r, c) =>
-          resolveCellForFormula(targetSheetIdx, r, c, depth + 1)
+          resolveCellForFormula(targetSheetIdx, r, c, depth + 1),
+        resolveDefinedName: (n, sn) => resolveDefinedName(sheetIdx, row, col, n, sn, depth + 1),
+        resolveStructuredRef: (tn, sp) => resolveStructuredRef(sheetIdx, row, col, tn, sp),
+        isRowHidden,
+        getCellFormula,
+        areaMatrixCache
       })
       const normalized = normalizeEvalResult(rawResult)
       evaluated.set(key, normalized)
@@ -189,13 +383,48 @@ export function recalculateWorkbook(workbook: SpreadsheetWorkbookData): Spreadsh
     }
   }
 
+  function evaluateRawExpression(
+    sheetIdx: number,
+    row: number,
+    col: number,
+    expressionWithoutEquals: string
+  ): { value: EvalValue; scalar: ScalarValue } {
+    const ast = parseFormula(expressionWithoutEquals)
+    const { value, scalar } = evaluateFormulaAstValue(ast, {
+      sheetIdx,
+      row,
+      col,
+      depth: 0,
+      maxRangeCells: MAX_RANGE_CELLS,
+      resolveSheetIndex: (sheetName) => resolveSheetIndex(sheetName, sheetIdx),
+      getSheetBounds: (idx) => sheetBounds[idx] ?? { maxRow: 0, maxCol: 0 },
+      resolveCell: (sIdx, r, c) => resolveCellForFormula(sIdx, r, c, 1),
+      resolveDefinedName: (n, sn) => resolveDefinedName(sheetIdx, row, col, n, sn, 1),
+      resolveStructuredRef: (tn, sp) => resolveStructuredRef(sheetIdx, row, col, tn, sp),
+      isRowHidden,
+      getCellFormula,
+      areaMatrixCache
+    })
+    return { value, scalar }
+  }
+
+  return { sheetBounds, evaluateFormulaCell, evaluateRawExpression }
+}
+
+/**
+ * Recalculate all formula cells and formatted display strings across every sheet in a workbook.
+ * Returns a new workbook without mutating the input.
+ */
+export function recalculateWorkbook(workbook: SpreadsheetWorkbookData): SpreadsheetWorkbookData {
+  const runtime = createWorkbookEvalRuntime(workbook)
+
   const nextSheets: SpreadsheetSheetData[] = workbook.sheets.map((sheet, sheetIdx) => {
     const nextCells: Record<string, SpreadsheetCellData> = {}
     for (const [address, cell] of Object.entries(sheet.cells)) {
       if (cell.formula && cell.formula.startsWith('=')) {
         const coord = parseCellRef(address)
         const value = coord
-          ? evaluateFormulaCell(sheetIdx, coord.row, coord.col, address, cell.formula, 0)
+          ? runtime.evaluateFormulaCell(sheetIdx, coord.row, coord.col, address, cell.formula, 0)
           : FORMULA_ERRORS.REF
         nextCells[address] = {
           ...cell,
@@ -220,6 +449,73 @@ export function recalculateWorkbook(workbook: SpreadsheetWorkbookData): Spreadsh
   return {
     ...workbook,
     sheets: nextSheets
+  }
+}
+
+export interface FormulaCellOverride {
+  sheetIdx: number
+  row: number
+  col: number
+  value: SpreadsheetCellValue
+}
+
+export interface EvaluatedExpressionResult {
+  evalValue: EvalValue | null
+  scalar: SpreadsheetCellValue
+  errorCode?: FormulaErrorCode
+  sheetBounds: SheetBounds[]
+}
+
+/**
+ * Evaluate a formula expression (without leading "=") against `workbook` at `(sheetIdx, row, col)`,
+ * optionally overriding a single cell's value without mutating `workbook`.
+ * Returns both the raw `EvalValue` (preserving `ref`/`array` results) and normalized scalar.
+ */
+export function evaluateWorkbookExpression(
+  workbook: SpreadsheetWorkbookData,
+  sheetIdx: number,
+  row: number,
+  col: number,
+  expressionWithoutEquals: string,
+  cellOverride?: FormulaCellOverride
+): EvaluatedExpressionResult {
+  const runtime = createWorkbookEvalRuntime(workbook, cellOverride)
+  const expression = expressionWithoutEquals.trim()
+  if (!expression) {
+    return { evalValue: null, scalar: '', sheetBounds: runtime.sheetBounds }
+  }
+
+  try {
+    const { value, scalar } = runtime.evaluateRawExpression(sheetIdx, row, col, expression)
+    if (isFormulaError(scalar)) {
+      return {
+        evalValue: value,
+        scalar: scalar.code,
+        errorCode: scalar.code,
+        sheetBounds: runtime.sheetBounds
+      }
+    }
+    return {
+      evalValue: value,
+      scalar: normalizeEvalResult(scalar),
+      sheetBounds: runtime.sheetBounds
+    }
+  } catch (err: unknown) {
+    if (err instanceof CycleDetectedError) {
+      return {
+        evalValue: null,
+        scalar: CYCLE_ERROR_CODE,
+        errorCode: CYCLE_ERROR_CODE,
+        sheetBounds: runtime.sheetBounds
+      }
+    }
+    const code: FormulaErrorCode = isFormulaError(err) ? err.code : FORMULA_ERRORS.ERROR
+    return {
+      evalValue: null,
+      scalar: code,
+      errorCode: code,
+      sheetBounds: runtime.sheetBounds
+    }
   }
 }
 

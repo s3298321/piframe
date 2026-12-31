@@ -1505,13 +1505,22 @@ function VaultWorkspaceShell({
           return
         }
         await refreshTree()
+        if (result.openPath) {
+          selectFile(result.openPath)
+          if (!result.renamePath) {
+            setRevealPath(result.openPath)
+          }
+        }
+        if (result.renamePath) {
+          setPendingRename({ path: result.renamePath })
+        }
       } catch (err) {
         setErrorBanner((err as Error).message)
       } finally {
         setBusy(false)
       }
     },
-    [refreshTree, openFileLayerPrompt]
+    [refreshTree, selectFile, openFileLayerPrompt]
   )
 
   const handleRunBatchNodeContextAction = useCallback(

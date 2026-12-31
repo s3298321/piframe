@@ -11,6 +11,7 @@ export const FORMULA_ERRORS = {
   NUM: '#NUM!',
   REF: '#REF!',
   VALUE: '#VALUE!',
+  CALC: '#CALC!',
   CYCLE: '#CYCLE!',
   ERROR: '#ERROR!'
 } as const
@@ -116,10 +117,12 @@ export type FormulaNode =
   | { type: 'error'; code: FormulaErrorCode }
   | { type: 'empty' }
   | { type: 'name'; name: string; sheet?: string }
-  | { type: 'cell'; sheet?: string; row: number; col: number }
-  | { type: 'colRef'; sheet?: string; col: number }
-  | { type: 'rowRef'; sheet?: string; row: number }
+  | { type: 'structuredRef'; tableName?: string; spec: string }
+  | { type: 'cell'; sheet?: string; sheetEnd?: string; row: number; col: number }
+  | { type: 'colRef'; sheet?: string; sheetEnd?: string; col: number }
+  | { type: 'rowRef'; sheet?: string; sheetEnd?: string; row: number }
   | { type: 'range'; left: FormulaNode; right: FormulaNode }
+  | { type: 'intersect'; left: FormulaNode; right: FormulaNode }
   | { type: 'union'; items: FormulaNode[] }
   | { type: 'unary'; op: UnaryOperator; operand: FormulaNode }
   | { type: 'percent'; operand: FormulaNode }
@@ -138,9 +141,17 @@ export interface EvalContext {
   readonly col: number
   readonly depth: number
   readonly maxRangeCells: number
+  readonly arrayMode?: boolean
   resolveSheetIndex(sheetName: string | undefined): number
   getSheetBounds(sheetIdx: number): SheetBounds
   resolveCell(sheetIdx: number, row: number, col: number): ScalarValue
+  resolveDefinedName?(name: string, sheetName: string | undefined): EvalValue
+  resolveStructuredRef?(tableName: string | undefined, spec: string): EvalValue
+  getLexicalBinding?(name: string): EvalValue | undefined
+  withLexicalBinding?<T>(name: string, value: EvalValue, fn: () => T): T
+  withArrayMode?<T>(enabled: boolean, fn: () => T): T
+  isRowHidden?(sheetIdx: number, row: number, includeManualHidden: boolean): boolean
+  getCellFormula?(sheetIdx: number, row: number, col: number): string | undefined
   evaluateNode(node: FormulaNode): EvalValue
   resolveToScalar(value: EvalValue): ScalarValue
   resolveAreaToMatrix(area: RangeArea): ScalarValue[][]
