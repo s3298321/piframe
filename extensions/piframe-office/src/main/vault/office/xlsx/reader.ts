@@ -32,6 +32,10 @@ import type {
   SpreadsheetFreezePane,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
+  SpreadsheetTable,
+  SpreadsheetTableColumn,
+  SpreadsheetTableStyleInfo,
+  SpreadsheetTableTotalsFunction,
   SpreadsheetWorkbookData
 } from '../../../../shared/types'
 import {
@@ -215,7 +219,9 @@ function parseWorksheet(
   sheetName: string,
   sharedStrings: readonly string[],
   styleBook: StyleBook,
-  date1904: boolean
+  date1904: boolean,
+  zip?: ZipArchive,
+  wsPartPath?: string
 ): SpreadsheetSheetData {
   const cells: Record<string, SpreadsheetCellData> = {}
   const merges: SpreadsheetMergeRange[] = []
@@ -584,6 +590,14 @@ function parseWorksheet(
 
   const dataValidations = parseWorksheetDataValidations(wsRoot)
   const conditionalFormats = parseWorksheetConditionalFormats(wsRoot, styleBook)
+  const tables =
+    zip && wsPartPath ? parseWorksheetTables(wsRoot, zip, wsPartPath) : undefined
+  if (tables !== undefined) {
+    for (const tbl of tables) {
+      maxRow = Math.max(maxRow, tbl.range.endRow + 1)
+      maxCol = Math.max(maxCol, tbl.range.endCol + 1)
+    }
+  }
 
   const sheetData: SpreadsheetSheetData = {
     name: sheetName,
@@ -612,7 +626,165 @@ function parseWorksheet(
   if (conditionalFormats !== undefined && conditionalFormats.length > 0) {
     sheetData.conditionalFormats = conditionalFormats
   }
+  if (tables !== undefined && tables.length > 0) {
+    sheetData.tables = tables
+  }
   return sheetData
+}
+
+const VALID_TOTALS_FUNCTIONS = new Set<SpreadsheetTableTotalsFunction>([
+  'none',
+  'average',
+  'count',
+  'countNums',
+  'max',
+  'min',
+  'stdDev',
+  'sum',
+  'var',
+  'custom'
+])
+
+const MODELED_TABLE_ATTRS = new Set([
+  'xmlns',
+  'id',
+  'name',
+  'displayName',
+  'ref',
+  'headerRowCount',
+  'totalsRowCount',
+  'totalsRowShown'
+])
+
+const MODELED_TABLE_COL_ATTRS = new Set([
+  'id',
+  'name',
+  'totalsRowFunction',
+  'totalsRowLabel'
+])
+
+function parseWorksheetTables(
+  wsRoot: XmlElement,
+  zip: ZipArchive,
+  wsPartPath: string
+): SpreadsheetTable[] | undefined {
+  const tablePartsEl = findChildLocal(wsRoot, 'tableParts')
+  if (tablePartsEl === undefined) return undefined
+  const tablePartEls = findChildrenLocal(tablePartsEl, 'tablePart')
+  if (tablePartEls.length === 0) return undefined
+
+  const wsRelsRoot = parseXmlIfPresent(zip, relsPathForPart(wsPartPath))
+  if (wsRelsRoot === null) return undefined
+  const relsById = new Map<string, OoxmlRelationship>()
+  for (const rel of parseRelationships(wsRelsRoot)) {
+    relsById.set(rel.id, rel)
+  }
+
+  const tables: SpreadsheetTable[] = []
+  for (const tpEl of tablePartEls) {
+    const rId = getAttrLocal(tpEl, 'id')
+    if (!rId) continue
+    const rel = relsById.get(rId)
+    if (!rel || !isRelType(rel.type, 'table')) continue
+    const tablePath = resolveOoxmlTarget(wsPartPath, rel.target)
+    const tblRoot = parseXmlIfPresent(zip, tablePath)
+    if (tblRoot === null) continue
+
+    const refAttr = getAttrLocal(tblRoot, 'ref')
+    if (!refAttr) continue
+    const range = parseRangeA1(refAttr)
+    if (!range) continue
+
+    const idRaw = Number.parseInt(getAttrLocal(tblRoot, 'id') ?? '', 10)
+    const id = Number.isInteger(idRaw) && idRaw > 0 ? idRaw : tables.length + 1
+    const displayName = (getAttrLocal(tblRoot, 'displayName') ?? getAttrLocal(tblRoot, 'name') ?? `Table${id}`).trim()
+    const name = (getAttrLocal(tblRoot, 'name') ?? displayName).trim()
+    const headerRowCountRaw = Number.parseInt(getAttrLocal(tblRoot, 'headerRowCount') ?? '1', 10)
+    const headerRowCount = Number.isInteger(headerRowCountRaw) && headerRowCountRaw >= 0 ? headerRowCountRaw : 1
+    const totalsRowCountRaw = Number.parseInt(getAttrLocal(tblRoot, 'totalsRowCount') ?? '0', 10)
+    const totalsRowCount = Number.isInteger(totalsRowCountRaw) && totalsRowCountRaw >= 0 ? totalsRowCountRaw : 0
+    const totalsRowShownAttr = getAttrLocal(tblRoot, 'totalsRowShown')
+    const totalsRowShown =
+      totalsRowShownAttr !== undefined ? parseOoxmlBool(totalsRowShownAttr, false) : undefined
+
+    const ooxmlAttrs: Record<string, string> = {}
+    for (const [k, v] of Object.entries(tblRoot.attrs)) {
+      if (MODELED_TABLE_ATTRS.has(k) || k.startsWith('xmlns:')) continue
+      ooxmlAttrs[k] = v
+    }
+
+    const tableColsEl = findChildLocal(tblRoot, 'tableColumns')
+    const columns: SpreadsheetTableColumn[] = []
+    for (const colEl of findChildrenLocal(tableColsEl, 'tableColumn')) {
+      const cIdRaw = Number.parseInt(getAttrLocal(colEl, 'id') ?? '', 10)
+      const cId = Number.isInteger(cIdRaw) && cIdRaw > 0 ? cIdRaw : columns.length + 1
+      const cName = decodeXstring(getAttrLocal(colEl, 'name') ?? `Column${columns.length + 1}`)
+      const fnAttr = getAttrLocal(colEl, 'totalsRowFunction')
+      const totalsRowFunction =
+        fnAttr && VALID_TOTALS_FUNCTIONS.has(fnAttr as SpreadsheetTableTotalsFunction)
+          ? (fnAttr as SpreadsheetTableTotalsFunction)
+          : undefined
+      const labelAttr = getAttrLocal(colEl, 'totalsRowLabel')
+      const totalsRowLabel = labelAttr !== undefined ? decodeXstring(labelAttr) : undefined
+      const totFormulaEl = findChildLocal(colEl, 'totalsRowFormula')
+      const totalsRowFormula = totFormulaEl ? getText(totFormulaEl).trim() : undefined
+      const calcFormulaEl = findChildLocal(colEl, 'calculatedColumnFormula')
+      const calculatedColumnFormula = calcFormulaEl ? getText(calcFormulaEl).trim() : undefined
+
+      const colOoxmlAttrs: Record<string, string> = {}
+      for (const [k, v] of Object.entries(colEl.attrs)) {
+        if (MODELED_TABLE_COL_ATTRS.has(k)) continue
+        colOoxmlAttrs[k] = v
+      }
+
+      columns.push({
+        id: cId,
+        name: cName,
+        ...(totalsRowFunction !== undefined ? { totalsRowFunction } : {}),
+        ...(totalsRowLabel !== undefined ? { totalsRowLabel } : {}),
+        ...(totalsRowFormula !== undefined && totalsRowFormula.length > 0 ? { totalsRowFormula } : {}),
+        ...(calculatedColumnFormula !== undefined && calculatedColumnFormula.length > 0
+          ? { calculatedColumnFormula }
+          : {}),
+        ...(Object.keys(colOoxmlAttrs).length > 0 ? { ooxmlAttrs: colOoxmlAttrs } : {})
+      })
+    }
+
+    // Ensure column count matches range width
+    const expectedCols = range.endCol - range.startCol + 1
+    while (columns.length < expectedCols) {
+      columns.push({ id: columns.length + 1, name: `Column${columns.length + 1}` })
+    }
+
+    const styleEl = findChildLocal(tblRoot, 'tableStyleInfo')
+    const style: SpreadsheetTableStyleInfo = {
+      name: getAttrLocal(styleEl, 'name') ?? 'TableStyleMedium2',
+      showFirstColumn: parseOoxmlBool(getAttrLocal(styleEl, 'showFirstColumn'), false),
+      showLastColumn: parseOoxmlBool(getAttrLocal(styleEl, 'showLastColumn'), false),
+      showRowStripes: parseOoxmlBool(getAttrLocal(styleEl, 'showRowStripes'), true),
+      showColumnStripes: parseOoxmlBool(getAttrLocal(styleEl, 'showColumnStripes'), false)
+    }
+
+    const tableAutoFilter = parseWorksheetAutoFilter(tblRoot)
+    const showFilterButton = tableAutoFilter !== undefined
+
+    tables.push({
+      id,
+      name,
+      displayName,
+      range,
+      headerRowCount,
+      totalsRowCount,
+      ...(totalsRowShown !== undefined ? { totalsRowShown } : {}),
+      columns,
+      style,
+      showFilterButton,
+      ...(tableAutoFilter !== undefined ? { autoFilter: tableAutoFilter } : {}),
+      ...(Object.keys(ooxmlAttrs).length > 0 ? { ooxmlAttrs } : {})
+    })
+  }
+
+  return tables.length > 0 ? tables : undefined
 }
 
 const VALID_CF_OPERATORS = new Set<SpreadsheetCfOperator>([
@@ -1220,7 +1392,9 @@ export function readXlsxWorkbook(buf: Buffer): XlsxReadResult {
       continue
     }
 
-    sheets.push(parseWorksheet(wsRoot, sheetName, sharedStrings, styleBook, date1904))
+    sheets.push(
+      parseWorksheet(wsRoot, sheetName, sharedStrings, styleBook, date1904, zip, targetPath)
+    )
   }
 
   if (sheets.length === 0) {

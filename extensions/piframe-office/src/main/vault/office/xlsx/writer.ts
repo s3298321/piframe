@@ -25,6 +25,7 @@ import type {
   SpreadsheetFilterCriterion,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
+  SpreadsheetTable,
   SpreadsheetWorkbookData
 } from '../../../../shared/types'
 import {
@@ -77,6 +78,10 @@ import {
   relsPathForPart,
   resolveOoxmlTarget
 } from './types'
+
+const REL_TYPE_TABLE =
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/table'
+const CT_TABLE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml'
 
 // Canonical child order inside <worksheet> per ECMA-376 CT_Worksheet.
 const WORKSHEET_CHILD_ORDER: Readonly<Record<string, number>> = {
@@ -543,7 +548,8 @@ function patchWorksheetXml(
   isActiveTab: boolean,
   styleBook: StyleBook,
   sst: SstBook,
-  date1904: boolean
+  date1904: boolean,
+  tablePartRelIds?: readonly string[]
 ): XmlElement {
   const wsRoot = existingWsRoot !== null ? cloneElement(existingWsRoot) : createBlankWorksheetRoot()
   let wsChildren = wsRoot.children.filter((c): c is XmlElement => c.type === 'element')
@@ -908,6 +914,17 @@ function patchWorksheetXml(
   wsChildren = upsertWorksheetChild(wsChildren, 'dataValidations', dataValidationsEl)
   wsChildren = patchWorksheetX14DataValidations(wsChildren, x14Validations)
 
+  // 7c. Patch <tableParts>.
+  const tablePartsEl =
+    tablePartRelIds && tablePartRelIds.length > 0
+      ? el(
+          'tableParts',
+          { count: tablePartRelIds.length },
+          tablePartRelIds.map((rId) => el('tablePart', { 'r:id': rId }))
+        )
+      : undefined
+  wsChildren = upsertWorksheetChild(wsChildren, 'tableParts', tablePartsEl)
+
   // 8. Update <dimension ref="..."/>.
   const dimRef =
     maxRow0 >= 0 && maxCol0 >= 0
@@ -921,7 +938,79 @@ function patchWorksheetXml(
   if (wsRoot.attrs.xmlns === undefined) {
     wsRoot.attrs.xmlns = NS_SPREADSHEETML
   }
+  if (tablePartRelIds && tablePartRelIds.length > 0 && wsRoot.attrs['xmlns:r'] === undefined) {
+    wsRoot.attrs['xmlns:r'] = NS_OFFICE_RELS
+  }
   return wsRoot
+}
+
+function buildTableXmlElement(table: SpreadsheetTable, tableId: number): XmlElement {
+  const attrs: Record<string, string | number | undefined> = {
+    xmlns: NS_SPREADSHEETML,
+    id: tableId,
+    name: table.name || table.displayName,
+    displayName: table.displayName || table.name,
+    ref: formatRangeA1(table.range),
+    ...(table.headerRowCount !== 1 ? { headerRowCount: table.headerRowCount } : {}),
+    ...(table.totalsRowCount > 0 ? { totalsRowCount: table.totalsRowCount } : {}),
+    ...(table.totalsRowShown !== undefined ? { totalsRowShown: table.totalsRowShown ? 1 : 0 } : {}),
+    ...(table.ooxmlAttrs ?? {})
+  }
+
+  const children: XmlElement[] = []
+
+  // 1. Optional <autoFilter> (when showFilterButton && headerRowCount > 0)
+  if (table.showFilterButton && table.headerRowCount > 0) {
+    const dataEndRow = table.range.endRow - (table.totalsRowCount > 0 ? 1 : 0)
+    const af: SpreadsheetAutoFilter = {
+      range: {
+        startRow: table.range.startRow,
+        startCol: table.range.startCol,
+        endRow: Math.max(table.range.startRow, dataEndRow),
+        endCol: table.range.endCol
+      },
+      columns: table.autoFilter?.columns ? { ...table.autoFilter.columns } : {},
+      ...(table.autoFilter?.sort ? { sort: { ...table.autoFilter.sort } } : {})
+    }
+    children.push(buildAutoFilterElement(af))
+  }
+
+  // 2. <tableColumns>
+  const colEls = table.columns.map((col, idx) => {
+    const colAttrs: Record<string, string | number | undefined> = {
+      id: col.id > 0 ? col.id : idx + 1,
+      name: col.name,
+      ...(col.totalsRowFunction && col.totalsRowFunction !== 'none'
+        ? { totalsRowFunction: col.totalsRowFunction }
+        : {}),
+      ...(col.totalsRowLabel !== undefined && col.totalsRowLabel !== ''
+        ? { totalsRowLabel: col.totalsRowLabel }
+        : {}),
+      ...(col.ooxmlAttrs ?? {})
+    }
+    const colChildren: XmlElement[] = []
+    if (col.calculatedColumnFormula && col.calculatedColumnFormula.trim().length > 0) {
+      colChildren.push(el('calculatedColumnFormula', null, col.calculatedColumnFormula.replace(/^=/, '')))
+    }
+    if (col.totalsRowFormula && col.totalsRowFormula.trim().length > 0) {
+      colChildren.push(el('totalsRowFormula', null, col.totalsRowFormula.replace(/^=/, '')))
+    }
+    return el('tableColumn', colAttrs, colChildren)
+  })
+  children.push(el('tableColumns', { count: colEls.length }, colEls))
+
+  // 3. <tableStyleInfo>
+  children.push(
+    el('tableStyleInfo', {
+      name: table.style.name || 'TableStyleMedium2',
+      showFirstColumn: table.style.showFirstColumn ? 1 : 0,
+      showLastColumn: table.style.showLastColumn ? 1 : 0,
+      showRowStripes: table.style.showRowStripes ? 1 : 0,
+      showColumnStripes: table.style.showColumnStripes ? 1 : 0
+    })
+  )
+
+  return el('table', attrs, children)
 }
 
 const VALID_WRITER_CFVO_TYPES = new Set(['min', 'max', 'num', 'percent', 'percentile', 'formula'])
@@ -1571,6 +1660,19 @@ function writeFreshXlsxWorkbook(target: SpreadsheetWorkbookData): Buffer {
     el('Override', { PartName: '/xl/sharedStrings.xml', ContentType: CT_SHARED_STRINGS })
   ]
 
+  let nextTableFileNum = 1
+  const usedTableIds = new Set<number>()
+  const allocTableId = (preferred: number): number => {
+    if (Number.isInteger(preferred) && preferred > 0 && !usedTableIds.has(preferred)) {
+      usedTableIds.add(preferred)
+      return preferred
+    }
+    let id = 1
+    while (usedTableIds.has(id)) id++
+    usedTableIds.add(id)
+    return id
+  }
+
   for (let i = 0; i < targetSheets.length; i += 1) {
     const sheet = targetSheets[i]!
     const sheetNum = i + 1
@@ -1578,7 +1680,46 @@ function writeFreshXlsxWorkbook(target: SpreadsheetWorkbookData): Buffer {
     const relTarget = `worksheets/sheet${sheetNum}.xml`
     const fullPath = `xl/${relTarget}`
 
-    const wsRoot = patchWorksheetXml(null, sheet, i === activeSheetIndex, styleBook, sst, false)
+    const sheetTables = sheet.tables ?? []
+    const tableRelIds: string[] = []
+    if (sheetTables.length > 0) {
+      const wsRelEls: XmlElement[] = []
+      for (let tIdx = 0; tIdx < sheetTables.length; tIdx++) {
+        const tbl = sheetTables[tIdx]!
+        const tblFileNum = nextTableFileNum++
+        const tblPartPath = `xl/tables/table${tblFileNum}.xml`
+        const tblRId = `rId${tIdx + 1}`
+        const tblId = allocTableId(tbl.id)
+        const tblXml = buildTableXmlElement(tbl, tblId)
+        zip.set(tblPartPath, serializeXml(tblXml, { declaration: true }))
+        wsRelEls.push(
+          el('Relationship', {
+            Id: tblRId,
+            Type: REL_TYPE_TABLE,
+            Target: `../tables/table${tblFileNum}.xml`
+          })
+        )
+        ctOverrides.push(
+          el('Override', {
+            PartName: `/${tblPartPath}`,
+            ContentType: CT_TABLE
+          })
+        )
+        tableRelIds.push(tblRId)
+      }
+      const wsRelsXml = el('Relationships', { xmlns: NS_PACKAGE_RELS }, wsRelEls)
+      zip.set(relsPathForPart(fullPath), serializeXml(wsRelsXml, { declaration: true }))
+    }
+
+    const wsRoot = patchWorksheetXml(
+      null,
+      sheet,
+      i === activeSheetIndex,
+      styleBook,
+      sst,
+      false,
+      tableRelIds
+    )
     zip.set(fullPath, serializeXml(wsRoot, { declaration: true }))
 
     sheetEntries.push(
@@ -1892,6 +2033,78 @@ function patchExistingXlsxWorkbook(
     [...matchedByTargetIdx.values()].map((info) => info.partPath)
   )
 
+  const existingTablePaths = zip
+    .list()
+    .filter((p) => /^xl\/tables\/table\d+\.xml$/i.test(p))
+  const writtenTablePaths = new Set<string>()
+  let nextPatchTableNum = 1
+  const usedPatchTableIds = new Set<number>()
+  const allocPatchTableId = (preferred: number): number => {
+    if (Number.isInteger(preferred) && preferred > 0 && !usedPatchTableIds.has(preferred)) {
+      usedPatchTableIds.add(preferred)
+      return preferred
+    }
+    let id = 1
+    while (usedPatchTableIds.has(id)) id++
+    usedPatchTableIds.add(id)
+    return id
+  }
+
+  const syncWorksheetTablesAndRels = (
+    wsPartPath: string,
+    tables: readonly SpreadsheetTable[] | undefined
+  ): string[] => {
+    const wsRelsPath = relsPathForPart(wsPartPath)
+    const wsDir = wsPartPath.includes('/') ? wsPartPath.slice(0, wsPartPath.lastIndexOf('/')) : ''
+    const existingRelsText = zip.readText(wsRelsPath)
+    const existingRelsRoot =
+      existingRelsText !== null && existingRelsText.trim().length > 0
+        ? parseXml(existingRelsText)
+        : null
+
+    const preservedRelEls: XmlElement[] = []
+    const usedWsRelIds = new Set<string>()
+    if (existingRelsRoot) {
+      for (const relEl of findChildrenLocal(existingRelsRoot, 'Relationship')) {
+        const type = getAttrLocal(relEl, 'Type') ?? ''
+        if (isRelType(type, 'table')) continue
+        preservedRelEls.push(cloneElement(relEl))
+        const id = getAttrLocal(relEl, 'Id')
+        if (id) usedWsRelIds.add(id)
+      }
+    }
+
+    const tableRelIds: string[] = []
+    for (const tbl of tables ?? []) {
+      const tblNum = nextPatchTableNum++
+      const tblPartPath = `xl/tables/table${tblNum}.xml`
+      writtenTablePaths.add(tblPartPath.toLowerCase())
+      const tblId = allocPatchTableId(tbl.id)
+      const tblXml = buildTableXmlElement(tbl, tblId)
+      zip.set(tblPartPath, serializeXml(tblXml, { declaration: true }))
+      ensureContentTypeOverride(ctRoot, tblPartPath, CT_TABLE)
+
+      const relId = allocateNextId(usedWsRelIds, 'rId')
+      preservedRelEls.push(
+        el('Relationship', {
+          Id: relId,
+          Type: REL_TYPE_TABLE,
+          Target: toRelativeTarget(wsDir, tblPartPath)
+        })
+      )
+      tableRelIds.push(relId)
+    }
+
+    if (preservedRelEls.length > 0) {
+      const nextRelsXml = el('Relationships', { xmlns: NS_PACKAGE_RELS }, preservedRelEls)
+      zip.set(wsRelsPath, serializeXml(nextRelsXml, { declaration: true }))
+    } else if (existingRelsRoot) {
+      zip.delete(wsRelsPath)
+    }
+
+    return tableRelIds
+  }
+
   // Patch matched worksheets and create newly added worksheets in target order.
   const finalSheetEls: XmlElement[] = []
   for (let i = 0; i < targetSheets.length; i += 1) {
@@ -1905,13 +2118,15 @@ function patchExistingXlsxWorkbook(
         existingWsText !== null && existingWsText.trim().length > 0
           ? parseXml(existingWsText)
           : null
+      const tableRelIds = syncWorksheetTablesAndRels(matched.partPath, tSheet.tables)
       const patchedWs = patchWorksheetXml(
         existingWsRoot,
         tSheet,
         isActive,
         styleBook,
         sst,
-        date1904
+        date1904,
+        tableRelIds
       )
       zip.set(matched.partPath, serializeXml(patchedWs, { declaration: true }))
 
@@ -1922,7 +2137,16 @@ function patchExistingXlsxWorkbook(
       const newRelId = allocateNextId(usedRelIds, 'rId')
       const newPartPath = allocateNextSheetPath(zip, reservedPaths, workbookDir)
 
-      const freshWs = patchWorksheetXml(null, tSheet, isActive, styleBook, sst, date1904)
+      const tableRelIds = syncWorksheetTablesAndRels(newPartPath, tSheet.tables)
+      const freshWs = patchWorksheetXml(
+        null,
+        tSheet,
+        isActive,
+        styleBook,
+        sst,
+        date1904,
+        tableRelIds
+      )
       zip.set(newPartPath, serializeXml(freshWs, { declaration: true }))
 
       wbRelsRoot.children.push(
@@ -1941,6 +2165,14 @@ function patchExistingXlsxWorkbook(
           'r:id': newRelId
         })
       )
+    }
+  }
+
+  // Prune any orphaned xl/tables/table*.xml parts and their [Content_Types].xml overrides.
+  for (const oldTablePath of existingTablePaths) {
+    if (!writtenTablePaths.has(oldTablePath.toLowerCase())) {
+      zip.delete(oldTablePath)
+      removeContentTypeOverride(ctRoot, oldTablePath)
     }
   }
 
