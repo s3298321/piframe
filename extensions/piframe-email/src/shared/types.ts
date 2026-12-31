@@ -719,11 +719,15 @@ export interface EmailNavigationPayload {
 export interface EmailGlobalBridge {
   vaultPath?: string | null
   getActiveContext: () => EmailActiveContext | null
+  listAccounts?: () => EmailAccountView[]
   notifyChanged?: () => void
   notifyDraftChanged?: (draftId?: string) => void
+  notifyMutation?: (
+    op: Omit<EmailOutboxOp, 'id' | 'createdAt' | 'updatedAt' | 'attempts'> & { updatedAt?: string }
+  ) => void
   syncNow?: (accountId?: string) => Promise<EmailSyncStatusSnapshot>
   sendDraft?: (draftId: string) => Promise<EmailDraft>
-  sendDirect?: (input: SendDirectEmailInput) => Promise<EmailDraft>
+  sendDirect?: (input: SendDirectEmailInput) => Promise<EmailMessageDetail | EmailDraft>
   searchRemote?: (params: {
     query: string
     accountId?: string
