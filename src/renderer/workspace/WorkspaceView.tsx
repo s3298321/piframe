@@ -10,7 +10,8 @@ import type {
   ChatQuote,
   PiframeFileHandlerContribution,
   SettingsTabId,
-  ThemeState
+  ThemeState,
+  VaultWatchEvent
 } from '@shared/types'
 import { Button, FilePaneHeader, Icon, StateCard, type MenuItem } from '@piframe/ui/react'
 import {
@@ -250,6 +251,29 @@ export function WorkspaceView({
   const externalChangeListeners = useRef(new Set<() => void>())
   const themeListeners = useRef(new Set<(theme: ThemeState) => void>())
   const textScaleListeners = useRef(new Set<(scale: number) => void>())
+  const vaultChangeUnsubsRef = useRef(new Set<() => void>())
+  const isUnmountedRef = useRef(false)
+
+  useEffect(() => {
+    isUnmountedRef.current = false
+    return () => {
+      isUnmountedRef.current = true
+    }
+  }, [])
+
+  useEffect(() => {
+    const unsubs = vaultChangeUnsubsRef.current
+    return () => {
+      for (const unsub of [...unsubs]) {
+        try {
+          unsub()
+        } catch {
+          // Isolate extension listener cleanup failures.
+        }
+      }
+      unsubs.clear()
+    }
+  }, [mountIdentity])
 
   const prevExternalVersion = useRef(externalChangeVersion)
   useEffect(() => {
@@ -298,6 +322,7 @@ export function WorkspaceView({
 
   const handlerContext = useMemo<FileHandlerContext | null>(() => {
     if (!activeFilePath || !fileHandler) return null
+    const identity = mountIdentity
     return {
       kind: 'fileHandler',
       extensionId: fileHandler.extensionId,
@@ -320,6 +345,37 @@ export function WorkspaceView({
           externalChangeListeners.current.delete(handler)
         }
       },
+      onVaultChange: (handler) => {
+        if (
+          isUnmountedRef.current ||
+          identity !== currentIdentityRef.current ||
+          typeof window.piframe?.vault?.watch !== 'function'
+        ) {
+          return () => {}
+        }
+        let active = true
+        const guardedHandler = (event: VaultWatchEvent): void => {
+          if (!active) return
+          try {
+            handler(event)
+          } catch {
+            // Isolate extension listener failures.
+          }
+        }
+        const rawUnsub = window.piframe.vault.watch(guardedHandler)
+        const cleanup = (): void => {
+          if (!active) return
+          active = false
+          vaultChangeUnsubsRef.current.delete(cleanup)
+          try {
+            rawUnsub()
+          } catch {
+            // Isolate extension listener cleanup failures.
+          }
+        }
+        vaultChangeUnsubsRef.current.add(cleanup)
+        return cleanup
+      },
       onThemeChange: (handler) => {
         themeListeners.current.add(handler)
         return () => {
@@ -340,6 +396,7 @@ export function WorkspaceView({
     activeFilePath,
     autoFocus,
     fileHandler,
+    mountIdentity,
     vaultPath,
     externalChangeVersion,
     themeState,
