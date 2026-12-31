@@ -40,7 +40,13 @@ export function buildApplicationMenuTemplate(
       click: () => options.onToggleTerminal()
     },
     { type: 'separator' },
-    { role: 'reload' },
+    {
+      label: 'Reload',
+      click: (_item, focusedWindow) => {
+        const win = focusedWindow as { webContents?: { reload: () => void } } | undefined
+        win?.webContents?.reload()
+      }
+    },
     { role: 'forceReload' },
     { role: 'toggleDevTools' },
     { type: 'separator' },

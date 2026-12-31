@@ -92,4 +92,28 @@ describe('main/menu (View -> Terminal)', () => {
     expect(item.enabled).toBe(false)
     expect(item.checked).toBe(false)
   })
+
+  it('exposes View -> Reload without a Cmd/Ctrl+R accelerator while keeping forceReload and macOS hide', () => {
+    const template = buildApplicationMenuTemplate({
+      appName: 'piframe',
+      platform: 'darwin',
+      onToggleTerminal: vi.fn()
+    })
+
+    const viewMenu = template.find((item) => item.label === 'View')
+    const submenu = viewMenu?.submenu as MenuItemConstructorOptions[]
+    expect(submenu.find((item) => item.role === 'reload')).toBeUndefined()
+
+    const reloadItem = submenu.find((item) => item.label === 'Reload')
+    expect(reloadItem).toBeDefined()
+    expect(reloadItem?.accelerator).toBeUndefined()
+
+    const reloadSpy = vi.fn()
+    reloadItem?.click?.({} as never, { webContents: { reload: reloadSpy } } as never, {} as never)
+    expect(reloadSpy).toHaveBeenCalledTimes(1)
+
+    expect(submenu.find((item) => item.role === 'forceReload')).toBeDefined()
+    const appMenu = template[0]?.submenu as MenuItemConstructorOptions[]
+    expect(appMenu.find((item) => item.role === 'hide')).toBeDefined()
+  })
 })

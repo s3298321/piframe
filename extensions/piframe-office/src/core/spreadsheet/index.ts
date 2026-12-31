@@ -166,3 +166,21 @@ export {
   type WorkbookHistory,
   type WorkbookMutationOptions
 } from './operations'
+
+export {
+  autoFillRange,
+  computeDoubleClickFillTarget,
+  fillSelectionDown,
+  fillSelectionRight,
+  findEdgeCell,
+  findSmartSelectRegion,
+  autoFitRowHeights,
+  findCellsInSheet,
+  replaceInSheet,
+  computeSelectionStats,
+  type AutoFillOptions,
+  type FindReplaceOptions,
+  type FindMatch,
+  type ReplaceResult,
+  type SelectionStats
+} from './ergonomics'
