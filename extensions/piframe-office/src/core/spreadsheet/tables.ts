@@ -16,7 +16,7 @@ import type {
   SpreadsheetTableTotalsFunction,
   SpreadsheetWorkbookData
 } from '@shared/types'
-import { evaluateAutoFilterHiddenRows } from './autofilter'
+import { evaluateSheetFilterHiddenRows as evaluateSheetFilterHiddenRowsImpl } from './autofilter'
 import {
   colLettersToIndex,
   EXCEL_MAX_COL,
@@ -969,42 +969,6 @@ export function convertTableStructuredRefsToA1(
   return out
 }
 
-/**
- * Compute the exact union of rows hidden by `sheet.autoFilter` and every active
- * `table.autoFilter` on `sheet` (never hiding a table's own header or totals row).
- */
 export function evaluateSheetFilterHiddenRows(sheet: SpreadsheetSheetData): Set<number> {
-  const hidden = new Set<number>()
-
-  if (sheet.autoFilter && Object.keys(sheet.autoFilter.columns).length > 0) {
-    for (const r of evaluateAutoFilterHiddenRows(sheet)) {
-      hidden.add(r)
-    }
-  }
-
-  for (const tbl of sheet.tables ?? []) {
-    if (!tbl.autoFilter || Object.keys(tbl.autoFilter.columns).length === 0) continue
-    const sections = getTableSections(tbl)
-    if (!sections.dataRange) continue
-    // Evaluate table autoFilter strictly over table's header + data rows (excluding totals row)
-    const tableFilterSheet: SpreadsheetSheetData = {
-      ...sheet,
-      autoFilter: {
-        ...tbl.autoFilter,
-        range: {
-          startRow: sections.headerRow ?? sections.dataRange.startRow,
-          startCol: tbl.range.startCol,
-          endRow: sections.dataRange.endRow,
-          endCol: tbl.range.endCol
-        }
-      }
-    }
-    for (const r of evaluateAutoFilterHiddenRows(tableFilterSheet)) {
-      if (r !== sections.headerRow && r !== sections.totalsRow) {
-        hidden.add(r)
-      }
-    }
-  }
-
-  return hidden
+  return evaluateSheetFilterHiddenRowsImpl(sheet)
 }

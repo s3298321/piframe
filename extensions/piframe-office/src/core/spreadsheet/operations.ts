@@ -18,14 +18,30 @@ import type {
   SpreadsheetFreezePane,
   SpreadsheetMergeRange,
   SpreadsheetSheetData,
+  SpreadsheetTable,
+  SpreadsheetTableColumn,
+  SpreadsheetTableStyleInfo,
+  SpreadsheetTableTotalsFunction,
   SpreadsheetWorkbookData
 } from '@shared/types'
+import { reconcileSheetHiddenRows } from './autofilter'
 import {
   isBuiltInDefinedName,
   renameDefinedNameInFormula,
   validateDefinedName,
   type RenameDefinedNameOptions
 } from './defined-names'
+import {
+  buildTotalsRowFormula,
+  convertTableStructuredRefsToA1,
+  findTableByName,
+  generateDefaultTableName,
+  generateNextTableId,
+  getTableSections,
+  resolveTableCellStyle,
+  rewriteStructuredRefsInFormula,
+  validateTableName
+} from './tables'
 import { parseFormula } from './formula-parser'
 import { formatCellDisplay, recalculateWorkbook } from './formulas'
 import {
@@ -55,6 +71,10 @@ export type SortDirection = 'asc' | 'desc'
 export interface WorkbookMutationOptions {
   /** Whether to recalculate formulas immediately after the mutation (default: true). */
   recalculate?: boolean
+  /** Auto-expand adjacent tables when typing immediately below/right (default: true in setCellInput, false in setCellsBatch). */
+  tableAutoExpand?: boolean
+  /** Auto-fill calculated column formulas across sibling blank/matching table cells (default: true in setCellInput, false in setCellsBatch). */
+  tableAutoFillFormula?: boolean
 }
 
 export interface CellBatchInput {
@@ -150,7 +170,11 @@ export function setCellInput(
   rawInput: string,
   options?: WorkbookMutationOptions
 ): SpreadsheetWorkbookData {
-  return setCellsBatch(wb, sheetIndex, [{ row, col, rawInput }], options)
+  return setCellsBatch(wb, sheetIndex, [{ row, col, rawInput }], {
+    tableAutoExpand: true,
+    tableAutoFillFormula: true,
+    ...options
+  })
 }
 
 /**
@@ -214,7 +238,16 @@ export function setCellsBatch(
     rowCount: maxRow,
     colCount: maxCol
   }
-  const updated = replaceSheet(wb, sheetIndex, nextSheet)
+  let updated = replaceSheet(wb, sheetIndex, nextSheet)
+
+  // Table header sync (always) + opt-in auto-expand & calculated-column auto-fill
+  if ((sheet.tables?.length ?? 0) > 0) {
+    updated = applyTableHooksAfterBatchEdit(updated, sheetIndex, entries, {
+      autoExpand: options?.tableAutoExpand === true,
+      autoFillFormula: options?.tableAutoFillFormula === true
+    })
+  }
+
   return options?.recalculate === false ? updated : recalculateWorkbook(updated)
 }
 
@@ -925,6 +958,29 @@ export function duplicateSheet(
       : {})
   }
 
+  // Clone tables with fresh workbook-unique IDs and unique names (leaving explicit Table1[...] refs untouched per Excel)
+  if (source.tables && source.tables.length > 0) {
+    let tempWb: SpreadsheetWorkbookData = {
+      ...wb,
+      sheets: [...wb.sheets, copiedSheet]
+    }
+    const clonedTables: SpreadsheetTable[] = []
+    for (const srcTbl of source.tables) {
+      const newId = generateNextTableId(tempWb)
+      const newName = generateDefaultTableName(tempWb)
+      const cloned: SpreadsheetTable = cloneTable(srcTbl)
+      cloned.id = newId
+      cloned.name = newName
+      cloned.displayName = newName
+      clonedTables.push(cloned)
+      tempWb = {
+        ...tempWb,
+        sheets: [...tempWb.sheets.slice(0, -1), { ...copiedSheet, tables: clonedTables }]
+      }
+    }
+    copiedSheet.tables = clonedTables
+  }
+
   const nextSheets = [
     ...wb.sheets.slice(0, sheetIndex + 1),
     copiedSheet,
@@ -1494,6 +1550,7 @@ function shiftSheetAxis(
       true,
       targetName
     )
+    const shiftedTables = shiftTablesForAxis(sheet.tables, axis, atIndex, delta)
 
     const nextSheet: SpreadsheetSheetData = {
       ...sheet,
@@ -1503,6 +1560,11 @@ function shiftSheetAxis(
       colWidths: nextColWidths,
       rowCount: nextRowCount,
       colCount: nextColCount
+    }
+    if (shiftedTables && shiftedTables.length > 0) {
+      nextSheet.tables = shiftedTables
+    } else {
+      delete nextSheet.tables
     }
     if (shiftedAutoFilter) {
       nextSheet.autoFilter = shiftedAutoFilter
@@ -2788,6 +2850,9 @@ export function defineName(
     throw new Error(validation.error)
   }
   validateScopeSheetId(wb, input.localSheetId)
+  if (input.localSheetId === undefined && findTableByName(wb, name)) {
+    throw new Error(`Defined name "${name}" conflicts with an existing table name.`)
+  }
   const formula = normalizeAndValidateDefinedFormula(input.formula)
   const comment = input.comment?.trim() ? input.comment.trim() : undefined
 
@@ -2863,6 +2928,10 @@ export function updateDefinedName(
       : patch.localSheetId !== undefined
         ? patch.localSheetId
         : current.localSheetId
+
+  if (nextLocalSheetId === undefined && findTableByName(wb, nextName)) {
+    throw new Error(`Defined name "${nextName}" conflicts with an existing table name.`)
+  }
   validateScopeSheetId(wb, nextLocalSheetId)
 
   const nextFormula =
@@ -3001,4 +3070,1058 @@ export function deleteDefinedName(
     delete updated.definedNames
   }
   return options?.recalculate === false ? updated : recalculateWorkbook(updated)
+}
+
+// ---------------------------------------------------------------------------
+// Excel Tables (`<tableParts>`) CRUD, Sync & Interactive Hooks
+// ---------------------------------------------------------------------------
+
+export interface CreateTableInput {
+  range: CellRange
+  name?: string
+  hasHeaders?: boolean
+  headerRowCount?: 0 | 1
+  totalsRow?: boolean
+  style?: Partial<SpreadsheetTableStyleInfo>
+  showFilterButton?: boolean
+}
+
+export interface UpdateTablePatch {
+  name?: string
+  range?: CellRange
+  headerRowCount?: 0 | 1
+  totalsRowCount?: 0 | 1
+  style?: Partial<SpreadsheetTableStyleInfo>
+  showFilterButton?: boolean
+}
+
+function cloneTable(tbl: SpreadsheetTable): SpreadsheetTable {
+  return {
+    ...tbl,
+    range: { ...tbl.range },
+    columns: tbl.columns.map((c) => ({
+      ...c,
+      ...(c.ooxmlAttrs ? { ooxmlAttrs: { ...c.ooxmlAttrs } } : {})
+    })),
+    style: { ...tbl.style },
+    ...(tbl.autoFilter
+      ? {
+          autoFilter: {
+            range: { ...tbl.autoFilter.range },
+            columns: { ...tbl.autoFilter.columns },
+            ...(tbl.autoFilter.sort ? { sort: { ...tbl.autoFilter.sort } } : {})
+          }
+        }
+      : {}),
+    ...(tbl.ooxmlAttrs ? { ooxmlAttrs: { ...tbl.ooxmlAttrs } } : {})
+  }
+}
+
+function findTableOnSheet(
+  sheet: SpreadsheetSheetData,
+  tableIdOrName: number | string
+): { index: number; table: SpreadsheetTable } | null {
+  const tables = sheet.tables ?? []
+  for (let i = 0; i < tables.length; i++) {
+    const t = tables[i]!
+    if (typeof tableIdOrName === 'number') {
+      if (t.id === tableIdOrName) return { index: i, table: t }
+    } else {
+      const lower = tableIdOrName.trim().toLowerCase()
+      if (t.displayName.toLowerCase() === lower || t.name.toLowerCase() === lower) {
+        return { index: i, table: t }
+      }
+    }
+  }
+  return null
+}
+
+function deduplicateColumnName(desired: string, usedLower: Set<string>, colPosition1Based: number): string {
+  const base = desired.trim() || `Column${colPosition1Based}`
+  if (!usedLower.has(base.toLowerCase())) {
+    usedLower.add(base.toLowerCase())
+    return base
+  }
+  for (let suffix = 2; suffix < 10_000; suffix++) {
+    const candidate = `${base}${suffix}`
+    if (!usedLower.has(candidate.toLowerCase())) {
+      usedLower.add(candidate.toLowerCase())
+      return candidate
+    }
+  }
+  const fallback = `${base}_${Date.now()}`
+  usedLower.add(fallback.toLowerCase())
+  return fallback
+}
+
+function rowStripHasDataOrTable(
+  sheet: SpreadsheetSheetData,
+  row: number,
+  startCol: number,
+  endCol: number,
+  ignoreTableId?: number
+): boolean {
+  for (let c = startCol; c <= endCol; c++) {
+    const cell = sheet.cells[formatCellRef(row, c)]
+    if (cell && ((cell.formula && cell.formula.length > 0) || (cell.value !== undefined && cell.value !== null && cell.value !== ''))) {
+      return true
+    }
+  }
+  const probe: CellRange = { startRow: row, startCol, endRow: row, endCol }
+  for (const tbl of sheet.tables ?? []) {
+    if (ignoreTableId !== undefined && tbl.id === ignoreTableId) continue
+    if (rangesOverlap(tbl.range, probe)) return true
+  }
+  return false
+}
+
+function rewriteStructuredRefsAcrossWorkbook(
+  wb: SpreadsheetWorkbookData,
+  options: {
+    oldTableName?: string
+    newTableName?: string
+    tableName?: string
+    oldColName?: string
+    newColName?: string
+    tableSheetIdx?: number
+    tableRange?: CellRange
+  }
+): SpreadsheetWorkbookData {
+  const nextSheets = wb.sheets.map((sheet, sIdx) => {
+    let cellsChanged = false
+    const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+    for (const [addr, cell] of Object.entries(sheet.cells)) {
+      if (!cell.formula || !cell.formula.startsWith('=')) continue
+      const coord = parseCellRef(addr)
+      const isInsideTable =
+        options.tableSheetIdx === sIdx &&
+        options.tableRange !== undefined &&
+        coord !== null &&
+        coord.row >= options.tableRange.startRow &&
+        coord.row <= options.tableRange.endRow &&
+        coord.col >= options.tableRange.startCol &&
+        coord.col <= options.tableRange.endCol
+      const rewritten = rewriteStructuredRefsInFormula(cell.formula, {
+        ...options,
+        rewriteImplicit: isInsideTable
+      })
+      if (rewritten !== cell.formula) {
+        nextCells[addr] = { ...cell, formula: rewritten }
+        cellsChanged = true
+      }
+    }
+
+    let tablesChanged = false
+    const nextTables = sheet.tables?.map((tbl) => {
+      let tblChanged = false
+      const nextCols = tbl.columns.map((col) => {
+        let nextCalc = col.calculatedColumnFormula
+        let nextTot = col.totalsRowFormula
+        if (nextCalc) {
+          const rw = rewriteStructuredRefsInFormula(`=${nextCalc}`, {
+            ...options,
+            rewriteImplicit: options.tableSheetIdx === sIdx && tbl.displayName.toLowerCase() === options.tableName?.toLowerCase()
+          }).slice(1)
+          if (rw !== nextCalc) {
+            nextCalc = rw
+            tblChanged = true
+          }
+        }
+        if (nextTot) {
+          const rw = rewriteStructuredRefsInFormula(`=${nextTot}`, {
+            ...options,
+            rewriteImplicit: options.tableSheetIdx === sIdx && tbl.displayName.toLowerCase() === options.tableName?.toLowerCase()
+          }).slice(1)
+          if (rw !== nextTot) {
+            nextTot = rw
+            tblChanged = true
+          }
+        }
+        return tblChanged
+          ? {
+              ...col,
+              ...(nextCalc !== undefined ? { calculatedColumnFormula: nextCalc } : {}),
+              ...(nextTot !== undefined ? { totalsRowFormula: nextTot } : {})
+            }
+          : col
+      })
+      if (tblChanged) {
+        tablesChanged = true
+        return { ...tbl, columns: nextCols }
+      }
+      return tbl
+    })
+
+    if (!cellsChanged && !tablesChanged) return sheet
+    return {
+      ...sheet,
+      ...(cellsChanged ? { cells: nextCells } : {}),
+      ...(tablesChanged && nextTables ? { tables: nextTables } : {})
+    }
+  })
+
+  const nextDefinedNames = wb.definedNames?.map((dn) => {
+    const rw = rewriteStructuredRefsInFormula(`=${dn.formula}`, options).slice(1)
+    return rw !== dn.formula ? { ...dn, formula: rw } : dn
+  })
+
+  return {
+    ...wb,
+    sheets: nextSheets,
+    ...(nextDefinedNames ? { definedNames: nextDefinedNames } : {})
+  }
+}
+
+function writeTotalsRowCells(
+  cells: Record<string, SpreadsheetCellData>,
+  table: SpreadsheetTable
+): void {
+  const sections = getTableSections(table)
+  if (sections.totalsRow === null) return
+  const r = sections.totalsRow
+  for (let i = 0; i < table.columns.length; i++) {
+    const colDef = table.columns[i]!
+    const addr = formatCellRef(r, table.range.startCol + i)
+    const fn = colDef.totalsRowFunction ?? 'none'
+    if (fn === 'custom' && colDef.totalsRowFormula) {
+      applyRawInputToCellMap(cells, addr, `=${colDef.totalsRowFormula.replace(/^=/, '')}`)
+    } else if (fn !== 'none' && fn !== 'custom') {
+      const f = buildTotalsRowFormula(table.displayName, colDef.name, fn)
+      if (f) applyRawInputToCellMap(cells, addr, f)
+    } else if (colDef.totalsRowLabel !== undefined && colDef.totalsRowLabel !== '') {
+      applyRawInputToCellMap(cells, addr, colDef.totalsRowLabel)
+    } else {
+      applyRawInputToCellMap(cells, addr, '')
+    }
+  }
+}
+
+/** Create a new native Excel Table (`<tableParts>`) on `sheetIndex`. */
+export function createTable(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  input: CreateTableInput,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  const origSheet = wb.sheets[sheetIndex]
+  if (!origSheet) return wb
+
+  let norm = normalizeCellRange(input.range)
+  const headerRowCount: 0 | 1 = input.headerRowCount ?? 1
+  const hasHeaders = headerRowCount === 0 ? false : (input.hasHeaders ?? true)
+
+  // Validate name
+  const desiredName = input.name?.trim() || generateDefaultTableName(wb)
+  const nameCheck = validateTableName(wb, desiredName)
+  if (!nameCheck.valid) {
+    throw new Error(nameCheck.error)
+  }
+
+  // Check overlap against existing tables on the initial range
+  for (const existing of origSheet.tables ?? []) {
+    if (rangesOverlap(existing.range, norm)) {
+      throw new Error(`Table range overlaps with existing table "${existing.displayName}".`)
+    }
+  }
+
+  let curWb = wb
+
+  // When hasHeaders === false and headerRowCount === 1, shift cells inside `norm` down 1 row
+  // (inserting a row below first if occupied so we never overwrite user data or collide with tables)
+  if (headerRowCount === 1 && !hasHeaders) {
+    const curSheet = curWb.sheets[sheetIndex]!
+    const belowRow = norm.endRow + 1
+    if (rowStripHasDataOrTable(curSheet, belowRow, norm.startCol, norm.endCol)) {
+      curWb = insertRows(curWb, sheetIndex, belowRow, 1, { recalculate: false })
+    }
+    const shiftSheet = curWb.sheets[sheetIndex]!
+    const nextCells: Record<string, SpreadsheetCellData> = { ...shiftSheet.cells }
+    for (let r = norm.endRow; r >= norm.startRow; r--) {
+      for (let c = norm.startCol; c <= norm.endCol; c++) {
+        const srcAddr = formatCellRef(r, c)
+        const dstAddr = formatCellRef(r + 1, c)
+        if (nextCells[srcAddr]) {
+          nextCells[dstAddr] = { ...nextCells[srcAddr]! }
+          delete nextCells[srcAddr]
+        } else {
+          delete nextCells[dstAddr]
+        }
+      }
+    }
+    norm = { ...norm, endRow: norm.endRow + 1 }
+    curWb = replaceSheet(curWb, sheetIndex, {
+      ...shiftSheet,
+      cells: nextCells,
+      rowCount: Math.max(shiftSheet.rowCount, norm.endRow + 1),
+      colCount: Math.max(shiftSheet.colCount, norm.endCol + 1)
+    })
+  } else if (headerRowCount === 1 && norm.endRow === norm.startRow) {
+    // Enforce >= 1 data row (matching Excel)
+    const curSheet = curWb.sheets[sheetIndex]!
+    const belowRow = norm.endRow + 1
+    if (rowStripHasDataOrTable(curSheet, belowRow, norm.startCol, norm.endCol)) {
+      curWb = insertRows(curWb, sheetIndex, belowRow, 1, { recalculate: false })
+    }
+    norm = { ...norm, endRow: norm.endRow + 1 }
+  }
+
+  // Final overlap check after any expansion
+  const sheet = curWb.sheets[sheetIndex]!
+  for (const existing of sheet.tables ?? []) {
+    if (rangesOverlap(existing.range, norm)) {
+      throw new Error(`Table range overlaps with existing table "${existing.displayName}".`)
+    }
+  }
+
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  const usedNames = new Set<string>()
+  const columns: SpreadsheetTableColumn[] = []
+  const colCount = norm.endCol - norm.startCol + 1
+
+  for (let i = 0; i < colCount; i++) {
+    const c = norm.startCol + i
+    let rawHeader = ''
+    if (headerRowCount > 0 && hasHeaders) {
+      const cell = nextCells[formatCellRef(norm.startRow, c)]
+      rawHeader =
+        cell?.display !== undefined
+          ? cell.display
+          : cell?.value !== undefined && cell.value !== null
+            ? String(cell.value)
+            : ''
+    }
+    const colName = deduplicateColumnName(rawHeader, usedNames, i + 1)
+    columns.push({ id: i + 1, name: colName })
+    if (headerRowCount > 0) {
+      applyRawInputToCellMap(nextCells, formatCellRef(norm.startRow, c), colName)
+    }
+  }
+
+  const showFilterButton = input.showFilterButton ?? headerRowCount > 0
+  const style: SpreadsheetTableStyleInfo = {
+    name: input.style?.name ?? 'TableStyleMedium2',
+    showFirstColumn: input.style?.showFirstColumn ?? false,
+    showLastColumn: input.style?.showLastColumn ?? false,
+    showRowStripes: input.style?.showRowStripes ?? true,
+    showColumnStripes: input.style?.showColumnStripes ?? false
+  }
+
+  const newTable: SpreadsheetTable = {
+    id: generateNextTableId(curWb),
+    name: desiredName,
+    displayName: desiredName,
+    range: norm,
+    headerRowCount,
+    totalsRowCount: 0,
+    totalsRowShown: false,
+    columns,
+    style,
+    showFilterButton,
+    ...(showFilterButton && headerRowCount > 0
+      ? {
+          autoFilter: {
+            range: { ...norm },
+            columns: {}
+          }
+        }
+      : {})
+  }
+
+  const nextSheet: SpreadsheetSheetData = {
+    ...sheet,
+    cells: nextCells,
+    rowCount: Math.max(sheet.rowCount, norm.endRow + 1),
+    colCount: Math.max(sheet.colCount, norm.endCol + 1),
+    tables: [...(sheet.tables ?? []), newTable]
+  }
+  curWb = replaceSheet(curWb, sheetIndex, nextSheet)
+
+  if (input.totalsRow) {
+    curWb = updateTable(curWb, sheetIndex, newTable.id, { totalsRowCount: 1 }, { recalculate: false })
+  }
+
+  return options?.recalculate === false ? curWb : recalculateWorkbook(curWb)
+}
+
+/** Update an existing table (rename, resize, header/totals toggle, style flags, filter button). */
+export function updateTable(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  tableIdOrName: number | string,
+  patch: UpdateTablePatch,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  const initSheet = wb.sheets[sheetIndex]
+  if (!initSheet) return wb
+  const foundInit = findTableOnSheet(initSheet, tableIdOrName)
+  if (!foundInit) {
+    throw new Error(`Table "${String(tableIdOrName)}" was not found on sheet "${initSheet.name}".`)
+  }
+
+  let curWb = wb
+  let tableId = foundInit.table.id
+
+  // 1. Handle Totals Row toggle ON collision safety BEFORE mutating table object
+  if (patch.totalsRowCount === 1 && foundInit.table.totalsRowCount === 0) {
+    const s = curWb.sheets[sheetIndex]!
+    const tbl = findTableOnSheet(s, tableId)!.table
+    const belowRow = tbl.range.endRow + 1
+    if (rowStripHasDataOrTable(s, belowRow, tbl.range.startCol, tbl.range.endCol, tbl.id)) {
+      curWb = insertRows(curWb, sheetIndex, belowRow, 1, { recalculate: false })
+    }
+  }
+
+  const sheet = curWb.sheets[sheetIndex]!
+  const found = findTableOnSheet(sheet, tableId)!
+  const current = found.table
+  const nextTable = cloneTable(current)
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+
+  // 2. Rename
+  let renamedFrom: string | undefined
+  if (patch.name !== undefined && patch.name.trim() !== current.displayName) {
+    const nextName = patch.name.trim()
+    const check = validateTableName(curWb, nextName, current.id)
+    if (!check.valid) throw new Error(check.error)
+    renamedFrom = current.displayName
+    nextTable.name = nextName
+    nextTable.displayName = nextName
+  }
+
+  // 3. Resize explicit range
+  if (patch.range !== undefined) {
+    const nextRange = normalizeCellRange(patch.range)
+    const minRows = (patch.headerRowCount ?? nextTable.headerRowCount) + (patch.totalsRowCount ?? nextTable.totalsRowCount) + 1
+    if (nextRange.endRow - nextRange.startRow + 1 < minRows) {
+      throw new Error('Table range is too small for its header, data, and totals rows.')
+    }
+    for (const other of sheet.tables ?? []) {
+      if (other.id === current.id) continue
+      if (rangesOverlap(other.range, nextRange)) {
+        throw new Error(`Table range overlaps with existing table "${other.displayName}".`)
+      }
+    }
+    const newColCount = nextRange.endCol - nextRange.startCol + 1
+    const usedNames = new Set<string>()
+    const nextCols: SpreadsheetTableColumn[] = []
+    let maxColId = nextTable.columns.reduce((m, c) => Math.max(m, c.id), 0)
+    for (let i = 0; i < newColCount; i++) {
+      const existingCol = nextTable.columns[i]
+      if (existingCol) {
+        const dedup = deduplicateColumnName(existingCol.name, usedNames, i + 1)
+        nextCols.push({ ...existingCol, name: dedup })
+      } else {
+        const hdrCell =
+          nextTable.headerRowCount > 0
+            ? nextCells[formatCellRef(nextRange.startRow, nextRange.startCol + i)]
+            : undefined
+        const rawHdr =
+          hdrCell?.display !== undefined
+            ? hdrCell.display
+            : hdrCell?.value !== undefined && hdrCell.value !== null
+              ? String(hdrCell.value)
+              : ''
+        const colName = deduplicateColumnName(rawHdr, usedNames, i + 1)
+        maxColId++
+        nextCols.push({ id: maxColId, name: colName })
+        if (nextTable.headerRowCount > 0) {
+          applyRawInputToCellMap(nextCells, formatCellRef(nextRange.startRow, nextRange.startCol + i), colName)
+        }
+      }
+    }
+    nextTable.range = nextRange
+    nextTable.columns = nextCols
+  }
+
+  // 4. Header row toggle
+  if (patch.headerRowCount !== undefined && patch.headerRowCount !== nextTable.headerRowCount) {
+    nextTable.headerRowCount = patch.headerRowCount
+    if (patch.headerRowCount === 0) {
+      nextTable.showFilterButton = false
+    } else {
+      for (let i = 0; i < nextTable.columns.length; i++) {
+        applyRawInputToCellMap(
+          nextCells,
+          formatCellRef(nextTable.range.startRow, nextTable.range.startCol + i),
+          nextTable.columns[i]!.name
+        )
+      }
+    }
+  }
+
+  // 5. Totals row toggle (ON <-> OFF)
+  if (patch.totalsRowCount !== undefined && patch.totalsRowCount !== nextTable.totalsRowCount) {
+    if (patch.totalsRowCount === 1) {
+      nextTable.totalsRowCount = 1
+      nextTable.totalsRowShown = true
+      nextTable.range = { ...nextTable.range, endRow: nextTable.range.endRow + 1 }
+      // If no column has any total configured yet, apply Excel defaults: col 0 = "Total", last col = sum
+      const hasAnyTotalConfig = nextTable.columns.some(
+        (c) =>
+          (c.totalsRowFunction && c.totalsRowFunction !== 'none') ||
+          (c.totalsRowLabel !== undefined && c.totalsRowLabel !== '') ||
+          (c.totalsRowFormula !== undefined && c.totalsRowFormula !== '')
+      )
+      if (!hasAnyTotalConfig && nextTable.columns.length > 0) {
+        if (nextTable.columns.length === 1) {
+          nextTable.columns[0]!.totalsRowFunction = 'sum'
+        } else {
+          nextTable.columns[0]!.totalsRowLabel = 'Total'
+          nextTable.columns[nextTable.columns.length - 1]!.totalsRowFunction = 'sum'
+        }
+      }
+      writeTotalsRowCells(nextCells, nextTable)
+    } else {
+      // Clear totals row cells and shrink endRow while preserving column total configs!
+      const oldTotalsRow = nextTable.range.endRow
+      for (let c = nextTable.range.startCol; c <= nextTable.range.endCol; c++) {
+        delete nextCells[formatCellRef(oldTotalsRow, c)]
+      }
+      nextTable.totalsRowCount = 0
+      nextTable.totalsRowShown = true
+      nextTable.range = { ...nextTable.range, endRow: Math.max(nextTable.range.startRow, nextTable.range.endRow - 1) }
+    }
+  }
+
+  // 6. Style & filter button
+  if (patch.style) {
+    nextTable.style = { ...nextTable.style, ...patch.style }
+  }
+  if (patch.showFilterButton !== undefined) {
+    nextTable.showFilterButton = nextTable.headerRowCount > 0 ? patch.showFilterButton : false
+  }
+  const sections = getTableSections(nextTable)
+  if (nextTable.showFilterButton && sections.headerRow !== null && sections.dataRange) {
+    nextTable.autoFilter = {
+      range: {
+        startRow: sections.headerRow,
+        startCol: nextTable.range.startCol,
+        endRow: sections.dataRange.endRow,
+        endCol: nextTable.range.endCol
+      },
+      columns: nextTable.autoFilter?.columns ? { ...nextTable.autoFilter.columns } : {},
+      ...(nextTable.autoFilter?.sort ? { sort: { ...nextTable.autoFilter.sort } } : {})
+    }
+  } else if (!nextTable.showFilterButton) {
+    delete nextTable.autoFilter
+  }
+
+  const nextTables = (sheet.tables ?? []).slice()
+  nextTables[found.index] = nextTable
+  const draftSheet: SpreadsheetSheetData = {
+    ...sheet,
+    cells: nextCells,
+    rowCount: Math.max(sheet.rowCount, nextTable.range.endRow + 1),
+    colCount: Math.max(sheet.colCount, nextTable.range.endCol + 1),
+    tables: nextTables
+  }
+  const reconciledHidden = reconcileSheetHiddenRows(sheet, draftSheet)
+  if (reconciledHidden && reconciledHidden.length > 0) {
+    draftSheet.hiddenRows = reconciledHidden
+  } else {
+    delete draftSheet.hiddenRows
+  }
+  curWb = replaceSheet(curWb, sheetIndex, draftSheet)
+
+  if (renamedFrom !== undefined) {
+    curWb = rewriteStructuredRefsAcrossWorkbook(curWb, {
+      oldTableName: renamedFrom,
+      newTableName: nextTable.displayName
+    })
+  }
+
+  return options?.recalculate === false ? curWb : recalculateWorkbook(curWb)
+}
+
+/** Configure a Totals Row aggregation function, label, or custom formula on one table column. */
+export function setTableColumnTotal(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  tableIdOrName: number | string,
+  colIndex: number,
+  fn: SpreadsheetTableTotalsFunction,
+  customFormulaOrLabel?: string,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  const initSheet = wb.sheets[sheetIndex]
+  if (!initSheet) return wb
+  const foundInit = findTableOnSheet(initSheet, tableIdOrName)
+  if (!foundInit) {
+    throw new Error(`Table "${String(tableIdOrName)}" was not found.`)
+  }
+  let curWb = wb
+  if (foundInit.table.totalsRowCount === 0) {
+    curWb = updateTable(curWb, sheetIndex, foundInit.table.id, { totalsRowCount: 1 }, { recalculate: false })
+  }
+
+  const sheet = curWb.sheets[sheetIndex]!
+  const found = findTableOnSheet(sheet, foundInit.table.id)!
+  const nextTable = cloneTable(found.table)
+  const colDef = nextTable.columns[colIndex]
+  if (!colDef) return curWb
+
+  if (fn === 'none') {
+    delete colDef.totalsRowFunction
+    delete colDef.totalsRowFormula
+    if (customFormulaOrLabel !== undefined && customFormulaOrLabel !== '') {
+      colDef.totalsRowLabel = customFormulaOrLabel
+    } else {
+      delete colDef.totalsRowLabel
+    }
+  } else if (fn === 'custom') {
+    colDef.totalsRowFunction = 'custom'
+    delete colDef.totalsRowLabel
+    colDef.totalsRowFormula = (customFormulaOrLabel ?? '').replace(/^=/, '')
+  } else {
+    colDef.totalsRowFunction = fn
+    delete colDef.totalsRowLabel
+    delete colDef.totalsRowFormula
+  }
+
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  writeTotalsRowCells(nextCells, nextTable)
+
+  const nextTables = (sheet.tables ?? []).slice()
+  nextTables[found.index] = nextTable
+  curWb = replaceSheet(curWb, sheetIndex, {
+    ...sheet,
+    cells: nextCells,
+    tables: nextTables
+  })
+  return options?.recalculate === false ? curWb : recalculateWorkbook(curWb)
+}
+
+/**
+ * Convert an Excel Table back to a normal range:
+ * - Materializes header/totals visual styling onto cells without overriding explicit cell styles
+ * - Rewrites structured formulas targeting this table across the workbook to A1 ranges
+ * - Removes table metadata and unhides rows hidden solely by this table's filter
+ */
+export function convertTableToRange(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  tableIdOrName: number | string,
+  options?: WorkbookMutationOptions
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+  const found = findTableOnSheet(sheet, tableIdOrName)
+  if (!found) {
+    throw new Error(`Table "${String(tableIdOrName)}" was not found.`)
+  }
+  const table = found.table
+
+  // 1. Rewrite structured references targeting this table across all sheets to A1 refs
+  let curWb: SpreadsheetWorkbookData = {
+    ...wb,
+    sheets: wb.sheets.map((s, sIdx) => {
+      let changed = false
+      const nextCells: Record<string, SpreadsheetCellData> = { ...s.cells }
+      for (const [addr, cell] of Object.entries(s.cells)) {
+        if (!cell.formula || !cell.formula.startsWith('=')) continue
+        const coord = parseCellRef(addr)
+        if (!coord) continue
+        const converted = convertTableStructuredRefsToA1(
+          cell.formula,
+          wb,
+          sIdx,
+          coord.row,
+          sheetIndex,
+          table
+        )
+        if (converted !== cell.formula) {
+          nextCells[addr] = { ...cell, formula: converted }
+          changed = true
+        }
+      }
+      return changed ? { ...s, cells: nextCells } : s
+    })
+  }
+
+  // 2. Materialize header/totals styling onto cells where explicit style wasn't set
+  const targetSheet = curWb.sheets[sheetIndex]!
+  const nextCells: Record<string, SpreadsheetCellData> = { ...targetSheet.cells }
+  const sections = getTableSections(table)
+  const materializeRows = [
+    ...(sections.headerRow !== null ? [sections.headerRow] : []),
+    ...(sections.totalsRow !== null ? [sections.totalsRow] : [])
+  ]
+  for (const r of materializeRows) {
+    for (let c = table.range.startCol; c <= table.range.endCol; c++) {
+      const tblStyle = resolveTableCellStyle(targetSheet, r, c, 'light')
+      if (!tblStyle) continue
+      const addr = formatCellRef(r, c)
+      const existing = nextCells[addr]
+      const merged: SpreadsheetCellStyle = { ...tblStyle, ...(existing?.style ?? {}) }
+      nextCells[addr] = existing ? { ...existing, style: merged } : { style: merged }
+    }
+  }
+
+  // 3. Remove table and reconcile hiddenRows (unhiding table-filtered rows while keeping manual hides!)
+  const remainingTables = (targetSheet.tables ?? []).filter((_, i) => i !== found.index)
+  const draftSheet: SpreadsheetSheetData = {
+    ...targetSheet,
+    cells: nextCells,
+    ...(remainingTables.length > 0 ? { tables: remainingTables } : {})
+  }
+  if (remainingTables.length === 0) delete draftSheet.tables
+  const hiddenRows = reconcileSheetHiddenRows(targetSheet, draftSheet)
+  if (hiddenRows && hiddenRows.length > 0) {
+    draftSheet.hiddenRows = hiddenRows
+  } else {
+    delete draftSheet.hiddenRows
+  }
+
+  curWb = replaceSheet(curWb, sheetIndex, draftSheet)
+  return options?.recalculate === false ? curWb : recalculateWorkbook(curWb)
+}
+
+/** Delete an Excel Table (and optionally clear its cell range). */
+export function deleteTable(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  tableIdOrName: number | string,
+  options?: WorkbookMutationOptions & { clearCells?: boolean }
+): SpreadsheetWorkbookData {
+  const sheet = wb.sheets[sheetIndex]
+  if (!sheet) return wb
+  const found = findTableOnSheet(sheet, tableIdOrName)
+  if (!found) {
+    throw new Error(`Table "${String(tableIdOrName)}" was not found.`)
+  }
+  const table = found.table
+
+  const nextCells: Record<string, SpreadsheetCellData> = { ...sheet.cells }
+  if (options?.clearCells) {
+    for (let r = table.range.startRow; r <= table.range.endRow; r++) {
+      for (let c = table.range.startCol; c <= table.range.endCol; c++) {
+        delete nextCells[formatCellRef(r, c)]
+      }
+    }
+  }
+
+  const remaining = (sheet.tables ?? []).filter((_, i) => i !== found.index)
+  const draftSheet: SpreadsheetSheetData = {
+    ...sheet,
+    cells: nextCells,
+    ...(remaining.length > 0 ? { tables: remaining } : {})
+  }
+  if (remaining.length === 0) delete draftSheet.tables
+  const hiddenRows = reconcileSheetHiddenRows(sheet, draftSheet)
+  if (hiddenRows && hiddenRows.length > 0) {
+    draftSheet.hiddenRows = hiddenRows
+  } else {
+    delete draftSheet.hiddenRows
+  }
+
+  const updated = replaceSheet(wb, sheetIndex, draftSheet)
+  return options?.recalculate === false ? updated : recalculateWorkbook(updated)
+}
+
+function applyTableHooksAfterBatchEdit(
+  wb: SpreadsheetWorkbookData,
+  sheetIndex: number,
+  entries: readonly CellBatchInput[],
+  hooks: { autoExpand: boolean; autoFillFormula: boolean }
+): SpreadsheetWorkbookData {
+  let curWb = wb
+
+  for (const entry of entries) {
+    if (entry.rawInput === undefined || entry.row < 0 || entry.col < 0) continue
+    const sheet = curWb.sheets[sheetIndex]!
+    const tables = sheet.tables ?? []
+    if (tables.length === 0) break
+
+    // 1. Check if editing inside an existing table
+    const insideIdx = tables.findIndex(
+      (t) =>
+        entry.row >= t.range.startRow &&
+        entry.row <= t.range.endRow &&
+        entry.col >= t.range.startCol &&
+        entry.col <= t.range.endCol
+    )
+
+    if (insideIdx >= 0) {
+      const tbl = cloneTable(tables[insideIdx]!)
+      const sections = getTableSections(tbl)
+      const colOffset = entry.col - tbl.range.startCol
+
+      // 1a. Header cell edit -> sync column name & rewrite structured refs across workbook
+      if (sections.headerRow !== null && entry.row === sections.headerRow) {
+        const colDef = tbl.columns[colOffset]
+        if (colDef) {
+          const oldColName = colDef.name
+          const used = new Set<string>(
+            tbl.columns.filter((_, i) => i !== colOffset).map((c) => c.name.toLowerCase())
+          )
+          const nextName = deduplicateColumnName(entry.rawInput, used, colOffset + 1)
+          if (nextName !== oldColName) {
+            colDef.name = nextName
+            const nextCells = { ...sheet.cells }
+            applyRawInputToCellMap(nextCells, formatCellRef(entry.row, entry.col), nextName)
+            const nextTables = tables.slice()
+            nextTables[insideIdx] = tbl
+            curWb = replaceSheet(curWb, sheetIndex, {
+              ...sheet,
+              cells: nextCells,
+              tables: nextTables
+            })
+            curWb = rewriteStructuredRefsAcrossWorkbook(curWb, {
+              tableName: tbl.displayName,
+              oldColName,
+              newColName: nextName,
+              tableSheetIdx: sheetIndex,
+              tableRange: tbl.range
+            })
+          }
+        }
+        continue
+      }
+
+      // 1b. Calculated-column auto-fill on data cell formula entry (opt-in)
+      if (
+        hooks.autoFillFormula &&
+        entry.rawInput.startsWith('=') &&
+        sections.dataRange &&
+        entry.row >= sections.dataRange.startRow &&
+        entry.row <= sections.dataRange.endRow
+      ) {
+        const colDef = tbl.columns[colOffset]
+        if (colDef) {
+          const prevCalc = colDef.calculatedColumnFormula
+          const nextCells = { ...sheet.cells }
+          let filledAny = false
+          for (let r = sections.dataRange.startRow; r <= sections.dataRange.endRow; r++) {
+            if (r === entry.row) continue
+            const addr = formatCellRef(r, entry.col)
+            const sibling = nextCells[addr]
+            const isBlank =
+              !sibling ||
+              ((!sibling.formula || sibling.formula === '') &&
+                (sibling.value === undefined || sibling.value === null || sibling.value === ''))
+            const matchesPrevCalc =
+              prevCalc !== undefined &&
+              sibling?.formula !== undefined &&
+              sibling.formula.slice(1) === prevCalc
+            if (isBlank || matchesPrevCalc) {
+              const shifted = shiftRelativeCellRefs(entry.rawInput, r - entry.row, 0)
+              applyRawInputToCellMap(nextCells, addr, shifted)
+              filledAny = true
+            }
+          }
+          colDef.calculatedColumnFormula = entry.rawInput.slice(1)
+          const nextTables = tables.slice()
+          nextTables[insideIdx] = tbl
+          curWb = replaceSheet(curWb, sheetIndex, {
+            ...sheet,
+            cells: filledAny ? nextCells : sheet.cells,
+            tables: nextTables
+          })
+        }
+      }
+      continue
+    }
+
+    // 2. Auto-expansion when typing non-empty text directly below or right of a table (opt-in)
+    if (!hooks.autoExpand || entry.rawInput === '') continue
+
+    // 2a. Expand downward (row === endRow + 1, totalsRowCount === 0)
+    const belowIdx = tables.findIndex(
+      (t) =>
+        t.totalsRowCount === 0 &&
+        entry.row === t.range.endRow + 1 &&
+        entry.col >= t.range.startCol &&
+        entry.col <= t.range.endCol
+    )
+    if (belowIdx >= 0) {
+      const tbl = cloneTable(tables[belowIdx]!)
+      const expandedRange: CellRange = { ...tbl.range, endRow: tbl.range.endRow + 1 }
+      const overlapsOther = tables.some((other, idx) => idx !== belowIdx && rangesOverlap(other.range, expandedRange))
+      if (!overlapsOther) {
+        tbl.range = expandedRange
+        if (tbl.autoFilter) {
+          tbl.autoFilter = {
+            ...tbl.autoFilter,
+            range: { ...tbl.autoFilter.range, endRow: expandedRange.endRow }
+          }
+        }
+        const nextCells = { ...sheet.cells }
+        const sections = getTableSections(tbl)
+        // Propagate calculatedColumnFormula into the new row
+        for (let i = 0; i < tbl.columns.length; i++) {
+          const c = tbl.range.startCol + i
+          if (c === entry.col) continue
+          const calc = tbl.columns[i]!.calculatedColumnFormula
+          if (!calc) continue
+          const prevDataRow = sections.dataRange ? sections.dataRange.endRow - 1 : entry.row - 1
+          const baseFormula = `=${calc}`
+          const rowDelta =
+            prevDataRow >= (sections.dataRange?.startRow ?? 0) &&
+            sheet.cells[formatCellRef(prevDataRow, c)]?.formula
+              ? entry.row - prevDataRow
+              : 0
+          const formulaToWrite =
+            rowDelta !== 0 && sheet.cells[formatCellRef(prevDataRow, c)]?.formula
+              ? shiftRelativeCellRefs(sheet.cells[formatCellRef(prevDataRow, c)]!.formula!, rowDelta, 0)
+              : baseFormula
+          applyRawInputToCellMap(nextCells, formatCellRef(entry.row, c), formulaToWrite)
+        }
+        const nextTables = tables.slice()
+        nextTables[belowIdx] = tbl
+        curWb = replaceSheet(curWb, sheetIndex, {
+          ...sheet,
+          cells: nextCells,
+          rowCount: Math.max(sheet.rowCount, expandedRange.endRow + 1),
+          tables: nextTables
+        })
+        continue
+      }
+    }
+
+    // 2b. Expand rightward (col === endCol + 1)
+    const rightIdx = tables.findIndex(
+      (t) =>
+        entry.col === t.range.endCol + 1 &&
+        entry.row >= t.range.startRow &&
+        entry.row <= t.range.endRow
+    )
+    if (rightIdx >= 0) {
+      const tbl = cloneTable(tables[rightIdx]!)
+      const expandedRange: CellRange = { ...tbl.range, endCol: tbl.range.endCol + 1 }
+      const overlapsOther = tables.some((other, idx) => idx !== rightIdx && rangesOverlap(other.range, expandedRange))
+      if (!overlapsOther) {
+        const sections = getTableSections(tbl)
+        const used = new Set(tbl.columns.map((c) => c.name.toLowerCase()))
+        const isHeaderEdit = sections.headerRow !== null && entry.row === sections.headerRow
+        const nextColName = deduplicateColumnName(
+          isHeaderEdit ? entry.rawInput : '',
+          used,
+          tbl.columns.length + 1
+        )
+        const nextId = tbl.columns.reduce((m, c) => Math.max(m, c.id), 0) + 1
+        tbl.range = expandedRange
+        tbl.columns.push({ id: nextId, name: nextColName })
+        if (tbl.autoFilter) {
+          tbl.autoFilter = {
+            ...tbl.autoFilter,
+            range: { ...tbl.autoFilter.range, endCol: expandedRange.endCol }
+          }
+        }
+        const nextCells = { ...sheet.cells }
+        if (sections.headerRow !== null) {
+          applyRawInputToCellMap(nextCells, formatCellRef(sections.headerRow, entry.col), nextColName)
+        }
+        const nextTables = tables.slice()
+        nextTables[rightIdx] = tbl
+        curWb = replaceSheet(curWb, sheetIndex, {
+          ...sheet,
+          cells: nextCells,
+          colCount: Math.max(sheet.colCount, expandedRange.endCol + 1),
+          tables: nextTables
+        })
+      }
+    }
+  }
+
+  return curWb
+}
+
+function shiftTablesForAxis(
+  tables: readonly SpreadsheetTable[] | undefined,
+  axis: ShiftAxis,
+  atIndex: number,
+  delta: number
+): SpreadsheetTable[] | undefined {
+  if (!tables || tables.length === 0) return undefined
+  const delEnd = delta < 0 ? atIndex - delta - 1 : -1
+  const out: SpreadsheetTable[] = []
+
+  for (const tbl of tables) {
+    const next = cloneTable(tbl)
+    const start = axis === 'row' ? next.range.startRow : next.range.startCol
+    const end = axis === 'row' ? next.range.endRow : next.range.endCol
+
+    let nextStart = start
+    let nextEnd = end
+
+    if (delta > 0) {
+      if (start >= atIndex) {
+        nextStart = start + delta
+        nextEnd = end + delta
+      } else if (end >= atIndex) {
+        nextEnd = end + delta
+      }
+    } else {
+      if (start > delEnd) nextStart = start + delta
+      else if (start >= atIndex) nextStart = atIndex
+      if (end > delEnd) nextEnd = end + delta
+      else if (end >= atIndex) nextEnd = atIndex - 1
+
+      if (nextEnd < nextStart) {
+        // Entire table deleted
+        continue
+      }
+    }
+
+    if (axis === 'row') {
+      // Preserve >= 1 blank data row when header survives a deleteRows wiping all data rows
+      const minRows = next.headerRowCount + next.totalsRowCount + 1
+      if (delta < 0 && nextEnd - nextStart + 1 < minRows) {
+        // Check if header itself was deleted along with everything else
+        if (next.headerRowCount > 0 && atIndex <= start && delEnd >= start) {
+          continue
+        }
+        nextEnd = nextStart + minRows - 1
+      }
+      next.range = { ...next.range, startRow: nextStart, endRow: nextEnd }
+    } else {
+      // Adjust columns list when inserting/deleting columns inside the table
+      if (delta > 0 && atIndex > start && atIndex <= end) {
+        const insertOffset = atIndex - start
+        const used = new Set(next.columns.map((c) => c.name.toLowerCase()))
+        let maxId = next.columns.reduce((m, c) => Math.max(m, c.id), 0)
+        const insertedCols: SpreadsheetTableColumn[] = []
+        for (let k = 0; k < delta; k++) {
+          maxId++
+          insertedCols.push({
+            id: maxId,
+            name: deduplicateColumnName('', used, next.columns.length + k + 1)
+          })
+        }
+        next.columns.splice(insertOffset, 0, ...insertedCols)
+      } else if (delta < 0) {
+        const kept: SpreadsheetTableColumn[] = []
+        for (let i = 0; i < next.columns.length; i++) {
+          const absCol = start + i
+          if (absCol >= atIndex && absCol <= delEnd) continue
+          kept.push(next.columns[i]!)
+        }
+        if (kept.length === 0) continue
+        next.columns = kept
+      }
+      next.range = { ...next.range, startCol: nextStart, endCol: nextEnd }
+    }
+
+    if (next.autoFilter) {
+      const shiftedAf = shiftAutoFilter(next.autoFilter, axis, atIndex, delta)
+      if (shiftedAf) {
+        const sec = getTableSections(next)
+        next.autoFilter = {
+          ...shiftedAf,
+          range: {
+            startRow: sec.headerRow ?? next.range.startRow,
+            startCol: next.range.startCol,
+            endRow: sec.dataRange?.endRow ?? next.range.endRow,
+            endCol: next.range.endCol
+          }
+        }
+      } else {
+        delete next.autoFilter
+      }
+    }
+
+    out.push(next)
+  }
+
+  return out.length > 0 ? out : undefined
 }
