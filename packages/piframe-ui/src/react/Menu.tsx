@@ -57,6 +57,7 @@ interface MenuPortalProps {
   parentAnchorRef?: RefObject<HTMLElement | null>
   autoFocusOnOpen?: boolean
   focusRequestTick?: number
+  preserveFocus?: boolean
 }
 
 function MenuPortal({
@@ -76,10 +77,13 @@ function MenuPortal({
   isSubmenu = false,
   parentAnchorRef,
   autoFocusOnOpen = true,
-  focusRequestTick = 0
+  focusRequestTick = 0,
+  preserveFocus = false
 }: MenuPortalProps): JSX.Element | null {
   const [at, setAt] = useState<{ top: number; left: number } | null>(null)
   const [active, setActive] = useState(-1)
+  const activeRef = useRef(-1)
+  activeRef.current = active
   const [openSubmenuIndex, setOpenSubmenuIndex] = useState<number | null>(null)
   const [submenuAutoFocus, setSubmenuAutoFocus] = useState(false)
   const [submenuFocusTick, setSubmenuFocusTick] = useState(0)
@@ -208,14 +212,14 @@ function MenuPortal({
     if (isSubmenu && autoFocusOnOpen) {
       const firstEnabled = itemsRef.current.findIndex((item) => !item.disabled)
       setActive(firstEnabled)
-      panel.current?.focus()
+      if (!preserveFocus) panel.current?.focus()
       return
     }
     setActive(-1)
-    if (!isSubmenu) {
+    if (!isSubmenu && !preserveFocus) {
       panel.current?.focus()
     }
-  }, [open, point, isSubmenu, autoFocusOnOpen, clearSubmenu])
+  }, [open, point, isSubmenu, autoFocusOnOpen, preserveFocus, clearSubmenu])
 
   useEffect(() => {
     if (!open || !isSubmenu || !focusRequestTick) return
@@ -225,8 +229,8 @@ function MenuPortal({
       const firstEnabled = itemsRef.current.findIndex((item) => !item.disabled)
       return checked >= 0 ? checked : firstEnabled
     })
-    panel.current?.focus()
-  }, [open, isSubmenu, focusRequestTick])
+    if (!preserveFocus) panel.current?.focus()
+  }, [open, isSubmenu, focusRequestTick, preserveFocus])
 
   useEffect(() => {
     if (!open || isSubmenu) return
@@ -264,23 +268,101 @@ function MenuPortal({
     }
   }, [open, isSubmenu, anchorRef, closeRoot, sharedPortalNodesRef])
 
+  const choose = useCallback(
+    (item: MenuItem, index: number, fromKeyboard = false): void => {
+      if (item.disabled || disabled) return
+      if (hasSubmenu(item)) {
+        openSubmenu(index, fromKeyboard)
+        return
+      }
+      const shouldClose = item.closeOnSelect ?? closeOnSelect
+      if (shouldClose) closeRoot(!preserveFocus)
+      else if (!preserveFocus) panel.current?.focus({ preventScroll: true })
+      item.onSelect?.()
+    },
+    [closeOnSelect, closeRoot, disabled, openSubmenu, preserveFocus]
+  )
+
+  useEffect(() => {
+    if (!open || isSubmenu || !preserveFocus) return
+    const onCaptureKeyDown = (event: globalThis.KeyboardEvent): void => {
+      const currentItems = itemsRef.current
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        closeRoot(false)
+        return
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!currentItems.length || currentItems.every((item) => item.disabled)) return
+        clearSubmenu()
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        setActive((current) => {
+          let next =
+            current < 0
+              ? step > 0
+                ? 0
+                : currentItems.length - 1
+              : (current + step + currentItems.length) % currentItems.length
+          for (let tries = 0; tries < currentItems.length; tries += 1) {
+            if (!currentItems[next]?.disabled) return next
+            next = (next + step + currentItems.length) % currentItems.length
+          }
+          return -1
+        })
+        return
+      }
+      if (event.key === 'Home' || event.key === 'End') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!currentItems.length) return
+        clearSubmenu()
+        if (event.key === 'Home') {
+          setActive(currentItems.findIndex((item) => !item.disabled))
+        } else {
+          let last = -1
+          for (let idx = currentItems.length - 1; idx >= 0; idx -= 1) {
+            if (!currentItems[idx]?.disabled) {
+              last = idx
+              break
+            }
+          }
+          setActive(last)
+        }
+        return
+      }
+      if (event.key === 'Enter') {
+        const idx = activeRef.current
+        const item = idx >= 0 ? currentItems[idx] : undefined
+        if (item && !item.disabled) {
+          event.preventDefault()
+          event.stopPropagation()
+          choose(item, idx, true)
+        }
+        return
+      }
+      if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        closeRoot(false)
+      }
+    }
+    const onWindowBlur = (): void => {
+      closeRoot(false)
+    }
+    document.addEventListener('keydown', onCaptureKeyDown, true)
+    window.addEventListener('blur', onWindowBlur)
+    return () => {
+      document.removeEventListener('keydown', onCaptureKeyDown, true)
+      window.removeEventListener('blur', onWindowBlur)
+    }
+  }, [open, isSubmenu, preserveFocus, choose, clearSubmenu, closeRoot])
+
   if (!open) return null
 
   const openItem = openSubmenuIndex !== null ? items[openSubmenuIndex] : undefined
   const openSubmenuItems =
     openItem && !openItem.disabled && hasSubmenu(openItem) ? openItem.children : null
-
-  const choose = (item: MenuItem, index: number, fromKeyboard = false): void => {
-    if (item.disabled || disabled) return
-    if (hasSubmenu(item)) {
-      openSubmenu(index, fromKeyboard)
-      return
-    }
-    const shouldClose = item.closeOnSelect ?? closeOnSelect
-    if (shouldClose) closeRoot(true)
-    else panel.current?.focus({ preventScroll: true })
-    item.onSelect?.()
-  }
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === 'Escape') {
@@ -380,6 +462,7 @@ function MenuPortal({
             left: at?.left ?? -9999,
             visibility: at ? 'visible' : 'hidden'
           }}
+          onMouseDown={preserveFocus ? (event) => event.preventDefault() : undefined}
           onMouseLeave={() => {
             if (openSubmenuIndexRef.current === null) {
               setActive(-1)
@@ -428,6 +511,7 @@ function MenuPortal({
                   }${
                     item.className ? ` ${item.className}` : ''
                   }`}
+                  onMouseDown={preserveFocus ? (event) => event.preventDefault() : undefined}
                   onMouseEnter={() => {
                     if (item.disabled) {
                       setActive(-1)
@@ -478,6 +562,7 @@ function MenuPortal({
           parentAnchorRef={submenuAnchorRef}
           autoFocusOnOpen={submenuAutoFocus}
           focusRequestTick={submenuFocusTick}
+          preserveFocus={preserveFocus}
         />
       )}
     </>
@@ -491,6 +576,7 @@ export interface ContextMenuProps {
   panelClassName?: string
   disabled?: boolean
   closeOnSelect?: boolean
+  preserveFocus?: boolean
   onClose: () => void
 }
 
@@ -501,6 +587,7 @@ export function ContextMenu({
   panelClassName,
   disabled = false,
   closeOnSelect = true,
+  preserveFocus = false,
   onClose
 }: ContextMenuProps): JSX.Element | null {
   const handleClose = useCallback((): void => {
@@ -515,6 +602,7 @@ export function ContextMenu({
       panelClassName={panelClassName}
       disabled={disabled}
       closeOnSelect={closeOnSelect}
+      preserveFocus={preserveFocus}
       items={items}
       onClose={handleClose}
     />
