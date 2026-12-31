@@ -143,6 +143,7 @@ function createHarness(options?: {
   userSettings?: Record<string, unknown>
   projectSettings?: Record<string, unknown>
   mcp?: ExtensionBackendMcpApi
+  onEmit?: (event: string, payload?: unknown) => void
 }) {
   const vaultPath = options?.vaultPath === undefined ? makeTempVault() : options.vaultPath
   const rpcs = new Map<string, BackendRpcHandler>()
@@ -162,6 +163,7 @@ function createHarness(options?: {
     },
     emit(event, payload) {
       events.push({ event, payload })
+      options?.onEmit?.(event, payload)
     },
     settings: mockSettings.settings,
     files: {
@@ -490,7 +492,9 @@ describe('piframe-email main RPC backend', () => {
       selectedAccountIds: ['acc_a', 'acc_b'],
       selectedThreadId: null,
       selectedMessageId: null,
-      selectedDraftId: activeDraft.id
+      selectedDraftId: activeDraft.id,
+      activeSubject: 'Reply',
+      activeSender: 'boss@example.com'
     })
 
     h.events.length = 0
@@ -511,6 +515,8 @@ describe('piframe-email main RPC backend', () => {
     const active = (globalThis as { __PIFRAME_EMAIL__?: EmailGlobalBridge }).__PIFRAME_EMAIL__?.getActiveContext()
     expect(active?.selectedAccountIds).toEqual(['acc_b'])
     expect(active?.selectedDraftId).toBeNull()
+    expect(active?.activeSubject).toBeUndefined()
+    expect(active?.activeSender).toBeUndefined()
 
     expect(
       h.events.some(
@@ -521,7 +527,199 @@ describe('piframe-email main RPC backend', () => {
       )
     ).toBe(true)
     expect(h.events.some((e) => e.event === EVENT_EMAIL_CHANGED)).toBe(true)
-    expect(h.events.some((e) => e.event === EVENT_EMAIL_SYNC_STATUS)).toBe(true)
+    expect(h.events.filter((e) => e.event === EVENT_EMAIL_SYNC_STATUS)).toHaveLength(1)
+  })
+
+  it('removeAccount emits change events only after purge and does not double-emit syncStatus', async () => {
+    const observations: Array<{
+      event: string
+      accAMessages: number
+      draftStatus: string | undefined
+      hasSyncCursor: boolean
+      activeAccountIds: string[]
+      selectedDraftId: string | null
+      activeSubject: string | undefined
+      activeSender: string | undefined
+    }> = []
+    let store!: EmailStore
+    let syncState!: SyncStateStore
+    let draftId = ''
+    let capturing = false
+
+    const h = createHarness({
+      projectSettings: {
+        'sync.enabled': true,
+        'sync.pollIntervalSeconds': 0,
+        'sync.accounts': [
+          {
+            accountId: 'acc_a',
+            enabled: true,
+            serverName: 'composio',
+            preset: 'composio-gmail'
+          },
+          {
+            accountId: 'acc_b',
+            enabled: true,
+            serverName: 'composio',
+            preset: 'composio-outlook'
+          }
+        ]
+      },
+      onEmit(event) {
+        if (!capturing) return
+        if (event !== EVENT_EMAIL_CHANGED && event !== EVENT_EMAIL_DRAFT_CHANGED) return
+        const active = (globalThis as { __PIFRAME_EMAIL__?: EmailGlobalBridge }).__PIFRAME_EMAIL__?.getActiveContext()
+        observations.push({
+          event,
+          accAMessages: store.listMessages({ accountId: 'acc_a' }).length,
+          draftStatus: store.getDraft(draftId)?.status,
+          hasSyncCursor: Boolean(syncState.read().accounts.acc_a),
+          activeAccountIds: active?.selectedAccountIds ?? [],
+          selectedDraftId: active?.selectedDraftId ?? null,
+          activeSubject: active?.activeSubject,
+          activeSender: active?.activeSender
+        })
+      }
+    })
+
+    store = new EmailStore(h.vaultPath!)
+    syncState = new SyncStateStore(h.vaultPath!)
+    store.createAccount({ id: 'acc_a', name: 'Work Gmail', email: 'work@example.com' })
+    store.upsertRemoteMessage('acc_a', {
+      remoteId: 'rm_purge',
+      from: 'boss@example.com',
+      to: [{ email: 'work@example.com' }],
+      subject: 'Purge check',
+      textBody: 'Body'
+    })
+    const draft = store.createDraft({
+      accountId: 'acc_a',
+      to: 'boss@example.com',
+      subject: 'Draft purge check',
+      body: 'Body'
+    })
+    draftId = draft.id
+    syncState.mutate((state) => {
+      state.accounts.acc_a = {
+        accountId: 'acc_a',
+        cursor: 'cur_a',
+        lastSyncedAt: '2026-12-30T00:00:00.000Z'
+      }
+    })
+    await h.call('email.setActiveContext', {
+      folder: 'drafts',
+      selectedAccountIds: ['acc_a', 'acc_b'],
+      selectedThreadId: null,
+      selectedMessageId: null,
+      selectedDraftId: draft.id,
+      activeSubject: 'Draft purge check',
+      activeSender: 'boss@example.com'
+    })
+
+    h.events.length = 0
+    capturing = true
+    await h.call('email.removeAccount', { id: 'acc_a' })
+    capturing = false
+
+    expect(observations.length).toBeGreaterThanOrEqual(2)
+    for (const obs of observations) {
+      expect(obs.accAMessages).toBe(0)
+      expect(obs.draftStatus).toBe('discarded')
+      expect(obs.hasSyncCursor).toBe(false)
+      expect(obs.activeAccountIds).toEqual(['acc_b'])
+      expect(obs.selectedDraftId).toBeNull()
+      expect(obs.activeSubject).toBeUndefined()
+      expect(obs.activeSender).toBeUndefined()
+    }
+    expect(h.events.filter((e) => e.event === EVENT_EMAIL_SYNC_STATUS)).toHaveLength(1)
+
+    // Subsequent settings changes must NOT remain suppressed.
+    h.events.length = 0
+    h.settings.settings.set('ui.density', 'compact', 'project')
+    expect(h.events.some((e) => e.event === EVENT_EMAIL_CHANGED)).toBe(true)
+  })
+
+  it('removeAccount clears dangling thread/message metadata for removed account while preserving other accounts', async () => {
+    const h = createHarness({
+      projectSettings: {
+        'sync.enabled': true,
+        'sync.pollIntervalSeconds': 0,
+        'sync.accounts': [
+          {
+            accountId: 'acc_a',
+            enabled: true,
+            serverName: 'composio',
+            preset: 'composio-gmail'
+          },
+          {
+            accountId: 'acc_b',
+            enabled: true,
+            serverName: 'composio',
+            preset: 'composio-outlook'
+          },
+          {
+            accountId: 'acc_c',
+            enabled: true,
+            serverName: 'composio',
+            preset: 'composio-gmail'
+          }
+        ]
+      }
+    })
+
+    const store = new EmailStore(h.vaultPath!)
+    const msgA = store.upsertRemoteMessage('acc_a', {
+      remoteId: 'rm_a',
+      remoteThreadId: 'rt_a',
+      from: 'alice@example.com',
+      to: [{ email: 'work@example.com' }],
+      subject: 'Account A Thread',
+      textBody: 'Body A'
+    }).message
+    const msgB = store.upsertRemoteMessage('acc_b', {
+      remoteId: 'rm_b',
+      remoteThreadId: 'rt_b',
+      from: 'bob@example.com',
+      to: [{ email: 'me@outlook.com' }],
+      subject: 'Account B Thread',
+      textBody: 'Body B'
+    }).message
+
+    // Case 1: active thread/message belongs to removed account acc_a -> clear all metadata.
+    await h.call('email.setActiveContext', {
+      folder: 'inbox',
+      selectedAccountIds: ['acc_a', 'acc_b', 'acc_c'],
+      selectedThreadId: msgA.threadId,
+      selectedMessageId: msgA.id,
+      selectedDraftId: null,
+      activeSubject: 'Account A Thread',
+      activeSender: 'alice@example.com'
+    })
+    await h.call('email.removeAccount', { id: 'acc_a' })
+    const afterA = (globalThis as { __PIFRAME_EMAIL__?: EmailGlobalBridge }).__PIFRAME_EMAIL__?.getActiveContext()
+    expect(afterA?.selectedAccountIds).toEqual(['acc_b', 'acc_c'])
+    expect(afterA?.selectedThreadId).toBeNull()
+    expect(afterA?.selectedMessageId).toBeNull()
+    expect(afterA?.activeSubject).toBeUndefined()
+    expect(afterA?.activeSender).toBeUndefined()
+
+    // Case 2: active thread/message belongs to acc_b while removing acc_c -> preserve acc_b metadata.
+    await h.call('email.setActiveContext', {
+      folder: 'inbox',
+      selectedAccountIds: ['acc_b', 'acc_c'],
+      selectedThreadId: msgB.threadId,
+      selectedMessageId: msgB.id,
+      selectedDraftId: null,
+      activeSubject: 'Account B Thread',
+      activeSender: 'bob@example.com'
+    })
+    await h.call('email.removeAccount', { id: 'acc_c' })
+    const afterC = (globalThis as { __PIFRAME_EMAIL__?: EmailGlobalBridge }).__PIFRAME_EMAIL__?.getActiveContext()
+    expect(afterC?.selectedAccountIds).toEqual(['acc_b'])
+    expect(afterC?.selectedThreadId).toBe(msgB.threadId)
+    expect(afterC?.selectedMessageId).toBe(msgB.id)
+    expect(afterC?.activeSubject).toBe('Account B Thread')
+    expect(afterC?.activeSender).toBe('bob@example.com')
   })
 
   it('probeSync returns discoveredToolkits, matchedTools, profile, or needsAuth/connectUrl without auto-saving settings', async () => {

@@ -300,6 +300,7 @@ export function activate(ctx: PiframeMainContext): () => void {
   const inheritableScope = ctx.vaultPath ? 'effective' : 'user'
 
   let disposed = false
+  let suppressSettingsChange = false
   let activeContext: EmailActiveContext | null = null
 
   const readInheritable = (key: string): unknown => ctx.settings.get(key, inheritableScope)
@@ -546,7 +547,7 @@ export function activate(ctx: PiframeMainContext): () => void {
   }
 
   const unsubscribeSettings = ctx.settings.onChange((event) => {
-    if (disposed) return
+    if (disposed || suppressSettingsChange) return
     if (event.extensionId && event.extensionId !== EXTENSION_ID) return
     if (event.target && event.target !== 'piframe') return
 
@@ -698,6 +699,19 @@ export function activate(ctx: PiframeMainContext): () => void {
     const activeDraftIdsToDiscard = activeStore
       .listDrafts({ includeTerminal: false, accountId: id })
       .map((draft) => draft.id)
+    const discardedDraftIdSet = new Set(activeDraftIdsToDiscard)
+
+    const clearSelectedDraft = Boolean(
+      activeContext?.selectedDraftId && discardedDraftIdSet.has(activeContext.selectedDraftId)
+    )
+    const clearSelectedMessage = Boolean(
+      activeContext?.selectedMessageId &&
+        activeStore.getMessage(activeContext.selectedMessageId)?.accountId === id
+    )
+    const clearSelectedThread = Boolean(
+      activeContext?.selectedThreadId &&
+        activeStore.getThread(activeContext.selectedThreadId, id).length > 0
+    )
 
     if (ctx.vaultPath) {
       const currentBindings = normalizeAccountBindings(
@@ -705,32 +719,43 @@ export function activate(ctx: PiframeMainContext): () => void {
       )
       const nextBindings = currentBindings.filter((binding) => binding.accountId !== id)
       if (nextBindings.length !== currentBindings.length) {
-        ctx.settings.set('sync.accounts', nextBindings, 'project')
+        suppressSettingsChange = true
+        try {
+          ctx.settings.set('sync.accounts', nextBindings, 'project')
+        } finally {
+          suppressSettingsChange = false
+        }
       }
     }
 
     const result = activeStore.removeAccount(id)
     syncStateStore?.removeAccountState(id)
 
-    const discardedDraftIdSet = new Set(activeDraftIdsToDiscard)
     if (activeContext) {
       const nextSelectedAccounts = activeContext.selectedAccountIds.filter((accId) => accId !== id)
-      const clearSelectedDraft =
-        activeContext.selectedDraftId !== null &&
-        discardedDraftIdSet.has(activeContext.selectedDraftId)
+      const clearThreadAndMessage = clearSelectedMessage || clearSelectedThread
+      const clearMetadata = clearThreadAndMessage || clearSelectedDraft
       if (
         nextSelectedAccounts.length !== activeContext.selectedAccountIds.length ||
-        clearSelectedDraft
+        clearMetadata
       ) {
+        const {
+          activeSubject: prevSubject,
+          activeSender: prevSender,
+          ...restContext
+        } = activeContext
         activeContext = {
-          ...activeContext,
+          ...restContext,
           selectedAccountIds: nextSelectedAccounts,
-          ...(clearSelectedDraft ? { selectedDraftId: null } : {})
+          ...(clearSelectedDraft ? { selectedDraftId: null } : {}),
+          ...(clearThreadAndMessage ? { selectedThreadId: null, selectedMessageId: null } : {}),
+          ...(!clearMetadata && prevSubject !== undefined ? { activeSubject: prevSubject } : {}),
+          ...(!clearMetadata && prevSender !== undefined ? { activeSender: prevSender } : {})
         }
       }
     }
 
-    syncEngine?.refreshConfigStatus()
+    applyPollingConfig()
 
     for (const draftId of activeDraftIdsToDiscard) {
       const draft = activeStore.getDraft(draftId)
