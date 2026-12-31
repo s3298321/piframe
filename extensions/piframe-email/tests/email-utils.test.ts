@@ -50,6 +50,31 @@ describe('email-utils', () => {
     )
   })
 
+  it('treats apostrophes as literal RFC 5322 atext characters in display names and local-parts', () => {
+    expect(parseAddressList("O'Brien <obrien@example.com>, bob@example.com")).toEqual([
+      { name: "O'Brien", email: 'obrien@example.com' },
+      { email: 'bob@example.com' }
+    ])
+    expect(parseAddressList("o'brien@example.com, bob@example.com")).toEqual([
+      { email: "o'brien@example.com" },
+      { email: 'bob@example.com' }
+    ])
+    expect(parseAddressList('"O\'Brien, Pat" <pat@example.com>, alice@example.com')).toEqual([
+      { name: "O'Brien, Pat", email: 'pat@example.com' },
+      { email: 'alice@example.com' }
+    ])
+    const formatted = formatEmailAddress({ name: "O'Brien", email: 'o@example.com' })
+    expect(formatted).toBe("O'Brien <o@example.com>")
+    expect(parseAddressList(`${formatted}, bob@example.com`)).toEqual([
+      { name: "O'Brien", email: 'o@example.com' },
+      { email: 'bob@example.com' }
+    ])
+    expect(parseEmailAddress("'Pat' <pat@example.com>")).toEqual({
+      name: "'Pat'",
+      email: 'pat@example.com'
+    })
+  })
+
   it('decodes base64url payloads and strips HTML tags/scripts into clean plain text', () => {
     expect(decodeBase64Url('SGVsbG8td29ybGQ_IQ')).toBe('Hello-world?!')
     expect(decodeBase64Url('')).toBe('')

@@ -28,15 +28,11 @@ const utf8Decoder = new TextDecoder('utf-8', { fatal: false })
 
 function unquoteDisplayName(rawName: string): string {
   const trimmed = rawName.trim()
-  if (trimmed.length >= 2) {
-    const first = trimmed[0]
-    const last = trimmed[trimmed.length - 1]
-    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
-      return trimmed
-        .slice(1, -1)
-        .replace(/\\(["'\\])/g, '$1')
-        .trim()
-    }
+  if (trimmed.length >= 2 && trimmed[0] === '"' && trimmed[trimmed.length - 1] === '"') {
+    return trimmed
+      .slice(1, -1)
+      .replace(/\\(["\\])/g, '$1')
+      .trim()
   }
   return trimmed
 }
@@ -62,7 +58,7 @@ export function parseEmailAddress(raw: string): EmailAddress | null {
 function splitAddressTokens(raw: string): string[] {
   const parts: string[] = []
   let current = ''
-  let quoteChar: '"' | "'" | null = null
+  let inDoubleQuote = false
   let angleDepth = 0
   let escaped = false
 
@@ -73,17 +69,17 @@ function splitAddressTokens(raw: string): string[] {
       escaped = false
       continue
     }
-    if (quoteChar) {
+    if (inDoubleQuote) {
       current += ch
       if (ch === '\\') {
         escaped = true
-      } else if (ch === quoteChar) {
-        quoteChar = null
+      } else if (ch === '"') {
+        inDoubleQuote = false
       }
       continue
     }
-    if (ch === '"' || ch === "'") {
-      quoteChar = ch
+    if (ch === '"') {
+      inDoubleQuote = true
       current += ch
       continue
     }
