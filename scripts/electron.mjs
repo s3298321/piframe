@@ -134,7 +134,7 @@ function createMainConfig(mode, watch = false) {
     build: {
       outDir: resolve(outDir, 'main'),
       emptyOutDir: !watch,
-      target: 'node22',
+      target: 'node24',
       minify: false,
       sourcemap: mode === 'development' ? 'inline' : false,
       ssr: resolve(rootDir, 'src/main/index.ts'),
@@ -166,7 +166,7 @@ function createPreloadConfig(mode, watch = false) {
     build: {
       outDir: resolve(outDir, 'preload'),
       emptyOutDir: !watch,
-      target: 'node22',
+      target: 'node24',
       minify: false,
       sourcemap: mode === 'development' ? 'inline' : false,
       ssr: resolve(rootDir, 'src/preload/index.ts'),
