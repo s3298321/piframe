@@ -213,6 +213,9 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   const mountedRef = useRef(true)
   const settingsSeqRef = useRef(0)
   const runtimeSeqRef = useRef(0)
+  const syncStatusVersionRef = useRef(0)
+  const syncLogsVersionRef = useRef(0)
+  const bindingMutationInFlightRef = useRef(false)
 
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -359,6 +362,8 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
 
   const loadStaticRuntimeData = useCallback(async (): Promise<void> => {
     const seq = ++runtimeSeqRef.current
+    const statusVersionAtStart = syncStatusVersionRef.current
+    const logsVersionAtStart = syncLogsVersionRef.current
     try {
       const [servers, snapshot, status, logs] = await Promise.all([
         ctx.rpc.call<ExtensionMcpServerSummary[]>('email.listMcpServers'),
@@ -373,8 +378,12 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
         accountsRef.current = snapshot.accounts
         setAccounts(snapshot.accounts)
       }
-      setSyncStatus(status ?? snapshot?.syncStatus ?? null)
-      setSyncLogs(Array.isArray(logs) ? logs : [])
+      if (syncStatusVersionRef.current === statusVersionAtStart) {
+        setSyncStatus(status ?? snapshot?.syncStatus ?? null)
+      }
+      if (syncLogsVersionRef.current === logsVersionAtStart) {
+        setSyncLogs(Array.isArray(logs) ? logs : [])
+      }
     } catch (err: unknown) {
       if (!mountedRef.current || seq !== runtimeSeqRef.current) return
       setErrorMsg(err instanceof Error ? err.message : String(err))
@@ -392,6 +401,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     })
     const offRpcEvent = ctx.rpc.onEvent?.((evt) => {
       if (evt.event === EVENT_EMAIL_SYNC_STATUS && evt.payload && typeof evt.payload === 'object') {
+        syncStatusVersionRef.current += 1
         setSyncStatus(evt.payload as EmailSyncStatusSnapshot)
         return
       }
@@ -478,12 +488,13 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     connectedAccountId?: string
     customTools?: CustomEmailMcpToolMapping
   }): Promise<void> => {
-    if (!isVaultScopeActive) return
+    if (!isVaultScopeActive || bindingMutationInFlightRef.current) return
     if (!input.serverName.trim()) {
       setErrorMsg('Select an MCP server before adding an account.')
       return
     }
 
+    bindingMutationInFlightRef.current = true
     setAddingAccountKey(input.key)
     setErrorMsg(null)
     let createdId: string | null = null
@@ -538,6 +549,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
         setErrorMsg(err instanceof Error ? err.message : String(err))
       }
     } finally {
+      bindingMutationInFlightRef.current = false
       if (mountedRef.current) setAddingAccountKey(null)
     }
   }
@@ -592,17 +604,22 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     account: EmailAccountView,
     enabled: boolean
   ): Promise<void> => {
-    if (!isVaultScopeActive) return
+    if (!isVaultScopeActive || bindingMutationInFlightRef.current) return
     const existing = syncAccountsRef.current.find((b) => b.accountId === account.id) ?? account.binding
     if (!existing || !existing.serverName) return
     const nextBindings = syncAccountsRef.current.some((b) => b.accountId === account.id)
       ? syncAccountsRef.current.map((b) => (b.accountId === account.id ? { ...b, enabled } : b))
       : [...syncAccountsRef.current, { ...existing, enabled }]
 
-    const saved = await writeVaultOnly('sync.accounts', nextBindings)
-    if (saved) {
-      syncAccountsRef.current = nextBindings
-      setSyncAccounts(nextBindings)
+    bindingMutationInFlightRef.current = true
+    try {
+      const saved = await writeVaultOnly('sync.accounts', nextBindings)
+      if (saved) {
+        syncAccountsRef.current = nextBindings
+        setSyncAccounts(nextBindings)
+      }
+    } finally {
+      bindingMutationInFlightRef.current = false
     }
   }
 
@@ -641,8 +658,9 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   const handleConfirmRemoveAccount = async (confirmed: boolean): Promise<void> => {
     const target = pendingRemoveAccount
     setPendingRemoveAccount(null)
-    if (!confirmed || !target || !isVaultScopeActive) return
+    if (!confirmed || !target || !isVaultScopeActive || bindingMutationInFlightRef.current) return
 
+    bindingMutationInFlightRef.current = true
     setSaving(true)
     setErrorMsg(null)
     try {
@@ -662,6 +680,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
         setErrorMsg(err instanceof Error ? err.message : String(err))
       }
     } finally {
+      bindingMutationInFlightRef.current = false
       if (mountedRef.current) setSaving(false)
     }
   }
@@ -673,9 +692,12 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
     try {
       const status = await ctx.rpc.call<EmailSyncStatusSnapshot>('email.syncNow')
       if (!mountedRef.current) return
+      syncStatusVersionRef.current += 1
       setSyncStatus(status)
+      const logsVersionAtStart = syncLogsVersionRef.current
       const logs = await ctx.rpc.call<EmailSyncLogEntry[]>('email.getSyncLogs')
-      if (mountedRef.current) {
+      if (mountedRef.current && syncLogsVersionRef.current === logsVersionAtStart) {
+        syncLogsVersionRef.current += 1
         setSyncLogs(Array.isArray(logs) ? logs : [])
       }
     } catch (err: unknown) {
@@ -690,6 +712,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   const handleClearLogs = async (): Promise<void> => {
     try {
       await ctx.rpc.call('email.clearSyncLogs')
+      syncLogsVersionRef.current += 1
       if (mountedRef.current) setSyncLogs([])
     } catch (err: unknown) {
       if (mountedRef.current) {
@@ -705,6 +728,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
   const vaultOnlyHint = getVaultOnlyHint(ctx.vaultPath, ctx.projectTrusted)
   const discoveredToolkits = probeResult?.discoveredToolkits ?? []
   const bindingByAccountId = new Map(syncAccounts.map((b) => [b.accountId, b]))
+  const isBindingBusy = saving || addingAccountKey !== null
 
   return (
     <div className="mail-settings">
@@ -792,7 +816,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                         </Badge>
                         <Switch
                           checked={binding?.enabled === true}
-                          disabled={!isVaultScopeActive || saving || !binding?.serverName}
+                          disabled={!isVaultScopeActive || isBindingBusy || !binding?.serverName}
                           aria-label={`Enable ${displayName}`}
                           onCheckedChange={(checked) => {
                             void handleToggleAccountEnabled(account, checked)
@@ -855,7 +879,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                         size="sm"
                         icon="trash"
                         className="mail-btn-danger-ghost"
-                        disabled={!isVaultScopeActive || saving}
+                        disabled={!isVaultScopeActive || isBindingBusy}
                         aria-label={`Remove ${displayName}`}
                         onClick={() => setPendingRemoveAccount(account)}
                       >
@@ -967,7 +991,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                 disabled={
                   !isVaultScopeActive ||
                   !addServerName.trim() ||
-                  addingAccountKey === 'direct'
+                  isBindingBusy
                 }
                 onClick={() => void handleAddDirectAccount()}
               >
@@ -1033,7 +1057,7 @@ export function SettingsApp({ ctx }: { ctx: SettingsTabExtensionContext }): JSX.
                       variant="primary"
                       size="sm"
                       icon="plus"
-                      disabled={!isVaultScopeActive || addingAccountKey === toolkitKey}
+                      disabled={!isVaultScopeActive || isBindingBusy}
                       aria-label={`Add ${tk.toolkit} account`}
                       onClick={() => void handleAddDiscoveredToolkit(tk)}
                     >

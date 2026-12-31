@@ -589,4 +589,209 @@ describe('SettingsApp', () => {
 
     expect(harness.rpcCall).toHaveBeenCalledWith('email.removeAccount', { id: 'acc_work' })
   })
+
+  it('prevents concurrent Add Account clicks and binding toggles while a binding write is in flight', async () => {
+    const existing = makeAccount({
+      id: 'acc_existing',
+      name: 'Existing Mail',
+      email: 'existing@example.com',
+      binding: {
+        accountId: 'acc_existing',
+        enabled: true,
+        serverName: 'composio-router',
+        preset: 'composio-tool-router',
+        toolkit: 'gmail'
+      }
+    })
+    const harness = createTestHarness({
+      accounts: [existing],
+      projectSettings: {
+        'sync.enabled': true,
+        'sync.accounts': [existing.binding]
+      }
+    })
+
+    const baseImpl = harness.rpcCall.getMockImplementation()!
+    let resolveFirstCreate: ((value: EmailAccountView) => void) | null = null
+    let createCallCount = 0
+    harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
+      if (method === 'email.createAccount') {
+        createCallCount += 1
+        if (createCallCount === 1) {
+          return await new Promise<EmailAccountView>((resolve) => {
+            resolveFirstCreate = resolve
+          })
+        }
+      }
+      return await baseImpl(method, params)
+    })
+
+    await act(async () => {
+      root.render(<SettingsApp ctx={harness.ctx} />)
+    })
+    await flushMicrotasks()
+
+    const serverSelect = container.querySelector('[aria-label="MCP Server"]') as HTMLSelectElement
+    const presetSelect = container.querySelector('[aria-label="Preset"]') as HTMLSelectElement
+    await act(async () => {
+      setNativeValue(serverSelect, 'composio-router')
+      setNativeValue(presetSelect, 'composio-tool-router')
+    })
+
+    const discoverBtn = findButtonByText(container, /Test & Discover/i)
+    await act(async () => {
+      discoverBtn.click()
+    })
+    await flushMicrotasks()
+
+    const gmailAddBtn = container.querySelector(
+      '[aria-label="Add gmail account"]'
+    ) as HTMLButtonElement
+    const outlookAddBtn = container.querySelector(
+      '[aria-label="Add outlook account"]'
+    ) as HTMLButtonElement
+    const existingSwitch = container.querySelector(
+      '[aria-label="Enable Existing Mail"]'
+    ) as HTMLButtonElement
+    const existingRemoveBtn = container.querySelector(
+      '[aria-label="Remove Existing Mail"]'
+    ) as HTMLButtonElement
+
+    // Start first Add Account (gmail) without resolving yet
+    await act(async () => {
+      gmailAddBtn.click()
+    })
+
+    expect(gmailAddBtn.disabled).toBe(true)
+    expect(outlookAddBtn.disabled).toBe(true)
+    expect(existingSwitch.disabled).toBe(true)
+    expect(existingRemoveBtn.disabled).toBe(true)
+
+    // Attempt a second concurrent click directly on outlook — must be ignored
+    await act(async () => {
+      outlookAddBtn.click()
+      existingSwitch.click()
+    })
+    expect(createCallCount).toBe(1)
+
+    // Finish first account creation (gmail)
+    const createdGmail = makeAccount({
+      id: 'acc_alex_gmail',
+      name: 'Alex Gmail',
+      email: 'alex@gmail.example',
+      binding: undefined,
+      syncStatus: undefined,
+      unreadCount: 0
+    })
+    await act(async () => {
+      resolveFirstCreate?.(createdGmail)
+    })
+    await flushMicrotasks()
+
+    // Re-enabled after gmail completes; now add outlook sequentially
+    expect(outlookAddBtn.disabled).toBe(false)
+    await act(async () => {
+      outlookAddBtn.click()
+    })
+    await flushMicrotasks()
+
+    const finalBindings = harness.projectStore['sync.accounts'] as EmailAccountSyncBinding[]
+    expect(finalBindings.map((b) => b.accountId)).toEqual([
+      'acc_existing',
+      'acc_alex_gmail',
+      'acc_work_outlook'
+    ])
+  })
+
+  it('does not let a stale loadStaticRuntimeData overwrite a newer EVENT_EMAIL_SYNC_STATUS while still updating servers and accounts', async () => {
+    const account = makeAccount({
+      id: 'acc_work',
+      name: 'Work Mail',
+      email: 'alex@work.example',
+      syncStatus: undefined
+    })
+    const harness = createTestHarness({
+      accounts: [account],
+      projectSettings: {
+        'sync.enabled': true,
+        'sync.accounts': [account.binding]
+      }
+    })
+
+    const baseImpl = harness.rpcCall.getMockImplementation()!
+    let resolveSyncStatus: ((value: EmailSyncStatusSnapshot) => void) | null = null
+    harness.rpcCall.mockImplementation(async (method: string, params?: unknown) => {
+      if (method === 'email.getSyncStatus') {
+        return await new Promise<EmailSyncStatusSnapshot>((resolve) => {
+          resolveSyncStatus = resolve
+        })
+      }
+      return await baseImpl(method, params)
+    })
+
+    await act(async () => {
+      root.render(<SettingsApp ctx={harness.ctx} />)
+    })
+    await flushMicrotasks()
+
+    // Push a newer auth_required status while the initial loadStaticRuntimeData is still pending
+    await act(async () => {
+      harness.emitSyncStatus({
+        state: 'auth_required',
+        enabled: true,
+        lastSyncedAt: null,
+        lastError: 'Reconnect Outlook',
+        pendingOutboxCount: 0,
+        accounts: {
+          acc_work: {
+            accountId: 'acc_work',
+            state: 'auth_required',
+            enabled: true,
+            serverName: 'composio-router',
+            resolvedPreset: 'composio-tool-router',
+            toolkit: 'gmail',
+            lastSyncedAt: null,
+            lastError: 'Reconnect Outlook',
+            pendingOutboxCount: 0
+          }
+        }
+      })
+    })
+
+    // Resolve the stale getSyncStatus response with idle
+    await act(async () => {
+      resolveSyncStatus?.({
+        state: 'idle',
+        enabled: true,
+        lastSyncedAt: '2026-12-30T09:00:00.000Z',
+        lastError: null,
+        pendingOutboxCount: 0,
+        accounts: {
+          acc_work: {
+            accountId: 'acc_work',
+            state: 'idle',
+            enabled: true,
+            serverName: 'composio-router',
+            resolvedPreset: 'composio-tool-router',
+            toolkit: 'gmail',
+            lastSyncedAt: '2026-12-30T09:00:00.000Z',
+            lastError: null,
+            pendingOutboxCount: 0
+          }
+        }
+      })
+    })
+    await flushMicrotasks()
+
+    // Servers and accounts from loadStaticRuntimeData MUST still have landed
+    expect(container.textContent).toContain('Work Mail')
+    const serverSelect = container.querySelector('[aria-label="MCP Server"]') as HTMLSelectElement
+    expect(Array.from(serverSelect.options).some((opt) => opt.value === 'composio-router')).toBe(
+      true
+    )
+
+    // Newer pushed syncStatus MUST NOT be clobbered back to Synced (idle)
+    expect(container.textContent).toContain('Auth required')
+    expect(container.textContent).toContain('Reconnect Outlook')
+  })
 })
