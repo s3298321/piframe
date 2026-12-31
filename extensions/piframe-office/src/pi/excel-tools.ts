@@ -806,16 +806,20 @@ function formatTableSummaryLine(
     return `- **${table.displayName}** (${sheetName} \`${rangeStr}\`, ${table.columns.length} cols)${flagStr}`
   }
   const colDescriptions = table.columns.map((col) => {
+    const parts: string[] = []
     if (col.totalsRowFunction && col.totalsRowFunction !== 'none') {
       if (col.totalsRowFunction === 'custom' && col.totalsRowFormula) {
-        return `${col.name} (custom: \`=${col.totalsRowFormula}\`)`
+        parts.push(`custom: \`=${col.totalsRowFormula}\``)
+      } else {
+        parts.push(col.totalsRowFunction)
       }
-      return `${col.name} (${col.totalsRowFunction})`
+    } else if (col.totalsRowLabel) {
+      parts.push(`label: "${col.totalsRowLabel}"`)
     }
-    if (col.totalsRowLabel) {
-      return `${col.name} (label: "${col.totalsRowLabel}")`
+    if (col.calculatedColumnFormula) {
+      parts.push(`calc: \`=${col.calculatedColumnFormula}\``)
     }
-    return col.name
+    return parts.length > 0 ? `${col.name} (${parts.join('; ')})` : col.name
   })
   const styleFlags: string[] = []
   if (table.style?.showRowStripes) styleFlags.push('rowStripes')
@@ -824,7 +828,7 @@ function formatTableSummaryLine(
   if (table.style?.showLastColumn) styleFlags.push('lastCol')
   const styleDetail = styleFlags.length > 0 ? ` (${styleFlags.join(', ')})` : ''
   return [
-    `- **${table.displayName}** (Sheet "${sheetName}", range \`${rangeStr}\`)${flagStr}${styleDetail}`,
+    `- **${table.displayName}** (id: ${table.id}, Sheet "${sheetName}", range \`${rangeStr}\`)${flagStr}${styleDetail}`,
     `  - Columns (${table.columns.length}): ${colDescriptions.join(', ')}`
   ].join('\n')
 }

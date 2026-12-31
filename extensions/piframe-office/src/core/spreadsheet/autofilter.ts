@@ -363,15 +363,20 @@ export function enableAutoFilter(
   const sheet = wb.sheets[sheetIndex]
   if (!sheet) return wb
   const range = detectAutoFilterRange(sheet, selection, totalRows)
-  const nextSheet: SpreadsheetSheetData = {
+  const draftSheet: SpreadsheetSheetData = {
     ...sheet,
     autoFilter: {
       range,
       columns: {}
-    },
-    hiddenRows: undefined
+    }
   }
-  return replaceSheet(wb, sheetIndex, nextSheet)
+  const hiddenRows = reconcileSheetHiddenRows(sheet, draftSheet)
+  if (hiddenRows && hiddenRows.length > 0) {
+    draftSheet.hiddenRows = hiddenRows
+  } else {
+    delete draftSheet.hiddenRows
+  }
+  return replaceSheet(wb, sheetIndex, draftSheet)
 }
 
 /** Turn off AutoFilter on the sheet, clearing sheet filters while preserving manual/table hidden rows. */

@@ -10,6 +10,7 @@ import {
   deleteRows,
   deleteTable,
   duplicateSheet,
+  enableAutoFilter,
   getTableColumnStats,
   hideRows,
   insertCols,
@@ -339,5 +340,155 @@ describe('table interactive hooks, structural sync, duplicateSheet, and table so
     expect(copyTbl.id).not.toBe(origTbl.id)
     expect(copyTbl.name).not.toBe(origTbl.name)
     expect(dup.sheets[1]!.cells.E1?.formula).toBe('=SUM(Items[Val])')
+  })
+
+  it('guards side-by-side tables on convertTableToRange and converts definedNames + other tables formulas (Review Fixes #2 & #9)', () => {
+    let wb = makeWb({
+      A1: { value: 'Qty' },
+      B1: { value: 'Amt' },
+      A2: { value: 2 },
+      B2: { formula: '=[@Qty]*10' },
+      E1: { value: 'Qty' },
+      F1: { value: 'Amt' },
+      E2: { value: 5 },
+      F2: { formula: '=[@Qty]*100' },
+      G1: { value: 'RefT1' },
+      G2: { formula: '=SUM(Table1[Amt])' }
+    })
+    wb = createTable(wb, 0, { range: { startRow: 0, startCol: 0, endRow: 1, endCol: 1 }, name: 'Table1' })
+    wb = createTable(wb, 0, { range: { startRow: 0, startCol: 4, endRow: 1, endCol: 6 }, name: 'Table2' })
+    wb.sheets[0]!.tables![1]!.columns[2]!.calculatedColumnFormula = 'SUM(Table1[Amt])'
+    wb = defineName(wb, { name: 'T1Total', formula: 'SUM(Table1[Amt])' })
+
+    // Convert Table1 -> Table2's F2 (=[@Qty]*100) MUST NOT be corrupted, while definedName & Table2's calculatedColumnFormula rewrite!
+    wb = convertTableToRange(wb, 0, 'Table1')
+    expect(wb.sheets[0]!.cells.B2?.formula).toBe('=A2*10')
+    expect(wb.sheets[0]!.cells.F2?.formula).toBe('=[@Qty]*100')
+    expect(wb.sheets[0]!.cells.F2?.value).toBe(500)
+    expect(wb.definedNames?.[0]?.formula).toBe('SUM(B2)')
+    expect(wb.sheets[0]!.tables?.[0]!.columns[2]!.calculatedColumnFormula).toBe('SUM(B2)')
+  })
+
+  it('normalizes relative A1 calculated columns on edit and downward auto-expand (Review Fix #6)', () => {
+    let wb = makeWb({
+      A1: { value: 'Qty' },
+      B1: { value: 'Price' },
+      C1: { value: 'Total' },
+      A2: { value: 2 },
+      B2: { value: 10 },
+      A3: { value: 3 },
+      B3: { value: 20 }
+    })
+    wb = createTable(wb, 0, { range: { startRow: 0, startCol: 0, endRow: 2, endCol: 2 }, name: 'Sales' })
+
+    // Enter relative A1 formula in C3 (row 2, not first data row!) -> fills C2 as =A2*B2 and normalizes calculatedColumnFormula to A2*B2
+    wb = setCellInput(wb, 0, 2, 2, '=A3*B3')
+    expect(wb.sheets[0]!.cells.C2?.formula).toBe('=A2*B2')
+    expect(wb.sheets[0]!.tables?.[0]!.columns[2]!.calculatedColumnFormula).toBe('A2*B2')
+
+    // Now update C2 to =A2*B2*2 -> MUST match and update C3 to =A3*B3*2!
+    wb = setCellInput(wb, 0, 1, 2, '=A2*B2*2')
+    expect(wb.sheets[0]!.cells.C3?.formula).toBe('=A3*B3*2')
+    expect(wb.sheets[0]!.cells.C3?.value).toBe(120)
+
+    // Manually override last row C3 with a literal, then auto-expand row 4 -> C4 must still use calculatedColumnFormula (=A4*B4*2), NOT C3's override!
+    wb = setCellInput(wb, 0, 2, 2, '999')
+    wb = setCellInput(wb, 0, 3, 0, '4')
+    wb = setCellInput(wb, 0, 3, 1, '5')
+    expect(wb.sheets[0]!.cells.C4?.formula).toBe('=A4*B4*2')
+    expect(wb.sheets[0]!.cells.C4?.value).toBe(40)
+  })
+
+  it('preserves table/manual hidden rows in enableAutoFilter, handles simultaneous resize+totals & resize-with-totals, preserves totals on last-data-row delete, and checks sheet autoFilter overlap + hasHeaders:false formula shift (Review Fixes #7, #8, #10, #11)', () => {
+    // #7: enableAutoFilter must NOT wipe active table-filtered rows or manual hides
+    let wbAf = makeWb({
+      A1: { value: 'K' },
+      A2: { value: 'Keep' },
+      A3: { value: 'Drop' },
+      A4: { value: 'ManHide' },
+      E1: { value: 'Other' },
+      E2: { value: 'X' }
+    })
+    wbAf = createTable(wbAf, 0, { range: { startRow: 0, startCol: 0, endRow: 3, endCol: 0 }, name: 'T' })
+    wbAf = setTableColumnFilter(wbAf, 0, 'T', 0, { kind: 'values', values: ['Keep', 'ManHide'] })
+    wbAf = hideRows(wbAf, 0, [3])
+    expect(wbAf.sheets[0]!.hiddenRows).toEqual([2, 3])
+    wbAf = enableAutoFilter(wbAf, 0, { startRow: 0, startCol: 4, endRow: 1, endCol: 4 }, 20)
+    expect(wbAf.sheets[0]!.hiddenRows).toEqual([2, 3])
+
+    // #8 + upgraded resize-with-totals: simultaneous range + totalsRowCount:1 checks collision against NEW endRow, and resizing endRow while totalsRowCount=1 moves totals cleanly
+    let wbRes = makeWb({
+      A1: { value: 'Item' },
+      B1: { value: 'Amt' },
+      A2: { value: 'A' },
+      B2: { value: 10 },
+      A3: { value: 'B' },
+      B3: { value: 20 },
+      A4: { value: 'GuardBelow' }
+    })
+    wbRes = createTable(wbRes, 0, { range: { startRow: 0, startCol: 0, endRow: 1, endCol: 1 }, name: 'ResTbl' })
+    wbRes = updateTable(wbRes, 0, 'ResTbl', {
+      range: { startRow: 0, startCol: 0, endRow: 2, endCol: 1 },
+      totalsRowCount: 1
+    })
+    // GuardBelow was at row 3 (new endRow+1) -> must be shifted to row 4, NOT overwritten!
+    expect(wbRes.sheets[0]!.cells.A5?.value).toBe('GuardBelow')
+    expect(wbRes.sheets[0]!.cells.A4?.value).toBe('Total')
+    expect(wbRes.sheets[0]!.cells.B4?.value).toBe(30)
+
+    // Resizing endRow while totalsRowCount === 1 moves totals from row 3 -> row 4 and clears old row 3 totals!
+    wbRes = updateTable(wbRes, 0, 'ResTbl', {
+      range: { startRow: 0, startCol: 0, endRow: 4, endCol: 1 }
+    })
+    expect(wbRes.sheets[0]!.cells.A4).toBeUndefined()
+    expect(wbRes.sheets[0]!.cells.B4).toBeUndefined()
+    expect(wbRes.sheets[0]!.cells.A5?.value).toBe('Total')
+    expect(wbRes.sheets[0]!.cells.B5?.formula).toBe('=SUBTOTAL(109,ResTbl[Amt])')
+
+    // #10: Deleting the only data row when totalsRowCount === 1 keeps 1 blank data row & totals on endRow!
+    let wbDelTot = makeWb({
+      A1: { value: 'Item' },
+      B1: { value: 'Amt' },
+      A2: { value: 'Only' },
+      B2: { value: 42 }
+    })
+    wbDelTot = createTable(wbDelTot, 0, {
+      range: { startRow: 0, startCol: 0, endRow: 1, endCol: 1 },
+      name: 'DelTot',
+      totalsRow: true
+    })
+    wbDelTot = deleteRows(wbDelTot, 0, 1, 1)
+    expect(wbDelTot.sheets[0]!.tables?.[0]!.range).toEqual({
+      startRow: 0,
+      startCol: 0,
+      endRow: 2,
+      endCol: 1
+    })
+    expect(wbDelTot.sheets[0]!.cells.A2).toBeUndefined()
+    expect(wbDelTot.sheets[0]!.cells.B2).toBeUndefined()
+    expect(wbDelTot.sheets[0]!.cells.A3?.value).toBe('Total')
+    expect(wbDelTot.sheets[0]!.cells.B3?.formula).toBe('=SUBTOTAL(109,DelTot[Amt])')
+
+    // #11: createTable rejects partially overlapping sheet autoFilter, and hasHeaders:false shifts formulas down by +1
+    let wbOverlap = makeWb({ A1: { value: 'H' }, A2: { value: 1 }, B1: { value: 'H2' }, B2: { value: 2 } })
+    wbOverlap.sheets[0]!.autoFilter = {
+      range: { startRow: 0, startCol: 0, endRow: 1, endCol: 0 },
+      columns: {}
+    }
+    expect(() =>
+      createTable(wbOverlap, 0, { range: { startRow: 0, startCol: 0, endRow: 1, endCol: 1 }, name: 'Bad' })
+    ).toThrow(/AutoFilter/i)
+
+    let wbNoHdr = makeWb({
+      A1: { value: 10 },
+      B1: { formula: '=A1*2' }
+    })
+    wbNoHdr = createTable(wbNoHdr, 0, {
+      range: { startRow: 0, startCol: 0, endRow: 0, endCol: 1 },
+      hasHeaders: false,
+      name: 'Shifted'
+    })
+    expect(wbNoHdr.sheets[0]!.cells.B2?.formula).toBe('=A2*2')
+    expect(wbNoHdr.sheets[0]!.cells.B2?.value).toBe(20)
   })
 })

@@ -59,7 +59,7 @@ describe('Pi Excel tools — Excel Tables (excel_read & excel_edit)', () => {
     expect(createRes.isError).toBeUndefined()
     expect(createRes.content[0]!.text).toContain('createTable(Sales)')
 
-    // 2. Read mode="tables"
+    // 2. Read mode="tables" (also checks Review Fix #12: table id & calculatedColumnFormula)
     const readTables = await readTool.execute(
       'tc-tbl-2',
       { path: 'orders.xlsx', mode: 'tables' },
@@ -70,6 +70,7 @@ describe('Pi Excel tools — Excel Tables (excel_read & excel_edit)', () => {
     expect(readTables.isError).toBeUndefined()
     const tablesText = readTables.content[0]!.text
     expect(tablesText).toContain('Sales')
+    expect(tablesText).toContain('id: 1')
     expect(tablesText).toContain('A1:D4')
     expect(tablesText).toContain('TableStyleMedium4')
     expect(tablesText).toContain('Amount')

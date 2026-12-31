@@ -663,7 +663,7 @@ function formatSpecWithRenamedCol(
       return `@${rebuilt}`
     }
     if (unescapeStructuredName(rest).toLowerCase() === oldColLower) {
-      const needsBrackets = /[\s:,\[\]#'@]/.test(newColName)
+      const needsBrackets = /[^\p{L}\p{N}_.]/u.test(newColName)
       return needsBrackets ? `@[${escapedNew}]` : `@${escapedNew}`
     }
     return rawSpec
@@ -851,7 +851,8 @@ export function convertTableStructuredRefsToA1(
   formulaSheetIdx: number,
   formulaRow: number,
   tableSheetIdx: number,
-  table: SpreadsheetTable
+  table: SpreadsheetTable,
+  formulaCol?: number
 ): string {
   if (!formula.trimStart().startsWith('=')) return formula
 
@@ -865,12 +866,16 @@ export function convertTableStructuredRefsToA1(
     explicitName: string | undefined,
     spec: string
   ): string | null => {
+    const inTableCols =
+      formulaCol === undefined ||
+      (formulaCol >= table.range.startCol && formulaCol <= table.range.endCol)
     const isThisTable =
       explicitName !== undefined
         ? explicitName.toLowerCase() === tableLower || explicitName.toLowerCase() === tableNameLower
         : formulaSheetIdx === tableSheetIdx &&
           formulaRow >= table.range.startRow &&
-          formulaRow <= table.range.endRow
+          formulaRow <= table.range.endRow &&
+          inTableCols
     if (!isThisTable) return null
 
     const resolved = resolveStructuredRefToRange(
@@ -879,7 +884,7 @@ export function convertTableStructuredRefsToA1(
       spec,
       formulaSheetIdx,
       formulaRow,
-      table.range.startCol
+      formulaCol ?? table.range.startCol
     )
     if ('error' in resolved) return resolved.error
     const r = resolved.range

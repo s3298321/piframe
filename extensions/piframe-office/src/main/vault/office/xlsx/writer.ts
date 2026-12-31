@@ -945,6 +945,30 @@ function patchWorksheetXml(
 }
 
 function buildTableXmlElement(table: SpreadsheetTable, tableId: number): XmlElement {
+  const declaredPrefixes = new Set<string>(['xml'])
+  if (table.ooxmlAttrs) {
+    for (const k of Object.keys(table.ooxmlAttrs)) {
+      if (k.startsWith('xmlns:')) {
+        declaredPrefixes.add(k.slice('xmlns:'.length))
+      }
+    }
+  }
+  const safeTableAttrs: Record<string, string> = {}
+  if (table.ooxmlAttrs) {
+    for (const [k, v] of Object.entries(table.ooxmlAttrs)) {
+      if (k === 'xmlns') continue
+      if (k.startsWith('xmlns:')) {
+        safeTableAttrs[k] = v
+        continue
+      }
+      const colonIdx = k.indexOf(':')
+      if (colonIdx > 0 && !declaredPrefixes.has(k.slice(0, colonIdx))) {
+        continue
+      }
+      safeTableAttrs[k] = v
+    }
+  }
+
   const attrs: Record<string, string | number | undefined> = {
     xmlns: NS_SPREADSHEETML,
     id: tableId,
@@ -954,7 +978,7 @@ function buildTableXmlElement(table: SpreadsheetTable, tableId: number): XmlElem
     ...(table.headerRowCount !== 1 ? { headerRowCount: table.headerRowCount } : {}),
     ...(table.totalsRowCount > 0 ? { totalsRowCount: table.totalsRowCount } : {}),
     ...(table.totalsRowShown !== undefined ? { totalsRowShown: table.totalsRowShown ? 1 : 0 } : {}),
-    ...(table.ooxmlAttrs ?? {})
+    ...safeTableAttrs
   }
 
   const children: XmlElement[] = []
@@ -977,6 +1001,25 @@ function buildTableXmlElement(table: SpreadsheetTable, tableId: number): XmlElem
 
   // 2. <tableColumns>
   const colEls = table.columns.map((col, idx) => {
+    const colDeclared = new Set<string>(declaredPrefixes)
+    if (col.ooxmlAttrs) {
+      for (const k of Object.keys(col.ooxmlAttrs)) {
+        if (k.startsWith('xmlns:')) colDeclared.add(k.slice('xmlns:'.length))
+      }
+    }
+    const safeColAttrs: Record<string, string> = {}
+    if (col.ooxmlAttrs) {
+      for (const [k, v] of Object.entries(col.ooxmlAttrs)) {
+        if (k === 'xmlns') continue
+        if (k.startsWith('xmlns:')) {
+          safeColAttrs[k] = v
+          continue
+        }
+        const colonIdx = k.indexOf(':')
+        if (colonIdx > 0 && !colDeclared.has(k.slice(0, colonIdx))) continue
+        safeColAttrs[k] = v
+      }
+    }
     const colAttrs: Record<string, string | number | undefined> = {
       id: col.id > 0 ? col.id : idx + 1,
       name: col.name,
@@ -986,7 +1029,7 @@ function buildTableXmlElement(table: SpreadsheetTable, tableId: number): XmlElem
       ...(col.totalsRowLabel !== undefined && col.totalsRowLabel !== ''
         ? { totalsRowLabel: col.totalsRowLabel }
         : {}),
-      ...(col.ooxmlAttrs ?? {})
+      ...safeColAttrs
     }
     const colChildren: XmlElement[] = []
     if (col.calculatedColumnFormula && col.calculatedColumnFormula.trim().length > 0) {
@@ -1559,10 +1602,25 @@ function allocateNextSheetPath(zip: ZipArchive, reservedPaths: Set<string>, work
 }
 
 function toRelativeTarget(workbookDir: string, fullPath: string): string {
-  if (workbookDir.length > 0 && fullPath.startsWith(workbookDir)) {
-    return fullPath.slice(workbookDir.length)
+  const fromParts = workbookDir
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')
+    .filter(Boolean)
+  const toParts = fullPath
+    .replace(/^\/+/g, '')
+    .split('/')
+    .filter(Boolean)
+  let common = 0
+  while (
+    common < fromParts.length &&
+    common < toParts.length &&
+    fromParts[common]!.toLowerCase() === toParts[common]!.toLowerCase()
+  ) {
+    common++
   }
-  return `/${fullPath}`
+  const ups = fromParts.length - common
+  const relSegments = [...Array<string>(ups).fill('..'), ...toParts.slice(common)]
+  return relSegments.join('/')
 }
 
 function ensureContentTypeOverride(
@@ -2008,7 +2066,21 @@ function patchExistingXlsxWorkbook(
     }
   }
 
-  // Remove deleted worksheets from archive, rels, and content types.
+  // Remove deleted worksheets from archive, rels, and content types (recording any referenced table parts first).
+  const candidateOrphanTablePaths = new Set<string>(
+    zip.list().filter((p) => /^xl\/tables\/table\d+\.xml$/i.test(p))
+  )
+  const collectRemovedTableRels = (wsPartPath: string, relsRoot: XmlElement | null): void => {
+    if (!relsRoot) return
+    for (const relEl of findChildrenLocal(relsRoot, 'Relationship')) {
+      const type = getAttrLocal(relEl, 'Type') ?? ''
+      if (!isRelType(type, 'table')) continue
+      const target = getAttrLocal(relEl, 'Target')
+      if (!target) continue
+      candidateOrphanTablePaths.add(resolveOoxmlTarget(wsPartPath, target))
+    }
+  }
+
   const deletedRelIds = new Set<string>()
   for (let idx = 0; idx < existingWorksheets.length; idx += 1) {
     if (usedExistingIndices.has(idx)) continue
@@ -2016,8 +2088,13 @@ function patchExistingXlsxWorkbook(
     if (removed.rId.length > 0) {
       deletedRelIds.add(removed.rId)
     }
+    const removedRelsPath = relsPathForPart(removed.partPath)
+    const removedRelsText = zip.readText(removedRelsPath)
+    if (removedRelsText && removedRelsText.trim().length > 0) {
+      collectRemovedTableRels(removed.partPath, parseXml(removedRelsText))
+    }
     zip.delete(removed.partPath)
-    zip.delete(relsPathForPart(removed.partPath))
+    zip.delete(removedRelsPath)
     removeContentTypeOverride(ctRoot, removed.partPath)
   }
 
@@ -2033,9 +2110,6 @@ function patchExistingXlsxWorkbook(
     [...matchedByTargetIdx.values()].map((info) => info.partPath)
   )
 
-  const existingTablePaths = zip
-    .list()
-    .filter((p) => /^xl\/tables\/table\d+\.xml$/i.test(p))
   const writtenTablePaths = new Set<string>()
   let nextPatchTableNum = 1
   const usedPatchTableIds = new Set<number>()
@@ -2065,6 +2139,7 @@ function patchExistingXlsxWorkbook(
     const preservedRelEls: XmlElement[] = []
     const usedWsRelIds = new Set<string>()
     if (existingRelsRoot) {
+      collectRemovedTableRels(wsPartPath, existingRelsRoot)
       for (const relEl of findChildrenLocal(existingRelsRoot, 'Relationship')) {
         const type = getAttrLocal(relEl, 'Type') ?? ''
         if (isRelType(type, 'table')) continue
@@ -2168,8 +2243,8 @@ function patchExistingXlsxWorkbook(
     }
   }
 
-  // Prune any orphaned xl/tables/table*.xml parts and their [Content_Types].xml overrides.
-  for (const oldTablePath of existingTablePaths) {
+  // Prune any orphaned table parts (including custom-named paths) and their [Content_Types].xml overrides.
+  for (const oldTablePath of candidateOrphanTablePaths) {
     if (!writtenTablePaths.has(oldTablePath.toLowerCase())) {
       zip.delete(oldTablePath)
       removeContentTypeOverride(ctRoot, oldTablePath)

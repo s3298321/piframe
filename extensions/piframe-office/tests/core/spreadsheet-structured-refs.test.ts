@@ -5,6 +5,7 @@ import type {
   SpreadsheetWorkbookData
 } from '@shared/types'
 import { recalculateWorkbook } from '../../src/core/spreadsheet/formulas'
+import { shiftFormulaRefs, shiftRelativeCellRefs } from '../../src/core/spreadsheet/refs'
 import {
   buildTotalsRowFormula,
   convertTableStructuredRefsToA1,
@@ -350,5 +351,28 @@ describe('structured reference formula parser & evaluator', () => {
     expect(calc.sheets[0]!.cells.D1?.value).toBe('#REF!')
     expect(calc.sheets[0]!.cells.D2?.value).toBe('#REF!')
     expect(calc.sheets[0]!.cells.D3?.value).toBe('#REF!')
+  })
+
+  it('preserves cell-like column names inside structured refs on shiftRelativeCellRefs / shiftFormulaRefs and brackets punctuation on @Col rename (Review Fixes #5 & #13)', () => {
+    // #5: Q1 and B2 inside [...] must NOT be shifted as A1 cell references!
+    expect(shiftRelativeCellRefs('=Sales[Q1]+Sales[@B2]+A2', 2, 0)).toBe('=Sales[Q1]+Sales[@B2]+A4')
+    expect(shiftFormulaRefs('=SUM(Sales[Q1],A2)', 'row', 0, 3)).toBe('=SUM(Sales[Q1],A5)')
+
+    // #13: Renaming @Qty to punctuation-containing names must bracket as [@[...]] for Excel validity
+    expect(
+      rewriteStructuredRefsInFormula('=Sales[@Qty]*2', {
+        tableName: 'Sales',
+        oldColName: 'Qty',
+        newColName: 'Net-Qty'
+      })
+    ).toBe('=Sales[@[Net-Qty]]*2')
+    expect(
+      rewriteStructuredRefsInFormula('=[@Qty]*2', {
+        tableName: 'Sales',
+        oldColName: 'Qty',
+        newColName: 'Qty (USD)',
+        rewriteImplicit: true
+      })
+    ).toBe('=[@[Qty (USD)]]*2')
   })
 })

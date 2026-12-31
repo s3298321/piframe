@@ -281,4 +281,76 @@ describe('OOXML <tableParts> and xl/tables/table*.xml lossless round-trip', () =
       findChildrenLocal(finalRels, 'Relationship').find((r) => getAttrLocal(r, 'Id') === 'rId99')
     ).toBeDefined()
   })
+
+  it('preserves xmlns declarations for Excel 365 prefixed table attrs, emits relative ../tables/ targets on patch, and prunes custom-named table parts (Review Fixes #1, #3, #4)', () => {
+    const baseWb: SpreadsheetWorkbookData = {
+      activeSheetIndex: 0,
+      sheets: [
+        {
+          name: 'Sheet1',
+          rowCount: 10,
+          colCount: 5,
+          cells: { A1: { value: 'Item' }, A2: { value: 'Pen' } },
+          merges: [],
+          colWidths: {},
+          rowHeights: {},
+          tables: [makeSalesTable()]
+        }
+      ]
+    }
+    const rawBuf = writeXlsxWorkbook(baseWb)
+    const zip = ZipArchive.fromBuffer(rawBuf)
+
+    // Inject Excel 365 mc/xr namespaces & prefixed attrs onto table1.xml, and rename part to custom path xl/tables/salesCustom.xml
+    const tblXmlStr = zip.readText('xl/tables/table1.xml')!
+    const xl365Tbl = tblXmlStr.replace(
+      '<table ',
+      '<table xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision" mc:Ignorable="xr" xr:uid="{11111111-2222-3333-4444-555555555555}" '
+    )
+    zip.delete('xl/tables/table1.xml')
+    zip.set('xl/tables/salesCustom.xml', xl365Tbl)
+    const relsXml = zip.readText('xl/worksheets/_rels/sheet1.xml.rels')!.replace(
+      '../tables/table1.xml',
+      '../tables/salesCustom.xml'
+    )
+    zip.set('xl/worksheets/_rels/sheet1.xml.rels', relsXml)
+    const ctXml = zip.readText('[Content_Types].xml')!.replace(
+      '/xl/tables/table1.xml',
+      '/xl/tables/salesCustom.xml'
+    )
+    zip.set('[Content_Types].xml', ctXml)
+    const customBuf = zip.toBuffer()
+
+    // Read & patch-save
+    const parsed = readXlsxWorkbook(customBuf)
+    const patchedBuf = writeXlsxWorkbook(parsed.workbook, customBuf)
+    const patchedZip = ZipArchive.fromBuffer(patchedBuf)
+
+    // #3: Patched sheet1.xml.rels MUST use relative target ../tables/table1.xml (not /xl/tables/table1.xml)
+    const patchedRels = parseXml(patchedZip.readText('xl/worksheets/_rels/sheet1.xml.rels')!)
+    const tblRel = findChildrenLocal(patchedRels, 'Relationship').find((r) =>
+      (getAttrLocal(r, 'Type') ?? '').endsWith('/table')
+    )
+    expect(getAttrLocal(tblRel, 'Target')).toBe('../tables/table1.xml')
+
+    // #4: Custom-named xl/tables/salesCustom.xml MUST be pruned from ZIP and [Content_Types].xml
+    expect(patchedZip.has('xl/tables/salesCustom.xml')).toBe(false)
+    const patchedCt = parseXml(patchedZip.readText('[Content_Types].xml')!)
+    const customOverride = findChildrenLocal(patchedCt, 'Override').find(
+      (o) => getAttrLocal(o, 'PartName') === '/xl/tables/salesCustom.xml'
+    )
+    expect(customOverride).toBeUndefined()
+
+    // #1: Every prefixed attribute emitted on <table> MUST have its xmlns:<prefix> declared on <table>!
+    const outTblRoot = parseXml(patchedZip.readText('xl/tables/table1.xml')!)
+    for (const attrName of Object.keys(outTblRoot.attrs)) {
+      if (attrName.startsWith('xmlns:') || !attrName.includes(':')) continue
+      const prefix = attrName.slice(0, attrName.indexOf(':'))
+      expect(outTblRoot.attrs[`xmlns:${prefix}`]).toBeDefined()
+    }
+    expect(outTblRoot.attrs['xr:uid']).toBe('{11111111-2222-3333-4444-555555555555}')
+    expect(outTblRoot.attrs['xmlns:xr']).toBe(
+      'http://schemas.microsoft.com/office/spreadsheetml/2014/revision'
+    )
+  })
 })

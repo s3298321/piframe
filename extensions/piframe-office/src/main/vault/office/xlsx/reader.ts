@@ -709,7 +709,7 @@ function parseWorksheetTables(
 
     const ooxmlAttrs: Record<string, string> = {}
     for (const [k, v] of Object.entries(tblRoot.attrs)) {
-      if (MODELED_TABLE_ATTRS.has(k) || k.startsWith('xmlns:')) continue
+      if (MODELED_TABLE_ATTRS.has(k)) continue
       ooxmlAttrs[k] = v
     }
 

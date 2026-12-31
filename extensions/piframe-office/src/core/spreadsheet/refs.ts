@@ -306,6 +306,12 @@ export function shiftRelativeCellRefs(
       i = end
       continue
     }
+    if (ch === '[') {
+      const end = scanStructuredBrackets(formula, i)
+      out += formula.slice(i, end)
+      i = end
+      continue
+    }
     if (!isIdentChar(formula[i - 1])) {
       SHEET_PREFIX_RE.lastIndex = i
       const sheetMatch = SHEET_PREFIX_RE.exec(formula)
@@ -430,6 +436,12 @@ function rewriteFormulaRefs(
       i = end
       continue
     }
+    if (ch === '[') {
+      const end = scanStructuredBrackets(formula, i)
+      out += formula.slice(i, end)
+      i = end
+      continue
+    }
 
     if (!isIdentChar(formula[i - 1])) {
       SHEET_PREFIX_RE.lastIndex = i
@@ -512,6 +524,26 @@ function scanStringLiteral(text: string, start: number): number {
     i++
   }
   return text.length
+}
+
+/** Scan a balanced structured-reference `[...]` span (respecting `'` escapes) returning index after `]`. */
+function scanStructuredBrackets(text: string, start: number): number {
+  let depth = 0
+  let i = start
+  while (i < text.length) {
+    const ch = text[i]!
+    if (ch === "'" && i + 1 < text.length) {
+      i += 2
+      continue
+    }
+    if (ch === '[') depth++
+    else if (ch === ']') {
+      depth--
+      if (depth === 0) return i + 1
+    }
+    i++
+  }
+  return start + 1
 }
 
 function isIdentChar(ch: string | undefined): boolean {

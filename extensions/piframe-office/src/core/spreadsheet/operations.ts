@@ -1550,7 +1550,7 @@ function shiftSheetAxis(
       true,
       targetName
     )
-    const shiftedTables = shiftTablesForAxis(sheet.tables, axis, atIndex, delta)
+    const shiftedTables = shiftTablesForAxis(sheet.tables, axis, atIndex, delta, shiftedCells)
 
     const nextSheet: SpreadsheetSheetData = {
       ...sheet,
@@ -3317,10 +3317,24 @@ export function createTable(
     throw new Error(nameCheck.error)
   }
 
-  // Check overlap against existing tables on the initial range
+  // Check overlap against existing tables and sheet-level autoFilter on the initial range
   for (const existing of origSheet.tables ?? []) {
     if (rangesOverlap(existing.range, norm)) {
       throw new Error(`Table range overlaps with existing table "${existing.displayName}".`)
+    }
+  }
+  let clearExactSheetAutoFilter = false
+  if (origSheet.autoFilter && rangesOverlap(origSheet.autoFilter.range, norm)) {
+    const afR = origSheet.autoFilter.range
+    const isExactMatch =
+      afR.startRow === norm.startRow &&
+      afR.endRow === norm.endRow &&
+      afR.startCol === norm.startCol &&
+      afR.endCol === norm.endCol
+    if (isExactMatch && hasHeaders) {
+      clearExactSheetAutoFilter = true
+    } else {
+      throw new Error('Table range overlaps with an existing sheet AutoFilter range.')
     }
   }
 
@@ -3341,7 +3355,11 @@ export function createTable(
         const srcAddr = formatCellRef(r, c)
         const dstAddr = formatCellRef(r + 1, c)
         if (nextCells[srcAddr]) {
-          nextCells[dstAddr] = { ...nextCells[srcAddr]! }
+          const moved = { ...nextCells[srcAddr]! }
+          if (moved.formula && moved.formula.startsWith('=')) {
+            moved.formula = shiftRelativeCellRefs(moved.formula, 1, 0)
+          }
+          nextCells[dstAddr] = moved
           delete nextCells[srcAddr]
         } else {
           delete nextCells[dstAddr]
@@ -3434,6 +3452,9 @@ export function createTable(
     colCount: Math.max(sheet.colCount, norm.endCol + 1),
     tables: [...(sheet.tables ?? []), newTable]
   }
+  if (clearExactSheetAutoFilter) {
+    delete nextSheet.autoFilter
+  }
   curWb = replaceSheet(curWb, sheetIndex, nextSheet)
 
   if (input.totalsRow) {
@@ -3462,11 +3483,13 @@ export function updateTable(
   let tableId = foundInit.table.id
 
   // 1. Handle Totals Row toggle ON collision safety BEFORE mutating table object
+  //    (check against effective target range if patch.range is supplied simultaneously!)
   if (patch.totalsRowCount === 1 && foundInit.table.totalsRowCount === 0) {
     const s = curWb.sheets[sheetIndex]!
     const tbl = findTableOnSheet(s, tableId)!.table
-    const belowRow = tbl.range.endRow + 1
-    if (rowStripHasDataOrTable(s, belowRow, tbl.range.startCol, tbl.range.endCol, tbl.id)) {
+    const effRange = patch.range ? normalizeCellRange(patch.range) : tbl.range
+    const belowRow = effRange.endRow + 1
+    if (rowStripHasDataOrTable(s, belowRow, effRange.startCol, effRange.endCol, tbl.id)) {
       curWb = insertRows(curWb, sheetIndex, belowRow, 1, { recalculate: false })
     }
   }
@@ -3489,9 +3512,10 @@ export function updateTable(
   }
 
   // 3. Resize explicit range
+  let resizedEndRowWithTotals = false
   if (patch.range !== undefined) {
     const nextRange = normalizeCellRange(patch.range)
-    const minRows = (patch.headerRowCount ?? nextTable.headerRowCount) + (patch.totalsRowCount ?? nextTable.totalsRowCount) + 1
+    const minRows = (patch.headerRowCount ?? nextTable.headerRowCount) + nextTable.totalsRowCount + 1
     if (nextRange.endRow - nextRange.startRow + 1 < minRows) {
       throw new Error('Table range is too small for its header, data, and totals rows.')
     }
@@ -3500,6 +3524,17 @@ export function updateTable(
       if (rangesOverlap(other.range, nextRange)) {
         throw new Error(`Table range overlaps with existing table "${other.displayName}".`)
       }
+    }
+    if (
+      current.totalsRowCount === 1 &&
+      patch.totalsRowCount !== 0 &&
+      nextRange.endRow !== current.range.endRow
+    ) {
+      // Clear old totals row cells so they don't remain stranded inside data rows
+      for (let c = current.range.startCol; c <= current.range.endCol; c++) {
+        delete nextCells[formatCellRef(current.range.endRow, c)]
+      }
+      resizedEndRowWithTotals = true
     }
     const newColCount = nextRange.endCol - nextRange.startCol + 1
     const usedNames = new Set<string>()
@@ -3531,6 +3566,9 @@ export function updateTable(
     }
     nextTable.range = nextRange
     nextTable.columns = nextCols
+    if (resizedEndRowWithTotals) {
+      writeTotalsRowCells(nextCells, nextTable)
+    }
   }
 
   // 4. Header row toggle
@@ -3711,7 +3749,7 @@ export function convertTableToRange(
   }
   const table = found.table
 
-  // 1. Rewrite structured references targeting this table across all sheets to A1 refs
+  // 1. Rewrite structured references targeting this table across all sheets (cells, other tables' formulas, and definedNames) to A1 refs
   let curWb: SpreadsheetWorkbookData = {
     ...wb,
     sheets: wb.sheets.map((s, sIdx) => {
@@ -3727,15 +3765,98 @@ export function convertTableToRange(
           sIdx,
           coord.row,
           sheetIndex,
-          table
+          table,
+          coord.col
         )
         if (converted !== cell.formula) {
           nextCells[addr] = { ...cell, formula: converted }
           changed = true
         }
       }
-      return changed ? { ...s, cells: nextCells } : s
-    })
+      let nextTables = s.tables
+      if (s.tables && s.tables.length > 0) {
+        let anyTblChanged = false
+        const mappedTables = s.tables.map((otherTbl) => {
+          if (sIdx === sheetIndex && otherTbl.id === table.id) return otherTbl
+          const otherSec = getTableSections(otherTbl)
+          const calcRow = otherSec.dataRange?.startRow ?? otherTbl.range.startRow
+          const totRow = otherSec.totalsRow ?? otherTbl.range.endRow
+          let colsChanged = false
+          const nextCols = otherTbl.columns.map((col, colIdx) => {
+            const absCol = otherTbl.range.startCol + colIdx
+            let nextCalc = col.calculatedColumnFormula
+            let nextTot = col.totalsRowFormula
+            if (nextCalc) {
+              const conv = convertTableStructuredRefsToA1(
+                `=${nextCalc}`,
+                wb,
+                sIdx,
+                calcRow,
+                sheetIndex,
+                table,
+                absCol
+              ).slice(1)
+              if (conv !== nextCalc) {
+                nextCalc = conv
+                colsChanged = true
+              }
+            }
+            if (nextTot) {
+              const conv = convertTableStructuredRefsToA1(
+                `=${nextTot}`,
+                wb,
+                sIdx,
+                totRow,
+                sheetIndex,
+                table,
+                absCol
+              ).slice(1)
+              if (conv !== nextTot) {
+                nextTot = conv
+                colsChanged = true
+              }
+            }
+            return colsChanged
+              ? {
+                  ...col,
+                  ...(nextCalc !== undefined ? { calculatedColumnFormula: nextCalc } : {}),
+                  ...(nextTot !== undefined ? { totalsRowFormula: nextTot } : {})
+                }
+              : col
+          })
+          if (colsChanged) {
+            anyTblChanged = true
+            return { ...otherTbl, columns: nextCols }
+          }
+          return otherTbl
+        })
+        if (anyTblChanged) {
+          nextTables = mappedTables
+          changed = true
+        }
+      }
+      return changed
+        ? { ...s, cells: nextCells, ...(nextTables ? { tables: nextTables } : {}) }
+        : s
+    }),
+    ...(wb.definedNames && wb.definedNames.length > 0
+      ? {
+          definedNames: wb.definedNames.map((dn) => {
+            if (!dn.formula) return dn
+            const evalSheetIdx = dn.localSheetId ?? sheetIndex
+            const conv = convertTableStructuredRefsToA1(
+              `=${dn.formula}`,
+              wb,
+              evalSheetIdx,
+              0,
+              sheetIndex,
+              table,
+              -1
+            ).slice(1)
+            return conv !== dn.formula ? { ...dn, formula: conv } : dn
+          })
+        }
+      : {})
   }
 
   // 2. Materialize header/totals styling onto cells where explicit style wasn't set
@@ -3889,9 +4010,15 @@ function applyTableHooksAfterBatchEdit(
         const colDef = tbl.columns[colOffset]
         if (colDef) {
           const prevCalc = colDef.calculatedColumnFormula
+          const dataStartRow = sections.dataRange.startRow
+          const normalizedBaseFormula = shiftRelativeCellRefs(
+            entry.rawInput,
+            dataStartRow - entry.row,
+            0
+          )
           const nextCells = { ...sheet.cells }
           let filledAny = false
-          for (let r = sections.dataRange.startRow; r <= sections.dataRange.endRow; r++) {
+          for (let r = dataStartRow; r <= sections.dataRange.endRow; r++) {
             if (r === entry.row) continue
             const addr = formatCellRef(r, entry.col)
             const sibling = nextCells[addr]
@@ -3899,17 +4026,21 @@ function applyTableHooksAfterBatchEdit(
               !sibling ||
               ((!sibling.formula || sibling.formula === '') &&
                 (sibling.value === undefined || sibling.value === null || sibling.value === ''))
+            const expectedPrevForRow =
+              prevCalc !== undefined
+                ? shiftRelativeCellRefs(`=${prevCalc}`, r - dataStartRow, 0)
+                : undefined
             const matchesPrevCalc =
-              prevCalc !== undefined &&
+              expectedPrevForRow !== undefined &&
               sibling?.formula !== undefined &&
-              sibling.formula.slice(1) === prevCalc
+              sibling.formula === expectedPrevForRow
             if (isBlank || matchesPrevCalc) {
-              const shifted = shiftRelativeCellRefs(entry.rawInput, r - entry.row, 0)
+              const shifted = shiftRelativeCellRefs(normalizedBaseFormula, r - dataStartRow, 0)
               applyRawInputToCellMap(nextCells, addr, shifted)
               filledAny = true
             }
           }
-          colDef.calculatedColumnFormula = entry.rawInput.slice(1)
+          colDef.calculatedColumnFormula = normalizedBaseFormula.slice(1)
           const nextTables = tables.slice()
           nextTables[insideIdx] = tbl
           curWb = replaceSheet(curWb, sheetIndex, {
@@ -3947,23 +4078,14 @@ function applyTableHooksAfterBatchEdit(
         }
         const nextCells = { ...sheet.cells }
         const sections = getTableSections(tbl)
-        // Propagate calculatedColumnFormula into the new row
+        const dataStartRow = sections.dataRange?.startRow ?? tbl.range.startRow + tbl.headerRowCount
+        // Propagate calculatedColumnFormula (always shifted from dataRange.startRow!) into the new row
         for (let i = 0; i < tbl.columns.length; i++) {
           const c = tbl.range.startCol + i
           if (c === entry.col) continue
           const calc = tbl.columns[i]!.calculatedColumnFormula
           if (!calc) continue
-          const prevDataRow = sections.dataRange ? sections.dataRange.endRow - 1 : entry.row - 1
-          const baseFormula = `=${calc}`
-          const rowDelta =
-            prevDataRow >= (sections.dataRange?.startRow ?? 0) &&
-            sheet.cells[formatCellRef(prevDataRow, c)]?.formula
-              ? entry.row - prevDataRow
-              : 0
-          const formulaToWrite =
-            rowDelta !== 0 && sheet.cells[formatCellRef(prevDataRow, c)]?.formula
-              ? shiftRelativeCellRefs(sheet.cells[formatCellRef(prevDataRow, c)]!.formula!, rowDelta, 0)
-              : baseFormula
+          const formulaToWrite = shiftRelativeCellRefs(`=${calc}`, entry.row - dataStartRow, 0)
           applyRawInputToCellMap(nextCells, formatCellRef(entry.row, c), formulaToWrite)
         }
         const nextTables = tables.slice()
@@ -4030,7 +4152,8 @@ function shiftTablesForAxis(
   tables: readonly SpreadsheetTable[] | undefined,
   axis: ShiftAxis,
   atIndex: number,
-  delta: number
+  delta: number,
+  shiftedCells?: Record<string, SpreadsheetCellData>
 ): SpreadsheetTable[] | undefined {
   if (!tables || tables.length === 0) return undefined
   const delEnd = delta < 0 ? atIndex - delta - 1 : -1
@@ -4066,14 +4189,24 @@ function shiftTablesForAxis(
     if (axis === 'row') {
       // Preserve >= 1 blank data row when header survives a deleteRows wiping all data rows
       const minRows = next.headerRowCount + next.totalsRowCount + 1
+      let paddedBlankDataRow = false
       if (delta < 0 && nextEnd - nextStart + 1 < minRows) {
         // Check if header itself was deleted along with everything else
         if (next.headerRowCount > 0 && atIndex <= start && delEnd >= start) {
           continue
         }
         nextEnd = nextStart + minRows - 1
+        paddedBlankDataRow = true
       }
       next.range = { ...next.range, startRow: nextStart, endRow: nextEnd }
+      if (paddedBlankDataRow && next.totalsRowCount === 1 && shiftedCells) {
+        // Totals row cells were shifted up into the blank data row; clear the data row and restore totals on endRow!
+        const blankDataRow = nextStart + next.headerRowCount
+        for (let c = next.range.startCol; c <= next.range.endCol; c++) {
+          delete shiftedCells[formatCellRef(blankDataRow, c)]
+        }
+        writeTotalsRowCells(shiftedCells, next)
+      }
     } else {
       // Adjust columns list when inserting/deleting columns inside the table
       if (delta > 0 && atIndex > start && atIndex <= end) {
