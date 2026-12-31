@@ -47,6 +47,7 @@ import {
   parseXml
 } from '../ooxml'
 import { StyleBook, parseThemeColors } from './styles'
+import { parseWorksheetCharts } from './charts'
 import {
   DEFAULT_MIN_COLS,
   DEFAULT_MIN_ROWS,
@@ -149,14 +150,40 @@ function hasNonEmptyDrawingContent(zip: ZipArchive, entryPath: string): boolean 
   }
 }
 
+interface ChartAuditState {
+  nextChartSeq: number
+  hasUnsupportedCharts: boolean
+  hasNonChartDrawings: boolean
+  parsedChartPaths: Set<string>
+  parsedDrawingPaths: Set<string>
+}
+
 function detectArchiveWarnings(
   zip: ZipArchive,
-  addWarning: (code: string, message: string) => void
+  addWarning: (code: string, message: string) => void,
+  chartAudit?: ChartAuditState
 ): void {
+  if (chartAudit?.hasUnsupportedCharts) {
+    addWarning('charts', 'Workbook contains chart types that are not fully rendered in the editor.')
+  }
+  if (chartAudit?.hasNonChartDrawings) {
+    addWarning(
+      'drawings',
+      'Workbook contains drawings or images that are not shown in the editor.'
+    )
+  }
+
   for (const fileName of zip.list()) {
     const lower = fileName.toLowerCase()
-    if (lower.startsWith('xl/charts/')) {
-      addWarning('charts', 'Workbook contains charts that are not shown in the editor.')
+    if (
+      lower.startsWith('xl/charts/') &&
+      !lower.includes('/_rels/') &&
+      lower.endsWith('.xml') &&
+      !/^xl\/charts\/(style|colors)[^/]*\.xml$/i.test(lower)
+    ) {
+      if (!chartAudit?.parsedChartPaths.has(lower)) {
+        addWarning('charts', 'Workbook contains charts that are not shown in the editor.')
+      }
     } else if (lower.startsWith('xl/pivottables/') || lower.startsWith('xl/pivotcache/')) {
       addWarning('pivots', 'Workbook contains PivotTables that are not editable.')
     } else if (lower === 'xl/vbaproject.bin') {
@@ -170,6 +197,7 @@ function detectArchiveWarnings(
       lower.startsWith('xl/drawings/') &&
       !lower.includes('/_rels/') &&
       lower.endsWith('.xml') &&
+      !chartAudit?.parsedDrawingPaths.has(lower) &&
       hasNonEmptyDrawingContent(zip, fileName)
     ) {
       addWarning(
@@ -221,7 +249,8 @@ function parseWorksheet(
   styleBook: StyleBook,
   date1904: boolean,
   zip?: ZipArchive,
-  wsPartPath?: string
+  wsPartPath?: string,
+  chartAudit?: ChartAuditState
 ): SpreadsheetSheetData {
   const cells: Record<string, SpreadsheetCellData> = {}
   const merges: SpreadsheetMergeRange[] = []
@@ -628,6 +657,19 @@ function parseWorksheet(
   }
   if (tables !== undefined && tables.length > 0) {
     sheetData.tables = tables
+  }
+  if (zip !== undefined && wsPartPath !== undefined) {
+    const chartRes = parseWorksheetCharts(wsRoot, wsPartPath, zip, chartAudit?.nextChartSeq ?? 1)
+    if (chartAudit) {
+      chartAudit.nextChartSeq += chartRes.charts.length
+      if (chartRes.hasUnsupportedCharts) chartAudit.hasUnsupportedCharts = true
+      if (chartRes.hasNonChartDrawings) chartAudit.hasNonChartDrawings = true
+      for (const p of chartRes.parsedChartPaths) chartAudit.parsedChartPaths.add(p)
+      for (const p of chartRes.parsedDrawingPaths) chartAudit.parsedDrawingPaths.add(p)
+    }
+    if (chartRes.charts.length > 0) {
+      sheetData.charts = chartRes.charts
+    }
   }
   return sheetData
 }
@@ -1304,8 +1346,6 @@ export function readXlsxWorkbook(buf: Buffer): XlsxReadResult {
     }
   }
 
-  detectArchiveWarnings(zip, addWarning)
-
   // Validate [Content_Types].xml if present.
   parseXmlIfPresent(zip, '[Content_Types].xml')
 
@@ -1366,6 +1406,13 @@ export function readXlsxWorkbook(buf: Buffer): XlsxReadResult {
   // Parse worksheets in workbook tab order.
   const sheets: SpreadsheetSheetData[] = []
   const xmlSheetIndexToParsedIndex = new Map<number, number>()
+  const chartAudit: ChartAuditState = {
+    nextChartSeq: 1,
+    hasUnsupportedCharts: false,
+    hasNonChartDrawings: false,
+    parsedChartPaths: new Set<string>(),
+    parsedDrawingPaths: new Set<string>()
+  }
   const sheetsEl = findChildLocal(workbookRoot, 'sheets')
   const sheetEls = findChildrenLocal(sheetsEl, 'sheet')
 
@@ -1393,9 +1440,20 @@ export function readXlsxWorkbook(buf: Buffer): XlsxReadResult {
     }
 
     sheets.push(
-      parseWorksheet(wsRoot, sheetName, sharedStrings, styleBook, date1904, zip, targetPath)
+      parseWorksheet(
+        wsRoot,
+        sheetName,
+        sharedStrings,
+        styleBook,
+        date1904,
+        zip,
+        targetPath,
+        chartAudit
+      )
     )
   }
+
+  detectArchiveWarnings(zip, addWarning, chartAudit)
 
   if (sheets.length === 0) {
     sheets.push(createEmptySheetData('Sheet1'))

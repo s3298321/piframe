@@ -17,6 +17,7 @@ import type {
   SpreadsheetCellData,
   SpreadsheetCellStyle,
   SpreadsheetCfValueObject,
+  SpreadsheetChart,
   SpreadsheetColumnFilter,
   SpreadsheetConditionalFormatRule,
   SpreadsheetConditionalFormatRuleType,
@@ -40,6 +41,14 @@ import {
 import { extractRichTextElement } from './reader'
 import { StyleBook, parseThemeColors } from './styles'
 import {
+  buildChartAnchorElement,
+  buildChartXmlElement,
+  buildDrawingRootElement,
+  extractNonChartDrawingAnchors
+} from './charts'
+import {
+  CT_CHART,
+  CT_DRAWING,
   CT_RELS,
   CT_SHARED_STRINGS,
   CT_STYLES,
@@ -53,6 +62,8 @@ import {
   NS_X14,
   NS_XM,
   type OoxmlRelationship,
+  REL_TYPE_CHART,
+  REL_TYPE_DRAWING,
   REL_TYPE_OFFICE_DOCUMENT,
   REL_TYPE_SHARED_STRINGS,
   REL_TYPE_STYLES,
@@ -549,7 +560,8 @@ function patchWorksheetXml(
   styleBook: StyleBook,
   sst: SstBook,
   date1904: boolean,
-  tablePartRelIds?: readonly string[]
+  tablePartRelIds?: readonly string[],
+  drawingRelId?: string | null
 ): XmlElement {
   const wsRoot = existingWsRoot !== null ? cloneElement(existingWsRoot) : createBlankWorksheetRoot()
   let wsChildren = wsRoot.children.filter((c): c is XmlElement => c.type === 'element')
@@ -914,7 +926,13 @@ function patchWorksheetXml(
   wsChildren = upsertWorksheetChild(wsChildren, 'dataValidations', dataValidationsEl)
   wsChildren = patchWorksheetX14DataValidations(wsChildren, x14Validations)
 
-  // 7c. Patch <tableParts>.
+  // 7c. Patch <drawing> (canonical order 30, before <tableParts> 36).
+  if (drawingRelId !== undefined) {
+    const drawingEl = drawingRelId ? el('drawing', { 'r:id': drawingRelId }) : undefined
+    wsChildren = upsertWorksheetChild(wsChildren, 'drawing', drawingEl)
+  }
+
+  // 7d. Patch <tableParts>.
   const tablePartsEl =
     tablePartRelIds && tablePartRelIds.length > 0
       ? el(
@@ -938,7 +956,10 @@ function patchWorksheetXml(
   if (wsRoot.attrs.xmlns === undefined) {
     wsRoot.attrs.xmlns = NS_SPREADSHEETML
   }
-  if (tablePartRelIds && tablePartRelIds.length > 0 && wsRoot.attrs['xmlns:r'] === undefined) {
+  if (
+    ((tablePartRelIds && tablePartRelIds.length > 0) || Boolean(drawingRelId)) &&
+    wsRoot.attrs['xmlns:r'] === undefined
+  ) {
     wsRoot.attrs['xmlns:r'] = NS_OFFICE_RELS
   }
   return wsRoot
@@ -1719,6 +1740,8 @@ function writeFreshXlsxWorkbook(target: SpreadsheetWorkbookData): Buffer {
   ]
 
   let nextTableFileNum = 1
+  let nextDrawingFileNum = 1
+  let nextChartFileNum = 1
   const usedTableIds = new Set<number>()
   const allocTableId = (preferred: number): number => {
     if (Number.isInteger(preferred) && preferred > 0 && !usedTableIds.has(preferred)) {
@@ -1738,15 +1761,59 @@ function writeFreshXlsxWorkbook(target: SpreadsheetWorkbookData): Buffer {
     const relTarget = `worksheets/sheet${sheetNum}.xml`
     const fullPath = `xl/${relTarget}`
 
+    const wsRelEls: XmlElement[] = []
+    let wsRelSeq = 1
+    const allocWsRelId = (): string => `rId${wsRelSeq++}`
+
+    // Charts -> drawingN.xml + chartK.xml
+    const sheetCharts = (sheet.charts ?? []).filter((c) => !c.unsupportedType)
+    let drawingRelId: string | null = null
+    if (sheetCharts.length > 0) {
+      const drNum = nextDrawingFileNum++
+      const drPath = `xl/drawings/drawing${drNum}.xml`
+      const drRelEls: XmlElement[] = []
+      const anchors: XmlElement[] = []
+      for (let cIdx = 0; cIdx < sheetCharts.length; cIdx++) {
+        const ch = sheetCharts[cIdx]!
+        const chNum = nextChartFileNum++
+        const chPath = `xl/charts/chart${chNum}.xml`
+        const chRId = `rId${cIdx + 1}`
+        const chXml = buildChartXmlElement(target, i, ch)
+        zip.set(chPath, serializeXml(chXml, { declaration: true }))
+        drRelEls.push(
+          el('Relationship', {
+            Id: chRId,
+            Type: REL_TYPE_CHART,
+            Target: `../charts/chart${chNum}.xml`
+          })
+        )
+        ctOverrides.push(el('Override', { PartName: `/${chPath}`, ContentType: CT_CHART }))
+        anchors.push(buildChartAnchorElement(ch, chRId, ch.title || `Chart ${chNum}`, cIdx + 2))
+      }
+      zip.set(drPath, serializeXml(buildDrawingRootElement(anchors), { declaration: true }))
+      zip.set(
+        relsPathForPart(drPath),
+        serializeXml(el('Relationships', { xmlns: NS_PACKAGE_RELS }, drRelEls), { declaration: true })
+      )
+      ctOverrides.push(el('Override', { PartName: `/${drPath}`, ContentType: CT_DRAWING }))
+      drawingRelId = allocWsRelId()
+      wsRelEls.push(
+        el('Relationship', {
+          Id: drawingRelId,
+          Type: REL_TYPE_DRAWING,
+          Target: `../drawings/drawing${drNum}.xml`
+        })
+      )
+    }
+
     const sheetTables = sheet.tables ?? []
     const tableRelIds: string[] = []
     if (sheetTables.length > 0) {
-      const wsRelEls: XmlElement[] = []
       for (let tIdx = 0; tIdx < sheetTables.length; tIdx++) {
         const tbl = sheetTables[tIdx]!
         const tblFileNum = nextTableFileNum++
         const tblPartPath = `xl/tables/table${tblFileNum}.xml`
-        const tblRId = `rId${tIdx + 1}`
+        const tblRId = allocWsRelId()
         const tblId = allocTableId(tbl.id)
         const tblXml = buildTableXmlElement(tbl, tblId)
         zip.set(tblPartPath, serializeXml(tblXml, { declaration: true }))
@@ -1765,6 +1832,9 @@ function writeFreshXlsxWorkbook(target: SpreadsheetWorkbookData): Buffer {
         )
         tableRelIds.push(tblRId)
       }
+    }
+
+    if (wsRelEls.length > 0) {
       const wsRelsXml = el('Relationships', { xmlns: NS_PACKAGE_RELS }, wsRelEls)
       zip.set(relsPathForPart(fullPath), serializeXml(wsRelsXml, { declaration: true }))
     }
@@ -1776,7 +1846,8 @@ function writeFreshXlsxWorkbook(target: SpreadsheetWorkbookData): Buffer {
       styleBook,
       sst,
       false,
-      tableRelIds
+      tableRelIds,
+      drawingRelId
     )
     zip.set(fullPath, serializeXml(wsRoot, { declaration: true }))
 
@@ -1862,6 +1933,7 @@ function patchExistingXlsxWorkbook(
   existingBytes: Buffer
 ): Buffer {
   const zip = ZipArchive.fromBuffer(existingBytes)
+  const sourceZip = ZipArchive.fromBuffer(existingBytes)
 
   // Locate workbook path via _rels/.rels.
   let workbookPath = 'xl/workbook.xml'
@@ -2066,18 +2138,62 @@ function patchExistingXlsxWorkbook(
     }
   }
 
-  // Remove deleted worksheets from archive, rels, and content types (recording any referenced table parts first).
+  // Snapshot original [Content_Types].xml Overrides so companion chart parts preserve exact content types.
+  const sourceContentTypes = new Map<string, string>()
+  for (const ov of findChildrenLocal(ctRoot, 'Override')) {
+    const pn = getAttrLocal(ov, 'PartName')
+    const ct = getAttrLocal(ov, 'ContentType')
+    if (pn && ct) sourceContentTypes.set(pn.toLowerCase(), ct)
+  }
+
+  // Remove deleted worksheets from archive, rels, and content types (recording any referenced table/drawing/chart parts first).
   const candidateOrphanTablePaths = new Set<string>(
     zip.list().filter((p) => /^xl\/tables\/table\d+\.xml$/i.test(p))
   )
+  const candidateOrphanChartAndDrawingPaths = new Set<string>()
+
+  const collectChartAndCompanionsForPrune = (chartPartPath: string): void => {
+    candidateOrphanChartAndDrawingPaths.add(chartPartPath)
+    const chRelsPath = relsPathForPart(chartPartPath)
+    const chRelsText = sourceZip.readText(chRelsPath)
+    if (chRelsText && chRelsText.trim().length > 0) {
+      candidateOrphanChartAndDrawingPaths.add(chRelsPath)
+      const chRelsRoot = parseXml(chRelsText)
+      for (const relEl of findChildrenLocal(chRelsRoot, 'Relationship')) {
+        const tgt = getAttrLocal(relEl, 'Target')
+        if (!tgt) continue
+        candidateOrphanChartAndDrawingPaths.add(resolveOoxmlTarget(chartPartPath, tgt))
+      }
+    }
+  }
+
+  const collectDrawingAndChartsForPrune = (drawingPartPath: string): void => {
+    candidateOrphanChartAndDrawingPaths.add(drawingPartPath)
+    const drRelsPath = relsPathForPart(drawingPartPath)
+    const drRelsText = sourceZip.readText(drRelsPath)
+    if (drRelsText && drRelsText.trim().length > 0) {
+      candidateOrphanChartAndDrawingPaths.add(drRelsPath)
+      const drRelsRoot = parseXml(drRelsText)
+      for (const relEl of findChildrenLocal(drRelsRoot, 'Relationship')) {
+        const type = getAttrLocal(relEl, 'Type') ?? ''
+        const tgt = getAttrLocal(relEl, 'Target')
+        if (!tgt) continue
+        if (isRelType(type, 'chart') || type.toLowerCase().endsWith('/chartex')) {
+          collectChartAndCompanionsForPrune(resolveOoxmlTarget(drawingPartPath, tgt))
+        }
+      }
+    }
+  }
+
   const collectRemovedTableRels = (wsPartPath: string, relsRoot: XmlElement | null): void => {
     if (!relsRoot) return
     for (const relEl of findChildrenLocal(relsRoot, 'Relationship')) {
       const type = getAttrLocal(relEl, 'Type') ?? ''
-      if (!isRelType(type, 'table')) continue
       const target = getAttrLocal(relEl, 'Target')
       if (!target) continue
-      candidateOrphanTablePaths.add(resolveOoxmlTarget(wsPartPath, target))
+      if (isRelType(type, 'table')) {
+        candidateOrphanTablePaths.add(resolveOoxmlTarget(wsPartPath, target))
+      }
     }
   }
 
@@ -2091,7 +2207,15 @@ function patchExistingXlsxWorkbook(
     const removedRelsPath = relsPathForPart(removed.partPath)
     const removedRelsText = zip.readText(removedRelsPath)
     if (removedRelsText && removedRelsText.trim().length > 0) {
-      collectRemovedTableRels(removed.partPath, parseXml(removedRelsText))
+      const removedRelsRoot = parseXml(removedRelsText)
+      collectRemovedTableRels(removed.partPath, removedRelsRoot)
+      for (const relEl of findChildrenLocal(removedRelsRoot, 'Relationship')) {
+        const type = getAttrLocal(relEl, 'Type') ?? ''
+        const tgt = getAttrLocal(relEl, 'Target')
+        if (tgt && isRelType(type, 'drawing')) {
+          collectDrawingAndChartsForPrune(resolveOoxmlTarget(removed.partPath, tgt))
+        }
+      }
     }
     zip.delete(removed.partPath)
     zip.delete(removedRelsPath)
@@ -2111,7 +2235,10 @@ function patchExistingXlsxWorkbook(
   )
 
   const writtenTablePaths = new Set<string>()
+  const writtenChartAndDrawingPaths = new Set<string>()
   let nextPatchTableNum = 1
+  let nextPatchDrawingNum = 1
+  let nextPatchChartNum = 1
   const usedPatchTableIds = new Set<number>()
   const allocPatchTableId = (preferred: number): number => {
     if (Number.isInteger(preferred) && preferred > 0 && !usedPatchTableIds.has(preferred)) {
@@ -2124,10 +2251,12 @@ function patchExistingXlsxWorkbook(
     return id
   }
 
-  const syncWorksheetTablesAndRels = (
+  const syncWorksheetTablesAndDrawings = (
     wsPartPath: string,
-    tables: readonly SpreadsheetTable[] | undefined
-  ): string[] => {
+    sheetIndex: number,
+    tables: readonly SpreadsheetTable[] | undefined,
+    charts: readonly SpreadsheetChart[] | undefined
+  ): { tableRelIds: string[]; drawingRelId: string | null } => {
     const wsRelsPath = relsPathForPart(wsPartPath)
     const wsDir = wsPartPath.includes('/') ? wsPartPath.slice(0, wsPartPath.lastIndexOf('/')) : ''
     const existingRelsText = zip.readText(wsRelsPath)
@@ -2138,17 +2267,28 @@ function patchExistingXlsxWorkbook(
 
     const preservedRelEls: XmlElement[] = []
     const usedWsRelIds = new Set<string>()
+    let existingDrawingPath: string | null = null
     if (existingRelsRoot) {
       collectRemovedTableRels(wsPartPath, existingRelsRoot)
       for (const relEl of findChildrenLocal(existingRelsRoot, 'Relationship')) {
         const type = getAttrLocal(relEl, 'Type') ?? ''
         if (isRelType(type, 'table')) continue
+        if (isRelType(type, 'drawing')) {
+          const tgt = getAttrLocal(relEl, 'Target')
+          if (tgt) {
+            const resolvedDr = resolveOoxmlTarget(wsPartPath, tgt)
+            if (existingDrawingPath === null) existingDrawingPath = resolvedDr
+            collectDrawingAndChartsForPrune(resolvedDr)
+          }
+          continue
+        }
         preservedRelEls.push(cloneElement(relEl))
         const id = getAttrLocal(relEl, 'Id')
         if (id) usedWsRelIds.add(id)
       }
     }
 
+    // 1. Sync tables
     const tableRelIds: string[] = []
     for (const tbl of tables ?? []) {
       const tblNum = nextPatchTableNum++
@@ -2170,6 +2310,152 @@ function patchExistingXlsxWorkbook(
       tableRelIds.push(relId)
     }
 
+    // 2. Sync drawings & charts (preserving non-chart anchors like <xdr:pic>/<xdr:sp> and unmodified/unsupported charts!)
+    let preservedAnchors: XmlElement[] = []
+    const preservedDrRelEls: XmlElement[] = []
+    const usedDrRelIds = new Set<string>()
+    if (existingDrawingPath) {
+      const existingDrText = sourceZip.readText(existingDrawingPath)
+      const existingDrRoot =
+        existingDrText && existingDrText.trim().length > 0 ? parseXml(existingDrText) : null
+      const existingDrRelsText = sourceZip.readText(relsPathForPart(existingDrawingPath))
+      const existingDrRelsRoot =
+        existingDrRelsText && existingDrRelsText.trim().length > 0
+          ? parseXml(existingDrRelsText)
+          : null
+      if (existingDrRoot) {
+        const extracted = extractNonChartDrawingAnchors(existingDrRoot, existingDrRelsRoot)
+        preservedAnchors = extracted.anchorEls
+        if (existingDrRelsRoot) {
+          for (const relEl of findChildrenLocal(existingDrRelsRoot, 'Relationship')) {
+            const id = getAttrLocal(relEl, 'Id')
+            if (id && extracted.keptRelIds.has(id)) {
+              preservedDrRelEls.push(cloneElement(relEl))
+              usedDrRelIds.add(id)
+            }
+          }
+        }
+      }
+    }
+
+    const chartAnchors: XmlElement[] = []
+    const targetDrPath = `xl/drawings/drawing${nextPatchDrawingNum}.xml`
+    const targetDrDir = 'xl/drawings'
+    let shapeSeq = 100
+
+    for (const ch of charts ?? []) {
+      const canCopyRaw =
+        ch.ooxmlSourcePath !== undefined &&
+        ch.ooxmlModified !== true &&
+        sourceZip.has(ch.ooxmlSourcePath)
+      if (!canCopyRaw && ch.unsupportedType) {
+        // Unsupported chart with no source archive bytes cannot be freshly synthesized
+        continue
+      }
+
+      const chNum = nextPatchChartNum++
+      const chPath = `xl/charts/chart${chNum}.xml`
+      writtenChartAndDrawingPaths.add(chPath.toLowerCase())
+
+      if (canCopyRaw && ch.ooxmlSourcePath) {
+        const rawBytes = sourceZip.readBuffer(ch.ooxmlSourcePath)!
+        zip.set(chPath, rawBytes)
+        const srcCt = sourceContentTypes.get(`/${ch.ooxmlSourcePath}`.toLowerCase()) ?? CT_CHART
+        ensureContentTypeOverride(ctRoot, chPath, srcCt)
+
+        // Copy companion xl/charts/_rels/<chart>.rels + referenced style*.xml / colors*.xml parts
+        const srcChRelsPath = relsPathForPart(ch.ooxmlSourcePath)
+        const srcChRelsText = sourceZip.readText(srcChRelsPath)
+        if (srcChRelsText && srcChRelsText.trim().length > 0) {
+          const srcChRelsRoot = parseXml(srcChRelsText)
+          const nextChRelEls: XmlElement[] = []
+          for (const relEl of findChildrenLocal(srcChRelsRoot, 'Relationship')) {
+            const id = getAttrLocal(relEl, 'Id') ?? ''
+            const type = getAttrLocal(relEl, 'Type') ?? ''
+            const tgt = getAttrLocal(relEl, 'Target') ?? ''
+            if (!id || !tgt) continue
+            const resolvedComp = resolveOoxmlTarget(ch.ooxmlSourcePath, tgt)
+            const compBytes = sourceZip.readBuffer(resolvedComp)
+            if (!compBytes) continue
+            let destComp = resolvedComp
+            if (writtenChartAndDrawingPaths.has(destComp.toLowerCase())) {
+              const dot = resolvedComp.lastIndexOf('.')
+              destComp =
+                dot > 0
+                  ? `${resolvedComp.slice(0, dot)}_${chNum}${resolvedComp.slice(dot)}`
+                  : `${resolvedComp}_${chNum}`
+            }
+            zip.set(destComp, compBytes)
+            writtenChartAndDrawingPaths.add(destComp.toLowerCase())
+            const compCt = sourceContentTypes.get(`/${resolvedComp}`.toLowerCase())
+            if (compCt) ensureContentTypeOverride(ctRoot, destComp, compCt)
+            nextChRelEls.push(
+              el('Relationship', {
+                Id: id,
+                Type: type,
+                Target: toRelativeTarget('xl/charts', destComp)
+              })
+            )
+          }
+          if (nextChRelEls.length > 0) {
+            const destChRelsPath = relsPathForPart(chPath)
+            zip.set(
+              destChRelsPath,
+              serializeXml(el('Relationships', { xmlns: NS_PACKAGE_RELS }, nextChRelEls), {
+                declaration: true
+              })
+            )
+            writtenChartAndDrawingPaths.add(destChRelsPath.toLowerCase())
+          }
+        }
+      } else {
+        const chXml = buildChartXmlElement(target, sheetIndex, ch)
+        zip.set(chPath, serializeXml(chXml, { declaration: true }))
+        ensureContentTypeOverride(ctRoot, chPath, CT_CHART)
+      }
+
+      const chRelId = allocateNextId(usedDrRelIds, 'rId')
+      preservedDrRelEls.push(
+        el('Relationship', {
+          Id: chRelId,
+          Type: REL_TYPE_CHART,
+          Target: toRelativeTarget(targetDrDir, chPath)
+        })
+      )
+      chartAnchors.push(
+        buildChartAnchorElement(ch, chRelId, ch.title || `Chart ${chNum}`, shapeSeq++)
+      )
+    }
+
+    let drawingRelId: string | null = null
+    const allAnchors = [...preservedAnchors, ...chartAnchors]
+    if (allAnchors.length > 0) {
+      nextPatchDrawingNum++
+      writtenChartAndDrawingPaths.add(targetDrPath.toLowerCase())
+      zip.set(targetDrPath, serializeXml(buildDrawingRootElement(allAnchors), { declaration: true }))
+      ensureContentTypeOverride(ctRoot, targetDrPath, CT_DRAWING)
+
+      const targetDrRelsPath = relsPathForPart(targetDrPath)
+      if (preservedDrRelEls.length > 0) {
+        zip.set(
+          targetDrRelsPath,
+          serializeXml(el('Relationships', { xmlns: NS_PACKAGE_RELS }, preservedDrRelEls), {
+            declaration: true
+          })
+        )
+        writtenChartAndDrawingPaths.add(targetDrRelsPath.toLowerCase())
+      }
+
+      drawingRelId = allocateNextId(usedWsRelIds, 'rId')
+      preservedRelEls.push(
+        el('Relationship', {
+          Id: drawingRelId,
+          Type: REL_TYPE_DRAWING,
+          Target: toRelativeTarget(wsDir, targetDrPath)
+        })
+      )
+    }
+
     if (preservedRelEls.length > 0) {
       const nextRelsXml = el('Relationships', { xmlns: NS_PACKAGE_RELS }, preservedRelEls)
       zip.set(wsRelsPath, serializeXml(nextRelsXml, { declaration: true }))
@@ -2177,7 +2463,7 @@ function patchExistingXlsxWorkbook(
       zip.delete(wsRelsPath)
     }
 
-    return tableRelIds
+    return { tableRelIds, drawingRelId }
   }
 
   // Patch matched worksheets and create newly added worksheets in target order.
@@ -2193,7 +2479,12 @@ function patchExistingXlsxWorkbook(
         existingWsText !== null && existingWsText.trim().length > 0
           ? parseXml(existingWsText)
           : null
-      const tableRelIds = syncWorksheetTablesAndRels(matched.partPath, tSheet.tables)
+      const { tableRelIds, drawingRelId } = syncWorksheetTablesAndDrawings(
+        matched.partPath,
+        i,
+        tSheet.tables,
+        tSheet.charts
+      )
       const patchedWs = patchWorksheetXml(
         existingWsRoot,
         tSheet,
@@ -2201,7 +2492,8 @@ function patchExistingXlsxWorkbook(
         styleBook,
         sst,
         date1904,
-        tableRelIds
+        tableRelIds,
+        drawingRelId
       )
       zip.set(matched.partPath, serializeXml(patchedWs, { declaration: true }))
 
@@ -2212,7 +2504,12 @@ function patchExistingXlsxWorkbook(
       const newRelId = allocateNextId(usedRelIds, 'rId')
       const newPartPath = allocateNextSheetPath(zip, reservedPaths, workbookDir)
 
-      const tableRelIds = syncWorksheetTablesAndRels(newPartPath, tSheet.tables)
+      const { tableRelIds, drawingRelId } = syncWorksheetTablesAndDrawings(
+        newPartPath,
+        i,
+        tSheet.tables,
+        tSheet.charts
+      )
       const freshWs = patchWorksheetXml(
         null,
         tSheet,
@@ -2220,7 +2517,8 @@ function patchExistingXlsxWorkbook(
         styleBook,
         sst,
         date1904,
-        tableRelIds
+        tableRelIds,
+        drawingRelId
       )
       zip.set(newPartPath, serializeXml(freshWs, { declaration: true }))
 
@@ -2248,6 +2546,14 @@ function patchExistingXlsxWorkbook(
     if (!writtenTablePaths.has(oldTablePath.toLowerCase())) {
       zip.delete(oldTablePath)
       removeContentTypeOverride(ctRoot, oldTablePath)
+    }
+  }
+
+  // Prune any orphaned drawing, chart, companion style/colors, and .rels parts & their [Content_Types].xml overrides.
+  for (const oldPartPath of candidateOrphanChartAndDrawingPaths) {
+    if (!writtenChartAndDrawingPaths.has(oldPartPath.toLowerCase())) {
+      zip.delete(oldPartPath)
+      removeContentTypeOverride(ctRoot, oldPartPath)
     }
   }
 
